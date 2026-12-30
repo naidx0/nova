@@ -1900,3 +1900,7 @@ mod tests {
         assert_eq!(no, [one, json!({"jsonrpc": "2.0", "id": 2, "result": {"outcome": "cancelled"}})]);
     }
 }
+
+#[cfg(test)]
+#[path = "hunt_acp.rs"]
+mod hunt;

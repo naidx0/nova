@@ -24,6 +24,7 @@ mod errands;
 mod goals;
 mod health;
 mod helpers;
+mod hunt_agents;
 mod jobs;
 mod kill;
 mod leave;

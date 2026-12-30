@@ -1751,3 +1751,7 @@ fn rights(wants: &Value, desk: &Desk) -> String {
     }
     all.join(", ")
 }
+
+#[cfg(test)]
+#[path = "hunt_codex.rs"]
+mod hunt;

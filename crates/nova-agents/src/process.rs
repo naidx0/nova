@@ -1107,3 +1107,7 @@ mod tests {
         assert_eq!(lines.recv().await, None);
     }
 }
+
+#[cfg(test)]
+#[path = "hunt_process.rs"]
+mod hunt;

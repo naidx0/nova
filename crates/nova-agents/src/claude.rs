@@ -1533,3 +1533,7 @@ mod tests {
         assert_eq!(hear(more(", three")), "a, b.rs");
     }
 }
+
+#[cfg(test)]
+#[path = "hunt_claude.rs"]
+mod hunt;
