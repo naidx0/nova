@@ -1,0 +1,364 @@
+//! One reader for what an agent puts into its answer: what is a part of a line, what is a guess, in every language, and in
+//! every moment while it still comes.
+#![allow(clippy::unwrap_used)]
+
+use nova_model::parts::{Field, Form, Line, One, Question, cells, several, star};
+
+const FIVE: &str = "title Before I begin
+Which boxes? | *Small (€18), *Family (€32), Office (€58) | Nine of ten orders were for these two
+Order until | a day, *2027-03-20 | The post needs four days before Easter
+How many at most? | 20 to 130, *120 | You packed 104 last year
+How do they get them? | Pick up, By post, *Both | Last year four of ten were picked up
+A picture for the top | a file | Without one I take last year's
+";
+
+fn form(text: &str) -> Form {
+    Form::read(text, true).unwrap_or_else(|| panic!("no form: {text}"))
+}
+
+fn questions(text: &str) -> Vec<Question> {
+    let each = |it| if let Line::Asks(it) = it { Some(it) } else { None };
+    form(text).lines.into_iter().filter_map(each).collect()
+}
+
+fn field(line: &str) -> Field {
+    questions(line).remove(0).field
+}
+
+fn one(name: &str, note: &str, guess: bool) -> One {
+    One { name: name.into(), note: note.into(), guess }
+}
+
+fn words(hint: &str, guess: &str) -> Field {
+    Field::Words { hint: hint.into(), guess: guess.into() }
+}
+
+fn list(field: &Field) -> (Vec<&str>, bool) {
+    let Field::List { all, many } = field else { panic!("no list: {field:?}") };
+    (all.iter().map(|it| &*it.name).collect(), *many)
+}
+
+#[test]
+fn five_questions_are_five_fields_with_a_guess_in_each() {
+    let it = form(FIVE);
+    assert_eq!((&*it.title, it.lines.len()), ("Before I begin", 5));
+    let all = questions(FIVE);
+    let asks: Vec<_> = all.iter().map(|it| (&*it.asks, &*it.why)).collect();
+    assert_eq!(asks[1], ("Order until", "The post needs four days before Easter"));
+    let boxes = vec![one("Small", "€18", true), one("Family", "€32", true), one("Office", "€58", false)];
+    assert_eq!(all[0].field, Field::List { all: boxes, many: true });
+    assert_eq!(all[1].field, Field::Day { guess: Some("2027-03-20".into()) });
+    let Field::Number(it) = &all[2].field else { panic!("{:?}", all[2]) };
+    assert_eq!((it.low, it.high, it.by, it.guess), (20.0, 130.0, 1.0, Some(120.0)));
+    assert_eq!(list(&all[3].field), (vec!["Pick up", "By post", "Both"], false));
+    assert_eq!(all[4].field, Field::File);
+}
+
+/// `Paris, France` is one answer.
+#[test]
+fn a_comma_can_stand_inside_an_answer() {
+    assert_eq!(several("Paris, France; *Lyon, France"), ["Paris, France", "*Lyon, France"]);
+    assert_eq!(
+        list(&field("Where? | Paris, France; *Lyon, France; Nice, France")).0,
+        ["Paris, France", "Lyon, France", "Nice, France"]
+    );
+    assert_eq!(field("Where? | *Paris, France;"), words("", "Paris, France"), "one alone is a guess in words");
+    // What nobody means as two is one without that.
+    assert_eq!(
+        several("Small (€18, twelve stems), Family [red, white]"),
+        ["Small (€18, twelve stems)", "Family [red, white]"]
+    );
+    assert_eq!(several("1,240, 2,480, 3,5"), ["1,240", "2,480", "3,5"]);
+    assert_eq!(several("“Hello, you”, \"Well, well\", Hi"), ["“Hello, you”", "\"Well, well\"", "Hi"]);
+    assert_eq!(several("Small,Family, ,Office,"), ["Small", "Family", "Office"]);
+    // One that is opened and never closed takes nothing with it.
+    assert_eq!(several("Small (new, Family, Office"), ["Small (new", "Family", "Office"]);
+}
+
+#[test]
+fn a_bar_can_stand_inside_words() {
+    assert_eq!(cells(r"Till \| Post | 5 | C:\new\|old"), ["Till | Post", "5", r"C:\new|old"]);
+    assert_eq!(cells("| Till | 5 |"), ["Till", "5"], "written as the row of a table");
+    assert_eq!(cells("Till | | 5"), ["Till", "", "5"]);
+    assert_eq!(questions(r"Red \| white? | *Red, White")[0].asks, "Red | white?");
+}
+
+#[test]
+fn a_bold_word_is_no_star() {
+    for (text, is) in [
+        ("*Total", (true, "Total")),
+        ("* Total", (true, "Total")),
+        // Who closes it means the same one.
+        ("*Total*", (true, "Total")),
+        ("**Total**", (false, "Total")),
+        ("__Total__ of all", (false, "Total of all")),
+        ("***Total**", (true, "Total")),
+        ("2 * 3", (false, "2 * 3")),
+        ("5*", (false, "5*")),
+        ("snake_case_word", (false, "snake_case_word")),
+        ("*", (false, "*")),
+        ("**", (false, "**")),
+    ] {
+        assert_eq!(star(text), (is.0, is.1.to_owned()), "{text}");
+    }
+    assert_eq!(list(&field("Which? | **Small**, *Family, Office")).0, ["Small", "Family", "Office"]);
+    let Field::List { all, .. } = field("Which? | **Small**, *Family, Office") else { panic!() };
+    assert_eq!(all.iter().map(|it| it.guess).collect::<Vec<_>>(), [false, true, false]);
+}
+
+/// The few words of the grammar stay English. Whoever writes them in their own language gets a field for words, and no fault.
+#[test]
+fn it_reads_in_every_language() {
+    let all = questions(
+        "Welche Kisten? | *Klein (18 €), Familie (32 €) | Neun von zehn haben diese gewählt
+Bis wann? | ein Tag | Die Post braucht vier Tage
+Bis wann noch? | ein Tag, *2027-03-20
+¿Cuántas como máximo? | 20 a 130, *120
+どの箱ですか？ | *小、大、特大 | 十件中九件
+أي صندوق؟ | *صغير، كبير",
+    );
+    assert_eq!(
+        all[0].field,
+        Field::List { all: vec![one("Klein", "18 €", true), one("Familie", "32 €", false)], many: false }
+    );
+    assert_eq!(all[1].field, words("ein Tag", ""));
+    assert_eq!(all[2].field, words("ein Tag", "2027-03-20"), "and what was guessed stands in it");
+    assert_eq!(all[3].field, words("20 a 130", "120"));
+    assert_eq!(list(&all[4].field).0, ["小", "大", "特大"]);
+    assert_eq!(list(&all[5].field).0, ["صغير", "كبير"]);
+    assert_eq!(form("title Bevor ich anfange\nWann? | a day").title, "Bevor ich anfange");
+}
+
+#[test]
+fn a_number_has_an_end_on_both_sides_and_keeps_its_unit() {
+    let number = |line: &str| {
+        let Field::Number(it) = field(line) else { panic!("no number: {line}") };
+        (it.low, it.high, it.by, it.guess, it.before, it.after)
+    };
+    let is =
+        |low, high, by, guess, before: &str, after: &str| (low, high, by, guess, before.to_owned(), after.to_owned());
+    assert_eq!(number("? | 20 to 130"), is(20.0, 130.0, 1.0, None, "", ""));
+    assert_eq!(number("? | 10 to 60 by 5, *25"), is(10.0, 60.0, 5.0, Some(25.0), "", ""));
+    assert_eq!(number("? | €1,000 to €5,000, *€2,500"), is(1000.0, 5000.0, 1.0, Some(2500.0), "€", ""));
+    assert_eq!(number("? | 1 to 8 weeks, *3 weeks"), is(1.0, 8.0, 1.0, Some(3.0), "", "weeks"));
+    assert_eq!(number("? | 0.5 to 2.5, *1.5"), is(0.5, 2.5, 0.1, Some(1.5), "", ""));
+    assert_eq!(number("? | 0,5 to 2,5 kg"), is(0.5, 2.5, 0.1, None, "", "kg"));
+    assert_eq!(number("? | -5 to 5 °C, *-1"), is(-5.0, 5.0, 1.0, Some(-1.0), "", "°C"));
+    // Two stretches are two answers, and what cannot be stands there as words.
+    assert_eq!(list(&field("? | 1 to 3 days, *4 to 7 days")).0, ["1 to 3 days", "4 to 7 days"]);
+    assert_eq!(field("? | 130 to 20"), words("130 to 20", ""));
+    assert_eq!(field("? | 20 to 130, *150"), words("20 to 130", "150"), "a guess that it cannot hold is not lost");
+}
+
+#[test]
+fn a_day_is_one_of_the_calendar() {
+    assert_eq!(field("? | a day"), Field::Day { guess: None });
+    assert_eq!(field("? | A day, *2028-02-29"), Field::Day { guess: Some("2028-02-29".into()) });
+    assert_eq!(field("? | a day, *2027-02-29"), words("a day", "2027-02-29"));
+    assert_eq!(field("? | a day, *20 March"), words("a day", "20 March"));
+}
+
+/// Several may be taken where several are guessed, or where it says so.
+#[test]
+fn any_of_them_can_be_taken_when_it_says_so() {
+    assert_eq!(list(&field("When? | any of Mon, *Tue, Wed")), (vec!["Mon", "Tue", "Wed"], true));
+    assert_eq!(list(&field("When? | Mon, *Tue, Wed")), (vec!["Mon", "Tue", "Wed"], false));
+    assert_eq!(list(&field("When? | *Mon, *Tue, Wed")), (vec!["Mon", "Tue", "Wed"], true));
+}
+
+/// Nova has no field for a password, a card or a key, in no language, and says so.
+#[test]
+fn nobody_is_asked_for_a_password_a_card_or_a_key() {
+    for asks in [
+        "What is your password? | words",
+        "Password",
+        "Dein Passwort? | Worte",
+        "¿Cuál es tu contraseña?",
+        "Votre mot de passe ?",
+        "The number of your credit card? | words",
+        "Kreditkartennummer",
+        "CVC | 3 digits",
+        "Your API key? | sk-...",
+        "Access token",
+        "The key of the shop | your secret key",
+        "PIN | 0 to 9999",
+        "Key file | a file | The private key of the server",
+    ] {
+        assert_eq!(field(asks), Field::Never, "{asks}");
+    }
+    for asks in [
+        "Which cards do we print? | *A6, A5",
+        "How many cards? | 20 to 130",
+        "What is the key message? | words",
+        "Shall the page have a password? | yes, *no",
+        "Which tokens of the design? | *colours, sizes",
+        "Pink or red?",
+    ] {
+        assert_ne!(field(asks), Field::Never, "{asks}");
+    }
+}
+
+/// Whoever writes a sentence between them gets a sentence, and every other line can be answered.
+#[test]
+fn what_is_no_question_stands_there_as_its_words() {
+    let it = form("Only these two are open.\nWhere is it?\nA name for it\n---\n| a | b | c | d |");
+    assert_eq!(it.lines[0], Line::Says("Only these two are open.".into()));
+    let all = questions("Only these two are open.\nWhere is it?\nA name for it\n---\n| a | b | c | d |");
+    assert_eq!(all.iter().map(|it| &*it.asks).collect::<Vec<_>>(), ["Where is it?", "A name for it", "a"]);
+    assert_eq!((&all[0].field, &all[1].field), (&words("", ""), &words("", "")));
+    assert_eq!((&all[2].field, &*all[2].why), (&words("b", ""), "c | d"));
+    assert_eq!(Form::read("Nothing is asked here.", true), None, "that is no form, so its words stand");
+    assert_eq!(Form::read("title Only that", true), None);
+    assert_eq!(Form::read("", true), None);
+}
+
+const ODD: [&str; 6] = [
+    FIVE,
+    "title Ein Anfang\r\nBis wann? | ein Tag, *2027-03-20 | Die Post\r\n\r\nWo? | Paris, France; *Lyon, France\r\n",
+    "Ask me | anything | you | want | here\n* Small | *\n|||\n*|*|*\nto | 20 to | to 30\n",
+    "from till.csv\ntitle Not the first any more\nNur dies.\nWas? | any of\nWer? | any of Ada\n",
+    "| Frage | Feld |\n|---|---|\n| Wo? | *Hier, Dort |\n",
+    "Password? | words\n(a, b | (c, d | e), f\n\"a, b | \"c, d\n",
+];
+
+/// Fences out of all that parts something, closes something or begins a field, in an order that nobody would write.
+fn odd() -> impl Iterator<Item = String> {
+    const BITS: &[&str] = &[
+        "|",
+        "|",
+        "|",
+        r"\|",
+        "*",
+        "**",
+        ",",
+        ";",
+        "、",
+        "(",
+        ")",
+        "“",
+        "”",
+        "\"",
+        "`",
+        "__",
+        "[",
+        " ",
+        " ",
+        " ",
+        "\n",
+        "\n",
+        "\r\n",
+        "title ",
+        "from ",
+        "a day",
+        "a file",
+        "any of ",
+        " to ",
+        " by ",
+        "20",
+        "130",
+        "1,240",
+        "2027-03-20",
+        "€",
+        "é",
+        "箱",
+        "Wort",
+        "word",
+        "words",
+        "--",
+        "- ",
+        ".",
+        "?",
+        ":",
+        "\\",
+        "password",
+        "\u{301}",
+    ];
+    let mut seed = 7_u64;
+    let mut next = move |below: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % below
+    };
+    (0..4_000).map(move |_| (0..=next(24)).map(|_| BITS[next(BITS.len())]).collect())
+}
+
+/// While it is written, each line stands as it will stand in the end, and half a line is never drawn as something else.
+#[test]
+fn nothing_that_stands_changes_while_it_still_comes() {
+    let mut read = 0;
+    for text in ODD.map(String::from).into_iter().chain(odd()) {
+        let last = Form::read(&text, true).map(|it| it.lines).unwrap_or_default();
+        for (at, _) in text.char_indices() {
+            let Some(now) = Form::read(&text[..at], false) else { continue };
+            read += 1;
+            assert!(now.lines.len() <= last.len() && last.starts_with(&now.lines), "{:?} of {text:?}", &text[..at]);
+            let whole = text[..at].matches('\n').count();
+            assert!(now.lines.len() <= whole, "half a line stands: {:?}", &text[..at]);
+        }
+    }
+    assert!(read > 20_000, "{read}");
+}
+
+/// All that stands on the card, in the order of a line.
+fn shown(it: &Form) -> String {
+    let mut all = format!("{} {}", it.title, it.from);
+    for line in &it.lines {
+        let question = match line {
+            Line::Says(it) => {
+                all += &format!(" {it}");
+                continue;
+            }
+            Line::Asks(it) => it,
+        };
+        let field = match &question.field {
+            Field::Words { hint, guess } => format!("{hint} {guess}"),
+            Field::Day { guess } => format!("a day {}", guess.clone().unwrap_or_default()),
+            Field::List { all, many } => {
+                let each = all.iter().map(|it| format!(" {} {}", it.name, it.note)).collect::<String>();
+                format!("{} {each}", if *many { "any of" } else { "" })
+            }
+            Field::Number(it) => {
+                format!("{} to {} by {}", it.says(it.low), it.says(it.high), it.says(it.by))
+                    + &it.guess.map(|n| format!(" {}", it.says(n))).unwrap_or_default()
+            }
+            Field::File => "a file".into(),
+            Field::Never => String::new(),
+        };
+        all += &format!(" {} {field} {}", question.asks, question.why);
+    }
+    all
+}
+
+/// Every word of it stands somewhere on the card.
+#[test]
+fn no_word_of_it_is_lost() {
+    let mut read = 0;
+    let words = |of: &str| {
+        let all = of.split(|c: char| !c.is_alphabetic() && c != '\u{301}').filter(|it| !it.is_empty());
+        // What a field for words is called stands for the field, as a guess stands for its star.
+        all.filter(|it| !["title", "from", "words", "any", "of", "by"].contains(it))
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    for text in ODD.map(String::from).into_iter().chain(odd()) {
+        let Some(it) = Form::read(&text, true) else { continue };
+        read += 1;
+        let (all, never) = (shown(&it), it.questions().any(|it| it.field == Field::Never));
+        // Two words with only a sign of code between them are one, as in any Markdown.
+        let there: String = all.chars().filter(|it| it.is_alphabetic() || *it == '\u{301}').collect();
+        for word in words(&text) {
+            assert!(never || there.contains(&*word), "{word} of {text:?} is lost: {all}");
+        }
+    }
+    assert!(read > 3_000, "{read}");
+}
+
+/// More than anybody answers is no reason to draw nothing, nor to draw for ever.
+#[test]
+fn what_is_too_much_stands_as_words_under_the_first_forty() {
+    let text: String = (1..=5_000).map(|n| format!("Question {n}? | a, b\n")).collect();
+    let it = form(&text);
+    assert_eq!((it.lines.len(), it.questions().count()), (41, 40));
+    assert!(
+        matches!(&it.lines[40], Line::Says(it) if it.starts_with("Question 41?") && it.ends_with("Question 5000? | a, b"))
+    );
+}
