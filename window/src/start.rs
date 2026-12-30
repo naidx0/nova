@@ -600,7 +600,7 @@ impl Doc for Window {
         self.drawing = true;
         self.nova.clock = self.ui.now / 1000.0;
         let desk = &self.nova.desk;
-        let hidden = self.rate.hidden(&mut self.ui, |ui| !desk.all_at_work().is_empty() || crate::signs::at_work(ui));
+        let hidden = self.rate.hidden(&mut self.ui, || !desk.all_at_work().is_empty());
         // The kit stops what runs by itself only on a Mac.
         self.ui.toggle_class(self.root, "unseen", hidden);
         self.ui.toggle_class(self.root, "no-light", self.rate.slow(self.ui.now));

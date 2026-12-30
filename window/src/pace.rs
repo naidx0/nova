@@ -130,6 +130,8 @@ pub struct Rate {
     hidden: bool,
     /// Something came since the last look.
     pub came: bool,
+    /// Something came that no picture has yet.
+    news: bool,
 }
 
 impl Rate {
@@ -238,14 +240,18 @@ impl Rate {
     ///
     /// Once nothing moves, what is new is drawn although nobody sees it. So it is right whenever the others go away, and
     /// nothing has to look for that.
-    pub fn hidden(&mut self, ui: &mut Document, works: impl FnOnce(&Document) -> bool) -> bool {
+    pub fn hidden(&mut self, ui: &mut Document, works: impl FnOnce() -> bool) -> bool {
         let looks = self.looked.is_none_or(|at| ui.now - at >= LOOKS);
         if looks || self.behind {
             self.behind = self.covers();
         }
         let was = self.hidden;
+        self.news |= self.came;
+        // Signs are as the last picture had them, so what came since then is drawn before they count.
+        let works = |ui: &Document| works() || !self.news && crate::signs::at_work(ui);
         self.hidden =
             self.behind && (self.work.is_some() || if looks || !was { was && self.came || works(ui) } else { true });
+        self.news &= self.hidden;
         if looks || self.hidden != was {
             (self.looked, self.came) = (Some(ui.now), false);
             if self.hidden {

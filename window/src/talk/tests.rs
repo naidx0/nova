@@ -3662,7 +3662,8 @@ fn each_that_helps_has_a_sign_of_its_own_everywhere() {
     );
 }
 
-/// Whom the session waits for costs no more pictures than any work does, and nothing at all with less movement.
+/// Whom the session waits for costs no more pictures than any work does, and with less movement eight a second for all of them:
+/// there it was none, and all of them looked as if they had stopped.
 #[test]
 fn waiting_for_many_costs_no_more_than_work() {
     let gpu = crate::tests::gpu();
@@ -3695,7 +3696,11 @@ fn waiting_for_many_costs_no_more_than_work() {
         let waits = costs(&mut s);
         assert!(waits <= alone, "{waits} for {many} and {alone} for work");
         s.window.ui.set_reduced_motion(true);
-        assert!(costs(&mut s) <= 4, "with less movement only the time goes on");
+        let calm = costs(&mut s);
+        assert!(
+            (36..=44).contains(&calm),
+            "with less movement they get brighter and darker, and the time goes on: {calm}"
+        );
     }
 }
 
