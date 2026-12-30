@@ -29,10 +29,6 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
-if "--help" in sys.argv:
-    subprocess.run([sys.executable, str(pathlib.Path(__file__).parent / "afar.py")], stdout=sys.stderr, stderr=sys.stderr)
-    sys.exit("only the trial")
-
 import psutil
 from PIL import Image, ImageChops
 
@@ -504,6 +500,7 @@ def main():
     ask.add_argument("--proof", action="store_true")
     ask.add_argument("--tools", action="store_true")
     ask.add_argument("--holds", action="store_true")
+    ask.add_argument("--afar", action="store_true", help="how it is seen over Remote Desktop (afar.py)")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask = ask.parse_args()
     if ask.tools:
@@ -512,6 +509,9 @@ def main():
         root = pathlib.Path(__file__).resolve().parents[2]
         subprocess.run(["cargo", "build", "--release", "--locked", "-p", "nova-mcp"], cwd=root, check=True)
         return tools_weigh.main([*(it.resolve() for it in ask.exes), root / "target/release/nova-mcp.exe"])
+    if ask.afar:
+        import afar
+        return afar.main([it.resolve() for it in ask.exes])
     out = pathlib.Path(os.environ.get("STARTS_OUT") or tempfile.mkdtemp(prefix="starts-out-"))
     out.mkdir(exist_ok=True)
     os.environ["STARTS_OUT"] = str(out)

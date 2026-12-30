@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use nova_first::AtWork;
 
+use crate::signs::cells::EARLY;
 use crate::signs::lent::May;
 use stencil_ui::anim::{FramePolicy, Pace};
 use stencil_ui::{Document, EventKind};
@@ -53,6 +54,16 @@ pub fn at_once(doc: &Document) -> bool {
 /// Milliseconds between two pictures of a sign. From afar every second step of words, so both come in one.
 pub fn signs(doc: &Document) -> f64 {
     2.0 * if afar(doc) { AFAR } else { apart(doc) }
+}
+
+/// The clock that signs go by. Seen from afar it stands between two of their pictures: one that comes for something else
+/// has the same sign in it, and it is not sent again.
+pub fn clock(doc: &Document) -> f64 {
+    if !afar(doc) {
+        return doc.now;
+    }
+    let step = signs(doc);
+    ((doc.now + EARLY) / step).floor() * step
 }
 
 /// A hand moves something over this window that began in another one: the system tells that one alone of the pointer.

@@ -226,7 +226,15 @@ fn seen_from_another_computer_an_answer_is_a_few_whole_pictures() {
     let stood = s.window.ui.node(scroll).scroll.y;
     s.run(300.0);
     assert_eq!(s.window.ui.node(scroll).scroll.y, stood);
-    // One notch of a wheel is one picture.
+    // One notch of a wheel is one picture, and the signs beside it come no more often for it.
+    let sent = sends(&mut s, 2, |s, n| {
+        if n % 12 == 0 {
+            wheels(s, -100.0, false);
+        }
+    });
+    let (pictures, _) = each(&sent, 2);
+    assert!(pictures < 20.0, "{pictures} pictures a second for five notches");
+    let stood = s.window.ui.node(scroll).scroll.y;
     wheels(&mut s, -100.0, false);
     s.frame();
     let went = stood - s.window.ui.node(scroll).scroll.y;

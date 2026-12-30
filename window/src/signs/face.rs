@@ -137,7 +137,7 @@ impl Painted for Face {
         self.ground.sync(cx.style, "--ground");
         let (ground, ink) = (self.ground.get(Rgba::BLACK), cx.style.color(Property::Color));
         let held = under::holds(cx);
-        let (rect, clock) = (cx.content.raw(), held.unwrap_or(cx.now) / 1000.0);
+        let (rect, clock) = (cx.content.raw(), held.unwrap_or(crate::pace::clock(cx.doc)) / 1000.0);
         let size = f64::from(rect.w);
         let middle = Vec2::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
         let at = |[x, y]: [f64; 2]| Vec2::new(x as f32, y as f32) + middle;

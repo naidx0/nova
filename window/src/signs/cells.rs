@@ -124,7 +124,7 @@ impl Painted for Ring {
         }
         // One that waits is still for everybody.
         let breath = if calm && !self.still { breathes(cx, held) } else { 1.0 };
-        let t = if calm { 0.0 } else { (held.unwrap_or(cx.now) + EARLY) / 1000.0 };
+        let t = if calm { 0.0 } else { (held.unwrap_or(crate::pace::clock(cx.doc)) + EARLY) / 1000.0 };
         for ((([x, y], half, light), turn), n) in comb(t).into_iter().zip(0..) {
             let Some(edge) = &*EDGE else { break };
             let light = if self.still && n != MIDDLE { 0.32 } else { light * breath };
@@ -182,7 +182,8 @@ impl Painted for Cells {
             return;
         }
         let held = under::holds(cx);
-        let mut all = if calm { cells(self.does, STILL) } else { self.at(held.unwrap_or(cx.now) / 1000.0) };
+        let mut all =
+            if calm { cells(self.does, STILL) } else { self.at(held.unwrap_or(crate::pace::clock(cx.doc)) / 1000.0) };
         // One whose computer is away is still for everybody.
         if less && !self.still {
             let breath = breathes(cx, held);
