@@ -7021,6 +7021,23 @@ fn what_is_settled_leaves_the_tabs_and_the_threads_and_a_word_brings_it_back() {
     assert_eq!(lists(&w).1, "b");
 }
 
+/// Only a session takes its helpers along when it is put away. The storm found one that stood nowhere after a page was closed.
+#[test]
+fn a_session_that_came_from_a_page_stays_when_the_page_is_closed() {
+    let mut w = World::new(1);
+    let space = w.all[0].spaces()[0];
+    let own = w.thread(0, "Own");
+    let page = w.page(space, "one.example", Some(own));
+    let came = w.all[0].thread(space, "Came from it");
+    w.all[0].change(came, |it| it.from = Some(page));
+    w.rest();
+    assert!(w.app.desk.threads().contains(&came));
+    w.all[0].change(page, |it| it.settled = true);
+    w.rest();
+    assert!(w.app.desk.threads().contains(&came), "{:?}", left(&w));
+    assert_eq!(w.app.desk.settled_by(came), None);
+}
+
 /// Its helpers came back unsettled in the same moment.
 #[test]
 fn who_helps_a_session_is_settled_with_it_and_comes_back_with_it() {
@@ -13537,21 +13554,4 @@ fn renaming_a_folder_alone_does_not_make_a_group() {
     w.app.desk.close_project(shop, true);
     w.rest();
     assert!(w.app.desk.own_groups().is_empty(), "{:?}", left(&w));
-}
-
-/// Only a session takes its helpers along when it is put away. The storm found one that stood nowhere after a page was closed.
-#[test]
-fn a_session_that_came_from_a_page_stays_when_the_page_is_closed() {
-    let mut w = World::new(1);
-    let space = w.all[0].spaces()[0];
-    let own = w.thread(0, "Own");
-    let page = w.page(space, "one.example", Some(own));
-    let came = w.all[0].thread(space, "Came from it");
-    w.all[0].change(came, |it| it.from = Some(page));
-    w.rest();
-    assert!(w.app.desk.threads().contains(&came));
-    w.all[0].change(page, |it| it.settled = true);
-    w.rest();
-    assert!(w.app.desk.threads().contains(&came), "{:?}", left(&w));
-    assert_eq!(w.app.desk.settled_by(came), None);
 }
