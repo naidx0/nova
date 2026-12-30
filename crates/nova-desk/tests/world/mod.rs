@@ -590,15 +590,18 @@ impl Engine {
                 }
                 let got = match get {
                     Get::Bring { name, last, .. } => Got::Brought(last.then(|| format!("/there/{name}"))),
-                    Get::Older { thing, before, count } => {
+                    Get::Older { thing, before, count, light } => {
                         let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);
-                        let items: Vec<Item> = all
+                        let mut items: Vec<Item> = all
                             .iter()
                             .rev()
                             .filter(|i| i.n < before)
                             .take(self.page.min(count as usize))
                             .cloned()
                             .collect();
+                        if light {
+                            items.iter_mut().for_each(Item::cut);
+                        }
                         Got::Older { older: items.last().is_some_and(|i| i.n > 1), items }
                     }
                     Get::Agents => Got::Agents(self.agents.clone()),
@@ -1585,6 +1588,8 @@ pub struct App {
     lives: u8,
     seed: u64,
     here: bool,
+    /// It is a phone, and asks for less.
+    pub less: bool,
 }
 
 pub fn road(at: usize) -> String {
@@ -1621,6 +1626,7 @@ impl App {
             now: 1_000_000,
             lives: 0,
             seed,
+            less: false,
         };
         app.begin(roads);
         app
@@ -1631,6 +1637,9 @@ impl App {
         let mut luck = [self.lives; 16];
         luck[8..].copy_from_slice(&self.seed.to_le_bytes());
         self.desk = Desk::open(self.disk.clone(), self.now, luck);
+        if self.less {
+            self.desk.asks_for_less();
+        }
         self.links = (0..roads).map(|_| Link { away: true, ..Link::default() }).collect();
         self.mirror.clear();
         for at in 0..roads {

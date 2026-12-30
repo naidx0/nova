@@ -343,3 +343,108 @@ fn an_answer_does_not_say_its_question_again_once_that_stands_above_it() {
     assert_eq!(kept["rows"][2]["to"], Value::Null);
     assert_eq!(kept["rows"], fresh["rows"]);
 }
+
+/// A computer with one workspace, and a phone that has seen it.
+struct Seen {
+    app: world::App,
+    all: Vec<world::Engine>,
+    rng: world::Rng,
+}
+
+impl Seen {
+    fn new() -> Self {
+        let mut one = world::Engine::new("PC", 7);
+        (one.calm, one.part) = (true, 1_000);
+        one.space("Shop");
+        let mut seen = Self { app: world::App::new(1, 1), all: vec![one], rng: world::Rng(1) };
+        seen.rest();
+        seen
+    }
+
+    fn rest(&mut self) {
+        self.app.settle(&mut self.all, &mut self.rng);
+    }
+}
+
+/// Over a slow line only the end of what a step said comes by itself. Nobody sees that while it is shut, and who opens it has
+/// all of it, asked for once.
+#[test]
+fn a_phone_asks_for_all_that_a_step_said_when_it_is_opened() {
+    let long = |n: usize| (0..60).map(|line| format!("part {n} line {line}\n")).collect::<String>();
+    let make = |less: bool| {
+        let mut w = Seen::new();
+        w.all[0].page = 1_000;
+        if less {
+            w.app.desk.asks_for_less();
+        }
+        let space = w.all[0].spaces()[0];
+        let t = w.all[0].thread(space, "Long");
+        for n in 0..700 {
+            let (tool, state, result) = match n % 7 {
+                0 => (Tool::Write, CallState::Done, "ok"),
+                1 | 2 => (Tool::Read, CallState::Done, "60 lines"),
+                3 if n % 5 == 0 => (Tool::Run, CallState::Failed, "exit 1"),
+                4 if n % 5 == 0 => (Tool::Run, CallState::Done, "2 failed"),
+                _ => (Tool::Run, CallState::Done, "ok"),
+            };
+            let changes = (tool == Tool::Write).then_some(Changes { files: 1, added: 3, removed: 1 });
+            let target = format!("src/part_{}.rs", n % 90);
+            let call = Call { tool, state, result: result.into(), target, out: long(n), changes, ..Call::default() };
+            w.all[0].add(
+                t,
+                if n % 40 == 39 {
+                    Body::Words { text: format!("Next is part {n}."), done: true }
+                } else {
+                    Body::Call(call)
+                },
+            );
+        }
+        w.rest();
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        (w, t)
+    };
+    let ((mut all, t), (mut few, same)) = (make(false), make(true));
+    assert_eq!(t, same);
+    let asked = |w: &mut Seen| {
+        let of = |up: &Up| {
+            if let Up::Get { get: Get::Older { count, light, .. }, .. } = up { Some((*count, *light)) } else { None }
+        };
+        w.app.ups.drain(..).filter_map(|up| of(&up)).filter(|it| it.0 > 0).collect::<Vec<_>>()
+    };
+    assert_eq!(asked(&mut all), [(100, false); 6], "a window has all of it, as before");
+    assert_eq!(asked(&mut few), [(100, true), (250, true), (250, true)]);
+    // As the phone draws them.
+    let rows = |w: &Seen| {
+        let (view, _) = tab::with_saved(&w.app.desk, &mut tab::Pictures::default(), &mut vec![]);
+        view.whole()["rows"].as_array().expect("rows").clone()
+    };
+    let (mut opened, mut fetched) = (std::collections::HashSet::new(), 0);
+    for _ in 0..120 {
+        let (is, would) = (rows(&few), rows(&all));
+        let other = is.iter().zip(&would).find(|(a, b)| a != b);
+        assert!(other.is_none() && is.len() == would.len(), "after {} presses: {other:#?}", opened.len());
+        // The deepest first, so that steps come before the next chapter.
+        let next =
+            (0..few.app.desk.rows(t)).rev().filter_map(|at| few.app.desk.row(t, at)).map(|it| (it.inside, it.id));
+        let Some((_, id)) = next.filter(|it| !opened.contains(&it.1)).max_by_key(|it| it.0) else { break };
+        opened.insert(id);
+        for w in [&mut all, &mut few] {
+            w.app.desk.unfold(t, id);
+            w.rest();
+        }
+        let more = asked(&mut few);
+        assert!(more.iter().all(|it| !it.1 && it.0 <= 20), "{more:?}");
+        fetched += more.len();
+        assert_eq!(asked(&mut all), []);
+        // Shut and open again it asks for nothing.
+        if fetched > 0 && opened.len() % 10 == 0 {
+            for _ in 0..2 {
+                few.app.desk.unfold(t, id);
+                few.rest();
+            }
+            assert_eq!(asked(&mut few), []);
+        }
+    }
+    assert!(opened.len() > 100 && fetched > 20, "{} presses asked {fetched} times", opened.len());
+}

@@ -211,6 +211,9 @@ pub struct Call {
     /// were read. Of a file that was only read never what it holds. A guest does not get it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub out: String,
+    /// `out` has only its last lines here. All of it comes with this item alone. Never so in the store.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
     /// When a command that runs last printed something. Nothing: it has not, or its program does not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Ms>,
@@ -243,6 +246,11 @@ pub struct Call {
     /// The same as its program gave it, in base64. Only the engine gets it: it keeps the file.
     #[serde(skip)]
     pub saw: String,
+}
+
+impl Item {
+    /// Of a step that is over only the last line of what it said, and a few of one that failed.
+    pub fn cut(&mut self) {}
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -626,5 +634,40 @@ mod caller_tests {
             serde_json::to_value(Body::Said(mine.clone())).unwrap()["said"],
             serde_json::to_value(mine).unwrap()
         );
+    }
+}
+
+#[test]
+fn a_step_is_cut_to_its_last_lines_and_says_so() {
+    let step = |tool, state, result: &str, out: &str| Item {
+        id: ItemId(uuid::Uuid::nil()),
+        thing: ThingId(uuid::Uuid::nil()),
+        n: 1,
+        rev: 1,
+        at: 1,
+        run: None,
+        stands: None,
+        body: Body::Call(Call { tool, state, result: result.into(), out: out.into(), ..Call::default() }),
+    };
+    let cut = |mut it: Item| {
+        it.cut();
+        let Body::Call(it) = it.body else { panic!("a step") };
+        (it.out, it.cut)
+    };
+    let long: String = (1..=40).map(|n| format!("line {n}\n\n")).collect();
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "ok", &long)), ("line 40".into(), true));
+    let why = "line 37\n\nline 38\n\nline 39\n\nline 40";
+    assert_eq!(cut(step(Tool::Run, CallState::Failed, "exit 1", &long)), (why.into(), true));
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "2 failed", &long)), (why.into(), true));
+    // One long line stays what it is, and so do what still runs, what a helper said and what is short.
+    let one = "a".repeat(5_000);
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "ok", &one)), (one.clone(), false));
+    for (tool, state, out) in [
+        (Tool::Run, CallState::Running, &*long),
+        (Tool::Agent, CallState::Done, &long),
+        (Tool::Run, CallState::Done, "one\ntwo"),
+        (Tool::Read, CallState::Done, ""),
+    ] {
+        assert_eq!(cut(step(tool, state, "ok", out)), (out.into(), false));
     }
 }

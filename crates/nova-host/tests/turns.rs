@@ -640,7 +640,7 @@ async fn it_answers_what_a_window_asks() {
         w.say(thing, &format!("say number {n}")).await;
     }
     w.ended(thing, 5).await;
-    w.send(Up::Get { id: 1, get: Get::Older { thing, before: 4, count: 2 } });
+    w.send(Up::Get { id: 1, get: Get::Older { thing, before: 4, count: 2, light: false } });
     w.send(Up::Get { id: 2, get: Get::Agents });
     w.until("two answers", |w| w.got.len() == 2).await;
     assert!(

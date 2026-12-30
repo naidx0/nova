@@ -120,7 +120,7 @@ async fn what_was_before_is_neither_sent_nor_counted_and_the_agent_does_not_know
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::FromNow, "Ada").await;
     assert_eq!(ada.says(thing, "@agent\nsay hello").await, Outcome::Ok);
     ada.until_said("hello").await;
-    ada.up(&Up::Get { id: 7, get: Get::Older { thing, before: 1_000, count: 500 } });
+    ada.up(&Up::Get { id: 7, get: Get::Older { thing, before: 1_000, count: 500, light: false } });
     ada.until("older", |s| matches!(s.heard.last(), Some(Down::Got { id: 7, .. }))).await;
     let Some(Down::Got { got: Ok(Got::Older { items, older }), .. }) = ada.heard.last() else { panic!("no answer") };
     assert!(!older && items.last().is_some_and(|i| i.n == 1));
@@ -301,6 +301,34 @@ async fn a_guest_does_not_read_what_a_command_printed() {
         call.expect("the command").out
     };
     assert_eq!((printed(owner.items()).as_str(), printed(ada.items()).as_str()), ("KEY=for the owner", ""));
+}
+
+#[tokio::test]
+async fn who_asks_for_less_has_the_end_of_what_a_step_said_and_a_guest_still_nothing() {
+    let (house, mut owner) = House::new().await;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    let long = format!("{}the end", "a line of it ".repeat(40));
+    let text = format!("@agent\nran build => {long}\\nlast\nsay done");
+    assert_eq!(ada.says(house.thread, &text).await, Outcome::Ok);
+    ada.until_said("done").await;
+    owner.until_said("done").await;
+    let mut said = vec![];
+    for (guest, light) in [(false, false), (false, true), (true, true)] {
+        let seat = if guest { &mut ada } else { &mut owner };
+        let id = said.len() as u64 + 70;
+        seat.up(&Up::Get { id, get: Get::Older { thing: house.thread, before: 1_000, count: 100, light } });
+        seat.until("older", |s| s.heard.iter().any(|it| matches!(it, Down::Got { id: of, .. } if *of == id))).await;
+        let got = seat.heard.iter().find_map(|it| match it {
+            Down::Got { id: of, got: Ok(Got::Older { items, .. }) } if *of == id => Some(items.clone()),
+            _ => None,
+        });
+        said.push(got.expect("older").into_iter().find_map(|i| match i.body {
+            Body::Call(it) => Some((it.out, it.cut)),
+            _ => None,
+        }));
+    }
+    let of = |out: &str, cut| Some((out.to_owned(), cut));
+    assert_eq!(said, [of(&format!("{long}\nlast"), false), of("last", true), of("", false)]);
 }
 
 #[tokio::test]
@@ -661,7 +689,7 @@ async fn from_now_starts_after_the_private_turn_even_on_a_move() {
         assert!(owner.all().contains("private growth") && owner.all().contains("private call"));
         assert_eq!(owner.says(t, "@agent\nsay public").await, Outcome::Ok);
         reader.until_said("public").await;
-        reader.up(&Up::Get { id: 9, get: Get::Older { thing: t, before: 999, count: 100 } });
+        reader.up(&Up::Get { id: 9, get: Get::Older { thing: t, before: 999, count: 100, light: false } });
         reader.until("history", |s| matches!(s.heard.last(), Some(Down::Got { id: 9, .. }))).await;
         assert!(!reader.all().contains("private"), "old turn visible, move={moving}");
         assert_eq!(reader.items()[0].n, 1);

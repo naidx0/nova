@@ -427,7 +427,7 @@ impl Host {
 }
 
 /// Any question does to learn that everything asked for before it is here: its answer cannot overtake the others.
-const NOTHING: Get = Get::Older { thing: ThingId(Uuid::nil()), before: 0, count: 0 };
+const NOTHING: Get = Get::Older { thing: ThingId(Uuid::nil()), before: 0, count: 0, light: false };
 
 enum Asked {
     Fence,
@@ -881,6 +881,9 @@ impl Desk {
     pub fn finishes_no_words(&mut self) {
         self.unfinished = true;
     }
+
+    /// Over a slow line it asks for what steps said only where somebody opens them.
+    pub fn asks_for_less(&mut self) {}
 
     /// The app starts a new link on this road.
     pub fn link(&mut self, road: &str) {
@@ -3454,7 +3457,7 @@ impl Desk {
         let Some(at) = self.chats.iter().position(ready) else { return false };
         let before = self.chats[at].from();
         self.chats[at].paging = true;
-        self.ask(h, Asked::Older(thing), Get::Older { thing, before, count });
+        self.ask(h, Asked::Older(thing), Get::Older { thing, before, count, light: false });
         true
     }
 

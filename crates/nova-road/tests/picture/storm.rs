@@ -159,6 +159,11 @@ fn round(seed: u64) -> ([usize; 4], BTreeMap<&'static str, usize>) {
         made: [0; 4],
     };
     phone.app.look = false;
+    // Of some the steps come without what they said.
+    phone.app.less = seed.is_multiple_of(2);
+    if phone.app.less {
+        phone.app.desk.asks_for_less();
+    }
     phone.app.settle(&mut computers, &mut rng);
     let mut events = BTreeMap::new();
     // A worker makes no picture as long as the page draws the last one, so some see only every third.

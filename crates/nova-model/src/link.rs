@@ -401,6 +401,10 @@ pub enum Get {
         thing: ThingId,
         before: u64,
         count: u32,
+        /// Of steps that are over only the last lines of what they said: `Call::cut` says where that is so. For who only wants
+        /// to know what was done. An engine from before sends all of it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        light: bool,
     },
     /// Every thread that holds these words, best first.
     Find {

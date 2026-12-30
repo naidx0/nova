@@ -317,7 +317,7 @@ const GETS: usize = 31;
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
     match n {
-        0 => Get::Older { thing, before: luck.to(1_000) as u64 + 1, count: 500 },
+        0 => Get::Older { thing, before: luck.to(1_000) as u64 + 1, count: 500, light: false },
         1 => Get::Find { text: SECRET.into(), count: 100 },
         2 => Get::Agents,
         3 => Get::Use(Use { proof: id.to_string(), id, want: Want::Find { words: SECRET.into() } }),

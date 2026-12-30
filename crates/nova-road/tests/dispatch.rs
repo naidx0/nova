@@ -79,7 +79,7 @@ fn only_one_check_in_flight_and_only_a_new_answer_counts_after_each_wake() {
     let answer = |id| Down::Got { id, got: Ok(Got::Older { items: Vec::new(), older: false }) };
     assert!(phone.ask(0).is_none());
     assert!(!phone.heard(&answer(0)));
-    let Some(Up::Get { id, get: Get::Older { thing, before: 0, count: 0 } }) = phone.ask(1) else {
+    let Some(Up::Get { id, get: Get::Older { thing, before: 0, count: 0, light: false } }) = phone.ask(1) else {
         panic!("missing check on wake")
     };
     assert_eq!(id, 0);
