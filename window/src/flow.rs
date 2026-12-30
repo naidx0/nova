@@ -253,15 +253,19 @@ impl Flow {
         };
         // What it did before this is no pause between two pieces.
         beat.came = clock;
-        // Nothing of a table is seen before its head is whole.
-        if text.starts_with('|') {
-            let lines = text.matches('\n').count();
-            beat.head = (lines < 2).then_some((last.id, 2 - lines.min(2)));
-            return None;
-        }
-        // A sign of Markdown alone is no word.
-        let letter = text.find(char::is_alphanumeric)?;
-        let rest = text.split_off(letter + first(&text[letter..])?);
+        let begins = if text.starts_with('|') {
+            // Nothing of a table is seen before its head is whole.
+            let Some((end, _)) = text.match_indices('\n').nth(1) else {
+                beat.head = Some((last.id, 2 - text.matches('\n').count()));
+                return None;
+            };
+            end + 1
+        } else {
+            // A sign of Markdown alone is no word.
+            let letter = text.find(char::is_alphanumeric)?;
+            letter + first(&text[letter..])?
+        };
+        let rest = text.split_off(begins);
         beat.only = Some(last.id);
         (!rest.is_empty()).then_some((last.id, text.len() as u64, rest))
     }
@@ -954,7 +958,7 @@ mod tests {
         assert_eq!(flow.ways.unwrap().gone.len(), 1);
     }
 
-    /// Nothing of a table can be seen before its first two lines are there.
+    /// Nothing of a table can be seen before the first row under its head is whole (`words::on_its_way`).
     #[test]
     fn the_head_of_a_table_waits_for_nothing() {
         let items = |thing, n, id, text: &str| {
@@ -968,12 +972,14 @@ mod tests {
         assert!(flow.next().is_none(), "what is here of it");
         let now = say(&mut flow, (thing, id), begins.len() as u64, "---|--", 5.4);
         assert_eq!(now.iter().map(text).collect::<String>(), "---|--");
-        let now = say(&mut flow, (thing, id), begins.len() as u64 + 6, "-:|\n| reader | takes a piece |\n", 5.8);
-        assert_eq!(now.iter().map(text).collect::<String>(), "-:|\n");
-        assert_eq!(flow.waits(id), "| reader | takes a piece |\n");
+        let now =
+            say(&mut flow, (thing, id), begins.len() as u64 + 6, "-:|\n| reader | soon |\n| row | sooner |\n", 5.8);
+        assert_eq!(now.iter().map(text).collect::<String>(), "-:|\n| reader | soon |\n");
+        assert_eq!(flow.waits(id), "| row | sooner |\n");
         flow.out();
-        // Of one that comes with its rows only the head is there at once.
-        let (head, rows) = ("| Part | After |\n|---|---|\n", "| reader | soon |\n| row | sooner |\n");
+        // Of one that comes with its rows only the first one is there at once.
+        let (head, rows) =
+            ("| Part | After |\n|---|---|\n| reader | soon |\n", "| row | sooner |\n| window | last |\n");
         let whole = |n, id| items(thing, n, id, &format!("{head}{rows}"));
         let id = ItemId::new();
         let now = flow.take(HERE, vec![whole(3, id)], 5.9);
