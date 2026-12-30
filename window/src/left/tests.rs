@@ -1380,7 +1380,7 @@ fn a_folder_is_opened_from_the_list_with_where_one_worked_last_on_top() {
     assert_eq!(once.len(), all.len(), "none stands twice: {all:?}");
 }
 
-/// The disk is walked while one looks at what was found the last time, and the newest is found last.
+/// The disk is walked while one looks at what was found the last time, and a key was at the list before the newest is found.
 #[test]
 fn what_is_found_later_stands_below_and_the_chosen_folder_stays_chosen() {
     let mut s = Screen::with(|data| {
@@ -1398,11 +1398,12 @@ fn what_is_found_later_stands_below_and_the_chosen_folder_stays_chosen() {
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);
     }
+    opens_a_folder(&mut s);
+    s.key(Key::Down, Modifiers::default());
     std::fs::create_dir_all(s.folder().join("disk/code/late/.git")).unwrap();
     // After a while the disk is walked again.
     s.jump(31.0);
-    opens_a_folder(&mut s);
-    s.key(Key::Down, Modifiers::default());
+    crate::talk::folders::look(&mut s.window.nova, vec![]);
     s.until("the new one", |s| folders(s).len() == 4);
     let all = folders(&s);
     assert_eq!((&all[..2], &*all[2]), (&before[..2], "late"), "no line went away from under the hand");
@@ -1526,6 +1527,61 @@ fn a_path_that_is_not_there_offers_no_project_from_elsewhere() {
     s.until("the disk answers", |s| s.says(".folders-all") == "This folder is not there.");
     assert_eq!(folders(&s).len(), 1, "{:?}", folders(&s));
     assert_eq!(s.window.nova.desk.tabs().len(), tabs);
+}
+
+/// The folders come later than the words, and the hand is already on Enter.
+#[test]
+fn what_is_lit_by_itself_stays_lit_while_the_list_settles_until_a_hand_is_on_it() {
+    let mut s = Screen::with(|data| std::fs::create_dir_all(data.join("disk/code/early/.git")).unwrap());
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    opens_a_folder(&mut s);
+    s.until("the first one", |s| folders(s).len() == 2);
+    // Each is newer than the one before it, and the disk is walked again while one looks.
+    let comes = |s: &mut Screen, name: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::create_dir_all(s.folder().join("disk/code").join(name).join(".git")).unwrap();
+        s.jump(31.0);
+        crate::talk::folders::look(&mut s.window.nova, vec![]);
+        s.until("the new one", |s| folders(s).iter().any(|it| it == name));
+    };
+    comes(&mut s, "newer");
+    assert_eq!(folders(&s)[..2], ["newer", "early"], "nobody touched it, so it stands in its order");
+    assert_eq!(s.says(".folder-row.on .folder-name"), "early");
+    let first = s.all(".sheet:not(.bye) .folder-one")[0];
+    s.over(first);
+    comes(&mut s, "newest");
+    assert_eq!(folders(&s)[..3], ["newer", "early", "newest"], "the pointer is on it");
+    assert_eq!(s.says(".folder-row.on .folder-name"), "early");
+    s.key(Key::Enter, Modifiers::default());
+    s.run(200.0);
+    let here = s.window.nova.here().unwrap();
+    assert_eq!(s.window.nova.desk.paper(here).project, Some("early"));
+}
+
+#[test]
+fn when_the_first_line_goes_enter_opens_no_other_in_its_place() {
+    let mut s = Screen::with(|data| {
+        ["one", "two"].iter().for_each(|it| std::fs::create_dir_all(data.join("disk").join(it)).unwrap());
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let disk = s.folder().join("disk");
+    let [one, _] = ["one", "two"].map(|it| crate::talk::projects::of(&mut s.window.nova, &disk.join(it)));
+    super::begin_in(&mut s.window.nova, one);
+    s.run(200.0);
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello"));
+    opens_a_folder(&mut s);
+    s.until("both", |s| folders(s).len() == 3);
+    assert_eq!(s.says(".folder-row.on .folder-name"), "one");
+    let tabs = s.window.nova.desk.tabs().len();
+    s.window.nova.act(|d| d.close_project(one, true));
+    s.until("it is gone", |s| folders(s)[0] == "two");
+    assert!(s.all(".folder-row.on").is_empty());
+    s.key(Key::Enter, Modifiers::default());
+    s.run(200.0);
+    assert_eq!((s.window.nova.desk.tabs().len(), s.all(".sheet:not(.bye) .folders").len()), (tabs, 1));
+    s.key(Key::Down, Modifiers::default());
+    assert_eq!(s.says(".folder-row.on .folder-name"), "two");
 }
 
 /// The same with Cmd+T first: the new tab knows where one stood when it was opened.

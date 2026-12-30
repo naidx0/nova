@@ -685,6 +685,63 @@ mod finder_tests {
         s.until("the disk answers", |s| s.says(".models-none") == "This folder is not there.");
     }
 
+    /// The hand is on Enter while the first walk through the disk goes on.
+    #[test]
+    fn finder_opens_by_enter_only_what_a_picture_lit() {
+        let mut s = Screen::new();
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        s.press("#new-project");
+        s.until("the disk was walked", |s| s.window.nova.see::<Folders>().done.is_some());
+        s.window.nova.my::<Folders>().walks = true;
+        s.types("invoices");
+        assert_eq!(s.says(".models-none"), "Looking.");
+        assert!(s.all(".folder-row.on").is_empty(), "only the way of the system stands there, and nobody chose it");
+        let enter = |s: &mut Screen| {
+            let (key, mods) = (Key::Enter, Modifiers::default());
+            s.does(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
+            s.does(InputEvent::KeyUp { key, mods, physical: Default::default() });
+        };
+        // It comes, and no picture was drawn since.
+        let invoices = s.folder().join("invoices");
+        std::fs::create_dir(&invoices).unwrap();
+        let invoices = invoices.display().to_string();
+        let found = [vec![invoices], vec![]].map(|all| Files::of(String::new(), all));
+        *s.window.nova.my::<Folders>() = Folders { found, walks: true, ..Folders::default() };
+        enter(&mut s);
+        assert_eq!(s.says(".folder-row.on .folder-name"), "invoices", "now one sees it");
+        assert!(s.window.nova.take_dialogs().is_empty());
+        enter(&mut s);
+        s.until("the folder", |s| {
+            s.window.nova.here().is_some_and(|id| s.window.nova.desk.paper(id).project == Some("invoices"))
+        });
+    }
+
+    #[test]
+    fn finder_keeps_to_its_eight_and_the_newest_is_first_until_a_key_is_at_the_list() {
+        let mut s = Screen::with(|data| std::fs::create_dir_all(data.join("disk/a/.git")).unwrap());
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        crate::left::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
+        s.run(200.0);
+        s.choose("Open a folder");
+        s.until("the disk was walked", |s| s.window.nova.see::<Folders>().done.is_some());
+        let comes = |s: &mut Screen, names: &[&str]| {
+            let all = names.iter().map(|it| s.folder().join("disk").join(it).display().to_string()).collect();
+            let found = [all, vec![]].map(|all| Files::of(String::new(), all));
+            *s.window.nova.my::<Folders>() = Folders { found, walks: true, ..Folders::default() };
+            s.run(64.0);
+            (s.each(".sheet:not(.bye) .folders-all .folder-name"), s.says(".folder-row.on .folder-name"))
+        };
+        let first = ["a", "b", "c", "d", "e", "f", "g", "h"];
+        let then = ["z", "y", "x", "w", "v", "u", "t", "s", "a", "b"];
+        assert_eq!(comes(&mut s, &first), (first.map(String::from).to_vec(), "a".into()));
+        // What is lit is among them, whatever came before it.
+        let (all, lit) = comes(&mut s, &then);
+        assert_eq!((all.concat(), &*lit), ("zyxwvuta".to_owned(), "a"));
+        s.key(Key::Up, Modifiers::default());
+        let (all, lit) = comes(&mut s, &["new", "z", "y", "a"]);
+        assert_eq!((all.concat(), &*lit), ("zyxwvuta".to_owned(), "t"));
+    }
+
     #[test]
     fn finder_in_the_list_shows_recent_repositories_and_opens_a_folder_by_key() {
         let mut s = Screen::with(|data| {

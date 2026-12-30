@@ -481,6 +481,8 @@ fn a_folder_is_there_at_once_or_after_a_word_of_its_name() {
     s.press("[id^=project-]");
     s.types("nothing is called so");
     assert_eq!(rows(&s).len(), 1);
+    // While the disk is walked it may still come, and nothing is lit.
+    s.until("the disk was walked", |s| !s.all(".folder-row.on").is_empty());
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
     let (_, then) = s.window.nova.take_dialogs().pop().expect("the window of the system");
