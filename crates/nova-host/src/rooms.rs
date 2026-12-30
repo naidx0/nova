@@ -1079,3 +1079,35 @@ pub fn about(room: &Room) -> String {
 pub fn steers(w: &Write, thing: ThingId, said: &Said, table_then: Option<u64>) -> Result<bool> {
     Ok(!matches!(said.by, Who::Person(_)) || table(w, thing)? == table_then)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever puts a talk into a room gives away no name of another computer and no folder there, as a guest reads it.
+    #[test]
+    fn a_talk_that_is_put_into_a_room_does_not_say_on_which_computer_a_helper_worked() -> Result<()> {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        let (thing, space) = (ThingId::new(), WorkspaceId::new());
+        let text = "1a2b3c \"Builder\" is done:\n\nBoth\nThese files lie on Attic, in /home/me";
+        let (told, _) = store.write(Keep::Soon, |w| {
+            let said = Said {
+                by: Who::Agent(thing),
+                text: text.into(),
+                files: vec![],
+                pick: None,
+                sent: Sent::Taken,
+                answers: vec![],
+                left_out: false,
+                chosen: vec![],
+            };
+            w.put_workspace(nova_model::Workspace::new(space, "Work".into(), None, w.now))?;
+            w.put_thing(Thing::new(thing, space, Kind::Thread { pick: None }, "Work".into(), w.now))?;
+            w.add(thing, ItemId::new(), None, Body::Said(said))?;
+            talk(w, thing)
+        })?;
+        assert_eq!(told, "**Another agent**\n\nAnother agent is done:\n\nBoth");
+        Ok(())
+    }
+}
