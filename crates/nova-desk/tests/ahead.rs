@@ -1,0 +1,113 @@
+//! The window comes up and its session stands there. So what is in sight is asked for when the window calls its engine, and
+//! not when the engine has greeted: the thread that draws hears of that only with its first picture, and the answer would
+//! come after it.
+#![allow(clippy::unwrap_used)]
+
+use crate::world::*;
+use nova_desk::*;
+use nova_model::*;
+
+/// Shop was in front when the window closed, and the one behind it was not.
+fn closed(mut app: App) -> (App, Vec<Engine>, ThingId) {
+    let mut pc = vec![Engine::new("PC", 7)];
+    pc[0].calm = true;
+    let space = pc[0].space("Work");
+    let [shop, _] = ["Shop", "Taxes"].map(|name| {
+        let id = pc[0].thread(space, name);
+        pc[0].add(id, Body::Words { text: format!("{name} is open"), done: true });
+        id
+    });
+    app.settle(&mut pc, &mut Rng(7));
+    app.desk.go(View::Thing(shop));
+    app.settle(&mut pc, &mut Rng(7));
+    app.close_and_open(&mut pc);
+    app.ups.clear();
+    (app, pc, shop)
+}
+
+fn opened(app: &App) -> Vec<ThingId> {
+    app.ups.iter().filter_map(|up| if let Up::Open { thing, .. } = up { Some(*thing) } else { None }).collect()
+}
+
+fn agents(app: &App) -> usize {
+    app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Agents, .. })).count()
+}
+
+fn says(app: &App, thing: ThingId) -> String {
+    (0..app.desk.rows(thing)).map(|at| format!("{:?}", app.desk.row(thing, at).unwrap().is)).collect()
+}
+
+#[test]
+fn what_is_in_sight_is_asked_for_before_the_engine_greets_and_only_once() {
+    let (mut app, mut pc, shop) = closed(App::here(1, 7));
+    app.act(&mut pc);
+    assert_eq!((opened(&app), agents(&app)), (vec![shop], 1), "nobody has greeted yet");
+    app.settle(&mut pc, &mut Rng(7));
+    assert_eq!((opened(&app), agents(&app)), (vec![shop], 1), "and not again after it");
+    assert!(says(&app, shop).contains("Shop is open"));
+}
+
+/// It could be off for days, and until then its session would stand there as if the words were on their way.
+#[test]
+fn another_computer_is_asked_when_it_is_there() {
+    let (mut app, mut pc, shop) = closed(App::new(1, 7));
+    app.act(&mut pc);
+    assert_eq!((opened(&app), agents(&app)), (vec![], 0));
+    app.settle(&mut pc, &mut Rng(7));
+    assert_eq!((opened(&app), agents(&app)), (vec![shop], 1));
+}
+
+/// The folder was put back, or is a new one.
+#[test]
+fn another_engine_in_the_folder_is_met_as_one_that_nobody_knows() {
+    let (mut app, _, shop) = closed(App::here(1, 7));
+    let mut other = vec![Engine::new("Other", 8)];
+    other[0].calm = true;
+    let space = other[0].space("Else");
+    let fresh = other[0].thread(space, "Fresh");
+    other[0].add(fresh, Body::Words { text: "Fresh is open".into(), done: true });
+    app.act(&mut other);
+    app.settle(&mut other, &mut Rng(7));
+    assert!(!says(&app, shop).contains("Shop is open"));
+    app.desk.go(View::Thing(fresh));
+    app.settle(&mut other, &mut Rng(7));
+    assert!(says(&app, fresh).contains("Fresh is open"));
+    assert!(agents(&app) >= 1, "it is asked for its own agents");
+}
+
+/// The first picture shows what the engine has now, and nothing that this window saw last. So nothing is answered twice.
+#[test]
+fn a_question_that_was_answered_meanwhile_stands_there_answered() {
+    let (mut app, mut pc, shop) = closed(App::here(1, 7));
+    let id = AskId(pc[0].id());
+    let ask = |state| Ask {
+        id,
+        kind: AskKind::Choice { options: vec![], many: false, free: true },
+        text: "Delete it?".into(),
+        why: String::new(),
+        window: None,
+        needs: None,
+        would: None,
+        helper: None,
+        wants: Wants::Word,
+        state,
+    };
+    let mut item = pc[0].item(shop, None, Body::Ask(ask(AskState::Open)));
+    item.id = ItemId(id.0);
+    pc[0].write(vec![], vec![item]);
+    app.settle(&mut pc, &mut Rng(7));
+    assert!(says(&app, shop).contains("open: true"), "{}", says(&app, shop));
+    app.close_and_open(&mut pc);
+    let mut item = pc[0].file.items[&shop].last().unwrap().clone();
+    item.body = Body::Ask(ask(AskState::Answered(Answer::Words("No".into()))));
+    pc[0].write(vec![], vec![item]);
+    // Each time before anything is drawn.
+    for _ in 0..1000 {
+        app.act(&mut pc);
+        assert!(!says(&app, shop).contains("open: true"), "{}", says(&app, shop));
+        if !app.step(&mut pc, 0, &mut Rng(7)) {
+            break;
+        }
+    }
+    assert!(says(&app, shop).contains("open: false"), "{}", says(&app, shop));
+}
