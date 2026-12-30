@@ -2,7 +2,11 @@
 //! of a talk, by which number it stands: as long as that is the same it looks the same. What more than its own row can change
 //! has none, and is made anew each time.
 
-use crate::{Desk, RowId, View, places::Tab};
+use crate::{
+    Desk, RowId, View,
+    chat::{Chat, Slot},
+    places::Tab,
+};
 use nova_model::{HostId, Mark, ThingId, computer};
 use std::collections::HashSet;
 
@@ -24,8 +28,15 @@ pub struct Order {
     settled: Vec<ThingId>,
 }
 
-/// A row of a talk: whose it is, the talk as it was opened this time, its number there, and how deep it stands.
-pub type RowStands = (RowId, (u32, u32, u8));
+/// A row of a talk: whose it is, and by which number it stands, if it has one: the talk as it was opened this time, its number
+/// there, and how deep it stands.
+pub type RowStands = (RowId, Option<(u32, u32, u8)>);
+
+impl Chat {
+    pub(crate) fn stands(&self, slot: &Slot) -> RowStands {
+        (slot.id, Some((self.born, slot.version, slot.inside)))
+    }
+}
 
 impl Desk {
     fn common(&self) -> Common {
@@ -74,10 +85,9 @@ impl Desk {
     }
 
     /// The numbers of the rows of this talk, in order.
-    pub fn row_stands(&self, thing: ThingId) -> impl ExactSizeIterator<Item = RowStands> {
+    pub fn row_stands(&self, thing: ThingId) -> impl Iterator<Item = RowStands> {
         let chat = self.chat(thing);
-        let born = chat.map_or(0, |it| it.born);
         let rows = chat.map_or(&[][..], |it| it.rows());
-        rows.iter().map(move |it| (it.id, (born, it.version, it.inside)))
+        rows.iter().filter_map(move |it| Some(chat?.stands(it)))
     }
 }

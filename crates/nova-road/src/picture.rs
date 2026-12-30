@@ -131,12 +131,12 @@ impl Pictures {
         }
         let mut all = vec![];
         for (at, (id, stands)) in desk.row_stands(thread).enumerate() {
-            if let Some(it) = was.remove(&id).filter(|it| it.0 == stands) {
+            if let Some(it) = was.remove(&id).filter(|it| Some(it.0) == stands) {
                 all.push(it.1.clone());
                 self.rows.insert(id, it);
             } else if let Some((row, stays)) = talk::row(desk, thread, allowed, at) {
                 let row = Rc::new(row);
-                if stays {
+                if let Some(stands) = stands.filter(|_| stays) {
                     self.rows.insert(id, (stands, row.clone()));
                 }
                 all.push(row);
