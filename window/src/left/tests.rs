@@ -1012,29 +1012,41 @@ fn check_surround(mode: &str, frame: u8) {
                 if !rim.iter().all(|v| (23..=30).contains(v)) {
                     let (wide, a, b) = (image.width as usize, a as usize, b as usize);
                     let at = |image: &stencil_ui::gfx::Image| image.pixels[b * wide + a].rgb().0[0];
-                    let left: Vec<_> = (56..802).step_by(20).map(|y| image.pixels[y * wide + 272].rgb().0[0]).collect();
-                    println!("PROBE left edge {left:?}");
                     println!("PROBE the same again {}", at(&s.image()));
-                    let gpu = crate::tests::gpu();
-                    let mut other = stencil_ui::gfx::Renderer::new(&gpu);
-                    println!("PROBE another renderer {}", at(&crate::tests::drawn(&mut s.window.ui, &gpu, &mut other)));
-                    let mut near = s.all(".pane, .pane *");
-                    near.extend(s.all(".foot, .foot *, #panes"));
-                    for it in near {
-                        if s.window.ui.node(it).is_text() {
-                            continue;
+                    let html = |s: &mut Screen| {
+                        fn say(doc: &mut stencil_ui::Document, it: stencil_ui::NodeId, deep: usize) {
+                            if doc.node(it).is_text() || deep > 9 {
+                                return;
+                            }
+                            let r = doc.rect(it).raw();
+                            let is = |name| doc.attr(it, name).and_then(|it| it.text()).map(|it| it.into_owned());
+                            println!("PROBE tree {}{it:?} .{:?} style {:?} {} {} {} {}", " ".repeat(deep), is("class"), is("style"), r.x, r.y, r.w, r.h);
+                            for it in doc.children(it).to_vec() {
+                                say(doc, it, deep + 1);
+                            }
                         }
-                        let r = s.window.ui.rect(it).raw();
-                        let class = s.window.ui.attr(it, "class").and_then(|it| it.text()).map(|it| it.into_owned());
-                        s.window.ui.set_style(it, "visibility:hidden");
-                        let grey = at(&s.image());
-                        s.window.ui.set_style(it, "opacity:.99");
-                        let part = at(&s.image());
-                        s.window.ui.set_style(it, "");
-                        if grey != 17 || part != 17 || r.y + r.h > 790.0 {
-                            println!("PROBE without {class:?} {r:?}: {grey}, by itself {part}");
+                        let panes = s.one("#panes");
+                        say(&mut s.window.ui, panes, 0);
+                    };
+                    html(&mut s);
+                    let order = |s: &mut Screen, when: &str| {
+                        s.image();
+                        let (scene, _) = s.window.ui.last_frame();
+                        let mut all = vec![];
+                        scene.probe(0, &mut all);
+                        for (i, what) in all.iter().enumerate() {
+                            println!("PROBE order {when} {i} {what}");
                         }
-                    }
+                    };
+                    order(&mut s, "before");
+                    s.window.ui.mark_repaint(pane);
+                    println!("PROBE painted again {}", at(&s.image()));
+                    order(&mut s, "painted");
+                    s.window.ui.set_style(pane, "opacity:.99");
+                    s.image();
+                    s.window.ui.set_style(pane, "");
+                    println!("PROBE after another style {}", at(&s.image()));
+                    order(&mut s, "after");
                 }
                 assert!(rim.iter().all(|v| (23..=30).contains(v)), "{name} rim at {a}, {b}: {rim:?}");
             }

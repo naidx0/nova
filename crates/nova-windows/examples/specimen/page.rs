@@ -75,6 +75,70 @@ unsafe fn opens(it: HWND, folder: std::path::PathBuf, tries: &'static [&'static 
     }
 }
 
+/// PROBE: on which desktop the browser stands, and how high it does.
+fn looks() {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::*;
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    use windows::Win32::System::StationsAndDesktops::*;
+    use windows::Win32::System::Threading::*;
+    // SAFETY: only looks, each value has the size that its call asks for.
+    unsafe fn high(pid: u32) -> Option<u32> {
+        unsafe {
+            let it = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut token = HANDLE::default();
+            OpenProcessToken(it, TOKEN_QUERY, &mut token).ok()?;
+            let (mut room, mut long) = ([0u64; 16], 0);
+            GetTokenInformation(token, TokenIntegrityLevel, Some(room.as_mut_ptr().cast()), 128, &mut long).ok()?;
+            let sid = (*room.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+            let level = *GetSidSubAuthority(sid, u32::from(*GetSidSubAuthorityCount(sid)) - 1);
+            let _ = (CloseHandle(token), CloseHandle(it));
+            Some(level)
+        }
+    }
+    // SAFETY: as above.
+    unsafe fn place(thread: u32) -> String {
+        unsafe {
+            let Ok(desk) = GetThreadDesktop(thread) else { return "none".into() };
+            let mut name = [0u16; 100];
+            let said = GetUserObjectInformationW(HANDLE(desk.0), UOI_NAME, Some(name.as_mut_ptr().cast()), 200, None);
+            format!("{said:?} {}", String::from_utf16_lossy(&name).trim_end_matches(char::from(0)))
+        }
+    }
+    std::thread::spawn(|| {
+        let mut seen = std::collections::HashSet::new();
+        let from = std::time::Instant::now();
+        // SAFETY: as above.
+        unsafe {
+            eprintln!("PROBE own {:x?} on {}", high(std::process::id()), place(GetCurrentThreadId()));
+            while from.elapsed().as_secs() < 8 {
+                let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS | TH32CS_SNAPTHREAD, 0) else { return };
+                let mut it = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                let mut more = Process32FirstW(all, &mut it).is_ok();
+                while more {
+                    let name = String::from_utf16_lossy(&it.szExeFile);
+                    if name.starts_with("msedgewebview2") && seen.insert(it.th32ProcessID) {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        let mut on = std::collections::BTreeSet::new();
+                        let mut thread = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+                        let mut next = Thread32First(all, &mut thread).is_ok();
+                        while next {
+                            if thread.th32OwnerProcessID == it.th32ProcessID {
+                                on.insert(place(thread.th32ThreadID));
+                            }
+                            next = Thread32Next(all, &mut thread).is_ok();
+                        }
+                        eprintln!("PROBE browser {} of {} (own {}) level {:x?} on {on:?}", it.th32ProcessID, it.th32ParentProcessID, std::process::id(), high(it.th32ProcessID));
+                    }
+                    more = Process32NextW(all, &mut it).is_ok();
+                }
+                let _ = CloseHandle(all);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    });
+}
+
 pub fn run(how: How) {
     let class = HSTRING::from("nova-specimen-page");
     // SAFETY: one thread makes, uses and drops everything here.
@@ -88,6 +152,7 @@ pub fn run(how: How) {
         let it = window(&how, &class, WS_OVERLAPPEDWINDOW, None);
         let _ = ShowWindow(it, SW_SHOWNOACTIVATE);
         eprintln!("PROBE elevated {}", windows::Win32::UI::Shell::IsUserAnAdmin().as_bool());
+        looks();
         let keep: Rc<RefCell<Option<ICoreWebView2Controller>>> = Rc::default();
         opens(it, how.log.clone(), &["", "--do-not-de-elevate", ""], keep.clone());
         turn(it);
