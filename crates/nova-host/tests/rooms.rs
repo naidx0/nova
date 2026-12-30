@@ -710,6 +710,68 @@ async fn who_was_chosen_is_called_whatever_their_name_is() {
     assert_eq!(asked(&house), 1);
 }
 
+/// A number that is not in this room, or that this guest may not see, is no choice: the words count as typed, and the
+/// answer is the same for both.
+#[tokio::test]
+async fn a_choice_that_the_room_does_not_have_counts_as_typed() {
+    let (house, mut owner) = House::with(&["other"]).await;
+    let thing = house.thread;
+    let mut put = vec![];
+    let mut shares = async |owner: &mut Seat| {
+        let path = house.work.path().join("pretend");
+        std::fs::write(&path, "words").unwrap();
+        let (id, what) = (ItemId::new(), Share::File { path: path.display().to_string() });
+        owner.does(Act::Room(DoRoom::Share { thing, id, what })).await;
+        put.push(id);
+    };
+    house.guest(&mut owner, May::Read, See::All, "Ada").await;
+    shares(&mut owner).await;
+    let (_, mut ben) = house.guest(&mut owner, May::Ask, See::FromNow, "Ben").await;
+    shares(&mut owner).await;
+    let [before, now] = put[..] else { panic!("{put:?}") };
+    let strange = [
+        Called::Shared(before),
+        Called::Shared(ItemId::new()),
+        Called::Person(PersonId::new()),
+        Called::Agent("nobody".into()),
+    ];
+    for (n, is) in strange.into_iter().enumerate() {
+        assert_eq!(ben.act(chooses(thing, &format!("@pretend\nsay strange {n}"), "pretend", is)).await, Outcome::Ok);
+        ben.until_said(&format!("strange {n}")).await;
+        ben.until_over().await;
+        assert_eq!(asked(&house), n + 1, "{}", house.log());
+    }
+    // The one that came after them is what they chose, so no agent works.
+    assert_eq!(ben.act(chooses(thing, "@pretend\nsay seen", "pretend", Called::Shared(now))).await, Outcome::Ok);
+    // The owner sees all of it.
+    assert_eq!(owner.act(chooses(thing, "@pretend\nsay seen", "pretend", Called::Shared(before))).await, Outcome::Ok);
+    assert_eq!(asked(&house), 4, "{}", house.log());
+}
+
+#[tokio::test]
+async fn a_chosen_agent_gives_a_guest_no_more_than_their_right() {
+    let (house, mut owner) = House::with(&["other"]).await;
+    let thing = house.thread;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    let (_, mut ben) = house.guest(&mut owner, May::Write, See::All, "Ben").await;
+    let agent = |name: &str| Called::Agent(name.into());
+    for name in ["pretend", "other", "Pretend", "pretend@2"] {
+        let is = agent(name);
+        let no = ben.act(chooses(thing, "@pretend\nsay no", "pretend", is)).await;
+        assert!(matches!(no, Outcome::No(_)), "{name}: {no:?}");
+    }
+    // One that its owner never asked here is not theirs to bring, whatever the words beside it say.
+    let typed = ada.says(thing, "@other\nsay no").await;
+    assert!(matches!(&typed, Outcome::No(no) if no.words == "other is not in this room."), "{typed:?}");
+    for word in ["other", "pretend"] {
+        assert_eq!(ada.act(chooses(thing, &format!("@{word}\nsay no"), word, agent("other"))).await, typed);
+    }
+    assert_eq!(asked(&house), 0, "{}", house.log());
+    assert_eq!(ada.act(chooses(thing, "@pretend\nsay yes", "pretend", agent("pretend"))).await, Outcome::Ok);
+    ada.until_said("yes").await;
+    assert_eq!(asked(&house), 1);
+}
+
 #[tokio::test]
 async fn typed_words_call_the_agent_first_and_then_a_whole_name() {
     let (house, mut owner) = House::with(&["other", "codex"]).await;
