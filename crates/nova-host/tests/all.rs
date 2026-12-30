@@ -43,6 +43,7 @@ mod outside;
 mod own;
 mod plans;
 mod plans_storm;
+mod ran;
 mod reads;
 mod remote;
 mod rooms;

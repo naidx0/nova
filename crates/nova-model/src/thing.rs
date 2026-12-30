@@ -182,6 +182,10 @@ pub struct Thing {
     /// `kind`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_it: Option<Pick>,
+    /// Where and as whom its turns really ran, the first one first. Its engine writes it when a turn begins, and only what is
+    /// another than before. An engine from before 0.0.11 does not say it, and then nobody knows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ran: Vec<Ran>,
     /// When the person last said something to its agent themselves. No helper, routine or goal is that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoke: Option<Ms>,
@@ -236,6 +240,24 @@ pub struct Thing {
     /// The messages in it that nobody has read, as the person put them, and the one that is being changed.
     #[serde(default, skip_serializing_if = "Waiting::is_empty")]
     pub waiting: Waiting,
+}
+
+/// So many of them a row keeps.
+pub const RAN: usize = 20;
+
+/// The computer, the agent and the folder of its turns from this time on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ran {
+    pub at: Ms,
+    /// The computer whose engine started the program.
+    pub host: Host,
+    /// What it was started with.
+    pub pick: Pick,
+    /// The model that answered, by its program's own name, once that has said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub folder: String,
 }
 
 /// Which browser an agent uses.
@@ -337,6 +359,7 @@ impl Thing {
             answers: None,
             account: None,
             at_it: None,
+            ran: vec![],
             spoke: None,
             background: None,
             allowed: false,
