@@ -17,6 +17,7 @@ it can go to a newer kit, or to them.
   (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other.
 - What lies over a window changes together with a picture of it (`gpu/d3d11/beside.rs`, on Windows).
 - What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
+- The textures for letters grow with them on Direct3D 11 too, where they had their full size from the first letter on (`Sheet::new` in `atlas.rs`).
 
 Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with
 `Test: windows:kit:test(name)`; without that feature the nodes of others are

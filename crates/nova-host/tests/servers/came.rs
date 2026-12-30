@@ -535,6 +535,31 @@ async fn who_presses_try_again_has_it_read_at_once() {
     w.until("it is well again", |w| went(w) == Some(Went::Well)).await;
 }
 
+/// After a look that failed Nova tries the service again by itself. Its row went from "did not load" to "Loading" and back,
+/// though nobody had pressed and nothing had answered.
+#[tokio::test]
+async fn what_went_wrong_stands_while_nova_tries_again_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let linear = Service::linear(&[issue(12, 10)], &json!([])).await;
+    linear.shop.behave("only-listed\nslow-call\nrefuses-calls");
+    let id = linear.add(&mut w, at).await;
+    let went = |w: &Window| w.servers[&id].brings.first().map(|it| it.went.clone());
+    w.until("it says no", |w| went(w) == Some(Went::Refused)).await;
+    let calls = || linear.shop.times("call list_issues");
+    let before = calls();
+    w.until("it tries by itself", |w| w.servers[&id].works == Works::Trying).await;
+    w.until("two more answers", |w| {
+        assert_eq!(went(w), Some(Went::Refused), "what stood there stands until something answers");
+        calls() > before + 2
+    })
+    .await;
+    linear.shop.behave("only-listed");
+    w.until("it is well again", |w| went(w) == Some(Went::Well)).await;
+}
+
 /// A tool that was gone, and nothing to ask it for since it is back.
 #[tokio::test]
 async fn what_went_wrong_before_is_not_said_after_a_good_look() {

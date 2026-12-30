@@ -589,7 +589,9 @@
 .fresh .dock-in.no-agent::before { display: none; }
 .fresh .dock::after { bottom: 0; height: 28px; margin-top: -28px; background: linear-gradient(to bottom, transparent, var(--page)); }
 .now-ready { min-height: 32px; color: var(--words); }
-.now-ready > span { display: block; animation: appears var(--changes) var(--lands); }
+/* What was known all along stands there at once. Only what comes later fades in. */
+.now-ready > span { display: block; transition: opacity var(--changes) var(--lands); }
+.now-ready > .comes { opacity: 0; }
 .minute .fresh-asks, .fresh .now-ready { margin-bottom: 22px; font: var(--hello); letter-spacing: -0.015em; text-align: center; }
 .project-more { margin-right: 4px; opacity: 0; }
 .folder-row:hover .project-more, .folder-row.on .project-more, .project-more:focus-visible { opacity: 1; }

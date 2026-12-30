@@ -925,6 +925,72 @@ fn this_may_happen_before_the_first_picture_and_no_more() {
     assert_eq!(asked, [""; 0], "asked of the engine");
 }
 
+/// Who can answer was known when the window closed. It stands in the first picture of the next one, whole, and does not fade
+/// in as what is new does.
+#[test]
+fn the_first_picture_has_the_agents_of_the_last_time() {
+    let mut s = Screen::new();
+    s.until("who answers", |s| s.text().contains("Pretend is ready"));
+    let Screen { window, data, .. } = s;
+    drop(window);
+    let mut s = Screen { window: open(&data, false, 1), now: 0.0, data, pictures: FrameState::default(), draws: None };
+    s.frame();
+    assert_eq!(s.says(".now-ready"), "Pretend is ready");
+    assert!(s.says(".box").contains("fine"), "and its model: {}", s.says(".box"));
+    let title = |s: &mut Screen| {
+        let scale = s.window.ui.scale;
+        let [x, y, w, h] = s.rect(s.one(".now-ready")).map(|it| (it * scale) as usize);
+        let all = s.image();
+        let line = |y: usize| all.pixels[y * all.width as usize..][x..x + w].to_vec();
+        (y..y + h).flat_map(line).collect::<Vec<_>>()
+    };
+    let first = title(&mut s);
+    s.run(1500.0);
+    assert!(title(&mut s) == first, "it still comes in the first picture");
+}
+
+/// The window opens and what one left stands there with its words. Its engine is asked while the window is still being made: whoever
+/// asks with the first picture has the answer in the second.
+#[test]
+fn the_first_picture_has_the_words_of_the_session_and_nothing_moves_after_it() {
+    let mut s = Screen::new();
+    let lines: Vec<_> = (0..90).map(|n| format!("say Line {n}.")).collect();
+    s.does(InputEvent::Text(lines.join("\n")));
+    s.key(Key::Enter, Modifiers::default());
+    s.until("the last line", |s| s.says(".answer").contains("Line 89."));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    s.run(500.0);
+    let thing = s.window.nova.desk.front().thing().unwrap();
+    let data = s.data.clone();
+    drop(s);
+    let mut window = open(&data, false, 1);
+    let opens = window
+        .nova
+        .asked
+        .iter()
+        .filter(|up| matches!(up, nova_model::Up::Open { thing: it, .. } if *it == thing))
+        .count();
+    assert_eq!(opens, 1, "asked while nothing is drawn yet: {:?}", window.nova.asked);
+    let until = Instant::now() + Duration::from_secs(20);
+    while window.nova.desk.rows(thing) == 0 {
+        assert!(Instant::now() < until, "the engine never answered");
+        std::thread::sleep(Duration::from_millis(5));
+        window.nova.listen();
+    }
+    let mut s = Screen { window, now: 0.0, data, pictures: FrameState::default(), draws: None };
+    let stands = |s: &mut Screen| {
+        let all = s.all(".talk-row");
+        all.into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it))).collect::<Vec<_>>()
+    };
+    s.frame();
+    let first = stands(&mut s);
+    assert!(first.iter().any(|(words, _)| words.contains("Line 89.")), "in the first picture: {}", s.text());
+    s.run(1500.0);
+    assert_eq!(stands(&mut s), first, "nothing fills in and nothing moves");
+    let opens = s.window.nova.asked.iter().filter(|up| matches!(up, nova_model::Up::Open { .. })).count();
+    assert_eq!(opens, 1, "and it was asked once");
+}
+
 /// It waits for what these threads make, and beside a busy build those for what has time get no turn.
 #[cfg(target_os = "macos")]
 #[test]
@@ -3601,6 +3667,18 @@ fn a_hint_grows_with_everything() {
     };
     let [one, two] = [hint(100), hint(200)];
     assert!(one[1] > 15.0 && (0..2).all(|n| (two[n] / one[n] - 2.0).abs() < 0.05), "{one:?} and {two:?}");
+}
+
+/// Its letters lie in a texture of the graphics card. On Windows that had its full size from the first letter on: 21 MB, two
+/// thirds of all that a small window holds there.
+#[test]
+fn the_letters_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
+    let mut s = Screen::new();
+    s.say("say **The till** was read `twice` today 🙂 and *closed* at six.");
+    s.until("its words", |s| s.says(".answer").contains("at six."));
+    s.draw();
+    let holds = s.draws.as_ref().unwrap().1.memory(0).glyphs;
+    assert!(holds > 4 + 1 && holds < 6 << 20, "{holds} bytes for a few lines");
 }
 
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.

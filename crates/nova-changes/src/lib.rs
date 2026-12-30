@@ -27,7 +27,6 @@ pub use repo::LARGE;
 use git::no;
 use nova_model::{ItemId, Ms, NO_GIT, NoCode, RunId, ThingId, Wrote, changes::Pull, files};
 use repo::{Moment, Repo, now};
-use see::Shown;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -35,13 +34,16 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::Duration,
 };
 
 /// Jobs and steps back that are remembered for one folder.
 const JOBS: usize = 100;
 const BACK: usize = 200;
-/// Looks that stay in memory: what a window reads line by line.
+/// Looks of one folder that are known by their name: what a window reads line by line.
 const LOOKS: usize = 6;
+/// So many bytes of them stay in memory beside the last one, of all folders together. One of a new lock file has millions.
+const HOLDS: usize = 8 << 20;
 /// So many files that a command wrote are told at the end of a turn. More than that nobody reads there.
 const WROTE: usize = 500;
 
@@ -73,6 +75,7 @@ pub struct Shelf {
     books: Mutex<HashMap<PathBuf, Arc<Book>>>,
     /// Git looks at these for the first time. Whoever wants another folder does not wait for it.
     opening: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    looks: Arc<see::Looks>,
     /// Whether git here can bring back what changed in a copy.
     merges: OnceLock<bool>,
 }
@@ -85,6 +88,7 @@ impl Shelf {
             tools: Box::new(tools),
             books: Mutex::default(),
             opening: Mutex::default(),
+            looks: Arc::default(),
             merges: OnceLock::new(),
         }
     }
@@ -111,15 +115,23 @@ impl Shelf {
         let repo = Repo::open(folder, &tools.git, &self.home)?;
         let mut books = self.books.lock().unwrap_or_else(PoisonError::into_inner);
         let same = books.values().find(|b| b.root == repo.root && b.is_repo == repo.git_dir.is_some()).cloned();
-        let book = same.unwrap_or_else(|| Arc::new(Book::new(repo, tools.gh)));
+        let book = same.unwrap_or_else(|| Arc::new(Book::new(repo, tools.gh, self.looks.clone())));
         books.insert(folder.into(), book.clone());
         Ok(book)
     }
 
     /// The book that this look was made from.
     pub fn with(&self, look: &str) -> Result<Arc<Book>> {
+        let of = self.looks.of(look);
         let books = self.books.lock().unwrap_or_else(PoisonError::into_inner);
-        books.values().find(|b| b.known(look).is_ok()).cloned().map_or_else(|| no(NoCode::Late, see::OLD), Ok)
+        let book = of.and_then(|(root, is_repo)| books.values().find(|b| b.of() == (&root, is_repo)).cloned());
+        book.map_or_else(|| no(NoCode::Late, see::OLD), Ok)
+    }
+
+    /// Lets go of the looks in which nobody read for so long. They are made again for whoever reads on. Whether others are
+    /// still in memory.
+    pub fn rests(&self, after: Duration) -> bool {
+        self.looks.rests(after)
     }
 }
 
@@ -128,8 +140,8 @@ pub struct Book {
     pub root: PathBuf,
     is_repo: bool,
     inner: Mutex<Inner>,
-    /// Reading goes on while something else is worked out. Last used at the end.
-    looks: Mutex<Vec<Arc<Shown>>>,
+    /// Reading goes on while something else is worked out. Those of all books.
+    looks: Arc<see::Looks>,
     /// The pull request as GitHub told it last.
     pull: Mutex<Option<Pull>>,
 }
@@ -245,7 +257,7 @@ struct Before {
 }
 
 impl Book {
-    fn new(repo: Repo, gh: Option<Arc<dyn Gh>>) -> Self {
+    fn new(repo: Repo, gh: Option<Arc<dyn Gh>>, looks: Arc<see::Looks>) -> Self {
         let file = repo.own.join("state.json");
         // One that cannot be read is put aside: what was decided is lost, no work is.
         let mut state = match fs::read(&file).map(|b| serde_json::from_slice(&b)) {
@@ -265,9 +277,13 @@ impl Book {
             root,
             is_repo,
             inner: Mutex::new(Inner { repo, gh, state, going: HashSet::new(), named: Default::default() }),
-            looks: Mutex::default(),
+            looks,
             pull: Mutex::default(),
         }
+    }
+
+    fn of(&self) -> see::Of<'_> {
+        (&self.root, self.is_repo)
     }
 
     /// Whether git would still say the same of this folder: that the nearest `.git` above it is the one of this book.

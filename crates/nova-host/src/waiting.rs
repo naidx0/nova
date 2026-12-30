@@ -109,8 +109,11 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
                 }
             }
             let again = before.as_ref().is_some_and(|held| held.item == *item);
-            let was = before.filter(|held| held.item == *item).and_then(|held| held.was);
-            let held = Held { item: *item, by: *by, at: w.now, draft: draft.clone(), done: false, read: false, was };
+            let before = before.filter(|held| held.item == *item);
+            let kept = before.as_ref().and_then(|held| held.agreed().cloned());
+            let was = before.and_then(|held| held.was);
+            let (draft, done, read) = (draft.clone(), false, false);
+            let held = Held { item: *item, by: *by, at: w.now, draft, done, read, was, kept };
             w.change_thing(thing, |it| it.waiting.held = Some(Box::new(held)))?;
             if again {
                 return Ok(None);
@@ -132,7 +135,7 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
                 // Its program has not said yet whether it was read: `came_back`.
                 w.change_thing(thing, |it| {
                     if let Some(held) = &mut it.waiting.held {
-                        (held.draft, held.done) = (words.clone(), true);
+                        (held.draft, held.done, held.kept) = (words.clone(), true, None);
                     }
                 })?;
                 return Ok(None);
@@ -152,17 +155,24 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
             if held.by != *by && w.now - held.at < SILENT {
                 return refuse(NoCode::Late, ELSEWHERE);
             }
-            let (_, said) = own(w, thing, *item)?;
-            if said.sent == Sent::Starting {
+            let (it, mut said) = own(w, thing, *item)?;
+            // Its agent read the old words before that, so the agreed ones are in no message and in no box.
+            let late = !is_open(&it) && held.kept.as_ref().is_some_and(|kept| !has(&it, kept));
+            if said.sent == Sent::Starting || late {
                 w.change_thing(thing, |it| {
-                    let draft = Words { text: said.text, files: said.files, pick: said.pick };
+                    let as_it_was = Words { text: said.text, files: said.files, pick: said.pick };
+                    let draft = held.agreed().cloned().unwrap_or(as_it_was);
                     if let Some(held) = &mut it.waiting.held {
-                        (held.draft, held.done) = (draft, true);
+                        (held.draft, held.done, held.kept) = (draft, true, None);
                     }
                 })?;
                 return Ok(None);
             }
             lets_go(w, thing)?;
+            if let Some(kept) = held.kept.filter(|_| is_open(&it)) {
+                says(&mut said, kept);
+                put(w, it, said.clone())?;
+            }
             if said.sent == Sent::Waiting { goes(w, thing, *item) } else { Ok(None) }
         }
         DoWaiting::TooLate { item, goes: sends } => {

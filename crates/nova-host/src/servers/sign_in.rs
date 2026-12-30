@@ -170,7 +170,7 @@ impl Host {
             it.login = Some(Login::Saved);
             // The switch can have been turned while the browser asked.
             it.apart = apart;
-            (it.works, it.trying, it.loading) = (Works::Trying, None, false);
+            it.is_tried_anew();
             w.put_server(it)
         })
         .map_err(|_| NO_STORE.into())

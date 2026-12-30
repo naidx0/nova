@@ -1,26 +1,29 @@
 """How long Nova takes to its first true picture on Windows, and from a key to the picture, on a desktop that nobody sees.
 
-    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] [--rounds 20] [--why] [--budget] [--proof]
+    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] [a third] [--rounds 20] [--why] [--budget] [--proof]
 
 Everything is made up: a folder of its own for each program, a pretended agent, 0 and 2,000 sessions. With two programs each round
-starts both, and who begins changes. Two computers are never compared, and neither are two runs. Milliseconds, each from the
+starts each, and who begins changes. Two computers are never compared, and neither are two runs. Milliseconds, each from the
 start of the process:
 
     main hooks frame ...  the marks of the kit (`stencil_window::perf`): `frame` is when the first picture was handed over
     seen                  the window stands there; in session 0, its first picture is on the disk
     true                  the first picture that is the same as the one at rest
     cpu                   seconds of all processors, of this program alone, until it was seen
+    called ... read       the engine: called, greeted, met by the thread that draws, asked for the session, answered, read
     whole                 whether the first picture lacks nothing, but for the caret and the computer's own numbers in the footer
     MB                    what it alone holds when the picture is at rest
     first picture         which part of its points differs from the picture at rest, and the box that holds them all
 
 From another computer (session 0) Windows makes no swapchain. The program brings one of its own there (`pages/nowhere.rs`): the same
 card, the same picture, and `true` is the moment at which the card was ready with it. What it does not say then: how long Windows takes
-to show it, and from a key to the picture, for which a window waits for a screen.
+to show it, and from a key to the picture, for which a window waits for a screen. With a screen the program opens a device of its own
+beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make a cold start look 0.1 s better than people have it.
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
-`--budget`: red when the first one is a tenth slower than the one before it.
+`--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
+`--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
@@ -31,7 +34,11 @@ from PIL import Image, ImageChops
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control, Window, user
 
-MARKS = ["main", "card", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive"]
+MARKS = ["main", "card", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive", "called", "greeted", "answered", "met", "asked", "read"]
+# From the call for the engine to its words in the picture: they came to the program, and the thread that draws read them.
+WORDS = ["called", "greeted", "met", "asked", "answered", "read"]
+# What the thread that draws waits for before `main` is waited for by nobody who has the window that people get.
+NO_WAIT = 150
 SHOWN = ["main", "boot", "window", "hooks", "frame", "seen", "true", "cpu", "MB"]
 # A tenth slower has to be red each time and not every second time, so the line is where the same program never comes.
 TOO_SLOW = 1.05
@@ -42,6 +49,8 @@ SCREEN = _session.value != 0
 SAME = 0.004
 # And nothing else in a first picture that is whole: a word is ten times as much.
 CARET = 0.0002
+# In so many starts the session in front has its words in the first picture.
+WHOLE = 0.95
 # The frame of the window, which a picture of it can have around what Nova draws.
 EDGE = 10
 
@@ -74,8 +83,12 @@ def given(win):
     for file in sorted(win.gave.glob("*-*x*")):
         at, size = file.name.split("-")
         size = tuple(int(it) for it in size.split("x"))
-        yield float(at) * 1000 - win.born, Image.frombuffer("RGB", size, file.read_bytes(), "raw", "BGRX", 0, 1).copy()
-        file.unlink()
+        try:
+            points = file.read_bytes()
+            file.unlink()
+        # Whoever looks for viruses may have it for a moment. The next look finds it, and those after it, in their order.
+        except PermissionError: return
+        yield float(at) * 1000 - win.born, Image.frombuffer("RGB", size, points, "raw", "BGRX", 0, 1).copy()
 
 
 def apart(one, other):
@@ -109,7 +122,7 @@ class Program:
         port = free()
         gave = at / f"gave-{self.count}"
         gave.mkdir()
-        env = {"NOVA_PRESENTED": str(gave), "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "NOVA_FRAMES": str(self.frames), "STENCIL_LOG_DIR": str(at / "logs"), **(env or {})}
+        env = {**({} if SCREEN else {"NOVA_PRESENTED": str(gave)}), "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "NOVA_FRAMES": str(self.frames), "STENCIL_LOG_DIR": str(at / "logs"), **(env or {})}
         (at / "local").mkdir(exist_ok=True)
         win = Window([str(self.exe), "--control", str(port), "--data", str(at / "data"), "--pretend"], at / "log.txt", env)
         run = psutil.Process(win.pid)
@@ -155,9 +168,11 @@ class Program:
             row = {"main": base + launch.get("main", 0), **{it: base + launch[it] for it in MARKS[1:] if it in launch}, "seen": win.seen, "cpu": win.cpu}
             row["true"] = next(t for n, (t, _) in enumerate(shots) if all(apart(it, last) < SAME for _, it in shots[n:]))
             row["first"] = apart(shots[0][1], last)
+            if kind.startswith("cold") and row["main"] > NO_WAIT: raise SystemExit(f"NOT AS PEOPLE HAVE IT: this program waits {row['main']:.0f} ms before it begins with its window")
             # The computer's own numbers are not known sooner than they were counted, and they push nothing aside.
             meter = next((it["rect"] for it in line("tree #foot-says").get("nodes") or []), None)
-            row["whole"] = float(apart(without(shots[0][1], meter), without(last, meter)) < CARET)
+            # The first shot can be of the second picture already, so when the thread that draws read them counts too.
+            row["whole"] = float(row.get("read", 0) <= row["frame"] and apart(without(shots[0][1], meter), without(last, meter)) < CARET)
             row["MB"] = psutil.Process(win.pid).memory_info().private / 1e6
             # Painted: many colours. Content: what a person writes into is there. The same window: no other came instead.
             colours = len(last.resize((160, 100)).getcolors(20000) or [0] * 20000)
@@ -242,6 +257,11 @@ def table(rows, programs):
         for (kind, name), them in rows.items():
             if kind == "types": continue
             print(f"{kind:20}{name:14}n {len(them):<14}" + "".join(f"{takes([it[key] for it in them if key in it]):9.{2 if key == 'cpu' else 0}f}" for key in SHOWN))
+    print(f"\n{'the words of the session, middle':50}" + "".join(f"{it:>9}" for it in WORDS))
+    for (kind, name), them in rows.items():
+        if kind == "types": continue
+        have = [[it[key] for it in them if key in it] for key in WORDS]
+        print(f"{kind:20}{name:30}" + "".join(f"{middle(it):9.0f}" if it else f"{'-':>9}" for it in have))
     for name in programs:
         if them := rows.get(("types", name)): print(f"a key to its picture {name:12}" + "  ".join(f"{side}: middle {middle(them[side]):.1f}, 19 of 20 within {sorted(them[side])[int(len(them[side]) * .95)]:.1f}, n {len(them[side])}" for side in them if them[side]))
 
@@ -327,13 +347,109 @@ def tells(all_, launch, names):
     sys.stdout.flush()
 
 
+# ---- what it holds
+
+class Piece(ctypes.Structure):
+    _fields_ = [("base", ctypes.c_ulonglong), ("whole", ctypes.c_ulonglong), ("first", ctypes.c_ulong), ("part", ctypes.c_ushort), ("size", ctypes.c_ulonglong), ("state", ctypes.c_ulong), ("may", ctypes.c_ulong), ("kind", ctypes.c_ulong)]
+
+
+def pieces(pid):
+    """What the program has for itself alone, in bytes by the piece that it asked the system for: how much, and what kind."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.VirtualQueryEx.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p, ctypes.c_size_t]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel.ReadProcessMemory.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
+    it, at, all_ = kernel.OpenProcess(0x400 | 0x10, False, pid), 0, {}
+    if not it: raise SystemExit(f"the program does not open: {ctypes.get_last_error()}")
+    piece = Piece()
+    while kernel.VirtualQueryEx(it, at, ctypes.byref(piece), ctypes.sizeof(piece)):
+        # Committed. Of what lies in a file only the pages that were written count, and those the system does not tell here.
+        if piece.state == 0x1000 and piece.kind == 0x20000:
+            one = all_.setdefault(piece.whole, [0, "data"])
+            if not one[0]:
+                begins, got = ctypes.create_string_buffer(48), ctypes.c_size_t()
+                kernel.ReadProcessMemory(it, piece.base, begins, 48, ctypes.byref(got))
+                one += [piece.first, begins.raw[:got.value]]
+            one[0] += piece.size
+            # The page under a stack that says when it has to grow.
+            if piece.may & 0x100: one[1] = "stack"
+        at = piece.base + piece.size
+    kernel.CloseHandle(it)
+    return list(all_.values())
+
+
+def says(name, win, line):
+    """One moment: what the system counts, what the kit counts, and the largest pieces."""
+    run, all_ = psutil.Process(win.pid), sorted(pieces(win.pid), key=lambda it: -it[0])
+    stats = line("stats")
+    stats = stats.get("stats") or stats
+    card = stats.get("gpu") or {}
+    stacks = [n for n, kind, *_ in all_ if kind == "stack"]
+    print(f"HOLDS {name:44} {run.memory_info().private / 1e6:6.1f} MB, in RAM {run.memory_info().rss / 1e6:6.1f}, {run.num_threads()} threads with {sum(stacks) / 1e6:.1f}, nodes {stats.get('nodes')}, images {stats.get('images')}")
+    print(f"      the card: {json.dumps(card)[:700]}")
+    sizes = collections.Counter()
+    for n, kind, *_ in all_:
+        if kind == "data": sizes[next((it for it in (16, 4, 1) if n >= it << 20), 0)] += n
+    small = [n for n, kind, *_ in all_ if kind == "data" and n < 1 << 20]
+    print(f"      {len(small)} smaller ones, most often " + ", ".join(f"{c} of {n / 1e3:.0f} KB" for n, c in collections.Counter(small).most_common(8)))
+    # Who asked for many of one size: how it may be used (4 written, 40 hexadecimal run), and what it begins with.
+    most = collections.Counter(small).most_common(1)[0][0]
+    those = [it for it in all_ if it[0] == most]
+    print(f"      those of {most}: {dict(collections.Counter(hex(it[2]) for it in those))}, begin with " + " | ".join(those[n * len(those) // 6][3].hex() for n in range(6)))
+    print("      pieces of 16, 4, 1 MB and more, and smaller: " + ", ".join(f"{sizes[it] / 1e6:.1f}" for it in (16, 4, 1, 0)) + ". The largest: " + " ".join(f"{n / 1e6:.1f}" for n, *_ in all_[:24]), flush=True)
+
+
+FENCE = "```"
+
+
+def holds(program, kind, rounds=3, many=10):
+    """A day in short: sessions with words, code, a table and a diagram come and go, round after round."""
+    win = program.start(kind)
+    try:
+        time.sleep(3)
+        line, count = Control(win.port), 0
+        def does(*all_, rest=0.3):
+            for it in all_:
+                if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
+                time.sleep(rest)
+        says("at rest after the start", win, line)
+        time.sleep(12)
+        says("12 seconds later", win, line)
+        for turn in range(rounds):
+            for _ in range(many):
+                count += 1
+                words = f"say **Part {count}** The till was read {count} times, and `cargo test {count}` said so.\\n\\n{FENCE}rust\\nfn pays_{count}() -> u32 {{\\n    {count}\\n}}\\n{FENCE}\n"
+                words += "say | Day | Sum |\\n|---|---|\\n" + "".join(f"| {n} | {n * count} |\\n" for n in range(9)) + "\n"
+                words += f"say {FENCE}mermaid\\nflowchart LR\\nA[Order {count}] --> B[Paid {count}]\\nB --> C[Sent]\\n{FENCE}\n"
+                words += f"say Over {count}."
+                does('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), 'click ".pane.on .send"')
+                end = time.time() + 20
+                while f"Over {count}." not in (stands := json.dumps(line("tree .pane.on .talk"), ensure_ascii=False).replace("\u00a0", " ")):
+                    if time.time() > end: raise SystemExit(f"it never said Over {count}. {stands[-1500:]}")
+                    time.sleep(0.1)
+                time.sleep(0.4)
+            says(f"round {turn + 1}: {many} sessions more, in tabs", win, line)
+            does(*['key Cmd+w'] * many, rest=0.15)
+            time.sleep(12)
+            says("  their tabs closed", win, line)
+        does('click "#settings"', rest=2)
+        says("the settings are open", win, line)
+        does("key Escape", rest=12)
+        says("and shut", win, line)
+        time.sleep(60)
+        says("a minute later", win, line)
+    finally: ends(win.at)
+
+
 def turns(programs, kinds, rounds, held={}):
     """Each kind of start of each program, by turns. `held`: so many ms the first program is held back."""
     rows = collections.OrderedDict()
     for kind in kinds:
         programs[0].slowed = held.get(kind, 0)
         for turn in range(rounds):
-            for it in programs if turn % 2 else programs[::-1]:
+            first = turn % len(programs)
+            for it in programs[first:] + programs[:first]:
                 at = f"cold-{it.count + 1}" if kind == "cold" else kind
                 row = it.measures(at, kind != "cold")
                 if kind == "cold": shutil.rmtree(it.at / at, ignore_errors=True)
@@ -356,6 +472,8 @@ def slower(rows, kinds):
             if ratio > TOO_SLOW: bad.append(f"{kind}: {ratio:.2f} times as long to {what}")
         now, was = (statistics.mean(it["whole"] for it in rows[kind, name]) for name in ("this", "before"))
         print(f"{kind:10} whole  {was:7.0%} before, {now:7.0%} now: starts whose first picture lacks nothing")
+        # Only there is a session in front.
+        if kind == "warm-2000" and now < WHOLE: bad.append(f"{kind}: the first picture lacked something in {1 - now:.0%} of the starts")
     return bad
 
 
@@ -368,12 +486,13 @@ def same_picture(out, kinds):
 
 def main():
     ask = argparse.ArgumentParser()
-    ask.add_argument("exes", nargs="+", type=pathlib.Path)
+    ask.add_argument("exes", nargs="+", type=pathlib.Path, help="up to three; the third one stands in the table only")
     # With 20, starts drawn anew from those of one job made the budget wrong six times in a thousand.
     ask.add_argument("--rounds", type=int, default=20)
     ask.add_argument("--why", action="store_true")
     ask.add_argument("--budget", action="store_true")
     ask.add_argument("--proof", action="store_true")
+    ask.add_argument("--holds", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask = ask.parse_args()
     out = pathlib.Path(os.environ.get("STARTS_OUT") or tempfile.mkdtemp(prefix="starts-out-"))
@@ -381,11 +500,17 @@ def main():
     os.environ["STARTS_OUT"] = str(out)
     room = pathlib.Path(tempfile.mkdtemp(prefix="starts-"))
     if ask.proof: ask.exes = ask.exes[:1] * 2
-    kinds, names = ask.kinds.split(","), ["this", "before"][:len(ask.exes)]
+    kinds, names = ask.kinds.split(","), ["this", "before", "third"][:len(ask.exes)]
     programs = [Program(exe.resolve(), name, room) for exe, name in zip(ask.exes, names)]
     if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
     print(f"{psutil.cpu_count()} processors, {psutil.virtual_memory().total >> 30} GB, rounds {ask.rounds}, " + ", ".join(f"{name} {exe.stat().st_size / 1e6:.1f} MB" for name, exe in zip(names, ask.exes)), flush=True)
     try:
+        if ask.holds:
+            for it in programs:
+                print(f"\n== {it.name}")
+                fills(it, "warm-2000")
+                holds(it, "warm-2000")
+            return
         for kind in kinds:
             for it in programs:
                 if kind == "warm-2000": fills(it, kind)
@@ -403,6 +528,10 @@ def main():
             # And when the first picture comes as soon as ever, but what it lacks a tenth later.
             late = {key: [{**it, "true": it["true"] * 1.1} for it in them] if key[1] == "this" else them for key, them in rows.items()}
             wrong += [f"{kind}: a true picture a tenth later and not seen" for kind in kinds if not any(it.startswith(f"{kind}:") for it in slower(late, kinds))]
+            # And when something is missing in one more of the first pictures than may be.
+            few = int(ask.rounds * (1 - WHOLE) + 1.001)
+            lacks = {key: [{**it, "whole": float(n >= few)} for n, it in enumerate(them)] if key[1] == "this" else them for key, them in rows.items()}
+            if "warm-2000" in kinds and not any("lacked" in it for it in slower(lacks, kinds)): wrong.append("words that are missing at first and not seen")
             if wrong: raise SystemExit("THE BUDGET DOES NOT SEE IT: " + "; ".join(wrong))
             print("THE BUDGET SEES IT")
             return
@@ -414,8 +543,8 @@ def main():
                 print(f"keys {it.name}", {side: [round(n, 1) for n in them] for side, them in got.items()}, flush=True)
         table(rows, names)
         (out / "rows.json").write_text(json.dumps([[*key, them] for key, them in rows.items()]))
-        bad = slower(rows, kinds) if len(programs) == 2 else []
-        if len(programs) == 2: same_picture(out, kinds)
+        bad = slower(rows, kinds) if len(programs) > 1 else []
+        if len(programs) > 1: same_picture(out, kinds)
         if ask.why:
             why(programs[0], ask.exes[0].resolve(), "warm")
         if ask.budget and bad: raise SystemExit("TOO SLOW: " + "; ".join(bad))

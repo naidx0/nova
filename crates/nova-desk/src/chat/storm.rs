@@ -1,7 +1,8 @@
 //! Talks by chance, of all kinds of items and with all that can come to a talk: several at once, messages that are typed here,
 //! taken, refused or taken back, questions, helpers that end one by one, thoughts that turn into words, older pages, holes, a
 //! talk that lets go of its beginning, and presses. No row stands in it twice, and who follows its splices has its rows. In one
-//! of ten a phone keeps the picture of each row by its number, and has what stands there now.
+//! of ten a phone keeps the picture of each row by its number, and has what stands there now. In one of four somebody reads
+//! further up when a hole comes: the place stays, the newest waits, and the hole is filled page by page or left out.
 //!
 //! `NOVA_ROUNDS` says how many talks of each kind, `NOVA_FROM` the first of them, and `NOVA_PHONE=1` that a phone looks at all.
 
@@ -355,6 +356,8 @@ struct World {
     lived: bool,
     /// Its rows as splices tell them. Nothing: a new one.
     mirror: Vec<Option<(RowId, u32, u8)>>,
+    /// Somebody reads further up when a hole comes.
+    above: bool,
     /// What a phone keeps of its rows, each by its number. Nothing: nobody looks.
     phone: Option<HashMap<RowId, (crate::RowNumber, String)>>,
     /// The kinds of rows that it had by then and has still.
@@ -362,10 +365,10 @@ struct World {
 }
 
 impl World {
-    fn new(kind: Kind, only: bool, phone: bool) -> Self {
+    fn new(kind: Kind, only: bool, phone: bool, above: bool) -> Self {
         let nova = kind == Kind::Nova;
         let mut chat = Chat::new(ThingId(id(ME)), nova);
-        chat.since = Some(Since { start: StartId(id(1)), rev: 1, half: None });
+        chat.since = Some(Since { start: StartId(id(1)), rev: 1, half: None, tail: None });
         Self {
             all: vec![],
             chat,
@@ -379,6 +382,7 @@ impl World {
             held: BTreeMap::new(),
             lived: false,
             mirror: vec![],
+            above,
             phone: phone.then(HashMap::new),
             stood: BTreeSet::new(),
         }
@@ -570,6 +574,18 @@ impl World {
                 }
                 self.chat.typed(self.typed.clone());
             }
+            // The next page of the hole, or they go to the end and see the newest.
+            Op::Older(s) if self.chat.has_hole() => {
+                if s % 5 == 0 {
+                    self.chat.reads(false);
+                    return;
+                }
+                let count = 1 + s as u32 % 9;
+                let to = self.chat.hole(count).expect("a hole") as usize - 1;
+                let from = to.saturating_sub(count as usize);
+                let page = self.all[from..to].iter().rev().cloned().collect();
+                assert!(self.chat.fill(to as u64 + 1, page), "a page of the hole is of no use");
+            }
             Op::Older(s) if self.chat.older() => {
                 let from = self.chat.from() as usize - 1;
                 let to = from.saturating_sub(1 + s as usize % 9);
@@ -583,6 +599,7 @@ impl World {
                     self.make(l);
                 }
                 let it = self.make(l);
+                self.chat.reads(self.above);
                 self.chat.take(vec![it]);
             }
             Op::LetsGo(s) => self.chat.lets_go(1 + s as usize % 12, |it| it == ThingId(id(900))),
@@ -630,6 +647,7 @@ impl World {
                         done: false,
                         read: false,
                         was: None,
+                        kept: None,
                     })
                 });
                 self.chat.waits(&Waiting { order, held });
@@ -720,6 +738,16 @@ impl World {
                 return Some(format!("said twice in {}: {it:?}", item.n));
             }
         }
+        // What stands there is what the engine has, without a gap, unless a change of it is still to come.
+        let from = self.chat.from();
+        for (at, it) in self.chat.items.iter().enumerate() {
+            if it.n != from + at as u64 {
+                return Some(format!("{} stands where {} belongs", it.n, from + at as u64));
+            }
+            if self.all[it.n as usize - 1].rev != it.rev && !self.held.contains_key(&it.n) {
+                return Some(format!("{} is an old one", it.n));
+            }
+        }
         // Whoever only follows the splices has the same rows.
         for it in self.chat.splices() {
             if it.at + it.gone > self.mirror.len() {
@@ -737,8 +765,8 @@ impl World {
     }
 }
 
-fn plays(ops: &[Op], kind: Kind, only: bool, phone: bool) -> Option<(usize, String)> {
-    plays_in(&mut World::new(kind, only, phone), ops)
+fn plays(ops: &[Op], kind: Kind, only: bool, phone: bool, above: bool) -> Option<(usize, String)> {
+    plays_in(&mut World::new(kind, only, phone, above), ops)
 }
 
 fn plays_in(world: &mut World, ops: &[Op]) -> Option<(usize, String)> {
@@ -764,9 +792,10 @@ fn no_row_stands_twice_in_any_talk() {
             let l = &mut Luck(seed);
             let (only, pages) = (l.to(4) == 0, l.to(3) == 0);
             let phone = seed % get("NOVA_PHONE").unwrap_or(10) == 0;
+            let above = seed % 4 == 0;
             let long = 20 + l.to(60);
             let mut ops: Vec<Op> = (0..long).map(|_| any(l, pages)).collect();
-            let mut world = World::new(kind, only, phone);
+            let mut world = World::new(kind, only, phone, above);
             let is = plays_in(&mut world, &ops);
             lived += u64::from(world.lived);
             stood.append(&mut world.stood);
@@ -777,9 +806,9 @@ fn no_row_stands_twice_in_any_talk() {
             while at < ops.len() {
                 let mut less = ops.clone();
                 less.remove(at);
-                if plays(&less, kind, only, phone).is_some() { ops = less } else { at += 1 }
+                if plays(&less, kind, only, phone, above).is_some() { ops = less } else { at += 1 }
             }
-            let is = plays(&ops, kind, only, phone).map_or_else(String::new, |it| it.1);
+            let is = plays(&ops, kind, only, phone, above).map_or_else(String::new, |it| it.1);
             bad.push((ops.len(), format!("{kind:?}, seed {seed}, {ops:?}: {is}")));
         }
     }
