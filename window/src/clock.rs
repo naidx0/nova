@@ -546,7 +546,7 @@ pub fn title(doc: &Document, node: NodeId) -> bool {
     doc.state::<Title>(node).is_some()
 }
 
-/// Whether a light is on its way over a title or a helper now.
+/// Whether a light that we draw is on its way over a title or a helper now.
 pub fn crosses(doc: &mut Document) -> bool {
     let root = doc.root();
     if doc.now % PASSES > CROSSES {
@@ -554,8 +554,8 @@ pub fn crosses(doc: &mut Document) -> bool {
     }
     let Some(mut lights) = doc.take_state::<Lights>(root) else { return false };
     lights.0.retain(|&it| doc.state::<Lit>(it).is_some());
-    let some = !lights.0.is_empty();
-    if some {
+    let some = lights.0.iter().any(|&it| doc.state::<Lent>(it).is_none());
+    if !lights.0.is_empty() {
         doc.set_state(root, lights);
     }
     some
