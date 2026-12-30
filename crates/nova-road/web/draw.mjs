@@ -1,5 +1,5 @@
 import {away, inbox} from "./inbox.mjs"
-import {ago, button, el, icon, lower, lowered, node, sheet} from "./kit.mjs"
+import {WAITS, absent, ago, asleep, button, el, icon, lower, lowered, node, sheet} from "./kit.mjs"
 import {leaves, sessions} from "./list.mjs"
 import {plan} from "./plan.mjs"
 import {copy, looks, talk} from "./talk.mjs"
@@ -122,10 +122,12 @@ function header(view, screen, thread, own) {
         thread?.new ? "New session" : thread?.name || "New session"
     el("where").textContent = screen === "rows" && thread?.project || ""
     el("reach").textContent = el("reach").dataset.state = view.reach
-    el("notice").textContent = view.saved
+    const gone = !view.saved && !view.trouble && absent(view)
+    if (gone) el("notice").replaceChildren(asleep(gone, ""), WAITS + ".")
+    else el("notice").textContent = view.saved
         ? "Saved messages. " + (view.trouble || "Waiting for your computer.")
         : !view.owner && view.reach === "Away" ? view.status || "Waiting to reconnect to this room."
-        : view.reach === "Away" ? view.trouble ? view.trouble + " What you send waits here." : (view.computer === "web" ? "Your computer" : view.computer) + " is away. What you send waits here until it is back." : ""
+        : view.reach === "Away" ? view.trouble ? view.trouble + " What you send waits here." : WAITS + "." : ""
     el("draft").placeholder = view.room === "read" && view.reach !== "Here" ? "" :
         view.room === "read" ? "You can read here" :
         view.room === "write" ? "Write to everybody here" :
@@ -141,7 +143,7 @@ export function draw(view, screen, open, press, choose, reply) {
     if (screen !== "control") away()
     const thread = view.threads.find(t => t.id === view.current)
     const own = view.rows.find(row => row.choices?.length)?.own
-    const top = JSON.stringify([screen, own, view.computer, view.reach, view.trouble, view.saved, view.current,
+    const top = JSON.stringify([screen, own, view.computer, view.reach, view.which, view.trouble, view.saved, view.current,
                                 view.inbox?.count[0], thread?.name, thread?.new, thread?.project, view.owner, view.room, view.status])
     if (heading !== top) header(view, screen, thread, own)
     heading = top

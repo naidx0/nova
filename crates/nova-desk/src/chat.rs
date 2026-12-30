@@ -122,8 +122,8 @@ pub struct Helper {
     pub part: String,
     /// Which of the signs is its own: its place among all that ever helped this session.
     pub who: usize,
-    /// Its computer is away: how one says that, and when it was last heard.
-    pub away: Option<(String, Ms)>,
+    /// Its computer is away.
+    pub away: Option<crate::Absent>,
 }
 
 /// A command that runs in the turn, with what it has printed until now.

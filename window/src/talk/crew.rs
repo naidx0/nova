@@ -668,7 +668,8 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             })
         }
     };
-    card(
+    let heard = marks::listed(&[&it.does, &it.role, &it.by, &does]);
+    let node = card(
         doc,
         at,
         &Card {
@@ -687,7 +688,7 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             time: (!copied).then_some(&time as Part),
             end: stop.is_some().then_some(&end as Part),
             acts: (of.is_some() || !next.is_empty()).then_some(&acts as Part),
-            heard: marks::listed(&[&it.does, &it.role, &it.by, &does]),
+            heard: heard.clone(),
             title,
             class: match stands {
                 Fares::Needs if it.asks => "calls-you",
@@ -698,13 +699,18 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             },
             goes: to.map(|to| opens(move |n| helpers::shows(n, thing, to))),
         },
-    )
+    );
+    if let Some(button) = doc.query_all_in(node, ".helper").into_iter().flatten().next() {
+        let heard = if it.away.is_some() { marks::listed(&[&it.does, &it.role, &it.by]) } else { heard };
+        signs::hears_gone(doc, button, heard, it.away.as_ref());
+    }
+    node
 }
 
 /// What it does now or what came of it, in words.
 pub fn does(it: &Helper, copy: Option<&str>) -> String {
     match copy {
-        _ if let Some((says, _)) = &it.away => says.clone(),
+        _ if let Some(who) = &it.away => who.says(),
         _ if it.fares(0) == Fares::Aside => words::ASIDE.into(),
         _ if it.asks && it.took.is_none() && !it.question.is_empty() => it.question.clone(),
         _ if it.asks && it.took.is_none() => "Needs you".into(),
@@ -751,7 +757,7 @@ pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
         ui!(retain doc, at => <span class="digits clock">{words::took_them(clock::seconds(it.since, it.since + took)).unwrap_or_default()}</span>)
     } else {
         // Of a computer that is away one knows since when, and not what goes on there.
-        clock::short(doc, at, it.away.as_ref().map_or(it.since, |it| it.1))
+        clock::short(doc, at, it.away.as_ref().map_or(it.since, |it| it.seen))
     }
 }
 
@@ -771,6 +777,9 @@ fn lit(doc: &mut Document, at: NodeId, works: bool, says: Part) -> NodeId {
 fn step(doc: &mut Document, at: NodeId, it: &Helper, does: &str, over: bool) -> NodeId {
     let (works, mut lit, mut passes) = (works(it), None, None);
     let quiet = it.heard.filter(|_| works);
+    if let Some(who) = &it.away {
+        return ui!(retain doc, at => <span class="helper-step">{|doc: &mut Document, at| signs::gone(doc, at, who, true)}</span>);
+    }
     let node = ui!(retain doc, at =>
         <span class="helper-step" class:busy-step={it.busy}>
             if let Some(heard) = quiet.filter(|_| !it.busy) { <span class="helper-quiet silences">{|doc: &mut Document, at| clock::quiet(doc, at, heard, false)}</span> }

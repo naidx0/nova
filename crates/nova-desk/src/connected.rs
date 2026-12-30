@@ -339,7 +339,11 @@ impl Connected {
             let same = |one: &&Server| one.reach == it.reach && d.host_of(one.id.0) == here(d);
             let signs = it.login.is_some_and(|login| login != Login::Saved);
             if signs || !d.is_there(it) {
-                let about = if signs { format!("Signed out on {there}") } else { format!("{there} is away") };
+                let about = if signs {
+                    format!("Signed out on {there}")
+                } else {
+                    at.and_then(|at| d.absent(at)).map_or_else(|| format!("{there} is away"), |it| it.says())
+                };
                 let too = matches!(it.reach, NetReach::Address(_)) && !d.servers().iter().any(same);
                 let does = too.then_some(("Sign in here too", Does::Here(it.id)));
                 return stands(title, IDLE, about, does);

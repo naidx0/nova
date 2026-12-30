@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod able;
+mod absent;
 pub mod accounts;
 mod acts;
 pub mod adds;
@@ -79,6 +80,7 @@ mod waits;
 pub mod went;
 pub mod words;
 
+pub use absent::Absent;
 pub use acts::LineNote;
 pub use away::Back;
 pub use bundles::{Bundle, COLOURS};
@@ -2918,7 +2920,7 @@ impl Desk {
     pub fn helping(&self, thing: ThingId) -> Vec<Helper> {
         let Some(chat) = self.chat(thing) else { return vec![] };
         // Of a computer that is away the last thing known stays in sight.
-        let away = self.gone_from(thing).filter(|_| self.thing(thing).is_some_and(Thing::busy));
+        let away = self.absent_from(thing).filter(|_| self.thing(thing).is_some_and(Thing::busy));
         let works = away.is_some() || self.around(thing).now.is_some();
         // When its turn is over and they go on it waits for them, and those that were sent with them stand there too.
         let goes_on = works || self.helpers(thing) > 0;
@@ -3012,15 +3014,6 @@ impl Desk {
         all
     }
 
-    /// How one says that its computer is away, and since when. Of this one only the engine can be.
-    pub fn gone_from(&self, thing: ThingId) -> Option<(String, Ms)> {
-        let h = self.host_of(thing.0).filter(|h| self.away(*h))?;
-        let it = &self.hosts[h];
-        let says =
-            if it.road.as_deref() == Some(HERE) { words::ENGINE_AWAY.into() } else { format!("{} is away", it.name) };
-        Some((says, it.seen))
-    }
-
     /// Who of the helpers within its program waits for an answer. Their questions stand in its session.
     pub(crate) fn helpers_asking(&self, thing: ThingId) -> Vec<ThingId> {
         let asks = self.thing(thing).is_some_and(|t| t.mark == Mark::Asks);
@@ -3048,7 +3041,7 @@ impl Desk {
             ..Helper::default()
         };
         self.filled(&mut it);
-        it.away = self.gone_from(id).filter(|_| it.took.is_none());
+        it.away = self.absent_from(id).filter(|_| it.took.is_none());
         Some(it)
     }
 

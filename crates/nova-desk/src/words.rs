@@ -946,6 +946,9 @@ pub fn not_sent(why: &str) -> String {
 }
 
 pub const AWAY: &str = "Away";
+/// What that means, and the same as short as it stands at the box.
+pub const WAITS_FOR_IT: &str = "What you send waits here until it is back";
+pub const WAITS_HERE: &str = "Your words wait here";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {

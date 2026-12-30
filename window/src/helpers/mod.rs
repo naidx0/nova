@@ -14,7 +14,7 @@ use crate::nova::Nova;
 use crate::press::{hand, opens, press, soon, taken};
 use crate::start::Icon;
 use crate::talk::{Talk, crew};
-use crate::{glide, marks, rove};
+use crate::{glide, marks, rove, signs};
 
 #[cfg(test)]
 mod tests;
@@ -279,16 +279,20 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
         Some((Fares::Stopped { failed: true }, _)) => "broke",
         _ => "",
     };
-    ui!(retain doc, at =>
+    let gone = it.away.as_ref().filter(|it| !it.engine && one.word == words::AWAY);
+    let word = if gone.is_some() { "" } else { one.word };
+    let node = ui!(retain doc, at =>
         <button id={line_id(to)} class={format!("helpers-line {class}")} title={if it.whole.is_empty() { &it.does } else { &it.whole }}
-            aria-label={marks::listed(&[&it.does, &one.model, one.word])} on:click={opens(move |n| shows(n, of, to))}>
+            on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
             <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span></span>
-            <span class="helpers-word">{one.word}</span>
+            <span class="helpers-word">if let Some(it) = gone { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else { {word} }</span>
             <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
         </button>
-    )
+    );
+    signs::hears_gone(doc, node, marks::listed(&[&it.does, &one.model, word]), gone);
+    node
 }
 
 impl Area for Page {

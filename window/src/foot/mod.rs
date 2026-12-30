@@ -17,7 +17,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::thread;
 
-use nova_desk::{Command, Fact, Number, Over, Reach, Show, View, load_words, percent, size, speed, words};
+use nova_desk::{Absent, Command, Fact, Number, Over, Reach, Show, View, load_words, percent, size, speed, words};
 use nova_host::load::Clock;
 use nova_model::{ThingId, Up, changes::AskChanges, health::Load};
 use stencil_ui::{Document, Event, Key, NodeId, Sheet, sheet, ui};
@@ -31,7 +31,7 @@ use crate::nova::{HERE, Nova};
 use crate::press::{choice, hand, press, soon, taken};
 use crate::start::Icon;
 use crate::talk::projects;
-use crate::{changes, marks, setup};
+use crate::{changes, marks, setup, signs};
 
 pub const SHEET: Sheet = sheet!("foot.css");
 
@@ -324,14 +324,15 @@ pub fn heard(nova: &mut Nova, road: &str, load: Load) {
     }
 }
 
-/// One that cannot be reached is always said.
-fn away(nova: &Nova) -> Vec<String> {
+/// One that cannot be reached is always said: with its sign, or in words when there is something to do about it. Only on this
+/// computer there is an engine to speak of.
+fn away(nova: &Nova) -> Vec<(String, Result<Absent, String>)> {
     let all = nova.desk.computers().into_iter().filter(|c| c.reach == Reach::Away && !c.words.is_empty());
-    all.map(|c| match c.road {
-        Some(HERE) => c.words,
-        // Only on this computer there is an engine to speak of.
-        _ if c.words == nova_model::AWAY => format!("{} is away. Your words wait here", c.name),
-        _ => format!("{}: {}", c.name, c.words),
+    all.map(|c| {
+        let silent = [nova_model::AWAY, words::AWAY].contains(&&*c.words) && c.road != Some(HERE);
+        let sign = c.road.filter(|_| silent).and_then(|road| nova.desk.absent_at(road));
+        let says = if c.road == Some(HERE) { c.words } else { format!("{}: {}", c.name, c.words) };
+        (c.road.unwrap_or(c.name).to_owned(), sign.ok_or(says))
     })
     .collect()
 }
@@ -384,7 +385,12 @@ impl Area for Foot {
                 if setup::says(nova) { {|doc: &mut Document, at| setup::lines(doc, at, nova)} }
                 </div>
                 <span class="foot-space"></span>
-                for words in away(nova), key = words.clone() { <span class="foot-away fades">{words}</span> }
+                for (road, it) in away(nova), key = road {
+                    <span class="foot-away" class:fades={it.is_err()}>{|doc: &mut Document, at| match &it {
+                        Ok(it) => signs::gone(doc, at, it, true),
+                        Err(words) => ui!(retain doc, at => <span>{words}</span>),
+                    }}</span>
+                }
                 <div id="foot-says" class="foot-numbers" retain="fragment" role="group" aria-label="Your plans, and how busy it is">
                     for it in numbers.iter(), key = it.key.clone() {
                         <div>{|doc: &mut Document, at| number(doc, at, nova, it, None)}</div>

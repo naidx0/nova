@@ -7,7 +7,7 @@ use nova_desk::adds::{GOOGLE, KEY, Step};
 use nova_desk::connected::{Does, Gets, Row, Stands, agent, ask, asked, asking, here, looked};
 use nova_desk::services::{self, Service};
 use nova_desk::words::{self, NO_PROJECT};
-use nova_desk::{Added, Desk, HERE, known as programs};
+use nova_desk::{Absent, Added, Desk, HERE, known as programs};
 use nova_model::health::Is;
 use nova_model::servers::{AskServer, DoServer, Login, May, Plugin, Works, is_address};
 use nova_model::{AgentInfo, Ms, SERVICES, Server, ServerId, begins_large};
@@ -374,6 +374,7 @@ fn with_plugin(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Pl
         "row-of plug-row",
         false,
         (!waits).then_some((Icon::Plug, "")),
+        None,
         (&it.name, about, None, if bad.is_some() { "needs you" } else { "" }),
         None,
         (&[], about.is_empty() && !waits, false),
@@ -548,6 +549,7 @@ pub fn plug_row(
     class: &str,
     comes: bool,
     icon: Option<(Icon, &str)>,
+    gone: Option<&Absent>,
     head: (&str, &str, Option<&str>, &str),
     silent: Option<Ms>,
     end_of: (&[&str], bool, bool),
@@ -557,6 +559,7 @@ pub fn plug_row(
     let (at_it, open) = (page.at == Some(row), page.open == Some(row));
     let (title, about, note, extra) = head;
     let read = if class == "row-of plug-row" { seen(about) } else { about.into() };
+    // The row of that computer has the mark on its own picture, and says since when. Another one has the sign of it.
     let heard = [title, about, extra].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ");
     let (mut all, mut button) = (NodeId::default(), NodeId::default());
     let computer = matches!(row, At::Connected(Row::This | Row::Computer(_) | Row::Way | Row::Phone(_) | Row::Offer));
@@ -573,10 +576,12 @@ pub fn plug_row(
                         // What one can do with it stands at its end.
                         n.later(move |doc, _| if let Some(it) = doc.get_element_by_id(&row::id_of(row)) { crate::unroll::keeps(doc, it) });
                     })}>
-                    if let Some((icon, colour)) = icon { <i class="plug-mark" class:plug-computer={computer} style={colour}><i:{icon}/></i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
+                    if let Some(it) = gone.filter(|_| computer) { <i class="plug-mark plug-computer">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</i> }
+                    else if let Some((icon, colour)) = icon { <i class="plug-mark" class:plug-computer={computer} style={colour}><i:{icon}/></i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
                     <span class="plug-what">
                         <b class:fades={!open}>{title}</b>
                         if let Some(then) = silent { <span class:fades={!open}>{|doc: &mut Document, at| clock::tells(doc, at, then, |ms| seen(&words::silent(ms)))}</span> }
+                        else if let Some(it) = gone.filter(|_| !computer) { <span>{|doc: &mut Document, at| signs::gone(doc, at, it, true)}</span> }
                         else if !read.is_empty() { <span class:fades={!open}>{&read}</span> }
                         if let Some(note) = note { <span class="skill-note">{note}</span> }
                     </span>
@@ -620,7 +625,13 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
                             || it.loading
                             || it.trying.is_some_and(|(began, _)| d.now() - began >= 10_000)))
         });
+    let elsewhere = server.and_then(|it| d.host_of(it.id.0)).filter(|h| Some(*h) != here(d));
     // At its end only what is unusual is said. Whatever works has its tick.
+    let gone = match row {
+        Row::Computer(at) => d.absent(at),
+        // Signed out there is another thing, and one can do something about it.
+        _ => elsewhere.and_then(|h| d.absent(h)).filter(|who| about == who.says()),
+    };
     let state = match (server, row) {
         (Some(it), _) if good && !just && !mailbox => reach(d, it),
         // Of one alone that is no news.
@@ -637,8 +648,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
     } else {
         ""
     };
-    let elsewhere = server.and_then(|it| d.host_of(it.id.0)).filter(|h| Some(*h) != here(d));
-    let place = elsewhere.and_then(|h| d.computer_of(h)).filter(|it| !about.contains(*it)).unwrap_or("");
+    let place =
+        elsewhere.and_then(|h| d.computer_of(h)).filter(|it| gone.is_none() && !about.contains(*it)).unwrap_or("");
     let extra = if asking(d, row) {
         "being checked"
     } else if it.bad {
@@ -693,6 +704,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
         "row-of plug-row",
         new,
         (!waits).then(|| picture(d, row, known)),
+        gone.as_ref(),
         (&title, &about, None, extra),
         it.silent,
         (&[writes, differs, &state, place], good && !waits, just),

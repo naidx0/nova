@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use nova_desk::{Entry, View, words};
+use nova_desk::{Absent, Entry, View, words};
 use nova_model::{Kind, Ms, Profile, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
@@ -12,11 +12,11 @@ use super::icon::shows;
 use super::known::bare;
 use super::ports::Asked;
 use super::{Web, seen, web};
-use crate::clock;
 use crate::marks::listed;
 use crate::nova::{Nova, now};
 use crate::press::{Press, opens};
 use crate::start::Icon;
+use crate::{clock, signs};
 
 pub const HINT: &str = "Address, or words to look for";
 /// Seconds until it looks again what runs here.
@@ -164,6 +164,8 @@ pub enum End<'a> {
     Ago(Ms),
     /// The words for it until then, and the word for its sign when that is over.
     Until(Ms, String),
+    /// Its computer is away.
+    Gone(Absent),
 }
 
 impl<'a> End<'a> {
@@ -176,7 +178,10 @@ impl<'a> End<'a> {
         match (&it.until, &it.limit) {
             (Some((until, says)), _) => Self::Until(*until, says.clone()),
             (None, Some(limit)) => Self::says(limit.clone()),
-            _ if it.seen.is_some() => Self::says(words::AWAY),
+            _ if it.seen.is_some() => match &it.absent {
+                Some(who) if !who.engine => Self::Gone(who.clone()),
+                _ => Self::says(words::AWAY),
+            },
             _ => Self::Ago(it.touched),
         }
     }
@@ -186,6 +191,7 @@ impl<'a> End<'a> {
             Self::Says(it) => ui!(retain doc, at => <span>{&*it}</span>),
             Self::Ago(then) => clock::brief(doc, at, then),
             Self::Until(then, says) => clock::tells(doc, at, then, move |ms| words::limit(ms, &says)),
+            Self::Gone(who) => signs::gone(doc, at, &who, true),
         }
     }
 
@@ -201,6 +207,7 @@ impl<'a> End<'a> {
                 let ms = now() - then;
                 words::limit(ms, &says)
             }
+            Self::Gone(who) => who.tells(now() - who.seen),
         }
     }
 
@@ -210,6 +217,7 @@ impl<'a> End<'a> {
             Self::Says(it) => return doc.set_attr(node, "aria-label", listed(&[&before, &it])),
             Self::Ago(then) => (then, Box::new(words::ago)),
             Self::Until(then, says) => (then, Box::new(move |ms| words::limit(ms, &says))),
+            Self::Gone(who) => (who.seen, Box::new(move |ms| who.tells(ms))),
         };
         clock::names(doc, node, "aria-label", then, move |ms| listed(&[&before, &says(ms)]));
     }

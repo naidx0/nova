@@ -144,6 +144,13 @@ button.head:hover, button.head.here { background: var(--raised); }
 :is(.talk-since, .minute-does) .clock.long { min-width: 5.8em; }
 @media (prefers-reduced-motion: reduce) { :is(.talk-since, .minute-does) .clock { transition: none; } }
 .talk-gone .talk-since .clock { min-width: 3.3em; }
+/* A computer that is away, the same everywhere: its own sign, dimmed, a small mark at its foot, and its short name. */
+.gone, .gone-in { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; vertical-align: bottom; }
+.gone-in { gap: 7px; }
+.gone .fades { margin-right: 0; }
+.gone-is { flex: none; position: relative; display: grid; place-items: center; margin-right: 1px; }
+.gone-is .ico { width: 14px; height: 14px; opacity: .5; }
+.gone-is .gone-mark { position: absolute; right: -5px; bottom: -2px; width: 7px; height: 7px; margin: 0; opacity: 1; }
 /* "2/16": as wide as "16/16". */
 .of { flex: none; min-width: calc(var(--letters) * 0.62em + 0.4em); text-align: right; }
 .scrolls { overflow-y: auto; overflow-x: hidden; }
