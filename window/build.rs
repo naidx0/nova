@@ -218,7 +218,7 @@ fn main() -> Result<()> {
         long_ago(&file?.path())?;
     }
     long_ago(&to)?;
-    // Windows shows the program's icon and name from the file itself: Explorer, the taskbar, the task manager.
+    // Explorer reads this resource. The running window sets its icon in start.rs.
     println!("cargo::rerun-if-changed=../assets/nova.ico");
     #[cfg(windows)]
     winresource::WindowsResource::new()

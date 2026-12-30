@@ -1404,12 +1404,17 @@ fn a_link_has_its_room_before_its_address_is_there() {
 /// A long answer that comes in jerks, in a talk of its own: each call draws one picture. By the clock of the pictures, so
 /// that a busy computer changes nothing.
 fn streams(s: &mut Screen) -> impl FnMut(&mut Screen) + use<> {
-    hears(s, [Body::Words { text: "Here it is.\n\n".into(), done: false }]);
+    streams_after(s, "Here it is.\n\n")
+}
+
+/// The same, once this stands there.
+fn streams_after(s: &mut Screen, head: &str) -> impl FnMut(&mut Screen) + use<> {
+    hears(s, [Body::Words { text: head.into(), done: false }]);
     let thing = thing(s);
     let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
     let text: String = (1..200).map(|n| format!("- **Line {n}** of `an answer`, long enough to break in its middle in a window as narrow as this one is.\n")).collect();
     let pieces: Vec<_> = text.as_bytes().chunks(70).map(|it| String::from_utf8(it.into()).unwrap()).collect();
-    let (mut pieces, mut at, mut picture) = (pieces.into_iter(), "Here it is.\n\n".len() as u64, 0);
+    let (mut pieces, mut at, mut picture) = (pieces.into_iter(), head.len() as u64, 0);
     move |s| {
         if picture % 12 == 0 {
             let text = pieces.next().unwrap();
@@ -1576,6 +1581,25 @@ fn growing_the_answer_leaves_the_box_alone() {
     assert_eq!(crate::press::LOOKED.get(), 0);
     assert!(s.says(".answer").len() > before.len());
     assert_eq!(super::DRAWS.get(), 0);
+}
+
+/// After a minute of an answer with some code in it, two fifths of what a picture took were looks through all of that answer,
+/// for small pages, pictures and what was read, of which it had none.
+#[test]
+fn an_answer_with_code_in_it_is_not_gone_through_with_each_word() {
+    let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    let mut next = streams_after(&mut s, "So it begins:\n\n```rust\nfn main() {}\n```\n\n");
+    for _ in 0..36 {
+        next(&mut s);
+    }
+    let before = s.says(".answer");
+    crate::press::LOOKED.set(0);
+    for _ in 0..120 {
+        next(&mut s);
+    }
+    assert!(s.says(".answer").len() > before.len());
+    assert_eq!(crate::press::LOOKED.get(), 0, "looks through all of it, for ten times that words came");
 }
 
 /// One rule that asked each row what stands in it had all of them styled anew, four times in a picture.
@@ -6414,7 +6438,8 @@ fn what_several_were_told_comes_back_to_their_session() {
     s.window.nova.act(|d| d.typed(home, "The milk stays"));
     s.press(".row-mine .arrives .act:last-child");
     s.until("the line says so", |s| s.each(".row-mine .arrives") == ["Taken back"]);
-    assert_eq!(s.window.nova.desk.paper(home).text, "Leave out the tea The milk stays");
+    // The engine says that it was taken back, and then that this is done.
+    s.until("its words are in the box", |s| s.window.nova.desk.paper(home).text == "Leave out the tea The milk stays");
     assert_eq!(s.window.nova.desk.front(), nova_desk::View::Thing(home));
 }
 
@@ -6576,15 +6601,48 @@ fn film_of_helpers_at_work() {
     }
 }
 
+const ANSWERS: [&str; 2] = ["Prices is right.", "Till is right."];
+
+/// Two that help answer in the same moment, when the test says so. `more`: what the talk does after it began them.
+fn two_who_answer(more: &str) -> Screen {
+    let start = |name: &str| {
+        format!("tool start {}\n", serde_json::json!({"words": format!("hold\nsay {name} is right."), "name": name}))
+    };
+    talk(&format!("{}{}{more}say Two are on it.", start("Prices"), start("Till")))
+}
+
+/// What comes before the turn is over belongs to it, so its block has the way to both answers and no row stands below.
+#[test]
+fn both_answers_that_come_in_the_turn_that_began_them_can_be_read_from_its_block() {
+    let mut s = two_who_answer("hold over\n");
+    s.until("both work", |s| s.window.nova.desk.running().len() == 3);
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("both answered", |s| s.each(".job .hop-all") == ["4 messages"]);
+    std::fs::write(s.folder().join("over"), "").unwrap();
+    s.until("all are done", |s| s.window.nova.desk.running().is_empty());
+    assert_eq!((s.each(".job .hop-all"), s.all(".hop-many").len()), (vec!["4 messages".to_owned()], 0));
+    s.run(400.0);
+    s.press(".job .hop-all");
+    s.until("all four", |s| s.all(".trace-row").len() == 4);
+    let rows = s.each(".trace-row");
+    assert!(ANSWERS.iter().all(|it| rows.iter().any(|row| row.contains(it))), "{rows:?}");
+    s.run(400.0);
+    s.shot("messages-of-both");
+}
+
 /// Beside a block stands how many messages are of those in it, they open, and one press more shows all of the session.
 #[test]
 fn the_messages_of_a_block_are_its_own_and_all_of_the_session_are_one_press_away() {
-    let start = |name: &str| {
-        format!("tool start {}\n", serde_json::json!({"words": format!("say {name} is right."), "name": name}))
-    };
-    let mut s = talk(&format!("{}{}say Two are on it.", start("Prices"), start("Till")));
+    // They answer once the turn that began them is over. Those that come before stand at its block, as above.
+    let mut s = two_who_answer("");
+    let here = thing(&s);
+    let rests = nova_model::Mark::Working { work: nova_model::Work::Help };
+    s.until("only they work", |s| s.window.nova.desk.thing(here).is_some_and(|it| it.mark == rests));
+    std::fs::write(s.folder().join("go"), "").unwrap();
     // Under the messages of one of them, once they are open, the way leads to all.
     s.until("both answered", |s| s.all(".hop-many").len() == 2 && s.window.nova.desk.running().is_empty());
+    let lines = s.each(".hop-line");
+    assert!(ANSWERS.iter().all(|it| lines.iter().any(|line| line.contains(it))), "{lines:?}");
     s.press_with(s.all(".hop-many")[0], PointerButton::Primary);
     s.until("a way to all", |s| s.says(".hop-every") == "All 4 messages");
     let waits = serde_json::json!({"words": "wait", "name": "Letter"});

@@ -169,7 +169,7 @@ button.head:hover, button.head.here { background: var(--raised); }
   color: transparent; background: linear-gradient(90deg, var(--calm), var(--a) 12px, var(--b) 24px, var(--c) 36px, var(--light) 48px, var(--c) 60px, var(--b) 72px, var(--a) 84px, var(--calm) 96px) -96px 0 / 720px 100%;
   background-clip: text; animation: at-work var(--at-work);
 }
-/* The system of a Mac shows these words, and we paint none of them. */
+/* The system shows these words, and we paint none of them. */
 .talk-says.says-played { animation: none; background: none; }
 .talk-says.under-glass, .step-lit.under-glass { animation: none; }
 /* Once the band has left the words, hold the same paint until it comes round again. */
@@ -179,7 +179,7 @@ button.head:hover, button.head.here { background: var(--raised); }
 :root.afar :is(.talk-says, .step-lit, .shone) { animation: none; }
 
 /* What signs/ draws, in this colour and before `--ground`. */
-/* The system of a Mac may play it, over all that we draw. */
+/* The system may play it, over all that we draw. */
 .plays { pointer-events: none; }
 .glyph { position: relative; display: block; flex: none; color: var(--words); }
 

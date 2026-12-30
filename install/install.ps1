@@ -1,7 +1,7 @@
 # Installs Nova on Windows 10 or 11, for you alone and without an administrator:
 #   irm https://github.com/naidx0/nova/releases/latest/download/install.ps1 | iex
-# It fetches one file, checks its sum and starts it. Nova then puts itself into your Start menu and into the list of
-# installed programs. $env:NOVA_FROM names another folder to fetch from.
+# It fetches one file, packed when it can, checks its sum and starts it. Nova then puts itself into your Start menu and into
+# the list of installed programs. $env:NOVA_FROM names another folder to fetch from.
 & {
     $ErrorActionPreference = 'Stop'
     # The bar of Windows PowerShell makes a download many times slower.
@@ -14,12 +14,30 @@
     try {
         Write-Host 'Fetching Nova'
         $file = Join-Path $room 'Nova.exe'
-        Invoke-WebRequest "$from/Nova.exe" -OutFile $file -UseBasicParsing
         $sums = Join-Path $room 'sums'
         Invoke-WebRequest "$from/SHA256SUMS" -OutFile $sums -UseBasicParsing
         $line = Get-Content $sums | Where-Object { ($_ -split '\s+')[1] -eq 'Nova.exe' } | Select-Object -First 1
         $want = if ($line) { ($line -split '\s+')[0] } else { '' }
-        if (-not $want -or (Get-FileHash $file -Algorithm SHA256).Hash -ne $want) {
+        $right = $false
+        try {
+            # The same file, packed: little more than a third of it. Whatever is wrong with it, the whole one comes instead.
+            Invoke-WebRequest "$from/Nova.exe.gz" -OutFile "$file.gz" -UseBasicParsing
+            $packed = $opens = $to = $null
+            try {
+                $packed = [IO.File]::OpenRead("$file.gz")
+                $opens = New-Object IO.Compression.GZipStream $packed, ([IO.Compression.CompressionMode]::Decompress)
+                $to = [IO.File]::Create($file)
+                $opens.CopyTo($to)
+            } finally {
+                foreach ($it in $to, $opens, $packed) { if ($it) { $it.Dispose() } }
+            }
+            $right = (Get-FileHash $file -Algorithm SHA256).Hash -eq $want
+        } catch { }
+        if (-not $right) {
+            Invoke-WebRequest "$from/Nova.exe" -OutFile $file -UseBasicParsing
+            $right = (Get-FileHash $file -Algorithm SHA256).Hash -eq $want
+        }
+        if (-not $right) {
             throw 'The file is not the one that was published. Nothing was installed.'
         }
         # It copies itself to its place first and comes back when that is done.

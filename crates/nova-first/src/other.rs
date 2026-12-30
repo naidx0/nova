@@ -15,15 +15,14 @@ pub fn covered(_: isize) -> bool {
     false
 }
 
-pub fn afar() -> bool {
-    false
-}
-
 pub fn less_motion(system: bool) -> bool {
     system
 }
 
 pub fn saves_power() -> bool {
+    false
+}
+pub fn remote() -> bool {
     false
 }
 pub struct Work;

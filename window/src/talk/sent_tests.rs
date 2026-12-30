@@ -3,8 +3,6 @@
 //!
 //! `cargo nextest run --run-ignored all -E 'test(what_a_line_has_to_carry)' --no-capture`
 
-use std::cell::Cell;
-
 use nova_model::{Body, Down};
 use stencil_ui::gfx::Image;
 use stencil_ui::{InputEvent, Modifiers, ScrollPhase};
@@ -127,11 +125,9 @@ fn wheels(s: &mut Screen, dy: f32, precise: bool) {
     s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise, phase, momentum, mods });
 }
 
-thread_local! { static AFAR: Cell<bool> = const { Cell::new(false) }; }
-
-fn open(works: usize) -> Screen {
+fn open(works: usize, afar: bool) -> Screen {
     let mut s = Screen::new();
-    s.window.rate.afar = Some(|| AFAR.get());
+    s.window.rate.far = afar;
     s.window.rate.screen = 60.0;
     s.window.ui.set_viewport(WIDE as f32, HIGH as f32, 1.0);
     for n in 0..works {
@@ -155,19 +151,18 @@ fn open(works: usize) -> Screen {
 fn what_a_line_has_to_carry() {
     for afar in [false, true] {
         println!("SENT {}", if afar { "from another computer:" } else { "at the screen itself:" });
-        AFAR.set(afar);
-        carries();
+        carries(afar);
     }
 }
 
-fn carries() {
-    let mut s = open(0);
+fn carries(afar: bool) {
+    let mut s = open(0, afar);
     says("at rest", 6, &sends(&mut s, 6, |_, _| ()));
-    let mut s = open(1);
+    let mut s = open(1, afar);
     let mut words = writes(&mut s);
     sends(&mut s, 1, &mut words);
     says("an answer streams", 10, &sends(&mut s, 10, |s, n| words(s, n + 60)));
-    let mut s = open(5);
+    let mut s = open(5, afar);
     says("five at work", 10, &sends(&mut s, 10, |_, _| ()));
     let mut words = writes(&mut s);
     sends(&mut s, 1, &mut words);
@@ -175,7 +170,7 @@ fn carries() {
     for (what, precise, by, every) in
         [("a wheel with steps, five a second", false, -100.0, 12), ("a finger that scrolls", true, -12.0, 1)]
     {
-        let mut s = open(1);
+        let mut s = open(1, afar);
         writes(&mut s)(&mut s, 0);
         s.run(1000.0);
         let seconds = 3;
@@ -197,8 +192,7 @@ fn each(it: &Sent, seconds: usize) -> (f64, f64) {
 /// pictures. Sat down at the screen itself, all is as it was.
 #[test]
 fn seen_from_another_computer_an_answer_is_a_few_whole_pictures() {
-    AFAR.set(true);
-    let mut s = open(5);
+    let mut s = open(5, true);
     let (pictures, _) = each(&sends(&mut s, 5, |_, _| ()), 5);
     assert!((3.0..=11.0).contains(&pictures), "{pictures} pictures a second for five at work");
     let mut words = writes(&mut s);
@@ -241,7 +235,7 @@ fn seen_from_another_computer_an_answer_is_a_few_whole_pictures() {
     s.run(300.0);
     assert!(went > 50.0 && stood - s.window.ui.node(scroll).scroll.y == went, "{went}, and then further");
 
-    AFAR.set(false);
+    s.window.rate.far = false;
     s.run(600.0);
     let (pictures, _) = each(&sends(&mut s, 5, |_, _| ()), 5);
     assert!(pictures > 15.0, "{pictures} pictures a second at the screen itself");

@@ -79,6 +79,25 @@ pub fn listen(doc: &mut Document) {
     }
 }
 
+/// Since when words have come, and when the last ones did.
+#[derive(Clone, Copy)]
+struct Words(f64, f64);
+
+/// Words come so long before Nova paints the signs itself, and they rest so long before the system has those again.
+const FLOWS: f64 = 1000.0;
+
+/// New words come into a talk that somebody sees.
+pub fn words(doc: &mut Document) {
+    let (root, now) = (doc.root(), doc.now);
+    let since = doc.state::<Words>(root).filter(|it| now - it.1 < FLOWS).map_or(now, |it| it.0);
+    doc.set_state(root, Words(since, now));
+}
+
+/// Whether words come and come. Then each picture is drawn for those, and the system would save nothing with the signs.
+fn flows(doc: &Document) -> bool {
+    doc.state::<Words>(doc.root()).is_some_and(|it| doc.now - it.0 >= FLOWS && doc.now - it.1 < FLOWS)
+}
+
 /// Whether nobody touched it for long. What changes by itself then does it in one picture.
 pub fn rests(doc: &Document) -> bool {
     doc.state::<Rests>(doc.root()).is_some()
@@ -141,6 +160,8 @@ pub struct Rate {
     slow: f64,
     asked: Option<f64>,
     saves: bool,
+    /// A person sees it from another computer. Then the system would send each step that it plays, so we go on drawing.
+    pub far: bool,
     before: f64,
     row: u8,
     moved: f64,
@@ -159,9 +180,8 @@ pub struct Rate {
     /// The system can play the small signs in this window.
     pub plays: bool,
     looked: Option<f64>,
-    /// When it was looked at last whether somebody looks from another computer, and who says so.
-    far: Option<f64>,
-    pub afar: Option<fn() -> bool>,
+    /// When it asked last whether that is so.
+    asked_far: Option<f64>,
     /// Others lie over all of it.
     pub behind: bool,
     /// So it is, and nothing is drawn, as something would move.
@@ -192,7 +212,7 @@ impl Rate {
         }
         if self.plays {
             // Also where too few pictures come: there it helps most.
-            ui.set_state(root, May(!self.saves && !self.hidden));
+            ui.set_state(root, May(!self.saves && !self.far && !self.hidden && !flows(ui)));
         }
         if self.screen > 0.0 {
             ui.set_state(root, Apart(nth(self.screen) * 1000.0 / self.screen));
@@ -243,13 +263,12 @@ impl Rate {
 
     /// A session of Remote Desktop begins and ends while Nova runs.
     fn looks_afar(&mut self, ui: &mut Document) {
-        if self.far.is_some_and(|at| ui.now - at < LOOKS) {
-            return;
+        if self.asked_far.is_none_or(|at| ui.now - at >= LOOKS) {
+            self.asked_far = Some(ui.now);
+            // A test does not go by how somebody looks at this computer.
+            self.far = if cfg!(test) { self.far } else { nova_first::remote() };
         }
-        self.far = Some(ui.now);
-        // A test does not go by how somebody looks at this computer.
-        let is = self.afar.map_or_else(|| !cfg!(test) && nova_first::afar(), |says| says());
-        let root = ui.root();
+        let (root, is) = (ui.root(), self.far);
         if is == afar(ui) {
             return;
         }

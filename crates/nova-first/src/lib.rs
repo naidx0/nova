@@ -56,6 +56,12 @@ pub fn saves_power() -> bool {
     system::saves_power()
 }
 
+/// Whoever sits here sees this computer from another one, by Remote Desktop. It can begin and end while a program runs. A
+/// Mac does not tell.
+pub fn remote() -> bool {
+    system::remote()
+}
+
 /// The computer runs on the wall and not on a battery.
 pub fn on_power() -> bool {
     system::on_power()
@@ -80,12 +86,6 @@ pub fn covered(window: isize) -> bool {
 /// a session off by itself, whatever the person chose.
 pub fn less_motion(system: bool) -> bool {
     system::less_motion(system)
-}
-
-/// Whether the person looks at this computer from another one just now, over Remote Desktop. It can begin and end while a
-/// program runs.
-pub fn afar() -> bool {
-    system::afar()
 }
 
 /// Something moves in a window that can be seen, as long as this is held, also when another window is in front.

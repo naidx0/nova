@@ -442,9 +442,9 @@ fn due(doc: &Document, of: impl Fn(Light) -> bool) -> Option<f64> {
     let since = (doc.now - sweep.start).rem_euclid(LINE);
     let lit = sweep.lit.iter().filter(|ray| of(ray.light) && doc.state::<Lit>(ray.it).is_some());
     lit.filter_map(|ray| {
-        // The system plays it. Of the one along the line it has to hear each time when it goes next, the other goes on.
+        // The system plays it. Of the one along the line a Mac has to hear each time when it goes next, all else goes on.
         if doc.state::<Lent>(ray.it).is_some() {
-            return (ray.light == Light::Line).then_some(LINE - since);
+            return (ray.light == Light::Line && ONCE).then_some(LINE - since);
         }
         let (_, wide) = ray.seen?;
         let (period, duration) = match ray.light {
@@ -457,25 +457,36 @@ fn due(doc: &Document, of: impl Fn(Light) -> bool) -> Option<f64> {
     .reduce(f64::min)
 }
 
-/// When the light goes along the line next, or began to when it is on its way. In milliseconds of the document.
-#[cfg(target_os = "macos")]
-pub fn next_line(doc: &Document) -> Option<f64> {
-    let sweep = doc.state::<Sweep>(doc.root())?;
-    let since = (doc.now - sweep.start).rem_euclid(LINE);
+/// A Mac is told of each time that the light goes along the line. Windows is told once, and then it goes again and again.
+const ONCE: bool = cfg!(target_os = "macos");
+
+/// When the light goes along the line: next, or it began to when it is on its way, where the system is told of each time.
+/// Else since when it does. In milliseconds of the document.
+pub fn line(doc: &Document) -> Option<f64> {
+    let start = began(doc)?;
+    if !ONCE {
+        return Some(start);
+    }
+    let since = (doc.now - start).rem_euclid(LINE);
     let next = if since < RUNS { 0.0 } else { 1.0 };
     // The same number in every picture until then.
-    Some(sweep.start + (((doc.now - sweep.start) / LINE).floor() + next) * LINE)
+    Some(start + (((doc.now - start) / LINE).floor() + next) * LINE)
 }
 
 /// When the lights of a talk began, all of them. In milliseconds of the document.
-#[cfg(any(test, target_os = "macos"))]
 pub fn began(doc: &Document) -> Option<f64> {
     doc.state::<Sweep>(doc.root()).map(|sweep| sweep.start)
 }
 
 /// The system has this light, or it is ours again and goes on where it is.
-#[cfg(target_os = "macos")]
 pub fn lends(doc: &mut Document, node: NodeId, it: bool) {
+    if title(doc, node) {
+        doc.toggle_class(node, "title-played", it);
+        if !it {
+            goes_over(doc, node);
+        }
+        return;
+    }
     let Some(start) = began(doc) else { return };
     for (light, played) in [("edge-light", "edge-played"), ("talk-says", "says-played")] {
         if doc.has_class(node, light) {
@@ -522,7 +533,20 @@ const CROSSES: f64 = 2_000.0;
 
 struct Lights(Vec<NodeId>);
 
-/// Whether a light is on its way over a title or a helper now.
+/// How wide the light over a title is, as in left.css. It begins right before the title, and after `CROSSES` it is so far that
+/// it has left every one. Where the system plays it, it goes on as fast until it begins anew after `TITLES`.
+pub const TITLE_LIGHT: f64 = 288.0;
+pub const TITLES: f64 = PASSES;
+pub const TITLE_WAY: f64 = (264.0 + TITLE_LIGHT) * PASSES / CROSSES;
+
+/// At a title: the light goes over it now and then.
+struct Title;
+
+pub fn title(doc: &Document, node: NodeId) -> bool {
+    doc.state::<Title>(node).is_some()
+}
+
+/// Whether a light that we draw is on its way over a title or a helper now.
 pub fn crosses(doc: &mut Document) -> bool {
     let root = doc.root();
     if doc.now % PASSES > CROSSES || crate::pace::afar(doc) {
@@ -530,8 +554,8 @@ pub fn crosses(doc: &mut Document) -> bool {
     }
     let Some(mut lights) = doc.take_state::<Lights>(root) else { return false };
     lights.0.retain(|&it| doc.state::<Lit>(it).is_some());
-    let some = !lights.0.is_empty();
-    if some {
+    let some = lights.0.iter().any(|&it| doc.state::<Lent>(it).is_none());
+    if !lights.0.is_empty() {
         doc.set_state(root, lights);
     }
     some
@@ -542,17 +566,27 @@ pub fn crosses(doc: &mut Document) -> bool {
 pub fn passes(doc: &mut Document, name: Option<NodeId>, busy: bool) {
     let Some(name) = name else { return };
     if busy && doc.state::<Lit>(name).is_none() {
-        // It begins now, as the light of a talk does.
-        let at = doc.now % PASSES;
-        doc.set_style(name, format!("animation-delay: -{at}ms"));
-        doc.resolve_pending_styles(name);
+        crate::signs::lent::offers(doc, name);
+        goes_over(doc, name);
         doc.set_state(name, Lit);
+        doc.set_state(name, Title);
         let root = doc.root();
         match doc.state_mut::<Lights>(root) {
             Some(lights) => lights.0.push(name),
             None => doc.set_state(root, Lights(vec![name])),
         }
     } else if !busy && doc.take_state::<Lit>(name).is_some() {
+        doc.take_state::<Title>(name);
+        doc.toggle_class(name, "title-played", false);
+        // In every picture the kit looks what lies over each that is offered.
+        doc.unembed_native(name);
         doc.set_style(name, "");
     }
+}
+
+/// It begins now, as the light of a talk does, where all the others are.
+fn goes_over(doc: &mut Document, title: NodeId) {
+    let at = doc.frame_policy().beat_floor(doc.now) % PASSES;
+    doc.set_style(title, format!("animation-delay: -{at}ms"));
+    doc.resolve_pending_styles(title);
 }

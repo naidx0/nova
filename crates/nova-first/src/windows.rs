@@ -272,7 +272,7 @@ impl Drop for Awake {
 
 /// Windows answers the plain question wrongly where the session has a graphics card of its own. There it counts whether the
 /// session is the one that the screen of this computer shows, as Microsoft says it.
-pub fn afar() -> bool {
+pub fn remote() -> bool {
     // SAFETY: a plain question.
     if unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0 {
         return true;
@@ -392,7 +392,7 @@ mod tests {
         assert!(elsewhere(2, Some(1)));
         assert!(!elsewhere(1, Some(1)) && !elsewhere(0, Some(1)) && !elsewhere(1, None));
         // Whoever runs this one, the question has an answer.
-        afar();
+        remote();
     }
 
     #[test]

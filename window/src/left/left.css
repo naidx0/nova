@@ -121,6 +121,8 @@
 .busy .name-ends { color: var(--row-works); }
 /* It crosses in 2 s, no longer, in every picture that the screen shows, and rests for 21. While it rests nothing is drawn. */
 @keyframes passes { from { background-position: -288px 0; } 8.6957%, to { background-position: 264px 0; } }
+/* The system plays it, and shows the words too. */
+:is(.busy .name:not(.parted), .busy .name-begins, .shines).title-played { animation: none; background: none; }
 .unseen :is(.busy .name, .busy .name-begins, .shines) { animation-play-state: paused; }
 /* The computer has more to do than it can: a name stands bright then, because a light in few pictures is worse than none. */
 .no-light :is(.busy .name, .busy .name-begins, .shines) { animation: none; background: none; color: var(--words); }

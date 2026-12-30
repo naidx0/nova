@@ -14,6 +14,10 @@ use tempfile::TempDir;
 use crate::nova::{Start, box_id};
 use crate::start::{THEME, Window};
 
+mod at_work;
+#[cfg(windows)]
+mod real;
+
 /// Milliseconds between two pictures.
 const FRAME: f64 = 16.0;
 
@@ -229,6 +233,19 @@ impl Screen {
         before(data.path());
         engine(&data);
         Self::on(data)
+    }
+
+    /// The first start on a computer: the window is there before its engine, which comes with `engine_comes`.
+    pub fn before_its_engine() -> Self {
+        let data = Rc::new(tempfile::tempdir().unwrap());
+        let window = open(&data, false, 1);
+        let mut screen = Self { window, now: 0.0, data, pictures: FrameState::default(), draws: None };
+        screen.run(200.0);
+        screen
+    }
+
+    pub fn engine_comes(&self) {
+        engine(&self.data);
     }
 
     /// On a folder that has its engine already.

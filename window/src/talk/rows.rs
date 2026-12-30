@@ -1243,6 +1243,7 @@ pub fn write(doc: &mut Document, node: NodeId, text: &str, waits: Option<&str>, 
     // Many at once are what was there before, or what comes late.
     if live && drawing.is_none() && (1..200).contains(&new) && !crate::pace::at_once(doc) {
         words.2.push((new, doc.now));
+        crate::pace::words(doc);
         fades(doc, at, &mut words.2.clone());
     }
     doc.set_state(at, words);

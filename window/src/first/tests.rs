@@ -1318,3 +1318,38 @@ fn pictures_of_the_first_ten_minutes() {
     s.window.nova.act(|d| nova.into_iter().for_each(|it| d.go(nova_desk::View::Thing(it))));
     shows(&mut s, "f-nova");
 }
+
+#[test]
+fn setup_here_does_not_need_a_local_agent_or_sign_in() {
+    for (look, all) in [("dusk", json!([])), ("night", codex(false))] {
+        let mut s = Screen::with(|data| {
+            std::fs::write(data.join("absent"), "").unwrap();
+            agents(data, &all);
+        });
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.window.ui.set_viewport(480., 400., 1.);
+        s.until("the plan question", |s| !s.all(".minute").is_empty());
+        s.run(400.);
+        s.shot(&format!("setup-first-{look}"));
+        s.press(".minute [id^='setup-start-']");
+        s.run(300.);
+        s.choose("Use another computer");
+        s.until("the link field", |s| !s.all("#join-link").is_empty());
+        assert!(s.window.nova.desk.servers().is_empty());
+    }
+}
+
+#[test]
+fn setup_here_anchors_the_menu_to_its_own_pane() {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &json!([]));
+    });
+    s.until("first choice", |s| !s.all(".minute").is_empty());
+    s.window.nova.act(|d| d.split(nova_desk::Side::Right)).expect("split");
+    s.run(400.);
+    let both = s.all(".minute [id^='setup-start']");
+    assert_eq!(both.len(), 2);
+    let id = |at| s.window.ui.attr(at, "id").unwrap().text().unwrap().into_owned();
+    assert_ne!(id(both[0]), id(both[1]));
+}

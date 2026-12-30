@@ -29,16 +29,16 @@ pub fn covered(_: isize) -> bool {
     false
 }
 
-pub fn afar() -> bool {
-    false
-}
-
 pub fn less_motion(system: bool) -> bool {
     system
 }
 
 pub fn saves_power() -> bool {
     NSProcessInfo::processInfo().isLowPowerModeEnabled()
+}
+
+pub fn remote() -> bool {
+    false
 }
 
 #[link(name = "IOKit", kind = "framework")]

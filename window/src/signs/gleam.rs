@@ -85,7 +85,6 @@ pub fn over(doc: &mut Document, at: NodeId, goes: Goes) -> NodeId {
     node
 }
 
-#[cfg(target_os = "macos")]
 impl Gleam {
     /// Which helper it goes over again and again, and since which millisecond of the document.
     pub fn round(&self, doc: &Document) -> Option<(usize, f64)> {
@@ -97,7 +96,6 @@ impl Gleam {
 /// As a picture for a system that moves it. It lies aslant, so on its way to the lower right it looks as if it went to the
 /// right alone. `size`: how wide the sign is, in dots. `above`: so many lie over the sign in the picture, which is `high`.
 /// Then where it begins, measured from the sign, and how far it goes until it comes again.
-#[cfg(target_os = "macos")]
 pub fn passes(size: f64, above: f64, high: usize) -> (nova_windows::Still, [f64; 2]) {
     let band = 2.0 * WIDE * size;
     let wide = (band + size).ceil() as usize;
