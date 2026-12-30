@@ -1,0 +1,176 @@
+//! What the line has to carry when somebody looks at this window from another computer: how many pictures a second come, and
+//! how much of each is another than in the one before. Remote Desktop sends that, in squares of 64 points.
+//!
+//! `cargo nextest run --run-ignored all -E 'test(what_a_line_has_to_carry)' --no-capture`
+
+use nova_model::{Body, Down};
+use stencil_ui::gfx::Image;
+use stencil_ui::{InputEvent, Modifiers, ScrollPhase};
+
+use super::tests::{hears, thing};
+use crate::tests::Screen;
+
+const WIDE: usize = 1600;
+const HIGH: usize = 1000;
+/// Of Remote Desktop: it cuts the screen into squares of so many points, and sends those in which something changed.
+const SQUARE: usize = 64;
+
+/// What came in so many seconds.
+#[derive(Default)]
+struct Sent {
+    pictures: usize,
+    points: usize,
+    squares: usize,
+    /// Those squares packed without loss, as one strip for each picture.
+    bytes: usize,
+    /// The most that one picture took.
+    most: usize,
+}
+
+impl Sent {
+    fn takes(&mut self, was: &Image, is: &Image) {
+        let row = |it: &Image, x: usize, y: usize| {
+            let from = y * WIDE + x;
+            it.pixels[from..from + SQUARE.min(WIDE - x)].to_vec()
+        };
+        let (mut strip, mut squares) = (vec![], 0);
+        for top in (0..HIGH).step_by(SQUARE) {
+            for left in (0..WIDE).step_by(SQUARE) {
+                let rows = top..(top + SQUARE).min(HIGH);
+                let points: usize = rows
+                    .clone()
+                    .map(|y| row(was, left, y).iter().zip(row(is, left, y)).filter(|(a, b)| a.0 != b.0).count())
+                    .sum();
+                if points > 0 {
+                    self.points += points;
+                    squares += 1;
+                    for y in top..top + SQUARE {
+                        let mut line = if y < HIGH { row(is, left, y) } else { vec![] };
+                        line.resize(SQUARE, is.pixels[0]);
+                        strip.extend(line);
+                    }
+                }
+            }
+        }
+        if squares == 0 {
+            return;
+        }
+        let mut packed = vec![];
+        stencil_image::encode_png(SQUARE as u32, (squares * SQUARE) as u32, &strip, &mut packed).unwrap();
+        self.pictures += 1;
+        self.squares += squares;
+        self.bytes += packed.len();
+        self.most = self.most.max(packed.len());
+    }
+}
+
+/// So many seconds on a screen of 60, by the clock of the pictures.
+fn sends(s: &mut Screen, seconds: usize, mut does: impl FnMut(&mut Screen, usize)) -> Sent {
+    let (mut sent, mut was) = (Sent::default(), s.image());
+    for n in 0..seconds * 60 {
+        does(s, n);
+        s.frame_at(s.now + 1000.0 / 60.0);
+        if s.window.ui.needs_paint() {
+            let is = s.image();
+            sent.takes(&was, &is);
+            was = is;
+        }
+    }
+    sent
+}
+
+fn says(what: &str, seconds: usize, it: &Sent) {
+    let each = |all: usize| all as f64 / seconds as f64;
+    println!(
+        "SENT {what:<34} {:>5.1} pictures a second, {:>8.0} points, {:>6.1} squares, {:>7.1} KB a second, {:>6.1} KB at most",
+        each(it.pictures),
+        each(it.points),
+        each(it.squares),
+        each(it.bytes) / 1024.0,
+        it.most as f64 / 1024.0
+    );
+}
+
+/// An answer in the pieces and pauses of a real one. Each call is one picture of 60 a second.
+fn writes(s: &mut Screen) -> impl FnMut(&mut Screen, usize) + use<> {
+    let begins = "Here it is.\n\n";
+    let before = (0..60).map(|n| {
+        format!(
+            "Paragraph {n} was there before, and it goes on for a line or two so that there is something to scroll.\n\n"
+        )
+    });
+    let begins = before.collect::<String>() + begins;
+    hears(s, [Body::Words { text: begins.clone(), done: false }]);
+    let thing = thing(s);
+    let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
+    let text = "The till adds the parts of a basket up and rounds at the end, and the receipt rounds each line first. "
+        .repeat(200);
+    let (mut at, mut from, mut due, mut n) = (begins.len() as u64, 0, 0.0, 0);
+    move |s, picture| {
+        const LETTERS: [usize; 9] = [23, 15, 18, 10, 36, 17, 18, 47, 11];
+        const PAUSES: [f64; 7] = [30.0, 90.0, 45.0, 120.0, 60.0, 190.0, 15.0];
+        while due <= picture as f64 * 1000.0 / 60.0 {
+            let long = LETTERS[n % LETTERS.len()];
+            let piece = text[from..from + long].to_owned();
+            s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at, text: piece }]);
+            s.pictures.invalidate();
+            (at, from, due, n) = (at + long as u64, from + long, due + PAUSES[n % PAUSES.len()], n + 1);
+        }
+    }
+}
+
+fn wheels(s: &mut Screen, dy: f32, precise: bool) {
+    let (x, y) = s.middle(s.one(".talk-scroll"));
+    let (phase, momentum, mods) = (ScrollPhase::default(), ScrollPhase::default(), Modifiers::default());
+    s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise, phase, momentum, mods });
+}
+
+fn open(works: usize) -> Screen {
+    let mut s = Screen::new();
+    s.window.rate.screen = 60.0;
+    s.window.ui.set_viewport(WIDE as f32, HIGH as f32, 1.0);
+    for n in 0..works {
+        if n > 0 {
+            s.press("#new-tab");
+        }
+        s.say("wait");
+        s.until("it works", |s| s.all(".session.busy").len() == n + 1);
+    }
+    if works == 0 {
+        s.say("say Good");
+        s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    }
+    s.jump(40.0);
+    s.run(1000.0);
+    s
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn what_a_line_has_to_carry() {
+    let mut s = open(0);
+    says("at rest", 6, &sends(&mut s, 6, |_, _| ()));
+    let mut s = open(1);
+    let mut words = writes(&mut s);
+    sends(&mut s, 1, &mut words);
+    says("an answer streams", 10, &sends(&mut s, 10, |s, n| words(s, n + 60)));
+    let mut s = open(5);
+    says("five at work", 10, &sends(&mut s, 10, |_, _| ()));
+    let mut words = writes(&mut s);
+    sends(&mut s, 1, &mut words);
+    says("five at work and an answer streams", 10, &sends(&mut s, 10, |s, n| words(s, n + 60)));
+    for (what, precise, by, every) in
+        [("a wheel with steps, five a second", false, -100.0, 12), ("a finger that scrolls", true, -12.0, 1)]
+    {
+        let mut s = open(1);
+        writes(&mut s)(&mut s, 0);
+        s.run(1000.0);
+        let seconds = 3;
+        let sent = sends(&mut s, seconds, |s, n| {
+            if n % every == 0 {
+                wheels(s, by, precise);
+            }
+        });
+        says(what, seconds, &sent);
+    }
+}

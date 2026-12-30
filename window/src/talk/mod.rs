@@ -61,6 +61,8 @@ pub mod rows;
 pub mod sees;
 pub mod settled;
 #[cfg(test)]
+mod sent_tests;
+#[cfg(test)]
 mod settled_tests;
 #[cfg(test)]
 mod steer_tests;
