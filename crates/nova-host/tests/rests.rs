@@ -43,7 +43,7 @@ impl Rest {
     /// A shell beside the session, in which nothing runs.
     async fn terminal(&mut self) -> ThingId {
         let id = ThingId::new();
-        let shell = (!cfg!(windows)).then(|| "/bin/sh".to_owned());
+        let shell = Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.to_owned());
         self.w.ok(Act::Make { id, workspace: self.space, kind: Kind::Terminal { shell }, name: None }).await;
         self.w.ok(Act::With { id, to: Some(self.session) }).await;
         let size = term::Size { cols: 80, rows: 24 };
@@ -140,6 +140,54 @@ async fn a_server_started_in_a_terminal_that_rested_is_seen_at_once() {
     pane.write(&format!("{} pretend-server {} http\r", env!("CARGO_BIN_EXE_nova-host"), site.display()));
     it.w.until("the server", |w| w.jobs.iter().any(|it| it.terminal == Some(terminal) && !it.ports.is_empty())).await;
     assert!(began.elapsed() < Duration::from_secs(8), "{:?} until it was seen", began.elapsed());
+}
+
+/// The shell shows the line before it starts anything, here a good while, so the look for that comes too early. And this server says
+/// nothing itself.
+#[tokio::test]
+async fn a_server_that_says_nothing_is_seen_as_soon_in_a_terminal_that_rested() {
+    let mut it = Rest::new().await;
+    let terminal = it.terminal().await;
+    let site = it.folder.path().join("site");
+    std::fs::create_dir(&site).unwrap();
+    std::fs::write(site.join("page.html"), "<title>Shop</title>").unwrap();
+    let server = format!("{} pretend-server {} http", env!("CARGO_BIN_EXE_nova-host"), site.display());
+    let line = if cfg!(windows) {
+        format!("(for /l %i in (1,1,50000) do @rem) & {server} >nul 2>&1\r")
+    } else {
+        format!("i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done; {server} >/dev/null 2>&1\r")
+    };
+    let runs = |w: &Window| w.jobs.iter().any(|it| it.terminal == Some(terminal) && !it.ports.is_empty());
+    for time in 1..=3 {
+        it.hour().await;
+        let mut pane = Pane::open(it.folder.path(), terminal);
+        pane.until("its screen", |it| it.copy.now.is_some()).await;
+        let began = std::time::Instant::now();
+        pane.write(&line);
+        it.w.until("the server", runs).await;
+        assert!(began.elapsed() < Duration::from_secs(8), "{time}: {:?} until it was seen", began.elapsed());
+        pane.write("\u{3}");
+        it.w.until("that it ended", |w| !runs(w)).await;
+    }
+}
+
+/// A build starts one program after the other, and one of them has always just ended. Then the computer has the most to do.
+#[tokio::test]
+async fn a_command_that_starts_many_short_ones_is_looked_at_no_more_often_than_every_two_seconds() {
+    let mut it = Rest::new().await;
+    let terminal = it.terminal().await;
+    let mut pane = Pane::open(it.folder.path(), terminal);
+    pane.until("its screen", |it| it.copy.now.is_some()).await;
+    pane.write(if cfg!(windows) {
+        "for /l %i in (1,1,1000) do @ping -n 1 127.0.0.1 >nul\r"
+    } else {
+        "while :; do sleep 0.1; done\r"
+    });
+    it.w.wait(2_000).await;
+    let was = LOOKED.load(SeqCst);
+    it.w.wait(10_000).await;
+    let looks = LOOKED.load(SeqCst) - was;
+    assert!(looks <= 6, "{looks} looks in ten seconds");
 }
 
 /// With nobody there it looks seldom, so what a window gets first may be old.
