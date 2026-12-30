@@ -426,8 +426,8 @@ impl Desk {
         // What the boxes and the list of models go by is from before.
         // One that was taken out has none in the list, however often it is asked.
         let other = |it: &AgentInfo| !version.is_empty() && it.version.as_ref().is_some_and(|had| *had != version);
-        let plans =
-            |it: &AgentInfo| is == Is::Good && takes_others(&it.name) && words != nova_model::works_with(&it.models);
+        let whose = is == Is::Good && words.starts_with(nova_model::WORKS_WITH);
+        let plans = |it: &AgentInfo| whose && takes_others(&it.name) && words != nova_model::works_with(&it.models);
         // The talk of this check said who is in.
         let heard =
             |it: &AgentInfo| is == Is::Good && it.signed_in.is_none() && crate::known::says_who_in_a_talk(&it.name);

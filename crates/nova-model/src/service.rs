@@ -88,10 +88,13 @@ pub fn services(models: &[ModelInfo]) -> Vec<(&str, String)> {
     all
 }
 
-/// What a look at an agent says that works with these models of others. One more plan changes nothing else of it.
+/// How it begins when a look at an agent says that it works with the models of others. An engine from before does not say that.
+pub const WORKS_WITH: &str = "Its program answers, and works with ";
+
+/// All of it. One more plan changes nothing else of a look.
 pub fn works_with(models: &[ModelInfo]) -> String {
     let names: Vec<_> = services(models).into_iter().map(|it| it.1).collect();
-    format!("Its program answers, and works with {}.", names.join(", "))
+    format!("{WORKS_WITH}{}.", names.join(", "))
 }
 
 /// "openai-codex" is ChatGPT. One that is not here is called by its own words: "some-plan" is "Some Plan".
