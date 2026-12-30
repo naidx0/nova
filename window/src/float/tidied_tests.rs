@@ -236,7 +236,7 @@ fn a_page_whose_tab_went_by_itself_is_as_it_was_until_the_person_heard_of_it() {
     let there = |s: &Screen| crate::pages::tests::is_there(s, page);
     // It plays, though nobody saw that window for a night.
     crate::pages::tests::hears(&mut s, page, nova_pages::News::Sound { plays: true, silent: false });
-    let mut night = |s: &mut Screen| {
+    let night = |s: &mut Screen| {
         later(s, 13 * 60 * 60_000);
         for _ in 0..12 {
             later(s, 60_000);

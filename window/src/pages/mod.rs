@@ -263,6 +263,8 @@ struct Page {
     listens: Vec<(String, nova_pages::May)>,
     /// Nobody needed it for a while, so it does nothing now.
     sleeps: bool,
+    /// Its tab went by itself, and its engine heard that its program may end.
+    left: bool,
     /// What is looked for in it.
     find: Option<Find>,
     /// What it does, while the person looks at that.
@@ -672,7 +674,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     // One that nobody could find any more played its film on. A call beside a session goes on: the row of that says so.
     let calls = |t: &ThingId| listens(nova, Some(*t)) && nova.desk.carrier(*t).is_some();
     let known = |t: &ThingId| {
-        nova.desk.thing(*t).is_some_and(|it| !it.settled) && (nova.desk.needs_page(*t) || calls(t))
+        nova.desk.went_by_itself(*t)
+            || nova.desk.thing(*t).is_some_and(|it| !it.settled) && (nova.desk.needs_page(*t) || calls(t))
             || shown.contains(t)
             || seen(nova).came.contains(t)
     };
@@ -689,6 +692,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             pages.close(id);
         }
     }
+    ends_programs(nova);
     stand(nova);
     whole::tells(nova, |it| shown.contains(&it));
     if seen(nova).full.is_some() && (seen(nova).full != front(nova) || nova.desk.over() != Over::Nothing) {
@@ -715,6 +719,21 @@ pub fn in_front(nova: &mut Nova, on: bool) {
     let web = web(nova);
     web.front = on;
     web.pages.iter().for_each(|pages| pages.in_front(on));
+}
+
+/// What went by itself keeps its way back, and no program.
+fn ends_programs(nova: &mut Nova) {
+    let its = |(id, page): (&ThingId, &Page)| {
+        let left = nova.desk.went_by_itself(*id) && !nova.desk.needs_page(*id);
+        (left != page.left).then_some((*id, left))
+    };
+    let new: Vec<_> = seen(nova).open.iter().filter_map(its).collect();
+    for (thing, left) in new {
+        if left {
+            seen(nova).with(thing, Pages::put_away);
+        }
+        page_mut(nova, thing).into_iter().for_each(|page| page.left = left);
+    }
 }
 
 /// The engine hears which pages are pinned, and which stand beside a talk that is out of sight.
@@ -1295,11 +1314,7 @@ fn keeps(nova: &Nova) -> Vec<ThingId> {
         nova.desk.thing(*it).is_some_and(|it| matches!(it.kind, Kind::Page { .. } | Kind::Terminal { .. }))
     };
     let web = seen(nova);
-    let in_the_middle = |page: &Page| {
-        let there = web.pages.as_ref().zip(page.id);
-        page.sound.0 || !page.listens.is_empty() || there.is_some_and(|(pages, id)| pages.is_in_the_middle(id))
-    };
-    let pages = web.open.iter().filter(|(_, page)| in_the_middle(page)).map(|(thing, _)| *thing);
+    let pages = web.open.iter().filter(|(_, page)| in_the_middle(web, page)).map(|(thing, _)| *thing);
     let mut all: Vec<_> = in_front.filter(is_tool).chain(pages).collect();
     all.retain(|&it| nova.road_for(it) == Some(HERE));
     all.sort();
@@ -1307,16 +1322,25 @@ fn keeps(nova: &Nova) -> Vec<ThingId> {
     all
 }
 
-/// Which pages sleep and could close, and nothing would be lost. Before its sleep each was asked for what the window does not
-/// know: a film, a call, words in a form. `keeps`: what may not go away.
+fn in_the_middle(web: &Web, page: &Page) -> bool {
+    let there = web.pages.as_ref().zip(page.id);
+    page.sound.0 || !page.listens.is_empty() || there.is_some_and(|(pages, id)| pages.is_in_the_middle(id))
+}
+
+/// Whether it sleeps and could close, and nothing would be lost. Before its sleep it was asked for what the window does not
+/// know: a film, a call, words in a form.
+fn sleeps_empty(web: &Web, page: &Page) -> bool {
+    let there = web.pages.as_ref().zip(page.id);
+    let asks = page.asks.is_some() || page.wish.is_some() || page.starts.is_some();
+    page.sleeps && !asks && !in_the_middle(web, page) && there.is_none_or(|(pages, id)| pages.loses_nothing(id))
+}
+
+/// Which pages could close, and nothing would be lost. `keeps`: what may not go away.
 fn sleep_empty(nova: &Nova, keeps: &[ThingId]) -> Vec<ThingId> {
     let web = seen(nova);
-    let empty = |page: &Page| {
-        let there = web.pages.as_ref().zip(page.id);
-        page.sleeps && there.is_none_or(|(pages, id)| pages.loses_nothing(id))
-    };
     let its = |it: &ThingId| !keeps.contains(it) && nova.road_for(*it) == Some(HERE);
-    let mut all: Vec<_> = web.open.iter().filter(|(it, page)| its(it) && empty(page)).map(|(it, _)| *it).collect();
+    let empty = web.open.iter().filter(|(it, page)| its(it) && sleeps_empty(web, page));
+    let mut all: Vec<_> = empty.map(|(it, _)| *it).collect();
     all.sort();
     all
 }
@@ -1329,6 +1353,9 @@ fn tell_alive(nova: &mut Nova, mut alive: Vec<ThingId>, mut yours: Vec<Yours>) {
         web(nova).alive.clone_from(&alive);
         nova.ask_road(HERE, Up::Pages(alive));
     }
+    let web_now = seen(nova);
+    let awake = web_now.open.iter().filter(|(_, page)| !sleeps_empty(web_now, page)).map(|(it, _)| *it).collect();
+    nova.desk.pages_awake(awake);
     let keeps = keeps(nova);
     let rests = sleep_empty(nova, &keeps);
     if seen(nova).rests != rests {

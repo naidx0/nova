@@ -57,8 +57,8 @@ impl Desk {
     }
 
     /// The window says which of its pages may not go now. All others sleep with nothing in them, or never loaded.
-    pub fn pages_awake(&mut self, all: impl IntoIterator<Item = ThingId>) {
-        self.hands.awake = all.into_iter().collect();
+    pub fn pages_awake(&mut self, all: BTreeSet<ThingId>) {
+        self.hands.awake = all;
     }
 
     /// When the next few may go. Nothing: none waits, or nobody is here, and whoever comes says so.

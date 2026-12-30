@@ -442,7 +442,7 @@ fn pages_of_the_bar_that_nobody_used_go_and_one_press_brings_them_back() {
 fn no_page_of_the_bar_goes_that_is_awake_pinned_or_was_used() {
     let (mut w, all, stock) = bar(&["awake", "pinned", "used", "old"]);
     let [awake, pinned, used, _] = all[..] else { panic!() };
-    w.app.desk.pages_awake([awake]);
+    w.app.desk.pages_awake([awake].into());
     w.all[0].change(pinned, |it| it.pinned = true);
     w.rest();
     later(&mut w, 13 * 60 * MINUTE);
@@ -454,7 +454,7 @@ fn no_page_of_the_bar_goes_that_is_awake_pinned_or_was_used() {
     assert_eq!(open(&w, &all), [true, true, true, false]);
     assert_eq!(line(&w).unwrap(), "Closed 1 tab");
     // Now it sleeps, and nothing is in it.
-    w.app.desk.pages_awake([]);
+    w.app.desk.pages_awake([].into());
     here(&mut w, 1);
     later(&mut w, 10 * SECOND);
     assert_eq!(open(&w, &all), [false, true, true, false]);

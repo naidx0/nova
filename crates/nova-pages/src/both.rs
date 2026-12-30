@@ -551,7 +551,10 @@ impl Pages {
     /// Its tab went by itself. Its program ends when nothing would be lost, and with its way back it loads again when it is
     /// wanted.
     pub fn put_away(&self, id: PageId) {
-        self.0.page(id).filter(|page| page.may_be_put_away()).iter().for_each(puts_away);
+        if let Some(page) = self.0.page(id).filter(|page| page.may_be_put_away()) {
+            page.left.set(true);
+            puts_away(&page);
+        }
     }
 
     /// The person takes the page without touching it.
@@ -972,7 +975,7 @@ impl Inner {
             Timer::Seen => page.rang(),
             #[cfg(windows)]
             Timer::Ends => page.ends(),
-            Timer::Away if page.is_persons() => self.goes_if_next(&page),
+            Timer::Away if page.is_persons() && !page.left.take() => self.goes_if_next(&page),
             Timer::Away => page.put_away(),
         }
     }
@@ -1013,6 +1016,8 @@ pub struct Page {
     pub asleep: Cell<Option<Instant>>,
     /// When the person had it in front of them last, or it was opened, and whether they ever had.
     used_by_hand: Cell<(Instant, bool)>,
+    /// Its tab went by itself: its program ends, however much memory there is.
+    left: Cell<bool>,
     pinned: Cell<bool>,
     /// The tab of its window in which it stands.
     tab: Cell<Option<u64>>,
@@ -1073,6 +1078,7 @@ impl Page {
             closed: Default::default(),
             asleep: Default::default(),
             used_by_hand: Cell::new((Instant::now(), false)),
+            left: Cell::new(false),
             pinned: Default::default(),
             tab: Default::default(),
             aside: Default::default(),
@@ -1373,6 +1379,7 @@ impl Page {
         inner.stop_timer(self.id, Timer::Rest);
         inner.stop_timer(self.id, Timer::LongRest);
         inner.stop_timer(self.id, Timer::Away);
+        self.left.set(false);
         let (slept, away) = (self.asleep.take().is_some(), self.away.replace(false));
         if slept || away {
             self.tell(News::Asleep(false));
