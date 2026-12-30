@@ -400,6 +400,10 @@ fn the_page_of_a_helper_says_how_it_ran_each_time() {
         w.app.desk.how_it_ran(thing).into_iter().map(|it| it.0.join(" | ")).collect::<Vec<_>>()
     };
     assert_eq!(says(vec![], Mark::Working { work: Work::Think }), [""; 0], "it has not begun");
+    // The folder that Nova keeps for a session without a project has no name that means anything to a person.
+    let none = Ran { folder: format!("/nova/work/{}", WorkspaceId::new()), account: None, ..first.clone() };
+    let said = says(vec![none], Mark::Working { work: Work::Think });
+    assert!(said[0].contains(" | No project | Asks"), "{said:?}");
     // What was not written down is left out.
     let bare = Ran { lies: None, rights: None, account: None, folder: String::new(), ..first };
     assert_eq!(

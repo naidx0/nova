@@ -1966,10 +1966,20 @@ async fn a_helper_has_its_page_on_the_phone_and_is_told_and_stopped_there() {
         .unwrap()
         .clone();
     assert_eq!((&till["role"], &till["state"]), (&json!("Explore"), &json!("working")));
+    let on = phone.desk.computers()[0].name.to_owned();
+    assert_eq!((&screen["helping"]["ran"], &till["ran"]), (&json!(format!("All on {on}")), &Value::Null), "said once");
+    assert_eq!(screen["how"], Value::Null, "it helps nobody");
 
     phone.press(json!({"action":"open","thread":till["thread"]}));
     let page = phone.until("its page", |v| v["current"] == till["thread"] && v["helper"].is_object()).await;
     assert_eq!((&page["helper"]["from"], &page["running"]), (&id, &json!(true)));
+    let how = page["how"][0].as_array().unwrap();
+    let system = match std::env::consts::OS {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        _ => "Linux",
+    };
+    assert!(how.contains(&json!(format!("{on}, {system}"))) && how.contains(&json!("No project")), "{how:?}");
     assert!(
         page["threads"]
             .as_array()
