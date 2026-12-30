@@ -32,6 +32,7 @@ pub fn from<'a>(desk: &'a Desk, who: &'a Who) -> Option<&'a str> {
 pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Value> {
     let row = desk.row(thread, at)?;
     // The last of what agents said leads to all of it.
+    let quiet = matches!(row.is, Is::Work(_)) && !row.over && !row.wrong;
     let follows = (desk.follows_at(thread) == Some(row.id.item)).then(|| desk.follows(thread));
     let mut shown = match row.is {
         Is::Said(mut m) if m.to.is_some() => {
@@ -112,7 +113,10 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
             let line = |it: &nova_desk::Now| json!({"says":format!("{} {}", it.who, it.says).trim(), "wrong":it.wrong});
             json!({"now":lines.iter().map(line).collect::<Vec<_>>()})
         }
-        Is::Rest { about, open, .. } => json!({"line":about, "folds":true, "open":open}),
+        // Of those who helped it says how many failed.
+        Is::Rest { about, open, .. } => {
+            json!({"line":about, "wrong":about.contains(words::FAILED), "folds":true, "open":open})
+        }
         Is::Shared(it) => json!({"shared":it.id, "name":it.name, "kind":it.is, "open":it.open}),
         Is::End(words) => json!({"note":words}),
         Is::Speaks(who) => json!({"note":desk.speaker(thread, who).name}),
@@ -120,7 +124,8 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
     shown["id"] = json!(name(row.id));
     if row.inside > 0 {
         shown["inside"] = json!(row.inside);
-        if !row.over && !shown["wrong"].is_null() {
+        // While it works a step that failed says so quietly, once another one put it right.
+        if quiet && !shown["wrong"].is_null() {
             shown["wrong"] = json!(false);
         }
     }

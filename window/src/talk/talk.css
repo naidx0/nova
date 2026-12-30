@@ -248,8 +248,8 @@
 .in-story .work-line .result, .in-story .work-head .lines { margin-left: auto; padding-left: 10px; text-align: right; }
 .in-story .figure .result { max-width: none; padding-left: 0; white-space: nowrap; }
 .work-line.wrong .result, .row-chapter .wrong .ico { color: var(--stopped); }
-/* While it works, or was cut short, what failed says so quietly: mostly it goes on another way. */
-.under-work .work-line.wrong .result { color: inherit; }
+/* While it works, or was cut short, what failed says so quietly once the same went well. */
+.under-work:not(.still-wrong) .work-line.wrong .result { color: inherit; }
 .more-steps { font: var(--second); }
 .in-story.row-answer { padding-bottom: 4px; }
 .in-story.row-answer .answer, .in-story.row-answer .md, .in-story.row-answer p { font: var(--work); color: var(--words2); }

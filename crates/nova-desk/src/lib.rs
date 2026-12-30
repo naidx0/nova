@@ -39,6 +39,7 @@ mod holds;
 mod hops;
 mod inbox;
 mod jobs;
+mod kept;
 mod keys;
 pub mod known;
 mod leans;

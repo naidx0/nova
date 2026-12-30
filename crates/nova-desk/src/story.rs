@@ -3,7 +3,7 @@
 //! nothing the steps stand by themselves.
 
 use crate::{
-    chat::{self, Away, Chat, Made, Part, RowId, has_picture, is_blank, is_looking, read_picture, was_stopped},
+    chat::{self, Away, Chat, Made, Part, RowId, has_picture, is_blank, is_looking, read_picture},
     words,
 };
 use nova_model::{
@@ -115,41 +115,9 @@ fn same(item: &Item) -> Option<String> {
     }
 }
 
-/// What a step is about, and whether it says how that went. Only one with the same can put a failure right: the same command,
-/// but for what only prints more, the same file, the same one that helps. Nothing: nobody knows, and it stays wrong.
-fn aim(item: &Item) -> Option<(String, bool)> {
-    match &item.body {
-        Body::Call(call) if call.target.trim().is_empty() => None,
-        Body::Call(call) if call.tool == Tool::Run => {
-            let read = crate::command::read(&call.target);
-            Some((format!("run {}", read.does), !read.hides))
-        }
-        Body::Call(call) => Some((format!("{:?} {}", call.tool, call.target), true)),
-        Body::Did(did) if did.name.trim().is_empty() && did.thing.is_none() => None,
-        Body::Did(did) => {
-            let thing = did.thing.filter(|_| did.name.is_empty());
-            Some((format!("{:?} {} {thing:?}", did.what, did.name), !is_looking(item)))
-        }
-        _ => None,
-    }
-}
-
-/// What failed and was not put right by anything after it.
+#[cfg(test)]
 pub(crate) fn still_wrong<'a>(items: impl DoubleEndedIterator<Item = &'a Item>) -> HashSet<ItemId> {
-    let (mut well, mut wrong) = (HashSet::new(), HashSet::new());
-    for item in items.rev() {
-        let aim = aim(item);
-        if failed(item) {
-            if !aim.is_some_and(|it| well.contains(&it.0)) {
-                wrong.insert(item.id);
-            }
-        } else if let Some((aim, true)) = aim
-            && !call(item).is_some_and(|it| was_stopped(it) || it.state == CallState::Running)
-        {
-            well.insert(aim);
-        }
-    }
-    wrong
+    crate::kept::Kept::default().still_wrong(items)
 }
 
 /// "14 passed" out of "14 passed, 2 skipped".
@@ -172,9 +140,8 @@ struct Says {
 impl Chat {
     /// What is still broken stands under a turn that is put away, also when its agent says that all is well.
     pub(crate) fn broken(&self, it: &Away) -> Vec<Told> {
-        let steps: Vec<_> = (it.first..=it.last).filter(|n| self.is_away(*n, it)).filter_map(|n| self.at(n)).collect();
-        let wrong = still_wrong(steps.iter().copied());
-        let bad: Vec<_> = steps.into_iter().filter(|i| wrong.contains(&i.id)).collect();
+        let steps = (it.first..=it.last).filter(|n| self.is_away(*n, it)).filter_map(|n| self.at(n));
+        let bad: Vec<_> = steps.filter(|i| self.wrong.contains(&i.id)).collect();
         let mut told = vec![];
         if let Some(first) = bad.first() {
             self.quiet(&bad, true, (first.id, it.first), &[], &mut told);
@@ -187,7 +154,7 @@ impl Chat {
         let all = (it.first..=it.last).filter_map(|n| self.at(n));
         let all: Vec<_> = all.filter(|i| !is_blank(i) && !self.is_told(i)).collect();
         let is_in = |i: &Item| self.is_away(i.n, it) && !decided(i);
-        let wrong = still_wrong(all.iter().copied().filter(|i| is_in(i)));
+        let wrong = &self.wrong;
         let mut chapters: Vec<Vec<&Item>> = vec![vec![]];
         let (mut told, mut cut) = (vec![], false);
         for item in all {
@@ -209,7 +176,7 @@ impl Chat {
         if let [only] = &chapters[..]
             && !only.iter().any(|i| is_words(i))
         {
-            self.content(only, &wrong, &mut told);
+            self.content(only, wrong, &mut told);
             told.sort_by_key(|it| (it.n, it.order));
             return told;
         }
@@ -217,7 +184,7 @@ impl Chat {
         let shows = |at: &usize| *at == last || chapters[*at].iter().any(|i| shows(i));
         let open: HashSet<_> = (0..=last).rev().filter(shows).take(OPEN).collect();
         for (at, it) in chapters.iter().enumerate() {
-            self.chapter(it, &wrong, open.contains(&at), &mut told);
+            self.chapter(it, wrong, open.contains(&at), &mut told);
         }
         told.sort_by_key(|it| (it.n, it.order));
         told
@@ -382,8 +349,9 @@ impl Chat {
         // What stands by itself stands under the steps before it, and only those behind it are still one by one.
         let from = told.iter().map(|it| it.n).max().unwrap_or(0);
         let newest: Vec<_> = steps.iter().copied().filter(|i| runs && i.n > from).collect();
-        let (lines, of) = crate::deeds::newest(&newest);
+        let (lines, of) = crate::deeds::newest(&newest, &self.kept, &self.wrong);
         // One line of them is no more than what stands there already.
+        let of: HashSet<_> = of.into_iter().collect();
         steps.retain(|i| !of.contains(&i.id));
         let thoughts: Vec<_> = items.iter().copied().filter(|i| is_thought(i) && !self.is_thinking(i.id)).collect();
         let place = steps.first().map_or(last.n, |i| i.n);
@@ -396,7 +364,7 @@ impl Chat {
     }
 
     /// One line in words for all of these, at the end of their stretch, and open all of them under it with these `thoughts`
-    /// between them.
+    /// between them. `wrong`: it is only for what went wrong. Else it says so of those among them that nothing put right.
     fn quiet(&self, all: &[&Item], wrong: bool, (item, n): (ItemId, u64), thoughts: &[&Item], told: &mut Vec<Told>) {
         let order = if wrong { ITEM + QUIET } else { ITEM + 2 * QUIET };
         if all.is_empty() {
@@ -404,7 +372,15 @@ impl Chat {
         }
         // Both can begin with the same step.
         let id = RowId { item, part: if wrong { Part::Kind } else { Part::Rest } };
-        let ((says, figure), open) = (crate::deeds::quiet(all, wrong), self.is_open(id));
+        let ((says, mut figure), open) = (crate::deeds::quiet(all, wrong, &self.kept), self.is_open(id));
+        let looks = !wrong && !self.wrong.is_empty();
+        let bad: Vec<_> = all.iter().copied().filter(|i| looks && self.wrong.contains(&i.id)).collect();
+        if let Some(last) = bad.last() {
+            // The same one that failed three times failed.
+            let many = bad.iter().filter_map(|i| same(i)).collect::<HashSet<_>>().len();
+            figure = if many > 1 { format!("{many} {}", words::FAILED) } else { crate::kept::came_wrong(last) };
+        }
+        let wrong = wrong || !bad.is_empty();
         let made = Made::Quiet { says, figure, wrong, reads: small(all, open), open };
         told.push(Told { n, order, id, inside: 2, made: Some(made), of: vec![] });
         if open {

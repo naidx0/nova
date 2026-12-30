@@ -585,6 +585,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-last", shown.last_step);
     doc.toggle_class(node, "in-story", shown.inside > 0);
     doc.toggle_class(node, "under-work", row.inside > 0 && !row.over);
+    doc.toggle_class(node, "still-wrong", row.wrong);
     doc.toggle_class(node, "inside-2", shown.inside == 2);
     doc.toggle_class(node, "inside-3", shown.inside > 2);
     doc.toggle_class(node, "row-turns", shown.turns);
@@ -622,7 +623,8 @@ fn heard(nova: &Nova, thing: ThingId, i: usize) -> Option<&str> {
 
 /// Which row this is, and whether it is the line of work that stands together, or has the room of that line in it.
 pub fn line_of(doc: &Document, node: NodeId) -> Option<(RowId, bool)> {
-    let work = |kind| matches!(kind, "row-rest" | "row-quiet") || kind == "row-live" && doc.has_class(node, "live-alone");
+    let work =
+        |kind| matches!(kind, "row-rest" | "row-quiet") || kind == "row-live" && doc.has_class(node, "live-alone");
     doc.state::<Shown>(node).map(|it| (it.id, work(it.kind)))
 }
 

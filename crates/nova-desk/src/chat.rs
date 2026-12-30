@@ -402,6 +402,10 @@ pub(crate) struct Chat {
     made: HashMap<RowId, Made>,
     /// What the person opened: a step, or what was put away, by any item of it.
     unfolded: HashSet<RowId>,
+    /// What is known of each step.
+    pub(crate) kept: crate::kept::Kept,
+    /// What failed, and nothing in its turn put right.
+    pub(crate) wrong: HashSet<ItemId>,
     tick: u32,
     splices: Vec<Splice>,
 }
@@ -652,6 +656,7 @@ impl Chat {
         self.items.shrink_to_fit();
         self.below.retain(|_, i| waits(i));
         self.made.retain(|id, _| !gone.contains(&id.item));
+        self.wrong.retain(|id| !gone.contains(id));
         self.sure = 0;
         self.refresh(0, u64::MAX, &[], &[]);
         self.slots.shrink_to_fit();
@@ -1504,6 +1509,28 @@ impl Chat {
         self.late.iter().any(|it| it.1 == n)
     }
 
+    /// Looks what in the turns of these is still wrong. The places where that is another now: a step can put
+    /// right what stands far above it.
+    fn judges(&mut self, dirty: &[u64]) -> Vec<u64> {
+        let (Some(first), Some(last)) = (dirty.first(), dirty.last()) else { return vec![] };
+        let mut other = vec![];
+        let mut n = self.before(*first).last().map_or(*first, |i| i.n);
+        while n <= *last && n < self.end() {
+            let turn: Vec<_> = (n..self.end()).map_while(|n| self.at(n)).take_while(|i| !is_end(i)).collect();
+            let wrong = self.kept.still_wrong(turn.iter().copied());
+            let changed = turn.iter().filter(|i| self.wrong.contains(&i.id) != wrong.contains(&i.id));
+            let changed: Vec<_> = changed.map(|i| (i.n, i.id)).collect();
+            n += turn.len() as u64 + 1;
+            for (n, id) in changed {
+                if !self.wrong.remove(&id) {
+                    self.wrong.insert(id);
+                }
+                other.push(n);
+            }
+        }
+        other
+    }
+
     /// Makes the slots from place `first` to `last` again and notes the smallest stretch that differs. `dirty` are the
     /// places whose item is another one now, `fresh` the messages typed here that are.
     fn refresh(&mut self, mut first: u64, mut last: u64, dirty: &[u64], fresh: &[ItemId]) {
@@ -1530,6 +1557,17 @@ impl Chat {
         if late != self.late || dirty.iter().any(|n| self.is_late(*n)) {
             (self.late, first, last) = (late, 0, u64::MAX);
         }
+        let other = self.judges(dirty);
+        let mut all = vec![];
+        let dirty = if other.is_empty() {
+            dirty
+        } else {
+            (first, last) = (first.min(other[0]), last.max(other[other.len() - 1]));
+            all.extend(dirty.iter().chain(&other));
+            all.sort_unstable();
+            all.dedup();
+            &all
+        };
         let run = self.at_it();
         let was = std::mem::replace(&mut self.run, run);
         // Which thought stands is asked of the work that goes on now.
@@ -1587,8 +1625,12 @@ impl Chat {
         // The slot of what a step says and all the places where it does, by the stretch they are in.
         let (mut again, mut stretch) = (HashMap::<_, (usize, Vec<u64>)>::new(), 0);
         let mut row = |new: &mut Vec<Slot>, item: &Item, stretch: u32, n: u64, order: u32, thinks: Option<u64>| {
-            let says = says(item)
-                .or(thinks.map(|n| format!("thought {n}")))
+            let says = self
+                .kept
+                .get(item)
+                .says
+                .map(Ok)
+                .or(thinks.map(Err))
                 .filter(|_| self.is_step(item) || has_picture(item));
             let all = says.map(|says| &mut again.entry((stretch, says)).or_insert((new.len(), vec![])).1);
             if all.is_none_or(|all| (all.push(item.n), all.len()).1 == 1) {
