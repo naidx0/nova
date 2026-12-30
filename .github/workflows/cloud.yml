@@ -31,6 +31,9 @@ jobs:
           cd ${{ matrix.at }} && rustc -V && cargo nextest --version
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
+      # The tests of nova-chrome work in it. Linux leaves them out.
+      - if: matrix.at == '.' && runner.os != 'Linux'
+        run: npx --yes playwright install chromium
       - name: build and test
         working-directory: ${{ matrix.at }}
         env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}" }
