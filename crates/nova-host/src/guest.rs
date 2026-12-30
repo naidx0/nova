@@ -215,6 +215,7 @@ impl Guest {
                     t.times.later = None;
                     // It counts what was said before they came, too.
                     (t.fill, t.at_it, t.spoke) = (None, None, None);
+                    crate::commands::hide(&mut t);
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
@@ -272,6 +273,9 @@ impl Guest {
             match &mut item.body {
                 Body::Said(said) => {
                     said.files.clear();
+                    if said.by == Who::Agent(item.thing) {
+                        said.text = crate::commands::unnamed(&said.text);
+                    }
                     said.by = match &said.by {
                         Who::Me => Who::Person(self.owner.clone()),
                         Who::Person(by) if by.id == self.id => Who::Me,

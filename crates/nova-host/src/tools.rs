@@ -341,6 +341,7 @@ impl Me {
         if self.after > 0 && thing.id == self.thing.id {
             thing.name = "Room".into();
             thing.line.clear();
+            crate::commands::hide(thing);
         }
     }
 }
@@ -4036,7 +4037,7 @@ pub(super) fn unknown_exit(w: &mut Write, thing: ThingId) -> Result<()> {
 /// How a turn ended, for whoever waited for it.
 fn how(why: &Why, still: &[String], unknown: bool) -> String {
     let how = match why {
-        Why::Done if !still.is_empty() => format!("still waits for: {}", still.join(", ")),
+        Why::Done if !still.is_empty() => format!("{}{}", crate::commands::WAITS.trim_start(), still.join(", ")),
         Why::Done => "is done".into(),
         Why::Stopped => "was stopped by the person".into(),
         Why::CutOff => "was cut off in the middle, because Nova or the agent ended".into(),

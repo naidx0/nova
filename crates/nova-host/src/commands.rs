@@ -10,6 +10,10 @@ const HELD: &str = "command-results";
 /// How a session stands when the person ended what it waited for.
 pub const STOPPED: &str = "is done: the person stopped what it waited for";
 
+/// Before the names of what is waited for.
+pub const WAITS: &str = " still waits for: ";
+const COMMAND: &str = "command";
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Wait {
     owner: ThingId,
@@ -72,6 +76,34 @@ fn refresh(w: &mut Write, owner: ThingId) -> Result<()> {
         w.put_thing(it)?;
     }
     Ok(())
+}
+
+/// For whoever may not see what the owner runs: that a session waits, and not for what.
+pub fn hide(it: &mut nova_model::Thing) {
+    it.commands = if it.waits() { vec!["a command".into()] } else { vec![] };
+}
+
+/// This command as what a session is told of it carries it.
+pub fn named(target: &str) -> String {
+    crate::tools::data(COMMAND, &crate::words::clip(target, 200))
+}
+
+/// What Nova tells a session of commands, without their lines.
+pub fn unnamed(text: &str) -> String {
+    let mark = format!(" from=\"{COMMAND}\">");
+    let is_named = |rest: &str| rest.lines().next().is_some_and(|it| it.starts_with("<data ") && it.ends_with(&mark));
+    if let Some((first, _)) = text.split_once('\n').filter(|(_, rest)| is_named(rest)) {
+        return first.into();
+    }
+    let line = |line: &str| match line.split_once(WAITS) {
+        Some((who, names)) => {
+            let ends =
+                [" It says:", " It said nothing."].into_iter().find(|it| names.ends_with(it)).unwrap_or_default();
+            format!("{who} still waits for a command.{ends}")
+        }
+        None => line.into(),
+    };
+    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// The command is over. Its session may go on now by itself, and says then what came of it.

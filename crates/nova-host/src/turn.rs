@@ -3471,10 +3471,7 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
         .map(|code| format!("Your command ended with exit code {code}."))
         .or_else(|| unknown.then(|| "Your command ended. Exit status unknown.".to_owned()))
         .or_else(|| unseen.then(|| nova_model::COMMAND_UNSEEN.to_owned()))
-        .map(|line| {
-            let command = tools::data("command", &words::clip(&call.target, 200));
-            format!("{line}\n{command}")
-        });
+        .map(|line| format!("{line}\n{}", crate::commands::named(&call.target)));
     host.change(|w| {
         live.inside.call(w, (thing, RunId::new()), None, part, clipped(call))?;
         let next = if let Some(text) = text {
