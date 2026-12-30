@@ -147,10 +147,12 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* A computer that is away, the same everywhere: its own sign, dimmed, a small mark at its foot, and its short name. */
 .gone, .gone-in { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; vertical-align: bottom; }
 .gone-in { gap: 7px; }
-.gone .fades { margin-right: 0; }
+/* Its name ends where the sign does. */
+.gone .fades { margin-right: -14px; }
 .gone-is { flex: none; position: relative; display: grid; place-items: center; margin-right: 1px; }
 .gone-is .ico { width: 14px; height: 14px; opacity: .5; }
-.gone-is .gone-mark { position: absolute; right: -5px; bottom: -2px; width: 7px; height: 7px; margin: 0; opacity: 1; }
+/* Half of that drawing at every place, whatever is said there of its icons. */
+.gone-is .gone-mark { position: absolute; right: -4px; bottom: -1px; width: 7px !important; height: 7px !important; margin: 0 !important; opacity: 1; }
 /* "2/16": as wide as "16/16". */
 .of { flex: none; min-width: calc(var(--letters) * 0.62em + 0.4em); text-align: right; }
 .scrolls { overflow-y: auto; overflow-x: hidden; }

@@ -584,7 +584,9 @@ fn number(doc: &mut Document, at: NodeId, nova: &Nova, it: &Number, of: Option<T
     let left = gone.clone();
     let by_key = on.clone();
     let key = it.key.clone();
-    ui!(retain doc, at =>
+    // Under the box the computer of a session that is away has the sign for that.
+    let far = of.filter(|_| fact == Fact::Computers).and_then(|it| nova.desk.absent_from(it)).filter(|it| !it.engine);
+    let node = ui!(retain doc, at =>
         <button id={of.map_or(format!("says-{}", it.key), |of| format!("says-{}-{of}", it.key))} class={format!("foot-number says-{}", it.key)} class:nearly={it.nearly} aria-haspopup="dialog" title={of.map(|_| &*it.heard)} aria-describedby={foot.then_some("foot-card")}
             on:pointerenter={move |doc: &mut Document, _: &mut Event| if foot {
                 // One typed until now, and what goes by key does not move. This is a hand.
@@ -595,13 +597,15 @@ fn number(doc: &mut Document, at: NodeId, nova: &Nova, it: &Number, of: Option<T
             on:pointerleave={move |doc: &mut Document, _: &mut Event| if foot { let key = gone.clone(); soon(doc, move |n| card::out(n, &key)) }}
             on:focus={move |doc: &mut Document, ev: &mut Event| if foot && doc.matches(ev.current, ":focus-visible") { let on = by_key.clone(); soon(doc, move |n| card::over(n, on)) }}
             on:blur={move |doc: &mut Document, _: &mut Event| if foot { let key = left.clone(); soon(doc, move |n| card::out(n, &key)) }}
-            aria-expanded={if foot { sheet::selected(nova, fact, &agent) } else { more::is(nova, fact, of) }.to_string()} aria-label={&it.heard} on:click={press(move |n| pressed(n, fact, of, &agent, &key))}>
-            if let Some(sign) = sign { <i:{sign}/> } else if !it.name.is_empty() { <span>{&it.name}</span> }
+            aria-expanded={if foot { sheet::selected(nova, fact, &agent) } else { more::is(nova, fact, of) }.to_string()} on:click={press(move |n| pressed(n, fact, of, &agent, &key))}>
+            if let Some(it) = &far { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else if let Some(sign) = sign { <i:{sign}/> } else if !it.name.is_empty() { <span>{&it.name}</span> }
             // Those two are names, and a number in a name does not change.
-            if !matches!(fact, Fact::Folder | Fact::Branch) && !it.words.is_empty() {
+            if far.is_some() {} else if !matches!(fact, Fact::Folder | Fact::Branch) && !it.words.is_empty() {
                 <span class="fades">{|doc: &mut Document, at| crate::count::awake(doc, at, &it.words)}</span>
             } else if !it.words.is_empty() { <span class="fades">{&it.words}</span> }
             for (n, (name, says)) in it.parts.iter().enumerate(), key = (n, name.clone()) { <span class="foot-part">{name}<em>{|doc: &mut Document, at| crate::count::awake(doc, at, says)}</em></span> }
         </button>
-    )
+    );
+    signs::hears_gone(doc, node, it.heard.clone(), far.as_ref());
+    node
 }
