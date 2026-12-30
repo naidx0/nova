@@ -1009,9 +1009,8 @@ fn sent_says_that_older_mail_is_still_being_sorted() {
     assert_eq!(s.each(".mail-one .mail-title"), ["Proof"]);
 }
 
-/// `NOVA_PICTURES=<folder> cargo test -- --ignored --exact control::came::tests::pictures_of_received_sent_and_no_answer_yet`
+/// With `NOVA_PICTURES=<folder>` it leaves each of them there, in night and dusk, at 860 and 1440.
 #[test]
-#[ignore = "pictures to look at"]
 fn pictures_of_received_sent_and_no_answer_yet() {
     const HOURS: Ms = 3_600_000;
     const DAYS: Ms = 24 * HOURS;
