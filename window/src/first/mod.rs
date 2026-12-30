@@ -475,6 +475,16 @@ pub fn offers(nova: &mut Nova, agent: &str, under: Under) {
     nova.menu(under, "What it uses", in_groups([known::USES.iter().map(line).collect(), vec![Some(more)]]));
 }
 
+/// Under the box, before the first session: this one can answer, and has perhaps one of one's plans.
+pub fn adds(doc: &mut Document, at: NodeId, agent: String) -> NodeId {
+    const ADDS: &str = "adds-plan";
+    ui!(retain doc, at =>
+        <div class="bring-first">
+            <button id={ADDS} class="act bare need-quiet" aria-haspopup="menu" on:click={press(move |n| offers(n, &agent, Under::Node(ADDS.into())))}><i:plus/>"Add a plan"</button>
+        </div>
+    )
+}
+
 /// The one that came is here, and nobody has said yet what it is to use.
 fn asks_what(nova: &Nova) -> bool {
     let it = nova.see::<Minute>().brings.as_ref().filter(|it| !it.signs && it.uses.is_none());
@@ -766,6 +776,12 @@ fn sign_of(next: &Could) -> Icon {
     next.uses.filter(|_| next.here).map_or_else(|| marks::agent(&next.agent), |it| marks::service(it.id))
 }
 
+/// How much is on its way, else what its maker says about this sign-in.
+fn about(next: &Could, comes: bool) -> Option<&'static str> {
+    let it = if comes { known::loads(&next.agent) } else { next.uses.filter(|_| next.here)?.says };
+    (!it.is_empty()).then_some(it)
+}
+
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Stands) -> NodeId {
     match it {
         Stands::Asks(all) => ui!(retain doc, at =>
@@ -830,7 +846,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
             <div class="minute-in one" role="status">
                 {|doc: &mut Document, at| mark(doc, at, sign_of(next))}
                 <h1 class="fresh-asks">{says}</h1>
-                if let Some(it) = next.uses.filter(|it| next.here && !it.says.is_empty()) { <p class="minute-why">{it.says}</p> }
+                if let Some(it) = about(next, since.is_some()) { <p class="minute-why">{it}</p> }
                 <div class="minute-does">
                     if let Some(since) = since {
                         <span>{|doc: &mut Document, at| signs::now(doc, at, Shape::Run)}</span>

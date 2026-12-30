@@ -87,7 +87,8 @@ pub const KNOWN: [Known; 7] = [
         agent: "omp",
         label: "OMP",
         plan: "",
-        windows: r#"powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://omp.sh/install.ps1 | iex""#,
+        // Its installer leaves the bar of PowerShell on, and the download would wait for that.
+        windows: r#"powershell -NoProfile -ExecutionPolicy Bypass -Command "Set-Variable ProgressPreference SilentlyContinue; irm https://omp.sh/install.ps1 | iex""#,
         unix: "curl -fsSL https://omp.sh/install | sh",
         signs_in: "omp login",
         asks: Asks::Nothing,
@@ -118,6 +119,11 @@ pub fn pays(agent: &str) -> &'static str {
 /// so its maker stands there.
 pub fn under(agent: &str) -> &'static str {
     known(agent).map_or("", |it| if it.plan == it.label { "Cognition" } else { it.plan })
+}
+
+/// How much its installer loads, where that is so much that one waits for it.
+pub fn loads(agent: &str) -> &'static str {
+    if agent == "omp" { "About 400 MB" } else { "" }
 }
 
 /// It takes the plans of others, so one says which.
