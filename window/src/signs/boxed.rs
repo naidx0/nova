@@ -46,13 +46,12 @@ impl Of {
 
 /// A sign of Nova's own, white on the colour of its kind.
 pub fn boxed(doc: &mut Document, at: NodeId, of: Of, sign: Icon) -> NodeId {
-    _ = of.key();
-    ui!(retain doc, at => <i class="boxed" aria-hidden="true"><i:{sign}/></i>)
+    ui!(retain doc, at => <i class="boxed" style={format!("--of: var(--of-{})", of.key())} aria-hidden="true"><i:{sign}/></i>)
 }
 
 /// Room for what is somebody else's: its own sign on a quiet ground. What comes into it is 16 as well.
 pub fn theirs(doc: &mut Document, at: NodeId, sign: impl Fn(&mut Document, NodeId) -> NodeId) -> NodeId {
-    ui!(retain doc, at => <i class="boxed" aria-hidden="true">{|doc: &mut Document, at| sign(doc, at)}</i>)
+    ui!(retain doc, at => <i class="boxed theirs" aria-hidden="true">{|doc: &mut Document, at| sign(doc, at)}</i>)
 }
 
 #[cfg(test)]
