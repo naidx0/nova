@@ -1,0 +1,309 @@
+//! The picture that the worker keeps for the page: how much of it is made anew, counted and never timed.
+#![allow(clippy::unwrap_used, dead_code, unused_imports)]
+#[path = "picture/storm.rs"]
+mod storm;
+#[path = "../src/tab.rs"]
+mod tab;
+#[path = "../../nova-desk/tests/world/mod.rs"]
+mod world;
+
+use nova_desk::{Desk, View};
+use nova_model::*;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const T: Ms = 1_790_000_000_000;
+
+fn id(n: usize) -> Uuid {
+    Uuid::from_u128((T as u128) << 80 | 7 << 76 | 2 << 62 | (n as u128).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 8)
+}
+
+fn session(at: usize) -> ThingId {
+    ThingId(id(1_000_000 + at))
+}
+
+/// Nine of ten are settled, and three work.
+fn thing(at: usize, rev: Rev, line: &str) -> Row {
+    let kind = Kind::Thread { pick: None };
+    let name = format!("Make the upload page work {at}");
+    let it = Thing::new(session(at), WorkspaceId(id(2_000_000)), kind, name, T - at as Ms * 60_000);
+    let mark = if at < 3 { Mark::Working { work: Work::Write } } else { Mark::Seen };
+    let (settled, touched) = (at >= 3 && at % 10 != 0, T - at as Ms * 60_000);
+    Row::Thing(Thing { rev, line: line.into(), mark, settled, touched, ..it })
+}
+
+/// The computer answers whatever was asked: then what came before that was all of it.
+fn all_is_here(desk: &mut Desk) {
+    for id in 1..200 {
+        let no = No { code: NoCode::Missing, words: "none".into() };
+        desk.hear("web", Down::Got { id, got: Err(no) });
+    }
+}
+
+/// A desk with many sessions, one of them open, and what the page was told of it.
+struct Phone {
+    desk: Desk,
+    rev: Rev,
+    long: u64,
+    shown: Option<tab::Picture>,
+    last: tab::Pictures,
+    page: Vec<u8>,
+}
+
+impl Phone {
+    fn new(sessions: usize, talk: usize) -> Self {
+        let mut desk = Desk::open([], T, [7; 16]);
+        desk.link("web");
+        let (name, system) = ("PC".to_owned(), "macos".to_owned());
+        let host = Host { id: HostId(id(1)), name, system, laptop: false, made: None, version: "1".into() };
+        desk.hear("web", Down::Welcome { protocol: PROTOCOL, host, start: StartId(id(2)), nova: ThingId(id(3)) });
+        desk.take();
+        let space = Workspace::new(WorkspaceId(id(2_000_000)), "Shop".into(), Some("/work/shop".into()), T);
+        let nova = Thing::new(ThingId(id(3)), space.id, Kind::Thread { pick: None }, "Nova".into(), T);
+        let first = [Row::Workspace(space), Row::Thing(nova)];
+        let rows = first.into_iter().chain((0..sessions).map(|at| thing(at, 1, "Began"))).collect();
+        desk.hear("web", Down::Rows { rev: 1, rows, anew: true });
+        all_is_here(&mut desk);
+        desk.go(View::Thing(session(0)));
+        desk.focus(true);
+        desk.take();
+        let item = |n: usize| {
+            let text = if n == talk { "So".into() } else { format!("Part {n} is **done**.") };
+            let body = Body::Words { text, done: n < talk };
+            let run = Some(RunId(id(4)));
+            Item {
+                id: ItemId(id(3_000_000 + n)),
+                thing: session(0),
+                n: n as u64,
+                rev: n as Rev,
+                at: T,
+                run,
+                stands: None,
+                body,
+            }
+        };
+        let items = (1..=talk).map(item).collect();
+        desk.hear("web", Down::Items { thing: session(0), rev: talk as Rev, items, older: Some(false), anew: true });
+        let mut it =
+            Self { desk, rev: talk as Rev, long: 2, shown: None, last: tab::Pictures::default(), page: vec![] };
+        let first = it.turn().0;
+        assert_eq!(it.desk.computers()[0].reach, nova_desk::Reach::Here);
+        assert_eq!(it.shown.as_ref().unwrap().rows.len(), talk, "{first}");
+        it
+    }
+
+    /// One turn of the worker: what goes to the page, and how many sessions and rows were made for it.
+    fn turn(&mut self) -> (Value, (usize, usize)) {
+        tab::MADE.set((0, 0));
+        tab::takes(&mut self.desk);
+        let (view, _) = tab::with_saved(&self.desk, &mut self.last, &mut self.page);
+        (tab::news(&mut self.shown, view, true), tab::MADE.get())
+    }
+
+    fn piece(&mut self, talk: usize) {
+        let (item, text) = (ItemId(id(3_000_000 + talk)), " it goes".to_owned());
+        let long = text.len() as u64;
+        self.desk.hear("web", Down::Grow { thing: session(0), item, at: self.long, text });
+        self.long += long;
+    }
+
+    fn step(&mut self, at: usize) {
+        self.rev += 1;
+        let rows = vec![thing(at, self.rev, &format!("Step {}", self.rev))];
+        self.desk.hear("web", Down::Rows { rev: self.rev, rows, anew: false });
+    }
+}
+
+#[test]
+fn a_piece_of_an_answer_makes_its_own_row_and_no_session() {
+    let mut phone = Phone::new(2_000, 30);
+    phone.piece(30);
+    phone.turn();
+    phone.piece(30);
+    let (news, (sessions, rows)) = phone.turn();
+    assert_eq!(news["rows"]["fresh"].as_array().unwrap().len(), 1, "{news}");
+    assert_eq!(rows, 1, "only the row that grew is made");
+    assert!(sessions <= 3, "{sessions} sessions made for one piece of an answer: only those that work can be another");
+}
+
+#[test]
+fn one_session_that_changed_is_the_only_one_that_goes_to_the_page() {
+    let mut phone = Phone::new(2_000, 30);
+    // One that rests got another line.
+    phone.step(500);
+    let (_, (sessions, rows)) = phone.turn();
+    assert!(sessions <= 4, "{sessions} sessions made for one that changed");
+    assert_eq!(rows, 1, "the last answer still comes");
+    let mut settles = |settled| {
+        phone.rev += 1;
+        let Row::Thing(it) = thing(500, phone.rev, "Done") else { unreachable!() };
+        let rows = vec![Row::Thing(Thing { settled, ..it })];
+        phone.desk.hear("web", Down::Rows { rev: phone.rev, rows, anew: false });
+        phone.turn()
+    };
+    for settled in [true, false] {
+        let (news, (sessions, _)) = settles(settled);
+        assert!(sessions <= 4, "{sessions} sessions made for one that changed");
+        // It has another place in the list, so between the two places the page hears all of them.
+        assert!(news["threads"]["fresh"].is_array(), "the whole list goes to the page");
+    }
+    // In its place.
+    phone.rev += 1;
+    let Row::Thing(it) = thing(600, phone.rev, "Done") else { unreachable!() };
+    let rows = vec![Row::Thing(Thing { name: "Another name".into(), ..it })];
+    phone.desk.hear("web", Down::Rows { rev: phone.rev, rows, anew: false });
+    let (news, _) = phone.turn();
+    let threads = &news["threads"];
+    assert_eq!(threads["fresh"].as_array().map(Vec::len), Some(1), "{} bytes", threads.to_string().len());
+    assert_eq!((&threads["gone"], &threads["fresh"][0]["name"]), (&json!(1), &json!("Another name")));
+}
+
+/// The kept picture, and the one that is made from nothing.
+fn both(phone: &mut Phone) -> [Value; 2] {
+    tab::takes(&mut phone.desk);
+    let kept = tab::picture(&phone.desk, &mut phone.last).whole();
+    [kept, tab::view(&phone.desk)]
+}
+
+#[test]
+fn a_helper_that_was_named_before_it_was_known_gets_its_name() {
+    let mut phone = Phone::new(20, 3);
+    let sign = session(9).0.simple().to_string()[26..].to_owned();
+    let (thing, n) = (session(0), 4);
+    let body = Body::Words { text: format!("I asked {sign} to look."), done: true };
+    let item = Item { id: ItemId(id(9_000)), thing, n, rev: 4, at: T, run: None, stands: None, body };
+    phone.desk.hear("web", Down::Items { thing, rev: 4, items: vec![item], older: None, anew: false });
+    let [kept, fresh] = both(&mut phone);
+    assert_eq!(kept, fresh);
+    assert!(kept.to_string().contains(&sign), "{kept}");
+    let Row::Thing(it) = self::thing(9, 9, "Looks") else { unreachable!() };
+    let rows = vec![Row::Thing(Thing { from: Some(thing), name: "Careful reader".into(), ..it })];
+    phone.desk.hear("web", Down::Rows { rev: 9, rows, anew: false });
+    let [kept, fresh] = both(&mut phone);
+    assert!(fresh["rows"].to_string().contains("[Careful reader]"), "{}", fresh["rows"]);
+    assert_eq!(kept, fresh);
+}
+
+#[test]
+fn a_talk_that_was_let_go_of_comes_back_as_it_is_now() {
+    let mut phone = Phone::new(80, 3);
+    let items = |thing: ThingId, text: &str, rev| {
+        let item = |n: usize| {
+            let body = Body::Words { text: format!("{text} {n}."), done: true };
+            let run = Some(RunId(id(4)));
+            Item { id: ItemId(id(3_000_000 + n)), thing, n: n as u64, rev, at: T, run, stands: None, body }
+        };
+        let items = (1..=3).map(item).collect();
+        Down::Items { thing, rev, items, older: Some(false), anew: true }
+    };
+    all_is_here(&mut phone.desk);
+    both(&mut phone);
+    let tab = phone.desk.tabs()[0].id;
+    phone.desk.close_tab(tab);
+    // So many others that it is no longer kept, and no picture between them.
+    for at in 1..80 {
+        phone.desk.visit(View::Thing(session(at)));
+        phone.desk.take();
+        phone.desk.hear("web", items(session(at), "Of another", 1));
+        all_is_here(&mut phone.desk);
+        phone.desk.take();
+    }
+    phone.desk.go(View::Thing(session(0)));
+    phone.desk.take();
+    assert_eq!(phone.desk.rows(session(0)), 0, "it is still here");
+    phone.desk.hear("web", items(session(0), "Another part", 9));
+    let [kept, fresh] = both(&mut phone);
+    assert!(fresh["rows"].to_string().contains("Another part 1."), "{}", fresh["rows"]);
+    assert_eq!(kept, fresh);
+}
+
+/// The head of some steps closes what was opened with it, also a step that stands outside. On the phone that one stayed open.
+#[test]
+fn whatever_a_press_opens_or_closes_is_so_on_the_phone_too() {
+    let call = |tool, target: String, state, helper| {
+        let out = "one line".into();
+        Body::Call(Call { tool, target, out, state, took: Some(900), helper, ..Call::default() })
+    };
+    let ended = |why| Body::Ended(Ended { why, ..Ended::default() });
+    let body = |kind: usize, n: usize| match kind {
+        0 => Body::Words { text: format!("Now the next part {n}."), done: true },
+        1 => Body::Thought { text: format!("I thought {n}"), took: Some(900) },
+        2 => call(Tool::Write, format!("src/a{n}.ts"), CallState::Done, None),
+        3 => call(Tool::Run, format!("cargo test {n}"), CallState::Done, None),
+        4 => call(Tool::Agent, "Look at it".into(), CallState::Running, Some(ThingId(id(77 + n)))),
+        5 => ended(Why::Stopped),
+        _ => ended(Why::Done),
+    };
+    let mut phone = Phone::new(5, 3);
+    let (thing, run) = (session(0), Some(RunId(id(4))));
+    for talk in 0..7_usize.pow(3) {
+        let kinds = [talk % 7, talk / 7 % 7, talk / 49];
+        let item = |(at, kind): (usize, &usize)| {
+            let n = at as u64 + 1;
+            let id = ItemId(id(10_000 + talk * 10 + at));
+            Item { id, thing, n, rev: talk as Rev, at: T, run, stands: None, body: body(*kind, at) }
+        };
+        let items = kinds.iter().enumerate().map(item).collect();
+        let rev = talk as Rev;
+        phone.desk.hear("web", Down::Items { thing, rev, items, older: Some(false), anew: true });
+        both(&mut phone);
+        let rows: Vec<_> = phone.desk.talk(thing).map(|it| it.id).collect();
+        for row in rows.iter().chain(rows.iter().rev()) {
+            phone.desk.unfold(thing, *row);
+            let [kept, fresh] = both(&mut phone);
+            assert_eq!(kept["rows"], fresh["rows"], "a talk of {kinds:?}, and a press on {row:?}");
+        }
+    }
+}
+
+/// The page of a talk can begin with an answer, and its question comes with the one before. Then it stood there twice.
+#[test]
+fn an_answer_does_not_say_its_question_again_once_that_stands_above_it() {
+    let mut phone = Phone::new(5, 3);
+    let (thing, run) = (session(0), Some(RunId(id(4))));
+    let item =
+        |n: u64, body| Item { id: ItemId(id(8_000 + n as usize)), thing, n, rev: 9, at: T, run, stands: None, body };
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let text = "You asked: Which colour?\nMy answer: Blue".into();
+    let (by, sent) = (Who::Me, Sent::Taken);
+    let said = Body::Said(Said {
+        by,
+        text,
+        files: vec![],
+        pick: None,
+        sent,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    });
+    // Of the newest turn the desk asks for all by itself, and this one is over.
+    let over = Body::Ended(Ended { why: Why::Done, ..Ended::default() });
+    let items = vec![item(3, said), item(4, words("Blue it is.")), item(5, over), item(6, words("One more thing."))];
+    phone.desk.hear("web", Down::Items { thing, rev: 9, items, older: Some(true), anew: true });
+    all_is_here(&mut phone.desk);
+    let [kept, _] = both(&mut phone);
+    assert_eq!(kept["rows"][0]["to"], "Which colour?");
+    phone.desk.scrolled_up(thing);
+    let asked = tab::takes(&mut phone.desk).into_iter().find_map(|out| match out {
+        nova_desk::Out::Say { up: Up::Get { id, get: Get::Older { .. } }, .. } => Some(id),
+        _ => None,
+    });
+    let ask = Body::Ask(Ask {
+        id: AskId(id(8_002)),
+        kind: AskKind::Choice { options: vec![], many: false, free: true },
+        text: "Which colour?".into(),
+        why: String::new(),
+        window: None,
+        needs: None,
+        would: None,
+        helper: None,
+        wants: Default::default(),
+        state: AskState::Answered(Answer::Allow),
+    });
+    let got = Got::Older { items: vec![item(2, ask), item(1, words("I begin."))], older: false };
+    phone.desk.hear("web", Down::Got { id: asked.unwrap(), got: Ok(got) });
+    let [kept, fresh] = both(&mut phone);
+    assert_eq!(kept["rows"][1]["asked"], "Which colour?");
+    assert_eq!(kept["rows"][2]["to"], Value::Null);
+    assert_eq!(kept["rows"], fresh["rows"]);
+}

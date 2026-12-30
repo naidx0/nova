@@ -701,6 +701,11 @@ impl Desk {
         self.list.helpers.get(&thing).copied().unwrap_or(0)
     }
 
+    /// Everybody whose helpers are at work.
+    pub(crate) fn has_helpers(&self) -> impl Iterator<Item = ThingId> {
+        self.list.helpers.keys().copied()
+    }
+
     /// Who helps it, in one word for its line in the list: who needs the person, else who failed, else how many work.
     pub fn who_helps(&self, thing: ThingId) -> String {
         match (self.list.trouble.get(&thing).copied().unwrap_or_default(), self.helpers(thing) as usize) {

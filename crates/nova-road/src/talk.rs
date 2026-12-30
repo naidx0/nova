@@ -1,6 +1,6 @@
 //! A talk on the phone: what was said and done, in the words of the window, and what an agent wrote as finished parts of a
 //! page. Nothing that comes from a computer is a part of the page itself: its signs are written out as signs.
-use nova_desk::{Desk, Is, Line, RowId, View, words};
+use nova_desk::{Desk, Is, Line, Row, RowId, View, words};
 use nova_model::{
     Kind, ThingId, Who,
     files::{self, FileKind},
@@ -8,6 +8,7 @@ use nova_model::{
 };
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use serde_json::{Value, json};
+use std::cell::Cell;
 
 /// Outputs can be long, and a phone shows their end.
 const OUT: usize = 8_000;
@@ -30,8 +31,34 @@ pub fn from<'a>(desk: &'a Desk, who: &'a Who) -> Option<&'a str> {
     }
 }
 
-pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Value> {
+/// Whether this row looks the same as long as it has its number. Of all others something is known beside the talk: how a
+/// session or a file is called, who may answer, how a helper fares, or what time it is.
+fn stays(row: &Row) -> bool {
+    row.inside == 0
+        && match &row.is {
+            Is::Said(m) => *m.by == Who::Me && m.files.is_empty(),
+            // Six signs could be a helper, also one that only comes.
+            Is::Words { text, live: false } => {
+                let names = Cell::new(false);
+                words::helpers_by_name(&words::citations(text, false), |_| {
+                    names.set(true);
+                    None
+                });
+                !names.get()
+            }
+            Is::Work(line) => !line.live && line.to.is_none(),
+            Is::Fold { .. } | Is::Rest { .. } | Is::Chapter { .. } => true,
+            Is::Files(_) | Is::Saw(_) => true,
+            _ => false,
+        }
+}
+
+/// The row as the page has it, and whether it `stays`.
+pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Value, bool)> {
     let row = desk.row(thread, at)?;
+    #[cfg(test)]
+    super::MADE.set((super::MADE.get().0, super::MADE.get().1 + 1));
+    let stays = stays(&row);
     // The last of what agents said leads to all of it.
     let quiet = matches!(row.is, Is::Work(_)) && !row.over && !row.wrong;
     let follows = (desk.follows_at(thread) == Some(row.id.item)).then(|| desk.follows(thread));
@@ -135,7 +162,7 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
             shown["wrong"] = json!(false);
         }
     }
-    Some(shown)
+    Some((shown, stays))
 }
 
 /// What nobody has read stands under the talk, as a message with its way back into the box.

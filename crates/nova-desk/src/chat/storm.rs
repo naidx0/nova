@@ -1,10 +1,12 @@
 //! Talks by chance, of all kinds of items and with all that can come to a talk: several at once, messages that are typed here,
 //! taken, refused or taken back, questions, helpers that end one by one, thoughts that turn into words, older pages, holes, a
-//! talk that lets go of its beginning, and presses. No row stands in it twice, and who follows its splices has its rows.
+//! talk that lets go of its beginning, and presses. No row stands in it twice, and who follows its splices has its rows. In one
+//! of ten a phone keeps the picture of each row by its number, and has what stands there now.
 //!
 //! `NOVA_ROUNDS` says how many talks of each kind, and `NOVA_FROM` the first of them.
 
 use super::*;
+use crate::row::{Is, Wall};
 use nova_model::{Answer, AskId, Choice, Did, Said, Sending, StartId, Waiting, tools::Set};
 
 fn id(n: u64) -> uuid::Uuid {
@@ -340,10 +342,12 @@ struct World {
     lived: bool,
     /// Its rows as splices tell them. Nothing: a new one.
     mirror: Vec<Option<(RowId, u32, u8)>>,
+    /// What a phone keeps of its rows, each by its number. Nothing: nobody looks.
+    phone: Option<HashMap<RowId, (crate::RowNumber, String)>>,
 }
 
 impl World {
-    fn new(kind: Kind, only: bool) -> Self {
+    fn new(kind: Kind, only: bool, phone: bool) -> Self {
         let nova = kind == Kind::Nova;
         let mut chat = Chat::new(ThingId(id(ME)), nova);
         chat.since = Some(Since { start: StartId(id(1)), rev: 1, half: None });
@@ -360,7 +364,49 @@ impl World {
             held: BTreeMap::new(),
             lived: false,
             mirror: vec![],
+            phone: phone.then(HashMap::new),
         }
+    }
+
+    /// What the phone draws of a row that `stays` in `talk.rs` of nova-road. Nothing for one that it makes each time.
+    fn drawn(&self, at: usize) -> Option<String> {
+        let row = self.chat.row(at, |_| false, Wall { now: 1 << 40, ahead: 0 }).filter(|it| it.inside == 0)?;
+        Some(match &row.is {
+            Is::Said(m) if *m.by == Who::Me && m.files.is_empty() => {
+                // The desk makes its note of these.
+                let reads = m.reads.map(|it| (it, self.chat.hears, self.chat.goes == Some(row.id.item)));
+                let says = (&m.text, m.asked, &m.to, &m.note, m.again, m.back, m.now, m.to.is_some() && m.open);
+                format!("{says:?} {reads:?} {}", self.chat.steered(row.id.item))
+            }
+            Is::Work(l) if !l.live && l.to.is_none() => {
+                let open = l.open.then_some((l.whole, &l.out));
+                let bare = l.is_bare() || l.leads.is_some();
+                format!("{:?}", (l.verb, &l.thing, l.times, l.changes, l.came(), l.wrong, l.open, bare, open, &l.last))
+            }
+            Is::Rest { about, open, .. } => format!("{about} {open}"),
+            Is::Chapter { name, wrong, figure, changes, open, .. } => {
+                format!("{name} {wrong} {figure} {changes:?} {open}")
+            }
+            it @ (Is::Words { live: false, .. } | Is::Fold { .. } | Is::Files(_) | Is::Saw(_)) => format!("{it:?}"),
+            _ => return None,
+        })
+    }
+
+    /// A row that looks another way on the phone than here.
+    fn stale(&mut self) -> Option<String> {
+        let was = self.phone.take()?;
+        let one = |at| {
+            let (id, stands) = self.chat.stands(at);
+            Some((id, (stands?, self.drawn(at)?)))
+        };
+        let now: HashMap<_, _> = (0..self.chat.slots.len()).filter_map(one).collect();
+        let other = |(id, (stands, is)): (&RowId, &(_, String))| {
+            let (_, was) = was.get(id).filter(|it| it.0 == *stands && it.1 != *is)?;
+            Some(format!("the phone shows {id:?} as {was}, and it is {is}"))
+        };
+        let stale = now.iter().find_map(other);
+        self.phone = Some(now);
+        stale
     }
 
     fn make(&mut self, l: &mut Luck) -> Item {
@@ -629,12 +675,15 @@ impl World {
         let now: Vec<_> = self.chat.slots.iter().map(|s| Some((s.id, s.version, s.inside))).collect();
         let same = self.mirror.len() == now.len() && self.mirror.iter().zip(&now).all(|(a, b)| a.is_none() || a == b);
         self.mirror = now;
-        (!same).then(|| "a row changed without a splice".into())
+        if !same {
+            return Some("a row changed without a splice".into());
+        }
+        self.stale()
     }
 }
 
-fn plays(ops: &[Op], kind: Kind, only: bool) -> Option<(usize, String)> {
-    plays_in(&mut World::new(kind, only), ops)
+fn plays(ops: &[Op], kind: Kind, only: bool, phone: bool) -> Option<(usize, String)> {
+    plays_in(&mut World::new(kind, only, phone), ops)
 }
 
 fn plays_in(world: &mut World, ops: &[Op]) -> Option<(usize, String)> {
@@ -658,9 +707,10 @@ fn no_row_stands_twice_in_any_talk() {
             talks += 1;
             let l = &mut Luck(seed);
             let (only, pages) = (l.to(4) == 0, l.to(3) == 0);
+            let phone = seed % 10 == 0;
             let long = 20 + l.to(60);
             let mut ops: Vec<Op> = (0..long).map(|_| any(l, pages)).collect();
-            let mut world = World::new(kind, only);
+            let mut world = World::new(kind, only, phone);
             let is = plays_in(&mut world, &ops);
             lived += u64::from(world.lived);
             let Some((last, _)) = is else { continue };
@@ -670,9 +720,9 @@ fn no_row_stands_twice_in_any_talk() {
             while at < ops.len() {
                 let mut less = ops.clone();
                 less.remove(at);
-                if plays(&less, kind, only).is_some() { ops = less } else { at += 1 }
+                if plays(&less, kind, only, phone).is_some() { ops = less } else { at += 1 }
             }
-            let is = plays(&ops, kind, only).map_or_else(String::new, |it| it.1);
+            let is = plays(&ops, kind, only, phone).map_or_else(String::new, |it| it.1);
             bad.push((ops.len(), format!("{kind:?}, seed {seed}, {ops:?}: {is}")));
         }
     }

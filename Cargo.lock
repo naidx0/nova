@@ -2993,6 +2993,7 @@ dependencies = [
 name = "nova-road"
 version = "0.0.9"
 dependencies = [
+ "base64 0.22.1",
  "image",
  "iroh",
  "iroh-base",
@@ -3008,6 +3009,7 @@ dependencies = [
  "nova-link",
  "nova-mcp",
  "nova-model",
+ "nova-store",
  "opaque-ke",
  "postcard",
  "pulldown-cmark",
