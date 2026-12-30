@@ -3765,6 +3765,31 @@ async fn a_talk_says_who_is_signed_in_and_which_models_there_are() {
     }
 }
 
+/// Its command for that came with 1.5.28 and ends with 1 when nobody is. An older one does not know the command, and ends so
+/// too. Whoever works with a key is signed in nowhere and can work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn antigravity_says_that_nobody_is_signed_in_once_its_version_knows_the_word() {
+    let fake = FAKES.iter().find(|it| it.0 == "antigravity").unwrap().1;
+    let folder = Folder::new();
+    let own = folder.0.join(format!("agy{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(fake, &own).unwrap();
+    let it = agent("antigravity", &own.display().to_string());
+    for (version, out, is) in [
+        ("1.5.28", true, Some(false)),
+        ("1.6.5", true, Some(false)),
+        ("2.0.0", true, Some(false)),
+        ("1.5.27", true, None),
+        ("1.6.5", false, Some(true)),
+    ] {
+        fs::write(folder.0.join("version"), version).unwrap();
+        _ = fs::remove_file(folder.0.join("signed out"));
+        if out {
+            fs::write(folder.0.join("signed out"), "").unwrap();
+        }
+        assert_eq!(it.look().await.signed_in, is, "{version}, signed out: {out}");
+    }
+}
+
 /// A version is not a sign-in, and an account is never read out of anything.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_program_that_does_not_say_who_is_signed_in_is_not_taken_for_ready() {

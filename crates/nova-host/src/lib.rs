@@ -387,6 +387,8 @@ struct Core {
     here: HashSet<String>,
     /// Incremented whenever the person chooses or takes out a program, so an older look never overwrites it.
     programs: u64,
+    /// The same for each check of an agent by the person: a list that was begun before it knows less.
+    checks: u64,
     /// The pages that the person has while Nova waits for them.
     yours: HashMap<ThingId, errands::Theirs>,
     /// The owner's phones and other computers that were ever here.
@@ -549,6 +551,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             can: HashMap::new(),
             here: HashSet::new(),
             programs: 0,
+            checks: 0,
             yours: HashMap::new(),
             devices: vec![],
             plans: vec![],
@@ -1306,11 +1309,13 @@ impl Host {
     /// Somebody writes in a tab of this window that has no thread yet, or nobody does any more.
     fn soon(self: &Arc<Self>, window: u64, soon: Option<Soon>) {
         let Some(soon) = soon else { return self.core().not_soon(window) };
+        // Between the old account and the new one a program would begin with neither.
+        let out = self.is_out(&soon.pick.agent);
         let core = &mut *self.core();
         let unseen = |a: &Arc<dyn Agent>| a.name() == soon.pick.agent && a.waits_unseen() && a.hears_anew();
         // Its message can have been quicker.
         let new = matches!(core.store.write(Keep::Soon, |w| w.thing(soon.thing)), Ok((None, _)));
-        let begins = new && self.agents.iter().any(unseen);
+        let begins = new && !out && self.agents.iter().any(unseen);
         let other = |(at, it): &&(u64, Soon)| if begins { it.thing != soon.thing } else { *at == window };
         if let Some(window) = core.soon.as_ref().filter(other).map(|(at, _)| *at) {
             core.not_soon(window);
@@ -1662,11 +1667,11 @@ impl Host {
     /// How every agent is. The answer waits for a slow one only while that could be the one that answers, and not longer
     /// than `looks`. The window asks again when one has said nothing, and gets what came of the same look since then.
     async fn look_at_all(self: &Arc<Self>, window: u64) -> Vec<AgentInfo> {
-        let (programs, look, heard) = {
+        let (now, look, heard) = {
             let mut core = self.core();
             let Some(it) = core.windows.get_mut(&window) else { return vec![] };
             let (look, heard) = it.look.get_or_insert_with(|| (self.begin_look(), 0)).clone();
-            (core.programs, look, heard)
+            ((core.programs, core.checks), look, heard)
         };
         let until = Instant::now() + self.limits.looks;
         loop {
@@ -1680,7 +1685,7 @@ impl Host {
             let clear = said > heard && matches!(nova_model::health::first(&all), First::Is(_));
             if clear || said == count || Instant::now() >= until {
                 let mut core = self.core();
-                if core.programs == programs
+                if (core.programs, core.checks) == now
                     && let Some(it) = core.windows.get_mut(&window)
                 {
                     it.look = (said < count).then(|| (look.clone(), said));
@@ -1768,7 +1773,7 @@ impl Host {
         match timeout(LOOK, agent.look()).await {
             Ok(info) => {
                 let listed = if info.models.is_empty() { Listed::Unknown } else { Listed::Program };
-                let mut info = self.with_said(agent, AgentInfo { listed, ..info }, by).await;
+                let mut info = self.with_said(agent, AgentInfo { listed, ..info }, by, programs).await;
                 info.can = nova_agents::can(agent, info.can);
                 lock(&self.models).insert(agent.name().into(), info.models.clone());
                 lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());

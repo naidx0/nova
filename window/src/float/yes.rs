@@ -86,6 +86,15 @@ impl Yes {
         }
     }
 
+    /// What the person does meanwhile, and where they see more of it. It goes on.
+    pub fn says(&self, nova: &mut Nova, line: &str, aside: (&str, Rc<dyn Fn(&mut Nova)>)) {
+        if let Some(it) = nova.my::<Asked>().all.iter_mut().find(|it| it.id == self.id) {
+            it.ask.line = line.into();
+            it.ask.aside = Some((aside.0.into(), aside.1));
+            it.stands = Stands::Goes;
+        }
+    }
+
     /// It goes on somewhere else, which this would cover.
     pub fn leaves(self, nova: &mut Nova) {
         if nova.see::<Asked>().all.front().is_some_and(|it| it.id == self.id) {
@@ -108,6 +117,8 @@ impl Yes {
 enum Stands {
     Asks,
     Works,
+    /// The same, and what stands beside it can be pressed.
+    Goes,
     Done(f64),
     Wrong(String),
 }
@@ -240,7 +251,8 @@ impl Area for Glass {
         }
         let Some(it) = nova.see::<Asked>().all.front() else { return };
         let at = self.at;
-        let (ask, works) = (&it.ask, matches!(it.stands, Stands::Works));
+        let (ask, works) = (&it.ask, matches!(it.stands, Stands::Works | Stands::Goes));
+        let still = matches!(it.stands, Stands::Works | Stands::Done(_));
         let (empty, turn) = (ask.writes.is_some() && !it.typed, it.turn);
         let (done, wrong) = match &it.stands {
             Stands::Done(_) => (true, None),
@@ -278,7 +290,7 @@ impl Area for Glass {
                             }
                         }
                         if let Some((words, does)) = &ask.aside {
-                            <button id="yes-aside" class="act bare" disabled={works || done} on:click={press({ let does = Rc::clone(does); move |n| does(n) })}>{words}</button>
+                            <button id="yes-aside" class="act bare" disabled={still} on:click={press({ let does = Rc::clone(does); move |n| does(n) })}>{words}</button>
                         }
                         if let Some(words) = ask.along {
                             <button id="yes-along" class="yes-along" role="checkbox" aria-checked={it.along.to_string()} disabled={works || done} on:click={press(|n| {
@@ -299,7 +311,7 @@ impl Area for Glass {
             Stands::Asks if ask.by_itself => "#yes-no",
             Stands::Asks => "#yes",
             Stands::Wrong(_) => "#yes-close",
-            Stands::Works | Stands::Done(_) => ".yes-all",
+            Stands::Works | Stands::Goes | Stands::Done(_) => ".yes-all",
         };
         if std::mem::replace(&mut self.keyed, (keyed, turn)) != (keyed, turn) {
             let node = doc.query_all_in(self.at, keyed).ok().and_then(|it| it.first().copied());

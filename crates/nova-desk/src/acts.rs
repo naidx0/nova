@@ -698,6 +698,14 @@ impl Desk {
         Some(new)
     }
 
+    /// What is to run in this new tab is for this computer, also where the session beside it is on another one.
+    pub fn stays_here(&mut self, thing: ThingId) {
+        let home = self.home();
+        if self.host_for(thing) != home {
+            self.choose_computer(thing, home);
+        }
+    }
+
     /// The project a new thread is made in, when it is not to be that of the tab it came from.
     pub fn choose_project(&mut self, thing: ThingId, project: WorkspaceId) {
         let h = self.host_of(project.0).filter(|h| *h != self.host_for(thing));
@@ -1721,7 +1729,11 @@ impl Desk {
             let let_done = self.let_done(h, id, &outcome);
             let cleared = !let_done && self.cleared(h, id, &outcome);
             if !let_done && !cleared {
-                if let Outcome::No(no) = &outcome {
+                if let Act::Account(nova_model::DoAccount::SignsOut { .. }) = act {
+                    let said = if let Outcome::No(no) = &outcome { Err(no.words.clone()) } else { Ok(()) };
+                    self.signed_out.push((id, said));
+                    self.show(Show::Control);
+                } else if let Outcome::No(no) = &outcome {
                     self.say_note(&no.words);
                 } else if matches!(act, Act::Clear)
                     && let Some(road) = self.hosts[h].road.clone()

@@ -202,6 +202,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::Door(it)), ended);
         }
         DoorEnd => return send(act(Act::Door(DoDoor::End { id: CallerId::new() })), missing),
+        // Of an agent that nobody here has: there is no account to sign out of.
+        AccountSignsOut => {
+            let one = DoAccount::SignsOut { agent: "nobody".into() };
+            return send(act(Act::Account(one)), missing);
+        }
         Pin => desk.pin(thread(), true),
         Pick => return send(act(Act::Pick { id: work.thread, pick: fine() }), None),
         Switch => return send(act(Act::Switch { thing: work.thread, pick: fine() }), None),
