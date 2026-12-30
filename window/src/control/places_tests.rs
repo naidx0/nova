@@ -333,7 +333,8 @@ fn a_picture_with_a_hundred_services_at_each_of_three_computers() {
     println!("{} rows, the first picture {first:.1} ms, then {:.1} ms", s.all("[id^=server-]").len(), all[15]);
 }
 
-/// The four looks with one, two and four computers, what one sees right after pairing, and a first page.
+/// The four looks with one, two and four computers, a link that was pressed, what one sees right after pairing, and a first
+/// page. The same text draws 0.0.10 on `naid/photos-0.0.10`, so it waits only for what both have.
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_what_works_where() {
@@ -355,8 +356,8 @@ fn pictures_of_what_works_where() {
     connected(&mut b);
     joins(&mut b, &mut a);
     b.until("the question", |s| !s.all("#yes-no").is_empty());
-    b.until("what works there", |s| under(s, THERE).len() == 3);
-    b.run(500.0);
+    b.until("what the Desk has", |s| !s.window.nova.desk.servers().is_empty());
+    b.run(1_000.0);
     looks(&mut b, "paired");
     no(&mut b);
     b.over_nothing();
@@ -384,7 +385,8 @@ fn pictures_of_what_works_where() {
         .iter()
         .find_map(|(_, it)| (it.name == "Desk").then(|| it.road.unwrap().to_owned()));
     b.window.nova.act(|d| d.hear(&road.unwrap(), nova_model::Down::Bye { words: nova_model::AWAY.into() }));
-    b.window.ui.scroll_into_view(b.one("#works-here"), stencil_ui::ScrollBlock::Center);
+    let first = b.all(".plugs h2")[0];
+    b.window.ui.scroll_into_view(first, stencil_ui::ScrollBlock::Center);
     b.over_nothing();
     b.run(500.0);
     looks(&mut b, "four");
@@ -392,7 +394,20 @@ fn pictures_of_what_works_where() {
     let (mut a, mut b) = two(&site, true);
     no(&mut b);
     b.press("#settings-close");
-    b.until("who works there", |s| !s.all("#lends-codex").is_empty());
-    b.shots("works-first", &[(860.0, 900.0), (1440.0, 900.0), (480.0, 480.0)], 500.0);
+    b.until("what the Desk has", |s| !s.window.nova.desk.servers().is_empty());
+    b.run(1_000.0);
+    for look in ["night", "black"] {
+        b.window.nova.act(|d| _ = d.set("frame", look));
+        b.shots(&format!("works-first-{look}"), &[(860.0, 900.0), (1440.0, 900.0), (480.0, 480.0)], 500.0);
+    }
     a.run(16.0);
+
+    // Pressed in another program.
+    let mut c = screen_with("Laptop", &book, |_| ());
+    crate::setup::links(&mut c.window.nova, &[crate::devices::tests::link()]);
+    c.run(300.0);
+    for look in ["night", "black"] {
+        c.window.nova.act(|d| _ = d.set("frame", look));
+        c.shots(&format!("works-link-{look}"), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+    }
 }
