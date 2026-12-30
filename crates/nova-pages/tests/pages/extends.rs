@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowExW, GetWindowRect, GetWindowThreadProcessId, MSG, PM_REMOVE, PeekMessageW,
-    PostMessageW, WA_INACTIVE, WM_ACTIVATE,
+    PostMessageW, SW_SHOWNOACTIVATE, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
 };
 use windows::core::w;
 
@@ -61,6 +61,12 @@ const FILES: [(&str, &str); 7] = [
         }
         // As a password manager shows its list at the field.
         if (location.hash === '#list') document.body.append(Object.assign(document.createElement('iframe'), { src: chrome.runtime.getURL('own.html') }));
+        // Most hide it from the site.
+        if (location.hash === '#hidden') {
+          const at = document.createElement('div');
+          at.attachShadow({ mode: 'closed' }).append(Object.assign(document.createElement('iframe'), { src: chrome.runtime.getURL('own.html') }));
+          document.body.append(at);
+        }
         chrome.runtime.sendMessage('who').then(async (said) => {
           const came = (what) => fetch(what).then(() => 'came', () => 'kept out');
           if (location.pathname === '/words') said += ` ${await came('/words?good')} ${await came('/words?ad')}`;
@@ -311,11 +317,15 @@ fn an_agent_reads_no_password_that_an_extension_filled_in() {
 fn a_password_manager_fills_in_when_the_person_presses() {
     let data = Data::new();
     let all = adds(data.path(), &KEYS);
+    // SAFETY: before this thread has any window.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let title = |w: &World, page: PageId, is: &str| w.heard(page, |n| matches!(n, News::Title(it) if it == is));
     for (path, first, has) in [("/login#new", true, "true"), ("/login", false, "true")] {
         let w = World::new(data.path());
+        let room = Room::new(w.window);
         on(&w, &all);
         let page = w.open_as(Profile::Mine, path);
+        w.pages.place(page, room.place([0, 0, 700, 500], 1.0, false));
         w.looks(page);
         w.until("its sign, and nothing filled in", || title(&w, page, &format!("keys {has} 0")));
         if first {
@@ -387,10 +397,17 @@ fn bitwarden_starts_and_opens_its_small_window_also_after_a_restart() {
     let to = all.join(&it.key);
     std::fs::rename(all.join("new"), &to).expect("its place");
     let all = vec![(it.key, to)];
+    // SAFETY: before this thread has any window.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     for time in ["first", "again"] {
         let w = World::new(data.path());
+        let room = Room::new(w.window);
+        // Its small window comes up only where somebody sees the page.
+        // SAFETY: our own window.
+        _ = unsafe { ShowWindow(w.window, SW_SHOWNOACTIVATE) };
         on(&w, &all);
         let page = w.open_as(Profile::Mine, "/login");
+        w.pages.place(page, room.place([0, 0, 900, 700], 1.0, false));
         w.looks(page);
         w.wait(Duration::from_secs(8));
         w.pages.press_extension(page, &all[0].0);
@@ -432,6 +449,13 @@ fn what_an_extension_shows_in_a_page_is_not_there_for_an_agent() {
     assert!(!w.does(page, &format!("return {all}")).contains("ords of its own"));
     let why = w.fails(page, r#"press("Words of its own")"#);
     assert!(!why.contains("own.html"), "{why}");
+    let why = w.fails(page, r#"press("css=iframe")"#);
+    assert!(why.contains("Nothing was pressed: an extension of the person"), "{why}");
+    assert!(w.fails(page, "picture()").contains("There is no picture"));
+    let page = w.open("/count#hidden");
+    w.until("the extension to write", || hat(&w, page).is_some());
+    w.wait(Duration::from_secs(1));
+    assert!(!w.does(page, &format!("return {all}")).contains("ords of its own"));
     assert!(w.fails(page, "picture()").contains("There is no picture"));
     // Where there is none everything is as ever.
     w.does(page, &format!(r#"goto("{}")"#, w.site.at("/")));
