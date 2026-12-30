@@ -54,6 +54,10 @@ const STOPS: &str = "stops";
 /// False: it stopped although they had come back, and nobody told them yet.
 const RESUMES: &str = "starts";
 
+/// How often all programs of this computer were looked through.
+#[cfg(feature = "pretend")]
+pub static LOOKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 #[derive(Default)]
 pub struct Jobs {
     known: Mutex<Known>,
@@ -330,6 +334,8 @@ impl Host {
 
     /// Everything that runs for sessions now, and what the person stopped. The windows hear it when it is not as before.
     fn sees_jobs(self: &Arc<Self>) {
+        #[cfg(feature = "pretend")]
+        LOOKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let shells = self.terminals.shells();
         let look = runs::Look::now();
         let mut all: Vec<(Ran, Option<ThingId>)> = runs::all_in(&look).into_iter().map(|it| (it, None)).collect();

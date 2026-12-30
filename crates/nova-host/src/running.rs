@@ -80,6 +80,8 @@ struct Found {
 impl Host {
     /// Takes a moment: not on a thread that others wait for.
     pub fn running(self: &Arc<Self>) -> Vec<Running> {
+        #[cfg(feature = "pretend")]
+        crate::jobs::LOOKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let look = Look::now();
         let read = self.write(Keep::Soon, |w| {
             let mut free = vec![];

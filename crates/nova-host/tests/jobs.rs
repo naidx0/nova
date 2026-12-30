@@ -4,10 +4,12 @@
 use crate::desk;
 
 use desk::*;
+use nova_host::{LOOKED, Limits, Options};
 use nova_model::{tools::What, *};
 use std::{
     net::TcpStream,
     path::PathBuf,
+    sync::atomic::Ordering::SeqCst,
     time::{Duration, Instant},
 };
 
@@ -291,7 +293,7 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     p.w.until("only that of the session", |w| on(w, one) == [till.port()] && w.jobs.len() == 1).await;
     let job = p.w.jobs[0].clone();
     assert_eq!(job.terminal, Some(made[0]));
-    let there = running(&mut p.w).await;
+    let there = running_until(&mut p.w, |all| !all.is_empty()).await;
     let own: Vec<_> = there.iter().map(|it| (it.terminal, it.port.as_ref().map(|it| it.port))).collect();
     assert_eq!(own, [(Some(made[1]), Some(mine.port()))], "that of the session is among its jobs");
     let stops = |thing: ThingId| Act::Job { thing, job: JobId(thing.0), on: false };
@@ -348,6 +350,50 @@ async fn running(w: &mut Window) -> Vec<Running> {
     all.clone()
 }
 
+/// The same until it is so: what was looked at a moment ago is not looked at again.
+async fn running_until(w: &mut Window, so: impl Fn(&[Running]) -> bool) -> Vec<Running> {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let all = running(w).await;
+        if so(&all) {
+            return all;
+        }
+        assert!(Instant::now() < end, "{all:?}");
+        w.wait(200).await;
+    }
+}
+
+/// However often it is asked, there is one look for all who ask. The engine runs in this test, where its looks are counted.
+#[tokio::test]
+async fn who_asks_what_runs_looks_at_no_programs_themselves() {
+    let folder = tempfile::tempdir().unwrap();
+    let options = Options {
+        folder: folder.path().into(),
+        name: "Here".into(),
+        agents: vec![],
+        limits: Limits::default(),
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    drop(tokio::spawn(nova_host::run(options)));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !folder.path().join("host.lock").exists() {
+        assert!(Instant::now() < end, "the engine never came");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let mut w = Window::open(folder.path());
+    running(&mut w).await;
+    let (was, began) = (LOOKED.load(SeqCst), Instant::now());
+    for _ in 0..50 {
+        running(&mut w).await;
+    }
+    // By itself it looks every two seconds, and what is as old is not new to whoever asks.
+    let most = 2 + began.elapsed().as_secs() as usize;
+    let looks = LOOKED.load(SeqCst) - was;
+    assert!(looks <= most, "{looks} looks at all programs for fifty questions, and {most} are enough");
+}
+
 /// The person's own servers stand on a new tab, whoever started them. Of all else that listens on a computer nothing does.
 #[tokio::test]
 async fn a_server_that_i_started_myself_is_found_when_it_is_of_a_project_or_only_shows_pages() {
@@ -357,7 +403,9 @@ async fn a_server_that_i_started_myself_is_found_when_it_is_of_a_project_or_only
     let store = Theirs::named(p.site("shop/store"), "postgres");
     let far = Theirs::starts(p.site("far"), std::path::Path::new(NOVA));
     let notes = Theirs::named(p.site("notes"), "hugo");
-    let all = running(&mut p.w).await;
+    let ports = [garden.0.port(), notes.0.port()];
+    let on = |all: &[Running], port: u16| all.iter().any(|it| it.port.as_ref().is_some_and(|it| it.port == port));
+    let all = running_until(&mut p.w, |all| ports.iter().all(|it| on(all, *it))).await;
     let its = |of: &Theirs| all.iter().find(|it| it.port.as_ref().is_some_and(|it| it.port == of.0.port()));
     let title = |it: Option<&Running>| it.and_then(|it| it.port.as_ref()?.page.clone());
     assert_eq!(title(its(&garden)).as_deref(), Some("The shop/garden"), "{all:?}");
@@ -373,8 +421,7 @@ async fn a_server_that_i_started_myself_is_found_when_it_is_of_a_project_or_only
     let it = again.iter().filter_map(|it| it.port.as_ref()).find(|it| it.port == port);
     assert_eq!(it.and_then(|it| it.page.as_deref()), Some("The shop/garden"));
     drop(garden);
-    let left = running(&mut p.w).await;
-    assert!(left.iter().filter_map(|it| it.port.as_ref()).all(|it| it.port != port), "{left:?}");
+    running_until(&mut p.w, |all| !on(all, port)).await;
 }
 
 #[tokio::test]
