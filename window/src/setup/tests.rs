@@ -6,6 +6,7 @@ use nova_setup::{No, Only, Version};
 use super::one::One;
 use super::{Line, Look, Said, engine::Runs, links};
 use crate::tests::Screen;
+use stencil_ui::{InputEvent, Key};
 
 #[test]
 fn the_bottom_line_says_that_a_new_one_is_ready_and_nothing_of_one_that_was_not_taken() {
@@ -360,20 +361,28 @@ fn a_link_that_is_typed_in_goes_to_a_known_session_before_the_engine_answers() {
     let one = s.window.nova.here().unwrap();
     s.press("#new-tab");
     let new = s.window.nova.here();
-    // The engine of this test may say more of the first session at any time. At Enter it has said nothing yet.
-    let enter = |s: &mut Screen| {
+    // The engine of this test did answer and says more at any time. No picture lies between these, so it is not heard there.
+    let early = |s: &mut Screen| {
+        let enter = InputEvent::KeyDown {
+            key: Key::Enter,
+            mods: Default::default(),
+            repeat: false,
+            physical: Default::default(),
+        };
         s.window.nova.my::<Said>().listed = false;
-        s.key(stencil_ui::Key::Enter, Default::default());
-        s.run(300.0);
+        s.takes(enter);
+        assert!(!s.window.nova.see::<Said>().listed, "the engine answered meanwhile");
+        (s.window.nova.here(), s.window.nova.note().map(str::to_owned))
     };
     s.types("nova://abcdef");
     s.for_an_agent();
-    enter(&mut s);
-    assert_eq!((s.window.nova.here(), s.window.nova.note()), (new, Some(super::NOT_YET)));
+    assert_eq!(early(&mut s), (new, Some(super::NOT_YET.to_owned())));
+    s.run(300.0);
     let field = s.one(&format!("#{}", crate::nova::box_id(new.unwrap())));
     assert_eq!(s.window.ui.input_value(field), "nova://abcdef", "it stays, for one more press");
     s.instead(&format!("nova://{}", nova_model::tools::short(one.0)));
-    enter(&mut s);
+    assert_eq!(early(&mut s).0, Some(one));
+    s.run(300.0);
     assert_eq!(s.window.nova.here(), Some(one));
     // Nothing is left that jumps somewhere later on.
     s.press("#new-tab");

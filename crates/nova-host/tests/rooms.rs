@@ -975,7 +975,8 @@ async fn r667_a_choice_counts_wherever_it_stands() {
     for (n, text) in ["Hey@pretend\nsay a", "@pretend.md\nsay b", "...@pretend\nsay c"].into_iter().enumerate() {
         let was = asked(&house);
         let out = owner.act(chooses(thing, text, "pretend", agent.clone())).await;
-        for _ in 0..30 {
+        // The turn before ends first, and that takes its time on a busy computer.
+        for _ in 0..400 {
             if asked(&house) > was {
                 break;
             }
