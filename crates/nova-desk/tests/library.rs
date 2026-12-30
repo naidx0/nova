@@ -226,6 +226,37 @@ fn behind_a_part_that_is_only_code_it_goes_on() {
     assert_eq!(w.whole(), (0..10).rev().collect::<Vec<_>>());
 }
 
+/// A part that was asked for before the list began anew says nothing about the new one.
+#[test]
+fn a_part_of_the_list_of_before_is_not_put_into_the_new_one() {
+    let mut w = World::new(&[(0..450).rev().collect()]);
+    w.app.desk.ask_library();
+    w.rest();
+    let had = w.app.ups.len();
+    w.app.desk.ask_older_library();
+    w.app.act(&mut w.all);
+    // Meanwhile a session came to an end, and so much was made that the list begins anew.
+    let (road, mut talk) = (w.app.road(0), w.all[0].things().into_iter().find(Thing::is_thread).unwrap());
+    (talk.touched, talk.rev) = (talk.touched + 1_000_000, talk.rev + 1_000);
+    w.app.desk.hear(&road, Down::Rows { rev: talk.rev, rows: vec![Row::Thing(talk)], anew: false });
+    w.app.desk.ask_library();
+    w.app.act(&mut w.all);
+    let asked = |older: bool| {
+        let is = |up: &Up| match up {
+            Up::Get { id, get: Get::Library } if !older => Some(*id),
+            Up::Get { id, get: Get::LibraryAfter(..) } if older => Some(*id),
+            _ => None,
+        };
+        w.app.ups[had..].iter().find_map(is).unwrap()
+    };
+    let (first, older) = (asked(false), asked(true));
+    let anew: Vec<_> = (1_000..1_200).rev().map(|at| piece(at, at)).collect();
+    for (id, all) in [(first, anew), (older, vec![piece(249, 249)])] {
+        w.app.desk.hear(&road, Down::Got { id, got: Ok(Got::Library(all)) });
+    }
+    assert_eq!(w.times(), (1_000..1_200).rev().collect::<Vec<_>>());
+}
+
 #[test]
 fn when_a_new_link_took_the_place_of_the_one_that_was_asked_it_is_asked_once_more() {
     let mut w = World::new(&[(0..5).rev().collect()]);
