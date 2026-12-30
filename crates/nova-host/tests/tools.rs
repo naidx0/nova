@@ -2785,6 +2785,26 @@ async fn show_without_anything_says_what_else_an_answer_can_hold() {
     assert!(said[0].contains("at least two columns"), "{said:?}");
 }
 
+/// Its own answers need no word of it. Who draws a page asks for its parts, and hears all of them once.
+#[tokio::test]
+async fn show_says_what_a_page_is_made_of_when_it_is_asked_for() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let said = p.does(one, &tool("show", json!({}))).await;
+    assert!(said[0].contains("title `page`"), "it is told how to ask: {}", said[0]);
+    let said = p.does(one, &tool("show", json!({"title": "page"}))).await;
+    let kit = include_str!("../../nova-pages/src/kit/kit.css");
+    for part in ["group", "row", "sign", "card", "two", "three", "numbers", "number", "chip", "time", "tabs", "strong"]
+    {
+        assert!(said[0].contains(part) && kit.contains(&format!(".{part}")), "{part}: {}", said[0]);
+    }
+    for word in ["data-bars", "data-lines", "data-curve", "data-tab", "data-say", "data-each", "nova.data"] {
+        assert!(said[0].contains(word), "{word}: {}", said[0]);
+    }
+    assert!(said[0].len() <= 1_900, "{} letters", said[0].len());
+}
+
 /// A drawing with one shape on it, as far as the engine looks.
 const DRAWN: &str = r#"{"stencil": 3, "snapshot": {"format": 1, "shapes": [{"id": "aaaa111122223333"}]}}"#;
 
@@ -2831,7 +2851,7 @@ async fn the_canvas_is_the_drawing_that_the_person_has_open() {
         p.w.until("the end of the turn", |w| !w.busy(one)).await;
         // It is closed since. Who drew on it goes on there.
         p.w.send(Up::Keeps(vec![]));
-        p.w.ok(Act::Settle { id: page, settled: true }).await;
+        p.w.ok(Act::Settle { id: page, settled: true, at: None }).await;
         let said = p.does(one, &tool("read", json!({"what": "canvas"}))).await;
         assert!(said[0].contains(&its), "{said:?}");
     }
@@ -2991,7 +3011,7 @@ async fn what_comes_onto_a_drawing_that_the_person_closed_says_that_it_is_new() 
         let last = p.w.all(one).filter_map(|it| if let Body::Did(did) = &it.body { did.drew.clone() } else { None });
         assert_eq!((last.last().unwrap().unseen, p.w.things[&ask.page].behind), (unseen, unseen), "{n}");
         if n == 0 {
-            p.w.ok(Act::Settle { id: ask.page, settled: true }).await;
+            p.w.ok(Act::Settle { id: ask.page, settled: true, at: None }).await;
         } else if n == 1 {
             p.w.send(Up::Keeps(vec![ask.page]));
             p.w.until("they have seen it", |w| !w.things[&ask.page].shut).await;
@@ -3463,7 +3483,7 @@ async fn who_is_settled_is_not_asked_without_a_reason() {
     let space = p.project("shop").await;
     let (one, old, now) = (p.thread(space, "Boss").await, p.thread(space, "Old").await, p.thread(space, "Now").await);
     p.does(old, "say The tax is 19").await;
-    p.w.ok(Act::Settle { id: old, settled: true }).await;
+    p.w.ok(Act::Settle { id: old, settled: true, at: None }).await;
     let tell = |to: &str, more: serde_json::Value| {
         let mut all = json!({"to": to, "words": "say how do you work"});
         all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -3492,7 +3512,7 @@ async fn what_i_say_to_a_helper_of_a_settled_session_brings_that_back() {
     p.does(one, &helper("Till", "say The till is counted")).await;
     let till = p.w.things.values().find(|it| it.name == "Till").unwrap().id;
     p.w.until("it is done", |w| !w.busy(till) && !w.busy(one)).await;
-    p.w.ok(Act::Settle { id: one, settled: true }).await;
+    p.w.ok(Act::Settle { id: one, settled: true, at: None }).await;
     p.w.until("it is settled", |w| w.thing(one).settled).await;
     p.w.say(till, "say Once more").await;
     p.w.until("both are back", |w| !w.thing(one).settled && !w.thing(till).settled).await;
@@ -3710,6 +3730,25 @@ async fn a_command_it_opens_runs_and_can_be_read() {
     // What a shell makes of it, not the words as they were typed.
     let sum = if cfg!(windows) { "three" } else { "42 three" };
     assert!(said.contains("one  two") && said.contains(sum) && said.contains("from=\"terminal "), "{said}");
+}
+
+/// A program shows the key as it is typed. An agent hears that somebody signs in there, and not what stands there.
+#[tokio::test]
+async fn no_agent_reads_what_is_typed_into_a_sign_in() {
+    const KEY: &str = "sk-of-nobody-0123456789";
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let terminal = ThingId::new();
+    p.w.ok(Act::Make { id: terminal, workspace: space, kind: crate::terminal::sh(), name: None }).await;
+    let command = crate::terminal::signs_in(p.folder.path());
+    p.w.send(Up::Get { id: 1, get: Get::Runs { thing: terminal, id: uuid::Uuid::now_v7(), command } });
+    let mut pane = crate::terminal::pane::Pane::open(p.folder.path(), terminal);
+    pane.sees("Paste your key:").await;
+    pane.write(&format!("{KEY}\r"));
+    pane.sees("Thanks").await;
+    let said = p.does(one, &tool("read", json!({"what": short(terminal.0)}))).await.remove(0);
+    assert!(said.starts_with("It runs. Somebody signs in there") && !said.contains(KEY), "{said}");
 }
 
 /// What an agent saw on a page is kept on disk and named on its step in the talk, for both read and run.

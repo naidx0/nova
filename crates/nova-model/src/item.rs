@@ -1,3 +1,4 @@
+use crate::rooms::{Chosen, moves};
 use crate::{
     AskId, Did, ItemId, Ms, Needs, Pick, Rev, RunId, ThingId, Would,
     rooms::{Person, Shared},
@@ -70,6 +71,9 @@ pub struct Said {
     /// Nova passes over this and says that the agent read it, which is so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left_out: bool,
+    /// Who and what one took from the list of a room: so it comes back into the box, and so it is sent again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<Chosen>,
 }
 
 /// An older Nova knows nobody who is a program. It reads an agent that is nowhere, so it never takes these words for those
@@ -123,11 +127,24 @@ pub const TAKES_OVER: &str =
     "Go on with this task from where it stands now. What is done stays done, so look at it and do not begin anew.";
 
 impl Said {
+    /// Its words become others, and whom one chose in them goes along.
+    pub fn becomes(&mut self, text: String) {
+        moves(&mut self.chosen, &self.text, &text, None);
+        self.text = text;
+    }
+
     /// Nobody said that: with `Act::Switch` this one takes over what was at work in its own thread.
     pub fn takes_over(&self, thing: ThingId) -> bool {
         self.by == Who::Agent(thing) && self.text == TAKES_OVER
     }
 }
+
+/// A note in the talk of an agent whose program made its memory shorter by itself.
+pub const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
+
+/// The engine adds it to the answers of helpers that worked in copies. It is for the agent, and none of them said it.
+pub const IN_COPIES: &str =
+    "What they changed lies in their copies. The tool say with take: true, to: all brings all of it into the project.";
 
 /// The note in a talk when the program of its agent could not give a message back. The message stays as it was, and comes
 /// again right with this, so that whoever wanted it back knows which one it is.
@@ -216,9 +233,9 @@ pub struct Call {
     /// What its program calls the kind of helper that it started: "Explore". Nothing for the ordinary one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kind: String,
-    /// Where it was done, when its program says so: the folder of a command, or the first file that it changed. Only the
-    /// engine hears it: it is not written down.
-    #[serde(skip)]
+    /// Where it was done, when its program says so: the folder of a command, or the first file that it changed. Written down
+    /// is only the first: two commands in two folders are not the same.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub at: String,
     /// What it saw outside of Nova: a picture file on the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -595,6 +612,7 @@ mod caller_tests {
             sent: Sent::Waiting,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         };
         let body = Body::Said(said.clone());
         let written = serde_json::to_value(&body).unwrap();

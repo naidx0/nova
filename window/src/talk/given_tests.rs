@@ -83,6 +83,61 @@ fn copied_files_go_with_it_and_words_stay_words() {
     assert_eq!((files(&s).len(), value(&s).as_str()), (1, "A Tea\t2"));
 }
 
+/// This talk is to be on another computer, and that one is away.
+fn studio_is_away(s: &mut Screen) {
+    use nova_model::{Down, Host, HostId, No, NoCode, PROTOCOL, Row, StartId, ThingId, Workspace, WorkspaceId};
+    let it = thing(s);
+    s.window.nova.act(|d| {
+        let made = None;
+        let (name, system, version) = ("Studio".into(), "macos".into(), "1".into());
+        let host = Host { id: HostId::new(), name, system, laptop: false, made, version };
+        d.link("other");
+        d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        let shop = Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), "Shop".into(), None, 1) };
+        d.hear("other", Down::Rows { rev: 1, rows: vec![Row::Workspace(shop)], anew: true });
+        // Its list is whole once the question behind it has an answer.
+        let no = || No { code: NoCode::Missing, words: String::new() };
+        (1..99).for_each(|id| d.hear("other", Down::Got { id, got: Err(no()) }));
+        let studio = d.own_computers().into_iter().find(|(_, it)| it.name == "Studio").unwrap().0;
+        d.choose_computer(it, studio);
+        d.hear("other", Down::Bye { words: String::new() });
+    });
+    s.run(48.0);
+    assert!(s.window.nova.desk.is_far(it));
+}
+
+/// Enter took them out of the box without sending them, and a second Enter sent the words alone.
+#[test]
+fn files_for_a_computer_that_is_away_stay_at_the_box() {
+    let mut s = Screen::new();
+    let prices = s.folder().join("prices.txt");
+    std::fs::write(&prices, "Tea 2").unwrap();
+    pastes(&mut s, ClipboardData { files: vec![prices.clone()], ..Default::default() });
+    s.types("Look at these");
+    studio_is_away(&mut s);
+    for _ in 0..2 {
+        s.key(Key::Enter, Modifiers::default());
+        s.run(48.0);
+        assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio is away")));
+        assert_eq!((files(&s), value(&s).as_str()), (vec![prices.display().to_string()], "Look at these"));
+    }
+}
+
+/// It was not even at the box, and Enter sent the words alone.
+#[test]
+fn what_is_pasted_while_the_computer_is_away_stays_at_the_box_too() {
+    let mut s = Screen::new();
+    let prices = s.folder().join("prices.txt");
+    std::fs::write(&prices, "Tea 2").unwrap();
+    s.types("Look at these");
+    studio_is_away(&mut s);
+    pastes(&mut s, ClipboardData { files: vec![prices.clone()], ..Default::default() });
+    s.key(Key::Enter, Modifiers::default());
+    s.run(48.0);
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio is away")));
+    assert_eq!((files(&s), value(&s).as_str()), (vec![prices.display().to_string()], "Look at these"));
+}
+
 #[test]
 fn a_paste_finds_the_box_from_the_talk_and_leaves_other_fields_alone() {
     let mut s = Screen::new();

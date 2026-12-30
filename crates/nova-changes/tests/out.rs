@@ -70,8 +70,8 @@ fn to_see_what_goes_out_starts_no_program_that_the_folder_names() {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let named = &*program.to_string_lossy();
     // Git itself does start it, so this is such a folder.
-    let starts = || {
-        let _ = Command::new("git").current_dir(&w.root).args(["log", "--format=%s"]).output().unwrap();
+    let starts = |args: &[&str]| {
+        let _ = Command::new("git").current_dir(&w.root).args(args).output().unwrap();
         fs::remove_file(&ran).is_ok()
     };
     let (first, tree) = (w.git(&["rev-parse", "HEAD"]), w.git(&["rev-parse", "HEAD^{tree}"]));
@@ -88,7 +88,7 @@ fn to_see_what_goes_out_starts_no_program_that_the_folder_names() {
     w.git(&["update-ref", "refs/heads/main", second.trim()]);
     w.git(&["config", "log.showSignature", "true"]);
     w.git(&["config", "gpg.program", named]);
-    assert!(starts(), "the program is one that git starts");
+    assert!(starts(&["log", "--format=%s"]), "the program is one that git starts");
     assert_eq!(w.look(Span::Folder).out.unwrap().commits, ["Two"]);
     assert!(!ran.exists(), "nobody said yes to the one that says who signed it");
 
@@ -101,9 +101,10 @@ fn to_see_what_goes_out_starts_no_program_that_the_folder_names() {
         ("protocol.file.allow", "always"),
     ];
     settings.iter().for_each(|(name, is)| _ = w.git(&["config", name, is]));
-    let (folder, name) = first.trim().split_at(2);
+    // The files of a commit: a commit itself that is missing is brought by no git since 2.40.
+    let (folder, name) = tree.trim().split_at(2);
     fs::remove_file(w.root.join(".git/objects").join(folder).join(name)).unwrap();
-    assert!(starts(), "the program is one that git starts");
+    assert!(starts(&["diff", "HEAD"]), "the program is one that git starts");
     let _ = w.book.look(w.thing, Span::Folder, "");
     assert!(!ran.exists(), "nobody said yes to the one that brings what is missing");
 }

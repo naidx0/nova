@@ -103,7 +103,7 @@ impl AsyncWrite for Short {
 
 /// On Windows its own shell: programs in Git Bash stop reading or crawl when much is typed at once, in any terminal
 /// (runtime 3.6.5, measured on a bare console).
-fn sh() -> Kind {
+pub(crate) fn sh() -> Kind {
     Kind::Terminal { shell: Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into()) }
 }
 
@@ -544,6 +544,53 @@ async fn a_command_of_nova_says_that_it_asks_and_goes_on_with_the_answer() {
         pane.write("y\r");
         let said = nova.until(id, Does::Over).await;
         assert_eq!(said.last().map(String::as_str), Some("Done"), "the answer to a command is no command: {asks}");
+    }
+}
+
+/// The sign-in of a maker that asks for a key and shows it as it is typed, as most do.
+pub(crate) fn signs_in(folder: &Path) -> String {
+    let (name, by, asks) = if cfg!(windows) {
+        ("maker.cmd", "cmd /d /c", "@set /p key=Paste your key: \r\n@echo Thanks\r\n")
+    } else {
+        ("maker", "/bin/sh", "printf 'Paste your key: '; read key; echo Thanks\n")
+    };
+    let maker = folder.join(name);
+    std::fs::write(&maker, asks).unwrap();
+    format!("{by} {} login", maker.display())
+}
+
+/// The key is on the screen of the one who signs in, and in no file: neither of a shell where Nova typed the command, nor of a
+/// terminal that is the sign-in itself.
+#[tokio::test]
+async fn what_is_typed_into_a_sign_in_is_never_written_down() {
+    const KEY: &str = "sk-of-nobody-0123456789";
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let signs = signs_in(folder.path());
+    for itself in [false, true] {
+        let shell = if itself { Kind::Terminal { shell: Some(signs.clone()) } } else { sh() };
+        let nova = Asks::open(folder.path(), &mut w, shell).await;
+        let mut pane = Pane::open(folder.path(), nova.1);
+        if !itself {
+            nova.runs(Uuid::now_v7(), &signs);
+        }
+        pane.sees("Paste your key:").await;
+        pane.write(&format!("{KEY}\r"));
+        pane.sees("Thanks").await;
+        assert!(pane.screen().contains(KEY), "{}", pane.screen());
+        if !itself {
+            pane.write("exit\r");
+        }
+        let file = folder.path().join("terminals").join(format!("{}.json", nova.1));
+        let kept = loop {
+            let kept = std::fs::read_to_string(&file).unwrap_or_default();
+            if kept.contains("The shell has ended") {
+                break kept;
+            }
+            pane.wait(20).await;
+        };
+        assert!(!kept.contains(KEY), "itself: {itself}, {kept}");
     }
 }
 

@@ -161,8 +161,16 @@ async fn a_turn_at_work_ends_with_the_account_it_began_with() {
     w.until("at work", |w| spoke(w, thing, "One")).await;
     w.ok(uses("2")).await;
     // Written into the turn that runs: it is the next message, so it is for the other one.
-    w.ok(Act::Say { thing, item: ItemId::new(), text: "say Two".into(), files: vec![], pick: None, how: How::Now })
-        .await;
+    w.ok(Act::Say {
+        thing,
+        item: ItemId::new(),
+        text: "say Two".into(),
+        files: vec![],
+        pick: None,
+        how: How::Now,
+        chosen: vec![],
+    })
+    .await;
     w.wait(300).await;
     fs::write(at.join("go"), "").unwrap();
     w.until("both are over", |w| w.ends(thing).len() == 2).await;
@@ -493,8 +501,16 @@ async fn remote_model_a_failed_change_of_account_and_model_keeps_both_choices() 
     w.ok(uses("2")).await;
     let chosen = Pick { model: Some("other".into()), ..pick() };
     let item = ItemId::new();
-    w.ok(Act::Say { thing, item, text: "say Two".into(), files: vec![], pick: Some(chosen.clone()), how: How::Next })
-        .await;
+    w.ok(Act::Say {
+        thing,
+        item,
+        text: "say Two".into(),
+        files: vec![],
+        pick: Some(chosen.clone()),
+        how: How::Next,
+        chosen: vec![],
+    })
+    .await;
     w.ended(thing, 2).await;
     assert!(matches!(w.ends(thing)[1], Why::Failed(_)));
     assert_eq!(w.things[&thing].kind, Kind::Thread { pick: Some(chosen) });

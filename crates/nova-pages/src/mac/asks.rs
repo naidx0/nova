@@ -172,8 +172,10 @@ impl Page {
             say.call((Goes::CancelAuthenticationChallenge, std::ptr::null_mut()));
             return inner.your_turn(self, Turn::SignIn, "The site asks for a name and a password.".into());
         }
+        // Without a name the site says itself what it has to say. Cancelled, the whole load is: an empty page, and no word why.
+        let nobody = |say: &Credential| say.call((Goes::RejectProtectionSpace, std::ptr::null_mut()));
         let Some((inner, space)) = self.up.upgrade().filter(|_| self.before_the_person()).zip(space) else {
-            return say.call((Goes::CancelAuthenticationChallenge, std::ptr::null_mut()));
+            return nobody(say);
         };
         let alert = NSAlert::new(inner.main);
         // SAFETY: as above.
@@ -205,7 +207,7 @@ impl Page {
         let say = say.copy();
         let done = RcBlock::new(move |how: NSModalResponse| {
             if how != NSAlertFirstButtonReturn {
-                return say.call((Goes::CancelAuthenticationChallenge, std::ptr::null_mut()));
+                return nobody(&say);
             }
             let given = NSURLCredential::credentialWithUser_password_persistence(
                 &name.stringValue(),

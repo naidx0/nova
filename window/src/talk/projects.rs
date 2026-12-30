@@ -35,7 +35,7 @@ const SLOW: Duration = Duration::from_millis(300);
 const AGAIN: Duration = Duration::from_secs(1);
 #[cfg(target_os = "macos")]
 const SYSTEM: &str = "Choose in Finder";
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 const SYSTEM: &str = "Choose in Explorer";
 
 #[derive(Clone, PartialEq)]

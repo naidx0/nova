@@ -16,7 +16,7 @@ use stencil_window::system::OpenDialog;
 
 use super::goes::{self, Goes, LETTERS, READS, READS_MAIL};
 use super::row::{self, Way, switch_line, undo_just, way, ways_more};
-use super::{At, Field, List, Mine, Page, What, accounts, change, connect, may_one, open, skills};
+use super::{At, Field, List, Mine, Page, What, accounts, came, change, connect, may_one, open, skills};
 use crate::clock;
 use crate::devices::{self, Devices};
 use crate::first;
@@ -338,6 +338,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
                 <div>{|doc: &mut Document, at| connect::most(doc, at, nova, page, None)}</div>
             }
             <div class="centre-ends">
+                if more {
+                    if cfg!(target_os = "macos") && !came::has(nova, "messages") { <button id="add-messages" class="act bare need-quiet" title="Messages on this Mac" on:click={press(came::adds_messages)}><i:plus/>"Messages"</button> }
+                    <button id="add-meetings" class="act bare need-quiet" title="A folder of meetings" on:click={press(came::adds_meetings)}><i:plus/>{if came::has(nova, "meetings") { "More meetings" } else { "Meetings" }}</button>
+                }
                 if extensions::more(nova) { <button id="extension" class="act bare need-quiet" aria-label="Add an extension" on:click={press(extensions::offers)}><i:plus/>"Add an extension"</button> }
                 {|doc: &mut Document, at| crate::pages::ends(doc, at, nova)}
             </div>

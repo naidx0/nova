@@ -58,6 +58,8 @@ serde_json.workspace = true
 # Real engines and windows, a private folder for each, and a network that exists only here.
 nova-host = { path = "../nova-host", features = ["pretend"] }
 nova-mcp = { path = "../nova-mcp" }
+# Letters lie in it before its engine begins.
+nova-brain = { path = "../nova-brain" }
 # Thousands of sessions at once, for the first list of a new device.
 nova-store = { path = "../nova-store" }
 nova-desk = { path = "../nova-desk" }

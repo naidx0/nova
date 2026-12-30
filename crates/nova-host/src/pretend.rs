@@ -225,7 +225,7 @@ fn made_up(file: &Path) -> Vec<Value> {
 }
 
 /// The pretend agent, and those that a test lists beside it.
-fn agents(folder: &Path) -> Vec<Arc<dyn Agent>> {
+pub fn agents(folder: &Path) -> Vec<Arc<dyn Agent>> {
     let (file, log) = (folder.join("agents.json"), folder.join("pretend.log"));
     let mut all: Vec<Arc<dyn Agent>> = vec![Arc::new(Pretend { log: log.clone() })];
     for name in made_up(&file).iter().filter_map(|it| it["name"].as_str()) {
@@ -1417,7 +1417,8 @@ impl Talk {
         Ok(())
     }
 
-    /// Each time it runs something is a step of its own, and what came of it is said as the real ones say it.
+    /// Each time it runs something is a step of its own, and what came of it is said as the real ones say it. How long it took it
+    /// does not say: it took no time at all.
     async fn call(&mut self, command: &str, runs: bool, times: u32) -> Result<(), End> {
         let (command, out) = command.split_once(" => ").unwrap_or((command, ""));
         let (command, why) = command.split_once(" ## ").unwrap_or((command, ""));
@@ -1434,7 +1435,6 @@ impl Talk {
             why: why.into(),
             result: if runs { String::new() } else { tests.unwrap_or("exit 0").into() },
             state: if runs { CallState::Running } else { CallState::Done },
-            took: (!runs).then_some(400),
             out,
             ..Call::default()
         };

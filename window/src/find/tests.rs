@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use stencil_ui::{InputEvent, Key, Modifiers, PointerButton};
+use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, PointerButton};
 
 use crate::tests::Screen;
 
@@ -214,6 +214,24 @@ fn finds(s: &mut Screen, words: &str) {
     s.types(words);
     s.until("all was looked through", |s| !s.window.nova.desk.searching());
     s.run(300.0);
+}
+
+/// Its box had all of it in small letters, the names of files too. What is looked for is found in any case.
+#[test]
+fn what_goes_to_nova_stands_there_as_it_was_typed() {
+    let mut s = Screen::new();
+    s.until("Nova", |s| s.window.nova.desk.nova().is_some());
+    finds(&mut s, "BLACK");
+    assert_eq!(s.says(".hit.on .name"), "Theme: Black");
+    s.does(InputEvent::Command(EditCommand::SelectAll));
+    let words = "Why does CI fail for README.md?";
+    s.types(words);
+    s.run(300.0);
+    assert!(s.says(".hits").contains(&format!("Ask Nova {words}")), "{}", s.says(".hits"));
+    s.key(Key::Tab, Modifiers::default());
+    s.run(300.0);
+    let nova = s.window.nova.desk.nova().unwrap();
+    assert_eq!(s.window.nova.desk.paper(nova).text, words);
 }
 
 /// The name of a choice did nothing but lead to Nova. Now Enter takes it.

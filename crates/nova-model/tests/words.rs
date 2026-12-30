@@ -12,6 +12,7 @@ fn an_act_reads_the_same_on_both_sides() {
             files: vec![],
             pick: Some(Pick { agent: "claude".into(), model: None, effort: Some("high".into()) }),
             how: How::Now,
+            chosen: vec![],
         },
     };
     let json = serde_json::to_string(&Up::Do(act.clone())).unwrap();

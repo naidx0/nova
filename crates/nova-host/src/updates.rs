@@ -991,11 +991,7 @@ fn when(words: &str) -> Option<Ms> {
 
 /// A registry may leave it as it is.
 pub(crate) fn unzipped(said: &[u8]) -> Box<dyn Read + '_> {
-    if said.starts_with(&[0x1f, 0x8b]) {
-        Box::new(BufReader::new(flate2::read::GzDecoder::new(said).take(BYTES)))
-    } else {
-        Box::new(said)
-    }
+    nova_mcp::client::unzipped(said, BYTES)
 }
 
 fn of_npm(said: &[u8]) -> Result<Vec<Release>, String> {

@@ -742,9 +742,9 @@ async fn what_stands_at_a_limit_goes_on_after_a_turn_that_began_later_and_not_af
     w.say(second, "limit 90").await;
     let at = |w: &Window| w.decisions.iter().find(|d| d.id == it.id).map(|d| [full, second].map(|it| d.is_about(it)));
     w.until("the card is about both", |w| at(w) == Some([true, true])).await;
-    w.ok(Act::Settle { id: full, settled: true }).await;
+    w.ok(Act::Settle { id: full, settled: true, at: None }).await;
     w.until("and then about the one that is left", |w| at(w) == Some([false, true])).await;
-    w.ok(Act::Settle { id: full, settled: false }).await;
+    w.ok(Act::Settle { id: full, settled: false, at: None }).await;
     w.say(later, "say It works again").await;
     w.until("it goes on", |_| told(folder.path()).iter().any(|l| l.contains("Go on where you stopped."))).await;
 }
@@ -1564,7 +1564,8 @@ mod late_look {
             Typed::OtherModel => {
                 let q = ItemId::new();
                 let (text, pick) = ("Q".into(), Some(other.clone()));
-                it.w.ok(Act::Say { thing: a, item: q, text, files: vec![], pick, how: How::Next }).await;
+                it.w.ok(Act::Say { thing: a, item: q, text, files: vec![], pick, how: How::Next, chosen: vec![] })
+                    .await;
                 Some(q)
             }
             Typed::Picked => None,

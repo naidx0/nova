@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError, mpsc};
+use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -23,8 +23,9 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R32G32B32A32_UINT, DXGI_SAMPLE_DESC,
 };
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1};
 use windows::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
-use windows::core::PCSTR;
+use windows::core::{Interface, PCSTR};
 
 use crate::brought::{One, unpacked};
 
@@ -99,14 +100,27 @@ pub fn hold() {
 /// The driver of the card compiles a shader when something is drawn with it, and not before: 0.9 s at the first picture ever.
 /// It keeps them by the name of the program. So another one of this name draws a dot with each, and ends: only then the
 /// driver has let go of all of them. Whoever comes first starts it, the file that was opened or the window that it starts;
-/// the other one waits. A note says that it is done. A new driver begins anew, and then one first picture is slow again. A
-/// program with another name would do it for nobody.
+/// the other one waits. A note says that it is done, for this driver of this card. A program with another name would do it for
+/// nobody.
+///
+/// Which card it is was written down last time, and a start goes by that: to ask Windows takes 100 ms when nothing of the driver
+/// is loaded yet. Another card or a new driver has one start that is slow, and [`better`] sees it.
 pub fn ready() {
     if !named() {
         return;
     }
-    let Some(note) = note().filter(|it| !it.exists()) else { return };
-    beside(move || {
+    beside(|| {
+        let known = last().and_then(|it| note_of(&it)).is_some_and(|it| it.exists());
+        if known {
+            return stencil_window::perf::launch_mark("card");
+        }
+        let card = card();
+        let note = note_of(&card);
+        stencil_window::perf::launch_mark("card");
+        let Some(note) = note else { return };
+        if note.exists() {
+            return knows(&card);
+        }
         let Ok(lock) = File::create(note.with_extension("lock")) else { return };
         if lock.lock().is_ok()
             && !note.exists()
@@ -122,13 +136,58 @@ pub fn ready() {
 /// What this program brings for the card. Most new versions bring the same.
 const BROUGHT: &[u8] = include_bytes!("shaders.bin");
 
-/// It goes by the shaders and not by the version: the driver keeps them from one to the next.
-fn note() -> Option<PathBuf> {
+/// How often Windows was asked for it.
+#[cfg(test)]
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+
+/// The card that the dots are drawn with, and the version of its driver. Empty when Windows does not say.
+fn card() -> String {
+    #[cfg(test)]
+    ASKED.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    if let Ok(it) = std::env::var("NOVA_TEST_CARD") {
+        return it;
+    }
+    static IS: OnceLock<String> = OnceLock::new();
+    let ask = || -> windows::core::Result<String> {
+        // SAFETY: plain questions, and what they are asked of lives until the end of the block.
+        let (is, driver) = unsafe {
+            // The first one is the one that `device` opens.
+            let card = CreateDXGIFactory1::<IDXGIFactory1>()?.EnumAdapters1(0)?;
+            (card.GetDesc1()?, card.CheckInterfaceSupport(&IDXGIDevice::IID)?)
+        };
+        Ok(format!("{:x} {:x} {:x} {:x} {driver:x}", is.VendorId, is.DeviceId, is.SubSysId, is.Revision))
+    };
+    IS.get_or_init(|| ask().unwrap_or_default()).clone()
+}
+
+/// Where it stands which card that was. The name begins as the notes do, which every version leaves there.
+fn told() -> Option<PathBuf> {
+    Some(crate::start::shaders()?.join("drawn-by"))
+}
+
+/// The card of last time. What is broken names one without a note, and is as good as none.
+fn last() -> Option<String> {
+    std::fs::read_to_string(told()?).ok().filter(|it| !it.is_empty())
+}
+
+fn knows(card: &str) {
+    // Without it the next start asks again.
+    let _ = told().map(|it| std::fs::write(it, card));
+}
+
+/// It goes by the shaders and not by the version: the driver keeps them from one to the next. And by the driver: a new one
+/// begins with none.
+fn note_of(card: &str) -> Option<PathBuf> {
     let folder = crate::start::shaders()?;
     std::fs::create_dir_all(&folder).ok()?;
-    let sum =
-        BROUGHT.iter().fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    let of = BROUGHT.iter().chain(card.as_bytes());
+    let sum = of.fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
     Some(folder.join(format!("drawn-{sum:016x}")))
+}
+
+fn note() -> Option<PathBuf> {
+    note_of(&card())
 }
 
 /// Whether the driver has them already, and with `all` in their best form.
@@ -181,14 +240,17 @@ fn dots(all: bool) {
             });
         }
     });
-    let _ = note().map(|it| std::fs::write(it, if all { ALL } else { "" }));
+    let card = card();
+    if note_of(&card).is_some_and(|it| std::fs::write(it, if all { ALL } else { "" }).is_ok()) {
+        knows(&card);
+    }
 }
 
-/// The first picture is there. What was only done quickly is done well now, behind everything else and once.
+/// The first picture is there. What was only done quickly, or not at all because it is another card now, is done well, behind
+/// everything else and once.
 fn better() {
     if named()
-        && has(false)
-        && !has(true)
+        && lacks()
         && let Ok(me) = std::env::current_exe()
     {
         let mut run = Command::new(me);
@@ -196,6 +258,15 @@ fn better() {
         run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let _ = nova_first::alone(|| run.spawn());
     }
+}
+
+/// Whether something is left to do for the card that is there now. Here Windows is asked for it.
+fn lacks() -> bool {
+    let card = card();
+    if has(false) && last().is_none_or(|it| it != card) {
+        knows(&card);
+    }
+    !has(true)
 }
 
 /// Whether this is the program whose name the driver will go by.
@@ -326,6 +397,33 @@ fn what_one_version_has_drawn_the_next_does_not_draw_again() {
     assert!(run.env(HERE, "1").env("LOCALAPPDATA", folder.path()).status().unwrap().success());
 }
 
+/// A new driver knows none of them. The note of the old one said that all is done, and the window waited for each again.
+#[test]
+fn a_new_driver_and_another_card_have_them_drawn_anew() {
+    const HERE: &str = "NOVA_TEST_NEW_DRIVER";
+    if std::env::var_os(HERE).is_some() {
+        let with = |card: &str| {
+            // SAFETY: this program has one test, and nothing else reads what is set.
+            unsafe { std::env::set_var("NOVA_TEST_CARD", card) };
+            draws(false)
+        };
+        let drawn = ["one 1.0", "one 1.0", "one 1.1", "one 1.1", "two 1.1", "one 1.0"].map(with);
+        return assert_eq!(drawn, [true, false, true, false, true, false]);
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let mut run = Command::new(std::env::current_exe().unwrap());
+    run.args(["--exact", "card::a_new_driver_and_another_card_have_them_drawn_anew"])
+        .creation_flags(CREATE_NO_WINDOW.0);
+    assert!(run.env(HERE, "1").env("LOCALAPPDATA", folder.path()).status().unwrap().success());
+}
+
+#[test]
+fn windows_says_which_card_and_which_driver_it_is() {
+    let is = card();
+    assert!(is.split(' ').count() >= 5 && !is.ends_with(" 0"), "{is:?}");
+    assert_eq!(is, card());
+}
+
 /// One core, and somebody else at work on it: what stands lowest there gets no turn for seconds. No time is measured: the one
 /// that leaves them low begins first, and still waits when the other has ended.
 #[test]
@@ -438,5 +536,84 @@ mod tests {
         assert!(matches!(*HELD.lock().unwrap(), Held::Yes(_)), "the driver would be loaded again");
         assert!(has(false), "the first shaders are still missing");
         assert!(!has(true), "the other shaders still have to be drawn");
+    }
+
+    /// The driver goes by the name of the program, so this runs again under the right one. True in there.
+    fn alone(test: &str) -> bool {
+        if named() {
+            return true;
+        }
+        let room = tempfile::tempdir().unwrap();
+        let me = room.path().join(nova_setup::PROGRAM);
+        std::fs::copy(std::env::current_exe().unwrap(), &me).unwrap();
+        let mut run = Command::new(me);
+        run.args(["--exact", &format!("card::tests::{test}")]).creation_flags(CREATE_NO_WINDOW.0);
+        assert!(run.env("LOCALAPPDATA", room.path()).env("NOVA_TEST_CARD", "one 1.0").status().unwrap().success());
+        false
+    }
+
+    fn is_now(card: &str) {
+        // SAFETY: this program has one test, and nothing else reads what is set.
+        unsafe { std::env::set_var("NOVA_TEST_CARD", card) };
+    }
+
+    /// Everything is drawn for the card that is there now. A driver has nothing to do with it.
+    fn all_is_drawn() {
+        std::fs::write(note().unwrap(), ALL).unwrap();
+    }
+
+    /// A start until the kit opens its device. How often it asked which card it is.
+    fn starts() -> usize {
+        ASKED.store(0, Ordering::Relaxed);
+        ready();
+        hold();
+        drawn();
+        ASKED.load(Ordering::Relaxed)
+    }
+
+    /// Asking loads the driver: 100 ms at a cold start with a real card, and the answer was the one of last time.
+    #[test]
+    fn a_start_does_not_ask_which_card_it_is_when_the_last_one_knew_it() {
+        if alone("a_start_does_not_ask_which_card_it_is_when_the_last_one_knew_it") {
+            all_is_drawn();
+            assert_eq!(starts(), 1, "nobody knows it yet");
+            assert_eq!([starts(), starts()], [0, 0], "asked before the first picture");
+        }
+    }
+
+    /// One start goes by the old one. After its first picture somebody sees it, and the next start knows the new one.
+    #[test]
+    fn another_card_or_a_new_driver_is_seen_after_the_first_picture() {
+        if alone("another_card_or_a_new_driver_is_seen_after_the_first_picture") {
+            all_is_drawn();
+            starts();
+            assert!(!lacks(), "nothing is left to do");
+            is_now("one 1.1");
+            assert_eq!(starts(), 0, "asked before the first picture");
+            assert!(lacks(), "the new driver has none of them");
+            assert!(draws(true) && !lacks());
+            assert_eq!(starts(), 0, "it is known now");
+            // The one before is there again, and has them all.
+            is_now("one 1.0");
+            assert_eq!((starts(), lacks()), (0, false));
+            let known = std::fs::read_to_string(crate::start::shaders().unwrap().join("drawn-by"));
+            assert_eq!(known.unwrap(), "one 1.0");
+        }
+    }
+
+    /// A start as the very first one, and the next one knows it.
+    #[test]
+    fn what_cannot_be_read_is_asked_again_and_written_anew() {
+        if alone("what_cannot_be_read_is_asked_again_and_written_anew") {
+            all_is_drawn();
+            starts();
+            let file = crate::start::shaders().unwrap().join("drawn-by");
+            for broken in [&b""[..], b"one", b"one 1.0 and more", b"\xff\xfe\x00"] {
+                std::fs::write(&file, broken).unwrap();
+                assert_eq!([starts(), starts()], [1, 0], "{broken:?}");
+            }
+            std::fs::remove_file(&file).unwrap();
+            assert_eq!([starts(), starts()], [1, 0], "none");
+        }
     }
 }

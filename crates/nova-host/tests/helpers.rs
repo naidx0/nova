@@ -718,7 +718,7 @@ async fn a_late_exit_leaves_stopped_and_settled_sessions_alone() {
             assert_eq!(p.hear().await, Tell::StopCall("job".into()));
         }
         if case == "settled" {
-            w.ok(Act::Settle { id: thing, settled: true }).await;
+            w.ok(Act::Settle { id: thing, settled: true, at: None }).await;
         }
         if case == "resumed" {
             w.say(thing, "another turn").await;
@@ -799,6 +799,43 @@ async fn what_runs_behind_goes_on_after_the_turn_and_says_its_end() {
     w.ended(thing, 2).await;
     assert_eq!(state(&w), [(true, Done), (false, CutOff), (true, Done)], "said where it began, and once");
     w.assert_closed(it);
+}
+
+/// The end of a command is written where it began, and is no entry of its own: between two turns, and in the middle of the next.
+#[tokio::test]
+async fn what_ends_behind_its_turn_changes_in_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "start both").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let both = ["serve", "watch"].map(|it| Call { behind: true, ..runs(Tool::Run, it) });
+    for it in &both {
+        call(&p, &it.target, it).await;
+    }
+    p.words("w", "They run.").await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let places = |w: &Window| -> Vec<_> {
+        w.all(thing).filter(|i| matches!(i.body, Body::Call(_))).map(|i| (i.n, i.id, i.run, i.at)).collect()
+    };
+    let states = |w: &Window| calls(w, thing).iter().map(|it| it.state).collect::<Vec<_>>();
+    let (began, whole) = (places(&w), w.all(thing).count());
+    use CallState::{Done, Running};
+    assert_eq!((began.len(), states(&w)), (2, vec![Running; 2]));
+    call(&p, "serve", &done(&both[0], "stopped by itself")).await;
+    w.until("the first end", |w| states(w) == [Done, Running]).await;
+    assert_eq!((places(&w), w.all(thing).count()), (began.clone(), whole), "between two turns");
+    w.say(thing, "and now?").await;
+    let key = p.begin().await;
+    call(&p, "watch", &done(&both[1], "")).await;
+    w.until("the second end", |w| states(w) == [Done; 2]).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!(places(&w), began, "in the middle of the next");
 }
 
 /// Nothing looks as if it still went on when its program is gone, or the host was killed under it.
@@ -891,7 +928,7 @@ async fn a_helper_in_front_is_stopped_and_the_turn_goes_on() {
     assert_eq!((w.thing(it).fares(0), w.ends(it)), (nova_model::Fares::Stopped { failed: false }, vec![Why::Stopped]));
     // "Go on without" is kept by the engine, also for a window that comes later.
     assert!(w.thing(it).undecided());
-    assert_eq!(w.act(Act::Settle { id: it, settled: true }).await, Outcome::Ok);
+    assert_eq!(w.act(Act::Settle { id: it, settled: true, at: None }).await, Outcome::Ok);
     drop(w);
     let mut w = Window::open(folder.path());
     w.look_at(thing).await;
@@ -976,7 +1013,16 @@ async fn words_for_a_helper_do_not_wait_for_another_of_its_name() {
     let text = nova_model::for_helpers(&["Count the tea"], true, "leave out the salt");
     for busy in [false, true] {
         let files = vec![format!("{}{}", nova_model::tools::HELPER, its(&w, busy)[0])];
-        w.ok(Act::Say { thing, item: ItemId::new(), text: text.clone(), files, pick: None, how: How::Next }).await;
+        w.ok(Act::Say {
+            thing,
+            item: ItemId::new(),
+            text: text.clone(),
+            files,
+            pick: None,
+            how: How::Next,
+            chosen: vec![],
+        })
+        .await;
     }
     p.end(key, Why::Done).await;
     for is in ["About your helper \"Count the tea\", which is done: leave out the salt", &text] {

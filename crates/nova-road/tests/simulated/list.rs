@@ -199,7 +199,7 @@ async fn storm(seed: u64) {
                     all.swap_remove(at);
                 }
                 1 => other.act(Act::Pin { id, pinned: roll(2) == 0 }),
-                2 => other.act(Act::Settle { id, settled: roll(2) == 0 }),
+                2 => other.act(Act::Settle { id, settled: roll(2) == 0, at: None }),
                 3 => {
                     let id = ThingId::new();
                     let pick = Pick { agent: "pretend".into(), model: None, effort: None };

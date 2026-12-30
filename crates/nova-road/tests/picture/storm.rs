@@ -268,6 +268,21 @@ fn more(c: &mut Engine, front: Option<ThingId>, rng: &mut Rng) -> &'static str {
     let id = thing.id;
     let spaces = c.spaces();
     let known = things.iter().any(|it| it.id.0 == c.me.id.0);
+    if rng.one_in(8) {
+        // What one does in a turn, with all that a line can say of it: a service, the lines of a file, what failed.
+        for _ in 0..1 + rng.to(6) {
+            let tools = [Tool::Read, Tool::Write, Tool::Run, Tool::Search, Tool::Other("mcp__gmail__search".into())];
+            let tool = tools[rng.to(5)].clone();
+            let changes = (tool == Tool::Write).then_some(Changes { files: 1, added: 2, removed: 1 });
+            let target = if tool == Tool::Run { "npm test".into() } else { format!("src/{}.rs", rng.to(5)) };
+            let state = [CallState::Done, CallState::Done, CallState::Running, CallState::Failed][rng.to(4)];
+            let (out, result) = ("+one\n-two".into(), ["", "2 failed", "exit 1"][rng.to(3)].into());
+            let call = Call { tool, target, out, result, state, took: Some(900), changes, ..Call::default() };
+            let thought = Body::Thought { text: format!("It could be line {}", rng.to(9)), took: Some(900) };
+            c.add(id, if rng.one_in(6) { thought } else { Body::Call(call) });
+        }
+        return "steps";
+    }
     match rng.to(32) {
         0 => {
             c.change(id, |t| (t.mark, t.limit) = (Mark::Stopped, Some(AtLimit { until: Some(now + 60_000) })));
@@ -354,6 +369,7 @@ fn more(c: &mut Engine, front: Option<ThingId>, rng: &mut Rng) -> &'static str {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             };
             c.add(id, Body::Said(said));
             "a message of somebody"
@@ -371,7 +387,17 @@ fn more(c: &mut Engine, front: Option<ThingId>, rng: &mut Rng) -> &'static str {
             guests.truncate(if c.room { 2 } else { rng.to(3) });
             let owner = Person { id: PersonId(id.0), name: format!("Owner {}", rng.to(3)) };
             c.write(
-                vec![Fact::Room(Room { id: RoomId::of(id), rev: 0, thing: id, owner, guests, shared: vec![], me })],
+                vec![Fact::Room(Room {
+                    id: RoomId::of(id),
+                    rev: 0,
+                    thing: id,
+                    owner,
+                    guests,
+                    shared: vec![],
+                    open: vec![],
+                    agents: None,
+                    me,
+                })],
                 vec![],
             );
             "a room and its guests"

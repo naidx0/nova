@@ -464,6 +464,17 @@ fn title(thing: &Thing) -> String {
     format!("{} \"{}\"", short(thing.id.0), plain(&thing.name))
 }
 
+/// The same words for who is not to know which other sessions there are: where `title` begins a line stands `other`.
+pub fn untitled(text: &str, other: &str) -> String {
+    let head = |line: &str| -> Option<usize> {
+        let (short, rest) = line.split_once(" \"")?;
+        let hex = short.len() == 6 && short.bytes().all(|b| b.is_ascii_hexdigit());
+        hex.then_some(short.len() + 2 + rest.find('"')? + 1)
+    };
+    let line = |it: &str| head(it).map_or_else(|| it.into(), |end| format!("{other}{}", &it[end..]));
+    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
+}
+
 pub fn cut(text: &str, most: usize) -> &str {
     &text[..text.floor_char_boundary(most)]
 }
@@ -1324,7 +1335,12 @@ impl Host {
                         return refuse(NoCode::Failed, "This terminal does not answer now.");
                     };
                     let state = words.ended.unwrap_or_else(|| "It runs.".into());
-                    let end = &words.text[words.text.ceil_char_boundary(words.text.len().saturating_sub(THREAD))..];
+                    let Some(text) = words.text else {
+                        return Ok(format!(
+                            "{state} Somebody signs in there, so only they see it. Ask them how it went."
+                        ));
+                    };
+                    let end = &text[text.ceil_char_boundary(text.len().saturating_sub(THREAD))..];
                     Ok(format!(
                         "{state} The end of what it shows:\n{}",
                         data(&format!("terminal {}", title(&other)), end)
@@ -3442,6 +3458,7 @@ pub fn told_itself(
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             }),
         )?;
     }
@@ -3607,6 +3624,7 @@ fn too_often(w: &mut Write, me: &Me, to: &Thing, item: ItemId, text: &str) -> Re
             sent: Sent::NotSent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         };
         foreign::hears(w, to.id, &said.by, "")?;
         w.add(to.id, item, None, Body::Said(said))?;
@@ -4146,10 +4164,11 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
         w.end_wait(wait.id)?;
     }
     if copies {
-        texts.push("What they changed lies in their copies. The tool say with take: true, to: all brings all of it into the project.".into());
+        texts.push(nova_model::IN_COPIES.into());
     }
     let item = ItemId::new();
-    let away = crate::jobs::goes_away(w, thing)?;
+    let goes_away = crate::jobs::goes_away(w, thing)?;
+    let away = w.thing(thing)?.filter(|_| goes_away).map(|it| it.put_away());
     acts::say(w, thing, item, &texts.join("\n\n"), &[], None, Who::Agent(thing), How::Next, |_| true)?;
     let Some(mut said) = w.item(item)? else { return refuse(NoCode::Missing, "The message is gone.") };
     let attempt = crate::turn::Attempt::of(&said);
@@ -4159,9 +4178,9 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
         }
         w.put_item(said)?;
     }
-    // The person put it away while its helpers worked. What they bring is heard, and it stays away.
-    if away {
-        w.change_thing(thing, |it| it.settled = true)?;
+    // The person put it away while its helpers worked. What they bring is heard, and it stays away, and where it was.
+    if let Some(at) = away {
+        w.change_thing(thing, |it| it.pressed(true, at))?;
     }
     let chain = w.chain(thing)?;
     w.set_chain(thing, Chain { hops: hops.max(chain.hops), ..chain })?;
@@ -4403,9 +4422,9 @@ pub fn told(
     // Behind `/` a program does what nobody else may set off: some of it sends things out.
     let of_person = if said.by == Who::Me && !foreign::is_wrote(w, thing, item)? { &*said.text } else { "" };
     // A room and a goal leave out the word at its beginning.
-    let typed = [of_person, rooms::asked(of_person), goals::wish(of_person)];
+    let typed = [of_person, rooms::asks_for(w, item, of_person)?, goals::wish(of_person)];
     told.typed = typed.into_iter().find(|it| told.text.starts_with(*it)).unwrap_or_default().into();
-    let own = is_typed(w, item, said)? && told.text.starts_with(rooms::asked(&said.text));
+    let own = is_typed(w, item, said)? && told.text.starts_with(rooms::asks_for(w, item, &said.text)?);
     if !own {
         told.text = as_words(told.text);
     }
@@ -4850,7 +4869,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
             Body::Did(did) => format!(
                 "{} {}{}",
                 did.verb(),
-                did.name,
+                did.called(),
                 match did.no.as_deref() {
                     Some(no) if did.found_nothing() => format!(" ({no})"),
                     Some(no) => format!(" (refused: {no})"),
@@ -5327,6 +5346,10 @@ fn helper_answer_keeps_its_words_and_source_past_200_items() -> Result<()> {
             let mut child = Thing::new(helper, space, kind, "Helper".into(), w.now);
             child.from = Some(parent);
             let name = title(&child);
+            assert_eq!(
+                untitled(&format!("{name} is done. It says:\n\n9 \"a\" b"), "One"),
+                "One is done. It says:\n\n9 \"a\" b"
+            );
             w.put_thing(child)?;
             let said = Said {
                 by: Who::Agent(parent),
@@ -5336,6 +5359,7 @@ fn helper_answer_keeps_its_words_and_source_past_200_items() -> Result<()> {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             };
             let order = w.add(helper, call, run, Body::Said(said))?;
             helper_order(w, &order)?;
@@ -5372,6 +5396,27 @@ mod typed_words {
     use super::*;
     use nova_store::Store;
 
+    /// It was called "black" when "Black" was the name of another look.
+    #[test]
+    fn a_step_from_before_says_the_look_by_its_name_of_today() {
+        let id = ThingId::new();
+        let thing = Thing::new(id, nova_model::WorkspaceId::new(), Kind::Thread { pick: None }, "Clerk".into(), 1);
+        let said = |n, name: &str| Item {
+            id: ItemId::new(),
+            thing: id,
+            n,
+            rev: 1,
+            at: 1,
+            run: None,
+            stands: None,
+            body: Body::Did(step(What::Set, None, name.into())),
+        };
+        let says = talk(&thing, vec![said(2, "frame to Black"), said(1, "frame to black")], 2, |all| {
+            all.into_iter().collect()
+        });
+        assert!(says.contains("1 Set frame to Ultra black") && says.contains("2 Set frame to Black"), "{says}");
+    }
+
     #[test]
     fn typed_words_that_somebody_changed_are_typed_no_more() {
         let folder = tempfile::tempdir().unwrap();
@@ -5385,6 +5430,7 @@ mod typed_words {
             sent: Sent::Waiting,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         };
         let is = store.write(Keep::Soon, |w| {
             typed(w, item, "/share")?;
@@ -5436,6 +5482,7 @@ mod answer_rank {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             };
             w.add(target, question, first, Body::Said(said.clone()))?;
             w.put_wait(&Wait { id: question, thing: caller, upon: Some(target), held: true, answer: None })?;
@@ -5542,6 +5589,7 @@ mod answer_rank {
                     sent: Sent::Taken,
                     answers: vec![],
                     left_out: false,
+                    chosen: vec![],
                 })
             };
             let ask = |w: &mut Write, by, id, run, text: &str| -> Result<()> {
@@ -5640,6 +5688,7 @@ mod answer_rank {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             };
             let item = w.add(helper, order, first, Body::Said(said(boss, "Build it")))?;
             helper_order(w, &item)?;

@@ -45,6 +45,7 @@ impl Brain {
             if places.len() == all.len() {
                 for (id, _) in &all[1..] {
                     sorted += w.execute("UPDATE people SET same = ?2 WHERE id = ?1", [*id, all[0].0])?;
+                    crate::learns::joins(&w, *id, all[0].0)?;
                 }
             }
         }

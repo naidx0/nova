@@ -14,8 +14,8 @@ use crate::{
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER, Item,
-    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Rev, Rights, Row, RunId, Said, Sent, Soon, Spent, Thing,
-    ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
+    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
+    Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
     times::BEAT,
     tools::{NAMED, is_for},
 };
@@ -49,7 +49,6 @@ const LEFT: &str = "The agent's program has ended, and with it what it had left 
 const SHORTENS: &str = "shortens";
 /// Below so many tokens a talk with Nova is not worth shortening: that costs a reading of all of it.
 const WORTH: u64 = 60_000;
-const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
 
 /// What a person's act asks of a worker, once it is kept.
 pub enum Order {
@@ -714,6 +713,7 @@ fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, why: &Why) -> Result<()>
     (item.run, item.stands) = (Some(run), None);
     tools::helper_order(w, &item)?;
     w.put_item(item.clone())?;
+    rooms::asks(w, thing, true)?;
     w.set_turn(thing, Some(&Turn { run, agent: pick.agent.clone(), at: w.now }))?;
     let (resume, knows) = w.talk(thing, &pick.agent)?;
     let ended = Ended { why: why.clone(), took: 0, goes_on: goes_on.then_some(item.id), ..Ended::default() };
@@ -842,7 +842,16 @@ pub fn hands_over(w: &mut Write, thing: ThingId, who: &Pick) -> Result<acts::The
         Some(item) => item,
         None => {
             let (by, text, pick) = (Who::Agent(thing), nova_model::TAKES_OVER.into(), Some(who.clone()));
-            let said = Said { by, text, files: vec![], pick, sent: Sent::Waiting, answers: vec![], left_out: false };
+            let said = Said {
+                by,
+                text,
+                files: vec![],
+                pick,
+                sent: Sent::Waiting,
+                answers: vec![],
+                left_out: false,
+                chosen: vec![],
+            };
             w.add(thing, ItemId::new(), None, Body::Said(said))?
         }
     };
@@ -1328,7 +1337,7 @@ impl Worker {
                     nova_model::passes_on(&said.text).filter(|(names, _)| any(names, false) && !any(names, true));
                 let about = told.map(|(names, text)| nova_model::for_helpers(&names, false, text));
                 if let Some(text) = about {
-                    said.text = text;
+                    said.becomes(text);
                     item.body = Body::Said(said.clone());
                     w.put_item(item.clone())?;
                     // put_item assigns the revision to the stored copy.
@@ -3496,7 +3505,7 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
 
 /// As much of a call as is kept.
 pub fn clipped(mut call: Call) -> Call {
-    call.at.clear();
+    call.at = if call.tool == Tool::Run { words::clip(&call.at, nova_model::TARGET) } else { String::new() };
     call.target = words::clip(&call.target, nova_model::TARGET);
     call.result = words::clip(&call.result, RESULT);
     call.out = words::clip(&call.out, OUT);
@@ -3621,6 +3630,18 @@ mod tests {
     use super::*;
     use nova_model::WorkspaceId;
     use nova_store::Store;
+
+    /// Whether two commands are the same is read from it. Which file was changed first says nothing more.
+    #[test]
+    fn the_folder_that_a_program_says_beside_a_command_is_written_down() {
+        let kept = |tool| {
+            let call = clipped(Call { tool, target: "npm test".into(), at: "/work/shop".into(), ..Call::default() });
+            let words = serde_json::to_string(&Body::Call(call)).unwrap();
+            let Body::Call(call) = serde_json::from_str(&words).unwrap() else { panic!("{words}") };
+            call.at
+        };
+        assert_eq!((kept(Tool::Run).as_str(), kept(Tool::Write).as_str()), ("/work/shop", ""));
+    }
 
     /// Someone sets the clock back while an agent thinks.
     #[test]

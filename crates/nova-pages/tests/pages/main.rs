@@ -58,9 +58,15 @@ fn touch(w: &World, page: PageId, does: Does, at: (i32, i32)) {
 fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
     use std::io::{BufRead, BufReader, Write};
     use std::sync::{Arc, Mutex};
+    // What became of a line on which nothing was asked, when the engine shut it.
+    const SHUT: &str = "shut";
     let (_data, w) = world();
     w.open_as(Profile::Mine, "/count");
-    for host in ["shop.localhost", "127.0.0.1"] {
+    // In its first seconds the engine reads which certificates count, once or twice, and each time shuts every line that nobody
+    // uses. Where that came in between there was no line to use, and it says nothing of the one that came then.
+    let (mut shut_all, ends) = (0, std::time::Instant::now() + Duration::from_secs(20));
+    let mut hosts = ["shop.localhost", "127.0.0.1"].into_iter().peekable();
+    while let Some(host) = hosts.peek() {
         let listens = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         let site = format!("http://{host}:{}", listens.local_addr().expect("an address").port());
         // Each line, with the first thing that was asked on it.
@@ -71,22 +77,32 @@ fn a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use() {
                 let (all, mut first) = (all.clone(), String::new());
                 let which = all.lock().map(|mut all| (all.push(None), all.len() - 1).1).expect("the list");
                 std::thread::spawn(move || {
-                    BufReader::new(stream.try_clone().ok()?).read_line(&mut first).ok().filter(|read| *read > 0)?;
-                    all.lock().ok()?[which] = Some(first.split(' ').nth(1)?.into());
+                    let read = BufReader::new(stream.try_clone().ok()?).read_line(&mut first).unwrap_or(0);
+                    let asked = first.split(' ').nth(1).filter(|_| read > 0);
+                    all.lock().ok()?[which] = Some(asked.unwrap_or(SHUT).into());
+                    asked?;
                     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").ok()
                 });
             }
         });
+        let shut = |it: &Option<String>| it.as_deref() == Some(SHUT);
         w.pages.near(&site);
         w.until("a line", || !lines.lock().unwrap().is_empty());
         w.wait(Duration::from_millis(700));
         let before = lines.lock().unwrap().clone();
-        assert!(before.iter().all(Option::is_none), "{host}: nothing is asked: {before:?}");
+        assert!(before.iter().all(|it| it.is_none() || shut(it)), "{host}: nothing is asked: {before:?}");
         let page = w.pages.open(Profile::Mine, &format!("{site}/there"));
         w.until("the page", || w.heard(page, |news| matches!(news, News::Loaded { .. })));
-        let came = lines.lock().unwrap().iter().position(|it| it.as_deref() == Some("/there"));
-        assert!(came.is_some_and(|at| at < before.len()), "{host}: it came on a new line: {:?}", lines.lock().unwrap());
         w.pages.close(page);
+        let lines = lines.lock().unwrap().clone();
+        if lines[..before.len()].iter().all(shut) {
+            shut_all += 1;
+            assert!(std::time::Instant::now() < ends, "{host}: no line ahead stays, {shut_all} times: {lines:?}");
+            continue;
+        }
+        let came = lines.iter().position(|it| it.as_deref() == Some("/there"));
+        assert!(came.is_some_and(|at| at < before.len()), "{host}: it came on a new line: {lines:?}");
+        hosts.next();
     }
 }
 

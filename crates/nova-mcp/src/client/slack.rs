@@ -2,11 +2,11 @@
 //! here, over the calls that Slack describes for everybody (docs.slack.dev). What it answers comes in one shape, with names
 //! in place of numbers. A `place` is a talk: a channel, or a channel and the first message of a thread in it.
 
-use super::{Address, Answer, Fault, MOST as LONGEST, plain, redact, sent, silent};
+use super::{Address, Answer, Fault, MOST as LONGEST, plain, redact, sent, silent, unzipped};
 use reqwest::{StatusCode, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Mutex, PoisonError},
     time::Duration,
 };
@@ -262,16 +262,11 @@ impl Address {
     async fn for_me(&self, since: i64) -> Answer {
         let (me, day) = (self.who().await?, day_before(since));
         let (mut all, mut more) = (HashMap::new(), false);
-        // Last what the person said: in one of these talks it is an answer, and anywhere else it is no news.
+        // The same post may be in several searches. Keep standalone posts too, even without a reply.
         for what in [format!("with:<@{me}>"), "to:me".into(), format!("<@{me}>"), "from:me".into()] {
             let (found, rest) = self.finds(&format!("{what} after:{day}"), MOST).await?;
-            let own = what == "from:me";
-            more |= rest && !own;
-            let places: HashSet<String> = all.keys().map(|(place, _): &(String, String)| place.clone()).collect();
-            let new = |(it, place): &(Value, String)| {
-                at(text(it, "ts")) >= since && (!own || !is_channel(it) || places.contains(place))
-            };
-            let news = found.into_iter().filter(new);
+            more |= rest && what != "from:me";
+            let news = found.into_iter().filter(|(it, _)| at(text(it, "ts")) >= since);
             all.extend(news.map(|it| ((it.1.clone(), text(&it.0, "ts").to_owned()), it)));
         }
         let mut all: Vec<_> = all.into_values().collect();
@@ -403,7 +398,8 @@ impl Address {
             let form = form_urlencoded::Serializer::new(String::new()).extend_pairs(asks).finish();
             let call = self.http.post(format!("{}/{method}", self.url)).bearer_auth(&access.bearer);
             let call = call.header(CONTENT_TYPE, "application/x-www-form-urlencoded; charset=utf-8").body(form);
-            let mut came = sent(call).await.map_err(|e| Fault::Lost(plain(&e)))?;
+            // The Inbox asks for the same hundreds of messages at every look, and zipped they are less than a quarter.
+            let mut came = sent(call.header("Accept-Encoding", "gzip")).await.map_err(|e| Fault::Lost(plain(&e)))?;
             if came.status() == StatusCode::TOO_MANY_REQUESTS {
                 let wait =
                     came.headers().get("Retry-After").and_then(|it| it.to_str().ok()?.parse().ok()).unwrap_or(60);
@@ -424,7 +420,7 @@ impl Address {
                     return Err(says("The answer was too long."));
                 }
             }
-            let mut came: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            let mut came: Value = serde_json::from_reader(unzipped(&bytes, LONGEST as u64)).unwrap_or_default();
             redact(&mut came, &access.bearer);
             if came["ok"] == true {
                 return Ok(came);

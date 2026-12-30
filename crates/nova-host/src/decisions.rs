@@ -397,7 +397,9 @@ fn resume(
             said.sent = Sent::Waiting;
             // No turn has it now, so whoever hears of it wakes the thread.
             again.push((*id, item.run.take()));
+            let n = item.n;
             w.put_item(item)?;
+            crate::rooms::asks_again(w, *thing, n)?;
         }
         if !again.is_empty() {
             crate::tools::person(w, *thing)?;
