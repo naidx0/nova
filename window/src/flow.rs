@@ -885,6 +885,23 @@ mod tests {
         flow.take(HERE, vec![items(3, id, line, false)], 9.0);
         assert!(say(&mut flow, (thing, id), line.len() as u64, " And more of it.", 9.1).is_empty());
         assert!(flow.take(HERE, vec![items(3, id, "All.", true)], 9.1).is_empty(), "the end waits");
+        // Words that still come before it are not thrown for it.
+        let (long, next) = (ItemId::new(), ItemId::new());
+        flow.out();
+        say(&mut flow, (thing, long), 0, &line.repeat(3), 20.0);
+        assert!(flow.take(HERE, vec![items(4, next, line, false)], 20.0).is_empty());
+        assert!(flow.take(HERE, vec![items(4, next, line, true)], 20.0).is_empty(), "all of it at once");
+        let (mut clock, mut most, mut seen) = (20.0, 0, String::new());
+        while flow.next().is_some() {
+            let now: String = flow.step(clock).iter().map(|it| text(&it.1)).collect();
+            most = most.max(now.len());
+            seen += &now;
+            clock += 1.0 / 60.0;
+        }
+        assert!(
+            most <= 40 && clock < 20.5 && seen == line.repeat(3) + &line[4..],
+            "{most} letters, {clock:.2}, {seen}"
+        );
         // And a whole block at once is enough to read.
         let block = "It is long. ".repeat(40);
         let mut other = Flow::default();

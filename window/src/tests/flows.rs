@@ -223,14 +223,15 @@ fn a_link_in_an_answer_that_grows_is_pressed() {
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
     s.window.nova.by_itself();
-    let begins = "See [the notes](gone/notes.md) and [the hours](gone/hours.md) and";
+    let begins = "See [the notes](gone/notes.md) and [the hours](gone/hours.md) in `gone/till.md` and";
     hears(&mut s, [Body::Words { text: begins.into(), done: false }]);
     let thing = s.window.nova.here().unwrap();
     let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
     let mut at = begins.len();
-    for name in ["notes.md", "hours.md"] {
-        let links = s.all(".answer a");
-        let link = links[usize::from(name == "hours.md")];
+    const LINKS: &str = ".answer a, .answer code[data-go]";
+    for (n, name) in ["notes.md", "hours.md", "till.md"].into_iter().enumerate() {
+        let links = s.all(LINKS);
+        let link = links[n];
         let ((x, y), button) = (s.middle(link), PointerButton::Primary);
         let (pointer, mods) = (Pointer::default(), Modifiers::default());
         s.does(InputEvent::PointerMove { x, y, pointer, mods });
@@ -242,7 +243,7 @@ fn a_link_in_an_answer_that_grows_is_pressed() {
         }
         s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
         s.run(64.0);
-        let same = s.all(".answer a") == links;
+        let same = s.all(LINKS) == links;
         assert!(s.text().contains(&format!("{name} is not there")), "the press was lost; the same links: {same}");
     }
 }
