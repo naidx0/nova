@@ -13,6 +13,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    cell::Cell,
     fmt,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -39,6 +40,9 @@ const GROWS: u64 = 8;
 const DAY: Duration = Duration::from_secs(24 * 3600);
 /// The rest after a small piece. After a larger one it is half as long as that took, for others on the line.
 const PAUSE: Duration = Duration::from_millis(400);
+
+/// So often it asks again when the line breaks and nothing more comes, after a second, then two, four and so on.
+const AGAIN: u32 = 6;
 
 /// How much the next request fetches, after one that brought `came` in `took`.
 fn next(came: u64, took: Duration) -> u64 {
@@ -167,11 +171,42 @@ impl Source {
     /// Looks once. When there is a newer version, fetches it slowly and puts it beside the one that runs. Gives the
     /// version that is ready, or nothing when this is the newest.
     pub fn look(&self, home: &Home, get: Get, pause: &dyn Fn(Duration)) -> Result<Option<Version>, No> {
-        self.watch(home, get, pause, &|_, _| ())
+        self.once(home, get, pause, &|_, _| ())
     }
 
-    /// The same. `comes` hears which version is on its way, and how much of it is here, in percent.
+    /// The same, and goes on soon after a break. `comes` hears which version is on its way, and how much of it is here, in
+    /// percent.
     pub fn watch(
+        &self,
+        home: &Home,
+        get: Get,
+        pause: &dyn Fn(Duration),
+        comes: &dyn Fn(Version, u8),
+    ) -> Result<Option<Version>, No> {
+        let begun = Cell::new(false);
+        let (mut most, mut waits) = (0, 0);
+        loop {
+            let looked = self.once(home, get, pause, &|version, part| {
+                begun.set(true);
+                comes(version, part);
+            });
+            // Whoever reaches nobody at all hears so at once.
+            if !begun.get() || !matches!(looked, Err(No::Away(_))) {
+                return looked;
+            }
+            let have = home.fetched();
+            if have > most {
+                (most, waits) = (have, 0);
+            }
+            if waits == AGAIN {
+                return looked;
+            }
+            pause(Duration::from_secs(1 << waits));
+            waits += 1;
+        }
+    }
+
+    fn once(
         &self,
         home: &Home,
         get: Get,
@@ -213,7 +248,7 @@ impl Source {
         }
         let part = home.fetch(&file.sha256).map_err(disk)?;
         let here = |have: u64| comes(version, u8::try_from(have * 100 / file.size).unwrap_or(100));
-        if !self.fetch(home, file, &part, get, pause, &here)? {
+        if !self.fetch(home, version, file, &part, get, pause, &here)? {
             return Ok(None);
         }
         // In small pieces: all of it at once was held until the new one was ready.
@@ -227,17 +262,31 @@ impl Source {
         Ok(home.looks().then_some(version))
     }
 
+    /// Where a file of this version lies. In the folder of the newest one the rest of it could be of another version, when one
+    /// comes out meanwhile.
+    fn lies(&self, version: Version, name: &str) -> String {
+        match self.from.strip_suffix("/latest/download/") {
+            Some(all) => {
+                let Version(a, b, c) = version;
+                format!("{all}/download/v{a}.{b}.{c}/{name}")
+            }
+            None => format!("{}{name}", self.from),
+        }
+    }
+
     /// Goes on where the last time ended, one piece after another.
+    #[allow(clippy::too_many_arguments)]
     fn fetch(
         &self,
         home: &Home,
+        version: Version,
         file: &Entry,
         part: &Path,
         get: Get,
         pause: &dyn Fn(Duration),
         here: &dyn Fn(u64),
     ) -> Result<bool, No> {
-        let url = format!("{}{}", self.from, file.name);
+        let (mut url, newest) = (self.lies(version, &file.name), format!("{}{}", self.from, file.name));
         let (mut much, mut pieces, mut slower) = (PIECE, 0, false);
         while home.looks() {
             let have = fs::metadata(part).map_or(0, |m| m.len());
@@ -247,7 +296,15 @@ impl Source {
             here(have);
             let last = have.saturating_add(much).min(file.size) - 1;
             let began = Instant::now();
-            let reply = get(&url, Some((have, last))).map_err(No::Away)?;
+            let reply = match get(&url, Some((have, last))) {
+                // A release can have another name than its version.
+                Err(_) if url != newest => {
+                    url.clone_from(&newest);
+                    get(&url, Some((have, last)))
+                }
+                it => it,
+            };
+            let reply = reply.map_err(No::Away)?;
             step();
             // One that knows no parts sends all of it from the start.
             let (mut to, left) = if reply.part {
@@ -323,6 +380,12 @@ impl Home {
             }
         }
         Ok(folder.join(sum))
+    }
+
+    /// How much of a new version waits for its rest.
+    fn fetched(&self) -> u64 {
+        let all = fs::read_dir(self.places.root.join("fetch")).into_iter().flatten().flatten();
+        all.filter_map(|it| it.metadata().ok()).map(|it| it.len()).sum()
     }
 
     /// Whether nothing of what was offered could be taken for a whole day. `refused`: so it was just now.
