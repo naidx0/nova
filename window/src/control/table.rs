@@ -1337,7 +1337,7 @@ fn others(nova: &mut Nova, is: Is, agent: bool, under: Under) {
         there.keys(THERE)
     });
     let box_under = under.clone();
-    let adds = item(Icon::MessageSquare, "Add to chat\u{2026}", move |n: &mut Nova| {
+    let adds = item(Icon::MessageSquare, format!("{}\u{2026}", gives::GIVE), move |n: &mut Nova| {
         let of = pulled(n, is);
         gives::chooses(n, of, box_under.clone());
     });

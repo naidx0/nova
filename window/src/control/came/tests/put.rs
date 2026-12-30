@@ -8,11 +8,16 @@ const BOAT: &str = "The boat for the week in May";
 
 /// The room under the last line of the list, where nothing is.
 fn empty_place(s: &mut Screen) -> (f32, f32) {
-    let list = s.one(".left");
-    let [x, top, w, high] = s.rect(list);
+    let [x, top, w, high] = left_of(s);
     let at = (x + w / 2.0, under_all(s) + 120.0);
     assert!(at.1 < top + high - 60.0, "there is no empty place: {at:?}");
     at
+}
+
+/// The list, also where it lies over the window.
+fn left_of(s: &mut Screen) -> [f32; 4] {
+    let all: Vec<_> = s.all(".left").into_iter().map(|it| s.rect(it)).collect();
+    all.into_iter().rfind(|it| it[2] > 0.0 && it[3] > 100.0).unwrap()
 }
 
 /// Where the last line ends.
@@ -95,8 +100,8 @@ fn a_letter_on_an_empty_place_in_the_list_begins_a_session_with_it() {
     let (from, to) = (middle(&mut s, row), empty_place(&mut s));
     s.carries(from, to);
     assert_eq!(s.says(".gives-to"), "New session with this letter");
-    let (light, list, last) = (s.one(".lands"), s.one(".left"), under_all(&mut s));
-    let (light, list) = (s.rect(light), s.rect(list));
+    let (light, list, last) = (s.one(".lands"), left_of(&mut s), under_all(&mut s));
+    let light = s.rect(light);
     assert!(is_in(list, light) && light[1] >= last - 1.0, "{light:?} in {list:?} under {last}");
     assert!(is_in(light, [to.0, to.1, 0.0, 0.0]), "the hand is in it: {light:?}");
     lets_go(&mut s, to);
@@ -214,6 +219,28 @@ fn the_empty_place_goes_down_with_a_line_that_comes() {
     s.until("the chip", |s| s.all(".chip-letter").len() == 1);
 }
 
+/// A session comes in while the hand rests over another one: who was named still gets it, and the light is where that is now.
+#[test]
+fn who_was_named_gets_it_when_the_lines_move_under_the_hand() {
+    let mut s = beside_a_session();
+    let thing = over_a_session(&mut s);
+    let name = name_of(&s, thing);
+    let mut other = s.beside();
+    other.press("#new-tab");
+    other.say("say The till is near");
+    s.until("it is in the list", |s| s.all(".session").len() == 2);
+    s.run(400.0);
+    let line = s.window.ui.get_element_by_id(&format!("side-{thing}")).unwrap();
+    let (light, line) = (s.one(".lands"), s.window.ui.closest(line, ".line").unwrap());
+    let (light, line) = (s.rect(light), s.rect(line));
+    assert_eq!((light, s.says(".gives-to")), (line, format!("Give to {name}")));
+    let to = (line[0] + line[2] / 2.0, line[1] + line[3] / 2.0);
+    // Wherever that is: the hand let go where it was.
+    lets_go(&mut s, to);
+    assert_eq!(s.window.nova.desk.paper(thing).files.len(), 1);
+    assert_eq!(s.window.nova.desk.things().filter(|it| !s.window.nova.desk.paper(it.id).files.is_empty()).count(), 1);
+}
+
 /// The one in the hand goes from the Inbox meanwhile, as when it is cleared on the phone. It is still given.
 #[test]
 fn a_letter_that_is_cleared_meanwhile_still_begins_a_session() {
@@ -281,4 +308,79 @@ fn in_a_narrow_window_escape_takes_the_list_away_again() {
     s.run(400.0);
     assert!(s.all(".carried").is_empty() && s.all(".left.over").is_empty(), "{}", s.text());
     assert_eq!(s.window.nova.desk.front(), View::Control);
+}
+
+/// The newest last.
+const POST: [(&str, &str, bool); 7] = [
+    ("The harbour", "Your berth from May on", true),
+    ("Dan Oduya", "Keys for the shed", true),
+    ("The printer", "Is 300 g right for the spring list?", true),
+    ("Orchard news", "Pears, quinces and a new press", true),
+    ("Cleo Marsh", "Who opens on Monday", true),
+    ("Bo Ek", "My receipt says one cent less than the till", true),
+    ("Ada Byron", "The plums are ripe", true),
+];
+
+/// `NOVA_PICTURES=<folder>`, Ultra black, 60 pictures for each second: a letter onto a session in the list, and one onto the
+/// empty place under it. At 480 the hand waits at the button of the list first. Each by itself, for they take long to draw.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_letter_onto_a_session() {
+    films((1440.0, 900.0), false);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_letter_onto_an_empty_place() {
+    films((1440.0, 900.0), true);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_letter_onto_a_session_at_480() {
+    films((480.0, 900.0), false);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_letter_onto_an_empty_place_at_480() {
+    films((480.0, 900.0), true);
+}
+
+fn films(size: (f32, f32), empty: bool) {
+    let (name, title) =
+        if empty { ("empty", "A letter onto an empty place") } else { ("session", "A letter onto a session") };
+    let Some(mut film) = super::pulled::Film::new(&format!("27-drag-{name}-{}-", size.0), size, 2) else { return };
+    let mut s = Screen::with(|data| letters(data, &POST));
+    for (name, says) in [("Receipt one cent off", "The till rounds twice."), ("Till on one page", "It is on one page.")] {
+        s.press("#new-tab");
+        s.say(&format!("say {says}"));
+        s.until("an answer", |s| s.says(".answer").contains(says));
+        let thing = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| d.rename(thing, name));
+    }
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == POST.len());
+    film.begins(&mut s, title);
+    let row = row_of(&s, "one cent less");
+    film.takes(&mut s, row);
+    if size.0 < 640.0 {
+        let fold = s.one("#fold");
+        let to = middle(&mut s, fold);
+        film.moves(&mut s, to, 60);
+        film.runs(&mut s, 100);
+    }
+    let to = if empty {
+        empty_place(&mut s)
+    } else {
+        let named = |s: &Screen, it: &NodeId| s.window.ui.text_content(*it).contains("Receipt");
+        let line = s.all(".session .what").into_iter().find(|it| named(&s, it)).unwrap();
+        middle(&mut s, line)
+    };
+    film.moves(&mut s, to, 80);
+    // As long as one reads what will happen, and shorter than it takes to open the session.
+    film.runs(&mut s, 44);
+    film.lets_go(&mut s, 150);
+    assert_eq!(way(&s), Some("Bring back"));
 }

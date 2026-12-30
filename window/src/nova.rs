@@ -30,6 +30,8 @@ pub use nova_desk::HERE;
 type Way = Rc<dyn Fn(&mut Nova)>;
 /// How long a note stays, in seconds.
 const READ: f64 = 7.0;
+/// And what one can take back with one press.
+const BACK: f64 = 10.0;
 
 #[derive(Clone)]
 pub struct Start {
@@ -543,6 +545,12 @@ impl Nova {
     pub fn tell_with(&mut self, words: impl Into<String>, says: &'static str, does: impl Fn(&mut Self) + 'static) {
         self.tell(words);
         self.way = Some((says, Rc::new(does)));
+    }
+
+    /// Something was let go and is where it was to go. As long as this stands there one press takes it back.
+    pub fn tell_back(&mut self, words: impl Into<String>, does: impl Fn(&mut Self) + 'static) {
+        self.tell_with(words, "Bring back", does);
+        self.note.as_mut().into_iter().for_each(|it| it.1 = self.clock + BACK);
     }
 
     pub fn way(&self) -> Option<(&'static str, Way)> {
