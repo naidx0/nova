@@ -3,6 +3,9 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::Duration;
 
 use nova_desk::{Computer, HERE, Paper, Show, Strip, View};
 use nova_model::files::{fits, names, same, words};
@@ -17,7 +20,7 @@ use crate::areas::Area;
 use crate::float::Under;
 use crate::left::{self, change};
 use crate::news::News;
-use crate::nova::Nova;
+use crate::nova::{Nova, Post};
 use crate::press::{choice, hand, item, press, taken, typing};
 use crate::start::Icon;
 use crate::{control, marks, pages};
@@ -25,6 +28,8 @@ use crate::{control, marks, pages};
 const NAME: &str = "Folders";
 /// So many that are found stand there.
 const MOST: usize = 8;
+/// A disk that has not answered by then may never do it.
+const SLOW: Duration = Duration::from_millis(300);
 #[cfg(target_os = "macos")]
 const SYSTEM: &str = "Choose in Finder";
 #[cfg(windows)]
@@ -52,8 +57,10 @@ struct Typed {
     /// The disk has not answered yet. Until then no line is lit by itself, and Enter waits for the very path.
     pending: bool,
     enter: bool,
-    requests: Option<std::sync::mpsc::Sender<String>>,
-    session: std::sync::Arc<()>,
+    /// It takes so long that it is said.
+    slow: bool,
+    requests: Option<Sender<String>>,
+    session: Arc<()>,
 }
 
 /// The projects whose folders are gone.
@@ -119,45 +126,61 @@ fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
     let path = folders::is_path(&words) && far(nova, thing).is_none();
     let typed = nova.my::<Typed>();
     typed.words = words;
-    (typed.chosen, typed.stood) = (None, vec![]);
-    typed.paths.clear();
+    typed.chosen = None;
     typed.pending = path;
     typed.enter = false;
+    // What stood there for another path stays until the disk answers.
     if !path {
+        (typed.stood, typed.paths, typed.slow) = (vec![], vec![], false);
         return stands(nova);
     }
     if typed.requests.is_none() {
-        let (send, receive) = std::sync::mpsc::channel::<String>();
+        let (send, receive) = channel();
         typed.requests = Some(send);
         let session = typed.session.clone();
         let (post, data) = (nova.post(), nova.data.clone());
-        std::thread::spawn(move || {
-            while let Ok(first) = receive.recv() {
-                let words = receive.try_iter().last().unwrap_or(first);
-                let (its, paths) = folders::completion(&words, &data, MOST);
-                let session = session.clone();
-                post.send(move |n| {
-                    if !n.is_open(NAME)
-                        || !std::sync::Arc::ptr_eq(&session, &n.see::<Typed>().session)
-                        || n.see::<Typed>().words != words
-                    {
-                        return;
-                    }
-                    let typed = n.my::<Typed>();
-                    typed.paths = paths;
-                    typed.pending = false;
-                    let waits = std::mem::take(&mut typed.enter);
-                    stands(n);
-                    if let Some(path) = its.filter(|_| waits) {
-                        takes(n, thing, &Row::Folder(path));
-                    }
-                });
-            }
-        });
+        std::thread::spawn(move || asks_the_disk(&receive, &session, &post, &data, thing));
     }
     let typed = nova.see::<Typed>();
     if let Some(send) = &typed.requests {
         let _ = send.send(typed.words.clone());
+    }
+}
+
+/// One path after the other, the last one that was typed. One that does not answer holds up no other.
+fn asks_the_disk(receive: &Receiver<String>, session: &Arc<()>, post: &Post, data: &Path, thing: Option<ThingId>) {
+    let waits = |n: &Nova, session: &Arc<()>| {
+        let typed = n.see::<Typed>();
+        n.is_open(NAME) && typed.pending && Arc::ptr_eq(session, &typed.session)
+    };
+    while let Ok(first) = receive.recv() {
+        let words = receive.try_iter().last().unwrap_or(first);
+        let (over, answered) = channel::<()>();
+        let (answers, of, data) = (post.clone(), session.clone(), data.to_owned());
+        std::thread::spawn(move || {
+            let (its, paths) = folders::completion(&words, &data, MOST);
+            answers.send(move |n| {
+                if !waits(n, &of) || n.see::<Typed>().words != words {
+                    return;
+                }
+                let typed = n.my::<Typed>();
+                (typed.stood, typed.paths, typed.pending, typed.slow) = (vec![], paths, false, false);
+                let enters = std::mem::take(&mut typed.enter);
+                stands(n);
+                if let Some(path) = its.filter(|_| enters) {
+                    takes(n, thing, &Row::Folder(path));
+                }
+            });
+            drop(over);
+        });
+        if answered.recv_timeout(SLOW) == Err(RecvTimeoutError::Timeout) {
+            let of = session.clone();
+            post.send(move |n| {
+                if waits(n, &of) {
+                    n.my::<Typed>().slow = true;
+                }
+            });
+        }
     }
 }
 
@@ -190,7 +213,9 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
     };
     let folders = nova.see::<Folders>();
     let mut found = vec![];
-    if typed.is_empty() {
+    if query.pending {
+        // Only what stands there.
+    } else if typed.is_empty() {
         // Those that nobody worked in come last, and a session has them all.
         let used = projects.partition_point(|it| thing.is_some() || last.contains_key(&it.id));
         found.extend(projects[..used].iter().map(|it| Row::Project(it.id)));
@@ -238,6 +263,23 @@ fn lit(nova: &Nova, all: &[Row]) -> Option<usize> {
     }
 }
 
+/// Why there is nothing, or nothing yet.
+fn why(nova: &Nova, thing: Option<ThingId>, nothing: bool) -> Option<String> {
+    let typed = nova.see::<Typed>();
+    if typed.pending {
+        return typed.slow.then(|| "Looking.".into());
+    }
+    (nothing && !typed.words.trim().is_empty()).then(|| {
+        if far(nova, thing).is_some() {
+            "No project has this name.".into()
+        } else if folders::is_path(&typed.words) {
+            "This folder is not there.".into()
+        } else {
+            nova.see::<Folders>().says()
+        }
+    })
+}
+
 fn is_here(nova: &Nova, it: &nova_desk::Project) -> bool {
     nova.desk.computer_at(HERE).is_none_or(|here| it.computer.is_none_or(|name| name == here.name))
 }
@@ -264,7 +306,7 @@ impl Area for Chooser {
         {
             return;
         }
-        let (thing, typed, place) = (self.thing, nova.see::<Typed>(), &*self.place);
+        let (thing, place) = (self.thing, &*self.place);
         let mut all = rows(nova, thing);
         let at = lit(nova, &all);
         let last = all.len() - 1;
@@ -284,8 +326,8 @@ impl Area for Chooser {
                             node
                         }}</div>
                     }
-                    if !typed.pending && (all.is_empty() && !typed.words.trim().is_empty() || far(nova, thing).is_none() && nova.see::<Folders>().denied()) {
-                        <p class="models-none">{if far(nova, thing).is_some() { "No project has this name.".into() } else { nova.see::<Folders>().says() }}</p>
+                    if let Some(words) = why(nova, thing, all.is_empty()) {
+                        <p class="models-none">{words}</p>
                     }
                 </div>
                 <div class="folders-system">{|doc: &mut Document, host| one(doc, host, nova, (thing, place), &Row::System, at == Some(last))}</div>

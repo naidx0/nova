@@ -106,15 +106,8 @@ impl Folders {
         self.found[0].paths.iter().take(most).map(String::as_str)
     }
 
-    pub fn denied(&self) -> bool {
-        self.denied
-    }
-
     /// Why there is nothing.
     pub fn says(&self) -> String {
-        if self.denied() {
-            return "No access to Documents.".into();
-        }
         let those: Vec<_> = self
             .closed
             .iter()
@@ -123,6 +116,7 @@ impl Folders {
             .collect();
         match &*those {
             _ if self.walks => "Looking.".into(),
+            _ if self.denied => "No access to Documents.".into(),
             [] => "No folder has this name.".into(),
             [one] => format!("Not found. Nova looks in {one} once you work there."),
             [all @ .., last] => format!("Not found. Nova looks in {} and {last} once you work there.", all.join(", ")),
@@ -584,6 +578,24 @@ mod finder_tests {
         assert_eq!(found.find("visible", 1).len(), 1);
         assert!(found.find("hidden", 1).is_empty());
         assert_eq!(found.says(), "No access to Documents.");
+    }
+
+    #[test]
+    fn finder_says_that_documents_is_closed_only_where_a_name_is_not_found() {
+        let mut s = Screen::with(|data| std::fs::create_dir_all(data.join("disk/code/shop/.git")).unwrap());
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        crate::left::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
+        s.run(200.0);
+        s.choose("Open a folder");
+        s.until("the disk was walked", |s| s.window.nova.see::<Folders>().done.is_some());
+        s.window.nova.my::<Folders>().denied = true;
+        s.run(64.0);
+        assert!(s.says(".folders").contains("shop") && s.all(".models-none").is_empty(), "{}", s.says(".folders"));
+        s.types("nowhere");
+        assert_eq!(s.says(".models-none"), "No access to Documents.");
+        s.takes_all();
+        s.does(InputEvent::Text("~/nowhere".into()));
+        s.until("the disk answers", |s| s.says(".models-none") == "This folder is not there.");
     }
 
     #[test]

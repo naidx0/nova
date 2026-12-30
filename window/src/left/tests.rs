@@ -1462,6 +1462,24 @@ fn the_window_of_the_system_opens_at_once_while_a_path_is_looked_for() {
     assert_eq!(s.window.nova.desk.tabs().len(), tabs, "no session began in a folder that nobody chose");
 }
 
+#[test]
+fn what_stands_there_stays_until_the_disk_answers_and_no_line_is_lit_by_itself() {
+    let mut s = Screen::with(|data| {
+        for name in ["code/shop/.git", "work/tea"] {
+            std::fs::create_dir_all(data.join("disk").join(name)).unwrap();
+        }
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    opens_a_folder(&mut s);
+    s.until("the repository", |s| folders(s).len() == 2);
+    let before = folders(&s);
+    pastes_and_presses(&mut s, "~/work/", &[]);
+    assert_eq!((folders(&s), s.all(".folder-row.on").len()), (before, 0));
+    s.until("the disk answers", |s| folders(s).len() == 3);
+    assert_eq!(folders(&s)[..2], ["work", "tea"]);
+    assert_eq!(s.says(".folder-row.on .folder-name"), "work");
+}
+
 /// The same with Cmd+T first: the new tab knows where one stood when it was opened.
 #[test]
 fn a_folder_let_go_on_a_new_tab_begins_in_the_group_one_came_from() {
