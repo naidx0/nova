@@ -808,6 +808,8 @@ impl Area for Talk {
                 && *it == thing
             {
                 self.eye.follows.set(false);
+                // The desk knows it, for it led there. So it hears when this is at the end again.
+                self.eye.told.set(Some(false));
                 doc.reveal_item(self.list, *row, ScrollBlock::Center);
                 if let Some((id, _)) = nova.desk.row_ids(thing).nth(*row) {
                     meant(doc, self.list, id);
