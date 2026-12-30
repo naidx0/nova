@@ -2026,6 +2026,31 @@ async fn a_command_that_prints_for_ever_holds_no_message_back() {
     }
 }
 
+/// Nobody says that it ended, and something else runs on beside it. Its own process counts, not all of them.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_without_a_word_ends_with_its_own_process() {
+    let one = |(name, program): (&'static str, &'static str)| async move {
+        let mut talk = Talk::new(name, program).await;
+        talk.say("ends one").await;
+        let all = talk.turn().await;
+        assert!(
+            all.iter().any(|line| line.starts_with("srv ") && line.ends_with("Running (behind)")),
+            "{name}: {all:?}"
+        );
+        let call = loop {
+            match talk.next().await {
+                Some(Event::Call { part, call }) if part == "srv" && call.state != CallState::Running => break call,
+                Some(_) => {}
+                None => panic!("{name} is gone"),
+            }
+        };
+        assert!(call.behind && call.exit_unknown, "{name}: nobody knows how it ended");
+    };
+    let [_, _, _, omp, devin, antigravity, _] = FAKES;
+    tokio::join!(one(omp), one(devin), one(antigravity));
+}
+
 /// It woke by itself, runs a command and says nothing. The host says that this turn is over; the command goes on behind it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_that_nobody_asked_for_is_over_when_the_host_says_so() {
