@@ -132,8 +132,18 @@ fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words()
 #[test]
 fn a_second_session_at_the_same_limit_can_go_on_too() {
     let mut s = Screen::new();
-    for says in ["say One\nlimit 95", "say Two\nlimit 95"] {
-        new(&mut s, says, "limit is reached. It opens again");
+    // Both are at work when it comes. One that begins later waits for it, and has nothing to go on with.
+    let both = ["One", "Two"].map(|says| {
+        s.press("#new-tab");
+        s.run(100.0);
+        s.say(&format!("say {says}\nhold\nlimit 95"));
+        s.until("it is at work", |s| s.says(".pane.on .answer").contains(says));
+        s.window.nova.here().unwrap()
+    });
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    for it in both {
+        s.window.nova.act(|d| d.go(View::Thing(it)));
+        s.until("the limit", |s| s.says(".pane.on .ended").contains("limit is reached. It opens again"));
         s.until("the way on", |s| s.each(".pane.on .goes-on button").first().is_some_and(|it| it == "Go on then"));
     }
 }

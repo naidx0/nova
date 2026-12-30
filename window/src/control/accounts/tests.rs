@@ -277,7 +277,8 @@ fn with_one_account_the_limit_and_the_usage_say_nothing_of_accounts() {
     let mut s = several();
     s.run(200.0);
     s.press("#new-tab");
-    s.say("used 300 100 108\nlimit 60");
+    // What was refused before anything came of it waits, and only one that was cut off has a way on.
+    s.say("used 300 100 108\nsay Here is the page.\nlimit 60");
     s.until("at its limit", |s| !s.all(".goes-on").is_empty());
     assert!(s.all("[id^=\"other-account-\"]").is_empty());
     s.press("#usage");
