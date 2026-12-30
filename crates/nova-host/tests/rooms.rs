@@ -1210,7 +1210,10 @@ async fn a_guest_hears_one_answer_for_all_that_are_not_in_the_room() {
     owner.until_said("secret").await;
     owner.until_over().await;
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::FromNow, "Ada").await;
-    for name in ["early", "never", "nobody"] {
+    // What Nova knows as no agent at all is a word, as that of a file that is not shared any more.
+    assert_eq!(ada.says(thing, "read @fir").await, Outcome::Ok);
+    assert_eq!(ada.says(thing, "@fir").await, Outcome::Ok);
+    for name in ["early", "never"] {
         let typed = ada.says(thing, &format!("@{name}\nsay hello")).await;
         let is = Called::Agent(name.into());
         let chosen = ada.act(chooses(thing, &format!("@{name}\nsay hello"), name, is)).await;
