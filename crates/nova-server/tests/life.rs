@@ -61,6 +61,33 @@ fn a_stop_holds_also_for_one_that_is_just_beginning() {
     }
 }
 
+/// The person stops it or the computer goes down, just when a new version is tried. That says nothing about that version.
+#[test]
+fn a_version_that_was_stopped_while_it_was_tried_is_no_bad_one() {
+    for how in ["stop", "the system"] {
+        let it = Try::new();
+        let [first, second] = ["0.1.0", "0.2.0"].map(|says| it.version(says));
+        assert_eq!(it.runs(&first, "start").status().unwrap().code(), Some(0));
+        let mut comes = it.runs(&second, "start").spawn().unwrap();
+        let at = it.at.path().display().to_string();
+        let finds = |what: &str| Command::new("pgrep").args(["-f", &format!("^{at}/{what}")]).output().unwrap().stdout;
+        until("the new one", || !finds(".*serve --under").is_empty());
+        if how == "stop" {
+            it.well("stop");
+        } else {
+            for serves in String::from_utf8(finds(".*nova serve $|^/there/is/none")).unwrap().lines() {
+                Command::new("kill").arg(serves).status().unwrap();
+            }
+            until("its end", || serve(&it) == 0);
+        }
+        comes.kill().unwrap();
+        comes.wait().unwrap();
+        assert!(!it.log().contains("did not open"), "by {how}:\n{}", it.log());
+        it.well("start");
+        assert!(it.well("status").contains("Nova 0.2 runs."), "by {how}:\n{}", it.log());
+    }
+}
+
 /// It answered once, so it counted for good. Then it dies each time, and nobody sits there.
 #[test]
 fn a_version_that_answers_and_then_dies_each_time_makes_room_for_the_one_before() {
