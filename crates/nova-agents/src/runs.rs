@@ -241,7 +241,8 @@ pub struct Look {
     #[cfg(target_os = "macos")]
     asked: Instant,
     procs: Vec<Proc>,
-    doors: Doors,
+    /// Asked for once somebody runs whose ports count. Windows has one list of all.
+    doors: OnceLock<Doors>,
 }
 
 impl Look {
@@ -250,8 +251,12 @@ impl Look {
             #[cfg(target_os = "macos")]
             asked: Instant::now(),
             procs: system::procs(),
-            doors: Doors::now(),
+            doors: OnceLock::new(),
         }
+    }
+
+    fn doors(&self) -> &Doors {
+        self.doors.get_or_init(Doors::now)
     }
 }
 
@@ -368,7 +373,7 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
         }
         one.all.push(**it);
     }
-    let mut all: Vec<Ran> = commands.into_values().map(|it| it.seen(&look.doors)).collect();
+    let mut all: Vec<Ran> = commands.into_values().map(|it| it.seen(look.doors())).collect();
     for one in &mut all {
         one.near = programs.contains(&one.root.parent);
         one.all.sort_by_key(|it| (it.born, it.id));
@@ -388,7 +393,7 @@ pub fn within(look: &Look, session: Uuid, (program, born): (u32, i64), itself: b
         all.push(*top)
     }
     let root = if itself { *top } else { *all.iter().min_by_key(|it| (it.id != it.group, it.born, it.id))? };
-    Some(Ran { session, all, ..Ran::of(root) }.seen(&look.doors))
+    Some(Ran { session, all, ..Ran::of(root) }.seen(look.doors()))
 }
 
 /// The commands that an agent's program runs now, each with all that it started. `known`: its own helpers, whose children
@@ -969,8 +974,12 @@ mod system {
         // SAFETY: the handle is open, and each pointer is to a local.
         let got = unsafe { GetProcessTimes(it.as_raw_handle(), made, gone, kernel, user) };
         let at = (i64::from(made.dwHighDateTime) << 32) | i64::from(made.dwLowDateTime);
-        // Tenths of a microsecond since 1601.
-        (got != 0 && gone.dwLowDateTime == 0 && gone.dwHighDateTime == 0).then(|| at / 10_000 - 11_644_473_600_000)
+        (got != 0 && gone.dwLowDateTime == 0 && gone.dwHighDateTime == 0).then(|| moment(at))
+    }
+
+    /// Of tenths of a microsecond since 1601.
+    fn moment(at: i64) -> i64 {
+        at / 10_000 - 11_644_473_600_000
     }
 
     pub fn birth(id: u32) -> Option<i64> {
@@ -978,11 +987,9 @@ mod system {
     }
 
     pub fn procs() -> Vec<Proc> {
-        let all = nova_first::programs().unwrap_or_default().into_iter().filter(|it| it.0 > 4);
-        let one = |(id, parent, _)| {
-            Some(Proc { id, parent, group: id, born: born(&open(id, PROCESS_QUERY_LIMITED_INFORMATION)?)? })
-        };
-        let mut all: Vec<Proc> = all.filter_map(one).collect();
+        let all = nova_first::seen().into_iter().filter(|it| it.id > 4);
+        let mut all: Vec<Proc> =
+            all.map(|it| Proc { id: it.id, parent: it.parent, group: it.id, born: moment(it.born) }).collect();
         // A number is given again: nobody was started by one that is younger.
         let births: HashMap<u32, i64> = all.iter().map(|it| (it.id, it.born)).collect();
         all.iter_mut()
