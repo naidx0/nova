@@ -111,8 +111,20 @@ impl Desk {
         // Until its program says it.
         let info = self.hosts[h].agents.iter_mut().find(|it| it.name == agent);
         info.into_iter().for_each(|it| it.signed_in = None);
-        self.show(crate::Show::Control);
-        Some(self.tell_do(h, Act::Account(DoAccount::SignsOut { agent: agent.into() })))
+        let id = self.tell_do(h, Act::Account(DoAccount::SignsOut { agent: agent.into() }));
+        self.another_is_in(h, agent);
+        Some(id)
+    }
+
+    /// What was asked before it is about the one before, and so is a check.
+    fn another_is_in(&mut self, h: usize, agent: &str) {
+        self.asked.retain(|_, (at, asked)| *at != h || !matches!(asked, Asked::Agents));
+        self.hosts[h].health.remove(&nova_model::health::Part::Agent(agent.into()));
+        self.ask(h, Asked::Agents, Get::Agents);
+        self.stale = true;
+        [crate::Show::Control, crate::Show::Computers, crate::Show::Models, crate::Show::List]
+            .into_iter()
+            .for_each(|it| self.show(it));
     }
 
     /// What the engine said to that since the last time.
@@ -146,14 +158,7 @@ impl Desk {
             }
         }
         self.tell_do(h, Act::Account(it));
-        // What was asked before it is about the one before, and so is a check.
-        self.asked.retain(|_, (at, asked)| *at != h || !matches!(asked, Asked::Agents));
-        self.hosts[h].health.remove(&nova_model::health::Part::Agent(agent));
-        self.ask(h, Asked::Agents, Get::Agents);
-        self.stale = true;
-        [crate::Show::Control, crate::Show::Computers, crate::Show::Models, crate::Show::List]
-            .into_iter()
-            .for_each(|it| self.show(it));
+        self.another_is_in(h, &agent);
     }
 
     /// Somebody looks at them: what is used of each is asked when it is old, or was never said.

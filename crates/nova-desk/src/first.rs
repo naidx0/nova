@@ -201,11 +201,21 @@ pub fn did_not_install(name: &str, said: &[String]) -> String {
 }
 
 pub fn did_not_sign_in(said: &[String]) -> String {
-    Fails::of(said).map_or("The sign-in did not finish", Fails::says).into()
+    Fails::of(said).map_or("The sign-in did not finish", of_an_account).into()
+}
+
+/// The same, where nothing is installed.
+fn of_an_account(it: Fails) -> &'static str {
+    if it == Fails::Locked { "It may not write its files" } else { it.says() }
+}
+
+/// Its own words say that something went wrong.
+pub fn went_wrong(said: &[String]) -> bool {
+    Fails::of(said).is_some()
 }
 
 pub fn did_not_sign_out(name: &str, said: &[String]) -> String {
-    let why = Fails::of(said).map_or(String::new(), |it| format!(". {}", it.says()));
+    let why = Fails::of(said).map_or(String::new(), |it| format!(". {}", of_an_account(it)));
     format!("{name} did not sign out{why}")
 }
 
