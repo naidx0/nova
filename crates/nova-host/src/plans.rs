@@ -443,6 +443,11 @@ enum Now {
 
 /// What became of the message that a step is at.
 fn now(w: &Write, thing: ThingId, item: ItemId, cancelled: bool) -> Result<Now> {
+    // Only that computer knows how it stands, and what it said last is in the row.
+    if tools::afar::at_it(w, thing, item)? {
+        let asks = w.thing(thing)?.is_some_and(|it| it.mark == Mark::Asks);
+        return Ok(if asks { Now::Waits } else { Now::AtIt });
+    }
     let (Some(thread), Some(item)) = (w.thing(thing)?, w.item(item)?) else { return Ok(Now::Gone) };
     let Body::Said(said) = &item.body else { return Ok(Now::Gone) };
     let at_it = if thread.mark == Mark::Asks { Now::Waits } else { Now::AtIt };
@@ -478,6 +483,16 @@ fn follow(
     receipts: &HashSet<(ItemId, RunId)>,
 ) -> Result<()> {
     if matches!(step.state, State::Todo | State::Done) {
+        return Ok(());
+    }
+    if tools::afar::step_looks(w, step.id)? {
+        if step.then.is_some() {
+            tools::afar::step_leaves(w, step.id)?;
+            step.state = State::Stopped(BY_YOU.into());
+            if step.then.take() == Some(Next::Again) {
+                step.anew();
+            }
+        }
         return Ok(());
     }
     let (Some(thing), Some(mut behind)) = (step.thing, w.kept::<Behind>(BEHIND, step.id.0)?) else {
@@ -569,6 +584,7 @@ fn follow(
                 (Why::CutOff, None) if behind.again < AGAIN => {
                     behind.again += 1;
                     behind.item = ItemId::new();
+                    w.keep(BEHIND, step.id.0, Some(&behind))?;
                     orders.extend(acts::generated(w, thing, behind.item, GO_ON, How::Next, |_| true)?);
                     State::Works
                 }
@@ -634,6 +650,13 @@ fn done(step: &mut Step, came: String) -> State {
 
 /// Tells the thread of a step to stop. True when it has already, because nothing ran.
 fn stops(w: &mut Write, thing: ThingId, item: ItemId, orders: &mut Vec<(ThingId, Order)>) -> Result<bool> {
+    if tools::afar::is_far(w, thing)? {
+        let works = tools::afar::at_it(w, thing, item)?;
+        if works {
+            tools::afar::stops(w, thing)?;
+        }
+        return Ok(!works);
+    }
     let Some(mut item) = w.item(item)? else { return Ok(false) };
     let run = item.run;
     // Behind a turn that its agent began by itself it waits with a run of its own.
@@ -684,6 +707,13 @@ fn begin(
     }
     let (plan, workspace) = (it.id, it.project.unwrap_or(home.workspace));
     let step = &mut it.steps[at];
+    if let Some(on) = step.on.clone().filter(|_| step.by != By::Here) {
+        // Nova asks that computer first, and what it says decides.
+        tools::afar::step_wants(w, plan, step.id, on, workspace)?;
+        (step.state, step.thing) = (State::Works, None);
+        (step.due, step.then, step.came) = (false, None, String::new());
+        return Ok(());
+    }
     let Kind::Thread { pick: usual } = &home.kind else { return Ok(()) };
     let own = if let By::Helper(own) = &step.by { own.clone() } else { None };
     let why = match own.or_else(|| usual.clone()) {
@@ -726,6 +756,60 @@ fn begin(
         step.state = State::Stopped(why.into());
     }
     (step.due, step.then, step.came) = (false, None, String::new());
+    Ok(())
+}
+
+/// That computer was asked whether it can do this step. Now it begins there, or stops with what is in the way.
+pub fn begins_there(
+    w: &mut Write,
+    plan: PlanId,
+    step: StepId,
+    ready: std::result::Result<(nova_model::afar::On, Option<nova_model::afar::Repo>), nova_model::No>,
+) -> Result<Vec<(ThingId, Order)>> {
+    let mut orders = vec![];
+    let Some(before) = w.plan(plan)? else { return Ok(orders) };
+    let Some(home) = w.thing(before.thing)? else { return Ok(orders) };
+    let mut it = before.clone();
+    let space = it.project.unwrap_or(home.workspace);
+    let Some(step) = it.steps.iter_mut().find(|it| it.id == step && it.at_work()) else { return Ok(orders) };
+    let Kind::Thread { pick: usual } = &home.kind else { return Ok(orders) };
+    let own = if let By::Helper(own) = &step.by { own.clone() } else { None };
+    match (own.or_else(|| usual.clone()), ready) {
+        (None, _) => step.state = State::Stopped("Nobody was chosen to do it.".into()),
+        (_, Err(why)) => step.state = State::Stopped(words::line(&why.words)),
+        (Some(pick), Ok((on, repo))) => {
+            let (thing, item) = (ThingId::new(), ItemId::new());
+            let start = tools::afar::Begin {
+                new: thing,
+                name: words::name(&step.words, &[]),
+                pick: crate::accounts::plain(&pick),
+                named: true,
+                part: None,
+                copy: step.apart(),
+            };
+            tools::afar::begins_there(w, &tools::afar::Home { me: &home, space, on, repo }, start)?;
+            let behind =
+                Behind { first: item, item, previous: None, original: None, again: 0, says: None, told: false, end: 0 };
+            w.keep(BEHIND, step.id.0, Some(&behind))?;
+            w.keep(DOES, thing.0, Some(&Does { plan, step: step.id }))?;
+            (step.state, step.thing) = (State::Works, Some(thing));
+            let words = step.words.clone();
+            w.put_plan(it.clone())?;
+            orders.extend(acts::generated(w, thing, item, &words, How::Next, |_| true)?);
+        }
+    }
+    w.put_plan(it.clone())?;
+    shows(w, home.id, &before, &it)?;
+    Ok(orders)
+}
+
+/// Its agent works on another computer, and said there how the step went.
+pub fn says_from(w: &mut Write, thing: ThingId, is_done: bool, came: String) -> Result<()> {
+    if let Some((_, step, behind)) = does(w, thing)?
+        && step.at_work()
+    {
+        w.keep(BEHIND, step.id.0, Some(&Behind { says: Some((is_done, came)), ..behind }))?;
+    }
     Ok(())
 }
 
@@ -1004,6 +1088,12 @@ fn removes(w: &mut Write, me: &Me, call: Uuid) -> Result<String> {
 /// How the step went that this very thread does.
 fn own(w: &mut Write, me: &Me, call: Uuid, state: Option<PlanState>, came: Option<String>) -> Result<String> {
     let thing = me.thing.id;
+    if let Some(came) =
+        came.as_ref().map(|came| words::line(came)).or((state != Some(PlanState::Stopped)).then(|| "Done".into()))
+        && tools::afar::step_went(w, me, call, state != Some(PlanState::Stopped), &came)?
+    {
+        return Ok("The person sees this beside the step when your turn ends.".into());
+    }
     let Some((mut it, step, behind)) = does(w, thing)?.filter(|(_, step, _)| step.state != State::Done) else {
         return refuse(NoCode::Invalid, "You do no step of a plan now. With title and steps you write one.");
     };

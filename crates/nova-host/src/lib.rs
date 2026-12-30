@@ -304,6 +304,8 @@ struct Host {
     lends: windows::Lends,
     /// Something came that a call of our tools may wait for.
     answers: Notify,
+    /// Something changed that a helper on another computer may be about.
+    afar: Notify,
     /// The last use of each page and terminal that an agent opened, since this engine started.
     used: Mutex<HashMap<ThingId, opened::Last>>,
     changes: changes::Changes,
@@ -349,6 +351,8 @@ struct Core {
     entered: u64,
     workers: HashMap<ThingId, mpsc::UnboundedSender<Order>>,
     receipts: HashSet<(ItemId, nova_model::RunId)>,
+    /// These work on another computer: no program of this one is theirs.
+    far: HashSet<ThingId>,
     /// What was kept while somebody still had to tell what they had kept before it. See `Host::after`.
     late: Vec<News>,
     /// Somebody tells it now.
@@ -467,6 +471,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     tell_of_damage(&mut store).map_err(|e| e.to_string())?;
     // A test says with this file that a person begins here.
     let nova = nova_of(&mut store, !private || folder.join("first-start").exists()).map_err(|e| e.to_string())?;
+    let far = store.write(Keep::Soon, |w| tools::afar::all(w)).map_err(|e| e.to_string())?.0;
     let mut door = Local::of(&folder).and_then(|l| l.listen()).map_err(cannot)?;
 
     let (tasks, mut wanted) = mpsc::unbounded_channel();
@@ -512,6 +517,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             entered: 0,
             workers: HashMap::new(),
             receipts: HashSet::new(),
+            far,
             late: vec![],
             tells: Default::default(),
             work: watch::Sender::default(),
@@ -539,6 +545,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         accounts: Mutex::default(),
         lends: windows::Lends::default(),
         answers: Notify::new(),
+        afar: Notify::new(),
         used: Mutex::default(),
         changes: changes::Changes::new(&folder, private),
         copying: Mutex::default(),
@@ -584,6 +591,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "questions", decisions::errands));
     running.spawn(loops::keeps(host.clone(), "routines", routines::keep));
     running.spawn(loops::keeps(host.clone(), "helpers", swarm::keep));
+    running.spawn(loops::keeps(host.clone(), "helpers elsewhere", tools::afar::keep));
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
     running.spawn(loops::keeps(host.clone(), "the load", load::tell));
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
@@ -823,7 +831,10 @@ async fn first(
         && from.1.is_some()
         && let Ok(request) = serde_json::from_slice::<nova_model::servers::Across>(&first)
     {
-        return host.serve_tools(request, ear, line, active).await;
+        return match request {
+            nova_model::servers::Across::Helpers(what) => host.serve_helpers(what, ear, line, active).await,
+            request => host.serve_tools(request, ear, line, active).await,
+        };
     }
     if let Ok(hello) = serde_json::from_slice(&first) {
         listen(host, id, hello, ear, line, from, active).await;
@@ -1755,6 +1766,8 @@ impl Host {
         let mut core = self.core();
         let ((busy, orders), news) = core.store.write(Keep::Disk, |w| {
             let mut busy = w.busy()?;
+            let far = tools::afar::all(w)?;
+            busy.retain(|it| !far.contains(it));
             // Between two turns a goal has no open item or turn to wake its worker.
             for it in w.copied()? {
                 if it.goal.is_some_and(|goal| goal.is == nova_model::Stage::Works) && !busy.contains(&it.id) {
@@ -1781,6 +1794,9 @@ impl Host {
 
     /// Hands something to the worker of a thread, and starts one when there is none.
     fn order(self: &Arc<Self>, core: &mut Core, thing: ThingId, order: Order) {
+        if core.far.contains(&thing) {
+            return;
+        }
         if matches!(order, Order::Stop) {
             self.answers.notify_waiters();
         }

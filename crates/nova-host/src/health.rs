@@ -106,6 +106,7 @@ pub fn rights_with(w: &Write, thing: ThingId, agent: Option<&str>) -> Result<Rig
         let Some(id) = at else { return Ok(counts) };
         let usual = agent.take().map_or_else(|| usual_of(w, id), |agent| usual(w, agent))?;
         counts = counts.max(w.kept::<JustHere>(HERE, id.0)?.map_or(usual, |it| it.counts(usual)));
+        counts = counts.max(crate::tools::afar::rights(w, id)?);
         at = w.thing(id)?.and_then(|it| it.from);
     }
     Ok(counts.max(rights(w)?))

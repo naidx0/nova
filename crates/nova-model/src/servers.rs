@@ -311,8 +311,13 @@ pub struct Tool {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Across {
-    ServiceList { workspace: WorkspaceId, reads: bool },
+    ServiceList {
+        workspace: WorkspaceId,
+        reads: bool,
+    },
     ServiceCall(ServiceCall),
+    /// Helpers that one of them has on the other.
+    Helpers(crate::afar::Helps),
 }
 
 #[derive(Serialize, Deserialize)]

@@ -1,7 +1,7 @@
 //! What two engines of the same person say to each other about helpers: a session here started one there. The one who works
 //! says what came of it. The other one keeps a row and a copy of its talk, and never guesses.
 
-use crate::{Act, Answered, Host, How, Item, ItemId, Ms, No, Outcome, Pick, Rev, Rights, StartId, Thing, ThingId};
+use crate::{Act, Host, How, Item, ItemId, Ms, No, Outcome, Pick, Rev, Rights, Since, StartId, Thing, ThingId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -36,17 +36,23 @@ pub struct Repo {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Helps {
-    /// What there is on that computer.
-    Look {},
+    /// What there is on that computer, and whether it has this repository.
+    Look {
+        #[serde(default)]
+        repo: Option<Repo>,
+    },
     /// The branch of a repository comes in pieces, each as `Piece`, so many bytes in all.
     Bring { repo: Repo, size: u64 },
     /// All that `host` has there, from `since` on. The line stays.
     Follow {
         host: Host,
         #[serde(default)]
-        since: Option<(StartId, Rev)>,
+        since: Option<Since>,
         /// Those that are known here and have begun there.
         things: Vec<ThingId>,
+        /// The oldest order that still waits for its answer. What was done before it is asked for no more.
+        #[serde(default)]
+        open: Option<Uuid>,
     },
 }
 
@@ -66,6 +72,9 @@ pub struct There {
     pub nick: Option<String>,
     /// How it stands, for an agent, on one line.
     pub says: String,
+    /// The branch that lies there of the repository that was asked for. Nothing: it is not there. An empty one: no branch.
+    #[serde(default)]
+    pub branch: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -88,6 +97,12 @@ pub enum ToDo {
     Say(Box<Says>),
     /// Something the person did with it here.
     Act(Box<Act>),
+    /// It goes out before all others. `instead`: these waited when it was stopped, and are not done after it.
+    Stop {
+        thing: ThingId,
+        #[serde(default)]
+        instead: Vec<Uuid>,
+    },
     /// What whoever started it may do now.
     Rights {
         thing: ThingId,
@@ -183,6 +198,9 @@ pub struct FarNews {
     pub gone: Vec<ThingId>,
     pub came: Vec<FarCame>,
     pub said: Vec<Says>,
+    pub steps: Vec<FarStep>,
+    /// How many that work for one of these are at work, where that changed.
+    pub helpers: Vec<(ThingId, u32)>,
     pub nick: Option<String>,
     pub rev: Option<Rev>,
 }
@@ -193,7 +211,18 @@ pub struct FarCame {
     pub item: ItemId,
     pub thing: ThingId,
     pub text: String,
-    pub answered: Answered,
+    /// The message that went on in its place, when its agent broke in the middle.
+    #[serde(default)]
+    pub now: Option<ItemId>,
     #[serde(default)]
     pub outside: Option<String>,
+}
+
+/// Its agent says how the step of a plan went that it does.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FarStep {
+    pub item: ItemId,
+    pub thing: ThingId,
+    pub done: bool,
+    pub came: String,
 }
