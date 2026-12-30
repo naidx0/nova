@@ -937,11 +937,11 @@ async fn a_guest_who_comes_back_can_call_all_that_is_there_however_long_the_talk
     owner.until_over().await;
     let (_, mut ben) = house.guest(&mut owner, May::Ask, See::FromNow, "Ben").await;
     ben.until("the room", |s| s.room().is_some()).await;
-    assert_eq!(there(&ben), (vec![], vec![]));
+    assert_eq!(there(&ben), (vec!["pretend".to_owned()], vec![]), "only the one that answers now");
     assert!(!ben.all().contains("guide.md"), "{}", ben.all());
     owner.does(Act::Room(DoRoom::Unshare { thing, id: put[0] })).await;
     assert_eq!(owner.says(thing, "@other\nsay for all").await, Outcome::Ok);
-    ben.until("the agent", |s| there(s).0 == ["other"]).await;
+    ben.until("the agent", |s| there(s).0 == ["pretend", "other"]).await;
     ada.until("the end of one", |s| there(s).1 == ["guide.md"]).await;
 }
 
@@ -1369,6 +1369,9 @@ async fn a_guest_from_now_who_may_ask_finds_the_agent_that_answers_now() {
         model: Some(model.into()),
         effort: Some("the effort".into()),
     };
+    owner.says(thing, "say before").await;
+    owner.until_said("before").await;
+    owner.until_over().await;
     owner.does(Act::Pick { id: thing, pick: pick("pretend", "costly") }).await;
     let (id, mut ada) = house.guest(&mut owner, May::Ask, See::FromNow, "Ada").await;
     let (_, mut ben) = house.guest(&mut owner, May::Write, See::FromNow, "Ben").await;
@@ -1381,11 +1384,13 @@ async fn a_guest_from_now_who_may_ask_finds_the_agent_that_answers_now() {
     owner.does(Act::Pick { id: thing, pick: pick("other", "dear") }).await;
     ada.until("the new one alone", is(&["other"])).await;
     let rooms = |seat: &Seat| seat.all().matches("\"agents\"").count();
-    let before = rooms(&ada);
+    let before = (rooms(&ada), rows(&ada, thing).len());
     owner.does(Act::Pick { id: thing, pick: pick("other", "cheap") }).await;
-    owner.does(Act::Rename { id: thing, name: "Birds".into() }).await;
-    ada.until("the name", |s| rows(s, thing).last().is_some_and(|t| t.name == "Birds")).await;
-    assert_eq!(rooms(&ada), before, "that its model is another one is not told");
+    ada.until("the row of the session", |s| rows(s, thing).len() > before.1).await;
+    assert_eq!(rooms(&ada), before.0, "that its model is another one is not told");
+    for hidden in ["costly", "dear", "cheap", "the effort"] {
+        assert!(!ada.all().contains(hidden), "{hidden} in {}", ada.all());
+    }
     assert_eq!(ada.act(chooses(thing, "@other\nsay hello", "other", Called::Agent("other".into()))).await, Outcome::Ok);
     ada.until_said("hello").await;
     ada.until_over().await;
@@ -1398,7 +1403,8 @@ async fn a_guest_from_now_who_may_ask_finds_the_agent_that_answers_now() {
     owner.does(Act::Rename { id: thing, name: "Trees".into() }).await;
     for seat in [&mut ada, &mut again, &mut ben, &mut cleo] {
         seat.until("the last name", |s| rows(s, thing).last().is_some_and(|t| t.name == "Trees")).await;
-        for hidden in ["costly", "dear", "cheap", "the effort"] {
+        // How the other one was set when it was asked stands in the talk, as ever.
+        for hidden in ["costly", "dear"] {
             assert!(!seat.all().contains(hidden), "{hidden} in {}", seat.all());
         }
         assert!(rows(seat, thing).iter().all(|t| t.kind == Kind::Thread { pick: None }));
