@@ -25,7 +25,7 @@ to show it, and from a key to the picture, for which a window waits for a screen
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 """
-import argparse, bisect, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, struct, subprocess, sys, tempfile, time, traceback
+import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
 import psutil
 from PIL import Image, ImageChops
@@ -371,42 +371,6 @@ def pieces(pid):
     return list(all_.values())
 
 
-def whose(pid, size):
-    """Of the pieces of this size: which library the addresses in them point into, and how often. That tells who made them."""
-    kernel, psapi = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("psapi")
-    kernel.OpenProcess.restype = ctypes.c_void_p
-    kernel.VirtualQueryEx.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p, ctypes.c_size_t]
-    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-    kernel.ReadProcessMemory.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
-    psapi.GetMappedFileNameW.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p, ctypes.c_ulong]
-    it, at, piece = kernel.OpenProcess(0x400 | 0x10, False, pid), 0, Piece()
-    held, ends, libs = collections.Counter(), {}, []
-    while kernel.VirtualQueryEx(it, at, ctypes.byref(piece), ctypes.sizeof(piece)):
-        if piece.state == 0x1000 and piece.kind == 0x20000: held[piece.whole] += piece.size
-        if piece.kind == 0x1000000: ends[piece.whole] = piece.base + piece.size
-        at = piece.base + piece.size
-    for base, end in sorted(ends.items()):
-        name = ctypes.create_unicode_buffer(400)
-        psapi.GetMappedFileNameW(it, base, name, 400)
-        libs.append((base, end, name.value.rsplit(chr(92), 1)[-1]))
-    starts, into, owners, words = [b for b, *_ in libs], collections.Counter(), collections.Counter(), collections.Counter()
-    for base in [b for b, n in held.items() if n == size]:
-        buf, got = ctypes.create_string_buffer(size), ctypes.c_size_t()
-        kernel.ReadProcessMemory(it, base, buf, size, ctypes.byref(got))
-        raw = buf.raw[:got.value]
-        here = collections.Counter()
-        for (value,) in struct.iter_unpack("<Q", raw[:len(raw) // 8 * 8]):
-            n = bisect.bisect_right(starts, value) - 1
-            if n >= 0 and value < libs[n][1]: here[libs[n][2]] += 1
-        into.update(here); owners[here.most_common(1)[0][0] if here else "none"] += 1
-        words["zero"] += raw.count(0)
-        words["all"] += len(raw)
-        for text in re.findall(rb"(?:[ -~]\0?){12,}", raw)[:3]: words[text.replace(b"\0", b"")[:60].decode()] += 1
-    kernel.CloseHandle(it)
-    print(f"WHOSE {size}: pieces by the library most named in them {owners.most_common(8)}, addresses {into.most_common(8)}")
-    print(f"WHOSE words {words.most_common(24)}", flush=True)
-
-
 def says(name, win, line):
     """One moment: what the system counts, what the kit counts, and the largest pieces."""
     run, all_ = psutil.Process(win.pid), sorted(pieces(win.pid), key=lambda it: -it[0])
@@ -444,7 +408,6 @@ def holds(program, kind, rounds=3, many=10):
         says("at rest after the start", win, line)
         time.sleep(12)
         says("12 seconds later", win, line)
-        whose(win.pid, 65536)
         for turn in range(rounds):
             for _ in range(many):
                 count += 1
