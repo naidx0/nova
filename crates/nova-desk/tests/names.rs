@@ -1012,6 +1012,9 @@ fn changes_beside(known: bool) {
 fn what_was_chosen_comes_back_out_of_a_message_that_was_changed() {
     let mut w = r667_room(&["claude"]);
     w.all[0].change(w.talk, |it| it.mark = Mark::Working { work: Work::Run });
+    let run = Some(RunId(w.all[0].id()));
+    let first = w.all[0].item(w.talk, run, Body::Words { text: "I look.".into(), done: true });
+    w.all[0].write(vec![], vec![first]);
     w.rest();
     calls(&mut w, "@cl", "Person", "claude", "wants it");
     assert_eq!(r667_went(&mut w).len(), 1);

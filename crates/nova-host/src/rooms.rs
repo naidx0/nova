@@ -804,8 +804,13 @@ pub fn say(
         to.spoke = to.spoke.map(|was| was + 1).max(Some(w.now));
     }
     let Some(room) = shared_room(w, thing)? else {
-        return acts::say_to(w, to, item, text, files, pick, by, how, here);
+        return acts::say_to(w, to, item, text, files, pick, by, how, &[], here);
     };
+    // As they came they could be anything. Kept is what stands there, each once.
+    let mut chosen: Vec<_> = chosen.iter().filter(|it| it.ends(text).is_some()).cloned().collect();
+    chosen.sort_by_key(|it| it.at);
+    let mut past = 0;
+    chosen.retain(|it| it.at >= past && it.ends(text).inspect(|end| past = *end).is_some());
     let guest = may.is_some();
     let after = match &by {
         Who::Person(by) => grant(w, by.id)?.and_then(|g| g.cutoff(thing)).unwrap_or(u64::MAX),
@@ -816,7 +821,7 @@ pub fn say(
     let people =
         room.guests.iter().map(|g| &g.who).chain([&room.owner]).map(|it| (Called::Person(it.id), it.name.clone()));
     let there: Vec<_> = shared.chain(people).collect();
-    if let Some((at, call)) = called(w, &to, text, chosen, &there, guest, &here)? {
+    if let Some((at, call)) = called(w, &to, text, &chosen, &there, guest, &here)? {
         if may.is_some_and(|may| may < May::Ask) {
             let words = format!("You can write here, but not ask the agent. {} can let you.", room.owner.name);
             return refuse(NoCode::Forbidden, words);
@@ -829,7 +834,7 @@ pub fn say(
         if asked(text) != text && at != text.len() - text.trim_start().len() {
             w.keep(NAMED, item.0, Some(&text))?;
         }
-        let then = acts::say_to(w, to, item, text, files, pick, by, how, here)?;
+        let then = acts::say_to(w, to, item, text, files, pick, by, how, &chosen, here)?;
         if let Some(kind) = restore {
             w.change_thing(thing, |it| it.kind = kind)?;
         }
@@ -856,6 +861,7 @@ pub fn say(
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen,
         }),
     )?;
     Ok(None)

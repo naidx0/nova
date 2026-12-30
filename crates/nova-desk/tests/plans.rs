@@ -432,6 +432,7 @@ fn a_plan_that_waits_for_start_comes_at_the_box_until_the_talk_goes_on() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     writes(&mut world, said(Who::Agent(ThingId::new())));

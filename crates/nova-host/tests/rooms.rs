@@ -988,3 +988,44 @@ async fn words_for_the_last_guest_who_left_start_no_agent() {
     assert_eq!(asked(&house), 0, "{}", house.log());
     assert!(owner.items().iter().any(|i| matches!(&i.body, Body::Said(it) if it.text.contains("thank you"))));
 }
+
+/// The words that wait know whom one chose in them, wherever they are changed and joined, and no guest hears of it.
+#[tokio::test]
+async fn a_message_that_waits_keeps_whom_one_chose() {
+    let (house, mut owner) = House::with(&["other"]).await;
+    let thing = house.thread;
+    let (id, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Pretend").await;
+    owner.says(thing, "@agent\ntype 300").await;
+    let mut ids = vec![];
+    for n in 0..2 {
+        let text = format!("@Pretend needs @other\nsay {n}");
+        let all = vec![
+            Chosen { at: 0, name: "Pretend".into(), is: Called::Person(id) },
+            Chosen { at: 15, name: "other".into(), is: Called::Agent("other".into()) },
+        ];
+        let mut act = many(thing, &text, all);
+        let Act::Say { item, how, .. } = &mut act else { panic!() };
+        (*how, ids) = (How::Next, [ids, vec![*item]].concat());
+        owner.does(act).await;
+    }
+    let (item, by) = (ids[0], uuid::Uuid::from_u128(7));
+    let words = |text: &str| nova_model::waiting::Words { text: text.into(), files: vec![], pick: None };
+    let new = "Well, @Pretend needs @other\nsay 0";
+    owner.does(Act::Waiting { thing, does: DoWaiting::Hold { item, by, draft: words(new) } }).await;
+    owner.does(Act::Waiting { thing, does: DoWaiting::Keep { item, by, words: words(new) } }).await;
+    owner.does(Act::Waiting { thing, does: DoWaiting::Join { item: ids[1], with: item } }).await;
+    owner.does(Act::TakeBack { item }).await;
+    let said = |all: Vec<Item>| {
+        let it = all.into_iter().find(|it| it.id == item).unwrap();
+        let Body::Said(said) = it.body else { panic!() };
+        said
+    };
+    owner.until("it is back", |s| said(s.items().to_vec()).sent == Sent::TakenBack).await;
+    let own = said(owner.items().to_vec());
+    let places: Vec<_> = own.chosen.iter().map(|it| it.at).collect();
+    let behind = new.len() + 2;
+    assert_eq!(places, [6, 21, behind, behind + 15], "{own:?}");
+    assert!(own.chosen.iter().all(|it| it.ends(&own.text).is_some()));
+    ada.until("it is back", |s| s.items().iter().any(|it| it.id == item)).await;
+    assert!(said(ada.items().to_vec()).chosen.is_empty());
+}

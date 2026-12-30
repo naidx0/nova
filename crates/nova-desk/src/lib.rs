@@ -523,6 +523,8 @@ pub struct Desk {
     /// What was removed of those that wait, the last one last, and whether it is to come back once its agent has given it
     /// back.
     removed: Vec<(ThingId, ItemId, waits::Undo)>,
+    /// The message whose late words went last.
+    late: HashMap<ThingId, ItemId>,
     chats: Vec<Chat>,
     /// The files of projects, or of the folder in which one works for them, and when they were asked for.
     names: HashMap<(WorkspaceId, Option<String>), (Ms, Arc<Files>)>,
@@ -3511,7 +3513,10 @@ impl Desk {
     pub(crate) fn keep_slip(&mut self, about: Uuid, now: bool) {
         self.typing.remove(&about);
         let slip = self.slips.get(&about).cloned();
-        let edit = self.untold(ThingId(about)).cloned();
+        let edit = self.untold(ThingId(about)).cloned().map(|mut it| {
+            it.chosen = self.chosen_in(ThingId(about), it.item, &it.words.text);
+            it
+        });
         let kept = slip.and_then(|mut slip| {
             slip.acts.retain(|s| !s.done && !acts::passes(&s.act));
             slip.edit = edit;

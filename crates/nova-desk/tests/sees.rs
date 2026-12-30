@@ -360,6 +360,7 @@ fn it_waits_for_the_model_only_until_something_came_back() {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let words = |done| Body::Words { text: "Half of it".into(), done };
@@ -469,6 +470,7 @@ fn that_it_thinks_without_words_is_said() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         });
         let item = w.all[0].item(t, run, said);
         w.all[0].write(vec![], vec![item]);
@@ -1119,6 +1121,7 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
             sent: Sent::Taken,
             answers,
             left_out: false,
+            chosen: vec![],
         }),
     );
     let mut asked = w.all[0].file.items[&a].iter().find(|it| it.id == id).unwrap().clone();
@@ -1140,6 +1143,7 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     w.app.desk.go(View::Thing(b));
@@ -1161,6 +1165,7 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
         sent: Sent::Waiting,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     });
     let id = w.all[0].add(b, late);
     w.rest();
@@ -1275,6 +1280,7 @@ fn several_that_help_are_one_block_in_the_talk() {
             sent: Sent::Taken,
             answers,
             left_out: false,
+            chosen: vec![],
         })
     };
     let run = Some(RunId::new());
@@ -2123,7 +2129,7 @@ fn a_thought_is_open_only_while_it_is_the_newest_thing() {
     let thought = |text: &str, took| Body::Thought { text: text.into(), took };
     let said = |text: &str, sent| {
         let (text, by) = (text.into(), Who::Me);
-        Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false })
+        Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false, chosen: vec![] })
     };
     assert_eq!(now(&w), None);
     w.add(thought("", None));
@@ -2385,6 +2391,7 @@ fn a_turn_has_one_line_for_all_that_was_done_in_it() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     };
     let all = [
@@ -2917,6 +2924,7 @@ fn a_session_at_rest_still_says_for_whom_it_waits() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         }),
     );
     w.all[0].write(vec![], vec![said]);
@@ -4121,6 +4129,7 @@ fn one_that_has_not_begun_says_on_its_page_what_the_list_says() {
             sent: Sent::Waiting,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         }),
     );
     w.all[0].write(vec![], vec![first]);
@@ -6260,8 +6269,19 @@ fn those_who_help_stand_open_while_they_work_and_fold_when_all_are_done() {
     w.all[0].now += 1_000;
     let (files, answers) = (vec![], vec![]);
     let text = "Something else".into();
-    w.all[0]
-        .add(a, Body::Said(Said { by: Who::Me, text, files, pick: None, sent: Sent::Taken, answers, left_out: false }));
+    w.all[0].add(
+        a,
+        Body::Said(Said {
+            by: Who::Me,
+            text,
+            files,
+            pick: None,
+            sent: Sent::Taken,
+            answers,
+            left_out: false,
+            chosen: vec![],
+        }),
+    );
     w.rest();
     assert_eq!((row(&w, a).1, w.app.desk.may_fold(a, id)), (true, true));
     w.app.desk.fold_block(a, id);
@@ -8899,6 +8919,7 @@ fn what_a_thread_waited_for_is_one_quiet_line() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         };
         w.all[0].add(t, Body::Said(said));
         w.rest();
@@ -10177,7 +10198,7 @@ fn a_talk_whose_tab_stands_open_is_there_at_once_and_one_without_a_tab_goes_afte
 
 fn i_say(text: &str) -> Body {
     let (by, sent, text) = (Who::Me, Sent::Taken, text.into());
-    Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false })
+    Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false, chosen: vec![] })
 }
 
 /// Thirty turns that wrote a file each, in the tab in front, and another talk that one can go to.
@@ -10367,6 +10388,7 @@ fn an_answer_that_is_a_message_further_down_stands_there_once() {
             sent: Sent::Taken,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         }),
     );
     w.rest();

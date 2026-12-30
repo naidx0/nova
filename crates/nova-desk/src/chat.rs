@@ -2665,6 +2665,7 @@ mod tests {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         })
     }
 

@@ -103,6 +103,9 @@ pub(crate) struct Sending {
     /// Words and files of a message being taken back, kept here in case its talk is not open when the answer comes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub back: Option<(String, Vec<String>)>,
+    /// And whom one chose in them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub back_chosen: Vec<Chosen>,
     /// The link has it. It says it again by itself after a break.
     #[serde(skip)]
     pub said: bool,
@@ -177,11 +180,11 @@ impl Slip {
     pub(crate) fn edit_in_box(&mut self, named: &[String]) {
         let Some(it) = self.edit.take() else { return };
         self.acts.retain(|s| s.left || !matches!(s.act, Act::Say { item, .. } if item == it.item));
-        self.give_back(&it.words.text, &it.words.files, named);
+        self.give_back(&it.words.text, &it.words.files, named, &it.chosen);
     }
 
     /// Puts words back into the box, before what is typed there now. What they name with `@` is none that was attached.
-    fn give_back(&mut self, text: &str, files: &[String], named: &[String]) {
+    fn give_back(&mut self, text: &str, files: &[String], named: &[String], chosen: &[Chosen]) {
         let files: Vec<_> = files.iter().filter(|it| !it.starts_with(HELPER)).cloned().collect();
         if text.is_empty() && files.is_empty() {
             return;
@@ -195,6 +198,7 @@ impl Slip {
         self.text = if was.trim().is_empty() { text.into() } else { format!("{text}\n\n{was}") };
         let front = self.text.len() - was.len();
         nova_model::rooms::moves(&mut self.chosen, &was, &self.text, Some(front));
+        self.chosen.splice(0..0, chosen.iter().filter(|it| it.ends(text).is_some()).cloned());
         self.files.splice(0..0, files);
     }
 }
@@ -801,14 +805,14 @@ impl Desk {
                 .and_then(|c| c.item(item))
                 .and_then(|it| match &it.body {
                     Body::Said(said) if !matches!(said.by, Who::Agent(_)) => {
-                        Some((said.text.clone(), said.files.clone()))
+                        Some((said.text.clone(), said.files.clone(), said.chosen.clone()))
                     }
                     _ => None,
                 })
                 .or_else(|| {
                     self.slips.get(&thing.0)?.acts.iter().find_map(|s| match &s.act {
-                        Act::Say { item: i, text, files, .. } if *i == item => {
-                            Some((words::said_with(text).0.into(), files.clone()))
+                        Act::Say { item: i, text, files, chosen, .. } if *i == item => {
+                            Some((words::said_with(text).0.into(), files.clone(), chosen.clone()))
                         }
                         _ => None,
                     })
@@ -816,7 +820,10 @@ impl Desk {
             let Some(h) = self.host_of(thing.0) else { return };
             self.note(h, thing.0, Act::TakeBack { item });
             if let Some(last) = self.slips.get_mut(&thing.0).and_then(|s| s.acts.last_mut()) {
-                last.back = back;
+                last.back = back.map(|(text, files, chosen)| {
+                    last.back_chosen = chosen;
+                    (text, files)
+                });
             }
             self.send_off(h, thing.0);
             self.touch(thing, Some(item));
@@ -829,9 +836,7 @@ impl Desk {
                 slip.pick.clone_from(pick);
                 slip.picked = false;
             }
-            self.back_to(thing, words::said_with(text).0, files);
-            // They stand before what is typed there now, so each is where it was.
-            self.slip(thing).chosen.splice(0..0, chosen.iter().cloned());
+            self.back_to(thing, words::said_with(text).0, files, chosen);
         }
         self.keep_slip(thing.0, true);
         self.overlay(thing.0);
@@ -844,11 +849,23 @@ impl Desk {
         self.slips.get(&thing.0)?.acts.iter().position(says)
     }
 
-    pub(crate) fn back_in_box(&mut self, thing: ThingId, text: &str, files: &[String]) {
-        let named = self.names_in(text, files);
-        self.slip(thing).give_back(text, files, &named);
+    /// The new words of this message.
+    pub(crate) fn back_in_box(&mut self, thing: ThingId, item: ItemId, words: &nova_model::waiting::Words) {
+        let (text, files) = (&*words.text, &*words.files);
+        let (named, chosen) = (self.names_in(text, files), self.chosen_in(thing, item, text));
+        self.slip(thing).give_back(text, files, &named, &chosen);
         self.keep_slip(thing.0, true);
         self.show(Show::Box(thing));
+    }
+
+    /// Whom one chose in this message, where they stand in the words that it has now.
+    pub(crate) fn chosen_in(&self, thing: ThingId, item: ItemId, now: &str) -> Vec<Chosen> {
+        let chat = self.chat(thing);
+        let it = chat.and_then(|chat| chat.typed_here(item).map(|it| &it.item).or_else(|| chat.item(item)));
+        let Some(Body::Said(said)) = it.map(|it| &it.body) else { return vec![] };
+        let mut chosen = said.chosen.clone();
+        nova_model::rooms::moves(&mut chosen, &said.text, now, None);
+        chosen
     }
 
     /// These were wanted back while their agent had them. Now that one has said which of them it read.
@@ -876,7 +893,7 @@ impl Desk {
             }
             Sent::TakenBack | Sent::Taken if self.is_removed(item.thing, item.id) => {}
             Sent::TakenBack | Sent::Taken => {
-                self.back_to(item.thing, &said.text, &said.files);
+                self.back_to(item.thing, &said.text, &said.files, &said.chosen);
                 self.keep_slip(item.thing.0, true);
             }
             _ => {}
@@ -890,10 +907,10 @@ impl Desk {
 
     /// Words that were taken back go where they were written: the box of the session, that of the helper they are for, or
     /// where one tells several.
-    fn back_to(&mut self, thing: ThingId, said: &str, files: &[String]) {
+    fn back_to(&mut self, thing: ThingId, said: &str, files: &[String], chosen: &[Chosen]) {
         let Some((names, _)) = nova_model::to_helpers(said) else {
             let named = self.names_in(said, files);
-            return self.slip(thing).give_back(said, files, &named);
+            return self.slip(thing).give_back(said, files, &named, chosen);
         };
         let text = nova_model::own_words(said);
         // A press on "Try again" has no words.
@@ -907,7 +924,7 @@ impl Desk {
         match to[..] {
             _ if to.len() < names.len() => self.back_for(thing, &names, text),
             [one] => {
-                self.slip(one).give_back(text, &[], &[]);
+                self.slip(one).give_back(text, &[], &[], &[]);
                 self.keep_slip(one.0, true);
                 self.show(Show::Box(one));
                 if seen {
@@ -921,7 +938,7 @@ impl Desk {
 
     /// Where nobody can tell several they stand in the box of the session, with whom they are for.
     pub fn back_for(&mut self, thing: ThingId, names: &[&str], words: &str) {
-        self.slip(thing).give_back(&format!("To {}: {words}", names.join(", ")), &[], &[]);
+        self.slip(thing).give_back(&format!("To {}: {words}", names.join(", ")), &[], &[], &[]);
         self.keep_slip(thing.0, true);
         self.show(Show::Box(thing));
     }
@@ -1434,10 +1451,10 @@ impl Desk {
         };
         let said: Vec<_> = slip.acts.iter().rev().filter_map(said).collect();
         let to = self.slip(new);
-        to.give_back(&slip.text, &slip.files, &[]);
+        to.give_back(&slip.text, &slip.files, &[], &[]);
         (to.notes, to.named) = (slip.notes, slip.named);
         for (text, files, named) in &said {
-            to.give_back(text, files, named);
+            to.give_back(text, files, named, &[]);
         }
         // First the new place, then the old one goes.
         self.keep_slip(new.0, true);
@@ -1447,13 +1464,13 @@ impl Desk {
     /// A new thread in front with these words in its box. Nothing goes out: the person says what to do with it.
     pub fn hand(&mut self, words: &str) {
         let new = self.new_tab(Strip::Agent);
-        self.slip(new).give_back(words, &[], &[]);
+        self.slip(new).give_back(words, &[], &[], &[]);
         self.keep_slip(new.0, true);
     }
 
     /// Into this box, before what one has begun to write there.
     pub(crate) fn lays_into(&mut self, thing: ThingId, words: &str) {
-        self.slip(thing).give_back(words, &[], &[]);
+        self.slip(thing).give_back(words, &[], &[], &[]);
         self.keep_slip(thing.0, true);
     }
 
@@ -1543,6 +1560,7 @@ impl Desk {
             follows,
             no: None,
             back: None,
+            back_chosen: vec![],
             said: false,
             left: false,
             done: false,
@@ -1725,7 +1743,7 @@ impl Desk {
                             let waits = self.chat(thing).is_some_and(|it| it.listed().contains(&item));
                             // A stop, or whoever removed it, has them already.
                             if !self.removed.iter().any(|it| it.1 == item) {
-                                self.back_in_box(thing, &words.text, &words.files);
+                                self.back_in_box(thing, item, &words);
                                 self.say_note(match waits {
                                     true if !late => why.as_str(),
                                     true => words::NOT_KEPT,
@@ -1745,7 +1763,7 @@ impl Desk {
                         DoWaiting::Back { item } if !late => {
                             let said = self.chat(thing).and_then(|it| it.item(item)).map(|it| &it.body);
                             if let Some(Body::Said(said)) = said.cloned() {
-                                self.back_to(thing, &said.text, &said.files);
+                                self.back_to(thing, &said.text, &said.files, &said.chosen);
                                 self.keep_slip(about, true);
                             }
                             self.say_note(&why);
@@ -1762,7 +1780,7 @@ impl Desk {
                     None => self.say_note(&why),
                 }
                 if let Some((home, words)) = lost {
-                    self.slip(home).give_back(&words, &[], &[]);
+                    self.slip(home).give_back(&words, &[], &[], &[]);
                     self.keep_slip(home.0, true);
                     self.show(Show::Box(home));
                     self.say_note(words::BACK_IN_THE_BOX);
@@ -1787,9 +1805,13 @@ impl Desk {
                             None
                         }
                         Some(Item { body: Body::Said(said), .. }) if !matches!(said.by, Who::Agent(_)) => {
-                            Some((said.text.clone(), said.files.clone()))
+                            Some((said.text.clone(), said.files.clone(), said.chosen.clone()))
                         }
-                        None => slip.acts[at].back.take(),
+                        None => {
+                            let last = &mut slip.acts[at];
+                            let chosen = std::mem::take(&mut last.back_chosen);
+                            last.back.take().map(|(text, files)| (text, files, chosen))
+                        }
                         _ => None,
                     };
                 }
@@ -1798,8 +1820,8 @@ impl Desk {
                 self.answered.insert(about);
             }
         }
-        if let Some((said, files)) = back.filter(|_| item.is_none_or(|item| !self.is_removed(thing, item))) {
-            self.back_to(thing, &said, &files);
+        if let Some((said, files, chosen)) = back.filter(|_| item.is_none_or(|item| !self.is_removed(thing, item))) {
+            self.back_to(thing, &said, &files, &chosen);
             self.keep_slip(about, true);
         }
         if added {
@@ -1872,7 +1894,7 @@ impl Desk {
         }
         let host = &self.hosts[slip.h];
         let typed = slip.acts.iter().filter_map(|s| {
-            let Act::Say { item, text, files, pick, how, .. } = &s.act else { return None };
+            let Act::Say { item, text, files, pick, how, chosen, .. } = &s.act else { return None };
             let state = match &s.no {
                 Some(why) => State::Refused(why.clone()),
                 None if s.said && host.reach == Reach::Away && host.road.as_deref() != Some(HERE) => {
@@ -1889,6 +1911,7 @@ impl Desk {
                 sent: Sent::Waiting,
                 answers: vec![],
                 left_out: false,
+                chosen: chosen.clone(),
             };
             let stands = how.is_next().then_some(0);
             let item = Item { id: *item, thing, n: 0, rev: 0, at: s.at, run: None, stands, body: Body::Said(said) };

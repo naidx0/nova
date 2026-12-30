@@ -705,6 +705,7 @@ fn said(text: &str) -> Body {
         sent: nova_model::Sent::Taken,
         answers: vec![],
         left_out: false,
+        chosen: vec![],
     })
 }
 

@@ -286,6 +286,9 @@ impl Guest {
             match &mut item.body {
                 Body::Said(said) => {
                     said.files.clear();
+                    if !matches!(&said.by, Who::Person(by) if by.id == self.id) {
+                        said.chosen.clear();
+                    }
                     said.by = match &said.by {
                         Who::Me => Who::Person(self.owner.clone()),
                         Who::Person(by) if by.id == self.id => Who::Me,

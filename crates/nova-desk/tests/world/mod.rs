@@ -821,8 +821,16 @@ impl Engine {
                     if t.name == "New session" {
                         t.name = text.lines().next().unwrap_or("").chars().take(48).collect();
                     }
-                    let said =
-                        Said { by: Who::Me, text, files, pick, sent: Sent::Waiting, answers: vec![], left_out: false };
+                    let said = Said {
+                        by: Who::Me,
+                        text,
+                        files,
+                        pick,
+                        sent: Sent::Waiting,
+                        answers: vec![],
+                        left_out: false,
+                        chosen: chosen.clone(),
+                    };
                     let item = Item {
                         id: item,
                         thing: to,
@@ -1158,6 +1166,7 @@ impl Engine {
                         sent: Sent::Waiting,
                         answers: vec![],
                         left_out: false,
+                        chosen: vec![],
                     };
                     items.push(self.item(thing.id, None, Body::Said(new)));
                 }
@@ -1223,6 +1232,7 @@ fn starting_a_queued_message_does_not_settle_a_later_draft() {
                 sent: Sent::Waiting,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             })
         };
         let item = c.add(thing, message());

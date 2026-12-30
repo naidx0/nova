@@ -679,7 +679,7 @@ pub fn say(
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
     let to = fits(w, thing, item, text, files)?;
-    say_to(w, to, item, text, files, pick, by, how, agent_is_here)
+    say_to(w, to, item, text, files, pick, by, how, &[], agent_is_here)
 }
 
 #[expect(clippy::too_many_arguments, reason = "it is what an `Act::Say` holds, and who says it")]
@@ -692,6 +692,7 @@ pub fn say_to(
     pick: Option<Pick>,
     by: Who,
     how: How,
+    chosen: &[nova_model::rooms::Chosen],
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
     let thing = to.id;
@@ -728,7 +729,16 @@ pub fn say_to(
         thing,
         item,
         None,
-        Body::Said(Said { by, text: text.into(), files: files.into(), pick, sent, answers: vec![], left_out: false }),
+        Body::Said(Said {
+            by,
+            text: text.into(),
+            files: files.into(),
+            pick,
+            sent,
+            answers: vec![],
+            left_out: false,
+            chosen: chosen.into(),
+        }),
     )?;
     if !runs {
         return Ok(None);

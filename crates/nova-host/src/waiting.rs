@@ -3,6 +3,7 @@
 
 use nova_model::{
     Body, Item, ItemId, NoCode, Said, Sent, ThingId, Who,
+    rooms::Chosen,
     waiting::{DoWaiting, Held, SILENT, Words},
 };
 use nova_store::{Result, Write};
@@ -53,7 +54,8 @@ fn lets_go(w: &mut Write, thing: ThingId) -> Result<()> {
 }
 
 fn says(said: &mut Said, words: Words) {
-    (said.text, said.files) = (words.text, words.files);
+    said.becomes(words.text);
+    said.files = words.files;
     if words.pick.is_some() {
         said.pick = words.pick;
     }
@@ -164,7 +166,7 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
                 return Ok(None);
             }
             fits(&held.draft)?;
-            let mut new = Said { sent: Sent::Waiting, left_out: false, answers: vec![], ..said };
+            let mut new = Said { sent: Sent::Waiting, left_out: false, chosen: vec![], answers: vec![], ..said };
             says(&mut new, held.draft);
             let id = w.add(thing, ItemId::new(), None, Body::Said(new))?.id;
             goes(w, thing, id)
@@ -206,7 +208,9 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
             words.text.push_str(&said.text);
             words.files.extend(said.files.iter().filter(|it| !all.files.contains(it)).cloned());
             fits(&words)?;
+            let behind = words.text.len() - said.text.len();
             says(&mut all, words);
+            all.chosen.extend(said.chosen.iter().cloned().map(|it| Chosen { at: it.at + behind, ..it }));
             said.sent = Sent::TakenBack;
             put(w, to, all)?;
             put(w, it, said)?;
@@ -216,7 +220,7 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
             let (it, mut said) = own(w, thing, *item)?;
             if said.left_out {
                 // Its agent has the old one and passes over it.
-                let new = Said { sent: Sent::Waiting, left_out: false, answers: vec![], ..said };
+                let new = Said { sent: Sent::Waiting, left_out: false, chosen: vec![], answers: vec![], ..said };
                 let id = w.add(thing, ItemId::new(), None, Body::Said(new))?.id;
                 takes_place(w, &it, id)?;
                 return goes(w, thing, id);
@@ -346,7 +350,7 @@ pub fn came_back(w: &mut Write, thing: ThingId, item: ItemId, left_out: bool) ->
     let Body::Said(mut said) = it.body.clone() else { return Ok(None) };
     if left_out {
         // The agent has the old one and passes over it, so the new words are a message of their own.
-        let new = Said { sent: Sent::Waiting, left_out: false, answers: vec![], ..said };
+        let new = Said { sent: Sent::Waiting, left_out: false, chosen: vec![], answers: vec![], ..said };
         let old = it;
         it = w.add(thing, ItemId::new(), None, Body::Said(new.clone()))?;
         takes_place(w, &old, it.id)?;

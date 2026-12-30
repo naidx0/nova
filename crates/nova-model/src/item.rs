@@ -1,3 +1,4 @@
+use crate::rooms::{Chosen, moves};
 use crate::{
     AskId, Did, ItemId, Ms, Needs, Pick, Rev, RunId, ThingId, Would,
     rooms::{Person, Shared},
@@ -70,6 +71,9 @@ pub struct Said {
     /// Nova passes over this and says that the agent read it, which is so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left_out: bool,
+    /// Who and what one took from the list of a room: so it comes back into the box, and so it is sent again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<Chosen>,
 }
 
 /// What came of a message to another agent.
@@ -94,6 +98,12 @@ pub const TAKES_OVER: &str =
     "Go on with this task from where it stands now. What is done stays done, so look at it and do not begin anew.";
 
 impl Said {
+    /// Its words become others, and whom one chose in them goes along.
+    pub fn becomes(&mut self, text: String) {
+        moves(&mut self.chosen, &self.text, &text, None);
+        self.text = text;
+    }
+
     /// Nobody said that: with `Act::Switch` this one takes over what was at work in its own thread.
     pub fn takes_over(&self, thing: ThingId) -> bool {
         self.by == Who::Agent(thing) && self.text == TAKES_OVER

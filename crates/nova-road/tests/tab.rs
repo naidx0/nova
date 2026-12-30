@@ -1396,6 +1396,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
             sent: Sent::Taken,
             answers,
             left_out: false,
+            chosen: vec![],
         }),
         Body::Said(Said {
             by: Who::Me,
@@ -1405,6 +1406,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
             sent: Sent::Unsure,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         }),
     ];
     let items = (1..)
@@ -1492,6 +1494,7 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
             sent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         }),
     };
     for (rev, sent, stands, cancels) in

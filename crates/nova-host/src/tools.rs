@@ -3311,6 +3311,7 @@ pub fn told_itself(
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             }),
         )?;
     }
@@ -3476,6 +3477,7 @@ fn too_often(w: &mut Write, me: &Me, to: &Thing, item: ItemId, text: &str) -> Re
             sent: Sent::NotSent,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         };
         foreign::hears(w, to.id, &said.by, "")?;
         w.add(to.id, item, None, Body::Said(said))?;
@@ -5198,6 +5200,7 @@ fn helper_answer_keeps_its_words_and_source_past_200_items() -> Result<()> {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             };
             let order = w.add(helper, call, run, Body::Said(said))?;
             helper_order(w, &order)?;
@@ -5247,6 +5250,7 @@ mod typed_words {
             sent: Sent::Waiting,
             answers: vec![],
             left_out: false,
+            chosen: vec![],
         };
         let is = store.write(Keep::Soon, |w| {
             typed(w, item, "/share")?;
@@ -5298,6 +5302,7 @@ mod answer_rank {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             };
             w.add(target, question, first, Body::Said(said.clone()))?;
             w.put_wait(&Wait { id: question, thing: caller, upon: Some(target), held: true, answer: None })?;
@@ -5404,6 +5409,7 @@ mod answer_rank {
                     sent: Sent::Taken,
                     answers: vec![],
                     left_out: false,
+                    chosen: vec![],
                 })
             };
             let ask = |w: &mut Write, by, id, run, text: &str| -> Result<()> {
@@ -5502,6 +5508,7 @@ mod answer_rank {
                 sent: Sent::Taken,
                 answers: vec![],
                 left_out: false,
+                chosen: vec![],
             };
             let item = w.add(helper, order, first, Body::Said(said(boss, "Build it")))?;
             helper_order(w, &item)?;
