@@ -1,7 +1,7 @@
 //! What is typed at one device is in the box of the others, and nothing is lost without a press. Several windows over the
 //! same computer, some of them asleep.
 //!
-//! Another storm: `NOVA_SEED=7 cargo nextest run -p nova-desk --test drafts`.
+//! Another storm: `NOVA_SEED=7 cargo nextest run -p nova-desk -E 'test(nothing_is_lost_without_a_press::a)'`.
 #![allow(clippy::unwrap_used)]
 
 use crate::world;
@@ -1337,9 +1337,17 @@ fn storm(seed: u64) {
     assert_eq!(boxes, kept, "seed {seed}");
 }
 
-#[test]
-fn nothing_is_lost_without_a_press() {
-    let seed = std::env::var("NOVA_SEED").ok().and_then(|s| s.parse().ok());
-    let seeds = seed.map_or(1..=300, |s: u64| s..=s);
-    seeds.for_each(storm);
+/// Three hundred storms take 40 s on a core that has nothing else to do. In one test they were cut off after five minutes
+/// beside a build, so each tenth is a test of its own.
+mod nothing_is_lost_without_a_press {
+    fn part(nth: u64) {
+        let seed = std::env::var("NOVA_SEED").ok().and_then(|s| s.parse().ok());
+        let seeds = seed.map_or(nth * 30 + 1..=nth * 30 + 30, |s: u64| s..=s);
+        seeds.for_each(super::storm);
+    }
+
+    macro_rules! parts {
+        ($($name:ident: $nth:literal),*) => { $(#[test] fn $name() { part($nth) })* };
+    }
+    parts!(a: 0, b: 1, c: 2, d: 3, e: 4, f: 5, g: 6, h: 7, i: 8, j: 9);
 }

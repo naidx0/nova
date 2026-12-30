@@ -34,7 +34,9 @@ impl Asks {
     }
 
     pub(super) fn say(&self, program: &Path, now: bool) {
-        self.line.send(Out::words(&MakeRoom { program: program.display().to_string(), now, idle: false }).unwrap());
+        self.line.send(
+            Out::words(&MakeRoom { program: program.display().to_string(), now, idle: false, stops: false }).unwrap(),
+        );
     }
 
     #[cfg(unix)]
@@ -82,6 +84,33 @@ async fn at_rest_it_goes_at_once_and_the_talk_goes_on_in_the_next() {
     w.ended(thing, 2).await;
     assert_eq!((w.words(thing), w.ends(thing)), (vec!["hello", "here again"], vec![Why::Done, Why::Done]));
     assert!(w.notes(thing).is_empty(), "{:?}", w.notes(thing));
+}
+
+/// `nova stop` on a server is the very program that runs, and no other version follows. Whoever looks from another
+/// computer hears that it was stopped.
+#[tokio::test]
+async fn one_that_is_stopped_goes_at_once_whatever_runs_and_says_so() {
+    let (folder, mut host, mut w, thing) = desk().await;
+    w.say(thing, "say one\nsleep 60000").await;
+    w.until("the first word", |w| w.words(thing) == ["one"]).await;
+    let (mut ear, line, send) = nova_link::open(Local::of(folder.path()).unwrap().dial().await.unwrap());
+    tokio::spawn(send);
+    line.send(Out::words(&Up::Hello { protocol: PROTOCOL, window: "another".into() }).unwrap());
+    assert!(matches!(ear.next().await.unwrap(), Down::Welcome { .. }));
+    let stop = serde_json::json!({"room": "", "now": true, "stops": true});
+    let (mut own, line, send) = nova_link::open(Local::of(folder.path()).unwrap().dial().await.unwrap());
+    tokio::spawn(send);
+    line.send(Out::words(&stop).unwrap());
+    assert_eq!(timeout(LONG_ENOUGH, own.next::<Stays>()).await.unwrap().unwrap(), Stays::Leaves);
+    let words = loop {
+        if let Down::Bye { words } = ear.next().await.unwrap() {
+            break words;
+        }
+    };
+    assert_eq!(words, "Nova was stopped on this computer. It goes on when somebody starts it there.");
+    next(&mut host, &mut w).await;
+    assert_eq!(w.words(thing), ["one"]);
+    assert_eq!(times_told(folder.path(), "say one"), 1);
 }
 
 #[tokio::test]

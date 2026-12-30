@@ -31,8 +31,10 @@ fn a_load_says_how_long_one_waited_and_for_what() {
     w.until("it is whole", || took(&w, page).is_some());
     let it = took(&w, page).expect("it is whole");
     let ms = |n| Duration::from_millis(n);
-    assert!(it.whole >= ms(3_000) && it.whole < ms(15_000), "{it:?}");
-    assert!(it.answer.is_some_and(|answer| it.engine <= answer && answer < ms(3_000)), "{it:?}");
+    // The site answers at once and has the rest three seconds later, however long the engine itself took to begin.
+    let answer = it.answer.expect("an answer");
+    assert!(it.engine <= answer && it.whole >= answer + ms(2_900), "{it:?}");
+    assert!(it.whole < it.engine + ms(15_000), "{it:?}");
     assert!(it.spent.net >= ms(1_800) && it.spent.page >= ms(200), "{it:?}");
     assert_eq!(it.spent.nova + it.spent.net + it.spent.page + it.spent.person, it.whole);
     // Where the engine is that of Windows, it asks for the icon by itself.

@@ -2741,6 +2741,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-call"
+version = "0.0.9"
+dependencies = [
+ "base64 0.22.1",
+ "nova-link",
+ "nova-model",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "nova-changes"
 version = "0.0.9"
 dependencies = [
@@ -2806,6 +2819,7 @@ dependencies = [
  "memchr",
  "nova-agents",
  "nova-brain",
+ "nova-call",
  "nova-changes",
  "nova-first",
  "nova-host",
@@ -2826,6 +2840,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1_smol",
+ "sha2",
  "tempfile",
  "tokio",
  "url",
@@ -2838,19 +2853,23 @@ dependencies = [
 name = "nova-keys"
 version = "0.0.9"
 dependencies = [
+ "aes",
  "aes-gcm",
  "base64 0.22.1",
+ "cbc",
  "curve25519-dalek",
  "getrandom 0.4.4",
  "hkdf",
  "keyring",
  "objc2-core-foundation",
  "objc2-security",
+ "secret-service",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "windows-sys 0.61.2",
+ "zbus",
  "zeroize",
 ]
 
@@ -3006,6 +3025,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-server"
+version = "0.0.9"
+dependencies = [
+ "aes",
+ "base64 0.22.1",
+ "cbc",
+ "chrono",
+ "hkdf",
+ "iroh-relay",
+ "nova-call",
+ "nova-first",
+ "nova-host",
+ "nova-keys",
+ "nova-link",
+ "nova-mcp",
+ "nova-model",
+ "nova-road",
+ "nova-server",
+ "nova-setup",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "nova-setup"
 version = "0.0.9"
 dependencies = [
@@ -3013,6 +3062,7 @@ dependencies = [
  "nova-first",
  "rune-http",
  "rune-update",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

@@ -96,7 +96,7 @@ fn main() -> ExitCode {
     match fault {
         Some(Fault::Ends) => return ExitCode::FAILURE,
         Some(Fault::NoWindow) => sleep(Duration::from_secs(3600)),
-        None => {}
+        Some(Fault::Dies) | None => {}
     }
     if watched {
         log(&format!("watched {version}"));

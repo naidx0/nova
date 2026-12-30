@@ -26,6 +26,11 @@ unwrap_used = "warn"
 
 [profile.dev]
 debug = "line-tables-only"
+# The arithmetic of keys. Five devices are brought together before each pretended day of `nova-play`, and that took far
+# longer than the day: 9 s of work in all without these, 1.4 s with them.
+package.argon2.opt-level = 3
+package.blake2.opt-level = 3
+package.curve25519-dalek.opt-level = 3
 
 # Said here, or cargo leaves it out only where a build has no other use for the same crate. Then the small build within
 # `nova-desk/tests/real.rs` differs from the one of all tests, and compiles the whole engine a second time.
@@ -41,6 +46,14 @@ package.nova-small.opt-level = "s"
 package.image-webp.opt-level = "s"
 package.png.opt-level = "s"
 package.zune-jpeg.opt-level = "s"
+
+# Nova without a window, `tools/pack.py`: it waits for people and agents nearly all the time, and is to be small.
+[profile.server]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
 
 # The engine of the phone page: it goes over the air, and what it does is small.
 [profile.phone]

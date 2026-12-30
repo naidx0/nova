@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use nova_windows::*;
 use tempfile::TempDir;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::StationsAndDesktops::*;
 use windows::Win32::System::Threading::*;
@@ -45,6 +46,7 @@ pub fn hidden(test: &str) -> bool {
     // SAFETY: a desktop and a process of our own; the names live until they are made, and the handles are given back.
     let code = unsafe {
         std::env::set_var(HIDDEN, &name);
+        std::env::set_var("NOVA_MOVES", "1");
         let all =
             DESKTOP_CREATEWINDOW.0 | DESKTOP_READOBJECTS.0 | DESKTOP_WRITEOBJECTS.0 | DESKTOP_ENUMERATE.0 | 0x000f_01ff;
         let desktop = CreateDesktopW(&HSTRING::from(&name), PCWSTR::null(), None, DESKTOP_CONTROL_FLAGS(0), all, None)
@@ -55,19 +57,29 @@ pub fn hidden(test: &str) -> bool {
             ..Default::default()
         };
         let mut process = PROCESS_INFORMATION::default();
+        // What the test started ends with it, also when it is ended here. Else its programs go on and hold what they write to,
+        // and whoever reads that waits for them for ever.
+        let job = CreateJobObjectW(None, PCWSTR::null()).expect("a job");
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = size_of_val(&limits) as u32;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size)
+            .expect("its limits");
         CreateProcessW(
             None,
             Some(PWSTR(line.as_mut_ptr())),
             None,
             None,
             true,
-            Default::default(),
+            CREATE_SUSPENDED,
             None,
             None,
             &start,
             &mut process,
         )
         .expect("the test again");
+        AssignProcessToJobObject(job, process.hProcess).expect("the test in its job");
+        ResumeThread(process.hThread);
         std::env::remove_var(HIDDEN);
         drop(one);
         let limit = if test.starts_with("probe::") { 1_500_000 } else { 100_000 };
@@ -80,6 +92,7 @@ pub fn hidden(test: &str) -> bool {
         }
         let _ = CloseHandle(process.hProcess);
         let _ = CloseHandle(process.hThread);
+        let _ = CloseHandle(job);
         let _ = CloseDesktop(desktop);
         code
     };

@@ -3,7 +3,7 @@
 
 use crate::world;
 
-use nova_desk::{Command, Fact, Out, Show, Strip, View, load_meters, words};
+use nova_desk::{Command, Fact, HERE, Out, Show, Strip, View, load_meters, words};
 use nova_model::{
     health::{By, Device, Health, Is, Load, Part, Span, Spending, Takes, Used},
     *,
@@ -334,6 +334,58 @@ fn the_phones_of_a_computer_are_what_it_last_said() {
     assert!(w.app.desk.devices_at(0)[0].here);
     w.app.desk.hear(&road(0), Down::Devices(vec![phone(false)]));
     assert_eq!(w.app.desk.devices_at(0), [phone(false)]);
+}
+
+/// Two of one name stood there twice, and nobody knew which of them had been taken away.
+#[test]
+fn devices_of_one_name_are_told_apart() {
+    use nova_desk::connected::{Connected, Row};
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    w.rest();
+    let names = ["iPhone", "window", "iPhone", "tab", "window"];
+    let device = |(at, name): (usize, &&str)| Device {
+        id: format!("{at:02x}").repeat(32),
+        name: (*name).into(),
+        here: false,
+        heard: 0,
+    };
+    w.app.desk.hear(HERE, Down::Devices(names.iter().enumerate().map(device).collect()));
+    let mut c = Connected::default();
+    c.phones = (0..5).map(|at| [at; 32]).collect();
+    let rows = (0..5).map(|at| Row::Phone([at; 32]));
+    let titles: Vec<_> = rows.map(|row| c.stands(&w.app.desk, row).title).collect();
+    assert_eq!(titles, ["iPhone", "Another computer", "iPhone 2", "A phone", "Another computer 2"]);
+}
+
+/// It had the tick of something that works before anybody knew that it does.
+#[test]
+fn a_phone_that_was_never_heard_has_no_tick() {
+    use nova_desk::connected::{Connected, Row};
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    w.rest();
+    let device =
+        |at: u8, here, heard| Device { id: format!("{at:02x}").repeat(32), name: "iPhone".into(), here, heard };
+    w.app.desk.hear(HERE, Down::Devices(vec![device(0, false, 0), device(1, true, 0), device(2, false, 5)]));
+    let mut c = Connected::default();
+    c.phones = (0..4).map(|at| [at; 32]).collect();
+    let stands = (0..4).map(|at| c.stands(&w.app.desk, Row::Phone([at; 32])));
+    assert_eq!(
+        stands.map(|it| (it.bad, it.idle)).collect::<Vec<_>>(),
+        [(false, true), (false, false), (false, false), (false, true)]
+    );
+}
+
+/// The kind that a newer version knows was drawn as a tower with a screen, also for a laptop.
+#[test]
+fn a_kind_that_this_version_does_not_know_goes_by_the_battery() {
+    use nova_model::{Host, computer::Kind};
+    let host = |made: &str| -> Host {
+        let it = serde_json::json!({ "id": uuid::Uuid::nil(), "name": "Notebook", "system": "macos", "laptop": true, "made": made, "version": "9" });
+        serde_json::from_value(it).unwrap()
+    };
+    assert_eq!((host("folds").made, host("mini").made), (None, Some(Kind::Mini)));
 }
 
 /// The list of all agents waits for the slowest of them, so it can be older than a check that began after it.
@@ -801,22 +853,36 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
         w.all[0].write(vec![Row::Server(it)], vec![]);
         w.rest();
         let it = Connected::default().stands(&w.app.desk, ConnRow::Server(id));
-        assert!(it.about.split(' ').count() <= 6, "{}", it.about);
+        assert!(it.about.split(". ").all(|one| one.split(' ').count() <= 6), "{}", it.about);
         (it.about, it.bad, it.does)
     };
     // While it is tried again there is no tick yet.
     let tried = seen(id, "https://mcp.linear.app/mcp", Works::Trying, Some(true), vec![one("issues", wants())]);
-    assert_eq!((&*tried.0, tried.1), ("Its issues did not load", true));
+    let changed = |name: &str| format!("{name} changed its tools. A Nova update brings this back");
+    assert_eq!((tried.0, tried.1), (changed("Linear"), true));
     let mut says = |at: &str, mail, brings| seen(id, at, Works::Yes, mail, brings);
     let (linear, wispr) = ("https://mcp.linear.app/mcp", "https://api.wisprflow.ai/connect/mcp");
     let again = || Some(("Try again", Does::Look));
-    // What it needs is there no more, or wants more than Nova knows.
     let failed = |many: &str| (format!("Its {many} did not load"), true, again());
-    assert_eq!(says(linear, Some(true), vec![one("issues", wants())]), failed("issues"));
+    assert_eq!(says(linear, Some(true), vec![one("issues", Went::Refused)]), failed("issues"));
+    // It wants to be told what Nova does not know. Trying again helps nobody.
+    let answers = one("answers", wants());
+    for (at, brings, name) in [
+        (linear, vec![one("me", Went::Well), one("issues", wants())], "Linear"),
+        (linear, vec![one("issues", wants()), answers.clone()], "Linear"),
+        ("https://mcp.notion.com/mcp", vec![one("me", wants())], "Notion"),
+        ("https://mcp.vercel.com", vec![one("teams", Went::Well), one("projects", wants())], "Vercel"),
+    ] {
+        assert_eq!(says(at, Some(true), brings), (changed(name), true, None));
+    }
+    // It loads, and only an answer would not go there. It says no, and a later one wants more: that is still a no.
+    let good = says(linear, Some(true), vec![one("issues", Went::Well), answers.clone()]);
+    assert_eq!(good, ("New issues come to the Inbox".into(), false, None));
+    assert_eq!(says(linear, Some(true), vec![one("issues", Went::Refused), answers]), failed("issues"));
     for (at, brings, many) in [
         ("https://mcp.notion.com/mcp", vec![one("me", Went::Well), one("pages", Went::NoTool)], "pages"),
         ("https://mcp.sentry.dev/mcp", vec![one("organizations", Went::Well), one("errors", Went::Refused)], "errors"),
-        ("https://mcp.vercel.com", vec![one("teams", Went::Well), one("projects", wants())], "failed builds"),
+        ("https://mcp.vercel.com", vec![one("teams", Went::Well), one("projects", Went::Changes)], "failed builds"),
     ] {
         assert_eq!(says(at, Some(true), brings), failed(many));
     }
@@ -1308,7 +1374,6 @@ fn usage_says_from_when_on_it_knows_an_agent_that_deletes_its_logs() {
 /// Nova said 900M where T3 Code said 61.4B: what was read again from the cache is processed too.
 #[test]
 fn usage_adds_up_all_kinds_and_a_model_without_a_price_is_not_free() {
-    use nova_model::health::Ran;
     let mut w = World::new();
     let now = w.app.desk.now();
     let of = |agent: &str, model: &str, price| Spending {
@@ -1325,8 +1390,6 @@ fn usage_adds_up_all_kinds_and_a_model_without_a_price_is_not_free() {
     };
     let old = Spending { agent: "codex".into(), at: now, tokens: 50, cost: 40_000, ..Spending::default() };
     w.all[0].spent = vec![of("claude", "a", Some(2_000_000)), of("claude@2", "b", None), old];
-    let ran = |agent: &str, at, many| Ran { agent: agent.into(), at, many };
-    w.all[0].logged.sessions = vec![ran("claude", now, 2), ran("claude@2", now, 1), ran("claude", now - 7_200_000, 9)];
     w.app.desk.ask_spent();
     w.rest();
     let rows = w.app.desk.usage_history(&[now - 3_600_000]);
@@ -1339,7 +1402,6 @@ fn usage_adds_up_all_kinds_and_a_model_without_a_price_is_not_free() {
     );
     // What has no known price is not in it, and the cost no longer looks as if it was.
     assert_eq!((all.costs().as_deref(), codex.costs().as_deref()), (Some("at least $2.04"), Some("$0.04")));
-    assert_eq!((claude.sessions, rows[0].sessions, rows[2].sessions), (3, 3, 0), "each where it was used last");
     let costs: Vec<_> = claude.models.iter().map(|it| it.much.costs()).collect();
     assert!(costs.contains(&None) && costs.contains(&Some("$2.00".into())), "{costs:?}");
     let says = [(0, "under $0.01"), (4_250_000, "$4.25"), (741_600_000, "$742"), (24_210_400_000, "$24,210")];
