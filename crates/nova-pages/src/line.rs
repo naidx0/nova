@@ -145,6 +145,8 @@ pub struct Board {
     pub numbers: Numbers,
     /// Never given to an agent, not even inside other words.
     pub secrets: Vec<String>,
+    /// Taken out only where they are all that stands there: a code or a date of a card, four of its digits.
+    pub alone: Vec<String>,
     /// What stands in the secret fields while somebody writes there.
     pub writes: Vec<String>,
     /// What the page does, whoever has it.
@@ -202,6 +204,7 @@ impl Board {
     /// as the page lives, and what they write into this one takes its place in `writes`.
     pub fn next_document(&mut self) {
         self.document += 1;
+        self.alone.clear();
         std::mem::take(&mut self.writes).into_iter().for_each(|it| self.hides(it));
     }
 
@@ -213,6 +216,9 @@ impl Board {
 
     /// Takes every known secret out of a text.
     pub fn clean(&self, text: &str) -> String {
+        if self.alone.iter().any(|it| it == text) {
+            return "(hidden)".into();
+        }
         let mut text = text.to_owned();
         for secret in self.writes.iter().chain(&self.secrets) {
             if text == *secret || (secret.chars().count() >= 4 && text.contains(secret.as_str())) {
@@ -412,6 +418,18 @@ mod tests {
         // Written where the page saw no form, as in the shadow of an element.
         board.writes = vec!["tiger-4711".into()];
         assert!(board.may_hold_more(next, Some(0)));
+    }
+
+    #[test]
+    fn four_digits_of_a_card_are_hidden_where_they_stand_alone() {
+        let mut board = Board { alone: vec!["1234".into()], ..Board::default() };
+        board.hides("4111111111111234".into());
+        assert_eq!(
+            ["1234", "ends in 1234", "4111111111111234"].map(|it| board.clean(it)),
+            ["(hidden)", "ends in 1234", "(hidden)"]
+        );
+        board.next_document();
+        assert_eq!(board.clean("1234"), "1234");
     }
 
     #[test]

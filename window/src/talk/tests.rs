@@ -7619,7 +7619,7 @@ fn pictures_of_activity() {
         many(5, &|n| format!("read src/pay/{n}.ts\n"))
     );
     let mut s = talk(&format!("{first}{second}{third}say The rows are drawn once now, and the tests pass."));
-    s.until("it builds", |s| s.says(".talk-says").contains("npm run build"));
+    s.until("it builds", |s| s.window.nova.desk.commands(thing(s)).len() == 1 && s.says(".talk-says") == "At work");
     s.run(1500.0);
     s.shots("activity", &[(900.0, 900.0), (1440.0, 900.0)], 500.0);
     std::fs::write(s.folder().join("go"), "").unwrap();
@@ -7629,8 +7629,8 @@ fn pictures_of_activity() {
     s.until("it is put away", |s| !s.all(".took").is_empty());
     s.press(".took");
     s.shots("activity-over", &[(900.0, 900.0), (1440.0, 900.0)], 500.0);
-    let all = s.all(".row-chapter .work-line");
-    s.press_with(all[1], PointerButton::Primary);
+    let first = s.all(".row-chapter .told-head[aria-expanded=\"false\"]")[0];
+    s.press_with(first, PointerButton::Primary);
     s.shots("activity-over-open", &[(900.0, 900.0), (1440.0, 900.0)], 500.0);
 }
 
@@ -8268,15 +8268,13 @@ fn beside_a_long_command_one_still_reads_what_waits() {
 #[ignore = "pictures to look at"]
 fn pictures_of_what_runs_and_what_waits() {
     for wide in [1440.0, 640.0] {
-        let mut s = talk(
-            "say I look at the tests first, then I change how an order is sent.\nread src/pay.ts\nrun npm test => 3 of 9 passed\nhold",
-        );
+        let mut s = talk("say I look at the tests first, then I change how an order is sent.\nwait");
         s.window.ui.set_viewport(wide, 900.0, 2.0);
-        s.until("it runs", |s| runs(s, 1, "Running the tests"));
-        s.types("And write it down in the docs");
-        let it = thing(&s);
-        s.window.nova.act(|d| d.send(it, None));
-        s.until("it waits", |s| s.says(".waits-note").contains("After this step"));
+        s.until("it works", |s| s.says(".answer").contains("I look at the tests"));
+        // The pretended agent takes what one sends into its turn, so only what the engine says can wait.
+        s.live(500.0, |_, _| ());
+        waits_for(&mut s, "npm test", "And write it down in the docs");
+        assert_eq!(s.says(".waits-note"), "After this step");
         s.run(600.0);
         s.still(&format!("waits-{wide}"));
         let mut s = talk("say I start the server and try it.\nwait");
@@ -10515,9 +10513,9 @@ fn pictures_of_an_opened_turn() {
     comes_back(&mut s);
     s.press(".took");
     s.run(400.0);
-    for (name, press) in [("opened", None), ("chapter", Some(1)), ("step", Some(3))] {
-        if let Some(at) = press {
-            let line = s.all(".work-line")[at];
+    for (name, press) in [("opened", None), ("chapter", Some(".told-head")), ("step", Some(".told-quiet"))] {
+        if let Some(what) = press {
+            let line = s.all(&format!("{what}[aria-expanded=\"false\"]"))[0];
             s.press_with(line, PointerButton::Primary);
             s.run(400.0);
         }

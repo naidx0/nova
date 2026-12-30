@@ -63,7 +63,7 @@ pub use routines::Routine;
 pub use servers::Server;
 pub use service::{BY_KEY, WORKS_WITH, has_sign_in, plan_of, service, services, works_with};
 pub use site::*;
-pub use skills::{Skill, SkillId, SkillLink, SkillNotice, SkillSource};
+pub use skills::{Skill, SkillGoes, SkillGone, SkillId, SkillLink, SkillNotice, SkillSource, SkillWays};
 pub use thing::*;
 pub use times::Times;
 pub use tools::{Came, Did, Memory, ROLE, ROLE_LETTERS, Sending, Use, WANTS, WANTS_LETTERS, Want, What};

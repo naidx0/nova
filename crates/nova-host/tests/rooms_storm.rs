@@ -109,10 +109,12 @@ fn act_kind(act: &Act) -> usize {
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
         Act::Door(_) => 66,
-        Act::GoOn { .. } => 67,
+        Act::RemoveSkill { .. } => 67,
+        Act::BringSkill { .. } => 68,
+        Act::GoOn { .. } => 69,
     }
 }
-const ACTS: usize = 68;
+const ACTS: usize = 70;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -237,7 +239,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         }),
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
-        67 => Act::GoOn { thing, new: ThingId::new(), on: None },
+        69 => Act::GoOn { thing, new: ThingId::new(), on: None },
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
         29 => Act::StopCall { thing, call: ItemId(id) },
@@ -262,6 +264,11 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
                 _ => DoAccount::Remove { agent, account },
             })
         }
+        67 => {
+            let skill = nova_model::SkillId::Home("notes".into());
+            Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill }
+        }
+        68 => Act::BringSkill { id: nova_model::SkillGoneId(id), workspace },
         42 => Act::SwitchSkill { workspace, skill: nova_model::SkillId::Home("notes".into()), on: false },
         43 => Act::AddSkill {
             workspace,
@@ -292,6 +299,7 @@ fn get_kind(get: &Get) -> usize {
         Get::Check(_) => 8,
         Get::Names { .. } | Get::Slashes { .. } => 9,
         Get::Skills(_) => 10,
+        Get::SkillWays(_) => 31,
         Get::SkillLinks { .. } => 11,
         Get::Plans => 12,
         Get::Paces => 13,
@@ -312,11 +320,11 @@ fn get_kind(get: &Get) -> usize {
         Get::Runs { .. } => 28,
         Get::Seen { .. } => 29,
         Get::Renew(_) => 30,
-        Get::Places(_) => 31,
-        Get::Show { .. } => 32,
+        Get::Places(_) => 32,
+        Get::Show { .. } => 33,
     }
 }
-const GETS: usize = 33;
+const GETS: usize = 34;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -334,6 +342,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         8 => Get::Check([Part::Here, Part::Agent("pretend".into()), Part::Github, Part::Relay][luck.to(4)].clone()),
         9 => Get::Names { workspace: WorkspaceId(id), thing },
         10 => Get::Skills(WorkspaceId(id)),
+        31 => Get::SkillWays(WorkspaceId(id)),
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,
@@ -356,8 +365,8 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         30 => Get::Renew("pretend".into()),
-        31 => Get::Places(own),
-        32 => Get::Show { thing: own, what: InFront::Page(own) },
+        32 => Get::Places(own),
+        33 => Get::Show { thing: own, what: InFront::Page(own) },
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

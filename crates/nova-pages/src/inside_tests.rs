@@ -56,3 +56,148 @@ fn what_waits_is_said_in_its_order() {
     let order = order("", r#"writes("47"); passes(1000); writes("4711"); hears(); passes(200);"#);
     assert_eq!(order.last().map(String::as_str), Some("nova 4711"), "{order:?}");
 }
+
+const CARD: &str = "4111111111111111";
+
+/// By what the site calls the field, and a number by itself. Whoever filled it in: a person, a password manager or a site.
+#[test]
+fn a_card_and_a_code_are_hidden_from_an_agent() {
+    for (field, words) in [
+        (r#"autocomplete: "section-a billing cc-number""#, CARD),
+        (r#"autocomplete: "cc-csc""#, "737"),
+        (r#"autocomplete: "cc-exp""#, "11 / 31"),
+        (r#"autocomplete: "one-time-code""#, "482913"),
+        (r#"name: "cardNumber""#, "4111 1111"),
+        (r#"id: "cc-num""#, "4111 1111"),
+        (r#"name: "cvv2""#, "737"),
+        (r#"placeholder: "Security code (3 digits)""#, "737"),
+        (r#"labels: [{ textContent: "Card number *" }]"#, "4111 1111"),
+        (r#"name: "otp""#, "482913"),
+        (r#"placeholder: "Verification code""#, "482913"),
+        (r#"name: "field-7""#, "4111 1111 1111 1111"),
+    ] {
+        let does = format!(
+            r#"Object.assign(name, {{ {field}, value: "{words}", style: {{ setProperty(it) {{ order.push(it); }} }} }});
+            pass.style = name.style; pass.value = "";
+            order.push(nova.value(name), [nova.secrets()].some((it) => [...it.all, ...it.alone].includes("{words}"))); nova.cover(true);"#
+        );
+        let said = order("", &does);
+        assert_eq!(said[..2], ["(hidden)", "true"], "{field}");
+        assert!(said.contains(&"-webkit-text-security".to_owned()), "{field}: in a picture");
+    }
+    // As the site writes it down again.
+    let does = format!(
+        r#"Object.assign(name, {{ autocomplete: "cc-number", value: "{CARD}" }}); order.push(...nova.secrets().all);"#
+    );
+    assert!(order("", &does).contains(&"4111 1111 1111 1111".to_owned()));
+    // One of fifteen digits stands in three groups, also on the card itself.
+    let does = r#"Object.assign(name, { autocomplete: "cc-number", value: "378282246310005" }); order.push(...nova.secrets().all);"#;
+    let said = order("", does);
+    assert!(["3782 822463 10005", "3782-822463-10005"].iter().all(|it| said.contains(&(*it).to_owned())), "{said:?}");
+}
+
+#[test]
+fn what_is_no_card_and_no_code_is_read_as_ever() {
+    for (field, words) in [
+        (r#"name: "accNumber""#, "12345678"),
+        (r#"name: "postcode""#, "10115"),
+        (r#"name: "coupon-code""#, "SPRING"),
+        (r#"autocomplete: "cc-name""#, "Ada"),
+        (r#"labels: [{ textContent: "Laptop" }]"#, "13 inch"),
+        // As long as a card, and not one: the last digit is a check.
+        (r#"name: "order""#, "4111111111111112"),
+        (r#"name: "tracking""#, "9400111899223100000"),
+    ] {
+        let said = order(
+            "",
+            &format!(r#"Object.assign(name, {{ {field}, value: "{words}" }}); order.push(nova.value(name));"#),
+        );
+        assert_eq!(said, [words], "{field}");
+    }
+}
+
+/// A password and a code that a person wrote are taken out before an agent comes. A card would be gone from the order they are
+/// at. Nova keeps neither a card nor a code as a password.
+#[test]
+fn a_card_that_a_person_wrote_stays_and_is_not_kept_as_a_password() {
+    for (field, stays) in [
+        (r#"autocomplete: "cc-csc", type: "password""#, true),
+        (r#"name: "cvc", type: "password""#, true),
+        (r#"name: "otp", type: "password""#, false),
+    ] {
+        let does = format!(
+            r#"pass.type = "text"; pass.name = "city"; Object.assign(name, {{ {field} }});
+            globalThis.novaSigns = (what) => {{ const it = JSON.parse(what); if ("words" in it) order.push("kept"); }};
+            Object.getOwnPropertyDescriptor = () => ({{ set(it) {{ this.value = it; }} }}); globalThis.Event = InputEvent;
+            name.value = "4737"; happens("input", name); happens("submit", form); order.push(nova.wipe(), name.value);"#
+        );
+        let said = order("", &does);
+        assert!(!said.contains(&"kept".to_owned()), "{field}: {said:?}");
+        assert_eq!(said[said.len() - 2..], ["true", if stays { "4737" } else { "" }], "{field}");
+    }
+}
+
+/// The first says what it is, or all of them do together. Each box alone is what one knows one's card by.
+#[test]
+fn a_number_in_four_boxes_is_one_number() {
+    for (first, last) in [("", "1111"), (r#"id: "card-number-1","#, "9")] {
+        let does = format!(
+            r#"const boxes = ["4111", "1111", "1111", "{last}"].map((value, n) => element({{
+                localName: "input", type: "tel", maxLength: 4, form, value, ...(n ? {{}} : {{ {first} }}) }}));
+            const city = element({{ localName: "input", type: "text", maxLength: 40, form, value: "Berlin" }});
+            document.querySelectorAll = (path) => path === "input" ? [name, ...boxes, city] : [];
+            const {{ all, alone }} = nova.secrets();
+            order.push(...boxes.map(nova.value), nova.value(city), all.includes("4111111111111111"), all.includes("1111"), alone.includes("1111"));"#
+        );
+        let said = order("", &does);
+        let whole = if first.is_empty() { "true" } else { "false" };
+        assert_eq!(said, ["(hidden)", "(hidden)", "(hidden)", "(hidden)", "Berlin", whole, "false", "true"], "{first}");
+    }
+    // Three short fields that are something else.
+    let date = r#"const all = ["24", "12", "2026"].map((value) => element({ localName: "input", type: "text", maxLength: 4, form, value }));
+        document.querySelectorAll = (path) => path === "input" ? all : []; nova.secrets(); order.push(...all.map(nova.value));"#;
+    assert_eq!(order("", date), ["24", "12", "2026"]);
+}
+
+/// Many shops put a word over a field and tie the two together by their look alone.
+#[test]
+fn a_label_that_only_stands_beside_a_field_counts() {
+    let is = |words: &str, between: &str| {
+        let does = format!(
+            r#"const label = {{ localName: "div", textContent: "{words}", previousSibling: null }};
+            name.value = "4111 11"; name.previousSibling = {{ textContent: "  ", previousSibling: {between} }}; order.push(nova.value(name));"#
+        );
+        order("", &does).remove(0)
+    };
+    assert_eq!(is("Card number *", "label"), "(hidden)");
+    assert_eq!(
+        is("Card number", r#"{ localName: "input", previousSibling: label }"#),
+        "4111 11",
+        "it belongs to the field before"
+    );
+    assert_eq!(is("Customer number", "label"), "4111 11");
+}
+
+/// A timetable or a list of a stock. Nobody waits for it, neither an agent nor the person whose page it is.
+#[test]
+fn a_page_of_two_thousand_small_fields_is_looked_through_once() {
+    let does = r#"let reads = 0;
+        const all = Array.from({ length: 2000 }, (_, n) => {
+            const it = element({ localName: "input", type: "text", maxLength: 4, form });
+            return Object.defineProperty(it, "value", { get() { if (++reads > 60000) throw new Error("again and again"); return String(1000 + n); } });
+        });
+        document.querySelectorAll = (path) => path === "input" ? all : [];
+        nova.secrets(); nova.secrets(); order.push(nova.value(all[7]));"#;
+    assert_eq!(order("", does), ["1007"]);
+}
+
+/// What one field says of itself goes no further with each look.
+#[test]
+fn a_card_in_a_row_of_small_fields_hides_no_more_with_each_look() {
+    let does = r#"const all = Array.from({ length: 30 }, (_, n) => element({ localName: "input", type: "text", maxLength: 4, form, value: String(1000 + n) }));
+        all[0].name = "card-number"; all[20].name = "cvc";
+        document.querySelectorAll = (path) => path === "input" ? all : [];
+        for (let n = 0; n < 5; n++) nova.secrets();
+        order.push(all.flatMap((it, n) => nova.value(it) === "(hidden)" ? [n] : []).join(" "));"#;
+    assert_eq!(order("", does), ["0 1 2 3 4 20"]);
+}

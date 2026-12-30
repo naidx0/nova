@@ -1773,6 +1773,11 @@ impl Desk {
         let left = no.is_none() && matches!(slip.acts[at].act, Act::Room(nova_model::rooms::DoRoom::Leave { .. }));
         let adding = matches!(slip.acts[at].act, Act::AddSkill { .. });
         let added = adding && no.is_none();
+        let moved = match slip.acts[at].act {
+            Act::RemoveSkill { id, .. } => Some((id, false, no.is_none())),
+            Act::BringSkill { id, .. } => Some((id, true, no.is_none())),
+            _ => None,
+        };
         let mut back = None;
         if let Some(why) = no.as_ref().filter(|_| strict) {
             // They were meant for an agent that may less or more than it would now.
@@ -1894,7 +1899,11 @@ impl Desk {
             self.back_to(thing, &said, &files, &chosen);
             self.keep_slip(about, true);
         }
-        if added {
+        if let Some((id, back, done)) = moved {
+            self.skill_moved(id, back, done);
+        }
+        // Whoever refused it can know something newer.
+        if added || moved.is_some() {
             self.refresh_skills(WorkspaceId(about));
         } else if adding {
             self.show(Show::Control);

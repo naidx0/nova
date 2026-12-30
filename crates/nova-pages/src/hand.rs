@@ -1362,7 +1362,7 @@ impl Hand {
         cover(false);
         if before? || after? {
             return Err(
-                "There is no picture: a password stands in the words of this page. read() gives them without it."
+                "There is no picture: a password, a card or a code stands in the words of this page. read() gives them without it."
                     .into(),
             );
         }
