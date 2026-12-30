@@ -49,6 +49,7 @@ typography:
   talk: { fontFamily: "Geist", fontSize: "14.5px", fontWeight: 400, lineHeight: "22px" }
   interface: { fontFamily: "Geist", fontSize: "13.5px", fontWeight: 400, lineHeight: "18px" }
   row-name: { fontFamily: "Geist", fontSize: "14.5px", fontWeight: 500, lineHeight: "18px" }
+  row-strong: { fontFamily: "Geist", fontSize: "14.5px", fontWeight: 600, lineHeight: "18px" }
   work: { fontFamily: "Geist", fontSize: "13.5px", fontWeight: 400, lineHeight: "18px" }
   tab: { fontFamily: "Geist", fontSize: "13.5px", fontWeight: 400, lineHeight: "18px" }
   second: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }

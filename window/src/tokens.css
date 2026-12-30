@@ -31,7 +31,7 @@
 
   /* Type: size, line, weight. `font: var(--talk)`. No sheet writes a size of its own: a test looks. */
   --title: 500 20px/28px 'Geist'; --typed: 400 14.5px/22px 'Geist'; --talk: 400 14.5px/22px 'Geist'; --interface: 400 13.5px/18px 'Geist';
-  --nova: 500 16px/20px 'Geist'; --row-name: 500 14.5px/18px 'Geist'; --row-still: 400 14.5px/18px 'Geist'; --row-second: 400 13.5px/17px 'Geist'; --row-state: 500 13.5px/17px 'Geist'; --about: 500 13.5px/18px 'Geist'; --gauge-foot: 400 12.5px/16px 'Geist'; --work: 400 13.5px/18px 'Geist'; --tab: 400 13.5px/18px 'Geist'; --second: 400 12.5px/16px 'Geist'; --placed: 400 12.5px/16px 'Geist'; --end: 400 12.5px/16px 'Geist';
+  --nova: 500 16px/20px 'Geist'; --row-name: 500 14.5px/18px 'Geist'; --row-still: 400 14.5px/18px 'Geist'; --row-strong: 600 14.5px/18px 'Geist'; --row-second: 400 13.5px/17px 'Geist'; --row-state: 500 13.5px/17px 'Geist'; --about: 500 13.5px/18px 'Geist'; --gauge-foot: 400 12.5px/16px 'Geist'; --work: 400 13.5px/18px 'Geist'; --tab: 400 13.5px/18px 'Geist'; --second: 400 12.5px/16px 'Geist'; --placed: 400 12.5px/16px 'Geist'; --end: 400 12.5px/16px 'Geist';
   --foot: 400 12.5px/16px 'Geist'; --gauge-type: 400 11.5px/14px 'Geist'; --code: 400 13px/22px 'Geist Mono';
   --name: 500 13.5px/18px 'Geist'; --cap: 500 13.5px/18px 'Geist'; --asked: 500 14.5px/22px 'Geist'; --count: 500 11.5px/14px 'Geist';
   --output-type: 400 12.5px/19px 'Geist Mono';
@@ -76,10 +76,8 @@
 /* What a key does is there with the next picture (`listen` in press.rs). */
 :root.by-key { --comes: 0ms; --goes: 0ms; --unrolls: 0ms; --row: 0ms; }
 
-/* On a Mac everything that floats is one clear glass of one tone: blurred so far, and with so little colour left, that
-   nothing behind it runs through as a streak or a cloud. Over white its quietest words have 4.5 to 1. The system blurs a page
-   and does not darken it, so there it hides more. */
-:root.clear { --pop-fill: rgb(76 76 76 / 40%); --pop-filter: blur(44px) saturate(0.5) brightness(0.34); --pop-over-web: rgb(38 38 38 / 70%); --call-fill: var(--pop-fill); --call-over-web: var(--pop-over-web); --call-filter: var(--pop-filter); }
+/* WebKit draws below the window, so the system blurs that page and it needs its own tint. */
+:root.clear { --pop-fill: rgb(255 255 255 / 3.5%); --pop-filter: blur(8px) nova-glass(); --pop-over-web: rgb(38 38 38 / 70%); --call-fill: var(--pop-fill); --call-over-web: var(--pop-over-web); --call-filter: var(--pop-filter); }
 @media (prefers-reduced-transparency: reduce) { :root.clear { --pop-fill: rgb(38 38 38); --pop-over-web: var(--pop-fill); --pop-filter: none; } }
 
 /* The names under which the kit asks for the same things. */

@@ -8,7 +8,7 @@ use crate::{
 };
 use nova_model::{
     ASKS_REVIEW, HostId, Ms,
-    brain::{Kind, Stand, Talk},
+    brain::{Kind, Stand, Talk, past_greeting},
 };
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, cmp::Ordering};
@@ -33,6 +33,9 @@ pub const COLUMNS: [(Column, &str); 5] = [
     (Column::State, "State"),
     (Column::When, "When"),
 ];
+
+/// Those that stand in the table. The sign of a line says where it is from, and a dot how it stands.
+pub const HEADS: [(Column, &str); 3] = [COLUMNS[0], COLUMNS[1], COLUMNS[4]];
 
 /// A press on a head sorts by it, and a second one turns it round. Without `turned` a name begins with A, and a time with now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -110,8 +113,6 @@ pub struct Table {
     pub together: Together,
     pub sift: Sifted,
     pub from: Option<u16>,
-    pub source: Option<u16>,
-    pub state: Option<u16>,
     /// What one reads beside it.
     pub reads: Option<u16>,
     /// The person read once what Clear does to a letter in its mailbox.
@@ -306,7 +307,13 @@ impl Desk {
         let works = session.as_ref().is_some_and(|it| matches!(it.sign, Sign::Works(_)));
         Line {
             is,
-            who: if it.who.is_empty() { feed } else { &it.who }.into(),
+            who: match it.hit_mine {
+                Some(true) => "You",
+                Some(false) => it.hit_who.as_deref().filter(|name| !name.is_empty()).unwrap_or(feed),
+                None if it.who.is_empty() => feed,
+                None => &it.who,
+            }
+            .into(),
             title: title.into(),
             about: about.into(),
             source: feed.into(),
@@ -324,10 +331,21 @@ impl Desk {
     }
 }
 
-/// What it is about, and its first words, where who wrote stands beside them. A talk with one person is called like them.
+/// What somebody asks, or else what it is about, and one more thing: its subject or its first words. Who wrote stands beside
+/// them, and a talk with one person is called like them.
 pub(crate) fn beside(it: &Talk) -> (&str, &str) {
-    let named = it.kind == Kind::Message && it.title == it.who;
-    if named || it.title.trim().is_empty() { (&it.line, "") } else { (&it.title, &it.line) }
+    let named = it.kind == Kind::Message && it.title == it.who || it.title.trim().is_empty();
+    let line = past_greeting(&it.line);
+    match (named, &*it.asks) {
+        (true, "") => (line, ""),
+        (true, asks) => {
+            let begins = line.get(..asks.len()).is_some_and(|it| it.eq_ignore_ascii_case(asks));
+            (asks, if begins { line[asks.len()..].trim_start() } else { line })
+        }
+        // The subject asks it already.
+        (false, asks) if asks.is_empty() || it.title.contains('?') => (&it.title, line),
+        (false, asks) => (asks, &it.title),
+    }
 }
 
 #[cfg(test)]
@@ -353,6 +371,24 @@ mod tests {
         all.iter()
             .map(|it| format!("{}: {}", it.name, it.lines.iter().map(|it| &*it.who).collect::<Vec<_>>().join(" ")))
             .collect()
+    }
+
+    #[test]
+    fn a_line_says_what_is_asked_and_never_hello() {
+        let says = |kind, title: &str, line: &str, asks: &str| {
+            let (who, title, line, asks) = ("Cleo".into(), title.into(), line.into(), asks.into());
+            let it = Talk { kind, who, title, line, asks, ..Talk::default() };
+            let (a, b) = beside(&it);
+            (a.to_owned(), b.to_owned())
+        };
+        let is = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        let (mail, talk) = (Kind::Mail, Kind::Message);
+        assert_eq!(says(mail, "Thursday", "Hello Ada, is ten fine?", "Is ten fine?"), is("Is ten fine?", "Thursday"));
+        assert_eq!(says(mail, "Is ten fine?", "Hi Ada, she waits.", "Or later?"), is("Is ten fine?", "she waits."));
+        assert_eq!(says(mail, "Thursday", "Hello Ada, it is ten.", ""), is("Thursday", "it is ten."));
+        assert_eq!(says(talk, "Cleo", "Hey Ada, is ten fine?", "Is ten fine?"), is("Is ten fine?", ""));
+        assert_eq!(says(talk, "Cleo", "Is ten fine? I wait.", "Is ten fine?"), is("Is ten fine?", "I wait."));
+        assert_eq!(says(mail, "", "Hello Ada, it is ten.", ""), is("it is ten.", ""));
     }
 
     const NOW: Ms = 100 * DAY + 12 * 3_600_000;

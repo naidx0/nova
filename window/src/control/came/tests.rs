@@ -106,18 +106,20 @@ fn what_came_in_is_read_done_taken_back_and_found() {
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() == 5);
     let (page, one) = (s.rect(s.one(".inbox-page")), s.rect(s.all(".mail-one")[0]));
-    assert!(one[2] > page[2] - 40.0 && one[3] == 36.0, "a line, as wide as the page: {one:?} in {page:?}");
+    assert!(one[2] > page[2] - 40.0 && one[3] == 48.0, "a line, as wide as the page: {one:?} in {page:?}");
     let begins: Vec<_> = s.all(".mail-words").into_iter().map(|it| s.rect(it)[0] - one[0]).collect();
     assert!(begins.iter().all(|it| *it == begins[0]), "what it is about begins at one edge: {begins:?}");
 
-    // Down goes through the list, and Enter opens.
-    plain(&mut s, Key::Char('j'));
-    s.until("the keys are at it", |s| s.all(".mail-one.on").len() == 1);
+    // The first one is chosen, and Enter opens it.
+    assert_eq!(s.all(".mail-one.on"), s.all(".mail-one")[..1]);
     assert!(s.all(".mail-open").is_empty());
     let first = s.says(".mail-one.on .mail-title");
+    // A line says what is asked, and what is read keeps its own title.
+    let Some(table::Is::Talk(id)) = s.window.nova.see::<Mine>().0.borrow().here() else { panic!("no letter") };
+    let title = s.window.nova.desk.came().of(id).unwrap().title.clone();
     plain(&mut s, Key::Enter);
     s.until("its words", |s| !s.says(".mail-open .need-read").is_empty());
-    assert!(s.says(".mail-head").contains(&first) && s.all("#find-came").len() == 1);
+    assert!(s.says(".mail-head") == title && s.all("#find-came").len() == 1);
     s.run(300.0);
     let [x, y, w, h] = s.rect(s.all(".mail-one")[0]);
     assert_eq!((s.all(".mail-one").len(), [x, y, h]), (5, [one[0], one[1], one[3]]), "the table stays where it is");
@@ -126,7 +128,7 @@ fn what_came_in_is_read_done_taken_back_and_found() {
 
     // E: done, and the next one is open. Z: back. Escape: the list, where one was.
     plain(&mut s, Key::Char('e'));
-    s.until("the next one", |s| !s.says(".mail-head").is_empty() && !s.says(".mail-head").contains(&first));
+    s.until("the next one", |s| !s.says(".mail-head").is_empty() && s.says(".mail-head") != title);
     s.until("the way back", |s| !s.all(".inbox-bar .need-undo").is_empty());
     plain(&mut s, Key::Char('z'));
     plain(&mut s, Key::Escape);
@@ -157,7 +159,7 @@ fn each_part_of_what_came_in_shows_alone() {
     let (all, waits) = (s.all(".mail-one").len(), s.all(".mail-one.mail-waits").len());
     assert!(waits > 0 && waits < all);
     let part = |s: &mut Screen, name: &str| {
-        let it = s.all(".inbox-one").into_iter().find(|it| s.window.ui.text_content(*it).starts_with(name)).unwrap();
+        let it = s.all(".rail-one").into_iter().find(|it| s.window.ui.text_content(*it).starts_with(name)).unwrap();
         s.press_with(it, PointerButton::Primary);
         s.run(100.0);
     };
@@ -165,8 +167,8 @@ fn each_part_of_what_came_in_shows_alone() {
     s.until("only who waits", |s| s.all(".mail-one").len() == waits && s.all(".mail-waits").len() == waits);
     part(&mut s, "Important");
     s.until("what is worth it", |s| s.all(".mail-one").len() == all);
-    // The two that went to many are one press away, and their number says so.
-    part(&mut s, "Everything12");
+    // The two that went to many are one press away.
+    part(&mut s, "Everything");
     s.until("all", |s| s.all(".mail-one").len() == 12);
     part(&mut s, "Important");
     s.until("what is worth it", |s| s.all(".mail-one").len() == all);
@@ -176,18 +178,26 @@ fn each_part_of_what_came_in_shows_alone() {
     rests_and_presses(&mut s, ".mail-row:has(.mail-one) [data-does=\"settle\"]");
     s.until("one less", |s| s.all(".mail-one").len() == all - 1);
     assert!(s.all(".mail-open").is_empty(), "the list stays");
-    part(&mut s, "Done");
+    // What is over stands behind the sign of the filters, and a cross leads back.
+    s.sifts(&["Done"]);
+    assert_eq!(s.each(".sift"), ["Done"]);
     s.until("it is there", |s| s.each(".mail-one .mail-title").contains(&title));
-    part(&mut s, "Later");
-    s.until("nothing", |s| s.says(".mail-list").contains("Nothing waits for later."));
-    part(&mut s, "Important");
+    s.press("#filter-by");
+    // It comes with its numbers, and those are the engine's.
+    s.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
+    s.run(300.0);
+    let menu = s.each(".pop:not(.closing) .mi");
+    assert!(menu.iter().all(|it| !it.starts_with("Later")), "nothing was put off: {menu:?}");
+    plain(&mut s, Key::Escape);
+    s.run(300.0);
+    s.press(".sift");
     s.until("the others", |s| s.all(".mail-one").len() == all - 1);
 }
 
-/// The list of sessions is the same in the Inbox as before it,
-/// and the places of the Inbox are part of its page.
+/// The list of sessions is the same in the Inbox as before it. The Inbox has its own ways at the left, few, each once, and
+/// only what waits for the person has a number.
 #[test]
-fn the_places_stand_in_the_page_and_the_list_of_the_window_stays() {
+fn the_ways_stand_at_the_left_and_the_list_of_the_window_stays() {
     let mut s = Screen::with(|data| week(data, 12));
     s.run(300.0);
     let left = |s: &mut Screen| {
@@ -198,27 +208,138 @@ fn the_places_stand_in_the_page_and_the_list_of_the_window_stays() {
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() > 8);
     assert_eq!(left(&mut s), before, "the list of the window");
-    assert!(s.all(".left .rail").is_empty() && s.all(".centre .rail").len() == 1);
-    let named = s.all(".rail-name")[0];
-    assert!(s.rect(named)[2] > 0.0, "with their names");
-    assert!(!s.all("#from-ada .gmail-a").is_empty() && !s.all("#from-chat .messages-a").is_empty());
-    assert!(!s.all("#from-linear .logo-linear").is_empty());
-    let all = s.all(".mail-one").len();
-    s.press("#from-chat");
-    s.until("only messages", |s| (1..all).contains(&s.all(".mail-one").len()) && !s.all("#came-agents").is_empty());
-    assert_eq!(s.all(".rail-one.on").len(), 1);
+    let mut names = s.each(".rail-one");
+    let waits = s.window.nova.desk.needs_me();
+    assert_eq!(names.remove(0), format!("Needs you{waits}"));
+    assert_eq!(s.origins().len(), 5, "{names:?}");
+    assert_eq!(names[..4], ["Important", "Everything", "Sent", "Later"]);
+    assert_eq!(names[names.len() - 3..], ["Add source", "Memory", "Library"]);
+    assert_eq!((s.all(".rail-many").len(), s.all(".rail h3").len()), (1, 0), "one number and no head");
+    // One under the other, all as wide, and the lines have the rest of the page.
+    let all: Vec<_> = s.all(".rail-one").into_iter().map(|it| s.rect(it)).collect();
+    assert!(all.windows(2).all(|it| it[1][1] >= it[0][1] + it[0][3] && it[0][0] == it[1][0]), "{all:?}");
+    assert!(all.iter().all(|it| it[3] == 34.0), "{all:?}");
+    let (page, table) = (s.rect(s.one(".centre.inbox")), s.rect(s.one(".mail-table")));
+    assert_eq!(table[0] + table[2], page[0] + page[2]);
+    assert!(table[0] >= all[0][0] + all[0][2], "{table:?} {all:?}");
+    // They follow the width of the page without a jump, and the number keeps its place at the right.
+    let mut had = 0.0;
+    for wide in (1000..=1440).step_by(20) {
+        s.window.ui.set_viewport(wide as f32, 900.0, 1.0);
+        s.run(50.0);
+        let [page, rail, many] = [".centre.inbox", ".rail", ".rail-many"].map(|it| s.rect(s.one(it)));
+        let want = (158.0 + (page[2] - 728.0) * 42.0 / 372.0).clamp(158.0, 200.0);
+        assert!((rail[2] - want).abs() < 1.0 && rail[2] >= had, "{wide}: {rail:?} in {page:?}");
+        assert!((rail[0] + rail[2] - many[0] - many[2] - 16.0).abs() < 1.0, "{wide}: {many:?} in {rail:?}");
+        had = rail[2];
+    }
+    assert_eq!(had, 200.0);
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(100.0);
+    let many = s.all(".mail-one").len();
+    s.comes_from("Messages");
+    s.until("only messages", |s| (1..many).contains(&s.all(".mail-one").len()) && !s.all("#came-agents").is_empty());
+    assert_eq!(s.each(".rail-one.on"), ["Messages"]);
     s.press("#came-inbox");
-    s.until("all again", |s| s.all(".mail-one").len() == all);
-    // In a small window only their signs stand there.
-    s.window.ui.set_viewport(700.0, 700.0, 1.0);
+    s.until("all again", |s| s.all(".mail-one").len() == many);
+    // In a small window they stand beside each other over the lines, and the chosen one is in sight.
+    s.window.ui.set_viewport(480.0, 700.0, 1.0);
     s.run(300.0);
-    let named = s.all(".rail-name")[0];
-    assert_eq!((s.all(".centre .rail").len(), s.rect(named)[2]), (1, 0.0));
+    let tops: Vec<_> = s.all(".rail-one").into_iter().map(|it| s.rect(it)[1]).collect();
+    assert!(tops.iter().all(|it| *it == tops[0]), "one line: {tops:?}");
+    let finds = s.rect(s.one("#find-came"));
+    assert!(finds[1] >= tops[0] + 34.0, "{finds:?}");
+    plain(&mut s, Key::Char('7'));
+    s.run(600.0);
+    let [on, rail] = [".rail-one.on", ".rail"].map(|it| s.rect(s.one(it)));
+    assert!(on[0] >= rail[0] && on[0] + on[2] <= rail[0] + rail[2], "{on:?} in {rail:?}");
     presses(&mut s, ".mail-one");
     s.until("what is open", |s| s.all(".mail-in .mail-head").len() == 1);
     let [left, _, wide, _] = s.rect(s.one(".centre.inbox"));
     let [x, _, w, _] = s.rect(s.one(".mail-head"));
     assert!(x >= left && x + w <= left + wide + 0.5, "{x} {w}");
+}
+
+/// Of many places six stand there, and all of them with one press. One that is broken has a red sign and says why.
+#[test]
+fn six_places_stand_there_and_the_others_behind_one_line() {
+    let mut s = Screen::with(|data| {
+        letters(data, &[("Cleo", "Plums", true)]);
+        let mut it = Brain::open(&data.join("brain.db")).unwrap();
+        for n in 1..9 {
+            it.feed(&format!("m{n}"), Kind::Mail, &format!("m{n}@example.com"), "").unwrap();
+        }
+        it.looked("m1", crate::nova::now(), "It did not answer.").unwrap();
+    });
+    opens(&mut s);
+    s.until("the places", |s| s.origins().len() == 6);
+    assert_eq!(s.says("#more-sources"), "Show 3 more");
+    let wrong = s.all(".rail-one:has(.rail-wrong)");
+    assert_eq!(wrong.iter().map(|it| s.window.ui.text_content(*it)).collect::<Vec<_>>(), ["m1"]);
+    assert_eq!(s.window.ui.attr(wrong[0], "title").unwrap().text().unwrap(), "It did not answer.");
+    s.press("#more-sources");
+    s.run(100.0);
+    assert_eq!((s.origins().len(), s.all("#more-sources").len()), (9, 0));
+    s.comes_from("m8");
+    assert_eq!(s.each(".rail-one.on"), ["m8"]);
+    // Whatever shows stands there, also after one was elsewhere.
+    s.press("#usage");
+    s.run(100.0);
+    opens(&mut s);
+    s.run(300.0);
+    assert!(!s.all(".rail-one.on").is_empty(), "{:?}", s.each(".rail-one"));
+}
+
+/// The menu of the line says everything that would bring something in.
+#[test]
+fn a_source_is_added_where_the_others_stand() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 1);
+    s.press("#came-add");
+    s.run(300.0);
+    let all = s.each(".pop:not(.closing) .mi");
+    assert!(all.contains(&"A mailbox".into()) && all.contains(&"A folder of meetings".into()), "{all:?}");
+    assert!(all.contains(&"Linear".into()), "{all:?}");
+}
+
+/// A line says what is asked, in the letters of what calls, and never how somebody says hello. The subject stands behind it.
+#[test]
+fn a_line_says_what_is_asked_and_who_needs_one_stands_on_top_without_a_head() {
+    use stencil_ui::css::Property;
+    let mut s = Screen::with(|data| {
+        letters(data, &[("Bo", "Pears", true)]);
+        let mut it = Brain::open(&data.join("brain.db")).unwrap();
+        let now = crate::nova::now();
+        let one = |ext: &str, mine, ago: i64, text: &str| Came {
+            ext: ext.into(),
+            talk: "thursday".into(),
+            title: "Thursday".into(),
+            handle: "cleo@example.com".into(),
+            name: "Cleo".into(),
+            to: vec!["cleo@example.com".into()],
+            mine,
+            at: now - ago * 60_000,
+            text: text.into(),
+            ..Came::default()
+        };
+        let all = [
+            one("a", true, 90, "The room is free."),
+            one("b", false, 80, "Hello Ada,\n\nshe has it until noon. Can we move it to ten?\n\nCleo"),
+        ];
+        it.put("ada", &all, None, now).unwrap();
+    });
+    opens(&mut s);
+    s.until("both", |s| s.all(".mail-one").len() == 2);
+    assert_eq!(s.each(".mail-one .mail-title"), ["Can we move it to ten?", "Pears"]);
+    assert_eq!(s.each(".mail-one .mail-about")[0], "Thursday");
+    assert_eq!(s.each(".table-part h3"), ["Today"], "the place at the left says who needs one");
+    let title = s.all(".mail-title")[0];
+    let it = &s.window.ui.node(title).style().computed;
+    assert_eq!(Some(it.color(Property::Color)), it.var_color("--ask-words"));
+    plain(&mut s, Key::Char('1'));
+    s.until("only that one", |s| s.all(".mail-one").len() == 1);
+    assert!(s.each(".table-part h3").is_empty());
 }
 
 /// What was learned looks like no message, says who said it, and leads there.
@@ -227,12 +348,8 @@ fn what_was_learned_says_where_it_comes_from() {
     let mut s = Screen::with(|data| week(data, 12));
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() > 8);
-    // Between letters it looked like one of them. Its number stands at Memory.
-    assert!(
-        s.all(".mail-list .learned").is_empty() && s.says("#came-memory").contains('2'),
-        "{}",
-        s.says("#came-memory")
-    );
+    // Between letters it looked like one of them.
+    assert!(s.all(".mail-list .learned").is_empty());
     s.press("#came-memory");
     s.until("both", |s| s.all(".learned-all .learned").len() == 2);
     assert!(s.each(".learned-from").iter().all(|it| it.contains(", ")), "{:?}", s.each(".learned-from"));
@@ -363,11 +480,11 @@ fn all_of_the_inbox_begins_at_one_edge() {
             assert!((one - all).abs() < 1.0, "{wide}: {all}, {works} {row} {x}");
         }
         assert!(w < 300.0, "it is as wide as its words: {w}");
-        // The ways at the left stay where they are, whatever is chosen.
-        let was = s.rect(s.one(".inbox-four"));
-        s.press(".inbox-one:nth-child(4)");
+        // The search stays where it is, whatever is chosen.
+        let was = s.rect(s.one("#find-came"));
+        s.press("#way-everything");
         s.run(300.0);
-        assert_eq!(s.rect(s.one(".inbox-four")), was, "{wide}");
+        assert_eq!(s.rect(s.one("#find-came")), was, "{wide}");
     }
 }
 
@@ -379,10 +496,11 @@ fn sources_stand_there_from_the_second_one_on() {
     s.until("what came in is known", |s| s.window.nova.desk.came().stream().is_some());
     s.run(100.0);
     assert_eq!(s.window.nova.desk.came().feeds().len(), 1);
-    assert!(s.all("[id^=from-]").is_empty() && s.all("#came-add").len() == 1, "{}", s.says(".rail"));
+    assert!(s.origins().is_empty(), "{}", s.says(".rail"));
     let mut s = Screen::with(|data| week(data, 5));
     opens(&mut s);
-    s.until("all of them", |s| s.all("[id^=from-]").len() == 6);
+    s.until("the places", |s| !s.origins().is_empty());
+    assert_eq!(s.origins().len(), 5, "agents have said nothing yet");
 }
 
 /// To let agents read is one thing, and to send a part of it every day another: it has its own switch, off, with what goes
@@ -391,11 +509,11 @@ fn sources_stand_there_from_the_second_one_on() {
 fn what_goes_to_a_model_every_day_is_asked_by_itself() {
     let mut s = Screen::with(|data| week(data, 12));
     opens(&mut s);
-    s.until("the places", |s| !s.all("#from-chat").is_empty());
-    s.press("#from-ada");
+    s.until("the places", |s| !s.origins().is_empty());
+    s.comes_from("ada@example.com");
     s.until("nobody may read it", |s| !s.all("#came-agents").is_empty());
     assert!(s.all("#came-asks").is_empty(), "so nothing can go out");
-    s.press("#from-chat");
+    s.comes_from("Messages");
     s.until("agents may read it", |s| !s.all("#came-asks").is_empty());
     let on = |s: &Screen| s.window.nova.desk.came().feed("chat").is_some_and(|it| it.asks);
     assert!(!on(&s));
@@ -461,7 +579,7 @@ fn what_an_agent_did_here_is_taken_back_where_it_is_told() {
     s.until("it says who did what", |s| s.says(".came-sorted").contains("1 to done"));
     presses(&mut s, ".came-back-to");
     s.until("it is back, and nothing is told of it", |s| {
-        s.each(".mail-title").iter().any(|it| it.contains("Paper")) && s.all(".came-sorted").is_empty()
+        s.each(".mail-words").iter().any(|it| it.contains("Paper")) && s.all(".came-sorted").is_empty()
     });
     s.window.nova.act(|d| d.go(View::Thing(agent)));
     s.until("its line says so", |s| s.each(".work-line").iter().any(|it| it.contains("taken back")));
@@ -475,15 +593,15 @@ fn with_nothing_connected_the_inbox_is_what_agents_ask() {
     s.until("what one can connect", |s| !s.all(".mail-offer").is_empty());
     assert!(s.says(".mail-list").contains("Nothing came in yet."), "{}", s.says(".centre"));
     // It is the same table, with all its parts, before anything is in it.
-    let parts = |s: &Screen| (s.all(".table-head").len(), s.all(".inbox-one").len(), s.all(".mail-one").len());
-    assert_eq!(parts(&s), (1, 6, 0));
+    let parts = |s: &Screen| (s.all(".table-head").len(), s.all(".rail-one").len(), s.all(".mail-one").len());
+    assert_eq!(parts(&s), (1, 8, 0));
     // What an agent asks is a line of it, and nothing else changes.
     s.press("#new-tab");
     s.say("free Red, Green\nsay One");
     s.until("it asks", |s| !s.all(".question").is_empty());
     opens(&mut s);
     s.until("its line", |s| s.all(".mail-one.mail-waits").len() == 1);
-    assert_eq!((parts(&s).0, s.each(".table-part h3")), (1, vec!["Needs you".to_owned(), "Connect".into()]));
+    assert_eq!((parts(&s).0, s.each(".table-part h3")), (1, vec!["Connect".to_owned()]));
     // Something is there, so only the mail is offered, which is the most of it.
     assert_eq!(s.each(".mail-offer .mail-who"), ["Mail"]);
 }
@@ -512,8 +630,8 @@ fn pictures_of_the_mail_client() {
         }
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         plain(&mut s, Key::Escape);
-        for (at, name) in [("#from-chat", "messages"), ("#from-talks", "meeting")] {
-            s.press(at);
+        for (at, name) in [("Messages", "messages"), ("Meetings", "meeting")] {
+            s.comes_from(at);
             s.run(800.0);
             s.still(&format!("{name}-list"));
             presses(&mut s, ".mail-one");
@@ -624,21 +742,17 @@ fn the_number_at_needs_you_its_lines_and_their_signs_are_the_same() {
     letters_come(&mut s, post.path());
     s.press("#came-inbox");
     s.until("the letters", |s| s.all(".mail-list .mail-one").len() == 3);
-    let part = |s: &Screen| s.each(".inbox-one").into_iter().find(|it| it.starts_with("Needs you")).unwrap();
+    let part = |s: &Screen| s.each(".rail-one").into_iter().find(|it| it.starts_with("Needs you")).unwrap();
     let heads = |s: &Screen| s.each(".table-part h3");
     assert_eq!((&*part(&s), s.all(".mail-waits").len()), ("Needs you1", 1));
-    assert_eq!(heads(&s), ["Needs you", "Today"]);
-    assert!(s.all(".mail-one .needs").is_empty(), "the head says it for all of them");
-    let second = s.rect(s.all(".table-part")[1])[1];
+    assert_eq!(heads(&s), ["Today"]);
+    let second = s.rect(s.all(".table-part")[0])[1];
     let over = |s: &mut Screen, what: &str| s.all(what).into_iter().filter(|it| s.rect(*it)[1] < second).count();
     assert_eq!((over(&mut s, ".mail-one"), over(&mut s, ".mail-waits")), (1, 1));
     // Alone it is the same one.
     alt(&mut s, '1');
     s.until("only the question", |s| s.all(".mail-list .mail-one").len() == 1);
-    assert_eq!(
-        (&*part(&s), s.all(".mail-waits").len(), &heads(&s)[..]),
-        ("Needs you1", 1, &["Needs you".to_owned()][..])
-    );
+    assert_eq!((&*part(&s), s.all(".mail-waits").len(), heads(&s).len()), ("Needs you1", 1, 0));
 }
 
 /// Taken away in one window it is gone in both, also from in front.
@@ -651,14 +765,15 @@ fn a_source_that_was_taken_away_is_gone_in_every_window_and_the_list_shows_the_r
     let mut b = s.beside();
     opens(&mut b);
     for it in [&mut s, &mut b] {
-        it.until("its source", |s| !s.all("#from-mail").is_empty());
-        it.press("#from-mail");
-        it.until("in front", |s| !s.all("#from-mail.on").is_empty());
+        it.until("its source", |s| s.window.nova.desk.came().feed("mail").is_some());
+        let name = it.window.nova.desk.came().feed("mail").unwrap().name.clone();
+        it.comes_from(&name);
+        it.until("in front", |s| s.each(".rail-one.on") == [&*name]);
     }
     s.window.nova.act(|d| d.do_server(DoServer::Drop { id }));
     for it in [&mut s, &mut b] {
         it.until("it is gone, and all of the rest shows", |s| {
-            s.all("#from-mail").is_empty() && !s.all("#came-inbox.on").is_empty() && s.all(".mail-one").len() == 5
+            s.each(".rail-one.on") == ["Important"] && s.all(".mail-one").len() == 5
         });
         assert!(it.window.nova.desk.came().look.feed.is_none() && it.all(".came-about").is_empty());
     }
@@ -666,51 +781,29 @@ fn a_source_that_was_taken_away_is_gone_in_every_window_and_the_list_shows_the_r
     let mut s = s.again();
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() == 5);
-    assert!(s.all("#from-mail").is_empty(), "{}", s.says(".rail"));
+    assert!(s.window.nova.desk.came().feed("mail").is_none(), "{}", s.says(".rail"));
 }
 
-/// The tip "Agents" lay over the signs of the rows under it, though its name can be read. And "gmail.co" stood cut beside
-/// its number.
+/// Two mailboxes whose names begin alike stand there whole, another one by what stands before its sign.
 #[test]
-fn a_source_has_a_tip_only_where_its_name_is_cut_and_two_mailboxes_are_told_apart() {
-    let long = "a.name.that.goes.on.and.on.until.no.list.has.room@example.com";
+fn the_places_tell_two_mailboxes_apart_and_one_press_more_leads_out_again() {
     let mut s = Screen::with(|data| {
+        letters(data, &[("Cleo", "Plums", true)]);
         let mut it = Brain::open(&data.join("brain.db")).unwrap();
-        for (key, name) in [("a", "ada.byron1@example.com"), ("b", "bo.ek@example.com"), ("c", long)] {
-            it.feed(key, Kind::Mail, name, "").unwrap();
-        }
-        let now = crate::nova::now();
-        let one = |n: i64| Came {
-            ext: n.to_string(),
-            talk: n.to_string(),
-            title: format!("Letter {n}"),
-            handle: "x@example.com".into(),
-            at: now - n * 60_000,
-            text: "Plums".into(),
-            ..Came::default()
-        };
-        it.put("a", &(0..249).map(one).collect::<Vec<_>>(), None, now).unwrap();
+        it.feed("work", Kind::Mail, "ada@example.org", "").unwrap();
+        it.feed("shop", Kind::Mail, "shop@example.com", "").unwrap();
     });
     opens(&mut s);
-    s.until("its number", |s| s.says("#from-a .rail-many") == "249");
-    s.run(200.0);
-    let tip = |s: &Screen, id: &str| {
-        s.window.ui.attr(s.one(id), "title").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
-    };
-    for id in ["#from-agents", "#from-b", "#came-add"] {
-        assert_eq!(tip(&s, id), "", "{id} can be read");
+    s.until("the list", |s| s.all(".mail-one").len() == 1);
+    let mut all = s.origins();
+    all.sort();
+    assert_eq!(all, ["ada@example.com", "ada@example.org", "shop"]);
+    for name in ["ada@example.org", "shop"] {
+        s.comes_from(name);
+        assert_eq!(s.each(".rail-one.on"), [name]);
     }
-    assert_eq!((&*tip(&s, "#came-memory"), &*tip(&s, "#from-c")), ("What Nova knows", long));
-    // What tells it from others can be read whole, beside a number of three digits.
-    let own = s.all("#from-a .rail-name > span")[0];
-    let ([x, _, w, _], [left, _, wide, _]) = (s.rect(own), s.rect(s.one("#from-a .rail-name")));
-    assert!(x + w <= left + wide - 14.0, "{} ends at {} of {}", s.says("#from-a"), x + w, left + wide);
-    assert_eq!(s.says("#from-a .rail-name"), "ada.byron1@example.com");
-    // A sign that stands alone has its name there.
-    s.window.ui.set_viewport(860.0, 700.0, 1.0);
-    s.run(300.0);
-    s.until("the names", |s| tip(s, "#from-agents") == "Agents" && tip(s, "#from-b") == "bo.ek@example.com");
-    assert_eq!(s.rect(s.all(".rail-name")[0])[2], 0.0);
+    s.comes_from("shop");
+    assert_eq!(s.each(".rail-one.on"), ["Important"], "once more leads out of it");
 }
 
 /// What the phone draws, over the same desk.
@@ -762,7 +855,7 @@ fn the_tile_the_inbox_and_the_phone_say_the_same_number() {
     s.until("the tile", |s| s.says("#control .many") == "3");
     assert_eq!(phone(&s), "3");
     opens(&mut s);
-    let head = |s: &Screen| s.each(".inbox-one").into_iter().find(|it| it.starts_with("Needs you")).unwrap();
+    let head = |s: &Screen| s.each(".rail-one").into_iter().find(|it| it.starts_with("Needs you")).unwrap();
     s.until("the list", |s| s.all(".mail-one.mail-waits").len() == 3);
     assert_eq!((&*head(&s), &*s.says("#control .many"), &*phone(&s)), ("Needs you3", "3", "3"));
 
@@ -795,6 +888,237 @@ pub fn letters(data: &Path, all: &[(&str, &str, bool)]) {
     it.put("ada", &all.iter().enumerate().map(one).collect::<Vec<_>>(), None, now).unwrap();
 }
 
+/// What went out has a place of its own. Those that nobody answered stand first, the oldest on top, and in a conversation
+/// the person's own letters stand at the right. `NOVA_PICTURES=<folder>`.
+#[test]
+fn what_i_sent_stands_apart_and_first_what_nobody_answered() {
+    const HOURS: Ms = 3_600_000;
+    const DAYS: Ms = 24 * HOURS;
+    let mut s = Screen::with(|data| {
+        letters(data, &[("Cleo", "Pears", true)]);
+        let now = crate::nova::now();
+        let sent = |n: &str, to: &str, title: &str, ago: Ms, text: &str| Came {
+            ext: n.into(),
+            talk: title.into(),
+            title: title.into(),
+            mine: true,
+            seen: true,
+            to: vec![format!("{}@example.com", to.to_lowercase())],
+            at: now - ago,
+            text: text.into(),
+            ..Came::default()
+        };
+        let from = |n: &str, who: &str, title: &str, ago: Ms, text: &str| Came {
+            handle: format!("{}@example.com", who.to_lowercase()),
+            name: who.into(),
+            mine: false,
+            to: vec![],
+            ..sent(n, who, title, ago, text)
+        };
+        let all = [
+            from(
+                "a",
+                "Ada",
+                "Paper for the spring list",
+                6 * DAYS,
+                "Hello,\n\nthe mill has it again. Is 300 g right?\n\nAda",
+            ),
+            sent(
+                "b",
+                "Ada",
+                "Paper for the spring list",
+                5 * DAYS,
+                "Yes, 300 g.\n\nWhen does it come, and can the first sheets go to the printer on Thursday?",
+            ),
+            from("c", "Bo", "Labels", 4 * DAYS, "The green is darker now."),
+            sent("d", "Bo", "Labels", 3 * DAYS, "The third draft is the one. Please send the file to the printer."),
+            from("e", "Dan", "The lease", 5 * HOURS, "We can sign on Friday."),
+            sent("f", "Dan", "The lease", HOURS, "Friday it is, at ten."),
+            sent("g", "Elif", "Plums for the market", 2 * HOURS, "Thanks, twelve crates are enough."),
+        ];
+        Brain::open(&data.join("brain.db")).unwrap().put("ada", &all, None, now).unwrap();
+    });
+    opens(&mut s);
+    s.press("#way-everything");
+    s.until("what came", |s| s.each(".mail-one .mail-title") == ["Pears"]);
+    s.press("#way-sent");
+    s.until("what went", |s| s.all(".mail-one").len() == 4);
+    assert_eq!(s.each(".rail-one.on"), ["Sent"]);
+    assert_eq!(s.each(".table-part h3"), ["No answer yet", "Today"]);
+    assert_eq!(s.each(".mail-one .mail-who"), ["To Ada", "To Bo", "To Dan", "To elif@example.com"]);
+    assert!(s.all(".mail-dot, #clear-all, .mail-waits").is_empty());
+    // In the least window, and beside another pane where less is left, all of these places are in sight.
+    for wide in [crate::stood::LEAST.w, 360.0, 320.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(300.0);
+        for id in ["#way-needs-you", "#came-inbox", "#way-everything", "#way-sent", "#way-later"] {
+            let [x, _, w, _] = s.rect(s.one(id));
+            assert!(x >= 0.0 && w > 24.0 && x + w <= wide, "{id} at {wide}: {x} {w}");
+        }
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(300.0);
+    let first = s.all(".mail-one")[0];
+    s.press_with(first, PointerButton::Primary);
+    s.until("both ways", |s| s.all(".mail-word").len() + s.all(".mail-earlier").len() == 2);
+    s.run(500.0);
+    let page = s.rect(s.one(".mail-open"));
+    let own = s.rect(s.one(".mail-word.mine .mail-says"));
+    let theirs = s.rect(s.one(".mail-earlier:not(.mine) .mail-old"));
+    assert!(own[0] > theirs[0] + 20.0 && own[0] + own[2] < page[0] + page[2], "{own:?} {theirs:?} {page:?}");
+    s.press(".mail-earlier .mail-old");
+    s.run(600.0);
+    s.still_at("sent-both-ways", 1440.0, 900.0);
+    s.still_at("sent-both-ways-860", 860.0, 900.0);
+    plain(&mut s, Key::Escape);
+    s.press("#came-inbox");
+    s.until("back", |s| s.each(".mail-one .mail-title") == ["Pears"]);
+}
+
+/// A mailbox from before there was Sent. While it is sorted Sent says so, and what stands there already stays.
+#[test]
+fn sent_says_that_older_mail_is_still_being_sorted() {
+    let mut s = Screen::with(|data| {
+        letters(data, &[("Cleo", "Plums", true)]);
+        let file = data.join("brain.db");
+        let mut it = Brain::open(&file).unwrap();
+        let sent = Came {
+            ext: "s".into(),
+            talk: "s".into(),
+            title: "Proof".into(),
+            mine: true,
+            to: vec!["bo@example.com".into()],
+            at: crate::nova::now(),
+            text: "It is ready.".into(),
+            ..Came::default()
+        };
+        it.put("ada", &[sent], None, crate::nova::now()).unwrap();
+        // Something from before that never gets done, so that one can look at it.
+        rusqlite::Connection::open(&file)
+            .unwrap()
+            .execute_batch(
+                "UPDATE talks SET known = 0 WHERE title = 'Plums';
+                 CREATE TRIGGER waits BEFORE UPDATE ON talks WHEN old.known = 0 AND new.known = 1 BEGIN SELECT raise(FAIL, 'not yet'); END;",
+            )
+            .unwrap();
+    });
+    opens(&mut s);
+    s.press("#way-everything");
+    s.until("nothing is lost", |s| s.each(".mail-one .mail-title") == ["Plums"]);
+    assert!(s.all(".came-says").is_empty());
+    s.press("#way-sent");
+    s.until("what was sent", |s| s.each(".mail-one .mail-title") == ["Proof"]);
+    assert_eq!(s.each(".came-says"), ["Older mail is still being sorted."]);
+}
+
+/// With `NOVA_PICTURES=<folder>` it leaves each of them there, in night and dusk, at 860 and 1440.
+#[test]
+fn pictures_of_received_sent_and_no_answer_yet() {
+    const HOURS: Ms = 3_600_000;
+    const DAYS: Ms = 24 * HOURS;
+    let mut s = Screen::with(|data| {
+        week(data, 12);
+        let mut it = Brain::open(&data.join("brain.db")).unwrap();
+        let sent = |n: usize, who: &str, title: &str, ago: Ms, text: &str| Came {
+            ext: format!("sent {n}"),
+            talk: format!("sent {n}"),
+            title: title.into(),
+            mine: true,
+            seen: true,
+            to: vec![format!("{who}@example.com")],
+            at: crate::nova::now() - ago,
+            text: text.into(),
+            ..Came::default()
+        };
+        let all = [
+            sent(1, "ada", "Paper for the spring list", 5 * DAYS, "When does it come?"),
+            sent(2, "bo", "Labels", 3 * DAYS, "Please send the file to the printer."),
+            sent(3, "dan", "The lease", HOURS, "Friday it is, at ten."),
+            sent(4, "elif", "Plums for the market", 2 * HOURS, "Thanks, twelve crates are enough."),
+        ];
+        it.put("ada", &all, None, crate::nova::now()).unwrap();
+    });
+    opens(&mut s);
+    let mut takes = |s: &mut Screen, name: &str| {
+        for look in ["night", "dusk"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            for wide in [1440.0, 860.0] {
+                s.still_at(&format!("{name}-{look}-{wide}"), wide, 900.0);
+            }
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(300.0);
+    };
+    s.press("#way-everything");
+    s.until("what came", |s| s.all(".mail-one").len() > 3);
+    takes(&mut s, "received");
+    s.press("#way-sent");
+    s.until("what went", |s| s.each(".table-part h3").first().is_some_and(|it| it == "No answer yet"));
+    takes(&mut s, "no-answer-yet");
+    for _ in 0..2 {
+        plain(&mut s, Key::Char('e'));
+        s.run(300.0);
+    }
+    s.until("nobody owes an answer", |s| s.each(".table-part h3").first().is_some_and(|it| it != "No answer yet"));
+    takes(&mut s, "sent");
+}
+
+/// A long address does not fit at the left. Who points at it reads all of it, and which key leads there.
+#[test]
+fn a_source_with_a_long_address_says_all_of_it_to_who_points_at_it() {
+    const LONG: &str = "orders.and.questions.of.the.orchard@example.com";
+    let mut s = Screen::with(|data| {
+        letters(data, &[("Cleo", "Plums", true)]);
+        Brain::open(&data.join("brain.db")).unwrap().feed("long", Kind::Mail, LONG, "").unwrap();
+    });
+    opens(&mut s);
+    s.until("both", |s| s.all("[id^=\"from-\"]").len() == 2);
+    let line = s.one("#from-long");
+    let words = s.part(line, ".fades");
+    assert!(s.window.ui.scroll_size(words).w > s.window.ui.box_size(words).w, "it is cut there");
+    let says = s.window.ui.attr(line, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
+    assert!(says.starts_with(LONG), "{says}");
+}
+
+/// Five of the same sender are cleared unread with one press. The list says once what follows from that, the menu of the next
+/// letter why it stands where it does, and one press takes it back.
+#[test]
+fn the_list_says_what_it_learned_from_what_was_cleared_and_takes_it_back() {
+    let fair = |title: &'static str| ("Shoe fair", title, true);
+    let mut s = Screen::with(|data| {
+        let all = ["Boots", "Shoes", "Laces", "Soles", "Heels"].map(fair);
+        letters(data, &[&[("Cleo", "Plums", true)][..], &all].concat());
+    });
+    opens(&mut s);
+    s.until("two lines", |s| s.all(".mail-one").len() == 2);
+    assert!(s.all("[data-does=\"unlearns\"]").is_empty());
+    assert_eq!(s.says(".mail-row.here .mail-who"), "Shoe fair");
+    plain(&mut s, Key::Char('e'));
+    let says = "Shoe fair goes to Everything from now on. You cleared five unread.";
+    s.until("it says so", |s| s.all(".came-sorted").len() == 1 && s.says(".came-sorted").contains(says));
+    let last = s.rect(s.all(".mail-one")[0]);
+    let line = s.rect(s.one(".came-sorted"));
+    assert!(line[1] >= last[1] + last[3], "at the foot of the list: {line:?} {last:?}");
+    s.still("learned");
+    // What is said over the foot the first time is the longest that stands there.
+    for wide in [480.0, 860.0, 1440.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(600.0);
+        let words = s.one(".centre-picked .need-chose > span");
+        assert_eq!(s.window.ui.text_content(words), "Cleared here. They are still in your mailbox.");
+        let (all, room) = (s.window.ui.scroll_size(words).w, s.window.ui.box_size(words).w);
+        assert!(room > 0.0 && all <= room + 0.6, "{wide}: {all} in {room}");
+        s.still(&format!("cleared-{wide}"));
+    }
+    s.press("[data-does=\"unlearns\"]");
+    s.until("it is as before", |s| s.all(".came-sorted").is_empty());
+    let mut s = s.again();
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 1);
+    s.run(600.0);
+    assert!(s.all(".came-sorted").is_empty(), "and it stays so");
+}
+
 /// The broker of the picture stood there seven times.
 #[test]
 fn several_letters_of_one_sender_are_one_line_that_unfolds() {
@@ -806,7 +1130,6 @@ fn several_letters_of_one_sender_are_one_line_that_unfolds() {
     s.until("three lines", |s| s.all(".mail-one").len() == 3);
     assert_eq!(s.each(".mail-one .mail-title"), ["Wait", "Pears", "Plums"]);
     assert_eq!(s.says(".mail-same .mail-many"), "4");
-    plain(&mut s, Key::Char('j'));
     plain(&mut s, Key::Enter);
     s.until("each of them", |s| s.all(".mail-one").len() == 7);
     assert_eq!(s.each(".mail-deep .mail-title"), ["Wait", "Hold", "Sell", "Buy"]);
@@ -835,16 +1158,16 @@ fn what_a_letter_is_worth_is_put_right_where_it_stands() {
     s.choose("Only this one is not important");
     s.until("it went", |s| s.each(".mail-one .mail-title") == ["Plums"]);
     let every = |s: &Screen| {
-        let all = s.all(".inbox-one").into_iter();
+        let all = s.all(".rail-one").into_iter();
         all.map(|it| (s.window.ui.text_content(it), it)).find(|it| it.0.starts_with("Everything")).unwrap()
     };
     let (says, at) = every(&s);
-    assert_eq!(says, "Everything3");
+    assert_eq!(says, "Everything", "how many there are of all says nothing to anybody");
     s.press_with(at, PointerButton::Primary);
     s.until("all", |s| s.all(".mail-one").len() == 3);
     presses(&mut s, ".mail-row:has(.mail-one) [data-does=\"more\"]");
     s.choose("All from Shop is important");
-    s.press(".inbox-one:first-child");
+    s.press("#came-inbox");
     s.until("it is there now", |s| s.each(".mail-one .mail-title") == ["Half the price", "Plums"]);
 }
 
@@ -865,14 +1188,16 @@ fn each_thing_is_one_line_and_its_answers_come_in_it_and_move_nothing() {
     s.asks_first();
     some(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() > 8);
-    let columns = [".mail-who", ".mail-words", ".mail-source", ".mail-state", ".mail-since"];
-    let heads = [".of-from", ".of-about", ".of-source", ".of-state", ".of-when"];
+    let columns = [".mail-who", ".mail-words", ".mail-since"];
+    let heads = [".of-from", ".of-about", ".of-when"];
     for wide in [1440.0, 860.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.over_nothing();
         s.run(300.0);
         let all = s.all(".mail-one");
-        let high = if wide == 480.0 { 56.0 } else { 36.0 };
+        let high = if wide == 480.0 { 60.0 } else { 48.0 };
+        let page = s.rect(s.one(".inbox-page"));
+        assert!(all.iter().all(|it| s.rect(*it)[2] > page[2] - 40.0), "{wide}: a line has all of the page");
         for it in &all {
             let [x, _, w, h] = s.rect(*it);
             assert!(h == high && x >= 0.0 && x + w <= wide, "{wide}: {x} {w} {h}");
@@ -892,9 +1217,12 @@ fn each_thing_is_one_line_and_its_answers_come_in_it_and_move_nothing() {
         }
         // What an agent asks stands first, in the words that it has on its card and in a message.
         let row = s.all(".mail-row")[0];
-        assert_eq!(s.each(".mail-state")[0], "Asks to run");
         assert_eq!(s.each(".mail-title")[0], "May I run this?");
-        assert_eq!(s.each(".mail-row:first-child .mail-acts .act")[..3], ["Allow", "Send to agent", "Clear"]);
+        // Its colour says that it needs one. The answer has its words, and the signs beside it need none.
+        assert!(s.window.ui.query_all_in(row, ".mail-state").unwrap().is_empty());
+        let acts = s.window.ui.query_all_in(row, ".mail-acts .act").unwrap();
+        let acts: Vec<_> = acts.into_iter().map(|it| s.window.ui.text_content(it)).collect();
+        assert_eq!(acts, ["Allow", "Clear"], "the likely answer and Clear, and the rest is behind the dots");
         let parts = |s: &mut Screen| {
             columns.map(|it| {
                 let it = s.part(row, it);
@@ -906,8 +1234,15 @@ fn each_thing_is_one_line_and_its_answers_come_in_it_and_move_nothing() {
         s.run(200.0);
         assert_eq!(parts(&mut s), stood, "{wide}: something moved");
         if wide == 480.0 {
-            // They would lie where one presses the line.
-            assert_eq!(s.rect(s.all(".mail-acts")[0])[2], 0.0);
+            // Under the chosen one, and nowhere else: they would lie where one presses the line.
+            let acts = s.all(".mail-acts");
+            let (line, first) = (s.rect(all[0]), s.rect(acts[0]));
+            assert!(first[1] >= line[1] + line[3] && first[3] > 28.0, "{line:?} {first:?}");
+            assert!(acts[1..].iter().all(|it| s.rect(*it)[2] == 0.0));
+            for does in ["allow", "settle", "more"] {
+                let it = s.part(acts[0], &format!("[data-does=\"{does}\"]"));
+                assert!(s.rect(it)[2] >= 28.0, "{does}");
+            }
             continue;
         }
         let (acts, [x, y, w, h]) = (s.part(row, ".mail-acts"), s.rect(row));
@@ -947,12 +1282,11 @@ fn a_head_sorts_turns_and_is_pulled_and_all_of_it_stays() {
     s.until("turned", |s| who(s) == ["Cleo", "Bo", "ada"]);
     s.press(".of-about .table-sort");
     s.until("by what it is about", |s| s.each(".mail-one .mail-title") == ["Apples", "Pears", "Plums"]);
-    // The keys go as the lines stand.
-    plain(&mut s, Key::Char('j'));
+    // The keys go as the lines stand. The one that was first is chosen still, and stands last now.
+    assert_eq!(s.says(".mail-one.on .mail-title"), "Apples");
     plain(&mut s, Key::Char('j'));
     assert_eq!(s.says(".mail-one.on .mail-title"), "Pears");
-    s.press("#grouped-by");
-    s.choose("Group by person");
+    s.sifts(&["Group by", "person"]);
     s.until("each for itself", |s| heads(s) == ["Bo", "ada", "Cleo"]);
     let wide = |s: &mut Screen| s.rect(s.one(".of-from"))[2];
     let was = wide(&mut s);
@@ -1004,22 +1338,26 @@ fn the_answers_of_what_one_reads_and_the_button_for_more_stay_in_it() {
     }
 }
 
-/// "ada@" looked as if it had been cut off.
+/// With one mailbox the sign says it. With two the name of each stands small after who wrote, whole when both begin alike.
 #[test]
-fn a_mailbox_is_said_by_its_name_and_whole_when_two_begin_alike() {
-    let said = |more: &'static str| {
+fn the_name_of_a_mailbox_stands_in_the_line_only_when_there_are_two() {
+    let said = |more: Option<&'static str>| {
         let mut s = Screen::with(move |data| {
             letters(data, &[("Cleo", "Plums", true)]);
-            Brain::open(&data.join("brain.db")).unwrap().feed("more", Kind::Mail, more, "").unwrap();
+            let mut it = Brain::open(&data.join("brain.db")).unwrap();
+            it.feed("chat", Kind::Message, "Messages", "").unwrap();
+            more.into_iter().for_each(|more| it.feed("more", Kind::Mail, more, "").unwrap());
         });
         opens(&mut s);
         s.until("the list", |s| s.all(".mail-one").len() == 1);
-        let it = s.one(".mail-one .mail-source");
-        assert_eq!(s.window.ui.attr(it, "title").and_then(|it| it.text()).as_deref(), Some("ada@example.com"));
-        s.says(".mail-one .mail-source")
+        for it in s.all(".mail-one .mail-at") {
+            assert_eq!(s.window.ui.attr(it, "title").and_then(|it| it.text()).as_deref(), Some("ada@example.com"));
+        }
+        s.each(".mail-one .mail-at")
     };
-    assert_eq!(said("shop@example.com"), "ada");
-    assert_eq!(said("ada@example.org"), "ada@example.com");
+    assert!(said(None).is_empty());
+    assert_eq!(said(Some("shop@example.com")), ["ada"]);
+    assert_eq!(said(Some("ada@example.org")), ["ada@example.com"]);
 }
 
 /// Only as many come as one sees, but the first by name can be the oldest of all.
@@ -1033,10 +1371,514 @@ fn whoever_sorts_by_name_has_the_oldest_one_too() {
     s.until("the newest", |s| s.each(".mail-one .mail-who").first().is_some_and(|it| it == "Cleo 249"));
     assert!(s.window.nova.desk.came().many() < 250);
     // Not by day: what is some hours old can be of yesterday, which stands under today.
-    s.press("#grouped-by");
-    s.choose("Group by source");
+    s.sifts(&["Group by", "source"]);
     s.press(".of-from .table-sort");
     s.until("the oldest", |s| s.each(".mail-one .mail-who").first().is_some_and(|it| it == "Aaron"));
+}
+
+/// From the first moment on: the first line is chosen and says its keys, and every key does what it says. The numbers go
+/// through what one sees, and / leads into the field and Escape out of it.
+#[test]
+fn every_key_works_from_the_first_moment() {
+    let mut s = Screen::with(|data| {
+        letters(data, &[("Dan", "Quinces", false), ("Cleo", "Plums", true), ("Ada", "Pears", true)]);
+        Brain::open(&data.join("brain.db")).unwrap().feed("chat", Kind::Message, "Messages", "").unwrap();
+    });
+    opens(&mut s);
+    let titles = |s: &Screen| s.each(".mail-one .mail-title");
+    let on = |s: &Screen| s.says(".mail-row.here .mail-title");
+    s.until("the list", |s| titles(s) == ["Pears", "Plums"]);
+    s.run(100.0);
+    assert_eq!(
+        (on(&s), s.each(".mail-row.here .mail-ways kbd")),
+        ("Pears".into(), ["S", "E"].map(String::from).to_vec())
+    );
+    // One comes over it, and the keys stay where the person sees them.
+    let now = crate::nova::now();
+    let came = Came {
+        ext: "new".into(),
+        talk: "new".into(),
+        title: "Figs".into(),
+        handle: "bo@example.com".into(),
+        at: now,
+        text: "Now".into(),
+        important: Some(true),
+        ..Came::default()
+    };
+    Brain::open(&s.folder().join("brain.db")).unwrap().put("ada", &[came], None, now).unwrap();
+    s.window.nova.act(Desk::look_at_came);
+    s.until("one more", |s| titles(s) == ["Figs", "Pears", "Plums"]);
+    assert_eq!(on(&s), "Pears");
+    plain(&mut s, Key::Char('k'));
+    assert_eq!(on(&s), "Figs");
+    plain(&mut s, Key::Char('j'));
+    plain(&mut s, Key::Enter);
+    s.until("it is read", |s| s.says(".mail-head") == "Pears");
+    plain(&mut s, Key::Escape);
+    plain(&mut s, Key::Char('e'));
+    s.until("cleared", |s| titles(s) == ["Figs", "Plums"]);
+    assert_eq!(on(&s), "Plums");
+    let lit = |s: &Screen| s.each(".rail-one.on");
+    let keys = [
+        ('3', "Everything"),
+        ('1', "Needs you"),
+        ('4', "Sent"),
+        ('5', "Later"),
+        ('2', "Important"),
+        ('6', "ada"),
+        ('7', "Messages"),
+    ];
+    for (key, name) in keys {
+        plain(&mut s, Key::Char(key));
+        s.run(100.0);
+        assert_eq!(lit(&s), [name], "{key}");
+    }
+    plain(&mut s, Key::Char('9'));
+    assert_eq!(lit(&s), ["Messages"], "there is no ninth");
+    plain(&mut s, Key::Escape);
+    s.until("Escape leads back", |s| lit(s) == ["Important"] && titles(s) == ["Figs", "Plums"]);
+    plain(&mut s, Key::Char('/'));
+    s.run(100.0);
+    s.types("Plums 4");
+    let field = s.one("#find-came");
+    assert_eq!(s.window.ui.input_value(field), "Plums 4", "a number is a letter there");
+    s.instead("Plums");
+    s.until("found", |s| titles(s) == ["Plums"]);
+    plain(&mut s, Key::Escape);
+    s.until("all of it", |s| titles(s) == ["Figs", "Plums"]);
+    assert_eq!(s.window.ui.input_value(field), "");
+    s.press("#way-everything");
+    s.until("all three", |s| titles(s).len() == 3);
+    plain(&mut s, Key::Char('s'));
+    s.until("an agent has it", |s| s.log().contains(nova_model::FROM_INBOX));
+    s.until("the line says so", |s| s.each(".mail-state").iter().any(|it| it.contains("agent")));
+}
+
+/// The menu has what is asked for seldom, and a line without anything behind it is not in it.
+#[test]
+fn the_menu_has_only_what_there_is() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Ada", "Pears", true)]));
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 2);
+    let menu = |s: &mut Screen| {
+        s.press("#filter-by");
+        s.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
+        s.run(300.0);
+        let all = s.all(".pop:not(.closing) .mi");
+        let all: Vec<_> = all.into_iter().filter(|it| s.rect(*it)[3] > 0.0).collect();
+        let all: Vec<_> = all.into_iter().map(|it| s.window.ui.text_content(it)).collect();
+        plain(s, Key::Escape);
+        s.run(300.0);
+        all
+    };
+    let all = ["Done", "From", "When", "Unread2", "Group by", "Sort by"];
+    assert_eq!(menu(&mut s), all);
+    plain(&mut s, Key::Char('l'));
+    s.until("one is put off", |s| s.all(".mail-one").len() == 1);
+    assert_eq!(menu(&mut s)[0], "Done", "what waits for later has its place at the left");
+    s.press("#way-later");
+    s.until("only that one", |s| s.each(".mail-one .mail-title") == ["Pears"] && s.each(".rail-one.on") == ["Later"]);
+    plain(&mut s, Key::Escape);
+    s.until("the others", |s| s.each(".mail-one .mail-title") == ["Plums"] && s.each(".rail-one.on") == ["Important"]);
+    s.sifts(&["Sort by", "From"]);
+    assert_eq!(s.window.nova.desk.table().sorts.by, nova_desk::table::Column::From);
+}
+
+/// The sign that looks everywhere again is there for the pointer, and by itself when a look failed.
+#[test]
+fn a_look_that_failed_shows_how_to_look_again() {
+    let shown = |s: &mut Screen| {
+        let it = s.one("#came-now");
+        s.window.ui.node(it).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0) > 0.5
+    };
+    for (wrong, there) in [("", false), ("It did not answer.", true)] {
+        let mut s = Screen::with(move |data| {
+            letters(data, &[("Cleo", "Plums", true)]);
+            Brain::open(&data.join("brain.db")).unwrap().looked("ada", crate::nova::now(), wrong).unwrap();
+        });
+        opens(&mut s);
+        s.until("the list", |s| s.all(".mail-one").len() == 1);
+        s.over_nothing();
+        s.run(400.0);
+        assert_eq!(shown(&mut s), there, "{wrong}");
+        let line = s.one(".mail-find");
+        s.over(line);
+        s.run(400.0);
+        assert!(shown(&mut s));
+        s.press("#came-now");
+        s.run(100.0);
+    }
+}
+
+/// Memory and Library open in the place of the lines, with the ways in sight, and every way to the Inbox leads back.
+#[test]
+fn memory_and_library_open_beside_the_ways_and_lead_back() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    opens(&mut s);
+    let lit = |s: &Screen| s.each(".rail-one.on");
+    let back: [fn(&mut Screen); 3] = [
+        |s| s.press("#came-inbox"),
+        |s| plain(s, Key::Escape),
+        |s| s.key(Key::Char('0'), Modifiers { primary: true, ..Modifiers::default() }),
+    ];
+    for goes in back {
+        s.press("#came-library");
+        s.until("the library", |s| !s.all(".library").is_empty());
+        assert_eq!((lit(&s), s.all("#find-came").len()), (vec!["Library".to_owned()], 0));
+        s.press("#came-memory");
+        s.until("what Nova knows", |s| !s.all(".nova-about").is_empty());
+        assert_eq!((lit(&s), s.all("#find-came").len()), (vec!["Memory".to_owned()], 0));
+        goes(&mut s);
+        s.until("the Inbox", |s| s.all(".mail-one").len() == 1);
+        assert_eq!(lit(&s), ["Important"]);
+    }
+    assert!(s.all("#memory, #library").is_empty(), "each stands in one place");
+}
+
+/// At rest a line has its time and nothing else, and what one points at has two buttons and the dots in that place.
+#[test]
+fn a_line_has_two_buttons_in_the_place_of_its_time() {
+    use stencil_ui::css::Property;
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Apples", true)]));
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 2);
+    s.over_nothing();
+    s.run(400.0);
+    let rows = s.all(".mail-row:has(.mail-one)");
+    let shown = |s: &Screen, row| {
+        let it = s.part(row, ".mail-acts");
+        s.window.ui.node(it).style().computed.number(Property::Opacity).unwrap_or(1.0)
+    };
+    assert_eq!((shown(&s, rows[0]), shown(&s, rows[1])), (1.0, 0.0), "only where the keys are");
+    s.over(rows[1]);
+    s.run(400.0);
+    assert_eq!(shown(&s, rows[1]), 1.0);
+    let [acts, time] = [".mail-acts", ".mail-since"].map(|it| s.part(rows[1], it)).map(|it| s.rect(it));
+    assert!(acts[0] < time[0] && acts[0] + acts[2] >= time[0] + time[2], "{acts:?} {time:?}");
+    for row in rows {
+        let all = s.window.ui.query_all_in(row, ".mail-acts button").unwrap();
+        let says = |it| s.window.ui.attr(it, "title").and_then(|it| it.text().map(|it| it.into_owned()));
+        assert_eq!(all.into_iter().filter_map(says).collect::<Vec<_>>(), ["Send to agent, S", "Clear, E", "More"]);
+    }
+}
+
+/// The thumb of the list lies on no line, and the ring of the keyboard is around all of the chosen line, also where its
+/// signs stand under it.
+#[test]
+fn nothing_lies_on_the_lines_and_the_ring_is_around_all_of_one() {
+    use stencil_ui::css::Property;
+    let mut s = Screen::with(|data| week(data, 60));
+    opens(&mut s);
+    s.press("#way-everything");
+    s.until("the list", |s| s.all(".mail-one").len() > 12);
+    for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 700.0)] {
+        s.window.ui.set_viewport(wide, high, 2.0);
+        s.run(600.0);
+        let list = s.rect(s.one(".mail-list"));
+        for it in s.all(".mail-one") {
+            let it = s.rect(it);
+            assert!(it[0] + it[2] <= list[0] + list[2] - 8.0, "{wide}: the thumb is 6 wide, 2 from the edge");
+        }
+    }
+    plain(&mut s, Key::Char('j'));
+    s.run(300.0);
+    let line = s.one(".mail-one.on");
+    s.window.ui.focus(line);
+    s.run(100.0);
+    let ring = |s: &Screen, it| s.window.ui.node(it).style().computed.px(Property::OutlineWidth, 0.0);
+    let row = s.one(".mail-row.here");
+    assert!(ring(&s, row) >= 2.0 && ring(&s, line) == 0.0, "{} {}", ring(&s, row), ring(&s, line));
+    let (all, signs) = (s.rect(row), s.rect(s.part(row, ".mail-ways")));
+    assert!(signs[1] + signs[3] <= all[1] + all[3], "{all:?} {signs:?}");
+}
+
+/// The keys are for the line that one saw under them. When that is done elsewhere they are for none until one goes on.
+#[test]
+fn a_line_that_goes_elsewhere_leaves_the_keys_nowhere() {
+    let mut s =
+        Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Apples", true), ("Dan", "Pears", true)]));
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 3);
+    let first = |s: &Screen| s.window.nova.see::<Mine>().0.borrow().here();
+    let mut elsewhere = |s: &mut Screen, left: usize| {
+        let Some(table::Is::Talk(id)) = first(s) else { panic!("{:?}", first(s)) };
+        s.window.nova.act(|d| d.do_talks(vec![id], DoTalk::Done, "Cleared"));
+        s.until("it is gone", |s| s.all(".mail-one").len() == left);
+        assert_eq!(first(s), None, "{}", s.says(".mail-list"));
+        plain(s, Key::Char('e'));
+        s.run(300.0);
+        assert_eq!(s.all(".mail-one").len(), left, "nobody chose the next one");
+        plain(s, Key::Char('j'));
+    };
+    // Once the first, that nobody chose, and once one that the keys went to.
+    elsewhere(&mut s, 2);
+    elsewhere(&mut s, 1);
+    plain(&mut s, Key::Char('e'));
+    s.until("the last one", |s| s.all(".mail-one").is_empty());
+}
+
+/// Who clears one line after the other has the next one under the keys at once, also from the last question to the letters.
+#[test]
+fn clearing_goes_on_to_the_next_line_by_itself() {
+    let mut s =
+        Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Apples", true), ("Dan", "Pears", true)]));
+    s.press("#new-tab");
+    s.say("free Red, Green\nsay Which paint?");
+    s.until("it asks", |s| !s.all(".question").is_empty());
+    opens(&mut s);
+    s.until("the question and the letters", |s| s.all(".mail-one").len() == 4);
+    s.run(400.0);
+    let mut stood = s.each(".mail-one .mail-title");
+    while !stood.is_empty() {
+        assert_eq!(s.says(".mail-row.here .mail-title"), stood[0]);
+        // Right after the key, and not when the engine has said that it is done.
+        s.key(Key::Char('e'), Modifiers::default());
+        s.frame();
+        stood.remove(0);
+        if let Some(next) = stood.first() {
+            assert_eq!(&s.says(".mail-row.here .mail-title"), next);
+        }
+        s.until("it is gone", |s| s.each(".mail-one .mail-title") == stood);
+    }
+}
+
+/// A question that is taken back has the keys again, though its answer is long on its way, and no letter gets them.
+#[test]
+fn an_answer_that_is_taken_back_brings_the_keys_back_to_its_question() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    for words in ["free Red, Green\nsay Which paint?", "free Oak, Pine\nsay Which wood?"] {
+        s.press("#new-tab");
+        s.say(words);
+        s.until("it asks", |s| !s.all(".question").is_empty());
+    }
+    opens(&mut s);
+    s.until("both, and the letter", |s| s.all(".mail-one").len() == 3);
+    s.run(400.0);
+    // Both ask it in the same words.
+    let who = s.says(".mail-row.here .mail-who");
+    rests_and_presses(&mut s, ".mail-row.here .mail-acts > .act");
+    s.until("it is answered", |s| !s.each(".mail-who").contains(&who));
+    plain(&mut s, Key::Char('z'));
+    s.until("it asks again", |s| {
+        let here = s.window.nova.see::<Mine>().0.borrow().here();
+        let back = s.each(".mail-who").contains(&who);
+        assert!(back || here.is_none(), "the keys are for nothing so long: {here:?}");
+        back
+    });
+    s.run(400.0);
+    assert_eq!(s.says(".mail-row.here .mail-who"), who);
+    // Nobody answers what came under the keys less than a blink ago, and that goes by the clock at the wall.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    plain(&mut s, Key::Char('l'));
+    s.until("it is put off", |s| !s.each(".mail-who").contains(&who));
+    assert_eq!(s.all(".mail-one").len(), 2, "{}", s.says(".mail-list"));
+}
+
+/// Several places at once can be chosen as before, also after a restart, and one place alone takes their place.
+#[test]
+fn several_sources_show_together_and_one_alone_ends_that() {
+    let mut s = Screen::with(|data| week(data, 14));
+    opens(&mut s);
+    s.press("#way-everything");
+    s.until("the list", |s| s.all(".mail-one").len() > 5);
+    let places = |s: &Screen| s.window.nova.desk.table().sift.feeds.len();
+    s.sifts(&["Source", "Messages"]);
+    s.until("one", |s| places(s) == 1);
+    s.sifts(&["Source", "Linear"]);
+    s.until("two", |s| places(s) == 2 && s.each(".sift").len() == 2);
+    s.until("letters of both", |s| s.all(".mail-one").len() > 1);
+    let mut s = s.again();
+    opens(&mut s);
+    s.until("they stay", |s| places(s) == 2 && s.each(".sift").len() == 2);
+    s.comes_from("Linear");
+    s.until("only that one", |s| {
+        places(s) == 0 && s.each(".rail-one.on") == ["Linear"] && !s.all(".mail-one").is_empty()
+    });
+}
+
+/// Every way to the Inbox leads there, also from Memory, and `/` leads to a search that one sees.
+#[test]
+fn find_leads_out_of_memory_and_slash_to_a_search_in_sight() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    opens(&mut s);
+    s.press("#came-memory");
+    s.run(300.0);
+    assert!(s.all("#find-came").is_empty());
+    s.press("#find");
+    s.types("Inbox");
+    s.run(300.0);
+    s.key(Key::Enter, Modifiers::default());
+    s.until("the Inbox", |s| s.all(".mail-one").len() == 1);
+    s.window.ui.set_viewport(860.0, 700.0, 1.0);
+    s.run(300.0);
+    presses(&mut s, ".mail-one");
+    s.until("what is open", |s| !s.all(".mail-in").is_empty());
+    s.run(400.0);
+    plain(&mut s, Key::Char('/'));
+    s.run(400.0);
+    let field = s.one("#find-came");
+    assert_eq!(s.window.ui.focused(), Some(field));
+    assert!(s.rect(field)[2] > 100.0, "{:?}", s.rect(field));
+}
+
+/// What is new has a dot in the colour of the words, for green is what is done, and the pointer hears what it says.
+#[test]
+fn the_dot_of_what_is_new_is_not_green() {
+    use stencil_ui::css::Property;
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", false)]));
+    opens(&mut s);
+    s.press("#way-everything");
+    s.until("the letter", |s| s.all(".mail-one").len() == 1);
+    let [dot, who] = [".mail-dot", ".mail-who"].map(|it| s.one(it));
+    let color = |it, what| s.window.ui.node(it).style().computed.color(what);
+    assert_eq!(color(dot, Property::BackgroundColor), color(who, Property::Color));
+    assert_eq!(s.window.ui.attr(dot, "title").unwrap().text().unwrap(), "New");
+}
+
+/// The plug has what the Inbox can have beside the services.
+#[test]
+fn a_folder_of_meetings_is_added_at_the_plug() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 1);
+    s.press("#connections");
+    s.run(300.0);
+    assert_eq!(s.says("#add-meetings"), "Meetings");
+    assert_eq!(s.all("#add-messages").len(), usize::from(cfg!(target_os = "macos")));
+    #[cfg(target_os = "macos")]
+    {
+        s.press("#add-messages");
+        s.until("they are a source", |s| s.window.nova.desk.came().feed("messages").is_some());
+    }
+}
+
+/// Thousands of letters of two weeks, from six places. Made up.
+fn full(folder: &Path) {
+    let mut it = Brain::open(&folder.join("brain.db")).unwrap();
+    let now = crate::nova::now();
+    let first = "Ada Bo Cleo Dan Elif Finn Greta Hugo Ines Jonas Kaya Lars Mira Nils Olga Pavel";
+    let last = "Byron Ek Marsh Oduya Kaplan Moss Lind Varga Prado Weiss Tran Holm";
+    let (first, last): (Vec<_>, Vec<_>) = (first.split(' ').collect(), last.split(' ').collect());
+    let asks = [
+        ("Paper for the spring list", "Is 300 g right? We print on Thursday."),
+        ("The lease", "Can you sign it before Friday?"),
+        ("Tasting on Saturday", "Do you want the long table again?"),
+        ("Checkout is slow on phones", "Should this go into the next release?"),
+        ("Plums", "The first ones are ripe. When do you want them?"),
+        ("Offer for the new press", "Shall I hold the price until Monday?"),
+        ("Your talk in Lisbon", "Which day suits you?"),
+    ];
+    let mails = [
+        ("Invoice 2041", "Your invoice for December is attached."),
+        ("Photos from the harvest", "The best forty are in the folder."),
+        ("Minutes of Tuesday", "Three points are open, the rest is agreed."),
+        ("Delivery on the way", "It comes on Wednesday between nine and noon."),
+        ("Labels, third draft", "The green is darker now, and the year is larger."),
+        ("What is new in the orchard", "Pears, quinces and a new press."),
+        ("Opening hours in January", "We are closed until the sixth."),
+        ("Thank you", "The box arrived, and everybody was glad."),
+    ];
+    let work = [
+        ("Search finds nothing after a restart", "It happens with an empty list."),
+        ("Till on one page", "The till is ready. We open on Monday."),
+        ("Refunds twice as fast", "Ready for review."),
+        ("Export leaves out the last line", "Only with more than a thousand lines."),
+    ];
+    let places = [
+        ("ada", Kind::Mail, "ada@example.com", 1_180, &mails[..]),
+        ("shop", Kind::Mail, "shop@example.com", 640, &mails[..]),
+        ("chat", Kind::Message, "Messages", 210, &mails[6..]),
+        ("slack", Kind::Service, "Slack", 164, &work[..]),
+        ("linear", Kind::Service, "Linear", 88, &work[..]),
+        ("talks", Kind::Meeting, "Meetings", 19, &work[1..3]),
+    ];
+    for (p, (key, kind, name, many, about)) in places.into_iter().enumerate() {
+        it.feed(key, kind, name, "").unwrap();
+        it.looked(key, now, "").unwrap();
+        let all: Vec<_> = (0..many)
+            .map(|n| {
+                let who = n * 7 + p * 5;
+                let asked = (n == 0).then(|| asks[p]).or((n == 1 && p == 0).then(|| asks[6]));
+                let (title, text) = asked.unwrap_or(about[(n * 5 + n / 9 + p) % about.len()]);
+                Came {
+                    ext: format!("{key}-{n}"),
+                    talk: format!("{key}-{n}"),
+                    title: title.into(),
+                    handle: format!("{who}@example.com"),
+                    name: format!("{} {}", first[who % first.len()], last[(who / 3 + n) % last.len()]),
+                    at: now - (n as i64 * 13 * DAY / many as i64) - (p as i64 * 11 + 2) * 60_000,
+                    text: text.into(),
+                    seen: n > 9 && n % 4 != 0,
+                    bulk: n > 2 && n % 3 != 0,
+                    asks: Some(asked.is_some()),
+                    ..Came::default()
+                }
+            })
+            .collect();
+        it.put(key, &all, None, now).unwrap();
+    }
+}
+
+/// Thousands of letters, two computers, every look: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_full_inbox() {
+    let mut s = Screen::with(full);
+    for words in ["called Refund rules\nsay Done", "called Move the shop\nsay Counting\nwait"] {
+        s.press("#new-tab");
+        s.say(words);
+        s.run(800.0);
+    }
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() > 8);
+    let mut far = Beside::new(&mut s, "Studio", FAR);
+    let slack = Feed { key: "slack".into(), kind: Kind::Service, name: "Slack".into(), on: true, ..Feed::default() };
+    far.stream.feeds[0].name = "ada@example.com".into();
+    far.stream.feeds.push(slack);
+    far.stream.now = crate::nova::now();
+    let rests = |s: &mut Screen| {
+        far.answers(s);
+        s.run(1_200.0);
+    };
+    rests(&mut s);
+    s.over_nothing();
+    for look in ["night", "ultra", "black"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for (wide, high) in [(1440.0, 900.0), (860.0, 800.0), (480.0, 900.0)] {
+            s.still_at(&format!("full-{look}-{wide}"), wide, high);
+        }
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.run(300.0);
+    for (menu, name) in [("#filter-by", "menu"), ("#came-add", "sources")] {
+        s.press(menu);
+        s.run(600.0);
+        s.still(&format!("full-{name}"));
+        plain(&mut s, Key::Escape);
+        s.run(300.0);
+    }
+    let list = s.one(".mail-list");
+    s.window.ui.scroll_to(list, 0.0, 420.0, stencil_ui::ScrollBehavior::Auto);
+    s.run(400.0);
+    s.still("full-scrolled");
+    plain(&mut s, Key::Escape);
+    s.run(300.0);
+    s.sifts(&["From", "Ada"]);
+    rests(&mut s);
+    s.still_at("full-filtered-1440", 1440.0, 900.0);
+    s.still_at("full-filtered-480", 480.0, 900.0);
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    plain(&mut s, Key::Escape);
+    s.comes_from("shop");
+    rests(&mut s);
+    s.still("full-one-source");
+    for (sign, name) in
+        [("#came-memory", "memory"), ("#came-library", "library"), ("#settings", "settings"), ("#connections", "plug")]
+    {
+        s.press(sign);
+        s.run(900.0);
+        s.still(&format!("full-{name}"));
+    }
 }
 
 /// Several are chosen by key or with the box, told one thing, and one press takes it back.
@@ -1055,7 +1897,6 @@ fn several_are_done_put_away_or_not_important_at_once_with_one_way_back() {
         s.press("#way-everything");
         s.press("#came-inbox");
         s.until("all four", |s| who(s).len() == 4);
-        plain(&mut s, Key::Char('j'));
         s.key(Key::Down, Modifiers { shift: true, ..Modifiers::default() });
         s.run(100.0);
         assert_eq!((s.all(".mail-taken").len(), &*s.says(".centre-picked .digits")), (2, "2 chosen"));
@@ -1155,7 +1996,7 @@ fn of_ten_thousand_only_those_in_sight_are_built() {
     let list = s.one(".mail-list");
     let mut took: Vec<f64> = vec![];
     for n in 1..=120 {
-        s.window.ui.scroll_to(list, 0.0, n as f32 * 700.0, stencil_ui::ScrollBehavior::Auto);
+        s.window.ui.scroll_to(list, 0.0, n as f32 * 940.0, stencil_ui::ScrollBehavior::Auto);
         let since = std::time::Instant::now();
         s.frame();
         took.push(since.elapsed().as_secs_f64() * 1_000.0);
@@ -1217,8 +2058,8 @@ fn a_talk_in_slack_has_its_own_sign_and_reads_as_a_talk() {
     });
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() == 7);
-    assert!(!s.all("#from-slack .slack-a").is_empty() && s.all("#from-slack .messages-a").is_empty());
-    s.press("#from-slack");
+    assert!(!s.all(".mail-one .slack-a").is_empty());
+    s.comes_from("Slack");
     s.until("only Slack", |s| s.all(".mail-one").len() == 2);
     let all: Vec<_> = s.all(".mail-one").into_iter().map(|it| s.window.ui.text_content(it)).collect();
     assert!(all[0].matches("Grace Hopper").count() == 1 && all[0].contains("two sheets"), "their name once: {all:?}");
@@ -1234,8 +2075,8 @@ fn a_talk_in_slack_has_its_own_sign_and_reads_as_a_talk() {
 fn agents_read_slack_from_the_start_and_one_switch_ends_that() {
     let mut s = Screen::with(slack);
     opens(&mut s);
-    s.until("the place", |s| !s.all("#from-slack").is_empty());
-    s.press("#from-slack");
+    s.until("the place", |s| !s.origins().is_empty());
+    s.comes_from("Slack");
     // Its two lines stood there before the press, too.
     s.until("what one can do with it", |s| s.all("[data-does=\"take-away\"]").len() == 1);
     assert!(s.all("#came-agents").is_empty() && s.all(".mail-one").len() == 2, "Slack is not connected");
@@ -1269,7 +2110,7 @@ fn pictures_of_slack() {
     s.until("the list", |s| s.all(".mail-one").len() > 8);
     s.run(1_200.0);
     s.still_at("slack-table", 1440.0, 900.0);
-    s.press("#from-slack");
+    s.comes_from("Slack");
     s.until("only Slack", |s| s.all(".mail-one").len() == 2);
     for (n, name) in ["alone", "thread"].iter().enumerate() {
         let one = s.all(".mail-one")[n];
@@ -1288,7 +2129,7 @@ fn pictures_of_slack() {
     s.still_at("slack-found", 1440.0, 900.0);
     s.window.nova.act(|d| d.add_server("http://127.0.0.1:9/slack/api", true));
     opens(&mut s);
-    s.press("#from-slack");
+    s.comes_from("Slack");
     s.until("its switch", |s| !s.all("#came-agents").is_empty());
     s.run(1_200.0);
     s.still_at("slack-source", 1440.0, 900.0);
@@ -1309,7 +2150,7 @@ fn pictures_of_the_table() {
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() > 8);
     s.run(1_200.0);
-    for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
+    for (ground, name) in [("night", "night"), ("black", "black")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 900.0)] {
             s.still_at(&format!("table-{name}-{wide}"), wide, high);
@@ -1463,7 +2304,7 @@ fn film_of_a_line_that_opens() {
 }
 
 fn both_looks(s: &mut Screen, name: &str, sizes: &[(f32, f32)]) {
-    for (ground, look) in [("ultra", "ultra"), ("night", "night")] {
+    for (ground, look) in [("black", "black"), ("night", "night")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         s.shots(&format!("{name}-{look}"), sizes, 400.0);
     }
@@ -1475,10 +2316,19 @@ fn both_looks(s: &mut Screen, name: &str, sizes: &[(f32, f32)]) {
 fn the_person_chooses_who_reads_and_says_yes_before_the_first_letter_goes() {
     let mut s = Screen::with(|data| letters(data, &[("Cleo", "The rent", false), ("Dora", "This week", false)]));
     opens(&mut s);
-    s.until("the one place for it", |s| s.says("#came-reader").contains("Sorted by rules"));
-    assert!(s.all("#came-reader-off").is_empty());
+    s.press("#way-everything");
+    s.until("the letters", |s| !s.all(".mail-one").is_empty());
+    assert!(!s.text().contains("Sorted by"), "it is set once, so it is among the settings");
+    s.press("#settings");
+    s.until("the one place for it", |s| s.says("#came-reader") == "Rules");
     let read = |s: &Screen| s.log().contains("read with");
-    s.press("#came-reader");
+    let reader = |s: &mut Screen| {
+        let it = s.one("#came-reader");
+        s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
+        s.run(300.0);
+        s.press("#came-reader");
+    };
+    reader(&mut s);
     s.until("the choices", |s| s.text().contains("No model, only rules"));
     // The first model of the agent that is there.
     let (name, _) = s.window.nova.desk.readers()[0].1[0].clone();
@@ -1491,13 +2341,18 @@ fn the_person_chooses_who_reads_and_says_yes_before_the_first_letter_goes() {
     assert!(!read(&s) && s.window.nova.desk.reader().is_none(), "nothing went before the yes");
     s.choose(&format!("Let {name} read them"));
     s.until("it reads", read);
-    s.until("the place says so", |s| s.says("#came-reader").contains(&format!("Sorted by {name}")));
+    s.until("the place says so", |s| s.says("#came-reader") == name);
     assert_eq!(s.window.nova.desk.waiting().count(), 0, "nothing turns blue by it");
     both_looks(&mut s, "came-reader", &[(1440.0, 900.0), (860.0, 900.0), (480.0, 900.0)]);
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(200.0);
-    s.press("#came-reader-off");
-    s.until("off", |s| s.window.nova.desk.reader().is_none() && s.says("#came-reader").contains("rules"));
+    // Also before one has looked into the Inbox.
+    let mut s = s.again();
+    s.press("#settings");
+    s.until("it is known", |s| s.all("#came-reader").len() == 1 && s.says("#came-reader") == name);
+    reader(&mut s);
+    s.choose("No model, only rules");
+    s.until("off", |s| s.window.nova.desk.reader().is_none() && s.says("#came-reader") == "Rules");
 }
 
 /// What another computer of the person has, and nobody at the end of its road but the test.
@@ -1527,6 +2382,7 @@ impl Beside {
             at: now - ago,
             many: 1,
             waits: *waits,
+            asks: if *waits { (*line).into() } else { String::new() },
             worth: true,
             ..Talk::default()
         });
@@ -1552,7 +2408,14 @@ impl Beside {
 
     /// It answers whatever it was asked for so far.
     fn answers(&self, s: &mut Screen) {
-        let got = nova_model::Got::Inbox(nova_model::brain::GotBrain::Stream(self.stream.clone()));
+        // Of the one source that shows alone, as an engine does.
+        let mut stream = self.stream.clone();
+        if let Some(only) = s.window.nova.desk.came().look.feed.as_deref() {
+            let name = s.window.nova.desk.came().feed(only).map(|it| it.name.clone());
+            let own = stream.feeds.iter().find(|it| Some(&it.name) == name.as_ref()).map(|it| it.key.clone());
+            stream.talks.retain(|it| Some(&it.feed) == own.as_ref());
+        }
+        let got = nova_model::Got::Inbox(nova_model::brain::GotBrain::Stream(stream));
         s.window.nova.act(|d| {
             d.look_at_came();
             (1..2_000).for_each(|id| d.hear("other", nova_model::Down::Got { id, got: Ok(got.clone()) }));
@@ -1585,7 +2448,8 @@ fn the_letters_of_two_computers_are_one_list_and_one_that_is_away_is_marked_and_
     assert_eq!(s.window.nova.desk.needs_me(), needs + 1);
     s.until("the letter from there", |s| s.says(".mail-lines").contains("Keys for the shed"));
     assert!(s.says(".mail-lines").contains("Paper for the spring list"), "{}", s.says(".mail-lines"));
-    assert!(s.says(".rail").contains("cleo") && s.all(".mail-on").is_empty(), "{}", s.says(".rail"));
+    let all = s.origins();
+    assert!(all.iter().any(|it| it.contains("cleo")) && s.all(".mail-on").is_empty(), "{all:?}");
     let one = format!("#came-{}", nova_desk::came::Id { on: far.on, n: 1 });
     s.press(&one);
     s.run(100.0);
@@ -1636,7 +2500,8 @@ fn the_same_letter_from_both_computers_is_one_line() {
     twice(&mut s);
     let lines = s.says(".mail-lines");
     assert_eq!((lines.matches("Till on one page").count(), lines.matches("Only there").count()), (1, 1), "{lines}");
-    assert_eq!(s.says(".rail").matches("ada").count(), 1, "{}", s.says(".rail"));
+    let all = s.origins();
+    assert_eq!(all.iter().filter(|it| it.contains("ada")).count(), 1, "{all:?}");
     Beside::goes(&mut s);
     assert_eq!(s.says(".mail-lines").matches("Till on one page").count(), 1);
     assert_eq!(s.all(".mail-on").len(), 1, "only what no other computer has is marked");
@@ -1775,9 +2640,10 @@ fn every_line_goes_to_an_agent_or_off_the_page_with_one_press() {
     for row in &rows {
         let does = |what: &str| s.window.ui.query_all_in(*row, &format!("[data-does=\"{what}\"]")).unwrap().len();
         let says = s.window.ui.text_content(*row);
-        assert_eq!([does("agent"), does("settle"), does("more"), does("later")], [1, 1, 1, 0], "{says}");
+        let answers = s.window.ui.query_all_in(*row, ".mail-acts > .act").unwrap().len();
+        assert_eq!([does("agent") + answers, does("settle"), does("more"), does("later")], [1, 1, 1, 0], "{says}");
         let all = s.window.ui.query_all_in(*row, ".mail-acts button").unwrap().len();
-        assert!(all <= 4, "one likely answer, two for everything, and the dots: {says}");
+        assert_eq!(all, 3, "two and the dots: {says}");
         let all = s.window.ui.query_all_in(*row, ".mail-acts button").unwrap();
         let line = s.rect(*row);
         for it in all {
@@ -1785,7 +2651,8 @@ fn every_line_goes_to_an_agent_or_off_the_page_with_one_press() {
             assert_eq!(it[1] + it[3] / 2.0, line[1] + line[3] / 2.0, "in the middle of its line: {says}");
         }
     }
-    let row = s.all(".mail-row:has(.mail-one)")[0];
+    // What an agent asks has its answer there instead.
+    let row = s.all(".mail-row:has(.mail-one:not(.mail-waits)):has([data-does=\"agent\"])")[0];
     let title = s.window.ui.text_content(s.part(row, ".mail-title"));
     s.over(row);
     s.run(500.0);
@@ -1843,7 +2710,6 @@ fn delete_and_backspace_clear_and_the_first_time_it_is_said_what_stays() {
         Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Pears", true), ("Di", "Figs", true)]));
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() == 3);
-    plain(&mut s, Key::Char('j'));
     plain(&mut s, Key::Delete);
     s.until("one is off the page", |s| s.all(".mail-one").len() == 2);
     s.until("what stays", |s| s.says(".centre-picked").contains("Cleared here. It is still in your mailbox."));
@@ -1868,7 +2734,6 @@ fn whoever_wants_to_say_something_to_it_has_it_in_the_box_of_a_new_tab() {
     assert!(menu[0].starts_with("Send with your own words") && menu.iter().any(|it| it == "Tomorrow"), "{menu:?}");
     plain(&mut s, Key::Escape);
     s.run(400.0);
-    plain(&mut s, Key::Char('j'));
     big(&mut s, 's');
     s.until("a box", |s| !matches!(s.window.nova.desk.front(), View::Control));
     s.until("the letter is in it", |s| {
@@ -1923,19 +2788,6 @@ fn pictures_of_sending_and_clearing() {
     s.shot("hover-cleared-night-1440");
 }
 
-/// One of the menu of the filters: first its kind, then itself.
-fn sifts(s: &mut Screen, kind: &str, what: &str) {
-    s.press("#filter-by");
-    s.run(300.0);
-    for it in [kind, what] {
-        let all = s.all(".pop:not(.closing) .mi");
-        let one = all.into_iter().rfind(|one| s.window.ui.text_content(*one).starts_with(it));
-        let one = one.unwrap_or_else(|| panic!("no {it}: {:?}", s.each(".pop:not(.closing) .mi")));
-        s.press_with(one, PointerButton::Primary);
-        s.run(400.0);
-    }
-}
-
 /// What is chosen stands over the list, leaves only what fits, and is still there
 /// after a restart, so that nobody wonders where the letters went.
 #[test]
@@ -1946,16 +2798,26 @@ fn what_i_filter_by_stands_over_the_list_and_is_there_again_after_a_restart() {
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() == 3);
     assert!(s.all(".sifts").is_empty(), "without a filter there is no line");
-    sifts(&mut s, "From", "Cleo2");
+    s.sifts(&["From", "Cleo2"]);
     s.until("only hers", |s| s.all(".mail-one").len() == 2 && s.each(".sift") == ["From Cleo"]);
-    sifts(&mut s, "From", "Bo1");
+    s.sifts(&["From", "Bo1"]);
     s.until("both", |s| s.all(".mail-one").len() == 3 && s.each(".sift") == ["From Cleo", "From Bo"]);
     let mut s = s.again();
     opens(&mut s);
     s.until("they are there again", |s| s.each(".sift") == ["From Cleo", "From Bo"]);
-    presses(&mut s, ".sift");
+    s.press("#reset-filters");
+    s.until("none is left", |s| s.all(".mail-one").len() == 3 && s.all(".sift:not(.bye)").is_empty());
+    s.sifts(&["From", "Cleo2"]);
+    s.sifts(&["From", "Bo1"]);
+    s.until("both again", |s| s.each(".sift:not(.bye)") == ["From Cleo", "From Bo"]);
+    presses(&mut s, ".sift:not(.bye)");
     s.until("one is away", |s| s.each(".sift:not(.bye)") == ["From Bo"]);
     s.until("only his", |s| s.each(".mail-one .mail-title") == ["Apples"]);
+    // In a small window it stands there too, whole.
+    s.window.ui.set_viewport(480.0, 700.0, 1.0);
+    s.run(300.0);
+    let [sift, bar] = [".sift", ".mail-top"].map(|it| s.rect(s.one(it)));
+    assert!(sift[0] >= bar[0] && sift[0] + sift[2] <= bar[0] + bar[2], "{sift:?} in {bar:?}");
     // One press leads out of it.
     plain(&mut s, Key::Escape);
     s.until("all of them", |s| s.all(".mail-one").len() == 3 && s.all(".sifts").is_empty());
@@ -1981,7 +2843,7 @@ fn the_archive_is_filtered_like_the_rest() {
     s.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     plain(&mut s, Key::Escape);
     s.run(400.0);
-    sifts(&mut s, "From", "Cleo2");
+    s.sifts(&["From", "Cleo2"]);
     s.until("only hers", |s| s.all(".mail-one").len() == 2 && s.each(".sift") == ["From Cleo"]);
 }
 
@@ -1994,7 +2856,7 @@ fn the_tick_in_the_head_takes_all_that_the_filters_let_through() {
     });
     opens(&mut s);
     s.until("the list", |s| !s.all(".mail-row").is_empty());
-    sifts(&mut s, "From", "Cleo");
+    s.sifts(&["From", "Cleo"]);
     s.until("only hers", |s| s.each(".sift") == ["From Cleo"] && !s.says(".mail-lines").contains("Bo"));
     s.press("#take-all");
     s.until("all of hers", |s| s.says(".centre-picked").starts_with("75 chosen"));
@@ -2057,7 +2919,7 @@ fn in_a_narrow_window_one_button_sorts() {
     assert!(wide(&mut s) > 20.0 && s.says("#sorted-by") == "When");
     s.press("#sorted-by");
     s.run(300.0);
-    assert_eq!(s.each(".pop:not(.closing) .mi"), ["From", "Source", "State", "When"]);
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["From", "About", "Source", "State", "When"]);
     s.choose("From");
     s.until("by their names", |s| {
         s.says("#sorted-by") == "From" && s.each(".mail-one .mail-who") == ["Bo", "Cleo", "Di"]
@@ -2073,7 +2935,7 @@ fn pictures_of_the_filters() {
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() > 5);
     let shots = |s: &mut Screen, name: &str| {
-        for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
+        for (ground, look) in [("night", "night"), ("black", "black")] {
             s.window.nova.act(|d| _ = d.set("frame", ground));
             for (wide, high) in [(1440.0, 900.0), (860.0, 700.0), (480.0, 700.0)] {
                 s.window.ui.set_viewport(wide, high, 2.0);
@@ -2087,11 +2949,12 @@ fn pictures_of_the_filters() {
     s.over_nothing();
     shots(&mut s, "none");
     s.press("#filter-by");
+    s.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     s.run(400.0);
     let from = s.all(".pop:not(.closing) .mi")[0];
     s.press_with(from, PointerButton::Primary);
     s.run(500.0);
-    s.shot("sorts-menu-night-1440");
+    s.shot("sorts-menu-black-1440");
     plain(&mut s, Key::Escape);
     plain(&mut s, Key::Escape);
     s.run(400.0);

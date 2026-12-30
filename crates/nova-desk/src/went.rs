@@ -316,6 +316,14 @@ impl Desk {
     }
 
     fn gives_all(&mut self, of: &[About], all: Vec<(String, String, String)>, to: ThingId, new: Option<New>) {
+        // Whom the person gives to an agent is somebody that counts for them.
+        for it in of {
+            if let About::Talk(id) = it
+                && self.came_at(id.on).is_some_and(|h| self.hosts[h].reach == Reach::Here)
+            {
+                self.ask_came(id.on, Of::Rest, AskBrain::Given(id.n));
+            }
+        }
         // Of one talk all that was said in it goes along, and of several what each is about.
         if let ([About::Talk(id)], [(_, head, line)]) = (of, &all[..]) {
             let (id, head, line) = (*id, head.clone(), line.clone());

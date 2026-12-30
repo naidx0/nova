@@ -93,8 +93,9 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     if inside {
         return looks_on(doc, dock, nova, thing, asked);
     }
+    let foot = !new && among.is_none() && nova.desk.nova() != Some(thing);
     ui!(retain doc, dock =>
-        <div class="dock-in" class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
+        <div class="dock-in" class:has-foot={foot} class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if !new && !said { float::asks(doc, ev, foot::chooses) }}>
         if first.is_none() && crate::files::kept::of(nova, thing).is_some() { {|doc: &mut Document, at| crate::files::kept::pill(doc, at, nova, thing)} }
         if let Some(it) = &first { <div class="minute">{|doc: &mut Document, at| crate::first::draw(doc, at, nova, thing, it)}</div>
@@ -114,7 +115,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             {|doc: &mut Document, at| waits::draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
         </div>
-        <div id={format!("paper-{thing}")} class="box" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
+        <div id={format!("paper-{thing}")} class="box glass" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
             // Enter on a button in it is no press on the paper: a menu that closes gives the keyboard back to that button.
             let root = doc.root();
             if !doc.has_class(root, "by-key") { focus(doc, &box_id(thing)); }
@@ -304,7 +305,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 {|doc: &mut Document, at| round(doc, at, thing, if paper.works && button == Round::Send { Round::Stop } else { button }, answers, button == Round::Rests && shown::picks::open(nova, thing))}
             </div>}
         </div>
-        if !new && nova.desk.nova() != Some(thing) { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
+        if foot { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
         if new && !asked.open() && first.is_none() {
             if nova.desk.nobody(thing) && !page {
                 <p class="nobody-there">"Sign in to an agent there first"</p>
@@ -375,7 +376,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         return ui!(retain doc, at =>
             <div class="box-above">
                 if nova.desk.asks_stop(thing) {
-                    <div class="talk-now"><div class="talk-does" role="status"><span class="fades">{words::STOPS_NEXT}</span></div></div>
+                    <div class="talk-now glass"><div class="talk-does" role="status"><span class="fades">{words::STOPS_NEXT}</span></div></div>
                 }
             </div>
         );
@@ -452,7 +453,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                         <div class="over-slot"></div>
                     </div>
                 </div>
-                <div class="talk-now" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none()}>
+                <div class="talk-now glass" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none()}>
                     if let Some((says, since)) = &away {
                         <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::still(doc, at)}<span class="talk-since">{|doc: &mut Document, at| clock::short(doc, at, *since)}</span><span class="fades">{says}</span></div>
                     } else if let Some((since, says)) = now.as_ref().filter(|_| !helps.is_empty()) {
@@ -556,7 +557,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             }
         </div>
         <div class="over-box">{|doc: &mut Document, at| { place = asked.draw(doc, at, nova, thing); place }}</div>
-        <div id={format!("paper-{thing}")} class="box looks-on" class:box-asks={asked.open()}>
+        <div id={format!("paper-{thing}")} class="box glass looks-on" class:box-asks={asked.open()}>
             <div ref={&mut places.edge} class="edge-place"></div>
             <div class="writes">
                 <textarea ref={&mut places.field} id={box_id(thing)} class="field" rows="1" placeholder={format!(" {}", words::ADD_TO_IT)} aria-label={called} disabled={from.is_none()}

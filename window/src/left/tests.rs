@@ -2381,3 +2381,116 @@ fn the_arrow_of_a_group_lands_with_its_fold() {
     assert!(turned > 2 && unrolled > 2, "both move: {turns:?} {goes:?}");
     assert!(turned.abs_diff(unrolled) <= 1, "{turned} and {unrolled} pictures: {turns:?} {goes:?}");
 }
+
+/// Compare the same scroll path at 120 Hz. Record work through GPU completion, without image readback.
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "measure on a quiet Mac with NOVA_PICTURES"]
+fn cost_of_scrolling_under_menus() {
+    use std::time::{Duration, Instant};
+    let cpu = || {
+        let got = std::process::Command::new("ps")
+            .args(["-o", "cputime=", "-p", &std::process::id().to_string()])
+            .output()
+            .unwrap();
+        assert!(got.status.success());
+        String::from_utf8(got.stdout)
+            .unwrap()
+            .trim()
+            .split(':')
+            .fold(0.0, |sum, part| sum * 60.0 + part.parse::<f64>().unwrap())
+    };
+    let old =
+        ":root.clear { --pop-fill: rgb(76 76 76 / 40%); --pop-filter: blur(44px) saturate(0.5) brightness(0.34); }";
+    let mut data = String::from("scene,filter,round,frame,work_ms,draw_ms,total_ms,cpu_batch_s,wall_batch_s\n");
+    for (scene, scroll, menu) in [("answer", ".talk-scroll", ".names"), ("list", ".list", ".pop")] {
+        let mut s = if scene == "list" { with(120, |_, it| it.mark = nova_model::Mark::Asks) } else { Screen::new() };
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.window.rate.screen = 120.0;
+        if scene == "answer" {
+            let line = "The second press now shows the receipt from the first charge.\\n\\n";
+            s.say(&format!("say {}\nhold", line.repeat(100)));
+            s.until("a long answer", |s| s.says(".answer").len() > 5000 && !s.all(".talk-now").is_empty());
+            s.run(600.0);
+            s.types("/");
+        } else {
+            s.until("waiting sessions", |s| s.window.nova.desk.needs().len() == 120);
+            s.press("#control");
+            s.run(600.0);
+            super::change::list(&mut s.window.nova, super::Under::Point(32.0, 160.0));
+        }
+        s.run(600.0);
+        let node = s.one(scroll);
+        let top = s.window.ui.max_scroll(node).y;
+        assert!(top >= 1300.0, "{scene} has {top}");
+        let mut positions = Vec::new();
+        // Run one complete path before recording the six alternating batches.
+        for round in 0..=6 {
+            let before = (round + usize::from(scene == "list")) % 2 == 0;
+            let filter = if before { "old" } else { "new" };
+            s.window.ui.add_sheet(
+                "comparison",
+                if before {
+                    old
+                } else {
+                    ":root.clear { --pop-fill: rgb(255 255 255 / 3.5%); --pop-filter: blur(8px) nova-glass(); }"
+                },
+            );
+            s.run(400.0);
+            let (fill, blur) = crate::glass_tests::glass(&s, s.one(menu));
+            assert!(blur && (fill > 0.3) == before, "{scene} {filter} {fill}");
+            let mut frame = |s: &mut Screen, n: usize| {
+                // Row anchoring adjusts the requested position. Compare the actual
+                // path across filters and require motion in every rendered frame.
+                let previous = s.window.ui.node(node).scroll.y;
+                let offset = (n + 80).rem_euclid(100).abs_diff(50) as f32 * 12.0 + 100.0;
+                let y = if scene == "answer" { top - offset } else { offset };
+                let m = s.moment_of(|s| s.window.ui.scroll_to(node, 0.0, y, stencil_ui::ScrollBehavior::Instant));
+                assert!(
+                    m.drawn && (s.window.ui.node(node).scroll.y - previous) * (y - previous).signum() >= 1.0,
+                    "{scene} {n} wanted {y}, got {}, drawn {}",
+                    s.window.ui.node(node).scroll.y,
+                    m.drawn
+                );
+                let actual = s.window.ui.node(node).scroll.y;
+                if round == 1 {
+                    positions.push(actual);
+                } else if round > 1 {
+                    assert_eq!(actual, positions[n], "{scene} {round} {n}");
+                }
+                (m.works, m.draws)
+            };
+            s.window.ui.scroll_to(
+                node,
+                0.0,
+                if scene == "answer" { top - 448.0 } else { 448.0 },
+                stencil_ui::ScrollBehavior::Instant,
+            );
+            s.run(200.0);
+            if round == 0 {
+                for n in 0..120 {
+                    frame(&mut s, n);
+                }
+                continue;
+            }
+            for n in 0..20 {
+                frame(&mut s, n);
+            }
+            let mut samples = Vec::with_capacity(100);
+            let had = cpu();
+            let start = Instant::now();
+            for n in 0..100 {
+                let one = Instant::now();
+                samples.push(frame(&mut s, n + 20));
+                std::thread::sleep(Duration::from_secs_f64(1.0 / 120.0).saturating_sub(one.elapsed()));
+            }
+            let wall = start.elapsed().as_secs_f64();
+            let used = cpu() - had;
+            assert_eq!(s.all(menu).len(), 1);
+            for (n, (work, draw)) in samples.into_iter().enumerate() {
+                data.push_str(&format!("{scene},{filter},{round},{n},{work},{draw},{},{used},{wall}\n", work + draw));
+            }
+            crate::tests::notes("menu-cost", &data);
+        }
+    }
+}

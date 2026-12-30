@@ -214,13 +214,14 @@ impl Slack {
                 let fits = |it: &&(String, String, String, String, String)| match what {
                     "to:me" => it.0.starts_with('D') && it.2 != ME,
                     "from:me" => it.2 == ME,
-                    _ if what == format!("with:{named}") => it.0.starts_with('D') || mine(it),
+                    _ if what == format!("with:{named}") => it.0.starts_with('D') || (it.2 != ME && mine(it)),
                     _ => it.4.contains(what),
                 };
                 let mut found: Vec<_> = all.iter().filter(fits).collect();
                 found.sort_by(|a, b| b.3.cmp(&a.3));
-                let found: Vec<_> = found.into_iter().map(shown).collect();
-                return (200, json!({"ok": true, "messages": {"total": found.len(), "matches": found}}));
+                let total = found.len();
+                let found: Vec<_> = found.into_iter().take(form["count"].parse().unwrap()).map(shown).collect();
+                return (200, json!({"ok": true, "messages": {"total": total, "matches": found}}));
             }
             "conversations.history" => all.iter().filter(|it| it.0 == form["channel"] && is_in(it, "")),
             "conversations.replies" => {
@@ -325,7 +326,10 @@ fn cards(w: &Window) -> Vec<(&str, &str, &str)> {
 }
 
 async fn talks(w: &mut Window, words: &str) -> Vec<brain::Talk> {
-    let look = brain::Look { words: words.into(), count: 20, ..brain::Look::default() };
+    page(w, brain::Look { words: words.into(), count: 20, ..brain::Look::default() }).await
+}
+
+async fn page(w: &mut Window, look: brain::Look) -> Vec<brain::Talk> {
     let had = w.got.len();
     w.send(Up::Get { id: 70, get: Get::Inbox(brain::AskBrain::Now) });
     w.send(Up::Get { id: 71, get: Get::Inbox(brain::AskBrain::Look(look)) });
@@ -374,7 +378,11 @@ async fn what_was_written_to_me_in_slack_comes_once_with_names_and_the_rest_of_a
         w.wait(100).await;
         all = talks(&mut w, "").await;
     }
-    let all: Vec<_> = all.iter().filter(|it| it.feed == "slack").collect();
+    // The answered thread is now in Sent.
+    let sent = page(&mut w, brain::Look { way: Some(brain::MailWay::Sent), count: 20, ..Default::default() }).await;
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].mine && sent[0].line.contains("Four"));
+    let all: Vec<_> = all.iter().chain(&sent).filter(|it| it.feed == "slack").collect();
     assert_eq!(all.len(), 5, "what everybody says to everybody is not here: {all:?}");
     assert!(all.iter().all(|it| it.kind == brain::Kind::Message && !it.line.contains("Lunch")));
     let ada = all.iter().find(|it| it.title == "Ada Byron").unwrap();
@@ -561,4 +569,39 @@ async fn i_sign_in_through_an_app_of_my_own_and_again_after_a_restart() {
     // Another one of theirs takes its place, and the sign-in through the first one counts no more.
     slack.there().app = "4711001122.5500660077".into();
     assert_eq!(slack.connected_anew(&mut w, at).await, id);
+}
+
+#[tokio::test]
+async fn mail_ways_slack_keeps_standalone_channel_posts_without_a_card() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let slack = Slack::open().await;
+    slack.says("C00DESIGN", "", ME, 1, "Standalone question?");
+    slack.says("D0000ADA", "", "U0000ADA", 2, "Ready?");
+    slack.connected(&mut w, at).await;
+    w.until("one waits", |w| came(w, "slack").len() == 1).await;
+    slack.looks(&mut w).await;
+    let got = talks(&mut w, "Standalone").await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(cards(&w).len(), 1);
+}
+
+#[tokio::test]
+async fn mail_review_truncated_sent_posts_do_not_keep_deleted_cards() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let slack = Slack::open().await;
+    for n in 1..=101 {
+        slack.says("C00DESIGN", "", ME, n, "Standalone");
+    }
+    slack.says("D0000ADA", "", "U0000ADA", 1, "Ready?");
+    slack.connected(&mut w, at).await;
+    w.until("one waits", |w| cards(w).len() == 1).await;
+    slack.there().said.retain(|it| it.2 == ME);
+    slack.looks(&mut w).await;
+    assert!(cards(&w).is_empty());
 }

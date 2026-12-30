@@ -277,6 +277,7 @@ async fn run(road: Browser, mut desk: Desk, events: TabEvents, mut page: Vec<u8>
         }
         desk.wall(-(Date::new_0().get_timezone_offset() as i64) * 60_000);
         desk.focus(reading && wanted == wake.heard);
+        inbox.asks(&mut desk);
         let outputs = tab::takes(&mut desk);
         for out in &outputs {
             match out {

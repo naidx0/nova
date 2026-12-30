@@ -88,6 +88,8 @@ pub struct Engine {
     pub came_how: Vec<(brain::How, i64)>,
     /// It is from before one kept what another one has.
     pub came_old: bool,
+    /// It still works out who wrote last in what is from before.
+    pub came_sorting: bool,
     /// The computer that the person is at, as it says. Nothing: it does not know that question.
     pub came_tells: Option<HostId>,
     /// What its agents did, and what was taken back of it.
@@ -198,6 +200,7 @@ impl Engine {
             sites: vec![],
             came_how: vec![],
             came_old: false,
+            came_sorting: false,
             came_tells: None,
             came_moved: vec![],
             came_back: vec![],
@@ -584,6 +587,8 @@ impl Engine {
                     Get::Shelve { .. } => Got::Shelved(0),
                     Get::Inbox(brain::AskBrain::Look(look)) => {
                         let is = |it: &&brain::Talk| match look.which {
+                            // What was sent stays there when it is cleared.
+                            brain::Which::Open if look.way == Some(brain::MailWay::Sent) => it.mine,
                             brain::Which::Open => matches!(it.stand, brain::Stand::New | brain::Stand::Seen),
                             brain::Which::Later => it.stand == brain::Stand::Later,
                             brain::Which::Done => it.stand == brain::Stand::Done,
@@ -600,6 +605,8 @@ impl Engine {
                         });
                         let feeds = feeds.collect();
                         Got::Inbox(brain::GotBrain::Stream(brain::Stream {
+                            ways: !self.came_old,
+                            sorting: self.came_sorting,
                             feeds,
                             open: talks.len() as u32,
                             talks,
@@ -649,7 +656,17 @@ impl Engine {
                             (it.id, vec![brain::Entry { id: it.id, text, ..Default::default() }])
                         };
                         let said = talks.iter().map(said).collect();
-                        let stream = Box::new(brain::Stream { open: talks.len() as u32, talks, ..Default::default() });
+                        let stream = Box::new(brain::Stream {
+                            ways: true,
+                            feeds: self
+                                .feeds
+                                .iter()
+                                .map(|key| brain::Feed { key: key.clone(), name: key.clone(), ..Default::default() })
+                                .collect(),
+                            open: talks.len() as u32,
+                            talks,
+                            ..Default::default()
+                        });
                         Got::Inbox(brain::GotBrain::Copy { turn: 1, stream, said })
                     }
                     Get::Inbox(brain::AskBrain::Do { how, .. })
@@ -687,7 +704,11 @@ impl Engine {
                                 brain::DoTalk::New => brain::Stand::New,
                                 _ => brain::Stand::Seen,
                             };
-                            self.came.iter_mut().filter(|it| talks.contains(&it.id)).for_each(|it| it.stand = stand);
+                            // What the person sent is never news to them.
+                            for it in self.came.iter_mut().filter(|it| talks.contains(&it.id)) {
+                                let new = it.mine && stand == brain::Stand::New;
+                                it.stand = if new { brain::Stand::Seen } else { stand };
+                            }
                             let all: Vec<_> = self.came.iter().filter(|it| it.waits).cloned().collect();
                             stirs = Some(Down::Waits(all));
                         }

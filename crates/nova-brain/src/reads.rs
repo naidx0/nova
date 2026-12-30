@@ -28,7 +28,7 @@ impl Brain {
             "SELECT t.id, t.at, t.title, coalesce(p.name, ''), t.line FROM talks t JOIN feeds f ON f.key = t.feed
              LEFT JOIN people p ON p.id = t.person
              WHERE t.said = 0 AND t.stand < 2 AND t.waits = 0 AND t.bulk = 0 AND t.read < t.at AND t.at > ?1 AND f.kind = 'mail'
-             AND f.away = 0 AND NOT (SELECT e.mine FROM entries e WHERE e.talk = t.id ORDER BY e.at DESC, e.id DESC LIMIT 1)
+             AND f.away = 0 AND t.mine = 0
              ORDER BY t.at DESC LIMIT ?2",
         )?;
         let (mut shown, mut letters) = (vec![], vec![]);
@@ -67,7 +67,7 @@ impl Brain {
             let (Some(it), Some(worth)) = (of, one["worth"].as_bool()) else { continue };
             many += w
                 .prepare_cached(
-                    "UPDATE talks SET worth = ?3, said = 2, why = ?4 WHERE id = ?1 AND at = ?2 AND said = 0",
+                    "UPDATE talks SET worth = ?3, said = 2, why = ?4 WHERE id = ?1 AND at = ?2 AND said = 0 AND mine = 0",
                 )?
                 .execute(params![it.talk, it.at, worth, plain(&one["why"])])?;
         }
