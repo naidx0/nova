@@ -525,7 +525,7 @@ const SLIDES: [(&str, usize, &str); 19] = [
         7,
         "what stands under something that opens, under a thought that goes into its work, and over the first steps as they get a head: along, goes, rises",
     ),
-    ("talk/waits.rs", 2, "what waits comes out of the box, and a line goes to its place in it: goes, uncovers"),
+    ("talk/waits.rs", 1, "a waiting bubble slides to its place in the conversation: goes"),
     (
         "top/mod.rs",
         5,
