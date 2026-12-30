@@ -204,6 +204,60 @@ async fn an_agent_that_does_not_say_what_it_left_leaves_its_folder_as_soon_as_th
     assert!(w.notes(runs).is_empty(), "{:?}", w.notes(runs));
 }
 
+/// A timer that Antigravity set for itself, a helper within its program, a browser that it holds open: the system sees none
+/// of them, so with these it stays as long as ever. Most calls are no such thing.
+#[tokio::test]
+async fn what_the_system_cannot_see_keeps_an_agent_as_before() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(300), wakes: ms(300), idle: Duration::from_secs(60), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let other = |name: &str| Tool::Other(name.into());
+    let (running, done) = (CallState::Running, CallState::Done);
+    let hidden = [
+        vec![(other("schedule"), done)],
+        vec![(other("Set a timer"), running)],
+        vec![(other(""), done)],
+        vec![(other("Chrome"), done)],
+        vec![(Tool::Agent, done)],
+        vec![(other("schedule"), done), (Tool::Run, done)],
+    ];
+    // Many say first only that there is a call, and then what it is.
+    let seen = [
+        vec![(other("read_file"), running), (Tool::Read, done)],
+        vec![(other("run_terminal_command"), running), (Tool::Run, done)],
+        vec![(other("nova find"), done)],
+        vec![(other("mcp_nova_find"), done)],
+        vec![(other("Listed MCP tools for nova"), done)],
+        vec![(other("3 todos"), done)],
+    ];
+    let (stays, count) = (hidden.len(), hidden.len() + seen.len());
+    let mut all = vec![];
+    for (n, calls) in hidden.into_iter().chain(seen).enumerate() {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go on").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        for (at, (tool, state)) in calls.into_iter().enumerate() {
+            // Only in the last of those that stay these are two calls.
+            let part = if n == stays - 1 { at.to_string() } else { "c".into() };
+            p.tell(Event::Call { part, call: Call { tool, state, ..Call::default() } }).await;
+        }
+        p.end(key, Why::Done).await;
+        w.ended(thing, 1).await;
+        w.send(Up::Close { thing });
+        all.push(p);
+    }
+    for (n, p) in all.iter().enumerate().skip(stays) {
+        timeout(LONG_ENOUGH, p.events.closed()).await.unwrap_or_else(|_| panic!("{n} of {count} stays"));
+    }
+    w.wait(1_000).await;
+    let there: Vec<_> = all.iter().take(stays).map(|p| !p.events.is_closed()).collect();
+    assert_eq!(there, vec![true; stays]);
+}
+
 /// It speaks as OpenCode does, starts the servers that it is given, and each of those starts another a while later, as `npx`
 /// does. Who began writes its number down.
 const MADE: &str = r#"
