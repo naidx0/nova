@@ -21,6 +21,7 @@ to show it, and from a key to the picture, for which a window waits for a screen
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
+`--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 """
@@ -338,6 +339,90 @@ def tells(all_, launch, names):
     sys.stdout.flush()
 
 
+# ---- what it holds
+
+class Piece(ctypes.Structure):
+    _fields_ = [("base", ctypes.c_ulonglong), ("whole", ctypes.c_ulonglong), ("first", ctypes.c_ulong), ("part", ctypes.c_ushort), ("size", ctypes.c_ulonglong), ("state", ctypes.c_ulong), ("may", ctypes.c_ulong), ("kind", ctypes.c_ulong)]
+
+
+def pieces(pid):
+    """What the program has for itself alone, in bytes by the piece that it asked the system for: how much, and what kind."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.VirtualQueryEx.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p, ctypes.c_size_t]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    it, at, all_ = kernel.OpenProcess(0x400 | 0x10, False, pid), 0, {}
+    if not it: raise SystemExit(f"the program does not open: {ctypes.get_last_error()}")
+    piece = Piece()
+    while kernel.VirtualQueryEx(it, at, ctypes.byref(piece), ctypes.sizeof(piece)):
+        # Committed. Of what lies in a file only the pages that were written count, and those the system does not tell here.
+        if piece.state == 0x1000 and piece.kind == 0x20000:
+            one = all_.setdefault(piece.whole, [0, "data"])
+            one[0] += piece.size
+            # The page under a stack that says when it has to grow.
+            if piece.may & 0x100: one[1] = "stack"
+        at = piece.base + piece.size
+    kernel.CloseHandle(it)
+    return list(all_.values())
+
+
+def says(name, win, line):
+    """One moment: what the system counts, what the kit counts, and the largest pieces."""
+    run, all_ = psutil.Process(win.pid), sorted(pieces(win.pid), reverse=True)
+    stats = line("stats")
+    stats = stats.get("stats") or stats
+    card = stats.get("gpu") or {}
+    stacks = [n for n, kind in all_ if kind == "stack"]
+    print(f"HOLDS {name:44} {run.memory_info().private / 1e6:6.1f} MB, in RAM {run.memory_info().rss / 1e6:6.1f}, {run.num_threads()} threads with {sum(stacks) / 1e6:.1f}, nodes {stats.get('nodes')}, images {stats.get('images')}")
+    print(f"      the card: {json.dumps(card)[:700]}")
+    sizes = collections.Counter()
+    for n, kind in all_:
+        if kind == "data": sizes[next((it for it in (16, 4, 1) if n >= it << 20), 0)] += n
+    print("      pieces of 16, 4, 1 MB and more, and smaller: " + ", ".join(f"{sizes[it] / 1e6:.1f}" for it in (16, 4, 1, 0)) + ". The largest: " + " ".join(f"{n / 1e6:.1f}" for n, kind in all_[:24]), flush=True)
+
+
+FENCE = "```"
+
+
+def holds(program, kind, rounds=3, many=10):
+    """A day in short: sessions with words, code, a table and a diagram come and go, round after round."""
+    win = program.start(kind)
+    try:
+        time.sleep(3)
+        line, count = Control(win.port), 0
+        def does(*all_, rest=0.3):
+            for it in all_:
+                if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
+                time.sleep(rest)
+        says("at rest after the start", win, line)
+        time.sleep(12)
+        says("12 seconds later", win, line)
+        for turn in range(rounds):
+            for _ in range(many):
+                count += 1
+                words = f"say **Part {count}** The till was read {count} times, and `cargo test {count}` said so.\\n\\n{FENCE}rust\\nfn pays_{count}() -> u32 {{\\n    {count}\\n}}\\n{FENCE}\n"
+                words += "say | Day | Sum |\\n|---|---|\\n" + "".join(f"| {n} | {n * count} |\\n" for n in range(9)) + "\n"
+                words += f"say {FENCE}mermaid\\nflowchart LR\\nA[Order {count}] --> B[Paid {count}]\\nB --> C[Sent]\\n{FENCE}\n"
+                words += f"say Over {count}."
+                does('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), "key Enter")
+                end = time.time() + 20
+                while f"Over {count}." not in str(line("tree .pane.on .talk")):
+                    if time.time() > end: raise SystemExit(f"it never said Over {count}.")
+                    time.sleep(0.1)
+                time.sleep(0.4)
+            says(f"round {turn + 1}: {many} sessions more, in tabs", win, line)
+            does(*['key Cmd+w'] * many, rest=0.15)
+            time.sleep(12)
+            says("  their tabs closed", win, line)
+        does('click "#settings"', rest=2)
+        says("the settings are open", win, line)
+        does("key Escape", rest=12)
+        says("and shut", win, line)
+        time.sleep(660)
+        says("eleven minutes later", win, line)
+    finally: ends(win.at)
+
+
 def turns(programs, kinds, rounds, held={}):
     """Each kind of start of each program, by turns. `held`: so many ms the first program is held back."""
     rows = collections.OrderedDict()
@@ -387,6 +472,7 @@ def main():
     ask.add_argument("--why", action="store_true")
     ask.add_argument("--budget", action="store_true")
     ask.add_argument("--proof", action="store_true")
+    ask.add_argument("--holds", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask = ask.parse_args()
     out = pathlib.Path(os.environ.get("STARTS_OUT") or tempfile.mkdtemp(prefix="starts-out-"))
@@ -399,6 +485,12 @@ def main():
     if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
     print(f"{psutil.cpu_count()} processors, {psutil.virtual_memory().total >> 30} GB, rounds {ask.rounds}, " + ", ".join(f"{name} {exe.stat().st_size / 1e6:.1f} MB" for name, exe in zip(names, ask.exes)), flush=True)
     try:
+        if ask.holds:
+            for it in programs:
+                print(f"\n== {it.name}")
+                fills(it, "warm-2000")
+                holds(it, "warm-2000")
+            return
         for kind in kinds:
             for it in programs:
                 if kind == "warm-2000": fills(it, kind)
