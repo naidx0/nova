@@ -922,7 +922,7 @@ fn the_light_of_the_line_goes_to_the_system_and_comes_back_where_it_is() {
 
 /// Goes on until the system has the words, and says how the window looks without them.
 fn lends_words(s: &mut Screen, lends: &mut super::lent::Lends, words: NodeId) -> stencil_ui::gfx::Image {
-    for _ in 0..120 {
+    for _ in 0..180 {
         s.frame();
         lends.looks(&mut s.window.ui);
         let image = s.image();
@@ -1040,7 +1040,7 @@ fn what_the_system_shows_of_a_lit_title_looks_as_what_we_paint() {
             s.image();
         }
         // Right before the light comes.
-        s.jump((TITLES - 1200.0 - s.now % TITLES) / 1000.0);
+        s.jump((TITLES - 2600.0 - s.now % TITLES) / 1000.0);
         let bare = lends_words(&mut s, &mut lends, title);
         let looks = lends.out[&title];
         let letters = letters::of(&mut s.window.ui, title, looks).unwrap();
@@ -1053,7 +1053,7 @@ fn what_the_system_shows_of_a_lit_title_looks_as_what_we_paint() {
         let (calm, light) =
             ([colours[0].r(), colours[0].g(), colours[0].b()].map(f64::from), over_title(dots, colours));
         let (mut most, mut where_) = (0.0_f64, [0.0; 3]);
-        for _ in 0..24 {
+        for _ in 0..30 {
             s.run(130.0);
             assert_eq!(s.rect(title), stood, "it stands elsewhere, and the system would not have it");
             let ours = s.image();
