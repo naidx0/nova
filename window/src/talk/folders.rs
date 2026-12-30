@@ -798,7 +798,7 @@ mod finder_tests {
     /// The disk says only after the first picture that the folder of the session is gone, and that one was lit.
     #[test]
     fn finder_lights_the_next_one_when_a_line_goes_away_that_nobody_chose() {
-        use crate::talk::projects::{begin, choose, is_gone};
+        use crate::talk::projects::{begin, is_gone};
         for by_key in [false, true] {
             let mut s = Screen::new();
             s.until("the engine", |s| s.window.nova.desk.nova().is_some());
@@ -811,7 +811,8 @@ mod finder_tests {
             }
             // Until this test says so the disk has not answered.
             is_gone(&mut s.window.nova, &[]);
-            choose(&mut s.window.nova, thing, "new-project".into());
+            s.run(300.0);
+            s.press(&format!("#project-{thing}"));
             s.run(300.0);
             let lit = |s: &Screen| s.each(".folder-row.on .folder-name");
             assert_eq!(lit(&s), ["first"]);
