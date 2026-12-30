@@ -171,6 +171,12 @@ pub fn looks(nova: &Nova) -> u64 {
     nova.see::<Going>().asked
 }
 
+/// Whether an answer is still to come.
+#[cfg(test)]
+pub fn waits(nova: &Nova) -> bool {
+    nova.see::<Going>().out
+}
+
 /// In their order: who needs the person, who works, what listens, what runs in a terminal.
 fn live(nova: &Nova) -> Vec<(Id, One)> {
     let d = &nova.desk;
@@ -276,13 +282,13 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId) -> NodeId
     ui!(retain doc, at =>
         <div>
             if !all.is_empty() {
-                <div class="going" role="group" aria-label="Goes on now"
+                <div class="now-on" role="group" aria-label="Goes on now"
                     on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| holds(n, new, false, true))}
                     on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| holds(n, new, false, false))}>
                     {|doc: &mut Document, at| columns(doc, at, nova, new, first, one)}
                     if !more.is_empty() {
                         {|doc: &mut Document, at| unroll::rolls(doc, at, open, |doc, at| columns(doc, at, nova, new, more, other))}
-                        <button class="act bare going-more digits" aria-expanded={open.to_string()} on:click={press(move |n| {
+                        <button class="act bare now-on-more digits" aria-expanded={open.to_string()} on:click={press(move |n| {
                             let all = &mut n.my::<Going>().open;
                             if !all.remove(&new) { all.insert(new); }
                         })}><span>{says}</span></button>
@@ -297,9 +303,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId) -> NodeId
 fn columns(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, all: &[Row], each: usize) -> NodeId {
     let (one, two) = all.split_at(all.len().min(each));
     ui!(retain doc, at =>
-        <div class="going-columns">
+        <div class="now-on-columns">
             for (n, part) in [one, two].into_iter().enumerate().filter(|it| !it.1.is_empty()), key = n {
-                <div class="going-column">
+                <div class="now-on-column">
                     for it in part.iter(), key = it.key.clone() {
                         <div class="run">{|doc: &mut Document, at| row(doc, at, nova, new, it)}</div>
                     }

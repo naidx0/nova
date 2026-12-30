@@ -207,7 +207,7 @@ fn what_a_new_tab_can_be_stands_in_the_middle_under_its_box() {
             let gaps: Vec<_> = all.windows(2).map(|it| it[1][0] - it[0][0] - it[0][2]).collect();
             assert!(gaps.iter().all(|it| (it - gaps[0]).abs() < 0.1), "{gaps:?}");
             let lists: Vec<_> =
-                s.all(".going, .lasts").into_iter().map(|it| s.rect(it)).map(|it| [it[0], it[2]]).collect();
+                s.all(".now-on, .lasts").into_iter().map(|it| s.rect(it)).map(|it| [it[0], it[2]]).collect();
             assert_eq!(lists, [[under[0], under[2]]; 2], "the lists are as wide as the box");
             for it in gone {
                 let it = s.one(it);
@@ -241,7 +241,7 @@ fn a_new_tab_has_what_one_could_go_on_with_and_the_keys_walk_through_it() {
     closes_all_but(&mut s, &[]);
     s.run(200.0);
     fresh(&mut s);
-    assert_eq!((s.each(".going .goes-first").len(), s.each(".others h3")), (1, vec!["Go on with".to_owned()]));
+    assert_eq!((s.each(".now-on .goes-first").len(), s.each(".others h3")), (1, vec!["Go on with".to_owned()]));
     let names = rows(&s);
     assert_eq!(names.len(), 3, "{}", s.text());
     let ends: Vec<_> = s.all(".others .goes-when").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
@@ -267,7 +267,7 @@ fn a_new_tab_has_what_one_could_go_on_with_and_the_keys_walk_through_it() {
     assert!(s.says(".answer").contains("Two"), "{}", s.text());
     let tabs = s.window.nova.desk.tabs().len();
     fresh(&mut s);
-    s.window.ui.focus(s.all(".going .goes")[0]);
+    s.window.ui.focus(s.all(".now-on .goes")[0]);
     s.key(Key::Enter, PLAIN);
     s.run(200.0);
     assert_eq!(

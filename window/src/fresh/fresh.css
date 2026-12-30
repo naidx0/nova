@@ -48,11 +48,11 @@
 @container pane (max-width: 480px) { .site-one:nth-child(n + 9) { display: none; } }
 @container pane (max-width: 400px) { .site-one:nth-child(n + 7) { display: none; } }
 /* What goes on now: two columns, one goes down the first and then the second. No heading, so it stands apart like a group. */
-.going { padding-top: 16px; }
-.going-columns { display: flex; gap: 0 8px; }
-.going-column { flex: 1 1 0; min-width: 0; }
-@container pane (max-width: 639px) { .going-columns { flex-direction: column; } .going-column { flex: none; } }
-.going-more { display: flex; margin: 4px auto 0; color: var(--words3); }
-.going-more:hover { color: var(--words); }
+.now-on { padding-top: 16px; }
+.now-on-columns { display: flex; gap: 0 8px; }
+.now-on-column { flex: 1 1 0; min-width: 0; }
+@container pane (max-width: 639px) { .now-on-columns { flex-direction: column; } .now-on-column { flex: none; } }
+.now-on-more { display: flex; margin: 4px auto 0; color: var(--words3); }
+.now-on-more:hover { color: var(--words); }
 /* What one goes on with is quieter than what waits. */
 .lasts[aria-label="Go on with"] { --goes-rests: var(--words2); }
