@@ -44,12 +44,6 @@ pub use starts::{Start, scheme};
 pub use times::{Load, Spent};
 pub use uuid::Uuid;
 
-/// PROBE
-pub fn probe(what: &str) {
-    static FROM: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    eprintln!("PROBE {:6} {what}", FROM.get_or_init(std::time::Instant::now).elapsed().as_millis());
-}
-
 /// So long it stands over a page that fills the screen whose it is and how one gets out, and the second of these words.
 pub const SAYS_WHOSE: Duration = Duration::from_secs(3);
 pub const LEAVES: &str = "Press Esc to leave";

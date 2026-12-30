@@ -11,7 +11,7 @@ use std::time::Duration;
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{ClassType, DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::NSPopoverDidCloseNotification;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
@@ -105,10 +105,15 @@ impl Pages {
             them.on.borrow_mut().insert(key.clone(), None);
             let (them, failed, key) = (Rc::downgrade(them), Rc::clone(&failed), key.clone());
             let read = RcBlock::new(move |it: *mut WKWebExtension, _: *mut NSError| {
+                let Some(them) = them.upgrade() else { return };
                 // SAFETY: the engine hands over a live object or nothing.
-                if them.upgrade().is_some_and(|them| !them.read(&key, unsafe { it.as_ref() })) {
-                    failed(&key);
-                }
+                let it = unsafe { Retained::retain(it) };
+                let (again, failed, name) = (Rc::clone(&them), Rc::clone(&failed), key.clone());
+                them.fresh(&key, move || {
+                    if !again.read(&name, it.as_deref()) {
+                        failed(&name);
+                    }
+                });
             });
             let folder = NSURL::fileURLWithPath(&NSString::from_str(&folder.to_string_lossy()));
             // SAFETY: as above.
@@ -306,6 +311,29 @@ impl Extensions {
         }
     }
 
+    /// The engine keeps on the disk that it knows the worker of an extension, and takes it back out when it ends in peace.
+    /// After Nova ended, macOS found it there at the next start, called the worker started and never ran it, so the extension
+    /// answered no page any more. So that goes first, and nothing else that the extension keeps.
+    fn fresh(&self, key: &str, then: impl Fn() + 'static) {
+        let (class, all) = (WKWebsiteDataStore::class(), sel!(_allowWebsiteDataRecordsForAllOrigins));
+        // SAFETY: made with one, and asked on the main thread, where the answers come too; the engine hands over a live list.
+        unsafe {
+            let store = self.controller.configuration().defaultWebsiteDataStore();
+            let Some(store) = store.filter(|_| class.class_method(all).is_some()) else { return then() };
+            // Without that it tells only of sites, and nothing of extensions.
+            let _: () = msg_send![class, _allowWebsiteDataRecordsForAllOrigins];
+            let kinds = NSSet::from_slice(&[WKWebsiteDataTypeServiceWorkerRegistrations]);
+            let (what, from, name) = (kinds.clone(), store.clone(), format!("{SCHEME} {key}"));
+            let then = Rc::new(then);
+            let there = RcBlock::new(move |all: NonNull<NSArray<WKWebsiteDataRecord>>| {
+                let its: Vec<_> = all.as_ref().iter().filter(|it| it.displayName().to_string() == name).collect();
+                let (its, then) = (NSArray::from_retained_slice(&its), Rc::clone(&then));
+                from.removeDataOfTypes_forDataRecords_completionHandler(&what, &its, &RcBlock::new(move || then()));
+            });
+            store.fetchDataRecordsOfTypes_completionHandler(&kinds, &there);
+        }
+    }
+
     /// False when it does not start.
     fn read(self: &Rc<Self>, key: &str, it: Option<&WKWebExtension>) -> bool {
         // It may have been switched off meanwhile.
@@ -340,7 +368,6 @@ impl Extensions {
     /// Its worker begins now, and not with the first page that asks it. One that has none says so at once.
     fn wakes(self: &Rc<Self>, key: &str, context: &WKWebExtensionContext) {
         self.wakes.borrow_mut().insert(key.into());
-        crate::probe("worker asked");
         let (them, key) = (Rc::downgrade(self), key.to_owned());
         let there = Rc::new(move || {
             if let Some(them) = them.upgrade()
@@ -352,11 +379,7 @@ impl Extensions {
         let late = Rc::clone(&there);
         later(WAKES, &RcBlock::new(move |_: NonNull<NSTimer>| late()));
         // SAFETY: a live object on the main thread, which is where it answers.
-        unsafe { context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(move |why: *mut NSError| {
-            // SAFETY: a live error or none.
-            crate::probe(&format!("worker there {:?}", why.as_ref().map(|it| it.localizedDescription().to_string())));
-            there()
-        })) };
+        unsafe { context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(move |_: *mut NSError| there())) };
     }
 
     /// It gets what its manifest asks for, which the person was told, and nothing that it asks for later.

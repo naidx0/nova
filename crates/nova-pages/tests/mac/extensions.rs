@@ -65,8 +65,7 @@ const FILES: [(&str, &str); 7] = [
           return true;
         });",
     ),
-    ("in.js", "const d = document.documentElement.dataset; d.log = 'asks'; const from = Date.now();
-        const one = (n) => chrome.runtime.sendMessage('who').then((said) => { d.log += ` ${n}:${Date.now() - from}:${said}`; if (n == 0 && said) d.hat = said; if (!said && n < 40) setTimeout(() => one(n + 1), 100); }, (why) => { d.log += ` no ${why}`; }); one(0);"),
+    ("in.js", "chrome.runtime.sendMessage('who').then((said) => { document.documentElement.dataset.hat = said; });"),
     (
         "small.html",
         "<!doctype html><html><head><title>small</title></head><body><script src='small.js'></script></body></html>",
@@ -367,15 +366,6 @@ fn what_an_extension_keeps_lasts_until_it_is_removed() {
         w.hears(its, &News::Title("small".into()));
         let page = w.open_as(Profile::Mine, "/count");
         let room = seat(&w, page);
-        nova_pages::probe("page there");
-        if does == "knows" {
-            w.wait(Duration::from_secs(5));
-            nova_pages::probe(&w.js(&room, "document.documentElement.dataset.log"));
-            w.pages.reload(page);
-            w.wait(Duration::from_secs(5));
-            nova_pages::probe(&w.js(&room, "document.documentElement.dataset.log"));
-            panic!("PROBE shown");
-        }
         println!("it says {}", if does == "knows" { wears(&w, &room) } else { begins(&w, page, &room) });
         w.wait(Duration::from_secs(1));
         if does == "knows" {
@@ -388,11 +378,6 @@ fn what_an_extension_keeps_lasts_until_it_is_removed() {
     let data = Data::new();
     added(data.path());
     for (does, times) in [("begins", 0), ("knows", 1), ("begins", 0)] {
-        if does == "knows" {
-            let back = data.path().join("extensions/paper-hat/back.js");
-            let words = std::fs::read_to_string(&back).expect("a worker");
-            std::fs::write(&back, format!("{words}\n// PROBE")).expect("a worker");
-        }
         let next = std::process::Command::new(std::env::current_exe().expect("this program"))
             .args(["--exact", KEEPS])
             .envs([(DATA, data.path().as_os_str()), ("NOVA_TEST_DOES", does.as_ref())])
