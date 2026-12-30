@@ -462,6 +462,12 @@ pub fn tries(line: &str) -> bool {
     line.contains(nova_model::TRIES)
 }
 
+/// It has the message and says nothing for a while. The engine says how long Nova waits: "No answer yet. Nova waits 2
+/// minutes".
+pub fn is_silent(line: &str) -> bool {
+    line.starts_with("No answer yet. ")
+}
+
 /// The same line while it still waits before that: "Overloaded. Again in 8 s, 2 of 10". `ms`: since it tries.
 pub fn tries_in(line: &str, ms: Ms) -> String {
     if ms >= 0 { line.into() } else { line.replacen(nova_model::TRIES, &format!(". Again in {}", counts(-ms)), 1) }

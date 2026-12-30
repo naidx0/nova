@@ -224,7 +224,7 @@ async fn one_that_does_not_answer_is_said_with_how_long_nova_waits() {
     let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
     w.say(thing, "I am back").await;
     let Tell::Say { key, .. } = p.hear().await else { panic!("no message") };
-    w.until("why it takes so long", |w| w.thing(thing).line == "a does not answer yet. Nova waits 6 seconds").await;
+    w.until("why it takes so long", |w| w.thing(thing).line == "No answer yet. Nova waits 6 seconds").await;
     // It does after all.
     p.tell(Event::Began(Some(key.clone()))).await;
     w.until("the line is gone", |w| !w.thing(thing).line.contains("answer yet")).await;

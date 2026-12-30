@@ -2838,7 +2838,7 @@ impl Worker {
                 }
                 Next::Unheard => {
                     t.unheard = true;
-                    let line = words::silent(&host.label_of(&t.agent), host.limits.start);
+                    let line = words::silent(host.limits.start);
                     let _ = host.write(Keep::Soon, |w| t.mark(w, self.thing, Work::Think, Some(line)));
                 }
                 Next::Unread => {
