@@ -109,6 +109,8 @@ const MISSING: [(&str, &str); 16] = [
     ("desktopCapture", "recording the screen"),
     ("proxy", "another way to the web"),
 ];
+/// The other managers that ask for their program have the passwords from their makers as well.
+const NOTHING_ALONE: &str = "It needs its program on this computer and cannot reach it here. Save your passwords there as a CSV file, then choose Bring over from a browser and Saved passwords.";
 /// Those of them that the engine of Windows has.
 const WINDOWS: [&str; 4] = ["history", "fontSettings", "idle", "proxy"];
 const SEES: [(&str, &str); 2] = [("cookies", "your sign-ins"), ("clipboardRead", "what you copied")];
@@ -290,7 +292,11 @@ impl Extension {
         asks.extend(manifest["content_scripts"].as_array().into_iter().flatten().flat_map(|it| list(&it["matches"])));
         let may = may(&asks);
         asks.extend(list(&manifest["optional_permissions"]));
-        let not = not(|it| asks.contains(it) || !manifest[it].is_null());
+        let not = if name.starts_with("KeePassXC") {
+            NOTHING_ALONE.into()
+        } else {
+            not(|it| asks.contains(it) || !manifest[it].is_null())
+        };
         Some(Self { key, name, may, not, on: true, off: vec![] })
     }
 }
