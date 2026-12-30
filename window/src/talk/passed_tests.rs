@@ -294,6 +294,9 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
                 many.len() == 2 && many.iter().all(|it| (it[0] + it[2] - right).abs() < 0.6),
                 "{wide}: {many:?} and {right}"
             );
+            let failed = of(&mut s, ".told-live .told-wrong");
+            assert_eq!(failed.is_empty(), over, "the step that failed is one of the newest");
+            assert!(failed.iter().all(|it| (it[0] + it[2] - right).abs() < 0.6), "{wide}: {failed:?} and {right}");
             let says = of(&mut s, ".row-hops .hop-line");
             assert!(says.iter().all(|it| it[2] > 60.0), "{wide}: nothing of its words is left: {says:?}");
             // Nothing in a row lies on something else there.
