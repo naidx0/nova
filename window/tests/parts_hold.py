@@ -171,11 +171,12 @@ def once(program, turn, port):
         had = len(tabs())
         if had != MANY: raise SystemExit(f"{had} tabs with pages where there are {MANY}")
         while left := tabs():
-            # A tab that is not in front has its cross only while the pointer is over it. So the page goes while it sleeps, as for a person.
-            does(f'hover "#{left[-1]["id"]}"', f'click "#{left[-1]["id"]} .cross"')
+            # The middle button closes a tab without going there, so its page goes while it sleeps. In a window of 1024 six tabs are too narrow
+            # for a cross on one that is not in front.
+            does(f'click "#{left[-1]["id"]}" middle')
             end = time.time() + 10
             while len(tabs()) >= len(left):
-                if time.time() > end: raise SystemExit(f"tab {len(left)} of {MANY} was still there 10 s after its cross was pressed")
+                if time.time() > end: raise SystemExit(f"tab {len(left)} of {MANY} was still there 10 s after it was closed with the middle button")
                 time.sleep(0.1)
         says("closed", 0)
         time.sleep(60)
