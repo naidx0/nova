@@ -231,3 +231,53 @@ fn pictures_of_the_keys() {
         }
     }
 }
+
+#[test]
+fn pending_words_are_in_the_talk_once_and_leave_the_box_alone() {
+    let mut s = at_work();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    s.run(400.0);
+    let dock = s.rect(s.one(".dock"));
+    let text = "Check the totals again and show the bakery separately. Keep the original prices and include refunds from last week.";
+    s.say(text);
+    s.until("pending", |s| s.says(".waits-says").contains(text));
+    s.run(400.0);
+    if std::env::var_os("NOVA_PICTURES").is_some() {
+        for look in ["dusk", "night", "black"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.still_at(&format!("pending-{look}"), 860.0, 600.0);
+            s.still_at(&format!("narrow-{look}"), 400.0, 600.0);
+        }
+        s.window.ui.set_viewport(860.0, 600.0, 1.0);
+        s.run(400.0);
+    }
+    assert_eq!(s.says(".talk-scroll").matches(text).count(), 1);
+    assert!(s.all(".dock .waits-line, .waits-box.glass, .waits-all.scrolls").is_empty());
+    let line = s.rect(s.one(".talk-scroll .waits-line"));
+    assert!(line[0] > 100.0 && line[1] + line[3] < dock[1], "{line:?} above {dock:?}");
+    assert_eq!(s.rect(s.one(".dock")), dock);
+}
+
+#[test]
+#[ignore = "film to look at"]
+fn film_of_a_pending_message() {
+    let mut s = at_work();
+    s.window.ui.set_viewport(860.0, 600.0, 1.0);
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    s.types("Check the bakery totals and keep last week's prices.");
+    s.run(500.0);
+    for i in 0..90 {
+        if i == 15 {
+            s.key(Key::Enter, CTRL);
+        }
+        if i == 40 {
+            let line = s.one(".waits-says");
+            s.over(line);
+        }
+        if i == 60 {
+            s.press(".waits-away");
+        }
+        s.run(1000.0 / 30.0);
+        s.shot(&format!("frame-{i:03}"));
+    }
+}
