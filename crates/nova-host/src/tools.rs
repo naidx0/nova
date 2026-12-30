@@ -3632,9 +3632,13 @@ fn tell_person(w: &mut Write, thing: ThingId, id: ItemId, words: &str) -> Result
 }
 
 pub fn put_did(w: &mut Write, me: &Me, id: ItemId, did: Did) -> Result<()> {
+    did_by(w, me.thing.id, id, did)
+}
+
+fn did_by(w: &mut Write, thing: ThingId, id: ItemId, did: Did) -> Result<()> {
     let line = did.line();
-    w.add(me.thing.id, id, run(w, me.thing.id)?, Body::Did(did))?;
-    if let Some(mut mine) = w.thing(me.thing.id)?.filter(|t| matches!(t.mark, Mark::Working { .. })) {
+    w.add(thing, id, run(w, thing)?, Body::Did(did))?;
+    if let Some(mut mine) = w.thing(thing)?.filter(|t| matches!(t.mark, Mark::Working { .. })) {
         mine.line = line;
         w.put_thing(mine)?;
     }

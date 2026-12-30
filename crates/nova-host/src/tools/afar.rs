@@ -807,15 +807,25 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
         (ToDo::Rights { rights, .. }, _) => it.rights = *rights,
         // It works from now on, and its row says that in a moment.
         (ToDo::Say(says), None) => is_told(w, says.item, &mut it)?,
-        (ToDo::Act(act), None) => {
-            if let Act::Say { item, .. } = &**act {
-                is_told(w, *item, &mut it)?;
+        (ToDo::Act(act), None) => match &**act {
+            Act::Say { item, .. } => is_told(w, *item, &mut it)?,
+            Act::Pick { pick, .. } | Act::Switch { pick, .. } if pick.agent.is_empty() => {
+                has_changed(w, thing, id, pick)?;
             }
-        }
+            _ => {}
+        },
         _ => {}
     }
     keeps(w, thing, &it)?;
     Ok(took)
+}
+
+/// An agent asked for another model for its helper there, and that computer has it: now its talk says so.
+fn has_changed(w: &mut Write, thing: ThingId, id: Uuid, to: &Pick) -> Result<()> {
+    let Some(helper) = w.thing(thing)? else { return Ok(()) };
+    let Some(by) = helper.from.map(|it| w.thing(it)).transpose()?.flatten() else { return Ok(()) };
+    let name = format!("{} to {}", helper.name, plain(to.model.as_deref().unwrap_or_default()));
+    did_by(w, by.id, ItemId(id), step(What::Changed, Some(thing), words::line(&name)))
 }
 
 /// What is new there stands here from now on, all in one write with how far that is.
@@ -2565,7 +2575,6 @@ impl Host {
                 it.same = None;
                 keeps(w, to.id, &it)?;
             }
-            did_as(w, &me, ItemId::new(), What::Changed, Some(to.id), &format!("{} to {}", to.name, plain(model)))?;
             let pick = Pick { agent: String::new(), model: Some(model.into()), effort: None };
             let act = if at_once { Act::Switch { thing: to.id, pick } } else { Act::Pick { id: to.id, pick } };
             let then = acts::perform(w, &act, Who::Agent(me.thing.id), self.nova, true, |_| true)?;
