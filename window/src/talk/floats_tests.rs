@@ -197,7 +197,8 @@ fn the_row_over_the_box_stands_on_the_page_and_no_word_of_the_talk_beside_or_beh
     for (name, then) in [("holds", "\nhold"), ("streams", "")] {
         let mut s = middle("\nhold");
         s.window.ui.set_viewport(900.0, 700.0, 2.0);
-        s.window.ui.add_sheet("bare", ".talk-now > * { visibility: hidden; }");
+        // What stands in the row and the round button over it are no words of the talk, nor is the bar at the side.
+        s.window.ui.add_sheet("bare", ".talk-now > *, .talk .to-end.to-end { visibility: hidden; }");
         for look in nova_desk::Ground::ALL {
             s.window.nova.act(|d| _ = d.set("frame", look.key()));
             s.run(400.0);
@@ -211,7 +212,10 @@ fn the_row_over_the_box_stands_on_the_page_and_no_word_of_the_talk_beside_or_beh
             let image = s.image();
             s.shot(&format!("row-{name}-{}", look.key()));
             let page = crate::start::page_ground(look);
-            let off = crate::tests::dots(&image, [x, y, w, h]).iter().filter(|it| it.0[0].abs_diff(page) > 1).count();
+            let off = crate::tests::dots(&image, [x + 14.0, y, w - 28.0, h])
+                .iter()
+                .filter(|it| it.0[0].abs_diff(page) > 1)
+                .count();
             if off > 0 || own > 0.0 {
                 wrong
                     .push(format!("{name}, {look:?}: {off} dots at the row are not the page, its own ground is {own}"));
@@ -651,11 +655,11 @@ fn reader_no_words_of_a_helpers_talk_stand_behind_what_it_does() {
     s.shot("helper-line");
     let (off, all) = come_through(&mut s, ".looks-now", ".talk:has(.looks-on) .talk-rows");
     assert!(off == 0, "{off} of {all} dots of the line over its box are words of the talk");
-    let line = s.one(".looks-now");
-    s.window.ui.set_style(line, "background: transparent");
+    // The line has no ground of its own since #729 ("no slab"): the talk ends above it.
+    s.window.ui.add_sheet("goes-on", ".box-above::before { display: none; }");
     s.stands();
     let (off, _) = come_through(&mut s, ".looks-now", ".talk:has(.looks-on) .talk-rows");
-    assert!(off > 0, "without a ground of its own the words are seen, so this would see them");
+    assert!(off > 0, "where the talk goes on behind it the words are seen, so this would see them");
 }
 
 /// What Nova asks has no ground of its own. In its glass its talk ends before it. Beside another page nothing does that.
