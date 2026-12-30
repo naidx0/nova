@@ -223,6 +223,7 @@ enum Source {
         of: &'static str,
         /// Only by a relay, never directly.
         relayed: bool,
+        relays: RelayMode,
     },
     Pretend,
     Ready(Device),
@@ -274,13 +275,13 @@ impl Service {
         self.active
             .get_or_try_init(|| async {
                 let device = match &self.source {
-                    Source::Store { file, of, relayed } => {
+                    Source::Store { file, of, relayed, relays } => {
                         let (file, of) = (file.clone(), *of);
                         let who =
                             tokio::task::spawn_blocking(move || identity(&file, of, pressed)).await.map_err(gone)??;
                         let ways = Endpoint::builder(presets::Minimal);
                         let ways = if *relayed { ways.clear_ip_transports() } else { ways };
-                        who.bind(ways, RelayMode::Default).await?
+                        who.bind(ways, relays.clone()).await?
                     }
                     Source::Pretend => {
                         let who = Identity::open(Arc::new(Temporary::default()))?;
@@ -546,15 +547,21 @@ impl nova_link::Door for Managed {
 
 /// Pass this factory to the engine program. Local-only use never touches a key store or a relay.
 pub fn host(folder: &Path, pretend: bool) -> Option<Box<dyn nova_link::Door>> {
-    let source = if pretend { Source::Pretend } else { stored(folder, "nova.road.v1", false) };
+    let source = if pretend { Source::Pretend } else { stored(folder, "nova.road.v1", false, RelayMode::Default) };
     Some(Box::new(managed(folder, source)))
+}
+
+/// For a computer that others only reach over the net, as a server: it goes out to a relay and has no port open, neither to
+/// the world nor to its own network.
+pub fn host_relayed(folder: &Path, relays: RelayMode) -> Box<dyn nova_link::Door> {
+    Box::new(managed(folder, stored(folder, "nova.road.v1", true, relays)))
 }
 
 /// For a walk over two computers: its keys stay as those of a person do, but below a name of their own. A new folder with
 /// the usual one would take over what an older Nova of the person left in the keychain. `relayed`: only by a relay.
 /// It writes into `road/ways` how the open lines go, one each: whose, `true` by a relay, and the bytes that went and came.
 pub fn host_by(folder: &Path, relayed: bool) -> Option<Box<dyn nova_link::Door>> {
-    let mut door = managed(folder, stored(folder, "nova.road.walk", relayed));
+    let mut door = managed(folder, stored(folder, "nova.road.walk", relayed, RelayMode::Default));
     let (service, file) = (door.service.clone(), folder.join("road/ways"));
     let listens = door.start.take()?;
     door.start = Some(Box::pin(async {
@@ -583,8 +590,8 @@ async fn writes_ways(service: Arc<Service>, file: PathBuf) -> io::Result<()> {
     }
 }
 
-fn stored(folder: &Path, of: &'static str, relayed: bool) -> Source {
-    Source::Store { file: folder.join("road/profile"), of, relayed }
+fn stored(folder: &Path, of: &'static str, relayed: bool, relays: RelayMode) -> Source {
+    Source::Store { file: folder.join("road/profile"), of, relayed, relays }
 }
 
 impl Device {

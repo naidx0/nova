@@ -8,7 +8,7 @@
 //! {"version":"0.3.0","made":1766400000,"files":[{"system":"windows-x86_64","name":"Nova-0.3.0.exe","size":1,"sha256":"..."}]}
 //! ```
 
-use crate::{Home, Version, system, trial::step};
+use crate::{Home, Places, Version, system, trial::step};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -121,10 +121,23 @@ pub struct Reply {
     pub body: Box<dyn Read>,
 }
 
+/// Where new versions come from: the folder with `latest.txt`, ending in `/`, and the public half of the key that signs
+/// it, in hex.
+const FROM: &str = "https://github.com/naidx0/nova/releases/latest/download/";
+const KEY: &str = "5344b17e1db87d1007933d85105b82814d387df5b7cf37011b4391af29f7ac3b";
+
 /// Asks for a file, or for `(first, last)` bytes of it.
 pub type Get<'a> = &'a dyn Fn(&str, Option<(u64, u64)>) -> Result<Reply, String>;
 
 impl Source {
+    /// Nova's own, or in a try what the file `source` beside its work says: the folder, and below it the key.
+    pub fn of(home: &Home) -> Option<Self> {
+        let said = Places::is_try().then(|| fs::read_to_string(home.places.data.with_file_name("source")).ok());
+        let said = said.flatten().unwrap_or_else(|| format!("{FROM}\n{KEY}"));
+        let (from, key) = said.trim_end().split_once('\n')?;
+        Some(Self { from: from.into(), key: bytes(key)? })
+    }
+
     /// Checks the signature first. Nothing in a list is looked at before that.
     pub fn list(&self, text: &[u8], now: SystemTime) -> Result<List, No> {
         let end = text.iter().position(|b| *b == b'\n').ok_or(No::Signature)?;
