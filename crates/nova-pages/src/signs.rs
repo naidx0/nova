@@ -338,6 +338,8 @@ pub struct Sites {
     all: Vec<(String, Agents)>,
     /// What the person answered to one agent, until Nova is closed.
     said: Vec<(Uuid, String, bool)>,
+    /// The agents that go to a site as the person because they may do all. It fills only the place of an answer.
+    pub freely: Vec<(Uuid, String)>,
 }
 
 impl Sites {
@@ -372,7 +374,9 @@ impl Sites {
 
     fn answer(&self, address: &str, by: Option<Uuid>) -> Option<bool> {
         let site = site_of(address)?;
-        self.said.iter().find(|it| Some(it.0) == by && it.1 == site).map(|it| it.2)
+        let said = self.said.iter().find(|it| Some(it.0) == by && it.1 == site).map(|it| it.2);
+        let free = || self.freely.iter().any(|it| Some(it.0) == by && it.1 == site);
+        said.or_else(|| (self.at(address) == Some(Agents::Ask) && free()).then_some(true))
     }
 
     /// Whether this agent goes there with the person's sign-in. Nobody does of whom nothing is known (`Page::who`).
@@ -850,6 +854,25 @@ mod tests {
     }
 
     /// Names as these sites give them, to who is signed in and to who only looks.
+    #[test]
+    fn what_an_agent_has_without_an_answer_ends_and_never_counts_more_than_one() {
+        let (by, page) = (Uuid::from_u128(1), "https://x.example/home");
+        let mut sites = Sites::default();
+        let is = |sites: &Sites| (sites.open(page, Some(by)), sites.unsaid(page, Some(by)));
+        sites.are(vec![("x.example".into(), Agents::Ask)]);
+        assert_eq!(is(&sites), (false, true));
+        for said in [None, Some(true), Some(false)] {
+            said.into_iter().for_each(|yes| sites.says(by, "x.example", yes));
+            sites.freely = vec![(by, "x.example".into())];
+            assert_eq!(is(&sites), (said != Some(false), false), "{said:?}");
+            sites.freely.clear();
+            assert_eq!(is(&sites), (said == Some(true), said.is_none()), "{said:?}: as if it had never been");
+        }
+        sites.freely = vec![(by, "y.example".into())];
+        sites.are(vec![("y.example".into(), Agents::Never)]);
+        assert!(!sites.open("https://y.example/", Some(by)), "closed to all agents is closed");
+    }
+
     #[test]
     fn a_site_tells_a_visitor_from_somebody_signed_in() {
         let said = |all: &[(&str, &str, bool)]| {

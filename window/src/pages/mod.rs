@@ -145,6 +145,8 @@ pub struct Web {
     tiny: tiny::Tiny,
     /// The person's own that were closed last, as they were. In memory only: where one went in a tab is written down nowhere.
     was: Vec<(ThingId, nova_pages::Was)>,
+    /// How each stands in the window, as the engine knows it.
+    stands: HashMap<PageId, nova_pages::Stands>,
     /// The page that has the keyboard.
     keyboard: Option<ThingId>,
     /// Ctrl is still held after Ctrl+Tab. The window has to hear when it is let go, so no page gets the keyboard yet.
@@ -534,13 +536,14 @@ fn start(nova: &mut Nova) -> bool {
     let post = nova.post();
     let hear = Rc::new(move |id, says| post.send(move |n: &mut Nova| hear(n, id, says)));
     let made = Pages::new(window, &nova.data.join("pages"), hear, keys::ours);
-    let (logins, sites) = (signed::logins(nova), signed::open_to(nova));
+    let (logins, sites, free) = (signed::logins(nova), signed::open_to(nova), signed::free_now(nova));
     let own_downloads = nova.pretend.then(|| nova.data.join("downloads"));
     let web = web(nova);
     match made {
         Ok(pages) => {
             pages.logins_in(logins);
             pages.sites(sites);
+            pages.freely(free);
             own_downloads.iter().for_each(|folder| pages.downloads_into(folder));
             web.pages = Some(Rc::new(pages));
             extensions::tells(nova);
@@ -648,6 +651,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             pages.close(id);
         }
     }
+    stand(nova);
     if seen(nova).full.is_some() && (seen(nova).full != front(nova) || nova.desk.over() != Over::Nothing) {
         fill_screen(nova, None);
     }
@@ -665,6 +669,23 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let counts = counts.filter(|at| *at > clock).reduce(f64::min);
     let glances = earlier(behind::turn(nova), does::turn(nova, |it| shown.contains(&it)));
     earlier(earlier(earlier(next, counts), glances), remember(nova))
+}
+
+/// The engine hears which pages are pinned, and which stand beside a talk that is out of sight.
+fn stand(nova: &mut Nova) {
+    use nova_pages::Stands;
+    let how = |thing: &ThingId| match nova.desk.thing(*thing) {
+        Some(it) if it.pinned => Stands::Pinned,
+        _ if nova.desk.is_aside(*thing) => Stands::Aside,
+        _ => Stands::Open,
+    };
+    let now: HashMap<_, _> = seen(nova).open.iter().filter_map(|(it, page)| Some((page.id?, how(it)))).collect();
+    if seen(nova).stands != now {
+        let web = web(nova);
+        let new = now.iter().filter(|(id, how)| web.stands.get(id) != Some(how));
+        new.for_each(|(id, how)| web.pages.iter().for_each(|pages| pages.stands(*id, *how)));
+        web.stands = now;
+    }
 }
 
 /// Whether what stands there could go into another window now. Not while an agent has it, or while it waits for an answer.
@@ -872,6 +893,12 @@ pub fn bound(nova: &mut Nova, thing: ThingId) {
     if let Some((url, _)) = address_of(nova, thing).map(|(url, whose)| (url.to_owned(), whose)) {
         web(nova).bound.insert(thing, (url, false));
     }
+}
+
+/// Out of the history that an older Nova wrote.
+pub fn cuts_passwords(nova: &mut Nova) {
+    let files = web(nova).known.cuts_passwords();
+    files.into_iter().flatten().for_each(|(name, bytes)| nova.keep(name, Some(bytes)));
 }
 
 /// Another site asked them to sign in, and from there one comes to the start of the first. Once it goes on from there to

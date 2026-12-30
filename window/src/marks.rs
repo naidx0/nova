@@ -2,7 +2,7 @@
 //! that nothing else has, in the place of the picture. There are no dots.
 
 use nova_desk::{Sign, View, words};
-use nova_model::{Kind, Ms, ThingId, brain::LETTERS};
+use nova_model::{Kind, Ms, ThingId, brain::LETTERS, computer};
 use stencil_ui::{Document, NodeId, ui};
 
 use crate::clock;
@@ -106,8 +106,16 @@ pub fn kind(kind: &Kind) -> Icon {
 }
 
 /// The sign of a computer looks like that computer.
-pub fn computer(laptop: bool) -> Icon {
-    if laptop { Icon::Laptop } else { Icon::Monitor }
+pub fn computer(it: computer::Kind) -> Icon {
+    match it {
+        computer::Kind::Macbook => Icon::Macbook,
+        computer::Kind::Desktop => Icon::Desktop,
+        computer::Kind::Imac => Icon::Imac,
+        computer::Kind::Studio => Icon::Studio,
+        computer::Kind::Mini => Icon::Mini,
+        computer::Kind::Tower => Icon::Tower,
+        computer::Kind::Server => Icon::Server,
+    }
 }
 
 /// The mark of who makes an agent. The mark says which one it is, so nobody else gets one. It has the ink of the words that it

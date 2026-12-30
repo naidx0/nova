@@ -1320,3 +1320,31 @@ fn a_filter_among_ten_thousand_letters_is_there_at_once() {
         assert!(took < 100.0);
     }
 }
+
+#[test]
+fn a_failed_import_stops_at_that_message_and_the_whole_talk_can_be_tried_again() {
+    let (_folder, mut inbox) = brain();
+    let db = rusqlite::Connection::open(inbox.file()).unwrap();
+    let count =
+        |table: &str| db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, usize>(0)).unwrap();
+    let messages = || (1..=3).map(|n| came(&n.to_string(), "one", "session local", 0, &format!("reply {n}")));
+    inbox.put("agents", &[], Some("before"), NOW).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER full BEFORE INSERT ON entries WHEN NEW.ext = '2'
+                      BEGIN SELECT RAISE(ABORT, 'cannot write'); END;",
+    )
+    .unwrap();
+    let mut made = vec![];
+    let next = messages().inspect(|it| made.push(it.ext.clone()));
+    assert!(inbox.put_messages("agents", next, Some("after"), NOW).is_err());
+    assert_eq!(inbox.cursor("agents").unwrap(), "before");
+    for table in ["entries", "talks", "people", "words"] {
+        assert_eq!(count(table), 0);
+    }
+    assert_eq!(made, ["1", "2"], "do not construct the rest of an interrupted talk");
+    db.execute_batch("DROP TRIGGER full").unwrap();
+    assert_eq!(inbox.put_messages("agents", messages(), Some("after"), NOW).unwrap(), 3);
+    assert_eq!(inbox.put_messages("agents", messages(), Some("after"), NOW).unwrap(), 0);
+    assert_eq!(inbox.cursor("agents").unwrap(), "after");
+    assert_eq!([count("entries"), count("talks"), count("people"), count("words")], [3, 1, 1, 3]);
+}

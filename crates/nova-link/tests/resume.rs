@@ -12,8 +12,14 @@ async fn only_a_complete_page_can_resume_across_restarts_and_a_rejected_cursor_r
     let local = Local::of(folder.path()).unwrap();
     let mut door = local.listen().unwrap();
     let (up, mut news) = connect(local, "window");
-    let host =
-        Host { id: HostId::new(), name: "test".into(), system: "test".into(), laptop: false, version: "0".into() };
+    let host = Host {
+        id: HostId::new(),
+        name: "test".into(),
+        system: "test".into(),
+        laptop: false,
+        made: None,
+        version: "0".into(),
+    };
     let [ready, partial, waiting] = std::array::from_fn(|_| ThingId::new());
     let start = StartId::new();
     let since = |rev| Some(Since { start, rev, half: None });
@@ -71,8 +77,14 @@ async fn a_guests_revision_lasts_for_only_one_connection_even_if_the_engine_stay
     let local = Local::of(folder.path()).unwrap();
     let mut door = local.listen().unwrap();
     let (up, mut news) = connect(local, "guest");
-    let host =
-        Host { id: HostId::new(), name: "test".into(), system: "test".into(), laptop: false, version: "0".into() };
+    let host = Host {
+        id: HostId::new(),
+        name: "test".into(),
+        system: "test".into(),
+        laptop: false,
+        made: None,
+        version: "0".into(),
+    };
     let welcome = Down::Welcome { host, start: StartId::new(), nova: ThingId(uuid::Uuid::nil()), protocol: PROTOCOL };
     let thing = ThingId::new();
     let ask = Up::Open { thing, since: None, last: 100 };

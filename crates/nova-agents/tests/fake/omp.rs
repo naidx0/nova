@@ -450,7 +450,9 @@ impl Omp {
     }
 
     fn asks_for_its_browser(&mut self) {
-        if self.settings()["tools"]["approval"]["browser"] != "prompt" {
+        // In `write` it asks before all that runs something, its browser too (its `docs/approval-mode.md`).
+        let yolo = self.after("--approval-mode").as_deref() == Some("yolo");
+        if yolo && self.settings()["tools"]["approval"]["browser"] != "prompt" {
             let more = self.words("nobody was asked");
             send(more);
             return self.over("completed", Value::Null);

@@ -325,6 +325,10 @@ impl Fake for Codex {
                     json!({"data": [{"cwd": params["cwds"][0], "skills": [skill("review", true), skill("off", false)], "errors": []}]}),
                 );
             }
+            "thread/resume" if self.names == "another" => fail(
+                &self.id,
+                "This session was started with one account, and this run would send its history using another.",
+            ),
             "thread/resume" if self.lost => fail(&self.id, "no rollout found for thread id t1"),
             "thread/start" if params["ephemeral"] == true => {
                 let bare = params["isolatedDynamicTools"] == true && params["environments"] == json!([]);

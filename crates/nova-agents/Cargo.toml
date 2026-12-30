@@ -19,6 +19,8 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 memchr = "2"
 # Pictures go to the agents as base64.
 base64 = "0.22"
+# Who is signed in is only compared, never kept by name.
+sha2 = "0.11"
 
 # Ending a whole process tree needs the system: a job object here, a process group there.
 [target.'cfg(windows)'.dependencies]

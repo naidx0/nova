@@ -2,7 +2,7 @@
 
 use crate::{
     Agent, Event, Help, Later, Session, Start,
-    limits::{thousandths, who},
+    limits::{Key, thousandths, who},
     logs::{self, Are, Logs},
     process::{Home, LOOK, Process, Program, find, home_of, place_of, signing},
     reads::{self, Read},
@@ -169,14 +169,14 @@ impl Agent for Codex {
         })
     }
 
-    fn who(&self) -> Later<'_, Option<Who>> {
-        Box::pin(async {
+    fn who(&self, key: Key) -> Later<'_, Option<Who>> {
+        Box::pin(async move {
             let (program, mut is) = (self.found()?, None);
             let hear = |at, result: Value| {
                 let it = &result["account"];
                 // The plan of a team is told apart by nothing that others say too.
                 if at == 1 && it["workspaceName"].is_null() {
-                    is = who(&it["email"], &Value::Null, &it["planType"]);
+                    is = who(key, &it["email"], &Value::Null, &it["planType"]);
                 }
             };
             _ = timeout(LOOK, asks(&program, &[("account/read", json!({}))], hear)).await;
@@ -1009,7 +1009,7 @@ impl Speaks {
                 self.opens(open, desk);
             }
             (Sent::Hello | Sent::Config | Sent::Thread, Some(error)) => {
-                desk.gone(Why::Failed(format!("{LABEL} did not start: {error}")));
+                desk.gone(Why::Failed(words::no_start(LABEL, &error)));
             }
             (Sent::Turn(turn), None) => {
                 if turn == self.turns && self.ours.is_none() {
@@ -1108,10 +1108,6 @@ impl Speaks {
         let (id, params) = (line["id"].clone(), &line["params"]);
         desk.asker = self.helpers.get(text(&params["threadId"])).map(|it| it.part.clone());
         let why = text(&params["reason"]).to_owned();
-        // The person lets it work without asking. What it does not do by itself then, it does not do: so it was with `never`.
-        if self.rights == Rights::All && self.keeps.is_none() && text(&line["method"]).ends_with("/requestApproval") {
-            return self.answer(line, Answer::Deny, desk);
-        }
         let about = match text(&line["method"]) {
             "item/commandExecution/requestApproval" => ran(params, desk),
             "item/fileChange/requestApproval" => {
@@ -1185,7 +1181,7 @@ impl Speaks {
             // Nova keeps a yes for this session, also when its program would ask at the next site again.
             desk.site = site;
             let kind = AskKind::Permission { tool: Tool::Other(name), target, always: true };
-            desk.ask(key(&id), kind, text, &why, Wants::Outside, line);
+            desk.ask(key(&id), kind, text, &why, Wants::Leave, line);
         } else if bare {
             // Never the name of a browser alone: a yes for all its sites is not one for this.
             let who = meta["connector_name"].as_str().filter(|it| !it.is_empty()).unwrap_or(server);

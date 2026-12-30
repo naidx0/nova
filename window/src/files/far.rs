@@ -480,6 +480,7 @@ mod tests {
             name: "Studio".into(),
             system: "macos".into(),
             laptop: false,
+            made: None,
             version: "1".into(),
         };
         let workspace = if id == nova { WorkspaceId(Default::default()) } else { space };

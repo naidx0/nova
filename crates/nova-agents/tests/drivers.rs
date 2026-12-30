@@ -617,11 +617,11 @@ async fn who_is_signed_in_is_the_same_wherever_it_is_said() {
     assert_eq!(theirs.len(), 2);
     for it in theirs {
         let (name, who) = it.who.unwrap();
-        assert_eq!(of(&name).who().await.unwrap().same(who), Some(true), "{name}");
+        assert_eq!(of(&name).who(nova_agents::Key::passing()).await.unwrap().same(who), Some(true), "{name}");
     }
     // These four name nobody, or have no other that spends their plan.
     for name in ["antigravity", "grok", "omp", "devin"] {
-        assert_eq!(of(name).who().await, None, "{name}");
+        assert_eq!(of(name).who(nova_agents::Key::passing()).await, None, "{name}");
     }
 }
 
@@ -865,7 +865,7 @@ async fn wants(talk: &mut Talk, what: &str, answer: Answer) -> (Option<Event>, S
     }
 }
 
-/// Who lets agents do all is asked all the same before one takes a program of theirs, or goes to a browser outside.
+/// Its program asks also when it may do all. Nova says yes at once where nobody is to be asked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_asks_before_it_uses_the_computer_also_when_it_may_do_all() {
     // An older one cannot be told so exactly, and asks the same.
@@ -934,18 +934,18 @@ async fn what_codex_asks_for_others_goes_to_the_person() {
     }
 }
 
-/// Nobody was asked before those under `never`, and it did not do them. So it stays.
+/// Nova says yes to all of it at once (`decided_with_bypass_nobody_is_asked_whether_an_agent_may`). A no from here would stop it in
+/// the middle of what the person let it do.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn codex_that_may_do_all_asks_nothing_about_itself() {
+async fn decided_what_codex_asks_when_it_may_do_all_has_its_yes() {
     for start in ["", "older"] {
         let mut talk = codex(Rights::All, start).await;
-        for (what, heard) in [("files", "denied"), ("rights", "given {}"), ("ledger", "accept")] {
+        for (what, asks) in [("files", true), ("rights", true), ("ledger", false)] {
             let (asked, said) = wants(&mut talk, what, Answer::Allow).await;
-            assert!(asked.is_none() && said == heard, "{start} {what}: {said}");
+            let is = matches!(&asked, Some(Event::Ask { kind: AskKind::Permission { .. }, .. }));
+            assert_eq!(is, asks, "{start} {what}: {asked:?}");
+            assert!(!said.contains("denied") && said != "given {}", "{start} {what}: {said}");
         }
-        talk.say("allow").await;
-        let lines = told(talk.turn().await);
-        assert!(lines.contains(&"words denied".into()) && !lines.iter().any(|it| it.starts_with("ask")), "{lines:?}");
         talk.say("rights").await;
         let lines = told(talk.turn().await);
         let says = if start == "older" { "on-request danger-full-access" } else { ITSELF };
@@ -2352,7 +2352,7 @@ async fn what_it_is_started_with_reaches_the_program() {
 async fn what_a_person_says_finds_its_way_with_what_each_program_was_told() {
     const START: &str = include_str!("../../nova-host/tests/start.md");
     let web = "For the web use Nova's browser: `open` an address, then `read` and `run`";
-    let signed_in = "It has their sign-ins";
+    let signed_in = "You have their sign-ins";
     let done = "What they said to do is done, without a question";
     let sentences: [(&str, &[&str]); 20] = [
         ("Open the browser and look at my orders", &[web, signed_in]),
@@ -2369,7 +2369,7 @@ async fn what_a_person_says_finds_its_way_with_what_each_program_was_told() {
         ("Send it to my phone", &["iPhone (away)"]),
         ("What plan am I on?", &["on their plan Max"]),
         ("Which model are you?", &["as Opus 5.6 of Claude Code"]),
-        ("May you just do it?", &["They let you work without asking"]),
+        ("May you just do it?", &["nobody checks", "pay only as asked"]),
         ("Answer that mail", &["Inbox with mail", "`inbox`", "words in their name"]),
         ("When is my next meeting?", &["Inbox with mail and meetings", "`inbox`"]),
         ("Which tickets are open?", &["connected: linear and stripe", "`find_tool`"]),
@@ -2767,7 +2767,10 @@ async fn a_talk_that_goes_on_does_not_count_its_old_turns_again() {
 async fn gone(name: &str, program: &str, start: &str) -> String {
     let folder = Folder::new();
     fs::write(folder.0.join("start"), start).unwrap();
-    let start = Start { resume: matches!(start, "lost" | "elsewhere").then(|| "s1".into()), ..plain(name, &folder.0) };
+    let start = Start {
+        resume: matches!(start, "lost" | "elsewhere" | "another").then(|| "s1".into()),
+        ..plain(name, &folder.0)
+    };
     let mut session = agent(name, program).start(start).await;
     let mut first = session.events.recv().await;
     if matches!(first, Some(Event::Who { signed_in: false, .. })) {
@@ -2783,8 +2786,10 @@ async fn a_start_that_fails_says_why() {
     for (name, program) in FAKES {
         let words = gone(name, program, "dies").await;
         assert!(words.ends_with("ended by itself (exit 9): no room left"), "{name}: {words}");
+        assert!(!nova_agents::talk_is_gone(&words), "{name}: nobody knows why");
         let words = gone(name, program, "lost").await;
         assert!(words.ends_with("Go on in a new session."), "{name}: {words}");
+        assert!(nova_agents::talk_is_gone(&words), "{name}: {words}");
         let words = gone(name, "nova-no-such-program", "").await;
         assert!(words.ends_with("is not installed on this computer."), "{name}: {words}");
         let start = plain(name, Path::new("nova-no-such-folder"));
@@ -2793,8 +2798,38 @@ async fn a_start_that_fails_says_why() {
     }
     let words = gone("fake", FAKES[2].1, "signed out").await;
     assert!(words.contains("is not signed in"), "{words}");
+    let words = gone(FAKES[1].0, FAKES[1].1, "another").await;
+    assert!(nova_model::other_account(&words) && !nova_agents::talk_is_gone(&words), "{words}");
     let words = gone("omp", FAKES[3].1, "elsewhere").await;
     assert!(words.contains("in this folder. Go on in a new session."), "{words}");
+    assert!(nova_agents::talk_is_gone(&words), "{words}");
+}
+
+#[tokio::test]
+async fn an_old_talk_is_gone_only_when_its_program_says_just_that() {
+    for (said, gone) in [
+        ("Session s1 not found", true),
+        ("Session not found", true),
+        ("No such session: s1", true),
+        ("credentials not found", false),
+        ("Session s1: credentials not found", false),
+        ("Account not found", false),
+        ("This session was started with another account: credentials not found", false),
+        ("The model of session s1 was not found", false),
+        ("Session \"s1\" does not exist.", true),
+        ("Resource not found: s1", true),
+        ("Resource not found", false),
+        ("Session s1: workspace not found", false),
+        ("The folder of session s1 does not exist", false),
+    ] {
+        let folder = Folder::new();
+        fs::write(folder.0.join("start"), format!("refuses {said}")).unwrap();
+        let start = Start { resume: Some("s1".into()), ..plain("fake", &folder.0) };
+        let first = agent("fake", FAKES[2].1).start(start).await.events.recv().await;
+        let Some(Event::Gone(Why::Failed(words))) = first else { panic!("{said}: {first:?}") };
+        assert_eq!(nova_agents::talk_is_gone(&words), gone, "{said}: {words}");
+        assert_eq!(nova_model::other_account(&words), said.starts_with("This session"), "{said}: {words}");
+    }
 }
 
 #[tokio::test]
@@ -3070,7 +3105,14 @@ async fn each_agent_that_reaches_for_another_browser_hears_what_to_do_in_its_pla
     for (who, what, at) in all {
         let name = FAKES[who].0;
         // Grok asks nothing when it may do all. Else it asks before everything, and this is one of its questions.
-        let (rights, is) = if who == 6 { (Rights::Asks, Wants::Leave) } else { (Rights::All, Wants::Outside) };
+        let rights = if who == 6 { Rights::Asks } else { Rights::All };
+        // These say so without a question of their program, and the engine asks nobody for them.
+        let is = match (who, what) {
+            (0, _) | (1, "playwright") => Wants::Outside,
+            // OMP opens it out of a piece of code. That call began nowhere, so a yes to it is for no other one.
+            (3, _) => Wants::Title,
+            _ => Wants::Leave,
+        };
         let mut talk = of(FAKES[who], rights, "").await;
         talk.say(&format!("reach {what}")).await;
         let (mut said, mut asked) = (String::new(), 0);
@@ -3147,7 +3189,7 @@ async fn who_asks_about_everything_says_too_that_it_is_a_browser() {
         assert!(site.at.starts_with("https://example.com"), "{site:?}");
     }
     // The computer is no browser, nor is a command that opens no page: a project's own tests run as they did.
-    for (who, what) in [(0, "computer"), (1, "notes"), (4, "computer"), (5, "command npx playwright test")] {
+    for (who, what) in [(1, "notes"), (4, "computer"), (5, "command npx playwright test")] {
         let mut talk = of(FAKES[who], if who == 5 { Rights::Asks } else { Rights::All }, "").await;
         let (asked, _) = wants(&mut talk, what, Answer::Deny).await;
         assert!(matches!(asked, Some(Event::Ask { site: None, .. })), "{} {what}: {asked:?}", FAKES[who].0);
@@ -3173,11 +3215,57 @@ async fn a_program_that_may_not_work_without_asking_says_so() {
     }
 }
 
-/// Its Chrome is the person's own, with all they are signed in to, and it asks nobody when it may do all.
+/// Each works as its own maker made it. Its browser, the person's and the computer are asked about only where its program does.
+/// Decided: Nova adds no permission question of its own. Only what the maker's program asks is asked, and in Bypass nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claude_asks_once_before_it_uses_chrome_or_the_computer() {
-    for rights in [Rights::All, Rights::Asks] {
+async fn decided_nova_asks_nothing_of_its_own_about_what_is_outside() {
+    for rights in [Rights::All, Rights::Auto, Rights::Asks] {
         let mut talk = of(FAKES[0], rights, "").await;
+        for what in ["chrome", "playwright", "devtools", "plugin", "computer"] {
+            let (asked, said) = wants(&mut talk, what, Answer::Allow).await;
+            // The engine hears of a browser, for the page in Nova. Where it has nothing against it, its program does as ever.
+            let hears = matches!(&asked, Some(Event::Ask { wants: Wants::Outside, site: Some(_), .. }));
+            assert_eq!(
+                (hears, asked.is_some()),
+                (what != "computer", what != "computer"),
+                "{rights:?} {what}: {asked:?}"
+            );
+            assert_eq!(said, "It runs.", "{rights:?} {what}: that is no yes to its own question");
+        }
+        // Again in the same turn: each page is looked at by itself.
+        talk.say("reach chrome three").await;
+        let mut asked = vec![];
+        loop {
+            match talk.next().await.unwrap() {
+                Event::Ask { key, site, .. } => {
+                    asked.push(site.unwrap().at);
+                    talk.tell(Tell::Answer { key, answer: Answer::Allow }).await;
+                }
+                Event::Ended(..) => break,
+                _ => {}
+            }
+        }
+        assert_eq!(asked.len(), 3, "{rights:?}: {asked:?}");
+    }
+    // These two ask in each mode. What they ask has its yes in the engine, by what counts at that moment.
+    for at in [4, 5] {
+        let mut talk = of(FAKES[at], Rights::All, "").await;
+        let form = if at == 4 { "devin" } else { "wrapped" };
+        for what in ["computer", "nothing", "title", &format!("server {form} chrome-devtools browser_click")] {
+            let (asked, heard) = wants(&mut talk, what, Answer::Allow).await;
+            let its = matches!(&asked, Some(Event::Ask { kind: AskKind::Permission { .. }, .. }));
+            assert!(its && heard == "allowed", "{at} {what}: {asked:?} {heard}");
+        }
+    }
+}
+
+/// Its Chrome is the person's own, with all they are signed in to. Where nobody is there, or others are, it is asked about.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_that_is_guarded_asks_once_before_it_uses_chrome_or_the_computer() {
+    for rights in [Rights::All, Rights::Asks] {
+        let folder = Folder::new();
+        let start = Start { rights, guarded: true, ..plain("claude", &folder.0) };
+        let mut talk = Talk::with("claude", agent(FAKES[0].0, FAKES[0].1).start(start).await, folder);
         for (what, answer, heard) in [
             ("chrome", Answer::Deny, "No: The person said no. "),
             ("chrome", Answer::Allow, "It may."),
@@ -3193,7 +3281,7 @@ async fn claude_asks_once_before_it_uses_chrome_or_the_computer() {
             let Some(Event::Ask { kind, text, wants, .. }) = asked else {
                 panic!("{rights:?} {what}: nobody was asked")
             };
-            assert_eq!(wants, Wants::Outside);
+            assert_eq!(wants, Wants::Leave);
             let AskKind::Permission { tool: Tool::Other(who), target, always } = kind else { panic!("{what}") };
             let is = if ["playwright", "plugin"].contains(&what) { "Playwright's browser" } else { "Chrome" };
             assert_eq!(who == is, what != "computer", "{who}");
@@ -3205,6 +3293,16 @@ async fn claude_asks_once_before_it_uses_chrome_or_the_computer() {
     let mut talk = of(FAKES[0], Rights::Reads, "").await;
     let (asked, said) = wants(&mut talk, "chrome", Answer::Allow).await;
     assert!(asked.is_none() && said.starts_with("No: "), "{said}");
+}
+
+/// The person reads it first, also where agents work without asking.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plan_of_claude_is_known_as_one() {
+    for rights in [Rights::All, Rights::Asks] {
+        let mut talk = of(FAKES[0], rights, "").await;
+        let (asked, _) = wants(&mut talk, "a plan", Answer::Allow).await;
+        assert!(matches!(&asked, Some(Event::Ask { wants: Wants::Plan, .. })), "{rights:?}: {asked:?}");
+    }
 }
 
 #[test]
@@ -3796,48 +3894,19 @@ async fn codex_says_what_it_asks_for() {
     assert_eq!(asked, ["src/new.rs", rights, "read a, write /b"]);
 }
 
-/// It is told to ask, also when the person lets agents do all: then Nova says yes itself, at once and only once each time.
-/// What works outside of Nova, and what nobody can read, goes to the person.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn nova_says_yes_for_the_person_but_not_to_what_is_outside() {
-    let mut talk = of(FAKES[4], Rights::All, "").await;
-    talk.say("allow").await;
-    assert_eq!(told(talk.turn().await), ["began", "words allowed", "ended Done"], "nobody was asked");
-
-    let (asked, heard) = wants(&mut talk, "computer", Answer::AllowAlways).await;
-    let Some(Event::Ask { kind: AskKind::Permission { tool: Tool::Other(tool), always: true, .. }, why, .. }) = asked
-    else {
-        panic!("{asked:?}")
-    };
-    assert!(tool.starts_with("your "), "{tool}");
-    assert_eq!(why, "It is outside of Nova, with your own sign-ins.");
-    assert_eq!(heard, "allowed", "never for every talk");
-    let (asked, heard) = wants(&mut talk, "nothing", Answer::Deny).await;
-    assert!(asked.is_some(), "nobody knows what this is");
-    assert_eq!(heard, "denied");
-}
-
-/// Some send the tools of all servers through one of their own. Nova took that for a command of theirs, or for words, and said
-/// yes by itself, also to what clicks in the browser of the person.
+/// Some send the tools of all servers through one of their own. Nova took that for a command of theirs, or for words.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_tool_of_a_server_is_asked_for_by_its_own_name_whatever_is_around_it() {
     let forms = [(5, "wrapped"), (5, "reads"), (5, "late"), (5, "itself"), (4, "devin"), (4, "helper")];
     for (who, form) in forms {
-        let mut talk = of(FAKES[who], Rights::All, "").await;
+        let mut talk = of(FAKES[who], Rights::Asks, "").await;
         let (asked, heard) =
             wants(&mut talk, &format!("server {form} chrome-devtools browser_click"), Answer::AllowAlways).await;
-        let Some(Event::Ask { kind: AskKind::Permission { tool, .. }, why, .. }) = asked else {
+        let Some(Event::Ask { kind: AskKind::Permission { tool, .. }, .. }) = asked else {
             panic!("{form}: nobody was asked")
         };
-        assert_eq!(
-            (tool, &*why),
-            (Tool::Other("Chrome".into()), "It is outside of Nova, with your own sign-ins."),
-            "{form}"
-        );
+        assert_eq!(tool, Tool::Other("Chrome".into()), "{form}");
         assert_eq!(heard, "allowed", "{form}: never for every talk");
-        // What stays in Nova's reach goes on without a question, as each other tool does.
-        let (asked, _) = wants(&mut talk, &format!("server {form} cupshop pour_cup"), Answer::Deny).await;
-        assert!(asked.is_none(), "{form}: {asked:?}");
     }
 }
 
@@ -3877,19 +3946,16 @@ async fn no_server_hides_what_it_does_behind_a_name() {
 /// It could be anything, so it is asked for each time, and no yes for it stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wrapper_that_does_not_say_what_is_in_it_is_asked_for_each_time() {
-    for rights in [Rights::All, Rights::Asks] {
-        for form in ["blind", "strange"] {
-            let mut talk = of(FAKES[5], rights, "").await;
-            for _ in 0..2 {
-                let (asked, _) =
-                    wants(&mut talk, &format!("server {form} cupshop pour_cup"), Answer::AllowAlways).await;
-                let Some(Event::Ask { kind: AskKind::Permission { tool, always, .. }, text, why, .. }) = asked else {
-                    panic!("{form}: nobody was asked")
-                };
-                assert!(why.contains(if form == "blind" { "blue" } else { "cupshop" }), "{form}: what it holds: {why}");
-                assert_eq!((tool, always), (Tool::Other(String::new()), false), "{form}");
-                assert_eq!(text, "Use a tool that it does not name?", "{form}");
-            }
+    for form in ["blind", "strange"] {
+        let mut talk = of(FAKES[5], Rights::Asks, "").await;
+        for _ in 0..2 {
+            let (asked, _) = wants(&mut talk, &format!("server {form} cupshop pour_cup"), Answer::AllowAlways).await;
+            let Some(Event::Ask { kind: AskKind::Permission { tool, always, .. }, text, why, .. }) = asked else {
+                panic!("{form}: nobody was asked")
+            };
+            assert!(why.contains(if form == "blind" { "blue" } else { "cupshop" }), "{form}: what it holds: {why}");
+            assert_eq!((tool, always), (Tool::Other(String::new()), false), "{form}");
+            assert_eq!(text, "Use a tool that it does not name?", "{form}");
         }
     }
 }
@@ -4194,29 +4260,6 @@ async fn helpers_of_omp_are_told_one_by_one_and_their_cost_counts() {
     assert_eq!(own.first().unwrap(), "own began", "{own:?}");
     assert!(own.iter().any(|line| line.contains("dollars: Some(0.75)")), "{own:?}");
     assert_eq!(own.last().unwrap(), "left 0");
-}
-
-/// It may do all, but its browser is outside of Nova. One yes is for all steps of the turn, and the next turn asks again.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn omp_asks_before_it_uses_its_browser_and_once_a_turn() {
-    let (name, program) = FAKES[3];
-    let mut talk = Talk::new(name, program).await;
-    for _ in 0..2 {
-        talk.say("browser").await;
-        let (mut asked, mut words) = (vec![], String::new());
-        loop {
-            match talk.next().await.unwrap() {
-                Event::Ask { key, text, .. } => {
-                    asked.push(text);
-                    talk.tell(Tell::Answer { key, answer: Answer::Allow }).await;
-                }
-                Event::Words { more, .. } => words += &more,
-                Event::Ended(_, why) => break assert_eq!(why, Why::Done),
-                _ => {}
-            }
-        }
-        assert_eq!((asked, &*words), (vec!["Use its own browser?".to_owned()], "value=Approvevalue=Approve"));
-    }
 }
 
 /// Seen in the source of 19.8.8: a server with more than twelve tools becomes one command of its shell, and so does each

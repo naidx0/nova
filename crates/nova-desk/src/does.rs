@@ -100,7 +100,7 @@ fn others(command: Command) -> &'static str {
 fn also(setting: &str) -> &'static str {
     match setting {
         "size" => "font text zoom bigger larger smaller scale letters",
-        "frame" => "look frame dark darker black light lighter theme appearance colour color mode background",
+        "frame" => "look frame dark darker black ultra light lighter theme appearance colour color mode background",
         "lines" => "compact density rows sidebar",
         "slim" => "sidebar narrow collapse",
         "number" => "badge dock notifications count",

@@ -340,7 +340,7 @@ fn short_turn(how: Delivery) {
     let id = HostId::new();
     let welcome = Down::Welcome {
         protocol: PROTOCOL,
-        host: Host { id, name: "Test".into(), system: "test".into(), laptop: false, version: "1".into() },
+        host: Host { id, name: "Test".into(), system: "test".into(), laptop: false, made: None, version: "1".into() },
         start: StartId::new(),
         nova: ThingId(id.0),
     };
@@ -581,7 +581,7 @@ fn with_native_loan(check: impl FnOnce(&mut crate::nova::Nova, ThingId, nova_win
     let id = HostId::new();
     let welcome = Down::Welcome {
         protocol: PROTOCOL,
-        host: Host { id, name: "Test".into(), system: "test".into(), laptop: false, version: "1".into() },
+        host: Host { id, name: "Test".into(), system: "test".into(), laptop: false, made: None, version: "1".into() },
         start: StartId::new(),
         nova: ThingId(id.0),
     };
@@ -897,7 +897,14 @@ fn losing_the_last_tab_in_the_goodbye_batch_replaces_its_report() {
     fn welcome(id: HostId) -> Down {
         Down::Welcome {
             protocol: PROTOCOL,
-            host: Host { id, name: "Test".into(), system: "test".into(), laptop: false, version: "1".into() },
+            host: Host {
+                id,
+                name: "Test".into(),
+                system: "test".into(),
+                laptop: false,
+                made: None,
+                version: "1".into(),
+            },
             start: StartId::new(),
             nova: ThingId(id.0),
         }

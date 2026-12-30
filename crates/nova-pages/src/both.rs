@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,9 +18,10 @@ use super::page::{File, Own, Was, cancel, program_for, start};
 use super::{Inner, Pages, Up, safely};
 use crate::hand::{may, seen};
 use crate::line::{Job, Jobs, Shared};
+use crate::rests::{self, Free, Memory, Slept};
 use crate::signs::Signing;
 use crate::starts::{self, How};
-use crate::{Answer, Ask, Download, End, Holder, News, PageId, Place, Profile, Start, Turn, Uuid, program};
+use crate::{Answer, Ask, Download, End, Holder, News, PageId, Place, Profile, Stands, Start, Turn, Uuid, program};
 
 pub type Done = Box<dyn FnOnce(Answer)>;
 
@@ -32,7 +33,8 @@ const REST_OF_AN_AGENT: Duration = Duration::from_secs(30);
 const AT_HAND: usize = 2;
 /// One in front of a window that nobody sees. People look at another window for a moment and come back.
 const REST_IN_FRONT: Duration = Duration::from_secs(30);
-/// A page asleep for this long is put away: its program ends, and it loads again when someone wants it.
+/// A page of an agent asleep for this long is put away: its program ends, and it loads again when someone wants it. For the
+/// tabs of the person see `rests`.
 const LONG_REST: Duration = Duration::from_secs(300);
 /// The same while the computer has memory to spare. What they weigh together has its own limit.
 const LONG_REST_WITH_ROOM: Duration = Duration::from_secs(1_800);
@@ -40,7 +42,7 @@ const LONG_REST_WITH_ROOM: Duration = Duration::from_secs(1_800);
 const SENDS: Duration = Duration::from_secs(3_600);
 /// So many may sleep lightly, with everything still in memory. The rest are put away, the longest asleep first.
 const LIGHT: usize = 5;
-/// The same while the computer has memory to spare: whoever goes back to a tab need not wait.
+/// The same while the computer has memory to spare.
 const LIGHT_WITH_ROOM: usize = 12;
 /// And so much memory all of them together, in bytes. A page of the web is 50 MB or 1 GB. The last one stays while there is
 /// room, however large, for people go to and fro between two.
@@ -105,13 +107,15 @@ pub enum Timer {
     #[cfg(windows)]
     Ends,
     /// Whether it is still to be put away.
-    #[cfg(windows)]
     Away,
 }
 
 thread_local! {
     /// Over all windows, for a page keeps its number when it goes into another one.
     static NEXT: Cell<u32> = const { Cell::new(1) };
+    static ALL: RefCell<Vec<Weak<Page>>> = const { RefCell::new(vec![]) };
+    /// When the last tab of the person was put away.
+    static WENT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// The window that a page is in.
@@ -126,6 +130,25 @@ impl In {
     pub fn now(&self) -> Up {
         self.0.borrow().clone()
     }
+}
+
+/// All pages of all windows.
+fn all_pages() -> Vec<Rc<Page>> {
+    ALL.with_borrow_mut(|all| {
+        all.retain(|page| page.strong_count() > 0);
+        all.iter()
+            .filter_map(Weak::upgrade)
+            .filter(|page| page.up.upgrade().is_some_and(|it| it.page(page.id).is_some()))
+            .collect()
+    })
+}
+
+fn puts_away(page: &Rc<Page>) {
+    #[cfg(target_os = "macos")]
+    page.put_away();
+    // This can come from the engine's own answer to that page, and there it has to stay.
+    #[cfg(windows)]
+    page.up.upgrade().iter().for_each(|inner| inner.timer(page.id, Timer::Away, Duration::ZERO));
 }
 
 type Says<T> = Box<dyn FnOnce(T)>;
@@ -221,6 +244,9 @@ impl Pages {
             if first && place.is_none() {
                 self.0.window_has_keyboard();
             }
+            if page.placed() || place.is_some() {
+                page.is_used();
+            }
             page.place(place);
             if first && !sat && page.placed() {
                 page.focus();
@@ -228,9 +254,18 @@ impl Pages {
         });
     }
 
-    /// Who says whether the computer has memory to spare, instead of the system.
-    pub fn has_room(&self, says: fn() -> bool) {
-        self.0.room.set(says);
+    /// Who says how much memory the computer has, instead of the system.
+    pub fn has_memory(&self, says: fn() -> Memory) {
+        self.0.memory.set(says);
+    }
+
+    /// How this page stands in the window, which decides for how long it stays loaded.
+    pub fn stands(&self, id: PageId, how: Stands) {
+        if let Some(page) = self.0.page(id) {
+            page.pinned.set(how == Stands::Pinned);
+            let since = page.aside.get().unwrap_or_else(Instant::now);
+            page.aside.set((how == Stands::Aside).then_some(since));
+        }
     }
 
     /// The window has another ground, and so have the pages that are there.
@@ -571,6 +606,7 @@ impl Inner {
         let id = PageId(NEXT.replace(NEXT.get() + 1));
         let page = Rc::new(Page::new(id, profile, address, Rc::downgrade(self), self.jobs.clone()));
         self.pages.borrow_mut().push(page.clone());
+        ALL.with_borrow_mut(|all| all.push(Rc::downgrade(&page)));
         page
     }
 
@@ -784,7 +820,7 @@ impl Inner {
             self.window_has_keyboard();
         }
         if !self.leaves(&page) {
-            [Timer::Rest, Timer::LongRest, Timer::Taken, Timer::Fetched, Timer::Whole]
+            [Timer::Rest, Timer::LongRest, Timer::Away, Timer::Taken, Timer::Fetched, Timer::Whole]
                 .into_iter()
                 .for_each(|what| self.stop_timer(id, what));
             self.pages.borrow_mut().retain(|p| p.id != id);
@@ -793,11 +829,47 @@ impl Inner {
         self.gone(id);
     }
 
-    /// One more page fell asleep.
+    /// Whether a quarter of the memory is free.
+    fn has_room(&self) -> bool {
+        (self.memory.get())().free == Free::Enough
+    }
+
+    /// The tab of the person that goes next, of those in all windows, for they share one memory. And how long it still waits.
+    fn next(&self) -> Option<(Rc<Page>, Duration)> {
+        let all = all_pages();
+        let programs: Vec<_> = all.iter().filter_map(|page| page.program()).collect();
+        let mut tabs = all;
+        tabs.retain(|page| page.is_persons() && page.may_be_put_away());
+        let (memory, now) = ((self.memory.get())(), Instant::now());
+        let stand: Vec<_> = tabs.iter().map(|page| page.stands(&programs, now)).collect();
+        rests::goes(&stand, memory, now).map(|at| (tabs.swap_remove(at), rests::waits(memory, WENT.get())))
+    }
+
+    /// Nothing goes at once: this can come from the engine's own answer to that page.
+    fn one_goes(&self) {
+        if let Some((page, wait)) = self.next() {
+            page.up.upgrade().iter().for_each(|inner| inner.timer(page.id, Timer::Away, wait));
+        }
+    }
+
+    /// Its time has come. Meanwhile there may be memory again, or another one was left alone for longer.
+    fn goes_if_next(&self, page: &Rc<Page>) {
+        if self.next().is_some_and(|(next, wait)| next.id == page.id && wait.is_zero()) {
+            page.put_away();
+            WENT.set(Some(Instant::now()));
+        }
+        self.one_goes();
+    }
+
+    /// One more page fell asleep, or it is time to look again.
     pub fn slept(&self) {
-        let mut light: Vec<_> = self.pages.borrow().iter().filter(|p| p.may_be_put_away()).cloned().collect();
+        self.one_goes();
+        let its = |page: &&Rc<Page>| !page.is_persons() && page.may_be_put_away();
+        let mut light: Vec<_> = self.pages.borrow().iter().filter(its).cloned().collect();
+        let memory = (self.memory.get())();
+        // Those of agents.
         light.sort_by_key(|p| p.asleep.get());
-        let room = (self.room.get())();
+        let room = memory.free == Free::Enough;
         let (most, heavy) = if room { (LIGHT_WITH_ROOM, WEIGH_WITH_ROOM) } else { (LIGHT, WEIGH) };
         let (mut left, mut weigh) = (light.len(), light.iter().map(|page| page.weighs()).sum::<u64>());
         for page in light {
@@ -805,11 +877,7 @@ impl Inner {
                 break;
             }
             (left, weigh) = (left - 1, weigh.saturating_sub(page.weighs()));
-            #[cfg(target_os = "macos")]
-            page.put_away();
-            // This can come from the engine's own answer to that page, and there it has to stay.
-            #[cfg(windows)]
-            self.timer(page.id, Timer::Away, Duration::ZERO);
+            puts_away(&page);
         }
     }
 
@@ -841,8 +909,8 @@ impl Inner {
             Timer::Rest if page.closed.get() && !page.brings() => self.close(id),
             Timer::Rest => page.sleep(),
             Timer::LongRest => {
-                let most = if (self.room.get())() { LONG_REST_WITH_ROOM } else { LONG_REST };
-                if page.asleep.get().is_some_and(|at| at.elapsed() >= most) {
+                let most = if self.has_room() { LONG_REST_WITH_ROOM } else { LONG_REST };
+                if !page.is_persons() && page.asleep.get().is_some_and(|at| at.elapsed() >= most) {
                     page.put_away();
                 }
                 if page.asleep.get().is_some() && !page.away.get() {
@@ -871,7 +939,7 @@ impl Inner {
             Timer::Seen => page.rang(),
             #[cfg(windows)]
             Timer::Ends => page.ends(),
-            #[cfg(windows)]
+            Timer::Away if page.is_persons() => self.goes_if_next(&page),
             Timer::Away => page.put_away(),
         }
     }
@@ -910,6 +978,11 @@ pub struct Page {
     /// The person closed it. It is only here until its files are down.
     pub closed: Cell<bool>,
     pub asleep: Cell<Option<Instant>>,
+    /// When the person had it in front of them last, or it was opened, and whether they ever had.
+    used_by_hand: Cell<(Instant, bool)>,
+    pinned: Cell<bool>,
+    /// Since when the talk beside which it stands is out of sight.
+    aside: Cell<Option<Instant>>,
     /// Something was typed into this document, or into the one that sent it. Loading it again would lose that, or
     /// send it twice.
     pub typed: Cell<(bool, bool)>,
@@ -964,6 +1037,9 @@ impl Page {
             asked: Default::default(),
             closed: Default::default(),
             asleep: Default::default(),
+            used_by_hand: Cell::new((Instant::now(), false)),
+            pinned: Default::default(),
+            aside: Default::default(),
             typed: Default::default(),
             given: Default::default(),
             glanced: Default::default(),
@@ -1249,6 +1325,7 @@ impl Page {
         let Some(inner) = self.up.upgrade() else { return };
         inner.stop_timer(self.id, Timer::Rest);
         inner.stop_timer(self.id, Timer::LongRest);
+        inner.stop_timer(self.id, Timer::Away);
         let (slept, away) = (self.asleep.take().is_some(), self.away.replace(false));
         if slept || away {
             self.tell(News::Asleep(false));
@@ -1323,7 +1400,29 @@ impl Page {
             && self.typed.get() == (false, false)
             && !self.awake()
             // Whoever comes back to the window finds the one in front as it was, as long as there is memory for that.
-            && !(self.placed() && self.up.upgrade().is_some_and(|inner| (inner.room.get())()))
+            && (self.is_persons() || !(self.placed() && self.up.upgrade().is_some_and(|inner| inner.has_room())))
+    }
+
+    fn is_used(&self) {
+        self.used_by_hand.set((Instant::now(), true));
+    }
+
+    /// The person opened it, or looked at what an agent left. All others are pages of agents.
+    fn is_persons(&self) -> bool {
+        self.profile == Profile::Mine || self.used_by_hand.get().1 && !self.lent()
+    }
+
+    /// `programs`: one for each page there is. Those that share one weigh as much as it does together. The engine of Windows has
+    /// done that sum already.
+    fn stands(&self, programs: &[i32], now: Instant) -> Slept {
+        let asleep = self.asleep.get().map(|at| now.saturating_duration_since(at)).unwrap_or_default();
+        let share = programs.iter().filter(|it| Some(**it) == self.program()).count() as u64;
+        Slept {
+            used: if self.placed() { now } else { self.used_by_hand.get().0 },
+            weighs: rests::weight(self.weighs(), asleep).map(|it| it / share.max(1)),
+            stays: self.pinned.get() || self.placed(),
+            aside: self.aside.get(),
+        }
     }
 
     pub fn sleeps(&self) {

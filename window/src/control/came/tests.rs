@@ -570,6 +570,7 @@ fn pictures_of_the_inbox_with_only_agents() {
 #[ignore = "pictures to look at"]
 fn pictures_of_a_pull_request_in_it() {
     let mut s = Screen::with(|data| week(data, 8));
+    s.asks_first();
     crate::control::tests::pulls(s.folder(), &["Faster start"], &[], &["Search fix"]);
     s.say("ask rm -r builds/2026\nwait");
     s.until("they ask", |s| s.window.nova.desk.needs().len() >= 3);
@@ -849,6 +850,7 @@ fn what_a_letter_is_worth_is_put_right_where_it_stands() {
 
 /// A letter of these with a question to the person among them, and an agent that asks.
 fn some(s: &mut Screen) {
+    s.asks_first();
     s.press("#new-tab");
     s.say("ask rm -r builds/2026\nwait");
     s.until("it asks", |s| !s.all(".question").is_empty());
@@ -860,6 +862,7 @@ fn some(s: &mut Screen) {
 #[test]
 fn each_thing_is_one_line_and_its_answers_come_in_it_and_move_nothing() {
     let mut s = Screen::with(|data| week(data, 12));
+    s.asks_first();
     some(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() > 8);
     let columns = [".mail-who", ".mail-words", ".mail-source", ".mail-state", ".mail-since"];
@@ -1291,7 +1294,7 @@ fn pictures_of_slack() {
     s.still_at("slack-source", 1440.0, 900.0);
 }
 
-/// The table, night and Ultra dark: `NOVA_PICTURES=<folder>`.
+/// The table, Night and Black: `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_table() {
@@ -1511,6 +1514,7 @@ impl Beside {
             name: name.into(),
             system: "windows".into(),
             laptop: false,
+            made: None,
             version: "1".into(),
         };
         let now = crate::nova::now();

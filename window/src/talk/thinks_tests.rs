@@ -307,6 +307,70 @@ fn only_a_sign_has_no_place() {
     assert!(s.all(".thinks-now").is_empty() && s.all(".work-line").is_empty(), "{}", s.text());
 }
 
+/// In whatever pieces a program sends a thought, and whatever stands before its first word: no picture has a place for it without
+/// a word that one can read.
+#[test]
+fn the_place_of_a_thought_opens_with_its_first_word() {
+    use nova_model::{Body, Down, Item, ItemId};
+    let ways: [&[&str]; 8] = [
+        // All at once, and word by word.
+        &["The receipt rounds twice."],
+        &["The", " receipt", " rounds", " twice."],
+        // Empty, and then over.
+        &[""],
+        &["\n", "\n\n", " "],
+        &["\u{200b}", "\u{a0}\n"],
+        // Only a bold title, letter by letter, and only marks.
+        &["*", "*", "R", "ounding", "*", "*"],
+        &["**", "**", "\n\n", "---", "\n\n", "<!-- -->"],
+        &["\n\n", "# ", "Rounding", "\n\n", "It is the receipt."],
+    ];
+    let mut alone: Vec<String> = vec![];
+    for (n, way) in ways.into_iter().enumerate() {
+        let mut s = Screen::new();
+        s.say("say Good");
+        s.until("it rests", |s| s.says(".answer").contains("Good") && ends(s));
+        let thing = thing(&s);
+        let (id, at) = (ItemId::new(), crate::nova::now() - 5_000);
+        let hears = |s: &mut Screen, rev, text: &str, took| {
+            let one = |id, n, body| Item { id, thing, n, rev, at, run: None, stands: None, body };
+            let before = Body::Words { text: "I look at it.".into(), done: true };
+            let items = vec![one(ItemId(thing.0), 1, before), one(id, 2, Body::Thought { text: text.into(), took })];
+            let down = Down::Items { thing, rev, items, older: Some(false), anew: true };
+            s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+        };
+        let mut looks = |s: &mut Screen, so_far: &str| {
+            for _ in 0..12 {
+                s.run(16.0);
+                for place in s.all(".thinks-now") {
+                    let (says, high) = (s.window.ui.text_content(place), s.rect(place)[3]);
+                    let sign = s.window.ui.has_class(place, "has-words");
+                    if (sign || high > 1.0) && !says.contains(char::is_alphanumeric) {
+                        alone.push(format!("{so_far:?}: {high} high, its sign {sign}"));
+                    }
+                }
+            }
+        };
+        let mut text = String::new();
+        hears(&mut s, 60, "", None);
+        looks(&mut s, "");
+        for (piece, rev) in way.iter().zip(61..) {
+            text += piece;
+            hears(&mut s, rev, &text, None);
+            looks(&mut s, &text);
+        }
+        s.still(&format!("thought-{n}"));
+        hears(&mut s, 90, &text, Some(900));
+        looks(&mut s, &text);
+        let has = text.replace("<!-- -->", "").contains(char::is_alphanumeric);
+        if !has && !(s.window.nova.desk.rows(thing) == 1 && s.all(".row-work").is_empty()) {
+            alone.push(format!("{text:?}: a gap is left"));
+        }
+    }
+    alone.dedup();
+    assert!(alone.is_empty(), "{}", alone.join("\n"));
+}
+
 /// A long one opens in its place on a press, and closes on the next.
 #[test]
 fn a_press_shows_all_of_a_thought() {

@@ -175,7 +175,8 @@ fn draw(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
 /// Only what is named has a picture. What is done says what it is by its word.
 fn icon(nova: &Nova, it: &Offer) -> Option<Icon> {
     if it.group == "Computer" {
-        return Some(Icon::Monitor);
+        let its = nova.desk.own_computers().into_iter().find(|(_, computer)| computer.name == it.name);
+        return Some(marks::computer(its.map(|it| it.1.made).unwrap_or_default()));
     }
     let Offered::Named(what) = &it.is else { return None };
     if let Some(sign) = sign(nova, what) {

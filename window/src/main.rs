@@ -60,6 +60,8 @@ mod letters;
 #[cfg(test)]
 mod looks_tests;
 mod lost;
+#[cfg(test)]
+mod machines_tests;
 mod marks;
 #[cfg(test)]
 mod menus;

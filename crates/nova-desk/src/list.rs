@@ -12,7 +12,7 @@ use crate::{
 };
 use nova_model::{
     AskKind, Decided, Decision, DecisionId, Does, ErrandId, Fares, InRow, Kind, Mark, Memory, Ms, Profile, Row, Stands,
-    Thing, ThingId, Work, Workspace, WorkspaceId, files,
+    Thing, ThingId, Work, Workspace, WorkspaceId, computer, files,
 };
 use std::{
     borrow::Cow,
@@ -147,6 +147,8 @@ pub struct Entry<'a> {
     /// In at most ten letters.
     pub nick: String,
     pub laptop: bool,
+    /// What it is, for its sign.
+    pub made: computer::Kind,
     /// Since when it works on what it is at.
     pub since: Option<Ms>,
     /// The person stopped it, and nothing was said there since.
@@ -201,6 +203,8 @@ pub struct Computer<'a> {
     /// Its own name, also of the one that the person sits at: it is called the same on all of them.
     pub name: &'a str,
     pub laptop: bool,
+    /// What it is, for its sign.
+    pub made: computer::Kind,
     pub road: Option<&'a str>,
     pub reach: Reach,
     /// Why it is not here, or when it was.
@@ -536,7 +540,7 @@ impl Desk {
             }
             None => words::sign(sign).into(),
         });
-        let Computer { name: on, laptop, .. } = self.computer(h);
+        let Computer { name: on, laptop, made, .. } = self.computer(h);
         Some(Entry {
             id,
             kind,
@@ -550,6 +554,7 @@ impl Desk {
             computer,
             on,
             laptop,
+            made,
             since,
             halted,
             limit,
@@ -646,7 +651,8 @@ impl Desk {
         // Until it answered for the first time it has only the name of its road.
         let unknown = h.id.is_none() && h.road.as_deref() == Some(HERE);
         let name = if unknown { words::THIS_COMPUTER } else { &h.name };
-        Computer { name, laptop: h.laptop, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
+        let made = h.made.unwrap_or_else(|| computer::kind(&h.name, h.laptop));
+        Computer { name, laptop: h.laptop, made, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
     }
 
     /// What waits for the person: what holds up most work first, then what has waited longest.

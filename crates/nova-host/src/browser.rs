@@ -1,11 +1,12 @@
 //! Which browser an agent uses: Nova's. Who reaches for another one hears so from Nova itself, and gets the page in the same
-//! answer. The person is asked only when they named that browser themselves, or when a page of Nova cannot do what is needed.
+//! answer. It goes elsewhere only when the person named that browser themselves, or when a page of Nova cannot do what is
+//! needed. Whether that is asked first is then as with all else: with Bypass it is not, and else its own program asks.
 
 use crate::{
     Host, foreign, health,
     opened::{called, tools_of},
     rooms, routines,
-    turn::{Order, lasts},
+    turn::Order,
 };
 use nova_agents::{Away, THEIRS};
 use nova_model::{Body, Browser, CallState, ItemId, Kind, Rights, RunId, ThingId, Tool, Use, Want};
@@ -19,9 +20,10 @@ pub enum Goes {
     Here,
     /// Nobody sits there, or others do, and it would open a program.
     Never,
-    /// The person is asked, with what the agent says that Nova's cannot do.
-    Asks(Option<String>),
-    Yes,
+    /// The person wants to be asked, or it is not theirs alone.
+    Asks,
+    /// Nova asks nothing. With what the agent says that Nova's cannot do, in case its program asks.
+    Yes(Option<String>),
 }
 
 /// So many messages back a browser that the person named still counts.
@@ -30,21 +32,22 @@ const CANNOT: [&str; 2] = ["nova's browser cannot", "nova's browser can't"];
 
 pub fn goes(
     w: &mut Write,
-    (thing, nova): (ThingId, ThingId),
+    (thing, nova, agent): (ThingId, ThingId, &str),
     run: RunId,
     (tool, away): (&Tool, &Away),
 ) -> Result<Goes> {
     let set = w.thing(nova)?.map_or(Browser::Nova, |it| it.browser);
     let who = if away.who.is_empty() { tool.clone() } else { Tool::Other(away.who.clone()) };
-    if health::rights_of(w, thing)? == Rights::Reads || routines::alone(w, thing)? || rooms::table(w, thing)?.is_some()
-    {
-        return Ok(if is_command(tool) { Goes::Never } else { Goes::Asks(None) });
+    let rights = health::rights_with(w, thing, Some(agent))?;
+    if rights == Rights::Reads || routines::alone(w, thing)? || rooms::table(w, thing)?.is_some() {
+        return Ok(if is_command(tool) { Goes::Never } else { Goes::Asks });
     }
     Ok(match set {
-        Browser::Any if lasts(w, thing)? => Goes::Yes,
-        Browser::Any | Browser::Ask => Goes::Asks(None),
-        Browser::Nova if named(w, thing, &who, &away.app)? => Goes::Asks(None),
-        Browser::Nova => cannot(w, thing, run)?.map_or(Goes::Here, |why| Goes::Asks(Some(why))),
+        // With Bypass nobody is asked, and who is asked before each step is so by the program itself.
+        Browser::Ask if rights == Rights::Auto => Goes::Asks,
+        Browser::Any | Browser::Ask => Goes::Yes(None),
+        Browser::Nova if named(w, thing, &who, &away.app)? => Goes::Yes(None),
+        Browser::Nova => cannot(w, thing, run)?.map_or(Goes::Here, |why| Goes::Yes(Some(why))),
     })
 }
 
@@ -174,7 +177,7 @@ fn address(site: &str) -> Option<String> {
 
 const NOT_THE_PERSON: &str = "Nova says this no, not the person: agents here use Nova's own browser.";
 const OTHERWISE: &str = "Only when it cannot do what you need, write \"Nova's browser cannot\" and what, then try the other \
-                         one again: the person is asked then.";
+                         one again.";
 pub const NEVER: &str = "Nova says this no, not the person: it would open another program. Nova shows pages itself, with \
                          `open`.";
 

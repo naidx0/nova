@@ -71,8 +71,8 @@ async fn a_session_hears_where_it_is_and_then_only_what_changed() {
     let mut program = p.programs.next().await;
     let about = program.about.clone();
     assert!(about.contains("\n\nYou run in Nova on Here ("), "{about}");
-    assert!(about.contains("They let you work without asking."), "{about}");
-    assert!(about.contains(tools::BROWSER) && about.contains(tools::SIGNED_IN), "{about}");
+    assert!(about.contains("You have their sign-ins, nobody checks: delete, send, pay only as asked."), "{about}");
+    assert!(about.contains(tools::BROWSER) && !about.contains(tools::SIGNED_IN), "{about}");
     for not in ["plan Max", "their Inbox with", "connected:", "Also theirs"] {
         assert!(!about.contains(not), "nobody knows that yet, {not}: {about}");
     }
@@ -187,7 +187,7 @@ async fn a_room_hears_nothing_of_what_is_only_the_owners() {
     assert!(log.contains("about ") && log.contains("say to all"), "{log}");
     // It opens no page there, so it hears of no browser either.
     for not in
-        [tools::BROWSER, "iPhone", "The computer", "their Inbox", "on their plan", "without asking", tools::SIGNED_IN]
+        [tools::BROWSER, "iPhone", "The computer", "their Inbox", "on their plan", "nobody checks", tools::SIGNED_IN]
     {
         assert!(!log.contains(not), "{not}: {log}");
     }

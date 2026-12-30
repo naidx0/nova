@@ -279,7 +279,7 @@ const ROWS: [(bool, &str); 2] = [(false, ""), (true, "-buttons")];
 /// Every page of a crowded day in this window.
 fn tight(wide: f32, high: f32, size: u16) {
     let mut s = day();
-    // `NOVA_FRAME=ultra` for its pictures in Ultra dark.
+    // `NOVA_FRAME=ultra` for its pictures in Black.
     if let Ok(frame) = std::env::var("NOVA_FRAME") {
         s.window.nova.act(|d| _ = d.set("frame", &frame));
     }

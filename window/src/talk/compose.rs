@@ -1,7 +1,7 @@
 //! The box: one calm surface with the words and below them what goes with them. Above it only words float.
 
 use nova_desk::went::{Lies, about_of};
-use nova_desk::{Leads, Round, Shape, View, words};
+use nova_desk::{Computer, Leads, Round, Shape, View, words};
 use nova_model::{Along, Answer, AskId, How, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
@@ -279,9 +279,9 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         <button id={format!("project-{thing}")} class="icon mid with-tool" aria-haspopup="dialog" title="Choose a project" aria-label="Choose a project"
                             on:click={press(move |n| super::projects::choose(n, thing, format!("project-{thing}")))}><i:{Icon::Folder}/></button>
                     }
-                    if nova.desk.own_computers().len() > 1 && let Some(it) = nova.desk.computer_for(thing) {
-                        <button id={format!("computer-{thing}")} class="act bare word-computer" aria-haspopup="menu" title={it.name} aria-label={format!("Computer {}", it.name)}
-                            on:click={press(move |n| super::projects::computers(n, thing))}><i:{marks::computer(it.laptop)} class="small"/><span class="fades">{it.name}</span></button>
+                    if let Some((name, it)) = computer(nova, thing) {
+                        <button id={format!("computer-{thing}")} class="act bare word-computer" aria-haspopup="menu" title={it.name} aria-label={format!("Computer {name}")}
+                            on:click={press(move |n| super::projects::computers(n, thing))}><i:{marks::computer(it.made)}/><span class="fades">{name}</span></button>
                     }
                 }
                 {|doc: &mut Document, at| reach::along(doc, at, nova, thing)}
@@ -328,6 +328,14 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
 
 pub fn said_routine(files: &[String]) -> bool {
     files.iter().any(|it| it == ROUTINE)
+}
+
+/// The computer that a new one would be on, with its word. With one of them there is nothing to say.
+fn computer(nova: &Nova, thing: ThingId) -> Option<(String, Computer<'_>)> {
+    let own = nova.desk.own_computers();
+    let now = nova.desk.computer_for(thing).filter(|_| own.len() > 1)?;
+    let at = own.iter().find(|it| it.1.road == now.road)?.0;
+    Some((nova.desk.nick(at), now))
 }
 
 /// It sends, has our cells until the agent gives a sign, and then stops. It never moves. `below`: another button is the white

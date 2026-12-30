@@ -109,7 +109,8 @@ impl Host {
         let it = Down::SetHere(SetHere { id, key, to });
         let done = self.in_front((thing, proof, id), it).await?;
         if let Some(set) = done.set {
-            let name = format!("{} to {}", set.key, set.now);
+            // What is kept can be the word for another choice. An older window says no name.
+            let name = format!("{} to {}", set.key, if set.name.is_empty() { &set.now } else { &set.name });
             self.write(Keep::Disk, |w| did_set(w, &self.me(w, thing)?, What::Set, None, &name, Some(set)))?;
         }
         if lists {

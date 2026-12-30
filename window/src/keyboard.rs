@@ -231,7 +231,7 @@ fn a_choice_in_the_settings_is_one_stop_and_the_arrows_go_through_it() {
     assert!(on(&s, "#size-110"), "{}", at(&mut s));
     assert!(!s.all("#list-general").is_empty() && !s.all("#size-100.on").is_empty(), "nothing is chosen yet");
     s.key(Key::Left, NONE);
-    // The frame of the window is a choice of its own since it can be ultra dark.
+    // The frame of the window is a choice of its own since it can be black.
     for next in ["[id^=frame-]", "[id^=lines-]"] {
         s.key(Key::Tab, NONE);
         assert!(on(&s, next), "{next}: {}", at(&mut s));

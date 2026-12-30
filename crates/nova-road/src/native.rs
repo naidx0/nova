@@ -586,9 +586,19 @@ impl AsyncRead for Checked {
     }
 }
 
+impl Checked {
+    /// One that is forbidden never ends as if all had been said: the kit would do that by itself.
+    fn cuts(&mut self) -> io::Result<()> {
+        self.live.check().inspect_err(|_| {
+            let _ = (self.to.reset(wire::NO_ENTRY.into()), self.from.stop(wire::NO_ENTRY.into()));
+        })
+    }
+}
+
 // Keep a working connection for a quick reopen. Live grants already have a hard bound.
 impl Drop for Checked {
     fn drop(&mut self) {
+        let _ = self.cuts();
         if self.live.answered.load(Ordering::Acquire)
             && self.live.peer.close_reason().is_none()
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
@@ -617,6 +627,7 @@ impl AsyncWrite for Checked {
         AsyncWrite::poll_flush(Pin::new(&mut self.to), cx)
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.cuts()?;
         AsyncWrite::poll_shutdown(Pin::new(&mut self.to), cx)
     }
 }

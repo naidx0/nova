@@ -176,6 +176,8 @@ async fn own_words_answer_the_question_that_stands_over_the_box() {
     let _host = workshop(dir.path());
     let mut win = Window::new(dir.path(), Saved::new(), 1);
     win.until("the first list", |v| v["reach"] == "Here").await;
+    // With Bypass nobody is asked for a command.
+    win.desk.let_agents(0, nova_model::Rights::Asks);
     win.press(json!({"action":"new"}));
     let thread = tab::view(&win.desk)["current"].clone();
     let asks = "free How many days? Seven, Thirty\nask rm -r old\nsay Over";
@@ -1651,6 +1653,7 @@ async fn a_question_on_the_phone_takes_a_yes_for_always_and_several_answers() {
     let _host = workshop(dir.path());
     let mut phone = Window::new(dir.path(), Saved::new(), 46);
     phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.desk.let_agents(0, nova_model::Rights::Asks);
     phone.press(json!({"action":"new"}));
     let id = phone.screen()["current"].clone();
     phone.press(json!({"action":"edit","thread":id,"text":"ask rm -r builds"}));

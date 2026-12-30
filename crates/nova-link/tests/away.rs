@@ -30,8 +30,14 @@ async fn a_full_window_still_gets_the_reason_when_its_own_write_breaks() {
     let n = pipe.read_u32_le().await.expect("hello");
     let mut bytes = vec![0; n as usize];
     pipe.read_exact(&mut bytes).await.expect("hello");
-    let host =
-        Host { id: HostId::new(), name: "far".into(), system: "test".into(), laptop: false, version: "0".into() };
+    let host = Host {
+        id: HostId::new(),
+        name: "far".into(),
+        system: "test".into(),
+        laptop: false,
+        made: None,
+        version: "0".into(),
+    };
     let welcome = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };
     say(&mut pipe, &welcome).await;
     let filled = down.max_capacity();
@@ -162,6 +168,7 @@ mod breaks {
                 name: "far".into(),
                 system: "test".into(),
                 laptop: false,
+                made: None,
                 version: "0".into(),
             };
             let words = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };

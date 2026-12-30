@@ -371,6 +371,8 @@ struct Core {
     /// When the programs were asked for that without a turn.
     /// When each of them was asked last, or will be.
     plans_asked: HashMap<String, Instant>,
+    /// See `Down::Freely`. Nothing of it is written down: it begins anew with the engine.
+    freely: Vec<(ThingId, String)>,
     /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
     leaves: bool,
 }
@@ -474,6 +476,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             name,
             system: std::env::consts::OS.into(),
             laptop: private || program::laptop(),
+            made: if private { None } else { program::made() },
             version: env!("CARGO_PKG_VERSION").into(),
         },
         start: store.start(),
@@ -520,6 +523,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             devices: vec![],
             plans: vec![],
             plans_asked: HashMap::new(),
+            freely: vec![],
             leaves: false,
         }),
         terminals: terminal::Terminals::default(),
@@ -923,8 +927,20 @@ fn say(line: &Line, words: &impl serde::Serialize) {
 
 /// In as many frames as it takes. Only the last one can say that everything up to `rev` is there; after a break before
 /// it the window asks from where it did, and says what it has of this.
-fn say_rows(line: &Line, since: Rev, rev: Rev, mut rows: Vec<Row>, anew: bool) {
-    if rows.len() <= 200 {
+fn say_rows(line: &Line, since: Rev, rev: Rev, mut rows: Vec<Row>, mut anew: bool) {
+    const BATCH: usize = 200;
+    if rows.len() > 3 * BATCH {
+        // Moving every tail copies more than the whole list above three frames, all under the store lock.
+        let mut left = rows.into_iter();
+        while left.len() > BATCH {
+            // Keep the last two frames balanced. A short connection can still deliver the first of them.
+            let take = left.len().div_ceil(2).min(BATCH);
+            say_rows(line, since, since, left.by_ref().take(take).collect(), anew);
+            anew = false;
+        }
+        return say_rows(line, since, rev, left.collect(), anew);
+    }
+    if rows.len() <= BATCH {
         let all = Down::Rows { rev, rows, anew };
         match Out::words(&all) {
             Ok(out) => return line.send(out),
@@ -934,9 +950,95 @@ fn say_rows(line: &Line, since: Rev, rev: Rev, mut rows: Vec<Row>, anew: bool) {
             },
         }
     }
-    let rest = rows.split_off(rows.len().div_ceil(2).min(200));
+    let rest = rows.split_off(rows.len().div_ceil(2).min(BATCH));
     say_rows(line, since, since, rows, anew);
     say_rows(line, since, rev, rest, false);
+}
+
+#[tokio::test]
+async fn a_long_list_keeps_its_frame_boundaries_order_and_revision() {
+    let (host, window) = tokio::io::duplex(4096);
+    let (_from, line, send) = nova_link::open(Box::new(host));
+    let (mut ear, _back, _send) = nova_link::open(Box::new(window));
+    let writer = tokio::spawn(send);
+    let before = std::time::Instant::now();
+    // A 201-row tail must still be split in half so that a reconnect can make progress.
+    let long = [vec![200; 24], vec![101, 100]].concat();
+    let year = [vec![200; 99], vec![101, 100]].concat();
+    for (n, new, frames) in [
+        (0_usize, true, &[0][..]),
+        (200, false, &[200]),
+        (201, true, &[101, 100]),
+        (600, false, &[200, 200, 200]),
+        (601, true, &[200, 200, 101, 100]),
+        (5001, false, &long),
+        (20_001, true, &year),
+    ] {
+        let row = |i| Row::Unknown(serde_json::json!({"future": i}));
+        let since = if new { 0 } else { 15 };
+        let start = std::time::Instant::now();
+        say_rows(&line, since, 22, (0..n).map(row).collect(), new);
+        eprintln!("{n} rows of {} bytes in {:?}", std::mem::size_of::<Row>(), start.elapsed());
+        let mut seen = 0;
+        for &count in frames {
+            let reply = tokio::time::timeout(std::time::Duration::from_secs(5), ear.next::<Down>()).await;
+            let Down::Rows { rev, rows, anew } = reply.expect("next frame").expect("read it") else {
+                panic!("expected a list");
+            };
+            assert_eq!(anew, new && seen == 0);
+            assert_eq!(rows.len(), count);
+            for it in rows {
+                let Row::Unknown(value) = it else { panic!("a different row") };
+                assert_eq!(value["future"], seen);
+                seen += 1;
+            }
+            assert_eq!(rev, if seen == n { 22 } else { since });
+        }
+        assert_eq!(seen, n);
+    }
+    eprintln!("all rows and checks in {:?}", before.elapsed());
+    writer.abort();
+}
+
+#[tokio::test]
+async fn large_drafts_keep_their_frame_sizes_across_the_send_limit() {
+    let (host, window) = tokio::io::duplex(64 << 10);
+    let (_from, line, send) = nova_link::open(Box::new(host));
+    let (mut ear, _back, _send) = nova_link::open(Box::new(window));
+    let writer = tokio::spawn(send);
+    for size in [60_000, 90_000] {
+        let rows = (1..=201)
+            .map(|rev| {
+                Row::Draft(nova_model::Draft {
+                    id: nova_model::DraftId::new(),
+                    rev,
+                    thing: ThingId::new(),
+                    on: "home".into(),
+                    text: "x".repeat(size),
+                    at: 1,
+                })
+            })
+            .collect();
+        say_rows(&line, 0, 201, rows, false);
+        for (first, count) in [(1, 101), (102, 100)] {
+            let frame = tokio::time::timeout(Duration::from_secs(10), ear.frame()).await.unwrap().unwrap();
+            if size == 60_000 {
+                assert!(frame.len() < 8 << 20, "the window must get a whole frame before the line breaks");
+            }
+            let Down::Rows { rev, rows, anew } = serde_json::from_slice(&frame).unwrap() else {
+                panic!("expected drafts");
+            };
+            assert_eq!(rows.len(), count);
+            assert_eq!(rev, if first == 1 { 0 } else { 201 });
+            assert!(!anew);
+            for (i, row) in rows.into_iter().enumerate() {
+                let Row::Draft(draft) = row else { panic!("a different row") };
+                assert_eq!(draft.rev, first + i as u64);
+                assert_eq!(draft.text.len(), size);
+            }
+        }
+    }
+    writer.abort();
 }
 
 /// How many of these go into one frame.
@@ -1050,6 +1152,7 @@ impl Host {
                     say(line, &Down::Jobs(jobs));
                     say(line, &Down::Waits(waits.clone()));
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
+                    say(line, &Down::Freely(core.freely.clone()));
                     core.says_unheard();
                 }
             }
@@ -1261,6 +1364,7 @@ impl Host {
                     {
                         self.after(&mut core, news);
                     }
+                    core.ends_free();
                     // Whoever did it hears next that it is done, and goes by the rows from then on.
                     core.tell_held(vec![]);
                 }

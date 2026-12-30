@@ -11,8 +11,8 @@ use objc2_web_kit::{WKFullscreenState, WKMediaCaptureState, WKMediaPlaybackState
 
 use super::both::{Page, Timer};
 use super::view::Sheet;
-use crate::End;
 use crate::times::{FIRST_SEEN, Worked};
+use crate::{End, Free, Memory, News};
 
 /// So often a page that still loads is let go on. Some sites never end.
 const LOADS: u8 = 2;
@@ -31,17 +31,25 @@ const SETTLES: u32 = 250;
 const LOOKS: Duration = Duration::from_secs(1);
 const AGAIN: u8 = 5;
 
-/// Whether a quarter of the memory is free and the system asks nobody for some.
-pub fn has_room() -> bool {
-    let says = |what: &std::ffi::CStr| {
-        let (mut is, mut size) = (0i32, size_of::<i32>());
-        // SAFETY: a name that ends, and room for the one number that both of these are.
+const STOPPED: &str = "This page stopped.";
+
+/// How much the computer has, and how much of it is free. What nobody can say counts as little.
+pub fn memory() -> Memory {
+    fn says<T: Default>(what: &std::ffi::CStr) -> Option<T> {
+        let (mut is, mut size) = (T::default(), size_of::<T>());
+        // SAFETY: a name that ends, and room for the one number that each of these is, with its size.
         let told =
             unsafe { libc::sysctlbyname(what.as_ptr(), (&raw mut is).cast(), &mut size, std::ptr::null_mut(), 0) };
-        (told == 0).then_some(is)
+        (told == 0 && size == size_of::<T>()).then_some(is)
+    }
+    // 1 is as always, 2 a warning, and with 4 the system ends programs.
+    let presses = says::<i32>(c"kern.memorystatus_vm_pressure_level");
+    let free = match (presses, says::<i32>(c"kern.memorystatus_level")) {
+        (Some(4..), _) => Free::Critical,
+        (Some(1), Some(25..)) => Free::Enough,
+        _ => Free::Little,
     };
-    says(c"kern.memorystatus_vm_pressure_level") == Some(1)
-        && says(c"kern.memorystatus_level").is_some_and(|free| free >= 25)
+    Memory { all: says::<u64>(c"hw.memsize").unwrap_or_default(), free }
 }
 
 /// Whether the engine has its clock of the screen run, for any page. That has a thread, and nothing else here has one of its
@@ -240,14 +248,17 @@ impl Page {
 
     /// Ends the program that draws it. It stays where it is and loads again when someone wants it.
     pub fn put_away(&self) {
-        if self.may_be_put_away()
-            && let Some(view) = self.view()
-        {
-            // SAFETY: as above.
-            *self.state.borrow_mut() = unsafe { view.interactionState() };
-            self.away.set(true);
-            self.shut();
+        if self.may_be_put_away() {
+            self.leaves_its_view();
         }
+    }
+
+    fn leaves_its_view(&self) {
+        let Some(view) = self.view() else { return };
+        // SAFETY: as above.
+        *self.state.borrow_mut() = unsafe { view.interactionState() };
+        self.away.set(true);
+        self.shut();
     }
 
     pub fn died(self: &Rc<Self>) {
@@ -262,11 +273,18 @@ impl Page {
             }
             inner.finish(self, End::Gone);
         }
-        if !self.awake() && self.asleep.get().is_some() && self.loads_again() {
-            // The system took back the memory of a page that slept.
+        if self.asleep.get().is_some() {
+            // The system took back the memory of a page that slept. For the engine such a view sleeps for good: it wakes
+            // none without a program, and throws for whatever else it is told. So the next one who wants it gets a new view.
             self.typed.set((false, false));
-            return self.put_away();
+            self.leaves_its_view();
+            if self.awake() {
+                self.wake();
+            } else if !self.loads_again() && self.address.borrow().is_some() {
+                self.tell(News::Died { words: STOPPED.into(), back: false });
+            }
+            return;
         }
-        self.comes_back("This page stopped.");
+        self.comes_back(STOPPED);
     }
 }

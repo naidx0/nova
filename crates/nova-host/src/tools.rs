@@ -424,6 +424,11 @@ const ONLY_READS: &str =
 // The slot stays with the worker on early return and with its result until joined or discarded.
 type FileLookup = JoinHandle<(Vec<String>, SemaphorePermit<'static>)>;
 
+fn which(all: &[Thing]) -> String {
+    let all: Vec<_> = all.iter().take(FEW).map(|t| format!("{} ({})", t.id, state(t))).collect();
+    format!("Several are called that. Say which: {}", all.join(", "))
+}
+
 impl Host {
     /// What it is told by: an agent does not hear of a tool that would only refuse it.
     fn who(&self, w: &Write, thing: ThingId) -> Result<Vec<&'static str>> {
@@ -505,10 +510,7 @@ impl Host {
             match near.len() {
                 0 => {}
                 1 => return Ok(near.pop()),
-                _ => {
-                    let all: Vec<_> = near.iter().take(FEW).map(|t| format!("{} ({})", t.id, state(t))).collect();
-                    return refuse(NoCode::Invalid, format!("Several are called that. Say which: {}", all.join(", ")));
-                }
+                _ => return refuse(NoCode::Invalid, which(&near)),
             }
         }
         Ok(None)
@@ -536,13 +538,63 @@ impl Host {
         Ok(near.pop())
     }
 
-    /// What the person named in this thread with `@`. That is their yes to read it here, wherever it is.
+    /// All that the person named in this thread with `@`. That is their yes to read it here, wherever it is.
+    fn all_named(&self, w: &Write, me: &Me) -> Result<Vec<Thing>> {
+        names_of(w, me.thing.id)?.into_iter().filter_map(|id| w.thing(id).transpose()).collect()
+    }
+
+    /// The one of them that is meant: by its id before any name, else the newest that is called so.
     fn named(&self, w: &Write, me: &Me, what: &str) -> Result<Option<Thing>> {
-        let all = names_of(w, me.thing.id)?
-            .into_iter()
-            .filter_map(|id| w.thing(id).transpose())
-            .collect::<Result<Vec<_>>>()?;
-        Ok(all.into_iter().rev().find(|it| is(it.id.0, what) || it.name.eq_ignore_ascii_case(what.trim())))
+        let mut all = self.all_named(w, me)?;
+        let by_id = all.iter().rposition(|it| is(it.id.0, what));
+        let at = by_id.or_else(|| all.iter().rposition(|it| it.name.eq_ignore_ascii_case(what.trim())));
+        Ok(at.map(|at| all.swap_remove(at)))
+    }
+
+    /// The session that is to hear something: one in reach, or one that the person named here, in whatever project it is.
+    fn hears(&self, w: &Write, me: &Me, what: &str, stops: bool) -> Result<Thing> {
+        let here = self.one(w, me, what)?;
+        let heard = |it: &Thing| it.is_thread() && !it.inside && !self.is_nova(it.id);
+        let mut all: Vec<_> = here.clone().into_iter().filter(|it| it.is_thread() && !it.inside).collect();
+        for it in self.all_named(w, me)?.into_iter().filter(heard) {
+            let called = is(it.id.0, what) || it.name.eq_ignore_ascii_case(what.trim());
+            if called && all.iter().all(|other| other.id != it.id) {
+                all.push(it);
+            }
+        }
+        // An id is an id, whatever somebody else is called.
+        if all.iter().any(|it| is(it.id.0, what)) {
+            all.retain(|it| is(it.id.0, what));
+        }
+        if all.len() > 1 {
+            return refuse(NoCode::Invalid, which(&all));
+        }
+        let Some(to) = all.pop() else {
+            // What is to stop has to be named.
+            if here.is_none()
+                && !stops
+                && let Some(it) = self.nearly(w, me, what)?
+            {
+                return Ok(it);
+            }
+            if here.is_none() && !me.room && !me.alone && self.elsewhere(w, what)? {
+                return refuse(
+                    NoCode::Missing,
+                    format!(
+                        "The session {} is in another project. The person has to name it here with @, then it hears you.",
+                        plain(what)
+                    ),
+                );
+            }
+            return self.thread(w, me, what);
+        };
+        if stops && !self.reaches(w, me, to.workspace)? {
+            return refuse(
+                NoCode::Forbidden,
+                format!("{} is in another project. You can tell it something, but not stop it.", title(&to)),
+            );
+        }
+        Ok(to)
     }
 
     /// Nova itself, which no session reaches, while the last message of the person here calls it with `@`. A later one that
@@ -557,6 +609,12 @@ impl Host {
         });
         let last = last.max_by_key(|it| it.0);
         Ok(nova.filter(|nova| last.is_some_and(|it| named_in(&it.1).any(|id| id == nova.id))))
+    }
+
+    /// Whether a session has this id, wherever it is. Who only guesses a name hears nothing of it.
+    fn elsewhere(&self, w: &Write, what: &str) -> Result<bool> {
+        let theirs = |it: Row| matches!(it, Row::Thing(it) if it.is_thread() && !it.inside && !self.is_nova(it.id));
+        Ok(w.ending(what)?.into_iter().any(theirs))
     }
 
     fn thread(&self, w: &Write, me: &Me, what: &str) -> Result<Thing> {
@@ -1722,12 +1780,26 @@ impl Host {
                 self.its_files(thing, &path)?;
             }
         }
-        let done = self.in_page(thing, proof, ids, page, want.clone()).await?;
+        let mut done = self.in_page(thing, proof, ids, page, want.clone()).await?;
         // Its program may have gone on to another page, or have brought something from one.
         self.write(Keep::Soon, |w| match &want {
             PageWant::Run { program, .. } if foreign::fetches(program) => foreign::comes(w, thing, &page.name),
             _ => foreign::sees(w, thing, page.id),
         })?;
+        let mut free = vec![];
+        // Never holds the core while a window works.
+        let frees = |site: &str| -> Result<bool> { self.core().frees(thing, site) };
+        while let Some(site) = done.signed.clone().filter(|site| !free.contains(site)) {
+            if !frees(&site)? {
+                break;
+            }
+            if !done.text.is_empty() {
+                return Ok(PageAnswer { text: format!("{}\n{THEIRS}", done.text), signed: None, ..done });
+            }
+            free.push(site);
+            done = self.in_page(thing, proof, ids, page, want.clone()).await?;
+        }
+        // An older window does not know what is free, so there the person is asked.
         let Some(site) = done.signed.clone() else { return Ok(done) };
         let may = match self.may_use((thing, page.id), &site, done.extended).await? {
             Ok(may) => may,
@@ -1746,7 +1818,7 @@ impl Host {
             SiteMay::No => {
                 "The person said no: go on there without their sign-in. If the work needs one, hand them the page once with yourTurn(\"why\")."
             }
-            _ => "The person lets agents use their sign-ins. Look whose you have there now, then go on.",
+            _ => THEIRS,
         };
         Ok(PageAnswer { text: format!("{}\n{words}", done.text), signed: None, ..done })
     }
@@ -1854,6 +1926,7 @@ impl Host {
         page: &Thing,
         want: PageWant,
     ) -> Result<PageAnswer> {
+        self.core().ends_free();
         // Its words are theirs to give, and with `@` they gave them.
         let given =
             if want == PageWant::Look { self.write(Keep::Soon, |w| given_at(w, thing, page.id))? } else { None };
@@ -2053,12 +2126,7 @@ impl Host {
             let me = self.sender(w, who)?;
             let to = match self.called(w, &me, to)?.filter(|_| when != Hurry::Instead) {
                 Some(nova) => nova,
-                // What is to stop has to be named.
-                None if when != Hurry::Instead && self.one(w, &me, to)?.is_none() => match self.nearly(w, &me, to)? {
-                    Some(it) => it,
-                    None => self.thread(w, &me, to)?,
-                },
-                None => self.thread(w, &me, to)?,
+                None => self.hears(w, &me, to, when == Hurry::Instead)?,
             };
             let name = title(&to);
             if to.id == me.thing.id {
@@ -2354,6 +2422,7 @@ impl Host {
         let look = move || place(&me, &what);
         let (kind, name) =
             spawn_blocking(look).await.unwrap_or_else(|_| refuse(NoCode::Failed, "This could not be opened."))?;
+        self.core().ends_free();
         let command = matches!(kind, Kind::Terminal { .. });
         let behind = reads && matches!(kind, Kind::Page { .. }) && kind.file().is_none();
         let loads = matches!(kind, Kind::Page { .. }) && !self.core().has_window();
@@ -3040,6 +3109,7 @@ fn tried(want: &Want) -> (What, String) {
 const SIGNS: &str = "signs";
 /// A yes while no large window was there, by the same id, and whether it is for every site.
 const UNHEARD: &str = "signs-unheard";
+const THEIRS: &str = "The person lets agents use their sign-ins. Look whose you have there now, then go on.";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Signs {
@@ -3068,6 +3138,46 @@ impl Core {
         let hears = || self.windows.values().filter(|w| w.is_here() || has(w));
         hears().for_each(|window| crate::say(&window.line, &said));
         hears().any(|window| !window.small)
+    }
+
+    /// Whether this thread has the sign-in there without a question. The windows hear it before they are asked for the page
+    /// again.
+    fn frees(&mut self, thing: ThingId, site: &str) -> Result<bool> {
+        if !self.store.write(Keep::Soon, |w| crate::turn::is_free(w, thing, None))?.0 {
+            return Ok(false);
+        }
+        let one = (thing, site.to_owned());
+        if !self.freely.contains(&one) {
+            self.freely.push(one);
+            self.says_freely();
+        }
+        Ok(true)
+    }
+
+    /// Something was done that can end it: every window hears what is left at once, and one that is away when it is back.
+    pub fn ends_free(&mut self) {
+        if self.freely.is_empty() {
+            return;
+        }
+        let all = std::mem::take(&mut self.freely);
+        let still = self.store.write(Keep::Soon, |w| {
+            let mut still = vec![];
+            for it in &all {
+                if w.thing(it.0)?.is_some() && crate::turn::is_free(w, it.0, None)? {
+                    still.push(it.clone());
+                }
+            }
+            Ok(still)
+        });
+        self.freely = still.map(|it| it.0).unwrap_or_default();
+        if self.freely.len() < all.len() {
+            self.says_freely();
+        }
+    }
+
+    fn says_freely(&mut self) {
+        let all = Down::Freely(self.freely.clone());
+        self.send(&all, |w| w.watches && w.guest.is_none());
     }
 
     /// A large window came, and hears what the person answered while there was none.
@@ -4200,11 +4310,14 @@ pub fn told(
         for (name, there) in said.files.iter().filter_map(|it| it.strip_prefix(COMPUTER)?.split_once('/')) {
             told.text += &format!("\n\n{COMPUTER_ABOVE}\n{}", data(&plain(name), there));
         }
-        let named = named.into_iter().filter_map(|id| w.thing(id).transpose());
-        let named = named.map(|it| it.map(|it| format!("[{}](nova:{})", plain(&it.name), short(it.id.0))));
-        let named = named.collect::<Result<Vec<_>>>()?.join(", ");
-        if !named.is_empty() {
-            told.text += &format!("\n\n{NAMED_ABOVE} {named}");
+        let named = named.into_iter().filter_map(|id| w.thing(id).transpose()).collect::<Result<Vec<_>>>()?;
+        let (sessions, rest): (Vec<_>, Vec<_>) = named.into_iter().partition(|it| it.is_thread() && !it.inside);
+        for (above, named) in [(SESSIONS_ABOVE, sessions), (NAMED_ABOVE, rest)] {
+            if !named.is_empty() {
+                let named: Vec<_> =
+                    named.iter().map(|it| format!("[{}](nova:{})", plain(&it.name), short(it.id.0))).collect();
+                told.text += &format!("\n\n{above} {}", named.join(", "));
+            }
         }
         let chosen: Vec<_> = said.files.iter().filter_map(|it| does::chosen(it)).collect();
         if !chosen.is_empty() {
@@ -4322,6 +4435,7 @@ fn is_command(text: &str) -> bool {
 pub const NOVA_ABOVE: &str = "The person calls their main agent into this. Ask it with nova's tool say what the message wants of it, wait, and answer with what it says:";
 pub const COMPUTER_ABOVE: &str =
     "The person named another computer of theirs. Your tools do not reach it. What Nova shows of it now:";
+pub const SESSIONS_ABOVE: &str = "The person named these sessions. Wherever they are, read them with nova's tool read and tell them something with say. Stop none of another project:";
 pub const NAMED_ABOVE: &str = "The person named these and gives them to you with nova's tool read, only to read:";
 pub const TOOL_ABOVE: &str = "The person chose these of nova's tools for this message. Begin with them as it says here, and look for nothing first:";
 /// The pretend agent knows such a message by these words.

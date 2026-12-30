@@ -304,6 +304,7 @@ async fn words_that_come_while_a_program_starts_to_shorten_its_memory_go_into_th
 #[tokio::test]
 async fn what_the_person_did_not_allow_never_ran_whatever_its_program_says() {
     let (_folder, _host, mut w, thing) = quick().await;
+    w.ok(Act::Rights(Rights::Asks)).await;
     for (n, answer, state) in [(1, Answer::Deny, CallState::Refused), (2, Answer::Allow, CallState::Done)] {
         w.say(thing, "run rm -r old\nask rm -r old\nran rm -r old").await;
         w.until("a question", |w| w.asks(thing).len() == n && w.thing(thing).mark == Mark::Asks).await;
@@ -318,6 +319,7 @@ async fn what_the_person_did_not_allow_never_ran_whatever_its_program_says() {
 #[tokio::test]
 async fn a_question_waits_for_its_own_answer_and_takes_no_other() {
     let (folder, _host, mut w, thing) = quick().await;
+    w.ok(Act::Rights(Rights::Asks)).await;
     w.say(thing, "ask rm -rf target\nchoose red, green\nsay done").await;
     w.until("a question", |w| w.asks(thing).len() == 1 && w.thing(thing).mark == Mark::Asks).await;
     let first = w.asks(thing)[0].id;
@@ -352,6 +354,7 @@ async fn a_question_waits_for_its_own_answer_and_takes_no_other() {
 #[tokio::test]
 async fn a_question_is_over_with_its_turn() {
     let (folder, _host, mut w, thing) = quick().await;
+    w.ok(Act::Rights(Rights::Asks)).await;
     w.say(thing, "ask format c:").await;
     w.until("a question", |w| w.asks(thing).len() == 1).await;
     let ask = w.asks(thing)[0].id;
@@ -1556,6 +1559,7 @@ async fn answering_an_agent_question_after_turn_ends_or_stops_is_refused_as_late
     .await;
     w.look_at(thing).await;
 
+    w.ok(Act::Rights(Rights::Asks)).await;
     // Case 1: Agent asks a question, then ends with CutOff (entering the 1s post-loop async gap before end_turn).
     w.say(thing, "first").await;
     let mut p = programs.next().await;

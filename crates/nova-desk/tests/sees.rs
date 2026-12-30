@@ -11214,16 +11214,22 @@ fn a_computer_has_a_short_name_by_itself_or_the_one_i_give_it() {
     let says = |w: &World| all.map(|id| w.app.desk.entry(id).unwrap().nick);
     let mut pcs = says(&w)[1..].to_vec();
     pcs.sort();
-    assert_eq!((&*says(&w)[0], pcs), ("MacBook", vec!["PC".into(), "PC 2".into()]));
+    assert_eq!((&*says(&w)[0], pcs), ("MacBook", vec!["Desktop".into(), "Desktop 2".into()]));
     let at = w.app.desk.host_of(all[2].0).unwrap();
     w.app.desk.call(at, " Attic ");
-    assert_eq!((&*says(&w)[1], &*says(&w)[2]), ("PC", "Attic"), "at once, and the other one is alone of its kind");
+    assert_eq!((&*says(&w)[1], &*says(&w)[2]), ("Desktop", "Attic"), "at once, and the other one is alone of its kind");
     w.rest();
     w.app.close_and_open(&mut w.all);
     assert_eq!(says(&w)[2], "Attic", "before one of them answered again");
     w.app.desk.call(at, "");
     w.rest();
     assert_ne!(says(&w)[2], "Attic");
+    // What I say goes before what came by itself, also at the newer one.
+    let newer = 1 + usize::from(says(&w)[2] == "Desktop 2");
+    let at = w.app.desk.host_of(all[newer].0).unwrap();
+    w.app.desk.call(at, "Desktop");
+    w.rest();
+    assert_eq!((&*says(&w)[newer], &*says(&w)[3 - newer]), ("Desktop", "Desktop 2"));
     assert!(says(&w).iter().all(|it| it.chars().count() <= 10));
 }
 
@@ -11876,6 +11882,7 @@ fn a_computer_says_whether_it_is_this_one_awake_asleep_or_lets_nobody_in() {
         name: "Desk".into(),
         system: "test".into(),
         laptop: false,
+        made: None,
         version: "1".into(),
     };
     one.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });

@@ -248,7 +248,7 @@ fn it_is_there_in_a_new_session_beside_and_in_novas_talk() {
     key(&mut s, Key::Enter);
     key(&mut s, Key::Enter);
     s.until("it was sent", |s| s.says(".row-mine .named") == "@Pay by card");
-    let line = "only to read: [Pay by card](nova:";
+    let line = "Stop none of another project: [Pay by card](nova:";
     s.until("the agent hears of it", |s| s.log().contains(line));
     s.press(".row-mine .named");
     let is = |s: &Screen| s.window.nova.here().and_then(|it| Some(s.window.nova.desk.thing(it)?.name.clone()));

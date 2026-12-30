@@ -84,6 +84,7 @@ fn titles(s: &Screen) -> Vec<String> {
 #[test]
 fn what_an_agent_asks_elsewhere_comes_as_a_card_and_is_answered_there() {
     let mut s = Screen::new();
+    s.asks_first();
     let one = asks(&mut s, "ask rm -r old");
     goes(&mut s);
     let types = s.window.ui.focused();
@@ -368,6 +369,7 @@ fn a_card_and_a_message_of_the_system_say_the_same_of_each_kind() {
     ];
     for (script, tells, what, answers) in kinds {
         let mut s = Screen::new();
+        s.asks_first();
         s.window.nova.act(nova_desk::Desk::call_for_all_or_not);
         asks(&mut s, script);
         goes(&mut s);
@@ -390,6 +392,7 @@ fn a_card_and_a_message_of_the_system_say_the_same_of_each_kind() {
         }
         // The same again, to somebody in another program.
         let mut s = Screen::new();
+        s.asks_first();
         s.window.nova.act(nova_desk::Desk::call_for_all_or_not);
         asks(&mut s, script);
         s.say("say Here");
@@ -451,6 +454,7 @@ fn several_stand_under_each_other_and_lie_on_no_box() {
 #[test]
 fn a_card_covers_no_button_of_a_pane_and_stands_under_them() {
     let mut s = Screen::new();
+    s.asks_first();
     s.window.nova.act(nova_desk::Desk::call_for_all_or_not);
     for words in ["choose A, B", "ask rm -r old", "say Done"] {
         asks(&mut s, words);
@@ -498,6 +502,7 @@ fn a_card_covers_no_button_of_a_pane_and_stands_under_them() {
 #[test]
 fn a_card_covers_no_tab_at_the_side_of_nova() {
     let mut s = Screen::new();
+    s.asks_first();
     for words in ["choose A, B", "ask rm -r old"] {
         asks(&mut s, words);
     }
@@ -674,6 +679,7 @@ fn a_session_that_is_done_says_so_once_and_a_press_leads_there() {
 #[ignore = "pictures to look at"]
 fn pictures_of_the_cards_that_come() {
     let mut s = Screen::new();
+    s.asks_first();
     s.window.nova.act(nova_desk::Desk::call_for_all_or_not);
     let two = [rests(&mut s), rests(&mut s)];
     asks(&mut s, "called Round all prices\nsay All prices are rounded once now, in one place, and the tests pass.");
@@ -822,6 +828,7 @@ fn film_of_the_cards_that_come() {
     let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
     std::fs::create_dir_all(&folder).unwrap();
     let mut s = Screen::new();
+    s.asks_first();
     s.window.nova.act(nova_desk::Desk::call_for_all_or_not);
     let two = [rests(&mut s), rests(&mut s)];
     asks(&mut s, "called Refund rules\nchoose No refund, As a voucher");
@@ -896,6 +903,7 @@ fn a_card_waits_while_it_would_lie_over_what_one_opened() {
 fn what_is_in_the_hand_lies_over_a_card_and_a_note() {
     for what in [".call", ".note"] {
         let mut s = Screen::new();
+        s.asks_first();
         asks(&mut s, "ask rm -r old");
         s.say("say Here");
         s.until("one is in a talk", |s| s.says(".answer").contains("Here"));

@@ -126,24 +126,24 @@ define_class!(
         #[unsafe(method(opensBehind:))]
         fn opens_behind(&self, item: Option<&AnyObject>) {
             let Some((to, does)) = self.ivars().opens.take() else { return };
-            self.page().iter().for_each(|page| page.behind.set(true));
+            hears(self.page(), |page| page.behind.set(true));
             // SAFETY: the engine's own answer to this line, with the line.
             unsafe { NSApplication::sharedApplication(self.mtm()).sendAction_to_from(does, Some(&to), item) };
         }
 
         #[unsafe(method(givesWords:))]
         fn gives_words(&self, _: Option<&AnyObject>) {
-            self.page().iter().for_each(|page| page.gives());
+            hears(self.page(), |page| page.gives());
         }
 
         #[unsafe(method(givesPicture:))]
         fn gives_picture(&self, _: Option<&AnyObject>) {
-            self.page().iter().for_each(|page| page.gives_picture(self.ivars().at.get()));
+            hears(self.page(), |page| page.gives_picture(self.ivars().at.get()));
         }
 
         #[unsafe(method(givesPage:))]
         fn gives_page(&self, _: Option<&AnyObject>) {
-            self.page().iter().for_each(|page| page.tell(crate::News::Gives(crate::Given::Page)));
+            hears(self.page(), |page| page.tell(crate::News::Gives(crate::Given::Page)));
         }
 
         #[unsafe(method(otherMouseDown:))]
@@ -205,7 +205,7 @@ define_class!(
         fn gets_keyboard(&self) -> bool {
             // SAFETY: as above.
             let got: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
-            self.page().iter().for_each(|page| page.has_keyboard(got));
+            hears(self.page(), |page| page.has_keyboard(got));
             got
         }
 
@@ -213,7 +213,7 @@ define_class!(
         fn loses_keyboard(&self) -> bool {
             // SAFETY: as above.
             let lost: bool = unsafe { msg_send![super(self), resignFirstResponder] };
-            self.page().iter().for_each(|page| page.has_keyboard(!lost));
+            hears(self.page(), |page| page.has_keyboard(!lost));
             lost
         }
     }
@@ -247,7 +247,7 @@ impl Sheet {
     }
 
     fn pressed(&self) {
-        self.page().iter().for_each(|page| page.pressed());
+        hears(self.page(), |page| page.pressed());
     }
 }
 
@@ -322,16 +322,14 @@ define_class!(
     impl Ear {
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn changed(&self, what: Option<&NSString>, _: Option<&AnyObject>, _: Option<&NSDictionary>, _: *mut c_void) {
-            if let (Some(what), Some(page)) = (what, self.page()) {
-                page.changed(&what.to_string());
-            }
+            hears(self.page(), |page| what.iter().for_each(|what| page.changed(&what.to_string())));
         }
 
         /// A picture or what a link leads to, kept by the menu. The engine asks for this by name, and without it throws the
         /// file away.
         #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
         fn kept(&self, _: &WKWebView, it: &WKDownload) {
-            self.page().iter().for_each(|page| page.comes_down(it, self));
+            hears(self.page(), |page| page.comes_down(it, self));
         }
     }
 
@@ -355,12 +353,12 @@ define_class!(
         /// It counts from what the person does there, about three seconds.
         #[unsafe(method(_webViewWebProcessDidBecomeUnresponsive:))]
         fn hangs(&self, _: &WKWebView) {
-            self.page().iter().for_each(|page| page.hangs(true));
+            hears(self.page(), |page| page.hangs(true));
         }
 
         #[unsafe(method(_webViewWebProcessDidBecomeResponsive:))]
         fn answers(&self, _: &WKWebView) {
-            self.page().iter().for_each(|page| page.hangs(false));
+            hears(self.page(), |page| page.hangs(false));
         }
     }
 
@@ -368,49 +366,49 @@ define_class!(
     impl Ear {
         #[unsafe(method(webView:resourceLoad:didSendRequest:))]
         fn load_sends(&self, _: &WKWebView, it: &AnyObject, to: &NSURLRequest) {
-            self.page().iter().for_each(|page| page.load_sends(it, to));
+            hears(self.page(), |page| page.load_sends(it, to));
         }
 
         #[unsafe(method(webView:resourceLoad:didPerformHTTPRedirection:newRequest:))]
         fn load_moves(&self, _: &WKWebView, it: &AnyObject, _: &NSURLResponse, to: &NSURLRequest) {
-            self.page().iter().for_each(|page| page.load_moves(it, to));
+            hears(self.page(), |page| page.load_moves(it, to));
         }
 
         #[unsafe(method(webView:resourceLoad:didReceiveResponse:))]
         fn load_answers(&self, _: &WKWebView, it: &AnyObject, with: &NSURLResponse) {
-            self.page().iter().for_each(|page| page.load_answers(it, with));
+            hears(self.page(), |page| page.load_answers(it, with));
         }
 
         #[unsafe(method(webView:resourceLoad:didCompleteWithError:response:))]
         fn load_ends(&self, _: &WKWebView, it: &AnyObject, why: Option<&NSError>, _: Option<&NSURLResponse>) {
-            self.page().iter().for_each(|page| page.load_ends(it, why));
+            hears(self.page(), |page| page.load_ends(it, why));
         }
     }
 
     unsafe impl WKNavigationDelegate for Ear {
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn begins(&self, _: &WKWebView, _: Option<&WKNavigation>) {
-            self.page().iter().for_each(|page| page.begins());
+            hears(self.page(), |page| page.begins());
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
         fn draws(&self, _: &WKWebView, _: Option<&WKNavigation>) {
-            self.page().iter().for_each(|page| page.new_document());
+            hears(self.page(), |page| page.new_document());
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn there(&self, _: &WKWebView, _: Option<&WKNavigation>) {
-            self.page().iter().for_each(|page| page.loaded(None));
+            hears(self.page(), |page| page.loaded(None));
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn never_came(&self, _: &WKWebView, _: Option<&WKNavigation>, why: &NSError) {
-            self.page().iter().for_each(|page| page.loaded(Some(why)));
+            hears(self.page(), |page| page.loaded(Some(why)));
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn broke_off(&self, _: &WKWebView, _: Option<&WKNavigation>, why: &NSError) {
-            self.page().iter().for_each(|page| page.loaded(Some(why)));
+            hears(self.page(), |page| page.loaded(Some(why)));
         }
 
         #[unsafe(method(webView:decidePolicyForNavigationAction:preferences:decisionHandler:))]
@@ -421,7 +419,8 @@ define_class!(
             how: &WKWebpagePreferences,
             say: &DynBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>,
         ) {
-            say.call((self.page().map_or(WKNavigationActionPolicy::Cancel, |page| page.goes(to, how)), NonNull::from(how)));
+            let goes = self.page().and_then(|page| super::safely(|| page.goes(to, how)));
+            say.call((goes.unwrap_or(WKNavigationActionPolicy::Cancel), NonNull::from(how)));
         }
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
@@ -431,12 +430,12 @@ define_class!(
 
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
         fn asked_for_file(&self, _: &WKWebView, _: &WKNavigationAction, it: &WKDownload) {
-            self.page().iter().for_each(|page| page.comes_down(it, self));
+            hears(self.page(), |page| page.comes_down(it, self));
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
         fn got_file(&self, _: &WKWebView, _: &WKNavigationResponse, it: &WKDownload) {
-            self.page().iter().for_each(|page| page.comes_down(it, self));
+            hears(self.page(), |page| page.comes_down(it, self));
         }
 
         #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
@@ -449,7 +448,7 @@ define_class!(
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn died(&self, _: &WKWebView) {
-            self.page().iter().for_each(|page| page.died());
+            hears(self.page(), |page| page.died());
         }
     }
 
@@ -464,13 +463,13 @@ define_class!(
 
         #[unsafe(method(downloadDidFinish:))]
         fn came(&self, it: &WKDownload) {
-            self.page().iter().for_each(|page| page.came_down(|(_, (one, ..))| **one == *it, Download::Done));
+            hears(self.page(), |page| page.came_down(|(_, (one, ..))| **one == *it, Download::Done));
         }
 
         #[unsafe(method(download:didFailWithError:resumeData:))]
         fn stopped(&self, it: &WKDownload, _: &NSError, rest: Option<&NSData>) {
-            self.page().iter().for_each(|page| page.keeps_half(it, rest));
-            self.page().iter().for_each(|page| page.came_down(|(_, (one, ..))| **one == *it, Download::Stopped));
+            hears(self.page(), |page| page.keeps_half(it, rest));
+            hears(self.page(), |page| page.came_down(|(_, (one, ..))| **one == *it, Download::Stopped));
         }
     }
 
@@ -488,13 +487,13 @@ define_class!(
 
         #[unsafe(method(activateForWebExtensionContext:completionHandler:))]
         fn comes(&self, _: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
-            self.page().iter().for_each(|page| page.tell(crate::News::WantsFront));
+            hears(self.page(), |page| page.tell(crate::News::WantsFront));
             done.call((std::ptr::null_mut(),));
         }
 
         #[unsafe(method(closeForWebExtensionContext:completionHandler:))]
         fn goes(&self, _: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
-            self.page().iter().for_each(|page| page.tell(crate::News::WantsClose));
+            hears(self.page(), |page| page.tell(crate::News::WantsClose));
             done.call((std::ptr::null_mut(),));
         }
     }
@@ -503,7 +502,7 @@ define_class!(
         /// From Nova's own corner.
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn says(&self, _: &WKUserContentController, what: &WKScriptMessage) {
-            self.page().iter().for_each(|page| page.corner_says(what));
+            hears(self.page(), |page| page.corner_says(what));
         }
     }
 
@@ -590,7 +589,7 @@ define_class!(
 
         #[unsafe(method(webViewDidClose:))]
         fn closes(&self, _: &WKWebView) {
-            self.page().iter().for_each(|page| page.tell(crate::News::WantsClose));
+            hears(self.page(), |page| page.tell(crate::News::WantsClose));
         }
     }
 );
@@ -604,5 +603,12 @@ impl Ear {
 
     fn page(&self) -> Option<Rc<Page>> {
         self.ivars().upgrade()
+    }
+}
+
+/// The system and the engine call from within themselves: what is thrown at Nova there would end the program on its way back.
+fn hears(page: Option<Rc<Page>>, does: impl FnOnce(&Rc<Page>)) {
+    if let Some(page) = page {
+        super::safely(|| does(&page));
     }
 }

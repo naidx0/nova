@@ -822,6 +822,11 @@ impl Screen {
         self.press_with(line, PointerButton::Primary);
     }
 
+    /// Without it nobody is asked anything here: agents work as they do in a new Nova.
+    pub fn asks_first(&mut self) {
+        self.window.nova.act(|d| d.let_agents(0, nova_model::Rights::Asks));
+    }
+
     /// Types it where the keyboard is and sends it.
     /// To an agent, also where the words look like some for the web.
     pub fn say(&mut self, words: &str) {
@@ -1291,6 +1296,7 @@ fn a_new_session_works_in_the_folder_that_was_chosen() {
 #[test]
 fn a_question_is_answered_with_one_press() {
     let mut s = Screen::new();
+    s.asks_first();
     s.say("ask rm -r old");
     s.until("a question", |s| !s.all(".question").is_empty());
     assert!(s.says(".question .output").contains("rm -r old"));
@@ -2448,6 +2454,7 @@ fn a_session_on_a_replaced_computer_can_drop_its_pending_changes() {
             name: "Studio".into(),
             system: "macos".into(),
             laptop: false,
+            made: None,
             version: "1".into(),
         },
         start: StartId::new(),
@@ -2769,6 +2776,7 @@ fn the_lower_pane_menu_stays_inside_when_it_opens_upwards_at_zoom() {
 #[test]
 fn who_asks_has_the_question_in_the_place_of_its_picture_and_the_inbox_says_how_many() {
     let mut s = Screen::new();
+    s.asks_first();
     s.say("ask rm -r old");
     s.until("a question", |s| !s.all(".question").is_empty());
     s.until("the list says it", |s| !s.all(".session.asks .end .ico").is_empty());
@@ -2972,6 +2980,7 @@ fn a_session_is_called_a_session_wherever_a_person_reads_it() {
 #[test]
 fn names_have_their_room_where_there_is_room() {
     let mut s = Screen::new();
+    s.asks_first();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let begin = |s: &mut Screen, words: &str| {
         s.say(words);

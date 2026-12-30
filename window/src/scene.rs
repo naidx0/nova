@@ -547,6 +547,7 @@ pub fn nova(data: PathBuf, which: &str) -> Result<Nova, String> {
             name: name.into(),
             system: system.into(),
             laptop: n == 0,
+            made: None,
             version: "1".into(),
         };
         // Only the first one's Nova is in the list of things: the others' would be theirs.

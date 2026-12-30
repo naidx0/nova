@@ -286,7 +286,8 @@ impl Page {
             view.setUIDelegate(None);
             super::safely(|| view.stopLoading());
             // Whoever still holds it: nobody hears it any more.
-            view.setAllMediaPlaybackSuspended_completionHandler(true, None);
+            // The engine throws for one that slept when the system ended its program.
+            super::safely(|| view.setAllMediaPlaybackSuspended_completionHandler(true, None));
             // It keeps the ear alive.
             view.configuration().userContentController().removeAllScriptMessageHandlers();
         }

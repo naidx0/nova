@@ -44,7 +44,10 @@ use windows::core::{HSTRING, Interface, PCWSTR, w};
 
 use crate::line::Jobs;
 use crate::signs::Sites;
-use crate::{Button, Chord, Does, Download, End, Hear, Holder, Logins, May, Mouse, News, Ours, PageId, Profile, Watch};
+use crate::{
+    Button, Chord, Does, Download, End, Free, Hear, Holder, Logins, May, Memory, Mouse, News, Ours, PageId, Profile,
+    Watch,
+};
 use both::{Page, Timer};
 pub use extends::extends;
 pub use hello::{hello_goes, hello_signs, hello_there};
@@ -109,7 +112,7 @@ struct Inner {
     spare: Cell<Option<PageId>>,
     /// The sites that the person signed out of while there was no page to do it with.
     leaves: RefCell<Vec<String>>,
-    room: Cell<fn() -> bool>,
+    memory: Cell<fn() -> crate::Memory>,
     /// The place of the pages that are shut in was made ready for the engine.
     shut_began: Cell<bool>,
     /// Where names and passwords of the person lie.
@@ -142,12 +145,35 @@ pub fn safely<R>(does: impl FnOnce() -> R) -> Option<R> {
     Some(does())
 }
 
-/// Whether a quarter of the memory is free.
-fn has_room() -> bool {
+/// How much the computer has, and how much of it is free. What nobody can say counts as little.
+fn memory() -> Memory {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut is = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     // SAFETY: it lives until the call returns, and says how large it is.
-    unsafe { GlobalMemoryStatusEx(&mut is) }.is_ok() && is.dwMemoryLoad <= 75
+    let said = unsafe { GlobalMemoryStatusEx(&mut is) }.is_ok();
+    let free = match (runs_out(), said && is.dwMemoryLoad <= 75) {
+        (true, _) => Free::Critical,
+        (_, true) => Free::Enough,
+        _ => Free::Little,
+    };
+    Memory { all: is.ullTotalPhys, free }
+}
+
+/// The word of the system that its memory runs out.
+fn runs_out() -> bool {
+    use windows::Win32::System::Memory::{
+        CreateMemoryResourceNotification, LowMemoryResourceNotification, QueryMemoryResourceNotification,
+    };
+    thread_local! {
+        // SAFETY: it asks for nothing but the handle, which lives as long as the program.
+        static LOW: Option<windows::Win32::Foundation::HANDLE> =
+            unsafe { CreateMemoryResourceNotification(LowMemoryResourceNotification) }.ok();
+    }
+    let mut low = windows::core::BOOL(0);
+    // SAFETY: the handle from above, and room for the answer.
+    LOW.with(|it| {
+        it.is_some_and(|it| unsafe { QueryMemoryResourceNotification(it, &mut low) }.is_ok()) && low.as_bool()
+    })
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
@@ -249,7 +275,7 @@ impl Pages {
             downloads: RefCell::default(),
             before_screen: screen::Before::default(),
             spare: Cell::new(None),
-            room: Cell::new(has_room),
+            memory: Cell::new(memory),
             shut_began: Cell::new(false),
             logins: RefCell::default(),
             allowed: RefCell::default(),

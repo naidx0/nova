@@ -88,7 +88,7 @@ struct Inner {
     downloads: RefCell<Option<PathBuf>>,
     /// The person's next page, made and without an address.
     spare: Cell<Option<PageId>>,
-    room: Cell<fn() -> bool>,
+    memory: Cell<fn() -> crate::Memory>,
     /// Nobody sees the window.
     covered: Cell<bool>,
     timers: RefCell<HashMap<(PageId, Timer), Retained<NSTimer>>>,
@@ -158,7 +158,7 @@ impl Pages {
             keyboard: Cell::new(None),
             downloads: RefCell::default(),
             spare: Cell::new(None),
-            room: Cell::new(rest::has_room),
+            memory: Cell::new(rest::memory),
             covered: Cell::new(false),
             timers: RefCell::default(),
             // SAFETY: on the main thread.

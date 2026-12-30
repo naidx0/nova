@@ -254,7 +254,6 @@ impl Agent for Omp {
                 model: start.pick.model.clone(),
                 effort: start.pick.effort.clone(),
                 resume: start.resume.clone(),
-                nods: start.rights == Rights::All && !start.guarded,
                 kept: start.guarded.then(|| start.folder.clone()),
                 _files: Some(files),
                 ..Speaks::default()
@@ -315,8 +314,8 @@ const OF_NOVA: [&str; 4] = ["model", "switch", "modelpreset", "session"];
 
 /// The end of the choice that keeps a yes until the program ends.
 const FOR_THE_TALK: &str = "for this session";
-/// These work outside of Nova, whatever else it may do unasked.
-const OUTSIDE: [&str; 2] = ["browser", "computer"];
+/// Its tool for a browser of its own.
+const ITS: &str = "browser";
 /// Its tools that change files or run something. The person can have switched on that it uses the computer.
 const CHANGES: [&str; 7] = ["bash", "eval", "browser", "computer", "write", "edit", "ast_edit"];
 
@@ -372,10 +371,10 @@ impl Files {
             // What only reads runs by itself. These are not even asked for.
             let no: Value = CHANGES.map(|tool| (tool.to_owned(), Value::from("deny"))).into_iter().collect();
             config["tools"]["approval"] = no;
-        } else {
-            // It adds this to what the person set there.
-            let ask: Value = OUTSIDE.map(|tool| (tool.to_owned(), Value::from("prompt"))).into_iter().collect();
-            config["tools"]["approval"] = ask;
+        } else if rights == Rights::All {
+            // It would open a page elsewhere without a word. The engine hears of it, and has the answer. In its other mode it asks
+            // about its browser by itself.
+            config["tools"]["approval"] = json!({ITS: "prompt"});
         }
         // YAML takes JSON as it is.
         fs::write(files.0.join("config.yml"), config.to_string())?;
@@ -454,9 +453,6 @@ struct Speaks {
     /// Name and input of every call that has not ended.
     calls: HashMap<String, (String, Value)>,
     helpers: BTreeMap<String, Helper>,
-    /// It asks only before it works outside of Nova. What of that the person let it use in this turn.
-    nods: bool,
-    lets: HashSet<String>,
     /// The folder that it is kept to, when nobody is there or others are.
     kept: Option<PathBuf>,
     used: Used,
@@ -624,9 +620,6 @@ impl Speak for Speaks {
 
     fn answer(&mut self, request: Value, answer: Answer, desk: &mut Desk) {
         let id = &request["id"];
-        if self.nods && matches!(answer, Answer::Allow | Answer::AllowAlways) {
-            self.lets.extend(self.outside(&request).map(Into::into));
-        }
         let options: Vec<&str> = list(&request["options"]).iter().map(text).collect();
         let one = |fits: &dyn Fn(&str) -> bool| options.iter().find(|option| fits(option)).copied();
         // Never the one that holds for other talks too.
@@ -761,14 +754,16 @@ impl Speaks {
                 self.resume = talk;
                 self.model = model.or(self.model.take());
             }
-            OPEN => desk.gone(Why::Failed(format!("{LABEL} did not start: {}", text(&line["error"])))),
+            OPEN => desk.gone(Why::Failed(words::no_start(LABEL, text(&line["error"])))),
             // So it says no to another folder than the one the talk is about.
             SWITCH if data["cancelled"] == true => desk.gone(Why::Failed(format!(
                 "{LABEL} does not go on with this talk in this folder. Go on in a new session."
             ))),
             SWITCH if !good => {
                 let said = text(&line["error"]);
-                desk.gone(Why::Failed(if said.contains("not found") && !said.contains("odel") {
+                desk.gone(Why::Failed(if nova_model::other_account(said) {
+                    said.into()
+                } else if words::no_such_talk(said, self.resume.as_deref().unwrap_or_default()) {
                     format!("{LABEL} does not have this talk any more. Go on in a new session.")
                 } else {
                     format!("{LABEL} could not open this talk again: {said}")
@@ -978,15 +973,15 @@ impl Speaks {
         }
     }
 
-    /// The tool outside of Nova that it asks for. It opens those out of a piece of code, and such a call has begun nowhere:
-    /// only its id says what it is.
-    fn outside(&self, request: &Value) -> Option<&'static str> {
+    /// Whether this is about its own browser. It opens that out of a piece of code, and such a call has begun nowhere: only its
+    /// id says what it is.
+    fn is_its_own(&self, request: &Value) -> bool {
         let id = text(&request["toolCallId"]);
         let name = match id.strip_prefix("prelude-") {
-            Some(rest) => rest.split('-').next()?,
-            None => self.calls.get(id)?.0.as_str(),
+            Some(rest) => rest.split('-').next(),
+            None => self.calls.get(id).map(|it| it.0.as_str()),
         };
-        OUTSIDE.into_iter().find(|it| *it == name && request["approval"] == true)
+        name == Some(ITS) && request["approval"] == true
     }
 
     /// Where it wants to go with this. What it opens out of a piece of code has begun nowhere, and then the code says it.
@@ -1011,19 +1006,6 @@ impl Speaks {
         {
             return self.answer(line.clone(), Answer::Allow, desk);
         }
-        if self.nods
-            && let Some(name) = self.outside(line)
-        {
-            if self.lets.contains(name) {
-                return self.answer(line.clone(), Answer::Allow, desk);
-            }
-            // Many steps of one thing: a yes is for all of them in this turn, or in this session.
-            let tool = Tool::Other(if name == "computer" { words::computer() } else { words::ITS_OWN }.into());
-            let title = words::may(&tool);
-            desk.site = self.site(&tool, line);
-            let kind = AskKind::Permission { tool, target: String::new(), always: true };
-            return desk.ask(key(id), kind, title, "It is outside of Nova.", Wants::Outside, line.clone());
-        }
         let title = words::plain(text(&line["title"]));
         let choices = |labels: &[&str], free| {
             let options = labels.iter().map(|label| Choice { label: (*label).into(), note: String::new() }).collect();
@@ -1038,7 +1020,7 @@ impl Speaks {
                 );
                 let always = list(&line["options"]).iter().any(|option| text(option).ends_with(FOR_THE_TALK));
                 let wants = if call.is_some() { Wants::Leave } else { Wants::Title };
-                let own = self.outside(line).is_some_and(|it| it != "computer");
+                let own = self.is_its_own(line);
                 let theirs = || match (&about.0, call) {
                     (Tool::Other(name), Some((_, input))) => words::outside(name, input).map(|it| it.0),
                     _ => None,
@@ -1103,7 +1085,6 @@ impl Speaks {
     /// The turn is over, and nothing in it is open any more.
     fn forget(&mut self) {
         self.calls.clear();
-        self.lets.clear();
         self.streamed.clear();
         self.helpers.retain(|_, helper| helper.call.state == CallState::Running || helper.asked);
     }

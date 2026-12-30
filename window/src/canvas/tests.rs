@@ -3087,7 +3087,7 @@ pub(super) fn far_drawing(s: &mut Screen, work: &Path) -> ThingId {
     s.window.nova.act(|d| {
         d.link("other");
         let (name, system, version) = ("Studio".into(), "macos".into(), "1".into());
-        let host = Host { id: HostId::new(), name, system, laptop: false, version };
+        let host = Host { id: HostId::new(), name, system, laptop: false, made: None, version };
         d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
         d.hear("other", Down::Rows { rev: 1, rows, anew: true });
     });

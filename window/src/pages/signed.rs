@@ -107,6 +107,8 @@ pub struct Signed {
     may: Vec<(String, May, bool)>,
     /// The agents that may go to a site as the person this time.
     once: Vec<(ThingId, String)>,
+    /// Those that may because agents may do all, by the road to their computer.
+    freely: HashMap<String, Vec<(ThingId, String)>>,
     /// All that one has only a password for are listed.
     all_kept: bool,
     /// The row that is open in Connections, and whose password is typed anew.
@@ -549,6 +551,21 @@ pub fn said(nova: &mut Nova, by: ThingId, site: &str, may: SiteMay) {
     seen(nova).pages.iter().for_each(|pages| pages.may_use(by.0, site, yes));
 }
 
+/// Who has a sign-in without a question at the computer behind this road, all of it each time.
+pub fn freely(nova: &mut Nova, road: &str, all: Vec<(ThingId, String)>) {
+    let free = &mut web(nova).signed.freely;
+    if all.is_empty() && !free.contains_key(road) {
+        return;
+    }
+    free.insert(road.into(), all);
+    let free = free_now(nova);
+    seen(nova).pages.iter().for_each(|pages| pages.freely(free.clone()));
+}
+
+pub(super) fn free_now(nova: &Nova) -> Vec<(uuid::Uuid, String)> {
+    seen(nova).signed.freely.values().flatten().map(|(by, site)| (by.0, site.clone())).collect()
+}
+
 pub fn let_agents(nova: &mut Nova, site: &str, on: bool) {
     web(nova).signed.once.retain(|(_, at)| on || at != site);
     nova.act(|d| d.say_signed(site, Some(on)));
@@ -559,7 +576,12 @@ pub fn let_agents(nova: &mut Nova, site: &str, on: bool) {
 #[cfg(test)]
 pub fn may_be(nova: &Nova, by: ThingId, site: &str) -> Agents {
     let once = seen(nova).signed.once.iter().any(|(who, at)| (*who, &**at) == (by, site));
-    if once { Agents::May } else { agents_at(nova, site) }
+    let freely = free_now(nova).iter().any(|(who, at)| (*who, &**at) == (by.0, site));
+    match agents_at(nova, site) {
+        Agents::Ask if freely => Agents::May,
+        _ if once => Agents::May,
+        is => is,
+    }
 }
 
 /// The agent that works at this page, or that opened it.

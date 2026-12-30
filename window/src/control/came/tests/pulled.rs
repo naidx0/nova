@@ -9,6 +9,7 @@ use stencil_ui::{InputEvent, NodeId, Pointer};
 /// One session is in front, and another one asks something, which came as a card.
 fn with_a_card() -> Screen {
     let mut s = Screen::with(boat);
+    s.asks_first();
     s.press("#new-tab");
     s.say("hold\nask rm -r old");
     s.press("#new-tab");

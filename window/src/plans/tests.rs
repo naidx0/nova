@@ -1138,6 +1138,7 @@ fn a_helper_is_one_sign_with_its_state_and_its_time_stands_behind_what_it_does()
         {"words": "say Good", "helper": true, "needs": [], "folder": "c"},
         {"words": "say Later", "helper": true},
     ]}));
+    shop.s.asks_first();
     let signs = |shop: &Shop| {
         shop.s
             .all(".pl-step .pl-sign .helper-is")
@@ -1268,6 +1269,7 @@ fn above_the_box_stand_the_helpers_and_a_press_goes_to_one() {
         {"words": "sleep 60000", "helper": true, "needs": [], "folder": "a"},
         {"words": "ask rm old.txt", "helper": true, "needs": [], "folder": "b"},
     ]}));
+    shop.s.asks_first();
     shop.press("#start-plan");
     shop.until("one works and one waits", |it| it.steps[0].state == State::Works && it.steps[1].state == State::Waits);
     shop.s.until("its question", |s| s.all(".question-of").len() == 1);
@@ -1381,6 +1383,7 @@ fn pictures() {
             {"words": "Tell everybody", "done": "The letter is written and nobody has got it yet"},
         ],
     }));
+    shop.s.asks_first();
     let ids = shop.ids();
     for wide in [900.0, 2000.0, 1440.0] {
         shoot(&mut shop.s, "before", wide);

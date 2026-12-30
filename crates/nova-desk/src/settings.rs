@@ -283,8 +283,9 @@ impl Desk {
     pub fn set(&mut self, key: &str, to: &str) -> bool {
         let Some(it) = self.setting(key) else { return false };
         let to = to.trim();
+        // What is kept goes first: one look is kept under the word that another one is called by.
         let same = |(short, says): &&(String, String)| short.eq_ignore_ascii_case(to) || says.eq_ignore_ascii_case(to);
-        let choice = it.all.iter().find(same).map(|it| it.0.clone());
+        let choice = it.all.iter().find(|it| it.0 == to).or_else(|| it.all.iter().find(same)).map(|it| it.0.clone());
         let (at, known) = (here(self), choice.is_some());
         let to = choice.unwrap_or_else(|| to.to_owned());
         if known && to == it.now {
@@ -350,9 +351,12 @@ impl Desk {
         let Some(to) = to.map(str::trim).filter(|it| !it.is_empty()) else {
             return Ok(says(format!("{} is {}.", it.whole(), it.says(&it.now))));
         };
-        let known = it.all.iter().find(|one| one.0.eq_ignore_ascii_case(to) || one.1.eq_ignore_ascii_case(&to));
-        let set =
-            |now: String, asks| Some(Set { key: it.key.into(), was: it.now.clone(), now, asks, name: String::new() });
+        // It says the name that a person says.
+        let known = it.all.iter().find(|one| one.1.eq_ignore_ascii_case(to));
+        let known = known.or_else(|| it.all.iter().find(|one| one.0.eq_ignore_ascii_case(to)));
+        let set = |now: String, asks| {
+            Some(Set { key: it.key.into(), was: it.now.clone(), asks, name: it.says(&now).to_owned(), now })
+        };
         if known.is_some_and(|one| one.0 == it.now) {
             return Ok(says(format!("{} is {} already.", it.whole(), it.says(&it.now))));
         }
@@ -368,7 +372,7 @@ impl Desk {
             let text = "Nothing changed yet. Only the person decides this: a button for it stands in your talk now. Say so in one sentence.";
             return Ok(PageAnswer { set: set(known.map_or(to, |it| &it.0).into(), true), ..says(text.into()) });
         }
-        if !self.set(it.key, to) {
+        if !self.set(it.key, known.map_or(to, |it| &it.0)) {
             return Err(format!(
                 "It can be: {}.",
                 it.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>().join(", ")

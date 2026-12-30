@@ -327,7 +327,7 @@ fn row_of(
             <p class="head models-of">if let Some(mark) = c.agent_of(group).filter(|_| !c.folds()).and_then(marks::maker) { <i:{mark}/> }<span class="fades">{c.gateway(group).unwrap_or(c.head(group))}</span>if let Some(it) = c.agent_of(group).filter(|_| !c.folds()).and_then(rests) { <span class="models-rests">{words::cannot_hold(it)}</span> }</p>
         ),
         InList::Computer(at_) => {
-            ui!(retain doc, at => <p class="head models-of models-computer"><i:laptop/><span class="fades">{c.computer(at_)}</span></p>)
+            ui!(retain doc, at => <p class="head models-of models-computer"><i:{marks::computer(c.computer_made(at_))}/><span class="fades">{c.computer(at_)}</span></p>)
         }
         InList::Provider(n) => {
             let it = &c.providers[n];

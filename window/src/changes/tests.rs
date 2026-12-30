@@ -2199,6 +2199,7 @@ fn pictures_of_a_day() {
         "called Round all prices the same way\n{JOB}\n{files}say All prices are rounded once now, in one place. I looked at every page that shows one, and all tests pass."
     );
     let (mut s, thing, _) = begin_with(Screen::new(), |_| (), &job, "All prices are");
+    s.asks_first();
     let project = s.window.nova.desk.thing(thing).unwrap().workspace;
     let new = |s: &mut Screen, words: &str| {
         s.press("#new-tab");
@@ -2405,7 +2406,7 @@ mod alone {
             let mut nova = Nova::alone(folder.path().into(), false).unwrap();
             nova.desk.link(HERE);
             let (name, system, version) = ("Shop".into(), "test".into(), "1".into());
-            let host = Host { id: HostId::new(), name, system, laptop: false, version };
+            let host = Host { id: HostId::new(), name, system, laptop: false, made: None, version };
             let hello = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };
             nova.desk.hear(HERE, hello);
             let thing = ThingId::new();

@@ -215,6 +215,8 @@
 .plug-one { display: flex; align-items: center; gap: 10px; min-width: 0; height: 40px; padding: 0 var(--hang); border-radius: var(--r-row); color: var(--words2); }
 .plug-one:hover, .plug-one.on { background: var(--raised); color: var(--words); }
 .plug-one .ico, .plug-mark .ico { width: 18px; height: 18px; }
+/* A computer and a phone are drawn for 16. */
+.plug-computer .ico { width: 16px; height: 16px; margin: 1px; }
 .plug-looked { display: flex; flex-direction: column; gap: 12px; margin: 12px -10px 0 calc(-28px - var(--hang)); padding: 14px 10px 14px calc(28px + var(--hang)); border-radius: var(--r-sheet); background: var(--surface); font: var(--second); color: var(--words3); animation: appears var(--comes) var(--lands); }
 .plug-looked b { display: block; font: var(--name); color: var(--words); }
 .plug-looked code, .plug-more code { display: block; font: var(--code); color: var(--words2); overflow-wrap: anywhere; user-select: text; }

@@ -40,8 +40,14 @@ fn main() {
     println!("sessions  rows gone through     time of it");
     for sessions in [10, 1_000, 10_000] {
         let mut desk = Desk::open([], T, [7; 16]);
-        let host =
-            Host { id: HostId(id(1)), name: "PC".into(), system: "macos".into(), laptop: false, version: "1".into() };
+        let host = Host {
+            id: HostId(id(1)),
+            name: "PC".into(),
+            system: "macos".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
         desk.link(ROAD);
         desk.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start: StartId(id(2)), nova: ThingId(id(3)) });
         let spaces = (0..50).map(|at| {

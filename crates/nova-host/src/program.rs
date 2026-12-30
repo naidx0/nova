@@ -172,6 +172,60 @@ pub(crate) fn laptop() -> bool {
         .is_ok_and(|it| ["8", "9", "10", "14", "31", "32"].contains(&it.trim()))
 }
 
+/// What kind of computer it is, if its maker says that. Only that leaves this function: what the system says beside it, as
+/// its serial number, is let go here.
+pub(crate) fn made() -> Option<nova_model::computer::Kind> {
+    use nova_model::computer;
+    #[cfg(target_os = "macos")]
+    return computer::by_maker(product(&says("ioreg", &["-p", "IODeviceTree", "-n", "product", "-r", "-d1"])?)?);
+    // One with a lid is one, whatever its case is called.
+    #[cfg(not(target_os = "macos"))]
+    return if laptop() { None } else { computer::by_case(case()?) };
+}
+
+/// `"product-name" = <"Mac mini (2024)">`
+#[cfg(any(target_os = "macos", test))]
+fn product(said: &str) -> Option<&str> {
+    let line =
+        said.lines().find_map(|it| it.trim().trim_start_matches([' ', '|']).strip_prefix("\"product-name\" = "))?;
+    Some(line.trim_matches(['<', '>', '"']))
+}
+
+#[cfg(windows)]
+fn case() -> Option<u8> {
+    use windows_sys::Win32::System::SystemInformation::{GetSystemFirmwareTable, RSMB};
+    // SAFETY: without room it only says how much it needs, and then it writes at most as much as there is.
+    let table = unsafe {
+        let long = GetSystemFirmwareTable(RSMB, 0, std::ptr::null_mut(), 0);
+        let mut table = vec![0u8; long as usize];
+        let wrote = GetSystemFirmwareTable(RSMB, 0, table.as_mut_ptr(), long);
+        table.truncate(wrote.min(long) as usize);
+        table
+    };
+    // Four bytes of versions and four of how long it is stand before it.
+    case_in(table.get(8..)?)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn case() -> Option<u8> {
+    std::fs::read_to_string("/sys/class/dmi/id/chassis_type").ok()?.trim().parse().ok()
+}
+
+/// The number of the case in the table of the board: parts, each with its kind, how long it is, and its words behind it,
+/// which end with two zeros.
+#[cfg(any(windows, test))]
+fn case_in(mut table: &[u8]) -> Option<u8> {
+    while let [kind, long, ..] = *table {
+        if kind == 3 {
+            // The highest bit says whether it has a lock.
+            return table.get(5).map(|it| it & 0x7f);
+        }
+        let words = table.get(usize::from(long).max(4)..)?;
+        table = &words[words.windows(2).position(|it| it == [0, 0])? + 2..];
+    }
+    None
+}
+
 /// A Mac lets a program that is opened from its folder have 256 files, and every agent, terminal and window takes some.
 /// This is the most that it gives without being asked by an administrator. What the engine starts has the same.
 #[cfg(unix)]
@@ -187,6 +241,26 @@ fn room_for_files() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_computer_says_what_kind_it_is_and_nothing_else_of_what_its_maker_says() {
+        let said = "+-o product  <class IOService, id 0x1>\n    {\n      \"serial\" = <\"NOT THIS\">\n      \"product-name\" = <\"Mac mini (2024)\">\n    }\n";
+        assert_eq!(product(said), Some("Mac mini (2024)"));
+        assert_eq!(product("\"serial\" = <\"NOT THIS\">"), None);
+        // Two parts with words, one without any, then the case of a tower that has a lock.
+        let table = [
+            &[0, 5, 0, 0, 1][..],
+            b"Maker\0Date\0\0",
+            &[1, 4, 1, 0],
+            &[0, 0],
+            &[3, 9, 2, 0, 1, 0x87, 0, 0, 0],
+            b"Case\0\0",
+        ]
+        .concat();
+        assert_eq!(case_in(&table), Some(7));
+        // One that ends too early says nothing.
+        assert_eq!((case_in(&table[..12]), case_in(&[]), case_in(&[3, 9, 2])), (None, None, None));
+    }
 
     #[test]
     fn a_computer_says_its_own_name() {

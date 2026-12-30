@@ -208,6 +208,10 @@ impl Claude {
 }
 
 impl Fake for Claude {
+    fn unasked(&self, what: &str) -> bool {
+        self.matches.is_empty() && what != "a plan"
+    }
+
     fn hear(&mut self, line: Value) -> Option<In> {
         let (id, request) = (&line["request_id"], &line["request"]);
         match (line["type"].as_str()?, request["subtype"].as_str().unwrap_or("")) {
@@ -547,6 +551,10 @@ impl Fake for Claude {
     }
 
     fn uses(&mut self, what: &str) {
+        if what == "a plan" {
+            self.asks = true;
+            return self.ask("q2", "ExitPlanMode", json!({"plan": "1. Look at the pear."}), false);
+        }
         if let Some(command) = what.strip_prefix("command ") {
             return send(
                 json!({"type": "control_request", "request_id": "hook0", "request": {"subtype": "hook_callback",

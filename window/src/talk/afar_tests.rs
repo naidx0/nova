@@ -48,8 +48,14 @@ fn of(many: usize, room: bool, over: bool) -> Afar {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     let (space, talk) = (WorkspaceId::new(), ThingId::new());
-    let host =
-        Host { id: HostId::new(), name: "Studio".into(), system: "windows".into(), laptop: false, version: "1".into() };
+    let host = Host {
+        id: HostId::new(),
+        name: "Studio".into(),
+        system: "windows".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
     let nova = if room { ThingId(Default::default()) } else { ThingId::new() };
     let thread = Thing { rev: 1, ..Thing::new(talk, space, Kind::Thread { pick: None }, "Review".into(), 1) };
     let project = Workspace { rev: 1, ..Workspace::new(space, "Shop".into(), None, 1) };

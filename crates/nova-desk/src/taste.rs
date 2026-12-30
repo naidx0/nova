@@ -37,8 +37,9 @@ pub enum SignIns {
 #[serde(rename_all = "snake_case")]
 pub enum Ground {
     Dusk,
-    /// Night with a frame that is almost black.
+    /// Night with a frame that is almost black: "Black" for the person. What is kept has the names of 0.0.7.
     Ultra,
+    /// All of it is almost black: "Ultra black".
     Black,
     /// Also for what a later Nova wrote.
     #[default]
@@ -77,8 +78,8 @@ impl Ground {
         match self {
             Self::Dusk => "Dusk",
             Self::Night => "Night",
-            Self::Ultra => "Ultra dark",
-            Self::Black => "Black",
+            Self::Ultra => "Black",
+            Self::Black => "Ultra black",
         }
     }
 }
@@ -351,6 +352,47 @@ mod tests {
             }
             let again = open(files);
             assert_eq!((&again.places, &again.taste), (&desk.places, &desk.taste));
+        }
+    }
+
+    /// Two looks changed their names after 0.0.7. What is kept did not: whoever had one of them has the same colours, also beside
+    /// a computer that still has the old names.
+    #[test]
+    fn a_look_that_changed_its_name_is_the_same_one_as_before() {
+        for (kept, ground, name) in [
+            (r#"{"black_frame":true,"ground":"ultra"}"#, Ground::Ultra, "Black"),
+            (r#"{"black_frame":true,"ground":"black"}"#, Ground::Black, "Ultra black"),
+        ] {
+            let mut desk = open([]);
+            desk.taste = serde_json::from_str(kept).unwrap();
+            assert_eq!((desk.ground(), desk.ground().name()), (ground, name), "{kept}");
+            let again = serde_json::to_value(&desk.taste).unwrap();
+            assert_eq!((&again["ground"], &again["black_frame"]), (&json!(ground.key()), &json!(true)));
+            // A press says what is kept. An agent says the name, as a person does.
+            let mut desk = open([]);
+            assert!(desk.set("frame", ground.key()) && desk.ground() == ground);
+            for said in [name.to_owned(), name.to_lowercase()] {
+                let mut desk = open([]);
+                let answer = desk.sets(Some("frame"), Some(&said)).unwrap();
+                assert_eq!(desk.ground(), ground, "{said}: {}", answer.text);
+                assert!(answer.text.contains(&format!("is {name} now")), "{}", answer.text);
+                let set = answer.set.unwrap();
+                assert!(desk.set("frame", &set.was) && desk.ground() == Ground::Night, "it is taken back");
+                assert!(desk.set("frame", &set.now) && desk.ground() == ground);
+            }
+        }
+    }
+
+    /// Another agent reads in the step what was set, and says the same again.
+    #[test]
+    fn what_a_step_says_of_a_look_puts_on_the_same_one() {
+        for ground in Ground::ALL.into_iter().filter(|it| *it != Ground::Night) {
+            let mut desk = open([]);
+            let set = desk.sets(Some("frame"), Some(ground.name())).unwrap().set.unwrap();
+            assert_eq!((&*set.name, &*set.now), (ground.name(), ground.key()));
+            let mut other = open([]);
+            other.sets(Some("frame"), Some(&set.name)).unwrap();
+            assert_eq!(other.ground(), ground);
         }
     }
 

@@ -1520,6 +1520,7 @@ fn use_my_sign_in_stands_at_an_agents_page_and_says_whose_it_has() {
 #[test]
 fn use_my_sign_in_answers_what_the_agent_asks_about_this_site() {
     let mut s = Screen::new();
+    s.asks_first();
     web(&mut s.window.nova).doors.push("shop.example".into());
     s.press("#new-tab");
     s.say("tool open {\"what\": \"https://shop.example/home\"}\ntool read {\"what\": \"$opened\"}\nsay I looked.");
@@ -1551,6 +1552,7 @@ fn use_my_sign_in_answers_what_the_agent_asks_about_this_site() {
 
 /// An agent comes to a site where I am signed in, and to the next one. `answer`: what I press at the first question.
 fn comes_to_my_sites(s: &mut Screen, answer: &str) -> ThingId {
+    s.asks_first();
     for site in ["shop.example", "bank.example"] {
         web(&mut s.window.nova).doors.push(site.into());
         super::signed::came(&mut s.window.nova, &format!("https://{site}/home"), None, vec!["sid".into()]);
@@ -1704,6 +1706,29 @@ fn what_i_let_one_agent_do_under_never_stays_when_another_site_changes() {
     assert_eq!(may(&s), Agents::Never);
 }
 
+/// A window that was away hears all of it when it is back, and what it knew before counts no more.
+#[test]
+fn what_an_agent_has_with_bypass_ends_with_the_next_word_of_its_computer() {
+    use nova_model::Down;
+    let mut s = Screen::new();
+    let by = page(&mut s);
+    super::signed::came(&mut s.window.nova, "https://shop.example/home", None, vec!["sid".into()]);
+    s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "ask"));
+    s.run(100.0);
+    let hears = |s: &mut Screen, road: &str, all| {
+        s.window.nova.hear(road, vec![Down::Freely(all)]);
+        super::signed::may_be(&s.window.nova, by, "shop.example")
+    };
+    let free = vec![(by, "shop.example".to_owned())];
+    assert_eq!(hears(&mut s, crate::nova::HERE, free.clone()), Agents::May);
+    assert_eq!(hears(&mut s, "elsewhere", vec![]), Agents::May, "another computer has no say in it");
+    assert_eq!(hears(&mut s, crate::nova::HERE, vec![]), Agents::Ask);
+    // What is closed to all agents stays closed.
+    s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "never"));
+    s.run(100.0);
+    assert_eq!(hears(&mut s, crate::nova::HERE, free), Agents::Never);
+}
+
 /// The engine says of whoever asks whether my sign-ins are for them. Of one it says nothing of, they are not.
 #[test]
 fn an_agent_beside_others_or_alone_is_nobody_also_where_all_may() {
@@ -1739,6 +1764,7 @@ fn pictures_of_one_yes_for_my_sign_ins() {
     for (look, name) in [("night", "night"), ("ultra", "ultra-dark")] {
         for wide in [1440.0, 480.0] {
             let mut s = Screen::new();
+            s.asks_first();
             s.window.ui.set_viewport(wide, 900.0, 2.0);
             s.window.nova.act(|d| d.set("frame", look));
             web(&mut s.window.nova).doors.push("shop.example".into());
@@ -4470,6 +4496,41 @@ fn pages_of_an_earlier_turn_are_no_activity_and_can_be_closed_there() {
     assert!(old[..2].iter().all(closed), "both of that address are closed for the engine too");
     s.until("they are out of the menu", |s| s.says(".going").contains("3 earlier pages"));
     assert!(!s.window.nova.desk.thing(old[2]).unwrap().settled);
+}
+
+/// How the engine knows that a page stands decides for how long it stays loaded.
+fn stands(s: &Screen, page: ThingId) -> Option<nova_pages::Stands> {
+    let web = seen(&s.window.nova);
+    web.stands.get(&web.id(page)?).copied()
+}
+
+#[test]
+fn a_page_in_the_bar_is_open_to_the_engine_wherever_one_is_and_a_pinned_one_is_pinned() {
+    use nova_pages::Stands;
+    let mut s = Screen::new();
+    let mine = page(&mut s);
+    s.until("the engine knows it", |s| stands(s, mine) == Some(Stands::Open));
+    s.press("#new-tab");
+    s.run(400.0);
+    assert_eq!(stands(&s, mine), Some(Stands::Open), "another tab is in front");
+    s.window.nova.act(|d| d.pin(mine, true));
+    s.until("it is pinned", |s| stands(s, mine) == Some(Stands::Pinned));
+    s.window.nova.act(|d| d.pin(mine, false));
+    s.until("and not any more", |s| stands(s, mine) == Some(Stands::Open));
+}
+
+#[test]
+fn a_page_beside_a_talk_is_open_to_the_engine_while_the_talk_is_in_sight() {
+    use nova_pages::Stands;
+    let mut s = Screen::new();
+    let (talk, page) = at_work(&mut s);
+    let pane = s.window.nova.desk.tab().unwrap().at;
+    s.window.nova.act(|d| d.put_down(Hold::Thing(page), Onto::Pane(pane, Side::Right)));
+    s.until("it is beside", |s| stands(s, page) == Some(Stands::Open));
+    s.press("#new-tab");
+    s.until("the talk is out of sight", |s| stands(s, page) == Some(Stands::Aside));
+    s.window.nova.act(|d| d.go(View::Thing(talk)));
+    s.until("the talk is back", |s| stands(s, page) == Some(Stands::Open));
 }
 
 /// "Web pages" was one sum that led nowhere.

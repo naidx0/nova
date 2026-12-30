@@ -9,7 +9,7 @@ use crate::{
 };
 use nova_model::{
     Act, Answer, AskKind, AskState, Body, CallState, Came, Does, Goal, How, Item, ItemId, Kind, Mark, Memory, NoCode,
-    Pick, ROLE, Row, RunId, STOPPED, Said, Sent, Stage, Thing, ThingId, Tool, WANTS, Wants, Who, Work, Workspace,
+    Pick, ROLE, Row, RunId, STOPPED, Said, Sent, Stage, Thing, ThingId, Tool, WANTS, Who, Work, Workspace,
     tools::NAMED,
 };
 use nova_store::{Result, Write};
@@ -520,6 +520,11 @@ pub fn perform(
             if long || !just_this && !answer.fits(&asked.kind) {
                 return refuse(NoCode::Invalid, "This does not answer the question.");
             }
+            // Where none for always was offered, it is one for once.
+            let answer = match (&asked.kind, answer) {
+                (AskKind::Permission { always: false, .. }, Answer::AllowAlways) => &Answer::Allow,
+                _ => answer,
+            };
             // It moves the owner's own mouse, or says what they did themselves.
             if asked.needs.is_some() && by != Who::Me {
                 return refuse(NoCode::Forbidden, "Only the person at this computer answers that.");
@@ -537,15 +542,8 @@ pub fn perform(
             {
                 never_ran(w, item.thing, tool, target)?;
             }
-            let mut heard = answer.clone();
             if let (Answer::AllowAlways, AskKind::Permission { tool, target, .. }) = (answer, &asked.kind) {
-                if asked.wants == Wants::Outside && by == Who::Me {
-                    turn::allow_lasting(w, nova, item.thing, tool, target)?;
-                    // Its program keeps nothing, so that it can be taken back.
-                    heard = Answer::Allow;
-                } else {
-                    turn::allow(w, item.thing, tool, target, asked.wants)?;
-                }
+                turn::allow(w, item.thing, tool, target, asked.wants)?;
             }
             let own = item.run.is_none().then(|| asked.clone());
             let thing = item.thing;
@@ -562,7 +560,7 @@ pub fn perform(
                 turn::stops(w, thing)?;
                 return Ok(Some((thing, Order::Stop)));
             }
-            return Ok(said.or(Some((thing, Order::Answer(*ask, heard)))));
+            return Ok(said.or(Some((thing, Order::Answer(*ask, answer.clone())))));
         }
         Act::Decide { decision, choice, asked } => {
             let choice = decisions::decide(w, *decision, choice, *asked)?;

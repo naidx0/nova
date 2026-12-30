@@ -646,7 +646,7 @@ fn a_page_says_that_it_is_heard_and_can_be_silenced() {
 #[test]
 fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
     let (_data, w) = world();
-    w.pages.has_room(|| false);
+    w.pages.has_memory(world::full);
     let kept = w.open("/words");
     let go = format!(r#"goto("{}"); scroll("down"); scroll("down"); return read("css=#out")"#, w.site.at("/keeps"));
     let who = w.does(kept, &go);
@@ -677,7 +677,7 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
 #[test]
 fn tabs_that_put_each_other_away_as_they_fall_asleep_all_come_back() {
     let (_data, w) = world();
-    w.pages.has_room(|| false);
+    w.pages.has_memory(world::full);
     let pages: Vec<_> = (0..14).map(|_| w.open("/me")).collect();
     for _ in 0..2 {
         for page in &pages {
@@ -868,8 +868,8 @@ fn a_page_in_a_window_that_nobody_sees_sleeps_and_is_there_at_once() {
 #[test]
 fn of_large_pages_out_of_sight_only_the_last_one_stays() {
     let (_data, w) = world();
-    w.pages.has_room(|| true);
-    let pages: Vec<_> = (0..3).map(|_| w.open_as(Profile::Mine, "/large")).collect();
+    w.pages.has_memory(world::roomy);
+    let pages: Vec<_> = (0..3).map(|_| w.open_as(ACCOUNT, "/large")).collect();
     for page in &pages {
         w.wait(Duration::from_secs(1));
         w.until("its sleep", || w.heard(*page, |n| *n == News::Asleep(true)));
@@ -885,15 +885,108 @@ fn of_large_pages_out_of_sight_only_the_last_one_stays() {
     assert_eq!(again.iter().filter(|it| !**it).count(), 1, "which of them had to load again: {again:?}");
 }
 
+/// Somebody leaves a tab for a moment and comes back to it. With little memory free it was thrown out as soon as it slept.
+#[test]
+fn the_tabs_used_last_are_still_there_on_a_full_computer() {
+    let (_data, w) = world();
+    w.pages.has_memory(world::full);
+    let room = Room::new(w.window);
+    let tabs = [(); 5].map(|()| {
+        let tab = w.open_as(Profile::Mine, "/large");
+        w.pages.place(tab, room.place([0, 0, 700, 500], 1.0, false));
+        w.wait(Duration::from_millis(300));
+        w.pages.place(tab, None);
+        tab
+    });
+    for tab in tabs {
+        w.until("its sleep", || w.heard(tab, |n| *n == News::Asleep(true)));
+    }
+    // The engine says what each weighs a moment later.
+    w.wait(Duration::from_secs(3));
+    w.clear();
+    let loads = tabs.map(|tab| {
+        w.look(tab, false);
+        w.heard(tab, |n| *n == News::Loading)
+    });
+    assert_eq!(loads, [true, true, false, false, false], "which of them had to load again");
+}
+
+/// Four tabs of the person that are left shortly after each other, so that each looks at the memory shortly after the one
+/// before. In the same moment all would choose the same tab, for here one goes a little after it was chosen. Opened one after
+/// the other on a slow computer they do it seconds apart, and the system has enough again.
+fn left_shortly_after_each_other(w: &World, room: &Room) -> [PageId; 4] {
+    w.pages.has_memory(world::roomy);
+    let tabs = [(); 4].map(|()| w.open_as(Profile::Mine, "/me"));
+    tabs.iter().for_each(|tab| w.pages.place(*tab, room.place([0, 0, 700, 500], 1.0, false)));
+    w.wait(Duration::from_millis(500));
+    w.clear();
+    for tab in tabs {
+        w.pages.place(tab, None);
+        w.wait(Duration::from_millis(300));
+    }
+    for tab in tabs {
+        w.until("its sleep", || w.heard(tab, |n| *n == News::Asleep(true)));
+    }
+    tabs
+}
+
+/// Each that sleeps does it every half minute, and `until` waits for less.
+fn looks_at_the_memory(w: &World) {
+    let end = std::time::Instant::now() + Duration::from_secs(45);
+    while world::ran_out().is_none() {
+        assert!(std::time::Instant::now() < end, "nobody looked at the memory");
+        w.breathe();
+    }
+}
+
+/// The system needs a moment to say that it has enough again. All but one went within that.
+#[test]
+fn when_the_system_runs_out_one_tab_goes_before_it_is_asked_again() {
+    let (_data, w) = world();
+    let tabs = left_shortly_after_each_other(&w, &Room::new(w.window));
+    w.pages.has_memory(world::runs_out_for_a_moment);
+    looks_at_the_memory(&w);
+    w.wait(Duration::from_secs(8));
+    w.clear();
+    let loads = tabs.map(|tab| {
+        w.look(tab, false);
+        w.heard(tab, |n| *n == News::Loading)
+    });
+    assert_eq!(loads.iter().filter(|it| **it).count(), 1, "which of them had to load again: {loads:?}");
+}
+
+/// It was the next one to go, and is the one used last now.
+#[test]
+fn a_tab_one_comes_back_to_goes_no_more() {
+    let (_data, w) = world();
+    let room = Room::new(w.window);
+    let tabs = left_shortly_after_each_other(&w, &room);
+    w.pages.has_memory(world::runs_out);
+    looks_at_the_memory(&w);
+    w.wait(Duration::from_secs(1));
+    let next = tabs[1];
+    w.clear();
+    let looks = || {
+        w.pages.place(next, room.place([0, 0, 700, 500], 1.0, false));
+        w.wait(Duration::from_millis(500));
+        w.pages.place(next, None);
+    };
+    looks();
+    w.until("its sleep", || w.heard(next, |n| *n == News::Asleep(true)));
+    w.wait(Duration::from_secs(12));
+    looks();
+    assert!(!w.heard(next, |n| *n == News::Loading), "it had to load again");
+}
+
 thread_local! { static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 /// It has nothing that it could load again, so there is nothing to put away.
 #[test]
 fn a_page_that_is_kept_ready_sleeps_and_rings_no_more() {
     let (_data, w) = world();
-    w.pages.has_room(|| {
+    w.pages.has_memory(|| {
         ASKED.set(ASKED.get() + 1);
-        true
+        world::roomy()
     });
     w.pages.warm();
     w.until("its sleep", || w.news.borrow().iter().any(|(_, n)| *n == News::Asleep(true)));

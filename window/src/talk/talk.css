@@ -93,9 +93,9 @@
 /* In half of a small window one of 40 letters is longer than a line, too. */
 @container pane (max-width: 480px) { .answer .md :not(pre) > code.longish { display: inline; } }
 .answer .md .li-t, .answer .md :is(p, h1, h2, h3, h4, h5, h6, blockquote) { overflow-wrap: anywhere; }
-.answer .md pre { line-height: calc(1em + 7px); padding: 10px 14px; border-radius: var(--r-row); background: var(--window); }
+.answer .md pre { line-height: calc(1em + 7px); padding: 10px 14px; border-radius: var(--r-row); background: var(--well); }
 /* One whose lines would be cut takes the empty room beside the words. */
-.answer .md .code { width: var(--own-wide, 100%); min-width: 100%; max-width: calc(100% + var(--beside, 0px)); border-radius: var(--r-row); background: var(--window); overflow: hidden; }
+.answer .md .code { width: var(--own-wide, 100%); min-width: 100%; max-width: calc(100% + var(--beside, 0px)); border-radius: var(--r-row); background: var(--well); overflow: hidden; }
 .answer .md .code pre { margin: 0; overflow-x: auto; }
 /* What a command printed is read: where there is no room for its lines they go on below. How high such a line is only shows when it is laid out. */
 .answer .md .printed pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -107,7 +107,7 @@
 .answer .code-on > .code pre { padding-top: 0; }
 .answer .md:has(+ .code-on) > .code:last-child .code-head, .answer .code-on > .code .code-head, .answer.live .md:last-child > .code:last-child .code-head { display: none; }
 /* A diagram stands on the ground of its words, in their letters and our greys. While it comes, the next one is laid out unseen. */
-.answer { --fig-paper: var(--page); --fig-fg: var(--words); --fig-muted: var(--words3); --fig-surface: var(--raised); --fig-border: var(--to-come); --fig-accent: var(--words2); }
+.answer { --well: var(--window); --fig-paper: var(--page); --fig-fg: var(--words); --fig-muted: var(--words3); --fig-surface: var(--raised); --fig-border: var(--to-come); --fig-accent: var(--words2); }
 .answer.live { position: relative; }
 .answer .draws { position: absolute; left: 0; right: 0; visibility: hidden; }
 .answer .drawn-later, .answer .drawn-later ~ * { visibility: hidden; }
@@ -118,7 +118,7 @@
 /* The controls follow a short diagram. A wide drawing scrolls under its controls. */
 .answer .mfig-head > :is(.ico, span) { display: none; }
 .answer :is(.mmd-wait, .drawing-comes) { height: 120px; background: none; animation: none; }
-.answer :is(.mmd-fallback, .mfig-src) { margin: 0; padding: 10px 14px; border-radius: var(--r-row); background: var(--window); font: var(--code); font-size: 0.9em; line-height: calc(1em + 7px); color: var(--words2); }
+.answer :is(.mmd-fallback, .mfig-src) { margin: 0; padding: 10px 14px; border-radius: var(--r-row); background: var(--well); font: var(--code); font-size: 0.9em; line-height: calc(1em + 7px); color: var(--words2); }
 /* Only the code. Copy comes with the pointer and takes no line, in an answer and in a file. */
 .code { position: relative; }
 .code-head, .answer .mfig-head { position: absolute; top: 7px; right: 7px; z-index: 1; opacity: 0; }
@@ -128,7 +128,7 @@
 .answer :is(.code-head, .mfig-head) button { height: 28px; padding: 0 10px; border-radius: var(--r-row); background: var(--raised); font: var(--interface); color: var(--words2); }
 .answer .mfig-head button { justify-content: flex-start; gap: 20px; width: 28px; padding: 0 7px; overflow: hidden; }
 .answer :is(.code-head, .mfig-head) button:hover { color: var(--words); }
-.answer .md .md-diff { padding: 10px 0; border-radius: var(--r-row); background: var(--window); box-shadow: none; font: var(--code); font-size: 0.9em; }
+.answer .md .md-diff { padding: 10px 0; border-radius: var(--r-row); background: var(--well); box-shadow: none; font: var(--code); font-size: 0.9em; }
 .answer .md .md-diff-head { padding: 0 14px 6px; border: 0; }
 /* What Git writes over a change is for Git: the numbers of its lines stand there. */
 .answer .md .md-dsep { overflow: hidden; padding: 0 14px; background: none; white-space: nowrap; mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
@@ -165,7 +165,7 @@
 /* What goes on at the right, a table or a long command, fades there until one is at its end. */
 .answer .md :is(.even, .code pre, .mfig-body) { scroll-timeline-name: --aside; scroll-timeline-axis: inline; animation: goes-on both; animation-timeline: --aside; }
 @keyframes goes-on { 0%, 99% { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); } 100% { mask-image: none; } }
-.answer .md blockquote { padding: 10px 14px; border: 0; border-radius: var(--r-row); background: var(--window); color: var(--words2); }
+.answer .md blockquote { padding: 10px 14px; border: 0; border-radius: var(--r-row); background: var(--well); color: var(--words2); }
 .answer .md blockquote > :last-child { margin-bottom: 0; }
 .answer .md .callout { display: flex; gap: 8px; margin: 0 0 12px; padding: 0; }
 .answer .md .co-ic { flex: none; width: 16px; height: 16px; margin-top: calc((1lh - 16px) / 2); color: var(--words2); }
@@ -432,6 +432,8 @@
 .thinks-now { display: flex; gap: 10px; padding: 3px 0 11px; color: var(--words3); cursor: default; }
 .thinks-now > .ico { flex: none; width: 15px; height: 15px; margin-top: 3.5px; opacity: 0; transition: opacity var(--comes) var(--lands); }
 .thinks-now.has-words > .ico { opacity: 1; }
+.thinks-now:not(.has-words) { padding: 0; }
+.thinks-now:not(.has-words) > .ico { display: none; }
 .thinks-clip { position: relative; flex: 1; min-width: 0; height: var(--high, 0px); overflow: hidden; }
 .thinks-clip.goes-up { mask-image: linear-gradient(to bottom, transparent, #000 22px); }
 .thinks-now.open .thinks-clip { mask-image: none; }
@@ -778,7 +780,7 @@
 .looks-when { flex: none; font: var(--second); color: var(--words3); }
 .looks-tell { flex: 0 1 auto; min-width: 0; }
 /* The faintest ink in the box must hold over a white picture. */
-.box { --words3: var(--gauge); position: relative; border-radius: var(--r-box); background: var(--box-ground); box-shadow: var(--pop-shadow); }
+.box { --words3: var(--gauge); position: relative; border-radius: var(--r-box); background: var(--box-ground); box-shadow: var(--rim); }
 .field { --least: var(--lines, 52px); display: block; width: 100%; min-height: var(--least); max-height: 232px; padding: 12px 12px 4px; field-sizing: content; font: var(--typed); color: var(--words); caret-color: var(--words); overflow-y: auto; }
 .field::placeholder { color: var(--words3); }
 /* What Tab would write. It lies over the field, so that nothing makes room for it, and stands still: one types too often. */
@@ -878,7 +880,7 @@ a.named:hover { background: var(--pressed); }
 .edge i { position: absolute; pointer-events: none; }
 .edge-used { left: 0; top: 0.25px; width: calc(var(--part) * 100%); height: 1.5px; background: rgb(255 255 255 / 50%); transition: width var(--comes) var(--lands); }
 .edge-full .edge-used { background: var(--stopped); }
-.edge-free { top: -2.5px; right: 0; left: calc(var(--part) * 100% + 5px); height: 7px; background: radial-gradient(circle, rgb(255 255 255 / 16%) 0.7px, transparent 1.2px) 0 50% / 6px 7px repeat-x; transition: left var(--comes) var(--lands); }
+.edge-free { top: -2.5px; right: 0; left: calc(var(--part) * 100% + 5px); height: 7px; background: radial-gradient(circle, rgb(255 255 255 / 10%) 0.7px, transparent 1.2px) 0 50% / 6px 7px repeat-x; transition: left var(--comes) var(--lands); }
 .edge-little .edge-used { width: 0; }
 /* Somebody else works here now and has not said its number yet. */
 .edge-quiet i:not(.edge-light) { opacity: 0.5; }
@@ -1003,8 +1005,8 @@ a.named:hover { background: var(--pressed); }
 .pill .why { font: var(--second); line-height: 20px; color: var(--on-glass); }
 
 /* Nova's own talk is a messenger, below also as it lies on the glass of `reach`. */
-/* A bubble has no room beside it, and another ground. */
-.messenger .answer { --beside: 0px; --kind: var(--under); --fig-paper: var(--edge); --fig-surface: var(--pressed); }
+/* A bubble has no room beside it, and another ground: code in it is as deep as the page under it, or nobody sees where it ends. */
+.messenger .answer { --beside: 0px; --well: var(--page); --kind: var(--under); --fig-paper: var(--edge); --fig-surface: var(--pressed); }
 .talk-on-glass .messenger .answer { --fig-paper: var(--chosen); }
 .messenger .answer .md p { margin-bottom: 10px; }
 .messenger .row-answer .bubble { background: var(--edge); }
@@ -1104,6 +1106,7 @@ a.named:hover { background: var(--pressed); }
 /* Its program cannot be told what the person lets agents do, so it would not answer. */
 .models-rests { flex: none; margin-left: auto; padding-right: 10px; color: var(--words3); }
 .head.models-of .ico { flex: none; width: 13px; height: 13px; color: var(--words2); }
+.head.models-computer .ico { width: 16px; height: 16px; }
 .models-more { color: var(--words3); }
 .models-more .arrow { display: grid; place-items: center; width: 12px; height: 12px; }
 .models-more.open .arrow { transform: rotate(90deg); }

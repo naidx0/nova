@@ -102,6 +102,10 @@ pub trait Fake {
     fn chatters(&mut self, id: &str, more: &str) {
         self.prints(id, more);
     }
+    /// It uses this without a word to anybody, as Nova does not want to know of it.
+    fn unasked(&self, _what: &str) -> bool {
+        false
+    }
     /// The turn was stopped. Did the prompt behind it go with it?
     fn drops(&mut self) -> bool {
         false
@@ -452,6 +456,7 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 say(fake, &answer);
             }
         }
+        what if what.strip_prefix("use ").is_some_and(|what| fake.unasked(what)) => say(fake, "nobody was asked"),
         late if late.starts_with("use late ") => fake.uses(&late[4..]),
         asks if ["ask", "allow", "allow once"].contains(&asks) || asks.starts_with("use ") => {
             if prompt == "ask" {

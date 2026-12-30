@@ -23,6 +23,7 @@ use nova_store::{Keep, News, now};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     hash::{DefaultHasher, Hash, Hasher},
@@ -515,44 +516,60 @@ impl Host {
                 // A little at a time: others wait for the same file.
                 let items = self.core().store.older(it.id, before, ITEMS).map_err(|e| e.to_string())?;
                 let Some(first) = items.iter().map(|item| item.n).min() else { break };
-                back.extend(items.iter().filter(|item| taken_back(&item.body)).map(|item| item.id.to_string()));
-                for item in items.iter().filter(|item| !taken_back(&item.body)) {
-                    let (mine, name, text) = match &item.body {
-                        Body::Said(said) if said.by == Who::Me => (true, "", &said.text),
-                        Body::Said(said) if let Who::Person(by) = &said.by => (false, &*by.name, &said.text),
-                        Body::Words { text, done: true } => (false, &*it.name, text),
+                let past = first <= 1 || since > 0 && items.iter().any(|item| item.at < since);
+                for item in items {
+                    if taken_back(&item.body) {
+                        back.push(item.id.to_string());
+                        continue;
+                    }
+                    let (from, text) = match item.body {
+                        Body::Said(said) if said.by == Who::Me => (None, said.text),
+                        Body::Said(said) => match said.by {
+                            Who::Person(by) => (Some(Cow::Owned(by.name)), said.text),
+                            _ => continue,
+                        },
+                        Body::Words { text, done: true } => (Some(Cow::Borrowed(it.name.as_str())), text),
                         _ => continue,
                     };
-                    all.push(Came {
-                        ext: item.id.to_string(),
-                        talk: it.id.to_string(),
-                        title: it.name.clone(),
-                        handle: if mine { String::new() } else { format!("session {}", it.id) },
-                        name: name.to_owned(),
-                        mine,
-                        at: item.at,
-                        text: nova_brain::cut(text, WORDS).to_owned(),
-                        seen: true,
-                        thing: Some(it.id.to_string()),
-                        space: Some(it.workspace.to_string()),
-                        ..Came::default()
-                    });
+                    let text = if text.len() > WORDS { nova_brain::cut(&text, WORDS).to_owned() } else { text };
+                    all.push((item.at, item.n, item.id, from, text));
                 }
                 before = first;
-                // What was there with the last look is there.
-                if first <= 1 || since > 0 && items.iter().any(|item| item.at < since) {
+                if past {
                     break;
                 }
             }
-            all.sort_by_key(|it| it.at);
+            // Equal times keep the store's newest-place-first order, even across pages.
+            all.sort_unstable_by_key(|row| (row.0, std::cmp::Reverse(row.1)));
             let cursor = it.touched.to_string();
+            let talk = it.id.to_string();
+            let space = it.workspace.to_string();
+            let handle = format!("session {talk}");
             self.inbox
                 .with(|b| {
                     let gone = crate::lock(&self.inbox.gone);
-                    all.retain(|it| !gone.ever.contains(&it.talk) && !gone.ever.contains(&it.ext));
+                    if gone.ever.contains(&talk) {
+                        all.clear();
+                    } else if !gone.ever.is_empty() {
+                        all.retain(|row| !gone.ever.contains(&row.2.to_string()));
+                    }
                     drop(gone);
                     b.gone(AGENTS, &[], &back)?;
-                    b.put(AGENTS, &all, Some(&cursor), now())
+                    let messages = all.into_iter().map(|(at, _, id, from, text)| Came {
+                        ext: id.to_string(),
+                        talk: talk.clone(),
+                        title: it.name.clone(),
+                        handle: if from.is_none() { String::new() } else { handle.clone() },
+                        mine: from.is_none(),
+                        name: from.map(Cow::into_owned).unwrap_or_default(),
+                        at,
+                        text,
+                        seen: true,
+                        thing: Some(talk.clone()),
+                        space: Some(space.clone()),
+                        ..Came::default()
+                    });
+                    b.put_messages(AGENTS, messages, Some(&cursor), now())
                 })
                 .map_err(why)?;
         }

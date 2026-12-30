@@ -81,6 +81,7 @@ fn a_sheet_that_lies_over_the_window_gives_its_own_words() {
 #[test]
 fn the_inbox_and_usage_give_what_one_reads_there() {
     let mut s = Screen::new();
+    s.asks_first();
     s.say("ask rm -r build");
     s.until("it asks", |s| !s.all(".question").is_empty());
     s.press("#control");

@@ -224,7 +224,7 @@ impl Nova {
         let (way, said) = channel();
         let post = Post { way, wake: Arc::default() };
         let tells = post.clone();
-        let nova = Self {
+        let mut nova = Self {
             desk,
             narrow: false,
             screen: false,
@@ -274,6 +274,7 @@ impl Nova {
             told: None,
         };
         plugs::starts(&nova);
+        pages::cuts_passwords(&mut nova);
         Ok(nova)
     }
 
@@ -725,6 +726,7 @@ impl Nova {
                 // The list that has this page may have come right before it, and is heard only after this loop.
                 Down::Page(ask) if self.desk.thing(ask.page).is_none() => rest.push(Down::Page(ask)),
                 Down::Page(ask) => self.asks_page(ask),
+                Down::Freely(all) => pages::signed::freely(self, road, all),
                 Down::PageMay { by, site, may, everywhere } => {
                     let may = if everywhere { SiteMay::Everywhere } else { may };
                     pages::signed::said(self, by, &site, may)
@@ -1109,7 +1111,14 @@ mod lent_on_return {
         let id = HostId::new();
         Down::Welcome {
             protocol: PROTOCOL,
-            host: Host { id, name: "Shop".into(), system: "test".into(), laptop: false, version: "1".into() },
+            host: Host {
+                id,
+                name: "Shop".into(),
+                system: "test".into(),
+                laptop: false,
+                made: None,
+                version: "1".into(),
+            },
             start: StartId::new(),
             nova: ThingId(id.0),
         }
@@ -1667,7 +1676,14 @@ fn a_replacement_never_receives_what_waited_for_the_disk() {
     let mut nova = Nova::alone(folder.path().into(), false).expect("window");
     let welcome = |id| Down::Welcome {
         protocol: PROTOCOL,
-        host: nova_model::Host { id, name: "Test".into(), system: "test".into(), laptop: false, version: "1".into() },
+        host: nova_model::Host {
+            id,
+            name: "Test".into(),
+            system: "test".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        },
         start: StartId::new(),
         nova: ThingId(id.0),
     };
@@ -1718,6 +1734,7 @@ fn a_late_greeting_from_a_discarded_link_cannot_take_its_place_again() {
                 name: "Old".into(),
                 system: "test".into(),
                 laptop: false,
+                made: None,
                 version: "1".into(),
             },
             start: nova_model::StartId::new(),

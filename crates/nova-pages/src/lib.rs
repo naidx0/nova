@@ -18,6 +18,7 @@ mod look;
 mod mac;
 pub mod others;
 mod program;
+mod rests;
 mod shut;
 mod signs;
 mod starts;
@@ -36,6 +37,7 @@ pub use log::Doing;
 pub use mac::{Pages, Was, extends, hello_there, stays_dark, window_of};
 pub use nova_keys::{Keys, SystemKeys};
 pub use nova_model::{origin_of, site_of};
+pub use rests::{Free, Memory};
 pub use shut::{Shut, shut_in};
 pub use signs::{Agents, Form, HELLO, Hello, Logins, Offer, Opened, Secret};
 pub use starts::{Start, scheme};
@@ -85,6 +87,16 @@ pub const OUT_OF_SIGHT: (i32, i32) = (1280, 800);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PageId(pub u32);
+
+/// How a page stands in the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stands {
+    /// In the bar on top, or beside a talk that is in sight.
+    Open,
+    Pinned,
+    /// Beside a talk that is out of sight.
+    Aside,
+}
 
 /// Whose sign-ins a page has. No two of them ever share a cookie, a cache or storage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

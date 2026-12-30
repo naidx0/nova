@@ -1349,10 +1349,10 @@ async fn nova_starts_work_where_it_belongs_and_remembers_for_all() {
     assert!(two.contains("Answers are short") && !two.contains("Only the shop knows"), "{two}");
 }
 
-/// What a person names with `@` they give to be read, in this talk and wherever it is. It gives nothing else, and it is only
-/// their word that gives.
+/// A session that a person names with `@` can be read and told something, in this talk and wherever it is. It is not stopped
+/// and not found by that, and it is only their word that gives.
 #[tokio::test]
-async fn what_the_person_names_can_be_read_and_nothing_more() {
+async fn a_session_that_the_person_names_is_read_and_told_and_nothing_more() {
     let mut p = Place::new();
     let (shop, blog) = (p.project("shop").await, p.project("blog").await);
     let (one, away) = (p.thread(shop, "Invoices").await, p.thread(blog, "Diary").await);
@@ -1375,7 +1375,7 @@ async fn what_the_person_names_can_be_read_and_nothing_more() {
     let said = p.w.words(one).last().unwrap().to_string();
     assert!(said.contains("My diary words."), "{said}");
     let log = told_all(&p);
-    let line = format!("only to read: [Diary](nova:{id})");
+    let line = format!("Stop none of another project: [Diary](nova:{id})");
     assert_eq!(log.matches(&line).count(), 1, "{line} in {log}");
     // Later too, by its name and by the link, and only here.
     for what in ["Diary".to_owned(), format!("nova:{id}")] {
@@ -1385,9 +1385,10 @@ async fn what_the_person_names_can_be_read_and_nothing_more() {
         );
     }
     assert!(p.does(other, &read).await[0].starts_with("No: "), "another talk");
+    assert_eq!(p.said(away).len(), 1);
     for script in [
-        tool("say", json!({"to": id, "words": "say hacked"})),
         tool("say", json!({"to": id, "when": "instead"})),
+        tool("say", json!({"to": id, "words": "say hacked", "when": "instead"})),
         tool("find", json!({"words": "diary"})),
     ] {
         let said = p.does(one, &script).await.join(" ");
@@ -1456,6 +1457,64 @@ async fn a_page_of_mine_is_read_only_when_i_name_it() {
     let [.., first, second] = &said[..] else { panic!("{said:?}") };
     assert!(first.contains("Your balance is 12"), "{first}");
     assert!(second.starts_with("No: ") && p.w.pages.len() == 1, "nobody presses there: {second}");
+}
+
+/// "You can send that lane this message?" The agent could read what the person had named, and not write to it.
+#[tokio::test]
+async fn a_session_of_another_project_that_i_named_hears_what_is_said_to_it() {
+    let mut p = Place::new();
+    let (shop, voice) = (p.project("shop").await, p.project("voice").await);
+    let (one, other) = (p.thread(shop, "Clerk").await, p.thread(voice, "Plan of the voice").await);
+    let tells = |to: &str| tool("say", json!({"to": to, "words": "say The branch is free."}));
+    let said = p.does(one, &tells(&short(other.0))).await;
+    assert!(said[0].starts_with("No: ") && said[0].contains("name it here with @"), "nobody named it: {said:?}");
+    let (_, mut act) = say(one, "say I see it");
+    if let Act::Say { files, .. } = &mut act {
+        *files = vec![format!("nova:{}", other.0)];
+    }
+    p.w.ok(act).await;
+    p.w.ended(one, 2).await;
+    // It holds for this talk, as reading does, by its id and by its name.
+    for (n, to) in [short(other.0), "Plan of the voice".into()].iter().enumerate() {
+        let said = p.does(one, &tells(to)).await;
+        assert!(said[0].starts_with("Told "), "{said:?}");
+        p.w.ended(other, n + 1).await;
+    }
+    // To stop it is more than to speak to it. To name it once more would change nothing, so that is not what it hears.
+    for to in [short(other.0), "Plan of the voice".into()] {
+        let said = p.does(one, &tool("say", json!({"to": to, "when": "instead"}))).await.remove(0);
+        assert!(said.starts_with("No: ") && said.contains("not stop it") && !said.contains("with @"), "{said}");
+    }
+    let third = p.thread(voice, "Somebody else").await;
+    assert!(p.does(one, &tells(&short(third.0))).await[0].starts_with("No: "), "nobody named that one");
+}
+
+/// Two are called the same, and an id is an id, whatever somebody else is called.
+#[tokio::test]
+async fn of_two_sessions_with_one_name_the_agent_is_asked_which() {
+    let mut p = Place::new();
+    let (shop, voice, blog) = (p.project("shop").await, p.project("voice").await, p.project("blog").await);
+    let one = p.thread(shop, "Clerk").await;
+    let (first, second) = (p.thread(voice, "Plan").await, p.thread(blog, "Plan").await);
+    let (here, far) = (p.thread(shop, "Rota").await, p.thread(voice, "Rota").await);
+    let named_so = p.thread(blog, &first.0.to_string()).await;
+    let (_, mut act) = say(one, "say I see them");
+    if let Act::Say { files, .. } = &mut act {
+        *files = [first, second, far, named_so].iter().map(|it| format!("nova:{}", it.0)).collect();
+    }
+    p.w.ok(act).await;
+    p.w.ended(one, 1).await;
+    let tells = |to: &str| tool("say", json!({"to": to, "words": "say The branch is free."}));
+    // Both are named, or one is named and the other is in this project.
+    for (name, both) in [("Plan", [first, second]), ("Rota", [here, far])] {
+        let said = p.does(one, &tells(name)).await.remove(0);
+        assert!(said.starts_with("No: ") && both.iter().all(|it| said.contains(&short(it.0))), "{said}");
+        assert!(both.iter().all(|it| p.said(*it).is_empty()), "{name}: nobody hears it");
+    }
+    let said = p.does(one, &tells(&first.0.to_string())).await.remove(0);
+    assert!(said.starts_with("Told ") && said.contains(&short(first.0)), "{said}");
+    p.w.ended(first, 1).await;
+    assert!(p.said(named_so).is_empty() && p.said(second).is_empty());
 }
 
 /// They named a page of the news, and later went to their bank in the same tab.
@@ -2008,10 +2067,91 @@ async fn it_reads_a_page_and_works_on_it_in_the_window_that_has_it() {
     assert!(p.w.cuts.is_empty() && other.pages.is_empty());
 }
 
+/// Who chose Bypass is not asked about their sign-ins either. It is for this agent and now, so nothing of it stays.
+#[tokio::test]
+async fn decided_with_bypass_an_agent_uses_a_sign_in_without_a_question() {
+    let mut p = Place::new();
+    p.w.ok(Act::Rights(Rights::All)).await;
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    p.does(one, &tool("open", json!({"what": "https://x.example/home"}))).await;
+    let page = p.w.things.values().find(|t| matches!(t.kind, Kind::Page { .. })).unwrap().id;
+    p.w.send(Up::Pages(vec![page]));
+    p.w.say(one, &tool("read", json!({"what": short(page.0)}))).await;
+    p.w.until("a look", |w| w.pages.len() == 1).await;
+    let signed = PageAnswer { signed: Some("x.example".into()), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: signed });
+    p.w.until("the look goes on", |w| w.pages.len() == 2).await;
+    let free = [(one, "x.example".to_owned())];
+    assert_eq!((&p.w.freely[..], p.w.may.len(), p.w.asks(one).len()), (&free[..], 0, 0));
+    let good = PageAnswer { ok: true, text: "Hello, Ada.".into(), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: good });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 2).await;
+    // Another window hears it when it comes.
+    let mut other = Window::open(p.folder.path());
+    other.until("what is free", |w| w.freely == free).await;
+
+    // Nobody said yes, so it ends with Bypass, at once and in every window, and does not come back with it.
+    for rights in
+        [Act::RightsHere { thing: one, rights: Some(Rights::Asks) }, Act::RightsHere { thing: one, rights: None }]
+    {
+        p.w.ok(rights).await;
+        p.w.until("it is over", |w| w.freely.is_empty()).await;
+        other.until("it is over", |w| w.freely.is_empty()).await;
+    }
+    // An older window does not know what is free. There they are asked.
+    p.w.say(one, &tool("read", json!({"what": short(page.0)}))).await;
+    for n in 2..4 {
+        p.w.until("a look", |w| w.pages.len() == n + 1).await;
+        let signed = PageAnswer { signed: Some("x.example".into()), ..Default::default() };
+        p.w.send(Up::Paged { id: p.w.pages[n].id, answer: signed });
+    }
+    p.w.until("the question", |w| w.asks(one).len() == 1).await;
+}
+
+/// It does not go by what it heard before: what is over is over there too, and the agent is asked about again.
+#[tokio::test]
+async fn a_window_that_was_away_as_bypass_ended_hears_it_when_it_is_back() {
+    let mut p = Place::new();
+    p.w.ok(Act::Rights(Rights::All)).await;
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    p.does(one, &tool("open", json!({"what": "https://x.example/home"}))).await;
+    let page = p.w.things.values().find(|t| matches!(t.kind, Kind::Page { .. })).unwrap().id;
+    let read = tool("read", json!({"what": short(page.0)}));
+    let signed = || PageAnswer { signed: Some("x.example".into()), ..Default::default() };
+    p.w.send(Up::Pages(vec![page]));
+    p.w.say(one, &read).await;
+    p.w.until("a look", |w| w.pages.len() == 1).await;
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: signed() });
+    p.w.until("the look goes on", |w| w.pages.len() == 2).await;
+    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: PageAnswer { ok: true, ..Default::default() } });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 2).await;
+    let knew = p.w.freely.clone();
+    assert_eq!(knew, [(one, "x.example".to_owned())]);
+
+    let mut other = Window::open(p.folder.path());
+    other.until("what is free", |w| w.freely == knew).await;
+    drop(std::mem::replace(&mut p.w, other));
+    p.w.ok(Act::RightsHere { thing: one, rights: Some(Rights::Asks) }).await;
+
+    let mut back = Window::open(p.folder.path());
+    back.freely = knew;
+    back.look_at(one).await;
+    back.until("it is over", |w| w.freely.is_empty()).await;
+    back.send(Up::Pages(vec![page]));
+    back.say(one, &read).await;
+    back.until("a look", |w| w.pages.len() == 1).await;
+    back.send(Up::Paged { id: back.pages[0].id, answer: signed() });
+    back.until("the question", |w| w.asks(one).len() == 1).await;
+    assert!(back.freely.is_empty() && back.pages.len() == 1);
+}
+
 /// The page stands where the person is signed in. They are asked in the talk, and the call goes on with their answer.
 #[tokio::test]
 async fn an_agent_has_the_persons_sign_in_when_they_say_so() {
     let mut p = Place::new();
+    p.w.ok(Act::Rights(Rights::Asks)).await;
     let space = p.project("shop").await;
     let one = p.thread(space, "Clerk").await;
     p.does(one, &tool("open", json!({"what": "https://x.example/home"}))).await;
@@ -2065,6 +2205,7 @@ async fn an_agent_has_the_persons_sign_in_when_they_say_so() {
 #[tokio::test]
 async fn no_rule_gives_a_sign_in_or_lets_a_program_run() {
     let mut p = Place::new();
+    p.w.ok(Act::Rights(Rights::Asks)).await;
     let space = p.project("shop").await;
     let (one, two, three) =
         (p.thread(space, "Clerk").await, p.thread(space, "Till").await, p.thread(space, "Shelf").await);
@@ -2104,6 +2245,7 @@ async fn no_rule_gives_a_sign_in_or_lets_a_program_run() {
 async fn one_yes_answers_whoever_else_asks_the_same_and_nobody_else() {
     for (picked, may, answered) in [(1, SiteMay::Always, 2), (0, SiteMay::Everywhere, 3)] {
         let mut p = Place::new();
+        p.w.ok(Act::Rights(Rights::Asks)).await;
         let space = p.project("shop").await;
         let all = [
             (p.thread(space, "Clerk").await, "x.example"),
@@ -2187,6 +2329,7 @@ async fn a_routine_that_runs_alone_never_gets_to_a_sign_in() {
 #[tokio::test]
 async fn a_question_for_a_sign_in_waits_and_the_answer_counts_later() {
     let mut p = Place::by(Engine::quick);
+    p.w.ok(Act::Rights(Rights::Asks)).await;
     let space = p.project("shop").await;
     let one = p.thread(space, "Clerk").await;
     p.does(one, &tool("open", json!({"what": "https://x.example/home"}))).await;
@@ -2214,6 +2357,7 @@ async fn a_question_for_a_sign_in_waits_and_the_answer_counts_later() {
 #[tokio::test]
 async fn a_yes_counts_when_it_is_given_and_never_again() {
     let mut p = Place::by(Engine::quick);
+    p.w.ok(Act::Rights(Rights::Asks)).await;
     let space = p.project("shop").await;
     let all = [(p.thread(space, "Clerk").await, "x.example"), (p.thread(space, "Till").await, "bank.example")];
     let mut pages = vec![];
@@ -2248,6 +2392,7 @@ async fn a_yes_counts_when_it_is_given_and_never_again() {
 #[tokio::test]
 async fn a_yes_that_no_large_window_heard_is_told_to_the_next_one() {
     let mut p = Place::by(Engine::quick);
+    p.w.ok(Act::Rights(Rights::Asks)).await;
     let space = p.project("shop").await;
     let one = p.thread(space, "Clerk").await;
     p.does(one, &tool("open", json!({"what": "https://x.example/home"}))).await;
@@ -3227,6 +3372,26 @@ async fn nova_does_in_my_window_what_my_menus_do() {
 
 fn set(what: &str, to: &str) -> String {
     tool("settings", json!({"what": what, "to": to}))
+}
+
+/// A look is kept under the word that another one is called by. Who reads the step has to get the same one with its words.
+#[tokio::test]
+async fn the_step_of_a_setting_says_the_name_that_sets_it_again() {
+    let mut p = Place::new();
+    let shop = p.project("shop").await;
+    let one = p.thread(shop, "Clerk").await;
+    p.w.say(one, &set("frame", "Ultra black")).await;
+    let end = Instant::now() + LONG_ENOUGH;
+    while p.w.ends(one).is_empty() {
+        assert!(Instant::now() < end, "the turn ends");
+        p.w.answers();
+        p.w.wait(20).await;
+    }
+    let steps = p.w.items[&one].values().filter_map(|it| if let Body::Did(did) = &it.body { Some(did) } else { None });
+    let step = steps.last().unwrap();
+    assert_eq!(step.no, None, "the window answered");
+    assert_eq!((step.what, &*step.name), (What::Set, "frame to Ultra black"));
+    assert_eq!(step.set.as_ref().unwrap().now, "black", "and Undo has what is kept");
 }
 
 /// "Settle yourself": it goes away when it has said its last word, and in the way of my own press, so that Undo is there.

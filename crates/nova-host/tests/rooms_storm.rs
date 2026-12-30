@@ -370,6 +370,7 @@ async fn furnish(owner: &mut Seat, house: &House) -> Lies {
     let name = Some(format!("The {SECRET}"));
     owner.does(Act::Make { id: other, workspace: house.space, kind, name }).await;
     owner.open(other);
+    owner.does(Act::Rights(Rights::Asks)).await;
     owner.does(say(other, &format!("say {SECRET}\nask rm {SECRET}"), How::Next)).await;
     owner.until("a question", |s| s.items().iter().any(|i| matches!(i.body, Body::Ask(_)))).await;
     let (memory, rule, page) = (MemoryId::new(), RuleId::new(), ThingId::new());

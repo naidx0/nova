@@ -355,6 +355,7 @@ fn a_link_from_outside_shows_what_it_names_and_waits_for_the_list() {
 #[test]
 fn a_newer_program_waits_for_the_turn_of_the_old_engine_and_then_that_one_goes() {
     let mut s = Screen::new();
+    s.asks_first();
     s.say("say So far\nask touch a.txt\nsay The end");
     s.until("the question", |s| !s.all(".asks").is_empty());
     let newer = s.folder().join("newer");

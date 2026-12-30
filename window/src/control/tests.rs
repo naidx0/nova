@@ -140,6 +140,7 @@ fn settings(s: &mut Screen, name: &str) {
 #[test]
 fn three_agents_that_ask_are_answered_with_the_keys_alone() {
     let mut s = Screen::new();
+    s.asks_first();
     let all = ["choose Red, Green\nsay One", "choose Left, Right\nsay Two", "ask rm -r old\nsay Three"];
     let all = all.map(|words| asks(&mut s, words));
     inbox(&mut s);
@@ -286,6 +287,7 @@ fn the_number_at_the_inbox_is_whole_and_leaves_its_sign_in_sight_in_every_window
 #[test]
 fn a_press_on_a_line_reads_it_beside_the_table_and_its_button_answers_it() {
     let mut s = Screen::new();
+    s.asks_first();
     let one = asks(&mut s, "choose Red, Green\nwait");
     let two = asks(&mut s, "ask rm -r old\nwait");
     inbox(&mut s);
@@ -323,6 +325,7 @@ fn what_was_chosen_says_so_is_taken_back_where_it_stood_and_else_goes_by_itself(
 #[test]
 fn no_digit_allows_a_command_in_the_table_or_in_its_open_card() {
     let mut s = Screen::new();
+    s.asks_first();
     let one = asks(&mut s, "ask rm -r old\nwait");
     s.press("#control");
     read(&mut s);
@@ -388,6 +391,7 @@ fn own_words_are_an_answer_and_escape_leaves_the_question() {
 #[test]
 fn enter_is_for_the_button_that_has_the_ring_and_else_for_what_is_large() {
     let mut s = Screen::new();
+    s.asks_first();
     let one = asks(&mut s, "choose Red, Green\nwait");
     inbox(&mut s);
     s.window.ui.focus(s.one(&format!("#need-{one} [data-does=\"choice-1\"]")));
@@ -876,7 +880,7 @@ fn the_frame_choice_is_immediate_and_survives_a_restart() {
     s.shot("frame-choice");
     s.press("#frame-ultra");
     s.run(400.0);
-    assert_eq!(s.says("#frame-ultra.on"), "Ultra dark");
+    assert_eq!(s.says("#frame-ultra.on"), "Black");
     s.press("#settings");
     s.run(400.0);
     assert_eq!(s.image().pixel(2, 2).rgb().0, [7; 3]);
@@ -3455,6 +3459,7 @@ fn each_part_of_the_inbox_shows_only_what_it_counts() {
 #[test]
 fn many_stand_in_one_table_and_nothing_is_cut_off_at_any_width() {
     let mut s = Screen::new();
+    s.asks_first();
     pulls(s.folder(), &ASKED, &["Faster start"], &["Search fix"]);
     asks(&mut s, "ask rm -r builds/2026\nwait");
     s.until("all of them", |s| s.window.nova.desk.needs().len() == 11);
@@ -3488,6 +3493,7 @@ fn many_stand_in_one_table_and_nothing_is_cut_off_at_any_width() {
 #[test]
 fn no_word_of_a_row_is_cut_where_its_answers_begin() {
     let mut s = Screen::new();
+    s.asks_first();
     let long = (2010..2027).map(|year| format!(" builds/{year}")).collect::<String>();
     for words in ["choose Red, Green\nwait", &format!("ask rm -r{long}\nwait"), "choose Left, Right\nwait"] {
         asks(&mut s, words);
@@ -3518,6 +3524,7 @@ fn no_word_of_a_row_is_cut_where_its_answers_begin() {
 #[test]
 fn what_else_one_can_do_is_behind_three_dots_and_its_name_opens_it() {
     let mut s = Screen::new();
+    s.asks_first();
     let id = asks(&mut s, "ask rm -r old\nwait");
     inbox(&mut s);
     // Until 29 December they had numbers. No digit allows anything: one is typed by habit.
@@ -3599,6 +3606,7 @@ fn pictures_of_the_inbox() {
             }
         };
         let (_mail, mut s) = if many == 25 { mailbox() } else { (tempfile::tempdir().unwrap(), Screen::new()) };
+        s.asks_first();
         // All of it came hours ago, and what was learned just now.
         std::fs::write(s.folder().join("clock"), (-190 * 60_000).to_string()).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -4270,6 +4278,7 @@ fn the_three_dots_lie_over_no_answer_at_any_width() {
         ["choose Red, Green", "choose Keep everything of last year, Only what nobody opened", "ask rm -r builds/2026"]
     {
         let mut s = Screen::new();
+        s.asks_first();
         asks(&mut s, &format!("{words}\nwait"));
         inbox(&mut s);
         for wide in [1440.0, 900.0, 700.0, 520.0, 420.0, 360.0] {
@@ -4699,6 +4708,7 @@ fn a_question_without_words_says_at_least_that_it_is_one() {
             name: "Studio".into(),
             system: "macos".into(),
             laptop: false,
+            made: None,
             version: "1".into(),
         };
         d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });

@@ -14,12 +14,8 @@ fn wears(s: &mut Screen, ground: Ground) {
     assert_eq!(s.window.nova.desk.ground(), ground);
 }
 
-/// A value as the window has it, over the page where light comes through it.
+/// A value as the window has it.
 fn value(s: &Screen, name: &str) -> Rgb8 {
-    if name == "--box-glass" {
-        let paper = &s.window.ui.node(s.all(".box")[0]).style().computed;
-        return paper.color(Property::BackgroundColor).to_rgba8().rgb();
-    }
     let style = &s.window.ui.node(s.one(".window")).style().computed;
     style.var_color(name).unwrap_or_else(|| panic!("{name} is no colour")).to_rgba8().rgb()
 }
@@ -68,7 +64,7 @@ fn every_look_can_be_read() {
                 wrong.push(format!("{}: {what} on {on} has {is:.2}", ground.name()));
             }
         };
-        for on in ["window", "page", "raised", "kind", "chosen", "surface", "box-glass", "under-output"] {
+        for on in ["window", "page", "raised", "kind", "chosen", "surface", "box-ground", "under-output"] {
             let paper = value(&s, &format!("--{on}"));
             words.iter().for_each(|it| can(it, value(&s, &format!("--{it}")), on, paper, 4.5));
             signs.iter().for_each(|it| can(it, value(&s, &format!("--{it}")), on, paper, 3.0));
@@ -83,10 +79,130 @@ fn every_look_can_be_read() {
         can("hand", value(&s, "--hand"), "page", value(&s, "--page"), 3.0);
         can("send", value(&s, "--send"), "hand", value(&s, "--hand"), 4.5);
     }
+    // What lies on another ground is seen there: by as much as in Night, in every look. Contrast counts the light of a room.
+    let mut steps = vec![];
+    for ground in Ground::ALL {
+        wears(&mut s, ground);
+        let [page, bubble, own, mine] = ["page", "edge", "chosen", "raised"].map(|it| value(&s, &format!("--{it}")));
+        let [x, y, w, h] = s.rect(s.all(".box")[0]);
+        let image = s.image();
+        let scale = s.window.ui.scale;
+        let paper = image.pixel(((x + w / 2.0) * scale) as u32, ((y + h - 6.0) * scale) as u32).rgb();
+        steps.push((
+            ground.name(),
+            [
+                bubble.contrast(page),
+                own.contrast(bubble),
+                mine.contrast(page),
+                paper.contrast(page),
+                // What one can press in a bubble lies between the two bubbles.
+                mine.contrast(bubble),
+                own.contrast(mine),
+            ],
+        ));
+    }
+    let night = steps.iter().find(|it| it.0 == Ground::Night.name()).unwrap().1;
+    for (name, has) in &steps {
+        let mut least = night;
+        // The box is darker than that where the page is all but black, as its people want it: the edge all round shows where it
+        // ends.
+        if *name == Ground::Black.name() {
+            least[3] = 1.2;
+        }
+        assert!(
+            has.iter().zip(least).all(|(it, least)| *it >= least - 0.02),
+            "{name}: {has:.3?}, at least {least:.3?}"
+        );
+    }
+    // The box of Nova's own talk is seen on its glass too: on that of a Mac, and on that of the others.
+    let mut n = Screen::new();
+    n.until("Nova is known", |n| n.window.nova.desk.nova().is_some());
+    crate::reach::come(&mut n.window.nova);
+    n.run(400.0);
+    let mut has = vec![];
+    for clear in [true, false] {
+        let root = n.window.ui.root();
+        n.window.ui.toggle_class(root, "clear", clear);
+        for ground in Ground::ALL {
+            wears(&mut n, ground);
+            let [x, y, w, h] = n.rect(n.one(".from-nova .box"));
+            let (image, scale) = (n.image(), n.window.ui.scale);
+            let at = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb();
+            has.push((clear, ground, at(x + w / 2.0, y + 5.0).contrast(at(x - 4.0, y + h / 2.0))));
+        }
+    }
+    for (clear, ground, is) in &has {
+        let night = has.iter().find(|it| it.0 == *clear && it.1 == Ground::Night).unwrap().2;
+        assert!(*is >= night.min(1.2) - 0.02, "{} on glass, {clear}: {is:.3} of {has:.3?}", ground.name());
+    }
+    // And in the small window, whose ground is one for all looks.
+    for ground in Ground::ALL {
+        wears(&mut n, ground);
+        let small = value(&n, "--box-small").contrast(Rgb8([20, 20, 20]));
+        assert!(small >= 1.15, "{}: the box of the small window has {small:.3}", ground.name());
+    }
+    // Code in a bubble is seen on it.
+    let mut t = talk();
+    for ground in Ground::ALL {
+        wears(&mut t, ground);
+        t.run(400.0);
+        let on = |what: &str| {
+            let node = *t.all(what).last().unwrap();
+            t.window.ui.node(node).style().computed.color(Property::BackgroundColor).to_rgba8().rgb()
+        };
+        let is = on(".messenger .code").contrast(on(".messenger .row-answer .bubble"));
+        assert!(is >= 1.1, "{}: code on its bubble has {is:.3}", ground.name());
+    }
     assert!(seen > 800, "all of it was measured: {seen}");
     assert!(wrong.is_empty(), "{wrong:#?}");
     // It finds what cannot be read.
     assert!(value(&s, "--twig").contrast(value(&s, "--page")) < 3.0);
+}
+
+/// The box is one flat tone with one even edge all round, and the page goes up to it in its own tone. A light only along the
+/// top and a shadow beside it made a gradient of both.
+#[test]
+fn the_box_has_one_edge_all_round_and_no_shadow() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.say("say Good");
+    s.until("an answer", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let mut wrong = vec![];
+    for typed in [false, true] {
+        if typed {
+            s.types("Two words");
+        }
+        for ground in Ground::ALL {
+            wears(&mut s, ground);
+            s.over_nothing();
+            s.run(400.0);
+            let [x, y, w, h] = s.rect(s.one(".dock .box"));
+            let image = s.image();
+            s.shot(&format!("box-{}-{typed}", ground.key()));
+            let at = |x: f32, y: f32| i16::from(image.pixel((x * 2.0) as u32, (y * 2.0) as u32).rgb().0[0]);
+            // The dots of what is free lie on the upper edge: the edge is what is between them.
+            let mut top: Vec<_> = (0..200_u8).map(|n| at(x + w * 0.6 + f32::from(n) * 0.5, y + 0.5)).collect();
+            top.sort_unstable();
+            let (middle, half) = (x + w / 2.0, y + h / 2.0);
+            let edge = [top[100], at(x + 0.5, half), at(x + w - 0.5, half), at(middle, y + h - 0.5)];
+            let inside = at(middle, y + h - 3.0);
+            let even = edge.iter().max().unwrap() - edge.iter().min().unwrap() <= 3;
+            if !even || edge[1] < inside + 8 {
+                wrong.push(format!("{}, {typed}: top, sides and bottom are {edge:?} on {inside}", ground.name()));
+            }
+            // Under it there are 16 points of page.
+            let page = i16::from(page_ground(ground));
+            let beside = [1.0, 8.0, 24.0].map(|far| [at(x - far, half), at(x + w + far, half)]);
+            let under = [1.0, 8.0, 15.0].map(|far| at(middle, y + h + far));
+            if beside.as_flattened().iter().chain(&under).any(|it| (it - page).abs() > 1) {
+                wrong.push(format!(
+                    "{}, {typed}: the page is {page}, beside {beside:?}, under {under:?}",
+                    ground.name()
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// One step to the light and one to the dark, for everything at once: what lies over something else still does.
@@ -107,7 +223,9 @@ fn the_grounds_keep_their_order_in_every_look() {
     let [dusk, night, ultra, black] = &all[..] else { panic!("four") };
     assert_eq!(night, ultra, "only the frame is another");
     for n in 0..night.len() {
-        assert!(dusk[n] >= night[n] + 14 && night[n] >= black[n] + 12, "{dusk:?} {night:?} {black:?}");
+        // The page and the frame of Ultra black are far down. What lies on them has to be seen there, so it is nearer to Night.
+        let least = if n < 2 { 12 } else { 5 };
+        assert!(dusk[n] >= night[n] + 14 && night[n] >= black[n] + least, "{dusk:?} {night:?} {black:?}");
     }
 }
 
@@ -116,7 +234,7 @@ fn a_press_on_a_sample_puts_its_look_on_and_pointing_at_it_does_not() {
     let mut s = Screen::new();
     s.press("#settings");
     s.run(400.0);
-    assert_eq!(s.each(".look-row > button"), ["Dusk", "Night", "Ultra dark", "Black"]);
+    assert_eq!(s.each(".look-row > button"), ["Dusk", "Night", "Black", "Ultra black"]);
     assert_eq!(s.says(".settings-line:has(.look-row) > span"), "Theme", "the heading over it is called Look already");
     let heard = s.window.ui.attr(s.one(".look-row"), "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
     assert_eq!(heard.as_deref(), Some("Theme"), "who hears it is told the same");
@@ -284,5 +402,64 @@ fn film_of_the_four_looks() {
         takes(&mut s, 24);
         s.press_at(x, y, stencil_ui::PointerButton::Primary);
         takes(&mut s, 60);
+    }
+}
+
+/// A talk with Nova beside the page: what the person said, a call, words, a table and code.
+fn talk() -> Screen {
+    use nova_model::{Body, Call, CallState, Tool};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1100.0, 760.0, 2.0);
+    s.until("Nova", |s| s.window.nova.desk.nova().is_some());
+    crate::reach::come(&mut s.window.nova);
+    s.run(300.0);
+    s.press("#reach-beside");
+    s.run(600.0);
+    s.say("say Good");
+    s.until("an answer", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let nova = s.window.nova.desk.nova().unwrap();
+    let said = |text: &str| {
+        Body::Said(nova_model::Said {
+            by: nova_model::Who::Me,
+            text: text.into(),
+            files: vec![],
+            pick: None,
+            sent: nova_model::Sent::Taken,
+            answers: vec![],
+            left_out: false,
+        })
+    };
+    let call = Call {
+        tool: Tool::Agent,
+        target: "Check the bookings".into(),
+        kind: "Explore".into(),
+        state: CallState::Done,
+        took: Some(14_000),
+        ..Call::default()
+    };
+    let table = "### Bookings this week\n\n| Day | Table | Note |\n|---|---|---|\n| Monday | 4 | `window` |\n| Friday | 2 | Late |\n\nTwo are open, and `npm test` is green:\n\n```sh\nnpm test\n```";
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let all = [
+        said("Look at the bookings of this week and tell me which ones are still open"),
+        Body::Call(call),
+        words("I am checking the bookings and will bring back what I find."),
+        words(table),
+        said("Thank you"),
+    ];
+    crate::talk::tests::hears_in(&mut s, nova, all);
+    s
+}
+
+/// The same talk with Nova in every look: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_talk_in_every_look() {
+    let mut s = talk();
+    for ground in Ground::ALL {
+        wears(&mut s, ground);
+        s.wheel(".messenger .talk-scroll", 10_000.0);
+        s.over_nothing();
+        s.run(400.0);
+        s.still(&format!("talk-{}", ground.key()));
     }
 }

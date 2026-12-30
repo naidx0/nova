@@ -1,4 +1,6 @@
 //! Every agent uses Nova's browser by itself. Another one only when the person named it, or when Nova's cannot do what is needed.
+//! Decided: Nova adds no permission question of its own. Each agent runs in the mode of its own maker, and only what the
+//! maker's program asks is asked. In Bypass nothing is asked.
 #![allow(clippy::unwrap_used)]
 
 use crate::desk;
@@ -34,6 +36,12 @@ fn reaches_by(who: &str, site: Away) -> Event {
     let (text, why) = (format!("Use {who}?"), "It is outside of Nova.".into());
     let site = Some(site);
     Event::Ask { key: "k".into(), kind, text, why, wants: Wants::Outside, helper: None, site }
+}
+
+/// Its program asks by itself before it does this.
+fn asks_itself(who: &str, site: &str) -> Event {
+    let Event::Ask { key, kind, text, why, helper, site, .. } = reaches(who, site) else { unreachable!() };
+    Event::Ask { key, kind, text, why, wants: Wants::Leave, helper, site }
 }
 
 impl Place {
@@ -76,10 +84,28 @@ impl Place {
         words
     }
 
-    /// The person is asked, and says no.
+    /// It goes there, and nobody is asked.
+    async fn goes(&mut self, talk: &mut Talk, who: &str, site: &str) {
+        for event in [reaches(who, site), asks_itself(who, site)] {
+            let before = self.w.asks(talk.thing).len();
+            talk.p.tell(event).await;
+            assert!(matches!(talk.p.hear().await, Tell::Answer { answer: Answer::Allow, .. }), "{who}");
+            assert_eq!(self.w.asks(talk.thing).len(), before, "no card");
+        }
+    }
+
+    async fn may(&mut self, talk: &Talk, rights: Rights) {
+        self.w.ok(Act::RightsHere { thing: talk.thing, rights: Some(rights) }).await;
+    }
+
+    /// Its program asks the person, and they say no.
     async fn asked(&mut self, talk: &mut Talk, who: &str, site: &str) -> Ask {
+        self.answered(talk, asks_itself(who, site)).await
+    }
+
+    async fn answered(&mut self, talk: &mut Talk, event: Event) -> Ask {
         let before = self.w.asks(talk.thing).len();
-        talk.p.tell(reaches(who, site)).await;
+        talk.p.tell(event).await;
         self.w.until("a question", |w| w.asks(talk.thing).len() > before).await;
         let ask = (*self.w.asks(talk.thing).last().unwrap()).clone();
         self.w.ok(Act::Answer { ask: ask.id, answer: Answer::Deny }).await;
@@ -112,9 +138,9 @@ async fn who_reaches_for_another_browser_gets_the_page_beside_its_session() {
 }
 
 #[tokio::test]
-async fn who_named_another_browser_is_asked_as_before() {
+async fn who_named_another_browser_gets_it_and_is_asked_only_as_its_program_asks() {
     let mut p = Place::new().await;
-    for (words, who, asks) in [
+    for (words, who, named) in [
         ("Look in my Chrome", "Chrome", true),
         ("Look in my browser", "Playwright's browser", true),
         ("Use Playwright for it", "Playwright's browser", true),
@@ -126,9 +152,15 @@ async fn who_named_another_browser_is_asked_as_before() {
         ("> Use Chrome\nWhat do they want?", "Chrome", false),
     ] {
         let mut talk = p.says(words).await;
-        if asks {
+        if named {
+            p.goes(&mut talk, who, PRICES).await;
+            p.may(&talk, Rights::Asks).await;
+            // Nova adds no question of its own to the one of the program.
+            talk.p.tell(reaches(who, PRICES)).await;
+            assert!(matches!(talk.p.hear().await, Tell::Answer { answer: Answer::Allow, .. }), "{words}");
+            assert!(p.w.asks(talk.thing).is_empty(), "{words}");
             let ask = p.asked(&mut talk, who, PRICES).await;
-            assert_eq!((ask.wants, &*ask.why), (Wants::Outside, "It is outside of Nova."), "{words}");
+            assert_eq!((ask.wants, &*ask.why), (Wants::Leave, "It is outside of Nova."), "{words}");
             assert!(p.pages(talk.thing).is_empty(), "{words}");
         } else {
             p.turned(&mut talk, who, PRICES).await;
@@ -137,7 +169,7 @@ async fn who_named_another_browser_is_asked_as_before() {
 }
 
 #[tokio::test]
-async fn an_agent_that_says_what_novas_browser_cannot_do_may_ask() {
+async fn an_agent_that_says_what_novas_browser_cannot_do_may_go_elsewhere() {
     let mut p = Place::new().await;
     let mut talk = p.says("Fill in the form").await;
     let words = p.turned(&mut talk, "Chrome", PRICES).await;
@@ -152,12 +184,16 @@ async fn an_agent_that_says_what_novas_browser_cannot_do_may_ask() {
         p.turned(&mut talk, "Chrome", PRICES).await;
     }
     talk.p.words("w2", "Hm. Nova\u{2019}s browser cannot load your extension. So I ask.").await;
+    p.goes(&mut talk, "Chrome", PRICES).await;
+    p.may(&talk, Rights::Asks).await;
     let ask = p.asked(&mut talk, "Chrome", PRICES).await;
     assert_eq!(ask.why, "Nova\u{2019}s browser cannot load your extension. It is outside of Nova.");
     // It was so for that turn.
     talk.p.end(talk.key.clone(), Why::Done).await;
     p.w.ended(talk.thing, 1).await;
     p.w.say(talk.thing, "And the next").await;
+    // It may less than the program was started with, so another one takes its place.
+    talk.p = p.programs.next().await;
     talk.key = talk.p.begin().await;
     p.turned(&mut talk, "Chrome", PRICES).await;
 }
@@ -167,31 +203,56 @@ async fn the_person_sets_which_browser_agents_use() {
     let mut p = Place::new().await;
     let mut talk = p.says("What does it cost?").await;
     p.turned(&mut talk, "Chrome", PRICES).await;
-    p.set(Browser::Ask).await;
-    assert_eq!(p.asked(&mut talk, "Chrome", PRICES).await.wants, Wants::Outside);
-    p.set(Browser::Any).await;
-    let asks = p.w.asks(talk.thing).len();
-    talk.p.tell(reaches("Chrome", PRICES)).await;
-    assert!(matches!(talk.p.hear().await, Tell::Answer { answer: Answer::Allow, .. }));
-    assert_eq!(p.w.asks(talk.thing).len(), asks, "nobody is asked");
-    // Who wants to be asked before each step still is.
-    p.w.ok(Act::RightsHere { thing: talk.thing, rights: Some(Rights::Asks) }).await;
-    p.asked(&mut talk, "Chrome", PRICES).await;
+    for by in [Browser::Ask, Browser::Any] {
+        p.set(by).await;
+        p.may(&talk, Rights::All).await;
+        p.goes(&mut talk, "Chrome", PRICES).await;
+        // Who wants to be asked before each step still is, by the program.
+        p.may(&talk, Rights::Asks).await;
+        p.asked(&mut talk, "Chrome", PRICES).await;
+    }
     // And whoever lets it only read does not get a browser from this.
     p.w.ok(Act::RightsHere { thing: talk.thing, rights: Some(Rights::Reads) }).await;
     p.asked(&mut talk, "Chrome", PRICES).await;
     talk.p.tell(reaches(nova_agents::THEIRS, PRICES)).await;
     assert!(matches!(talk.p.hear().await, Tell::Instead { .. }));
-    // A yes for always from before is for a browser that agents do not use any more.
-    p.w.ok(Act::RightsHere { thing: talk.thing, rights: None }).await;
+    // Where the program works by itself, who wants to be asked about this is.
+    p.may(&talk, Rights::Auto).await;
     p.set(Browser::Ask).await;
-    talk.p.tell(reaches("Chrome", PRICES)).await;
+    // Each time, and also after a yes for always to its program, which is about something else.
+    talk.p.tell(asks_itself("Chrome", PRICES)).await;
     p.w.until("a question", |w| w.asks(talk.thing).last().is_some_and(|it| it.state == AskState::Open)).await;
     let ask = p.w.asks(talk.thing).last().unwrap().id;
     p.w.ok(Act::Answer { ask, answer: Answer::AllowAlways }).await;
     assert!(matches!(talk.p.hear().await, Tell::Answer { .. }));
+    for _ in 0..2 {
+        let ask = p.answered(&mut talk, reaches("Chrome", PRICES)).await;
+        let offers = matches!(ask.kind, AskKind::Permission { always: true, .. });
+        assert_eq!((ask.wants, offers), (Wants::Leave, false), "it offers no yes for always");
+    }
+    // The yes for always from before is for a browser that agents do not use any more.
     p.set(Browser::Nova).await;
     p.turned(&mut talk, "Chrome", PRICES).await;
+    talk.p.tell(asks_itself("Chrome", PRICES)).await;
+    assert!(matches!(talk.p.hear().await, Tell::Instead { .. }));
+}
+
+/// The card about where a page opens offers no yes for always. Whatever window sends one all the same, it is a yes for once and
+/// allows its program nothing.
+#[tokio::test]
+async fn a_yes_for_always_where_none_was_offered_is_one_for_once() {
+    let mut p = Place::new().await;
+    let mut talk = p.says("What does it cost?").await;
+    p.set(Browser::Ask).await;
+    p.may(&talk, Rights::Auto).await;
+    talk.p.tell(reaches("Chrome", PRICES)).await;
+    p.w.until("a question", |w| w.asks(talk.thing).last().is_some_and(|it| it.state == AskState::Open)).await;
+    let ask = p.w.asks(talk.thing).last().unwrap().id;
+    p.w.ok(Act::Answer { ask, answer: Answer::AllowAlways }).await;
+    assert!(matches!(talk.p.hear().await, Tell::Answer { answer: Answer::Allow, .. }));
+    assert!(!p.w.thing(talk.thing).allowed);
+    p.may(&talk, Rights::Asks).await;
+    p.answered(&mut talk, asks_itself("Chrome", PRICES)).await;
 }
 
 /// Its program says that the step failed. Nothing went wrong, and the talk does not say so.
@@ -270,18 +331,15 @@ async fn a_command_opens_only_the_browser_that_the_person_named() {
     assert!(matches!(talk.p.hear().await, Tell::Instead { .. }));
     assert!(p.w.asks(talk.thing).is_empty());
     talk.p.tell(reaches_by(nova_agents::THEIRS, away("Safari"))).await;
-    p.w.until("a question", |w| w.asks(talk.thing).len() == 1).await;
+    assert!(matches!(talk.p.hear().await, Tell::Answer { answer: Answer::Allow, .. }));
     // A program can call the tool of such a browser as it likes.
-    for (who, asks) in [("Playwright's browser", 1), ("Chrome", 0)] {
-        let talk = p.says("Use Playwright for this").await;
+    for (who, named) in [("Playwright's browser", true), ("Chrome", false)] {
+        let mut talk = p.says("Use Playwright for this").await;
         let away = Away { who: who.into(), ..Away::to(PRICES) };
         talk.p.tell(reaches_by("playwright browser_navigate", away)).await;
-        if asks == 0 {
-            let mut talk = talk;
-            assert!(matches!(talk.p.hear().await, Tell::Instead { .. }));
-        } else {
-            p.w.until("a question", |w| w.asks(talk.thing).len() == 1).await;
-        }
+        let heard = talk.p.hear().await;
+        let goes = matches!(heard, Tell::Answer { answer: Answer::Allow, .. });
+        assert_eq!((goes, matches!(heard, Tell::Instead { .. })), (named, !named), "{who}: {heard:?}");
     }
 }
 
@@ -295,6 +353,7 @@ async fn what_the_person_let_a_command_open_elsewhere_does_not_come_to_nova_too(
         Event::Call { part: part.into(), call }
     };
     let mut talk = p.says("Show me the prices").await;
+    p.may(&talk, Rights::Auto).await;
     talk.p.tell(opens("c", CallState::Running)).await;
     talk.p.tell(reaches_by(nova_agents::THEIRS, Away { call: "c".into(), ..Away::to(PRICES) })).await;
     p.w.until("a question", |w| w.asks(talk.thing).len() == 1).await;

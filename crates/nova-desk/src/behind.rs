@@ -5,7 +5,7 @@ use nova_model::{Kind, Thing, ThingId};
 
 use crate::Desk;
 use crate::holds::GoesOn;
-use crate::places::View;
+use crate::places::{Strip, View};
 
 /// Its agent works in it by itself, and did not open it for the person.
 fn works_in(it: &Thing) -> bool {
@@ -41,6 +41,16 @@ impl Desk {
         self.places.tab_of(View::Thing(page)).is_some()
             || self.is_used(page)
             || self.thing(page).is_some_and(|t| self.agent_page_at_work(t))
+    }
+
+    /// Whether a page stands beside a talk that is out of sight, or in no tab at all.
+    pub fn is_aside(&self, page: ThingId) -> bool {
+        let talks = |view: View| view.thing().and_then(|it| self.thing(it)).is_some_and(Thing::is_thread);
+        self.places.tab_of(View::Thing(page)).is_none_or(|tab| {
+            tab.strip == Strip::Agent
+                && self.tab().is_none_or(|now| now.id != tab.id)
+                && tab.views().into_iter().any(talks)
+        })
     }
 
     /// Whether a page stands in one of the tabs, in front or not.

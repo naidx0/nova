@@ -551,7 +551,7 @@ fn number(doc: &mut Document, at: NodeId, nova: &Nova, it: &Number, of: Option<T
         Fact::Memory => Some(Icon::Memory),
         Fact::Disk => Some(Icon::Disk),
         Fact::Network => Some(Icon::Network),
-        Fact::Computers => Some(marks::computer(nova.desk.computer_at(road).is_some_and(|it| it.laptop))),
+        Fact::Computers => Some(marks::computer(nova.desk.computer_at(road).map(|it| it.made).unwrap_or_default())),
         Fact::Folder => Some(Icon::Folder),
         Fact::Branch => Some(Icon::GitBranch),
         Fact::Talk => None,

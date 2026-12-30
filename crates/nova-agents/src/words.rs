@@ -98,6 +98,40 @@ pub fn opens_outside(command: &str) -> Option<Away> {
     })
 }
 
+/// Why a program did not open an old talk, when that is only because the talk is not there, not for this folder, or because it
+/// opens none at all. For any other reason nobody knows whose it was.
+pub fn talk_is_gone(why: &str) -> bool {
+    why.contains(" does not have this talk any more")
+        || why.contains(" does not go on with this talk in this folder")
+        || why.contains(" can't go on with an old talk.")
+}
+
+/// Whether these words of a program say that there is no such talk, and nothing else. What it does not find can also be who
+/// is signed in.
+pub(crate) fn no_such_talk(said: &str, talk: &str) -> bool {
+    // Its name says nothing, wherever it stands. What is missing has to be the session itself, and not something of it.
+    let (low, talk) = (said.to_lowercase(), talk.to_lowercase());
+    let names = !talk.is_empty() && low.contains(&talk);
+    let low = if names { low.replace(&talk, " ") } else { low };
+    let words =
+        low.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty() && !["id", "with", "the"].contains(it));
+    let low = words.collect::<Vec<_>>().join(" ");
+    let whole = [
+        "session not found",
+        "session was not found",
+        "session does not exist",
+        "no such session",
+        "not found session",
+    ];
+    let low = ["internal ", "error "].iter().fold(&*low, |low, it| low.strip_prefix(it).unwrap_or(low));
+    whole.contains(&low) || names && ["resource not found", "not found"].contains(&low)
+}
+
+/// Why a program did not start. That another account is signed in stays as it is said, so that the host knows it.
+pub(crate) fn no_start(label: &str, said: &str) -> String {
+    if nova_model::other_account(said) { said.into() } else { format!("{label} did not start: {said}") }
+}
+
 fn first(rest: &str) -> &str {
     rest.split_whitespace().next().unwrap_or_default()
 }

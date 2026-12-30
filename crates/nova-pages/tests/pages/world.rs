@@ -61,6 +61,33 @@ impl Room {
     }
 }
 
+/// A computer with memory to spare, and one that has none for sleeping tabs.
+pub fn roomy() -> Memory {
+    Memory { all: 24 << 30, free: Free::Enough }
+}
+
+pub fn full() -> Memory {
+    Memory { all: 0, free: Free::Little }
+}
+
+thread_local! { static SHORT: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) }; }
+
+/// Since when the system says that its memory runs out. None: nobody asked it yet.
+pub fn ran_out() -> Option<Instant> {
+    SHORT.get()
+}
+
+pub fn runs_out() -> Memory {
+    SHORT.set(SHORT.get().or_else(|| Some(Instant::now())));
+    Memory { all: 24 << 30, free: Free::Critical }
+}
+
+/// The same, and what the first tab gave back is enough: a system needs a moment to say so.
+pub fn runs_out_for_a_moment() -> Memory {
+    let it = runs_out();
+    if ran_out().is_some_and(|at| at.elapsed() < Duration::from_secs(3)) { it } else { roomy() }
+}
+
 pub const ACCOUNT: Profile = Profile::Account(Uuid::from_u128(1));
 
 /// A folder of Nova's.

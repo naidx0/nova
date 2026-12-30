@@ -95,7 +95,7 @@ pub struct Path {
 pub(crate) struct Live {
     pub peer: Connection,
     pub thread: Option<ThingId>,
-    revoked: AtomicBool,
+    pub revoked: AtomicBool,
     pub answered: AtomicBool,
     pub watch: Option<crate::dial::Watch>,
     pub reused: tokio::sync::Notify,

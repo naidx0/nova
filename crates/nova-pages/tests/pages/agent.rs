@@ -1204,7 +1204,7 @@ fn pages_that_an_agent_has_and_does_not_use_sleep_and_are_as_it_left_them() {
 #[cfg_attr(windows, test)]
 fn a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it() {
     let (_data, w) = world();
-    w.pages.has_room(|| false);
+    w.pages.has_memory(crate::world::full);
     let pages: Vec<_> = (0..9).map(|_| w.open("/count")).collect();
     pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
     pages[..7].iter().for_each(|page| sleeps(&w, *page));

@@ -508,8 +508,14 @@ mod tests {
             let here = s.window.nova.desk.host_on(nova_desk::HERE).unwrap();
             // The smallest of all, so it is the one that is asked.
             let on = HostId(uuid::Uuid::from_u128(1));
-            let host =
-                Host { id: on, name: "Studio".into(), system: "windows".into(), laptop: false, version: "1".into() };
+            let host = Host {
+                id: on,
+                name: "Studio".into(),
+                system: "windows".into(),
+                laptop: false,
+                made: None,
+                version: "1".into(),
+            };
             s.window.nova.act(|d| {
                 d.focus(false);
                 d.call_for_all_or_not();

@@ -161,12 +161,15 @@ impl Whose {
     }
 }
 
-/// Who is signed in, as numbers that mean something only while this engine runs. Nobody is kept, sent or written down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Who is signed in, as numbers that mean something only beside the key they were made with. They are in no log and go to
+/// no window and no other computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Who {
     pub mail: u64,
     /// One address can be in several of them, each with a plan of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub org: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<u64>,
 }
 

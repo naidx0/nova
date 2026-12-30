@@ -339,6 +339,7 @@ impl Fake for Acp {
             "session/new" | "session/load" if self.start == "signed out" => {
                 fail(&self.id, -32000, "Authentication required");
             }
+            "session/load" if self.start.starts_with("refuses ") => fail(&self.id, -32603, &self.start[8..]),
             "session/load" if self.start == "lost" => fail(&self.id, -32603, "Session s1 not found"),
             "session/new" | "session/load" => {
                 self.open = params.clone();

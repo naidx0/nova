@@ -1295,6 +1295,7 @@ fn keeping_open_questions_costs_at_most_twice_as_much_per_question() {
                     name: "Shop".into(),
                     system: "macos".into(),
                     laptop: false,
+                    made: None,
                     version: "1".into(),
                 },
                 start: StartId::new(),

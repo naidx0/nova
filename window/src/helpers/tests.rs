@@ -246,6 +246,7 @@ fn an_answer_goes_to_the_one_it_was_asked_by() {
 fn no_digit_allows_what_a_helper_wants_to_do() {
     for (signs, answers) in [(false, &["Allow", "Do not allow"][..]), (true, &nova_model::SITE_MAY[..])] {
         let mut s = Screen::new();
+        s.asks_first();
         s.window.ui.set_viewport(1600.0, 900.0, 1.0);
         s.say(&format!("{}say It asks.", start("Cleaner", "ask rm -r old")));
         let of = thing(&s);
@@ -456,6 +457,7 @@ fn pictures_of_those_who_help() {
         }
     }
     let mut s = Screen::new();
+    s.asks_first();
     s.window.ui.set_viewport(1920.0, 900.0, 2.0);
     s.say(&format!(
         "{}{}{}say They look at it.",

@@ -176,6 +176,7 @@ fn a_silent_refresh_keeps_missing_and_checked_signed_in_agents() {
         name: "Desk".into(),
         system: "test".into(),
         laptop: false,
+        made: None,
         version: "1".into(),
     };
     d.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
@@ -239,6 +240,7 @@ fn an_agent_that_does_not_say_who_is_signed_in_is_on_this_computer() {
         name: "Desk".into(),
         system: "test".into(),
         laptop: false,
+        made: None,
         version: "1".into(),
     };
     d.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
@@ -274,6 +276,7 @@ fn showing_more_agents_places_not_installed_ones_below_connected_agents() {
         name: "Desk".into(),
         system: "test".into(),
         laptop: false,
+        made: None,
         version: "1".into(),
     };
     d.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
@@ -666,6 +669,7 @@ fn two() -> World {
         name: "Tower".into(),
         system: "linux".into(),
         laptop: false,
+        made: None,
         version: "1".into(),
     };
     let (start, nova) = (StartId(uuid::Uuid::from_u128(78)), ThingId(uuid::Uuid::from_u128(79)));
@@ -871,6 +875,7 @@ fn an_agent_sets_what_the_page_shows_and_only_proposes_what_i_alone_decide() {
         name: "Desk".into(),
         system: "test".into(),
         laptop: false,
+        made: None,
         version: "1".into(),
     };
     d.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });

@@ -218,11 +218,11 @@ fn finds(s: &mut Screen, words: &str) {
 
 /// The name of a choice did nothing but lead to Nova. Now Enter takes it.
 #[test]
-fn enter_on_ultra_dark_makes_the_frame_ultra_dark() {
+fn enter_on_the_name_of_a_look_puts_it_on() {
     let mut s = Screen::new();
     assert!(s.window.nova.desk.ground() == nova_desk::Ground::Night);
-    finds(&mut s, "ultra dark");
-    assert_eq!(s.says(".hit.on .name"), "Theme: Ultra dark");
+    finds(&mut s, "black");
+    assert_eq!(s.says(".hit.on .name"), "Theme: Black");
     s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
     assert!(s.window.nova.desk.ground() == nova_desk::Ground::Ultra && s.all(".find").is_empty());
