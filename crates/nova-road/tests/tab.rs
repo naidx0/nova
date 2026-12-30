@@ -1616,7 +1616,53 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
         let rows = phone.screen()["rows"].as_array().unwrap().clone();
         let row = rows.iter().find(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
         assert_eq!((&row["passed"][0]["stands"], &row["passed"][0]["cancels"]), (&json!(stands), &cancels), "{row}");
+        // The press on it is heard only as long as there is one.
+        assert_eq!(phone.takes(&json!({"action":"take_back","thread":thread,"item":id})), !cancels.is_null());
     }
+    // Of two each has its own.
+    let two = [(8, "And in cart.ts"), (9, "Or leave it")].map(|(n, text)| {
+        let mut it = late(904, Sent::Waiting);
+        (it.id, it.n) = (ItemId::new(), n);
+        if let Body::Said(said) = &mut it.body {
+            said.text = text.into();
+        }
+        it
+    });
+    let each: Vec<_> = two
+        .iter()
+        .zip(["And in cart.ts", "Or leave it"])
+        .map(|(it, says)| json!({"says":says, "cancels":it.id}))
+        .collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 904, items: two.into(), older: None, anew: false });
+    let rows = phone.screen()["rows"].as_array().unwrap().clone();
+    let row = rows.iter().find(|it| it["passed"][0]["between"] == "Reads the till").unwrap();
+    assert_eq!((&row["passed"][0]["late"], &row["passed"][0]["cancels"]), (&json!(each), &Value::Null), "{row}");
+    // One message with what two came back with is two rows in one, and opens into the words of both.
+    let who = [(ThingId::new(), "Yes, up."), (ThingId::new(), "Not found")];
+    let answers = who.map(|(from, line)| Answered {
+        to: ItemId::new(),
+        from,
+        last: None,
+        why: Some(Why::Done),
+        line: line.into(),
+    });
+    let mut both = late(905, Sent::Taken);
+    (both.id, both.n) = (ItemId::new(), 10);
+    if let Body::Said(said) = &mut both.body {
+        (said.by, said.answers) = (Who::Agent(thing), answers.into());
+        said.text = who
+            .map(|(id, says)| format!("{} \"One\" is done. It says:\n\n{says}", nova_model::tools::short(id.0)))
+            .join("\n\n");
+    }
+    phone.desk.hear("web", Down::Items { thing, rev: 905, items: vec![both], older: None, anew: false });
+    let row = |phone: &mut Window| {
+        let is = |it: &&Value| it["passed"].as_array().is_some_and(|all| all.len() == 2 && all[0]["answer"] == true);
+        phone.screen()["rows"].as_array().unwrap().iter().find(is).unwrap().clone()
+    };
+    let id = row(&mut phone)["id"].clone();
+    phone.press(json!({"action":"unfold","thread":thread,"row":id}));
+    let row = row(&mut phone);
+    assert_eq!(row["out"], "Yes, up.\n\nNot found", "{row}");
 }
 
 /// A message that comes in the middle of steps parts them on the phone no more than on the desk: while it works, when the turn

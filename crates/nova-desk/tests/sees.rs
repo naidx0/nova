@@ -1718,6 +1718,58 @@ fn a_message_that_was_not_sent_stands_whole() {
     assert_eq!(all.iter().filter(|it| matches!(it, Is::Said { .. })).count(), 2, "{all:?}");
 }
 
+/// The name of a message that is not here is no reason to go through the whole talk for it.
+#[test]
+fn a_message_that_is_not_here_is_not_looked_for_further_up() {
+    let mut w = World::new(1);
+    let (a, b) = (w.thread(0, "Till"), w.thread(0, "Prices"));
+    for n in 0..900 {
+        w.all[0].add(b, Body::Words { text: format!("Line {n}"), done: true });
+        if n == 880 {
+            w.all[0].add(b, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+        }
+    }
+    // A window that opens later has only the end of it.
+    w.app = App::new(1, 1);
+    w.rest();
+    w.app.desk.go(View::Thing(b));
+    w.act();
+    w.rest();
+    let had = w.rows(b).len();
+    assert!(w.app.desk.around(b).older, "more of it is further up");
+    w.app.desk.go(View::Thing(a));
+    w.act();
+    w.app.desk.go_to_talk((b, Some(ItemId(w.all[0].id()))));
+    w.act();
+    w.rest();
+    assert_eq!((w.app.desk.front(), w.rows(b).len()), (View::Thing(b), had));
+}
+
+/// Two things that it said before one piece of work are one chapter, also when a message came between them.
+#[test]
+fn a_message_begins_no_chapter_of_the_work() {
+    let talk = |with: bool| {
+        let mut w = Works::new();
+        let till = w.0.thread(0, "Till");
+        w.0.app.desk.go(View::Thing(w.1));
+        w.0.act();
+        w.says("I look at the reader.");
+        w.add(call(Tool::Read, "a.ts", None));
+        w.says("There it is.");
+        if with {
+            w.add(letter(till, "Is it rounded?", Sent::Taken));
+        }
+        w.says("Now I mend it.");
+        w.add(call(Tool::Write, "pay.ts", changed(4, 1)));
+        w.says("Done.");
+        shut(&mut w, Why::Done);
+        let fold = w.0.rows(w.1).iter().position(|it| matches!(it, Is::Fold { .. })).unwrap();
+        w.press(fold);
+        w.sees().into_iter().filter(|it| !it.contains("Till: ")).collect::<Vec<_>>()
+    };
+    assert_eq!(talk(true), talk(false));
+}
+
 /// What it thought goes into the next work, also when a message came between the two.
 #[test]
 fn a_message_does_not_hold_a_thought_back_from_its_work() {
