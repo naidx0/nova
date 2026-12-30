@@ -1026,3 +1026,17 @@ fn what_was_chosen_comes_back_out_of_a_message_that_was_changed() {
     let went = r667_went(&mut w);
     assert!(matches!(&went[..], [(6, _, rooms::Called::Person(_))]), "{went:?}");
 }
+
+/// A session with a name of one letter is not named by a file on the drive of that letter.
+#[test]
+fn a_drive_names_no_session_of_that_letter() {
+    let mut w = World::new();
+    let one = w.all[0].thread(w.shop, "D");
+    w.rest();
+    let text = w.take(w.talk, "look at @D");
+    assert_eq!(w.app.desk.named(w.talk, &text), [(8..10, format!("nova:{one}"))]);
+    assert_eq!(w.app.desk.named(w.talk, "look at @D: now"), [(8..10, format!("nova:{one}"))]);
+    for path in ["look at @D:/note.txt", "look at @D:\\note.txt"] {
+        assert_eq!(w.app.desk.named(w.talk, path), [], "{path}");
+    }
+}

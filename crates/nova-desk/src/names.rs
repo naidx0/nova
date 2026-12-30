@@ -8,7 +8,7 @@ use nova_model::{
     does::{self, ALONE, READS, TOOL},
     files::{self, Files, fits},
     plugs,
-    rooms::Called,
+    rooms::{Called, is_drive},
     servers::Works,
     tools::{COMPUTER, Deed, DoHere, NAMED, Place, ROUTINE},
 };
@@ -546,7 +546,8 @@ impl Desk {
             let rest = &text[at + 1..];
             let long = |what: &String| {
                 let of = |name: &str| {
-                    (rest.starts_with(name) && ends(&rest[name.len()..])).then_some(name.len()).filter(|it| *it > 0)
+                    let behind = rest.strip_prefix(name)?;
+                    (!name.is_empty() && ends(behind) && !is_drive(name, behind)).then_some(name.len())
                 };
                 if let Some((.., name)) = does::chosen(what) {
                     return of(name);
