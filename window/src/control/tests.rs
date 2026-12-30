@@ -3754,6 +3754,43 @@ fn pictures_of_connections() {
     shot(&mut s, "6-foot-closed");
 }
 
+/// Every page of the settings from its head to its foot, wide and narrow, in the lightest and the darkest look:
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "needs a graphics card, and somebody who looks"]
+fn pictures_of_the_settings() {
+    settings_into(&std::path::PathBuf::from(std::env::var("NOVA_PICTURES").unwrap()));
+}
+
+fn settings_into(folder: &std::path::Path) {
+    let one = |name: &str, label: &str, version: Option<&str>, signed_in: Option<bool>| json!({"name": name, "label": label, "version": version, "signed_in": signed_in, "sign_in": "echo login"});
+    let agents = json!([
+        one("claude", "Claude Code", Some("2.1.300"), Some(true)),
+        one("codex", "Codex", Some("0.179.0"), Some(false)),
+        json!({"name": "opencode", "label": "OpenCode", "version": "1.2.0", "says_who": false}),
+        one("grok", "Grok Build", None, None),
+    ]);
+    let mut s = Screen::with(|data| {
+        tells(data, "agents.json", &agents);
+        tells(data, "gh.json", &json!({"does": "well", "data": {}}));
+    });
+    connected(&mut s);
+    s.run(800.0);
+    for (_, list, _) in super::SETTINGS {
+        settings(&mut s, list);
+        for look in ["dusk", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            for (wide, high) in [(1440.0, 1900.0), (560.0, 2300.0)] {
+                s.window.ui.set_viewport(wide, high, 1.0);
+                s.run(700.0);
+                s.picture(&folder.join(format!("settings-{list}-{look}-{wide}.png")));
+            }
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(300.0);
+    }
+}
+
 /// One small question says what it is and what Nova gets. No changes nothing. After yes nothing covers the service's own page,
 /// and what cannot be reached says so where one said yes.
 #[test]
