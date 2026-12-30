@@ -431,6 +431,24 @@ fn an_agent_reads_only_where_it_may() {
     assert!(found.text.contains("The secret is plum") && found.ids == [mail], "{}", found.text);
 }
 
+/// Else an agent tells the person that this is all.
+#[test]
+fn an_agent_hears_when_more_came_in_than_it_is_shown() {
+    for many in [20, 21] {
+        let (_folder, mut it) = brain();
+        it.lets_agents("mail", true).unwrap();
+        let all: Vec<_> =
+            (0..many).map(|n| came(&n.to_string(), &format!("talk {n}"), "ada", n * HOUR, "Hello.")).collect();
+        it.put("mail", &all, None, NOW).unwrap();
+        for words in ["", "hello"] {
+            let seen = it.came(words, ["", ""], 0, None).unwrap();
+            let more = seen.text.lines().last().unwrap().starts_with("There are more than these 20.");
+            assert_eq!((seen.rows, seen.ids.len(), more), (20, 20, many > 20), "{many} {words:?}: {}", seen.text);
+            assert!(!seen.text.contains("About talk 20"), "{}", seen.text);
+        }
+    }
+}
+
 #[test]
 fn an_agent_of_one_project_reads_no_talk_of_another() {
     let (_folder, mut it) = brain();

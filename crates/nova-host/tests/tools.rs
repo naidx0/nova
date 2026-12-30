@@ -959,6 +959,25 @@ async fn it_reads_the_end_of_a_thread_and_older_on_demand() {
     );
 }
 
+/// On the net `readme.md` is the page of a stranger, who would hear the name of the file.
+#[tokio::test]
+async fn a_file_that_is_missing_is_no_address() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Opens").await;
+    std::fs::create_dir(p.folder.path().join("shop/docs")).unwrap();
+    std::fs::write(p.folder.path().join("shop/docs/README.md"), "hello").unwrap();
+    let open = |what: &str| tool("open", json!({ "what": what }));
+    let all = ["README.md", "main.rs", "build.sh", "login.py", "index.ts", "nope.html", "package.json", "Report.pdf"];
+    let said = p.does(one, &all.map(open).join("\n")).await;
+    assert!(said.len() == 8 && said.iter().all(|it| it.starts_with("No: There is no file ")), "{said:#?}");
+    assert!(said[0].contains("docs/README.md") && said[1].contains("https://"), "{said:#?}");
+    assert!(p.w.things.values().all(|t| t.from != Some(one)), "and nothing was opened");
+    // With a way behind it, it is one.
+    let said = p.does(one, &open("docs.rs/serde")).await;
+    assert!(said[0].starts_with("Opened "), "{said:?}");
+}
+
 #[tokio::test]
 async fn it_opens_things_beside_itself() {
     let mut p = Place::new();
@@ -3240,6 +3259,21 @@ async fn what_an_agent_tells_the_person_in_the_middle_stands_there_as_words() {
     assert_eq!((later.words(one), is(&later).map(|it| (it.n, it.run))), (all.to_vec(), Some((item.n, item.run))));
 }
 
+/// Who waits for it hears its last words alone. "Do not write the same again" kept from them what it had found.
+#[tokio::test]
+async fn a_helper_is_told_that_who_waits_for_it_does_not_see_what_the_person_sees() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Till").await;
+    let rows = json!({"shape": "table", "title": "Till", "columns": ["Line", "Fault"], "rows": [["12", "twice"]]});
+    let does = [tool("tell_person", json!({"words": "The till charges twice."})), tool("show", rows)].join("\n");
+    p.w.say(one, &helper("Pay", &does)).await;
+    let pay = p.come("Pay").await;
+    p.w.ended(pay, 1).await;
+    let heard: Vec<_> = p.w.words(pay).into_iter().filter(|it| it.contains("for the person")).collect();
+    assert!(heard.len() == 2 && heard.iter().all(|it| it.contains("only your last words")), "{:#?}", p.w.words(pay));
+}
+
 /// What cannot be said is told to the agent, and the person sees nothing of it.
 #[tokio::test]
 async fn nothing_and_too_much_is_not_told_to_the_person() {
@@ -3997,6 +4031,17 @@ async fn scoped_search_before_limits() {
 async fn scoped_search_fallback() {
     let (extra, samples) = if std::env::var_os("NOVA_SEARCH_BENCH").is_some() { (98_998, 40) } else { (0, 0) };
     scoped_search(&["quartz cobalt", "quartz absent", "quartz"], extra, samples).await;
+}
+
+/// What it is asked for stands in its own talk, so with these words nothing fits better than itself.
+#[tokio::test]
+async fn who_searches_with_words_is_not_what_it_finds() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let (one, other) = (p.thread(space, "Asks").await, p.thread(space, "Renew early").await);
+    p.does(other, "say The login token is renewed an hour early.").await;
+    let said = p.does(one, &tool("find", json!({"words": "login token refresh"}))).await;
+    assert!(said[0].contains("Renew early") && !said[0].contains("this is you"), "{said:?}");
 }
 
 #[tokio::test]
