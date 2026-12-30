@@ -50,9 +50,6 @@ fn what_is_said_over_another_program_stands_in_novas_one_talk() {
         let it = s.one(".box");
         s.rect(it)
     };
-    if cfg!(target_os = "macos") {
-        assert!(crate::glass_tests::glass(&s, s.one(".box")).1);
-    }
     assert!(y >= BAR && y + h <= box_alone && w > 400.0, "{y} {w} {h} in {box_alone}");
     s.key(Key::Enter, Modifiers::default());
     s.until("its answer", |s| s.says(".answer").contains("Tuesday."));

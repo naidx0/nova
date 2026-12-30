@@ -21,7 +21,6 @@ use crate::areas::{Area, few_spare};
 use crate::float::Under;
 use crate::news::News;
 use crate::nova::{Nova, box_id};
-use crate::once::once;
 use crate::press::{choice, ends, focus, hand, holds, item, opens, press, soon, taken, typing};
 use crate::start::Icon;
 
@@ -225,7 +224,7 @@ impl Area for Page {
             let rows = &pane.rows.all;
             let mut stamps = Stamps::new(pane);
             let all = (0..rows.len()).map(|i| stamps.of(i));
-            doc.sync_items(self.to.list, ItemSelection::Stored, once(all), |i, _| looks(rows[i]).1);
+            doc.sync_items(self.to.list, ItemSelection::Stored, all, |i, _| looks(rows[i]).1);
             few_spare(doc, self.to.list, rows.len());
             self.stays = None;
         }

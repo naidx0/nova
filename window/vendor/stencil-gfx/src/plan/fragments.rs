@@ -390,7 +390,7 @@ pub(super) fn slot_spacing(filters: &[Filter], scale: f32) -> (u32, u32) {
 	let mut align = 1_u32;
 	for f in filters {
 		let sigma = match f {
-			Filter::Blur(s) | Filter::ClearGlass(s) => *s,
+			Filter::Blur(s) => *s,
 			Filter::Displacement { pre_blur, .. } => *pre_blur,
 			Filter::Glass(glass) => glass.sigma(),
 			_ => continue,
@@ -575,7 +575,7 @@ pub fn filter_margin(filters: &[Filter]) -> f32 {
 	filters
 		.iter()
 		.map(|f| match f {
-			Filter::Blur(s) | Filter::ClearGlass(s) => 3.0 * s.max(0.0),
+			Filter::Blur(s) => 3.0 * s.max(0.0),
 			Filter::DropShadow { offset, sigma, .. } => {
 				3.0 * sigma.max(0.0) + offset[0].abs().max(offset[1].abs())
 			},

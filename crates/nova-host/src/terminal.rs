@@ -30,21 +30,6 @@ use std::{
 use tokio::sync::watch;
 use uuid::Uuid;
 
-pub(crate) const WAKE: &str = "terminal-wake";
-
-pub(crate) fn report(
-    w: &mut nova_store::Write,
-    terminal: ThingId,
-    result: Option<&str>,
-) -> nova_store::Result<crate::acts::Then> {
-    let Some(result) = result else {
-        crate::commands::cancel(w, terminal.0)?;
-        return Ok(None);
-    };
-    let text = format!("Your command in terminal {} {result}.", nova_model::tools::short(terminal.0));
-    crate::commands::finish(w, terminal.0, &text)
-}
-
 /// The least time from one frame to the next: a screen shows no more.
 const FRAME: Duration = Duration::from_millis(8);
 /// Frames on their way to a window that it has not said to have seen.
@@ -1010,7 +995,7 @@ impl Terminal {
             }
             Err(why) => {
                 self.screen.ended = Some(format!("{} could not start: {why}", shell.program.display()));
-                self.tell(Mark::Stopped, "Could not start", Some("could not start"));
+                self.tell(Mark::Stopped, "Could not start");
             }
         }
     }
@@ -1066,12 +1051,7 @@ impl Terminal {
             Some(code) => format!("The shell has ended with {code}."),
             None => "The shell was ended from outside.".into(),
         };
-        let result = match code {
-            _ if asked => None,
-            Some(code) => Some(format!("ended with exit code {code}")),
-            None => Some("ended without an exit code".into()),
-        };
-        self.tell(if asked || code == Some(0) { Mark::Seen } else { Mark::Stopped }, &words, result.as_deref());
+        self.tell(if asked || code == Some(0) { Mark::Seen } else { Mark::Stopped }, &words);
         self.screen.ended = Some(words);
         self.is(Does::Over);
         self.lets_go();
@@ -1089,12 +1069,11 @@ impl Terminal {
     }
 
     /// For the list.
-    fn tell(&self, mark: Mark, line: &str, result: Option<&str>) {
+    fn tell(&self, mark: Mark, line: &str) {
         let Some(host) = self.host.upgrade() else { return };
-        let _ = host.change(|w| {
+        let _ = host.write(Keep::Soon, |w| {
             let now = w.now;
-            w.change_thing(self.thing, |it| (it.mark, it.line, it.touched) = (mark, line.into(), now))?;
-            Ok(((), report(w, self.thing, result)?.into_iter().collect()))
+            w.change_thing(self.thing, |it| (it.mark, it.line, it.touched) = (mark, line.into(), now))
         });
     }
 

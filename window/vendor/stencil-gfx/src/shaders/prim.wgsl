@@ -185,6 +185,10 @@ fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 		inner = rrect_cov(p, ir, i0, i1, e);
 	}
 	var cov = outer * (1.0 - inner);
+	// Nova: a ring, also where it has nothing to draw, as above: WARP lost its right and bottom side.
+	if pr.extra == NONE {
+		return shaded_fill(cov);
+	}
 	if cov <= 0.0 {
 		return shaded_color(vec4f(0.0));
 	}
@@ -193,9 +197,6 @@ fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 		if cov <= 0.0 {
 			return shaded_color(vec4f(0.0));
 		}
-	}
-	if pr.extra == NONE {
-		return shaded_fill(cov);
 	}
 	// Side ownership: the side whose width-normalized distance is smallest;
 	// equal normalized distances trace the outer->inner corner diagonal.

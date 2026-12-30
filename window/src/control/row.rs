@@ -13,7 +13,6 @@ use crate::areas::{LONG, few_spare};
 use crate::clock;
 use crate::float::Under;
 use crate::nova::Nova;
-use crate::once::once;
 use crate::press::{Press, ends, hand, item, press, typing};
 use crate::start::Icon;
 
@@ -230,7 +229,7 @@ fn long(
         }
         (key.finish(), u64::from(open(line)))
     });
-    doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| match &lines[i] {
+    doc.sync_items(list, ItemSelection::Widget, keys, |i, _| match &lines[i] {
         Line::Head(_) => 34.0,
         Line::Gone(_) => 36.0,
         line if open(line) => 120.0,

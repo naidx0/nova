@@ -215,24 +215,3 @@ fn pictures() {
     s.run(320.0);
     assert_eq!([at(&before), at(&picture(&mut s, "closed"))], [[0; 4]; 2]);
 }
-
-/// WebKit is below the window. The system blur brings a white page to 169 before the menu tint.
-#[test]
-fn clear_glass_quiet_words_over_a_white_web_page() {
-    let mut s = page();
-    for look in nova_desk::Ground::ALL {
-        s.window.nova.act(|d| _ = d.set("frame", look.key()));
-        s.run(400.0);
-        s.press("[id^=more-]");
-        s.run(400.0);
-        let menu = s.one(".pop");
-        let style = &s.window.ui.node(menu).style().computed;
-        let quiet = style.var_color("--idle-on-glass").unwrap().to_rgba8().rgb();
-        let [r, g, b, a] = style.color(stencil_ui::css::Property::BackgroundColor).to_rgba8().0;
-        let a = u32::from(a);
-        let rgb = [r, g, b].map(|it| ((u32::from(it) * a + 169 * (255 - a) + 127) / 255) as u8);
-        assert!(quiet.contrast(stencil_ui::color::Rgb8(rgb)) >= 4.5, "{look:?}: {quiet:?} over {rgb:?}");
-        s.key(Key::Escape, Modifiers::default());
-        s.run(400.0);
-    }
-}

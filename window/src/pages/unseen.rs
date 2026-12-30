@@ -50,6 +50,8 @@ fn hears() -> Result<()> {
         )?;
         let gpu: ID3D11Device = gpu.ok_or(windows::core::Error::empty())?;
         let factory: IDXGIFactory2 = gpu.cast::<IDXGIDevice>()?.GetAdapter()?.GetParent()?;
+        #[cfg(feature = "measure")]
+        super::nowhere::stands_in(&factory)?;
         let what = DXGI_SWAP_CHAIN_DESC1 {
             Width: 8,
             Height: 8,

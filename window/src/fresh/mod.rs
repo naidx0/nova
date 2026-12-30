@@ -14,7 +14,6 @@ use stencil_ui::{
 };
 
 use crate::nova::{Nova, box_id, now};
-use crate::once::once;
 use crate::pages::{self, Hit, Is};
 use crate::press::{drawn_in, focus, opens, press, soon};
 use crate::start::Icon;
@@ -354,7 +353,7 @@ fn all(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             id.hash(&mut hash);
             (hash.finish(), 0)
         });
-        doc.sync_items(list, ItemSelection::Widget, once(keys), |_, _| ROW);
+        doc.sync_items(list, ItemSelection::Widget, keys, |_, _| ROW);
         doc.set_item_overscan(list, 2);
         doc.set_state(list, All { of: of.map(<[_]>::to_vec), is });
     }

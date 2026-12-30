@@ -615,11 +615,7 @@ struct Speaks {
     plan: String,
     /// Commands that run on behind the turn, by the number of their process: the call, and its command.
     background: HashMap<String, (String, String)>,
-    // Only calls already known at the first page can be missing from this snapshot.
-    unseen: HashSet<String>,
-    missing: HashSet<String>,
-    cursors: HashSet<String>,
-    list_failures: u8,
+    seen: HashSet<String>,
     naming: Option<Naming>,
     /// How often it was asked for a name.
     names: u64,
@@ -709,8 +705,7 @@ impl Speak for Speaks {
 
     fn refresh(&mut self, desk: &mut Desk) {
         if !self.background.is_empty() && !self.sent.values().any(|sent| matches!(sent, Sent::Terminals)) {
-            self.unseen = self.background.values().map(|(part, _)| part.clone()).collect();
-            self.cursors.clear();
+            self.seen.clear();
             self.request("thread/backgroundTerminals/list", json!({"threadId": self.thread}), Sent::Terminals, desk);
         }
     }
@@ -1040,75 +1035,31 @@ impl Speaks {
                 self.shortens = false;
                 desk.refused(Why::Failed(error.into()));
             }
-            (Sent::Terminals, _) => {
-                if self.background.is_empty() {
+            (Sent::Terminals, failed) => {
+                // A program that cannot say it is not asked again.
+                if failed.is_some() {
+                    self.seen.clear();
+                }
+                let entries = list(&result["data"]).iter();
+                self.seen.extend(entries.filter_map(|t| t["processId"].as_str().map(String::from)));
+                if let Some(cursor) = result["nextCursor"].as_str().filter(|cursor| !cursor.is_empty()) {
+                    let params = json!({"threadId": self.thread, "cursor": cursor});
+                    self.request("thread/backgroundTerminals/list", params, Sent::Terminals, desk);
                     return;
                 }
-                let cursor = &result["nextCursor"];
-                let entries = result["data"].as_array().filter(|entries| {
-                    line["error"].is_null()
-                        && (cursor.is_null() || cursor.is_string())
-                        && entries.iter().all(|entry| entry["processId"].as_str().is_some_and(|id| !id.is_empty()))
-                });
-                if let Some(entries) = entries {
-                    for entry in entries {
-                        if let Some((part, _)) = self.background.get(text(&entry["processId"])) {
-                            self.unseen.remove(part);
-                        }
-                    }
-                    if let Some(next) = cursor.as_str().filter(|it| !it.is_empty()) {
-                        if self.cursors.insert(next.into()) {
-                            let params = json!({"threadId": self.thread, "cursor": next});
-                            return self.request("thread/backgroundTerminals/list", params, Sent::Terminals, desk);
-                        }
-                    } else {
-                        for (part, _) in self.background.values() {
-                            if (self.list_failures >= 4 || self.missing.contains(part))
-                                && !self.unseen.contains(part)
-                                && let Some(mut call) = desk.going(part)
-                                && call.result == nova_model::COMMAND_UNSEEN
-                            {
-                                call.result.clear();
-                                desk.call(part, call);
-                            }
-                        }
-                        self.list_failures = 0;
-                        let over: Vec<_> = self
-                            .background
-                            .extract_if(|_, (part, _)| self.unseen.contains(part) && self.missing.contains(part))
-                            .collect();
-                        self.missing = std::mem::take(&mut self.unseen);
-                        if !over.is_empty() {
-                            self.left(desk);
-                        }
-                        for (_, (part, _)) in over {
-                            self.prints.remove(&part);
-                            self.missing.remove(&part);
-                            if let Some(call) = desk.going(&part) {
-                                desk.call(
-                                    &part,
-                                    Call { state: CallState::Done, exit_unknown: true, result: String::new(), ..call },
-                                );
-                            }
-                        }
-                        if !self.background.is_empty() {
-                            desk.refresh = Some(tokio::time::Instant::now() + std::time::Duration::from_secs(2));
-                        }
-                        return;
+                let over: Vec<_> = self.background.extract_if(|id, _| !self.seen.contains(id)).collect();
+                if !over.is_empty() {
+                    self.left(desk);
+                }
+                for (_, (part, _)) in over {
+                    self.prints.remove(&part);
+                    if let Some(call) = desk.going(&part) {
+                        desk.call(&part, Call { state: CallState::Done, ..call });
                     }
                 }
-                self.missing.clear();
-                self.list_failures = self.list_failures.saturating_add(1);
-                if self.list_failures == 4 {
-                    for (part, _) in self.background.values() {
-                        if let Some(mut call) = desk.going(part) {
-                            call.result = nova_model::COMMAND_UNSEEN.into();
-                            desk.call(part, call);
-                        }
-                    }
+                if !self.background.is_empty() {
+                    desk.refresh = Some(tokio::time::Instant::now() + std::time::Duration::from_secs(2));
                 }
-                let delay = if self.list_failures <= 3 { 1u64 << self.list_failures } else { 60 };
-                desk.refresh = Some(tokio::time::Instant::now() + std::time::Duration::from_secs(delay));
             }
             (Sent::StopCall(pid, part), None) if result["terminated"] == true => {
                 self.background.remove(&pid);
@@ -1458,38 +1409,28 @@ impl Speaks {
         };
         let mut call = Call { state, took: item["durationMs"].as_i64(), ..begun((Tool::Run, String::new())) };
         let mut thread = None;
-        let mut ended_command = false;
         match text(&item["type"]) {
             "commandExecution" => {
                 (call.tool, call.target) = ran(item, desk);
                 call.at = text(&item["cwd"]).into();
                 if over {
                     let said = text(&item["aggregatedOutput"]);
-                    let exit = item["exitCode"].as_i64();
-                    call.result = words::ran(said, exit);
-                    if of.is_none() && desk.awaits_exit(id) {
-                        if exit.is_none() {
-                            return;
-                        }
-                        call.report_exit = exit;
-                        let before = self.background.len();
-                        self.background.retain(|_, (part, _)| part.as_str() != id);
-                        ended_command = self.background.len() != before;
-                    }
+                    call.result = words::ran(said, item["exitCode"].as_i64());
                     call.out = match call.tool {
                         // Never what a file holds.
                         Tool::Read if call.state == CallState::Done => String::new(),
                         _ => words::said(said),
                     };
-                    if let Some(pid) = item["processId"].as_str().filter(|_| of.is_none())
-                        && state == CallState::Done
-                        && exit.is_none()
-                    {
-                        (call.state, call.behind, call.result) = (CallState::Running, true, String::new());
-                        self.background.insert(pid.into(), (id.into(), call.target.clone()));
-                        self.list_failures = 0;
-                        self.left(desk);
-                        self.refresh(desk);
+                    if let Some(pid) = item["processId"].as_str().filter(|_| of.is_none()) {
+                        if state == CallState::Done && item["exitCode"].is_null() {
+                            (call.state, call.behind, call.result) = (CallState::Running, true, String::new());
+                            self.background.insert(pid.into(), (id.into(), call.target.clone()));
+                            self.seen.insert(pid.into());
+                            self.left(desk);
+                            self.refresh(desk);
+                        } else if self.background.remove(pid).is_some() {
+                            self.left(desk);
+                        }
                     }
                 }
             }
@@ -1588,7 +1529,7 @@ impl Speaks {
         if let Some(model) = item["model"].as_str().filter(|model| agent && !model.is_empty()) {
             desk.helper(id, Event::Ready { resume: None, model: Some(model.into()) });
         }
-        if thread.is_some() || ended_command {
+        if thread.is_some() {
             self.left(desk);
         }
     }
@@ -1608,11 +1549,10 @@ impl Speaks {
         for (part, (call, _)) in open {
             call.behind = true;
             desk.behind(part);
-            // A late completion may only have the call id.
+            // One without a number is not in the list of what runs, so the first look at that ends it.
             let pid = self.pids.get(part).unwrap_or(part).clone();
             self.background.insert(pid, (part.clone(), call.target.clone()));
         }
-        self.list_failures = 0;
         self.left(desk);
         self.refresh(desk);
     }
@@ -1810,92 +1750,4 @@ fn rights(wants: &Value, desk: &Desk) -> String {
         all.extend(list(&files[name]).iter().map(|path| format!("{name} {}", desk.folder.below(text(path)))));
     }
     all.join(", ")
-}
-
-#[cfg(test)]
-mod failed_lists {
-    use super::*;
-    use tokio::time::{Duration, Instant, sleep_until};
-
-    const NOTICE: &str = "Nova cannot see whether your command still runs.";
-
-    fn notices(desk: &Desk) -> usize {
-        desk.told()
-            .iter()
-            .filter(|e| {
-                matches!(e, Event::Call { part, call }
-            if part == "job" && call.result == NOTICE && call.behind && call.state == CallState::Running
-                && call.report_exit.is_none() && !call.exit_unknown)
-            })
-            .count()
-    }
-
-    fn reply(agent: &mut Speaks, desk: &mut Desk, mut answer: Value) {
-        let request = desk.sent().last().expect("no list request");
-        assert_eq!(request["method"], "thread/backgroundTerminals/list");
-        answer["id"] = request["id"].clone();
-        agent.hear(answer, desk);
-    }
-
-    async fn again(agent: &mut Speaks, desk: &mut Desk, seconds: u64) {
-        let when = desk.refresh.take().expect("Nova stopped asking for the list");
-        assert_eq!(when - Instant::now(), Duration::from_secs(seconds));
-        sleep_until(when).await;
-        let before = desk.sent().len();
-        agent.refresh(desk);
-        assert_eq!(desk.sent().len(), before + 1);
-    }
-
-    async fn five_errors() -> (Speaks, Desk) {
-        let (mut agent, mut desk) = (Speaks::default(), Desk::default());
-        let item =
-            json!({"type":"commandExecution","id":"job","command":"check","status":"completed","processId":"term"});
-        agent.item(&item, true, &mut desk);
-        for (index, seconds) in [2, 4, 8, 60, 60].into_iter().enumerate() {
-            reply(&mut agent, &mut desk, json!({"error":{"message":"list unavailable"}}));
-            assert_eq!(notices(&desk), usize::from(index >= 3), "after {} errors", index + 1);
-            assert!(desk.going("job").is_some());
-            again(&mut agent, &mut desk, seconds).await;
-        }
-        (agent, desk)
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn named_again() {
-        let (mut agent, mut desk) = five_errors().await;
-        reply(&mut agent, &mut desk, json!({"result":{"data":[{"processId":"term"}]}}));
-        assert!(desk.going("job").is_some());
-        assert_eq!(notices(&desk), 1);
-        assert!(!desk.told().iter().any(|e| matches!(e, Event::Left(0, _))));
-        again(&mut agent, &mut desk, 2).await;
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn absent_twice() {
-        let (mut agent, mut desk) = five_errors().await;
-        reply(&mut agent, &mut desk, json!({"result":{"data":[]}}));
-        assert!(desk.going("job").is_some());
-        again(&mut agent, &mut desk, 2).await;
-        reply(&mut agent, &mut desk, json!({"result":{"data":[]}}));
-        assert_eq!(notices(&desk), 1);
-        assert!(matches!(desk.told().last(), Some(Event::Call { call, .. })
-            if call.state == CallState::Done && call.exit_unknown && call.report_exit.is_none()));
-        assert!(desk.refresh.is_none());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn real_exit_without_recovery() {
-        let (mut agent, mut desk) = five_errors().await;
-        reply(&mut agent, &mut desk, json!({"error":{"message":"still unavailable"}}));
-        let item = json!({"type":"commandExecution","id":"job","command":"check","status":"failed","exitCode":3});
-        agent.item(&item, true, &mut desk);
-        agent.item(&item, true, &mut desk);
-        assert_eq!(notices(&desk), 1);
-        assert_eq!(
-            desk.told().iter().filter(|e| matches!(e, Event::Call { call, .. } if call.report_exit == Some(3))).count(),
-            1
-        );
-        assert!(!desk.told().iter().any(|e| matches!(e, Event::Call { call, .. } if call.exit_unknown)));
-        assert!(agent.background.is_empty());
-    }
 }

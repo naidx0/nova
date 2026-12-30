@@ -125,9 +125,6 @@ pub enum Want {
         effort: Option<String>,
         /// A folder, or the name of a project.
         project: Option<String>,
-        /// An existing worktree of this project, owned by the person.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        folder: Option<String>,
         /// Not a helper: nobody waits for what comes of it.
         #[serde(default)]
         alone: bool,
@@ -149,8 +146,6 @@ pub enum Want {
         /// The person asked to see it: it comes in front.
         #[serde(default)]
         asked: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        wake: bool,
     },
     /// Columns and rows, seen in one of five ways. The same data does for all of them.
     Show {

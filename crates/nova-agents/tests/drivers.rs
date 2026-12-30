@@ -1727,15 +1727,6 @@ async fn a_command_that_shows_no_mark_is_known_by_who_started_it() {
     assert!(look().await.is_empty());
 }
 
-async fn nothing_left(talk: &mut Talk) {
-    // The independent process check can answer before Codex reports the last command gone.
-    let mut event = talk.next().await;
-    while matches!(event, Some(Event::Serves(_))) {
-        event = talk.next().await;
-    }
-    assert_eq!(event, Some(Event::Left(0, vec![])));
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_command_output_precedes_the_final_summary() {
     for (name, program) in &FAKES[..3] {
@@ -1772,7 +1763,7 @@ async fn live_command_output_precedes_the_final_summary() {
         let command = if *name == "claude" { "sleep" } else { "cargo test" };
         assert_eq!(reported, Some((1, vec![command.into()])), "{name}");
         if *name == "codex" {
-            nothing_left(&mut talk).await;
+            assert_eq!(talk.next().await, Some(Event::Left(0, vec![])));
             assert_eq!(talk.next().await.map(short).unwrap(), "job Run cargo test Done (behind)");
         }
     }
@@ -2102,114 +2093,6 @@ async fn behind(talk: &mut Talk, what: &str) -> String {
         }
     };
     timeout(Duration::from_secs(5), all).await.unwrap_or_else(|_| panic!("never: {what}"))
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_late_exit_survives_an_empty_or_failed_list() {
-    let (name, program) = FAKES.into_iter().find(|it| it.0 == "codex").unwrap();
-    for ask in ["server 73", "server 74"] {
-        let mut talk = Talk::new(name, program).await;
-        talk.say(ask).await;
-        talk.turn().await;
-        // Two complete absences end the line first. Only the actual exit carries a code.
-        if ask == "server 73" {
-            assert_eq!(late_exit(&mut talk).await, None);
-        }
-        loop {
-            if let Event::Call { part, call } = talk.next().await.unwrap()
-                && part == "job"
-                && call.state != CallState::Running
-            {
-                assert_eq!(call.report_exit, Some(3), "{ask}");
-                break;
-            }
-        }
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_late_exit_corrects_an_unknown_status_once() {
-    let (name, program) = FAKES.into_iter().find(|it| it.0 == "codex").unwrap();
-    let mut talk = Talk::new(name, program).await;
-    talk.say("server 79").await;
-    talk.turn().await;
-    nothing_left(&mut talk).await;
-    let Some(Event::Call { part, call }) = talk.next().await else { panic!("missing command") };
-    assert_eq!(part, "job");
-    assert!(call.behind && call.exit_unknown);
-    assert_eq!((call.state, call.report_exit), (CallState::Done, None));
-    assert_eq!(late_exit(&mut talk).await, Some(3));
-    talk.say("hello").await;
-    assert!(!talk.turn().await.iter().any(|line| line.starts_with("job ")));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_late_exit_counts_only_complete_lists_including_the_last_page() {
-    let (name, program) = FAKES.into_iter().find(|it| it.0 == "codex").unwrap();
-    for ask in ["server 80", "server 81"] {
-        let mut talk = Talk::new(name, program).await;
-        talk.say(ask).await;
-        talk.turn().await;
-        assert_eq!(late_exit(&mut talk).await, Some(3), "{ask}");
-    }
-}
-
-async fn late_exit(talk: &mut Talk) -> Option<i64> {
-    loop {
-        if let Event::Call { part, call } = talk.next().await.unwrap()
-            && part == "job"
-            && call.state != CallState::Running
-        {
-            assert!(call.behind, "{}", talk.name);
-            return call.report_exit;
-        }
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_late_exit_is_reported_only_by_drivers_that_need_a_turn() {
-    for (name, program) in FAKES {
-        let mut talk = Talk::new(name, program).await;
-        talk.say(if name == "codex" { "server 78" } else { "background" }).await;
-        talk.turn().await;
-        if matches!(name, "claude" | "omp") {
-            talk.say("hello").await;
-            loop {
-                match talk.next().await.unwrap() {
-                    Event::Call { call, .. } => assert_eq!(call.report_exit, None, "{name}"),
-                    Event::Ended(Some(_), Why::Done) => break,
-                    _ => {}
-                }
-            }
-            continue;
-        }
-        let expected = match name {
-            "codex" => Some(0),
-            "grok" => None,
-            _ => Some(3),
-        };
-        assert_eq!(late_exit(&mut talk).await, expected, "{name}");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_late_exit_of_grok_respects_its_own_wake() {
-    let (name, program) = FAKES.into_iter().find(|it| it.0 == "grok").unwrap();
-    for (ask, report) in [("server 77", Some(3)), ("server 76", None)] {
-        let mut talk = Talk::new(name, program).await;
-        talk.say(ask).await;
-        talk.turn().await;
-        assert_eq!(late_exit(&mut talk).await, report, "{ask}");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_late_exit_after_a_list_error_needs_a_retry() {
-    let (name, program) = FAKES.into_iter().find(|it| it.0 == "codex").unwrap();
-    let mut talk = Talk::new(name, program).await;
-    talk.say("server 75").await;
-    talk.turn().await;
-    assert_eq!(late_exit(&mut talk).await, Some(3));
 }
 
 /// On 25 December a server that Codex had started printed on after the answer. Each of its lines looked like work, so a turn

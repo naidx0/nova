@@ -39,7 +39,7 @@ impl Host {
         let done = if !reads && (plugs::of(&what).is_some() || can::is_canvas(&what)) {
             self.opens_canvas(call, &what, asked).await
         } else {
-            match self.open(thing, proof, id, what.clone(), (read, asked, false)).await {
+            match self.open(thing, proof, id, what.clone(), (read, asked)).await {
                 Ok(opened) if read => return Ok(self.opened(thing, proof, id, opened).await),
                 done => done.map(|it| it.1),
             }
@@ -66,7 +66,7 @@ impl Host {
             && it.from == Some(thing)
         {
             let what = it.kind.file().unwrap_or_else(|| url.clone());
-            let opened = self.open(thing, proof, id, what, (read, asked, false)).await?;
+            let opened = self.open(thing, proof, id, what, (read, asked)).await?;
             return Ok(if read { self.opened(thing, proof, id, opened).await } else { opened.1 });
         }
         if asked {

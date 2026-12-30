@@ -84,8 +84,6 @@ pub mod fmode {
 	/// Vibrant ink ([`crate::Vibrancy`]): the source's alpha times the
 	/// biased backdrop read from the auxiliary texture.
 	pub const VIBRANT: u32 = 21;
-	/// Nova: combine two scales of a backdrop.
-	pub const CLEAR_GLASS: u32 = 22;
 }
 
 /// Per-pass uniforms for the primitive and composite pipelines (256-byte
