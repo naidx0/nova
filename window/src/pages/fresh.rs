@@ -268,6 +268,11 @@ pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: Option<ThingId>,
 mod tests {
     use super::*;
     use crate::tests::Screen;
+    #[cfg(target_os = "linux")]
+    use {
+        nova_desk::Strip,
+        stencil_ui::{InputEvent, Modifiers, Pointer},
+    };
 
     #[test]
     fn a_look_that_finds_nothing_new_draws_nothing() {
@@ -280,5 +285,37 @@ mod tests {
         assert!(!n.take_news().is_empty(), "it is offered");
         looked(n, Asked::with(4100, "Shop"));
         assert!(n.take_news().is_empty(), "it is offered already");
+    }
+
+    /// On a Mac a program starts for each of these looks. It was one every three seconds, day and night.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_new_page_that_nobody_touches_looks_seldom_what_runs_here_and_at_once_with_the_first_move() {
+        let mut s = Screen::new();
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        // Without one nobody looks.
+        s.window.nova.window = Some(1);
+        s.window.nova.act(|d| _ = d.new_tab(Strip::Browser));
+        // How many looks in so many seconds. One that began is let come to its end, in real time.
+        let looks = |s: &mut Screen, seconds: u32, moves: bool| {
+            let mut count = 0;
+            for second in 0..seconds {
+                if moves {
+                    let (x, y) = (300.0 + second as f32, 300.0);
+                    s.does(InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods: Modifiers::default() });
+                }
+                s.frame_at(s.now + 1_000.0);
+                count += usize::from(seen(&s.window.nova).here.looks);
+                s.until("the look", |s| !seen(&s.window.nova).here.looks);
+            }
+            count
+        };
+        let touched = looks(&mut s, 30, true);
+        assert!((8..=11).contains(&touched), "{touched} looks in half a minute with a hand on it");
+        looks(&mut s, 60, false);
+        let rests = looks(&mut s, 300, false);
+        assert!(rests <= 6, "{rests} looks in five minutes in which nobody touched it");
+        looks(&mut s, 10, false);
+        assert_eq!(looks(&mut s, 1, true), 1, "somebody is back");
     }
 }
