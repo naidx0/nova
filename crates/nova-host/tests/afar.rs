@@ -896,7 +896,7 @@ async fn a_stop_that_comes_twice_leaves_the_words_after_it() {
 /// The plan as this window has it now.
 fn plan(seat: &Seat) -> Option<plans::Plan> {
     let all = seat.heard.iter().filter_map(|it| if let Down::Rows { rows, .. } = it { Some(rows) } else { None });
-    all.flatten().filter_map(|it| if let Row::Plan(it) = it { Some(it.clone()) } else { None }).last()
+    all.flatten().filter_map(|it| if let Row::Plan(it) = it { Some(it.clone()) } else { None }).next_back()
 }
 
 /// What a step changed in a copy there nobody would bring here, so it gets none, and that is said when the plan is written.
@@ -919,7 +919,7 @@ async fn a_step_elsewhere_has_no_copy_of_its_own() {
     until(&mut near, "the plan", |s| plan(s).is_some()).await;
     until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
     near.does(Act::Plan(plan(&near).unwrap().start())).await;
-    helper(&mut far, it.boss, "say Made it").await;
+    helper(&mut far, it.boss, "Say Made it").await;
     until(&mut near, "it is done", |s| plan(s).unwrap().steps[1].state == plans::State::Done).await;
     let now = plan(&near).unwrap();
     assert!(now.steps[0].at_work() && !now.steps[1].copy, "{now:?}");
@@ -1027,6 +1027,29 @@ async fn two_computers_of_one_name_have_a_number_also_for_an_agent() {
     asks(&mut near, it.boss, &tool("start", what)).await;
     until(&mut near, "which one", |s| answers(s).contains("Several computers are called that")).await;
     assert_eq!(helpers(&near, it.boss).len(), 1);
+}
+
+/// Nova is set up anew there, so another one answers on the same way. It has the name that the old one had, without a number.
+#[tokio::test]
+async fn one_that_is_set_up_anew_keeps_its_name() {
+    let (mut it, mut near, far) = Two::new().await;
+    near.open(it.boss);
+    let empty = it.copies(1);
+    asks(&mut near, it.boss, &starts("Old", "say One")).await;
+    until(&mut near, "the first", |s| came(s, it.boss).len() == 1).await;
+    drop(far);
+    it.ends(1);
+    for one in std::fs::read_dir(empty.path()).unwrap() {
+        let one = one.unwrap();
+        if one.file_name().to_string_lossy().starts_with("nova.db") {
+            std::fs::remove_file(one.path()).unwrap();
+        }
+    }
+    it.goes_back(1, &empty);
+    it.starts(1);
+    asks(&mut near, it.boss, &tool("find", json!({"words": "computers"}))).await;
+    until(&mut near, "it is there", |s| answers(s).contains("| awake |")).await;
+    assert!(answers(&near).contains("\nDesk | awake |"), "{}", answers(&near));
 }
 
 /// That computer goes back to a copy from before the helper. What stands here is all that is left of it, and it stays.
@@ -1279,9 +1302,138 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
         // What is called cut off had not said its end. One that had is called done.
         assert!(!cut || !says_its_end(n, &answers(&other)), "{}", answers(&other));
     }
+    let told = it.told(1);
     for n in 0..ALL {
+        assert_eq!(told.matches(&format!("Begins {n} /")).count(), 1, "helper {n} was told its words once: {told}");
         let row = here.iter().find(|it| it.name == format!("Helper {n}")).unwrap();
         let is = if row.mark == Mark::Stopped { [0, 1] } else { [1, 0] };
         assert_eq!(ends(&near, n), is, "what came of helper {n} came once: {:?}", came(&near, it.boss));
+    }
+}
+
+/// The person does it, and once more when that computer was just away.
+async fn does_at_last(seat: &mut Seat, act: Act) {
+    let tries = async {
+        loop {
+            match seat.act(act.clone()).await {
+                Outcome::Ok => return,
+                Outcome::No(why) if why.words.contains("is away") => {
+                    tokio::time::sleep(Duration::from_millis(30)).await
+                }
+                Outcome::No(why) => panic!("{act:?}: {}", why.words),
+            }
+        }
+    };
+    timeout(LONG_ENOUGH, tries).await.expect("the line is up again and again");
+}
+
+/// Stops, words after them, answers and narrower rights while the line breaks again and again, and the engine that wants them
+/// ends in the middle. Each is done there once, and each agent is told each of its words once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_storm_does_each_stop_word_answer_and_right_once() {
+    const EACH: usize = 3;
+    let (mut it, mut near, far) = Two::new().await;
+    drop(far);
+    near.does(Act::RightsHere { thing: it.boss, rights: Some(Rights::Asks) }).await;
+    let kinds: [(&str, fn(usize) -> String); 3] = [
+        ("Stops", |n| format!("say Begins Stops {n}\nwait")),
+        ("Asks", |n| format!("ask rm old\nsay Allowed Asks {n}")),
+        ("Rests", |n| format!("say Begins Rests {n}")),
+    ];
+    let all = || kinds.iter().flat_map(|(kind, words)| (0..EACH).map(move |n| (format!("{kind} {n}"), words(n))));
+    asks(&mut near, it.boss, &all().map(|(name, words)| starts(&name, &words)).collect::<Vec<_>>().join("\n")).await;
+    let mut ids = std::collections::BTreeMap::new();
+    for (name, _) in all() {
+        let id = helper(&mut near, it.boss, &name).await.id;
+        until_row(&mut near, id, "as far as it comes by itself", |it| match name.split(' ').next().unwrap() {
+            "Stops" => it.busy() && it.line == "Writing the answer",
+            "Asks" => it.mark == Mark::Asks,
+            _ => !it.busy() && it.line.starts_with("Begins"),
+        })
+        .await;
+        ids.insert(name, id);
+    }
+    let mut questions = vec![];
+    for n in 0..EACH {
+        let id = ids[&format!("Asks {n}")];
+        near.open(id);
+        until(&mut near, "the question", |s| question(s, id).is_some()).await;
+        questions.push(question(&near, id).unwrap());
+    }
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy() || it.line.starts_with("Waits for")).await;
+    let breaks = {
+        let wire = it.wire.clone();
+        tokio::spawn(async move {
+            for n in 0..60_u64 {
+                // The moments grow, so that a slow computer gets through in the end.
+                tokio::time::sleep(Duration::from_millis(17 + n * 37 % 90 + n * 3)).await;
+                if n % 7 == 3 {
+                    wire.cut();
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    wire.mend();
+                } else {
+                    wire.hiccup();
+                }
+            }
+        })
+    };
+    let says = |kind: &str, words: &str| {
+        let one = |n| {
+            let name = format!("{kind} {n}");
+            tool("say", json!({"to": ids[&name].0, "words": format!("say {words} {name}")}))
+        };
+        (0..EACH).map(one).collect::<Vec<_>>().join("\n")
+    };
+    near.open(it.boss);
+    let told = |s: &Seat, n: usize| answers(s).matches("Told ").count() == n;
+    asks(&mut near, it.boss, &says("Rests", "Later")).await;
+    for n in 0..EACH {
+        does_at_last(&mut near, Act::Stop { thing: ids[&format!("Stops {n}")] }).await;
+        does_at_last(&mut near, Act::Answer { ask: questions[n], answer: Answer::Allow }).await;
+    }
+    asks(&mut near, it.boss, &says("Stops", "Later")).await;
+    // All that is still to be done there is kept.
+    until(&mut near, "both are on their way", |s| told(s, 2 * EACH)).await;
+    drop(near);
+    it.ends(0);
+    it.starts(0);
+    let mut near = it.seat(0).await;
+    for name in ids.keys().filter(|it| !it.starts_with("Asks")) {
+        until_row(&mut near, ids[name], "the later words", |it| !it.busy() && it.line == format!("Later {name}")).await;
+    }
+    does_at_last(&mut near, Act::RightsHere { thing: it.boss, rights: Some(Rights::Reads) }).await;
+    asks(&mut near, it.boss, &says("Rests", "Last")).await;
+    breaks.await.unwrap();
+    let end = |name: &str| {
+        let word = match name.split(' ').next().unwrap() {
+            "Stops" => "Later",
+            "Asks" => "Allowed",
+            _ => "Last",
+        };
+        format!("{word} {name}")
+    };
+    let mut far = it.seat(1).await;
+    for seat in [&mut near, &mut far] {
+        for (name, id) in &ids {
+            let row = until_row(seat, *id, "its end", |it| !it.busy() && it.line == end(name)).await;
+            assert_ne!(row.mark, Mark::Stopped, "{name}");
+        }
+    }
+    let told = it.told(1);
+    for (name, _) in all() {
+        let words: &[&str] = match name.split(' ').next().unwrap() {
+            "Stops" => &["Begins", "Later"],
+            "Asks" => &["Allowed"],
+            _ => &["Begins", "Later", "Last"],
+        };
+        for word in words {
+            let words = format!("say {word} {name}");
+            assert_eq!(told.matches(&words).count(), 1, "\"{words}\" was told once: {told}");
+        }
+    }
+    // The rights were there before the words that came after them.
+    let at = |words: &str| told.find(words).unwrap_or_else(|| panic!("{words} is not in {told}"));
+    for n in 0..EACH {
+        assert!(at("rights Reads") < at(&format!("say Last Rests {n}")));
     }
 }
