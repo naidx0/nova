@@ -69,7 +69,7 @@ impl Invitation {
 }
 
 /// What became of the last code that was made here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Invited {
     /// Somebody can still use it, or is just being let in.
     Open,
@@ -315,20 +315,17 @@ impl Access {
         Ok(Invitation { link, digits })
     }
 
-    pub fn invited(&self) -> io::Result<Invited> {
+    /// What became of the last code, and which one that was: a newer one takes the place of the one before.
+    pub fn invited(&self) -> io::Result<(u64, Invited)> {
         let book = locked(&self.book)?;
-        Ok(match (&book.offer, book.used) {
+        let became = match (&book.offer, book.used) {
             (_, Some(id)) => Invited::Used(id),
             _ if book.saving.is_some() => Invited::Open,
-            (Some(it), _) if it.valid(it.verifier.id) => {
-                if it.left > 0 {
-                    Invited::Open
-                } else {
-                    Invited::Spent
-                }
-            }
+            (Some(it), _) if it.valid(it.verifier.id) && it.left > 0 => Invited::Open,
+            (Some(it), _) if it.valid(it.verifier.id) => Invited::Spent,
             _ => Invited::Gone,
-        })
+        };
+        Ok((book.requested, became))
     }
 
     pub fn cancel(&self) -> io::Result<u64> {

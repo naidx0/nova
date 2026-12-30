@@ -91,7 +91,9 @@ fn the_terminal_hears_what_became_of_its_code() {
         let (well, said) = code.ends();
         assert!(well && said.contains("Connected."), "the {time} time: {said}");
     }
-    let code = Pair::new(&here);
+    let (first, code) = (Pair::new(&here), Pair::new(&here));
+    let (well, said) = first.ends();
+    assert!(!well && said.contains("not good any more"), "a newer code takes its place: {said}");
     let wrong = if code.digits == "000000" { "111111" } else { "000000" };
     for _ in 0..3 {
         assert!(uses(&other, &code, wrong).contains("\"no\""));

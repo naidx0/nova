@@ -110,7 +110,7 @@ impl Device {
     pub fn devices(&self) -> io::Result<Vec<Peer>> {
         self.access.peers()
     }
-    pub fn invited(&self) -> io::Result<Invited> {
+    pub fn invited(&self) -> io::Result<(u64, Invited)> {
         self.access.invited()
     }
     pub fn guests(&self) -> io::Result<Vec<(EndpointId, ThingId)>> {

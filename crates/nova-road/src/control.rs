@@ -22,7 +22,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy, sink, split},
     sync::{OnceCell, mpsc},
     task::{JoinHandle, JoinSet},
-    time::timeout,
+    time::{Instant, sleep, timeout},
 };
 use zeroize::Zeroizing;
 
@@ -30,6 +30,11 @@ const LIMIT: usize = 4096;
 const WAIT: Duration = Duration::from_secs(10);
 /// The engine itself is quick, but its key store can wait for a password in a window of the system.
 const OPENS: Duration = Duration::from_secs(45);
+
+/// How often somebody who waits for it is told what became of a code.
+const LOOKS: Duration = Duration::from_millis(300);
+/// The last try can be right and just be under way.
+const LAST: Duration = Duration::from_secs(5);
 
 /// What the window says of a key that an older Nova left in the keychain.
 pub const CLOSED: &str = "An older Nova kept the key of this Mac in the keychain, so your other computers cannot reach it now. Press Add a device and let the system open it once. If you say no, all of them have to be paired again.";
@@ -44,7 +49,6 @@ enum Ask {
     Connect(EndpointId),
     InviteThread(ThingId),
     Guests,
-    Invited,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -58,7 +62,6 @@ enum Answer {
     Guests(Vec<(EndpointId, ThingId)>),
     /// Its key lies where only the person can open it.
     Closed,
-    Invited(Invited),
 }
 
 async fn send(stream: &mut dyn Stream, message: impl Serialize) -> io::Result<()> {
@@ -125,10 +128,21 @@ impl Control {
         Ok(Invitation { link, digits })
     }
 
-    /// What became of the last code. Whoever shows one asks this, as the computer that used it may be known already.
-    pub async fn invited(&self) -> io::Result<Invited> {
-        let (Answer::Invited(it), _) = self.ask(Ask::Invited).await? else { return Err(refused(())) };
-        Ok(it)
+    /// The same as [`Self::invite`], and later what became of it. The computer that uses it may be known already, so nobody can
+    /// see that in the list.
+    pub async fn invite_and_hear(&self) -> io::Result<(Invitation, impl Future<Output = Invited>)> {
+        let (Answer::Invitation(link, digits), mut pipe) = self.ask(Ask::Invite).await? else {
+            return Err(refused(()));
+        };
+        let hears = async move {
+            match read(&mut *pipe).await {
+                Ok(Answer::Paired(id)) => Invited::Used(id),
+                Ok(Answer::Refused) => Invited::Spent,
+                // Also when the engine is gone, or is an older one that says nothing more here.
+                _ => Invited::Gone,
+            }
+        };
+        Ok((Invitation { link, digits }, hears))
     }
 
     pub async fn cancel(&self) -> io::Result<()> {
@@ -359,8 +373,6 @@ impl Service {
                 .await?;
                 Answer::Invitation(offer.link, offer.digits)
             }
-            Ask::Invited if !self.known()? => Answer::Invited(Invited::Gone),
-            Ask::Invited => Answer::Invited(self.get().await?.invited()?),
             Ask::List if !self.known()? => Answer::List(vec![]),
             Ask::List => Answer::List(self.get().await?.devices()?),
             Ask::Guests if !self.known()? => Answer::Guests(vec![]),
@@ -382,15 +394,44 @@ impl Service {
         Ok((answer, None))
     }
 
+    /// What became of the last code, in words that every version of this line knows.
+    async fn became(&self) -> io::Result<Answer> {
+        let device = self.get().await?;
+        let (mine, _) = device.invited()?;
+        let mut spent = None;
+        loop {
+            let (last, became) = device.invited()?;
+            match became {
+                _ if last != mine => return Ok(Answer::Done),
+                Invited::Used(id) => return Ok(Answer::Paired(id)),
+                Invited::Gone => return Ok(Answer::Done),
+                Invited::Spent if spent.get_or_insert_with(Instant::now).elapsed() >= LAST => {
+                    return Ok(Answer::Refused);
+                }
+                Invited::Spent | Invited::Open => sleep(LOOKS).await,
+            }
+        }
+    }
+
     async fn serve(&self, mut local: Box<dyn Stream>) -> io::Result<()> {
         let ask = timeout(WAIT, read(&mut *local)).await.map_err(gone)??;
+        let invites = matches!(ask, Ask::Invite);
         let (reply, remote) = match self.answer(ask).await {
             Ok(ok) => ok,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => (Answer::Refused, None),
             Err(e) if e.to_string() == nova_keys::OLDER => (Answer::Closed, None),
             Err(_) => (Answer::Unavailable, None),
         };
+        let invites = invites && matches!(reply, Answer::Invitation(..));
         timeout(WAIT, send(&mut *local, reply)).await.map_err(gone)??;
+        if invites {
+            // A window closes this line at once, and then nobody waits for more.
+            let became = tokio::select! {
+                it = self.became() => it?,
+                _ = local.read_u8() => return Ok(()),
+            };
+            timeout(WAIT, send(&mut *local, became)).await.map_err(gone)??;
+        }
         if let Some(remote) = remote {
             forward(local, remote).await?;
         }

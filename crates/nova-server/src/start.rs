@@ -95,7 +95,7 @@ pub fn start(nova: &Nova, in_file: bool) -> Said<ExitCode> {
 
 /// The programs that serve from this place, also one that is just beginning and does not answer yet.
 fn serve(nova: &Nova) -> Vec<Pid> {
-    let Ok(root) = nova.home.places.root.canonicalize() else { return vec![] };
+    let Ok(root) = nova_model::files::real(&nova.home.places.root) else { return vec![] };
     let its = |at: &Path| {
         let words = fs::read(at.join("cmdline")).unwrap_or_default();
         words.split(|it| *it == 0).nth(1) == Some(b"serve")
