@@ -691,15 +691,18 @@ impl Brain {
         let at_work = learns::AtWork { spaces: &self.spaces, agents: &self.agents, now, names: OnceCell::new() };
         let mut answered = HashSet::new();
         for mut message in all {
+            if message.as_ref().part {
+                let had = w
+                    .prepare_cached("SELECT text FROM entries WHERE feed = ? AND ext = ?")?
+                    .query_row([feed, &message.as_ref().ext], |r| r.get::<_, String>(0))
+                    .optional()?;
+                if let Some(had) = had {
+                    let all = lines(&had, &message.as_ref().text);
+                    message.to_mut().text = all;
+                }
+            }
             let it = message.as_ref();
-            let had = || {
-                w.prepare_cached("SELECT text FROM entries WHERE feed = ? AND ext = ?")?
-                    .query_row([feed, &it.ext], |r| r.get::<_, String>(0))
-                    .optional()
-            };
-            let had = if it.part { had()? } else { None };
-            let text = had.map_or(Cow::Borrowed(&*it.text), |had| Cow::Owned(lines(&had, &it.text)));
-            let text = cut(&text, LONG);
+            let text = cut(&it.text, LONG);
             let who = person(&w, &it.handle, &it.name)?;
             let find = |way: &str, by: &str| {
                 w.prepare_cached(&format!("SELECT id, stand, at, ?3 NOT IN ('', title) FROM talks WHERE {way}"))?
