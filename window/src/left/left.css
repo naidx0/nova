@@ -83,11 +83,12 @@
 /* How it stands, in the room before the words and in the middle of all lines. With three that is the line of the title. */
 .stands { position: absolute; left: 7px; top: calc(50% - 7px); width: 14px; height: 14px; color: var(--words2); }
 .stands .ico { width: 14px; height: 14px; }
+/* Each line of the list `holds`, so this is for all, and what follows has its own colour. */
+.holds .stands { color: var(--step); }
+.holds .stands .glyph { color: inherit; }
 .asks .stands { color: var(--ask); }
 .ready .stands { color: var(--good); }
 .wrong .stands { color: var(--stopped); }
-.holds .stands { color: var(--step); }
-.holds .stands .glyph { color: inherit; }
 /* At rest it has a small plain dot, or the place of the sign looks as if something were missing. */
 .stands .idle { width: 7px; height: 7px; margin: 3.5px; color: var(--at-rest); }
 .comes-for { flex: none; font: var(--row-state); }
