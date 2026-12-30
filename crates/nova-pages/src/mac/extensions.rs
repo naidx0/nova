@@ -2,10 +2,11 @@
 //! an agent never meets one, nor what one writes into a page.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::ptr::{NonNull, null_mut};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
@@ -13,18 +14,22 @@ use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::NSPopoverDidCloseNotification;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSArray, NSError, NSNotification, NSNotificationCenter, NSRectEdge, NSSet, NSString, NSURL};
+use objc2_foundation::{
+    NSArray, NSError, NSNotification, NSNotificationCenter, NSRectEdge, NSSet, NSString, NSTimer, NSURL,
+};
 use objc2_web_kit::*;
 
 use super::both::Page;
 use super::view::Ear;
-use super::{Inner, Pages, Up, named};
+use super::{Inner, Pages, Up, later, named};
 use crate::extension::covers;
 use crate::{News, PageId, Profile, site_of};
 
 /// What the pages of extensions call themselves, for many ask which browser this is. Sites never hear it.
 const CHROME: &str = "Chrome/143.0.0.0 Safari/537.36";
 pub const SCHEME: &str = "webkit-extension";
+/// So long at most a page waits for the worker of an extension. One that never comes costs nobody the page.
+const WAKES: Duration = Duration::from_secs(3);
 
 pub type Tab = ProtocolObject<dyn WKWebExtensionTab>;
 pub type Window = ProtocolObject<dyn WKWebExtensionWindow>;
@@ -70,6 +75,8 @@ pub(super) struct Extensions {
     on: RefCell<HashMap<String, Option<Retained<WKWebExtensionContext>>>>,
     /// Where each of them is off: the owners of sites (`site_of`), by its key.
     off: RefCell<HashMap<String, Vec<String>>>,
+    /// Those whose worker begins. Until it listens nobody answers what the extension asks out of a page, and it asks once.
+    wakes: RefCell<HashSet<String>>,
     /// Pages that were to load before all were read. They would be without them.
     waits: RefCell<Vec<(Weak<Page>, String)>>,
     /// The page that the person had last.
@@ -88,7 +95,10 @@ impl Pages {
                 .iter()
                 .filter(|_| !stays)
                 .for_each(|it| _ = unsafe { them.controller.unloadExtensionContext_error(it) });
-            stays
+            stays || {
+                them.wakes.borrow_mut().remove(key);
+                false
+            }
         });
         let failed = Rc::new(failed);
         for (key, folder) in all.iter().filter(|(key, _)| !them.on.borrow().contains_key(key)).collect::<Vec<_>>() {
@@ -259,9 +269,7 @@ impl Page {
     /// True when it has to wait for the extensions. It loads when they are there.
     pub fn waits_for_extensions(self: &Rc<Self>, address: &str) -> bool {
         let Some(inner) = self.up.upgrade().filter(|_| self.extended()) else { return false };
-        let Some(them) = inner.extended().filter(|them| them.on.borrow().values().any(Option::is_none)) else {
-            return false;
-        };
+        let Some(them) = inner.extended().filter(|them| !them.all_there()) else { return false };
         them.waits.borrow_mut().push((Rc::downgrade(self), address.into()));
         true
     }
@@ -291,6 +299,7 @@ impl Extensions {
                 windows,
                 on: RefCell::default(),
                 off: RefCell::default(),
+                wakes: RefCell::default(),
                 waits: RefCell::default(),
                 front: Cell::new(None),
             })
@@ -298,7 +307,7 @@ impl Extensions {
     }
 
     /// False when it does not start.
-    fn read(&self, key: &str, it: Option<&WKWebExtension>) -> bool {
+    fn read(self: &Rc<Self>, key: &str, it: Option<&WKWebExtension>) -> bool {
         // It may have been switched off meanwhile.
         if !self.on.borrow().contains_key(key) {
             return true;
@@ -306,14 +315,43 @@ impl Extensions {
         let context = it.and_then(|it| self.begins(key, it));
         let starts = context.is_some();
         match context {
-            Some(context) => _ = self.on.borrow_mut().insert(key.into(), Some(context)),
+            Some(context) => {
+                self.on.borrow_mut().insert(key.into(), Some(context.clone()));
+                self.wakes(key, &context);
+            }
             None => _ = self.on.borrow_mut().remove(key),
         }
-        if self.on.borrow().values().all(Option::is_some) {
+        self.lets_go();
+        starts
+    }
+
+    fn all_there(&self) -> bool {
+        self.wakes.borrow().is_empty() && self.on.borrow().values().all(Option::is_some)
+    }
+
+    /// The pages that waited load, once nothing is left to wait for.
+    fn lets_go(&self) {
+        if self.all_there() {
             let waits = self.waits.take().into_iter().filter_map(|(page, address)| Some((page.upgrade()?, address)));
             waits.for_each(|(page, address)| page.go(&address));
         }
-        starts
+    }
+
+    /// Its worker begins now, and not with the first page that asks it. One that has none says so at once.
+    fn wakes(self: &Rc<Self>, key: &str, context: &WKWebExtensionContext) {
+        self.wakes.borrow_mut().insert(key.into());
+        let (them, key) = (Rc::downgrade(self), key.to_owned());
+        let there = Rc::new(move || {
+            if let Some(them) = them.upgrade()
+                && them.wakes.borrow_mut().remove(&key)
+            {
+                them.lets_go();
+            }
+        });
+        let late = Rc::clone(&there);
+        later(WAKES, &RcBlock::new(move |_: NonNull<NSTimer>| late()));
+        // SAFETY: a live object on the main thread, which is where it answers.
+        unsafe { context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(move |_: *mut NSError| there())) };
     }
 
     /// It gets what its manifest asks for, which the person was told, and nothing that it asks for later.
