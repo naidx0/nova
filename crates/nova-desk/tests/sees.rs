@@ -7946,9 +7946,65 @@ fn helpers_on_a_computer_that_is_away_stay_as_they_were_last_seen() {
     w.away(1);
     let all = says(&w);
     assert!(
-        all.len() == 2 && all.iter().all(|it| it.1.as_ref().is_some_and(|it| it.0 == "PC 1 is away" && it.1 > 0)),
+        all.len() == 2
+            && all.iter().all(|it| it.1.as_ref().is_some_and(|it| it.says() == "Desktop 2 is away" && it.seen > 0)),
         "{all:?}"
     );
+}
+
+/// Every place has the same words for a computer that is away: who, since when, and what that means for what one sends.
+#[test]
+fn a_computer_that_is_away_is_told_in_one_sentence() {
+    let (mut w, t) = two(false);
+    assert_eq!(w.app.desk.absent_from(t), None);
+    w.app.desk.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
+    let it = w.app.desk.absent_from(t).unwrap();
+    assert_eq!(Some(&it), w.app.desk.absent_at(&road(1)).as_ref());
+    assert_eq!((&*it.nick, it.seen), ("Desktop 2", w.app.desk.computer_at(&road(1)).unwrap().seen));
+    assert_eq!(it.tells(0), "Desktop 2 is away. What you send waits here until it is back");
+    assert_eq!(
+        it.tells(5 * 60_000),
+        "Desktop 2 is away, last seen 5 min ago. What you send waits here until it is back"
+    );
+    // One that answers and lets nobody in has said why.
+    w.app.desk.hear(&road(1), Down::Bye { words: "It is not open to you.".into() });
+    assert_eq!(w.app.desk.absent_from(t).unwrap().tells(0), "Desktop 2 is away. It is not open to you");
+}
+
+/// Who only reads in a room of somebody else sends nothing, so nothing of theirs waits.
+#[test]
+fn who_only_reads_in_a_room_is_not_told_that_something_waits() {
+    let (mut w, t) = guest();
+    w.app.desk.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
+    let it = w.app.desk.absent_from(t).unwrap();
+    assert!(!it.waits && it.tells(0) == format!("{} is away", it.nick), "{it:?}");
+}
+
+/// And who writes there is.
+#[test]
+fn who_writes_in_a_room_is_told_that_it_waits() {
+    use nova_model::rooms::{Guest, May, Person, Room, See};
+    let who = |n: u128, name: &str| Person { id: PersonId(uuid::Uuid::from_u128(n)), name: name.into() };
+    for (may, waits) in [(May::Read, false), (May::Write, true), (May::Ask, true)] {
+        let (mut w, t) = guest();
+        let guests = vec![Guest { workspace: false, who: who(2, "Guest"), may, see: See::All, came: 1 }];
+        let (id, owner, me) = (RoomId::of(t), who(1, "Owner"), Some(guests[0].who.id));
+        let room = Room { id, rev: 0, thing: t, owner, guests, shared: vec![], agents: None, open: vec![], me };
+        w.all[1].write(vec![nova_model::Row::Room(room)], vec![]);
+        w.rest();
+        w.app.desk.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
+        assert_eq!(w.app.desk.absent_from(t).unwrap().waits, waits, "{may:?}");
+    }
+}
+
+/// One sits at this computer, so of it only the engine can be gone.
+#[test]
+fn the_computer_one_sits_at_is_never_away() {
+    let mut d = Desk::open([], 1_750_000_000_000, [1; 16]);
+    d.link(HERE);
+    d.hear(HERE, Down::Bye { words: nova_model::AWAY.into() });
+    let it = d.absent_at(HERE).unwrap();
+    assert!(it.engine && it.says() == words::ENGINE_AWAY, "{it:?}");
 }
 
 /// The list stands there until the person goes to one, and from then on only they change that. What is typed for one waits

@@ -12,6 +12,9 @@ export const says = {
     seen: ms => ms < MINUTE ? "Away" : "Away, last seen " + short(ms) + " ago",
 }
 
+/** The whole sentence of a computer that is away, for who has the page read aloud. */
+export const gone = (name, ms, means) => `${name} is away${ms < MINUTE ? "" : ", last seen " + short(ms) + " ago"}${means && ". " + means}`
+
 const step = ms => ms < HOUR ? MINUTE : ms < 2 * DAY ? HOUR : DAY
 
 /** So long none of these words changes. */
