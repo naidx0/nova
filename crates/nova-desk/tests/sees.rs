@@ -12954,6 +12954,14 @@ fn what_is_out_here_has_no_card_here_whatever_another_computer_says() {
     assert_eq!((told, w.claude()), (1, (2, false, vec![false, false])));
 }
 
+/// The agent's own program may still ask, so only Nova can say this of itself.
+#[test]
+fn bypass_says_who_asks_nothing() {
+    let all = nova_desk::settings::ways(Some(Rights::Reads)).map(|it| (it.rights, it.about)).collect::<Vec<_>>();
+    assert!(all.contains(&(Rights::All, "Nova asks nothing")), "{all:?}");
+    assert!(!all.iter().any(|it| it.1.starts_with("Nothing is asked")));
+}
+
 /// Devin stood there twice, "Install" and "Also set up", and nothing said that the second was on another computer.
 #[test]
 fn what_is_only_on_another_computer_is_said_with_the_name_of_that() {
