@@ -578,6 +578,7 @@
 .dock-in { position: relative; max-width: var(--measure); margin: 0 auto; pointer-events: auto; }
 /* A new tab hangs from its heading, so what comes below the box moves nothing. The head of the pane is 44. */
 .fresh .dock { --measure: 592px; --over: max(12px, 50% - var(--new-over, 230px)); top: 0; padding-top: 0; padding-bottom: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-padding: calc(var(--covers, 100px) + 28px) 0 28px; pointer-events: auto; }
+@container pane (max-width: 640px) { .fresh .dock { --over: max(48px, 50% - var(--new-over, 230px)); } }
 .fresh .dock::before { content: ""; position: static; display: block; height: var(--over); background: none; }
 /* It goes as far as the box needs to come to the upper edge, where it stays. */
 .fresh .dock-in { min-height: calc(100% - var(--over) + var(--further, 0px)); }
@@ -588,7 +589,8 @@
 /* Where nobody can answer yet there is no box, and no list to go under it. */
 .fresh .dock-in.no-agent::before { display: none; }
 .fresh .dock::after { bottom: 0; height: 28px; margin-top: -28px; background: linear-gradient(to bottom, transparent, var(--page)); }
-.now-ready { min-height: 32px; color: var(--words); }
+/* In a narrow pane many names take two lines. They grow upwards, so the box stays where it is when one of them goes. */
+.now-ready { display: flex; flex-direction: column; justify-content: flex-end; height: 32px; color: var(--words); }
 /* What was known all along stands there at once. Only what comes later fades in. */
 .now-ready > span { display: block; transition: opacity var(--changes) var(--lands); }
 .now-ready > .comes { opacity: 0; }
