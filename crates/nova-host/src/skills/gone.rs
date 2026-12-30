@@ -147,8 +147,8 @@ fn may_move(_: &Path, whole: &Path, _: bool) -> bool {
 
 /// Of these folders the links in `.claude/skills` that lead into this one, also through each other.
 fn links_into(bases: &[PathBuf], whole: &Path) -> Vec<Link> {
-    let Ok(real) = fs::canonicalize(whole) else { return vec![] };
-    let leads = |it: &Path| fs::canonicalize(it).is_ok_and(|to| to.starts_with(&real));
+    let Ok(real) = files::real(whole) else { return vec![] };
+    let leads = |it: &Path| files::real(it).is_ok_and(|to| to.starts_with(&real));
     let mut all = vec![];
     for base in bases {
         let native = base.join(".claude/skills");
