@@ -346,8 +346,9 @@ impl Logs {
         }
         // Of each session when it said something, and how much that is with all before it.
         let mut said: BTreeMap<(String, String), Vec<(Ms, u64)>> = BTreeMap::new();
+        // The index is for one talk. For all of them it takes longer than to go through the answers.
         let mut all = self.0.prepare_cached(
-            "SELECT agent, session, answers.at, tokens FROM answers JOIN talks ON talks.id = talk
+            "SELECT agent, session, answers.at, tokens FROM answers NOT INDEXED JOIN talks ON talks.id = talk
              WHERE NOT nova AND maybe AND answers.at < ? ORDER BY answers.at",
         )?;
         let mut all = all.query([named])?;
