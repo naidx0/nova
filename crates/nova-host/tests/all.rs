@@ -5,6 +5,7 @@ mod house;
 
 mod accounts;
 mod afar;
+mod alive;
 mod always;
 mod answers;
 mod asks;
