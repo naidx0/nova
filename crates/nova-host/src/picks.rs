@@ -119,14 +119,15 @@ impl Host {
         for agent in self.agents.iter().filter(|it| whose.is_empty() || whose.iter().any(|name| name == it.name())) {
             let (name, label) = (agent.name(), plain(&agent.label()));
             let last = lock(&self.lately).get(name).map(|it| {
-                let there = it.info.as_ref().is_none_or(|it| it.version.is_some());
-                (there, it.signed_in)
+                let info = it.info.as_ref();
+                (info.is_none_or(|it| it.version.is_some()), info.is_some_and(|it| it.waits), it.signed_in)
             });
             let head = format!("{name} ({label})");
             let no = match last {
                 None => Some("it has not answered yet"),
-                Some((false, _)) => Some("not on this computer"),
-                Some((_, Some(false))) => Some("signed out"),
+                Some((_, true, _)) => Some("the person has not added it"),
+                Some((false, ..)) => Some("not on this computer"),
+                Some((.., Some(false))) => Some("signed out"),
                 Some(_) => None,
             };
             if let Some(no) = no {
@@ -165,8 +166,6 @@ impl Host {
             let mut line: Vec<_> = all
                 .iter()
                 .take(most)
-                .collect::<Vec<_>>()
-                .into_iter()
                 .map(|it| {
                     let price = prices(name, it.is.as_ref().unwrap_or(&it.id)).map(|it| it.million());
                     let price = price.filter(|(read, wrote)| *read > 0.0 && *wrote > 0.0);

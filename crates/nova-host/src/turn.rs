@@ -3097,16 +3097,14 @@ impl Worker {
         }
     }
 
-    /// While a switch waited somebody else was chosen once more. The last choice counts.
+    /// Somebody is to take over, and which one the row says: a later choice can be there before the order of an earlier one.
     fn switched_again(&mut self, t: &mut Running) {
-        let Some((was, false)) = t.now else { return };
-        if self.priority(was).is_some() {
+        if t.now.is_some_and(|(now, there)| there || self.priority(now).is_some()) {
             return;
         }
-        let same = |item: &Item| item.id == was.id && takes_over(item);
         let all = self.host.write(Keep::Soon, |w| w.unfinished(self.thing)).unwrap_or_default();
-        if let Some(attempt) = all.iter().find(|it| same(it)).map(Attempt::of) {
-            t.steers.retain(|it| it.id != was.id);
+        if let Some(attempt) = all.iter().find(|it| takes_over(it)).map(Attempt::of) {
+            t.steers.retain(|it| it.id != attempt.id);
             (self.first, t.now) = (Some(attempt), Some((attempt, false)));
         }
     }

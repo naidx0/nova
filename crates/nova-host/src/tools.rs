@@ -2205,7 +2205,9 @@ impl Host {
             let said = sending(item, text, hops <= HOPS && !circle && (wait || errand));
             did_say(w, &me, if wait { What::Asked } else { What::Told }, Some(to.id), &to.name, said, None)?;
             if hops > HOPS {
-                return Ok(((too_often(w, &me, &to, item, text)?, None), vec![]));
+                // Its words do not go, and its new model stands.
+                let orders = if model.is_some() { orders } else { vec![] };
+                return Ok(((too_often(w, &me, &to, item, text)?, None), orders));
             }
             // Behind a switch at once they go into what the new one goes on with.
             let how = if when == Hurry::Now || model.is_some() { How::Now } else { How::Next };
