@@ -8,10 +8,7 @@ use nova_host::{Limits, Options, Within};
 use nova_model::*;
 use serde_json::json;
 use std::time::Duration;
-use tokio::{
-    sync::oneshot,
-    time::{Instant, sleep},
-};
+use tokio::{sync::oneshot, time::sleep};
 
 /// More than a window may be behind, while another thread's agent never stops talking.
 #[tokio::test(flavor = "multi_thread")]
