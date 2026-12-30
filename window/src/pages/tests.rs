@@ -47,11 +47,21 @@ pub fn page(s: &mut Screen) -> ThingId {
     thing
 }
 
+/// The engine gives each page a number of its own. The one that is spoken of here has `ID`, and whoever had it before gets
+/// another: what the page says would go to one of the two by chance.
+fn is_numbered(s: &mut Screen, thing: ThingId) -> &mut Page {
+    let open = &mut web(&mut s.window.nova).open;
+    let free = (100..).map(PageId).find(|id| open.values().all(|it| it.id != Some(*id)));
+    open.iter_mut().filter(|(at, it)| **at != thing && it.id == Some(ID)).for_each(|(_, it)| it.id = free);
+    let page = open.get_mut(&thing).expect("the window keeps it");
+    page.id = Some(ID);
+    page
+}
+
 /// It is one that loads, as far as the window knows.
 pub fn awake(s: &mut Screen, thing: ThingId) {
     s.run(48.0);
-    let page = web(&mut s.window.nova).open.get_mut(&thing).expect("the window keeps it");
-    (page.id, page.mine) = (Some(ID), true);
+    is_numbered(s, thing).mine = true;
     s.run(32.0);
 }
 
@@ -248,7 +258,7 @@ fn did(s: &Screen, kind: &str) -> Vec<(ThingId, String)> {
 
 /// The engine says this of the page of this thing.
 pub fn hears(s: &mut Screen, thing: ThingId, news: News) {
-    web(&mut s.window.nova).open.get_mut(&thing).unwrap().id = Some(ID);
+    is_numbered(s, thing);
     says(s, news);
 }
 
@@ -1109,7 +1119,7 @@ fn native_side(s: &mut Screen, profile: Profile) -> (ThingId, ThingId) {
     let kind = Kind::Page { url: "https://example.test/beside".into(), profile };
     let thing = s.window.nova.act(|d| d.start_beside(talk, kind, "Beside"));
     s.run(400.0);
-    web(&mut s.window.nova).open.get_mut(&thing).unwrap().id = Some(ID);
+    is_numbered(s, thing);
     let node = s.one(".page-lies");
     s.window.ui.native_slot_or_embed(node, || Box::new(Lies));
     s.press(".talk .field");
