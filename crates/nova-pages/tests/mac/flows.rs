@@ -1198,6 +1198,9 @@ fn words_are_found_counted_and_gone_through() {
     w.until("it is in sight", || w.js(&room, "scrollY > 500") == "true");
     w.pages.find(page, "whale");
     w.hears(page, &News::Found { at: 0, of: 0 });
+    w.js(&room, "document.body.insertAdjacentHTML('beforeend', '<p>Send it by e-mail</p>')");
+    w.pages.find(page, "e-mail");
+    w.hears(page, &News::Found { at: 1, of: 1 });
     // A path of a pattern is only words here.
     w.pages.find(page, "f.sh");
     w.clear();

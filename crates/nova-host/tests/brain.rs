@@ -723,6 +723,42 @@ async fn meetings_and_messages_come_when_the_person_adds_them_and_go_when_they_t
     assert!(places(&seen) == ["agents"] && seen.talks.is_empty(), "{seen:?}");
 }
 
+/// Another program holds it, or its cloud has not brought it yet: what was read of it stays, and it is read once it can be.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_transcript_that_cannot_be_read_once_stays_and_is_read_when_it_can_be() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, SystemTime};
+    let (folder, notes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let file = notes.path().join("Orchard.md");
+    let writes = |words: &str, hour: u64| {
+        fs::write(&file, words).unwrap();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + hour * 3_600);
+        fs::File::options().write(true).open(&file).unwrap().set_modified(at).unwrap();
+    };
+    let may = |mode| fs::set_permissions(&file, Permissions::from_mode(mode)).unwrap();
+    let _host = Engine::start(folder.path());
+    let mut s = Post::open(folder.path());
+    let finds = async |s: &mut Post, words: &str| {
+        s.asked(AskBrain::Now).await;
+        let look = Look { words: words.into(), count: 9, ..Look::default() };
+        let GotBrain::Stream(it) = s.asked(AskBrain::Look(look)).await else { panic!("no stream") };
+        let wrong = it.feeds.iter().find(|it| it.key == "meetings").unwrap().wrong.clone();
+        (it.talks.len(), wrong)
+    };
+    writes("Ada: The plums go to Bo.\n", 1);
+    let meetings = DoFeed::Meetings(notes.path().display().to_string());
+    assert_eq!(s.asked(AskBrain::Feed { key: "meetings".into(), does: meetings }).await, GotBrain::Well);
+    assert_eq!(finds(&mut s, "plums").await, (1, String::new()));
+
+    writes("Ada: The plums and the quinces go to Bo.\n", 2);
+    may(0o000);
+    assert_eq!(finds(&mut s, "plums").await, (1, "Orchard.md cannot be read.".into()));
+    may(0o644);
+    assert_eq!(finds(&mut s, "quinces").await, (1, String::new()));
+}
+
 #[tokio::test]
 async fn nobody_but_the_owner_sees_it_or_changes_it() {
     let (house, mut owner) = House::new().await;
