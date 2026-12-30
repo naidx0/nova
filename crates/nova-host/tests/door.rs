@@ -305,6 +305,13 @@ async fn a_program_starts_a_session_follows_it_says_more_and_stops_it() {
     assert!(matches!(all.last(), Some(Told::Ended { why, .. }) if why == "done"), "{all:?}");
     assert_eq!((over.state, over.agent.as_deref()), (State::Done, Some("pretend")));
 
+    // What the clock of its program ended did not fail, and is not only "cut off".
+    let ends = "behind npm test => 8 of 9\novertime 120 npm test\nsay Not done yet.";
+    let (clock, n) = other.starts(start(house.work.path(), ends)).await;
+    let (all, _) = other.follows(clock, n - 1).await;
+    let ended = |it: &Told| matches!(it, Told::Step { state, by_the_clock: Some(says), .. } if state == "cut_off" && says == "Stopped after 2 hours by Claude Code's time limit");
+    assert!(all.iter().any(ended), "{all:?}");
+
     // The person sees an ordinary session, and who started it.
     owner.until("the session", |s| thing(s, it).is_some()).await;
     let row = thing(&owner, it).unwrap();

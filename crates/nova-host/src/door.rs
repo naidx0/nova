@@ -379,6 +379,7 @@ fn tells(item: Item) -> Option<Told> {
         Body::Words { text, done: true } => Told::Words { id, text },
         Body::Call(call) => Told::Step {
             id,
+            by_the_clock: None,
             tool: match call.tool {
                 Tool::Read => "read".into(),
                 Tool::Search => "search".into(),

@@ -28,6 +28,12 @@ fn line(text: &str) -> String {
     plain(text).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// How a step ended, behind its words.
+fn how(state: &str, by_the_clock: Option<String>) -> String {
+    let _ = by_the_clock;
+    if state == "done" { String::new() } else { format!(" ({})", state.replace('_', " ")) }
+}
+
 fn state(state: State) -> &'static str {
     match state {
         State::Works => "works",
@@ -191,8 +197,8 @@ impl Says {
         }
         match told {
             Told::Words { text, .. } => self.out(&plain(&text)),
-            Told::Step { tool, target, state, .. } if state != "running" => {
-                let how = if state == "done" { String::new() } else { format!(" ({})", state.replace('_', " ")) };
+            Told::Step { tool, target, state, by_the_clock, .. } if state != "running" => {
+                let how = how(&state, by_the_clock);
                 self.out(&format!("> {} {}{how}", line(&tool), line(&target)));
             }
             Told::Note { text, .. } => self.out(&format!("> {}", line(&text))),
@@ -222,6 +228,13 @@ impl Says {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_that_the_clock_ended_says_whose_clock_it_was() {
+        let clock = "Stopped after 2 hours by Claude Code's time limit".to_owned();
+        assert_eq!(how("cut_off", Some(clock)), " (Stopped after 2 hours by Claude Code's time limit)");
+        assert_eq!([how("done", None), how("cut_off", None)], ["", " (cut off)"]);
+    }
 
     #[test]
     fn what_an_agent_wrote_does_nothing_to_the_terminal() {
