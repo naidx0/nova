@@ -591,12 +591,18 @@ mod tests {
     /// What such an agent said in so many seconds, seen by a screen of 60, with a stop of two seconds after the first half if
     /// it `stops`. As `play`, with the end 40 ms after the last piece.
     fn hears(sends: Sends, seconds: f64, stops: bool) -> (Letters, Letters, f64) {
+        sees(sends, seconds, stops, |_| 1.0 / 60.0)
+    }
+
+    /// The same where the nth picture comes so many seconds after the one before it.
+    fn sees(sends: Sends, seconds: f64, stops: bool, apart: fn(usize) -> f64) -> (Letters, Letters, f64) {
         let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
         let words = "The reader takes a piece as soon as it is there and never waits for one. ".repeat(200);
         let (mut came, mut left, mut next, mut n, mut out) = (vec![], vec![], 1.0, 0, String::new());
         let (mut from, mut ends) = (0, None);
+        let mut clock = 1.0;
         for i in 0.. {
-            let clock = 1.0 + f64::from(i) / 60.0;
+            clock += if i == 0 { 0.0 } else { apart(i) };
             while next <= clock && ends.is_none() {
                 let (letters, pause) = sends(n);
                 say(&mut flow, id, from as u64, &words[from..from + letters], clock);
@@ -672,18 +678,54 @@ mod tests {
         }
     }
 
-    /// Small and often, and once nothing for a second. That is no habit: what comes then waits as long as before.
+    /// How long the pieces after the nth wait until all of each is there.
+    fn waits((left, came, _): &(Letters, Letters, f64), after: usize) -> Vec<f64> {
+        let waits = |(when, to): &(f64, usize)| left.iter().find(|(_, out)| out >= to).unwrap().0 - when;
+        came.iter().skip(after).map(waits).collect()
+    }
+
+    fn usual(all: &[f64]) -> f64 {
+        all.iter().sum::<f64>() / all.len() as f64
+    }
+
+    /// Small and often, and once nothing for a second. That is no habit: what comes then waits as long as before. Nor is it one
+    /// to do something else for a while, or what it did long ago.
     #[test]
     fn one_stop_is_no_habit() {
         const ONCE: Sends = |n| (TODAY(n).0, if n == 60 { 1.0 } else { TODAY(n).1 });
-        let waits = |sends: Sends| {
-            let (left, came, _) = hears(sends, 12.0, false);
-            let waits = |(when, to): &(f64, usize)| left.iter().find(|(_, out)| out >= to).unwrap().0 - when;
-            came.iter().skip(61).map(waits).collect::<Vec<_>>()
-        };
-        let usual = |all: &[f64]| all.iter().sum::<f64>() / all.len() as f64;
-        let (once, never) = (waits(ONCE), waits(TODAY));
-        assert!(usual(&once) < usual(&never) + 0.01, "{:.3} s and else {:.3} s", usual(&once), usual(&never));
+        const WORKS: Sends = |n| (TODAY(n).0, if [50, 60].contains(&n) { 2.0 } else { TODAY(n).1 });
+        const BEGINS: Sends = |n| if n < 12 { FOURS(n) } else { TODAY(n) };
+        let never = usual(&waits(&hears(TODAY, 20.0, false), 90));
+        for (name, sends, after) in [("once", ONCE, 61), ("works", WORKS, 61), ("begins", BEGINS, 90)] {
+            let waits = usual(&waits(&hears(sends, 20.0, false), after));
+            assert!(waits < never + 0.01, "{name}: {waits:.3} s and else {never:.3} s");
+        }
+    }
+
+    /// However rarely it sends, its words do not wait longer for that.
+    #[test]
+    fn no_word_waits_longer_than_it_says() {
+        let all = waits(&hears(|_| (130, 1.4), 16.0, false), 0);
+        let worst = all.into_iter().fold(0.0, f64::max);
+        assert!(worst < 1.3, "{worst:.3} s");
+    }
+
+    /// Each time words leave, their thought is laid out again.
+    #[test]
+    fn who_sends_seldom_costs_fewer_steps() {
+        for (name, sends, most) in [("lines", LINES, 17.0), ("sixes", SIXES, 22.0)] {
+            let (left, ..) = hears(sends, 16.0, false);
+            let steps = left.len() as f64 / 16.0;
+            assert!(steps < most, "{name}: {steps:.1} a second");
+        }
+    }
+
+    /// Every fifth picture comes 0.3 s late. That is no pause of the agent, and nothing waits longer because of it.
+    #[test]
+    fn a_full_computer_is_no_slow_agent() {
+        let full = sees(TODAY, 16.0, false, |n| if n % 5 == 4 { 0.3 } else { 1.0 / 60.0 });
+        let usual = usual(&waits(&full, 0));
+        assert!(usual < 0.6, "a word waits {usual:.3} s");
     }
 
     /// What it had sent is read to its end as evenly as before, and then nothing. The pause itself teaches nothing.
