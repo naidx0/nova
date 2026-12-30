@@ -69,7 +69,7 @@ impl Makers {
         std::fs::write(at.join("brings"), brings).unwrap();
         nova_desk::known::pretend(&format!("sh '{}' {{agent}}", file("brings")));
         let it = Self { at };
-        assert!(std::process::Command::new("sh").arg("-c").arg(joins).status().unwrap().success());
+        assert!(std::process::Command::new(SH).arg("-c").arg(joins).status().unwrap().success());
         it
     }
 
@@ -89,12 +89,17 @@ impl Makers {
 
 /// Until that is so. The clock of the window goes on meanwhile, as it does while somebody is in their browser.
 fn waits(s: &mut Screen, what: &str, is: impl Fn(&Screen) -> bool) {
-    for _ in 0..600 {
+    waits_by(s, 100.0, what, is);
+}
+
+/// The same, and the clock goes on by so much each time.
+fn waits_by(s: &mut Screen, ms: f64, what: &str, is: impl Fn(&Screen) -> bool) {
+    for _ in 0..1200 {
         if is(s) {
             return;
         }
-        s.jump(0.5);
-        s.run(32.0);
+        s.jump(ms / 1000.0);
+        s.run(ms.min(32.0));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     panic!("{what} did not come: {}", s.text());
@@ -169,7 +174,16 @@ fn one_press_signs_in_behind_the_list_and_the_row_goes_up_by_itself() {
             assert!(b.all(ROUND).is_empty(), "one alone needs no line of its own");
 
             makers.yes(name);
-            waits(&mut b, "it is up", |s| under(s, HERE).contains(&label.to_owned()));
+            let stood = b.rect(b.one(&format!("#{id}")))[1];
+            waits_by(&mut b, 16.0, "it is up", |s| under(s, HERE).contains(&label.to_owned()));
+            // One sees it go: it is on its way for a quarter of a second.
+            let up = row(&b, label);
+            let node = b.one(&format!("#{up}"));
+            let off = crate::glide::off(&b.window.ui, node).y;
+            b.run(300.0);
+            let rest = crate::glide::off(&b.window.ui, node).y;
+            let went = stood - b.rect(node)[1];
+            assert!(off > 4.0 && off <= went && rest == 0.0, "{name}: {off} of {went}, {rest}");
             assert_eq!(under(&b, SIGN_IN).len() + under(&b, THERE).len(), 0, "{name}: {}", b.says(".plugs"));
             assert!(b.says("#works-here").contains("Connected"), "{name}: it says so in green");
             waits(&mut b, "its terminal goes", |s| terminals(s) == 0);
@@ -252,8 +266,9 @@ fn one_is_skipped_and_the_rest_goes_on_and_with_stop_what_was_done_stays_done() 
     makers.yes("codex");
     waits(&mut b, "the third one", |_| makers.has("grok.began"));
     presses(&mut b, STOP);
+    waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
     b.run(3000.0);
-    assert!(b.all(ROUND).is_empty() && terminals(&b) == 0, "{}", b.text());
+    assert!(b.all(ROUND).is_empty() && !makers.has("grok.yes"), "{}", b.text());
     assert_eq!(under(&b, HERE), ["Codex", "Pretend"], "{}", b.says(".plugs"));
     assert_eq!(under(&b, SIGN_IN), ["Claude Code", "Grok Build"]);
     assert!(b.window.nova.note().is_none(), "who skips knows that: {:?}", b.window.nova.note());
@@ -274,7 +289,26 @@ fn one_that_did_not_come_about_is_said_at_the_end_and_does_not_hold_up_the_other
     makers.yes("grok");
     waits(&mut b, "the end", |s| s.all(ROUND).is_empty() && s.window.nova.notes.iter().any(|it| it.contains("Codex")));
     assert_eq!(b.window.nova.notes.last().unwrap(), "Codex did not sign in. It was stopped");
-    assert_eq!((under(&b, SIGN_IN), terminals(&b)), (vec!["Codex".to_owned()], 0));
+    assert_eq!(under(&b, SIGN_IN), ["Codex"]);
+    waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
+    a.run(16.0);
+}
+
+/// Whoever closes the page of a service has skipped it. Nothing has to be said of that.
+#[test]
+fn a_service_whose_page_is_closed_is_skipped() {
+    let site = Orchard::open();
+    let (mut a, mut b, makers) = two(&[], &[("codex", "Codex", Is::Out)], Some(&site));
+    let went = b.window.nova.went.len();
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("codex.began"));
+    makers.yes("codex");
+    waits(&mut b, "the service", |s| s.window.nova.went.len() > went);
+    let id = b.window.nova.desk.servers()[0].id;
+    let said = b.window.nova.notes.len();
+    presses(&mut b, &format!("#server-{id} [data-does=\"does\"]"));
+    waits(&mut b, "the end", |s| s.all(ROUND).is_empty());
+    assert_eq!((under(&b, SIGN_IN).len(), b.window.nova.notes.len()), (1, said), "{:?}", b.window.nova.notes);
     a.run(16.0);
 }
 
@@ -289,11 +323,14 @@ fn whoever_goes_somewhere_else_still_has_skip_and_stop() {
     b.press("#whole-close");
     b.run(400.0);
     assert_eq!(b.all(ROUND).len(), 1, "{}", b.text());
+    let (line, foot) = (b.rect(b.one(ROUND)), b.rect(b.one(".foot")));
+    assert!(line[1] + line[3] > foot[1] - 80.0 && line[3] < 60.0, "low, and in one line: {line:?} over {foot:?}");
     b.press(SKIP);
     waits(&mut b, "the second one", |_| makers.has("grok.began"));
     b.press(STOP);
+    waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
     b.run(1000.0);
-    assert!(b.all(ROUND).is_empty() && terminals(&b) == 0);
+    assert!(b.all(ROUND).is_empty());
     a.run(16.0);
 }
 
@@ -328,5 +365,84 @@ fn the_first_page_after_pairing_has_it_as_a_card_until_it_is_closed() {
     b.run(1_000.0);
     let b = b.again();
     assert!(b.all("#whole-card").is_empty(), "also after a restart");
+    a.run(16.0);
+}
+
+/// What one sees of it, for a look: the list, the card and the line, before and while it goes. Each look has a test, as the
+/// made-up installer is one for a whole program.
+fn pictures(look: &str) {
+    let here = [
+        ("codex", "Codex", Is::None),
+        ("claude", "Claude Code", Is::Out),
+        ("grok", "Grok Build", Is::Out),
+        ("devin", "Devin", Is::Out),
+    ];
+    let (mut a, mut b, makers) = two(&[("codex", "Codex"), ("claude", "Claude Code")], &here, None);
+    b.window.nova.act(|d| _ = d.set("frame", look));
+    let sizes = [(860.0, 760.0), (1440.0, 900.0), (480.0, 480.0)];
+    b.over_nothing();
+    b.run(600.0);
+    b.shots(&format!("all-list-{look}"), &sizes, 400.0);
+    b.press("#settings-close");
+    b.run(600.0);
+    b.shots(&format!("all-card-{look}"), &sizes, 400.0);
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("codex.began"));
+    b.run(600.0);
+    b.shots(&format!("all-card-goes-{look}"), &sizes, 400.0);
+    connected(&mut b);
+    b.run(600.0);
+    b.shots(&format!("all-list-goes-{look}"), &sizes, 400.0);
+    makers.yes("codex");
+    waits(&mut b, "it is up", |s| under(s, HERE).contains(&"Codex".to_owned()));
+    b.run(500.0);
+    b.shots(&format!("all-list-one-is-in-{look}"), &sizes, 100.0);
+    waits(&mut b, "the second one", |_| makers.has("claude.began"));
+    b.press("#settings-close");
+    b.press("#whole-close");
+    b.run(600.0);
+    b.shots(&format!("all-line-{look}"), &sizes, 400.0);
+    a.run(16.0);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_one_press_for_all_in_night() {
+    pictures("night");
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_one_press_for_all_in_ultra_black() {
+    pictures("black");
+}
+
+/// One press, and the row goes up by itself. 25 pictures for a second.
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_a_row_that_goes_up_by_itself() {
+    let here = [("codex", "Codex", Is::Out), ("grok", "Grok Build", Is::Out)];
+    let (mut a, mut b, makers) = two(&[("codex", "Codex")], &here, None);
+    b.window.ui.set_viewport(860.0, 760.0, 1.0);
+    b.run(600.0);
+    let mut no = 0;
+    let mut films = |b: &mut Screen, many: usize| {
+        for _ in 0..many {
+            b.run(40.0);
+            b.shot(&format!("film-up-{no:04}"));
+            no += 1;
+        }
+    };
+    films(&mut b, 25);
+    b.press(ALL);
+    for (name, label) in [("codex", "Codex"), ("grok", "Grok Build")] {
+        films(&mut b, 25);
+        waits(&mut b, "its program", |_| makers.has(&format!("{name}.began")));
+        makers.yes(name);
+        // Only the last moment before it goes up is in the film.
+        waits_by(&mut b, 16.0, "it is up", |s| under(s, HERE).contains(&label.to_owned()));
+        films(&mut b, 40);
+    }
+    films(&mut b, 25);
     a.run(16.0);
 }

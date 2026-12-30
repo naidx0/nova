@@ -98,6 +98,14 @@ pub enum Gets {
     Failed(String),
 }
 
+/// How far a sign-in to an agent is that runs behind the list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Signs {
+    /// Its program comes first.
+    Comes,
+    Browser,
+}
+
 /// How a row stands.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Stands {
@@ -142,6 +150,8 @@ pub struct Connected {
     pub gets: Gets,
     /// Why an agent that was asked for did not come, by its name.
     pub failed: std::collections::HashMap<String, String>,
+    /// The agents that somebody signs in to behind this list, by their names.
+    pub signs: std::collections::HashMap<String, Signs>,
     rows: Vec<Row>,
     /// Somebody is at the list, with the pointer or the keys: no row changes its group meanwhile.
     pub still: bool,
@@ -351,6 +361,17 @@ impl Connected {
                 let it = of_agent(d, at, row);
                 let is = asked(d, row).map(|(_, it)| it.is).or_else(|| agent(d, at).map(AgentInfo::is));
                 let why = agent(d, at).filter(|_| is == Some(Is::Missing)).and_then(|it| self.failed.get(&it.name));
+                let signs = agent(d, at).filter(|_| is != Some(Is::Good)).and_then(|it| self.signs.get(&it.name));
+                if let Some(signs) = signs {
+                    let about = match signs {
+                        Signs::Comes => "Installing",
+                        Signs::Browser if agent(d, at).is_some_and(|it| known::signs_in_itself(&it.name)) => {
+                            "Sign in in its terminal"
+                        }
+                        Signs::Browser => "Sign in in your browser",
+                    };
+                    return stands(it.title, IDLE, about, Some(("Show it", Does::Terminal)));
+                }
                 match why {
                     Some(why) => Stands { bad: true, idle: false, about: not_installed(why), ..it },
                     None => it,

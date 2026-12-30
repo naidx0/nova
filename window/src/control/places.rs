@@ -4,10 +4,12 @@
 use nova_desk::connected::{Row, Stands, here};
 use nova_desk::works::{self, Place, Plugged, Where};
 use nova_desk::{Absent, Desk};
+use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, NodeId, ui};
 
 use super::connected::{self, act, group, of_server, with_plugin};
-use super::{At, Page, skills};
+use super::{At, Page, whole};
+use crate::glide::{self, Lines};
 use crate::nova::Nova;
 use crate::press::press;
 
@@ -16,7 +18,6 @@ struct Under<'a> {
     at: Where,
     rows: Vec<Row>,
     plugins: Vec<&'a Plugged>,
-    skills: Vec<&'a skills::One>,
 }
 
 fn all<'a>(d: &Desk, page: &'a Page, plugins: &'a [Plugged]) -> Vec<Under<'a>> {
@@ -28,21 +29,20 @@ fn all<'a>(d: &Desk, page: &'a Page, plugins: &'a [Plugged]) -> Vec<Under<'a>> {
             at,
             rows: rows.iter().filter(own).copied().collect(),
             plugins: plugins.iter().filter(|it| it.place.at == at).collect(),
-            skills: page.skills.shown().iter().filter(|it| it.place(d).at == at).collect(),
         }
     };
     let all = [Where::Here, Where::There, Where::SignIn].map(of);
-    all.into_iter().filter(|it| !it.rows.is_empty() || !it.plugins.is_empty() || !it.skills.is_empty()).collect()
+    all.into_iter().filter(|it| !it.rows.is_empty() || !it.plugins.is_empty()).collect()
 }
 
 /// Everything the keys can go to there, from top to bottom, before the computers themselves.
 pub fn places(d: &Desk, page: &Page) -> Vec<At> {
     let plugins = works::plugins(d);
-    let mut places = vec![];
+    let skills = page.skills.shown().iter().filter(|_| page.skills.open());
+    let mut places: Vec<_> = skills.map(|it| At::Skill(it.key)).collect();
     for it in all(d, page, &plugins) {
         places.extend(it.rows.iter().copied().map(At::Connected));
         places.extend(it.plugins.iter().map(|it| At::Plugin(it.id)));
-        places.extend(it.skills.iter().map(|it| At::Skill(it.key)));
     }
     places
 }
@@ -63,6 +63,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let first = all.first().map(|it| it.at);
     ui!(retain doc, at =>
         <div class="plug-places">
+            <div>{|doc: &mut Document, at| whole::draw(doc, at, nova, page)}</div>
             for it in all.iter(), key = head(d, it.at) {
                 <div id={id_of(it.at)}>
                     {|doc: &mut Document, at| group(doc, at, nova, page, (head(d, it.at), &it.rows), (first == Some(it.at), false, it.at == Where::Here), |doc, at| {
@@ -70,16 +71,45 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
                             for plugin in it.plugins.iter(), key = plugin.id.to_string() {
                                 <div>{|doc: &mut Document, at| with_plugin(doc, at, nova, page, plugin)}</div>
                             }
-                            for skill in it.skills.iter(), key = skill.key {
-                                <div>{|doc: &mut Document, at| skills::one(doc, at, d, page, skill)}</div>
-                            }
                         </div>)
                     })}
                 </div>
             }
-            <div>{|doc: &mut Document, at| skills::ends(doc, at, page)}</div>
         </div>
     )
+}
+
+/// So long the row that somebody just signed in to is on its way up.
+const RISES: f64 = 250.0;
+
+/// Where each row and each head stands on the screen, by its name. A row that goes into another group is a new node there.
+pub fn stand(doc: &mut Document) -> Lines {
+    let all = doc.query_all(".plug-places :is(.plug-row, .plug-head)").unwrap_or_default();
+    let mut lines: Lines = vec![];
+    for it in all {
+        let name = doc.query_all_in(it, ".plug-what > b").ok().and_then(|it| it.first().copied()).unwrap_or(it);
+        lines.push((doc.text_content(name), it, doc.rect(it).raw().y));
+    }
+    // Two of one name are not told apart here, so they go nowhere.
+    let twice = |name: &String| lines.iter().filter(|it| it.0 == *name).count() > 1;
+    let names: Vec<_> = lines.iter().map(|it| it.0.clone()).filter(|it| twice(it)).collect();
+    lines.retain(|it| !names.contains(&it.0));
+    lines
+}
+
+/// What somebody signed in to goes up from where it stood, and what is between makes room for it as fast.
+pub fn rises(doc: &mut Document, was: &Lines) {
+    if doc.reduced_motion || was.is_empty() {
+        return;
+    }
+    let now = stand(doc);
+    glide::passes(doc, was, &now);
+    for (name, node, y) in &now {
+        let stood = was.iter().find(|it| it.0 == *name).map(|it| it.2 - y).filter(|by| by.abs() > 1.0);
+        if let Some(by) = stood {
+            glide::goes(doc, *node, Vec2::new(0.0, by), RISES);
+        }
+    }
 }
 
 fn id_of(at: Where) -> &'static str {

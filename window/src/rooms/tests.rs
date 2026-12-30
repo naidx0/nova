@@ -1032,7 +1032,16 @@ fn a_guest_sees_nothing_of_what_works_where() {
     two.b.run(400.0);
     let says = two.b.says(".set");
     assert!(two.b.all(".plug-places").is_empty(), "one computer of their own: {says}");
-    for word in ["Works here", "Needs the other", "Needs another", "Works while", "Desk"] {
+    for word in [
+        "Works here",
+        "Needs the other",
+        "Needs another",
+        "Works while",
+        "Works through",
+        "Sign in to all",
+        "Sign in here:",
+        "Desk",
+    ] {
         assert!(!says.contains(word), "{word} in {says}");
     }
     assert_eq!(two.b.window.nova.desk.own_computers().len(), 1);

@@ -450,7 +450,8 @@ fn press(d: &Desk, same: &Same, row: Row, own: &Stands) -> Pill {
 /// The person began something in this row a moment ago, and it says how far that is.
 fn goes_on(c: &Connected, d: &Desk, row: Row) -> bool {
     match row {
-        Row::Agent(at) => agent(d, at).is_some_and(|it| it.renewing || c.failed.contains_key(&it.name)),
+        Row::Agent(at) => agent(d, at)
+            .is_some_and(|it| it.renewing || c.failed.contains_key(&it.name) || c.signs.contains_key(&it.name)),
         Row::GitHub => c.gets != connected::Gets::No,
         Row::Theirs { .. } => false,
         Row::Server(id) => d.server(id).is_some_and(|it| it.on && it.login == Some(Login::Waiting)),

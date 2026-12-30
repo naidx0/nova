@@ -52,6 +52,8 @@ pub struct Skills {
     /// Those to be looked at, by who may change something.
     pub wants: Vec<WorkspaceId>,
     all: bool,
+    /// Beside another computer they stand behind one line until one wants to see them.
+    open: bool,
     /// The link that one looks into, and for which project. Another word is typed, and nobody looks there any more.
     pub look: Option<(WorkspaceId, String)>,
 }
@@ -109,6 +111,18 @@ impl Skills {
     pub fn shown(&self) -> &[One] {
         // One more than that is not hidden behind a button.
         if self.all || self.rows.len() <= FEW + 1 { &self.rows } else { &self.rows[..FEW] }
+    }
+
+    pub fn many(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn open(&self) -> bool {
+        self.open && !self.rows.is_empty()
+    }
+
+    pub fn opens(&mut self, open: bool) {
+        self.open = open;
     }
 
     pub fn any(&self) -> bool {
