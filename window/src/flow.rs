@@ -340,6 +340,9 @@ impl Flow {
         &mut self.beats[0]
     }
 
+    /// This agent answers in this thread.
+    pub fn answers(&mut self, _road: &str, _thing: ThingId, _agent: &str) {}
+
     /// Nobody waits any more for what was asked of a page.
     pub fn cut(&mut self, id: uuid::Uuid) {
         let is = |it: &Next| matches!(it, Next::Other(down, _) if matches!(&**down, Down::Page(ask) if ask.id == id));
@@ -956,6 +959,37 @@ mod tests {
         let (more, next) = (say(&mut flow, (thing, id), 99, "And more. ", 6.0), ItemId::new());
         assert!(more.is_empty() && flow.take(HERE, vec![items(thing, 3, next, begins)], 6.0).is_empty());
         assert!(say(&mut flow, (thing, next), begins.len() as u64, "---|---:|\n", 6.0).is_empty());
+    }
+
+    /// How it sent in its last answer is the first guess in a new thread. Of another agent it says nothing.
+    #[test]
+    fn a_new_thread_knows_how_its_agent_sends() {
+        let burst = |flow: &mut Flow, id, from: usize, clock: f64| {
+            let mut at = 0;
+            for n in 0..4 {
+                let (letters, words) = (FOURS(n).0, "nine more ".repeat(5));
+                say(flow, id, (from + at) as u64, &words[..letters], clock + 0.016 * n as f64);
+                at += letters;
+            }
+            at
+        };
+        // What is left of its first burst after a quarter of a second.
+        let left = |agent: &str| {
+            let (mut flow, one, two) =
+                (Flow::default(), (ThingId::new(), ItemId::new()), (ThingId::new(), ItemId::new()));
+            flow.answers(HERE, one.0, "one");
+            let mut at = 0;
+            for n in 0..6 {
+                at += burst(&mut flow, one, at, 1.0 + 0.55 * f64::from(n));
+            }
+            flow.out();
+            flow.answers(HERE, two.0, agent);
+            burst(&mut flow, two, 0, 9.0);
+            (3..16).for_each(|n| _ = flow.step(9.0 + f64::from(n) / 60.0));
+            flow.waits(two.1).len()
+        };
+        let (same, other) = (left("one"), left("another"));
+        assert!(same > 40 && other < 20, "{same} and {other} letters");
     }
 
     /// Its next answer begins with a short piece, and what is known of its pauses is no reason to wait for that.
