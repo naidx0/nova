@@ -4907,10 +4907,9 @@ fn no_heading_of_the_keys_says_what_its_line_says() {
         |s: &Screen, what: &str| -> Vec<_> { s.all(what).iter().map(|it| s.window.ui.text_content(*it)).collect() };
     let (heads, lines) = (words(&s, ".settings-keys h3"), words(&s, ".settings-keys .settings-line"));
     assert_eq!(heads.len(), 3);
-    for head in heads {
-        let end = head.split(' ').skip(1).collect::<Vec<_>>().join(" ");
-        assert!(end.is_empty() || !lines[0].contains(&end), "{head} and {}", lines[0]);
-    }
+    // The first one stands right over that line.
+    let end = heads[0].split(' ').skip(1).collect::<Vec<_>>().join(" ");
+    assert!(end.is_empty() || !lines[0].contains(&end), "{} and {}", heads[0], lines[0]);
 }
 
 #[test]

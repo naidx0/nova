@@ -1206,11 +1206,11 @@ fn pages_that_an_agent_has_and_does_not_use_sleep_and_are_as_it_left_them() {
 fn a_page_that_sleeps_does_what_it_is_told() {
     let (_data, w) = world();
     w.pages.has_memory(crate::world::roomy);
-    let pages: Vec<_> = (0..5).map(|_| w.open("/count")).collect();
-    let [goes, reloads, afresh, later, stops] = pages[..] else { unreachable!() };
+    // The last two it has at hand, and those stay awake.
+    let pages: Vec<_> = (0..7).map(|_| w.open("/count")).collect();
+    let [goes, reloads, afresh, later, stops, ..] = pages[..] else { unreachable!() };
     pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
-    w.pages.covered(true);
-    pages.iter().for_each(|page| sleeps(&w, *page));
+    pages[..5].iter().for_each(|page| sleeps(&w, *page));
     w.clear();
     w.pages.stop(stops);
     w.pages.zoom(later, 1.5);
