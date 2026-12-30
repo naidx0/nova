@@ -21,7 +21,7 @@ use super::small::unpacked;
 use super::{AGENTS, Pixels, seat, seen, start, web, whole};
 use crate::lately::Lately;
 use crate::nova::Nova;
-use crate::press::{hand, open, soon};
+use crate::press::{hand, made, made_in, open, soon};
 use crate::start::Icon;
 
 /// It grows with what is in it up to here. All of a longer one is where it stands large, for nothing scrolls within the talk.
@@ -305,6 +305,9 @@ pub fn on_its_way(text: &str) -> Option<(usize, &str)> {
     Some((from, if half { "" } else { page }))
 }
 
+/// The place of a small page in an answer.
+struct Inlay;
+
 fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -> Option<NodeId> {
     let (Head { title, data }, html) = read(fence.source);
     if !fence.partial && (html.trim().is_empty() || shut_in(html, "", &[], 0).is_none()) {
@@ -329,6 +332,7 @@ fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -> Op
             if !data.is_empty() { <p class="inlay-lacks" hidden={true}></p> }
         </div>
     );
+    made::<Inlay>(doc, place);
     doc.toggle_class(place, "goes-wide", needs_room(html));
     if !title.is_empty() {
         doc.set_state(place, Title(title.into()));
@@ -378,8 +382,7 @@ pub fn so_far(doc: &mut Document, view: NodeId, html: &str) {
 /// After the row of an answer was drawn. One that is far out of sight has no width yet: it stands once it is laid out, and
 /// anew when it is wider or narrower.
 pub fn stands(doc: &mut Document, row: NodeId, thing: ThingId) {
-    let all = doc.query_all_in(row, ".inlay").unwrap_or_default();
-    for at in all {
+    for at in made_in::<Inlay>(doc, row) {
         if doc.state::<Comes>(at).is_some() {
             doc.set_state(at, Of(thing));
             if doc.state::<Wide>(at).is_none() {

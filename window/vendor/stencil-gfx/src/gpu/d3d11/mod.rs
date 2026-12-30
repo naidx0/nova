@@ -71,6 +71,7 @@
 //! [`Immediate`]: context::Immediate
 
 mod adapter;
+pub mod beside;
 mod cache;
 mod commands;
 mod context;

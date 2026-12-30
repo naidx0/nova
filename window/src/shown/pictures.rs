@@ -10,7 +10,7 @@ use super::picks::{named, within};
 use crate::files::{self, Got, Seen, Stage, sized};
 use crate::lately::Lately;
 use crate::nova::Nova;
-use crate::press::{hand, open, taken};
+use crate::press::{hand, made, made_in, open, taken};
 use crate::start::Icon;
 
 /// How it was and how it is, and a row of several.
@@ -85,11 +85,12 @@ pub fn two(doc: &mut Document, at: NodeId, title: &str, all: &[Shot]) -> NodeId 
         doc.set_state(both, Pulls { at, held: false });
     }
     stands_at(doc, both, at);
+    made::<Shots>(doc, node);
     node
 }
 
 pub fn row(doc: &mut Document, at: NodeId, all: &[Shot]) -> NodeId {
-    ui!(retain doc, at =>
+    let node = ui!(retain doc, at =>
         <div class="part-row scrolls">
             for (n, it) in all.iter().enumerate(), key = n {
                 <button class="part-open" title={format!("Open {}", it.path)} aria-label={format!("Open {}", if it.says.is_empty() { &it.path } else { &it.says })} data-is={&it.path} disabled={true}
@@ -99,7 +100,9 @@ pub fn row(doc: &mut Document, at: NodeId, all: &[Shot]) -> NodeId {
                 </button>
             }
         </div>
-    )
+    );
+    made::<Shots>(doc, node);
+    node
 }
 
 /// Whose talk it is.
@@ -117,7 +120,8 @@ fn opens(doc: &mut Document, button: NodeId) {
 
 /// The row of an answer was drawn. Its pictures come from anywhere on this computer: agents keep theirs in temporary folders.
 pub fn stands(doc: &mut Document, row: NodeId, nova: &Nova, thing: ThingId) {
-    for shot in within(doc, row, ".part-shot") {
+    let parts = made_in::<Shots>(doc, row);
+    for shot in parts.into_iter().flat_map(|it| within(doc, it, ".part-shot")).collect::<Vec<_>>() {
         let name = named(doc, shot);
         if let Some(part) = doc.closest(shot, ".part") {
             doc.set_state(part, Of(thing));

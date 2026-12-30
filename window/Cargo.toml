@@ -89,6 +89,10 @@ unwrap_used = "warn"
 type_complexity = "allow"
 large_enum_variant = "allow"
 
+[target.'cfg(windows)'.dev-dependencies]
+# Only for a test that reads the screen.
+windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Performance", "Win32_UI_HiDpi"] }
+
 [target.'cfg(not(windows))'.dev-dependencies]
 # There only the tests look at the finished shaders.
 flate2 = "1.1"

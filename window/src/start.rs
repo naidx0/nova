@@ -89,6 +89,7 @@ pub struct Window {
     /// A picture is being made: its places are measured already, so nothing may change now.
     drawing: bool,
     pub rate: Rate,
+    counted: crate::counted::Counted,
     /// Where it stands on the screen.
     stands: Stands,
     /// The look that is drawn.
@@ -426,7 +427,6 @@ impl Window {
 
     pub fn of(nova: Nova) -> Self {
         crate::pages::tells();
-        #[cfg(target_os = "macos")]
         crate::signs::letters::tells();
         crate::shown::begins();
         let mut ui = paper();
@@ -464,6 +464,7 @@ impl Window {
             dialogs: vec![],
             drawing: false,
             rate: Rate::default(),
+            counted: Default::default(),
             stands: Stands::default(),
             ground: None,
             changes_look: None,
@@ -765,7 +766,11 @@ impl Doc for Window {
         }
         #[cfg(feature = "harness")]
         crate::replay::sees(&mut self.ui, &self.nova);
-        if !std::mem::take(&mut self.drawing) && press::urgent(&self.ui) {
+        if std::mem::take(&mut self.drawing) {
+            if self.ui.needs_paint() && !self.ui.occluded() {
+                self.counted.picture(&self.nova.data, Instant::now(), &mut self.nova.flow.ways);
+            }
+        } else if press::urgent(&self.ui) {
             self.pressed();
             self.show();
         }
@@ -785,12 +790,12 @@ impl Doc for Window {
             self.rate.window = host.hwnd().get();
             dark_frame(self.rate.window);
         }
+        // To compare: a build for tests draws them itself when it is told to.
+        let draws = cfg!(feature = "harness") && std::env::var_os("NOVA_DRAWS_SIGNS").is_some();
+        self.rate.plays = cfg!(any(windows, target_os = "macos")) && !self.nova.small && !draws;
         #[cfg(target_os = "macos")]
         {
             nova_pages::stays_dark();
-            // To compare: a build for tests draws them itself when it is told to.
-            let draws = cfg!(feature = "harness") && std::env::var_os("NOVA_DRAWS_SIGNS").is_some();
-            self.rate.plays = !self.nova.small && !draws;
             nova_windows::ends_whole();
         }
     }

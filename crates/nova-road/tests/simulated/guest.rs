@@ -193,8 +193,9 @@ async fn a_guest_gets_whole_rows_and_no_piece_of_the_owners() {
         heard.push(all);
     }
     assert!(heard[0].contains("{\"changed\":"), "the other computer gets pieces: {}", heard[0]);
+    assert!(heard[0].contains("\"ran\""), "and in them where each ran: {}", heard[0]);
     assert!(heard[1].matches("{\"rows\":").count() > 3, "{}", heard[1]);
-    for hidden in ["\"changed\"", "\"short_times\"", "a private name", &private.to_string()] {
+    for hidden in ["\"changed\"", "\"short_times\"", "\"ran\"", "a private name", &private.to_string()] {
         assert!(!heard[1].contains(hidden), "{hidden} in {}", heard[1]);
     }
     drop(ears);
