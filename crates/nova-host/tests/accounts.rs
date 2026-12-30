@@ -1311,6 +1311,7 @@ async fn what_begins_before_the_command_is_typed_is_not_signed_out() {
     let mut types = async |w: &mut Window| {
         let (terminal, id) = (w.make(Kind::Terminal { shell: shell.clone() }).await, uuid::Uuid::new_v4());
         let mut own = Raw::open(at).await;
+        own.say(&Up::Watch { since: None });
         own.say(&Up::Get { id: 9, get: Get::Runs { thing: terminal, id, command: "echo Goodbye".into() } });
         loop {
             if let Down::Does { id: of, is: terminal::Does::Over, said, .. } = own.hear().await
