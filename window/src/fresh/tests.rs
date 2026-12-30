@@ -784,6 +784,97 @@ fn a_press_on_a_terminal_counts_also_when_it_turns_out_what_runs_there_meanwhile
     assert_eq!(s.window.nova.desk.front(), View::Thing(id));
 }
 
+/// What begins while one points comes last, whatever it runs in. Else a press on the server ends on what the agent began.
+#[test]
+fn what_begins_while_one_points_comes_last_whatever_it_runs_in() {
+    use nova_model::{Down, Job, JobId, JobKind, JobState, Port};
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.here().unwrap();
+    s.press(".side-turns");
+    s.press("#new-terminal");
+    s.run(200.0);
+    let id = s.window.nova.desk.front().thing().unwrap();
+    s.window.nova.by_itself();
+    let job = |n: u128, words: &str, port: Option<u16>, terminal| Job {
+        id: JobId(uuid::Uuid::from_u128(n)),
+        thing: talk,
+        kind: if port.is_some() { JobKind::Server } else { JobKind::Command },
+        words: words.into(),
+        folder: "/shop".into(),
+        call: None,
+        terminal,
+        ports: port.map(|port| Port { port, page: None }).into_iter().collect(),
+        since: crate::nova::now() + n as i64,
+        state: JobState::Runs,
+        settled: false,
+    };
+    let server = job(1, "npm run dev", Some(5173), Some(id));
+    let command = job(2, "cargo watch -x test", None, None);
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(vec![server.clone()])));
+    s.press("[id^=\"adds-\"]");
+    s.run(200.0);
+    let line = s.one(".run .goes");
+    let was = s.rect(line);
+    s.over(line);
+    s.run(100.0);
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(vec![server, command])));
+    s.run(100.0);
+    assert_eq!(s.each(".run .goes-first"), ["npm run dev", "cargo watch -x test"], "under the hand");
+    assert_eq!(s.rect(line), was, "it moved under the hand");
+    let away = s.one(".answer");
+    s.over(away);
+    s.run(100.0);
+    assert_eq!(s.each(".run .goes-first"), ["npm run dev", "cargo watch -x test"], "at rest what listens is first");
+}
+
+/// Two terminals stand there, and under the hand it turns out what runs in the second. It stays the second.
+#[test]
+fn a_terminal_keeps_its_place_under_the_hand_when_it_turns_out_what_runs_there() {
+    use nova_model::{Down, Job, JobId, JobKind, JobState, Port};
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.here().unwrap();
+    s.press(".side-turns");
+    s.press("#new-terminal");
+    s.run(200.0);
+    s.press("[id^=\"adds-\"]");
+    s.press("#new-terminal");
+    s.run(200.0);
+    let second = s.window.nova.desk.front().thing().unwrap();
+    s.window.nova.by_itself();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(vec![])));
+    s.press("[id^=\"adds-\"]");
+    s.run(200.0);
+    assert_eq!(s.all(".run .goes").len(), 2, "{:?}", s.each(".run"));
+    let line = s.all(".run .goes")[0];
+    s.over(line);
+    s.run(100.0);
+    let server = Job {
+        id: JobId(uuid::Uuid::from_u128(1)),
+        thing: talk,
+        kind: JobKind::Server,
+        words: "npm run dev".into(),
+        folder: "/shop".into(),
+        call: None,
+        terminal: Some(second),
+        ports: vec![Port { port: 5173, page: None }],
+        since: crate::nova::now(),
+        state: JobState::Runs,
+        settled: false,
+    };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(vec![server])));
+    s.run(100.0);
+    let names = s.each(".run .goes-first");
+    assert_eq!((names.len(), names[1].as_str()), (2, "npm run dev"), "it keeps its place: {names:?}");
+    let away = s.one(".answer");
+    s.over(away);
+    s.run(100.0);
+    assert_eq!(s.each(".run .goes-first")[0], "npm run dev", "at rest what listens is first");
+}
+
 /// From the first of them that one sees to the end of the last.
 fn ends(s: &mut Screen, what: &str) -> [f32; 2] {
     let all: Vec<_> = s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.0).collect();
