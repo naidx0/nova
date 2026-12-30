@@ -1,6 +1,7 @@
+import {Again, cut, happened} from "./again.mjs"
 import {unlock} from "./vault.mjs"
 import {database, read} from "./storage.mjs"
-import {paired} from "./computers.mjs"
+import {devices, paired} from "./computers.mjs"
 import {inherited, remember} from "./home.mjs"
 import {Input, Sentence, invitation, replies} from "./input.mjs"
 import {draw} from "./draw.mjs"
@@ -34,7 +35,8 @@ let nextScan
 let online = navigator.onLine
 const offline = "This phone is offline."
 let relay, waiting
-let home
+const again = new Again()
+let home, saves = false
 function reason() {
     if (!online) return offline
     if (relay === undefined) return ""
@@ -54,18 +56,30 @@ function resume() {
     if (!worker || failed) return
     if (!document.hidden && online) wake++
     if (current) display(page)
-    else if (waiting === null) el("hint").textContent = reason()
+    else if (waiting === null) tells()
 }
-document.addEventListener("visibilitychange", resume)
-navigator.connection?.addEventListener("change", resume)
+/** Before anything opened: what holds it up, and that it goes on by itself. */
+function tells() {
+    el("hint").textContent = online && relay ? "" : happened(online, relay)
+}
+/** The page is looked at again, or the line is another one. */
+function looks() {
+    if (online && !document.hidden && again.now()) return
+    resume()
+}
+document.addEventListener("visibilitychange", looks)
+navigator.connection?.addEventListener("change", looks)
 // Whoever presses anything while the computer is away wants it there.
 addEventListener("click", () => { if (relay === false || reach() !== "Here") resume() }, true)
 addEventListener("online", () => {
     online = true
-    if (el("error").textContent === offline) el("error").textContent = ""
-    resume()
+    looks()
 })
-addEventListener("offline", () => { online = false; resume() })
+addEventListener("offline", () => {
+    online = false
+    if (again.waiting) holds()
+    else resume()
+})
 
 function stop(words) {
     failed = true
@@ -208,6 +222,7 @@ async function whenSaved() {
     if (!nextScan) return
     if (!current) {
         if (!connect.disabled) {
+            again.end()
             el("error").textContent = ""
             el("link").value = invitation(nextScan)
             el("digits").value = ""
@@ -247,6 +262,8 @@ function live({view:changes, goes, note, ack, awake, words, copy, small}) {
     heard = awake
     if (main.hidden) {
         clearTimeout(waiting)
+        again.end()
+        request = undefined
         sentence.value = words.sentence ?? ""
         replies.all = JSON.parse(words.replies ?? "{}")
         document.body.append(el("error"))
@@ -353,7 +370,7 @@ function invite(show) {
 async function ready(retry = false) {
     const records = await read(db)
     home = !records.size && await inherited(registration)
-    const saved = paired(records) || !!home
+    const saved = saves = paired(records) || !!home
     const scanned = !!el("link").value
     invite(!saved || scanned)
     el("retry").hidden = !saved
@@ -362,20 +379,38 @@ async function ready(retry = false) {
     whenSaved()
 }
 
-async function cannotOpen(others, timeout) {
+/** The line was cut: the same goes on by itself, with the key and the digits that it has. */
+let request
+function holds() {
+    tells()
+    again.waits(() => start(undefined, request), online)
+}
+
+async function cannotOpen(others, isCut) {
     clearTimeout(waiting)
     worker?.terminate()
     worker = undefined
     if (current) return stop("Nova stopped saving. Copy any unsaved words before reopening this tab.")
     try {
+        // It may have got as far as a device of its own, which goes on without the invitation.
+        if (request?.link && devices(await read(db)) > request.devices) request.link = request.digits = ""
         await ready(true)
         if (el("link").value) return
-        const why = timeout || !online ? reason() : ""
+        if (isCut && request) {
+            relay &&= undefined
+            invite(false)
+            el("retry").hidden = false
+            el("retry").textContent = "Use a new invitation"
+            connect.textContent = "Try now"
+            if (others) el("others").append(computers(others, start))
+            return holds()
+        }
+        again.end()
         if (others?.length && el("invite").hidden) {
-            el("error").textContent = why || "Nova couldn’t open this computer. Try again or choose another computer below."
+            el("error").textContent = "Nova couldn’t open this computer. Try again or choose another computer below."
             connect.textContent = "Try again"
             el("others").append(computers(others, start))
-        } else el("error").textContent = why || "Nova could not connect. Check your passkey and the invitation, then try again."
+        } else el("error").textContent = "Nova could not connect. Check your passkey and the invitation, then try again."
     } catch {
         stop("Nova cannot read this device's saved work.")
     }
@@ -383,9 +418,11 @@ async function cannotOpen(others, timeout) {
 
 el("retry").onclick = () => {
     const add = el("invite").hidden
+    again.end()
     el("error").textContent = ""
     el("link").value = el("digits").value = ""
     invite(add)
+    el("retry").hidden = !saves
     el("retry").textContent = add ? "Open saved work" : "Add a computer"
     el(add ? "link" : "connect").focus()
 }
@@ -393,37 +430,40 @@ el("retry").onclick = () => {
 el("pair").onsubmit = event => {
     event.preventDefault()
     if (elsewhere) openHere()
-    else start()
+    else if (!again.now()) start()
 }
 
-async function start(selected) {
+/** `kept`: what a line that was cut goes on with. Else the person chose this, and is asked for the passkey. */
+async function start(selected, kept) {
     if (connect.disabled) return
-    const link = el("link").value.trim()
-    if (link && !online) {
-        el("error").textContent = offline
-        return
-    }
+    if (!kept) again.end()
+    const link = kept ? kept.link : el("link").value.trim()
     el("others").replaceChildren()
     relay = waiting = undefined
-    const digits = el("digits").value
+    const digits = kept ? kept.digits : el("digits").value
     el("link").value = el("digits").value = ""
     el("invite").hidden = true
-    el("hint").textContent = ""
+    if (kept) tells()
+    else el("hint").textContent = ""
     connect.disabled = el("retry").hidden = true
     connect.textContent = "Connecting"
     el("error").textContent = ""
+    request = undefined
     try {
         const saved = await read(db)
         const fromBrowser = !saved.size && !link && home
-        const {profile, key} = await unlock(fromBrowser ? home.profile : saved.get("credential"))
+        const {profile, key} = kept || await unlock(fromBrowser ? home.profile : saved.get("credential"))
+        request = {profile, key, link, digits, selected:kept ? kept.selected : selected, devices:devices(saved)}
+        if (link && !online) return cannotOpen(undefined, true)
         worker = new Worker("worker.mjs", {type:"module"})
         worker.onerror = event => {
             event.preventDefault()
-            cannotOpen()
+            // A program that did not come says nothing of itself. One that broke does.
+            cannotOpen(undefined, !event.message)
         }
         worker.onmessage = ({data}) => {
             if (data.kept) return stop("Nova could not clear this room. Reopen the phone page and try leaving again.")
-            if (data.failed) return cannotOpen(data.others, data.timeout)
+            if (data.failed) return cannotOpen(data.others, data.cut)
             if (data.connected !== undefined) {
                 relay = data.connected
                 if (data.lost) resume()
@@ -433,9 +473,9 @@ async function start(selected) {
                     // Keep the live attempt and its proof while a slow connection catches up.
                     waiting = setTimeout(() => {
                         waiting = null
-                        el("hint").textContent = reason()
+                        tells()
                     }, 4000)
-                } else if (waiting === null) el("hint").textContent = reason()
+                } else if (waiting === null) tells()
                 return
             }
             if (data.chosen) {
@@ -465,7 +505,7 @@ async function start(selected) {
                 stop("Nova could not save this change. Copy your words before reopening this tab.")
             }
         }
-        worker.postMessage({profile, key, link, digits, selected,
+        worker.postMessage({profile, key, link, digits, selected:request.selected,
                             install:navigator.standalone === false, inherited:fromBrowser?.sealed})
     } catch {
         cannotOpen()

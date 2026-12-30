@@ -12,6 +12,9 @@ export function paired(records) {
     return records.has("device") || records.size > 2
 }
 
+/** How many devices of its own this phone has, one for each computer. */
+export const devices = records => [...records.keys()].filter(name => name === "device" || /^host\/[1-9][0-9]*\/device$/.test(name)).length
+
 async function readList(records, key) {
     if (!records.size) return {active:0, names:[]}
     const any = paired(records)

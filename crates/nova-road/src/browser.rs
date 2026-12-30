@@ -90,6 +90,12 @@ fn watch(peer: &Connection, broke: &Arc<dial::Broke>) -> dial::Watch {
     dial::watch(peer, move |_| broke.now())
 }
 
+/// Whether the line is what failed, and not what was asked for. The page tries that again by itself.
+pub(crate) fn is_cut(why: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    matches!(why.kind(), TimedOut | ConnectionReset | ConnectionAborted | NotConnected | BrokenPipe | UnexpectedEof)
+}
+
 impl Browser {
     /// Open a single writer over the browser's protected store. A failed read is never a fresh profile.
     pub async fn open(
@@ -332,6 +338,7 @@ mod tests {
             .bind(route(), RelayMode::Disabled)
             .await
             .expect("test host");
+        let _door = host.door();
         book.set_endpoint_info(EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]));
         let offer = host.invite().await.expect("temporary offer");
         let why = async |digits: &str, store: &dyn Fn() -> io::Result<()>| {

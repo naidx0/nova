@@ -3,6 +3,7 @@ import init, {begin} from "./pkg/nova_road.js"
 import {database, persist, read, write} from "./storage.mjs"
 import {open, seal} from "./vault.mjs"
 import {alternatives, computer} from "./computers.mjs"
+import {cut} from "./again.mjs"
 
 const relay = undefined
 // This worker opens only relay sockets. A path can carry a whole turn before a home relay is chosen.
@@ -77,7 +78,8 @@ self.onmessage = async ({data}) => {
             return
         }
         const {profile, key, link, digits, selected} = data
-        await init()
+        // It comes over the same line, and without it nothing was opened yet.
+        await init().catch(error => { throw cut(error) ? "cut" : error })
         const db = await database()
         records = await read(db)
         const commit = changes => write(db, changes)
@@ -107,8 +109,8 @@ self.onmessage = async ({data}) => {
         postMessage({connected:false})
         tab = await begin(saved.device, saved.parts, link, digits, relay, own)
     } catch (error) {
-        if (!records) return novaFailed()
+        if (!records) return postMessage({failed:true, cut:error === "cut"})
         const others = await alternatives(records, data.key, !!data.link, data.selected).catch(() => [])
-        postMessage({failed:true, others, timeout:error === "timeout"})
+        postMessage({failed:true, others, cut:error === "cut"})
     }
 }
