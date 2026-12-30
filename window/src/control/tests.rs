@@ -1912,6 +1912,13 @@ fn each_agent_has_its_makers_update_and_sign_out_behind_the_three_dots() {
                 continue;
             }
             s.choose(press);
+            // Its maker has one sign-in for its app as well.
+            if press == "Sign out" && name == "antigravity" {
+                s.run(300.0);
+                assert!(crate::terminal::tests::first(&s).is_empty());
+                s.press("#yes");
+            }
+            s.until("its command", |s| !crate::terminal::tests::first(s).is_empty());
             let program = if types == "update" { program.trim_end_matches(" auth") } else { program };
             assert_eq!(crate::terminal::tests::first(&s), [format!("{program} {types}")]);
         }

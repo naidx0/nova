@@ -5,7 +5,7 @@
 use crate::{By, Host, Last, health, lock, tools};
 use nova_agents::{Agent, Opened};
 use nova_model::{AgentInfo, ModelInfo, Ms, Slash, of_account};
-use nova_store::{Keep, now};
+use nova_store::{Keep, Write, now};
 use serde::{Deserialize, Serialize};
 use std::{env, path::PathBuf, sync::Arc};
 use tokio::time::Instant;
@@ -20,6 +20,8 @@ struct Said {
     version: String,
     signed_in: bool,
     models: Vec<ModelInfo>,
+    /// The person signed out here. That counts until the program itself says that somebody is there.
+    out: bool,
 }
 
 /// Behind `/`, in one folder.
@@ -29,6 +31,11 @@ struct Behind {
     version: String,
     at: Ms,
     all: Vec<Slash>,
+}
+
+/// Nobody is there now, also after a new start: the models of the old one are not those of the next.
+pub(crate) fn is_out(w: &mut Write, agent: &str) -> nova_store::Result<()> {
+    w.keep(SAID, health::key(SAID, agent), Some(&Said { out: true, ..Said::default() }))
 }
 
 impl Host {
@@ -52,7 +59,8 @@ impl Host {
             return false;
         }
         let said = lock(&self.lately).get(name).and_then(|it| it.signed_in);
-        lock(&self.mute).contains(name) || said.or_else(|| Some(self.said(name)?.signed_in)) == Some(false)
+        lock(&self.mute).contains(name)
+            || said.or_else(|| Some(self.said(name).filter(|it| !it.out)?.signed_in)) == Some(false)
     }
 
     /// What a look left open: of some only a talk says who is signed in. A program may bring up its sign-in in one, so by itself
@@ -65,7 +73,7 @@ impl Host {
         if info.signed_in == Some(false) || info.says_who && info.signed_in.is_some() {
             return info;
         }
-        let known = self.said(name);
+        let known = self.said(name).filter(|it| !it.out || info.signed_in != Some(true));
         let was = known.as_ref().map(|it| it.signed_in);
         // A program can keep a sign-in that is worth nothing any more. Its last talk knew better.
         if info.signed_in.is_some() && was != Some(false) && !info.models.is_empty() {
@@ -80,7 +88,7 @@ impl Host {
         if opens && said.is_none() && matches!(by, By::Person | By::Update) {
             return info;
         }
-        let said = said.and_then(|it| Some(Said { version, signed_in: it.signed_in?, models: it.models }));
+        let said = said.and_then(|it| Some(Said { version, signed_in: it.signed_in?, models: it.models, out: false }));
         if let Some(said) = &said {
             self.says(name, said);
         }
@@ -118,7 +126,7 @@ impl Host {
         let known = self.said(agent).unwrap_or_default();
         let version = lock(&self.versions).get(name).cloned().filter(|it| !it.is_empty());
         let models = if models.is_empty() { known.models.clone() } else { models };
-        let said = Said { version: version.unwrap_or_else(|| known.version.clone()), signed_in, models };
+        let said = Said { version: version.unwrap_or_else(|| known.version.clone()), signed_in, models, out: false };
         if said != known {
             self.says(agent, &said);
         }

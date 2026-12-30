@@ -204,6 +204,11 @@ pub fn did_not_sign_in(said: &[String]) -> String {
     Fails::of(said).map_or("The sign-in did not finish", Fails::says).into()
 }
 
+pub fn did_not_sign_out(name: &str, said: &[String]) -> String {
+    let why = Fails::of(said).map_or(String::new(), |it| format!(". {}", it.says()));
+    format!("{name} did not sign out{why}")
+}
+
 pub fn is_offline(said: &[String]) -> bool {
     Fails::of(said) == Some(Fails::Offline)
 }

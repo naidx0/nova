@@ -75,6 +75,9 @@ pub fn another(nova: &mut Nova, at: usize, agent: String, thing: ThingId, under:
         return first::goes_for(nova, &next.sign_in, thing);
     }
     let info = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent));
+    if info.is_some_and(|it| programs::signs_out(it).is_some() && it.signed_in != Some(false)) {
+        return first::change::asks(nova, at, &agent, Some(thing));
+    }
     if let Some(command) = info.map(programs::signs_in) {
         first::goes_for(nova, &command, thing);
     }
@@ -190,6 +193,22 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         None => info.filter(|_| signed_in == Some(true)).and_then(programs::signs_out),
     };
 
+    // Its program keeps one sign-in, so another one takes its place.
+    let sign_in = match &out {
+        Some(_) if own.is_none() => {
+            let agent = agent.clone();
+            Some(item(Icon::Users, "Change account", move |n| first::change::asks(n, at, &agent, None)))
+        }
+        _ => sign_in,
+    };
+    let out = out.map(|command| match own {
+        Some(_) => signs_out(command),
+        None => {
+            let agent = agent.clone();
+            item(Icon::X, "Sign out", move |n| first::change::signs_out(n, at, &agent, &command))
+        }
+    });
+
     let names = own.map(|_| {
         let (agent, id, under) = (agent.clone(), id.clone(), under.clone());
         item(Icon::Pencil, "Name this account", move |n| {
@@ -242,8 +261,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
             asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
         }),
     };
-    let all =
-        [vec![Some(again), sign_in, out.map(signs_out)], vec![names, switch, add], vec![update, kept], vec![removes]];
+    let all = [vec![Some(again), sign_in, out], vec![names, switch, add], vec![update, kept], vec![removes]];
     nova.menu(Under::Node(button), "More", in_groups(all));
 }
 

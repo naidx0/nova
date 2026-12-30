@@ -210,7 +210,7 @@ impl Program {
 
     /// Starts it, gives it the question, and waits for all that it says. When it takes longer, or whoever wants to know goes
     /// away, it is ended with all that it started: behind a program of npm is another one, and that one went on alone.
-    async fn asks(
+    pub(crate) async fn asks(
         &self,
         args: &[&str],
         folder: &Path,

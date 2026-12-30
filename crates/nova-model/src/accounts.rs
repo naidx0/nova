@@ -73,12 +73,20 @@ pub enum DoAccount {
         agent: String,
         account: String,
     },
+    /// The person signs out of the only one that this agent can have. What was said of it, and of its plan, counts no more,
+    /// and programs that rest let go of it.
+    SignsOut {
+        agent: String,
+    },
 }
 
 impl DoAccount {
     pub fn agent(&self) -> &str {
-        let (Self::New { agent, .. } | Self::Name { agent, .. } | Self::Use { agent, .. } | Self::Remove { agent, .. }) =
-            self;
+        let (Self::New { agent, .. }
+        | Self::Name { agent, .. }
+        | Self::Use { agent, .. }
+        | Self::Remove { agent, .. }
+        | Self::SignsOut { agent }) = self;
         agent
     }
 }
@@ -116,6 +124,16 @@ pub fn of_account(key: &str) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Its words for the person are in `acts`: a link never breaks off over it.
+    #[test]
+    fn what_a_later_version_does_with_an_account_reads_as_something_unknown() {
+        for later in [r#"{"account":{"lends":{"agent":"codex"}}}"#, r#"{"account":{"signs_out":{"who":"codex"}}}"#] {
+            assert!(matches!(serde_json::from_str(later), Ok(crate::Act::Unknown(_))), "{later}");
+        }
+        let act = crate::Act::Account(DoAccount::SignsOut { agent: "codex".into() });
+        assert_eq!(serde_json::to_string(&act).unwrap(), r#"{"account":{"signs_out":{"agent":"codex"}}}"#);
+    }
 
     #[test]
     fn an_agent_with_a_sign_in_its_name_is_no_account() {

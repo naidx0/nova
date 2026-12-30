@@ -2,7 +2,7 @@
 //! that they are on decides; what was pressed shows at once.
 
 use crate::{Asked, Desk, Need, usage::Plan, words};
-use nova_model::{Account, Accounts, Act, DoAccount, Get, Ms, ThingId, account_key, of_account};
+use nova_model::{Account, Accounts, Act, ActId, DoAccount, Get, Mark, Ms, ThingId, account_key, of_account};
 
 /// One of them, as it stands in the glass.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +91,35 @@ impl Desk {
         hosts.iter().find(|h| is(**h)).map(|h| (*h, agent.to_owned()))
     }
 
+    /// A session is at work with it there, so its sign-in is not taken away.
+    pub fn is_at_work(&self, h: usize, agent: &str) -> bool {
+        self.things().filter(|it| self.host_of(it.id.0) == Some(h)).any(|it| {
+            let works = matches!(it.mark, Mark::Working { .. } | Mark::Asks);
+            // Who comes next can be another one already. What a turn left behind is of who answered last.
+            let who = it.at_it.as_ref().or(it.answers.as_ref().filter(|_| !works)).cloned();
+            (works || it.background.is_some())
+                && who.or_else(|| self.pick_of(it.id)).is_some_and(|it| it.agent == agent)
+        })
+    }
+
+    /// The only account of this agent goes. The engine can say no, so nothing is signed out before it has answered
+    /// (`signed_out`). Nothing: it is not there to be asked.
+    pub fn signs_out(&mut self, h: usize, agent: &str) -> Option<ActId> {
+        if self.hosts[h].reach != crate::Reach::Here {
+            return None;
+        }
+        // Until its program says it.
+        let info = self.hosts[h].agents.iter_mut().find(|it| it.name == agent);
+        info.into_iter().for_each(|it| it.signed_in = None);
+        self.show(crate::Show::Control);
+        Some(self.tell_do(h, Act::Account(DoAccount::SignsOut { agent: agent.into() })))
+    }
+
+    /// What the engine said to that since the last time.
+    pub fn signed_out(&mut self) -> Vec<(ActId, Result<(), String>)> {
+        std::mem::take(&mut self.signed_out)
+    }
+
     pub fn do_account(&mut self, h: usize, it: DoAccount) {
         if self.hosts[h].reach != crate::Reach::Here {
             return;
@@ -113,6 +142,7 @@ impl Desk {
                     info.signed_in = all.get(account).and_then(|it| it.signed_in);
                 }
                 DoAccount::Remove { account, .. } => all.all.retain(|it| it.id != *account),
+                DoAccount::SignsOut { .. } => {}
             }
         }
         self.tell_do(h, Act::Account(it));

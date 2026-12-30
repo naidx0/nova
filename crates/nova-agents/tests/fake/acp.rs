@@ -78,7 +78,8 @@ pub fn known(who: &'static str) {
     }
     let start = start();
     if env::args().skip(1).collect::<Vec<_>>().ends_with(&["login".into(), "--status".into()]) {
-        std::process::exit(i32::from(who != "antigravity" || start == "signed out"));
+        let out = start == "signed out" || beside_it("signed out").is_some();
+        std::process::exit(i32::from(who != "antigravity" || out));
     }
     let mode = match who {
         "grok" => "",
@@ -87,6 +88,11 @@ pub fn known(who: &'static str) {
         _ => "default",
     };
     run(Acp { start, model: "small".into(), effort: "low".into(), who, mode: mode.into(), ..Acp::default() });
+}
+
+/// What stands in a file of that name beside its program.
+fn beside_it(name: &str) -> Option<String> {
+    std::fs::read_to_string(env::current_exe().ok()?.with_file_name(name)).ok()
 }
 
 fn reply(id: &Value, result: Value) {
@@ -317,7 +323,8 @@ impl Fake for Acp {
                     _ => json!({"antigravity": {"turnUsage": true}}),
                 };
                 let able = json!({"loadSession": true, "promptCapabilities": {"image": true}, "_meta": own});
-                let agent = json!({"name": self.who, "version": "1.2.3"});
+                let agent =
+                    json!({"name": self.who, "version": beside_it("version").unwrap_or_else(|| "1.2.3".into())});
                 let mut hello = json!({"protocolVersion": 1, "agentInfo": agent, "agentCapabilities": able});
                 if self.who == "grok" {
                     let token = json!({"id": "cached_token"});

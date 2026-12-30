@@ -601,6 +601,8 @@ pub struct Desk {
     /// The computer did not take the person's answer to this question, and which one is open in its place: mostly the same.
     /// Until they answer that.
     refused: HashMap<nova_model::AskId, Option<nova_model::AskId>>,
+    /// What the engine said to who signs out, until the window has heard it.
+    signed_out: Vec<(ActId, Result<(), String>)>,
     /// This device, for life, and its name when it is no computer.
     me: Uuid,
     called: Option<String>,
