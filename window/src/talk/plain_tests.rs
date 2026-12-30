@@ -401,9 +401,10 @@ fn at_work() -> Screen {
     let mut s = messenger();
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
     s.say("say Settled.\nhold");
-    // Its bubble is back once these words have ended, and after that nothing more comes from the engine.
-    s.until("it is at work", |s| s.says(".answer").contains("Settled.") && !s.all(".typing").is_empty());
+    // These words stand there as what it says now, and after them nothing more comes from the engine.
+    s.until("it is at work", |s| s.says(".answer").contains("Settled.") && s.window.nova.desk.paper(thing(s)).works);
     s.run(600.0);
+    assert!(s.all(".typing").is_empty(), "it speaks");
     s
 }
 
@@ -524,27 +525,96 @@ fn own_activity_never_puts_up_words_just_before_the_answer() {
     assert!(seen.iter().all(|it| !it.contains("second") && !it.contains("third")), "{seen:?}");
 }
 
-/// A first step that is over at once: Nova types, and then it answers.
+/// The times a reader named: the third step stands for 30 ms when the answer comes, and is never said.
 #[test]
-fn own_activity_begins_with_its_sign_and_says_only_what_lasts() {
+fn own_activity_counts_from_the_step_that_it_would_say() {
+    let mut s = at_work();
+    does(&mut s, Tool::Read, SHORT);
+    s.run(700.0);
+    let start = s.now;
+    let mut seen = vec![];
+    let mut goes_to = |s: &mut Screen, ms: f64| {
+        while s.now + 10.0 < start + ms + 0.5 {
+            s.pictures.invalidate();
+            s.frame_at(s.now + 10.0);
+            seen.push((s.now - start, s.says(".typing")));
+        }
+    };
+    does(&mut s, Tool::Read, "second.csv");
+    goes_to(&mut s, 390.0);
+    does(&mut s, Tool::Read, "third.csv");
+    goes_to(&mut s, 420.0);
+    answers(&mut s, "Two people paid twice.");
+    goes_to(&mut s, 1_100.0);
+    assert!(seen.iter().all(|it| !it.1.contains("second") && !it.1.contains("third")), "{seen:?}");
+}
+
+/// Where short steps go on and on the newest one is said at some time. Not when it has only just begun: the answer can be next.
+#[test]
+fn own_activity_never_says_what_began_this_moment() {
+    let mut s = at_work();
+    does(&mut s, Tool::Read, SHORT);
+    s.run(700.0);
+    let mut seen = vec![];
+    for n in 0..4 {
+        does(&mut s, Tool::Read, &format!("part-{n}.csv"));
+        let end = s.now + if n < 3 { 380.0 } else { 40.0 };
+        while s.now < end {
+            s.frame();
+            seen.push(s.says(".typing"));
+        }
+    }
+    answers(&mut s, "Two people paid twice.");
+    s.run(300.0);
+    assert!(seen.iter().all(|it| *it == format!("Reading {SHORT}")), "{seen:?}");
+}
+
+/// A first step that is over at once: nothing flashes before the answer, not even its sign.
+#[test]
+fn own_activity_does_not_come_for_a_first_step_that_is_over_at_once() {
     let mut s = at_work();
     answers(&mut s, "I look.");
     s.run(400.0);
     assert!(s.all(".typing").is_empty());
     does(&mut s, Tool::Read, "fleeting.csv");
-    assert_eq!(s.all(".typing .glyph").len(), 1, "its sign is there at once");
     for _ in 0..6 {
-        assert_eq!(s.says(".typing"), "");
+        assert!(s.all(".typing").is_empty(), "it is there after {} ms", s.now);
         s.frame();
     }
     answers(&mut s, "Two people paid twice.");
     for _ in 0..45 {
-        assert_eq!(s.says(".typing"), "");
+        assert!(s.all(".typing").is_empty());
         s.frame();
     }
     does(&mut s, Tool::Read, SHORT);
-    s.run(700.0);
-    assert_eq!(s.says(".typing"), format!("Reading {SHORT}"), "what lasts is said");
+    s.run(450.0);
+    assert_eq!(s.all(".typing .glyph").len(), 1);
+    assert_eq!(s.says(".typing"), format!("Reading {SHORT}"), "what lasts is said, with its sign");
+}
+
+/// It comes once, as it will stand: not as a sign first that grows by the words a moment later.
+#[test]
+fn own_activity_comes_whole() {
+    let mut s = at_work();
+    answers(&mut s, "I look.");
+    s.run(400.0);
+    // Steps that follow each other quickly do not put it off.
+    for n in 0..3 {
+        does(&mut s, Tool::Read, &format!("part-{n}.csv"));
+        s.run(100.0);
+    }
+    does(&mut s, Tool::Read, SHORT);
+    let mut seen = vec![];
+    for _ in 0..60 {
+        s.frame();
+        if let [line] = s.all(".typing")[..] {
+            seen.push((s.window.ui.box_size(line).w, s.says(".typing")));
+        }
+    }
+    assert!(seen.len() > 45, "it comes 400 ms after the first of them: {}", seen.len());
+    seen.dedup();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].1, format!("Reading {SHORT}"));
 }
 
 /// Many short steps after each other: it does not stay behind for as long as they come.
@@ -565,6 +635,70 @@ fn own_activity_keeps_up_with_many_short_steps() {
     }
     let apart: Vec<_> = seen.windows(2).map(|it| it[1] - it[0]).collect();
     assert!(apart.len() >= 3 && apart.iter().all(|it| (380.0..=1_320.0).contains(it)), "{apart:?}");
+}
+
+/// Ten steps a second, long and short ones: one bubble in one place, and one movement after the other.
+#[test]
+fn own_activity_stays_calm_with_many_steps() {
+    for still in [false, true] {
+        let mut s = at_work();
+        s.window.ui.reduced_motion = still;
+        does(&mut s, Tool::Read, SHORT);
+        s.run(700.0);
+        let line = s.one(".typing");
+        let stood = s.rect(line);
+        let mut wide = vec![];
+        for n in 0..40 {
+            does(&mut s, Tool::Read, &if n % 2 == 0 { format!("{n}-{LONG}") } else { format!("{n}.csv") });
+            for _ in 0..6 {
+                assert_eq!(s.all(".typing"), [line], "one bubble");
+                let now = s.rect(line);
+                assert_eq!([now[0], now[1], now[3]], [stood[0], stood[1], stood[3]], "in one place, as high");
+                assert!(s.all(".typing-words").len() <= 2, "the words before are gone when others come");
+                wide.push(crate::glide::shown(&s.window.ui, line, s.window.ui.box_size(line).w));
+                s.frame();
+            }
+        }
+        // Each way goes on in one direction, over several pictures, until it is there. With less motion it is there at once.
+        let steps: Vec<f32> = wide.windows(2).map(|it| it[1] - it[0]).collect();
+        let ways: Vec<_> = steps.split(|it| it.abs() < 0.01).filter(|it| !it.is_empty()).collect();
+        assert!((2..=4).contains(&ways.len()), "it changes about once in 1200 ms: {ways:?}");
+        for way in ways {
+            assert!(way.iter().all(|it| it.signum() == way[0].signum()), "it goes to and fro: {way:?}");
+            assert!(if still { way.len() == 1 } else { way.len() >= 5 }, "{way:?}");
+        }
+    }
+}
+
+/// Names that no window has room for, in the narrowest one: the bubble keeps its edge, and so do the words that go.
+#[test]
+fn own_activity_fits_a_very_long_name_into_a_narrow_window() {
+    for wide in [400.0, 1000.0] {
+        for still in [false, true] {
+            let mut s = at_work();
+            s.window.ui.set_viewport(wide, 600.0, 1.0);
+            s.window.ui.reduced_motion = still;
+            s.run(300.0);
+            let long = |n: u32| format!("{n}-{}.csv", "outstanding-international-orders-of-last-year-".repeat(12));
+            does(&mut s, Tool::Read, &long(1));
+            s.run(900.0);
+            let line = s.one(".typing");
+            let (stood, list) = (s.rect(line), s.rect(s.one(".talk-scroll")));
+            assert!(stood[0] >= list[0] && stood[0] + stood[2] <= list[0] + list[2], "{stood:?} in {list:?}");
+            assert_eq!(stood[3], 40.0, "one line");
+            let words = s.rect(s.one(".typing .fades"));
+            does(&mut s, Tool::Read, &long(2));
+            for _ in 0..45 {
+                s.frame();
+                assert_eq!(s.rect(line), stood, "nothing moves around it");
+                for it in s.all(".typing .fades") {
+                    assert_eq!(s.rect(it)[2], words[2], "those that go keep their end, at {wide}");
+                }
+                assert_eq!(s.window.ui.max_scroll(s.one(".talk-scroll")).x, 0.0);
+            }
+            assert!(s.says(".typing").starts_with("Reading 2-"), "{}", s.says(".typing"));
+        }
+    }
 }
 
 #[test]
