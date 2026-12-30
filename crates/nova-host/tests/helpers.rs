@@ -553,6 +553,216 @@ async fn a_helper_says_its_newest_step_and_never_that_it_waits() {
 }
 
 #[tokio::test]
+async fn a_late_exit_after_failure_or_limit_waits_for_the_person_once() {
+    for why in [Why::Done, Why::Failed("failed".into()), Why::Limit { until: None }] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", NONE);
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "check").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        let job = Call { behind: true, ..runs(Tool::Run, "check") };
+        call(&p, "job", &runs(Tool::Run, "check")).await;
+        call(&p, "job", &job).await;
+        p.tell(Event::Left(1, vec!["check".into()])).await;
+        p.end(key, why.clone()).await;
+        w.ended(thing, 1).await;
+        call(&p, "job", &Call { state: CallState::Failed, report_exit: Some(3), ..job }).await;
+        w.until("exit", |w| calls(w, thing)[0].state == CallState::Failed).await;
+        if why != Why::Done {
+            assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 1, "{why:?}");
+            w.say(thing, "resume work").await;
+        }
+        let Tell::Say { key, text, .. } = p.hear().await else { panic!("no result") };
+        assert_eq!(text.contains("resume work"), why != Why::Done, "{text}");
+        assert_eq!(text.matches("exit code 3").count(), 1, "{text}");
+        p.tell(Event::Began(Some(key.clone()))).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, 2).await;
+        w.say(thing, "continue").await;
+        let Tell::Say { text, .. } = p.hear().await else { panic!("no message") };
+        assert!(!text.contains("exit code 3"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_late_exit_after_restart_mentions_only_interrupted_commands_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let mut threads = vec![];
+    for server in [false, true] {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "check").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        call(&p, "job", &Call { behind: true, ..runs(Tool::Run, "check") }).await;
+        p.tell(Event::Left(1, vec!["check".into()])).await;
+        p.tell(Event::Serves(server)).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, 1).await;
+        threads.push((thing, server, p));
+    }
+    drop(w);
+    drop(host);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    for (thing, server, _old) in threads {
+        w.look_at(thing).await;
+        assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 1);
+        w.say(thing, "resume work").await;
+        let mut p = programs.next().await;
+        let Tell::Say { key, text, .. } = p.hear().await else { panic!("no message") };
+        assert!(text.contains("resume work"), "{text}");
+        assert_eq!(text.matches("was interrupted").count(), usize::from(!server), "{text}");
+        p.tell(Event::Began(Some(key.clone()))).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, 2).await;
+        w.say(thing, "continue").await;
+        let Tell::Say { text, .. } = p.hear().await else { panic!("no message") };
+        assert!(!text.contains("was interrupted"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_late_exit_corrects_the_same_line_after_the_unknown_message() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let job = Call { behind: true, ..runs(Tool::Run, "check") };
+    call(&p, "job", &job).await;
+    p.tell(Event::Left(1, vec!["check".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    p.tell(Event::Left(0, vec![])).await;
+    let unknown = Call { state: CallState::Done, exit_unknown: true, ..job.clone() };
+    call(&p, "job", &unknown).await;
+    let Tell::Say { key, text, .. } = p.hear().await else { panic!("no status") };
+    assert!(text.contains("Exit status unknown") && !text.contains("exit code 0"), "{text}");
+    p.tell(Event::Began(Some(key.clone()))).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    let over = Call { state: CallState::Failed, report_exit: Some(3), ..job };
+    call(&p, "job", &over).await;
+    call(&p, "job", &over).await;
+    let Tell::Say { key, text, .. } = p.hear().await else { panic!("no correction") };
+    assert!(text.contains("exit code 3"), "{text}");
+    p.tell(Event::Began(Some(key.clone()))).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 3).await;
+    assert_eq!(calls(&w, thing).len(), 1);
+    assert_eq!(calls(&w, thing)[0].state, CallState::Failed);
+    assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 3);
+}
+
+#[tokio::test]
+async fn a_late_exit_from_the_previous_agent_reaches_the_new_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = Here::start(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say_to(thing, "check", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let job = Call { behind: true, ..runs(Tool::Run, "check") };
+    call(&p, "job", &job).await;
+    p.tell(Event::Left(1, vec!["check".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.say_to(thing, "go on", "b").await;
+    let mut q = others.next().await;
+    let key = q.begin().await;
+    q.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    call(&p, "job", &Call { state: CallState::Failed, report_exit: Some(3), ..job }).await;
+    let Tell::Say { text, .. } = q.hear().await else { panic!("no result") };
+    assert!(text.contains("exit code 3"), "{text}");
+}
+
+#[tokio::test]
+async fn a_late_exit_leaves_stopped_and_settled_sessions_alone() {
+    for case in ["natural", "call", "session", "resumed", "settled", "server"] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", NONE);
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "check").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        let job = Call { behind: true, ..runs(Tool::Run, "check") };
+        call(&p, "job", &job).await;
+        p.tell(Event::Left(1, vec!["check".into()])).await;
+        if case == "server" {
+            p.tell(Event::Serves(true)).await;
+        }
+        if matches!(case, "session" | "resumed") {
+            w.until("command", |w| !calls(w, thing).is_empty()).await;
+            w.ok(Act::Stop { thing }).await;
+            assert_eq!(p.hear().await, Tell::Stop);
+        }
+        p.end(key, if matches!(case, "session" | "resumed") { Why::Stopped } else { Why::Done }).await;
+        w.ended(thing, 1).await;
+        if case == "call" {
+            let call = w.all(thing).find(|i| matches!(i.body, Body::Call(_))).unwrap().id;
+            w.ok(Act::StopCall { thing, call }).await;
+            assert_eq!(p.hear().await, Tell::StopCall("job".into()));
+        }
+        if case == "settled" {
+            w.ok(Act::Settle { id: thing, settled: true }).await;
+        }
+        if case == "resumed" {
+            w.say(thing, "another turn").await;
+            p.answer("finished").await;
+            w.ended(thing, 2).await;
+        }
+        call(&p, "job", &Call { state: CallState::Failed, report_exit: Some(3), ..job }).await;
+        if case == "natural" {
+            let Tell::Say { text, .. } = p.hear().await else { panic!("no result") };
+            assert!(text.contains("exit code 3"), "{text}");
+            continue;
+        }
+        w.until("the command ended", |w| calls(w, thing)[0].state != CallState::Running).await;
+        let said = w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count();
+        assert_eq!(said, if case == "resumed" { 2 } else { 1 }, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_command_exit_reported_after_the_turn_reaches_its_agent_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let job = Call { behind: true, ..runs(Tool::Run, "check") };
+    call(&p, "job", &job).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let over = Call { state: CallState::Failed, report_exit: Some(3), ..job };
+    call(&p, "job", &over).await;
+    let Tell::Say { key, text, .. } = p.hear().await else { panic!("no message") };
+    assert!(text.contains("exit code 3") && text.contains("check"), "{text}");
+    p.tell(Event::Began(Some(key.clone()))).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!(calls(&w, thing).len(), 1);
+    assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 2);
+}
+
+#[tokio::test]
 async fn what_runs_behind_goes_on_after_the_turn_and_says_its_end() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
@@ -826,4 +1036,50 @@ async fn words_for_several_helpers_wait_until_all_are_done() {
         let Tell::Say { text: heard, .. } = p.hear().await else { panic!("no message") };
         assert!(heard.contains(is), "{heard}");
     }
+}
+
+#[tokio::test]
+async fn failed_lists_warn_once_and_keep_the_wait_for_unknown_and_real_exit() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let job = Call { behind: true, ..runs(Tool::Run, "check task") };
+    call(&p, "job", &job).await;
+    p.tell(Event::Left(1, vec![job.target.clone()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+
+    let notice = "Nova cannot see whether your command still runs.";
+    let unseen = Call { result: notice.into(), ..job.clone() };
+    let unknown = Call { state: CallState::Done, exit_unknown: true, ..job.clone() };
+    let over = Call { state: CallState::Failed, report_exit: Some(3), ..job };
+    for (index, (update, expected)) in
+        [(&unseen, notice), (&unknown, "Exit status unknown"), (&over, "exit code 3")].into_iter().enumerate()
+    {
+        if index == 1 {
+            p.tell(Event::Left(0, vec![])).await;
+        }
+        call(&p, "job", update).await;
+        call(&p, "job", update).await;
+        let Tell::Say { key, text, .. } = p.hear().await else { panic!("missing {expected}") };
+        assert_eq!(text.matches(expected).count(), 1, "{text}");
+        assert!(text.contains("<data ") && text.contains("from=\"command\">\ncheck task\n</data "), "{text}");
+        if index == 0 {
+            assert!(!["ended", "failed", "exit code"].iter().any(|word| text.contains(*word)), "{text}");
+        } else {
+            assert!(!text.contains(notice), "{text}");
+        }
+        p.tell(Event::Began(Some(key.clone()))).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, index + 2).await;
+        let lines = calls(&w, thing);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].state, update.state);
+    }
+    assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 4);
 }
