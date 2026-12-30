@@ -246,3 +246,29 @@ fn a_link_in_an_answer_that_grows_is_pressed() {
         assert!(s.text().contains(&format!("{name} is not there")), "the press was lost; the same links: {same}");
     }
 }
+
+/// Whoever marks a word reads on meanwhile, and copies it a second later. (In the very line that grows it is lost with the next
+/// word, as ever: the kit lets nobody else mark anything.)
+#[test]
+fn what_is_marked_stays_so_while_the_answer_grows() {
+    let mut s = Screen::new();
+    s.say("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    s.window.nova.by_itself();
+    let begins = "Payments come first.\n\nThen";
+    hears(&mut s, [Body::Words { text: begins.into(), done: false }]);
+    let thing = s.window.nova.here().unwrap();
+    let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
+    let line = s.rect(s.all(".answer p")[0]);
+    let (x, y, button) = (line[0] + 12.0, line[1] + 12.0, PointerButton::Primary);
+    let (pointer, mods) = (Pointer::default(), Modifiers::default());
+    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+    for clicks in 1..=2 {
+        s.does(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+        s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    }
+    let text = " again and again, as a line that grows and is not over yet".into();
+    s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at: begins.len() as u64, text }]);
+    s.until("all of it", |s| s.says(".answer").contains("over yet"));
+    assert_eq!(stencil_ui::input::selection_text(&s.window.ui), "Payments");
+}
