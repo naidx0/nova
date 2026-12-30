@@ -12,9 +12,9 @@ use crate::{
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, Browser, DecisionId, Do, DoAccount, DoControl, DoDraft, DoWaiting, DraftId, Get, How, ItemId,
-    Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId, ServerId, Soon,
-    ThingId, Up, Use, Want, Yours,
+    Act, ActId, AskId, Browser, CallerId, DecisionId, Do, DoAccount, DoControl, DoDoor, DoDraft, DoWaiting, DraftId,
+    Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId,
+    ServerId, Soon, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -190,6 +190,18 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
         }
+        DoorOpen => return send(act(Act::Door(DoDoor::Open(true))), None),
+        // Nobody asks there, and none may.
+        DoorLet => {
+            let it = DoDoor::Let { id: CallerId::new(), may: nova_model::Rights::Asks };
+            return send(act(Act::Door(it)), missing);
+        }
+        DoorNo => return send(act(Act::Door(DoDoor::No { id: CallerId::new() })), missing),
+        DoorMay => {
+            let it = DoDoor::May { id: CallerId::new(), may: nova_model::Rights::Asks };
+            return send(act(Act::Door(it)), missing);
+        }
+        DoorEnd => return send(act(Act::Door(DoDoor::End { id: CallerId::new() })), missing),
         Pin => desk.pin(thread(), true),
         Pick => return send(act(Act::Pick { id: work.thread, pick: fine() }), None),
         Switch => return send(act(Act::Switch { thing: work.thread, pick: fine() }), None),

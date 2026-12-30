@@ -4682,6 +4682,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
                     Who::Person(by) => plain(&by.name),
                     Who::Agent(by) if *by == thing.id => "What it waited for".into(),
                     Who::Agent(by) => format!("Agent of {}", short(by.0)),
+                    Who::Caller(by) => format!("The program {}", plain(&by.name)),
                 };
                 let sent = match said.sent {
                     Sent::Waiting | Sent::Starting => " (waits)",

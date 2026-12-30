@@ -535,6 +535,7 @@ fn talk(w: &Write, thing: ThingId) -> Result<String> {
                     Who::Me => w.kept(OWNER, Uuid::nil())?.unwrap_or_else(|| "Owner".into()),
                     Who::Person(by) => by.name,
                     Who::Agent(_) => "Another agent".into(),
+                    Who::Caller(by) => by.name,
                 };
                 format!("**{by}**\n\n{text}")
             }
@@ -747,7 +748,7 @@ pub fn told(w: &Write, thing: ThingId, item: ItemId, said: &Said) -> Result<Opti
             plain(&room.owner.name),
             quoted(&by.name, asked(&said.text))
         ),
-        Who::Agent(_) => return Ok(None),
+        Who::Agent(_) | Who::Caller(_) => return Ok(None),
     };
     let all = w.newest(thing, after, 1_000)?;
     let at = w.item(item)?.map_or(u64::MAX, |i| i.n);

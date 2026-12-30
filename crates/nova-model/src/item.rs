@@ -120,6 +120,8 @@ pub enum Who {
     Person(Person),
     /// Another thread's agent.
     Agent(ThingId),
+    /// Another program on this computer, through its own door. It is not the person, whatever it says.
+    Caller(crate::Caller),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

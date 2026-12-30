@@ -13,6 +13,7 @@ mod can;
 mod changes;
 mod copies;
 mod decisions;
+mod door;
 mod drafts;
 mod errands;
 mod follows;

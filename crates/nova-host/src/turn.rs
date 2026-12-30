@@ -2062,9 +2062,9 @@ impl Worker {
 
     /// What stands before a message because of the skills in it, and its files.
     fn goes_along(&self, said: &Said) -> (String, Vec<PathBuf>) {
-        // A guest calls none, and neither does what somebody else is quoted with.
+        // A guest or another program calls none, and neither does what somebody else is quoted with.
         let own: Vec<_> = said.text.lines().filter(|it| !it.trim_start().starts_with('>')).collect();
-        let own = if matches!(said.by, Who::Person(_)) { String::new() } else { own.join("\n") };
+        let own = if matches!(said.by, Who::Person(_) | Who::Caller(_)) { String::new() } else { own.join("\n") };
         let skills = self.live.as_ref().map(|it| skills::asked_for(&it.skills, &own)).unwrap_or_default();
         (skills, said.files.iter().filter(|it| !it.starts_with(NAMED)).map(Into::into).collect())
     }
