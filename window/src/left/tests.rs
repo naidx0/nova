@@ -2043,6 +2043,30 @@ fn hundred() -> Screen {
     s
 }
 
+#[test]
+fn a_settled_helper_can_be_renamed_in_its_pane_without_opening_settled() {
+    use super::change::{Named, name};
+    let [parent, helper] = [nova_model::ThingId::new(), nova_model::ThingId::new()];
+    let mut s = with(3, |n, it| {
+        if n == 0 {
+            it.id = parent;
+        } else {
+            it.settled = true;
+            if n == 1 {
+                it.id = helper;
+                it.from = Some(parent);
+            }
+        }
+    });
+    s.window.nova.act(|d| d.go(View::Thing(helper)));
+    s.until("the helper", |s| s.window.nova.here() == Some(helper));
+    assert_eq!(s.says("#settled"), "Settled1");
+    name(&mut s.window.nova, Named::Session(helper));
+    s.run(300.0);
+    assert_eq!(s.all("#naming").len(), 1);
+    assert!(s.all(".rest").is_empty());
+}
+
 /// So many sessions on another computer, the newest first, all of them read.
 fn with(count: i64, more: impl Fn(i64, &mut nova_model::Thing)) -> Screen {
     use nova_model::{Down, Host, HostId, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Workspace, WorkspaceId};

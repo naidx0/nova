@@ -9169,6 +9169,23 @@ fn what_is_settled_leaves_the_tabs_and_the_threads_and_a_word_brings_it_back() {
 }
 
 #[test]
+fn a_session_nova_started_for_me_has_its_own_place_in_settled() {
+    let mut w = World::new(1);
+    let nova = w.all[0].make_nova();
+    let own = w.thread(0, "Own");
+    w.all[0].change(own, |it| it.from = Some(nova));
+    w.rest();
+    w.app.desk.settle(own, true);
+    w.rest();
+    assert_eq!(w.app.desk.put_by(), [own]);
+    assert_eq!(w.app.desk.many_put_by(), 1);
+    w.app.desk.settle(own, false);
+    w.rest();
+    assert!(w.app.desk.put_by().is_empty());
+    assert!(!w.app.desk.thing(own).unwrap().settled);
+}
+
+#[test]
 fn settled_lists_personal_sessions_and_keeps_helpers_under_their_parent() {
     let mut w = World::new(1);
     let space = w.all[0].spaces()[0];
