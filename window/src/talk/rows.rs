@@ -76,6 +76,8 @@ struct Shown {
     ends: [bool; 2],
     /// How deep it stands in a turn that was opened.
     inside: u8,
+    /// It is a part of work that goes on.
+    works: bool,
     /// One sentence that says what it sets out to do, with its work under it: once the turn is over it is the name of that.
     sets_out: bool,
     /// The person says something under words of the agent.
@@ -532,12 +534,17 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
             [false; 2]
         },
         inside: row.inside,
+        works: (row.inside > 0 || matches!(row.is, Is::Passed { .. })) && !row.over,
         sets_out: matches!(&row.is, Is::Words { text, .. }
             if row.inside == 0 && told.is_none() && !around.messenger
                 // Whom it asked stands alone once that is done, and its words stay as they are.
-                && nova.desk.row(thing, i + 1).is_some_and(|it| {
-                    (it.inside > 0 || matches!(&it.is, Is::Work(it) if it.tool == Some(&Tool::Agent))) && !it.over
-                })
+                // What others wrote meanwhile stands between the two.
+                && (i + 1..)
+                    .map_while(|i| nova.desk.row(thing, i))
+                    .find(|it| !matches!(it.is, Is::Passed { .. }))
+                    .is_some_and(|it| {
+                        (it.inside > 0 || matches!(&it.is, Is::Work(it) if it.tool == Some(&Tool::Agent))) && !it.over
+                    })
                 && nova_model::step_name(text).is_some_and(|it| it.rest.is_empty())),
         turns: kind(&row.is) == "row-mine"
             && i.checked_sub(1).and_then(|i| nova.desk.row(thing, i)).is_some_and(|it| kind(&it.is) != "row-mine"),
@@ -580,7 +587,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let whole = matches!(row.is, Is::Words { live: false, .. });
     doc.toggle_class(node, "row-last", shown.last_step);
     doc.toggle_class(node, "in-story", shown.inside > 0);
-    doc.toggle_class(node, "under-work", row.inside > 0 && !row.over);
+    doc.toggle_class(node, "under-work", shown.works);
     doc.toggle_class(node, "inside-2", shown.inside == 2);
     doc.toggle_class(node, "inside-3", shown.inside > 2);
     doc.toggle_class(node, "row-turns", shown.turns);
