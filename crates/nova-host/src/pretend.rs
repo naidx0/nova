@@ -83,6 +83,7 @@ use crate::{
     servers::NO_STORE,
     tools::{CAME, COMPUTER_ABOVE, NAMED_ABOVE, NOVA_ABOVE, SESSIONS_ABOVE, TOOL_ABOVE, WANTS_ROUTINE},
     windows::LENDS,
+    words::FOR_NOW,
 };
 use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
 use nova_model::health::Span;
@@ -839,6 +840,13 @@ impl Log {
         }
     }
 
+    /// A message without what it missed before it.
+    fn now(&self, text: String) -> String {
+        let Some((missed, now)) = text.split_once(FOR_NOW) else { return text };
+        self.note(&format!("missed {missed}"));
+        now.into()
+    }
+
     fn given(&self, files: &[PathBuf]) {
         files.iter().for_each(|it| self.note(&format!("given {}", it.display())));
     }
@@ -1000,7 +1008,7 @@ impl Talk {
                 match self.told.recv().await {
                     Some(Tell::Say { key, text, files, .. }) => {
                         self.log.given(&files);
-                        (key, text)
+                        (key, self.log.now(text))
                     }
                     Some(Tell::Shorten { key }) => (key, "shorten".into()),
                     Some(Tell::Name(text)) => match self.name(&text).await {
@@ -1811,7 +1819,7 @@ impl Talk {
             }
             Tell::Say { key, text, files, .. } => {
                 self.log.given(&files);
-                self.waits.push((key, text));
+                self.waits.push((key, self.log.now(text)));
                 Ok(None)
             }
             Tell::Shorten { key } => {
