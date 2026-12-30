@@ -121,7 +121,7 @@
   },
   {
     "name": "plan",
-    "description": "Steps for long work, which the person changes and starts. Empty: how it stands. After a step: state, came. Not wanted: removed.",
+    "description": "Steps for long work, which the person changes and starts. Empty: how it stands. After a step: state, came. They want the whole plan gone: removed.",
     "inputSchema": {
       "type": "object",
       "properties": {
