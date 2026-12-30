@@ -3014,6 +3014,7 @@ name = "nova-server"
 version = "0.0.9"
 dependencies = [
  "aes",
+ "base64 0.22.1",
  "cbc",
  "chrono",
  "hkdf",
