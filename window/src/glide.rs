@@ -145,7 +145,11 @@ pub fn ends(doc: &mut Document, node: NodeId, [from, to]: [f32; 2], long: f64) {
         return;
     }
     let (zoom, most) = (doc.current_zoom(node), from.max(to));
-    let round = if doc.has_class(node, "bundle") { "var(--r-strip)" } else { "var(--r-tab)" };
+    let round = match () {
+        () if doc.has_class(node, "bundle") => "var(--r-strip)",
+        () if doc.has_class(node, "bubble") => "18px",
+        () => "var(--r-tab)",
+    };
     // Its ground goes on behind the edge, which has no colour, so that what is in it has only the room it will have.
     let more = if to > 0.0 { most - to } else { 0.0 };
     let hold = || {

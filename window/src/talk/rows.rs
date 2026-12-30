@@ -17,11 +17,10 @@ use stencil_markdown::{Options, Schemes};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView};
 use stencil_ui::{Document, Event, NodeId, Tag, ui};
 
-use super::{given, passed, sees, swap, thinks};
+use super::{activity, given, passed, sees, swap, thinks};
 use crate::nova::Nova;
 use crate::over::rights;
 use crate::press::{self, hand, open, press};
-use crate::signs;
 use crate::start::Icon;
 use crate::{all, changes, clock, control, marks, reach, rooms, shown};
 
@@ -1882,11 +1881,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
         <div>
         {|doc: &mut Document, at| reach::first(doc, at, nova, thing)}
         if let Some(it) = thinks { {|doc: &mut Document, at| thinks::draw(doc, at, nova, thing, &it)} }
-        if let Some(says) = now {
-            <div class="talk-row row-answer"><div class="bubbles" role="status" aria-label={if says.is_empty() { "Nova is writing" } else { &says }}>
-                <div class="bubble typing">{|doc: &mut Document, at| signs::writes(doc, at)}if !says.is_empty() { <span class="fades">{says}</span> }</div>
-            </div></div>
-        }
+        if nova.desk.nova() == Some(thing) { {|doc: &mut Document, at| activity::draw(doc, at, now.clone())} }
         if left.is_some_and(|left| left <= 0) {
             <div class="talk-row"><p class="slow" role="status">
                 <span>{words::SLOW_STOP}</span>
