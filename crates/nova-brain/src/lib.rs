@@ -101,6 +101,8 @@ pub struct Came {
     pub aside: bool,
     pub at: Ms,
     pub text: String,
+    /// Only these lines of it were read, each `Name: how it is`. What else it said before stays.
+    pub part: bool,
     /// The person has read it there.
     pub seen: bool,
     pub bulk: bool,
@@ -121,6 +123,19 @@ const LATE: Ms = 60_000;
 
 /// So much of one message goes into a copy.
 const SAID: usize = 8 << 10;
+
+/// What was said before, with these lines of it as they are now.
+fn lines(before: &str, now: &str) -> String {
+    let mut all: Vec<&str> = before.lines().collect();
+    for line in now.lines() {
+        let name = line.split_inclusive(": ").next().unwrap_or(line);
+        match all.iter_mut().rfind(|had| had.starts_with(name)) {
+            Some(had) => *had = line,
+            None => all.push(line),
+        }
+    }
+    all.join("\n")
+}
 
 /// The last that was done with all of these, when it was the very same: the line had dropped, and it came once more.
 fn twice(w: &Connection, talks: &[i64], does: &DoTalk, by: &str) -> Result<Option<i64>> {
@@ -677,7 +692,14 @@ impl Brain {
         let mut answered = HashSet::new();
         for mut message in all {
             let it = message.as_ref();
-            let text = cut(&it.text, LONG);
+            let had = || {
+                w.prepare_cached("SELECT text FROM entries WHERE feed = ? AND ext = ?")?
+                    .query_row([feed, &it.ext], |r| r.get::<_, String>(0))
+                    .optional()
+            };
+            let had = if it.part { had()? } else { None };
+            let whole = had.map(|had| lines(&had, &it.text));
+            let text = cut(whole.as_deref().unwrap_or(&it.text), LONG);
             let who = person(&w, &it.handle, &it.name)?;
             let find = |way: &str, by: &str| {
                 w.prepare_cached(&format!("SELECT id, stand, at, ?3 NOT IN ('', title) FROM talks WHERE {way}"))?
@@ -728,7 +750,7 @@ impl Brain {
                 }
             }
             let it = message.as_ref();
-            let text = cut(&it.text, LONG);
+            let text = cut(whole.as_deref().unwrap_or(&it.text), LONG);
             let other = !new
                 && w.prepare_cached("UPDATE entries SET text = ?3, bulk = ?4, machine = ?5, whom = coalesce(?6, whom) WHERE feed = ?1 AND ext = ?2 AND (text, bulk, machine) IS NOT (?3, ?4, ?5)")?
                     .execute(params![feed, it.ext, text, it.bulk, robot, whom_all])?

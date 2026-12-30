@@ -109,6 +109,12 @@ fn each_kind_says_who_what_and_what_can_be_answered_in_one_order() {
             "Allow*, Do not allow, Later"
         )
     );
+    // Where a helper asks nobody, one reads that here too.
+    let alone = "Start another agent? It asks nobody before it runs a command.";
+    for (text, says) in [("Start another agent?", "May I start another agent?"), (alone, alone)] {
+        let kind = AskKind::Permission { tool: Tool::Agent, target: "Read the prices".into(), always: false };
+        assert_eq!(w.asks("Prices", text, kind).what, says);
+    }
     // Nova has no opinion on a question.
     assert_eq!(
         says(&question),

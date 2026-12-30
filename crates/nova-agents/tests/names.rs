@@ -8,7 +8,7 @@ use std::{
 };
 
 /// These have a name for its logo, its colour, its words, where one gets it, or what it is called elsewhere.
-const LOOKS: [&str; 13] = [
+const LOOKS: [&str; 14] = [
     "window/src/marks.rs",
     "window/src/scene.rs",
     "window/src/plenty.rs",
@@ -19,6 +19,8 @@ const LOOKS: [&str; 13] = [
     "crates/nova-desk/src/chart.rs",
     "crates/nova-desk/src/sorts.rs",
     "crates/nova-model/src/prices.rs",
+    // The plans that OMP signs in to. One of them is called as an agent is.
+    "crates/nova-model/src/service.rs",
     "crates/nova-host/src/updates/managers.rs",
     // One note is about the folder in which Claude Code alone finds skills by itself.
     "crates/nova-desk/src/skills.rs",

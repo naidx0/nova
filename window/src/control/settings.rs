@@ -9,7 +9,7 @@ use stencil_kit::MenuItem;
 use stencil_ui::{Document, NodeId, ui};
 
 use super::row::{field, switch_line, way, ways};
-use super::{Field, Page, may, write};
+use super::{Field, Page, may, programs, write};
 use crate::alerts::leave;
 use crate::float::Under;
 use crate::nova::Nova;
@@ -19,7 +19,7 @@ use crate::start::Icon;
 
 #[cfg(target_os = "macos")]
 const SHOW: &str = "Show in Finder";
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 const SHOW: &str = "Show in Explorer";
 
 /// How the window is.
@@ -54,6 +54,7 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
                 } </div>
             }
             {|doc: &mut Document, at| super::came::reader(doc, at, nova)}
+            {|doc: &mut Document, at| programs::draw(doc, at, nova)}
             <h3 class="head centre-head">"This Nova"</h3>
             {|doc: &mut Document, at| crate::setup::update(doc, at, nova)}
             <div class="settings-line"><span id="tells-nobody" title={ASKS_WHOM}>{TELLS_NOBODY}</span></div>
@@ -177,7 +178,7 @@ pub fn keys(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         .collect();
     ui!(retain doc, at =>
         <div class="settings-page settings-keys">
-            <h3 class="head centre-head">"In every program"</h3>
+            <h3 class="head centre-head">"Everywhere"</h3>
             <div>{|doc: &mut Document, at| crate::over::line(doc, at, nova)}</div>
             <h3 class="head centre-head">"In Nova"</h3>
             for (keys, name) in all.iter().copied(), key = name {

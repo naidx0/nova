@@ -14,11 +14,12 @@ use nova_desk::table::{self, COLUMNS, Column, HEADS, Line, NEEDS, Part, State, T
 use nova_desk::through::{At as Asked, Go};
 use nova_desk::{Button, Desk, Need, Press, View, words};
 use nova_model::brain::{DoTalk, Feed, Kind, MailWay, Stand, Which};
-use nova_model::{MAIL, Ms, Pick, ThingId};
+use nova_model::times::HOUR;
+use nova_model::{Decided, DecisionId, MAIL, Ms, Pick, ThingId};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, NodeId, PointerButton, Tag, ui};
 
-use super::{At, Mine, Only, Page, agents, came, change, connect, connected, inbox, row, sifts};
+use super::{At, Mine, Only, Page, agents, beside, came, change, connect, connected, inbox, row, sifts};
 use crate::clock;
 use crate::float::{self, Under};
 use crate::gives;
@@ -26,6 +27,7 @@ use crate::grip::grip;
 use crate::marks;
 use crate::moving;
 use crate::nova::Nova;
+use crate::once::once;
 use crate::pages::End;
 use crate::press::{self, item, press, soon};
 use crate::start::Icon;
@@ -160,6 +162,18 @@ fn senders(d: &Desk, all: &[(usize, &One)]) -> HashMap<u64, Vec<usize>> {
     same
 }
 
+fn in_sent(d: &Desk) -> bool {
+    d.came().look.way == Some(MailWay::Sent)
+}
+
+/// What a column is called here. In Sent the first one has whom one wrote to.
+pub fn called(d: &Desk, by: Column) -> &'static str {
+    match COLUMNS.iter().find(|it| it.0 == by) {
+        Some((Column::From, _)) if in_sent(d) => "To",
+        found => found.map_or("", |it| it.1),
+    }
+}
+
 fn of_talk<'a, T>(d: &'a Desk, is: T, it: &'a One) -> Line<'a, T> {
     let feed = d.came().feed(&it.feed).map_or("", |it| &*it.name);
     let line = match d.is_waiting(it).then(|| d.notice(About::Talk(it.id))).flatten() {
@@ -168,12 +182,14 @@ fn of_talk<'a, T>(d: &'a Desk, is: T, it: &'a One) -> Line<'a, T> {
     };
     let line = given(d, About::Talk(it.id), line);
     // A search says it of the letter that it found.
-    let sent = it.hit_mine.unwrap_or(it.mine && d.came().look.way == Some(MailWay::Sent));
+    let sent = it.hit_mine.unwrap_or(it.mine && in_sent(d));
     if !sent || it.who.is_empty() {
         return line;
     }
     let state = if line.state == State::Done { State::Read } else { line.state };
-    Line { who: format!("To {}", it.who).into(), state, ..line }
+    // In Sent the column says it for all of them.
+    let who = if in_sent(d) { it.who.as_str().into() } else { format!("To {}", it.who).into() };
+    Line { who, state, ..line }
 }
 
 /// Whoever gave it to an agent sees there how that one stands.
@@ -246,7 +262,9 @@ fn parts<'a>(d: &'a Desk, page: &Page, all: Vec<(usize, &'a One)>) -> Vec<Part<'
         lines.push(of_talk(d, slot, it));
     }
     if page.asks_here() {
-        let asks = page.through.each(d).into_iter().filter_map(|at| of_asks(d, page, Slot::Asks(at), at));
+        let held = |at: &Asked| page.held.as_ref().is_none_or(|it| it.asks.contains(at));
+        let asks = page.through.each(d).into_iter().filter(held);
+        let asks = asks.filter_map(|at| of_asks(d, page, Slot::Asks(at), at));
         lines.extend(asks.filter(|it| comes(d, page, it)));
     }
     if page.later {
@@ -261,11 +279,17 @@ fn parts<'a>(d: &'a Desk, page: &Page, all: Vec<(usize, &'a One)>) -> Vec<Part<'
     };
     let (mut due, lines): (Vec<_>, _) = lines.into_iter().partition(|it| page.is_sent(d) && due(it));
     due.sort_by_key(|it| it.at);
-    let mut parts = table::parts(lines, table.sorts, table.together, d.now(), super::wall());
+    let mut parts = table::parts(lines, table.sorts, table.together, d.now(), wall(d));
     if !due.is_empty() {
         parts.insert(0, Part { name: "No answer yet".into(), lines: due });
     }
     parts
+}
+
+/// How far the clock at the wall is ahead, by which the lines come under their days.
+fn wall(d: &Desk) -> Ms {
+    // It is always noon in a test. Else the letters of the last minutes are of two days when it runs around midnight.
+    if cfg!(test) { 12 * HOUR - d.now().rem_euclid(24 * HOUR) } else { super::wall() }
 }
 
 /// Whether what an agent or a card asks fits what one lets through. The engine knows the others.
@@ -284,6 +308,8 @@ pub struct Lines {
     /// Every talk and every sender, also one that stands in the line of its sender or has none.
     talks: HashSet<Id>,
     senders: HashSet<u64>,
+    /// So many came while the person writes, and wait until they are done.
+    pub new: usize,
     /// What they were made of, and until when that holds.
     of: u64,
     until: Ms,
@@ -370,8 +396,16 @@ pub fn lines(d: &Desk, page: &Page) -> Rc<Lines> {
     if let Some(had) = page.lines.borrow().as_ref().filter(|it| it.of == of && d.now() < it.until) {
         return had.clone();
     }
-    let all = came::talks(d, page);
+    let mut all = came::talks(d, page);
+    let mut new = 0;
+    if let Some(held) = &page.held {
+        let every = all.len();
+        all.retain(|it| held.talks.contains(&it.1.id));
+        let asks = if page.asks_here() { page.through.each(d) } else { vec![] };
+        new = every - all.len() + asks.into_iter().filter(|at| !held.asks.contains(at)).count();
+    }
     let mut lines = Lines {
+        new,
         talks: all.iter().map(|it| it.1.id).collect(),
         senders: all.iter().filter_map(|it| came::sender(d, it.1)).collect(),
         until: came::again(d, &all),
@@ -391,13 +425,28 @@ pub fn lines(d: &Desk, page: &Page) -> Rc<Lines> {
     lines
 }
 
+/// What stood there when the person began to write.
+#[derive(Debug)]
+pub struct Held {
+    talks: HashSet<Id>,
+    asks: HashSet<Asked>,
+}
+
+pub fn holds(page: &Page) -> Option<Held> {
+    let lines = page.lines.borrow();
+    let lines = lines.as_ref()?;
+    let asks = lines.keys.iter().filter_map(|it| if let Is::Asks(at) = it { Some(*at) } else { None }).collect();
+    Some(Held { talks: lines.talks.clone(), asks })
+}
+
 /// All that says which lines there are and how they stand.
 fn made_of(d: &Desk, page: &Page) -> u64 {
     let (mut of, look, table) = (DefaultHasher::new(), &d.came().look, d.table());
     (d.came_stands(), &look.words, &look.feed, look.worth, format!("{:?}", look.which)).hash(&mut of);
-    (&table.sift, table.sorts, table.together, table::day_of(d.now(), super::wall())).hash(&mut of);
+    (&table.sift, table.sorts, table.together, table::day_of(d.now(), wall(d))).hash(&mut of);
     (page.plain, format!("{:?}", page.only), &page.unfolded, came::open_card(d, page)).hash(&mut of);
     page.through.hides.len().hash(&mut of);
+    page.held.as_ref().map(|it| (it.talks.len(), it.asks.len())).hash(&mut of);
     if page.asks_here() {
         for at in page.through.each(d) {
             if let Some(it) = of_asks(d, page, at, at) {
@@ -700,6 +749,7 @@ pub fn does(nova: &mut Nova, is: Is, does: DoTalk, says: &str) {
         page.passes(d, is);
         d.do_talks(ids, does, &says);
     });
+    nova.later(beside::keeps_keys);
 }
 
 /// The letters of this sender, one by one, or as one line again.
@@ -806,25 +856,23 @@ fn edge(
 
 fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let sorts = nova.desk.table().sorts;
+    let heads = HEADS.map(|(by, _)| (by, called(&nova.desk, by)));
+    let wide = if in_sent(&nova.desk) { "How wide To is" } else { "How wide From is" };
     ui!(retain doc, at => <div class="table-head" role="group" aria-label="Sort by">
         <span class="table-tick">{|doc: &mut Document, at| sifts::tick(doc, at, nova, page)}</span>
-        for (by, name) in HEADS, key = name {
-            <div class={format!("table-of of-{}", name.to_lowercase())}>
+        for (by, name) in heads, key = name {
+            <div class="table-of" class:of-from={by == Column::From} class:of-about={by == Column::About} class:of-when={by == Column::When}>
                 <button class="act bare table-sort" class:on={sorts.by == by} class:turned={sorts.by == by && sorts.turned} aria-pressed={(sorts.by == by).to_string()}
                     aria-label={format!("Sort by {name}")} on:click={press(move |n| n.act(|d| d.make_table(|t| t.sorts.press(by))))}><span>{name}</span>if sorts.by == by && sorts != table::Sorts::default() { <i:{Icon::ChevronDown12}/> }</button>
                 <div>{|doc: &mut Document, at| match by {
-                    Column::From => edge(doc, at, "How wide From is", (".table-of", 1.0), FROM, |t, wide| t.from = wide),
+                    Column::From => edge(doc, at, wide, (".table-of", 1.0), FROM, |t, wide| t.from = wide),
                     _ => ui!(retain doc, at => <span></span>),
                 }}</div>
             </div>
         }
         // Where there is no room for the heads.
-        <button id={SORTED_BY} class="act bare table-sort table-narrow" class:turned={sorts.turned} title="Sort by" aria-label={format!("Sorted by {}", name_of(sorts.by))} aria-haspopup="menu" on:click={press(sorted)}><span>{name_of(sorts.by)}</span><i:{Icon::ChevronDown12}/></button>
+        <button id={SORTED_BY} class="act bare table-sort table-narrow" class:turned={sorts.turned} title="Sort by" aria-label={format!("Sorted by {}", called(&nova.desk, sorts.by))} aria-haspopup="menu" on:click={press(sorted)}><span>{called(&nova.desk, sorts.by)}</span><i:{Icon::ChevronDown12}/></button>
     </div>)
-}
-
-fn name_of(by: Column) -> &'static str {
-    COLUMNS.iter().find(|it| it.0 == by).map_or("", |it| it.1)
 }
 
 fn sorted(nova: &mut Nova) {
@@ -835,9 +883,9 @@ fn sorted(nova: &mut Nova) {
 /// The same as the heads do: another one, or the same the other way round.
 pub fn sorting(nova: &Nova) -> Vec<MenuItem> {
     let now = nova.desk.table().sorts.by;
-    let one = |(by, name): (Column, &'static str)| {
+    let one = |(by, _): (Column, &'static str)| {
         let does = press(move |n: &mut Nova| n.act(|d| d.make_table(|t| t.sorts.press(by))));
-        MenuItem::new(name).checked(by == now).on_click(move |doc| does.now(doc))
+        MenuItem::new(called(&nova.desk, by)).checked(by == now).on_click(move |doc| does.now(doc))
     };
     COLUMNS.map(one).into()
 }
@@ -848,11 +896,13 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let wide = |it: Option<u16>, (comes, ..): (u16, u16, u16)| f32::from(it.unwrap_or(comes));
     let later = nova.desk.came().look.which == Which::Later;
     let works = page.only == Some(Only::Works);
+    // Beside a session it has a head of its own, and there is no room for columns.
+    let small = beside::session(nova).is_some();
     ui!(retain doc, at => <div class="mail" class:mail-reads={reads} class:mail-later={later} class:marking={page.has_taken()}
         style:--from={wide(table.from, FROM)} style:--reads={wide(table.reads, READS)}>
         <div class="mail-table">
-            <div>{|doc: &mut Document, at| came::head(doc, at, nova, page)}</div>
-            if !works { <div>{|doc: &mut Document, at| head(doc, at, nova, page)}</div> }
+            if small { <div>{|doc: &mut Document, at| sifts::chips(doc, at, nova, page)}</div> } else { <div>{|doc: &mut Document, at| came::head(doc, at, nova, page)}</div> }
+            if !works && !small { <div>{|doc: &mut Document, at| head(doc, at, nova, page)}</div> }
             // Nothing moves away from under the pointer.
             <div class="mail-list scrolls soft-end" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| n.act(|d| d.hold_needs(true)))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| n.act(|d| d.hold_needs(false)))}>{|doc: &mut Document, at| list(doc, at, nova, page)}</div>
         </div>
@@ -869,7 +919,7 @@ fn list(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeId {
     if page.drawn.borrow().as_ref().is_none_or(|(at, had)| *at != list || !Rc::ptr_eq(had, &lines)) {
         let slots = &lines.all;
         WALKED.set(WALKED.get() + slots.len() as u64);
-        doc.sync_items(list, ItemSelection::Widget, slots.iter().map(|it| (it.key(), 0)), |i, _| slots[i].high());
+        doc.sync_items(list, ItemSelection::Widget, once(slots.iter().map(|it| (it.key(), 0))), |i, _| slots[i].high());
         doc.set_item_overscan(list, 4);
         page.drawn.replace(Some((list, lines.clone())));
     }
@@ -1115,15 +1165,24 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
     let put_off = put_away.and_then(|need| Some(nova.desk.put_away().iter().find(|it| it.1 == need)?.0));
     let until = until.or(put_off).map(|until| nova.desk.at_the_wall(until));
     let when = || until.as_deref().map_or(End::Ago(it.at), End::says);
+    // Who only hears the line does not see what its column is called.
+    let whom = if in_sent(&nova.desk) && has.talk.is_some() { format!("To {}", it.who) } else { it.who.to_string() };
     let heard = match has.same {
-        Some((many, _)) => format!("{}, {many} letters, the newest: {}", it.who, it.title),
-        None if let Some(why) = &refused => format!("needs you, {}, {}, {why}", it.who, it.title),
-        None if it.needs => format!("needs you, {}, {}, {}", it.who, it.title, it.state.says()),
-        None => format!("{}, {}, {}", it.who, it.title, it.state.says()),
+        Some((many, _)) => format!("{whom}, {many} letters, the newest: {}", it.title),
+        None if let Some(why) = &refused => format!("needs you, {whom}, {}, {why}", it.title),
+        None if it.needs => format!("needs you, {whom}, {}, {}", it.title, it.state.says()),
+        None => format!("{whom}, {}, {}", it.title, it.state.says()),
     };
     let mailbox = one_of_mailboxes(nova, &it.source);
+    let of_line = match is {
+        Is::Talk(id) => Some(About::Talk(id)),
+        Is::Asks(Asked::Need(need)) => Some(About::Need(need)),
+        _ => None,
+    };
+    let with_this = of_line.is_some_and(|of| beside::has(nova, of));
     let word = matches!(it.state, State::Works | State::WithAgent | State::AgentAsks | State::AgentDone)
         .then(|| it.state.says());
+    let word = if with_this { Some(beside::HERE) } else { word };
     let dot = it.state == State::New;
     // What it had last is still here. Whoever waits for something new sees where it would come from.
     let away = has.talk.and_then(|it| nova.desk.is_of(it.id));
@@ -1212,7 +1271,7 @@ pub fn clears(nova: &mut Nova, is: Is) {
 const THERE: &str = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
 
 /// What is in the hand when one pulls this line: all that are chosen, if it is one of them.
-fn pulled(nova: &Nova, is: Is) -> Vec<About> {
+pub fn pulled(nova: &Nova, is: Is) -> Vec<About> {
     let page = nova.see::<Mine>().0.borrow();
     if !page.is_taken(is) {
         return abouts(&nova.desk, &page, is);
@@ -1220,6 +1279,16 @@ fn pulled(nova: &Nova, is: Is) -> Vec<About> {
     let lines = lines(&nova.desk, &page);
     let taken = lines.keys.iter().copied().filter(|it| page.is_taken(*it));
     taken.flat_map(|it| abouts(&nova.desk, &page, it)).collect()
+}
+
+/// Its letter, when words to whoever wrote it can go from here.
+pub fn answered_here(d: &Desk, is: Is) -> Option<DecisionId> {
+    let id = match is {
+        Is::Asks(Asked::Need(Need::Decision(id))) => id,
+        Is::Talk(id) => d.came().of(id)?.card?,
+        _ => return None,
+    };
+    d.decision(id).filter(|it| it.replies && !it.busy && it.state == Decided::Open).map(|_| id)
 }
 
 /// The one that it is about, or the newest of several.
@@ -1304,10 +1373,15 @@ pub fn ways(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, place: &str) ->
     );
     let over =
         if let Is::Talk(id) = is { nova.desk.came().of(id).is_some_and(|it| it.stand == Stand::Done) } else { false };
+    // Beside a session it goes to that one first. To another agent leads the menu behind the dots.
+    let to = beside::session(nova).filter(|it| gives::takes(nova, *it)).is_some();
+    let here_already = of.is_some_and(|of| beside::has(nova, of));
     // Beside what is read a line has no room for the words, and they lay over what one presses to open it.
     let says = |doc: &mut Document, at: NodeId, icon: Icon, words: &'static str| ui!(retain doc, at => <span class="mail-way"><i:{icon}/><span>{words}</span></span>);
     ui!(retain doc, at => <div class="mail-ways">
-        if answered {} else if let Some(of) = with {
+        if answered && !to || here_already {} else if to {
+            <button class="act" data-does="give" title="Give to this session, G" aria-label="Give to this session" on:click={press(move |n| if !line || !too_early(n, is) { beside::gives(n, is) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Give to this session")}if here || !line { <kbd>"G"</kbd> }</button>
+        } else if let Some(of) = with {
             <button class="act" data-does="agent" title="Go to its session" aria-label="Open session" on:click={press::opens(move |n| if !line || !too_early(n, is) { n.act_then_type(|d| d.go_with(of)) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Open session")}</button>
         } else {
             <button class="act" data-does="agent" title="Send to agent, S" aria-label={SEND} on:click={press(move |n| if !line || !too_early(n, is) { sends(n, is, None) })}>{|doc: &mut Document, at| says(doc, at, Icon::Cell, SEND)}if here { <kbd>"S"</kbd> }</button>
@@ -1317,6 +1391,6 @@ pub fn ways(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, place: &str) ->
         } else {
             <button class="act" data-does="settle" title="Clear, E" aria-label={CLEAR} on:click={press(move |n| if !line || !too_early(n, is) { clears(n, is) })}>{|doc: &mut Document, at| says(doc, at, Icon::Check, CLEAR)}if here { <kbd>"E"</kbd> }</button>
         }
-        <button id={more.clone()} class="icon" data-does="more" title="More" aria-label="More" aria-haspopup="menu" on:click={{ let under = more.clone(); press(move |n| others(n, is, answered, Under::Node(under.clone()))) }}><i:more-horizontal/></button>
+        <button id={more.clone()} class="icon" data-does="more" title="More" aria-label="More" aria-haspopup="menu" on:click={{ let under = more.clone(); press(move |n| others(n, is, answered || to, Under::Node(under.clone()))) }}><i:more-horizontal/></button>
     </div>)
 }

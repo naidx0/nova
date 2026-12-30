@@ -14,7 +14,7 @@ The [licenses](licenses/) directory contains the Apache 2.0 terms and the MIT no
 | Icons of the window: people, changes, plan, question | Material Symbols, sharp, Google LLC | Apache-2.0 | `window/icons/material` |
 | Marks of the makers (Claude, OpenAI, Gemini, Antigravity, xAI, Devin) | each maker, taken from Tern (MIT) | their trademarks, used to name their models | `window/icons` |
 | Mark of Oh My Pi, in one ink and without its two dots | Oh My Pi (`assets/icon.svg`), Copyright (c) 2025 Mario Zechner, (c) 2025-2026 Can Bölük, (c) 2026 Stencil Labs, Inc. | MIT | `window/icons/omp.svg` |
-| Mark of GitHub, for Copilot | Simple Icons 16.41.0 | CC0-1.0; the mark belongs to its maker | `window/icons/services/github.svg` |
+| Marks of GitHub, for Copilot, and of OpenRouter | Simple Icons 16.41.0 | CC0-1.0; the marks belong to their makers | `window/icons/services/github.svg`, `window/icons/services/openrouter.svg` |
 | Marks of Cursor and OpenCode | Simple Icons 16.41.0 | CC0-1.0; the marks belong to their makers | `window/icons/cursor.svg`, `window/icons/opencode.svg` |
 | Rolling counts | [Tern glyph effects](https://github.com/stencil-hq/tern/tree/b95936d41/lib/effects), Stencil Labs | MIT | `window/src/count.rs` uses the kit’s numeric text effect |
 | How a small window over every program is called, placed and put away (after `app/tern/src/view/quick.rs`, commit 555f8abf) | Tern, Stencil Labs, Inc. | MIT | `window/src/over/mod.rs` |
@@ -22,6 +22,7 @@ The [licenses](licenses/) directory contains the Apache 2.0 terms and the MIT no
 | Reading a letter (MIME, character sets) | Stalwart Labs (`mail-parser`) | Apache-2.0 or MIT | a crate that `crates/nova-mcp/src/mailbox.rs` uses |
 | Reading skill headings | [granit-parser](https://github.com/bourumir-wyngs/granit-parser), including its inherited YAML parser notices | Apache-2.0 or MIT | `crates/nova-host/src/skills.rs` |
 | Reading a picture that is made small for the phone | [png](https://github.com/image-rs/image-png), [image-webp](https://github.com/image-rs/image-webp) and [zune-jpeg](https://github.com/etemesi254/zune-image) | Apache-2.0 or MIT | `crates/nova-small` |
+| The key store of a Linux desktop | [secret-service](https://github.com/hwchen/secret-service-rs) and [zbus](https://github.com/z-galaxy/zbus) | Apache-2.0 or MIT, and MIT | `crates/nova-keys/src/linux/service.rs` |
 | Private folders for one run | [tempfile](https://github.com/Stebalien/tempfile) | Apache-2.0 or MIT | `crates/nova-agents/src/claude.rs` |
 | Add a folder without replacing one already there | [rustix](https://github.com/bytecodealliance/rustix) | MIT | `crates/nova-host/src/skills.rs` |
 | Read a public skill folder | [reqwest](https://github.com/seanmonstar/reqwest) and [percent-encoding](https://github.com/servo/rust-url) | Apache-2.0 or MIT | `crates/nova-host/src/skills/link.rs` |

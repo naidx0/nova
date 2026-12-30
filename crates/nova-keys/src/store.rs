@@ -1,4 +1,4 @@
-//! Credential Manager, or Secret Service on Linux.
+//! Credential Manager.
 
 use std::path::Path;
 
@@ -19,7 +19,7 @@ fn there<T>(read: Result<T, Error>) -> Result<Option<T>, String> {
 }
 
 impl SystemKeys {
-    /// `folder`: only a Mac has a file there.
+    /// `folder`: the other systems have a file there.
     pub fn new(name: &str, _folder: &Path) -> Self {
         Self(name.into())
     }
@@ -38,7 +38,6 @@ impl SystemKeys {
     }
 
     /// The names that begin like this. The system finds them by their beginning alone, and hands over nothing else of it here.
-    #[cfg(windows)]
     pub fn names(&self, begin: &str) -> Result<Vec<String>, String> {
         use windows_sys::Win32::{
             Foundation::{ERROR_NOT_FOUND, GetLastError},

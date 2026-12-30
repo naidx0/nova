@@ -85,6 +85,61 @@ fn letters_are_read_as_they_were_written_and_none_is_marked() {
     assert_eq!(heard.iter().find(changes), None);
 }
 
+/// Nova looks every two minutes, and with each look all that was unread came over the line once more.
+#[test]
+fn an_unread_letter_is_fetched_once_however_often_somebody_looks() {
+    let long = format!("From: a@example.com\nSubject: Long\n\n{}\n", "word ".repeat(600));
+    let post = PostOffice::open("abcd", &[&long]).unwrap();
+    let mut it = Program::start(&post, "abcd");
+    let alone = it.unread();
+    assert_eq!(alone[0]["whole"], true);
+    for _ in 0..9 {
+        assert_eq!(it.unread(), alone);
+    }
+    // Beside another one there is less room for it.
+    post.comes(BANK);
+    let both = it.unread();
+    assert!(both[0]["subject"] == "Letters" && both[1]["whole"] == false, "{both:?}");
+    // The line to it was cut, and is there again.
+    post.goes_away(true);
+    assert!(!it.call("list_unread_mail", json!({})).0);
+    post.goes_away(false);
+    assert_eq!(it.unread(), both);
+    let fetched = |it: &&String| it.contains("BODY.PEEK");
+    assert_eq!(
+        post.heard().iter().filter(fetched).collect::<Vec<_>>(),
+        ["UID FETCH 1 (UID BODY.PEEK[]<0.32768>)", "UID FETCH 2 (UID BODY.PEEK[]<0.32768>)"]
+    );
+}
+
+#[test]
+fn a_fetched_letter_is_forgotten_when_it_is_read_and_when_its_number_means_another() {
+    let post = PostOffice::open("abcd", &[BANK]).unwrap();
+    let mut it = Program::start(&post, "abcd");
+    assert_eq!(it.unread()[0]["subject"], "Letters");
+    for (seen, many) in [(true, 0), (false, 1)] {
+        assert!(it.call("mark_mail", json!({"ids": ["7-1"], "seen": seen})).0);
+        assert_eq!(it.unread().len(), many);
+    }
+    assert_eq!(post.heard().iter().filter(|it| it.contains("BODY.PEEK")).count(), 2);
+    post.begins_anew(8, &[PRINTER]);
+    let all = it.unread();
+    assert!(all[0]["id"] == "8-1" && all[0]["subject"] == "Papier für die Küche", "{all:?}");
+}
+
+/// Without an era nobody can tell whether a number still means the same letter.
+#[test]
+fn a_letter_that_came_empty_is_fetched_again_and_without_an_era_each_one_is() {
+    let post = PostOffice::open("abcd", &[""]).unwrap();
+    let mut it = Program::start(&post, "abcd");
+    assert!(it.unread().is_empty());
+    for (era, letter, subject) in [(7, BANK, "Letters"), (0, BANK, "Letters"), (0, PRINTER, "Papier für die Küche")] {
+        post.begins_anew(era, &[letter]);
+        let all = it.unread();
+        assert!(all.len() == 1 && all[0]["subject"] == subject, "era {era}: {all:?}");
+    }
+}
+
 #[test]
 fn nova_brings_every_letter_once_with_its_talk_and_no_agent_sees_how() {
     let post = PostOffice::open("abcd", &[PRINTER, BANK]).unwrap();

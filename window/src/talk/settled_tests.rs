@@ -7,7 +7,10 @@ use crate::tests::Screen;
 fn a_settled_session_says_so_over_its_box_and_at_its_tab_and_comes_back_with_a_press() {
     let mut s = Screen::new();
     s.say("say Three crates are left.\ntool start {\"name\": \"Count\", \"words\": \"say Three\"}");
-    s.until("both rest", |s| s.says(".answer").contains("Three crates") && s.window.nova.desk.running().is_empty());
+    // What it said before its last step is in the line of its work by then.
+    s.until("both rest", |s| {
+        s.text().contains("Three crates") && !s.all(".took").is_empty() && s.window.nova.desk.running().is_empty()
+    });
     let boss = s.window.nova.here().unwrap();
     s.until("its helper", |s| s.window.nova.desk.helpers_of(boss).iter().any(|it| it.thing.is_some()));
     let helper = s.window.nova.desk.helpers_of(boss)[0].thing.unwrap();

@@ -146,7 +146,11 @@ impl Desk {
     /// Where this session is and how full its context is: what stands under its box, from left to right.
     pub fn numbers_of(&self, thing: ThingId) -> Vec<Number> {
         let mut all: Vec<Number> = vec![];
-        if let Some(it) = self.computer_at(self.road_of(thing).unwrap_or(HERE)).filter(|it| !it.name.is_empty()) {
+        let at = match self.thing(thing) {
+            Some(it) if it.on.is_some() => self.computer_for(thing),
+            _ => self.computer_at(self.road_of(thing).unwrap_or(HERE)),
+        };
+        if let Some(it) = at.filter(|it| !it.name.is_empty()) {
             all.push(plain(Fact::Computers, "computers", it.name.into(), format!("Runs on {}", it.name)));
         }
         let Some(row) = self.thing(thing) else { return all };

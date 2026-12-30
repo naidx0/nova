@@ -726,6 +726,7 @@ mod tests {
             see: See::All,
             after: 0,
             made,
+            begun: Default::default(),
             came,
         };
         holds(Stays::Shared, |w, at| w.write(|s| s.put_room(room(at.own, vec![guest()], vec![]))));

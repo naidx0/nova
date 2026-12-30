@@ -74,8 +74,13 @@ async fn only_a_window_of_this_computer_can_send_the_engine_away() {
     let ask = |stream: Box<dyn Stream>| async {
         let (mut ear, line, send) = nova_link::open(stream);
         line.send(
-            nova_link::Out::words(&MakeRoom { program: program.display().to_string(), now: true, idle: false })
-                .unwrap(),
+            nova_link::Out::words(&MakeRoom {
+                program: program.display().to_string(),
+                now: true,
+                idle: false,
+                stops: false,
+            })
+            .unwrap(),
         );
         tokio::select! {
             _ = send => None,

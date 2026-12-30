@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{
     cell::Cell,
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -347,4 +347,178 @@ fn an_empty_place_answers_with_words() {
     assert_eq!(no.to_string(), "Could not look for a new Nova: the server says 404.");
     let gone = |_: &str, _: Option<(u64, u64)>| -> Result<Reply, String> { Err("nobody is there".into()) };
     assert_eq!(t.source.look(&t.home, &gone, &|_| ()).unwrap_err(), No::Away("nobody is there".into()));
+}
+
+/// A program as large as real ones begin to be: twenty megabytes and a little.
+fn large(says: &str) -> Vec<u8> {
+    [(0..20_500_000u32).map(|i| (i % 251) as u8).collect(), Trial::note(says)].concat()
+}
+
+/// Each request costs three connections and a rest, whatever it brings. On a quick line that was nine tenths of the wait.
+#[test]
+fn on_a_quick_line_the_pieces_grow() {
+    let t = Try::new(Wrong::Nothing);
+    let bytes = t.offer_this("0.3.0", &large("0.3.0"), |_| ());
+    let heard = std::cell::RefCell::new(vec![]);
+    let came = t.source.watch(&t.home, &get, &|_| (), &|_, part| heard.borrow_mut().push(part));
+    assert_eq!(came, Ok(Some(Version(0, 3, 0))));
+    assert_eq!(fs::read(inside(&t.home.program(t.home.now().unwrap().ready.unwrap()))).unwrap(), large("0.3.0"));
+    let asked = t.asked.lock().unwrap().len() - 1;
+    assert!(asked <= 6, "{asked} requests for {} bytes", bytes.len());
+    // How far it is is said as often as before.
+    let heard = heard.into_inner();
+    assert!(heard.is_sorted() && heard.iter().all(|it| *it < 100), "{heard:?}");
+    assert_eq!(heard.len() as u64, (bytes.len() as u64).div_ceil(1 << 20));
+}
+
+/// A large piece is no reason to go on for long after the person said no, and nothing that came is lost.
+#[test]
+fn switching_off_stops_within_a_large_piece_too() {
+    let t = Try::new(Wrong::Nothing);
+    let bytes = t.offer_this("0.3.0", &large("0.3.0"), |_| ());
+    let off = |_: Version, part: u8| {
+        if part >= 40 {
+            t.home.look_or_not(false).unwrap();
+        }
+    };
+    assert_eq!(t.source.watch(&t.home, &get, &|_| (), &off), Ok(None));
+    let part = fs::read_dir(t.home.places.root.join("fetch")).unwrap().next().unwrap().unwrap().path();
+    let have = fs::read(part).unwrap();
+    assert!(have.len() * 100 / bytes.len() < 50, "{} of {} came", have.len(), bytes.len());
+    assert!(bytes.starts_with(&have));
+    t.home.look_or_not(true).unwrap();
+    assert_eq!(t.look(), Ok(Some(Version(0, 3, 0))));
+    assert!(t.asked.lock().unwrap().iter().any(|it| it.to_lowercase().contains(&format!("bytes={}-", have.len()))));
+}
+
+/// Others on the line get a turn after a large piece. On a slow line all are small, and it takes no longer than it did.
+#[test]
+fn the_rest_grows_with_a_large_piece_and_not_on_a_slow_line() {
+    let t = Try::new(Wrong::Nothing);
+    t.offer_this("0.3.0", &large("0.3.0"), |_| ());
+    let large = std::cell::RefCell::new(vec![]);
+    let slow = |url: &str, part: Option<(u64, u64)>| {
+        if let Some((first, last)) = part {
+            large.borrow_mut().push(last + 1 - first > 1 << 20);
+            if first == 0 || last + 1 - first > 1 << 20 {
+                std::thread::sleep(Duration::from_millis(1200));
+            }
+        }
+        get(url, part)
+    };
+    let rests = std::cell::RefCell::new(vec![]);
+    assert_eq!(t.source.look(&t.home, &slow, &|it| rests.borrow_mut().push(it)), Ok(Some(Version(0, 3, 0))));
+    let (large, rests) = (large.into_inner(), rests.into_inner());
+    assert!(large.contains(&true), "{large:?}");
+    for (large, rest) in large.into_iter().zip(&rests) {
+        let ms = rest.as_millis();
+        assert!(if large { ms >= 600 } else { ms == 400 }, "{rests:?}");
+    }
+}
+
+/// A request has a minute. A line that becomes slow within a large piece needs longer for it, and then small ones go on.
+#[test]
+fn a_line_that_becomes_slow_within_a_large_piece_goes_on_with_a_small_one() {
+    // A look ends the next time it is so: then nobody is there.
+    for (often, wants) in [(1, Ok(Some(Version(0, 3, 0)))), (2, Err(No::Away("the time is over".into())))] {
+        let t = Try::new(Wrong::Nothing);
+        let bytes = t.offer_this("0.3.0", &large("0.3.0"), |_| ());
+        let asked = std::cell::RefCell::new(vec![]);
+        let slow = |url: &str, part: Option<(u64, u64)>| {
+            let mut reply = get(url, part)?;
+            if let Some((first, last)) = part {
+                asked.borrow_mut().push((first, last + 1 - first));
+                let broke = asked.borrow().iter().filter(|it| it.1 > 1 << 20).count();
+                if last + 1 - first > 1 << 20 && broke <= often {
+                    reply.body = Box::new(reply.body.take(1_500_000).chain(Ends));
+                }
+            }
+            Ok(reply)
+        };
+        assert_eq!(t.source.look(&t.home, &slow, &|_| ()), wants);
+        let asked = asked.into_inner();
+        let at = asked.iter().position(|it| it.1 > 1 << 20).unwrap();
+        assert_eq!(asked[at + 1], (asked[at].0 + 1_500_000, 1 << 20), "from the same byte, and small: {asked:?}");
+        if wants.is_ok() {
+            let ready = t.home.program(t.home.now().unwrap().ready.unwrap());
+            assert_eq!(fs::read(inside(&ready)).unwrap(), large("0.3.0"));
+        } else {
+            let part = fs::read_dir(t.home.places.root.join("fetch")).unwrap().next().unwrap().unwrap().path();
+            assert!(bytes.starts_with(&fs::read(part).unwrap()), "what came is kept");
+        }
+    }
+    // Where nothing comes at all nobody asks again.
+    let t = Try::new(Wrong::Nothing);
+    t.offer_this("0.3.0", &large("0.3.0"), |_| ());
+    let asked = Cell::new(0);
+    let gone = |url: &str, part: Option<(u64, u64)>| {
+        let mut reply = get(url, part)?;
+        asked.set(asked.get() + usize::from(part.is_some()));
+        if part.is_some_and(|(first, last)| last + 1 - first > 1 << 20) {
+            reply.body = Box::new(Ends);
+        }
+        Ok(reply)
+    };
+    assert_eq!(t.source.look(&t.home, &gone, &|_| ()), Err(No::Away("the time is over".into())));
+    assert_eq!(asked.get(), 4, "three small ones, and the large one");
+}
+
+/// A line on which nothing more comes in time.
+struct Ends;
+
+impl Read for Ends {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::new(io::ErrorKind::TimedOut, "the time is over"))
+    }
+}
+
+/// A line that was gone for a second cost an hour: then Nova looked again.
+#[test]
+fn after_a_break_it_asks_again_soon_and_gives_up_when_nothing_more_comes() {
+    let t = Try::new(Wrong::Breaks(300_000));
+    t.offer("0.3.0", |_| ());
+    let waits = std::cell::RefCell::new(vec![]);
+    let pause = |it: Duration| waits.borrow_mut().push(it.as_millis());
+    assert_eq!(t.source.watch(&t.home, &get, &pause, &|_, _| ()), Ok(Some(Version(0, 3, 0))));
+    let breaks: Vec<_> = waits.take().into_iter().filter(|it| *it != 400).collect();
+    assert!(breaks.len() > 5 && breaks.iter().all(|it| *it == 1000), "each time some of it came: {breaks:?}");
+
+    // Now nothing comes any more, and then it is said.
+    let t = Try::new(Wrong::Breaks(0));
+    t.offer("0.3.0", |_| ());
+    assert!(matches!(t.source.watch(&t.home, &get, &pause, &|_, _| ()), Err(No::Away(_))));
+    assert_eq!(waits.take(), [1000, 2000, 4000, 8000, 16000, 32000]);
+    // Nobody was there from the start: that is said at once.
+    let gone = |_: &str, _: Option<(u64, u64)>| -> Result<Reply, String> { Err("nobody is there".into()) };
+    assert_eq!(t.source.watch(&t.home, &gone, &pause, &|_, _| ()), Err(No::Away("nobody is there".into())));
+    assert_eq!(waits.take(), [0; 0]);
+}
+
+/// Another version that came out meanwhile changed what `latest` is: the rest of the file was from that one, and all of it
+/// was thrown away.
+#[test]
+fn the_file_comes_from_the_folder_of_its_own_version() {
+    let t = Try::new(Wrong::Nothing);
+    t.offer("0.3.0", |_| ());
+    let from = "https://example.com/it/releases/latest/download/";
+    let own = "https://example.com/it/releases/download/v0.3.0/Nova-0.3.0.exe";
+    let (asked, named) = (std::cell::RefCell::new(vec![]), Cell::new(false));
+    let gives = |url: &str, part: Option<(u64, u64)>| {
+        asked.borrow_mut().push(url.to_owned());
+        if url == own && !named.get() {
+            return Err("the server says 404".into());
+        }
+        get(&format!("{}{}", t.source.from, url.rsplit('/').next().unwrap()), part)
+    };
+    let source = Source { from: from.into(), key: t.source.key };
+    // A release with another name than its version: then where the newest one lies.
+    let off = |_| t.home.look_or_not(false).unwrap();
+    assert_eq!(source.look(&t.home, &gives, &off), Ok(None));
+    assert_eq!(asked.take()[1..], [own.to_owned(), format!("{from}Nova-0.3.0.exe")]);
+    t.home.look_or_not(true).unwrap();
+    named.set(true);
+    assert_eq!(source.look(&t.home, &gives, &|_| ()), Ok(Some(Version(0, 3, 0))));
+    let asked = asked.into_inner();
+    assert_eq!(asked[0], format!("{from}latest.txt"));
+    assert!(asked.len() > 1 && asked[1..].iter().all(|it| it == own), "{asked:?}");
 }

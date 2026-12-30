@@ -7,7 +7,7 @@ use crate::{
     patch::{File, Side},
     pull,
     repo::Repo,
-    see::{Shown, turns},
+    see::{self, Shown, turns},
 };
 use nova_model::{
     NoCode, ThingId,
@@ -235,9 +235,10 @@ impl Book {
 
     /// Commits everything that is shown, as long as that is what the person saw in this look.
     pub fn commit_all(&self, thing: ThingId, span: Span, message: &str, look: &str) -> Result<()> {
-        let (seen, shown) = (self.known(look)?, self.shown(thing, span)?);
+        let Some(seen) = self.looks.became(self.of(), look) else { return no(NoCode::Late, see::OLD) };
+        let shown = self.shown(thing, span)?;
         // Files are named by what they were and are. The look itself is another one whenever anything else was written.
-        if !seen.files.iter().map(|f| &f.id).eq(shown.files.iter().map(|f| &f.id)) {
+        if seen != see::became(&shown.files) {
             return no(NoCode::Late, "Something changed since you looked, so nothing was committed. Look at it again.");
         }
         let mut it = self.inner();

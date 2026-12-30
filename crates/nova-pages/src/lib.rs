@@ -11,6 +11,10 @@ pub mod extension;
 mod hand;
 #[cfg(target_os = "macos")]
 mod icon;
+#[cfg(test)]
+mod inside_tests;
+#[cfg(target_os = "linux")]
+mod lin;
 mod line;
 mod log;
 mod look;
@@ -32,6 +36,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+pub use lin::{Pages, Was, extends, hello_there};
 pub use log::Doing;
 #[cfg(target_os = "macos")]
 pub use mac::{Pages, Was, extends, hello_there, stays_dark, window_of};

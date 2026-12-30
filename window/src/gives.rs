@@ -367,6 +367,10 @@ fn puts(nova: &mut Nova, given: &Given, thing: ThingId, goes: bool) {
         reach::show(nova);
         nova.focus_on(crate::nova::box_id(thing), Some(usize::MAX));
     } else if goes {
+        // It can come from the Inbox at the side of that talk, and then that one is in front.
+        if nova.desk.front() == View::Inbox(thing) {
+            nova.act(|d| d.go(View::Thing(thing)));
+        }
         nova.focus_box();
     } else {
         nova.tell(format!("Added to \"{}\".", nova.desk.thing(thing).map_or("", |it| &it.name)));

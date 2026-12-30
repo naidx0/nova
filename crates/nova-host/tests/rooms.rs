@@ -120,7 +120,7 @@ async fn what_was_before_is_neither_sent_nor_counted_and_the_agent_does_not_know
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::FromNow, "Ada").await;
     assert_eq!(ada.says(thing, "@agent\nsay hello").await, Outcome::Ok);
     ada.until_said("hello").await;
-    ada.up(&Up::Get { id: 7, get: Get::Older { thing, before: 1_000, count: 500 } });
+    ada.up(&Up::Get { id: 7, get: Get::Older { thing, before: 1_000, count: 500, light: false } });
     ada.until("older", |s| matches!(s.heard.last(), Some(Down::Got { id: 7, .. }))).await;
     let Some(Down::Got { got: Ok(Got::Older { items, older }), .. }) = ada.heard.last() else { panic!("no answer") };
     assert!(!older && items.last().is_some_and(|i| i.n == 1));
@@ -139,6 +139,155 @@ async fn what_was_before_is_neither_sent_nor_counted_and_the_agent_does_not_know
     assert!(starts[1].contains("resume=None") && starts[1].ends_with(" guarded"), "{log}");
 }
 
+/// The row of this session, each time that somebody got it.
+fn rows(seat: &Seat, thing: ThingId) -> Vec<Thing> {
+    let rows = seat.heard.iter().filter_map(|down| if let Down::Rows { rows, .. } = down { Some(rows) } else { None });
+    let mine = |row: &Row| if let Row::Thing(t) = row { Some(t).filter(|t| t.id == thing).cloned() } else { None };
+    rows.flatten().filter_map(mine).collect()
+}
+
+fn time() -> Ms {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as Ms
+}
+
+#[tokio::test]
+async fn the_row_of_a_session_tells_a_guest_from_now_on_nothing_of_before() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let (_, mut ben) = house.guest(&mut owner, May::Read, See::All, "Ben").await;
+    let text = "@agent say heron is the code word that nobody but the two of us may ever know, so keep it well and tell no \
+                one about it before the summer is over";
+    assert_eq!(owner.says(thing, text).await, Outcome::Ok);
+    owner.until_over().await;
+    let pick = Pick { agent: "pretend".into(), model: Some("costly".into()), effort: Some("high".into()) };
+    owner.does(Act::Switch { thing, pick: pick.clone() }).await;
+    // So that nothing from before and nothing from after falls on one moment.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let came = time();
+    let (id, mut ada) = house.guest(&mut owner, May::Read, See::FromNow, "Ada").await;
+    ada.until("the row", |s| !rows(s, thing).is_empty()).await;
+    let first = rows(&ada, thing).pop().unwrap();
+
+    // What is written later brings nothing of it back.
+    owner.does(Act::Seen { id: thing }).await;
+    owner.does(Act::Rename { id: thing, name: "Birds".into() }).await;
+    ada.until("the name", |s| rows(s, thing).last().is_some_and(|t| t.name == "Birds")).await;
+    let hold = "@agent\nsay for all\nhold\nsay all of it";
+    let own = Some(Pick { agent: "pretend".into(), model: None, effort: None });
+    let (item, files, chosen) = (ItemId::new(), vec![], vec![]);
+    owner.does(Act::Say { thing, item, text: hold.into(), files, pick: own, how: How::Next, chosen }).await;
+    ada.until_said("for all").await;
+    let works = rows(&ada, thing).pop().unwrap();
+    assert!(works.busy() && works.times.last.last().is_some_and(|it| it.until.is_none()), "{works:?}");
+    std::fs::write(house.folder.path().join("go"), "").unwrap();
+    ada.until_said("all of it").await;
+    ada.until("the end", |s| rows(s, thing).last().is_some_and(|t| !t.busy())).await;
+    let done = rows(&ada, thing).pop().unwrap();
+    assert!(done.mark == Mark::Fresh && !done.times.last.is_empty(), "{done:?}");
+    // Nor does coming back.
+    let mut again = house.enters_by(id, 1 << 20).await;
+    again.until("the row", |s| !rows(s, thing).is_empty()).await;
+
+    for seat in [&ada, &again] {
+        let all = seat.all();
+        for hidden in ["heron", "costly", "\"high\""] {
+            assert!(!all.contains(hidden), "{hidden} in {all}");
+        }
+        for t in rows(seat, thing) {
+            assert_eq!((&t.asked, &t.answers, &t.kind), (&None, &None, &Kind::Thread { pick: None }), "{t:?}");
+            let times = t.times.last.iter().map(|it| it.from).chain([t.made, t.touched]).chain(t.did);
+            assert!(times.chain(Some(t.times.heard).filter(|at| *at > 0)).all(|at| at >= came), "{came}: {t:?}");
+            assert!(t.times.hours.is_empty(), "{t:?}");
+        }
+    }
+    assert_eq!(first.mark, Mark::Idle, "that something came of it was before");
+    // Whoever sees all gets it as before, and so does the owner.
+    for seat in [&mut owner, &mut ben] {
+        let done = |t: &Thing| t.times.last.len() == 2 && !t.busy();
+        seat.until("the end", |s| rows(s, thing).last().is_some_and(done)).await;
+        let t = rows(seat, thing).pop().unwrap();
+        assert!(t.asked.as_ref().is_some_and(|it| it.contains("heron")), "{t:?}");
+        assert!(matches!(&t.kind, Kind::Thread { pick: Some(it) } if it.agent == "pretend"), "{t:?}");
+        assert!(t.made < came && !t.times.hours.is_empty(), "{t:?}");
+    }
+    assert!(rows(&ben, thing).iter().any(|t| t.kind == Kind::Thread { pick: Some(pick.clone()) }));
+}
+
+/// The invitation is older than their place there, and the turn from before it goes on.
+#[tokio::test]
+async fn the_row_of_a_session_that_comes_to_a_guest_later_tells_nothing_of_before_either() {
+    let (house, mut owner) = House::new().await;
+    let (t, space, guest) = (house.thread, WorkspaceId::new(), PersonId::new());
+    owner.does(Act::MakeWorkspace { id: space, name: "Shared".into(), folder: None }).await;
+    let anchor = ThingId::new();
+    owner.does(Act::Make { id: anchor, workspace: space, kind: Kind::Thread { pick: None }, name: None }).await;
+    let invite = DoRoom::Invite { workspace: true, thing: anchor, guest, may: May::Read, see: See::FromNow };
+    owner.does(Act::Room(invite)).await;
+    let mut ada = house.enters_by(guest, 1 << 20).await;
+    ada.until("joined", |s| s.room().is_some()).await;
+    owner.says(t, "say early").await;
+    owner.until_over().await;
+    owner.says(t, "say private\nhold").await;
+    owner.until_said("private").await;
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let came = time();
+    owner.does(Act::Move { id: t, workspace: space }).await;
+    ada.until("the row", |s| !rows(s, t).is_empty()).await;
+    assert!(rows(&ada, t).pop().unwrap().busy(), "that it works is so now");
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    std::fs::write(house.folder.path().join("go"), "").unwrap();
+    ada.until("the end", |s| rows(s, t).last().is_some_and(|t| !t.busy())).await;
+    let done = rows(&ada, t).pop().unwrap();
+    assert!(done.mark == Mark::Idle && done.times.is_empty(), "{done:?}");
+    for t in rows(&ada, t) {
+        let times = t.times.last.iter().map(|it| it.from).chain([t.made, t.touched]).chain(t.did);
+        assert!(times.chain(Some(t.times.heard).filter(|at| *at > 0)).all(|at| at >= came), "{came}: {t:?}");
+        assert!(t.times.hours.is_empty(), "{t:?}");
+    }
+}
+
+/// What comes back from other sessions says in its words and beside them whose it is. That is for the owner alone.
+#[tokio::test]
+async fn a_guest_hears_from_another_agent_and_never_which_session_that_is() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let start = |name: &str, says: &str| {
+        format!("tool start {}", serde_json::json!({"words": format!("say {says}"), "name": name}))
+    };
+    let both = [start("Till", "Two cents"), start("Prices", "Tea is 3")].join("\n");
+    let answers = |s: &Seat| {
+        let of = |i: Item| if let Body::Said(said) = i.body { Some(said) } else { None };
+        s.items().into_iter().filter_map(of).filter(|it| !it.answers.is_empty()).collect::<Vec<_>>()
+    };
+    let came = |s: &Seat| {
+        let has = |says: &str| s.talk().iter().any(|(_, text)| text.contains(&format!("\n\n{says}")));
+        has("Two cents") && has("Tea is 3")
+    };
+    assert_eq!(owner.says(thing, &both).await, Outcome::Ok);
+    owner.until("both answers", |s| came(s)).await;
+    owner.until_over().await;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    ada.until("what was before", |s| came(s)).await;
+    // The owner still sees whose words those are.
+    let theirs = answers(&owner);
+    let from: Vec<_> = theirs.iter().flat_map(|it| &it.answers).map(|it| it.from).collect();
+    assert_eq!(from.len(), 2, "{theirs:?}");
+    assert!(theirs.iter().any(|it| it.text.contains("\"Till\" is done")), "{theirs:?}");
+    let all = ada.all();
+    for hidden in from.iter().map(ToString::to_string).chain(["\"answers\":[{".into()]) {
+        assert!(!all.contains(&hidden), "{hidden} in {all}");
+    }
+    let nobody = |by: &Option<Who>| matches!(by, Some(Who::Person(it)) if it.name == "Another agent");
+    let said: Vec<_> = ada.talk().into_iter().filter(|(by, _)| nobody(by)).map(|(_, text)| text).collect();
+    let heads: usize = said.iter().map(|it| it.matches("Another agent is done.").count()).sum();
+    assert_eq!(heads, 2, "{said:?}");
+    // What the owner and the agent of this talk say in their own words is theirs.
+    let names = from.iter().map(|it| nova_model::tools::short(it.0)).chain(["Till", "Prices"].map(String::from));
+    for hidden in names {
+        assert!(!said.iter().any(|it| it.contains(&hidden)), "{hidden} in {said:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_guest_does_not_read_what_a_command_printed() {
     let (house, mut owner) = House::new().await;
@@ -152,6 +301,34 @@ async fn a_guest_does_not_read_what_a_command_printed() {
         call.expect("the command").out
     };
     assert_eq!((printed(owner.items()).as_str(), printed(ada.items()).as_str()), ("KEY=for the owner", ""));
+}
+
+#[tokio::test]
+async fn who_asks_for_less_has_the_end_of_what_a_step_said_and_a_guest_still_nothing() {
+    let (house, mut owner) = House::new().await;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    let long = format!("{}the end", "a line of it ".repeat(40));
+    let text = format!("@agent\nran build => {long}\\nlast\nsay done");
+    assert_eq!(ada.says(house.thread, &text).await, Outcome::Ok);
+    ada.until_said("done").await;
+    owner.until_said("done").await;
+    let mut said = vec![];
+    for (guest, light) in [(false, false), (false, true), (true, true)] {
+        let seat = if guest { &mut ada } else { &mut owner };
+        let id = said.len() as u64 + 70;
+        seat.up(&Up::Get { id, get: Get::Older { thing: house.thread, before: 1_000, count: 100, light } });
+        seat.until("older", |s| s.heard.iter().any(|it| matches!(it, Down::Got { id: of, .. } if *of == id))).await;
+        let got = seat.heard.iter().find_map(|it| match it {
+            Down::Got { id: of, got: Ok(Got::Older { items, .. }) } if *of == id => Some(items.clone()),
+            _ => None,
+        });
+        said.push(got.expect("older").into_iter().find_map(|i| match i.body {
+            Body::Call(it) => Some((it.out, it.cut)),
+            _ => None,
+        }));
+    }
+    let of = |out: &str, cut: u32| Some((out.to_owned(), cut));
+    assert_eq!(said, [of(&format!("{long}\nlast"), 0), of("last", 1), of("", 0)]);
 }
 
 #[tokio::test]
@@ -512,7 +689,7 @@ async fn from_now_starts_after_the_private_turn_even_on_a_move() {
         assert!(owner.all().contains("private growth") && owner.all().contains("private call"));
         assert_eq!(owner.says(t, "@agent\nsay public").await, Outcome::Ok);
         reader.until_said("public").await;
-        reader.up(&Up::Get { id: 9, get: Get::Older { thing: t, before: 999, count: 100 } });
+        reader.up(&Up::Get { id: 9, get: Get::Older { thing: t, before: 999, count: 100, light: false } });
         reader.until("history", |s| matches!(s.heard.last(), Some(Down::Got { id: 9, .. }))).await;
         assert!(!reader.all().contains("private"), "old turn visible, move={moving}");
         assert_eq!(reader.items()[0].n, 1);
@@ -830,11 +1007,11 @@ async fn a_guest_who_comes_back_can_call_all_that_is_there_however_long_the_talk
     owner.until_over().await;
     let (_, mut ben) = house.guest(&mut owner, May::Ask, See::FromNow, "Ben").await;
     ben.until("the room", |s| s.room().is_some()).await;
-    assert_eq!(there(&ben), (vec![], vec![]));
+    assert_eq!(there(&ben), (vec!["pretend".to_owned()], vec![]), "only the one that answers now");
     assert!(!ben.all().contains("guide.md"), "{}", ben.all());
     owner.does(Act::Room(DoRoom::Unshare { thing, id: put[0] })).await;
     assert_eq!(owner.says(thing, "@other\nsay for all").await, Outcome::Ok);
-    ben.until("the agent", |s| there(s).0 == ["other"]).await;
+    ben.until("the agent", |s| there(s).0 == ["pretend", "other"]).await;
     ada.until("the end of one", |s| there(s).1 == ["guide.md"]).await;
 }
 
@@ -868,7 +1045,8 @@ async fn r667_a_choice_counts_wherever_it_stands() {
     for (n, text) in ["Hey@pretend\nsay a", "@pretend.md\nsay b", "...@pretend\nsay c"].into_iter().enumerate() {
         let was = asked(&house);
         let out = owner.act(chooses(thing, text, "pretend", agent.clone())).await;
-        for _ in 0..30 {
+        // The turn before ends first, and that takes its time on a busy computer.
+        for _ in 0..400 {
             if asked(&house) > was {
                 break;
             }
@@ -1175,7 +1353,6 @@ async fn words_that_begin_with_somebody_are_told_whole_however_they_were_changed
     let (house, mut owner) = House::new().await;
     let thing = house.thread;
     let (_, mut ada) = house.guest(&mut owner, May::Read, See::All, "Zoe Smith").await;
-    owner.says(thing, "@agent\ntype 300").await;
     let by = uuid::Uuid::from_u128(7);
     let words = |text: &str| nova_model::waiting::Words { text: text.into(), files: vec![], pick: None };
     // From the agent to a person, and the other way round.
@@ -1185,6 +1362,8 @@ async fn words_that_begin_with_somebody_are_told_whole_however_they_were_changed
         ("@agent look", "@somebody wants @agent"),
     ];
     for (n, (was, now)) in all.into_iter().enumerate() {
+        // Each of them waits for a turn of its own.
+        owner.says(thing, "@agent\ntype 300").await;
         let mut late = say(thing, &format!("{was}\nsay no"), How::Next);
         let Act::Say { item, .. } = &mut late else { panic!() };
         let item = *item;
@@ -1195,6 +1374,7 @@ async fn words_that_begin_with_somebody_are_told_whole_however_they_were_changed
         ada.until_said(&n.to_string()).await;
         let log = house.log();
         let told = log.lines().filter(|l| l.starts_with("say ")).last().unwrap();
+        owner.until_over().await;
         let whole = ["@Zoe Smith wants @agent", "@somebody wants @agent"].iter().any(|it| told.contains(it));
         assert_eq!((whole, told.contains("@agent look")), (n != 1, false), "{told}");
     }
@@ -1210,7 +1390,10 @@ async fn a_guest_hears_one_answer_for_all_that_are_not_in_the_room() {
     owner.until_said("secret").await;
     owner.until_over().await;
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::FromNow, "Ada").await;
-    for name in ["early", "never", "nobody"] {
+    // What Nova knows as no agent at all is a word, as that of a file that is not shared any more.
+    assert_eq!(ada.says(thing, "read @fir").await, Outcome::Ok);
+    assert_eq!(ada.says(thing, "@fir").await, Outcome::Ok);
+    for name in ["early", "never"] {
         let typed = ada.says(thing, &format!("@{name}\nsay hello")).await;
         let is = Called::Agent(name.into());
         let chosen = ada.act(chooses(thing, &format!("@{name}\nsay hello"), name, is)).await;
@@ -1221,4 +1404,118 @@ async fn a_guest_hears_one_answer_for_all_that_are_not_in_the_room() {
         ada.until_said(&format!("with {name}")).await;
         ada.until_over().await;
     }
+}
+
+/// The letter of a drive is nobody: a guest who names a file of Windows is heard, and the agent gets all of the words.
+#[tokio::test]
+async fn a_file_of_windows_is_nobody_and_stays_whole() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let told = |n: usize| house.log().lines().filter(|l| l.starts_with("say ")).nth(n).unwrap().to_owned();
+    // It waits since before somebody else was here, and nobody looked then whom it begins with.
+    owner.says(thing, "type 300").await;
+    let early = say(thing, "@C:/plans/note.txt what is this?\nsay early", How::Next);
+    owner.does(early).await;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    owner.until_said("early").await;
+    assert!(told(1).contains("@C:/plans/note.txt what is this?"), "{}", told(1));
+    owner.until_over().await;
+    for path in ["C:/plans/note.txt", "c:\\plans\\note.txt"] {
+        assert_eq!(ada.says(thing, &format!("Look at @{path}")).await, Outcome::Ok);
+        assert_eq!(ada.says(thing, &format!("@{path}")).await, Outcome::Ok);
+    }
+    assert_eq!(asked(&house), 2, "{}", house.log());
+    owner.says(thing, "@C:/plans/note.txt what is this, @agent?\nsay late").await;
+    owner.until_said("late").await;
+    assert!(told(2).contains("@C:/plans/note.txt what is this, @agent?"), "{}", told(2));
+}
+
+/// Who comes from now on and may ask learns the name of the agent that answers now, and nothing else of how it is set.
+#[tokio::test]
+async fn a_guest_from_now_who_may_ask_finds_the_agent_that_answers_now() {
+    let (house, mut owner) = House::with(&["other"]).await;
+    let thing = house.thread;
+    let pick = |agent: &str, model: &str| Pick {
+        agent: agent.into(),
+        model: Some(model.into()),
+        effort: Some("the effort".into()),
+    };
+    owner.says(thing, "say before").await;
+    owner.until_said("before").await;
+    owner.until_over().await;
+    owner.does(Act::Pick { id: thing, pick: pick("pretend", "costly") }).await;
+    let (id, mut ada) = house.guest(&mut owner, May::Ask, See::FromNow, "Ada").await;
+    let (_, mut ben) = house.guest(&mut owner, May::Write, See::FromNow, "Ben").await;
+    let (_, mut cleo) = house.guest(&mut owner, May::Read, See::FromNow, "Cleo").await;
+    let agents = |seat: &Seat| seat.room().unwrap().agents.unwrap();
+    let is = |all: &'static [&'static str]| move |s: &Seat| s.room().is_some_and(|it| it.agents.unwrap() == all);
+    ada.until("the agent that answers now", is(&["pretend"])).await;
+
+    // The new one comes and the old one goes, as long as nobody asked it since they came.
+    owner.does(Act::Pick { id: thing, pick: pick("other", "dear") }).await;
+    ada.until("the new one alone", is(&["other"])).await;
+    let rooms = |seat: &Seat| seat.all().matches("\"agents\"").count();
+    let before = (rooms(&ada), rows(&ada, thing).len());
+    owner.does(Act::Pick { id: thing, pick: pick("other", "cheap") }).await;
+    ada.until("the row of the session", |s| rows(s, thing).len() > before.1).await;
+    assert_eq!(rooms(&ada), before.0, "that its model is another one is not told");
+    for hidden in ["costly", "dear", "cheap", "the effort"] {
+        assert!(!ada.all().contains(hidden), "{hidden} in {}", ada.all());
+    }
+    assert_eq!(ada.act(chooses(thing, "@other\nsay hello", "other", Called::Agent("other".into()))).await, Outcome::Ok);
+    ada.until_said("hello").await;
+    ada.until_over().await;
+    owner.does(Act::Pick { id: thing, pick: pick("pretend", "costly") }).await;
+    ada.until("both", is(&["pretend", "other"])).await;
+
+    // Also when they come back. Who may not ask is told only whom somebody asked.
+    let mut again = house.enters_by(id, 1 << 20).await;
+    again.until("both", is(&["pretend", "other"])).await;
+    owner.does(Act::Rename { id: thing, name: "Trees".into() }).await;
+    for seat in [&mut ada, &mut again, &mut ben, &mut cleo] {
+        seat.until("the last name", |s| rows(s, thing).last().is_some_and(|t| t.name == "Trees")).await;
+        // How the other one was set when it was asked stands in the talk, as ever.
+        for hidden in ["costly", "dear"] {
+            assert!(!seat.all().contains(hidden), "{hidden} in {}", seat.all());
+        }
+        assert!(rows(seat, thing).iter().all(|t| t.kind == Kind::Thread { pick: None }));
+    }
+    assert_eq!([agents(&ben), agents(&cleo)], [["other"], ["other"]]);
+
+    // What they may changes while they are there.
+    owner.does(Act::Room(DoRoom::Let { guest: id, may: May::Write })).await;
+    ada.until("only whom somebody asked", is(&["other"])).await;
+}
+
+/// A command that a session left is of the owner, whenever the guest came and whatever they see. Their Stop ends a turn.
+#[tokio::test]
+async fn gate_a_guest_who_presses_stop_ends_a_turn_and_no_command_that_a_session_left() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let waits = |seat: &Seat| rows(seat, thing).last().is_some_and(|it| !it.busy() && !it.commands.is_empty());
+    let (_, mut before) = house.guest(&mut owner, May::Ask, See::All, "Before").await;
+    assert_eq!(owner.says(thing, "@agent\nbehind npm test\nsay Half of it").await, Outcome::Ok);
+    owner.until("it waits", waits).await;
+    let (_, mut after) = house.guest(&mut owner, May::Ask, See::FromNow, "After").await;
+    let (_, mut whole) = house.guest(&mut owner, May::Ask, See::All, "Whole").await;
+    for ada in [&mut before, &mut after, &mut whole] {
+        ada.until("it waits", waits).await;
+        let no = ada.act(Act::Stop { thing }).await;
+        assert!(
+            matches!(&no, Outcome::No(no) if no.words == "Only its owner can end what runs there."),
+            "a guest ended what the owner runs: {no:?}"
+        );
+    }
+    assert!(waits(&owner), "{:?}", rows(&owner, thing).last());
+    // The owner's own Stop ends it.
+    owner.does(Act::Stop { thing }).await;
+    owner.until("it waits no more", |s| rows(s, thing).last().is_some_and(|it| it.commands.is_empty())).await;
+    let no = after.act(Act::Stop { thing }).await;
+    assert!(matches!(&no, Outcome::No(no) if no.words == "Nothing is running here."), "{no:?}");
+    // A turn that runs is stopped by a guest, as ever.
+    assert_eq!(owner.says(thing, "@agent\nsay At it\nhold\nsay Never this").await, Outcome::Ok);
+    after.until_said("At it").await;
+    after.does(Act::Stop { thing }).await;
+    owner.until("the turn is over", |s| rows(s, thing).last().is_some_and(|it| !it.busy())).await;
+    assert!(!owner.talk().iter().any(|it| it.1 == "Never this"), "{:?}", owner.talk());
 }

@@ -12,6 +12,8 @@ pub enum Command {
     /// The last closed tab.
     Reopen,
     Control,
+    /// The Inbox beside the session in front, and away again.
+    Inbox,
     Settings,
     /// The session that has waited longest for the person, the next one, and at the end back.
     Waiting,
@@ -58,6 +60,7 @@ pub const KEYS: &[(&str, Command, &str)] = &[
     ("Ctrl+W", Command::Close, "Close the tab"),
     ("Ctrl+E", Command::Settle, "Settle"),
     ("Ctrl+0", Command::Control, words::CONTROL),
+    ("Ctrl+I", Command::Inbox, "Inbox beside the session"),
     ("Ctrl+,", Command::Settings, "Settings"),
     ("Ctrl+Shift+A", Command::Waiting, "Next that waits for you, and back"),
     ("Ctrl+Shift+U", Command::Usage, words::USAGE),

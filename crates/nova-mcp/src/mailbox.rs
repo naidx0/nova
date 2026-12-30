@@ -12,11 +12,13 @@ use rustls::{ClientConfig, ClientConnection, StreamOwned, pki_types::ServerName}
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpStream, ToSocketAddrs},
     process::ExitCode,
+    rc::Rc,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -87,9 +89,21 @@ impl Fault {
 
 type Came<T> = Result<T, Fault>;
 
+const NOT_TAKEN: &str = "The address or the password is wrong.";
+const NOT_AT_GOOGLE: &str =
+    "Google did not take this password. Make a new one while you are signed in with this same address.";
+
+/// Whether this is said of a password that was not taken. With the same one it is said again.
+pub fn is_not_taken(why: &str) -> bool {
+    [NOT_TAKEN, NOT_AT_GOOGLE].contains(&why)
+}
+
 fn no<T>(words: impl Into<String>) -> Came<T> {
     Err(Fault::No(words.into()))
 }
+
+/// What was unread at the last look: the era of the inbox, and each letter by its number.
+type Had = Rc<RefCell<(String, BTreeMap<u32, Vec<u8>>)>>;
 
 struct Mailbox {
     address: String,
@@ -97,6 +111,8 @@ struct Mailbox {
     smtp: String,
     password: String,
     open: Option<Imap>,
+    /// It stays when the connection goes.
+    had: Had,
 }
 
 fn host(of: &str) -> &str {
@@ -155,22 +171,20 @@ struct Imap {
     count: u32,
     /// It is Gmail, which says more of a letter. Nothing: nobody has asked it.
     gmail: Option<bool>,
+    had: Had,
 }
 
 impl Imap {
     fn open(of: &Mailbox) -> Came<Self> {
         let (name, wire) = (host(&of.imap), dial(&of.imap)?);
         let wire = if own(name) { Box::new(wire) } else { sealed(wire, name)? };
-        let mut me = Self { wire: BufReader::new(wire), count: 0, gmail: None };
+        let mut me = Self { wire: BufReader::new(wire), count: 0, gmail: None, had: of.had.clone() };
         line(&mut me.wire)?;
         let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
         me.ask(&format!("LOGIN {} {}", quoted(&of.address), quoted(&of.password))).map_err(|fault| match fault {
             // What the server says about it can hold the address, and helps nobody.
-            Fault::No(_) if of.imap.contains(".gmail.") => Fault::No(
-                "Google did not take this password. Make a new one while you are signed in with this same address."
-                    .into(),
-            ),
-            Fault::No(_) => Fault::No("The address or the password is wrong.".into()),
+            Fault::No(_) if of.imap.contains(".gmail.") => Fault::No(NOT_AT_GOOGLE.into()),
+            Fault::No(_) => Fault::No(NOT_TAKEN.into()),
             lost @ Fault::Lost(_) => lost,
         })?;
         Ok(me)
@@ -633,14 +647,18 @@ impl Mailbox {
             let era = imap.inbox()?;
             let mut all = imap.search("UNSEEN")?;
             let newest = all.split_off(all.len().saturating_sub(MOST));
-            if newest.is_empty() {
-                return Ok(json!([]));
+            // A letter never changes, so each comes over the line once. Without an era nobody knows what a number means now.
+            let had = imap.had.clone();
+            let (then, all) = &mut *had.borrow_mut();
+            let same = *then == era && era != "0";
+            all.retain(|number, letter| same && !letter.is_empty() && newest.contains(number));
+            then.clone_from(&era);
+            let new: Vec<_> = newest.into_iter().filter(|number| !all.contains_key(number)).collect();
+            if !new.is_empty() {
+                all.extend(imap.letters(&numbered(&new), PART)?);
             }
-            let which = newest.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-            let mut all = imap.letters(&which, PART)?;
-            all.sort_unstable_by_key(|(number, _)| std::cmp::Reverse(*number));
             let most = FIRST.max(TOGETHER / all.len().max(1));
-            let one = |(number, letter): &(u32, Vec<u8>)| {
+            let one = |(number, letter): (&u32, &Vec<u8>)| {
                 let cut = letter.len() >= PART;
                 let letter = read(letter)?;
                 let (name, at) = from(&letter);
@@ -654,7 +672,7 @@ impl Mailbox {
                 let ext = letter.message_id().map_or_else(|| format!("{era}-{number}"), flat);
                 Some(json!({"id": format!("{era}-{number}"), "ext": ext, "from": who, "subject": subject, "snippet": first, "whole": whole}))
             };
-            Ok(all.iter().filter_map(one).collect())
+            Ok(all.iter().rev().filter_map(one).collect())
         })
     }
 
@@ -992,7 +1010,8 @@ pub fn program(args: &[String]) -> ExitCode {
         }
     };
     let password = std::env::var(PASSWORD).unwrap_or_default();
-    let mut mailbox = Mailbox { address, imap: imap.clone(), smtp: smtp.clone(), password, open: None };
+    let mut mailbox =
+        Mailbox { address, imap: imap.clone(), smtp: smtp.clone(), password, open: None, had: Had::default() };
     for line in io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { break };
         let Ok(line) = serde_json::from_slice::<Value>(&line[..line.len().min(LINE)]) else { continue };

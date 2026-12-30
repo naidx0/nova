@@ -2,6 +2,7 @@
 //! an answer that says no with a status that says yes, and a talk that one finds only by searching.
 use super::{came::came, *};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use flate2::{Compression, read::GzEncoder};
 use nova_model::servers::Login;
 use ring::digest::{SHA256, digest};
 use serde_json::Value;
@@ -38,6 +39,8 @@ struct There {
     out: bool,
     /// Asked too often: so many calls of this name hear that.
     busy: Option<(String, usize)>,
+    /// So many bytes of what was found, and so many that went over the line for it.
+    found: (usize, usize),
 }
 
 struct Slack {
@@ -93,7 +96,7 @@ impl Slack {
         let mut first = String::new();
         stream.read_line(&mut first).await.unwrap();
         let Some(path) = first.split_whitespace().nth(1).map(str::to_owned) else { return };
-        let (mut length, mut bearer) = (0, String::new());
+        let (mut length, mut bearer, mut zips) = (0, String::new(), false);
         loop {
             let mut line = String::new();
             if stream.read_line(&mut line).await.unwrap() == 0 {
@@ -103,6 +106,7 @@ impl Slack {
             match name.to_ascii_lowercase().as_str() {
                 "content-length" => length = value.trim().parse().unwrap(),
                 "authorization" => bearer = value.trim().trim_start_matches("Bearer ").to_owned(),
+                "accept-encoding" => zips = value.contains("gzip"),
                 _ => {}
             }
         }
@@ -113,11 +117,21 @@ impl Slack {
         let form: HashMap<_, _> = form_urlencoded::parse(&body).into_owned().collect();
         let (status, said) = self.call(method, &bearer, form);
         let (raw, wait) = (said.to_string(), if status == 429 { "Retry-After: 60\r\n" } else { "" });
+        // As the real one: zipped only when that is asked for, and what is short never.
+        let mut body = raw.clone().into_bytes();
+        if zips && raw.len() > 100 {
+            body.clear();
+            std::io::copy(&mut GzEncoder::new(raw.as_bytes(), Compression::default()), &mut body).unwrap();
+        }
+        if method == "search.messages" {
+            let found = &mut self.there().found;
+            *found = (found.0 + raw.len(), found.1 + body.len());
+        }
         let http = format!(
-            "HTTP/1.1 {status} Answer\r\n{wait}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{raw}",
-            raw.len()
+            "HTTP/1.1 {status} Answer\r\n{wait}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
         );
-        _ = stream.get_mut().write_all(http.as_bytes()).await;
+        _ = stream.get_mut().write_all(&[http.as_bytes(), &body].concat()).await;
     }
 
     fn call(&self, method: &str, bearer: &str, form: HashMap<String, String>) -> (u16, Value) {
@@ -325,7 +339,7 @@ fn cards(w: &Window) -> Vec<(&str, &str, &str)> {
     came(w, "slack").into_iter().map(|it| (&*it.from, &*it.title, &*it.why)).collect()
 }
 
-async fn talks(w: &mut Window, words: &str) -> Vec<brain::Talk> {
+pub(super) async fn talks(w: &mut Window, words: &str) -> Vec<brain::Talk> {
     page(w, brain::Look { words: words.into(), count: 20, ..brain::Look::default() }).await
 }
 
@@ -401,6 +415,8 @@ async fn what_was_written_to_me_in_slack_comes_once_with_names_and_the_rest_of_a
         ["auth.test", "oauth.v2.access", "search.messages", "users.info"]
     );
     assert_eq!(slack.times("users.info"), 4, "each name is asked for once");
+    let (all, line) = slack.there().found;
+    assert!(line * 2 < all, "{line} of {all} bytes went over the line");
     assert!(told(at).is_empty(), "no agent and no model had anything to do with it");
     assert!(holds(at, &slack.secret).is_empty(), "a sign-in was written to a file");
 }

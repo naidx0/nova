@@ -113,7 +113,7 @@ pub struct Used {
     /// What the program calls the plan: "max". Empty when it does not say it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub plan: String,
-    /// Plans of other makers that this program is signed in with. Nova uses none of them through it, so nothing waits for one.
+    /// Plans of other makers that this program is signed in with. No session waits until one of them begins anew.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<Theirs>,
     /// What the plan counts in a unit of its own and not as a part of a stretch.
@@ -223,6 +223,14 @@ pub struct Span {
     /// Then it begins anew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<Ms>,
+}
+
+impl Span {
+    /// Whether it counts the model that its program calls so. Of a group each is named.
+    pub fn counts(&self, model: &str) -> bool {
+        let model = model.to_lowercase();
+        self.model.is_empty() || self.model.to_lowercase().split(" and ").any(|it| model.contains(it))
+    }
 }
 
 /// How fast a model was here: so much it wrote in so much time of its own, in which nothing ran and nobody was asked.
@@ -406,7 +414,7 @@ pub struct Logged {
     /// Whose numbers are not all there, because its program deletes its logs after a while and nobody had read them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub begins: Vec<Begins>,
-    /// How many sessions there were, of Nova and elsewhere.
+    /// How many sessions there were, of Nova and elsewhere. Only a window of a version before this one shows it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<Ran>,
 }

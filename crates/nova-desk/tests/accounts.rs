@@ -3,7 +3,7 @@
 
 use crate::world;
 
-use nova_desk::Fact as Says;
+use nova_desk::{Fact as Says, Out};
 use nova_model::{
     health::{Span, Used},
     *,
@@ -167,4 +167,159 @@ fn a_name_shows_at_once_and_one_that_is_removed_is_gone() {
     assert_eq!(w.rows().len(), 3, "pressed twice it is one");
     w.app.desk.do_account(0, DoAccount::Remove { agent: agent(), account: "2".into() });
     assert_eq!(w.rows().into_iter().map(|it| it.0).collect::<Vec<_>>(), ["Mine", "Account 9"]);
+}
+
+/// Of the third reader. The other sign-in is in use from the press on, and the list is still that of the one before.
+#[test]
+fn reader3_a_list_of_the_sign_in_before_says_nothing_about_my_model() {
+    let model = |id: &str, label: &str| ModelInfo {
+        id: id.into(),
+        label: label.into(),
+        efforts: vec![],
+        usual: None,
+        is: None,
+    };
+    let lists = |uses: &str| {
+        let both = vec![account("", "Work", true), account("2", "Home", true)];
+        // Only the first one has Opus.
+        let all = [model("opus", "Opus 5.6"), model("sonnet", "Sonnet 5.6")];
+        let models = all[usize::from(uses == "2")..].to_vec();
+        AgentInfo { models, listed: Listed::Program, ..info(both, uses) }
+    };
+    let uses = |account: &str| DoAccount::Use { agent: "claude".into(), account: account.into() };
+    let mut w = World::new(lists(""));
+    w.app.desk.begin_with(0, "claude");
+    let new = w.app.desk.new_tab(nova_desk::Strip::Agent);
+    assert_eq!(w.app.desk.wrong(new).map(|it| it.says), None);
+    w.all[0].agents = vec![lists("2")];
+    w.app.desk.do_account(0, uses("2"));
+    w.rest();
+    assert!(w.app.desk.wrong(new).is_some(), "that is so with this one");
+    w.all[0].agents = vec![lists("")];
+    w.app.desk.do_account(0, uses(""));
+    let used = w.app.desk.accounts(0, "claude").unwrap().uses.clone();
+    assert_eq!((&*used, w.app.desk.wrong(new).map(|it| it.says)), ("", None), "before its own list is here");
+}
+
+/// Of an agent with one sign-in, before anything is taken away from who works with it.
+#[test]
+fn whoever_works_with_the_only_account_there_holds_it() {
+    let mut w = World::new(info(vec![], ""));
+    let space = w.all[0].space("shop");
+    let (thing, other) = (w.all[0].thread(space, "Pay"), w.all[0].thread(space, "Cart"));
+    let who = |agent: &str| Some(Pick { agent: agent.into(), model: None, effort: None });
+    let works = Mark::Working { work: Work::Think };
+    let is = |w: &mut World, change: &dyn Fn(&mut Thing)| {
+        w.all[0].change(thing, |t| change(t));
+        w.rest();
+        w.app.desk.is_at_work(0, "claude")
+    };
+    let clean =
+        |t: &mut Thing| (t.mark, t.at_it, t.answers, t.background, t.from) = (Mark::Seen, None, None, None, None);
+    assert!(!is(&mut w, &|t| clean(t)));
+    assert!(is(&mut w, &|t| (t.mark, t.at_it) = (works, who("claude"))));
+    assert!(is(&mut w, &|t| t.from = Some(other)), "a helper");
+    assert!(is(&mut w, &|t| t.mark = Mark::Asks), "it waits for the person in the middle");
+    // Another one works, and this one is only who comes next.
+    assert!(!is(&mut w, &|t| (t.mark, t.at_it, t.kind) = (works, who("codex"), Kind::Thread { pick: who("claude") })));
+    let left = || Some(Background { count: 1, names: vec![], serves: true });
+    assert!(is(&mut w, &|t| {
+        clean(t);
+        (t.answers, t.background) = (who("claude"), left());
+    }));
+    assert!(!is(&mut w, &|t| t.answers = who("codex")), "what another one left behind");
+    assert!(!is(&mut w, &|t| clean(t)));
+    let goal = |is| {
+        let (words, command, files, numbers) = Default::default();
+        Some(Goal { words, is, command, files, aim: None, turns: 5, share: 50, turn: 1, numbers })
+    };
+    assert!(is(&mut w, &|t| (t.kind, t.goal) = (Kind::Thread { pick: who("claude") }, goal(Stage::Works))));
+    assert!(!is(&mut w, &|t| t.goal = goal(Stage::Done)));
+}
+
+/// One that works with the plans of others is signed out of one at a time, and the others work on.
+#[test]
+fn whoever_works_with_one_of_several_plans_holds_that_one() {
+    let mut w = World::new(AgentInfo { name: "omp".into(), ..info(vec![], "") });
+    let space = w.all[0].space("shop");
+    let thing = w.all[0].thread(space, "Pay");
+    let mut holds = |mark: Mark, model: Option<&str>| {
+        let who = Pick { agent: "omp".into(), model: model.map(Into::into), effort: None };
+        w.all[0].change(thing, |t| (t.mark, t.at_it) = (mark.clone(), Some(who.clone())));
+        w.rest();
+        ["openai-codex", "anthropic"].map(|plan| w.app.desk.plan_at_work(0, "omp", plan))
+    };
+    let works = || Mark::Working { work: Work::Think };
+    assert_eq!(holds(works(), Some("openai-codex/gpt-6.2-sol")), [true, false]);
+    assert_eq!(holds(works(), Some("anthropic/claude-opus-5-6")), [false, true]);
+    assert_eq!(holds(works(), None), [true, true], "nobody can tell which one");
+    assert_eq!(holds(Mark::Seen, Some("openai-codex/gpt-6.2-sol")), [false, false]);
+}
+
+/// The row said "signed in" again, by an answer from before: the change took that for the new account.
+#[test]
+fn an_answer_from_before_the_sign_out_does_not_say_that_the_old_account_is_in() {
+    let mut w = World::new(info(vec![], ""));
+    let d = &mut w.app.desk;
+    d.take();
+    let asks = |d: &mut nova_desk::Desk| {
+        let all = d.take().into_iter();
+        let get = |it| if let Out::Say { up: Up::Get { id, get: Get::Agents }, .. } = it { Some(id) } else { None };
+        all.filter_map(get).collect::<Vec<_>>()
+    };
+    d.look_again();
+    let before = asks(d)[0];
+    d.signs_out(0, "claude").unwrap();
+    let is = |d: &nova_desk::Desk| d.agents_at(0).unwrap()[0].signed_in;
+    assert_eq!(is(d), None);
+    d.hear(&road(0), Down::Got { id: before, got: Ok(Got::Agents(vec![info(vec![], "")])) });
+    assert_eq!(is(d), None, "that was asked before");
+    assert_eq!(asks(d).len(), 1, "it is asked anew, or nothing would ever say it");
+}
+
+/// The engine of a computer can be older than this window. What it does not know it did not do.
+#[test]
+fn an_engine_that_does_not_know_a_sign_out_says_no_and_the_account_is_as_it_was() {
+    let mut w = World::new(info(vec![], ""));
+    let id = w.app.desk.signs_out(0, "claude").unwrap();
+    let words = "The Nova that does the work is too old for this. Update Nova on that computer.";
+    let no = No { code: NoCode::Invalid, words: words.into() };
+    w.app.desk.hear(&road(0), Down::Done { id, outcome: Outcome::No(no) });
+    assert_eq!(w.app.desk.signed_out(), [(id, Err(words.to_owned()))]);
+    assert!(w.app.desk.signed_out().is_empty(), "once");
+    w.rest();
+    assert_eq!(w.app.desk.agents_at(0).unwrap()[0].signed_in, Some(true));
+    // One that is away is not asked at all.
+    w.app.cut(&mut w.all, 0);
+    assert_eq!(w.app.desk.signs_out(0, "claude"), None);
+}
+
+/// Of Devin and Antigravity a check opens a talk, and what that said stands in the list. The row said "on this computer" for
+/// good, without a way to sign out. On a slow computer the next check began before the list came, which was too old then.
+#[test]
+fn what_a_check_heard_in_a_talk_comes_into_the_list_before_the_next_check() {
+    use nova_model::health::{Health, Is, Part};
+    let devin = |signed_in| AgentInfo { name: "devin".into(), signed_in, says_who: false, ..info(vec![], "") };
+    let part = || Part::Agent("devin".into());
+    let mut w = World::new(devin(None));
+    let d = &mut w.app.desk;
+    let gets = |d: &mut nova_desk::Desk| {
+        let all = d.take().into_iter();
+        let get = |it| if let Out::Say { up: Up::Get { id, get }, .. } = it { Some((id, get)) } else { None };
+        all.filter_map(get).filter(|it| matches!(it.1, Get::Agents | Get::Check(_))).collect::<Vec<_>>()
+    };
+    gets(d);
+    d.check(0, part());
+    let check = gets(d)[0].0;
+    let (words, version) = (String::new(), "1.0.0".into());
+    let came = Health { part: part(), is: Is::Good, words, version, took_ms: 1, breaks: vec![] };
+    d.hear(&road(0), Down::Got { id: check, got: Ok(Got::Checked(came)) });
+    let list = gets(d);
+    assert!(matches!(list[..], [(_, Get::Agents)]), "{list:?}");
+    d.check(0, part());
+    assert_eq!(gets(d), [], "its answer is still to come");
+    d.hear(&road(0), Down::Got { id: list[0].0, got: Ok(Got::Agents(vec![devin(Some(true))])) });
+    assert_eq!(d.agents_at(0).unwrap()[0].signed_in, Some(true));
+    d.check(0, part());
+    assert_eq!(gets(d).len(), 1);
 }

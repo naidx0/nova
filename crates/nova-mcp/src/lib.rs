@@ -33,7 +33,7 @@ pub const TOOLS: &str = include_str!("tools.json");
 /// Those that only the main agent gets.
 pub const MORE: &str = include_str!("more.json");
 /// What the host says behind the folder about who gets the list.
-pub use nova_model::does::{ALONE, NOVA, READS, ROOM, refused};
+pub use nova_model::does::{ALONE, NOVA, PROGRAM, READS, ROOM, refused};
 /// The newest version of the protocol that this was tried with. An agent that speaks an older one gets that one.
 const PROTOCOL: &str = "2025-11-25";
 const KNOWN: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", PROTOCOL];
@@ -322,6 +322,7 @@ mod tests {
             wait: false,
             wake: false,
             take: false,
+            model: None,
         };
         assert_eq!(heard(line.as_bytes()), Heard::Call(json!("a"), want));
         let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find"}}"#;
@@ -394,6 +395,17 @@ mod tests {
     }
 
     #[test]
+    fn an_existing_worktree_can_be_named_by_an_ordinary_session() {
+        let tools = list(&[]);
+        let start = tools.iter().find(|it| it["name"] == "start").unwrap();
+        assert_eq!(start["inputSchema"]["properties"]["copy"]["type"], "boolean");
+        assert_eq!(start["inputSchema"]["properties"]["folder"]["type"], "string");
+        let given = json!({"start": {"words":"check", "folder":"checkout"}});
+        let want: Want = serde_json::from_value(given).unwrap();
+        assert_eq!(serde_json::to_value(want).unwrap()["start"]["folder"], "checkout");
+    }
+
+    #[test]
     fn a_step_is_named_by_its_number_or_its_id() {
         let line = r#"{"id":1,"method":"tools/call","params":{"name":"plan","arguments":{"steps":[{"words":"a"},{"words":"b","needs":[1,"9f3ab2"]}]}}}"#;
         let Heard::Call(_, Want::Plan { steps, .. }) = heard(line.as_bytes()) else { panic!("no plan") };
@@ -435,6 +447,17 @@ mod tests {
     }
 
     /// Every tool in the list is one that the host knows, with the arguments it knows, and the other way round.
+    /// A session that stands alone is for the person, and one word of a plan takes all of it away.
+    #[test]
+    fn the_list_says_for_whom_a_session_stands_alone_and_when_a_plan_goes() {
+        let all = list(&[]);
+        let tool = |name: &str| all.iter().find(|it| it["name"] == name).unwrap();
+        let alone = &tool("start")["inputSchema"]["properties"]["alone"]["description"];
+        assert!(alone.as_str().unwrap().contains("For the person"), "{alone}");
+        let plan = &tool("plan")["description"];
+        assert!(plan.as_str().unwrap().contains("They want the whole plan gone: removed."), "{plan}");
+    }
+
     #[test]
     fn the_list_and_the_words_are_the_same() {
         let tools = list(&[NOVA.into()]);
@@ -466,8 +489,12 @@ mod tests {
                 "app"
             ]
         );
+        let start = tools.iter().find(|it| it["name"] == "start").unwrap();
+        for word in ["computer", "bring"] {
+            assert!(start["inputSchema"]["properties"][word].is_object(), "{word}: {start}");
+        }
         // Told by the answer of the tool, so that nobody reads them at each step.
-        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "copy": true, "agent": "x", "model": "x", "effort": "x"});
+        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "computer": "x", "copy": true, "agent": "x", "model": "x", "effort": "x"});
         for tool in &tools {
             let schema = &tool["inputSchema"];
             let mut given = serde_json::Map::new();

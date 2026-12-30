@@ -18,6 +18,10 @@ rune-update = { git = "https://github.com/anomalyco/rune", rev = "f574de6483338d
 serde.workspace = true
 serde_json.workspace = true
 
+# To end what still runs, without a program for it: a small Linux has none. In the program already, with the engine.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.101"
 windows = { version = "0.62", features = [

@@ -1,4 +1,4 @@
-use nova_desk::{Lines, Opens, Strip, View};
+use nova_desk::{Lines, Opens, Sign, Strip, View};
 use nova_model::{Kind, Profile};
 use stencil_ui::css::{Image, Property, Value};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, PointerButton};
@@ -860,7 +860,10 @@ fn the_ring_becomes_the_sign_in_one_short_move() {
         let mut s = Screen::new();
         s.asks_first();
         s.window.ui.reduced_motion = calm;
-        s.say("ask rm -r old");
+        // Only a ring that was seen turns into the sign: on a full computer both can come in one picture.
+        s.say("hold on\nask rm -r old");
+        s.until("its ring", |s| !s.all(".session.busy .stands .glyph").is_empty());
+        s.goes_on("on");
         s.until("it asks", |s| !s.all(".session.asks.turned .stands .ico").is_empty());
         let seen = |s: &Screen| {
             s.window.ui.node(s.one(".session .stands .ico")).style().computed.number(Property::Opacity).unwrap_or(1.0)
@@ -1354,6 +1357,24 @@ fn the_menu_of_a_session_has_three_kinds_of_things_each_by_itself() {
     assert!(s.all(".session").into_iter().all(|it| s.window.ui.rect(it).raw().h == 76.0));
 }
 
+/// One waits for a command of its own, the other only for its helper. Stop is there where it ends something.
+#[test]
+fn the_menu_has_stop_only_where_something_can_be_stopped() {
+    let builder = "tool start {\"words\": \"behind npm test\\nsay Ready\", \"name\": \"Builder\"}\nsay On it";
+    for (words, stops) in [("behind npm test\nsay Ready", true), (builder, false)] {
+        let mut s = Screen::new();
+        s.say(words);
+        let it = s.window.nova.here().unwrap();
+        let waits = |s: &Screen| s.window.nova.desk.entry(it).is_some_and(|it| it.sign == Sign::Waits);
+        s.until("it waits", |s| waits(s) && s.window.nova.desk.running().is_empty());
+        s.press_with(s.all(".session")[0], PointerButton::Secondary);
+        s.run(300.0);
+        let lines: Vec<_> =
+            s.all(".pop:not(.closing) .mi").into_iter().map(|it| s.window.ui.text_content(it)).collect();
+        assert_eq!(lines.iter().any(|it| it.trim() == nova_desk::words::STOP), stops, "{lines:?}");
+    }
+}
+
 /// A page that has no address yet has the same picture here as on its tab.
 #[test]
 fn a_new_page_has_one_picture_in_the_list_and_on_its_tab() {
@@ -1400,6 +1421,9 @@ fn a_folder_makes_no_group_and_what_begins_in_it_goes_into_the_one_that_was_pres
     let group = s.one(".group");
     s.press_with(group, PointerButton::Secondary);
     s.choose("Open a folder here");
+    s.run(200.0);
+    assert!(s.window.nova.take_dialogs().is_empty());
+    s.press(".folders-system .folder-one");
     s.run(64.0);
     let (_, then) = s.window.nova.take_dialogs().pop().expect("the window of the system");
     then(&mut s.window.nova, vec![folder.path().to_owned()]);
@@ -1409,6 +1433,331 @@ fn a_folder_makes_no_group_and_what_begins_in_it_goes_into_the_one_that_was_pres
     let it = s.window.nova.desk.thing(s.window.nova.here().unwrap()).unwrap();
     assert_eq!(it.group.as_deref(), Some("Launch"));
     assert_eq!(s.all(".group").len(), 1, "{:?}", s.each(".group"));
+}
+
+/// In the empty room of the list, with the right button.
+fn opens_a_folder(s: &mut Screen) {
+    super::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
+    s.run(200.0);
+    s.choose("Open a folder");
+    s.run(200.0);
+}
+
+/// What it offers, from top to bottom.
+fn folders(s: &Screen) -> Vec<String> {
+    s.each(".sheet:not(.bye) .folder-name")
+}
+
+/// More repositories lie on the disk than the list has lines, and the folder one worked in last is none.
+#[test]
+fn a_folder_is_opened_from_the_list_with_where_one_worked_last_on_top() {
+    let mut s = Screen::with(|data| {
+        for n in 0..9 {
+            std::fs::create_dir_all(data.join(format!("disk/code/clone-{n}/.git"))).unwrap();
+        }
+        std::fs::create_dir_all(data.join("disk/papers/taxes")).unwrap();
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let disk = s.folder().join("disk");
+    // One that is a repository too, and in which nobody worked.
+    crate::talk::projects::of(&mut s.window.nova, &disk.join("code/clone-0"));
+    let taxes = crate::talk::projects::of(&mut s.window.nova, &disk.join("papers/taxes"));
+    super::begin_in(&mut s.window.nova, taxes);
+    s.run(200.0);
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello"));
+    opens_a_folder(&mut s);
+    s.until("the disk was walked", |s| folders(s).len() >= 9);
+    let all = folders(&s);
+    assert_eq!(all[0], "taxes", "{all:?}");
+    assert!(all[1..8].iter().all(|it| it.starts_with("clone-")), "{all:?}");
+    let once: std::collections::HashSet<_> = all.iter().collect();
+    assert_eq!(once.len(), all.len(), "none stands twice: {all:?}");
+}
+
+/// The disk is walked while one looks at what was found the last time, and a key was at the list before the newest is found.
+#[test]
+fn what_is_found_later_stands_below_and_the_chosen_folder_stays_chosen() {
+    let mut s = Screen::with(|data| {
+        for name in ["one", "two"] {
+            std::fs::create_dir_all(data.join(format!("disk/code/{name}/.git"))).unwrap();
+        }
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    // The first time they stand as they are found, and then in their order.
+    let mut before = vec![];
+    for _ in 0..2 {
+        opens_a_folder(&mut s);
+        s.until("both", |s| folders(s).len() == 3);
+        before = folders(&s);
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+    }
+    opens_a_folder(&mut s);
+    s.key(Key::Down, Modifiers::default());
+    std::fs::create_dir_all(s.folder().join("disk/code/late/.git")).unwrap();
+    // After a while the disk is walked again.
+    s.jump(31.0);
+    crate::talk::folders::look(&mut s.window.nova, vec![]);
+    s.until("the new one", |s| folders(s).len() == 4);
+    let all = folders(&s);
+    assert_eq!((&all[..2], &*all[2]), (&before[..2], "late"), "no line went away from under the hand");
+    assert_eq!(s.says(".folder-row.on .folder-name"), before[1]);
+    s.key(Key::Enter, Modifiers::default());
+    s.run(200.0);
+    let here = s.window.nova.here().unwrap();
+    assert_eq!(s.window.nova.desk.paper(here).project, Some(&*before[1]));
+}
+
+/// A path is pasted, and these keys come before the disk said anything about it.
+fn pastes_and_presses(s: &mut Screen, path: &str, keys: &[Key]) {
+    s.does(InputEvent::Text(path.into()));
+    for &key in keys {
+        let mods = Modifiers::default();
+        s.does(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
+        s.does(InputEvent::KeyUp { key, mods, physical: Default::default() });
+    }
+}
+
+#[test]
+fn enter_before_the_disk_answers_opens_the_very_path_or_nothing() {
+    let mut s = Screen::with(|data| {
+        for name in ["tea-old", "coffee", "coffee-old"] {
+            std::fs::create_dir_all(data.join("disk/work").join(name)).unwrap();
+        }
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let (here, tabs) = (s.window.nova.here(), s.window.nova.desk.tabs().len());
+    opens_a_folder(&mut s);
+    // It is gone, and another one begins so.
+    pastes_and_presses(&mut s, "~/work/tea", &[Key::Enter]);
+    s.until("the disk answers", |s| folders(s).is_empty() || folders(s)[0] == "tea-old");
+    s.run(200.0);
+    assert_eq!(folders(&s).len(), 2, "what is there instead stands there, and nobody opened it");
+    assert_eq!((s.window.nova.here(), s.window.nova.desk.tabs().len()), (here, tabs));
+    // It is said over that one, and nobody chose it yet.
+    let [says, row] = [".folders .models-none", ".folders-all .folder-row"].map(|it| {
+        let node = s.one(it);
+        s.rect(node)
+    });
+    assert_eq!((&*s.says(".folders .models-none"), says[1] < row[1]), ("This folder is not there.", true));
+    assert!(s.all(".folder-row.on").is_empty());
+    s.key(Key::Enter, Modifiers::default());
+    s.run(200.0);
+    assert_eq!((s.window.nova.here(), s.window.nova.desk.tabs().len()), (here, tabs));
+    assert_eq!(s.says(".folders .models-none"), "This folder is not there.");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    opens_a_folder(&mut s);
+    pastes_and_presses(&mut s, "~/work/coffee", &[Key::Enter]);
+    s.until("a session there", |s| {
+        s.window.nova.here().is_some_and(|it| s.window.nova.desk.paper(it).project == Some("coffee"))
+    });
+}
+
+#[test]
+fn a_path_typed_by_hand_is_said_to_be_missing_only_after_enter_while_something_begins_so() {
+    let mut s = Screen::with(|data| {
+        for name in ["t-one", "te-two", "tea-old"] {
+            std::fs::create_dir_all(data.join("disk/work").join(name)).unwrap();
+        }
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    opens_a_folder(&mut s);
+    pastes_and_presses(&mut s, "~/work/", &[]);
+    s.until("the disk answers", |s| folders(s)[0] == "work");
+    let types = |s: &mut Screen, letter: &str, all: &[&str]| {
+        s.does(InputEvent::Text(letter.into()));
+        assert!(s.all(".folders .models-none").is_empty(), "{letter}");
+        s.until("the disk answers", |s| {
+            let there = folders(s);
+            there[..there.len() - 1] == *all
+        });
+        assert!(s.all(".folders .models-none").is_empty() && s.all(".folder-row.on").is_empty(), "{letter}");
+    };
+    types(&mut s, "t", &["t-one", "te-two", "tea-old"]);
+    types(&mut s, "e", &["te-two", "tea-old"]);
+    let tabs = s.window.nova.desk.tabs().len();
+    s.key(Key::Enter, Modifiers::default());
+    assert_eq!(s.says(".folders .models-none"), "This folder is not there.");
+    assert_eq!((s.window.nova.desk.tabs().len(), s.all(".folder-row.on").len()), (tabs, 0));
+    types(&mut s, "a", &["tea-old"]);
+    // Where nothing begins so it is said at once.
+    s.does(InputEvent::Text("x".into()));
+    s.until("the disk answers", |s| s.says(".folders-all") == "This folder is not there.");
+}
+
+#[test]
+fn the_window_of_the_system_opens_at_once_while_a_path_is_looked_for() {
+    let mut s = Screen::with(|data| std::fs::create_dir_all(data.join("disk/work/tea")).unwrap());
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    opens_a_folder(&mut s);
+    let tabs = s.window.nova.desk.tabs().len();
+    // It is the last line, and that is where Up begins.
+    pastes_and_presses(&mut s, "~/work/", &[Key::Up, Key::Enter]);
+    assert_eq!(s.window.nova.take_dialogs().len(), 1);
+    s.run(200.0);
+    assert!(folders(&s).is_empty(), "{:?}", folders(&s));
+    assert_eq!(s.window.nova.desk.tabs().len(), tabs, "no session began in a folder that nobody chose");
+}
+
+#[test]
+fn what_stands_there_stays_until_the_disk_answers_and_no_line_is_lit_by_itself() {
+    let mut s = Screen::with(|data| {
+        for name in ["code/shop/.git", "work/tea"] {
+            std::fs::create_dir_all(data.join("disk").join(name)).unwrap();
+        }
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    opens_a_folder(&mut s);
+    s.until("the repository", |s| folders(s).len() == 2);
+    let before = folders(&s);
+    pastes_and_presses(&mut s, "~/work/", &[]);
+    assert_eq!((folders(&s), s.all(".folder-row.on").len()), (before, 0));
+    s.until("the disk answers", |s| folders(s).len() == 3);
+    assert_eq!(folders(&s)[..2], ["work", "tea"]);
+    assert_eq!(s.says(".folder-row.on .folder-name"), "work");
+}
+
+/// What ran at night, and what an agent began for its own work, is not where the person was.
+#[test]
+fn a_run_of_a_routine_and_a_helper_are_not_where_one_worked_last() {
+    use nova_model::{Down, Row, Thing};
+    let names = ["mine", "nightly", "helped", "inside"];
+    let mut s = Screen::with(|data| {
+        names.iter().for_each(|it| std::fs::create_dir_all(data.join("disk").join(it)).unwrap());
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let disk = s.folder().join("disk");
+    let all = names.map(|it| crate::talk::projects::of(&mut s.window.nova, &disk.join(it)));
+    super::begin_in(&mut s.window.nova, all[0]);
+    s.run(200.0);
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello"));
+    let mine = s.window.nova.desk.thing(s.window.nova.here().unwrap()).unwrap().clone();
+    let later = |n: i64| Thing {
+        workspace: all[n as usize],
+        touched: mine.touched + n,
+        ..Thing::new(nova_model::ThingId::new(), all[0], Kind::Thread { pick: None }, "Orders".into(), mine.touched)
+    };
+    let rows = [
+        Thing { routine: Some(nova_model::RoutineId::new()), ..later(1) },
+        Thing { from: Some(mine.id), ..later(2) },
+        Thing { from: Some(mine.id), inside: true, ..later(3) },
+    ];
+    let rows = rows.map(Row::Thing).to_vec();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows, anew: false }));
+    opens_a_folder(&mut s);
+    s.until("the folders", |s| folders(s).len() == 5);
+    assert_eq!(folders(&s)[0], "mine", "{:?}", folders(&s));
+}
+
+/// A project of that name lies somewhere else, and nobody asked for that one.
+#[test]
+fn a_path_that_is_not_there_offers_no_project_from_elsewhere() {
+    let mut s = Screen::with(|data| std::fs::create_dir_all(data.join("disk/code/shop")).unwrap());
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let shop = s.folder().join("disk/code/shop");
+    crate::talk::projects::of(&mut s.window.nova, &shop);
+    let tabs = s.window.nova.desk.tabs().len();
+    opens_a_folder(&mut s);
+    pastes_and_presses(&mut s, "~/shop", &[Key::Enter]);
+    s.until("the disk answers", |s| s.says(".folders-all") == "This folder is not there.");
+    assert_eq!(folders(&s).len(), 1, "{:?}", folders(&s));
+    assert_eq!(s.window.nova.desk.tabs().len(), tabs);
+}
+
+/// The folders come later than the words, and the hand is already on Enter.
+#[test]
+fn what_is_lit_by_itself_stays_lit_while_the_list_settles_until_a_hand_is_on_it() {
+    let mut s = Screen::with(|data| std::fs::create_dir_all(data.join("disk/code/early/.git")).unwrap());
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    opens_a_folder(&mut s);
+    s.until("the first one", |s| folders(s).len() == 2);
+    // Each is newer than the one before it, and the disk is walked again while one looks.
+    let comes = |s: &mut Screen, name: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::create_dir_all(s.folder().join("disk/code").join(name).join(".git")).unwrap();
+        s.jump(31.0);
+        crate::talk::folders::look(&mut s.window.nova, vec![]);
+        s.until("the new one", |s| folders(s).iter().any(|it| it == name));
+    };
+    comes(&mut s, "newer");
+    assert_eq!(folders(&s)[..2], ["newer", "early"], "nobody touched it, so it stands in its order");
+    assert_eq!(s.says(".folder-row.on .folder-name"), "early");
+    let first = s.all(".sheet:not(.bye) .folder-one")[0];
+    s.over(first);
+    comes(&mut s, "newest");
+    assert_eq!(folders(&s)[..3], ["newer", "early", "newest"], "the pointer is on it");
+    assert_eq!(s.says(".folder-row.on .folder-name"), "early");
+    s.key(Key::Enter, Modifiers::default());
+    s.run(200.0);
+    let here = s.window.nova.here().unwrap();
+    assert_eq!(s.window.nova.desk.paper(here).project, Some("early"));
+}
+
+/// Enter opens what a picture lit. Where somebody went to the line that goes, that is nothing more. Where the sheet had lit it
+/// by itself, that is the next one, and only once one sees it.
+#[test]
+fn when_the_first_line_goes_enter_opens_no_other_in_its_place() {
+    for by_key in [true, false] {
+        let mut s = Screen::with(|data| {
+            ["one", "two"].iter().for_each(|it| std::fs::create_dir_all(data.join("disk").join(it)).unwrap());
+        });
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        let disk = s.folder().join("disk");
+        let [one, _] = ["one", "two"].map(|it| crate::talk::projects::of(&mut s.window.nova, &disk.join(it)));
+        super::begin_in(&mut s.window.nova, one);
+        s.run(200.0);
+        s.say("say Hello");
+        s.until("an answer", |s| s.says(".answer").contains("Hello"));
+        opens_a_folder(&mut s);
+        s.until("both", |s| folders(s).len() == 3);
+        if by_key {
+            s.key(Key::Down, Modifiers::default());
+            s.key(Key::Up, Modifiers::default());
+        }
+        assert_eq!(s.says(".folder-row.on .folder-name"), "one");
+        let tabs = s.window.nova.desk.tabs().len();
+        s.window.nova.act(|d| d.close_project(one, true));
+        // The hand was on its way to the line that was still lit.
+        s.key(Key::Enter, Modifiers::default());
+        s.until("it is gone", |s| folders(s)[0] == "two");
+        let still = |s: &Screen| (s.window.nova.desk.tabs().len(), s.all(".sheet:not(.bye) .folders").len());
+        assert_eq!(still(&s), (tabs, 1));
+        if by_key {
+            assert!(s.all(".folder-row.on").is_empty());
+            s.key(Key::Enter, Modifiers::default());
+            s.run(200.0);
+            assert_eq!(still(&s), (tabs, 1));
+            s.key(Key::Down, Modifiers::default());
+        }
+        assert_eq!(s.says(".folder-row.on .folder-name"), "two");
+        s.key(Key::Enter, Modifiers::default());
+        s.until("a session there", |s| {
+            s.window.nova.here().is_some_and(|it| s.window.nova.desk.paper(it).project == Some("two"))
+        });
+    }
+}
+
+#[test]
+fn an_arrow_to_a_line_that_is_gone_with_the_answer_leaves_the_very_path_lit() {
+    let mut s = Screen::with(|data| {
+        for name in ["code/shop/.git", "work/tea"] {
+            std::fs::create_dir_all(data.join("disk").join(name)).unwrap();
+        }
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    opens_a_folder(&mut s);
+    s.until("the repository", |s| folders(s).len() == 2);
+    pastes_and_presses(&mut s, "~/work/tea", &[Key::Down]);
+    assert_eq!(s.says(".folder-row.on .folder-name"), "shop");
+    s.until("the disk answers", |s| folders(s)[0] == "tea");
+    assert_eq!(s.says(".folder-row.on .folder-name"), "tea");
+    s.key(Key::Enter, Modifiers::default());
+    s.until("a session there", |s| {
+        s.window.nova.here().is_some_and(|it| s.window.nova.desk.paper(it).project == Some("tea"))
+    });
 }
 
 /// The same with Cmd+T first: the new tab knows where one stood when it was opened.

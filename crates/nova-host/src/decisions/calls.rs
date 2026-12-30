@@ -109,15 +109,24 @@ impl Calls {
     }
 
     pub async fn call(&self, it: &Server, client: &Client, name: &str, given: &Value) -> Result<Value, Fault> {
+        self.answer(it, client, name, given).await.and_then(well)
+    }
+
+    /// Whatever the tool itself says, also when that is a no.
+    pub async fn answer(&self, it: &Server, client: &Client, name: &str, given: &Value) -> Result<Value, Fault> {
         let came = client.call(name, given).await;
         if matches!(came, Err(Fault::Lost(_))) {
             lock(&self.open).remove(&it.id);
         }
-        let came = came?;
-        if came["isError"] == true {
-            let words = came["content"][0]["text"].as_str().unwrap_or("The server says no.");
-            return Err(Fault::Says(clean(words, 200)));
-        }
-        Ok(came)
+        came
     }
+}
+
+/// What a tool said, unless that is a no.
+pub fn well(came: Value) -> Result<Value, Fault> {
+    if came["isError"] == true {
+        let words = came["content"][0]["text"].as_str().unwrap_or("The server says no.");
+        return Err(Fault::Says(clean(words, 200)));
+    }
+    Ok(came)
 }

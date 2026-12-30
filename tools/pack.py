@@ -1,7 +1,8 @@
 """Makes the one file that people get.
 
-  python tools/pack.py [--out <folder>]        builds, and writes Nova.exe there (on a Mac: Nova.app and Nova.dmg)
-  python tools/pack.py --list <file>...        writes latest.txt beside Nova-mac.zip and Nova.exe: what is offered to every
+  python tools/pack.py [--out <folder>]        builds, and writes Nova.exe there (on a Mac: Nova.app and Nova.dmg, on Linux
+                                               the Nova without a window for a computer like this one: it needs musl-gcc)
+  python tools/pack.py --list <file>...        writes latest.txt beside all packed files: what is offered to every
                                                Nova that looks, signed with the key in NOVA_SIGN (64 letters of hex)
   python tools/pack.py --as "0.2.0" <file>     for tries: a copy of <file> that says it is 0.2.0 when it runs with
                                                NOVA_SETUP_TRY. "0.2.0 ends" and "0.2.0 no-window" fail on purpose
@@ -18,7 +19,8 @@ MAC = sys.platform == "darwin"
 # What a Mac knows Nova by. It stays: page sign-ins and what the person allowed hang on it.
 ID = "app.trysequence.nova"
 # The packed files, and for whom each is.
-SYSTEMS = {"Nova-mac.zip": "macos-aarch64", "Nova.exe": "windows-x86_64"}
+SYSTEMS = {"Nova-mac.zip": "macos-aarch64", "Nova.exe": "windows-x86_64",
+           "nova-linux-x86_64": "linux-x86_64", "nova-linux-aarch64": "linux-aarch64"}
 
 
 def run(*words, **more):
@@ -34,6 +36,22 @@ def version():
     return re.search(r'\[package\][^\[]*?\nversion = "([^"]+)"', text)[1]
 
 
+def server():
+    """Nova without a window. It brings all that it needs, so it runs on any Linux of this kind of computer."""
+    # One that says another version than the list would be fetched again and again.
+    engine = re.search(r'\nversion = "([^"]+)"', (HERE / "Cargo.toml").read_text(encoding="utf-8"))[1]
+    if engine != version():
+        sys.exit(f"The window is {version()} and the engine is {engine}.")
+    system = f"{os.uname().machine}-unknown-linux-musl"
+    target = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", HERE / "target"))
+    # Where the sources lay is nobody's business. The last of the two that fits counts.
+    ways = [f"--remap-path-prefix={pathlib.Path.home()}=/home", f"--remap-path-prefix={HERE}=/nova"]
+    cc = f"-ffile-prefix-map={pathlib.Path.home()}=/home -ffile-prefix-map={HERE}=/nova"
+    run("cargo", "build", "--profile", "server", "--locked", "-p", "nova-server", "--bin", "nova", "--target", system,
+        "--config", f"target.{system}.rustflags={json.dumps(ways)}", env={**os.environ, "CFLAGS": cc})
+    return checked(target / system / "server" / "nova")
+
+
 def build():
     target = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", HERE / "window/target"))
     # The window is a workspace of its own, with its own Rust. That one can leave out where the sources lay.
@@ -42,7 +60,10 @@ def build():
     # agent that writes a tenth more instructions, and the download is no smaller for it. The last word of the two counts.
     words += ["--config", 'target.aarch64-apple-darwin.rustflags=["-Cllvm-args=--enable-machine-outliner=never"]']
     subprocess.run(words, cwd=HERE / "window", check=True, env={**os.environ, "NOVA_PACKED": "1"})
-    program = target / "packed" / ("nova-window.exe" if os.name == "nt" else "nova-window")
+    return checked(target / "packed" / ("nova-window.exe" if os.name == "nt" else "nova-window"))
+
+
+def checked(program):
     if told := tells(program.read_bytes()):
         sys.exit(f"{program} tells people about the computer it was built on: {told}")
     if words := pretends(program.read_bytes()):
@@ -51,10 +72,16 @@ def build():
 
 
 def tells(bytes_):
-    """The folders of whoever built it that stand in the program. A path in a message of an error has their name in it."""
-    bytes_ = bytes_.lower()
-    ways = [way for place in (pathlib.Path.home(), HERE) for way in {str(place), place.as_posix()}]
-    return [way for way in ways if any(way.lower().encode(how) in bytes_ for how in ("utf-8", "utf-16-le"))]
+    """The folders of whoever built it that stand in the program, each with what follows it there. A path in a message of an
+    error has their name in it."""
+    small, found = bytes_.lower(), []
+    for way in {it for place in (pathlib.Path.home(), HERE) for it in (str(place), place.as_posix())}:
+        for how in ("utf-8", "utf-16-le"):
+            at = small.find(way.lower().encode(how))
+            while at >= 0 and len(found) < 20:
+                found.append(bytes_[at:at + 200].decode(how, "replace").split("\0")[0])
+                at = small.find(way.lower().encode(how), at + 1)
+    return found
 
 
 def pretends(bytes_):
@@ -231,6 +258,10 @@ def main():
         return print(to)
     if it.offer:
         return offer(it.offer)
+    if sys.platform == "linux":
+        to = out / f"nova-linux-{os.uname().machine}"
+        shutil.copy(server(), to)
+        return say(to)
     program = build()
     if MAC:
         it = app(program, out)
@@ -243,7 +274,7 @@ def main():
         whole = image(it, out)
         approved(whole)
         return say(whole)
-    to = out / ("Nova.exe" if os.name == "nt" else "nova")
+    to = out / "Nova.exe"
     shutil.copy(program, to)
     say(to)
 

@@ -35,7 +35,7 @@ pub fn is_due(thing: &Thing, copy: &Copied) -> bool {
 
 /// Since when it rests. As long as something it started still runs that is another time, so all is counted again after it.
 fn rests(thing: &Thing) -> Ms {
-    if thing.background.is_some() { -thing.touched } else { thing.touched }
+    if thing.background.is_some() || thing.waits() { -thing.touched } else { thing.touched }
 }
 
 pub fn stirs(news: &News) -> bool {
@@ -51,8 +51,9 @@ pub fn wants(w: &mut Write, thing: ThingId, who: Option<Who>) -> Result<()> {
     if it.busy() {
         return refuse(NoCode::Late, "It is still at work. Wait until it is done, or stop it first.");
     }
-    if let Some(runs) = it.background.as_ref().filter(|_| who.is_some()) {
-        let what = runs.names.first().map_or("Something it started", |it| it);
+    if who.is_some() && (it.background.is_some() || it.waits()) {
+        let first = it.background.iter().flat_map(|it| &it.names).chain(&it.commands).next();
+        let what = first.map_or("Something it started", |it| it);
         return refuse(NoCode::Late, format!("{what} still runs there. Wait until it is done, or stop it first."));
     }
     let Some(copy) = it.copy.as_mut() else { return refuse(NoCode::Late, GONE) };

@@ -286,6 +286,8 @@ pub enum Act {
     DropLasting(crate::Lasting),
     /// One of several sign-ins at the same agent.
     Account(crate::DoAccount),
+    /// Which other programs on this computer may start sessions.
+    Door(crate::DoDoor),
     /// Takes off the disk what Nova makes again when it is needed. Nothing that somebody wrote, and no answer.
     Clear,
     /// Of a later version. It is refused, and says that this host needs an update.

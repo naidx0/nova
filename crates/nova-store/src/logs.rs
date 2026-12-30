@@ -220,10 +220,14 @@ impl Logs {
         to: &Place,
         all: impl Iterator<Item = Answer<'a>>,
     ) -> Result<()> {
+        let mut all = all.filter(|it| it.tokens.fresh() + it.tokens.cached > 0).peekable();
+        if let Some(it) = all.peek().filter(|it| it.twice) {
+            self.finds_by_talk(agent, it.session)?;
+        }
         let db = self.0.transaction()?;
         // Of the last session that may stand somewhere else too, what is known already.
         let mut there: Option<(String, Vec<Known>)> = None;
-        for it in all.filter(|it| it.tokens.fresh() + it.tokens.cached > 0) {
+        for it in all {
             let name = Uuid::new_v5(&Uuid::NAMESPACE_OID, it.name.as_bytes());
             if it.twice {
                 if there.as_ref().is_none_or(|there| there.0 != it.session) {
@@ -288,9 +292,19 @@ impl Logs {
         Ok(db.commit()?)
     }
 
+    /// Once a session goes on whose answers may stand somewhere else too, they are found by an index. Nobody else has one: it
+    /// makes the file larger by half.
+    fn finds_by_talk(&self, agent: &str, session: &str) -> Result<()> {
+        if self.0.prepare_cached("SELECT id FROM talks WHERE agent = ? AND session = ?")?.exists([agent, session])? {
+            // On a disk without room for it they are found all the same, only not as quickly.
+            _ = self.0.execute_batch("CREATE INDEX IF NOT EXISTS answers_by_talk ON answers(talk, at)");
+        }
+        Ok(())
+    }
+
     fn there(db: &Connection, agent: &str, session: &str) -> Result<Vec<Known>> {
         let mut talks = db.prepare_cached("SELECT id FROM talks WHERE agent = ? AND session = ?")?;
-        // To find those of one session all have to be gone through, and most sessions stand in one file.
+        // Most sessions stand in one file.
         if !talks.exists([agent, session])? {
             return Ok(vec![]);
         }
@@ -332,8 +346,9 @@ impl Logs {
         }
         // Of each session when it said something, and how much that is with all before it.
         let mut said: BTreeMap<(String, String), Vec<(Ms, u64)>> = BTreeMap::new();
+        // The index is for one talk. For all of them it takes longer than to go through the answers.
         let mut all = self.0.prepare_cached(
-            "SELECT agent, session, answers.at, tokens FROM answers JOIN talks ON talks.id = talk
+            "SELECT agent, session, answers.at, tokens FROM answers NOT INDEXED JOIN talks ON talks.id = talk
              WHERE NOT nova AND maybe AND answers.at < ? ORDER BY answers.at",
         )?;
         let mut all = all.query([named])?;
@@ -393,10 +408,11 @@ impl Logs {
 
     /// Who began later than `since` to be known, and was at work before that. Of one that was not, nothing is missing.
     pub fn begins(&self, since: Ms) -> Result<Vec<Begins>> {
+        // Not as a join: SQLite makes an index of all answers for that, each time anew.
         let mut all = self.0.prepare_cached(
             "SELECT agent, since FROM (SELECT whole.agent, CASE WHEN until >= since THEN min(since, max(looked, first)) ELSE since END AS since
              FROM whole LEFT JOIN told ON told.agent = whole.agent) AS known WHERE since > ? AND EXISTS
-             (SELECT 1 FROM answers JOIN talks ON talks.id = talk WHERE talks.agent = known.agent AND at < known.since)",
+             (SELECT 1 FROM answers WHERE at < known.since AND talk IN (SELECT id FROM talks WHERE talks.agent = known.agent))",
         )?;
         let all = all.query_map([since], |r| Ok(Begins { agent: r.get(0)?, at: r.get(1)? }))?;
         Ok(all.collect::<rusqlite::Result<_>>()?)
@@ -565,5 +581,170 @@ impl Finder {
     /// From then on Nova knows every session that it had.
     pub fn named_since(&self) -> Result<Ms> {
         Ok(self.0.query_row("SELECT since FROM named", [], |r| r.get(0))?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::{Arc, Mutex};
+
+    const DAY: Ms = 24 * 60 * 60_000;
+
+    fn answer<'a>(name: &'a str, session: &'a str, at: Ms, much: u64) -> Answer<'a> {
+        let tokens = Tokens { input: much, ..Tokens::default() };
+        Answer { name, session, model: "big", at, tokens, ..Answer::default() }
+    }
+
+    /// How SQLite goes about each question that this asks it.
+    fn ways(logs: &mut Logs, does: impl FnOnce(&mut Logs)) -> Vec<String> {
+        let asked = Arc::new(Mutex::new(vec![]));
+        let hears = asked.clone();
+        let hears = move |it: TraceEvent<'_>| {
+            if let TraceEvent::Stmt(it, _) = it {
+                hears.lock().unwrap().push(it.sql().into_owned());
+            }
+        };
+        logs.0.trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(hears)).unwrap();
+        does(logs);
+        logs.0.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>).unwrap();
+        let all = std::mem::take(&mut *asked.lock().unwrap());
+        let mut ways = vec![];
+        for sql in all.iter().filter(|it| it.trim_start().starts_with("SELECT")) {
+            let mut way = logs.0.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let mut way = way.raw_query();
+            while let Some(row) = way.next().unwrap() {
+                ways.push(row.get(3).unwrap());
+            }
+        }
+        assert!(!ways.is_empty(), "something was asked");
+        ways
+    }
+
+    /// With half a million answers that took a second for each look at what was used, and wrote a file of its own each time.
+    #[test]
+    fn since_when_an_agent_is_known_is_asked_without_an_index_made_for_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut logs = Logs::open(&folder.path().join("logs.db")).unwrap();
+        logs.read("claude", "/a", &Place::default(), [answer("a", "one", 500, 5)].into_iter()).unwrap();
+        logs.whole("claude", 1_000, 300).unwrap();
+        let ways =
+            ways(&mut logs, |it| assert_eq!(it.begins(100).unwrap(), [Begins { agent: "claude".into(), at: 700 }]));
+        assert!(!ways.iter().any(|it| it.contains("AUTOMATIC")), "{ways:#?}");
+    }
+
+    /// Each turn of Grok went through the answers of all agents, to see whether its other file had said it.
+    #[test]
+    fn one_more_turn_of_grok_looks_only_at_the_answers_of_its_session() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut logs = Logs::open(&folder.path().join("logs.db")).unwrap();
+        logs.read("claude", "/a", &Place::default(), [answer("a", "one", 500, 5)].into_iter()).unwrap();
+        let indexes = "SELECT count(*) FROM sqlite_master WHERE tbl_name = 'answers' AND sql LIKE 'CREATE INDEX%'";
+        let indexes = |it: &Logs| it.0.query_row(indexes, [], |r| r.get::<_, i64>(0)).unwrap();
+        let turn = |name, at, much| Answer { twice: true, ..answer(name, "g", at, much) };
+        logs.read("grok", "/g", &Place::default(), [turn("g 1", 1_000, 7)].into_iter()).unwrap();
+        assert_eq!(indexes(&logs), 0, "nobody pays for it who does not need it");
+        let ways = ways(&mut logs, |it| {
+            let all = [turn("the same in its other file", 1_100, 7), turn("g 2", 1_200, 8)];
+            it.read("grok", "/g counts", &Place::default(), all.into_iter()).unwrap();
+        });
+        assert!(!ways.iter().any(|it| it.starts_with("SCAN answers")), "{ways:#?}");
+        let sum = |it: &Logs| it.used(0, 0, &|_, _| None).unwrap().elsewhere.iter().map(|it| it.tokens).sum::<u64>();
+        assert_eq!(sum(&logs), 5 + 7 + 8);
+    }
+
+    /// The index is for one talk. Through it all answers of the time before came talk by talk, and were put in order after that.
+    #[test]
+    fn the_names_from_before_are_looked_for_without_the_index_of_a_talk() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = crate::Store::open(&folder.path().join("nova.db")).unwrap();
+        let finder = store.finder().unwrap();
+        let mut logs = Logs::open(&folder.path().join("logs.db")).unwrap();
+        let one = Answer { maybe: Some(true), ..answer("a", "one", 500, 5) };
+        logs.read("claude", "/a", &Place::default(), [one].into_iter()).unwrap();
+        logs.finds_by_talk("claude", "one").unwrap();
+        let ways = ways(&mut logs, |it| assert!(it.old_names(&finder, 1_000).unwrap().unwrap().is_empty()));
+        assert!(!ways.iter().any(|it| it.contains("answers_by_talk")), "{ways:#?}");
+    }
+
+    /// As it was asked before, over stores of all kinds: with answers of no talk, talks that become Nova's, equal moments, and
+    /// nothing at all.
+    #[test]
+    fn what_is_asked_in_another_way_says_what_it_said_before() {
+        const BEFORE: &str = "SELECT agent, since FROM (SELECT whole.agent, CASE WHEN until >= since THEN min(since, max(looked, first)) ELSE since END AS since
+             FROM whole LEFT JOIN told ON told.agent = whole.agent) AS known WHERE since > ? AND EXISTS
+             (SELECT 1 FROM answers JOIN talks ON talks.id = talk WHERE talks.agent = known.agent AND at < known.since)";
+        const ALL: &str = "SELECT hex(name) FROM answers NOT INDEXED CROSS JOIN talks ON talks.id = talk WHERE agent = ? AND session = ? ORDER BY 1";
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut any = move |most: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % most
+        };
+        let agents = ["claude", "claude@work", "codex", "grok"];
+        let (mut said, mut silent) = (0, 0);
+        for round in 0..400 {
+            let folder = tempfile::tempdir().unwrap();
+            let mut logs = Logs::open(&folder.path().join("logs.db")).unwrap();
+            let now = 200 * DAY;
+            // Few moments, so that many are the same.
+            let at = |any: &mut dyn FnMut(u64) -> u64| {
+                now - [0, 30, 59, 60, 61, 90, 120][any(7) as usize] * DAY + any(3) as Ms - 1
+            };
+            for _ in 0..any(4) {
+                let agent = agents[any(4) as usize];
+                for _ in 0..any(6) {
+                    let (session, name) = (format!("s{}", any(3)), format!("n{}", any(12)));
+                    let it = answer(&name, &session, at(&mut any), 1 + any(3));
+                    let it = Answer { twice: agent == "grok", nova: any(4) == 0, ..it };
+                    logs.read(agent, &format!("/{session}"), &Place::default(), [it].into_iter()).unwrap();
+                }
+            }
+            for agent in agents {
+                if any(3) > 0 {
+                    logs.whole(agent, at(&mut any), 30 * DAY).unwrap();
+                }
+                if any(3) == 0 {
+                    logs.told(agent, at(&mut any), at(&mut any), at(&mut any)).unwrap();
+                }
+            }
+            if any(3) == 0 {
+                let of_no_talk = "UPDATE answers SET talk = 999 WHERE tokens = 1; DELETE FROM talks WHERE id = 2;";
+                logs.0.execute_batch(of_no_talk).unwrap();
+            }
+            if any(3) == 0 {
+                logs.0.execute_batch("UPDATE talks SET nova = 1").unwrap();
+            }
+            let moments = [now - 90 * DAY, now - 60 * DAY - 1, now - 60 * DAY, now - 60 * DAY + 1, 0, at(&mut any)];
+            for since in moments {
+                let row = |r: &rusqlite::Row<'_>| Ok(Begins { agent: r.get(0)?, at: r.get(1)? });
+                let before: Vec<_> =
+                    logs.0.prepare(BEFORE).unwrap().query_map([since], row).unwrap().map(|it| it.unwrap()).collect();
+                if before.is_empty() {
+                    silent += 1
+                } else {
+                    said += 1
+                }
+                assert_eq!(logs.begins(since).unwrap(), before, "round {round}, since {since}");
+            }
+            for session in ["s0", "s1", "s2", "never there"] {
+                let all = Logs::there(&logs.0, "grok", session).unwrap();
+                let mut all: Vec<_> = all.iter().map(|it| it.name.simple().to_string().to_uppercase()).collect();
+                all.sort();
+                let is = |r: &rusqlite::Row<'_>| r.get::<_, String>(0);
+                let before = logs
+                    .0
+                    .prepare(ALL)
+                    .unwrap()
+                    .query_map(["grok", session], is)
+                    .unwrap()
+                    .map(|it| it.unwrap())
+                    .collect::<Vec<_>>();
+                assert_eq!(all, before, "round {round}, session {session}");
+            }
+        }
+        assert!(said > 200 && silent > 200, "{said} and {silent}");
     }
 }

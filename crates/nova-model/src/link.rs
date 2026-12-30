@@ -116,6 +116,9 @@ pub struct MakeRoom {
     /// Check for idle shells here before leaving. Older engines ignore this and keep waiting.
     #[serde(default)]
     pub idle: bool,
+    /// The person stops Nova here and no other version follows, so it goes at once, whatever program runs.
+    #[serde(default)]
+    pub stops: bool,
 }
 
 /// The answers to `MakeRoom`, each time something is different.
@@ -140,6 +143,18 @@ pub struct Since {
     /// passes over this and gives the whole answer again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub half: Option<Half>,
+    /// Of a thread, from a window that bears a hole in it. An older host passes over this and leaves nothing out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<Tail>,
+}
+
+/// The last place that a window has. When far more than `last` came behind it, only so many of the newest are said, and what
+/// lies between is asked for with `Get::Older` when somebody goes there. What changed up to `n` comes in any case, so that
+/// nothing old is taken for new.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tail {
+    pub n: u64,
+    pub last: u32,
 }
 
 /// The items of an answer up to place `n`, as they were at `rev`. Or, where `n` is 0, the rows that changed up to `rev`.
@@ -172,6 +187,7 @@ impl Since {
             start,
             rev: was.max(rev),
             half: before.filter(|it| it.start == start && rev <= was).and_then(|it| it.half),
+            tail: None,
         }
     }
 
@@ -210,7 +226,7 @@ pub enum Down {
     /// Oldest first. `older` is only there in the answer to `Open`, which can come in several of these: it says that
     /// there are more before the `last` newest that were asked for. Open questions and words that stream come too, also when
     /// they stand further up. `rev` covers everything in this thread up to it. `anew`: items that the window
-    /// had of this thread before are void.
+    /// had of this thread before are void. To who asked with a `Tail` there can be a hole before the newest.
     ///
     /// A change of an old item comes also to a window that never loaded the items around it. So a window remembers from
     /// which place on it has everything, and does not take its lowest `n` for that.
@@ -288,6 +304,8 @@ pub enum Down {
     Plans(Vec<Used>),
     /// What agents on this computer may do. Only to the owner.
     Rights(Rights),
+    /// The door for other programs on this computer, all of it each time. Only to the owner.
+    Door(crate::door::Door),
     /// What goes on for sessions of this host without their turns, all of it each time. Only to the owner.
     Jobs(Vec<Job>),
     /// Of what came in all that waits for a word of the person, all of it each time. What is a question on a card of its
@@ -409,6 +427,10 @@ pub enum Get {
         thing: ThingId,
         before: u64,
         count: u32,
+        /// Of steps that are over only the last lines of what they said: `Call::cut` says where that is so. For who only wants
+        /// to know what was done. An engine from before sends all of it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        light: bool,
     },
     /// Every thread that holds these words, best first.
     Find {
@@ -817,6 +839,9 @@ pub struct AgentInfo {
     pub version: Option<String>,
     pub signed_in: Option<bool>,
     pub models: Vec<ModelInfo>,
+    /// Whose list that is.
+    #[serde(default, skip_serializing_if = "Listed::is_unknown")]
+    pub listed: Listed,
     pub can: Can,
     /// The version that can be had in the place of this one. Empty: there is none, or nobody knows.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -860,6 +885,25 @@ pub struct AgentInfo {
     /// The person took it out of Nova there, and its program may still be there. So it has no version.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub out: bool,
+}
+
+/// Of whom the models are that an agent names, for the sign-in that is in use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Listed {
+    /// An older engine did not say it, or they were heard where nobody works, or from another sign-in or version.
+    #[default]
+    Unknown,
+    /// The program gave them without a talk.
+    Program,
+    /// A talk in this project named them. In another one it can name others.
+    In(WorkspaceId),
+}
+
+impl Listed {
+    pub fn is_unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
 }
 
 /// What is known of the updates of one agent, as in its `AgentInfo`. An older window does not know this and asks later.
@@ -910,7 +954,24 @@ pub struct ModelInfo {
     pub is: Option<String>,
 }
 
+/// The word for "without a choice". It is always one, also where its program lists no such line.
+pub const DEFAULT: &str = "default";
+
 impl ModelInfo {
+    /// The one with this id. Where the first is what the program takes by itself (`Can::own_first`), that is the default when
+    /// it has no line of its own.
+    pub fn listed<'a>(all: &'a [Self], own_first: bool, id: &str) -> Option<&'a Self> {
+        let first = || all.first().filter(|_| own_first && id == DEFAULT);
+        all.iter().find(|it| it.id == id).or_else(first)
+    }
+
+    /// The same pick with the id that its model has in the list of its agent. A default that nobody lists is no model at all:
+    /// its program takes what it takes.
+    pub fn as_listed(all: &[Self], own_first: bool, pick: crate::Pick) -> crate::Pick {
+        let there = pick.model.as_ref().and_then(|id| Self::listed(all, own_first, id)).map(|it| it.id.clone());
+        crate::Pick { model: there.or_else(|| pick.model.filter(|id| id != DEFAULT)), ..pick }
+    }
+
     /// Which of these is meant. An agent writes a name otherwise, or with the effort at its end: "Gemini 4 Neon",
     /// "gemini-4-neon-high". An effort that this one does not have is the nearest it has. Nothing: there is none like it.
     pub fn meant(all: &[Self], pick: crate::Pick) -> Option<crate::Pick> {
@@ -941,7 +1002,7 @@ impl ModelInfo {
 }
 
 /// From the least to the most, as the programs call them. "xhigh" ends in "high", so whoever looks at an end begins with the last.
-const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+pub const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// What an agent's program can do. What it cannot is said, never pretended.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1004,4 +1065,7 @@ pub struct Can {
     /// It lets a call of a tool take minutes.
     #[serde(default)]
     pub patient: bool,
+    /// The first model of its list is the one that it takes by itself.
+    #[serde(default)]
+    pub own_first: bool,
 }

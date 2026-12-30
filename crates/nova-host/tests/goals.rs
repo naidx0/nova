@@ -622,3 +622,15 @@ async fn no_rule_begins_a_goal() {
     let now = shed.asked().await;
     assert_eq!((now.id, now.would, shed.checks().len()), (ask.id, None, 0), "it waits for the person");
 }
+
+/// Between two turns Nova runs the command, and the next turn needs the account again.
+#[tokio::test]
+async fn a_goal_between_two_turns_keeps_the_only_account() {
+    let slow = slowly(3, &prints("limits.txt speed.txt"));
+    let mut shed = Shed::open(&goal(&slow, ", \"at_most\": 300", &["say One"])).await;
+    let it = shed.it;
+    shed.begins("start under 300 ms").await;
+    shed.w.until("the command runs", |w| w.thing(it).line.starts_with("Checks")).await;
+    let out = Act::Account(DoAccount::SignsOut { agent: "pretend".into() });
+    assert_eq!(shed.w.no(out).await, NoCode::Late);
+}

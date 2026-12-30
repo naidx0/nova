@@ -15,6 +15,10 @@ use uuid::Uuid;
 /// The mark, and behind it the id of the session.
 pub const SESSION: &str = "NOVA_SESSION";
 
+/// OMP has one helper for all its talks on this computer. The first of them starts it, so it has the mark of that one. What
+/// it runs has the mark of whoever asked for it.
+const SHARED: &str = "__omp_worker_daemon";
+
 /// How long they have to end by themselves, and how long until the system has taken away what was ended.
 const LEAVES: Duration = Duration::from_millis(1_000);
 const GONE: Duration = Duration::from_millis(700);
@@ -68,6 +72,11 @@ impl Ran {
         self.ports.sort_unstable();
         self.ports.dedup();
         self
+    }
+
+    /// The same one a while later. Its first program may have ended, and the others go on.
+    pub(crate) fn goes_on_in(&self, now: &Self) -> bool {
+        self.all.iter().any(|was| now.all.iter().any(|it| was.is(it)))
     }
 
     /// Whether this command stands in its line.
@@ -251,6 +260,13 @@ impl Look {
     }
 }
 
+impl Look {
+    /// Whether the system answered. It names this program, too.
+    pub fn is_whole(&self) -> bool {
+        self.procs.iter().any(|it| it.id == std::process::id())
+    }
+}
+
 /// All that runs for sessions now.
 pub fn all() -> Vec<Ran> {
     all_in(&Look::now())
@@ -271,6 +287,11 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
             None => own.extend(below(procs, |id| programs.contains(&id)).iter().map(|it| it.id)),
         }
     }
+    #[cfg(target_os = "macos")]
+    let started = starts::theirs(look.asked, procs);
+    // Also one that whoever started it has left, so that nothing leads to the agent any more.
+    #[cfg(target_os = "macos")]
+    own.extend(started.iter().filter(|it| it.own).map(|it| it.id));
     // And what those helpers start, whenever that is.
     let helpers: HashSet<u32> = own.difference(&programs).copied().collect();
     own.extend(below(procs, |id| helpers.contains(&id)).iter().map(|it| it.id));
@@ -279,16 +300,16 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
         .filter_map(|id| by_id.get(id))
         .filter(|it| cfg!(unix) && it.group == it.id)
         .for_each(|it| _ = groups.insert(it.group));
+    let read = procs.iter().filter_map(|it| Some((it.id, system::mark(it)?)));
+    let (of_all, read): (HashMap<_, _>, HashMap<_, _>) =
+        read.partition(|(id, _)| system::line(*id).iter().any(|word| word == SHARED));
+    own.extend(of_all.keys());
     let ours = |it: &Proc| {
         it.id == std::process::id() || programs.contains(&it.id) || own.contains(&it.id) || groups.contains(&it.group)
     };
-    for it in procs {
-        if let Some(mark) = system::mark(it) {
-            marks.insert(it.id, mark);
-        }
-    }
+    marks.extend(read);
     #[cfg(target_os = "macos")]
-    for (id, session) in starts::theirs(look.asked, procs) {
+    for starts::Started { id, session, .. } in started {
         if by_id.get(&id).is_some_and(|it| !ours(it)) {
             marks.entry(id).or_insert(session);
         }
@@ -310,7 +331,11 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
     let marked = marks.clone();
     let up = |it: &Proc| {
         let mut at = it.parent;
+        // Nobody knows whose it is once the way leads through the helper of all.
         for _ in 0..64 {
+            if of_all.contains_key(&at) {
+                return None;
+            }
             if let Some(mark) = marked.get(&at) {
                 return Some(*mark);
             }
@@ -584,6 +609,14 @@ pub(crate) mod starts {
         since: Instant,
     }
 
+    /// A program that is there and that one of these started, or that is in the group of it.
+    pub struct Started {
+        pub id: u32,
+        pub session: Uuid,
+        /// Of the agent itself.
+        pub own: bool,
+    }
+
     #[derive(Default)]
     struct Starts {
         agents: HashMap<u32, (u64, Uuid)>,
@@ -682,7 +715,7 @@ pub(crate) mod starts {
     /// Those of `procs` that were started for a session. `asked`: a moment before `procs` was. A group is taken when the one
     /// that led it is there, or one that was in it at the last look, or one that any of these started: as long as somebody is
     /// in it nobody else gets its number. Of all others nothing is kept.
-    pub fn theirs(asked: Instant, procs: &[Proc]) -> Vec<(u32, Uuid)> {
+    pub fn theirs(asked: Instant, procs: &[Proc]) -> Vec<Started> {
         let numbers: HashSet<u32> = with(|it| it.began.keys().copied().collect());
         let mut groups: HashMap<u32, Vec<(u32, Option<Identity>)>> = HashMap::new();
         for it in procs.iter().filter(|it| numbers.contains(&it.group) || numbers.contains(&it.id)) {
@@ -706,9 +739,8 @@ pub(crate) mod starts {
                     return there.iter().any(|it| it.1.is_none());
                 }
                 start.known = there.iter().filter_map(|it| Some(it.1?.own)).chain([start.leader]).collect();
-                if !start.own {
-                    all.extend(there.iter().filter(|it| it.0 != 0).map(|it| (it.0, start.session)));
-                }
+                let (session, own) = (start.session, start.own);
+                all.extend(there.iter().filter(|it| it.0 != 0).map(|it| Started { id: it.0, session, own }));
                 true
             });
         });
@@ -1019,6 +1051,36 @@ mod system {
     }
 }
 
+/// The first talk starts the helper, and later ones ask that very one for what they run. Seen of the real one, 19.9.0: Stop
+/// in one project ended the site of another.
+#[cfg(all(test, unix))]
+#[test]
+fn what_omp_runs_for_another_talk_is_no_command_of_the_first() {
+    use std::{os::unix::process::CommandExt, process::Command};
+    let [first, second] = [Uuid::now_v7(), Uuid::now_v7()];
+    // Of the second one nobody can read whose it is, as a Mac has it with its own programs.
+    let does = "import os, subprocess, sys
+runs = lambda env: subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(6)'], env=env, start_new_session=True)
+all = [runs({**os.environ, sys.argv[2]: sys.argv[3]}), runs({})]
+[it.wait() for it in all]";
+    let mut helper = Command::new("/usr/bin/env");
+    helper
+        .args(["python3", "-c", does, "__omp_worker_daemon", SESSION, &second.to_string()])
+        .env(SESSION, first.to_string());
+    let mut helper = helper.process_group(0).spawn().unwrap();
+    let of = |session| all().into_iter().filter(|it| it.session == session).collect::<Vec<_>>();
+    let end = Instant::now() + Duration::from_secs(15);
+    while of(second).is_empty() {
+        assert!(Instant::now() < end, "it never ran");
+        sleep(Duration::from_millis(30));
+    }
+    let (theirs, firsts) = (of(second), of(first));
+    assert!(theirs.iter().all(stop));
+    helper.wait().unwrap();
+    assert_eq!(theirs.len(), 1, "{theirs:?}");
+    assert!(firsts.is_empty(), "Stop in the first one would end it: {firsts:?}");
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
@@ -1187,6 +1249,28 @@ mod tests {
         system::end(&helper, true);
     }
 
+    /// The programs of Apple show nobody what they were started with, and most others do. So a helper of its own that an
+    /// agent leaves behind counted as a command of the session.
+    #[test]
+    fn a_helper_that_shows_whose_it_is_is_no_command() {
+        const HERE: &str = "NOVA_TEST_HELPER";
+        if std::env::var_os(HERE).is_some() {
+            return std::thread::sleep(Duration::from_secs(20));
+        }
+        let (session, me) = (Uuid::now_v7(), std::env::current_exe().unwrap());
+        let mut agent = Agent::new();
+        starts::watch(agent.0.id(), session);
+        let name = "runs::tests::a_helper_that_shows_whose_it_is_is_no_command";
+        let line = format!("{SESSION}={session} {HERE}=1 '{}' --exact {name} & /bin/sleep 0.1\n", me.display());
+        std::io::Write::write_all(agent.0.stdin.as_mut().unwrap(), line.as_bytes()).unwrap();
+        let find = || system::procs().into_iter().find(|it| it.parent == 1 && system::mark(it) == Some(session));
+        until("the helper runs alone", || find().is_some());
+        starts::speaks(agent.0.id());
+        let ran = of(session);
+        system::end(&find().unwrap(), true);
+        assert!(ran.is_empty(), "{ran:?}");
+    }
+
     /// The number of a command of long ago is given again, to a program of the person, and nobody looked meanwhile. If it
     /// counted, it would be ended with the session.
     #[test]
@@ -1244,5 +1328,19 @@ mod tests {
             .collect();
         took.sort();
         println!("{} programs: middle {:?}, 95 of 100 below {:?}", system::procs().len(), took[50], took[95]);
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// No list is no answer: nobody may take it for "nothing runs".
+    #[test]
+    fn a_look_without_this_very_program_is_none() {
+        let mut look = Look::now();
+        assert!(look.is_whole());
+        look.procs.clear();
+        assert!(!look.is_whole());
     }
 }

@@ -1008,6 +1008,9 @@ fn room_names_the_one_that_stays_is_itself_when_one_written_alike_is_deleted() {
     assert_eq!(in_box(s, thing), "@pretend say it is for you");
     s.key(Key::Enter, Modifiers::default());
     two.there("the words", |s| s.text().contains("say it is for you"));
-    two.a.run(1_500.0);
-    assert!(two.a.all(".answer").is_empty(), "it was for the person: {}", two.a.text());
+    // An answer to it would come before the one to the next.
+    two.a.press(&format!("#box-{thing}"));
+    two.a.say("@agent say agent replied");
+    two.here("the next answer", |s| s.says(".answer").contains("agent replied"));
+    assert!(!two.a.says(".answer").contains("it is for you"), "it was for the person: {}", two.a.text());
 }

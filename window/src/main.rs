@@ -1,7 +1,7 @@
 #![cfg_attr(not(any(debug_assertions, feature = "harness")), windows_subsystem = "windows")]
 //! `nova-window [--data <folder>] [--pretend]` is Nova's window on StencilKit. `nova-window host <folder>` is the
 //! engine, which lives on when the window closes; the window starts one when none answers. `nova-window mcp <folder>`
-//! gives an agent of that engine Nova's own tools. `nova-window nova://<id>` shows that thread. `nova-window shaders` compiles what the graphics card runs, once, for
+//! gives an agent of that engine Nova's own tools. `nova-window new --help` says how other programs work with it. `nova-window nova://<id>` shows that thread. `nova-window shaders` compiles what the graphics card runs, once, for
 //! setup. How the window is made: `README.md`.
 
 #[cfg(test)]
@@ -76,6 +76,7 @@ mod moving;
 mod near;
 mod news;
 mod nova;
+mod once;
 mod over;
 mod own;
 mod pace;
@@ -122,6 +123,12 @@ fn main() -> ExitCode {
     // SAFETY: as above.
     unsafe { lost::heard() };
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Another program at the door of the engine, or the person in a terminal. No window comes of it.
+    if args.first().is_some_and(|it| nova_call::is_call(it)) {
+        #[cfg(windows)]
+        setup::known::console();
+        return nova_call::program(args.into_iter(), start::folder(&[]));
+    }
     // One that a program drives has many words of its own.
     if cfg!(not(feature = "harness")) {
         args = match setup::words(args) {
@@ -181,9 +188,12 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            // The kit asks for them only before a real window, and compiles them for half a minute before any other.
+            // The kit asks for them only before a real window, and compiles them for half a minute before any other. A real one
+            // must not wait for them here: people's does not, and what is measured is to be true for them.
             #[cfg(feature = "harness")]
-            start::gpu();
+            if args.first().is_some_and(|it| ["shot", "serve", "audit", "film"].contains(&&**it)) {
+                start::gpu();
+            }
             #[cfg(windows)]
             if !helps {
                 card::hold();

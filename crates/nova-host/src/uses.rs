@@ -6,7 +6,6 @@ use nova_model::{Ms, Thing, ThingId, Uses};
 use nova_store::{Keep, Result, Write};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
-use uuid::Uuid;
 
 /// Under these names the store keeps when the person had a thing in hand, since when that is counted, and where words lie
 /// that only one window has.
@@ -92,6 +91,7 @@ mod tests {
     use super::*;
     use nova_model::{Kind, WorkspaceId};
     use nova_store::Store;
+    use uuid::Uuid;
 
     const HOUR: Ms = 3_600_000;
 

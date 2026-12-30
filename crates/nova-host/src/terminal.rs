@@ -5,7 +5,7 @@
 //! has not said that it saw the last frames gets no new one. So the next frame always shows how it is by then, and what
 //! a person types passes all that is still to be drawn.
 
-use crate::{Core, Host, say};
+use crate::{Core, Host, say, say_ahead};
 use nova_link::Line as Window;
 use nova_model::{
     Down, Got, Kind, Mark, No, NoCode, RunId, ThingId, files,
@@ -29,6 +29,21 @@ use std::{
 };
 use tokio::sync::watch;
 use uuid::Uuid;
+
+pub(crate) const WAKE: &str = "terminal-wake";
+
+pub(crate) fn report(
+    w: &mut nova_store::Write,
+    terminal: ThingId,
+    result: Option<&str>,
+) -> nova_store::Result<crate::acts::Then> {
+    let Some(result) = result else {
+        crate::commands::cancel(w, terminal.0)?;
+        return Ok(None);
+    };
+    let text = format!("Your command in terminal {} {result}.", nova_model::tools::short(terminal.0));
+    crate::commands::finish(w, terminal.0, &text)
+}
 
 /// The least time from one frame to the next: a screen shows no more.
 const FRAME: Duration = Duration::from_millis(8);
@@ -71,7 +86,8 @@ const READ: usize = 200;
 
 /// What a terminal shows, and why it runs no more.
 pub struct Words {
-    pub text: String,
+    /// Nothing of one where somebody signs in.
+    pub text: Option<String>,
     pub ended: Option<String>,
 }
 
@@ -440,6 +456,8 @@ struct Terminal {
     ran: Option<Uuid>,
     /// The person has typed a command here.
     theirs: bool,
+    /// Somebody signs in here, and programs show a key as it is typed. So this is neither written down nor for agents.
+    signs: bool,
 }
 
 fn era() -> u64 {
@@ -453,11 +471,15 @@ impl Terminal {
             let Some(it) = w.thing(thing)? else { return Ok(None) };
             let folder = w.workspace(it.workspace)?.and_then(|space| space.folder);
             Ok(match it.kind {
-                Kind::Terminal { shell } => Some((shell, folder)),
+                // What an agent begins it also follows.
+                Kind::Terminal { shell } => {
+                    let signs = it.from.is_none() && shell.as_deref().is_some_and(signs_in);
+                    Some((shell, folder, signs))
+                }
                 _ => None,
             })
         });
-        let Some((program, project)) = there.ok().flatten() else {
+        let Some((program, project, signs)) = there.ok().flatten() else {
             crate::lock(&host.terminals.all).remove(&thing);
             return None;
         };
@@ -503,6 +525,7 @@ impl Terminal {
             after: VecDeque::new(),
             ran,
             theirs: false,
+            signs,
         })
     }
 
@@ -638,7 +661,7 @@ impl Terminal {
                 let [old, screen] = self.screen.keep();
                 let rows = old.iter().chain(&screen);
                 let skip = (old.len() + screen.len()).saturating_sub(READ);
-                let text = nova_terminal::words(rows.skip(skip), 0, u16::MAX);
+                let text = (!self.signs).then(|| nova_terminal::words(rows.skip(skip), 0, u16::MAX));
                 let _ = give.send(Words { text, ended: self.screen.ended.clone() });
             }
             Order::Silent(_) | Order::Ended(..) | Order::Leave { .. } => {}
@@ -698,7 +721,7 @@ impl Terminal {
     }
 
     fn say(&self, to: &Window, down: TerminalDown) {
-        say(to, &Down::Terminal { thing: self.thing, down });
+        say_ahead(to, &Down::Terminal { thing: self.thing, down });
     }
 
     /// Each byte once and in order, however often and from wherever it comes.
@@ -768,6 +791,7 @@ impl Terminal {
             return self.tells(&to, id, Does::Theirs, vec![]);
         }
         self.tells(&to, id, Does::Goes, vec![]);
+        self.signs |= signs_in(&command);
         let it = Runs {
             id,
             command,
@@ -840,6 +864,9 @@ impl Terminal {
                 false => self.is(Does::Goes),
             };
         }
+        if self.host.upgrade().is_some_and(|host| host.signs_out_at_work(&it.command)) {
+            return self.refuses(nova_model::KEEPS_ACCOUNT);
+        }
         // First into the file: an engine that ends now must not type it once more.
         self.ran = Some(it.id);
         self.save();
@@ -848,6 +875,16 @@ impl Terminal {
         self.looks.wakes(it.since);
         live.give([it.command.as_bytes(), b"\r", &std::mem::take(&mut it.held)].concat());
         self.is(Does::Goes);
+    }
+
+    /// What waits is not typed. Whoever asked hears why in the place of its last lines.
+    fn refuses(&mut self, why: &str) {
+        let Some(mut it) = self.runs.take() else { return };
+        if let Some(live) = self.live.as_ref().filter(|_| !it.held.is_empty()) {
+            live.give(std::mem::take(&mut it.held));
+        }
+        self.tells(&it.to, it.id, Does::Over, vec![why.into()]);
+        self.next_one();
     }
 
     /// Whether the command that Nova typed asks something, or is over. Looks again until it is.
@@ -890,6 +927,10 @@ impl Terminal {
 
     fn is_over(&mut self) {
         self.is(Does::Over);
+        self.next_one();
+    }
+
+    fn next_one(&mut self) {
         if let Some(mut next) = self.after.pop_front() {
             next.since = Instant::now();
             self.runs = Some(next);
@@ -902,6 +943,13 @@ impl Terminal {
         if let Some(it) = self.runs.as_mut().filter(|it| it.is != is) {
             it.is = is;
             let id = it.id;
+            // Before anybody hears of it and asks who is in.
+            if is == Does::Over
+                && it.typed
+                && let Some(host) = self.host.upgrade()
+            {
+                host.signed_out(&it.command);
+            }
             self.says_how(id, is);
         }
     }
@@ -926,7 +974,9 @@ impl Terminal {
                 Some(line) => line.push_str(&row.text),
                 None => lines.push(row.text.to_string()),
             }
-            goes_on = row.wraps || row.text.chars().count() >= cols;
+            // The command itself can end at the edge. What comes then is what it said.
+            let typed = lines.last().is_some_and(|it| it.trim_end().ends_with(command.trim()));
+            goes_on = !typed && (row.wraps || row.text.chars().count() >= cols);
         }
         if over && self.screen.ended.is_none() && self.screen.stands_at().2 > 0 {
             lines.pop();
@@ -1000,7 +1050,7 @@ impl Terminal {
             }
             Err(why) => {
                 self.screen.ended = Some(format!("{} could not start: {why}", shell.program.display()));
-                self.tell(Mark::Stopped, "Could not start");
+                self.tell(Mark::Stopped, "Could not start", Some("could not start"));
             }
         }
     }
@@ -1056,7 +1106,12 @@ impl Terminal {
             Some(code) => format!("The shell has ended with {code}."),
             None => "The shell was ended from outside.".into(),
         };
-        self.tell(if asked || code == Some(0) { Mark::Seen } else { Mark::Stopped }, &words);
+        let result = match code {
+            _ if asked => None,
+            Some(code) => Some(format!("ended with exit code {code}")),
+            None => Some("ended without an exit code".into()),
+        };
+        self.tell(if asked || code == Some(0) { Mark::Seen } else { Mark::Stopped }, &words, result.as_deref());
         self.screen.ended = Some(words);
         self.is(Does::Over);
         self.lets_go();
@@ -1074,11 +1129,12 @@ impl Terminal {
     }
 
     /// For the list.
-    fn tell(&self, mark: Mark, line: &str) {
+    fn tell(&self, mark: Mark, line: &str, result: Option<&str>) {
         let Some(host) = self.host.upgrade() else { return };
-        let _ = host.write(Keep::Soon, |w| {
+        let _ = host.change(|w| {
             let now = w.now;
-            w.change_thing(self.thing, |it| (it.mark, it.line, it.touched) = (mark, line.into(), now))
+            w.change_thing(self.thing, |it| (it.mark, it.line, it.touched) = (mark, line.into(), now))?;
+            Ok(((), report(w, self.thing, result)?.into_iter().collect()))
         });
     }
 
@@ -1117,7 +1173,7 @@ impl Terminal {
                     (frame.first, frame.folder, frame.runs) = (frame.top, None, None);
                 }
                 let down = TerminalDown::Frame(Box::new(frame));
-                say(&viewer.line, &Down::Terminal { thing: self.thing, down });
+                say_ahead(&viewer.line, &Down::Terminal { thing: self.thing, down });
             }
         }
     }
@@ -1130,7 +1186,7 @@ impl Terminal {
         self.home = live.and_then(|it| it.hold.folder()).or_else(said).or(self.home.take());
         let kept = Kept {
             size: self.screen.size(),
-            rows: self.screen.keep(),
+            rows: if self.signs { Default::default() } else { self.screen.keep() },
             title: self.screen.title().into(),
             folder: self.home.as_ref().map(|it| it.display().to_string()),
             ended: self.screen.ended.clone(),
@@ -1164,6 +1220,11 @@ impl Terminal {
             }
         }
     }
+}
+
+/// Whether this command of Nova is a sign-in: those of all makers have this word.
+fn signs_in(command: &str) -> bool {
+    command.split_whitespace().any(|it| it == "login")
 }
 
 /// The person's profile asks something before there is a prompt.

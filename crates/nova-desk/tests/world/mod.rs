@@ -60,6 +60,10 @@ pub struct Engine {
     pub part: usize,
     /// It never gives more items than this at once, so that threads have holes and older pages without being long.
     pub page: usize,
+    /// It has no answer for who asks for older items.
+    pub refuses: bool,
+    /// How often it left out what lies between what a window had and the newest page.
+    pub holes: usize,
     /// Every message it took, also in a file that was put away since.
     pub taken: Vec<ItemId>,
     pub agents: Vec<AgentInfo>,
@@ -75,6 +79,7 @@ pub struct Engine {
     /// What agents said to each other. None: this computer is of a time before that.
     pub hops: Option<Vec<nova_model::Hop>>,
     pub asked_hops: usize,
+    pub asked_names: usize,
     /// What lies in its Inbox, and what was done with it.
     pub came: Vec<brain::Talk>,
     /// The keys of the sources of its Inbox.
@@ -113,6 +118,8 @@ pub struct Engine {
     pub old: bool,
     /// Files that were given to its talks from elsewhere, as far as they are there.
     pub given: HashMap<Uuid, Vec<u8>>,
+    /// Its disk is, so it takes no file.
+    pub full: bool,
     /// What each part answers when it is asked how it stands. One that is not here says nothing at all.
     pub parts: HashMap<health::Part, Result<health::Health, No>>,
 }
@@ -172,7 +179,9 @@ impl Engine {
             lines: BTreeMap::new(),
             lined: 0,
             part: 1000,
+            holes: 0,
             page: 1000,
+            refuses: false,
             taken: vec![],
             agents: vec![],
             hows: vec![],
@@ -189,12 +198,14 @@ impl Engine {
             old: false,
             parts: HashMap::new(),
             given: HashMap::new(),
+            full: false,
             paces: vec![],
             spent: vec![],
             logged: nova_model::health::Logged { read: 100, ..Default::default() },
             takes: vec![],
             hops: Some(vec![]),
             asked_hops: 0,
+            asked_names: 0,
             came: vec![],
             came_did: vec![],
             came_said: vec![],
@@ -519,12 +530,22 @@ impl Engine {
                     anew = false;
                 }
             }
-            Up::Open { thing, last, .. } => {
+            Up::Open { thing, since: asked, last } => {
                 let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);
-                let from = all.len().saturating_sub(self.page.min(last as usize)) as u64;
+                let mut from = all.len().saturating_sub(self.page.min(last as usize)) as u64;
+                // As `Store::open_from` does it.
+                let tail = asked.and_then(|it| it.tail).filter(|_| since > 0);
+                let page = |tail: &Tail| self.page.min(tail.last as usize) as u64;
+                let tail = tail.filter(|it| (all.len() as u64).saturating_sub(it.n) > 2 * page(it));
+                from = tail.map_or(from, |it| from.min(all.len() as u64 - page(&it)));
+                self.holes += usize::from(tail.is_some());
+                let until = tail.map_or(u64::MAX, |it| it.n);
                 let asks = |i: &Item| matches!(&i.body, Body::Ask(ask) if ask.state == AskState::Open);
                 let wants = |i: &&Item| {
-                    i.n > from || since > 0 && i.rev > since || words(&mut i.body.clone()).is_some() || asks(i)
+                    i.n > from
+                        || since > 0 && i.rev > since && i.n <= until
+                        || words(&mut i.body.clone()).is_some()
+                        || asks(i)
                 };
                 let mut items: Vec<Item> = all.iter().filter(wants).cloned().collect();
                 let older = Some(items.first().is_some_and(|i| i.n > 1));
@@ -555,12 +576,20 @@ impl Engine {
                     }
                     return true;
                 }
+                if let Get::Bring { name, .. } = &get
+                    && self.full
+                {
+                    let words = format!("The file {name} did not arrive: No space left on device");
+                    line.down.push_back(Down::Got { id, got: Err(No { code: NoCode::Failed, words }) });
+                    return true;
+                }
                 if let Get::Bring { id: file, at, piece, .. } = &get {
                     let there = self.given.entry(*file).or_default();
                     assert!(*at <= there.len() as u64, "a piece is missing");
                     there.truncate(*at as usize);
                     there.extend(base64::prelude::BASE64_STANDARD.decode(piece).unwrap());
                 }
+                self.asked_names += usize::from(matches!(get, Get::Names { .. }));
                 if let Get::Hops { before, .. } = &get {
                     self.asked_hops += 1;
                     let older = |it: &&nova_model::Hop| before.is_none_or(|n| it.n < n);
@@ -575,17 +604,25 @@ impl Engine {
                     line.down.push_back(Down::Got { id, got });
                     return true;
                 }
+                if self.refuses && matches!(get, Get::Older { count: 1.., .. }) {
+                    let no = No { code: NoCode::Failed, words: "The disk did not answer.".into() };
+                    line.down.push_back(Down::Got { id, got: Err(no) });
+                    return true;
+                }
                 let got = match get {
                     Get::Bring { name, last, .. } => Got::Brought(last.then(|| format!("/there/{name}"))),
-                    Get::Older { thing, before, count } => {
+                    Get::Older { thing, before, count, light } => {
                         let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);
-                        let items: Vec<Item> = all
+                        let mut items: Vec<Item> = all
                             .iter()
                             .rev()
                             .filter(|i| i.n < before)
                             .take(self.page.min(count as usize))
                             .cloned()
                             .collect();
+                        if light {
+                            items.iter_mut().for_each(Item::cut);
+                        }
                         Got::Older { older: items.last().is_some_and(|i| i.n > 1), items }
                     }
                     Get::Agents => Got::Agents(self.agents.clone()),
@@ -1177,8 +1214,10 @@ impl Engine {
                 {
                     return no(NoCode::Late);
                 }
-                thing.waiting.held =
-                    Some(Box::new(Held { item, by, at: self.now, draft, done: false, read: false, was: None }));
+                let before = thing.waiting.held.as_ref().filter(|it| it.item == item);
+                let kept = before.and_then(|it| it.agreed().cloned());
+                let (at, done, read) = (self.now, false, false);
+                thing.waiting.held = Some(Box::new(Held { item, by, at, draft, done, read, was: None, kept }));
             }
             DoWaiting::Keep { item, by, words } => {
                 let mine = thing.waiting.held.take_if(|it| it.item == item && it.by == by).is_some();
@@ -1191,8 +1230,12 @@ impl Engine {
                 items.push(it);
             }
             DoWaiting::LetGo { item, .. } => {
-                if thing.waiting.held.take_if(|it| it.item == item).is_none() {
-                    return no(NoCode::Late);
+                let Some(held) = thing.waiting.held.take_if(|it| it.item == item) else { return no(NoCode::Late) };
+                if let Some((mut it, kept)) = find(&self.file, item).filter(is(Sent::Waiting)).zip(held.kept)
+                    && let Body::Said(said) = &mut it.body
+                {
+                    (said.text, said.files) = (kept.text, kept.files);
+                    items.push(it);
                 }
             }
             DoWaiting::TooLate { item, goes } => {
@@ -1461,7 +1504,8 @@ struct Link {
     away: bool,
     host: Option<(HostId, StartId)>,
     watch: Option<Option<Since>>,
-    open: BTreeMap<ThingId, (Option<Since>, u32, bool)>,
+    /// Since when, how many, whether the answer has begun, and the last place that came.
+    open: BTreeMap<ThingId, (Option<Since>, u32, bool, u64)>,
     acts: Vec<Do>,
     gets: Vec<(u64, Get)>,
     /// Rows that came over this line, to come again later.
@@ -1471,7 +1515,7 @@ struct Link {
 fn heard(host: Option<(HostId, StartId)>, rev: Rev, anew: bool) -> impl Fn(Option<Since>) -> Option<Since> {
     move |since| {
         let before = since.filter(|_| !anew).map_or(0, |s| s.rev);
-        host.map(|(_, start)| Since { start, rev: before.max(rev), half: None })
+        host.map(|(_, start)| Since { start, rev: before.max(rev), half: None, tail: None })
     }
 }
 
@@ -1479,7 +1523,10 @@ impl Link {
     fn say(&mut self, up: Up, computer: &mut Engine) {
         match up.clone() {
             Up::Watch { since } => self.watch = Some(since),
-            Up::Open { thing, since, last } => drop(self.open.insert(thing, (since, last, false))),
+            Up::Open { thing, since, last } => {
+                let end = since.and_then(|it| it.tail).map_or(0, |it| it.n);
+                self.open.insert(thing, (since, last, false, end));
+            }
             Up::Close { thing } => drop(self.open.remove(&thing)),
             Up::Do(it) => self.acts.push(it),
             Up::Get { id, get } => self.gets.push((id, get)),
@@ -1512,12 +1559,13 @@ impl Link {
                     true
                 })
             }
-            Down::Items { thing, rev, older, anew, .. } => {
+            Down::Items { thing, rev, older, anew, items } => {
                 let heard = heard(self.host, *rev, *anew);
                 self.open.get_mut(thing).is_some_and(|open| {
                     open.2 |= older.is_some();
                     if open.2 {
                         open.0 = heard(open.0);
+                        open.3 = items.iter().map(|it| it.n).fold(if *anew { 0 } else { open.3 }, u64::max);
                     }
                     open.2
                 })
@@ -1546,6 +1594,7 @@ impl Link {
             | Down::Plans(_)
             | Down::Rights(_)
             | Down::Freely(_)
+            | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)
             | Down::Renewal(_)
@@ -1554,7 +1603,9 @@ impl Link {
     }
 
     fn again(&self) -> Vec<Up> {
-        let open = self.open.iter().map(|(thing, o)| Up::Open { thing: *thing, since: o.0, last: o.1 });
+        let tail = |last: u32, n: u64| Some(Tail { n, last }).filter(|_| n > 0);
+        let since = |o: &(Option<Since>, u32, bool, u64)| o.0.map(|it| Since { tail: tail(o.1, o.3), ..it });
+        let open = self.open.iter().map(|(thing, o)| Up::Open { thing: *thing, since: since(o), last: o.1 });
         let acts = self.acts.iter().cloned().map(Up::Do);
         let gets = self.gets.iter().map(|(id, get)| Up::Get { id: *id, get: get.clone() });
         acts.chain(open).chain(self.watch.map(|since| Up::Watch { since })).chain(gets).collect()
@@ -1581,6 +1632,8 @@ pub struct App {
     lives: u8,
     seed: u64,
     here: bool,
+    /// It is a phone, and asks for less.
+    pub less: bool,
 }
 
 pub fn road(at: usize) -> String {
@@ -1617,6 +1670,7 @@ impl App {
             now: 1_000_000,
             lives: 0,
             seed,
+            less: false,
         };
         app.begin(roads);
         app
@@ -1627,6 +1681,9 @@ impl App {
         let mut luck = [self.lives; 16];
         luck[8..].copy_from_slice(&self.seed.to_le_bytes());
         self.desk = Desk::open(self.disk.clone(), self.now, luck);
+        if self.less {
+            self.desk.asks_for_less();
+        }
         self.links = (0..roads).map(|_| Link { away: true, ..Link::default() }).collect();
         self.mirror.clear();
         for at in 0..roads {

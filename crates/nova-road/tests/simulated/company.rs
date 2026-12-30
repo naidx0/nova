@@ -307,6 +307,9 @@ async fn the_relay_sees_sizes_but_the_road_does_not_shrink_repetition() {
 #[path = "guest.rs"]
 mod guest;
 
+#[path = "list.rs"]
+mod list;
+
 /// The engine boots without a line. Its host had saved the grant, but the window lost the receipt.
 #[tokio::test(start_paused = true)]
 async fn finish_an_approved_pair_after_booting_offline_for_twelve_minutes() {
@@ -477,3 +480,6 @@ async fn a_megabyte_of_text_on_a_slow_line_survives_a_move_at_both_ends() {
     drop(new);
     host.end().await;
 }
+
+#[path = "phone.rs"]
+mod phone;

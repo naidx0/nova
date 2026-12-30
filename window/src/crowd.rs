@@ -197,9 +197,12 @@ fn what_each_of_them_does_is_seen_beside_the_longest_name_and_without_my_own_com
     let mut s = some();
     s.press("#control");
     s.sifts(&["In progress"]);
-    // "At work" is all there is to say until one says what it does.
-    let all_say = |it: &[String]| it.iter().any(|it| it.contains("Writing")) && !it.iter().any(|it| it == "At work");
-    s.until("what they do", |s| all_say(&s.each(".right-now .entry-about")));
+    // Between two steps it says "At work". So one waits for the last thing that each of them does, which goes on.
+    let last = |it: &String| ["Running ", "Writing"].iter().any(|does| it.starts_with(does));
+    s.until("what they do", |s| {
+        let all = s.each(".right-now .entry-about");
+        all.len() == 3 && all.iter().all(last)
+    });
     s.run(300.0);
     for row in s.all(".right-now .entry-about") {
         let ([x, _, w, _], says) = (s.rect(row), s.window.ui.text_content(row));
@@ -260,6 +263,9 @@ fn what_is_done_is_settled_with_one_key_each() {
 /// What ended while nobody was there stands on top and apart from what one has seen.
 #[test]
 fn after_lunch_the_inbox_says_what_ended_meanwhile() {
+    // It is noon here. In the last half hour of a day all of it would be of the day before.
+    const HOUR: i64 = 3_600_000;
+    crate::control::AHEAD.set(Some(12 * HOUR - crate::nova::now().rem_euclid(24 * HOUR)));
     let mut s = Screen::new();
     s.until("agents", |s| s.all(".agents-come").is_empty());
     begin(&mut s, "Bakery stock", Some("Before lunch"), "say Baked.");

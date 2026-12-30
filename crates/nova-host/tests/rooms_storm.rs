@@ -108,10 +108,11 @@ fn act_kind(act: &Act) -> usize {
         Act::Browses { .. } => 63,
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
-        Act::Tidy { .. } => 66,
+        Act::Tidy { .. } => 67,
+        Act::Door(_) => 66,
     }
 }
-const ACTS: usize = 67;
+const ACTS: usize = 68;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -228,6 +229,12 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         41 => Act::Pin { id: thing, pinned: true },
         44 => Act::Rights(Rights::Reads),
         56 => Act::Clear,
+        66 => Act::Door(match luck.to(4) {
+            0 => DoDoor::Open(true),
+            1 => DoDoor::Let { id: CallerId(id), may: Rights::All },
+            2 => DoDoor::May { id: CallerId(id), may: Rights::All },
+            _ => DoDoor::End { id: CallerId(id) },
+        }),
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
@@ -241,7 +248,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         50 => Act::Nick { id: thing, nick: "Mine".into() },
         51 => Act::Face { id: thing, face: None },
         52 => Act::NameAnew { id: thing },
-        66 => Act::Tidy { id: thing, tidy: nova_model::Tidy { hours: 6, at: 1 } },
+        67 => Act::Tidy { id: thing, tidy: nova_model::Tidy { hours: 6, at: 1 } },
         53 => Act::Names { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
@@ -312,7 +319,7 @@ const GETS: usize = 31;
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
     match n {
-        0 => Get::Older { thing, before: luck.to(1_000) as u64 + 1, count: 500 },
+        0 => Get::Older { thing, before: luck.to(1_000) as u64 + 1, count: 500, light: false },
         1 => Get::Find { text: SECRET.into(), count: 100 },
         2 => Get::Agents,
         3 => Get::Use(Use { proof: id.to_string(), id, want: Want::Find { words: SECRET.into() } }),

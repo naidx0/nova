@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use nova_desk::*;
-use nova_model::{drafts::LONG, *};
+use nova_model::{Uses, drafts::LONG, *};
 
 use crate::sees::World;
 

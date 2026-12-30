@@ -13,7 +13,7 @@ filter = 'package(nova-pages) | package(nova-chrome) | binary(all) & test(/^(ter
 test-group = "programs"
 
 [[profile.default.overrides]]
-filter = 'test(big_work_stays_quick) | test(looking_for_files_holds_nobody_up) | test(the_list_opens_however_big_its_rows_are) | test(a_stuck_window_holds_up_nobody_and_can_catch_up)'
+filter = 'test(big_work_stays_quick) | test(the_list_opens_however_big_its_rows_are) | test(a_stuck_window_holds_up_nobody_and_can_catch_up)'
 # Run these before the browser queue. Each needs every test slot at once.
 threads-required = "num-test-threads"
 priority = 100
@@ -28,3 +28,8 @@ test-group = "lent"
 platform = 'cfg(target_os = "macos")'
 filter = 'package(nova-pages) & binary(mac)'
 priority = 50
+
+# What it counts is asked for from each system, so it is told also when it is green.
+[[profile.default.overrides]]
+filter = 'test(what_is_let_go_of_large_changes_goes_back_to_the_system)'
+success-output = "immediate"

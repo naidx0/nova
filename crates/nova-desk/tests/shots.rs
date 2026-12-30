@@ -28,24 +28,23 @@ fn what_was_read_stands_at_its_line_while_it_works_and_after() {
     w.all[0].write(vec![], items);
     w.rest();
 
-    let rows = w.rows(t);
-    // While it works they stand at the head of that, and no step under it shows its own once more.
-    let [Is::Run { reads, open: false, .. }, steps @ ..] = &rows[..] else { panic!("{rows:?}") };
-    assert_eq!(kept(reads), three, "no look at a page");
-    let own = |it: &Is| matches!(it, Is::Work(it) if !it.reads.is_empty() && !it.shown);
-    assert!(steps.len() == 3 && !steps.iter().any(own), "{steps:?}");
+    assert!(matches!(w.rows(t)[..], [Is::Live { .. }]), "the newest are only words: {:?}", w.rows(t));
     let word = w.all[0].item(t, run, Body::Words { text: "I see.".into(), done: true });
     w.all[0].write(vec![], vec![word]);
     w.rest();
     let rows = w.rows(t);
-    let [Is::Rest { reads, about, open: false, .. }, Is::Words { .. }] = &rows[..] else { panic!("{rows:?}") };
-    assert_eq!((kept(reads), *about), (three.map(String::from).to_vec(), "Read 3 files"), "one line once it speaks");
+    let [Is::Quiet { reads, says, open: false, .. }, Is::Words { .. }] = &rows[..] else { panic!("{rows:?}") };
+    assert_eq!((kept(reads), *says), (three.map(String::from).to_vec(), "Read 3 files"), "one line once it speaks");
     let id = w.app.desk.row_ids(t).next().unwrap().0;
     w.app.desk.unfold(t, id);
     w.rest();
     let rows = w.rows(t);
-    assert!(matches!(&rows[0], Is::Rest { reads, open: true, .. } if reads.is_empty()), "the lines under it have them");
-    assert!(matches!(&rows[1], Is::Kind { reads, open: false, .. } if kept(reads) == three), "{rows:?}");
+    assert!(
+        matches!(&rows[0], Is::Quiet { reads, open: true, .. } if reads.is_empty()),
+        "the lines under it have them"
+    );
+    let own = |it: &Is| if let Is::Work(it) = it { kept(&it.reads) } else { vec![] };
+    assert_eq!(rows.iter().flat_map(own).collect::<Vec<_>>(), three, "{rows:?}");
     assert_eq!(kept(&w.app.desk.seen_with(t, "1")), three, "those of its turn, while that goes on");
     w.app.desk.unfold(t, id);
 
@@ -60,14 +59,14 @@ fn what_was_read_stands_at_its_line_while_it_works_and_after() {
     w.app.desk.unfold(t, fold);
     w.rest();
     let rows = w.rows(t);
-    let kind = rows.iter().position(|it| matches!(it, Is::Kind { reads, .. } if kept(reads) == three));
+    let kind = rows.iter().position(|it| matches!(it, Is::Quiet { reads, .. } if kept(reads) == three));
     let kind = kind.unwrap_or_else(|| panic!("closed it has them: {rows:?}"));
     let id = w.app.desk.row_ids(t).nth(kind).unwrap().0;
     w.app.desk.unfold(t, id);
     w.rest();
     let under = |it: &Is| if let Is::Work(it) = it { Some((it.reads.len(), it.shown)) } else { None };
     let under: Vec<_> = w.rows(t)[kind + 1..].iter().filter_map(under).take(3).collect();
-    assert_eq!(under, [(1, true), (0, false), (2, true)], "open its lines do not show them once more");
+    assert_eq!(under, [(1, false), (0, false), (2, false)], "open each line shows its own");
 }
 
 /// A tool of a server gives one, and a look at a page is one: whoever goes through the turn comes past all of them.
@@ -85,9 +84,11 @@ fn what_a_tool_gave_stands_at_its_line_too() {
     let all = [read("a.png", Some("1")), gave("cupshop draw", "2"), gave("Chrome", "3")];
     let items = all.into_iter().map(|it| w.all[0].item(t, run, it)).collect();
     w.all[0].write(vec![], items);
+    let word = w.all[0].item(t, run, Body::Words { text: "I see.".into(), done: true });
+    w.all[0].write(vec![], vec![word]);
     w.rest();
     let rows = w.rows(t);
-    let small = rows.iter().filter_map(|it| if let Is::Rest { reads, .. } = it { Some(reads) } else { None });
+    let small = rows.iter().filter_map(|it| if let Is::Quiet { reads, .. } = it { Some(reads) } else { None });
     let small: Vec<_> = small.flatten().map(|it| it.kept).collect();
     assert_eq!(small, ["1", "2"], "{rows:?}");
     let look = rows.iter().find_map(|it| if let Is::Work(it) = it { Some(&it.pictures) } else { None });
@@ -97,6 +98,37 @@ fn what_a_tool_gave_stands_at_its_line_too() {
         assert_eq!(all.iter().map(|it| it.kept).collect::<Vec<_>>(), ["1", "2", "3"]);
         assert!(all[0].name.is_empty() && !all[1].name.is_empty() && all[1].path.is_empty());
     }
+}
+
+/// In a turn that is over the line of a service has the pictures that came with it, as that of all else has.
+#[test]
+fn what_a_service_gave_has_its_small_picture_once_the_turn_is_over() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Drawings");
+    let run = Some(RunId(w.all[0].id()));
+    let gave = Body::Call(Call {
+        tool: Tool::Other("cupshop draw".into()),
+        state: CallState::Done,
+        picture: Some("2".into()),
+        ..Call::default()
+    });
+    let ended = Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() });
+    let all = [gave, Body::Words { text: "Done.".into(), done: true }, ended];
+    let items = all.into_iter().map(|it| w.all[0].item(t, run, it)).collect();
+    w.all[0].write(vec![], items);
+    w.rest();
+    let press = |w: &mut World, at: usize| {
+        let id = w.app.desk.row_ids(t).nth(at).unwrap().0;
+        w.app.desk.unfold(t, id);
+        w.rest();
+    };
+    press(&mut w, 0);
+    let service = |w: &World| w.rows(t).iter().position(|it| matches!(it, Is::Service { .. })).unwrap();
+    let at = service(&w);
+    let small = |w: &World| if let Is::Service { reads, .. } = &w.rows(t)[service(w)] { kept(reads) } else { vec![] };
+    assert_eq!(small(&w), [" 2"]);
+    press(&mut w, at);
+    assert!(small(&w).is_empty(), "the line under it has it");
 }
 
 /// The page that shows one has its address, and Windows writes the path in another way than that.

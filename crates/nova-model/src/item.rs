@@ -28,7 +28,7 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Body {
-    Said(Said),
+    Said(#[serde(with = "caller")] Said),
     /// What the agent says, as Markdown.
     Words {
         text: String,
@@ -76,6 +76,35 @@ pub struct Said {
     pub chosen: Vec<Chosen>,
 }
 
+/// An older Nova knows nobody who is a program. It reads an agent that is nowhere, so it never takes these words for those
+/// of the person, and passes over the name beside it.
+mod caller {
+    use super::{Said, ThingId, Who};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Written {
+        #[serde(flatten)]
+        said: Said,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller: Option<crate::Caller>,
+    }
+
+    pub fn serialize<S: Serializer>(said: &Said, to: S) -> Result<S::Ok, S::Error> {
+        let Who::Caller(by) = &said.by else { return said.serialize(to) };
+        let caller = Some(by.clone());
+        Written { said: Said { by: Who::Agent(ThingId(by.id.0)), ..said.clone() }, caller }.serialize(to)
+    }
+
+    pub fn deserialize<'a, D: Deserializer<'a>>(from: D) -> Result<Said, D::Error> {
+        let Written { mut said, caller } = Written::deserialize(from)?;
+        if let Some(by) = caller {
+            said.by = Who::Caller(by);
+        }
+        Ok(said)
+    }
+}
+
 /// What came of a message to another agent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answered {
@@ -110,6 +139,13 @@ impl Said {
     }
 }
 
+/// A note in the talk of an agent whose program made its memory shorter by itself.
+pub const SHORTENED: &str = "The agent has shortened its memory. Of what stands above it knows only a summary now.";
+
+/// The engine adds it to the answers of helpers that worked in copies. It is for the agent, and none of them said it.
+pub const IN_COPIES: &str =
+    "What they changed lies in their copies. The tool say with take: true, to: all brings all of it into the project.";
+
 /// The note in a talk when the program of its agent could not give a message back. The message stays as it was, and comes
 /// again right with this, so that whoever wanted it back knows which one it is.
 pub const NOT_BACK: &str = "Could not take it back.";
@@ -130,6 +166,10 @@ pub enum Who {
     Person(Person),
     /// Another thread's agent.
     Agent(ThingId),
+    /// Another program on this computer, through its own door. It is not the person, whatever it says. How it is written
+    /// stands in `caller`.
+    #[serde(skip)]
+    Caller(crate::Caller),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +191,8 @@ pub enum Sent {
 pub const NEW_FILE: &str = "new file";
 /// The `result` of a command that was to end and runs on, because nobody can say for sure which process it is.
 pub const NOT_ENDED: &str = "Could not stop it";
+/// The driver lost sight of a background command. This says nothing about its exit.
+pub const COMMAND_UNSEEN: &str = "Nova cannot see whether your command still runs.";
 /// The `result` of a call of Codex for another program: what macOS wants, and for whom.
 pub const NOT_LET: &str = "macOS has not allowed it yet. In System Settings, Privacy & Security, turn on ChatGPT Computer Use \
 under Accessibility and under Screen Recording.";
@@ -169,6 +211,10 @@ pub struct Call {
     /// were read. Of a file that was only read never what it holds. A guest does not get it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub out: String,
+    /// So many lines stood before those in `out`, and are not here. They come when somebody asks for all of it. Never so in
+    /// the store.
+    #[serde(default, skip_serializing_if = "none_left")]
+    pub cut: u32,
     /// When a command that runs last printed something. Nothing: it has not, or its program does not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Ms>,
@@ -179,15 +225,24 @@ pub struct Call {
     /// also after that turn, until it has ended.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
+    /// A command exit that the driver needs Nova to tell the session about.
+    #[serde(skip)]
+    pub report_exit: Option<i64>,
+    /// No longer listed as running, but a final exit code may still arrive.
+    #[serde(skip)]
+    pub exit_unknown: bool,
+    /// Its program gave a command no more than a title, so nobody can find what it started by its words.
+    #[serde(skip)]
+    pub titled: bool,
     /// The session of the helper that this call started, once it has said or done something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<ThingId>,
     /// What its program calls the kind of helper that it started: "Explore". Nothing for the ordinary one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kind: String,
-    /// Where it was done, when its program says so: the folder of a command, or the first file that it changed. Only the
-    /// engine hears it: it is not written down.
-    #[serde(skip)]
+    /// Where it was done, when its program says so: the folder of a command, or the first file that it changed. Written down
+    /// is only the first: two commands in two folders are not the same.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub at: String,
     /// What it saw outside of Nova: a picture file on the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,6 +250,35 @@ pub struct Call {
     /// The same as its program gave it, in base64. Only the engine gets it: it keeps the file.
     #[serde(skip)]
     pub saw: String,
+}
+
+fn none_left(lines: &u32) -> bool {
+    *lines == 0
+}
+
+/// So many of the last lines of what failed stay, for its row says why with three of them.
+const SAYS: usize = 4;
+/// What is shorter goes as it is.
+const SHORT: usize = 120;
+/// And so does what would still be longer than this.
+const MOST: usize = 600;
+
+impl Item {
+    /// Of a step that is over only the last line of what it said, and a few of one that failed.
+    pub fn cut(&mut self) {
+        let Body::Call(it) = &mut self.body else { return };
+        // What a helper said begins its line.
+        if it.state == CallState::Running || it.tool == Tool::Agent || it.out.len() <= SHORT {
+            return;
+        }
+        let lines = if it.state == CallState::Done && !it.result.contains("failed") { 1 } else { SAYS };
+        let out = it.out.trim_end();
+        let says = |at: &usize| !out[at + 1..].lines().next().unwrap_or_default().trim().is_empty();
+        let from = out.match_indices('\n').map(|(at, _)| at).rev().filter(says).nth(lines - 1).map_or(0, |at| at + 1);
+        if from > 0 && out.len() - from <= MOST {
+            (it.cut, it.out) = (out[..from].lines().count() as u32, out[from..].into());
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -546,4 +630,72 @@ pub struct Spent {
     pub dollars: Option<f64>,
     /// Memory in use and its limit, in tokens.
     pub memory: Option<(u64, u64)>,
+}
+
+#[cfg(test)]
+mod caller_tests {
+    use super::*;
+
+    #[test]
+    fn words_of_a_program_are_an_agents_to_an_older_nova_and_never_the_persons() {
+        let id = crate::CallerId::new();
+        let by = Who::Caller(crate::Caller { id, name: "Editor".into() });
+        let said = Said {
+            by,
+            text: "say x".into(),
+            files: vec![],
+            pick: None,
+            sent: Sent::Waiting,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        };
+        let body = Body::Said(said.clone());
+        let written = serde_json::to_value(&body).unwrap();
+        assert_eq!(serde_json::from_value::<Body>(written.clone()).unwrap(), body);
+        // The older one reads what it knows, which is this without the name.
+        let older: Said = serde_json::from_value(written["said"].clone()).unwrap();
+        assert_eq!(older, Said { by: Who::Agent(ThingId(id.0)), ..said.clone() });
+        // All others stay as they were.
+        let mine = Said { by: Who::Me, ..said };
+        assert_eq!(
+            serde_json::to_value(Body::Said(mine.clone())).unwrap()["said"],
+            serde_json::to_value(mine).unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_step_is_cut_to_its_last_lines_and_says_so() {
+    let step = |tool, state, result: &str, out: &str| Item {
+        id: ItemId(uuid::Uuid::nil()),
+        thing: ThingId(uuid::Uuid::nil()),
+        n: 1,
+        rev: 1,
+        at: 1,
+        run: None,
+        stands: None,
+        body: Body::Call(Call { tool, state, result: result.into(), out: out.into(), ..Call::default() }),
+    };
+    let cut = |mut it: Item| {
+        it.cut();
+        let Body::Call(it) = it.body else { panic!("a step") };
+        (it.out, it.cut)
+    };
+    let long: String = (1..=40).map(|n| format!("line {n}\n\n")).collect();
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "ok", &long)), ("line 40".into(), 78));
+    let why = "line 37\n\nline 38\n\nline 39\n\nline 40";
+    assert_eq!(cut(step(Tool::Run, CallState::Failed, "exit 1", &long)), (why.into(), 72));
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "2 failed", &long)), (why.into(), 72));
+    // One long line stays what it is, and so do what still runs, what a helper said and what is short.
+    let one = "a".repeat(5_000);
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "ok", &one)), (one.clone(), 0));
+    for (tool, state, out) in [
+        (Tool::Run, CallState::Running, &*long),
+        (Tool::Agent, CallState::Done, &long),
+        (Tool::Run, CallState::Done, "one\ntwo"),
+        (Tool::Read, CallState::Done, ""),
+    ] {
+        assert_eq!(cut(step(tool, state, "ok", out)), (out.into(), 0));
+    }
 }
