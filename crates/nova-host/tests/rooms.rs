@@ -912,6 +912,8 @@ async fn r667_next_a_message_that_is_sent_again_goes_to_whom_it_named() {
     let thing = house.thread;
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
     owner.says(thing, "@agent\ntype 400").await;
+    // Stopped before it began, no turn would end.
+    owner.until("it works", |s| s.items().iter().any(|i| matches!(i.body, Body::Words { .. }))).await;
     let mut late = chooses(thing, "@other\nsay from the other", "other", Called::Agent("other".into()));
     let Act::Say { item, .. } = &mut late else { panic!() };
     let item = *item;

@@ -915,8 +915,11 @@ fn reader_a_chosen_name_stays_itself_when_another_is_called_right_before_it() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Where a name stands, and who that is.
+type Stands = (usize, rooms::Called);
+
 /// A room with one person and one file of the same name, and a text in which each is chosen once between these letters.
-fn alike(rng: &mut Rng) -> (World, String, Vec<(usize, rooms::Called)>) {
+fn alike(rng: &mut Rng) -> (World, String, Vec<Stands>) {
     let mut w = World::new();
     let file = rooms::Shared {
         id: ItemId(uuid::Uuid::from_u128(9)),
@@ -949,11 +952,7 @@ fn letters(rng: &mut Rng, most: usize) -> String {
 }
 
 /// Something is put in or taken out outside of the names: the new words, where the change ended, and where each is then.
-fn a_change(
-    rng: &mut Rng,
-    text: &str,
-    chosen: &[(usize, rooms::Called)],
-) -> Option<(String, usize, Vec<(usize, rooms::Called)>)> {
+fn a_change(rng: &mut Rng, text: &str, chosen: &[Stands]) -> Option<(String, usize, Vec<Stands>)> {
     let places: Vec<_> = text.char_indices().map(|it| it.0).chain([text.len()]).collect();
     let from = places[rng.to(places.len())];
     let to = if rng.one_in(2) { from } else { places[rng.to(places.len())].max(from) };

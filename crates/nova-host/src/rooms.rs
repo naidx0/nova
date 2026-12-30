@@ -795,6 +795,16 @@ fn names(w: &Write, thing: ThingId, room: Option<&Room>, after: u64) -> Result<V
     Ok(shared.chain(people).collect())
 }
 
+/// Whom a message in a room goes to when it is sent again: the one that it names, as it would go now. One that names nobody
+/// who is here stays with whom it was for. Nothing: it is no room.
+pub fn called_in(w: &mut Write, thing: ThingId, said: &Said, here: &impl Fn(&str) -> bool) -> Result<Option<Pick>> {
+    let (Some(room), Some(it)) = (shared_room(w, thing)?, w.thing(thing)?) else { return Ok(None) };
+    let there = names(w, thing, Some(&room), sees_from(w, thing, &said.by)?)?;
+    let guest = matches!(said.by, Who::Person(_));
+    let call = called(w, &it, &said.text, &said.chosen, &there, guest, here)?;
+    Ok(call.map(|it| it.1).or_else(|| said.pick.clone()))
+}
+
 /// From where on they see this thread.
 fn sees_from(w: &Write, thing: ThingId, by: &Who) -> Result<u64> {
     Ok(match by {

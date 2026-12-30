@@ -383,7 +383,9 @@ pub fn perform(
                 said.pick = Some(pick.clone());
                 w.put_thing(thread)?;
             } else {
-                if let Some(Kind::Thread { pick: Some(chosen) }) = w.thing(item.thing)?.map(|it| it.kind) {
+                if let Some(called) = rooms::called_in(w, item.thing, said, &agent_is_here)? {
+                    said.pick = Some(called);
+                } else if let Some(Kind::Thread { pick: Some(chosen) }) = w.thing(item.thing)?.map(|it| it.kind) {
                     said.pick = Some(chosen);
                 }
                 here(&agent_is_here, &found(said.pick.clone())?)?;
