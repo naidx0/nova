@@ -197,6 +197,8 @@ pub const ENGINE: &str = "Nova's engine";
 /// In the note of an older engine, after the name of the agent.
 pub const RESTED: &str = " had nothing to do for a while, so Nova ended its program.";
 pub const ENGINE_AWAY: &str = "Nova's engine is not answering";
+/// In the place of a talk that is not here yet.
+pub const SHOWS_LATER: &str = "The conversation shows when it is back";
 pub const COMPUTER_AWAY: &str = "Its computer is away";
 /// The computer did not take what they chose, and a question is open.
 pub const CHOOSE_AGAIN: &str = "That did not arrive. Choose again";
