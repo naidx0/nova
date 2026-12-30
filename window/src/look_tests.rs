@@ -373,6 +373,19 @@ fn the_list_of_models() {
         it.shot("2-last-agent");
         it.s.types("sol");
         it.shot("3-finds");
+        it.escape();
+        it.escape();
+        // In a session that has a model already, and not the one that was used last.
+        let labels = it.s.window.nova.desk.things().find(|it| it.name == "Labels for the honey jars").unwrap().id;
+        it.s.window.nova.act(|d| d.go(View::Thing(labels)));
+        // Its engine says once more what is in it, in the language of the pretended agent.
+        it.s.live(500.0, |_, _| ());
+        let (asked, answer) = ("Make labels for the twelve jars of honey.", "Twelve labels are ready to print.");
+        let said = talk(labels, 1000, crate::nova::now() - 3 * MINUTE, asked, answer);
+        it.s.window.nova.act(|d| d.hear(HERE, said));
+        it.s.run(500.0);
+        assert!(it.press(&[".pane.on .model"]));
+        it.shot("4-in-a-session");
     });
 }
 
@@ -383,7 +396,10 @@ fn the_model_of_new_sessions() {
     each("04-new-sessions", models, |it| {
         assert!(it.press(&[".pane.on .box .model"]));
         let all = it.s.all(".models-all .model-one").into_iter();
-        let other = all.clone().find(|one| it.s.window.ui.text_content(*one) == "GPT-6.2 Sol").expect("another model");
+        let other = all
+            .clone()
+            .find(|one| it.s.window.ui.text_content(*one).starts_with("GPT-6.2 Sol"))
+            .expect("another model");
         it.s.press_with(other, PointerButton::Primary);
         it.shot("1-another-model");
         it.escape();
