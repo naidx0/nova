@@ -140,21 +140,27 @@
 .need-removed { color: var(--stopped); }
 
 .need-acts { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.need-answers { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.need-answers { --rests: var(--raised); --over: var(--chosen); --lit: var(--pressed); --key: var(--soft); flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .need-acts.tall { flex-direction: column; align-items: flex-end; }
 /* Under each other they leave no place at their end. The dots stand in the field, at its end. */
 .need-acts.tall + .need-own { margin-top: -48px; }
 .need-acts.tall + .need-own .types { padding-right: 44px; }
 .need-acts.tall .need-dots { position: relative; z-index: 1; }
-.need-answers.tall { width: 100%; flex-direction: column; gap: 2px; }
+.need-answers.tall { width: 100%; flex-direction: column; gap: 4px; }
 /* As they are at the box: a row each with its key before it, and what it means behind it, or under it without the room. */
-.need-answers.tall .need-answer { position: relative; width: 100%; height: auto; min-height: 32px; padding: 5px 10px 5px 32px; border-radius: 10px; text-align: left; white-space: normal; }
-.need-answers.tall.need-bare .need-answer { padding-left: 10px; }
-.need-answers.tall .need-answer:not([data-does="answer"]) { background: none; }
-.need-answers.tall .need-answer:is(:hover, [aria-checked="true"]):not([data-does="answer"]) { background: var(--soft); }
+.need-answers.tall .need-answer { position: relative; width: 100%; height: auto; min-height: 36px; padding: 7px 14px 7px 38px; border-radius: 12px; text-align: left; white-space: normal; }
+.need-answers.tall.need-bare .need-answer { padding-left: 14px; }
+.need-answer.on > kbd { background: var(--send); color: var(--on-white); }
 .need-answers.tall .need-answer-words { flex-flow: row wrap; align-items: baseline; column-gap: 10px; }
 .need-answers.tall .need-note { font: var(--second); line-height: 20px; }
-.need-answers.tall .need-answer kbd { position: absolute; left: 5px; top: 7px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key, var(--soft)); opacity: 1; }
+.need-answers.tall .need-answer kbd { position: absolute; left: 10px; top: 9px; }
+.need-answer .need-note { color: var(--on-glass); }
+/* That what is typed is the answer stands at the end of its field. */
+.need-own { position: relative; }
+.need-is { position: absolute; right: 14px; top: 0; bottom: 0; display: flex; align-items: center; font: var(--second); color: var(--words3); pointer-events: none; }
+.need-acts.tall + .need-own .need-is { right: 48px; }
+.need-own:has(.need-is) .types { padding-right: 132px; }
+.need-acts.tall + .need-own:has(.need-is) .types { padding-right: 166px; }
 .need-answer-words { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .need-note { font: var(--interface); color: var(--words3); }
 /* What else one can do. */

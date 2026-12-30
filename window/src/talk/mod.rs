@@ -4,7 +4,7 @@ mod ask;
 mod chart;
 pub mod compose;
 pub mod crew;
-pub use ask::ByKey;
+pub use ask::{ByKey, is_answer};
 pub use crew::Watched;
 pub use passed::chosen_blocks;
 #[cfg(test)]
@@ -73,6 +73,8 @@ pub use compose::{send, send_as, turn as sends};
 pub use given::{listen, paste, put};
 pub use links::follow;
 pub use rows::say;
+#[cfg(test)]
+mod ask_tests;
 #[cfg(test)]
 mod plain_tests;
 mod slider;

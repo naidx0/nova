@@ -355,7 +355,7 @@ pub fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let came = nova.desk.came();
     ui!(retain doc, at => <div class="mail-top">
         <div class="mail-find">
-            <div>{|doc: &mut Document, at| Entry { id: FIND, name: "Search everything", begins: &came.look.words, secret: false, types: Some(finds), enter: Rc::new(|_, _| ()), leave: None }.draw(doc, at)}</div>
+            <div>{|doc: &mut Document, at| Entry { id: FIND, name: "Search everything", begins: &came.look.words, secret: false, types: Some(Rc::new(finds)), enter: Rc::new(|_, _| ()), leave: None }.draw(doc, at)}</div>
             <button id="came-now" class="icon" title="Look everywhere now" aria-label="Look everywhere now" aria-busy={came.busy.to_string()} disabled={came.busy} on:click={press(|n| n.act(Desk::bring_all))}><i:{Icon::RefreshCw}/></button>
             if page.only != Some(Only::Works) { <div class="mail-bys"><div>{|doc: &mut Document, at| sifts::button(doc, at, nova)}</div><div>{|doc: &mut Document, at| table::together(doc, at, nova)}</div></div> }
         </div>

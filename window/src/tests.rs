@@ -2994,7 +2994,7 @@ fn names_have_their_room_where_there_is_room() {
     let (pill, key) = (s.all(".act.pill")[0], s.all(".act.pill kbd")[0]);
     let words = s.window.ui.children(pill)[0];
     let ([x, ..], [kx, _, kw, _], [wx, ..]) = (s.rect(pill), s.rect(key), s.rect(words));
-    assert_eq!((kx - x, wx - kx - kw), (5.0, 9.0), "the number is a key before what it answers");
+    assert_eq!((kx - x, wx - kx - kw), (10.0, 10.0), "the number is a key before what it answers");
     let there: Vec<_> = s.all(".act.pill").into_iter().map(|it| s.rect(it)[3]).collect();
     s.press("#new-tab");
     begin(&mut s, "called Clear out old builds\nask rm -r builds");
@@ -3021,7 +3021,7 @@ fn names_have_their_room_where_there_is_room() {
     let here = s.all(".need-answer");
     let (key, words) = (s.part(here[0], "kbd"), s.part(here[0], ".need-answer-words > span"));
     let ([x, ..], [kx, _, kw, _], [wx, ..]) = (s.rect(here[0]), s.rect(key), s.rect(words));
-    assert_eq!((kx - x, wx - kx - kw), (5.0, 9.0), "its number, too");
+    assert_eq!((kx - x, wx - kx - kw), (10.0, 10.0), "its number, too");
     let here: Vec<_> = here.into_iter().map(|it| s.rect(it)[3]).collect();
     assert_eq!(here, there, "as high as in the session, with what it means in the same line");
 }

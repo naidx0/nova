@@ -760,10 +760,10 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
                 && let Some(set) = it.set.filter(|it| !it.key.is_empty()) =>
         {
             let key = id.item.to_string();
-            _ = ui!(retain doc, node => <div class="made-routine">{|doc: &mut Document, at| control::settings::piece(doc, at, nova, set, &key)}</div>);
+            _ = ui!(retain doc, node => <div class="made-routine talk-card">{|doc: &mut Document, at| control::settings::piece(doc, at, nova, set, &key)}</div>);
         }
         Is::Work(_) if shown.changed.is_some() => {
-            _ = ui!(retain doc, node => <div class="made-routine">{|doc: &mut Document, at| control::itself::piece(doc, at, nova, thing, id.item)}</div>);
+            _ = ui!(retain doc, node => <div class="made-routine talk-card">{|doc: &mut Document, at| control::itself::piece(doc, at, nova, thing, id.item)}</div>);
         }
         Is::Work(it) if shown.messenger && it.did == Some(What::Routine) && it.wrong.is_none() => {
             _ = itself(doc, node, &it)

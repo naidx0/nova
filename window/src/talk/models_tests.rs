@@ -427,8 +427,9 @@ fn a_session_begins_with_its_model_and_nothing_else_to_choose() {
     assert_eq!(s.all(".pane.on .box .model .model-sign").len(), 1);
     // The arrow stands 6 beside the last word.
     let (word, arrow) = (s.one(".pane.on .model .effort"), s.one(".pane.on .model .model-opens"));
+    let ends = s.window.ui.node(word).style().computed.px(stencil_ui::css::Property::PaddingRight, 0.0);
     let (word, arrow) = (s.rect(word), s.rect(arrow));
-    assert!((arrow[0] - (word[0] + word[2] - 14.0) - 6.0).abs() < 0.6, "{word:?} {arrow:?}");
+    assert!((arrow[0] - (word[0] + word[2] - ends) - 6.0).abs() < 0.6, "{word:?} {arrow:?}");
     s.press(".pane.on .box .model");
     s.run(500.0);
     assert_eq!(s.each(".models-provider b"), SIX.map(|it| it.1));

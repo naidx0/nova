@@ -82,6 +82,9 @@
 .answer .md strong code { font-weight: 500; }
 /* What opens is a word of its sentence in the pale blue, with the sign of what it is. No line ends between the two: what stands there is a space that does not break. */
 .answer .md .link-to { color: var(--link); font: inherit; cursor: pointer; }
+.answer .md .link-to.did-line { color: var(--words3); cursor: default; text-decoration: none; }
+.answer .md .link-to.offered { padding: 3px 10px; border-radius: var(--r-pill); background: var(--soft); color: var(--words); }
+.answer .md .link-to.offered:hover { background: var(--soft-on); text-decoration: none; }
 .answer .md .link-to:hover { text-decoration: underline; text-decoration-color: currentColor; }
 .answer .md .link-to.md-loc { display: inline-block; max-width: 100%; }
 .link-sign::after { content: "\a0"; }
@@ -404,6 +407,11 @@
 .prints pre { font: var(--output-type); white-space: pre-wrap; overflow-wrap: anywhere; }
 .prints-of { flex: 1; min-width: 0; line-height: 19px; color: var(--words); }
 .prints-head { display: flex; align-items: flex-start; gap: 4px; }
+/* A long command ends 12 before its time. All times end on one edge and stay there: the first one has the arrow of the head
+   behind it, and one that is over keeps the room of its cross. */
+.prints-head > .prints-of { margin-right: 8px; }
+.prints-one + .prints-one > .prints-head { padding-right: 24px; }
+.prints-head > .prints-note:last-child { margin-right: 22px; }
 .prints-head:not(:last-child) { padding-bottom: 6px; }
 .prints-one > .over-head:not(:last-child) { padding-bottom: 8px; }
 /* The square stands in the first line, whatever its button takes. */
@@ -576,7 +584,8 @@
 @container pane (max-width: 560px) { .goal-now .fades { display: none; } }
 .goal-numbers { color: var(--words2); }
 .talk-does { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.talk-does .talk-runs { min-width: 0; }
+/* A long step beside it gives way first: its own room is not a part of a line that asks how wide it is. */
+.talk-does .talk-runs { min-width: 0; max-width: none; }
 .talk-gone { gap: 10px; color: var(--words3); }
 .talk-stays { flex: none; display: flex; align-items: center; gap: 4px; color: var(--words3); }
 /* The name of the command keeps its room: the time goes first, then all but the way that is left. */
@@ -819,6 +828,7 @@ a.named:hover { background: var(--pressed); }
 .effort + .model-opens { margin-left: -4px; }
 /* The name of the model is never cut. How hard it thinks gives way first. */
 .act.model { flex: 0 1 auto; min-width: 0; }
+.act.bare.model > .effort:has(+ .model-opens) { margin-right: -2px; }
 .model .effort { flex: 0 1 auto; margin-right: -14px; color: var(--words3); }
 .model-name { flex: none; white-space: nowrap; }
 /* Another one is chosen while one works: that one quiet, an arrow, the next one as bright as ever. */
@@ -992,19 +1002,21 @@ a.named:hover { background: var(--pressed); }
 /* An answer in words of its own, that can take two lines. */
 .act.pill { flex-wrap: wrap; align-items: baseline; justify-content: flex-start; column-gap: 8px; height: auto; min-height: 32px; padding: 6px 14px; border-radius: 16px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .two .act.pill, .act.pill.main { text-align: center; }
-.act.pill.on { background: rgb(255 255 255 / 20%); }
-/* A row each, light only under the pointer, when it is typed or ticked: its number as a key before it, what it means under it. */
-.answers:not(.line) { margin-bottom: 8px; }
+/* A row each, on a ground of its own: its number as a key before it, what it means under it. */
+.answers:not(.line) { gap: 4px; margin-bottom: 8px; }
 .answers.line { margin-bottom: 10px; }
 /* In the list of helpers they have numbers, and all of them can be read. */
 .narrow .answers.line { flex-wrap: wrap; }
 .narrow .answers.line .act.pill { flex: none; max-width: 100%; }
-.answers:not(.line) .pill { position: relative; min-height: 32px; column-gap: 10px; align-content: center; padding: 5px 10px 5px 32px; border-radius: 10px; background: transparent; }
-.answers:not(.line) .pill:hover, .answers:not(.line) .pill:focus-visible, .answers:not(.line) .pill.lit-one, .answers:not(.line) .pill.on { background: var(--soft); }
-.answers:not(.line) .pill kbd { position: absolute; left: 5px; top: 7px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key, var(--soft)); color: var(--on-key, var(--on-glass)); font: var(--second); }
+.answers:not(.line) .pill { position: relative; min-height: 36px; column-gap: 10px; align-content: center; padding: 7px 14px 7px 38px; border-radius: 12px; }
+.answers:not(.line) .pill kbd { position: absolute; left: 10px; top: 9px; }
 /* One of several has a box to tick there. */
-.answers .pill[role="checkbox"]::before { content: ""; position: absolute; left: 5px; top: 7px; width: 18px; height: 18px; border-radius: 6px; background: var(--soft-on); }
+.answers .pill[role="checkbox"]::before { content: ""; position: absolute; left: 10px; top: 9px; width: 18px; height: 18px; border-radius: 6px; background: var(--soft-on); }
 .answers .pill[aria-checked="true"]::before { background: var(--send); }
+/* On glass a number stands on a dark key: what is below can be white. */
+.answers { --rests: var(--soft); --over: var(--soft-on); --lit: rgb(255 255 255 / 22%); --key: rgb(0 0 0 / 24%); }
+.messenger .answers { --rests: var(--raised); --over: var(--chosen); --lit: var(--pressed); --key: var(--soft); }
+.talk-on-glass .answers { --rests: var(--soft); --over: var(--soft-on); --lit: rgb(255 255 255 / 22%); --key: rgb(0 0 0 / 24%); }
 .pill .why { font: var(--second); line-height: 20px; color: var(--on-glass); }
 
 /* Nova's own talk is a messenger, below also as it lies on the glass of `reach`. */
@@ -1222,9 +1234,8 @@ a.named:hover { background: var(--pressed); }
 /* A bubble and what lies there as one have one edge, and all else begins where the words in a bubble do, its sign first. */
 .messenger .talk-row:not(.row-answer, .row-mine, .row-said, .row-made, .row-saw, .row-passed, .row-shared) { padding-left: calc(var(--row-side, 28px) + 14px); }
 /* What has a ground of its own is a card: it has the edge, the corners and the room of a bubble, and is as wide as it needs. */
-.made-routine { display: flex; }
-.messenger .talk-row:has(> .made-routine) { padding-left: var(--row-side, 28px); padding-top: 6px; padding-bottom: 0; }
-.messenger .talk-row:has(> .made-routine) + .talk-row:is(.row-answer, .row-work) { padding-top: 8px; }
+.messenger .talk-row:has(> .talk-card) { padding-left: var(--row-side, 28px); padding-top: 6px; padding-bottom: 0; }
+.messenger .talk-row:has(> .talk-card) + .talk-row:is(.row-answer, .row-work) { padding-top: 8px; }
 .over .talk-on-glass .question-in > * { margin: 0; }
 .over .talk-on-glass :is(.question-words, .question-answers) { padding-left: 0; padding-right: 0; }
 :where(:root:not(.clear) .over .talk-on-glass) .box { background: var(--box-small); }
@@ -1233,9 +1244,16 @@ a.named:hover { background: var(--pressed); }
 .messenger .asked .needs { display: none; }
 .messenger .answers.line { gap: 6px; }
 .messenger .line .act.pill { flex-grow: 0; min-width: 0; padding: 0 10px; }
-.messenger .pill { background: var(--soft-on); }
-.messenger .pill.main { background: var(--words); }
-.pill.lit-one { outline: 2px solid var(--words3); outline-offset: -2px; }
+.messenger .question-answers > .pill { background: var(--soft-on); }
+.messenger .question-answers > .pill.main { background: var(--words); }
+/* What it asks and the rows under it are one block, as wide as the longest of them and never wider than a bubble. */
+.messenger .question:has(.answers:not(.line)) { padding: 0 12px; }
+.talk-on-glass .messenger .question:has(.answers:not(.line)) { padding: 0 16px; }
+.over .talk-on-glass .messenger .question:has(.answers:not(.line)) { padding: 0; }
+.messenger .question:has(.answers:not(.line)) .question-in { justify-self: start; width: max-content; min-width: min(280px, 100%); max-width: var(--most, 78%); }
+.messenger .question:has(.answers:not(.line)) .question-in > * { margin: 0; padding-left: 0; padding-right: 0; }
+.messenger .question:has(.answers:not(.line)) .question-words { justify-items: stretch; }
+.messenger .question:has(.answers:not(.line)) :is(.asked, .output) { max-width: none; }
 .told-copy:focus-visible { outline-offset: -2px; }
 
 /* A diagram over the window. Its words are as large as in the talk times two at the most, however small it is. */

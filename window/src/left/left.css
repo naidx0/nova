@@ -32,6 +32,7 @@
 
 .head.in-default { padding-left: 28px; }
 .head .fades { margin-right: -14px; }
+.head .fades:has(+ .turns-open) { margin-right: -6px; }
 .count { --count-room: 0; flex: none; }
 .count.waits { color: var(--ask); }
 .heads { padding-top: 12px; }

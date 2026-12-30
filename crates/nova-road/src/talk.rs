@@ -172,6 +172,10 @@ fn way(to: &str) -> (String, &'static str) {
     } else if words::is_file(to) {
         let kind = FileKind::of(&words::file_link(to).0).word();
         (format!("<span class=\"goes\" role=\"button\" data-kind=\"{kind}\" data-file=\"{}\">", sign(to)), "</span>")
+    } else if to.starts_with(words::DID) {
+        ("<small>".into(), "</small>")
+    } else if words::offered(to).is_some() {
+        (String::new(), "")
     } else {
         ("<code>".into(), "</code>")
     }
@@ -267,6 +271,16 @@ mod tests {
                 "{html}"
             );
             assert!(!html.contains("codex-file") && !html.contains("artifact_kind"));
+        }
+    }
+
+    #[test]
+    fn what_an_agent_signals_is_a_line_on_the_phone() {
+        let text = "Good.\n\n::browser-complete{title=\"Checked the shop\"}\n\n:codex-followup[Print it]{prompt=\"Print the letter.\"}";
+        for live in [false, true] {
+            let html = read(&words::citations(text, live), live).concat();
+            assert!(html.contains("<small>Checked the shop</small>") && html.contains("Print it"), "{html}");
+            assert!(!html.contains("::") && !html.contains("prompt") && !html.contains("nova:"), "{html}");
         }
     }
 

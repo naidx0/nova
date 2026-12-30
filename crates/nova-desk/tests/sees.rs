@@ -5134,6 +5134,41 @@ fn citation_files_read_quoted_paths_without_confusing_schemes_or_other_fields() 
     }
 }
 
+/// What an agent writes for the app of its maker is what it means here, in the talk and in the line of its session.
+#[test]
+fn what_an_agent_signals_to_its_makers_app_is_never_seen_as_it_is_written() {
+    let next = r#":codex-followup[Print "it" 100%]{prompt="Print d26ac5 (100%) in \"A [4]\", & é."}"#;
+    let comment = r#"::code-comment{title="Never ends" body="It tries `dial` for ever." file="src/net/my dial.ts" start="42" end="48"}"#;
+    for (written, is) in [
+        (r#"::browser-complete{title="Checked the shop in Finder"}"#, "[Checked the shop in Finder](nova:did/page)"),
+        (r#"::git-push{cwd="/work" branch="main"}"#, "[Pushed main](nova:did/change)"),
+        (r#"::git-create-pr{cwd="/w" branch="b" url="https://a.test/1"}"#, "[Opened a pull request](https://a.test/1)"),
+        (comment, "[my dial.ts:42](src/net/my%20dial.ts:42) **Never ends** It tries `dial` for ever."),
+        (r#"::code-comment{body="No." file="javascript:alert(1)"}"#, "No."),
+        (r#"::archive{reason="over"}"#, ""),
+        ("std::fs{a=1}", "std::fs{a=1}"),
+    ] {
+        assert_eq!(words::citations(written, false), is);
+        assert_eq!(words::citations(&format!("Good.\n\n{written}"), true), format!("Good.\n\n{is}"));
+    }
+    let link = words::citations(next, false);
+    let (says, to) = link.strip_prefix('[').unwrap().strip_suffix(')').unwrap().split_once("](").unwrap();
+    assert!(says.starts_with("Print") && !to.contains([' ', '"', '(', ')', '[']), "{link}");
+    assert_eq!(words::offered(to).as_deref(), Some(r#"Print d26ac5 (100%) in "A [4]", & é."#));
+    assert_eq!(words::offered("https://a.test"), None);
+    assert_eq!(words::helpers_by_name(&link, |_| Some(("Nobody".into(), 1))), link, "no name comes into it");
+
+    let mut w = World::new(1);
+    let t = w.thread(0, "Uploads");
+    let over = "::archive{reason=\"over\"}";
+    assert_eq!(nova_model::plain_line("::git-commit{cwd=\"/work\"}\n\nIt is there."), "Committed the changes");
+    assert_eq!(nova_model::plain_line(&format!("{over}\nIt is there.")), "It is there.");
+    let rows = w.rows(t).len();
+    w.all[0].add(t, Body::Words { text: over.into(), done: true });
+    w.rest();
+    assert_eq!(w.rows(t).len(), rows, "nothing is no answer");
+}
+
 /// Five steps read the same talk five times, nearly all of it from the cache. "918k tokens" for twenty seconds was that.
 #[test]
 fn what_an_answer_took_counts_only_what_was_written_and_what_was_new() {

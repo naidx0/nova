@@ -540,7 +540,7 @@ fn says(item: &Item) -> Option<String> {
 /// Words that have not come yet, or never did.
 pub(crate) fn is_blank(item: &Item) -> bool {
     match &item.body {
-        Body::Words { text, .. } => text.trim_start().is_empty(),
+        Body::Words { text, done } => nova_model::signals::is_silent(text, !done),
         // Of a thought there may be marks alone, "**" or a line, and no word that one can read.
         Body::Thought { text, .. } => !text.contains(char::is_alphanumeric),
         _ => false,

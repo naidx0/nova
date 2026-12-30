@@ -51,9 +51,19 @@ textarea:focus-visible, input:focus-visible { outline: 0; }
 .act.main { background: var(--words); color: var(--on-white); }
 .act.main:hover { background: #fff; }
 .act.large { height: 36px; padding: 0 16px; }
-/* The likely answer to a question, at the box and in the Inbox: only lighter than the others, and its number is white. */
-:is(.over-box .pill, .need-answer).main { background: rgb(255 255 255 / 22%); color: var(--words); }
-:is(.over-box .pill, .need-answer).main:hover { background: rgb(255 255 255 / 30%); }
+/* What gives an answer that was put together: lighter than the answers, and no white slab. */
+:is(.over-box .pill, .need-answer).main:not(.one-answer) { background: rgb(255 255 255 / 22%); color: var(--words); }
+:is(.over-box .pill, .need-answer).main:not(.one-answer):hover { background: rgb(255 255 255 / 30%); }
+/* The answers to a question, at a box and in the Inbox. Each has a ground of its own, brighter under the pointer and with the
+   keyboard. The likely one is a little lighter; that light is a piece of its own, so that it can go softly. */
+.one-answer.act { position: relative; background: var(--rests); color: var(--words); transition: opacity var(--changes) var(--lands); }
+.one-answer.act > kbd { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key); color: var(--on-glass); opacity: 1; }
+.one-answer.likely::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--under); opacity: 0.6; pointer-events: none; transition: opacity var(--changes) var(--lands); }
+.one-answer.act:hover, .one-answer.act:focus-visible { background: var(--over); }
+.one-answer.act.lit-one, .one-answer.act.on, .one-answer.act:active { background: var(--lit); }
+/* Words of one's own are the answer: no other one is lit, and all of them step back. They can still be read and pressed. */
+.writes-own .one-answer.likely::after { opacity: 0; }
+.writes-own .one-answer:not(.lit-one, :hover, :focus-visible) { opacity: 0.86; }
 .pill:focus-visible { outline-offset: -2px; }
 .act.bare { padding: 0 10px; border-radius: var(--r-row); background: none; font: var(--interface); color: var(--words2); }
 .act.bare:hover, .act.bare[aria-expanded="true"] { background: var(--under); }
@@ -64,8 +74,6 @@ textarea:focus-visible, input:focus-visible { outline: 0; }
 .act > .fades { margin-right: -12px; }
 .act.bare > .fades { margin-right: -10px; }
 .act kbd, .row kbd { padding: 0; background: none; border: 0; box-shadow: none; font: var(--second); color: inherit; opacity: 0.6; }
-.likely { --key: var(--words); --on-key: var(--on-white); }
-.likely > kbd { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key); color: var(--on-key); opacity: 1; }
 /* It gives way a little under the press, at once. */
 .act:active, .icon:active { transform: scale(0.97); }
 /* The sign that a word opens a menu. */
@@ -78,6 +86,8 @@ textarea:focus-visible, input:focus-visible { outline: 0; }
 .icon.mid { width: 28px; height: 28px; }
 .icon.small { width: 24px; height: 24px; border-radius: var(--r-strip); }
 .icon.small .ico { width: 14px; height: 14px; }
+/* Right before a small arrow a name has only the gap to end in. */
+.fades:is(:has(+ .turns-open), :has(+ .model-opens)) { padding-right: 6px; mask-image: linear-gradient(to right, #000 calc(100% - 6px), transparent); }
 /* What stands over a group. One that folds is a button, and answers the pointer as a line does. */
 .head { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; flex: none; padding: 0 var(--side, 12px); border-radius: var(--r-row); color: var(--words3); font: var(--interface); }
 button.head:hover, button.head.here { background: var(--raised); }
