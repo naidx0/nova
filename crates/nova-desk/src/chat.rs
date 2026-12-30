@@ -1342,7 +1342,8 @@ impl Chat {
         let along = |i: &Item| self.goes_along(i) || starts(i);
         let ends = |i: &Item| is_end(i) || matches!(i.body, Body::Words { .. });
         let back = || (self.from()..self.end()).rev().map_while(|n| self.at(n));
-        let last = back().find(|i| along(i) || ends(i)).filter(|i| !self.nova && along(i))?.n;
+        let mut talk = back().filter(|i| !self.is_at_the_box(i));
+        let last = talk.find(|i| along(i) || ends(i)).filter(|i| !self.nova && along(i))?.n;
         let first = back().skip_while(|i| i.n > last).take_while(|i| along(i)).filter(|i| !is_looking(i)).last()?;
         let over = back().find(|i| is_end(i)).filter(|end| end.run.is_some() && end.run == first.run);
         over.is_none().then_some((first.n, last))
@@ -1380,7 +1381,8 @@ impl Chat {
     /// The last one first.
     fn carried(&self, first: u64) -> Vec<u64> {
         let (mut all, mut run) = (vec![], vec![]);
-        for item in self.before(first).take_while(|i| !self.parts(i)) {
+        // The row of a message that was read behind it parts them as well.
+        for item in self.before(first).take_while(|i| !self.parts(i) && self.read_behind(i.n).next().is_none()) {
             match &item.body {
                 _ if self.hides(item) => {}
                 Body::Thought { .. } => run.push(item.n),
@@ -1616,6 +1618,12 @@ impl Chat {
         other
     }
 
+    /// The messages that came late and have their rows behind `n`.
+    fn read_behind(&self, n: u64) -> impl Iterator<Item = &Item> {
+        let all = self.late.iter().filter(move |it| it.0 == n).filter_map(|it| self.at(it.1));
+        all.filter(|it| !self.is_at_the_box(it))
+    }
+
     /// Makes the slots from place `first` to `last` again and notes the smallest stretch that differs. `dirty` are the
     /// places whose item is another one now, `fresh` the messages typed here that are.
     fn refresh(&mut self, mut first: u64, mut last: u64, dirty: &[u64], fresh: &[ItemId]) {
@@ -1732,10 +1740,10 @@ impl Chat {
             }
         };
         let come = |new: &mut Vec<Slot>, behind: u64| {
-            let all = self.late.iter().filter(|it| it.0 == behind).filter_map(|it| self.at(it.1));
-            let all = all.filter(|it| !self.is_at_the_box(it));
             let before = new.len();
-            new.extend((END + 4..).zip(all).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))));
+            new.extend(
+                (END + 4..).zip(self.read_behind(behind)).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))),
+            );
             new.len() > before
         };
         let mut n = first.max(self.from());
@@ -2047,7 +2055,8 @@ impl Chat {
         let passes = |slot: &Slot| {
             its(slot).is_some_and(|i| matches!(i.body, Body::Words { .. }) || self.is_step(i) || has_picture(i))
         };
-        let helped = |slot: &Slot| matches!(self.at(slot.n).map(|i| &i.body), Some(Body::Call(call)) if slot.id.part == Part::Item && call.tool == Tool::Agent);
+        // A message that was read behind a helper stands at the same place, and is none.
+        let helped = |slot: &Slot| its(slot).is_some_and(|i| tool_of(i) == Some(&Tool::Agent));
         if self.nova {
             return rests;
         }
@@ -3116,6 +3125,44 @@ mod tests {
         chat.take([look(1)].into_iter().chain((2..).zip(steps).map(|(n, tool)| step(n, tool))).collect());
         chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest).expect("the line of the steps"));
         stands_once(&mut chat, vec![look(7), thought(8), item(9, 1, Some(1), put_to_work(9)), thought(10)]);
+    }
+
+    #[test]
+    fn a_thought_behind_a_message_that_was_read_in_the_work_belongs_to_the_work_that_goes_on() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let words = |n, rev, text: &str| item(n, rev, Some(1), Body::Words { text: text.into(), done: true });
+        let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
+        // It was read behind the command, so its row parts that from the thought.
+        let read = Item { stands: Some(3), ..item(2, 1, None, said(Sent::Taken)) };
+        let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Failed));
+        chat.take(vec![words(1, 1, "I look."), read, step(3, Tool::Run), item(4, 1, Some(1), thought)]);
+        chat.take(vec![words(5, 1, "Now you."), step(6, Tool::Agent), step(7, Tool::Read)]);
+        stands_once(&mut chat, vec![words(1, 2, "I look at it.")]);
+    }
+
+    #[test]
+    fn a_message_that_was_read_behind_a_helper_is_no_helper() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let read = Item { stands: Some(2), ..item(1, 1, None, said(Sent::Taken)) };
+        let words = Body::Words { text: "It is there.".into(), done: true };
+        chat.take(vec![read, item(2, 1, Some(1), call(Tool::Agent, CallState::Done)), item(3, 1, Some(1), words)]);
+        let shows: Vec<_> = chat.slots.iter().map(|s| (s.id.item, s.id.part)).collect();
+        assert_eq!(shows, [2, 1, 3].map(|n| (ItemId(id(n)), Part::Item)));
+    }
+
+    #[test]
+    fn a_message_at_the_box_leaves_the_work_before_an_open_question_as_it_is() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let steps = [Tool::Read, Tool::Write, Tool::Run].map(|tool| call(tool, CallState::Done));
+        let all = steps.into_iter().chain([asks()]);
+        chat.take((1..).zip(all).map(|(n, body)| item(n, 1, Some(1), body)).collect());
+        let shows = |it: &Chat| (it.run, it.slots.iter().map(|s| (s.id, s.inside)).collect::<Vec<_>>());
+        let before = shows(&chat);
+        assert_eq!(before.0, Some((1, 3)));
+        for (rev, sent) in [(1, Sent::Waiting), (2, Sent::TakenBack)] {
+            chat.take(vec![item(5, rev, None, said(sent.clone()))]);
+            assert_eq!(shows(&chat), before, "{sent:?}");
+        }
     }
 
     #[test]
