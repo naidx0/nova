@@ -189,8 +189,8 @@ impl Rate {
             ui.take_state::<Rests>(root);
         }
         if self.plays {
-            // Also where too few pictures come: there it helps most.
-            ui.set_state(root, May(!self.saves && !self.far && !self.hidden && !flows(ui)));
+            // Also where too few pictures come, and while the system saves power: there it helps most.
+            ui.set_state(root, May(!self.far && !self.hidden && !flows(ui)));
         }
         if self.screen > 0.0 {
             ui.set_state(root, Apart(nth(self.screen) * 1000.0 / self.screen));
