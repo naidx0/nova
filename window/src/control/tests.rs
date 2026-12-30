@@ -2011,7 +2011,8 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
         s.press("#program-1 [data-does=\"does\"]");
         s.run(300.0);
         let menu = s.each(".pop:not(.closing) .mi");
-        assert_eq!((&menu[..2], menu.len(), &*menu[6]), (&begins.map(str::to_owned)[..], 7, "Something else"));
+        assert_eq!((&menu[..2], menu.len()), (&begins.map(str::to_owned)[..], 8));
+        assert_eq!(menu[6..], ["Something else", "The maker's own program"]);
         let plan = s.all(".pop:not(.closing) .mi")[plan];
         s.press_with(plan, PointerButton::Primary);
         let types = format!("echo login {}", models.last().unwrap().split('/').next().unwrap());
