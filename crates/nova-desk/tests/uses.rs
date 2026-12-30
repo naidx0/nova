@@ -34,6 +34,7 @@ fn two() -> (World, ThingId, ThingId) {
     let mut w = World::new(1);
     let (a, b) = (w.thread(0, "Till"), w.thread(0, "Shop"));
     later(&mut w, 2 * MINUTE);
+    later(&mut w, 2 * MINUTE);
     (w, a, b)
 }
 
@@ -60,7 +61,7 @@ fn what_was_read_is_told_as_so_long_ago_and_at_most_once_a_minute() {
     assert_eq!(told(&w, since).len(), 0, "not again so soon");
     later(&mut w, 2 * MINUTE);
     assert_eq!(told(&w, since).len(), 1);
-    assert_eq!(ago(&w, since, a), Some(50_000));
+    assert_eq!(ago(&w, since, a), Some(2 * MINUTE));
     // Nobody does anything, so there is nothing to say and nothing to wake up for.
     let since = w.app.ups.len();
     later(&mut w, 60 * MINUTE);
@@ -94,7 +95,7 @@ fn a_press_typing_and_scrolling_are_use() {
         later(&mut w, 60 * MINUTE);
         let since = w.app.ups.len();
         act(&mut w.app.desk, b);
-        later(&mut w, MINUTE);
+        w.rest();
         assert_eq!((ago(&w, since, b), ago(&w, since, a)), (Some(0), None));
     }
 }

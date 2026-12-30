@@ -6,7 +6,7 @@ use nova_model::{Ms, ThingId, Up, Uses, drafts::LONG};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const PIECE: &str = "uses";
-/// No computer is told more often.
+/// No computer is told more often that something was used.
 const MINUTE: Ms = 60_000;
 /// Longer than anybody can wish that Nova waits.
 const LONGEST: Ms = 8 * 24 * 60 * MINUTE;
@@ -80,26 +80,23 @@ impl Desk {
         all
     }
 
-    /// When there is something to tell. Call `take` then.
-    pub(crate) fn uses_due(&self) -> Option<Ms> {
-        let waits = !self.used.new.is_empty() || self.words_only_here() != self.used.only_here;
-        waits.then(|| self.used.told.map_or(self.now, |at| at + MINUTE))
-    }
-
+    /// With what happens anyway, and no window wakes up for it: what is not told yet is a minute at most, and that much too
+    /// early is nothing in hours. Where words lie that only this window has is told at once, as nothing may go there.
     /// `leaves`: the window goes, so there is no later.
     pub(crate) fn tell_uses(&mut self, leaves: bool) {
         if self.used.told.is_some_and(|at| at > self.now) {
             self.used.goes_back(self.now);
         }
         self.sight_moves();
-        let Some(due) = self.uses_due() else { return };
-        if due > self.now && !leaves {
+        let only_here = self.words_only_here();
+        let other = only_here != self.used.only_here;
+        let soon = !leaves && self.used.told.is_some_and(|at| at + MINUTE > self.now);
+        if !other && (soon || self.used.new.is_empty()) {
             return;
         }
         self.used.told = Some(self.now);
+        self.used.only_here = only_here;
         let new = std::mem::take(&mut self.used.new);
-        let only_here = self.words_only_here();
-        let other = std::mem::replace(&mut self.used.only_here, only_here.clone()) != only_here;
         for h in 0..self.hosts.len() {
             if other || new.iter().any(|it| self.host_of(it.0) == Some(h)) {
                 self.tell_uses_to(h, &new);
