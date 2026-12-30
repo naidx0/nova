@@ -174,8 +174,8 @@ async fn the_row_of_a_session_tells_a_guest_from_now_on_nothing_of_before() {
     ada.until("the name", |s| rows(s, thing).last().is_some_and(|t| t.name == "Birds")).await;
     let hold = "@agent\nsay for all\nhold\nsay all of it";
     let own = Some(Pick { agent: "pretend".into(), model: None, effort: None });
-    let act = Act::Say { thing, item: ItemId::new(), text: hold.into(), files: vec![], pick: own, how: How::Next };
-    owner.does(act).await;
+    let (item, files, chosen) = (ItemId::new(), vec![], vec![]);
+    owner.does(Act::Say { thing, item, text: hold.into(), files, pick: own, how: How::Next, chosen }).await;
     ada.until_said("for all").await;
     let works = rows(&ada, thing).pop().unwrap();
     assert!(works.busy() && works.times.last.last().is_some_and(|it| it.until.is_none()), "{works:?}");
