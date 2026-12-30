@@ -38,70 +38,171 @@ fn evening() -> crate::files::Seen {
     crate::files::Seen::read(&path, WIDE).unwrap()
 }
 
+/// The three kinds: what one writes in, what opens, and where one reads for minutes.
+const KINDS: [(&str, &str); 3] = [("clear", "glass clear"), ("frost", "glass"), ("deep", "glass deep")];
+
+/// How light a grey is to the eye, from 0 to 100 (CIE L*).
+fn lightness(it: stencil_ui::color::Rgb8) -> f64 {
+    let lit = |c: u8| {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let [r, g, b] = it.0.map(lit);
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if y <= 0.008856 { 903.3 * y } else { 116.0 * y.cbrt() - 16.0 }
+}
+
+/// A sheet of this kind over a ground, with three rows: one at rest, one under the pointer, one that the keyboard chose.
+fn sheet_of(s: &mut Screen, kind: &str) -> (NodeId, [NodeId; 3]) {
+    let doc = &mut s.window.ui;
+    let [behind, menu] = [(); 2].map(|_| doc.create(stencil_ui::Tag::Div));
+    let rows = [(); 3].map(|_| doc.create(stencil_ui::Tag::Div));
+    kind.split(' ').for_each(|it| doc.add_class(menu, it));
+    doc.set_style(menu, "position: absolute; inset: 40px;");
+    doc.append(doc.body(), behind);
+    doc.append(behind, menu);
+    for row in rows {
+        doc.add_class(row, "row");
+        doc.set_style(row, "width: auto; margin: 80px 40px 0; color: var(--idle)");
+        doc.append(menu, row);
+    }
+    doc.add_class(rows[2], "on");
+    (behind, rows)
+}
+
+/// "The hover part is a little bit iffy": 4 of 100 white were not seen over white, and hardly over black. The row under the
+/// pointer is a fixed step lighter than the one beside it whatever lies behind, and the one the keyboard chose one step more.
 #[test]
-#[cfg(target_os = "macos")]
+fn the_row_under_the_pointer_is_a_step_lighter_and_the_chosen_one_a_step_more() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    let evening = "linear-gradient(to bottom, #2454d6, #ff8a4c 60%, #d64080)";
+    let (mut wrong, mut said) = (vec![], String::new());
+    for (kind, class) in KINDS {
+        let (behind, rows) = sheet_of(&mut s, class);
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            for (over, paper) in [("black", "black"), ("white", "white"), ("evening", evening)] {
+                doc_background(&mut s, behind, paper);
+                s.over(rows[1]);
+                s.run(200.0);
+                let image = s.image();
+                // Beside each row, in the same height: so what lies behind is the same.
+                let mut step = |row: NodeId| {
+                    let [x, y, _, h] = s.rect(row);
+                    let at = |x: f32| lightness(image.pixel(x as u32, (y + h / 2.0) as u32).rgb());
+                    (at(x + 60.0) - at(x - 14.0), at(x + 60.0))
+                };
+                let ((rests, _), (points, _), (chosen, _)) = (step(rows[0]), step(rows[1]), step(rows[2]));
+                said.push_str(&format!("{kind}, {look:?}, {over}: {rests:.1}, {points:.1}, {chosen:.1}\n"));
+                if rests.abs() > 0.8 || points < 5.0 || chosen < points + 2.5 {
+                    wrong.push(format!("{kind}, {look:?} over {over}: {rests:.1}, {points:.1}, {chosen:.1}"));
+                }
+            }
+        }
+        s.window.ui.remove(behind);
+    }
+    crate::tests::notes("rows", &said);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The owner of 0.0.10: "Mac shows glass but too much now", "save some of the glass. Doesn't mean get rid of it, just means
+/// improve it." So the box is clear, what opens is frosted, and where one reads for minutes the glass is nearly solid. The
+/// three are the same on both systems.
+#[test]
 fn decided_everything_that_floats_is_glass() {
     let mut s = Screen::new();
     for look in nova_desk::Ground::ALL {
         s.window.nova.act(|d| _ = d.set("frame", look.key()));
         s.run(400.0);
+        let (fill, blur) = glass(&s, s.one(".box"));
+        assert!(fill <= 0.15 && blur, "{look:?}, the box: {fill}, {blur}");
         s.press("button[aria-label^=\"Model\"]");
         s.run(400.0);
-        let (fill, blur) = glass(&s, s.one(".sheet"));
-        assert!(fill <= 0.15 && blur, "{look:?}: {fill}, {blur}");
+        let menu = glass(&s, s.one(".sheet"));
+        assert!((0.4..=0.75).contains(&menu.0) && menu.1, "{look:?}, the models: {menu:?}");
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
         s.types("/");
         s.run(400.0);
-        assert_eq!(glass(&s, s.one(".names")), (fill, blur));
+        assert_eq!(glass(&s, s.one(".names")), menu, "{look:?}");
         s.key(Key::Escape, Modifiers::default());
         s.does(InputEvent::Command(EditCommand::DeleteBackward));
+        s.run(400.0);
+        s.press("#settings");
+        s.run(400.0);
+        let (fill, blur) = glass(&s, s.one(".sheet"));
+        assert!((0.8..0.97).contains(&fill) && blur, "{look:?}, the settings: {fill}, {blur}");
+        s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
     }
 }
 
+/// "What lies behind is a colour and never a shape": lines as those of a talk behind each kind.
 #[test]
-#[cfg(target_os = "macos")]
-fn clear_glass_keeps_dark_colours_and_quiet_words_over_white() {
+fn behind_what_opens_a_line_of_words_is_no_shape() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
-    let doc = &mut s.window.ui;
-    let [behind, menu, row] = [(); 3].map(|_| doc.create(stencil_ui::Tag::Div));
-    doc.add_class(menu, "glass");
-    doc.add_class(row, "row");
-    doc.add_class(row, "on");
-    doc.set_style(menu, "position: absolute; inset: 40px;");
-    doc.set_style(row, "margin-top: 80px; color: var(--idle)");
-    doc.append(doc.body(), behind);
-    doc.append(behind, menu);
-    doc.append(menu, row);
+    for (kind, class) in &KINDS[1..] {
+        let (behind, rows) = sheet_of(&mut s, class);
+        rows.iter().for_each(|it| s.window.ui.set_style(*it, "display: none"));
+        // White lines of 11 on black, each 22 high.
+        doc_background(
+            &mut s,
+            behind,
+            "repeating-linear-gradient(to bottom, #fff 0px, #fff 11px, #000 11px, #000 22px)",
+        );
+        let image = s.image();
+        let all: Vec<_> = (250..450).map(|y| image.pixel(450, y).0[0]).collect();
+        let (low, high) = (all.iter().min().unwrap(), all.iter().max().unwrap());
+        assert!(high - low <= 2, "{kind}: the lines stand from {low} to {high}");
+        // And a colour is one.
+        doc_background(&mut s, behind, "rgb(36 84 214)");
+        let [r, _, b, _] = s.image().pixel(450, 350).0;
+        let least = if *kind == "deep" { 3 } else { 12 };
+        assert!(b >= r + least, "{kind}: blue comes through as {r} and {b}");
+        s.window.ui.remove(behind);
+    }
+}
+
+/// The quietest words of each kind over a white page: at rest, under the pointer and on the row that was chosen. And what is
+/// dark blue behind the clear one stays that.
+#[test]
+fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
     let mut wrong = vec![];
     let mut ratios = String::new();
-    for look in nova_desk::Ground::ALL {
-        s.window.nova.act(|d| _ = d.set("frame", look.key()));
-        for paper in ["#101030", "white"] {
-            doc_background(&mut s, behind, paper);
-            let (x, y) = s.middle(row);
+    for (kind, class) in KINDS {
+        let (behind, rows) = sheet_of(&mut s, class);
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            doc_background(&mut s, behind, "white");
+            s.over(rows[1]);
+            s.run(200.0);
             let image = s.image();
-            let plain = image.pixel(x as u32, y as u32 + 80).rgb();
-            let picked = image.pixel(x as u32, y as u32).rgb();
-            let ink = s.window.ui.node(row).style().computed.color(Property::Color).to_rgba8().rgb();
-            if paper == "white" {
-                ratios.push_str(&format!(
-                    "{look:?} plain {:.3}, selected {:.3}\n",
-                    ink.contrast(plain),
-                    ink.contrast(picked)
-                ));
-                if ink.contrast(picked) < 4.5 || ink.contrast(plain) < 4.5 {
-                    wrong.push(format!("{look:?} {ink:?} on {plain:?}, {picked:?}: {}", ink.contrast(picked)));
+            for (state, row) in ["rests", "under the pointer", "chosen"].into_iter().zip(rows) {
+                let [x, y, _, h] = s.rect(row);
+                let paper = image.pixel((x + 60.0) as u32, (y + h / 2.0) as u32).rgb();
+                let ink = s.window.ui.node(row).style().computed.color(Property::Color).to_rgba8().rgb();
+                let is = ink.contrast(paper);
+                ratios.push_str(&format!("{kind}, {look:?}, {state}: {is:.2} on {paper:?}\n"));
+                if is < 4.5 {
+                    wrong.push(format!("{kind}, {look:?}, {state}: {ink:?} on {paper:?} has {is:.2}"));
                 }
-            } else if plain.0[2].saturating_sub(plain.0[0]) < 24 {
-                wrong.push(format!("{look:?} dark blue became {plain:?}"));
+            }
+            if kind == "clear" {
+                doc_background(&mut s, behind, "#101030");
+                let plain = s.image().pixel(450, 350).0;
+                if plain[2].saturating_sub(plain[0]) < 24 {
+                    wrong.push(format!("{look:?}: dark blue became {plain:?}"));
+                }
             }
         }
+        s.window.ui.remove(behind);
     }
     crate::tests::notes("quiet", &ratios);
-    assert!(wrong.is_empty(), "{wrong:?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 const RECEIPT: &str = "The second press now returns the first receipt.\\n\\n```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    if !seen.insert(order.id) { return Ok(Paid::Before); }\\n    charge(order)\\n}\\n```\\n\\n";
@@ -128,15 +229,8 @@ fn solid_box_pictures() {
                 }
                 s.over_nothing();
                 s.run(500.0);
-                let root = s.window.ui.root();
-                let clear = cfg!(target_os = "macos");
-                for (mode, enabled) in [("solid", clear), ("fallback", false)] {
-                    s.window.ui.toggle_class(root, "clear", enabled);
-                    s.run(400.0);
-                    assert_eq!(glass(&s, s.all(".box")[0]), (full, false), "{look:?}");
-                    s.still(&format!("{mode}-{look:?}-{width}-{scene}"));
-                }
-                s.window.ui.toggle_class(root, "clear", clear);
+                assert_eq!(glass(&s, s.all(".box")[0]), (full, false), "{look:?}");
+                s.still(&format!("solid-{look:?}-{width}-{scene}"));
             }
         }
     }
@@ -222,42 +316,47 @@ fn clear_glass_pictures() {
     }
 }
 
-/// Equal 32-point changes, one lighter and one darker, in the same sheet.
+/// Equal 32-point changes, one lighter and one darker, in the same sheet. The clear one shows both as well as each other, and
+/// through the others there is not a third as much of them.
 #[test]
-#[cfg(target_os = "macos")]
-fn clear_glass_preserves_as_much_detail_over_white_as_over_dark() {
+fn each_kind_shows_as_much_over_white_as_over_dark() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
-    let doc = &mut s.window.ui;
-    let [behind, menu] = [(); 2].map(|_| doc.create(stencil_ui::Tag::Div));
-    doc.set_style(
-        behind,
-        "position: fixed; inset: 0; z-index: 99; background: linear-gradient(to right, #101010 50%, white 50%)",
-    );
-    doc.append(doc.body(), behind);
-    for (x, ink) in [(200, "#303030"), (660, "#dfdfdf")] {
-        let mark = doc.create(stencil_ui::Tag::Div);
-        doc.set_style(
-            mark,
-            format!("position: absolute; top: 0; bottom: 0; left: {x}px; width: 40px; background: {ink}"),
-        );
-        doc.append(behind, mark);
+    let mut said = String::new();
+    let mut wrong = vec![];
+    for (kind, class) in KINDS {
+        let (behind, rows) = sheet_of(&mut s, class);
+        rows.iter().for_each(|it| s.window.ui.set_style(*it, "display: none"));
+        doc_background(&mut s, behind, "linear-gradient(to right, #101010 50%, white 50%)");
+        let doc = &mut s.window.ui;
+        let menu = doc.parent(rows[0]).unwrap();
+        for (x, ink) in [(200, "#303030"), (660, "#dfdfdf")] {
+            let mark = doc.create(stencil_ui::Tag::Div);
+            doc.set_style(
+                mark,
+                format!("position: absolute; top: 0; bottom: 0; left: {x}px; width: 40px; background: {ink}"),
+            );
+            doc.insert_before(behind, mark, Some(menu));
+        }
+        s.run(500.0);
+        let image = s.image();
+        let [dark, light_line, white, dark_line] = [120, 220, 780, 680].map(|x| image.pixel(x, 350).0[0]);
+        let (a, b) = (light_line.saturating_sub(dark), white.saturating_sub(dark_line));
+        said.push_str(&format!("{kind}: {dark} to {light_line}, {white} to {dark_line}\n"));
+        let right = if kind == "clear" { a >= 16 && b >= 16 } else { a <= 5 && b <= 5 };
+        if !right || a.abs_diff(b) > 6 {
+            wrong.push(format!("{kind}: {dark} to {light_line}, {white} to {dark_line}"));
+        }
+        s.window.ui.remove(behind);
     }
-    doc.set_style(menu, "position: absolute; inset: 40px;");
-    doc.add_class(menu, "glass");
-    doc.append(behind, menu);
-    s.run(500.0);
-    let image = s.image();
-    let [dark, light_line, white, dark_line] = [120, 220, 780, 680].map(|x| image.pixel(x, 350).0[0]);
-    let a = light_line.saturating_sub(dark);
-    let b = white.saturating_sub(dark_line);
-    crate::tests::notes("detail", &format!("{dark} to {light_line}, {white} to {dark_line}"));
-    assert!(a >= 16 && b >= 16 && a.abs_diff(b) <= 6, "{dark} to {light_line}, {white} to {dark_line}");
+    crate::tests::notes("detail", &said);
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-fn clear_glass_respects_reduced_transparency() {
+fn each_kind_is_solid_for_who_wants_less_transparency() {
+    // On Windows a plain ground is a hair less than whole: `letters`.
+    let full = if cfg!(windows) { 0.997 } else { 1.0 };
     let mut s = Screen::new();
     s.window.ui.set_reduced_transparency(true);
     s.types("/");
@@ -265,43 +364,50 @@ fn clear_glass_respects_reduced_transparency() {
     for look in nova_desk::Ground::ALL {
         s.window.nova.act(|d| _ = d.set("frame", look.key()));
         s.run(400.0);
-        assert_eq!(glass(&s, s.one(".names")), (1.0, false), "{look:?}");
-        assert_eq!(glass(&s, s.all(".box")[0]), (1.0, false), "{look:?}");
+        for what in [".names", ".box"] {
+            let (fill, blur) = glass(&s, s.all(what)[0]);
+            assert!(fill >= full && !blur, "{look:?}, {what}: {fill}, {blur}");
+        }
+        for (kind, class) in KINDS {
+            let (behind, rows) = sheet_of(&mut s, class);
+            s.run(32.0);
+            let (fill, blur) = glass(&s, s.window.ui.parent(rows[0]).unwrap());
+            assert!(fill >= full && !blur, "{look:?}, {kind}: {fill}, {blur}");
+            s.window.ui.remove(behind);
+        }
     }
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-fn clear_glass_keeps_the_hue_at_a_picture_edge() {
+fn each_kind_keeps_the_hue_at_a_picture_edge() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
-    let doc = &mut s.window.ui;
-    let [behind, menu] = [(); 2].map(|_| doc.create(stencil_ui::Tag::Div));
-    doc.append(doc.body(), behind);
-    doc.set_style(menu, "position: absolute; inset: 40px;");
-    doc.add_class(menu, "glass");
-    doc.append(behind, menu);
-    for [r, g, b] in [[124, 58, 200], [214, 64, 128], [22, 160, 140]] {
-        doc_background(&mut s, behind, &format!("linear-gradient(to right, rgb({r} {g} {b}) 50%, #111 50%)"));
-        let image = s.image();
-        let at = |x| image.pixel(x, 350).rgb().0.map(i32::from);
-        let (left, right) = (at(180), at(720));
-        let hue = |[r, g, b]: [i32; 3]| (r - g, b - g);
-        let (u, v) = hue([r, g, b]);
-        for x in 180..=720 {
-            let rgb = at(x);
-            for c in 0..3 {
+    for (kind, class) in KINDS {
+        let (behind, rows) = sheet_of(&mut s, class);
+        rows.iter().for_each(|it| s.window.ui.set_style(*it, "display: none"));
+        for [r, g, b] in [[124, 58, 200], [214, 64, 128], [22, 160, 140]] {
+            doc_background(&mut s, behind, &format!("linear-gradient(to right, rgb({r} {g} {b}) 50%, #111 50%)"));
+            let image = s.image();
+            let at = |x| image.pixel(x, 350).rgb().0.map(i32::from);
+            let (left, right) = (at(180), at(720));
+            let hue = |[r, g, b]: [i32; 3]| (r - g, b - g);
+            let (u, v) = hue([r, g, b]);
+            for x in 180..=720 {
+                let rgb = at(x);
+                for c in 0..3 {
+                    assert!(
+                        (left[c].min(right[c]) - 6..=left[c].max(right[c]) + 6).contains(&rgb[c]),
+                        "{kind}: {left:?} to {right:?} at {x}: {rgb:?}"
+                    );
+                }
+                let (a, b) = hue(rgb);
                 assert!(
-                    (left[c].min(right[c]) - 6..=left[c].max(right[c]) + 6).contains(&rgb[c]),
-                    "{left:?} to {right:?} at {x}: {rgb:?}"
+                    a * u + b * v >= -3 * (u.abs() + v.abs()) && (a * v - b * u).abs() <= 4 * (u.abs() + v.abs()),
+                    "{kind}: hue at {x}: {rgb:?}"
                 );
             }
-            let (a, b) = hue(rgb);
-            assert!(
-                a * u + b * v >= -3 * (u.abs() + v.abs()) && (a * v - b * u).abs() <= 4 * (u.abs() + v.abs()),
-                "hue at {x}: {rgb:?}"
-            );
         }
+        s.window.ui.remove(behind);
     }
 }
 
@@ -315,9 +421,11 @@ fn doc_background(s: &mut Screen, node: NodeId, paper: &str) {
 #[ignore = "pictures to look at"]
 fn pictures_of_the_kinds_of_glass() {
     let picture = evening();
-    for (look, key) in [("night", "night"), ("ultra-black", "black")] {
+    let looks = [("night", "night"), ("ultra-black", "black")];
+    let sizes = [("wide", 1440.0, 900.0), ("narrow", 860.0, 700.0)];
+    for ((look, key), (size, wide, high)) in looks.into_iter().flat_map(|it| sizes.map(|size| (it, size))) {
         let mut s = Screen::new();
-        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.window.ui.set_viewport(wide, high, 2.0);
         s.window.nova.act(|d| _ = d.set("frame", key));
         s.run(400.0);
         // A turn before it, and this one goes on, with helpers and a command at the end of the line.
@@ -328,7 +436,7 @@ fn pictures_of_the_kinds_of_glass() {
             s.all(".answer").len() > 1 && !s.all(".talk-now").is_empty() && !s.all(".step-now").is_empty()
         });
         s.run(900.0);
-        let shot = |s: &mut Screen, name: &str| s.still(&format!("{look}-{name}"));
+        let shot = |s: &mut Screen, name: &str| s.still(&format!("{look}-{size}-{name}"));
         s.over_nothing();
         shot(&mut s, "end");
         s.wheel(".talk-scroll", -330.0);
