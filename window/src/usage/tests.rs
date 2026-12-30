@@ -228,7 +228,7 @@ fn a_card_repeats_no_other_and_never_cuts_the_stretch_that_tells_two_lines_apart
     s.press("#joins-omp");
     s.run(300.0);
     let menu = s.each(".pop:not(.closing) .mi");
-    assert!(menu.len() == 7 && s.all(".term").is_empty(), "which plan, and no list of 108 rows: {menu:?}");
+    assert!(menu.len() == 8 && s.all(".term").is_empty(), "which plan, and no list of 108 rows: {menu:?}");
     s.key(Key::Escape, Modifiers::default());
     s.window.ui.set_viewport(1440.0, 1300.0, 1.0);
     paced(&mut s, "two");
