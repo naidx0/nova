@@ -1,0 +1,548 @@
+//! What a session leaves running, with real servers in real programs: seen, stopped, started again, and nobody else's.
+#![allow(clippy::unwrap_used)]
+
+use crate::desk;
+
+use desk::*;
+use nova_model::{tools::What, *};
+use std::{
+    net::TcpStream,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+const NOVA: &str = env!("CARGO_BIN_EXE_nova-host");
+
+struct Place {
+    #[cfg_attr(windows, expect(dead_code, reason = "only held here, so that it lives"))]
+    host: Engine,
+    w: Window,
+    space: WorkspaceId,
+    /// Goes last: what still runs writes into it.
+    folder: tempfile::TempDir,
+}
+
+/// A small server with a page, on a port of its own. Its shell stays over it, so it is a child of what was started.
+struct Site(PathBuf);
+
+/// Also when a test fails nothing of it stays. On Windows it ends with the engine.
+impl Drop for Site {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Ok(id) = std::fs::read_to_string(self.0.join("runs")) {
+            // The number can be somebody else's by now.
+            let said =
+                std::process::Command::new("/bin/ps").args(["-o", "command=", "-p", &id]).output().unwrap().stdout;
+            if String::from_utf8_lossy(&said).contains(&*self.0.to_string_lossy()) {
+                let _ = std::process::Command::new("/bin/kill").args(["-9", &id]).status();
+            }
+        }
+    }
+}
+
+impl Site {
+    fn command(&self) -> String {
+        let run = format!("{NOVA} pretend-server {} http", self.0.display());
+        if cfg!(windows) { format!("{run} & rem") } else { format!("{run}; true") }
+    }
+
+    fn port(&self) -> u16 {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(port) = std::fs::read_to_string(self.0.join("port")).ok().and_then(|it| it.parse().ok()) {
+                return port;
+            }
+            assert!(Instant::now() < end, "it never listened");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn open(&self) -> bool {
+        TcpStream::connect(("127.0.0.1", self.port())).is_ok()
+    }
+
+    fn starts(&self) -> usize {
+        std::fs::read_to_string(self.0.join("log"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|it| it.starts_with("start"))
+            .count()
+    }
+}
+
+impl Place {
+    async fn new() -> Self {
+        Self::at(tempfile::tempdir().unwrap()).await
+    }
+
+    async fn at(folder: tempfile::TempDir) -> Self {
+        Self::by(folder, Engine::start).await
+    }
+
+    async fn by(folder: tempfile::TempDir, starts: fn(&std::path::Path) -> Engine) -> Self {
+        let host = starts(folder.path());
+        let mut w = Window::open(folder.path());
+        let (space, shop) = (WorkspaceId::new(), folder.path().join("shop"));
+        std::fs::create_dir(&shop).unwrap();
+        w.ok(Act::MakeWorkspace { id: space, name: "shop".into(), folder: Some(shop.display().to_string()) }).await;
+        Self { folder, host, w, space }
+    }
+
+    fn site(&self, name: &str) -> Site {
+        let at = nova_model::files::real(self.folder.path()).unwrap().join(name);
+        std::fs::create_dir(&at).unwrap();
+        std::fs::write(at.join("behave"), "same-port").unwrap();
+        std::fs::write(at.join("page.html"), format!("<html><title>The {name}</title></html>")).unwrap();
+        Site(at)
+    }
+
+    async fn session(&mut self, name: &str) -> ThingId {
+        let (id, kind) = (ThingId::new(), Kind::Thread { pick: Some(pick("fine")) });
+        self.w.ok(Act::Make { id, workspace: self.space, kind, name: Some(name.into()) }).await;
+        self.w.look_at(id).await;
+        id
+    }
+
+    /// Its agent leaves this server behind, and its turn ends.
+    async fn leaves(&mut self, thing: ThingId, site: &Site) {
+        let ends = self.w.ends(thing).len();
+        self.w.say(thing, &format!("serve {}\nsay It runs", site.command())).await;
+        self.w.until("the end", |w| w.ends(thing).len() > ends).await;
+        let port = site.port();
+        self.w.until("the server in the list", |w| on(w, thing) == [port]).await;
+    }
+
+    /// They say something there, and it is answered.
+    #[cfg(unix)]
+    async fn comes(&mut self, thing: ThingId) {
+        let ends = self.w.ends(thing).len();
+        self.w.say(thing, "say Still here").await;
+        self.w.until("it answered", |w| w.ends(thing).len() > ends && !w.busy(thing)).await;
+    }
+
+    async fn settle(&mut self, id: ThingId, settled: bool) {
+        self.w.ok(Act::Settle { id, settled }).await;
+    }
+}
+
+/// The ports that run for a session.
+fn on(w: &Window, thing: ThingId) -> Vec<u16> {
+    w.jobs
+        .iter()
+        .filter(|it| it.thing == thing && it.state == JobState::Runs)
+        .flat_map(|it| it.ports.iter().map(|it| it.port))
+        .collect()
+}
+
+fn stopped_lines(w: &Window, thing: ThingId) -> Vec<String> {
+    let line = |it: &Item| {
+        if let Body::Did(did) = &it.body {
+            (did.what == What::Stopped).then(|| format!("{} {}", did.verb(), did.name))
+        } else {
+            None
+        }
+    };
+    w.all(thing).filter_map(line).collect()
+}
+
+#[tokio::test]
+async fn a_session_that_i_put_away_stops_its_server_and_undo_starts_it_again() {
+    let mut p = Place::new().await;
+    let (till, blog) = (p.site("till"), p.site("blog"));
+    let (one, other) = (p.session("Till").await, p.session("Blog").await);
+    p.leaves(one, &till).await;
+    p.leaves(other, &blog).await;
+    p.w.until("its title", |w| {
+        w.jobs.iter().any(|it| it.thing == one && it.ports[0].page.as_deref() == Some("The till"))
+    })
+    .await;
+    let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().clone();
+    assert_eq!((job.kind, job.state), (JobKind::Server, JobState::Runs));
+    assert!(job.words.contains("pretend-server") && job.folder.ends_with("shop") && job.call.is_some(), "{job:?}");
+
+    let began = Instant::now();
+    p.settle(one, true).await;
+    while till.open() {
+        assert!(began.elapsed() < Duration::from_secs(2), "still there");
+        p.w.wait(20).await;
+    }
+    p.w.until("that it is stopped", |w| {
+        w.jobs.iter().any(|it| it.id == job.id && it.state == JobState::Stopped && it.settled)
+    })
+    .await;
+    p.w.until("the line", |w| stopped_lines(w, one) == [format!("Stopped 1 server: {}", till.port())]).await;
+    assert_eq!(stopped(std::slice::from_ref(&job)), Some(format!("Stopped 1 server: {}", till.port())));
+    #[cfg(unix)]
+    {
+        let all = std::process::Command::new("/bin/ps").args(["-Awwo", "args="]).output().unwrap();
+        assert!(
+            !String::from_utf8_lossy(&all.stdout).contains(&till.0.display().to_string()),
+            "something of it is left"
+        );
+    }
+    assert!(blog.open() && on(&p.w, other) == [blog.port()], "that of the session beside it");
+    assert!(stopped_lines(&p.w, other).is_empty());
+
+    p.settle(one, false).await;
+    p.w.until("it runs again", |w| on(w, one) == [till.port()]).await;
+    assert!(till.open());
+    let again = p.w.jobs.iter().find(|it| it.thing == one).unwrap().clone();
+    assert_eq!((again.id, &again.folder, till.starts()), (job.id, &job.folder, 2));
+    // It belongs to the session, so it goes with it once more, and only once there.
+    assert_eq!(p.w.thing(again.terminal.unwrap()).with, Some(one));
+    p.settle(one, true).await;
+    p.w.until("stopped again", |w| on(w, one).is_empty() && !till.open()).await;
+    assert!(blog.open());
+}
+
+#[tokio::test]
+async fn nothing_stops_before_its_agent_and_its_helpers_are_done() {
+    let mut p = Place::new().await;
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    p.leaves(one, &till).await;
+    // Its own turn.
+    let ends = p.w.ends(one).len();
+    p.w.say(one, "sleep 2500\nsay done").await;
+    p.w.until("its turn", |w| w.busy(one)).await;
+    p.settle(one, true).await;
+    p.w.wait(1_500).await;
+    assert!(till.open() && p.w.ends(one).len() == ends, "in the middle of the work");
+    p.w.until("the end", |w| w.ends(one).len() > ends).await;
+    p.w.until("then it stops", |_| !till.open()).await;
+    p.settle(one, false).await;
+    p.w.until("again", |w| on(w, one) == [till.port()]).await;
+    // A helper's.
+    p.w.say(one, "tool start {\"name\": \"Hand\", \"words\": \"hold\"}").await;
+    p.w.until("a helper", |w| w.things.values().any(|it| it.name == "Hand" && matches!(it.mark, Mark::Working { .. })))
+        .await;
+    p.w.until("its turn is over", |w| w.ends(one).len() > ends + 1).await;
+    p.settle(one, true).await;
+    p.w.wait(1_500).await;
+    assert!(till.open(), "its helper is at work");
+    std::fs::write(p.folder.path().join("go"), "").unwrap();
+    p.w.until("then it stops", |_| !till.open()).await;
+    assert!(p.w.thing(one).settled, "what its helper brought did not bring it back");
+}
+
+#[tokio::test]
+async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_terminal_stays() {
+    let mut p = Place::new().await;
+    let (till, mine) = (p.site("till"), p.site("mine"));
+    let one = p.session("Till").await;
+    let shell = |site: &Site| {
+        if cfg!(windows) {
+            format!("cmd /d /c {}", site.command())
+        } else {
+            format!("/bin/sh -c \"{}\"", site.command())
+        }
+    };
+    let mut made = vec![];
+    for (site, with) in [(&till, Some(one)), (&mine, None)] {
+        let id = ThingId::new();
+        p.w.ok(Act::Make { id, workspace: p.space, kind: Kind::Terminal { shell: Some(shell(site)) }, name: None })
+            .await;
+        p.w.ok(Act::With { id, to: with }).await;
+        let size = terminal::Size { cols: 80, rows: 24 };
+        p.w.send(Up::Terminal { thing: id, up: terminal::TerminalUp::Open { size, front: true, pen: None } });
+        p.w.until("it listens", |_| site.0.join("port").exists()).await;
+        made.push(id);
+    }
+    p.w.until("only that of the session", |w| on(w, one) == [till.port()] && w.jobs.len() == 1).await;
+    let job = p.w.jobs[0].clone();
+    assert_eq!(job.terminal, Some(made[0]));
+    // I stop it by itself, and start it again in the same terminal.
+    p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+    p.w.until("stopped", |w| w.jobs.iter().any(|it| it.state == JobState::Stopped && !it.settled) && !till.open())
+        .await;
+    p.w.ok(Act::Job { thing: one, job: job.id, on: true }).await;
+    p.w.until("runs", |w| on(w, one) == [till.port()]).await;
+    assert_eq!((p.w.jobs[0].id, p.w.jobs[0].terminal), (job.id, Some(made[0])));
+    p.settle(one, true).await;
+    p.w.until("stopped with it", |w| on(w, one).is_empty() && !till.open()).await;
+    assert!(mine.open(), "nobody gave that one to a session");
+    // One that nobody knows.
+    assert_eq!(p.w.no(Act::Job { thing: one, job: JobId::new(), on: false }).await, NoCode::Late);
+}
+
+#[tokio::test]
+async fn an_agent_that_puts_itself_away_says_what_will_stop() {
+    let mut p = Place::new().await;
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    p.leaves(one, &till).await;
+    p.w.say(one, "tool settings {\"what\": \"settle\"}").await;
+    p.w.until("its answer", |w| w.words(one).last().is_some_and(|it| it.contains("1 server"))).await;
+    let said = p.w.words(one).last().unwrap().to_string();
+    assert!(said.contains(&format!("1 server: {}", till.port())) && said.contains("when this turn ends"), "{said}");
+}
+
+/// The engine is killed: the server goes on, and the next engine knows whose it is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_that_outlives_the_engine_is_still_the_sessions() {
+    let mut p = Place::new().await;
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    p.leaves(one, &till).await;
+    let starts = p.w.starts.len();
+    p.host.kill_and_start();
+    p.w.jobs.clear();
+    p.w.until("the engine again", |w| w.starts.len() > starts && on(w, one) == [till.port()]).await;
+    assert_eq!(till.starts(), 1);
+    // Whoever deletes the session does not leave it behind, either.
+    p.w.ok(Act::Delete { id: one }).await;
+    p.w.until("it is gone", |w| w.jobs.is_empty() && !till.open()).await;
+}
+
+/// The engine dies while a server takes its time to end. Undo starts it again all the same.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_that_ends_while_the_engine_dies_is_not_forgotten() {
+    let mut p = Place::new().await;
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    let slow = format!("trap : TERM; {} pretend-server {} http; sleep 0.5", NOVA, till.0.display());
+    p.w.say(one, &format!("serve {slow}\nsay It runs")).await;
+    p.w.until("the server in the list", |w| on(w, one).len() == 1).await;
+    p.settle(one, true).await;
+    p.w.until("the server is gone and its shell is not", |_| !till.open()).await;
+    p.host.kill();
+    // Nothing of it is left when the next engine looks.
+    p.w.wait(900).await;
+    let starts = p.w.starts.len();
+    p.w.jobs.clear();
+    p.host.start_again();
+    p.w.until("the engine again", |w| w.starts.len() > starts).await;
+    p.settle(one, false).await;
+    p.w.until("it runs again", |w| on(w, one) == [till.port()]).await;
+    assert_eq!(till.starts(), 2);
+}
+
+/// The disk is full, or nearly, when a session with a server is put away. Either nothing happens, or the server stops and
+/// undo starts it again.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs a small disk of its own"]
+async fn a_server_that_stops_on_a_full_disk_comes_back_with_undo() {
+    let mut p = Place::at(crate::disk::small()).await;
+    let (till, pad) = (p.site("till"), p.folder.path().join("padding"));
+    let one = p.session("Till").await;
+    p.leaves(one, &till).await;
+    let (mut starts, mut full) = (1, 0);
+    // So much is left, in KB. Without a number it gets full right after they pressed.
+    for left in [Some(0), Some(8), Some(16), Some(32), Some(64), None, None] {
+        if let Some(left) = left {
+            crate::disk::fill(&pad);
+            let all = std::fs::metadata(&pad).unwrap().len();
+            std::fs::File::options().write(true).open(&pad).unwrap().set_len(all - (left << 10)).unwrap();
+        }
+        let put = p.w.act(Act::Settle { id: one, settled: true }).await;
+        if left.is_none() {
+            crate::disk::fill(&pad);
+        }
+        p.w.wait(2_000).await;
+        full += usize::from(put != Outcome::Ok);
+        assert_eq!(till.open(), put != Outcome::Ok, "{left:?}: {put:?}");
+        std::fs::remove_file(&pad).unwrap();
+        if put == Outcome::Ok {
+            p.settle(one, false).await;
+            starts += 1;
+        }
+        p.w.until("it runs", |w| on(w, one) == [till.port()]).await;
+        assert_eq!(till.starts(), starts, "{left:?}");
+    }
+    assert!(full > 0 && starts > 1, "{full} refused, {starts} starts");
+}
+
+/// On a busy computer a server is told to end and is still there when the patience for it is over. It ends a moment later.
+#[tokio::test]
+async fn a_server_that_ends_late_was_stopped_all_the_same() {
+    let mut p = Place::new().await;
+    let holds = p.folder.path().join("slow-end");
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    p.leaves(one, &till).await;
+    // They come back while it is on its way out.
+    std::fs::write(&holds, "").unwrap();
+    p.settle(one, true).await;
+    p.w.until("that it stops", |w| w.jobs.iter().any(|it| it.state == JobState::Stopping)).await;
+    p.w.say(one, "say Still here").await;
+    p.w.until("an answer", |w| w.words(one).contains(&"Still here") && !w.busy(one)).await;
+    std::fs::remove_file(&holds).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while till.starts() < 2 || !till.open() {
+        assert!(Instant::now() < end, "they are back, and it is gone: {:?}", p.w.jobs);
+        p.w.wait(20).await;
+    }
+    p.w.until("the server in the list", |w| on(w, one) == [till.port()]).await;
+    // They stay away, and undo brings it back much later.
+    assert!(stopped_lines(&p.w, one).is_empty(), "for them it never stopped");
+    std::fs::write(&holds, "").unwrap();
+    p.settle(one, true).await;
+    p.w.until("that it stops", |w| w.jobs.iter().any(|it| it.state == JobState::Stopping)).await;
+    p.w.wait(400).await;
+    assert!(stopped_lines(&p.w, one).is_empty(), "it is still there");
+    std::fs::remove_file(&holds).unwrap();
+    p.w.until("that it is stopped", |w| {
+        w.jobs.iter().any(|it| it.state == JobState::Stopped && it.settled) && !till.open()
+    })
+    .await;
+    p.w.until("the line", |w| stopped_lines(w, one) == [format!("Stopped 1 server: {}", till.port())]).await;
+    p.settle(one, false).await;
+    p.w.until("it runs again", |w| on(w, one) == [till.port()]).await;
+    // The press on Stop alone, too.
+    let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().id;
+    std::fs::write(&holds, "").unwrap();
+    p.w.ok(Act::Job { thing: one, job, on: false }).await;
+    p.w.until("that it stops", |w| w.jobs.iter().any(|it| it.state == JobState::Stopping)).await;
+    std::fs::remove_file(&holds).unwrap();
+    p.w.until("that it is stopped", |w| {
+        w.jobs.iter().any(|it| it.id == job && it.state == JobState::Stopped && !it.settled) && !till.open()
+    })
+    .await;
+    assert_eq!(till.starts(), 3);
+}
+
+/// Between putting away and stopping lies a look at everything that runs. Who comes back meanwhile keeps the server.
+#[tokio::test]
+async fn who_comes_back_before_it_stopped_keeps_the_server() {
+    let mut p = Place::new().await;
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    p.leaves(one, &till).await;
+    let (mut kept, mut again) = (0, 0);
+    for n in 0..30 {
+        let (lines, starts) = (stopped_lines(&p.w, one).len(), till.starts());
+        p.settle(one, true).await;
+        p.w.wait(n % 10).await;
+        p.w.say(one, "say Still here").await;
+        p.w.until("it answered", |w| {
+            w.words(one).iter().filter(|it| **it == "Still here").count() == n as usize + 1 && !w.busy(one)
+        })
+        .await;
+        p.w.wait(100).await;
+        if stopped_lines(&p.w, one).len() > lines {
+            // It had stopped before they were back.
+            p.leaves(one, &till).await;
+            continue;
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        while !till.open() {
+            assert!(Instant::now() < end, "round {n}: they are back, and it is gone");
+            p.w.wait(20).await;
+        }
+        let port = till.port();
+        p.w.until("the server in the list", |w| on(w, one) == [port]).await;
+        if till.starts() > starts { again += 1 } else { kept += 1 }
+    }
+    println!("went on {kept} times, started again {again} times");
+    assert!(kept > 0, "it never just went on");
+}
+
+/// The first look comes right after the turn, when a server may not listen yet and is too young to be told.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_that_takes_a_second_to_listen_is_in_the_list() {
+    let mut p = Place::new().await;
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    p.w.say(one, &format!("serve sleep 1; {}\nsay It runs", till.command())).await;
+    p.w.until("the server in the list", |w| on(w, one).len() == 1).await;
+    assert_eq!(on(&p.w, one), [till.port()]);
+}
+
+/// They come back while it stops, and leave again before it has started again. Then it runs when they are there, or the
+/// talk says that it was stopped, and it never runs for a session that is away.
+#[cfg(unix)]
+#[tokio::test]
+async fn who_leaves_again_before_it_started_again_never_loses_it_without_a_word() {
+    async fn rounds(first: u64) {
+        let mut p = Place::new().await;
+        let till = p.site("till");
+        let one = p.session("Till").await;
+        p.w.say(one, &format!("serve trap : TERM; {}; sleep 0.3\nsay It runs", till.command())).await;
+        p.w.until("the server in the list", |w| on(w, one).len() == 1).await;
+        let port = till.port();
+        for n in 0..4 {
+            let (lines, back) = (stopped_lines(&p.w, one).len(), n % 2 == 0);
+            p.settle(one, true).await;
+            p.w.until("it stops", |w| on(w, one).is_empty()).await;
+            p.comes(one).await;
+            p.w.until("it is gone", |w| w.jobs.iter().all(|it| it.state != JobState::Stopping)).await;
+            p.w.wait(first + n * 20).await;
+            p.settle(one, true).await;
+            if back {
+                p.comes(one).await;
+                p.w.wait(600).await;
+                p.w.until("it runs, or it is said", |w| on(w, one) == [port] || stopped_lines(w, one).len() > lines)
+                    .await;
+            } else {
+                p.w.until("it is said", |w| on(w, one).is_empty() && stopped_lines(w, one).len() > lines).await;
+                p.w.wait(300).await;
+                assert_eq!((till.open(), stopped_lines(&p.w, one).len()), (false, lines + 1), "{first} {n}");
+            }
+            p.settle(one, false).await;
+            p.w.until("it runs again", |w| on(w, one) == [port]).await;
+        }
+    }
+    tokio::join!(rounds(0), rounds(5), rounds(10), rounds(15));
+}
+
+/// What runs is needed, however long nobody looked at it.
+#[tokio::test]
+async fn a_terminal_that_an_agent_opened_stays_while_its_server_runs_and_stops_when_the_agent_says_so() {
+    let mut p = Place::new().await;
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    let tool = |name: &str, given: serde_json::Value| format!("tool {name} {given}");
+    let does = async |p: &mut Place, script: String| {
+        let ends = p.w.ends(one).len();
+        p.w.say(one, &script).await;
+        p.w.until("the end", |w| w.ends(one).len() > ends).await;
+        p.w.words(one).last().unwrap().to_string()
+    };
+    does(&mut p, tool("open", serde_json::json!({"what": format!("$ {}", till.command())}))).await;
+    let terminal = p.w.things.values().find(|it| matches!(it.kind, Kind::Terminal { .. })).unwrap().id;
+    let port = till.port();
+    p.w.until("the server in the list", |w| on(w, one) == [port]).await;
+    let pages = (0..30).map(|n| tool("open", serde_json::json!({"what": format!("https://shop.example/{n}")})));
+    does(&mut p, pages.collect::<Vec<_>>().join("\n")).await;
+    assert!(p.w.things.values().any(|it| it.settled) && !p.w.thing(terminal).settled);
+    let page = |it: &&Thing| matches!(it.kind, Kind::Page { .. });
+    let pages: Vec<_> = p.w.things.values().filter(page).map(|it| tools::short(it.id.0)).collect();
+    does(&mut p, tool("settings", serde_json::json!({"what": "settle", "to": "all"}))).await;
+    let open: Vec<_> = p.w.things.values().filter(|it| it.from == Some(one) && !it.settled).map(|it| it.id).collect();
+    assert_eq!(open, [terminal], "all but what runs");
+    assert!(till.open());
+    // The person has it now, and what runs there can be their own.
+    p.w.send(Up::Keeps(vec![terminal]));
+    let to = format!("{}, {}", tools::short(terminal.0), pages[0]);
+    let said = does(&mut p, tool("settings", serde_json::json!({"what": "stop", "to": to}))).await;
+    assert!(said.contains("The person has these") && said.contains(&tools::short(terminal.0)), "{said}");
+    p.w.wait(500).await;
+    assert!(till.open() && on(&p.w, one) == [port], "it goes on");
+    p.w.send(Up::Keeps(vec![]));
+    let said =
+        does(&mut p, tool("settings", serde_json::json!({"what": "stop", "to": tools::short(terminal.0)}))).await;
+    assert!(said.contains(&format!("1 server: {port}")), "{said}");
+    p.w.until("it is stopped", |_| !till.open()).await;
+}
+
+/// Nova ends a program that has had nothing to do for a while. What ended with it is named, and what goes on is not.
+#[tokio::test]
+async fn what_ends_with_a_program_that_rests_is_named() {
+    let mut p = Place::by(tempfile::tempdir().unwrap(), Engine::quick).await;
+    let (till, blog) = (p.site("till"), p.site("blog"));
+    let (one, other) = (p.session("Till").await, p.session("Blog").await);
+    p.leaves(other, &blog).await;
+    p.w.say(one, &format!("holds {}\nsay It runs", till.command())).await;
+    p.w.until("the server in the list", |w| on(w, one) == [till.port()]).await;
+    p.w.until("that it ended", |w| !w.notes(one).is_empty()).await;
+    let notes = p.w.notes(one);
+    assert!(notes.len() == 1 && notes[0].starts_with("Ended with it: "), "{notes:?}");
+    assert!(notes[0].contains("pretend-server") && !till.open(), "{notes:?}");
+    p.w.wait(1_000).await;
+    // On Windows whatever an agent starts goes with its program.
+    assert_eq!((blog.open(), p.w.notes(other).len()), if cfg!(windows) { (false, 1) } else { (true, 0) });
+}

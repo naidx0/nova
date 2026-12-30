@@ -1,0 +1,304 @@
+//! All who help one session, beside its talk: a line for each. A press goes to the talk of that one, which comes over the list
+//! as a talk like any other, and the arrow in its head goes back. Whatever leads to one of them leads here.
+
+use std::collections::HashMap;
+
+use nova_desk::{Helper, Show, View, words};
+use nova_model::{Fares, ThingId};
+use stencil_ui::gfx::Vec2;
+use stencil_ui::{Document, Event, EventKind, ExitTransition, Key, NodeId, Sheet, sheet, ui};
+
+use crate::areas::Area;
+use crate::news::News;
+use crate::nova::Nova;
+use crate::press::{hand, opens, press, soon, taken};
+use crate::start::Icon;
+use crate::talk::{Talk, crew};
+use crate::{glide, marks, rove};
+
+#[cfg(test)]
+mod tests;
+
+pub const SHEET: Sheet = sheet!("helpers.css");
+
+/// Small in the box of one that hears only its session. Whether it was passed on nobody tells us with most programs, so
+/// nothing says later that it was.
+pub const PASSED_ON: &str = "passed on by the main agent";
+
+/// What the person did in the list of one session.
+#[derive(Default)]
+struct State {
+    /// The one that they went to last. The keyboard comes back to its line.
+    last: Option<ThingId>,
+    /// In which order they stood when the pointer came into the list. Nothing changes under it.
+    held: Option<HashMap<ThingId, usize>>,
+}
+
+#[derive(Default)]
+struct Mine(HashMap<ThingId, State>);
+
+fn state(nova: &mut Nova, of: ThingId) -> &mut State {
+    nova.my::<Mine>().0.entry(of).or_default()
+}
+
+fn page_id(of: ThingId) -> String {
+    format!("helpers-{of}")
+}
+
+fn line_id(it: ThingId) -> String {
+    format!("helper-line-{it}")
+}
+
+/// Whether the talk with this node came over a list. The way to its session stands over it then.
+pub fn within(doc: &Document, at: NodeId) -> bool {
+    doc.closest(at, ".helpers").is_some()
+}
+
+/// The list.
+pub fn sees(nova: &mut Nova, of: ThingId) {
+    looks(nova, of, None);
+}
+
+/// The talk of this one, in the place of the list.
+pub fn goes(nova: &mut Nova, of: ThingId, to: ThingId) {
+    state(nova, of).last = Some(to);
+    looks(nova, of, Some(to));
+}
+
+fn looks(nova: &mut Nova, of: ThingId, to: Option<ThingId>) {
+    nova.act_then_type(|d| {
+        d.view_beside(of, View::Helpers(of));
+        d.looks_at_helper(of, to);
+    });
+}
+
+/// A press on somebody who helps, wherever it is: to its talk in the place of the list. With Cmd it gets a tab of its own, and
+/// one that has a tab is gone to there, unless the list is in sight. Whom another session sent stands beside this one.
+pub fn shows(nova: &mut Nova, of: ThingId, to: ThingId) {
+    let d = &nova.desk;
+    let its = d.thing(to).is_some_and(|it| it.from == Some(of));
+    let list = d.tab().is_some_and(|it| it.pane_of(View::Helpers(of)).is_some());
+    // What Nova has in hand are sessions of their own, and one goes there.
+    let nova_has = d.nova() == Some(of);
+    if its && !nova_has && d.in_a_tab().is_none() && (list || !d.has_tab(View::Thing(to))) {
+        goes(nova, of, to);
+    } else {
+        nova.act_then_type(|d| d.look_beside(of, to));
+    }
+}
+
+/// What one told who helps and took back: the box of one has it. What was for several is said to their session.
+pub fn tells_again(nova: &mut Nova, of: ThingId, to: &[ThingId], words: &str) {
+    if let [one] = to {
+        return goes(nova, of, *one);
+    }
+    let all = format!("{words} {}", nova.desk.paper(of).text);
+    nova.act_then_type(|d| {
+        d.typed(of, all.trim_end());
+        d.go(View::Thing(of));
+    });
+}
+
+/// The keyboard goes into the box of the talk that stands there, and in the list to the line where one was last.
+pub fn focus(doc: &mut Document, nova: &Nova, of: ThingId) {
+    let Some(page) = doc.get_element_by_id(&page_id(of)) else { return };
+    let to = match nova.desk.looked_at(of) {
+        Some(_) => crate::press::drawn_in(doc, page, "div.helpers-talk:not(.bye) textarea.field:not([disabled])"),
+        None => {
+            let last = nova.see::<Mine>().0.get(&of).and_then(|it| it.last);
+            let line = last.and_then(|it| doc.get_element_by_id(&line_id(it)));
+            line.or_else(|| crate::press::drawn_in(doc, page, ".helpers-line"))
+        }
+    };
+    doc.focus(to.unwrap_or(page));
+}
+
+/// One step back: from a talk to the list, and from there to the session.
+fn back(nova: &mut Nova, of: ThingId) {
+    if nova.desk.looked_at(of).is_some() {
+        sees(nova, of);
+    } else {
+        nova.act_then_type(|d| d.shut_tool(View::Helpers(of)));
+    }
+}
+
+/// All that one line says.
+#[derive(Clone, PartialEq)]
+struct Line {
+    to: ThingId,
+    it: Helper,
+    word: &'static str,
+    agent: String,
+    model: String,
+}
+
+pub struct Page {
+    of: ThingId,
+    at: NodeId,
+    list: NodeId,
+    talk: Option<(ThingId, Talk)>,
+    /// The how many-th talk this is. One that comes back while it still leaves is another one.
+    visit: usize,
+    /// It came in over the list, which stood there before.
+    slides: bool,
+    /// Which, where it is drawn and how far down.
+    lines: glide::Lines,
+    /// The lines were drawn, and may stand elsewhere.
+    drawn: bool,
+}
+
+/// Something lay over the window when the key went down.
+#[derive(Default)]
+struct Over(bool);
+
+impl Page {
+    pub fn new(doc: &mut Document, host: NodeId, of: ThingId) -> Self {
+        let at = ui!(retain doc, host => <div id={page_id(of)} class="helpers" tabindex="-1" role="region" aria-label={words::HELPERS}></div>);
+        doc.set_state(at, Over::default());
+        doc.on_capture_event(at, EventKind::KeyDown, |doc, ev| {
+            let over = doc.top_layer().is_some();
+            doc.set_state(ev.current, Over(over));
+        });
+        doc.on(at, EventKind::KeyDown, move |doc, ev| {
+            let over = doc.state::<Over>(ev.current).is_some_and(|it| it.0);
+            if ev.key == Some(Key::Escape) && !over && !ev.is_prevented() {
+                taken(ev);
+                hand(doc, move |n| back(n, of));
+            }
+        });
+        Self { of, at, list: NodeId::default(), talk: None, visit: 0, slides: false, lines: vec![], drawn: false }
+    }
+
+    /// True: another talk stands there than before.
+    fn draws(&mut self, doc: &mut Document, nova: &Nova) -> bool {
+        let of = self.of;
+        let mut all: Vec<_> = nova
+            .desk
+            .helpers_in_order(of)
+            .into_iter()
+            .filter_map(|it| {
+                let to = it.thing?;
+                let (agent, model) = nova.desk.agent_and_model(to).unwrap_or_default();
+                Some(Line { to, word: nova.desk.word_of(&it), it, agent, model })
+            })
+            .collect();
+        if let Some(held) = nova.see::<Mine>().0.get(&of).and_then(|it| it.held.as_ref()) {
+            all.sort_by_key(|it| held.get(&it.to).copied().unwrap_or(usize::MAX));
+        }
+        let holds: HashMap<_, _> = all.iter().enumerate().map(|(n, it)| (it.to, n)).collect();
+        let here = nova.desk.looked_at(of).and_then(|here| all.iter().find(|it| it.to == here));
+        let was = self.talk.as_ref().map(|it| it.0);
+        if here.is_some() && was.is_none() {
+            self.slides = self.list != NodeId::default();
+        }
+        self.visit += usize::from(here.is_some_and(|it| was != Some(it.to)));
+        let (mut list, mut talk) = <(NodeId, NodeId)>::default();
+        ui!(retain doc, self.at =>
+            <div class="helpers-in" class:one={here.is_some()}>
+                <div class="helpers-all" inert={here.is_some()}>
+                    <div ref={&mut list} class="helpers-list scrolls soft-end" role="group" aria-label={words::HELPERS}
+                        on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".helpers-line", [&[Key::Up], &[Key::Down]])}
+                        on:pointerenter={move |doc: &mut Document, _: &mut Event| { let holds = holds.clone(); soon(doc, move |n| state(n, of).held = Some(holds)); }}
+                        on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| state(n, of).held = None)}>
+                        if all.is_empty() { <p class="helpers-none">"Nobody helps here yet"</p> }
+                        for one in all.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={one.clone()}>{|doc: &mut Document, at| line(doc, at, of, one)}</div> }
+                    </div>
+                </div>
+                for one in here.into_iter(), key = self.visit {
+                    <div class="helpers-talk" class:slides={self.slides} exit={ExitTransition::class("bye")}>
+                        <div class="helpers-head">
+                            <button class="icon mid helpers-back" title="Back to the list" aria-label="Back to the list" on:click={press(move |n| sees(n, of))}><i:arrow-left/></button>
+                            <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, &one.it)}</span>
+                            <b class="fades">{&one.it.does}</b><span class="helpers-model fades">{&one.model}</span>
+                        </div>
+                        <div ref={&mut talk} class="helpers-its"></div>
+                    </div>
+                }
+            </div>
+        );
+        (self.list, self.drawn) = (list, true);
+        let here = here.map(|it| it.to);
+        if was == here {
+            return false;
+        }
+        self.talk = here.map(|to| (to, Talk::new(doc, talk, to, nova)));
+        true
+    }
+
+    /// Those that changed places go from where they stood.
+    fn moves(&mut self, doc: &mut Document) {
+        let nodes: Vec<_> = doc.query_all_in(self.list, ".helpers-row:not(.bye)").into_iter().flatten().collect();
+        let mut now: glide::Lines = vec![];
+        for it in nodes {
+            doc.rect(it);
+            let y = doc.offset_in(it, self.list).y;
+            let Some(key) = doc.attr(it, "data-of").and_then(|it| it.text()) else { continue };
+            now.push((key.to_string(), it, y));
+        }
+        let was = std::mem::take(&mut self.lines);
+        if !doc.reduced_motion {
+            glide::passes(doc, &was, &now);
+            for (key, node, y) in &now {
+                if let Some((_, _, stood)) = was.iter().find(|it| it.0 == *key).filter(|it| (it.2 - y).abs() > 1.0) {
+                    glide::goes(doc, *node, Vec2::new(0.0, stood - y), glide::SLIDES);
+                }
+            }
+        }
+        self.lines = now;
+    }
+}
+
+/// Who it is, what it runs in, what it does in one word, and for how long.
+fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
+    #[cfg(test)]
+    crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
+    let (to, it) = (one.to, &one.it);
+    let class = match it.stands {
+        _ if one.word == "Needs you" => "calls-you",
+        Some((Fares::Stopped { failed: true }, _)) => "broke",
+        _ => "",
+    };
+    ui!(retain doc, at =>
+        <button id={line_id(to)} class={format!("helpers-line {class}")} title={if it.whole.is_empty() { &it.does } else { &it.whole }}
+            aria-label={marks::listed(&[&it.does, &one.model, one.word])} on:click={opens(move |n| shows(n, of, to))}>
+            <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
+            <span class="helpers-name fades">{&it.does}</span>
+            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span></span>
+            <span class="helpers-word">{one.word}</span>
+            <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
+        </button>
+    )
+}
+
+impl Area for Page {
+    fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
+        let of = self.of;
+        let about = |show: &Show| match show {
+            Show::Thing(it) => *it == of || nova.desk.thing(*it).is_none_or(|it| it.from == Some(of)),
+            Show::Tabs | Show::Computers | Show::Models => true,
+            _ => false,
+        };
+        let new = (news.any(about) || news.own::<Mine>()) && self.draws(doc, nova);
+        if let Some((_, talk)) = &mut self.talk {
+            if new { talk.draw(doc, nova, &News::first()) } else { talk.draw(doc, nova, news) }
+        }
+    }
+
+    fn beat(&mut self, doc: &mut Document, nova: &Nova) -> Option<f64> {
+        self.talk.as_mut().and_then(|it| it.1.beat(doc, nova))
+    }
+
+    fn fit(&mut self, doc: &mut Document, nova: &Nova) {
+        if std::mem::take(&mut self.drawn) && doc.is_attached(self.list) {
+            self.moves(doc);
+        }
+        if let Some((_, talk)) = &mut self.talk {
+            talk.fit(doc, nova);
+        }
+    }
+
+    fn leaves(&mut self, doc: &mut Document, _: &Nova) {
+        let of = self.of;
+        soon(doc, move |n| state(n, of).held = None);
+    }
+}
