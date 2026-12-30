@@ -220,10 +220,14 @@ impl Logs {
         to: &Place,
         all: impl Iterator<Item = Answer<'a>>,
     ) -> Result<()> {
+        let mut all = all.filter(|it| it.tokens.fresh() + it.tokens.cached > 0).peekable();
+        if let Some(it) = all.peek().filter(|it| it.twice) {
+            self.finds_by_talk(agent, it.session)?;
+        }
         let db = self.0.transaction()?;
         // Of the last session that may stand somewhere else too, what is known already.
         let mut there: Option<(String, Vec<Known>)> = None;
-        for it in all.filter(|it| it.tokens.fresh() + it.tokens.cached > 0) {
+        for it in all {
             let name = Uuid::new_v5(&Uuid::NAMESPACE_OID, it.name.as_bytes());
             if it.twice {
                 if there.as_ref().is_none_or(|there| there.0 != it.session) {
@@ -288,9 +292,19 @@ impl Logs {
         Ok(db.commit()?)
     }
 
+    /// Once a session goes on whose answers may stand somewhere else too, they are found by an index. Nobody else has one: it
+    /// makes the file larger by half.
+    fn finds_by_talk(&self, agent: &str, session: &str) -> Result<()> {
+        if self.0.prepare_cached("SELECT id FROM talks WHERE agent = ? AND session = ?")?.exists([agent, session])? {
+            // On a disk without room for it they are found all the same, only not as quickly.
+            _ = self.0.execute_batch("CREATE INDEX IF NOT EXISTS answers_by_talk ON answers(talk, at)");
+        }
+        Ok(())
+    }
+
     fn there(db: &Connection, agent: &str, session: &str) -> Result<Vec<Known>> {
         let mut talks = db.prepare_cached("SELECT id FROM talks WHERE agent = ? AND session = ?")?;
-        // To find those of one session all have to be gone through, and most sessions stand in one file.
+        // Most sessions stand in one file.
         if !talks.exists([agent, session])? {
             return Ok(vec![]);
         }
@@ -393,10 +407,11 @@ impl Logs {
 
     /// Who began later than `since` to be known, and was at work before that. Of one that was not, nothing is missing.
     pub fn begins(&self, since: Ms) -> Result<Vec<Begins>> {
+        // Not as a join: SQLite makes an index of all answers for that, each time anew.
         let mut all = self.0.prepare_cached(
             "SELECT agent, since FROM (SELECT whole.agent, CASE WHEN until >= since THEN min(since, max(looked, first)) ELSE since END AS since
              FROM whole LEFT JOIN told ON told.agent = whole.agent) AS known WHERE since > ? AND EXISTS
-             (SELECT 1 FROM answers JOIN talks ON talks.id = talk WHERE talks.agent = known.agent AND at < known.since)",
+             (SELECT 1 FROM answers WHERE at < known.since AND talk IN (SELECT id FROM talks WHERE talks.agent = known.agent))",
         )?;
         let all = all.query_map([since], |r| Ok(Begins { agent: r.get(0)?, at: r.get(1)? }))?;
         Ok(all.collect::<rusqlite::Result<_>>()?)
