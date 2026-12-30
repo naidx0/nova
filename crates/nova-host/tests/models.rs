@@ -237,6 +237,17 @@ async fn one_short_answer_says_which_agents_models_efforts_and_limits_there_are(
     assert!(!all.contains("(Claude Code)") && all.contains("`find` with \"agents and models\""), "{all}");
 }
 
+/// Its program is here, and Nova does not start it before the person has added it.
+#[tokio::test]
+async fn an_agent_that_the_person_has_not_added_says_so() {
+    let mut agents = listed();
+    agents[6]["waits"] = json!(true);
+    let mut d = Desk::new(&agents).await;
+    let said = d.uses("find", json!({"words": "opencode models"})).await;
+    assert!(said.lines().any(|it| it == "opencode (OpenCode): the person has not added it"), "{said}");
+    assert!(!said.contains("opus"), "{said}");
+}
+
 /// A long list is cut, and who asks for one agent gets all of its models.
 #[tokio::test]
 async fn an_agent_with_a_hundred_models_does_not_fill_the_answer() {
