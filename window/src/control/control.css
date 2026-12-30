@@ -478,9 +478,9 @@
 /* What is remembered, in the Inbox: a page to read. One measure, room does the grouping, and nothing stands between. Under
    it stand what Nova decides and may, at the same edge. */
 .nova-about { max-width: 612px; margin: 0 auto; }
-.nova-about :is(.head, .centre-none, .may, .row-of) { --side: 14px; margin-left: -14px; margin-right: -14px; }
+.nova-about :is(.head, .centre-none, .may, .row-of) { --side: 12px; margin-left: -12px; margin-right: -12px; }
 .nova-about .centre-new { margin: 0 -12px; }
-.nova-about :is(button.row-of, .head) { width: calc(100% + 28px); }
+.nova-about :is(button.row-of, .head) { width: calc(100% + 24px); }
 /* Those are ways and no memory: far from it, and quieter than a sentence. */
 .nova-ways { margin-top: 82px; }
 .nova-ways section + section { margin-top: 20px; }
@@ -491,8 +491,9 @@
 .centre-groups > section:first-child > .knows-top, .centre-list-head.first > .knows-top { padding-top: 26px; }
 .knows-why { margin-top: 6px; font: var(--interface); color: var(--words3); }
 .knows-head { font: var(--hello); letter-spacing: -0.015em; color: var(--words); }
-/* Half of the room between two is of each, so that the plate of the one that the keys are at has air. */
-.knows { margin: 0 -14px; padding: 14px; border-radius: var(--r-row); }
+/* Half of the room between two is of each, so that the plate of the one that the keys are at has air. It has the edges of
+   the field on top. */
+.knows { margin: 0 -12px; padding: 14px 12px; border-radius: var(--r-row); }
 .knows.here { background: var(--raised); }
 .knows-says { display: block; width: 100%; padding: 0; font: var(--knows); color: var(--words); text-align: left; overflow-wrap: anywhere; user-select: text; }
 .knows-field { field-sizing: content; background: none; caret-color: var(--words); resize: none; }
@@ -504,11 +505,6 @@
 .knows-acts { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; margin: -5px -10px -5px 0; }
 .knows .knows-acts { opacity: 0; }
 .knows:hover .knows-acts, .knows:focus-within .knows-acts, .knows.here .knows-acts, .knows.open .knows-acts, .knows-waits .knows-acts, .knows-gone .knows-acts { opacity: 1; }
-/* Beside the measure where there is room for it, so that the line has all of its own. */
-@container pane (min-width: 1010px) {
-  .knows:not(.knows-waits) { position: relative; margin-right: -92px; padding-right: 92px; }
-  .knows:not(.knows-waits) .knows-acts { position: absolute; right: 12px; bottom: 9px; margin: 0; }
-}
 @container pane (max-width: 860px) {
   .nova-about { padding: 0 14px; }
 }
