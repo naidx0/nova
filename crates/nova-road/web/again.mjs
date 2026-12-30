@@ -16,6 +16,8 @@ export class Again {
     #go
     #next
     #tries = 0
+    /** What a try goes on with, the key too. It is let go of at the end. */
+    request
     constructor(time = globalThis) { this.#time = time }
 
     get waiting() { return !!this.#go }
@@ -38,6 +40,7 @@ export class Again {
     end() {
         this.#stops()
         this.#tries = 0
+        this.request = undefined
     }
 
     #stops() {

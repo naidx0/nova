@@ -1164,7 +1164,7 @@ fn every_test_here_runs_on_the_mac_too() {
 }
 
 /// It does so after half a minute at the earliest.
-fn sleeps(w: &World, page: PageId) {
+pub fn sleeps(w: &World, page: PageId) {
     let mut times = 0;
     while !w.heard(page, |n| *n == News::Asleep(true)) {
         assert!(times < 90, "it stays awake; heard {:?}", w.news.borrow());
@@ -1199,34 +1199,6 @@ fn pages_that_an_agent_has_and_does_not_use_sleep_and_are_as_it_left_them() {
     assert!(!w.heard(first, |n| matches!(n, News::Held(Holder::Nobody))), "it is the agent's all the time");
     // It has two at hand, and this is one of them now.
     sleeps(&w, last);
-}
-
-/// The engine refuses much that a page is told while it sleeps, and nobody may miss that something was forgotten.
-#[cfg_attr(windows, test)]
-fn a_page_that_sleeps_does_what_it_is_told() {
-    let (_data, w) = world();
-    w.pages.has_memory(crate::world::roomy);
-    // The last two it has at hand, and those stay awake.
-    let pages: Vec<_> = (0..7).map(|_| w.open("/count")).collect();
-    let [goes, reloads, afresh, later, stops, ..] = pages[..] else { unreachable!() };
-    pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
-    pages[..5].iter().for_each(|page| sleeps(&w, *page));
-    w.clear();
-    w.pages.stop(stops);
-    w.pages.zoom(later, 1.5);
-    w.pages.silence(later, true);
-    w.pages.go(goes, &w.site.at("/count"));
-    w.pages.reload(reloads);
-    w.pages.afresh(afresh);
-    for (page, what) in [(goes, "going"), (reloads, "loading again"), (afresh, "loading afresh")] {
-        w.until(what, || w.heard(page, |n| matches!(n, News::Loaded { ok: true })));
-        assert_eq!(w.does(page, r#"return read("css=#n")"#), "0", "{what}");
-    }
-    w.until("its silence", || w.heard(later, |n| *n == News::Sound { plays: false, silent: true }));
-    for page in [later, stops] {
-        assert!(!w.heard(page, |n| matches!(n, News::Loading)), "it stays as it was");
-        assert_eq!(w.does(page, r#"return read("css=#n")"#), "1");
-    }
 }
 
 #[cfg_attr(windows, test)]
