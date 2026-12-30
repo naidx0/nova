@@ -10,6 +10,7 @@ start of the process:
     seen                  the window stands there; in session 0, its first picture is on the disk
     true                  the first picture that is the same as the one at rest
     cpu                   seconds of all processors, of this program alone, until it was seen
+    called ... read       the engine: called, greeted, met by the thread that draws, asked for the session, answered, read
     whole                 whether the first picture lacks nothing, but for the caret and the computer's own numbers in the footer
     MB                    what it alone holds when the picture is at rest
     first picture         which part of its points differs from the picture at rest, and the box that holds them all
@@ -20,7 +21,7 @@ to show it, and from a key to the picture, for which a window waits for a screen
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
-`--budget`: red when the first one is a tenth slower than the one before it.
+`--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
@@ -31,7 +32,9 @@ from PIL import Image, ImageChops
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control, Window, user
 
-MARKS = ["main", "card", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive"]
+MARKS = ["main", "card", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive", "called", "greeted", "answered", "met", "asked", "read"]
+# From the call for the engine to its words in the picture: they came to the program, and the thread that draws read them.
+WORDS = ["called", "greeted", "met", "asked", "answered", "read"]
 SHOWN = ["main", "boot", "window", "hooks", "frame", "seen", "true", "cpu", "MB"]
 # A tenth slower has to be red each time and not every second time, so the line is where the same program never comes.
 TOO_SLOW = 1.05
@@ -42,6 +45,8 @@ SCREEN = _session.value != 0
 SAME = 0.004
 # And nothing else in a first picture that is whole: a word is ten times as much.
 CARET = 0.0002
+# In so many starts the session in front has its words in the first picture.
+WHOLE = 0.95
 # The frame of the window, which a picture of it can have around what Nova draws.
 EDGE = 10
 
@@ -157,7 +162,8 @@ class Program:
             row["first"] = apart(shots[0][1], last)
             # The computer's own numbers are not known sooner than they were counted, and they push nothing aside.
             meter = next((it["rect"] for it in line("tree #foot-says").get("nodes") or []), None)
-            row["whole"] = float(apart(without(shots[0][1], meter), without(last, meter)) < CARET)
+            # The first shot can be of the second picture already, so when the thread that draws read them counts too.
+            row["whole"] = float(row.get("read", 0) <= row["frame"] and apart(without(shots[0][1], meter), without(last, meter)) < CARET)
             row["MB"] = psutil.Process(win.pid).memory_info().private / 1e6
             # Painted: many colours. Content: what a person writes into is there. The same window: no other came instead.
             colours = len(last.resize((160, 100)).getcolors(20000) or [0] * 20000)
@@ -242,6 +248,11 @@ def table(rows, programs):
         for (kind, name), them in rows.items():
             if kind == "types": continue
             print(f"{kind:20}{name:14}n {len(them):<14}" + "".join(f"{takes([it[key] for it in them if key in it]):9.{2 if key == 'cpu' else 0}f}" for key in SHOWN))
+    print(f"\n{'the words of the session, middle':50}" + "".join(f"{it:>9}" for it in WORDS))
+    for (kind, name), them in rows.items():
+        if kind == "types": continue
+        have = [[it[key] for it in them if key in it] for key in WORDS]
+        print(f"{kind:20}{name:30}" + "".join(f"{middle(it):9.0f}" if it else f"{'-':>9}" for it in have))
     for name in programs:
         if them := rows.get(("types", name)): print(f"a key to its picture {name:12}" + "  ".join(f"{side}: middle {middle(them[side]):.1f}, 19 of 20 within {sorted(them[side])[int(len(them[side]) * .95)]:.1f}, n {len(them[side])}" for side in them if them[side]))
 
@@ -356,6 +367,8 @@ def slower(rows, kinds):
             if ratio > TOO_SLOW: bad.append(f"{kind}: {ratio:.2f} times as long to {what}")
         now, was = (statistics.mean(it["whole"] for it in rows[kind, name]) for name in ("this", "before"))
         print(f"{kind:10} whole  {was:7.0%} before, {now:7.0%} now: starts whose first picture lacks nothing")
+        # Only there is a session in front.
+        if kind == "warm-2000" and now < WHOLE: bad.append(f"{kind}: the first picture lacked something in {1 - now:.0%} of the starts")
     return bad
 
 
@@ -403,6 +416,10 @@ def main():
             # And when the first picture comes as soon as ever, but what it lacks a tenth later.
             late = {key: [{**it, "true": it["true"] * 1.1} for it in them] if key[1] == "this" else them for key, them in rows.items()}
             wrong += [f"{kind}: a true picture a tenth later and not seen" for kind in kinds if not any(it.startswith(f"{kind}:") for it in slower(late, kinds))]
+            # And when something is missing in one more of the first pictures than may be.
+            few = int(ask.rounds * (1 - WHOLE) + 1.001)
+            lacks = {key: [{**it, "whole": float(n >= few)} for n, it in enumerate(them)] if key[1] == "this" else them for key, them in rows.items()}
+            if "warm-2000" in kinds and not any("lacked" in it for it in slower(lacks, kinds)): wrong.append("words that are missing at first and not seen")
             if wrong: raise SystemExit("THE BUDGET DOES NOT SEE IT: " + "; ".join(wrong))
             print("THE BUDGET SEES IT")
             return
