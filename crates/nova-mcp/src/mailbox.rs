@@ -636,10 +636,11 @@ impl Mailbox {
             let era = imap.inbox()?;
             let mut all = imap.search("UNSEEN")?;
             let newest = all.split_off(all.len().saturating_sub(MOST));
-            // A letter never changes, so each comes over the line once.
+            // A letter never changes, so each comes over the line once. Without an era nobody knows what a number means now.
             let had = imap.had.clone();
             let (then, all) = &mut *had.borrow_mut();
-            all.retain(|number, _| *then == era && newest.contains(number));
+            let same = *then == era && era != "0";
+            all.retain(|number, letter| same && !letter.is_empty() && newest.contains(number));
             then.clone_from(&era);
             let new: Vec<_> = newest.into_iter().filter(|number| !all.contains_key(number)).collect();
             if !new.is_empty() {
