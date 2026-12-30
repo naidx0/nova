@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A session at work: four ways to move</title>
+<style>
+:root{--frame:#1a1a1a;--page:#111;--raised:#262626;--words:#ececec;--name:#cfcfcf;--quiet:#8f8f8f;--sign:#c9c9c9}
+[data-look=dusk]{--frame:#2b2b2b;--page:#212121;--raised:#383838;--name:#d6d6d6;--quiet:#a3a3a3;--sign:#d2d2d2}
+[data-look=black]{--frame:#070707;--page:#111;--raised:#1c1c1c}
+[data-look=ultra]{--frame:#0b0b0b;--page:#040404;--raised:#1a1a1a}
+*{box-sizing:border-box;margin:0}
+body{background:var(--page);color:var(--words);font:15px/1.45 Geist,Inter,system-ui,sans-serif;padding:28px clamp(16px,3vw,40px) 48px;transition:background .2s}
+header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between;margin-bottom:22px}
+h1{font-size:21px;font-weight:600;letter-spacing:-.01em}
+.bar{display:flex;gap:4px;background:var(--frame);border-radius:10px;padding:4px;flex-wrap:wrap}
+button{font:inherit;color:var(--quiet);background:none;border:0;border-radius:7px;padding:6px 12px;cursor:pointer}
+button[aria-pressed=true]{background:var(--raised);color:var(--words)}
+button:focus-visible{outline:2px solid #6ea1ff;outline-offset:1px}
+.ways{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px}
+.way{min-width:0}
+.big{width:100%;display:block;text-align:left;padding:18px 16px 16px;background:var(--frame);border-radius:14px;color:var(--words);cursor:default;min-height:236px}
+.big canvas{width:84px;height:84px;display:block;margin:4px auto 18px}
+.big b{font-weight:600;display:block}.big span{color:var(--quiet);font-size:13.5px;display:block;margin-top:3px}
+.list{list-style:none;padding:8px;margin-top:12px;background:var(--frame);border-radius:14px}
+.list li{display:flex;align-items:center;height:30px;gap:9px;padding:0 8px;color:var(--name);font-size:13px;border-radius:7px}
+.list li.on{color:var(--words)}
+.list li p{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list time{color:var(--quiet);font-size:12px}
+.list canvas,.list i{width:14px;height:14px;flex:none;display:block}
+.list i:before{content:"";display:block;width:4px;height:4px;border-radius:2px;margin:5px;background:var(--quiet);opacity:.75}
+@media(max-width:1020px){
+ .ways{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+ .way{display:contents}
+ .big{grid-row:1;min-height:0;padding:12px 4px;text-align:center;cursor:pointer;border-radius:11px}
+ .big canvas{width:44px;height:44px;margin:0 auto 8px}.big b{font-size:12.5px}.big span{display:none}
+ .way.on .big{background:var(--raised)}
+ .list{display:none;grid-row:3;grid-column:1/-1;margin:0}.way.on .list{display:block}
+ .way .say{display:none}.way.on .say{display:block;grid-row:2;grid-column:1/-1;color:var(--quiet);padding:8px 4px}
+}
+@media(min-width:1021px){.say{display:none}}
+</style></head>
+<body data-look="night">
+<header><h1>A session at work: four ways to move</h1>
+<div style="display:flex;gap:10px;flex-wrap:wrap"><div class="bar" id="looks"></div><div class="bar"><button id="less" aria-pressed="false">Less movement</button></div></div></header>
+<main class="ways" id="ways"></main>
+<script>
+const TAU=Math.PI*2, ease=x=>x<0?0:x>1?1:x*x*(3-2*x)
+// Each draws into a square of 1 at the second t. still: the setting for less movement.
+const dot=(c,x,y,r,a)=>{c.globalAlpha=Math.max(0,Math.min(1,a));c.beginPath();c.arc(x,y,r,0,TAU);c.fill()}
+const hex=(c,x,y,r,a,turn=0)=>{c.globalAlpha=Math.max(0,Math.min(1,a));c.beginPath();for(let i=0;i<6;i++){const w=turn+i*TAU/6-TAU/4;c.lineTo(x+r*Math.cos(w),y+r*Math.sin(w))}c.closePath();c.fill()}
+const at=(i,r,turn=0)=>[.5+r*Math.sin(turn+i*TAU/6),.5-r*Math.cos(turn+i*TAU/6)]
+const breath=t=>.72+.28*Math.sin(t*TAU/3)
+const WAYS=[
+ ["Today","The light jumps from dot to dot, eight times a second.",(c,t,still)=>{
+   const L=[1,.2,.3,.45,.62,.82],s=still?0:Math.floor(t*8);for(let i=0;i<6;i++){const[x,y]=at(i,.34);dot(c,x,y,.12,L[(((i-s)%6)+6)%6]*(still?breath(t):1))}}],
+ ["1. Glide","The same six dots. The light flows round with a soft tail.",(c,t,still)=>{
+   const p=still?0:(t/1.25)%1*6;for(let i=0;i<6;i++){const[x,y]=at(i,.34);const back=((p-i)%6+6)%6;let l=Math.pow(1-back/6,1.7);const ahead=6-back;if(ahead<1)l=Math.max(l,ease(1-ahead));dot(c,x,y,.098+.034*l,(.16+.84*l)*(still?breath(t):1))}}],
+ ["2. Comb","Nova's own shape. It turns one step, rests, turns again.",(c,t,still)=>{
+   const P=1.5,n=Math.floor(t/P),k=t%P/P,go=still?0:ease(k/.42),turn=still?0:(n+go)*TAU/6,pull=still?0:Math.sin(Math.PI*Math.min(1,k/.42));
+   for(let i=0;i<6;i++){const[x,y]=at(i,.335-.045*pull,turn+TAU/12);hex(c,x,y,.158,(.5+.1*i)*(still?breath(t):1),turn)}hex(c,.5,.5,.158*(1-.35*pull),1*(still?breath(t):1),-turn)}],
+ ["3. Arc","One fine line that runs round, grows and gathers itself.",(c,t,still)=>{
+   c.lineWidth=.125;c.lineCap="round";c.globalAlpha=.17;c.beginPath();c.arc(.5,.5,.37,0,TAU);c.stroke();
+   const T=1.6,k=still?.25:t%T/T,n=still?0:Math.floor(t/T),a=still?-TAU/4:t*TAU/2.4-TAU/4,grow=.12+.5*(k<.5?ease(k*2):ease(2-k*2)),lead=(k<.5?0:ease(k*2-1)*.5)+n*.5;
+   c.globalAlpha=still?breath(t):1;c.beginPath();c.arc(.5,.5,.37,a+lead*TAU,a+(lead+grow)*TAU);c.stroke()}],
+ ["4. Ripple","A calm point. Now and then a ring goes out from it.",(c,t,still)=>{
+   const P=1.9,k=still?1:t%P/P,b=still?0:Math.sin(Math.PI*Math.min(1,k/.35));dot(c,.5,.5,.165+.04*b,(still?breath(t):.86+.14*b));
+   if(!still)for(const d of[.08,.3]){const g=(k-d)/.52;if(g>0&&g<1){c.lineWidth=.085*(1-.45*g);c.globalAlpha=.75*Math.pow(1-g,1.5);c.beginPath();c.arc(.5,.5,.18+.27*(1-Math.pow(1-g,2.2)),0,TAU);c.stroke()}}}],
+]
+const ROWS=[["Fix the login on Safari","1 min",1],["Why the nightly build is slow","18 min",1],["Refund rules for gift cards","8 min"],["Import customers from a sheet","1 h"],["Make search find typos","3 h",1],["Draft the release notes","5 h"],["Shrink the Docker image","8 h"],["Remove the unused endpoints","12 h"],["Cache the product pages","16 h",1],["Keyboard shortcuts for the cart","20 h"],["Webhook retries with backoff","1 d"],["Move the images to the new store","1 d"],["Test the checkout on a phone","1 d"],["Sort the open invoices","2 d",1],["Rename the price table","2 d"],["Write the page about returns","2 d"],["Check the backup of last night","3 d"],["Update the privacy page","3 d"],["New colours for the mail","4 d"],["Clean up old feature flags","5 d"]]
+const ways=document.getElementById("ways"),all=[];let less=matchMedia("(prefers-reduced-motion: reduce)").matches
+const canvas=(draw,size)=>{const c=document.createElement("canvas");c.setAttribute("aria-label","at work");all.push({c,draw});return c}
+WAYS.forEach(([name,what,draw],n)=>{const way=document.createElement("section");way.className="way"+(n==1?" on":"")
+ const big=document.createElement("button");big.className="big";big.append(canvas(draw));big.insertAdjacentHTML("beforeend",`<b>${name}</b><span>${what}</span>`);big.onclick=()=>{document.querySelectorAll(".way").forEach(w=>w.classList.toggle("on",w==way))}
+ const say=document.createElement("p");say.className="say";say.textContent=what
+ const list=document.createElement("ul");list.className="list";for(const[title,time,works]of ROWS){const li=document.createElement("li");if(works)li.className="on";li.append(works?canvas(draw):document.createElement("i"));const p=document.createElement("p");p.textContent=title;const when=document.createElement("time");when.textContent=time;li.append(p,when);list.append(li)}
+ way.append(big,say,list);ways.append(way)})
+const looks=document.getElementById("looks");for(const[id,name]of[["night","Night"],["dusk","Dusk"],["black","Black"],["ultra","Ultra black"]]){const b=document.createElement("button");b.textContent=name;b.setAttribute("aria-pressed",id=="night");b.onclick=()=>{document.body.dataset.look=id;looks.querySelectorAll("button").forEach(o=>o.setAttribute("aria-pressed",o==b))};looks.append(b)}
+const small=document.getElementById("less");small.setAttribute("aria-pressed",less);small.onclick=()=>{less=!less;small.setAttribute("aria-pressed",less)}
+const paint=t=>{const ink=getComputedStyle(document.body).getPropertyValue("--sign"),ratio=devicePixelRatio||1
+ for(const{c,draw}of all){const w=c.clientWidth;if(!w)continue;const px=Math.round(w*ratio);if(c.width!=px)c.width=c.height=px;const x=c.getContext("2d");x.setTransform(px,0,0,px,0,0);x.clearRect(0,0,1,1);x.fillStyle=x.strokeStyle=ink;draw(x,t,less)}}
+window.paintAt=paint
+if(!location.hash.includes("hold")){const go=ms=>{paint(ms/1000);requestAnimationFrame(go)};requestAnimationFrame(go)}
+</script></body></html>
