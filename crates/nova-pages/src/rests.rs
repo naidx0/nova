@@ -1,5 +1,7 @@
 //! Which of the person's sleeping tabs are put away: their programs end, and they load again. Asleep one costs no processor,
-//! so what stands in the bar on top stays there. What stands beside a talk goes a while after the talk is out of sight.
+//! so what stands in the bar on top stays there. What stands beside a talk goes a while after the talk is out of sight. Those
+//! of the bar may hold a quarter of all memory asleep, also while enough is free: what is more than that goes on purpose, except
+//! for the three tabs used last.
 
 use std::time::{Duration, Instant};
 
@@ -34,6 +36,8 @@ const UNKNOWN: u64 = 200 << 20;
 /// One of the person's tabs that sleeps and could load again.
 pub struct Slept {
     pub used: Instant,
+    /// Its window and its tab there. Two pages side by side are one tab. None: nobody said it.
+    pub tab: Option<(usize, u64)>,
     /// None: the engine has not said it yet.
     pub weighs: Option<u64>,
     /// It is pinned, or stands in the window though nobody sees that now.
@@ -44,26 +48,30 @@ pub struct Slept {
 
 /// The one that is put away now, by its place in the list. After it the memory is asked again.
 pub fn goes(tabs: &[Slept], memory: Memory, now: Instant) -> Option<usize> {
+    let in_bar = |at: &usize| tabs[*at].aside.is_none();
+    let one_tab = |a: usize, b: usize| a == b || tabs[a].tab.is_some() && tabs[a].tab == tabs[b].tab;
     let mut all: Vec<_> = (0..tabs.len()).collect();
     // Those beside a talk first, and then the ones used longest ago.
-    all.sort_by_key(|at| (tabs[*at].aside.is_none(), tabs[*at].used));
+    all.sort_by_key(|at| (in_bar(at), tabs[*at].used));
     if memory.free == Free::Critical {
         // With each of them the system may have enough again. The last one stays.
         all.pop();
         return all.first().copied();
     }
     let rests = if memory.free == Free::Enough { ASIDE } else { ASIDE_WITH_LITTLE };
-    let bar = all.iter().filter(|at| tabs[**at].aside.is_none()).count();
+    let mut last: Vec<usize> = vec![];
+    for at in all.iter().copied().filter(in_bar).rev() {
+        if last.len() < LAST && !last.iter().any(|it| one_tab(*it, at)) {
+            last.push(at);
+        }
+    }
     let weigh: u64 = tabs.iter().filter(|tab| tab.aside.is_none()).filter_map(|tab| tab.weighs).sum();
-    let mut free = bar.saturating_sub(LAST);
     all.into_iter().find(|at| {
         let tab = &tabs[*at];
         if let Some(since) = tab.aside {
             return !tab.stays && now.saturating_duration_since(since) >= rests;
         }
-        let goes = free > 0 && !tab.stays && weigh > memory.all / 4;
-        free = free.saturating_sub(1);
-        goes
+        !tab.stays && weigh > memory.all / 4 && !last.iter().any(|it| one_tab(*it, *at))
     })
 }
 
@@ -90,7 +98,9 @@ mod tests {
     /// So many tabs of 300 MB in the bar, the first one used longest ago, a minute apart.
     fn tabs(many: u64, now: Instant) -> Vec<Slept> {
         let used = |n| now - Duration::from_secs(60 * (many - n));
-        (0..many).map(|n| Slept { used: used(n), weighs: Some(300 << 20), stays: false, aside: None }).collect()
+        (0..many)
+            .map(|n| Slept { used: used(n), tab: None, weighs: Some(300 << 20), stays: false, aside: None })
+            .collect()
     }
 
     /// All that go, one after the other, by their places at the beginning.
@@ -141,6 +151,25 @@ mod tests {
         all[0].used = now;
         assert_eq!(goes(&all, of(8, Free::Little), now), [1, 2]);
         assert_eq!(goes(&all[..3], of(8, Free::Little), now), [0usize; 0]);
+    }
+
+    #[test]
+    fn two_pages_side_by_side_are_one_tab() {
+        let now = now();
+        let mut all = tabs(6, now);
+        // The one used last has two of them, and so has one of another window with the same number.
+        (all[2].tab, all[5].tab) = (Some((1, 7)), Some((1, 7)));
+        (all[0].tab, all[1].tab) = (Some((2, 7)), Some((2, 7)));
+        assert_eq!(goes(&all, of(0, Free::Little), now), [0, 1]);
+    }
+
+    /// Ten links from a page beside a talk: nine lie behind the last one, which stands beside another page.
+    #[test]
+    fn those_behind_one_another_go_and_the_pair_in_front_is_one_tab() {
+        let now = now();
+        let mut all = tabs(10, now);
+        (all[8].tab, all[9].tab) = (Some((1, 7)), Some((1, 7)));
+        assert_eq!(goes(&all, of(4, Free::Enough), now), [0, 1, 2, 3, 4, 5]);
     }
 
     #[test]
