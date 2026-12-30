@@ -43,11 +43,13 @@ fn thing(n: u128, name: &str, mark: Mark) -> Thing {
 struct Seat {
     desk: Desk,
     shows: Vec<Show>,
+    /// Nobody said anything in any talk.
+    silent: bool,
 }
 
 impl Seat {
     fn new(computers: usize) -> Self {
-        let mut it = Self { desk: Desk::open([], T, [7; 16]), shows: vec![] };
+        let mut it = Self { desk: Desk::open([], T, [7; 16]), shows: vec![], silent: false };
         for (on, road) in ROADS.iter().enumerate().take(computers) {
             let host = Host {
                 id: HostId(id(700 + on as u128)),
@@ -95,7 +97,8 @@ impl Seat {
                 let at = T + 5_000;
                 let item = ItemId(Uuid::from_u128(thing.0.as_u128() ^ 1 << 40));
                 let item = Item { id: item, thing, n: 1, rev: 1, at, run: None, stands: None, body: Body::Said(said) };
-                self.desk.hear(&road, Down::Items { thing, rev: 1, items: vec![item], older: Some(false), anew: true });
+                let items = if self.silent { vec![] } else { vec![item] };
+                self.desk.hear(&road, Down::Items { thing, rev: 1, items, older: Some(false), anew: true });
             }
         }
     }
@@ -228,6 +231,22 @@ fn what_a_session_does_now_is_found() {
     (it.mark, it.line) = (works(Work::Read), "Reads the invoice".into());
     one.tell(&it);
     assert_eq!(one.seat.desk.hits().count(), 1);
+}
+
+/// One that failed before the person said something new there counts no more. When they said it stands in the talk, and that
+/// comes later than the list.
+#[test]
+fn a_helper_that_failed_before_the_last_wish_is_not_counted_once_that_is_read() {
+    let mut main = thing(1, "Make the upload page work", works(Work::Think));
+    main.times.note(&main.mark, T + 1_000);
+    let mut helper = thing(2, "Look for the fault", Mark::Stopped);
+    (helper.from, helper.made) = (Some(main.id), T + 2_000);
+    let mut one = One::new(&[main.clone(), helper]);
+    assert_eq!(one.seat.desk.who_helps(main.id), "1 failed");
+    // The last wish was at five seconds.
+    one.seat.desk.go(View::Thing(main.id));
+    one.seat.act();
+    assert_eq!(one.seat.desk.who_helps(main.id), "");
 }
 
 /// All that the lists say. What was found is none of them: a new line alone never looked for the words again.
@@ -419,6 +438,8 @@ fn after_each_event_of_a_storm_the_lists_are_those_made_from_nothing() {
             (0..2).for_each(|on| seat.rows(on, 1, world.rows[on].values().cloned().collect(), true));
         }
         let (alone, mut hold) = (seed.is_multiple_of(2), false);
+        // What was said in a talk only a window knows that has read it.
+        seats.iter_mut().for_each(|it| it.silent = alone);
         for step in 0..60 {
             world.now += rng.to(20_000) as Ms;
             let what = if !alone && rng.one_in(4) {
@@ -452,7 +473,7 @@ fn after_each_event_of_a_storm_the_lists_are_those_made_from_nothing() {
                 assert_eq!(is, new, "NOVA_SEED={seed} NOVA_ROUNDS=1, step {step}, after {what}");
             }
             if alone {
-                let mut fresh = Seat::new(2);
+                let mut fresh = Seat { silent: true, ..Seat::new(2) };
                 fresh.desk.time(world.now);
                 (0..2).for_each(|on| fresh.rows(on, world.rev, world.rows[on].values().cloned().collect(), true));
                 fresh.act();
