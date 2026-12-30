@@ -143,6 +143,11 @@ fn ends(rest: &str) -> bool {
     !(c.is_alphanumeric() || "_-/\\".contains(c)) && !(c == '.' && next.next().is_some_and(char::is_alphanumeric))
 }
 
+/// Behind a space one mostly writes on. It counts only where it stands in the name itself. `low`: in small letters.
+fn has(name: &str, low: &str) -> bool {
+    !low.contains(' ') || name.to_lowercase().contains(low)
+}
+
 impl Desk {
     /// The list for a box with these words before its caret, and where the sign stands. Nothing when nothing fits.
     pub fn offers(&self, thing: ThingId, before: &str) -> Option<(usize, Vec<Offer>)> {
@@ -153,7 +158,8 @@ impl Desk {
             return None;
         }
         let (plain, low) = (files::words(typed).0, typed.to_lowercase());
-        let mut groups = if sign == '@' { self.to_name(thing, &plain) } else { self.to_do(thing, &plain, at == 0) };
+        let mut groups =
+            if sign == '@' { self.to_name(thing, &plain, &low) } else { self.to_do(thing, &plain, at == 0) };
         if sign == '@'
             && let Some(id) = self.project_of(thing)
             && let Some(Ok(list)) = self.skills(id)
@@ -182,8 +188,7 @@ impl Desk {
             );
         }
         for group in &mut groups {
-            // Behind a space one mostly writes on. It counts only where it stands in the name itself.
-            group.retain(|(_, it)| !low.contains(' ') || it.name.to_lowercase().contains(&low));
+            group.retain(|(_, it)| has(&it.name, &low));
             group.sort_by_key(|(far, it)| {
                 (*far, self.taste.named.iter().position(|used| *used == it.writes).unwrap_or(USED))
             });
@@ -211,7 +216,7 @@ impl Desk {
 
     /// Nova, sessions, files and folders, what Nova can do, projects and what is open, all on the computer of its agent,
     /// because only there it can read them. Then the other computers.
-    fn to_name(&self, thing: ThingId, plain: &str) -> Vec<Vec<(usize, Offer)>> {
+    fn to_name(&self, thing: ThingId, plain: &str, low: &str) -> Vec<Vec<(usize, Offer)>> {
         let h = self.host_for(thing);
         let offer = |far, group: &str, name: &str, about: &str, called: &str, what| {
             let (group, name, about) = (group.into(), name.into(), about.into());
@@ -244,8 +249,8 @@ impl Desk {
                 format!("{}/{path}", files.folder),
             ))
         }));
-        let of = |group, it: &Thing| {
-            let far = fits(&it.name, plain).filter(|_| it.id != thing && self.host_of(it.id.0) == Some(h))?;
+        let far = |it: &Thing| fits(&it.name, plain).filter(|_| it.id != thing && self.host_of(it.id.0) == Some(h));
+        let of = |group, far, it: &Thing| {
             #[cfg(test)]
             tests::MADE.set(tests::MADE.get() + 1);
             let (id, it) = (it.id, self.entry(it.id)?);
@@ -260,10 +265,18 @@ impl Desk {
         };
         let tabs: HashSet<_> = self.places.tabs.iter().flat_map(Tab::views).filter_map(View::thing).collect();
         let tool = |kind: &Kind| matches!(kind, Kind::Terminal { .. } | Kind::Page { .. });
-        let mut things: Vec<_> = self.things().collect();
-        things.sort_by_key(|it| (Reverse(it.touched), it.id));
-        let open = things.iter().filter(|it| tabs.contains(&it.id) && tool(&it.kind));
-        let sessions = things.iter().filter(|it| it.is_thread() && !self.unlisted(it.id));
+        let mut open: Vec<_> = tabs.iter().filter_map(|id| self.thing(*id)).filter(|it| tool(&it.kind)).collect();
+        open.sort_unstable_by_key(|it| (Reverse(it.touched), it.id));
+        // No more than the list has room for, in the order that `offers` gives them: a row costs more than a look at a name.
+        let is = |it: &&Thing| it.is_thread() && !self.unlisted(it.id) && has(&it.name, low);
+        let ranked = self.things().filter(is).filter_map(|it| {
+            let far = far(it)?;
+            let used = self.taste.named.iter().position(|used| used.strip_prefix('@') == Some(&it.name));
+            Some((far, used.unwrap_or(USED), Reverse(it.touched), it.id))
+        });
+        let mut sessions: Vec<_> = ranked.collect();
+        sessions.sort_unstable();
+        sessions.truncate(ROWS[0]);
         let projects = self.projects().into_iter().filter(|it| self.host_of(it.id.0) == Some(h));
         let projects = projects.filter_map(|it| {
             let folder = it.folder?;
@@ -294,12 +307,12 @@ impl Desk {
         });
         vec![
             nova.into_iter().collect(),
-            sessions.filter_map(|it| of("Session", it)).collect(),
+            sessions.into_iter().filter_map(|(far, .., id)| of("Session", far, self.thing(id)?)).collect(),
             found,
             self.tools(thing, plain),
             self.connectors(thing, plain),
             projects.collect(),
-            open.filter_map(|it| of("Open", it)).collect(),
+            open.into_iter().filter_map(|it| of("Open", far(it)?, it)).collect(),
             computers.collect(),
         ]
     }
