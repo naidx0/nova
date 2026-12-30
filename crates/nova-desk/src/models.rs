@@ -8,6 +8,7 @@ use crate::sorts::{Groups, Named, parts};
 use crate::{
     Desk, Need, Reach, Show, View,
     acts::Slip,
+    taste::StartupPick,
     usage::{date, model_name},
     words,
 };
@@ -156,9 +157,16 @@ pub fn models(agents: &[AgentInfo]) -> Vec<Model> {
 
 /// The model that an agent puts first, with the effort in the middle.
 pub(crate) fn first_of(agent: &AgentInfo) -> Pick {
-    let model = agent.models.first();
+    starting_with(agent, agent.models.first())
+}
+
+pub(crate) fn starting_with(agent: &AgentInfo, model: Option<&ModelInfo>) -> Pick {
     let effort = model.and_then(|m| m.efforts.get(m.efforts.len() / 2)).cloned();
     Pick { agent: agent.name.clone(), model: model.map(|m| m.id.clone()), effort }
+}
+
+pub(crate) fn start_models(agent: &AgentInfo, now: Ms) -> impl Iterator<Item = &ModelInfo> + Clone {
+    agent.models.iter().filter(move |m| !agent.retires.iter().any(|r| r.model == m.id && r.at <= now))
 }
 
 /// With the id that its model has in the list of this agent.
@@ -402,12 +410,20 @@ pub(crate) fn offered(all: &[AgentInfo], pick: &Pick) -> bool {
 impl Desk {
     /// What the person's new sessions begin with, once there is one.
     pub(crate) fn last_pick(&self, h: usize) -> Option<&Pick> {
-        self.taste.picks.get(&self.hosts.get(h)?.id?).filter(|it| nova_model::gone(&it.agent).is_none())
+        self.startup_pick(h).map(|it| &it.pick)
+    }
+
+    fn startup_pick(&self, h: usize) -> Option<&StartupPick> {
+        self.taste.picks.get(&self.hosts.get(h)?.id?).filter(|it| nova_model::gone(&it.pick.agent).is_none())
     }
 
     pub(crate) fn remember_pick(&mut self, h: usize, pick: &Pick) {
+        self.remember_startup(h, pick.clone().into());
+    }
+
+    pub(crate) fn remember_startup(&mut self, h: usize, pick: StartupPick) {
         let Some(id) = self.hosts.get(h).and_then(|host| host.id) else { return };
-        self.taste.picks.insert(id, pick.clone());
+        self.taste.picks.insert(id, pick);
         self.stale = true;
     }
 
@@ -429,7 +445,23 @@ impl Desk {
 
     /// Who answers in a new session on this computer.
     fn pick_for_new(&self, h: usize) -> Option<Pick> {
-        if let Some(pick) = self.last_pick(h) {
+        if let Some(startup) = self.startup_pick(h) {
+            let pick = &startup.pick;
+            if startup.from_list
+                && let Some(id) = &pick.model
+            {
+                let agent = self.agents_at(h)?.iter().find(|it| it.name == pick.agent);
+                let Some(agent) = agent else {
+                    return Some(Pick { agent: pick.agent.clone(), model: None, effort: None });
+                };
+                let mut available = start_models(agent, self.now);
+                let Some(model) = available.clone().find(|it| it.id == *id) else {
+                    return Some(starting_with(agent, available.next()));
+                };
+                let mut pick = pick.clone();
+                pick.effort = pick.effort.filter(|effort| model.efforts.contains(effort));
+                return Some(pick);
+            }
             return Some(pick.clone());
         }
         // The first in their order that can answer, else one that is only signed out, or any.

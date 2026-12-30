@@ -6551,6 +6551,59 @@ fn what_i_choose_in_the_settings_is_for_new_chats_and_leaves_the_others() {
     }
 }
 
+#[test]
+fn settings_default_model_is_local_and_used_for_new_sessions_after_reopening() {
+    let mut w = World::new(2);
+    w.all.iter_mut().for_each(|it| it.agents = all_seven());
+    w.app = App::here(2, 0);
+    w.rest();
+    w.app.desk.begin_with(0, "codex");
+    w.app.desk.begin_with(1, "claude");
+    let existing = chat_with(&mut w, true);
+    let manual = chat_with(&mut w, false);
+    let chosen = chooses(&mut w, manual, "grok", 1);
+
+    let setting = w.app.desk.setting("default-model").expect("Settings offers a default model");
+    let choice = |label: &str| setting.all.iter().find(|it| it.1 == label).unwrap().0.clone();
+    assert_eq!(setting.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>(), ["Codex 0", "Codex 1"]);
+    assert!(!w.app.desk.set("default-model", "Claude Code 1"));
+    assert!(w.app.desk.set("default-model", &choice("Codex 1")));
+    w.rest();
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+
+    let setting = w.app.desk.setting("default-model").unwrap();
+    assert_eq!(setting.says(&setting.now), "Codex 1");
+    let (new, pick) = begins_a_chat(&mut w);
+    assert_eq!((pick.agent.as_str(), pick.model.as_deref()), ("codex", Some("codex-1")));
+    w.app.desk.typed(new, "Hello");
+    w.app.desk.send(new, None);
+    w.rest();
+    assert!(matches!(&w.app.desk.thing(new).unwrap().kind, Kind::Thread { pick: Some(sent) } if *sent == pick));
+    assert_eq!(w.app.desk.pick_of(existing), Some(of("codex", 0, "high")));
+    assert_eq!(w.app.desk.pick_of(manual), Some(chosen));
+    let remote = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.choose_project(remote, w.all[1].spaces()[0]);
+    assert_eq!(w.app.desk.pick_of(remote), Some(of("claude", 0, "high")));
+
+    let codex = w.all[0].agents.iter().position(|it| it.name == "codex").unwrap();
+    let removed = w.all[0].agents[codex].models.pop().unwrap();
+    w.app.desk.look_again();
+    w.rest();
+    let setting = w.app.desk.setting("default-model").unwrap();
+    assert_eq!(setting.all.len(), 1);
+    assert!(setting.says(&setting.now).contains("unavailable"));
+    assert!(!w.app.desk.set("default-model", &choice("Codex 1")));
+    let local = w.page_in(w.all[0].spaces()[0]);
+    assert_eq!(w.app.desk.pick_of(local), Some(of("codex", 0, "high")));
+    assert_eq!(w.app.desk.pick_of(new), Some(pick.clone()));
+
+    w.all[0].agents[codex].models.push(removed);
+    w.app.desk.look_again();
+    w.rest();
+    assert_eq!(begins_a_chat(&mut w).1, pick);
+}
+
 /// A model that only my other computer has takes the chat there. What is mine on either one stays.
 #[test]
 fn a_model_of_my_other_computer_is_for_that_chat_and_each_computer_keeps_my_own() {

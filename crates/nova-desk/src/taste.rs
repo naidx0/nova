@@ -84,6 +84,21 @@ impl Ground {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct StartupPick {
+    #[serde(flatten)]
+    pub pick: Pick,
+    /// A model chosen from Settings can be replaced by the agent's default while it is unavailable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_list: bool,
+}
+
+impl From<Pick> for StartupPick {
+    fn from(pick: Pick) -> Self {
+        Self { pick, from_list: false }
+    }
+}
+
 /// Up to the first of these files all of it lay among the places, under the same names.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -125,7 +140,7 @@ pub(crate) struct Taste {
     /// The local default kept by older windows.
     pub pick: Option<Pick>,
     /// A program may offer different models on each computer, even with the same name.
-    pub picks: BTreeMap<HostId, Pick>,
+    pub picks: BTreeMap<HostId, StartupPick>,
     /// What was taken last behind `@` and `/`, as it stood in the box.
     pub named: Vec<String>,
     /// With what the web is searched. Nothing is the first way there is.
