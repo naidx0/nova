@@ -9088,8 +9088,8 @@ fn a_number_that_changes_moves_nothing_beside_it() {
     stands(".session .end .clock", ".session .end", &short.iter().map(|it| &**it).collect::<Vec<_>>());
 }
 
-/// The engine says that it works, and the light is on its way over these words. Until then the line is that of a message on its way, and now and then it is made anew with
-/// the first word of the engine, and its light begins again.
+/// The engine says that it works, and the light is on its way over these words. Until then the line is that of a message on
+/// its way, and now and then it is made anew with the first word of the engine, and its light begins again.
 fn lit(s: &mut Screen) {
     s.until("it works", |s| s.window.nova.desk.paper(thing(s)).works && !s.all(".talk-says").is_empty());
     // However long that took, the light is where it is a tenth of a second after its beginning.
@@ -9812,13 +9812,6 @@ fn a_model_one_does_not_have_and_a_folder_that_is_gone_are_two_presses_from_goin
             s.types(&moved.display().to_string());
             // The disk answers when it can, and Enter opens only what one sees.
             s.until("its line", |s| s.says(".folder-row.on .folder-name") == "moved");
-        } else {
-            // Where the disk said so later than the first picture, the line that was lit is gone, and Enter opens nothing
-            // that nobody chose. Whoever opens the list now has Enter at once.
-            s.key(Key::Escape, Modifiers::default());
-            s.run(300.0);
-            s.press(".goes-on button");
-            s.run(300.0);
         }
         s.key(Key::Enter, Modifiers::default());
         s.until("it is done there", |s| s.says(".answer").contains("Paid"));
