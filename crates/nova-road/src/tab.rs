@@ -939,8 +939,8 @@ fn settled(desk: &Desk) -> Value {
     json!(desk.put_by().into_iter().filter(is).collect::<Vec<_>>())
 }
 
-/// All of it made from nothing.
-#[cfg(test)]
+/// All of it made from nothing. The tests and the player of nova-play ask for it, the page itself never does.
+#[allow(dead_code)]
 pub fn view(desk: &Desk) -> Value {
     picture(desk, &mut Pictures::default()).whole()
 }

@@ -18,7 +18,7 @@ pub struct Picture {
     pub rows: Vec<Kept>,
 }
 
-#[cfg(test)]
+#[allow(dead_code)]
 impl Picture {
     /// As the page has it once it has heard all of it, but for what an agent wrote.
     pub fn whole(self) -> Value {
