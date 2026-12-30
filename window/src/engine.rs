@@ -132,3 +132,36 @@ impl Talk {
         let _ = self.ear.join();
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    /// The large and the small window of one program ask in the same moment, on a computer where nothing runs yet. The engine
+    /// is a real one that comes a moment after it was begun.
+    #[test]
+    fn two_windows_of_one_program_begin_one_engine_and_both_reach_it() {
+        let data = tempfile::tempdir().unwrap();
+        let (program, begun) = (data.path().join("begins"), data.path().join("begun"));
+        std::fs::write(&program, "#!/bin/sh\necho one >> \"$2/begun\"\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let of = || Engine::of(data.path(), Some(program.clone()), true).unwrap();
+        let (large, small) = (of(), of());
+        let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+        let (large, small) = runtime.block_on(async {
+            let comes = async {
+                while !begun.exists() {
+                    sleep(Duration::from_millis(5)).await;
+                }
+                sleep(Duration::from_millis(300)).await;
+                crate::tests::engine(&data);
+            };
+            let (large, small, ()) = tokio::join!(large.dial(), small.dial(), comes);
+            (large.map(drop), small.map(drop))
+        });
+        assert_eq!((large.is_ok(), small.is_ok()), (true, true), "{large:?} {small:?}");
+        assert_eq!(std::fs::read_to_string(&begun).unwrap(), "one\n");
+    }
+}
