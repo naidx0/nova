@@ -90,6 +90,10 @@ fn a_card_and_a_code_are_hidden_from_an_agent() {
         r#"Object.assign(name, {{ autocomplete: "cc-number", value: "{CARD}" }}); order.push(...nova.secrets().all);"#
     );
     assert!(order("", &does).contains(&"4111 1111 1111 1111".to_owned()));
+    // One of fifteen digits stands in three groups, also on the card itself.
+    let does = r#"Object.assign(name, { autocomplete: "cc-number", value: "378282246310005" }); order.push(...nova.secrets().all);"#;
+    let said = order("", does);
+    assert!(["3782 822463 10005", "3782-822463-10005"].iter().all(|it| said.contains(&(*it).to_owned())), "{said:?}");
 }
 
 #[test]
@@ -172,4 +176,28 @@ fn a_label_that_only_stands_beside_a_field_counts() {
         "it belongs to the field before"
     );
     assert_eq!(is("Customer number", "label"), "4111 11");
+}
+
+/// A timetable or a list of a stock. Nobody waits for it, neither an agent nor the person whose page it is.
+#[test]
+fn a_page_of_two_thousand_small_fields_is_looked_through_once() {
+    let does = r#"let reads = 0;
+        const all = Array.from({ length: 2000 }, (_, n) => {
+            const it = element({ localName: "input", type: "text", maxLength: 4, form });
+            return Object.defineProperty(it, "value", { get() { if (++reads > 60000) throw new Error("again and again"); return String(1000 + n); } });
+        });
+        document.querySelectorAll = (path) => path === "input" ? all : [];
+        nova.secrets(); nova.secrets(); order.push(nova.value(all[7]));"#;
+    assert_eq!(order("", does), ["1007"]);
+}
+
+/// What one field says of itself goes no further with each look.
+#[test]
+fn a_card_in_a_row_of_small_fields_hides_no_more_with_each_look() {
+    let does = r#"const all = Array.from({ length: 30 }, (_, n) => element({ localName: "input", type: "text", maxLength: 4, form, value: String(1000 + n) }));
+        all[0].name = "card-number"; all[20].name = "cvc";
+        document.querySelectorAll = (path) => path === "input" ? all : [];
+        for (let n = 0; n < 5; n++) nova.secrets();
+        order.push(all.flatMap((it, n) => nova.value(it) === "(hidden)" ? [n] : []).join(" "));"#;
+    assert_eq!(order("", does), ["0 1 2 3 4 20"]);
 }
