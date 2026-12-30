@@ -16,30 +16,34 @@ export function paired(records) {
 export const devices = records => [...records.keys()].filter(name => name === "device" || /^host\/[1-9][0-9]*\/device$/.test(name)).length
 
 async function readList(records, key) {
-    if (!records.size) return {active:0, names:[]}
+    if (!records.size) return {active:0, names:[], kinds:[]}
     const any = paired(records)
-    if (!records.has(list)) return {active:0, names:[""]}
+    if (!records.has(list)) return {active:0, names:[""], kinds:[]}
     const data = await open(key, list, records.get(list))
-    const {active, names} = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(data))
+    const {active, names, kinds = []} = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(data))
     if (!Array.isArray(names) || !Number.isSafeInteger(active) || !names.every(n => n === null || typeof n === "string") ||
         (any ? typeof names[active] !== "string" : names.length || active)) throw failed()
-    return {active, names}
+    return {active, names, kinds}
 }
 
-function others(names, current) {
-    return names.flatMap((name, id) => {
-        if (id === current || name === null) return []
-        if (!name) name = "Computer " + (id + 1)
-        else if (names.indexOf(name) !== names.lastIndexOf(name)) name += " (" + (id + 1) + ")"
-        return [{id, name}]
-    })
+/** A number tells those of one name apart, the same one wherever it stands. */
+function called(names, id) {
+    const name = names[id]
+    if (!name) return "Computer " + (id + 1)
+    return names.indexOf(name) === names.lastIndexOf(name) ? name : name + " (" + (id + 1) + ")"
+}
+
+/** `made`: which sign it has, once it said so. An older list knows none. */
+function others({names, kinds}, current) {
+    return names.flatMap((name, id) => id === current || name === null ? []
+        : [{id, name:called(names, id), ...typeof kinds[id] === "string" && {made:kinds[id]}}])
 }
 
 // A failed open may still have a readable, authenticated list. Never guess from file names.
 export async function alternatives(records, key, add, selected) {
     if (!records.has(list)) return []
     const book = await readList(records, key)
-    return others(book.names, add ? -1 : selected ?? book.active)
+    return others(book, add ? -1 : selected ?? book.active)
 }
 
 export async function computer(records, key, profile, add, commit, selected) {
@@ -65,6 +69,7 @@ export async function computer(records, key, profile, add, commit, selected) {
         const free = book.names.indexOf(null)
         book.active = free < 0 ? book.names.length : free
         book.names[book.active] = ""
+        book.kinds[book.active] = null
     }
     const id = selected ?? book.active
     const folder = id ? "host/" + id + "/" : ""
@@ -97,13 +102,16 @@ export async function computer(records, key, profile, add, commit, selected) {
             writing.add(saved)
             try { await saved } finally { writing.delete(saved) }
         },
-        async name(label) {
+        async name(label, made) {
             if (closed) throw failed()
-            if (!label || book.names[id] === label) return
+            if (!label || book.names[id] === label && (!made || book.kinds[id] === made)) return
             book.names[id] = label
+            if (made) book.kinds[id] = made
             await update()
         },
-        others: () => others(book.names, id),
+        others: () => others(book, id),
+        /** Its own name, which may not be kept yet. */
+        called: (name = book.names[id]) => name === book.names[id] ? called(book.names, id) : name,
         async choose(at) {
             if (closed || !known(at) || at === id) throw failed()
             book.active = at
@@ -119,7 +127,7 @@ export async function computer(records, key, profile, add, commit, selected) {
             while (names.at(-1) === null) names.pop()
             const active = Math.max(0, names.findIndex(name => name !== null))
             const remove = [...pieces].map(piece => [folder + piece, undefined])
-            await commit([...remove, await index({names, active})])
+            await commit([...remove, await index({names, active, kinds:book.kinds.slice(0, names.length)})])
         },
     }
 }

@@ -274,7 +274,7 @@ impl Desk {
         let computers =
             (0..self.hosts.len()).filter(|at| *at != h && self.hosts[*at].road.is_some() && !self.hosts[*at].room());
         let computers = computers.filter_map(|at| {
-            let name = &self.hosts[at].name;
+            let name = &self.hosts[at].called;
             let far = fits(name, plain)?;
             let about = if new { "Begin there" } else { "What goes on there" };
             let (_, mut it) = offer(

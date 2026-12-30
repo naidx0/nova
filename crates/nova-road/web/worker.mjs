@@ -29,18 +29,20 @@ self.novaAnswers = relay => fetch(new URL("/ping", relay), {mode:"no-cors", cach
 
 /** What the page alone knows and keeps, by its name: a sentence for By itself, own words to a question. */
 const texts = ["sentence", "replies"]
-let tab, place, words = {}, pairing, reach, name
+let tab, place, words = {}, pairing, reach, name, made
 self.novaView = async json => {
     try {
         const picture = JSON.parse(json)
         reach = picture.view.reach ?? reach
         name = picture.view.computer ?? name
+        made = picture.view.made ?? made
         if (reach === "Here") {
-            await place.name(name)
+            await place.name(name, made)
             picture.pairing = pairing
             pairing = undefined
         }
         picture.view.others = place.others()
+        if (picture.view.computer) picture.view.computer = place.called(picture.view.computer)
         picture.words = words
         words = undefined
         postMessage(picture)

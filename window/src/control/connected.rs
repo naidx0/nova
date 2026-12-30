@@ -475,6 +475,8 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Icon, &'static str) 
             let its = d.own_computers().into_iter().find(|it| it.0 == at);
             marks::computer(its.map(|it| it.1.made).unwrap_or_default())
         }
+        // A computer that only uses this one says no more of itself.
+        Row::Phone(_) if !nova_desk::connected::is_phone(d, row) => marks::computer(Default::default()),
         Row::Way | Row::Phone(_) | Row::Offer => Icon::Phone,
         Row::GitHub => Icon::ServiceGithub,
         Row::Server(id) if d.server(id).is_some_and(|it| it.reach.mailbox().is_some()) => Icon::Inbox,
