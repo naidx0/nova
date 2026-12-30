@@ -125,6 +125,23 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     assert!(says.contains("Mac mini is away"), "{says}");
 }
 
+/// Under the box of its talk stands the computer that it works on. This one has no numbers of that, and says so.
+#[test]
+fn under_the_box_of_a_helper_elsewhere_stands_its_computer() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    turns(&mut s, &[who[1]], 700, |it| it.on = mini(None));
+    s.window.nova.act(|d| d.go(View::Thing(who[1])));
+    s.run(400.0);
+    let button = format!("[id=\"says-computers-{}\"]", who[1]);
+    assert_eq!(s.says(&format!("{button} .fades")), "Mac mini");
+    s.press(&button);
+    s.run(200.0);
+    assert_eq!(s.says(".note:not(.bye)"), "It works on Mac mini");
+    assert!(s.all(".foot-more").is_empty(), "nothing opens that would be empty");
+}
+
 /// Up and down go from one to the next, and its talk stands below at once. What one began to write to one comes back with it.
 #[test]
 fn half_typed_words_come_back_with_their_helper() {
