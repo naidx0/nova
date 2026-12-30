@@ -43,6 +43,10 @@ impl Studio {
         id
     }
 
+    pub fn has(&mut self, row: Row) {
+        self.rows.push(row);
+    }
+
     pub fn comes(self, s: &mut Screen) {
         let many = self.rows.iter().filter(|it| matches!(it, Row::Memory(_))).count();
         s.window.nova.act(|d| {

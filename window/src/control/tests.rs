@@ -11,6 +11,7 @@ use super::orchard::{Orchard, allow, deny};
 use crate::tests::Screen;
 
 pub mod memory;
+mod routines;
 mod zero;
 
 fn letter(s: &mut Screen, letter: char) {
