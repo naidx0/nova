@@ -59,11 +59,11 @@ pub fn fills_the_screen(address: &str) -> String {
     let site = site_of(address).map_or("This page", |_| nova_model::files::parts(address).1);
     format!("{site} fills the screen")
 }
+#[cfg(windows)]
+pub use win::{Pages, Was, extends, hello_goes, hello_there};
 #[cfg(all(windows, debug_assertions))]
 #[doc(hidden)]
 pub use win::{SAYS_NO, TOLD};
-#[cfg(windows)]
-pub use win::{Pages, Was, extends, hello_goes, hello_there};
 
 /// What lies behind a page before it draws, and where it has not grown as fast as its room: one grey, as the window has it.
 static GROUND: AtomicU8 = AtomicU8::new(17);

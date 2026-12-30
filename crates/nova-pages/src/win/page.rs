@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, As
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 
-use super::both::{Page, lies_in};
+use super::both::{Page, Timer, lies_in};
 use super::{Chord, Engine, wishes};
 use crate::line::Board;
 use crate::signs::list_of;
@@ -31,6 +31,9 @@ fn before_first_paint() -> COREWEBVIEW2_COLOR {
     let grey = crate::ground();
     COREWEBVIEW2_COLOR { A: 255, R: grey, G: grey, B: grey }
 }
+
+/// So long after its first no Windows is asked once more whether a page may sleep.
+const ASKS_AGAIN: Duration = Duration::from_secs(3);
 
 /// What a site counts on when it says nothing about its background.
 const PAPER: COREWEBVIEW2_COLOR = COREWEBVIEW2_COLOR { A: 255, R: 255, G: 255, B: 255 };
@@ -81,6 +84,8 @@ pub struct Own {
     weight: Cell<u64>,
     /// The engine was told that it needs less now.
     less: Cell<bool>,
+    /// Windows did not let it sleep the last time.
+    stayed: Cell<bool>,
 }
 
 /// And under which name it comes down, which is no other's.
@@ -523,7 +528,14 @@ impl Page {
                 control.view.cast::<ICoreWebView2_8>().is_ok_and(|v| ask(|p| v.IsDocumentPlayingAudio(p)).as_bool());
             // An agent is in the middle of something where it typed and did not send.
             let writes = self.lent() && self.typed.get().0;
-            if playing || writes || !self.listens().is_empty() || self.shared.board().loading {
+            let (listens, loading) = (!self.listens().is_empty(), self.shared.board().loading);
+            if playing || writes || listens || loading {
+                if cfg!(debug_assertions) {
+                    let id = self.id;
+                    eprintln!(
+                        "{id:?} stays awake: sound {playing}, words {writes}, listens {listens}, loads {loading}"
+                    );
+                }
                 return self.rest();
             }
         }
@@ -539,27 +551,44 @@ impl Page {
         #[cfg(debug_assertions)]
         if let Some(left) = super::SAYS_NO.get().checked_sub(1) {
             super::SAYS_NO.set(left);
-            return self.rest();
+            return self.stays_awake("said by a test");
         }
         // SAFETY: a live view on its own thread.
         unsafe {
             let _ = control.controller.SetIsVisible(false);
             self.needs_less(true);
             let page = self.same_profile();
-            let _ = control.view.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(move |_, done| {
+            let asked = control.view.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(move |how, done| {
                 if let Some(page) = page() {
                     if page.awake() {
                         page.wake();
                     } else if done {
+                        page.stayed.set(false);
                         page.sleeps();
                         page.weigh();
                     } else {
-                        // A download or a call is going on.
-                        page.rest();
+                        page.stays_awake(&format!("{how:?}"));
                     }
                 }
                 Ok(())
             })));
+            // Then nobody calls back.
+            if let Err(why) = asked {
+                self.stays_awake(&why.message());
+            }
+        }
+    }
+
+    /// Windows says no. Something is going on there, or it was only a bad moment: so it is asked once more soon, and after
+    /// that as late as ever.
+    fn stays_awake(&self, why: &str) {
+        if cfg!(debug_assertions) {
+            eprintln!("Windows does not let {:?} sleep: {why}", self.id);
+        }
+        if self.stayed.replace(!self.stayed.get()) {
+            self.rest();
+        } else if let Some(inner) = self.up.upgrade() {
+            inner.timer(self.id, Timer::Rest, ASKS_AGAIN);
         }
     }
 
