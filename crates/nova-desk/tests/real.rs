@@ -569,7 +569,7 @@ async fn what_two_agents_say_is_one_line_in_both_talks_and_one_list_beside_them(
     let lines = |d: &Desk, thing| -> Vec<(bool, ThingId, ThingId, String, Arrived)> {
         let rows = (0..d.rows(thing))
             .filter_map(|at| if let Is::Passed { all, .. } = d.row(thing, at)?.is { Some(all) } else { None });
-        rows.flatten().map(|it| (it.answer, it.from, it.to, it.line.to_string(), it.is)).collect()
+        rows.flatten().map(|it| it.newest).map(|it| (it.answer, it.from, it.to, it.line.to_string(), it.is)).collect()
     };
     let last = |d: &Desk, thing, line: &str| {
         lines(d, thing).last().is_some_and(|it| it.0 && it.3 == line) && !d.thing(boss).unwrap().busy()
@@ -598,14 +598,15 @@ async fn what_two_agents_say_is_one_line_in_both_talks_and_one_list_beside_them(
         (false, boss, till, "say It is round.".into(), there),
         (true, till, boss, "It is round.".into(), there),
     ];
-    assert_eq!(lines(&w.desk, boss), all[..3]);
+    // The order itself is the row of the helper, and each later turn has one row for it.
+    assert_eq!(lines(&w.desk, boss), all[1..3]);
 
     w.until("how many there are, before one follows them", |d| d.follows(boss) == "All 4 messages").await;
     // A press on an answer in the talk leads to the same words as one beside it.
     let answer = (0..w.desk.rows(boss))
         .filter_map(|at| {
             if let Is::Passed { all, .. } = w.desk.row(boss, at)?.is {
-                all.into_iter().find(|it| it.answer).map(|it| it.place)
+                all.into_iter().map(|it| it.newest).find(|it| it.answer).map(|it| it.place)
             } else {
                 None
             }

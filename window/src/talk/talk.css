@@ -177,9 +177,15 @@
 .said { display: flex; flex-direction: column; align-items: flex-start; padding-bottom: 14px; }
 .row-turns { padding-top: 12px; }
 .row-mine .said { align-items: flex-end; }
-/* The buttons of a pane without a head lie over its upper corner. Where the column reaches there, one's own words end before, and so does the line
+/* The buttons of a pane without a head lie over its upper corner, and `clears` in panes/mod.rs says how wide they are. Where the column reaches there, one's own words end before, and so does the line
    that says all the work of a turn. */
-.row-mine, .row-rest, .row-quiet.under-work { padding-right: max(28px, var(--clear, 0px) - max(0px, 50% - var(--words-wide) / 2 - 28px)); }
+.row-mine, .row-rest, .row-first:not(.row-answer), :is(.row-quiet, .row-hops, .row-live, .row-work:has(.helped)).under-work { padding-right: max(28px, var(--clear, 0px) - max(0px, 50% - var(--words-wide) / 2 - 28px)); }
+/* Whatever a talk begins with leaves them that room. Of an answer only the line beside them is shorter, or the block that it begins with:
+   what is under them has all of its own. Where the pane is wider they lie beside the column. */
+@container pane (max-width: 936px) {
+    .row-first .answer > .md:first-child > :is(p, h1, h2, h3, h4):first-child::before { content: ''; float: right; width: max(0px, var(--clear, 0px) - 28px); height: 24px; }
+    .row-first .answer > .md:first-child > :first-child:not(p, h1, h2, h3, h4) { width: auto; min-width: 0; margin-right: max(0px, var(--clear, 0px) - 28px); }
+}
 .bubble { max-width: var(--most, 78%); min-width: 0; padding: 9px 14px; border-radius: 18px; background: var(--raised); font: var(--talk); user-select: text; }
 /* The question that it answers, quietly above it. */
 .replies { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 78%; padding: 0 14px 6px; font: var(--second); color: var(--words3); overflow-wrap: anywhere; }
@@ -368,6 +374,20 @@
 .hop-names { flex: 0 1 auto; max-width: 45%; color: var(--words2); }
 .hop-more { flex: none; margin-left: -2px; color: var(--words2); }
 .hop-says { flex: 1 1 0; }
+.hop-line { position: relative; flex: 1 1 0; min-width: 0; height: 22px; overflow: hidden; }
+.hop-line > .hop-says { position: absolute; inset: 0; line-height: 22px; animation: hop-comes var(--slides) var(--lands); }
+.hop-line > .hop-says.bye { opacity: 0; transform: translateY(-20px); transition: transform var(--slides) var(--lands), opacity var(--slides) var(--lands); }
+@keyframes hop-comes { from { opacity: 0; transform: translateY(20px); } }
+/* Its words end where the other figures do. */
+.hop-many { flex: none; margin-right: -10px; font: var(--second); color: var(--words3); }
+.hop-many:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--words); }
+.hop-never { color: var(--bad); }
+.hop-one + .hop-one { margin-top: 12px; }
+.hop-every { width: max-content; margin: 10px 0 0 -10px; font: var(--second); color: var(--words3); }
+.hop-every:hover { color: var(--words); }
+.hop-by > .hop-all { margin-left: auto; }
+.hop-by { display: flex; align-items: center; gap: 10px; margin: 0; font: var(--second); color: var(--words3); }
+.hop-when:empty { display: none; }
 .hop-when { flex: none; display: flex; gap: 5px; margin-left: auto; font: var(--second); color: var(--words3); }
 .hop-when .clock { min-width: 11em; text-align: left; }
 .hops .work-line { flex: 1; width: 100%; }
@@ -385,6 +405,8 @@
 .job.working .job-name { color: var(--answer); font-weight: 500; }
 .job .hop-all { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px; color: var(--words3); }
 .job .hop-all .ico { width: 13px; height: 13px; }
+/* Beside the one that helps its words end where the numbers do, and not the room around them. */
+.job-one > .hop-all { padding-right: 0; }
 .job .hop-all:hover { color: var(--words); }
 .job-done, .job-asks { flex: none; white-space: pre; }
 /* When all are done their signs come together before the name. Nothing here moves but by its place, and only where one saw the
@@ -422,7 +444,8 @@
     .hops .hop-names { max-width: 60%; }
     .hops .hop-names:has(+ .hop-more) { max-width: 40%; }
     .job .hop-all span { display: none; }
-    .hop-ago { display: none; }
+    /* Beside "Cancel" one knows that it waits, and its words need the room. */
+    .hop-ago, .hops .work-line:has(+ .hop-all) .hop-when { display: none; }
     .trace-row { height: 50px; }
     .trace-row .hop { display: grid; grid-template-columns: 15px 1fr auto; gap: 0 10px; }
     .trace-row .hop-names { grid-column: 2 / 4; max-width: none; }
@@ -504,10 +527,7 @@
 :is(.thought, .thinks-now) .answer .md :is(h1, h2, h3, h4, .titled, .leads, strong, em, code:not(.link-to)) { color: inherit; }
 /* What it thinks now, where its answer will stand. The newest lines are in sight. */
 .thinks-now { display: flex; padding: 3px 0 11px; color: var(--words3); cursor: default; }
-.thinks-now > .ico { flex: none; width: 15px; height: 15px; margin-top: 3.5px; opacity: 0; transition: opacity var(--comes) var(--lands); }
-.thinks-now.has-words > .ico { opacity: 1; }
 .thinks-now:not(.has-words) { padding: 0; }
-.thinks-now:not(.has-words) > .ico { display: none; }
 .thinks-clip { position: relative; flex: 1; min-width: 0; height: var(--high, 0px); overflow: hidden; }
 .thinks-clip.goes-up { mask-image: linear-gradient(to bottom, transparent, #000 22px); }
 .thinks-now.open .thinks-clip { mask-image: none; }

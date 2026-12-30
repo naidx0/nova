@@ -7,7 +7,7 @@ use crate::{
     words,
 };
 use nova_model::{
-    AskKind, AskState, Body, Call, CallState, Changes, Item, ItemId, StepName, Tool, step_name,
+    AskKind, AskState, Body, Call, CallState, Changes, Item, ItemId, Ms, StepName, Tool, step_name,
     tools::{Did, What},
 };
 use std::collections::{HashMap, HashSet};
@@ -145,13 +145,16 @@ struct Says {
 }
 
 impl Chat {
-    /// What is still broken stands under a turn that is put away, also when its agent says that all is well.
+    /// What is still broken stands under a turn that is put away, also when its agent says that all is well. Who failed there
+    /// and was set aside since keeps a line, which says that.
     pub(crate) fn broken(&self, it: &Away) -> Vec<Told> {
-        let steps = (it.first..=it.last).filter(|n| self.is_away(*n, it)).filter_map(|n| self.at(n));
-        let bad: Vec<_> = steps.filter(|i| self.wrong.contains(&i.id)).collect();
+        let steps = || (it.first..=it.last).filter(|n| self.is_away(*n, it)).filter_map(|n| self.at(n));
+        let bad = steps().filter(|i| self.wrong.contains(&i.id)).collect::<Vec<_>>();
         let mut told = vec![];
-        if let Some(first) = bad.first() {
-            self.quiet(&bad, true, (first.id, it.first), &[], &mut told);
+        for all in [bad, steps().filter(|i| is_aside(i)).collect()] {
+            if let Some(first) = all.first() {
+                self.quiet(&all, true, (first.id, it.first), &[], &mut told);
+            }
         }
         told
     }
@@ -159,7 +162,7 @@ impl Chat {
     /// All rows of what was put away in `it`, in their order.
     pub(crate) fn story(&self, it: &Away) -> Vec<Told> {
         let all = (it.first..=it.last).filter_map(|n| self.at(n));
-        let all: Vec<_> = all.filter(|i| !is_blank(i) && !self.is_told(i)).collect();
+        let all: Vec<_> = all.filter(|i| !is_blank(i) && !self.is_told(i) && !self.is_letter(i)).collect();
         let is_in = |i: &Item| self.is_away(i.n, it) && !decided(i);
         let wrong = &self.wrong;
         let mut chapters: Vec<Vec<&Item>> = vec![vec![]];
@@ -320,7 +323,7 @@ impl Chat {
             row(all[0], Made::Change { path: (*path).into(), out, changes, open: opened(all[0]) }, all);
         }
         left.sort_by_key(|i| i.n);
-        strip(&seen, told);
+        strip(&seen, |n| self.turn_began(n), told);
         self.quiet(&bad, true, (bad.first().map_or(first.id, |i| i.id), last.n), &[], told);
         self.quiet(&left, false, (first.id, last.n), &[], told);
         for (n, from, all) in under {
@@ -349,7 +352,7 @@ impl Chat {
                 _ => told.push(alone(item)),
             }
         }
-        strip(&seen, told);
+        strip(&seen, |n| self.turn_began(n), told);
         if let [one, ..] = bad[..] {
             self.quiet(&bad, true, (one.id, bad[bad.len() - 1].n), &[], told);
         }
@@ -373,10 +376,11 @@ impl Chat {
     /// One line in words for all of these, at the end of their stretch, and open all of them under it with these `thoughts`
     /// between them. `wrong`: it is only for what went wrong. Else it says so of those among them that nothing put right.
     fn quiet(&self, all: &[&Item], wrong: bool, (item, n): (ItemId, u64), thoughts: &[&Item], told: &mut Vec<Told>) {
-        let order = if wrong { ITEM + QUIET } else { ITEM + 2 * QUIET };
         if all.is_empty() {
             return;
         }
+        let aside = all.iter().all(|i| is_aside(i));
+        let order = if wrong && !aside { ITEM + QUIET } else { ITEM + 2 * QUIET };
         // Both can begin with the same step.
         let id = RowId { item, part: if wrong { Part::Kind } else { Part::Rest } };
         let ((mut says, mut figure), open) = (crate::deeds::quiet(all, wrong, &self.kept), self.is_open(id));
@@ -389,7 +393,10 @@ impl Chat {
             let many = things(&bad);
             figure = if many > 1 { format!("{many} {}", words::FAILED) } else { crate::kept::came_wrong(last) };
         }
-        let wrong = wrong || !bad.is_empty();
+        if aside {
+            figure = words::ASIDE.into();
+        }
+        let wrong = wrong && !aside || !bad.is_empty();
         let made = Made::Quiet { says, figure, wrong, reads: small(all, open), open };
         told.push(Told { n, order, id, inside: 2, made: Some(made), of: vec![] });
         if open {
@@ -403,6 +410,11 @@ impl Chat {
 /// The person has to do something about it, in the settings of their computer, and its row leads there.
 fn is_not_let(item: &Item) -> bool {
     call(item).is_some_and(|it| it.result == nova_model::NOT_LET)
+}
+
+/// Its helper did not get to its end, and that is decided.
+fn is_aside(item: &Item) -> bool {
+    call(item).is_some_and(|it| it.helper.is_some() && it.result == words::ASIDE)
 }
 
 /// A row of its own, where it happened.
@@ -421,11 +433,11 @@ fn words_in(thought: &Item) -> &str {
 }
 
 /// The pictures that it saw stand beside each other, where the first of them is.
-fn strip(seen: &[&Item], told: &mut Vec<Told>) {
+fn strip(seen: &[&Item], began: impl Fn(u64) -> Option<Ms>, told: &mut Vec<Told>) {
     let Some(one) = seen.first() else { return };
     let id = RowId { item: one.id, part: Part::Item };
     let of: Vec<_> = seen.iter().map(|i| i.n).collect();
-    let made = (of.len() > 1).then(|| Made::Again(of.clone()));
+    let made = (of.len() > 1).then(|| Made::Again(of.clone(), began(one.n)));
     told.push(Told { n: one.n, order: ITEM, id, inside: 2, made, of });
 }
 
@@ -447,7 +459,7 @@ fn block(all: &[&Item], (n, from): (u64, u32), told: &mut Vec<Told>) {
     for (items, order) in rows.iter().zip(from..) {
         let id = RowId { item: items[0].id, part: Part::Item };
         let of: Vec<_> = items.iter().map(|i| i.n).collect();
-        let made = (of.len() > 1).then(|| Made::Again(of.clone()));
+        let made = (of.len() > 1).then(|| Made::Again(of.clone(), None));
         told.push(Told { n, order, id, inside: BLOCK, made, of });
     }
 }

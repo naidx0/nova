@@ -8,7 +8,7 @@ use nova_model::{
     Body, HostId, Person, PersonId, Who, Work, Workspace,
     rooms::{DoRoom, See, SharedIs},
 };
-use rooms::Grant;
+use rooms::{ANOTHER, Grant};
 use std::{
     io,
     sync::atomic::{AtomicBool, Ordering},
@@ -324,19 +324,22 @@ impl Guest {
                 Body::Said(said) => {
                     said.files.clear();
                     said.pick = said.pick.as_ref().map(plain);
+                    said.answers.clear();
                     if !matches!(&said.by, Who::Person(by) if by.id == self.id) {
                         said.chosen.clear();
                     }
                     if said.by == Who::Agent(item.thing) {
                         said.text = crate::tools::afar::unplaced(&crate::commands::unnamed(&said.text));
                     }
+                    // Only now: what goes before is known by who it is about.
+                    if let Who::Agent(_) = said.by {
+                        said.text = crate::tools::untitled(&said.text, ANOTHER);
+                    }
                     said.by = match &said.by {
                         Who::Me => Who::Person(self.owner.clone()),
                         Who::Person(by) if by.id == self.id => Who::Me,
                         Who::Person(by) => Who::Person(by.clone()),
-                        Who::Agent(_) => {
-                            Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another agent".into() })
-                        }
+                        Who::Agent(_) => Who::Person(Person { id: PersonId(Uuid::nil()), name: ANOTHER.into() }),
                         Who::Caller(_) => {
                             Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another program".into() })
                         }
@@ -346,7 +349,7 @@ impl Guest {
                 Body::Call(call) => {
                     call.out.clear();
                     call.at.clear();
-                    call.picture = None;
+                    (call.picture, call.helper) = (None, None);
                     if matches!(call.state, nova_model::CallState::Running | nova_model::CallState::CutOff) {
                         call.result.clear();
                     }
@@ -392,7 +395,9 @@ impl Guest {
             _ => return line.behind(),
         };
         let Ok(out) = out else { return true };
-        line.news(out);
+        // As for the owner: see `Core::send`.
+        let talk = matches!(down, Down::Items { .. } | Down::Grow { .. });
+        line.news(if talk { out.ahead() } else { out });
         line.behind()
     }
 }
@@ -654,6 +659,7 @@ mod tests {
                 result: "private output".into(),
                 out: "private detail".into(),
                 at: "/home/me/secret".into(),
+                helper: Some(ThingId::new()),
                 state,
                 took: None,
                 ..Call::default()
@@ -662,7 +668,7 @@ mod tests {
                 Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body: Body::Call(call) };
             let (_, items) = guest.items(vec![item]);
             assert!(
-                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at) == ("", "", ""))
+                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
             );
         }
     }
@@ -680,6 +686,7 @@ mod tests {
             ),
             ("1a \"Builder\" is done:\n\nBoth\nThese files lie on Attic, in /home/me".into(), "1a \"Builder\" is done:\n\nBoth"),
             ("1a \"Builder\" did not begin on Attic: pretend is not on Attic".into(), "1a \"Builder\" did not begin."),
+            ("1a2b3c \"Builder\" did not begin on Attic: pretend is not there".into(), "Another session did not begin."),
             ("1a \"Builder\" never got your message: Attic is away".into(), "1a \"Builder\" never got this message."),
             (format!("1a \"Builder\": {unpaired}"), "1a \"Builder\": nobody knows what came of it."),
             (
@@ -704,5 +711,36 @@ mod tests {
             let Body::Said(said) = &items[0].body else { panic!("{items:?}") };
             assert_eq!(said.text, says);
         }
+    }
+
+    /// In a project with hundreds of sessions the list of a guest is long, too. What the talk says when it opens goes past
+    /// that, so what was said there before may not stay behind: it would come as news over what is newer.
+    #[tokio::test]
+    async fn what_is_said_in_a_talk_keeps_its_order_while_the_list_of_a_guest_comes() {
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let (near, far) = tokio::io::duplex(1 << 20);
+        let (_ear, line, goes) = nova_link::open(Box::new(near));
+        let (mut ear, _line, _) = nova_link::open(Box::new(far));
+        let rows = || Down::Rows { rev: 0, rows: vec![], anew: false };
+        (0..2).for_each(|_| line.part(Out::words(&rows()).unwrap()));
+        let says = |text: &str| {
+            let body = Body::Words { text: text.into(), done: true };
+            let item = Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
+            Down::Items { thing, rev: 1, items: vec![item], older: None, anew: false }
+        };
+        guest.news(&line, &says("before"));
+        say_ahead(&line, &says("after"));
+        tokio::spawn(goes);
+        let mut heard = vec![];
+        for _ in 0..4 {
+            let down = serde_json::from_slice(&ear.frame().await.unwrap()).unwrap();
+            if let Down::Items { items, .. } = down
+                && let Body::Words { text, .. } = &items[0].body
+            {
+                heard.push(text.clone());
+            }
+        }
+        assert_eq!(heard, ["before", "after"]);
     }
 }

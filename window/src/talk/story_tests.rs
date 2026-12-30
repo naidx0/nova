@@ -238,12 +238,17 @@ fn a_helper_ends_where_the_other_steps_end() {
     // Those before it are in their line now, and this one stands under it.
     comes(&mut s, n + 1, read(9));
     s.run(600.0);
-    let mut ends = |what: &str| {
-        let it = s.rect(s.all(what)[0]);
-        it[0] + it[2]
-    };
-    let (helper, step) = (ends(".row-work .helped"), ends(".told-now:not(.bye)"));
-    assert!((helper - step).abs() < 0.6, "{helper} and {step}");
+    // In a narrow window the steps leave the buttons in the corner their room, and so does it.
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(600.0);
+        let mut ends = |what: &str| {
+            let it = s.rect(s.all(what)[0]);
+            it[0] + it[2]
+        };
+        let (helper, step) = (ends(".row-work .helped"), ends(".told-now:not(.bye)"));
+        assert!((helper - step).abs() < 0.6, "{wide}: {helper} and {step}");
+    }
 }
 
 /// The line opens into all steps that it counts, and what goes on stands under them. The next press is as before.

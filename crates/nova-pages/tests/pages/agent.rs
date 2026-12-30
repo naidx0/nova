@@ -975,6 +975,53 @@ fn a_cookie_stays_in_its_profile_also_after_a_restart() {
     }
 }
 
+/// The files of the sign-ins, each held as the last part of an engine holds it that ends just now.
+#[cfg(windows)]
+fn holds_the_sign_ins(data: &std::path::Path) -> Vec<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let profiles = std::fs::read_dir(data.join("EBWebView")).expect("the engine's folder").flatten();
+    let all: Vec<_> = profiles.map(|it| it.path().join("Network").join("Cookies")).filter(|it| it.exists()).collect();
+    assert!(!all.is_empty(), "nobody signed in");
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let hold = |path| loop {
+        match std::fs::OpenOptions::new().read(true).share_mode(0).open(path) {
+            Ok(file) => return file,
+            Err(why) => assert!(std::time::Instant::now() < end, "the engine did not end: {why}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    all.iter().map(hold).collect()
+}
+
+/// Nova is closed and opened again at once, as after an update.
+#[cfg(windows)]
+#[test]
+fn one_stays_signed_in_when_the_last_engine_still_holds_the_sign_ins() {
+    let data = tempfile::tempdir().expect("a folder");
+    {
+        let w = World::new(data.path());
+        let page = w.open_as(Profile::Mine, "/login");
+        let signs_in = r#"type("User", "ada"); type("Password", "x"); press("Sign in"); return read("css=#who")"#;
+        assert_eq!(w.does(page, signs_in), "who=ada");
+    }
+    let held = holds_the_sign_ins(data.path());
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        drop(held);
+    });
+    {
+        let w = World::new(data.path());
+        let page = w.open_as(Profile::Mine, "/me");
+        assert_eq!(w.does(page, r#"return read("css=#who")"#), "who=ada");
+    }
+    ends.join().expect("let go");
+    // Whoever never lets go of them holds no page up for good.
+    let _held = holds_the_sign_ins(data.path());
+    let w = World::new(data.path());
+    let page = w.open_as(Profile::Mine, "/me");
+    assert_eq!(w.does(page, r#"return read("css=#who")"#), "nobody");
+}
+
 #[cfg_attr(windows, test)]
 fn a_new_window_can_talk_to_the_page_that_opened_it() {
     let (_data, w) = world();

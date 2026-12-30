@@ -1,6 +1,6 @@
 //! A talk on the phone: what was said and done, in the words of the window, and what an agent wrote as finished parts of a
 //! page. Nothing that comes from a computer is a part of the page itself: its signs are written out as signs.
-use nova_desk::{Desk, Is, Line, RowId, View, words};
+use nova_desk::{Desk, Is, Line, Row, RowId, View, words};
 use nova_model::{
     Kind, ThingId, Who,
     files::{self, FileKind},
@@ -8,6 +8,7 @@ use nova_model::{
 };
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use serde_json::{Value, json};
+use std::cell::Cell;
 
 /// Outputs can be long, and a phone shows their end.
 const OUT: usize = 8_000;
@@ -30,8 +31,36 @@ pub fn from<'a>(desk: &'a Desk, who: &'a Who) -> Option<&'a str> {
     }
 }
 
-pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Value> {
+/// Whether this row looks the same as long as it has its number. Of all others something is known beside the talk: how a
+/// session or a file is called, who may answer, how a helper fares, or what time it is.
+fn stays(row: &Row) -> bool {
+    match &row.is {
+        Is::Said(m) => *m.by == Who::Me && m.files.is_empty(),
+        // Six signs could be a helper, also one that only comes.
+        Is::Words { text, live: false } => {
+            let names = Cell::new(false);
+            words::helpers_by_name(&words::citations(text, false), |_| {
+                names.set(true);
+                None
+            });
+            !names.get()
+        }
+        // Of pictures the page has only their names and files.
+        Is::Work(line) => !line.live && line.to.is_none() || row.inside > 0 && !line.pictures.is_empty(),
+        // All that these say was put together when they got their number.
+        Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Chapter { .. } | Is::Thinks { .. } => true,
+        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) => true,
+        Is::Passed { .. } | Is::Job { .. } | Is::Made(_) | Is::Plan { .. } | Is::Ask(_) => false,
+        Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) => false,
+    }
+}
+
+/// The row as the page has it, and whether it `stays`.
+pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Value, bool)> {
     let row = desk.row(thread, at)?;
+    #[cfg(test)]
+    super::MADE.set((super::MADE.get().0, super::MADE.get().1 + 1));
+    let stays = stays(&row);
     // The last of what agents said leads to all of it.
     let quiet = matches!(row.is, Is::Work(_)) && !row.over && !row.wrong;
     let follows = (desk.follows_at(thread) == Some(row.id.item)).then(|| desk.follows(thread));
@@ -63,19 +92,39 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
             json!({"made":line.pictures.iter().rev().take(3).rev().map(|(path, _, name)| json!({"name":name, "kind":"Picture", "file":path})).collect::<Vec<_>>()})
         }
         Is::Work(line) => work(desk, &line),
-        // Each in its own line, with who said it. A press goes to the other one.
-        Is::Passed { all, whole, open } => {
-            let one = |it: &nova_desk::Passed| {
-                let mut line = json!({"answer":it.answer, "between":desk.between(it, Some(thread)), "says":it.line});
-                if !it.stands().is_empty() {
-                    line["stands"] = it.stands().into();
+        // Each other one in its own line, with what was said last. A press goes there, another shows all of it.
+        Is::Passed { all, open } => {
+            let one = |it: &nova_desk::Talk| {
+                let (newest, name) = (&it.newest, desk.name_then(it.other, it.newest.name));
+                let mut line = json!({"answer":newest.to == thread, "between":name, "says":newest.line});
+                if !newest.stands().is_empty() {
+                    line["stands"] = newest.stands().into();
+                } else if it.many > 1 {
+                    line["stands"] = words::messages(it.many).into();
                 }
-                if it.to == thread && it.cancels() {
-                    line["cancels"] = json!(it.id);
+                match &it.late[..] {
+                    [late] if late.to == thread => line["cancels"] = json!(late.id),
+                    // Each of several has its own.
+                    [_, _, ..] => {
+                        let late = it.late.iter().filter(|it| it.to == thread);
+                        line["late"] = late.map(|it| json!({"says":it.line, "cancels":it.id})).collect();
+                    }
+                    _ => {}
                 }
                 line
             };
-            json!({"passed":all.iter().map(one).collect::<Vec<_>>(), "out":open.then_some(whole), "opens":!whole.is_empty(), "open":open, "follows":follows})
+            let said: Vec<_> = all.iter().flat_map(|it| &it.all).collect();
+            let whole = |(it, whole): &&(nova_desk::Passed, &str)| {
+                let says = if whole.is_empty() { &*it.line } else { whole.trim() };
+                // Of several it says whose each is.
+                match it.from == thread {
+                    _ if said.len() == 1 => says.to_owned(),
+                    true => format!("This session\n{says}"),
+                    false => format!("{}\n{says}", desk.name_then(it.from, it.name)),
+                }
+            };
+            let out = open.then(|| said.iter().map(whole).collect::<Vec<_>>().join("\n\n"));
+            json!({"passed":all.iter().map(one).collect::<Vec<_>>(), "out":out, "opens":true, "open":open, "follows":follows})
         }
         Is::Made(ended) => json!({"made":desk.made(thread, row.id.item, ended).iter().map(|it| {
             let fact = it.port.map(|port| format!("localhost:{port}")).or(it.changes());
@@ -135,7 +184,7 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
             shown["wrong"] = json!(false);
         }
     }
-    Some(shown)
+    Some((shown, stays))
 }
 
 /// What nobody has read stands under the talk, as a message with its way back into the box.

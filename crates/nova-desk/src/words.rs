@@ -431,6 +431,11 @@ pub fn verb(tool: &Tool, state: CallState) -> &'static str {
     }
 }
 
+/// Who was set aside had been asked all the same.
+pub(crate) fn verb_of(call: &Call) -> &'static str {
+    verb(&call.tool, if call.result == ASIDE { CallState::Failed } else { call.state })
+}
+
 /// Neither of them names anything that it has in hand.
 pub fn says_nothing(line: &str) -> bool {
     [WAITS, AT_WORK].contains(&line)
@@ -499,6 +504,7 @@ pub fn short(tool: &Tool, target: &str) -> String {
         }
         Tool::Read | Tool::Write => plugs::called(target).into(),
         Tool::Run => command(target),
+        Tool::Search => searched(target),
         Tool::Agent => nova_model::short_job(target.lines().next().unwrap_or("").trim()),
         Tool::Web => {
             let it = target.lines().next().unwrap_or("").trim();
@@ -508,13 +514,29 @@ pub fn short(tool: &Tool, target: &str) -> String {
     }
 }
 
+/// How much two sessions said to each other in one turn.
+pub fn messages(many: usize) -> String {
+    self::many(many, "message", "messages")
+}
+
+/// "the code for getApiKey". A pattern of signs says nothing to a person, so it is only "the code", and stands under the line.
+fn searched(target: &str) -> String {
+    let what = target.trim();
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-');
+    if what.contains(char::is_alphanumeric) && what.chars().all(plain) {
+        format!("the code for {what}")
+    } else {
+        "the code".into()
+    }
+}
+
 /// One thing that the agent does or did: "Running npm test". While it does not say yet on what: "Editing a file".
 pub fn line(call: &Call) -> String {
     if let Some(why) = purpose(call) {
         return why.into();
     }
     let thing = short(&call.tool, &call.target);
-    let verb = if call.is_in_nova() { KEPT } else { verb(&call.tool, call.state) };
+    let verb = if call.is_in_nova() { KEPT } else { verb_of(call) };
     let some = match call.tool {
         Tool::Read | Tool::Write => " a file",
         Tool::Run => " a command",
@@ -2074,20 +2096,48 @@ fn scheme(path: &str) -> bool {
 
 /// Whether what comes next stands in an example of code, where nothing is a link.
 fn in_code(before: &str) -> bool {
-    let fences = before
-        .lines()
-        .filter(|line| line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~"))
-        .count();
-    let line = before.rsplit('\n').next().unwrap_or("");
-    let mut open = 0;
-    for ticks in line.split(|c| c != '`').filter(|s| !s.is_empty()) {
-        if open == 0 {
-            open = ticks.len()
-        } else if open == ticks.len() {
-            open = 0
-        }
+    Examples::new(before).has(before.len())
+}
+
+/// The same for places of a text that come one after the other, so that no letter is read twice.
+struct Examples<'a> {
+    text: &'a str,
+    /// Read up to here, and where the line of that begins.
+    read: usize,
+    line: usize,
+    /// The lines before are within a fence.
+    fenced: bool,
+    /// So many ticks opened an example in this line.
+    open: usize,
+}
+
+impl<'a> Examples<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, read: 0, line: 0, fenced: false, open: 0 }
     }
-    fences % 2 == 1 || open != 0
+
+    /// Never for a place before the last one, or between two ticks.
+    fn has(&mut self, at: usize) -> bool {
+        #[cfg(test)]
+        tests::READ.set(tests::READ.get() + at - self.read);
+        for (end, _) in self.text[self.read..at].match_indices('\n') {
+            self.fenced ^= fence(&self.text[self.line..self.read + end]);
+            (self.line, self.open) = (self.read + end + 1, 0);
+        }
+        for ticks in self.text[self.read.max(self.line)..at].split(|c| c != '`').filter(|s| !s.is_empty()) {
+            if self.open == 0 {
+                self.open = ticks.len()
+            } else if self.open == ticks.len() {
+                self.open = 0
+            }
+        }
+        self.read = at;
+        self.fenced ^ fence(&self.text[self.line..at]) || self.open != 0
+    }
+}
+
+fn fence(line: &str) -> bool {
+    line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~")
 }
 
 /// An agent names a helper by six letters, `d26ac5`, which say nothing to a person. `who` says how that one is called and which
@@ -2218,7 +2268,7 @@ pub fn short_address(url: &str) -> Option<String> {
 
 /// Protect spaces and quotes in file destinations before Markdown reads them. A drive needs a file URL.
 pub fn drives(text: &str) -> Cow<'_, str> {
-    let (mut out, mut done) = (String::new(), 0);
+    let (mut out, mut done, mut examples) = (String::new(), 0, Examples::new(text));
     for (at, _) in text.match_indices("](") {
         let pointed = text[at + 2..].starts_with('<');
         let begin = at + 2 + usize::from(pointed);
@@ -2233,7 +2283,7 @@ pub fn drives(text: &str) -> Cow<'_, str> {
             continue;
         }
         let path = encode(path, " \"");
-        if !windows && !is_file(&path) || in_code(&text[..at]) {
+        if !windows && !is_file(&path) || examples.has(at) {
             continue;
         }
         out += &text[done..begin];
@@ -2249,6 +2299,44 @@ pub fn drives(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // How many letters were read to know whether a link stands in an example.
+    thread_local! { pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    /// An answer that is written is read again with each piece, so its links to files must not each read all before them.
+    #[test]
+    fn many_links_to_files_read_an_answer_once() {
+        for folder in [r"C:\work\nova", "/Users/me/my nova"] {
+            // Also all of them in one line.
+            for ends in ["\n\n", " "] {
+                let text = format!("It is in [upload.rs]({folder}/src/upload.rs) `now`.{ends}").repeat(1_000);
+                READ.set(0);
+                let out = drives(&text);
+                assert_eq!(out.matches("%20").count() + out.matches("file:///").count(), 1_000);
+                assert!(READ.get() <= text.len(), "{} letters read of {}", READ.get(), text.len());
+            }
+        }
+    }
+
+    /// `<` is a link that leads there, `#` the same in an example.
+    #[test]
+    fn a_link_to_a_file_in_an_example_stays_as_it_is() {
+        for says in [
+            "< `#` < ``a ` #`` <",
+            "`#\n< `#",
+            "<\n```\n#\n#\n```\n< `#` <",
+            "~~~rs\n# `#`\n~~~\n<",
+            "- <\n  ```\n  #\n  ```\n- < `#`\n<",
+            "```\r\n#\r\n```\r\n<",
+            "<\n```\n#\n#",
+            r"\`# ` <",
+            "< [it](C:/a",
+        ] {
+            let as_it_is = says.replace(['<', '#'], r"[it](C:\a b.rs)");
+            let leads = says.replace('<', "[it](file:///C:/a%20b.rs)").replace('#', r"[it](C:\a b.rs)");
+            assert_eq!(drives(&as_it_is), leads);
+        }
+    }
 
     /// Who waits for a place is at work in none of the words over a talk.
     #[test]

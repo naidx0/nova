@@ -478,6 +478,17 @@ fn title(thing: &Thing) -> String {
     format!("{} \"{}\"", short(thing.id.0), plain(&thing.name))
 }
 
+/// The same words for who is not to know which other sessions there are: where `title` begins a line stands `other`.
+pub fn untitled(text: &str, other: &str) -> String {
+    let head = |line: &str| -> Option<usize> {
+        let (short, rest) = line.split_once(" \"")?;
+        let hex = short.len() == 6 && short.bytes().all(|b| b.is_ascii_hexdigit());
+        hex.then_some(short.len() + 2 + rest.find('"')? + 1)
+    };
+    let line = |it: &str| head(it).map_or_else(|| it.into(), |end| format!("{other}{}", &it[end..]));
+    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
+}
+
 pub fn cut(text: &str, most: usize) -> &str {
     &text[..text.floor_char_boundary(most)]
 }
@@ -4630,7 +4641,7 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
         w.end_wait(wait.id)?;
     }
     if copies {
-        texts.push("What they changed lies in their copies. The tool say with take: true, to: all brings all of it into the project.".into());
+        texts.push(nova_model::IN_COPIES.into());
     }
     let item = ItemId::new();
     let goes_away = crate::jobs::goes_away(w, thing)?;
@@ -5819,6 +5830,10 @@ fn helper_answer_keeps_its_words_and_source_past_200_items() -> Result<()> {
             let mut child = Thing::new(helper, space, kind, "Helper".into(), w.now);
             child.from = Some(parent);
             let name = title(&child);
+            assert_eq!(
+                untitled(&format!("{name} is done. It says:\n\n9 \"a\" b"), "One"),
+                "One is done. It says:\n\n9 \"a\" b"
+            );
             w.put_thing(child)?;
             let said = Said {
                 by: Who::Agent(parent),

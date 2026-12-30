@@ -770,7 +770,8 @@ async fn an_engine_that_dies_while_it_sends_never_sends_twice() {
     let text = format!("{NOVA} pretend-server {} mail", shop.at.path().display());
     add_mail(&mut w, at, &text).await;
     w.until("two mails, both read", |w| mails(w).iter().filter(|it| !it.draft.is_empty()).count() == 2).await;
-    shop.behave("hang-call");
+    // Only the sending: the engine looks into the mailbox all the time, and one that hangs there lets no reply through.
+    shop.behave("hang-reply_to_email");
     let id = from(&w, "The printer").id;
     reply(&mut w, id, "350, please.").await;
     w.until("it is on its way", |_| shop.times("call reply_to_email") == 1).await;
@@ -820,6 +821,23 @@ async fn mail_shows_only_where_the_person_wants_it() {
     w.ok(Act::Server(DoServer::Switch { id, on: false })).await;
     w.until("none", |w| mails(w).is_empty()).await;
     shop.none_runs(Duration::from_secs(20)).await;
+}
+
+/// It can open a page to sign in each time that it starts. Only what starts nothing of somebody else is tried by itself.
+#[tokio::test]
+async fn a_program_of_somebody_else_that_does_not_work_is_not_started_again_by_itself() {
+    let (folder, shop) = (tempfile::tempdir().unwrap(), Shop::new());
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let id = add_mail(&mut w, at, &shop.mail()).await;
+    w.until("it brings mail", |w| w.servers[&id].works == Works::Yes && w.servers[&id].mail == Some(true)).await;
+    shop.behave("die-start");
+    w.ok(Act::Server(DoServer::Try { id })).await;
+    w.until("it does not start", |w| matches!(w.servers[&id].works, Works::No(_))).await;
+    let starts = shop.times("start");
+    w.wait(1_500).await;
+    assert_eq!(shop.times("start"), starts);
 }
 
 #[tokio::test]

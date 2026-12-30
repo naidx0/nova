@@ -127,6 +127,10 @@ impl Desk {
         self.groups.waits.contains(&id)
     }
 
+    pub(crate) fn needing(&self) -> impl Iterator<Item = ThingId> {
+        self.groups.waits.iter().copied()
+    }
+
     /// Whether it has a line outside the person's groups and the folders: over them, or in Default.
     pub fn is_default(&self, id: ThingId) -> bool {
         self.groups.lines.contains(&Left::One(id))

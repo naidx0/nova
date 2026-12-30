@@ -77,7 +77,7 @@ pub fn fit(doc: &mut Document, end: NodeId, part: f32) -> bool {
         return false;
     };
     let whole = doc.rect(words).raw().h / part;
-    // It opens with the first word that one can read: blanks and marks have a height, too, and its sign stood there alone.
+    // Its place opens with the first word that one can see: blanks and marks have a height, too.
     let has = doc.has_class(words, "has-words");
     doc.toggle_class(place, "has-words", has);
     let was = doc.state::<f32>(clip).copied();
