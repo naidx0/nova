@@ -20,6 +20,12 @@ mod reach;
 mod win;
 mod words;
 
+#[cfg(not(any(windows,target_os="macos")))]
+mod linux;
+#[cfg(not(any(windows,target_os="macos")))]
+use linux as sys;
+#[cfg(not(any(windows,target_os="macos")))]
+pub use linux::{asks_for_messages, holds, listen, messages, page_of_messages};
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]

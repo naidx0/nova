@@ -53,6 +53,8 @@ mod grip;
 mod heap;
 mod helpers;
 #[cfg(test)]
+mod hunt;
+#[cfg(test)]
 mod keyboard;
 mod keys;
 mod lately;

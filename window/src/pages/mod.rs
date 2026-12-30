@@ -19,6 +19,7 @@ mod places_tests;
 pub use hand::page_of;
 mod keys;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
+#[cfg_attr(target_os = "linux", path = "seat_linux.rs")]
 mod seat;
 #[cfg(test)]
 mod storm;

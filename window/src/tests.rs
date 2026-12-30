@@ -305,6 +305,22 @@ impl Screen {
         self.sees_through_glass();
     }
 
+    /// For `hunt`.
+    pub fn hunt_frame(&mut self, ms: f64) {
+        self.pictures.invalidate();
+        self.goes_to_picture(self.now + ms);
+    }
+
+    /// The scene is built and handed on, as in a window, and the card draws nothing.
+    pub fn hunt_scene(&mut self) {
+        let (gpu, renderer) = self.draws.get_or_insert_with(renders);
+        _ = self.window.ui.frame(gpu, renderer);
+    }
+
+    pub fn press_quick(&mut self, what: &str) {
+        self.tap(what);
+    }
+
     fn goes_to_picture(&mut self, now: f64) {
         self.now = now;
         // The kit's own way to a picture, which leaves out what this one does not need.

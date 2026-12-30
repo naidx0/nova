@@ -27,6 +27,10 @@ mod times;
 mod win;
 mod zip;
 
+#[cfg(not(any(windows,target_os="macos")))]
+mod linux;
+#[cfg(not(any(windows,target_os="macos")))]
+pub use linux::*;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};

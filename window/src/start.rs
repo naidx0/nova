@@ -479,7 +479,12 @@ impl Window {
         let jobs = press::take(&mut self.ui);
         let some = !jobs.is_empty();
         jobs.into_iter().for_each(|job| job(&mut self.nova));
-        if let Some(next) = self.nova.turn() {
+        let from = Instant::now();
+        let next = self.nova.turn();
+        #[cfg(test)]
+        crate::hunt::adds(10, from);
+        _ = from;
+        if let Some(next) = next {
             self.wake(next);
         }
         some
@@ -501,7 +506,13 @@ impl Window {
         let news = self.nova.take_news();
         if !news.is_empty() {
             crate::signs::knows(&mut self.ui, &self.nova.desk);
-            self.areas.iter_mut().for_each(|area| area.draw(&mut self.ui, &self.nova, &news));
+            for (n, area) in self.areas.iter_mut().enumerate() {
+                let from = Instant::now();
+                area.draw(&mut self.ui, &self.nova, &news);
+                #[cfg(test)]
+                crate::hunt::adds(n, from);
+                _ = (n, from);
+            }
         }
         for does in self.nova.take_later() {
             does(&mut self.ui, &self.nova);
@@ -530,7 +541,12 @@ pub fn window_of(host: &Host) -> Option<isize> {
     #[cfg(windows)]
     return Some(host.hwnd().get());
     #[cfg(target_os = "macos")]
-    nova_pages::window_of(host.metal_layer())
+    return nova_pages::window_of(host.metal_layer());
+    #[cfg(target_os = "linux")]
+    {
+        _ = host;
+        None
+    }
 }
 
 /// DWM tints the frame and the small window's material together.
@@ -699,7 +715,11 @@ impl Doc for Window {
     fn fit(&mut self, _: f64) -> bool {
         self.drawing = true;
         let (ui, nova) = (&mut self.ui, &self.nova);
+        let from = Instant::now();
         self.areas.iter_mut().for_each(|area| area.fit(ui, nova));
+        #[cfg(test)]
+        crate::hunt::adds(11, from);
+        _ = from;
         false
     }
 
@@ -864,7 +884,7 @@ impl Doc for Window {
         }
         #[cfg(windows)]
         return crate::pages::backdrop(&self.nova);
-        #[cfg(target_os = "macos")]
+        #[cfg(not(windows))]
         crate::pages::backdrop()
     }
 
