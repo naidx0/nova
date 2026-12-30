@@ -393,14 +393,15 @@ fn not_signed_out(nova: &mut Nova) {
         Some((it.terminal, gone, of.name.clone(), it.asked, why))
     };
     let Some((terminal, gone, agent, asked, why)) = nova.see::<Minute>().signs.iter().find_map(ended) else { return };
-    let part = Part::Agent(agent);
+    let part = Part::Agent(agent.clone());
     if why.is_none() && !asked {
-        // One that began before says nothing about this.
-        if !nova.desk.checking(at, &part) {
-            nova.act(|d| d.check(at, part.clone()));
-            let asked = nova.desk.checking(at, &part);
-            nova.my::<Minute>().signs.iter_mut().filter(|it| it.terminal == terminal).for_each(|it| it.asked = asked);
-        }
+        // What was heard before says nothing about this.
+        nova.act(|d| {
+            d.has_gone(at, &agent);
+            d.check(at, part.clone());
+        });
+        let asked = nova.desk.checking(at, &part);
+        nova.my::<Minute>().signs.iter_mut().filter(|it| it.terminal == terminal).for_each(|it| it.asked = asked);
         return;
     }
     nova.my::<Minute>().signs.retain(|it| it.terminal != terminal);
