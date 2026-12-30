@@ -207,12 +207,13 @@ async fn a_program_with_work_left_running_is_not_idle() {
 }
 
 /// Most programs do not say what they left running, and the system does. Where nothing ran, their end says nothing that a
-/// person needs. What did run is named: see `what_ends_with_a_program_that_rests_is_named`.
+/// person needs. What did run is named: see `what_ends_with_an_agent_is_named`.
 #[tokio::test]
 async fn an_agent_that_does_not_say_what_it_left_ends_without_a_word_when_nothing_ran() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::with("a", NONE, false);
-    let _host = Here::with(folder.path(), &[&a], soon_idle());
+    // On Windows it has a while in which it could say what came of something.
+    let _host = Here::with(folder.path(), &[&a], Limits { wakes: Duration::from_millis(300), ..soon_idle() });
     let mut w = Window::open(folder.path());
     let (talks, runs) = (w.thread_with(pick_of("a")).await, w.thread_with(pick_of("a")).await);
     w.say(talks, "hello").await;
