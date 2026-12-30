@@ -891,6 +891,29 @@ pub fn comes(at: Ms, now: Ms, ahead: Ms) -> String {
     format!("{name} at {}", hour(wall))
 }
 
+/// A day that was, as one says it: "today", "on Tuesday", "on 3 December", and with the year when it was another one.
+pub fn on_day(at: Ms, now: Ms, ahead: Ms) -> String {
+    let [day, today] = [at, now].map(|it| (it + ahead).div_euclid(24 * HOUR));
+    match today - day {
+        ..=0 => "today".into(),
+        1 => "yesterday".into(),
+        2..=6 => format!("on {}", weekday(day)),
+        _ => format!("on {}", crate::usage::dated(day, today)),
+    }
+}
+
+/// How long ago it was as long as that is hours, and then the day.
+pub fn used_ago(at: Ms, now: Ms, ahead: Ms) -> String {
+    let many = |n: Ms, what: &str| format!("{n} {what}{} ago", if n == 1 { "" } else { "s" });
+    match (now - at) / 60_000 {
+        ..=0 => "just now".into(),
+        m @ 1..60 => many(m, "minute"),
+        m @ 60..1_440 => many(m / 60, "hour"),
+        // A whole day ago it was yesterday at the latest.
+        _ => on_day(at, now, ahead),
+    }
+}
+
 /// When a plan goes on: the hour, which one can plan with, and of one that is days away the days.
 pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
     let (wall, day) = (until + ahead, 24 * HOUR);

@@ -84,6 +84,7 @@ mod turns;
 mod usage;
 mod waits;
 pub mod went;
+pub mod whence;
 pub mod words;
 
 pub use acts::LineNote;

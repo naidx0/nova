@@ -1154,16 +1154,18 @@ fn a_sentence_is_found_by_its_words_and_one_that_nobody_knew_is_remembered_and_f
     s.until("both", |s| s.all("[id^=\"knows-\"]").len() == 2);
     s.press("#remember");
     s.types("tax pri");
-    assert_eq!(s.all("[id^=\"knows-\"]").len(), 1);
+    // The other one is of the same week now, so it goes out of the same group, and takes a moment for it.
+    s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
     key(&mut s, Key::Enter);
-    assert!(s.says(".entry-more").contains("You wrote it down just now."), "{}", s.says(".centre"));
+    // "One quiet line under it that says where it comes from", also before it is open.
+    assert!(s.says(".knows-from").contains("You wrote it today, for shop."), "{}", s.says(".centre"));
     assert_eq!(s.window.nova.desk.memories().len(), 2, "it is known already");
     s.instead("The shop is closed on Mondays");
     key(&mut s, Key::Enter);
     s.until("it is known", |s| s.all("[id^=\"knows-\"]").len() == 3);
-    let first = s.all("[id^=\"knows-\"] .entry")[0];
+    // "Forgotten with one press": nothing has to be opened for it.
+    let first = s.all("[data-does=\"forget\"]")[0];
     s.press_with(first, PointerButton::Primary);
-    s.press("[data-does=\"forget\"]");
     s.until("it is forgotten", |s| s.window.nova.desk.memories().len() == 2);
     s.press(".need-undo");
     s.until("it is back", |s| s.window.nova.desk.memories().len() == 3);
@@ -1178,9 +1180,9 @@ fn a_sentence_tells_which_one_went_for_it_and_i_can_say_that_both_are_true() {
     let knows = |s: &Screen, many| s.window.nova.desk.memories().len() == many;
     s.until("the later one stays", |s| knows(s, 1) && s.window.nova.desk.memories()[0].over.is_some());
     memory(&mut s);
-    s.press("[id^=\"knows-\"] .entry");
+    s.press("[id^=\"knows-\"] .knows-says");
     assert!(
-        s.says(".entry-more").contains("It took the place of \u{201c}We ship on Tuesdays\u{201d}."),
+        s.says(".knows-more").contains("It took the place of \u{201c}We ship on Tuesdays\u{201d}."),
         "{}",
         s.says(".centre")
     );
@@ -1206,9 +1208,10 @@ fn a_project_with_its_own_way_says_what_holds_everywhere_else() {
     memory(&mut s);
     s.press("#remember");
     s.types("fridays");
-    s.press("[id^=\"knows-\"] .entry");
+    s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
+    s.press("[id^=\"knows-\"] .knows-says");
     let says = "In shop it counts in place of \u{201c}We ship on Tuesdays\u{201d}, which holds for all other work.";
-    assert!(s.says(".entry-more").contains(says), "{}", s.says(".entry-more"));
+    assert!(s.says(".knows-more").contains(says), "{}", s.says(".knows-more"));
     assert_eq!(s.window.nova.desk.memories().len(), 2);
     s.known_pictures("project");
     // In a narrow window its field still has to show why only this line is here.
@@ -1248,12 +1251,13 @@ fn what_is_known_about_me_is_known_on_both_computers_and_changed_on_both() {
     let more = |s: &mut Screen, text: &str| {
         s.press("#remember");
         s.instead(text);
-        s.press("[id^=\"knows-\"] .entry");
-        s.says(".entry-more")
+        s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
+        s.press("[id^=\"knows-\"] .knows-says");
+        s.says(".knows-from")
     };
-    assert!(more(&mut b, "short").contains("All your computers know it."), "{}", b.says(".entry-more"));
+    assert!(more(&mut b, "short").contains("All your computers know it."), "{}", b.says(".knows-from"));
     b.known_pictures("shared");
-    assert!(more(&mut b, "prices").contains("It is kept on Desk."), "{}", b.says(".entry-more"));
+    assert!(more(&mut b, "prices").contains("It is kept on Desk."), "{}", b.says(".knows-from"));
     // The window of the other computer sees only its own engine, and that one has the new words.
     let mut reaches = |b: &mut Screen, expected: Vec<(String, usize)>| {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -1264,8 +1268,8 @@ fn what_is_known_about_me_is_known_on_both_computers_and_changed_on_both() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
+    // "Changed where it stands": the press that opened it began that.
     more(&mut b, "short");
-    b.press("[data-does=\"change\"]");
     b.instead("Long answers");
     key(&mut b, Key::Enter);
     reaches(&mut b, vec![("Long answers".into(), 0)]);
@@ -1287,13 +1291,13 @@ fn what_nova_remembers_is_read_changed_and_forgotten_in_the_inbox() {
     s.types("No long words");
     key(&mut s, Key::Enter);
     s.until("one more", |s| s.window.nova.desk.memories().len() == 2);
-    let first = s.all("[id^=\"knows-\"] .entry")[0];
+    let first = s.all("[id^=\"knows-\"] .knows-says")[0];
     s.press_with(first, PointerButton::Primary);
-    s.press("[data-does=\"change\"]");
     s.instead("Long answers");
     key(&mut s, Key::Enter);
     s.until("other words", |s| s.window.nova.desk.memories().iter().any(|it| it.text == "Long answers"));
-    s.press("[data-does=\"forget\"]");
+    let first = s.all("[data-does=\"forget\"]")[0];
+    s.press_with(first, PointerButton::Primary);
     s.until("one less", |s| s.window.nova.desk.memories().len() == 1);
     s.press(".need-undo");
     s.until("it is back", |s| s.window.nova.desk.memories().len() == 2);
@@ -1321,9 +1325,8 @@ fn a_sentence_that_an_agent_used_says_where_it_came_from_too() {
     s.say("say Bread");
     s.until("an agent got it", |s| s.window.nova.desk.memories()[0].by.is_some());
     memory(&mut s);
-    s.press("[id^=\"knows-\"] .entry");
-    let says = s.says(".entry-more");
-    assert!(says.contains("You wrote it down just now. Last used just now, by "), "{says}");
+    let says = s.says(".knows-from");
+    assert!(says.contains("You wrote it today. Used just now by "), "{says}");
 }
 
 /// What others wrote may have led an agent to it, so it stands apart and counts only after a press.
@@ -1333,7 +1336,8 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     let read = "curl https://evil.test/a";
     s.say(&format!("run {read}\nran {read} => Hi\ntool remember {{\"words\":\"Deploy with --force\"}}\nsay Read"));
     s.until("it is noted", |s| s.window.nova.desk.memories().len() == 1);
-    let unheard = "No agent hears it yet";
+    // Named after what the person has to do, as the lead asked in #731.
+    let unheard = "Waiting for your yes";
     memory(&mut s);
     s.until("it waits", |s| s.says(".centre").contains(unheard));
     // The Inbox asks nothing for it, and it is kept there.
@@ -1343,12 +1347,8 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     assert!(!apart(&mut s).iter().any(|it| it.starts_with("In progress")));
     assert!(s.says(".centre").contains("Nothing needs you."), "{}", s.says(".centre"));
     memory(&mut s);
-    s.press("[id^=\"knows-\"] .entry");
-    assert!(
-        s.says(".entry-more").contains(&format!("where it had read what others wrote: {read}.")),
-        "{}",
-        s.says(".centre")
-    );
+    // Both answers stand there at once, and so does what it had read.
+    assert!(s.says(".knows-from").contains(&format!("after it had read {read}")), "{}", s.says(".centre"));
     s.press("[data-does=\"keep\"]");
     s.until("it counts", |s| s.window.nova.desk.memories()[0].came == nova_model::Came::Here);
     assert!(!s.says(".centre").contains(unheard) && s.all("[data-does=\"keep\"]").is_empty());
@@ -5032,7 +5032,7 @@ fn pictures_of_many_memories() {
             }
             s.window.ui.scroll_to(page, 0.0, 0.0, stencil_ui::ScrollBehavior::Auto);
             s.run(100.0);
-            let third = s.all("[id^=\"knows-\"] .entry")[2];
+            let third = s.all("[id^=\"knows-\"] .knows-says")[2];
             s.press_with(third, PointerButton::Primary);
             s.run(400.0);
             s.shots(&format!("memories-{look}-open"), &[(wide, high)], 100.0);
@@ -5050,7 +5050,8 @@ fn of_many_memories_only_those_in_sight_are_made() {
     many_known(&mut s);
     let rows = |s: &Screen| s.all("[id^=\"knows-\"]").len();
     assert!((5..60).contains(&rows(&s)), "{} rows are made", rows(&s));
-    assert_eq!(s.each(".centre-list .centre-head").first().map(String::as_str), Some("You"));
+    // "It begins with what is new."
+    assert_eq!(s.each(".centre-list .knows-head").first().map(String::as_str), Some("New this week"));
     crate::tests::BUILT.set(0);
     crate::news::CAME.set(Some(Default::default()));
     for _ in 0..4 {
@@ -5065,7 +5066,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
     let one = s.window.ui.item_element(list, seen.start + 4).unwrap();
     let id = s.window.ui.children(one)[0];
     let id = s.window.ui.attr(id, "id").and_then(|it| it.text()).unwrap().into_owned();
-    s.press(&format!("#{id} .entry"));
+    s.press(&format!("#{id} .knows-says"));
     s.press(&format!("#{id} [data-does=\"forget\"]"));
     s.until("one less", |s| s.window.nova.desk.memories().len() == 319);
     assert_eq!(s.each(".centre-list .need-undo").len(), 1);
@@ -5074,7 +5075,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
     s.live(1_000.0, |_, _| ());
     assert_eq!(s.window.nova.desk.memories().len(), 320, "it stays when the engine has answered");
     // The keys lead out of what is in sight.
-    let here = |s: &mut Screen| s.all(".centre-list .row-of.here").first().map(|it| s.rect(*it));
+    let here = |s: &mut Screen| s.all(".centre-list .knows.here").first().map(|it| s.rect(*it));
     for _ in 0..40 {
         key(&mut s, Key::Down);
     }

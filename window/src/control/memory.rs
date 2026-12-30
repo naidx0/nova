@@ -1,63 +1,28 @@
-//! What Nova knows: about the person, about each project, and what it learned from their words. Everything says where
-//! it comes from and who had it last, so that one can trust it, or change it where it stands.
+//! What Nova remembers, as a page to read: what is new, what is about the person, and each project. Each sentence stands
+//! there large, and one quiet line under it says where it comes from and who had it last, so that one can trust it, change
+//! it where it stands, or forget it.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
-use nova_desk::{Desk, Sentence};
-use nova_model::{Came, Ms, ThingId};
-use stencil_ui::{Document, NodeId, ui};
+use nova_desk::{
+    Desk, Sentence,
+    whence::{WAITS, WAITS_WHY, Whence},
+    words,
+};
+use nova_model::MemoryId;
+use stencil_ui::{Document, Event, NodeId, ui};
 
 use super::itself::fill;
-use super::row::{self, Entry, Item, groups as drawn, way, ways};
-use super::{At, Field, Page, change, visit, write};
+use super::row::{self, Entry, WORDS, groups as drawn, way, ways};
+use super::{At, Field, Gone, Page, change, visit, wall, write, written};
 use crate::clock;
 use crate::nova::Nova;
-
-const DAY: Ms = 24 * 3_600_000;
-/// Nobody needed it for so long: that is worth a word.
-const IDLE: Ms = 21 * DAY;
-const YOU: &str = "You";
-const WAITS: &str = "No agent hears it yet";
-const LEARNED: &str = "Learned from what you said";
+use crate::press::{ends, hand, press, typing};
 
 /// Everything here in its groups, from top to bottom, as far as every typed word is in it.
 pub fn groups(d: &Desk, find: &str) -> Vec<(String, Vec<At>)> {
-    let words = find.to_lowercase();
-    let fits = |it: &Sentence| {
-        let text = it.text.to_lowercase();
-        words.split_whitespace().all(|word| text.contains(word))
-    };
-    let mut all: Vec<(String, Vec<At>)> = vec![(WAITS.into(), vec![]), (YOU.into(), vec![])];
-    let mut learned = vec![];
-    // A thousand sentences are of a few projects.
-    let mut names: HashMap<String, String> = HashMap::new();
-    for it in d.memories().into_iter().filter(fits) {
-        let at = At::Sentence(it.id);
-        let name = match &it.folder {
-            _ if !it.counts() => WAITS.into(),
-            _ if it.learned => {
-                learned.push(at);
-                continue;
-            }
-            Some(folder) => names.entry(folder.clone()).or_insert_with(|| project(d, folder)).clone(),
-            None => YOU.into(),
-        };
-        match all.iter_mut().find(|(group, _)| *group == name) {
-            Some((_, rows)) => rows.push(at),
-            None => all.push((name, vec![at])),
-        }
-    }
-    all.push((LEARNED.into(), learned));
-    all.retain(|(_, rows)| !rows.is_empty());
-    all
-}
-
-/// As it is called here, else as its folder. A project without a folder of the person has one of its own, named by its id.
-fn project(d: &Desk, folder: &str) -> String {
-    let last = folder.rsplit(['/', '\\']).next().unwrap_or(folder);
-    let same = |it: &nova_desk::Project| it.folder == Some(folder) || it.id.to_string() == last;
-    d.projects().into_iter().find(same).map_or(last, |it| it.name).to_owned()
+    let all = d.remembers(find).into_iter();
+    all.map(|(of, rows)| (of.name().to_owned(), rows.into_iter().map(|it| At::Sentence(it.id)).collect())).collect()
 }
 
 /// Enter: what was found opens, and what nobody knew is remembered.
@@ -86,11 +51,13 @@ fn remember(nova: &mut Nova, words: &str) {
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let typed = !page.find.trim().is_empty();
-    let none = groups(&nova.desk, &page.find).is_empty();
-    let gone = page.gone.iter().any(|it| it.list == page.list);
+    let none = nova.desk.remembers(&page.find).is_empty();
+    let gone = page.gone.iter().any(|it| it.shows(page));
     let words = match () {
         () if none && typed => "Nothing like it. Enter remembers it.",
-        () if none && !gone && nova.desk.came().facts.is_empty() => "Nothing is known yet.",
+        () if none && !gone && nova.desk.came().facts.is_empty() => {
+            "Nothing yet. What you wish or correct in a session comes here by itself."
+        }
         () => "",
     };
     let types = |n: &mut Nova, text: &str| change(n, |page, _| page.find = text.into());
@@ -99,7 +66,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
             <div class="centre-new">{|doc: &mut Document, at|
                 Entry { id: "remember", name: "Find, or say what to remember", begins: &page.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(remember), leave: None }.draw(doc, at)
             }</div>
-            if !words.is_empty() { <p class={if none { "centre-none" } else { "centre-lead" }}>{words}</p> }
+            if !words.is_empty() { <p class="centre-none">{words}</p> }
             <div>{|doc: &mut Document, at| rows(doc, at, nova, page)}</div>
         </div>
     )
@@ -121,114 +88,174 @@ fn row_of<'a>(nova: &'a Nova, page: &'a Page) -> impl Fn(&mut Document, NodeId, 
     }
 }
 
-fn named(d: &Desk, thing: ThingId) -> Option<&str> {
-    d.thing(thing).map(|it| it.name.as_str()).filter(|name| !name.is_empty())
+/// The name of a part of the page.
+pub fn head(doc: &mut Document, at: NodeId, name: &str) -> NodeId {
+    ui!(retain doc, at =>
+        <div class="knows-top"><h3 class="knows-head">{name}</h3>if name == WAITS { <p class="knows-why">{WAITS_WHY}</p> }</div>
+    )
 }
 
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) -> NodeId {
-    let (id, d, now) = (it.id, &nova.desk, nova.desk.now());
-    let from = it.from.map(|from| named(d, from).unwrap_or("a session that is gone").to_owned());
-    // Each with the time in the middle, which goes on by itself.
-    let mut came: (String, String) = match &from {
-        None => ("You wrote it down ".into(), ".".into()),
-        Some(from) if it.learned => ("You said it ".into(), format!(", in \u{201c}{from}\u{201d}.")),
-        Some(from) => ("It was noted ".into(), format!(", in \u{201c}{from}\u{201d}.")),
-    };
-    let by = it.by.and_then(|by| if d.nova() == Some(by) { Some("Nova") } else { named(d, by) });
-    let by = by.map(|by| format!(", by {by}."));
-    let place =
-        it.folder.as_ref().filter(|_| it.learned).map(|folder| format!(" It counts in {}.", project(d, folder)));
-    let over = it.over.as_ref().map(|over| match &it.folder {
-        Some(folder) if over.folder.is_none() => {
-            format!(
-                " In {} it counts in place of \u{201c}{}\u{201d}, which holds for all other work.",
-                project(d, folder),
-                over.text
-            )
-        }
-        _ => format!(" It took the place of \u{201c}{}\u{201d}.", over.text),
-    });
-    let on = if page.open == Some(At::Sentence(id)) { kept(d, it) } else { String::new() };
-    let mut rest = place.unwrap_or_default() + &over.unwrap_or_default() + &on;
-    let waits = if let Came::Outside { what, .. } = &it.came { Some(what) } else { None };
-    if let Some(what) = waits {
-        let where_ = from.as_deref().unwrap_or_default();
-        came = (
-            "An agent noted it ".into(),
-            format!(
-                ", in \u{201c}{where_}\u{201d}, where it had read what others wrote: {what}. Keep it only if it is true."
-            ),
-        );
-        rest = on.clone();
+    #[cfg(test)]
+    crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
+    let (id, d) = (it.id, &nova.desk);
+    let row = At::Sentence(id);
+    let (here, open, waits) = (page.at == Some(row), page.open == Some(row), !it.counts());
+    // Under the name of its project nobody needs to be told which one it is.
+    let apart = waits || d.came_lately(it);
+    let project = it.folder.as_deref().filter(|_| apart).map(|folder| d.project_name(folder));
+    let mut line = d.whence(it, project);
+    if open {
+        line.push(Whence::Words(format!(" {}", kept(d, it)).trim_end().into()));
     }
-    let there = it.from.filter(|from| d.thing(*from).is_some());
-    let said = it.said;
-    let more = |doc: &mut Document, at: NodeId| {
-        let mut list = vec![];
-        if waits.is_some() {
-            let text = it.text.clone();
-            list.push(way("keep", "Keep", move |n| n.act(|d| d.reword(id, &text))));
-        }
-        if let Some(over) = it.over.clone() {
-            let on = it.at;
-            list.push(way("both", "Both are true", move |n| _ = n.act(|d| d.recall(on, *over.clone()))));
-        }
-        list.push(way("change", "Change", move |n| write(n, Field::Sentence(id))));
-        list.push(way("forget", "Forget", move |n| change(n, |page, d| page.forget(d, id))));
-        if let Some(from) = there {
-            list.push(way("where", "Show me where", move |n| visit(n, from, said)));
-        }
-        ui!(retain doc, at => <div class="centre-says"><p>
-            <span>{|doc: &mut Document, at| { let (before, behind) = came.clone(); clock::tells(doc, at, it.made, move |ms| format!("{before}{}{behind}", day(ms))) }}</span>
-            if waits.is_none() {
-                if let Some(by) = by.clone() { <span>{|doc: &mut Document, at| { let by = by.clone(); clock::tells(doc, at, it.used, move |ms| format!(" Last used {}{by}", day(ms))) }}</span> }
-                else { <span>" No agent has used it yet."</span> }
+    let (says, ways_of) = if open { more(d, it) } else { Default::default() };
+    let forget = move |n: &mut Nova| change(n, |page, d| page.forget(d, id));
+    ui!(retain doc, at =>
+        <div id={row::id_of(row)} class="knows" class:here={here} class:open={open} class:waits={waits} role="group" aria-label={it.text.clone()}>
+            if page.field == Some(Field::Sentence(id)) {
+                {|doc: &mut Document, at| field(doc, at, id, &it.text)}
+            } else {
+                <button class="knows-says" aria-expanded={open.to_string()} on:click={press(move |n| opens(n, id, waits))}>{&it.text}</button>
             }
-            <span>{&rest}</span>
-        </p><div>{|doc: &mut Document, at| ways(doc, at, &list)}</div></div>)
-    };
-    let idle = if waits.is_some() { 0 } else { now - it.used };
-    let item = Item {
-        bare: true,
-        title: it.text.clone(),
-        // In its group nobody sees for whom it is.
-        about: match &it.folder {
-            _ if idle > IDLE => format!("not used for {} weeks", idle / DAY / 7),
-            Some(folder) if it.learned || waits.is_some() => project(d, folder),
-            _ => String::new(),
-        },
-        place: from.unwrap_or_default(),
-        // One that nobody has said yes to is no sentence to change.
-        calls: waits.is_some(),
-        more: Some(Box::new(more)),
-        writes: Some((Field::Sentence(id), "Other words. None forget it.", it.text.clone())),
-        ..Item::default()
-    };
-    row::draw(doc, at, page, At::Sentence(id), &item)
+            <div class="knows-under">
+                <p class="knows-from">for (n, part) in line.iter().enumerate(), key = n { <span>{|doc: &mut Document, at| tells(doc, at, part)}</span> }</p>
+                <div class="knows-acts">
+                    if waits { <button class="act pill" data-does="keep" on:click={{ let text = it.text.clone(); press(move |n| n.act(|d| d.reword(id, &text))) }}>"Keep"</button> }
+                    <button class="act bare" data-does="forget" title="Forget, Delete" aria-label={format!("Forget: {}", it.text)} on:click={press(forget)}>"Forget"</button>
+                </div>
+            </div>
+            if !says.is_empty() || !ways_of.is_empty() {
+                <div class="knows-more">if !says.is_empty() { <p>{&says}</p> }<div>{|doc: &mut Document, at| ways(doc, at, &ways_of)}</div></div>
+            }
+        </div>
+    )
+}
+
+/// It is written where it stands from now on. One that waits for a yes is read first: other words are that yes.
+pub fn opens(nova: &mut Nova, id: MemoryId, waits: bool) {
+    let row = At::Sentence(id);
+    let open = change(nova, |page, _| {
+        page.toggle(row);
+        page.open.is_some()
+    });
+    if open && !waits {
+        write(nova, Field::Sentence(id));
+    }
+}
+
+/// A piece of the line under it. What is a time goes on by itself, and a name leads there.
+fn tells(doc: &mut Document, at: NodeId, part: &Whence) -> NodeId {
+    match part {
+        Whence::Words(words) => ui!(retain doc, at => <span>{words}</span>),
+        Whence::Day(then) => {
+            let (then, ahead) = (*then, wall());
+            // The day is called anew when it is another one.
+            let day = row::begins(then, ahead);
+            clock::tells(doc, at, day, move |ms| words::on_day(then, day + ms, ahead))
+        }
+        Whence::Ago(then) => {
+            let (then, ahead) = (*then, wall());
+            clock::tells(doc, at, then, move |ms| words::used_ago(then, then + ms, ahead))
+        }
+        Whence::Session { name, id, item } => {
+            let (id, item) = (*id, *item);
+            ui!(retain doc, at => <button class="knows-lead" on:click={crate::press::opens(move |n| visit(n, id, item))}>{name}</button>)
+        }
+    }
+}
+
+/// The sentence as a field, with the same letters in the same place. Whoever goes on elsewhere keeps what they wrote.
+fn field(doc: &mut Document, at: NodeId, id: MemoryId, begins: &str) -> NodeId {
+    let what = Field::Sentence(id);
+    let fresh = doc.get_element_by_id(WORDS).is_none();
+    let was = begins.to_owned();
+    let node = ui!(retain doc, at =>
+        <textarea id={WORDS} class="knows-says knows-field" rows="1" placeholder="Other words. None forget it." aria-label="Other words. None forget it."
+            on:input={|doc: &mut Document, ev: &mut Event| typing(doc, ev, |_, _| ())}
+            on:keydown={move |doc: &mut Document, ev: &mut Event| if !super::fills(ev) {
+                ends(doc, ev, move |n, text| match text {
+                    Some(text) => {
+                        written(n, what, &text);
+                        change(n, |page, _| page.open = None);
+                    }
+                    None => change(n, |page, _| {
+                        page.unwrite();
+                        page.open = None;
+                    }),
+                });
+            }}
+            on:blur={move |doc: &mut Document, ev: &mut Event| {
+                let (text, was) = (doc.input_value(ev.current).trim().to_owned(), was.clone());
+                hand(doc, move |n| {
+                    // Enter and Escape were here already. And words that are gone are no wish to forget it.
+                    if n.see::<super::Mine>().0.borrow().field != Some(what) {
+                        return;
+                    }
+                    if text.is_empty() || text == was {
+                        return change(n, |page, _| page.unwrite());
+                    }
+                    written(n, what, &text);
+                });
+            }}></textarea>
+    );
+    if fresh {
+        doc.set_input_value(node, begins);
+        doc.focus(node);
+        doc.select_input_range(node, usize::MAX, usize::MAX);
+    }
+    node
+}
+
+/// What one seldom needs: which one had to go for it, and where it is known. Only while it is open.
+fn more(d: &Desk, it: &Sentence) -> (String, Vec<row::Way>) {
+    let (id, on) = (it.id, it.at);
+    let mut list = vec![];
+    if !it.counts() {
+        list.push(way("change", "Change", move |n| write(n, Field::Sentence(id))));
+        return (String::new(), list);
+    }
+    // One for all work stays there when a project has it otherwise. The person can have forgotten it since.
+    let over = it
+        .over
+        .as_deref()
+        .filter(|over| it.folder.is_none() || over.folder.is_some() || d.memory_of(over.id).is_some());
+    let says = over.map_or(String::new(), |over| match &it.folder {
+        Some(folder) if over.folder.is_none() => format!(
+            "In {} it counts in place of \u{201c}{}\u{201d}, which holds for all other work.",
+            d.project_name(folder),
+            over.text
+        ),
+        _ => format!("It took the place of \u{201c}{}\u{201d}.", over.text),
+    });
+    if let Some(over) = over.cloned() {
+        list.push(way("both", "Both are true", move |n| _ = n.act(|d| d.recall(on, over.clone()))));
+    }
+    (says, list)
+}
+
+/// Where it stood that was just forgotten, as high as before: the way back.
+pub fn gone(doc: &mut Document, at: NodeId, it: &Gone) -> NodeId {
+    let id = it.id;
+    ui!(retain doc, at =>
+        <div class="knows knows-gone" role="group" aria-label={format!("Forgotten: {}", it.title)}>
+            <p class="knows-says">{&it.title}</p>
+            <div class="knows-under"><p class="knows-from">"Forgotten. No agent hears it any more."</p>
+                <div class="knows-acts"><button class="act bare need-undo" aria-label={format!("{} {}", words::UNDO, it.title)} on:click={press(move |n| change(n, |page, d| page.undo(d, id)))}>{words::UNDO}<kbd>"Z"</kbd></button></div>
+            </div>
+        </div>
+    )
 }
 
 /// Where it is known: what is about the person on all their computers.
 fn kept(d: &Desk, it: &Sentence) -> String {
     let Some(on) = it.computer else { return String::new() };
     if it.folder.is_some() || !it.counts() {
-        return format!(" It is kept on {on}.");
+        return format!("It is kept on {on}.");
     }
     let lacks = d.unheard(it);
     if lacks.is_empty() {
-        " All your computers know it.".into()
+        "All your computers know it.".into()
     } else {
-        format!(" Not known yet on {}.", lacks.join(" and on "))
-    }
-}
-
-/// The day, as one says it.
-fn day(ms: Ms) -> String {
-    match ms.max(0) / DAY {
-        0 if ms < 60_000 => "just now".into(),
-        0 => "in the last 24 hours".into(),
-        1 => "yesterday".into(),
-        days @ 2..14 => format!("{days} days ago"),
-        days @ 14..61 => format!("{} weeks ago", days / 7),
-        days => format!("{} months ago", days / 30),
+        format!("Not known yet on {}.", lacks.join(" and on "))
     }
 }

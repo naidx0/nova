@@ -853,7 +853,7 @@ fn what_it_knows_and_may_do_stands_in_the_inbox_and_is_changed_where_it_stands()
     );
     s.press("#nova-knows");
     s.until("all three parts", |s| {
-        ["What is known", "What Nova decides by itself", "What agents may do"]
+        ["New this week", "What Nova decides by itself", "What agents may do"]
             .iter()
             .all(|it| s.says(".nova-about").contains(it))
             && s.all("[id^=\"knows-\"]").len() == 2
@@ -864,7 +864,7 @@ fn what_it_knows_and_may_do_stands_in_the_inbox_and_is_changed_where_it_stands()
     s.until("it is changed where it stands", |s| s.says("#may-0").ends_with("Ask before commands"));
     // A sentence, too: a press, other words, Enter.
     let id = s.window.nova.desk.memories().iter().find(|it| it.text == "Short answers").unwrap().id;
-    s.press(&format!("#knows-{id} .entry"));
+    s.press(&format!("#knows-{id} .knows-says"));
     s.run(100.0);
     s.instead("Long answers");
     s.key(Key::Enter, Modifiers::default());

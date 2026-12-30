@@ -471,11 +471,45 @@
 .may { display: block; width: 100%; padding: 7px 10px; font: var(--interface); color: var(--words2); text-align: left; }
 .may-not { padding-top: 0; color: var(--words3); }
 .may b { padding: 1px 6px; border-radius: 6px; background: var(--soft); font: inherit; color: var(--words); }
-/* What Nova decides, knows and may, in the Inbox. */
-.nova-about section + section { margin-top: 28px; }
-.nova-about .centre-new + div { margin-top: 12px; }
-.nova-about button.row-of { width: 100%; min-height: 36px; padding: 0 var(--side, 12px); text-align: left; }
-.nova-about .may { padding: 8px var(--side, 12px); }
+/* What is remembered, in the Inbox: a page to read. One measure, room does the grouping, and nothing stands between. Under
+   it stand what Nova decides and may, at the same edge. */
+.nova-about { max-width: 612px; margin: 0 auto; }
+.nova-about :is(.head, .centre-none, .may, .row-of) { --side: 14px; margin-left: -14px; margin-right: -14px; }
+.nova-about .centre-new { margin: 0 -12px; }
+.nova-about :is(button.row-of, .head) { width: calc(100% + 28px); }
+/* Those are ways and no memory: far from it, and quieter than a sentence. */
+.nova-ways { margin-top: 82px; }
+.nova-ways section + section { margin-top: 20px; }
+.nova-ways .centre-entry:not(:hover, :focus) { background: none; box-shadow: none; }
+.nova-about button.row-of { min-height: 36px; padding: 0 var(--side); text-align: left; }
+.nova-about .may { padding: 8px var(--side); }
+.knows-top { padding: 50px 0 2px; }
+.centre-groups > section:first-child > .knows-top, .centre-list-head.first > .knows-top { padding-top: 26px; }
+.knows-why { margin-top: 6px; font: var(--interface); color: var(--words3); }
+.knows-head { font: var(--hello); letter-spacing: -0.015em; color: var(--words); }
+/* Half of the room between two is of each, so that the plate of the one that the keys are at has air. */
+.knows { margin: 0 -14px; padding: 14px; border-radius: var(--r-row); }
+.knows.here { background: var(--raised); }
+.knows-says { display: block; width: 100%; padding: 0; font: var(--knows); color: var(--words); text-align: left; overflow-wrap: anywhere; user-select: text; }
+.knows-field { field-sizing: content; background: none; caret-color: var(--words); resize: none; }
+.knows-under { display: flex; align-items: flex-start; gap: 12px; margin-top: 4px; font: var(--interface); color: var(--words3); }
+.knows-from { flex: 1; min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.knows-lead { display: inline; padding: 0; font: inherit; color: var(--words2); text-align: left; }
+.knows-lead:hover { color: var(--words); text-decoration: underline; }
+/* As high as the line beside it, so that nothing moves when it comes. */
+.knows-acts { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; margin: -5px -10px -5px 0; }
+.knows:not(:hover, .here, .open, .waits, .knows-gone, :focus-within) .knows-acts { opacity: 0; }
+/* Beside the measure where there is room for it, so that the line has all of its own. */
+@container pane (min-width: 1010px) {
+  .knows:not(.waits) { position: relative; margin-right: -92px; padding-right: 92px; }
+  .knows:not(.waits) .knows-acts { position: absolute; right: 12px; bottom: 9px; margin: 0; }
+}
+@container pane (max-width: 860px) {
+  .nova-about { padding: 0 14px; }
+}
+.knows-more { margin-top: 12px; font: var(--interface); color: var(--words3); }
+.knows-more .centre-ways { margin: 6px 0 0 -12px; }
+.knows-gone .knows-says { color: var(--words3); }
 /* A routine in the talk where it was made: the row beside it, once more. */
 .nova-piece { width: 100%; margin: 6px 0; padding: 4px 14px; border-radius: 16px; background: var(--raised); }
 /* In a talk it has the edge of a bubble there, and is as wide as it needs. */

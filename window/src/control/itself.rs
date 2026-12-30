@@ -178,8 +178,9 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
         .filter_map(|(at, it)| Some((at, it.name.to_owned(), d.rights_at(at).filter(|_| it.reach == Reach::Here)?)));
     ui!(retain doc, at =>
         <div class="nova-about">
+            <section aria-label={KNOWS}>{|doc: &mut Document, at| memory::draw(doc, at, nova, page)}</section>
+            <div class="nova-ways">
             <div>{|doc: &mut Document, at| super::came::knows(doc, at, nova)}</div>
-            <section aria-label={KNOWS}><h3 class="head centre-head">{KNOWS}</h3><div>{|doc: &mut Document, at| memory::draw(doc, at, nova, page)}</div></section>
             <section aria-label={RULES}>
                 <h3 class="head centre-head">{RULES}</h3>
                 for it in d.rules(), key = it.id.to_string() { <div>{|doc: &mut Document, at| rule(doc, at, nova, page, it)}</div> }
@@ -204,6 +205,7 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
                     })}</div>
                 }
             </section>
+            </div>
         </div>
     )
 }

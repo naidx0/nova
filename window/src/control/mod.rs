@@ -74,6 +74,8 @@ pub const SHEET: Sheet = sheet!("control.css");
 
 /// How long a row says that it is settled or forgotten, and can be taken back.
 const UNDO: Ms = 5_000;
+/// A sentence that is gone is missed only once one read on.
+const UNDO_SENTENCE: Ms = 10_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum List {
@@ -169,11 +171,21 @@ pub struct Gone {
     list: List,
     title: String,
     chose: &'static str,
-    /// Its group, and how many rows of it stood above.
+    /// Its group, and how many groups and rows of it stood above.
     group: String,
+    after: usize,
     above: usize,
     until: Ms,
     what: What,
+    /// What one looked for then. Whoever looks for something else finds nothing of it.
+    find: String,
+}
+
+impl Gone {
+    fn shows(&self, page: &Page) -> bool {
+        let same = !matches!(self.what, What::Forgot(..)) || self.find.trim() == page.find.trim();
+        same && self.list == page.list
+    }
 }
 
 /// What the page remembers. Another view in front and most of it is gone.
@@ -479,11 +491,14 @@ impl Page {
             groups.iter().flat_map(|it| &it.1).copied().filter(|it| std::mem::discriminant(it) == kind).collect();
         let here = all.iter().position(|it| *it == at).unwrap_or(all.len());
         self.at = all.get(here + 1).or(here.checked_sub(1).and_then(|at| all.get(at))).copied();
-        let place = |(name, rows): &(String, Vec<At>)| Some((name.clone(), rows.iter().position(|row| *row == at)?));
-        let (group, above) = groups.iter().find_map(place).unwrap_or_default();
+        let place = |(after, (name, rows)): (usize, &(String, Vec<At>))| {
+            Some((name.clone(), after, rows.iter().position(|row| *row == at)?))
+        };
+        let (group, after, above) = groups.iter().enumerate().find_map(place).unwrap_or_default();
         self.count += 1;
-        let until = d.now() + UNDO;
-        self.gone.push(Gone { id: self.count, list: self.list, title, chose, group, above, until, what });
+        let until = d.now() + if let What::Forgot(..) = what { UNDO_SENTENCE } else { UNDO };
+        let find = self.find.clone();
+        self.gone.push(Gone { id: self.count, list: self.list, title, chose, group, after, above, until, what, find });
     }
 
     fn settle(&mut self, d: &mut Desk, all: Vec<ThingId>) {
@@ -511,7 +526,14 @@ impl Page {
     fn forget(&mut self, d: &mut Desk, id: MemoryId) {
         let Some(it) = d.memory_of(id).cloned() else { return };
         let computer = d.memories().iter().find(|it| it.id == id).map_or(0, |it| it.at);
+        let keys = self.at;
         self.goes(d, At::Sentence(id), it.text.clone(), "Forgotten", What::Forgot(computer, Box::new(it)));
+        // Forgotten with the pointer it leaves the keys where they are.
+        if keys != Some(At::Sentence(id)) {
+            self.at = keys;
+        }
+        (self.open, self.field) =
+            (self.open.filter(|it| *it != At::Sentence(id)), self.field.filter(|it| *it != Field::Sentence(id)));
         d.forget_memory(id);
     }
 
@@ -549,7 +571,10 @@ impl Page {
         let Some(at) = self.gone.iter().position(|it| it.id == id) else { return };
         match self.gone.remove(at).what {
             What::Settled(all) => all.into_iter().for_each(|id| d.settle(id, false)),
-            What::Forgot(computer, it) => self.at = Some(At::Sentence(d.recall(computer, *it))),
+            What::Forgot(computer, it) => {
+                let id = d.recall(computer, *it);
+                self.at = self.at.map(|_| At::Sentence(id));
+            }
             What::Routine(id) => self.at = Some(At::Routine(id)),
             What::Server(id) => self.at = Some(At::Connected(Row::Server(id))),
         }
@@ -791,6 +816,7 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         Some(it @ (Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Left | Key::Right)) => it,
         Some(Key::Char(c @ ('1'..='9' | 'X'))) => Key::Char(c),
         Some(Key::Delete | Key::Backspace) if here("#take-all") && !elsewhere => Key::Char('e'),
+        Some(Key::Delete | Key::Backspace) if here(".knows.here") && !elsewhere => Key::Delete,
         Some(Key::Char('/')) if set.is_none() && here("#find-came") => Key::Char('/'),
         Some(Key::Char(c)) if small && "ag".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         Some(Key::Char(c)) if "jkezuxls".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
@@ -886,6 +912,11 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
             }
         }
         Key::Enter => enter(nova),
+        Key::Delete => change(nova, |page, d| {
+            if let Some(At::Sentence(id)) = page.at {
+                page.forget(d, id);
+            }
+        }),
         Key::Char('z' | 'u') => change(nova, |page, d| {
             if d.may_undo_came() {
                 d.undo_came();
@@ -1015,6 +1046,10 @@ fn enter(nova: &mut Nova) {
     match at {
         None => {}
         Some(At::Same(key)) => table::unfolds(nova, key),
+        Some(at @ At::Sentence(id)) if open != Some(at) => {
+            let waits = nova.desk.memory_of(id).is_some_and(|it| !it.counts());
+            memory::opens(nova, id, waits);
+        }
         Some(at) if open != Some(at) => change(nova, |page, _| page.toggle(at)),
         Some(at @ (At::Connected(_) | At::Plugin(_) | At::Skill(_) | At::Done(_) | At::Talk(_))) => {
             change(nova, |page, _| page.toggle(at))

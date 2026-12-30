@@ -118,7 +118,7 @@ fn memory_begins_with_what_is_new_then_me_then_each_project() {
 
 /// What waits for a yes is only the person's to decide, so it stands over the rest for as long as there is one.
 #[test]
-fn what_no_agent_hears_yet_stands_over_what_is_new() {
+fn what_waits_for_my_yes_stands_over_what_is_new_and_says_why() {
     let mut s = Screen::new();
     let mut studio = Studio::new(&s);
     let till = studio.session("The till");
@@ -129,9 +129,13 @@ fn what_no_agent_hears_yet_stands_over_what_is_new() {
     });
     studio.comes(&mut s);
     memory(&mut s);
-    assert_eq!(s.each(HEADS), ["No agent hears it yet", "New this week"]);
+    assert_eq!(s.each(HEADS), ["Waiting for your yes", "New this week"]);
+    assert_eq!(
+        s.each(".knows-why"),
+        ["An agent noted this after it had read what others wrote. No agent hears it until you keep it."]
+    );
     let says = from(&s, id);
-    assert!(says.contains(" in The till, after it had read what others wrote: curl https://evil.test/a."), "{says}");
+    assert!(says.contains(" in The till, after it had read curl https://evil.test/a, for Shop."), "{says}");
     // Both answers stand there without a press.
     assert_eq!(s.each(&format!("{} .knows-acts button", row(id))), ["Keep", "Forget"]);
 }
@@ -261,6 +265,33 @@ fn a_sentence_is_forgotten_with_one_press_and_the_way_back_stands_there_for_ten_
     s.until("after ten seconds the way back is gone too", |s| s.all(".knows-gone").is_empty());
 }
 
+/// The way back stands "in the same place", also when nothing else was in its group.
+#[test]
+fn the_only_new_sentence_leaves_its_place_at_the_top_when_it_is_forgotten() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let id = studio.knows("Short answers", 2 * DAY, |_| ());
+    studio.knows("Never on a Friday", 30 * DAY, |_| ());
+    studio.comes(&mut s);
+    memory(&mut s);
+    s.run(300.0);
+    let was = s.rect(s.one(&row(id)));
+    s.press(&format!("{} [data-does=forget]", row(id)));
+    s.until("it is forgotten", |s| s.window.nova.desk.memories().len() == 1);
+    s.run(300.0);
+    assert_eq!(s.each(HEADS), ["New this week", "You"]);
+    assert_eq!(s.rect(s.one(".knows-gone")), was);
+    // By key it is the same: Delete forgets the one they are at, and Z takes it back.
+    s.press(".knows-gone .need-undo");
+    s.until("it is back", |s| s.window.nova.desk.memories().iter().filter(|it| it.rev > 0).count() == 2);
+    key(&mut s, Key::Down);
+    assert!(s.says(".knows.here").contains("Short answers"), "{}", s.says(".centre"));
+    key(&mut s, Key::Delete);
+    s.until("forgotten by key", |s| s.window.nova.desk.memories().len() == 1);
+    key(&mut s, Key::Char('z'));
+    s.until("back by key", |s| s.window.nova.desk.memories().len() == 2);
+}
+
 /// "One measure of 64 to 72 letters, at most three sizes, no cards and no lines between."
 #[test]
 fn memory_is_a_page_to_read_with_one_measure_and_three_sizes() {
@@ -380,6 +411,10 @@ fn pictures(many: usize) {
             s.window.ui.set_viewport(wide, 900.0, 1.0);
             s.run(400.0);
             s.shots(&format!("reads-{many}-{look}"), &[(wide, 900.0)], 300.0);
+            // The same place with one that is being changed.
+            s.press_with(s.all(&format!("{SENTENCES} {SAYS}"))[1], PointerButton::Primary);
+            s.shots(&format!("reads-{many}-{look}-changed"), &[(wide, 900.0)], 300.0);
+            super::super::change(&mut s.window.nova, |page, _| page.shuts());
         }
     }
 }

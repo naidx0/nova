@@ -55,6 +55,8 @@ typography:
   second: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
   foot: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
   gauge: { fontFamily: "Geist", fontSize: "11.5px", fontWeight: 400, lineHeight: "14px", fontFeature: "'tnum' 1" }
+  hello: { fontFamily: "Geist", fontSize: "25px", fontWeight: 500, lineHeight: "32px" }
+  knows: { fontFamily: "Geist", fontSize: "18px", fontWeight: 400, lineHeight: "27px" }
   code: { fontFamily: "Geist Mono", fontSize: "13px", fontWeight: 400, lineHeight: "22px" }
 rounded:
   strip: "8px"
@@ -92,6 +94,10 @@ A row of the side list is 36, 56 or 76 high, with one, two or three lines. Its s
 Those who help a session have one flat list beside its talk, without a head or groups, and without a button in a line. Who needs the person is first, then who failed, because that waits for them as well until it is decided, then who is at work and then who is over. While more than one is at work a quiet "Stop all" stands behind the last line. A line is 38 high: sign, name, agent with model, one word and the time. Where they ran is what the engine that ran them wrote down, never what is planned or what an agent says of itself. While all of them ran where their session did, one quiet line over the list says it once: "All on this Mac". As soon as one ran elsewhere, each line says its computer behind the model. What nobody wrote down is "Not known", and while that is so of all of them, as right after the update, one line over the list says it once: "Where they ran is not known". After a switch the page and the hover say both in order: "Opus 5.6, then Sonnet 5.6", and the computer and the folder when they changed too. A guest hears none of it. One of which nothing came for a while is called "Quiet", and its sign stands still. Only "Needs you" and "Failed" have a state color. A press opens that talk over the list as a talk like any other, and the arrow at the top left leads back. One that the session goes on without is "Set aside": in quiet words, without the red sign, and in no count of failures. Only one that had failed or was stopped can be set aside: who is put away while it works and fails later has failed. The page of one that failed within the program of its session has "Start it again" and "Carry on without it" until that is decided, and then "Start it again" alone.
 
 Center drawings in the answer column. A drawing wider than the column scrolls from its first item. Keep the controls beside the drawing and inside the column.
+
+## Memory
+
+What is remembered is a page to read and no list. It begins with what is new this week, then "You", then each project, and what waits for the person's yes stands over that for as long as there is something. Each sentence is large (`knows`), and one quiet line under it (`interface`) says where it comes from and who had it last. The names in that line lead there and are a step brighter. What the engine does not know is left out, never called unknown. The names of the groups are `hello`, and there is no fourth size. One measure of about 68 letters, no cards and no lines: 4 between a sentence and its line, 28 to the next one, 64 before a group. A press turns a sentence into a field with the same letters in the same place, and one that is forgotten leaves its place as high as it was for ten seconds, with the way back in it. "Forget" comes with the pointer or the keys, beside the measure where there is room. What Nova decides and what agents may do stand far below, without a plate, because those are ways and no memory.
 
 ## Pages in an answer
 
