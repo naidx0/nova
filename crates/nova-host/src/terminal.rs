@@ -938,7 +938,9 @@ impl Terminal {
                 Some(line) => line.push_str(&row.text),
                 None => lines.push(row.text.to_string()),
             }
-            goes_on = row.wraps || row.text.chars().count() >= cols;
+            // The command itself can end at the edge. What comes then is what it said.
+            let typed = lines.last().is_some_and(|it| it.trim_end().ends_with(command.trim()));
+            goes_on = !typed && (row.wraps || row.text.chars().count() >= cols);
         }
         if over && self.screen.ended.is_none() && self.screen.stands_at().2 > 0 {
             lines.pop();
