@@ -101,10 +101,7 @@ fn thoughts_stream_in_one_place_and_move_nothing() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1000.0, 520.0, 1.0);
     let before = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
-    // Each thought is over when it was seen. This clock and that of the engine are two, and a slow computer drives them apart.
-    let turn = TURN.replacen("\nread src", "\nhold one\nread src", 1).replacen("\nsleep 900\n", "\nhold two\n", 1);
-    assert_eq!(turn.matches("\nhold ").count(), 2);
-    s.say(&format!("{before}{turn}"));
+    s.say(&format!("{before}{TURN}"));
     in_time(&mut s, "a thought", |s| !s.all(".thinks-now").is_empty());
     let four = s.all(".row-answer").into_iter().find(|it| s.window.ui.text_content(*it).contains("Four.")).unwrap();
     let (mut stood, mut high) = (f32::INFINITY, 0.0_f32);
@@ -134,10 +131,9 @@ fn thoughts_stream_in_one_place_and_move_nothing() {
             assert!(now <= 3.0 * 22.0 + 20.0, "more than three lines: {now}");
             high = now;
             let says = s.says(".thinks-words:not(.bye)");
-            for (it, over) in [("The rows come", "one"), ("Asking once is enough", "two")] {
+            for it in ["The rows come", "Asking once is enough"] {
                 if says.contains(it) && saw.last() != Some(&it) {
                     saw.push(it);
-                    s.goes_on(over);
                 }
             }
         }
@@ -161,12 +157,11 @@ fn rolls_up_in(wide: f32) {
     let mut s = Screen::new();
     s.window.ui.set_viewport(wide, 760.0, 1.0);
     let long = "It asks once more, and then again. ".repeat(12);
-    s.say(&format!("think {long}\nhold one\nsay The list asks twice.\nhold\nread a.ts\nsay So it is."));
+    s.say(&format!("think {long}\nsleep 3000\nsay The list asks twice.\nhold\nread a.ts\nsay So it is."));
     in_time(&mut s, "it is open", |s| s.all(".thinks-row").len() == 1);
     s.run(300.0);
     let place = s.one(".thinks-row");
     let [x, y, _, h] = s.rect(place);
-    s.goes_on("one");
     s.until("something newer", |s| !s.all(".thinks-row.bye").is_empty());
     assert_eq!(s.all(".thinks-row:not(.bye)").len(), 0);
     let goes = s.rect(place);
@@ -300,10 +295,9 @@ fn a_thought_that_goes_moves_nothing_for_who_reads_further_up() {
 #[test]
 fn a_heading_comes_word_by_word_with_its_sign() {
     let mut s = Screen::new();
-    s.say("think **Asking\nhold one\nthink  once is enough**\nhold");
+    s.say("think **Asking\nsleep 2000\nthink  once is enough**\nhold");
     in_time(&mut s, "its first word", |s| s.says(".thinks-words") == "Asking");
     assert!(!s.all(".thinks-now.has-words").is_empty() && !s.all(".thinks-words strong").is_empty());
-    s.goes_on("one");
     s.until("all of it", |s| s.says(".thinks-words") == "Asking once is enough");
     let mut s = Screen::new();
     s.say("think **\nhold");

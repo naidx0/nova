@@ -1702,6 +1702,9 @@ fn the_talk_glides_along_with_what_streams() {
 }
 
 /// The first rows of a table are there at once. The page went after them at its full speed from one picture to the next.
+///
+/// Words leave thirty times a second and a picture comes each 16 ms, so it is the moment that says whether both rows leave with
+/// one picture or with two. After 25 pictures it is the same again: each of them is tried here.
 #[test]
 fn the_page_sets_out_softly_for_what_is_there_at_once() {
     let mut s = talk("say Good");
@@ -1712,19 +1715,30 @@ fn the_page_sets_out_softly_for_what_is_there_at_once() {
     hears(&mut s, [Body::Words { text: text.clone(), done: false }]);
     let (thing, scroll) = (thing(&s), s.one(".talk-scroll"));
     let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
-    s.run(1500.0);
-    let more = "| Basket | Till |\n|---|---|\n| Bread | 41.97 |\n| Tea | 8.40 |\n";
-    s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at: text.len() as u64, text: more.into() }]);
-    let mut at = vec![s.window.ui.node(scroll).scroll.y];
-    for _ in 0..60 {
-        s.frame();
-        println!("PROBE picture {} unseen {} words {}", s.now, s.window.nova.unseen, s.window.ui.text_content(s.one(".answer")).len());
-        at.push(s.window.ui.node(scroll).scroll.y);
+    let mut long = text.len() as u64;
+    let mut most = 0.0f32;
+    for moment in 0..25 {
+        s.run(1500.0);
+        while (s.now / 16.0).round() as u64 % 25 != moment {
+            s.frame();
+        }
+        let more = "| Basket | Till |\n|---|---|\n| Bread | 41.97 |\n| Tea | 8.40 |\n\nIt goes on.\n\n";
+        s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at: long, text: more.into() }]);
+        long += more.len() as u64;
+        let stands = |s: &Screen| (s.window.ui.node(scroll).scroll.y, s.window.ui.max_scroll(scroll).y);
+        let mut all = vec![stands(&s)];
+        for _ in 0..60 {
+            s.frame();
+            all.push(stands(&s));
+        }
+        let steps: Vec<_> = all.windows(2).map(|it| it[1].0 - it[0].0).collect();
+        let came = all.windows(2).map(|it| it[1].1 - it[0].1).fold(0.0, f32::max);
+        let jolt = steps.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
+        println!("PROBE moment {moment} came {came} jolt {jolt} share {} {steps:?}", jolt / came);
+        most = most.max(jolt);
+        assert!(steps.iter().sum::<f32>() > 60.0 && steps.iter().all(|it| *it > -0.6), "{steps:?}");
     }
-    let steps: Vec<_> = at.windows(2).map(|it| it[1] - it[0]).collect();
-    let jolt = steps.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
-    assert!(steps.iter().sum::<f32>() > 60.0 && steps.iter().all(|it| *it > -0.6), "{steps:?}");
-    assert!(jolt < 5.0, "its speed changes by {jolt} from one picture to the next: {steps:?}");
+    assert!(most < 5.0, "its speed changes by {most} from one picture to the next");
 }
 
 /// The line of work over the box goes when a turn is over, and under the answer comes what is told of it. What one reads stays

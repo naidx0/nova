@@ -340,6 +340,7 @@ impl Extensions {
     /// Its worker begins now, and not with the first page that asks it. One that has none says so at once.
     fn wakes(self: &Rc<Self>, key: &str, context: &WKWebExtensionContext) {
         self.wakes.borrow_mut().insert(key.into());
+        crate::probe("worker asked");
         let (them, key) = (Rc::downgrade(self), key.to_owned());
         let there = Rc::new(move || {
             if let Some(them) = them.upgrade()
@@ -351,7 +352,11 @@ impl Extensions {
         let late = Rc::clone(&there);
         later(WAKES, &RcBlock::new(move |_: NonNull<NSTimer>| late()));
         // SAFETY: a live object on the main thread, which is where it answers.
-        unsafe { context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(move |_: *mut NSError| there())) };
+        unsafe { context.loadBackgroundContentWithCompletionHandler(&RcBlock::new(move |why: *mut NSError| {
+            // SAFETY: a live error or none.
+            crate::probe(&format!("worker there {:?}", why.as_ref().map(|it| it.localizedDescription().to_string())));
+            there()
+        })) };
     }
 
     /// It gets what its manifest asks for, which the person was told, and nothing that it asks for later.
