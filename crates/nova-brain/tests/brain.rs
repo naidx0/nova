@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use nova_brain::{Brain, Came, ask, read};
-use nova_model::brain::{DoTalk, How, Kind, Look, PARTS, Pile, Sift, Stand, Stream, Which};
+use nova_model::brain::{DoTalk, How, Kind, Look, MailWay, PARTS, Pile, Same, Sift, Stand, Stream, Which};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -2090,4 +2090,217 @@ fn what_was_sent_and_cleared_can_be_opened_again() {
     assert_eq!(page.talks.iter().map(|it| it.stand).collect::<Vec<_>>(), [Stand::Seen], "never news");
     assert_eq!(it.undo(batch, None).unwrap(), 1);
     assert!(mail_page(&it, "NoAnswer", NOW, "").talks.is_empty());
+}
+
+/// The same numbers every time, so that a storm can be looked at again.
+struct Dice(u64);
+
+impl Dice {
+    fn to(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % n as u64) as usize
+    }
+}
+
+/// One computer of the person, with what it has not heard yet.
+struct Computer {
+    folder: tempfile::TempDir,
+    it: Brain,
+    /// How many of the letters it has read, by folder: what came and what was sent.
+    read: [usize; 2],
+    /// What was done on the other one while this one was away.
+    owes: Vec<(DoTalk, How)>,
+}
+
+/// Everything at once and in every order: a letter on two computers of which one is away, a mailbox that is signed out, two
+/// halves of a talk that are joined, what is put away or cleared and then written to, taken back, sorted anew, and an engine
+/// that begins again. In the end both say the same, and it is what the letters say.
+#[test]
+fn a_storm_of_letters_and_presses_ends_the_same_on_both_computers() {
+    for seed in 0..60 {
+        storm(seed);
+    }
+}
+
+fn storm(seed: u64) {
+    const TALKS: usize = 3;
+    let mut dice = Dice(seed);
+    let new = || {
+        let (folder, it) = brain();
+        Computer { folder, it, read: [0, 0], owes: vec![] }
+    };
+    let mut all = [new(), new()];
+    // What lies in the mailbox: the letters of both folders in the order in which they were written.
+    let mut post: [Vec<Came>; 2] = [vec![], vec![]];
+    let mut now = NOW;
+    let texts = ["Is it ready?", "It is here.", "Thank you!", "Please send me the file.", "Anbei die Unterlagen."];
+    let mut said = vec![];
+    for step in 0..60 {
+        now += 60_000;
+        let n = dice.to(2);
+        match dice.to(16) {
+            0..=3 => {
+                let own = dice.to(2) == 1;
+                let talk = dice.to(TALKS);
+                let ext = format!("{step}");
+                let text = texts[dice.to(texts.len())];
+                let one = Came {
+                    at: now,
+                    seen: own || dice.to(3) == 0,
+                    ..if own {
+                        mine(&ext, &talk.to_string(), 0, text)
+                    } else {
+                        came(&ext, &talk.to_string(), "other", 0, text)
+                    }
+                };
+                said.push(format!("{step} {talk} {} {text}", if own { "me" } else { "they" }));
+                post[usize::from(own)].push(one);
+            }
+            4..=6 => reads(&mut all[n], &post, dice.to(2), now),
+            7..=9 => {
+                let look = Look {
+                    count: 50,
+                    which: [Which::Open, Which::Later, Which::Done][dice.to(3)],
+                    way: (dice.to(2) == 0).then_some(MailWay::Sent),
+                    ..Look::default()
+                };
+                let there = all[n].it.stream(&look, now).unwrap().talks;
+                if there.is_empty() {
+                    continue;
+                }
+                let it = &there[dice.to(there.len())];
+                let does = match dice.to(5) {
+                    0 | 1 => DoTalk::Done,
+                    2 => DoTalk::Later(now + 5 * 60_000),
+                    3 => DoTalk::Seen,
+                    // A window does not offer it for what was sent and is open.
+                    _ if it.mine && matches!(it.stand, Stand::New | Stand::Seen) => continue,
+                    _ => DoTalk::New,
+                };
+                if does == DoTalk::Done && it.stand == Stand::Done {
+                    continue;
+                }
+                let how = How {
+                    same: vec![Same {
+                        source: "mail".into(),
+                        talk: all[n].it.named(it.id).unwrap().unwrap().1,
+                        at: it.at,
+                    }],
+                    ..pressed(now, &mut dice)
+                };
+                said.push(format!("{step} on {n}: {does:?} {}", it.title));
+                all[n].it.does_once(&[], &does, &how, "you", now).unwrap();
+                all[1 - n].owes.push((does, how));
+            }
+            10 => {
+                all[n].it.is_away("mail", true).unwrap();
+                assert!(mail_page(&all[n].it, "Sent", now, "").talks.is_empty(), "{seed}: signed out");
+                all[n].it.is_away("mail", false).unwrap();
+            }
+            11..=14 => {
+                _ = all[n].it.wake(now).unwrap();
+                hears(&mut all[n], now);
+            }
+            _ => {
+                // It ends, and an older Nova had the file meanwhile.
+                let file = all[n].folder.path().join("brain.db");
+                rusqlite::Connection::open(&file)
+                    .unwrap()
+                    .execute("UPDATE talks SET known = 0 WHERE id % 2 = 0", [])
+                    .unwrap();
+                all[n].it = Brain::open(&file).unwrap();
+                all[n].it.sorts_old(1).unwrap();
+            }
+        }
+        for it in &all {
+            holds(&it.it, now, seed);
+        }
+    }
+    // Both come back, hear all that was done, and read what they have not.
+    for it in &mut all {
+        for own in [0, 1] {
+            reads(it, &post, own, now);
+        }
+        hears(it, now);
+        // Whatever was for later is back.
+        it.it.wake(now + HOUR).unwrap();
+        sorts(&mut it.it);
+        counted(&it.folder.path().join("brain.db"));
+    }
+    let last = |talk: usize| {
+        let of = |it: &&Came| it.talk == talk.to_string();
+        post.iter().flatten().filter(of).max_by_key(|it| it.at)
+    };
+    for it in &all {
+        holds(&it.it, now, seed);
+        let titles = |way: &str| {
+            let mut all: Vec<_> = mail_page(&it.it, way, now, "").talks.into_iter().map(|it| it.title).collect();
+            all.sort();
+            all
+        };
+        let sent: Vec<_> =
+            (0..TALKS).filter(|n| last(*n).is_some_and(|it| it.mine)).map(|n| format!("About {n}")).collect();
+        assert_eq!(titles("Sent"), sent, "{seed}: {said:#?}");
+    }
+    // When an answer is due, and whether the person said that none is needed.
+    let stands = |it: &Brain| {
+        let open = |it: &Stand| matches!(it, Stand::New | Stand::Seen);
+        let sent = mail_page(it, "Sent", now, "").talks;
+        let mut all: Vec<_> = sent.into_iter().map(|it| (it.title, it.answer_at, open(&it.stand))).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(stands(&all[0].it), stands(&all[1].it), "{seed}: {said:#?}");
+}
+
+/// Of one folder all that is new.
+fn reads(it: &mut Computer, post: &[Vec<Came>; 2], own: usize, now: i64) {
+    let from = std::mem::replace(&mut it.read[own], post[own].len());
+    it.it.put("mail", &post[own][from..], None, now).unwrap();
+}
+
+/// What was done on the other computer while this one was away. What is about a talk that it has not read yet waits: how a
+/// computer hears of that is not what is looked at here.
+fn hears(it: &mut Computer, now: i64) {
+    let file = rusqlite::Connection::open(it.folder.path().join("brain.db")).unwrap();
+    let there = |ext: &str| {
+        file.query_row("SELECT count(*) FROM talks WHERE ext = ?", [ext], |r| r.get::<_, i64>(0)).unwrap() > 0
+    };
+    for (does, how) in std::mem::take(&mut it.owes) {
+        if !there(&how.same[0].talk) {
+            it.owes.push((does, how));
+            continue;
+        }
+        let (batch, _) = it.it.does_once(&[], &does, &how, "you", now).unwrap();
+        assert_eq!(it.it.does_once(&[], &does, &how, "you", now).unwrap(), (batch, vec![]), "once");
+    }
+}
+
+/// As a window makes it: the time of the press is in it.
+fn pressed(now: i64, dice: &mut Dice) -> How {
+    let (time, more) = (format!("{now:012x}"), format!("{:012x}", dice.to(1 << 40)));
+    let key = format!("{}-{}-7000-8000-{more}", &time[..8], &time[8..]);
+    serde_json::from_value(json!({"key": key})).unwrap()
+}
+
+/// What is true at every moment, whatever came before.
+fn holds(it: &Brain, now: i64, seed: u64) {
+    let look = |more: Value| {
+        let mut look = json!({"ways":true, "count":50});
+        look.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        it.stream(&serde_json::from_value(look).unwrap(), now).unwrap()
+    };
+    let ids = |it: &Stream| it.talks.iter().map(|it| it.id).collect::<std::collections::BTreeSet<_>>();
+    let (came, sent) = (look(json!({"which":"open"})), look(json!({"way":"Sent"})));
+    let yet = look(json!({"way":"NoAnswer"}));
+    assert!(ids(&came).is_disjoint(&ids(&sent)), "{seed}: in one place");
+    assert!(ids(&yet).is_subset(&ids(&sent)), "{seed}: what waits for an answer was sent");
+    let open = |it: &Stand| matches!(it, Stand::New | Stand::Seen);
+    assert!(sent.talks.iter().all(|it| it.stand != Stand::New && !it.waits), "{seed}: never news");
+    assert!(yet.talks.iter().all(|it| open(&it.stand) && it.answer_at.is_some_and(|at| at <= now)), "{seed}");
+    let there = came.talks.len() + sent.talks.iter().filter(|it| open(&it.stand)).count();
+    assert_eq!(came.open as usize, there, "{seed}: the number is what one can see");
 }

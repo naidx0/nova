@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
 use nova_brain::{Brain, Came};
-use nova_model::brain::{DoTalk, Kind, Look, Pile, Which};
+use nova_model::brain::{DoTalk, Kind, Look, MailWay, Pile, Which};
 use std::time::Instant;
 
 const DAY: i64 = 24 * 3_600_000;
@@ -134,9 +134,28 @@ fn two_hundred_thousand_letters_from_before() {
     let began = Instant::now();
     let it = Brain::open(&file).unwrap();
     println!("open: {:?}", began.elapsed());
+    let mut it = it;
     let began = Instant::now();
     let page = it.stream(&Look { count: 60, days: vec![NOW - DAY], ..Look::default() }, NOW).unwrap();
     println!("the first list: {:?}, {} lines", began.elapsed(), page.talks.len());
+    // As the engine does it, without its pauses of 20 ms.
+    let (began, mut longest, mut pieces) = (Instant::now(), std::time::Duration::ZERO, 0);
+    loop {
+        let one = Instant::now();
+        let more = it.sorts_old(200).unwrap();
+        longest = longest.max(one.elapsed());
+        pieces += 1;
+        if !more {
+            break;
+        }
+    }
+    println!("sorted: {:?} in {pieces} pieces, the longest {longest:?}", began.elapsed());
+    for way in [MailWay::Received, MailWay::Sent, MailWay::NoAnswer] {
+        let began = Instant::now();
+        let look = Look { way: Some(way), ways: true, count: 60, ..Look::default() };
+        let page = it.stream(&look, NOW).unwrap();
+        println!("{way:?}: {:?}, {} lines, open {}", began.elapsed(), page.talks.len(), page.open);
+    }
     drop(it);
     let began = Instant::now();
     drop(Brain::open(&file).unwrap());

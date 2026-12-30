@@ -1216,3 +1216,59 @@ async fn letters_from_before_are_sorted_beside_the_running_engine() {
     }
     panic!("{all} of them after a long time");
 }
+
+/// What the copy for another computer has of a mailbox of 200,000 letters, and how much of it was sent.
+/// `cargo test --release -p nova-host --test all copy_of_two_hundred -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn copy_of_two_hundred_thousand_letters() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let mut it = nova_brain::Brain::open(&at.join("brain.db")).unwrap();
+    it.feed("post", brain::Kind::Mail, "Post", "").unwrap();
+    drop(it);
+    let db = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    db.execute_batch(&format!(
+        "BEGIN;
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<80000)
+         INSERT INTO talks(id, feed, ext, title, at, many, stand, line) SELECT i,'post',i,'Proof '||i,{now}-i*60000,2,1,'Ready?' FROM n;
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200000)
+         INSERT INTO entries(id,talk,feed,ext,mine,at,text) SELECT i, 1+i%80000,'post',i,(1+i%80000)%3=0,{now}-(1+i%80000)*60000-(200000-i)/80000,
+            'Is the proof ready? '||replace(hex(zeroblob(750)),'0','a ')||i FROM n;
+         UPDATE talks SET known = 0;
+         COMMIT;"
+    ))
+    .unwrap();
+    drop(db);
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let began = std::time::Instant::now();
+    let look =
+        || AskBrain::Look(brain::Look { way: Some(brain::MailWay::Sent), ways: true, count: 60, ..Default::default() });
+    loop {
+        let one = std::time::Instant::now();
+        let GotBrain::Stream(it) = s.asked(look()).await else { panic!("no list") };
+        if !it.sorting {
+            break;
+        }
+        assert!(one.elapsed().as_secs() < 1, "the list waits: {:?}", one.elapsed());
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    println!("sorted beside the engine: {:?}", began.elapsed());
+    let began = std::time::Instant::now();
+    let GotBrain::Copy { stream, said, .. } = s.asked(AskBrain::Copy { had: 0 }).await else { panic!("no copy") };
+    println!("copy: {:?}", began.elapsed());
+    for mine in [false, true] {
+        let talks: Vec<_> = stream.talks.iter().filter(|it| it.mine == mine).collect();
+        let words: Vec<_> = said.iter().filter(|it| talks.iter().any(|talk| talk.id == it.0)).collect();
+        let size = |it: String| it.len() / 1024;
+        println!(
+            "mine {mine}: {} conversations, {} KiB, {} of them with their letters, {} KiB",
+            talks.len(),
+            size(serde_json::json!(talks).to_string()),
+            words.len(),
+            size(serde_json::json!(words).to_string())
+        );
+    }
+}
