@@ -603,8 +603,7 @@ fn the_face_over_the_list_says_what_it_does_or_said_last_and_calls_when_it_needs
     assert!(s.all(".nova-face .needs").is_empty());
     assert!(!s.says(".nova-time").is_empty(), "and when that was");
     s.say("free 19:30, 21:00");
-    s.until("it asks", |s| !s.all(".question .pill").is_empty());
-    assert_eq!(s.all(".nova-face .needs").len(), 1);
+    s.until("it asks", |s| !s.all(".question .pill").is_empty() && s.all(".nova-face .needs").len() == 1);
     assert_eq!(s.all(".nova-face .glyph .needs .ico").len(), 1, "one sign, on the face itself");
     s.run(500.0);
     let [said, asked] = [".row-answer .bubble", ".question .asked"].map(|it| {

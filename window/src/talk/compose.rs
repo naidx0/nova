@@ -113,7 +113,6 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         {|doc: &mut Document, at| above(doc, at, nova, thing, asked)}
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>
-            {|doc: &mut Document, at| waits::draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
         </div>
         <div id={format!("paper-{thing}")} class="box glass" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
@@ -277,8 +276,18 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                             on:click={press(move |n| super::projects::choose(n, thing, format!("project-{thing}")))}><i:{Icon::Folder}/></button>
                     }
                     if let Some((name, it)) = computer(nova, thing) {
-                        <button id={format!("computer-{thing}")} class="act bare word-computer" aria-haspopup="menu" title={it.name} aria-label={format!("Computer {name}")}
-                            on:click={press(move |n| super::projects::computers(n, thing))}><i:{marks::computer(it.made)}/><span class="fades">{name}</span></button>
+                        {|doc: &mut Document, at| {
+                            let gone = it.road.and_then(|road| nova.desk.absent_at(road)).filter(|it| !it.engine);
+                            let button = ui!(retain doc, at =>
+                                <button id={format!("computer-{thing}")} class="act bare word-computer" aria-haspopup="menu" title={it.name}
+                                    on:click={press(move |n| super::projects::computers(n, thing))}>
+                                    if let Some(it) = &gone { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} }
+                                    else { <i:{marks::computer(it.made)}/><span class="fades">{&name}</span> }
+                                </button>
+                            );
+                            signs::hears_gone(doc, button, format!("Computer {name}"), gone.as_ref());
+                            button
+                        }}
                     }
                 }
                 {|doc: &mut Document, at| reach::along(doc, at, nova, thing)}
@@ -434,7 +443,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     } else {
         now
     };
-    let away = nova.desk.gone_from(thing).filter(|_| nova.desk.thing(thing).is_some_and(|it| it.busy()));
+    // What one sends waits, whatever it did last. That the engine is gone the foot says.
+    let away =
+        nova.desk.absent_from(thing).filter(|it| !it.engine || nova.desk.thing(thing).is_some_and(|it| it.busy()));
     let leads = leads(nova, thing);
     let there = leads.is_some()
         || away.is_some()
@@ -470,8 +481,10 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
             }
             if there {
                 <div class="talk-now" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none()}>
-                    if let Some((says, since)) = &away {
-                        <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::still(doc, at)}<span class="talk-since">{|doc: &mut Document, at| clock::short(doc, at, *since)}</span><span class="fades">{says}</span></div>
+                    if let Some(it) = away.as_ref().filter(|it| !it.engine) {
+                        <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::gone(doc, at, it, true)}if it.waits { <span class="fades">{words::WAITS_HERE}</span> }</div>
+                    } else if let Some(it) = &away {
+                        <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::still(doc, at)}<span class="talk-since">{|doc: &mut Document, at| clock::short(doc, at, it.seen)}</span><span class="fades">{it.says()}</span></div>
                     } else if let Some((since, says)) = now.as_ref().filter(|_| !helps.is_empty()) {
                         {|doc: &mut Document, at| crew::waits(doc, at, nova, thing, &helps, (*since, says), alone)}
                     } else if let Some((since, says)) = now {

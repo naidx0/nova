@@ -125,6 +125,13 @@ impl Looks {
         self.all().iter().find(|it| it.id == id && it.of() == of).map(|it| it.became)
     }
 
+    /// The states that whoever reads in one of them still asks for.
+    pub fn names(&self) -> Vec<String> {
+        let all = self.all();
+        let moments = all.iter().filter_map(|it| it.shown.as_ref()).flat_map(|it| [&it.before, &it.now]);
+        moments.flat_map(|it| it.raw.values().chain([&it.tree]).cloned()).collect()
+    }
+
     /// The folder that it is of.
     pub fn of(&self, id: &str) -> Option<(PathBuf, bool)> {
         self.all().iter().find(|it| it.id == id).map(|it| (it.root.clone(), it.is_repo))

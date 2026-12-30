@@ -2043,6 +2043,90 @@ fn hundred() -> Screen {
     s
 }
 
+#[test]
+fn a_settled_helper_can_be_renamed_in_its_pane_without_opening_settled() {
+    use super::change::{Named, name};
+    let [parent, helper] = [nova_model::ThingId::new(), nova_model::ThingId::new()];
+    let mut s = with(3, |n, it| {
+        if n == 0 {
+            it.id = parent;
+        } else {
+            it.settled = true;
+            if n == 1 {
+                it.id = helper;
+                it.from = Some(parent);
+            }
+        }
+    });
+    s.window.nova.act(|d| {
+        d.make_left(Some(272));
+        d.go(View::Thing(helper));
+    });
+    // Opening the tab updates the desk before its list is drawn.
+    s.until("the helper and the list", |s| s.window.nova.here() == Some(helper) && !s.all("#settled").is_empty());
+    assert_eq!(s.says("#settled"), "Settled1");
+    name(&mut s.window.nova, Named::Session(helper));
+    s.run(300.0);
+    assert_eq!(s.all("#naming").len(), 1);
+    assert!(s.all(".rest").is_empty());
+}
+
+#[test]
+fn rename_from_a_background_helper_tab_shows_the_field_now() {
+    use super::change::{Named, name};
+    let [parent, helper] = [(); 2].map(|_| nova_model::ThingId::new());
+    let mut s = with(2, |n, it| {
+        if n == 0 {
+            it.id = parent;
+        } else {
+            it.id = helper;
+            it.from = Some(parent);
+            it.settled = true;
+        }
+    });
+    s.window.nova.act(|d| {
+        d.go(View::Thing(helper));
+        d.go(View::Thing(parent));
+    });
+    s.run(300.0);
+    assert!(s.window.nova.desk.has_tab(View::Thing(helper)));
+    assert_eq!(s.window.nova.here(), Some(parent));
+    name(&mut s.window.nova, Named::Session(helper));
+    s.run(300.0);
+    assert_eq!(s.all("#naming").len(), 1);
+    assert_eq!(s.window.nova.here(), Some(helper));
+    assert!(s.all(".rest").is_empty());
+}
+
+#[test]
+fn rename_from_the_slim_list_when_a_settled_session_asks() {
+    use super::change::{Named, is_listed, name};
+    for helper in [false, true] {
+        let [parent, asks] = [(); 2].map(|_| nova_model::ThingId::new());
+        let mut s = with(2, |n, it| {
+            it.settled = true;
+            if n == 0 {
+                it.id = parent;
+            } else {
+                it.id = asks;
+                it.from = helper.then_some(parent);
+                it.mark = nova_model::Mark::Asks;
+            }
+        });
+        if helper {
+            s.window.nova.act(|d| d.go(View::Thing(asks)));
+        }
+        s.run(300.0);
+        assert!(is_listed(&s.window.nova, asks));
+        s.key(Key::Char('b'), Modifiers { primary: true, ..Modifiers::default() });
+        s.run(300.0);
+        assert!(s.window.nova.slim());
+        name(&mut s.window.nova, Named::Session(asks));
+        s.run(300.0);
+        assert_eq!(s.all(".left.over #naming").len(), 1, "helper {helper}");
+    }
+}
+
 /// So many sessions on another computer, the newest first, all of them read.
 fn with(count: i64, more: impl Fn(i64, &mut nova_model::Thing)) -> Screen {
     use nova_model::{Down, Host, HostId, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Workspace, WorkspaceId};

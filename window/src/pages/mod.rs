@@ -714,6 +714,10 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
 pub fn in_front(nova: &mut Nova, on: bool) {
     let web = web(nova);
     web.front = on;
+    // What ran here a minute ago is nothing for whoever comes back.
+    if on {
+        web.here.looked = None;
+    }
     web.pages.iter().for_each(|pages| pages.in_front(on));
 }
 

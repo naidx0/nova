@@ -4073,6 +4073,25 @@ fn a_helper_with_its_own_copy_waits_in_its_line_for_the_person() {
     assert_eq!(says(&w, t), [(false, "comes out of the project again".to_owned())], "one press takes it back");
 }
 
+/// It can have waited for the check of another goal, and that is no time of its own.
+#[test]
+fn the_check_of_a_goal_says_since_when_it_runs() {
+    use nova_model::{Goal, Stage};
+    let mut w = World::new(1);
+    let t = w.thread(0, "Uploads");
+    let checks = "Checks how far it is";
+    w.all[0].change(t, |it| {
+        (it.mark, it.line) = (Mark::Working { work: Work::Run }, checks.into());
+        it.goal = Some(Goal { is: Stage::Works, ..Goal::new("it is fast".into()) });
+    });
+    w.rest();
+    let touched = w.app.desk.thing(t).unwrap().touched;
+    assert_eq!(w.app.desk.at_work(t), Some((touched, checks.into())));
+    w.all[0].change(t, |it| it.goal.as_mut().unwrap().since = Some(touched + 540_000));
+    w.rest();
+    assert_eq!(w.app.desk.at_work(t), Some((touched + 540_000, checks.into())));
+}
+
 #[test]
 fn a_finished_goal_stands_before_the_helpers_and_a_running_one_offers_nothing() {
     use nova_model::{Goal, Stage};
@@ -5676,9 +5695,8 @@ fn remote_model_the_same_program_can_offer_different_models_and_efforts() {
     d.choose_computer(t, 1);
     let there = d.pick_of(t).unwrap();
     assert_eq!(there.model.as_deref(), Some("claude-fable-5-1"));
-    // What the first computer has stands behind it.
-    let there = d.choosing().unwrap().all.iter().map(|it| it.computer).collect::<Vec<_>>();
-    assert!(there[..2] == [1, 1] && there[2..].iter().all(|it| *it == 0), "{there:?}");
+    // What the first computer has is not there: each has a list of its own.
+    assert_eq!(d.choosing().unwrap().all.len(), 2);
     assert_eq!(d.paper(t).text, "keep this draft");
     d.take_model(1);
     let remote = d.pick_of(t).unwrap();
@@ -6532,7 +6550,60 @@ fn what_i_choose_in_the_settings_is_for_new_chats_and_leaves_the_others() {
     }
 }
 
-/// A model that only my other computer has takes the chat there. What is mine on either one stays.
+#[test]
+fn settings_default_model_is_local_and_used_for_new_sessions_after_reopening() {
+    let mut w = World::new(2);
+    w.all.iter_mut().for_each(|it| it.agents = all_seven());
+    w.app = App::here(2, 0);
+    w.rest();
+    w.app.desk.begin_with(0, "codex");
+    w.app.desk.begin_with(1, "claude");
+    let existing = chat_with(&mut w, true);
+    let manual = chat_with(&mut w, false);
+    let chosen = chooses(&mut w, manual, "grok", 1);
+
+    let setting = w.app.desk.setting("default-model").expect("Settings offers a default model");
+    let choice = |label: &str| setting.all.iter().find(|it| it.1 == label).unwrap().0.clone();
+    assert_eq!(setting.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>(), ["Codex 0", "Codex 1"]);
+    assert!(!w.app.desk.set("default-model", "Claude Code 1"));
+    assert!(w.app.desk.set("default-model", &choice("Codex 1")));
+    w.rest();
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+
+    let setting = w.app.desk.setting("default-model").unwrap();
+    assert_eq!(setting.says(&setting.now), "Codex 1");
+    let (new, pick) = begins_a_chat(&mut w);
+    assert_eq!((pick.agent.as_str(), pick.model.as_deref()), ("codex", Some("codex-1")));
+    w.app.desk.typed(new, "Hello");
+    w.app.desk.send(new, None);
+    w.rest();
+    assert!(matches!(&w.app.desk.thing(new).unwrap().kind, Kind::Thread { pick: Some(sent) } if *sent == pick));
+    assert_eq!(w.app.desk.pick_of(existing), Some(of("codex", 0, "high")));
+    assert_eq!(w.app.desk.pick_of(manual), Some(chosen));
+    let remote = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.choose_project(remote, w.all[1].spaces()[0]);
+    assert_eq!(w.app.desk.pick_of(remote), Some(of("claude", 0, "high")));
+
+    let codex = w.all[0].agents.iter().position(|it| it.name == "codex").unwrap();
+    let removed = w.all[0].agents[codex].models.pop().unwrap();
+    w.app.desk.look_again();
+    w.rest();
+    let setting = w.app.desk.setting("default-model").unwrap();
+    assert_eq!(setting.all.len(), 1);
+    assert!(setting.says(&setting.now).contains("unavailable"));
+    assert!(!w.app.desk.set("default-model", &choice("Codex 1")));
+    let local = w.page_in(w.all[0].spaces()[0]);
+    assert_eq!(w.app.desk.pick_of(local), Some(of("codex", 0, "high")));
+    assert_eq!(w.app.desk.pick_of(new), Some(pick.clone()));
+
+    w.all[0].agents[codex].models.push(removed);
+    w.app.desk.look_again();
+    w.rest();
+    assert_eq!(begins_a_chat(&mut w).1, pick);
+}
+
+/// Whoever wants a model of the other computer chooses that computer first. What is mine on either one stays.
 #[test]
 fn a_model_of_my_other_computer_is_for_that_chat_and_each_computer_keeps_my_own() {
     for agent in all_seven().iter().map(|it| &*it.name) {
@@ -6545,8 +6616,9 @@ fn a_model_of_my_other_computer_is_for_that_chat_and_each_computer_keeps_my_own(
         let chat = chat_with(&mut w, false);
         w.app.shows.clear();
         let d = &mut w.app.desk;
+        d.choose_computer(chat, 1);
         d.choose_model(chat);
-        let is = |it: &nova_desk::Model| it.computer == 1 && it.id == of(agent, 1, "").model;
+        let is = |it: &nova_desk::Model| it.id == of(agent, 1, "").model;
         let at = d.choosing().unwrap().all.iter().position(is).unwrap();
         d.take_model(at);
         d.take_effort(0);
@@ -7994,9 +8066,65 @@ fn helpers_on_a_computer_that_is_away_stay_as_they_were_last_seen() {
     w.away(1);
     let all = says(&w);
     assert!(
-        all.len() == 2 && all.iter().all(|it| it.1.as_ref().is_some_and(|it| it.0 == "PC 1 is away" && it.1 > 0)),
+        all.len() == 2
+            && all.iter().all(|it| it.1.as_ref().is_some_and(|it| it.says() == "Desktop 2 is away" && it.seen > 0)),
         "{all:?}"
     );
+}
+
+/// Every place has the same words for a computer that is away: who, since when, and what that means for what one sends.
+#[test]
+fn a_computer_that_is_away_is_told_in_one_sentence() {
+    let (mut w, t) = two(false);
+    assert_eq!(w.app.desk.absent_from(t), None);
+    w.app.desk.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
+    let it = w.app.desk.absent_from(t).unwrap();
+    assert_eq!(Some(&it), w.app.desk.absent_at(&road(1)).as_ref());
+    assert_eq!((&*it.nick, it.seen), ("Desktop 2", w.app.desk.computer_at(&road(1)).unwrap().seen));
+    assert_eq!(it.tells(0), "Desktop 2 is away. What you send waits here until it is back");
+    assert_eq!(
+        it.tells(5 * 60_000),
+        "Desktop 2 is away, last seen 5 min ago. What you send waits here until it is back"
+    );
+    // One that answers and lets nobody in has said why.
+    w.app.desk.hear(&road(1), Down::Bye { words: "It is not open to you.".into() });
+    assert_eq!(w.app.desk.absent_from(t).unwrap().tells(0), "Desktop 2 is away. It is not open to you");
+}
+
+/// Who only reads in a room of somebody else sends nothing, so nothing of theirs waits.
+#[test]
+fn who_only_reads_in_a_room_is_not_told_that_something_waits() {
+    let (mut w, t) = guest();
+    w.app.desk.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
+    let it = w.app.desk.absent_from(t).unwrap();
+    assert!(!it.waits && it.tells(0) == format!("{} is away", it.nick), "{it:?}");
+}
+
+/// And who writes there is.
+#[test]
+fn who_writes_in_a_room_is_told_that_it_waits() {
+    use nova_model::rooms::{Guest, May, Person, Room, See};
+    let who = |n: u128, name: &str| Person { id: PersonId(uuid::Uuid::from_u128(n)), name: name.into() };
+    for (may, waits) in [(May::Read, false), (May::Write, true), (May::Ask, true)] {
+        let (mut w, t) = guest();
+        let guests = vec![Guest { workspace: false, who: who(2, "Guest"), may, see: See::All, came: 1 }];
+        let (id, owner, me) = (RoomId::of(t), who(1, "Owner"), Some(guests[0].who.id));
+        let room = Room { id, rev: 0, thing: t, owner, guests, shared: vec![], agents: None, open: vec![], me };
+        w.all[1].write(vec![nova_model::Row::Room(room)], vec![]);
+        w.rest();
+        w.app.desk.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
+        assert_eq!(w.app.desk.absent_from(t).unwrap().waits, waits, "{may:?}");
+    }
+}
+
+/// One sits at this computer, so of it only the engine can be gone.
+#[test]
+fn the_computer_one_sits_at_is_never_away() {
+    let mut d = Desk::open([], 1_750_000_000_000, [1; 16]);
+    d.link(HERE);
+    d.hear(HERE, Down::Bye { words: nova_model::AWAY.into() });
+    let it = d.absent_at(HERE).unwrap();
+    assert!(it.engine && it.says() == words::ENGINE_AWAY, "{it:?}");
 }
 
 /// The list stands there until the person goes to one, and from then on only they change that. What is typed for one waits
@@ -9166,6 +9294,56 @@ fn what_is_settled_leaves_the_tabs_and_the_threads_and_a_word_brings_it_back() {
     w.app.desk.settle(page, false);
     w.rest();
     assert_eq!(lists(&w).1, "b");
+}
+
+#[test]
+fn a_session_nova_started_for_me_has_its_own_place_in_settled() {
+    let mut w = World::new(1);
+    let nova = w.all[0].make_nova();
+    let own = w.thread(0, "Own");
+    w.all[0].change(own, |it| it.from = Some(nova));
+    w.rest();
+    w.app.desk.settle(own, true);
+    w.rest();
+    assert_eq!(w.app.desk.put_by(), [own]);
+    assert_eq!(w.app.desk.many_put_by(), 1);
+    w.app.desk.settle(own, false);
+    w.rest();
+    assert!(w.app.desk.put_by().is_empty());
+    assert!(!w.app.desk.thing(own).unwrap().settled);
+}
+
+#[test]
+fn settled_lists_personal_sessions_and_keeps_helpers_under_their_parent() {
+    let mut w = World::new(1);
+    let space = w.all[0].spaces()[0];
+    let page = w.page(space, "shop.example", None);
+    let [parent, helper, deep, own] = ["parent", "helper", "deep", "own"].map(|name| w.thread(0, name));
+    for (id, from) in [(helper, parent), (deep, helper), (own, page)] {
+        w.all[0].change(id, |it| {
+            it.from = Some(from);
+            it.settled = true;
+        });
+    }
+    w.rest();
+    let check = |w: &World| {
+        assert_eq!(w.app.desk.put_by(), [own]);
+        assert_eq!(w.app.desk.many_put_by(), 1);
+        assert_eq!(w.app.desk.helpers_of(parent)[0].thing, Some(helper));
+        assert_eq!(w.app.desk.helpers_of(helper)[0].thing, Some(deep));
+    };
+    check(&w);
+    let tabs: Vec<_> = w.app.desk.tabs().iter().map(|it| it.id).collect();
+    for tab in tabs {
+        w.app.desk.close_tab(tab);
+    }
+    w.rest();
+    check(&w);
+    assert_eq!(w.app.desk.settled(), [own]);
+    w.app.desk.go(View::Thing(helper));
+    w.act();
+    assert_eq!(w.app.desk.front(), View::Thing(helper));
+    check(&w);
 }
 
 /// Its helpers came back unsettled in the same moment.
@@ -11917,7 +12095,7 @@ fn choosing_a_model_works_as_drawn() {
     assert_eq!(names(&w, &c.shown()), all);
     let line = *c.rows().iter().find(|row| matches!(row, InList::More(_))).unwrap();
     let InList::More(group) = line else { panic!() };
-    assert_eq!((c.head(group), c.more(group).as_str()), ("Claude Code", "1 more model"));
+    assert_eq!((c.head(group), c.more(group).as_str()), ("Claude Code", "Show 1 more"));
     w.app.desk.unfold_models(group);
     let c = w.app.desk.choosing().unwrap().clone();
     assert_eq!(names(&w, &c.shown())[4], "Opus 5.5", "under its line");
@@ -12016,7 +12194,8 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
             InList::Last(i) => Some(format!("last {}", c.title(i))),
             InList::Model(i) => Some(c.title(i).to_owned()),
             InList::More(group) => Some(c.more(group)),
-            InList::Head(_) | InList::Computer(_) => None,
+            InList::Head(_) | InList::Unlisted => None,
+            InList::Add | InList::Away(_) | InList::Asleep(_) => None,
         };
         c.rows().into_iter().filter_map(line).collect::<Vec<_>>()
     };
@@ -12050,23 +12229,117 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
     }
 }
 
+/// "We should only show so many models. Maybe four. Just make it obvious." Forty of one provider stood there at once.
 #[test]
-fn a_new_tab_offers_the_models_of_my_other_computer_and_goes_there() {
+fn decided_an_opened_provider_shows_four_models_and_then_show_more() {
+    let mut w = World::new(1);
+    let mut agents = six();
+    agents[0].models.truncate(6);
+    agents[5].models.truncate(5);
+    w.all[0].agents = agents;
+    w.app.die();
+    let pick = |w: &mut World, t: ThingId, name: &str| {
+        w.app.desk.choose_model(t);
+        let at = w.app.desk.choosing().unwrap().all.iter().position(|m| m.name == name).unwrap();
+        w.app.desk.take_model(at);
+        w.app.desk.close_models();
+    };
+    // One that was used, and the one that is chosen now, both far down in the order of their provider.
+    let before = w.thread(0, "before");
+    let used = Pick { agent: "omp".into(), model: Some("omp-14".into()), effort: None };
+    w.all[0].change(before, |it| it.kind = Kind::Thread { pick: Some(used) });
+    w.rest();
+    let t = w.thread(0, "a");
+    pick(&mut w, t, "Codex 9");
+    w.app.desk.choose_model(t);
+    // The lines of the open one, from its own to the next.
+    let lines = |w: &World, n: usize| {
+        let c = w.app.desk.choosing().unwrap();
+        let rows = c.rows().into_iter().skip_while(|it| *it != InList::Provider(n)).skip(1);
+        rows.take_while(|it| !matches!(it, InList::Provider(_))).collect::<Vec<_>>()
+    };
+    let says = |w: &World, n: usize| {
+        let c = w.app.desk.choosing().unwrap();
+        let one = |it: &InList| match it {
+            InList::Model(i) => c.title(*i).to_owned(),
+            InList::More(group) => c.more(*group),
+            other => format!("{other:?}"),
+        };
+        lines(w, n).iter().map(one).collect::<Vec<_>>()
+    };
+    let few = says(&w, 1);
+    assert_eq!((few.len(), few[4].as_str()), (5, "Show 16 more"));
+    assert!(few.contains(&"Codex 9".into()), "the chosen one is always among them: {few:?}");
+
+    // Reached with the arrows and pressed with Enter. The first that comes stands where the line was, and has the keys.
+    let line = lines(&w, 1)[4];
+    let down_to = |w: &mut World, row: InList| {
+        for _ in 0..60 {
+            if w.app.desk.choosing().unwrap().at() == Some(row) {
+                return;
+            }
+            w.app.desk.move_model(Move::Down);
+        }
+        panic!("the arrows never come to {row:?}");
+    };
+    down_to(&mut w, line);
+    w.app.desk.move_model(Move::Enter);
+    let all = says(&w, 1);
+    assert_eq!((all.len(), all[20].as_str()), (21, "Show fewer"));
+    assert_eq!(all[..4], few[..4], "what one saw stays where it is");
+    assert_eq!(w.app.desk.choosing().unwrap().at(), Some(lines(&w, 1)[4]));
+    let mut once = all.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(once.len(), 21, "each once: {all:?}");
+    // Another choice moves nothing while all of them are there.
+    w.app.desk.take_model(w.app.desk.choosing().unwrap().shown().into_iter().last().unwrap());
+    assert_eq!(says(&w, 1), all);
+    down_to(&mut w, line);
+    w.app.desk.move_model(Move::Enter);
+    let again = says(&w, 1);
+    let c = w.app.desk.choosing().unwrap();
+    assert_eq!((again.len(), again[4].as_str()), (5, "Show 16 more"));
+    assert!(again.contains(&c.title(c.chosen.unwrap()).to_owned()), "{again:?}");
+
+    // What was used last is among the four of its provider.
+    w.app.desk.open_provider(4);
+    assert!(says(&w, 4).contains(&"OMP 14".into()), "{:?}", says(&w, 4));
+    // A line for one alone would take its place.
+    w.app.desk.open_provider(0);
+    assert_eq!(says(&w, 0).last().unwrap(), "Show 2 more");
+    w.app.desk.open_provider(5);
+    let five = says(&w, 5).into_iter().filter(|it| it != "Add").collect::<Vec<_>>();
+    assert_eq!((five.len(), five.iter().any(|it| it.starts_with("Show"))), (5, false));
+    // The words look through all of them.
+    w.app.desk.find_model("codex");
+    let found = w.app.desk.choosing().unwrap().rows();
+    assert_eq!(found.iter().filter(|it| matches!(it, InList::Model(_))).count(), 20);
+    assert!(!found.iter().any(|it| matches!(it, InList::More(_))));
+}
+
+/// Two computers stood in one list, and one had to scroll past all of the first to the second. Whoever wants the models of
+/// another one chooses that computer first.
+#[test]
+fn the_list_of_models_is_that_of_one_computer() {
     let mut w = two_catalogs();
     let t = w.app.desk.new_tab(Strip::Agent);
     w.app.desk.choose_model(t);
-    let c = w.app.desk.choosing().unwrap().clone();
-    let far = c.all.iter().position(|m| m.computer == 1).expect("what the other one has");
-    assert!(c.rows().iter().any(|row| *row == InList::Computer(1)) && !c.computer(1).is_empty(), "under its name");
-    let (agent, id) = (c.all[far].agent.clone(), c.all[far].id.clone());
-    w.app.desk.take_model(far);
-    assert_eq!(w.app.desk.host_for(t), 1);
-    let pick = w.app.desk.pick_of(t).unwrap();
-    assert_eq!((pick.agent, pick.model), (agent, id));
-    // A session stays where it is.
+    let agents = |w: &World| {
+        let c = w.app.desk.choosing().unwrap();
+        let all: Vec<_> = c.providers.iter().map(|it| it.agent.clone()).collect();
+        assert!(c.all.iter().filter(|m| m.signed_in).all(|m| all.contains(&m.agent)), "{:?}", c.all);
+        all
+    };
+    assert_eq!(agents(&w), ["claude"]);
+    // It changes with the computer, also while it is open.
+    w.app.desk.choose_computer(t, 1);
+    assert_eq!(agents(&w), ["codex"]);
+    w.app.desk.close_models();
+    // A session that has begun is where it is.
     let old = w.thread(0, "a");
     w.app.desk.choose_model(old);
-    assert!(w.app.desk.choosing().unwrap().all.iter().all(|m| m.computer == 0));
+    assert_eq!(agents(&w), ["claude"]);
 }
 
 #[test]
@@ -12262,6 +12535,12 @@ fn an_answer_on_its_way_shows_no_bare_marks() {
         ("With $HOME is se", "With $HOME is se"),
         ("Two:\n-", "Two:"),
         ("Two:\n\n- **one** is\n- **tw", "Two:\n\n- **one** is\n- **tw**"),
+        // A star that begins a line is the point of a list only before a space.
+        ("Two:\n- *", "Two:"),
+        ("Two:\n- *tw", "Two:\n- *tw*"),
+        ("Two:\n* *tw", "Two:\n* *tw*"),
+        ("*Not ye", "*Not ye*"),
+        ("Two:\n* tw", "Two:\n* tw"),
         ("Two:\n1", "Two:"),
         ("Title\n--", "Title"),
         ("| a | b |", ""),

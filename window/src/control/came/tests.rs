@@ -2518,7 +2518,7 @@ fn the_letters_of_two_computers_are_one_list_and_one_that_is_away_is_marked_and_
     assert!(s.says(".mail-open").contains("Keys for the shed"), "{}", s.says(".mail-open"));
     plain(&mut s, Key::Escape);
     Beside::goes(&mut s);
-    assert!(s.each(".mail-on").iter().any(|it| it == "Studio"), "{:?}", s.each(".mail-on"));
+    assert!(s.each(".mail-on .gone").iter().any(|it| it == "Studio"), "{:?}", s.each(".mail-on"));
     assert!(s.says(&one).contains("Keys for the shed"), "it is still to be read");
     let marked = s.all(".mail-row").len() - s.all(".mail-on").len();
     assert!(marked > 0, "those of this computer have no mark");
@@ -2674,7 +2674,8 @@ fn a_letter_whose_words_are_away_says_so_where_they_would_stand() {
     assert!(s.all(".mail-rest").is_empty() && judged(&mut s));
     assert!(s.says(".mail-open").contains("Let agents read"));
     Beside::goes(&mut s);
-    assert_eq!(s.says(".mail-rest"), "Studio is away. This is not all of this letter");
+    assert_eq!(s.says(".mail-rest .gone"), "Studio");
+    assert_eq!(s.says(".mail-rest"), "StudioThis is not all of this letter");
     assert_eq!(s.says(".mail-line"), "Can you bring them on Friday?");
     assert!(!s.says(".mail-open").contains("Let agents read") && !judged(&mut s));
     assert_eq!(
@@ -2804,6 +2805,36 @@ fn whoever_wants_to_say_something_to_it_has_it_in_the_box_of_a_new_tab() {
     assert!(!s.log().contains("Plums"), "nothing went by itself");
 }
 
+#[test]
+fn hidden_inbox_controls_leave_the_row_pressable() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Pears", true)]));
+    opens(&mut s);
+    s.until("both rows", |s| s.all(".mail-one").len() == 2);
+    let row = s.all(".mail-row:not(.here):has(.mail-one)")[0];
+    let line = s.part(row, ".mail-one");
+    let tick = s.part(row, ".mail-box");
+    let more = s.part(row, "[data-does=more]");
+    let target = |s: &mut Screen, it| {
+        let [x, y, w, h] = s.rect(it);
+        s.window.ui.hit_test(x + w / 2.0, y + h / 2.0).and_then(|hit| s.window.ui.closest(hit, "button"))
+    };
+    let search = s.one("#find-came");
+    s.over(search);
+    assert_eq!([target(&mut s, tick), target(&mut s, more)], [Some(line); 2]);
+    s.over(line);
+    assert_eq!([target(&mut s, tick), target(&mut s, more)], [Some(tick), Some(more)]);
+    s.over(search);
+    assert_eq!([target(&mut s, tick), target(&mut s, more)], [Some(line); 2]);
+    s.window.ui.focus(more);
+    s.frame();
+    assert_eq!(s.window.ui.focused(), Some(more));
+    assert_eq!(target(&mut s, more), Some(more));
+    plain(&mut s, Key::Enter);
+    s.until("the focused button opened its menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
+    assert_eq!(s.all(".mail-one").len(), 2);
+    assert!(s.all(".mail-side, .mail-taken").is_empty());
+}
+
 /// What stands on a line under the pointer, once it was sent, in the menu and when it is open: `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
@@ -2866,7 +2897,8 @@ fn what_i_filter_by_stands_over_the_list_and_is_there_again_after_a_restart() {
     s.until("both", |s| s.all(".mail-one").len() == 3 && s.each(".sift") == ["From Cleo", "From Bo"]);
     let mut s = s.again();
     opens(&mut s);
-    s.until("they are there again", |s| s.each(".sift") == ["From Cleo", "From Bo"]);
+    // The line stands there at once, and what it lets through comes.
+    s.until("they are there again", |s| s.all(".mail-one").len() == 3 && s.each(".sift") == ["From Cleo", "From Bo"]);
     s.press("#reset-filters");
     s.until("none is left", |s| s.all(".mail-one").len() == 3 && s.all(".sift:not(.bye)").is_empty());
     s.sifts(&["From", "Cleo2"]);
@@ -2907,6 +2939,42 @@ fn the_archive_is_filtered_like_the_rest() {
     s.run(400.0);
     s.sifts(&["From", "Cleo2"]);
     s.until("only hers", |s| s.all(".mail-one").len() == 2 && s.each(".sift") == ["From Cleo"]);
+}
+
+#[test]
+fn clear_all_does_not_touch_a_decision_hidden_by_a_filter() {
+    use nova_model::{Decision, DecisionId, Does, Down, Row, Way};
+
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    opens(&mut s);
+    s.until("the letter", |s| s.each(".mail-title") == ["Plums"]);
+    let now = s.window.nova.desk.now();
+    let mut hidden = Decision::new(DecisionId::new(), "notion", "Other news", "An update", now);
+    hidden.from = "Bo".into();
+    hidden.choices = vec![Way::new("Done", Does::Back)];
+    hidden.rev = 10;
+    let mut draft = Decision::new(DecisionId::new(), "notion", "Reply in progress", "An update", now);
+    draft.from = "Cleo".into();
+    draft.draft = "Still writing".into();
+    draft.choices = vec![Way::new("Done", Does::Back)];
+    draft.rev = 10;
+    let (hidden_id, draft_id) = (hidden.id, draft.id);
+    s.window.nova.act(|d| {
+        d.hear(
+            nova_desk::HERE,
+            Down::Rows { rev: 10, rows: vec![Row::Decision(hidden), Row::Decision(draft)], anew: false },
+        );
+        d.make_table(|it| it.sift.who = vec!["Cleo".into()]);
+    });
+    s.until("only Cleo's items", |s| s.all(".mail-one").len() == 2 && !s.says(".mail-list").contains("Other news"));
+    s.until("Clear all is offered", |s| !s.all("#clear-all").is_empty());
+    s.press("#clear-all");
+    s.until("the letter is cleared", |s| s.each(".mail-title") == ["Reply in progress"]);
+    assert!(s.all("#clear-all").is_empty(), "the remaining visible item has a draft");
+    assert!(s.window.nova.desk.came_in().iter().any(|it| it.id == hidden_id));
+    assert_eq!(s.window.nova.desk.decision(draft_id).unwrap().draft, "Still writing");
+    plain(&mut s, Key::Char('z'));
+    s.until("the letter comes back", |s| s.each(".mail-title").iter().any(|it| it == "Plums"));
 }
 
 /// The tick over the table takes what the filters let through and no more, also what is not built yet.

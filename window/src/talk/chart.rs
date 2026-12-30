@@ -402,6 +402,7 @@ pub fn draw(
             <p class="chart-score" class:index={index}>{if index { INDEX } else { "Score" }}</p>
             <div ref={its} class="chart-field">
                 <p class="chart-best">"Best value"</p>
+                if dots.is_empty() && !c.all.is_empty() { <p class="chart-none">"No numbers for these models"</p> }
                 for (y, score) in field.scores(), key = score { <span class="chart-left digits" style={format!("top: {y:.1}px")}>{score.to_string()}</span> }
                 for (x, price) in field.dollars(), key = price.clone() { <span class="chart-under digits" style={format!("left: {x:.1}px")}>{price}</span> }
                 <div ref={&mut under} class="chart-line" aria-hidden="true"></div>
@@ -667,6 +668,11 @@ mod tests {
         s.run(48.0);
         assert_eq!((s.says(".model-row.on .models-name"), s.says(".hard-name")), ("Haiku 5.5".into(), "Low".into()));
         assert_eq!(s.says(".model-row.on .models-new"), "Use for new chats", "new chats begin with Opus");
+        let name = s.one(".model-row.on .models-name");
+        assert!(
+            s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5,
+            "beside the press its name is cut"
+        );
         assert_eq!(dots(&s, ".chart-dot"), [opus, "Haiku 5.5, Low: 21.0 %, $0.13 a task", sol]);
         // The slider and the chart are one thing, also while the knob is held.
         s.over_nothing();
@@ -764,15 +770,16 @@ mod tests {
         let mut s = with_table(|data| std::fs::write(data.join("agents.json"), crowd(many).to_string()).unwrap());
         s.until("a model", |s| !s.all(".model").is_empty());
         s.press(".model");
-        s.until("its dots", |s| !s.all(".chart-dot").is_empty());
-        s.run(200.0);
         let is = |s: &Screen, it| {
             s.window
                 .ui
                 .attr(it, "aria-label")
                 .is_some_and(|it| it.text().is_some_and(|it| it.starts_with("Opus 5.6, High")))
         };
-        let opus = s.all(".chart-dot").into_iter().find(|it| is(&s, *it)).unwrap();
+        let opus = |s: &Screen| s.all(".chart-dot").into_iter().find(|it| is(s, *it));
+        s.until("its dot", |s| opus(s).is_some());
+        s.run(200.0);
+        let opus = opus(&s).unwrap();
         s.press_with(opus, PointerButton::Primary);
         s.window.nova.act(|d| d.take_effort(2));
         s.over_nothing();
@@ -1176,15 +1183,14 @@ mod tests {
         let claude =
             s.window.nova.desk.choosing().unwrap().providers.iter().position(|it| it.agent == "claude").unwrap();
         s.window.nova.act(|d| d.open_provider(claude));
+        s.run(400.0);
+        s.press(".models-more");
         s.over_nothing();
         s.run(400.0);
         assert_eq!(who(&s), rest);
         let row = |s: &mut Screen, name: &str| {
             let it = s.all(".model-row").into_iter().find(|it| s.window.ui.text_content(*it) == name);
             let it = it.unwrap_or_else(|| panic!("no {name} in {:?}", s.says(".models")));
-            let its = s.window.ui.closest(it, ".models-its").unwrap();
-            s.window.ui.scroll_into_view_within(it, its, stencil_ui::ScrollBlock::Center);
-            // What a provider offers scrolls in the list, which scrolls itself.
             s.window.ui.scroll_into_view_within(it, s.one(".models-all"), stencil_ui::ScrollBlock::Center);
             s.run(48.0);
             it

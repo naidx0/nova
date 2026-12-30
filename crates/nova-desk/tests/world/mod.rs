@@ -633,6 +633,7 @@ impl Engine {
                     }
                     Get::Skills(_) if !self.skills.is_empty() => Got::Skills(self.skills.clone()),
                     Get::Skills(_) => Got::Skills(vec![]),
+                    Get::SkillWays(_) => Got::SkillWays(SkillWays::default()),
                     Get::SkillLinks { .. } => Got::SkillLinks(vec![]),
                     Get::Plans => Got::Plans(vec![]),
                     Get::Paces => Got::Paces(self.paces.clone()),
@@ -1871,7 +1872,7 @@ impl App {
             link.old.clear();
             self.desk.time(self.now);
             let road = self.road(at);
-            self.desk.hear(&road, Down::Bye { words: "Nova's engine is not answering.".into() });
+            self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });
         }
     }
 

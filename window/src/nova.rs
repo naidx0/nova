@@ -88,6 +88,8 @@ pub struct Nova {
     pub high: f32,
     /// Nobody can see the window: it is small, or others lie over all of it.
     pub unseen: bool,
+    /// Nobody touched it for long: `pace::rests`. The first move brings a picture.
+    pub rests: bool,
     /// Nothing is drawn: the next picture is one that somebody can see. Behind others at rest it is drawn all the same.
     pub undrawn: bool,
     /// Seconds since the window opened, as the pictures count them.
@@ -264,6 +266,7 @@ impl Nova {
             tall: true,
             high: 0.0,
             unseen: false,
+            rests: false,
             undrawn: false,
             clock: 0.0,
             pressed: f64::NEG_INFINITY,
@@ -893,7 +896,8 @@ impl Nova {
     /// Before each picture. Gives when the next one is due though nothing happens.
     pub fn turn(&mut self) -> Option<f64> {
         self.desk.time(now());
-        let front = self.desk.front().thing();
+        // Uncovering the same talk must catch up with words delivered on this first visible frame.
+        let front = self.desk.front().thing().filter(|_| !self.unseen);
         let comes = std::mem::replace(&mut self.reads, front) != front;
         let mut all = self.flow.out_of(|it| self.unseen || comes && Some(it) == front);
         all.extend(self.flow.step(self.clock));

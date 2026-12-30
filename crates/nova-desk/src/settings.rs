@@ -1,6 +1,12 @@
 //! Nova's settings, once: the page draws this list, and an agent whom the person asks for a change gets the same one.
 
-use crate::{Desk, Fact, Ground, Help, Lines, SIZES, SignIns, connected::here, models::models, search::WAYS, words};
+use crate::{
+    Desk, Fact, Ground, Help, Lines, SIZES, Show, SignIns,
+    connected::here,
+    models::{models, start_models, starting_with},
+    search::WAYS,
+    words,
+};
 use nova_model::{Browser, PageAnswer, Rights, ThingId, tools::Set};
 
 const LINES: [(Lines, &str, &str); 3] =
@@ -43,6 +49,7 @@ pub const SEARCH: &str = "search-with";
 pub const CALLS: &str = "calls";
 const CALLS_ALL: &str = "calls-for-all";
 pub const BEGINS: &str = "begins-with";
+const DEFAULT_MODEL: &str = "default-model";
 const PAGES: &str = "agents-pages";
 const OPENS: &str = "agents-open";
 pub const MAY: &str = "agents-may";
@@ -243,6 +250,7 @@ impl Desk {
                     can.map(|it| same(&it.label)).collect(),
                     now,
                 ));
+                all.extend(self.default_model_setting(at));
             }
         }
         if self.own_novas().next().is_some() {
@@ -295,6 +303,7 @@ impl Desk {
             SEARCH => return self.search_with(WAYS.iter().find(|it| it.0 == to).map_or(&*to, |it| it.1)),
             BEGINS => return at.is_some_and(|at| self.begin_as(at, &to)),
             _ if !known => return false,
+            DEFAULT_MODEL => return at.is_some_and(|at| self.set_default_model(at, &to)),
             "size" => to.parse().into_iter().for_each(|to| self.show_size(to)),
             "lines" => LINES.iter().filter(|it| it.1 == to).for_each(|it| self.show_lines(it.0)),
             "frame" => {
@@ -386,6 +395,62 @@ impl Desk {
             it.says(&it.now)
         );
         Ok(PageAnswer { set: set(now, false), ..says(text) })
+    }
+
+    fn default_model_setting(&self, at: usize) -> Option<Setting> {
+        let begins = self.begins_with(at)?;
+        let agent = self.agents_at(at)?.iter().find(|it| it.name == begins)?;
+        if agent.version.is_none() || agent.signed_in == Some(false) {
+            return None;
+        }
+        let key = |model: &str| format!("{begins}/{model}");
+        let mut models = start_models(agent, self.now).peekable();
+        let saved = self.last_pick(at);
+        let named = match saved {
+            Some(pick) => pick.model.as_deref(),
+            None => models.peek().map(|m| m.id.as_str()),
+        };
+        let now = match named {
+            Some(id) => nova_model::ModelInfo::listed(&agent.models, agent.can.own_first, id)
+                .filter(|model| models.clone().any(|it| it.id == model.id))
+                .map_or_else(|| format!("{} (unavailable)", crate::usage::model_name(id)), |model| key(&model.id)),
+            None => key(""),
+        };
+        let mut all: Vec<_> = models.map(|it| (key(&it.id), it.label.clone())).collect();
+        if named.is_none() || all.is_empty() {
+            all.insert(0, (key(""), "Agent default".into()));
+        }
+        if agent.models.is_empty() && named.is_none() {
+            return None;
+        }
+        Some(Setting {
+            key: DEFAULT_MODEL,
+            head: "Agents",
+            name: "Default model",
+            about: String::new(),
+            way: Way::Menu,
+            all,
+            now,
+        })
+    }
+
+    fn set_default_model(&mut self, at: usize, to: &str) -> bool {
+        let Some((agent, id)) = to.split_once('/') else { return false };
+        let Some(agent) = self.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent)) else {
+            return false;
+        };
+        let model = start_models(agent, self.now).find(|it| it.id == id);
+        if !id.is_empty() && model.is_none() {
+            return false;
+        }
+        let mut pick = starting_with(agent, model);
+        if let Some(usual) = model.and_then(|it| it.usual.as_ref().filter(|effort| it.efforts.contains(effort))) {
+            pick.effort = Some(usual.clone());
+        }
+        self.remember_startup(at, &pick);
+        [Show::Control, Show::Tabs, Show::Models].into_iter().for_each(|it| self.show(it));
+        self.show_boxes();
+        true
     }
 
     /// Who answers first: the program alone, or with the model that was chosen.

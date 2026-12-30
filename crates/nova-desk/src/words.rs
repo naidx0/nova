@@ -211,6 +211,8 @@ pub const ENGINE: &str = "Nova's engine";
 /// In the note of an older engine, after the name of the agent.
 pub const RESTED: &str = " had nothing to do for a while, so Nova ended its program.";
 pub const ENGINE_AWAY: &str = "Nova's engine is not answering";
+/// In the place of a talk that is not here yet.
+pub const SHOWS_LATER: &str = "The conversation shows when it is back";
 pub const COMPUTER_AWAY: &str = "Its computer is away";
 /// The computer did not take what they chose, and a question is open.
 pub const CHOOSE_AGAIN: &str = "That did not arrive. Choose again";
@@ -229,6 +231,16 @@ pub const FIND: &str = "Find anything";
 /// Where something counts, a project by its name.
 pub fn in_project(name: &str) -> String {
     if name == NO_PROJECT { "Without a project".into() } else { format!("In {name}") }
+}
+
+/// Of an agent whose computer sleeps.
+pub fn has_to_be_on(computer: &str) -> String {
+    format!("{computer} has to be on")
+}
+
+/// In the list of a helper that works where this window does not reach.
+pub fn models_elsewhere(computer: &str) -> String {
+    format!("It works on {computer}. Its models are chosen there.")
 }
 
 pub fn no_model(find: &str) -> String {
@@ -994,6 +1006,9 @@ pub fn not_sent(why: &str) -> String {
 }
 
 pub const AWAY: &str = "Away";
+/// What that means, and the same as short as it stands at the box.
+pub const WAITS_FOR_IT: &str = "What you send waits here until it is back";
+pub const WAITS_HERE: &str = "Your words wait here";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {
@@ -1824,8 +1839,9 @@ fn marks(text: &str, from: usize) -> Cow<'_, str> {
     let mut open: Vec<(u8, usize, usize)> = vec![];
     let mut end = text.trim_end().len();
     let mut at = from;
-    // The point of a list is no mark.
-    while signs.get(at).is_some_and(|b| b" \t*+->#".contains(b)) && !text[at..].starts_with("**") {
+    // The point of a list is no mark. A star is one only before a space.
+    let begins = |at: usize| signs[at] == b'*' && signs.get(at + 1).is_none_or(|b| !b.is_ascii_whitespace());
+    while signs.get(at).is_some_and(|b| b" \t*+->#".contains(b)) && !begins(at) {
         at += 1;
     }
     while at < end {

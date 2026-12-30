@@ -396,9 +396,12 @@ fn from_the_first_start_on_a_new_session_begins_with_the_model_that_was_made_min
     assert_eq!(s.says(".pane.on .box .model-name"), "Claude Code One");
     let picks = |s: &mut Screen| {
         s.press(".pane.on .model");
-        s.until("the models", |s| !s.all(".model-one").is_empty());
-        let grok = s.all(".model-one").into_iter().find(|it| s.window.ui.text_content(*it).contains("Grok Build One"));
-        s.press_with(grok.expect("the one of Grok Build"), stencil_ui::PointerButton::Primary);
+        // Each program says its own when it can.
+        let grok = |s: &Screen| {
+            s.all(".model-one").into_iter().find(|it| s.window.ui.text_content(*it).contains("Grok Build One"))
+        };
+        s.until("the one of Grok Build", |s| grok(s).is_some());
+        s.press_with(grok(s).unwrap(), stencil_ui::PointerButton::Primary);
         s.until("it is chosen", |s| s.says(".pane.on .box .model-name") == "Grok Build One");
     };
     picks(&mut s);

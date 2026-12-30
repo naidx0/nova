@@ -65,7 +65,7 @@ pub fn is_listed(nova: &Nova, id: ThingId) -> bool {
 
 /// Whether its name is written over its pane now. What stands beside another session is in no list and has no tab.
 pub fn in_head(nova: &Nova, id: ThingId) -> bool {
-    let settled = || nova.desk.thing(id).is_some_and(|t| t.settled);
+    let settled = || nova.desk.thing(id).is_some_and(|t| nova.desk.settled_on_its_own(t));
     is_named(nova, id) && !is_tool(nova, id) && !settled() && !is_listed(nova, id)
 }
 
@@ -219,10 +219,19 @@ pub fn name(nova: &mut Nova, what: Named) {
         }
         listed = !is_tool(nova, id);
         if nova.desk.thing(id).is_some_and(|t| t.settled) {
-            // As many as it takes to have it among them.
-            let at = nova.desk.put_by().iter().position(|it| *it == id).map_or(0, |at| at + 1);
-            let mine = nova.my::<Mine>();
-            mine.settled = mine.settled.max(at).max(super::FEW);
+            if let Some(at) = nova.desk.put_by().iter().position(|it| *it == id) {
+                let mine = nova.my::<Mine>();
+                mine.settled = mine.settled.max(at + 1).max(super::FEW);
+            } else if is_listed(nova, id) {
+                // A settled session that asks for input still has its own row.
+                nova.act(|d| d.unfold_to(id));
+            } else {
+                // Only the visible pane can show a field for a helper without a row.
+                listed = false;
+                if nova.here() != Some(id) {
+                    nova.act(|d| d.go(View::Thing(id)));
+                }
+            }
         } else if listed {
             nova.act(|d| d.unfold_to(id));
         }

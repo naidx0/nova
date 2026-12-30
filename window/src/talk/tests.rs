@@ -97,7 +97,7 @@ fn words_into_the_work_stand_there_at_once_and_where_they_were_read() {
     pictures(&mut s, "1-typed");
     s.key(Key::Enter, Modifiers::default());
     s.until("it is there", |s| waits(s) == ["And buy the bread / Sent, not read yet"]);
-    assert!(!s.says(".talk-scroll").contains("And buy the bread"), "it is in one place");
+    assert_eq!(s.says(".talk-scroll").matches("And buy the bread").count(), 1, "it is in one place");
     pictures(&mut s, "2-there");
     s.press(".waits-says");
     s.until("one writes in it", |s| {
@@ -1301,7 +1301,7 @@ fn a_search_without_a_result_is_one_line_that_says_so() {
 }
 
 /// Enter, and in the very next picture the words stand there, all of them in sight: in a new tab, in one that goes on,
-/// further up in a long one, and in Nova's own they stand in the talk, and while the agent works in the list at the box.
+/// further up in a long one, and in Nova's own they stand in the talk, and while the agent works as a pending bubble.
 #[test]
 fn what_was_sent_stands_there_in_the_picture_of_enter() {
     let there = |s: &mut Screen, words: &str| {
@@ -1345,7 +1345,7 @@ fn what_was_sent_stands_there_in_the_picture_of_enter() {
         let says = |s: &mut Screen, what: &str| {
             s.all(what).into_iter().rfind(|it| s.window.ui.text_content(*it) == "say And this").map(|it| s.rect(it))
         };
-        match (says(&mut s, ".row-mine .bubble"), says(&mut s, ".waits-box:not(.waits-goes) .waits-says")) {
+        match (says(&mut s, ".row-mine .bubble"), says(&mut s, ".talk-scroll .waits-says")) {
             (Some(now), None) => {
                 if let Some(was) = read {
                     assert!(now[1] <= was[1] + 0.6 && (now[0] - was[0]).abs() < 0.6, "{was:?}, then {now:?}");
@@ -2119,12 +2119,9 @@ fn what_is_said_while_words_stream_never_goes_away_again() {
     s.say("say And this");
     let end = std::time::Instant::now() + std::time::Duration::from_millis(600);
     while std::time::Instant::now() < end {
-        // At the box until it is read, and from then on in the talk. The list that is empty goes into the box meanwhile.
-        let there = s
-            .each(".row-mine .bubble, .waits-box:not(.waits-goes) .waits-says")
-            .iter()
-            .filter(|it| *it == "say And this")
-            .count();
+        // A pending bubble gives way to its transcript row without a gap or a second copy.
+        let there =
+            s.each(".row-mine .bubble, .talk-scroll .waits-says").iter().filter(|it| *it == "say And this").count();
         assert_eq!(there, 1, "{}", s.text());
         s.frame();
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -3358,7 +3355,7 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
         s.says(".row-hops .gave .pl-reads").contains("Please leave the other shops"),
         "it reads as words, not as output"
     );
-    assert_eq!(s.says(".hop-every"), "1 message");
+    s.until("how many there are", |s| s.says(".hop-every") == "1 message");
     let (line, whole) = (s.one(".row-hops .work-head"), s.one(".row-hops .gave"));
     let ([_, y, _, h], [_, under, ..]) = (s.rect(line), s.rect(whole));
     let seen = s.window.ui.node(whole).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
@@ -6437,6 +6434,8 @@ fn what_several_were_told_comes_back_to_their_session() {
         let all = s.window.nova.desk.helpers_of(home).into_iter().filter(|it| it.took.is_none());
         all.filter_map(|it| it.thing).collect::<Vec<_>>()
     };
+    // Their lines come first, and then their own talks.
+    s.until("the four that work", |s| works(s).len() == 4);
     let to = works(&s);
     s.window.nova.act(|d| d.say_to_all(&to, "Leave out the tea"));
     s.until("its session has them", |s| {
@@ -6487,9 +6486,11 @@ fn where_there_is_no_room_the_names_give_way_and_never_the_number() {
 fn words_to_a_helper_that_are_taken_back_go_into_its_box() {
     let mut s = talk(&format!("{}wait", many(2).1));
     s.watch();
-    s.until("two work", |s| s.all(".helps").len() == 2);
     let home = thing(&s);
-    let helper = s.window.nova.desk.helping(home).into_iter().find(|it| it.does.contains("h1")).unwrap().thing.unwrap();
+    let its = |s: &Screen| s.window.nova.desk.helping(home).into_iter().find(|it| it.does.contains("h1"))?.thing;
+    // Their lines come first, and then their own talks.
+    s.until("two work", |s| s.all(".helps").len() == 2 && its(s).is_some());
+    let helper = its(&s).unwrap();
     s.until("it has its row", |s| s.window.nova.desk.thing(helper).is_some());
     s.window.nova.act(|d| d.say(helper, "Leave out the tea"));
     s.until("it waits", |s| s.each(".row-mine .arrives") == ["Waits for its turnSend nowTake back"]);
@@ -6743,7 +6744,7 @@ fn helpers_on_a_computer_that_went_away_say_so() {
     s.watch();
     s.until("their lines", |s| s.all(".helps").len() == 2);
     s.run(300.0);
-    assert_eq!(s.each(".helper-now"), ["Tower is away"; 2]);
+    assert_eq!(s.each(".helper-now .gone"), ["Tower"; 2]);
     assert!(
         s.all(".helps :is(.shines, .step-lit), .helper-stop").is_empty()
             && s.all(".helps .helper-time .clock").len() == 2,
@@ -6754,14 +6755,16 @@ fn helpers_on_a_computer_that_went_away_say_so() {
     s.still_at("story-14-away", 1440.0, 900.0);
 }
 
-/// The same is true of the session itself: its box has no light and no Stop, and says who is away and since when.
+/// The same is true of the session itself: its box has no light and no Stop, and says who is away and that what one
+/// sends waits.
 #[test]
 fn a_session_whose_computer_went_away_has_no_light_and_no_stop() {
     let mut s = tower_goes(&[]);
-    s.until("it says so", |s| s.says(".talk-gone").contains("Tower is away"));
+    s.until("it says so", |s| s.says(".talk-gone .gone") == "Tower");
     s.run(300.0);
     assert!(
-        s.all(".edge-light, .send.stops, .talk-gone .shines").is_empty() && s.all(".talk-gone .clock").len() == 1,
+        s.all(".edge-light, .send.stops, .talk-gone .shines").is_empty()
+            && s.says(".talk-gone").contains("Your words wait here"),
         "{}",
         s.text()
     );
@@ -6851,9 +6854,11 @@ fn words_to_a_helper_answer_no_question_of_its_session() {
     let mut s =
         asked(&format!("{}hold\nask rm old.txt\nwait", asks(&["a Explore | Check the prices | Read all of them."])));
     s.watch();
-    s.until("one works", |s| s.all(".helps").len() == 1);
+    // Its line comes first, and then its own talk.
+    let its = |s: &Screen| s.window.nova.desk.helping(thing(s)).first().and_then(|it| it.thing);
+    s.until("one works", |s| s.all(".helps").len() == 1 && its(s).is_some());
     let session = thing(&s);
-    let helper = s.window.nova.desk.helping(session)[0].thing.unwrap();
+    let helper = its(&s).unwrap();
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it asks", |s| !s.all(".question").is_empty());
     s.window.nova.act(|d| d.look_beside(session, helper));
@@ -8229,7 +8234,7 @@ fn a_message_that_waits_says_for_what_and_offers_two_ways() {
     let mut s = talk("say I test it.\nwait");
     s.until("it works", |s| s.says(".answer").contains("I test it."));
     waits_for(&mut s, "npm test", "And the docs");
-    // The list has no line above it that says for what, so the first one says it.
+    // The reason belongs below the pending words, with the full command in the tip.
     // Its name stands in the tip: it may be as long as a page.
     assert_eq!(waits(&s), ["And the docs / After this step"]);
     let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));
@@ -8250,8 +8255,8 @@ fn beside_a_long_command_one_still_reads_what_waits() {
         s.run(300.0);
         let [line, says, note] = [".waits-line", ".waits-says", ".waits-note"].map(|it| s.rect(s.one(it)));
         assert!(says[2] >= line[2] * 0.55, "{wide}: the message has {} of {}", says[2], line[2]);
-        assert!(note[2] <= line[2] / 3.0 + 0.5, "{wide}: the note takes {} of {}", note[2], line[2]);
-        assert!(says[0] + says[2] <= note[0] + 0.5, "{wide}: {says:?} runs into {note:?}");
+        assert!(note[2] <= line[2] + 0.5, "{wide}: the note takes {} of {}", note[2], line[2]);
+        assert!(says[1] + says[3] <= note[1] + 0.5, "{wide}: {says:?} runs into {note:?}");
         assert!(note[0] + note[2] <= line[0] + line[2] + 0.5, "{wide}: {note:?} leaves {line:?}");
     }
     let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));
@@ -10104,7 +10109,9 @@ fn a_page_that_waits_for_the_person_says_so_over_its_picture() {
     let mut s = talk("say I look into it.\nchoose Yes, No\nwait");
     s.until("it asks", |s| !s.all(".question").is_empty());
     looks_at(&mut s, "Orders", &[""]);
-    assert_eq!((s.says(".sees-does.asks"), s.all(".sees-does .needs .ico").len()), ("Needs you".into(), 1));
+    s.until("the page says so", |s| {
+        s.says(".sees-does.asks") == "Needs you" && s.all(".sees-does .needs .ico").len() == 1
+    });
 }
 
 /// Not a check of looks: `NOVA_PICTURES=<folder>` gets how it begins, works, waits and is done, and two at once.

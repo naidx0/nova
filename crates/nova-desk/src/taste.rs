@@ -126,6 +126,10 @@ pub(crate) struct Taste {
     pub pick: Option<Pick>,
     /// A program may offer different models on each computer, even with the same name.
     pub picks: BTreeMap<HostId, Pick>,
+    /// Where it was chosen in Settings. While its model is not there, the default of its agent stands in for it.
+    pub from_settings: BTreeSet<HostId>,
+    /// Who got the last messages of the person on each computer, and when.
+    pub lately: BTreeMap<HostId, Vec<(Ms, Pick)>>,
     /// What was taken last behind `@` and `/`, as it stood in the box.
     pub named: Vec<String>,
     /// With what the web is searched. Nothing is the first way there is.
