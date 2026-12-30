@@ -16246,8 +16246,18 @@ fn where_the_helpers_ran_is_said_once_or_by_each() {
     ran(&mut w, two, vec![there.clone()], Mark::Idle);
     assert_eq!((w.app.desk.all_ran_on(t), says(&w, two)), (None, Some(w.all[1].me.name.clone())));
     // It came back from there, and that it was there stays true.
-    ran(&mut w, two, vec![there, here.clone()], Mark::Idle);
+    ran(&mut w, two, vec![there.clone(), here.clone()], Mark::Idle);
     assert_eq!((w.app.desk.all_ran_on(t), says(&w, two)), (None, Some(name)));
+
+    // Its engine there is an older one and wrote nothing down. Where it works is known all the same, also before it begins.
+    let far = nova_model::afar::On { host: w.all[1].me.clone(), nick: None, away: None, lost: false };
+    w.all[0].change(two, |it| it.on = Some(Box::new(far)));
+    for mark in [works, Mark::Idle] {
+        ran(&mut w, two, vec![], mark);
+        assert_eq!((w.app.desk.all_ran_on(t), says(&w, two)), (None, Some(w.all[1].me.name.clone())));
+    }
+    w.all[0].change(two, |it| it.on = None);
+    ran(&mut w, two, vec![there.clone(), here.clone()], Mark::Idle);
 
     // Nothing else in the row changed, and whoever shows it draws it again.
     w.app.shows.clear();

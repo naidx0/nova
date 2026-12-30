@@ -68,6 +68,8 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 nova-host = { path = ".", features = ["pretend"] }
 nova-mcp = { path = "../nova-mcp", features = ["pretend"] }
+# What the windows of two computers say of one session: tests/afar/ran.rs.
+nova-desk = { path = "../nova-desk" }
 # Check the browser challenge on a loopback service.
 base64 = "0.22"
 # Pictures to make small, and to look at what became of them.
