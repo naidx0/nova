@@ -89,6 +89,7 @@ impl Seat {
                     by: Who::Me,
                     text: "Look at it".into(),
                     files: vec![],
+                    chosen: vec![],
                     pick: None,
                     sent: Sent::Taken,
                     answers: vec![],
