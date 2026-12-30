@@ -1,0 +1,1 @@
+Never compiled or run. `first.rs`: before and after of the first list, a module of `tests/simulated/company.rs`. `mix`: the window of 0.0.1 (a worktree at `../old`) on the engine of now (`../meas`), with cuts and restarts.

@@ -1,0 +1,17 @@
+[package]
+name = "mix"
+version = "0.1.0"
+edition = "2024"
+[workspace]
+[dependencies]
+old-desk = { package = "nova-desk", path = "../old/crates/nova-desk" }
+old-link = { package = "nova-link", path = "../old/crates/nova-link" }
+old-model = { package = "nova-model", path = "../old/crates/nova-model" }
+nova-host = { path = "../meas/crates/nova-host", features = ["pretend"] }
+nova-store = { path = "../meas/crates/nova-store" }
+nova-model = { path = "../meas/crates/nova-model" }
+nova-link = { path = "../meas/crates/nova-link" }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+uuid = "1"
