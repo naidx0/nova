@@ -379,6 +379,8 @@ struct Host {
 struct Core {
     store: Store,
     windows: HashMap<u64, Window>,
+    /// What the windows on other computers have of the sessions that work.
+    told: nova_link::Told,
     steps: Steps,
     works: awake::Works,
     prints: prints::Prints,
@@ -440,6 +442,8 @@ struct Window {
     small: bool,
     watches: bool,
     short_times: bool,
+    /// It gets only what changed in a row: see `Core::told`.
+    changes: bool,
     open: HashSet<ThingId>,
     /// Pages that are alive there.
     pages: Vec<ThingId>,
@@ -550,6 +554,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         core: Mutex::new(Core {
             store,
             windows: HashMap::new(),
+            told: nova_link::Told::default(),
             steps: Steps::default(),
             works: Default::default(),
             prints: prints::Prints::default(),
@@ -891,7 +896,7 @@ async fn first(
 async fn listen(
     host: &Arc<Host>,
     id: u64,
-    nova_link::Greeting::Hello { protocol, window: name, short_times }: nova_link::Greeting,
+    nova_link::Greeting::Hello { protocol, window: name, short_times, changes }: nova_link::Greeting,
     ear: &mut Ear,
     line: &Line,
     (guest, device): From,
@@ -926,6 +931,7 @@ async fn listen(
         small: name == nova_model::SMALL,
         watches: false,
         short_times: short_times && device.is_some() && person.is_none(),
+        changes: changes && device.is_some() && person.is_none(),
         open: HashSet::new(),
         pages: vec![],
         keeps: None,
@@ -1270,6 +1276,9 @@ impl Host {
                 }
                 say_rows(line, since, rev, rows, anew);
                 window.watches = true;
+                if window.changes {
+                    core.told.forget();
+                }
                 if !guest {
                     say(line, &Down::Devices(core.devices.clone()));
                     say(line, &Down::Plans(core.plans.clone()));
@@ -2174,7 +2183,8 @@ impl Core {
         if !self.windows.values().any(&to) {
             return;
         }
-        let (mut full, mut short) = (None, None);
+        let (mut full, mut short, mut changed) = (None, None, None);
+        let told = &mut self.told;
         // What is said in a talk goes past a long list. What its row says stays behind it: see `say_ahead`.
         let talk = matches!(down, Down::Items { .. } | Down::Grow { .. });
         let words = |down| Out::words(down).map(|out| if talk { out.ahead() } else { out });
@@ -2184,7 +2194,9 @@ impl Core {
             } else if let Some(guest) = &mut window.guest {
                 guest.news(&window.line, down)
             } else {
-                let small = if window.short_times {
+                let small = if window.changes {
+                    changed.get_or_insert_with(|| told.tell(down)).as_ref()
+                } else if window.short_times {
                     short.get_or_insert_with(|| Out::short_times(down)).as_ref()
                 } else {
                     None

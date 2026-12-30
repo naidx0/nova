@@ -622,22 +622,54 @@ async fn a_terminal_that_an_agent_opened_stays_while_its_server_runs_and_stops_w
     p.w.until("it is stopped", |_| !till.open()).await;
 }
 
-/// Nova ends a program that has had nothing to do for a while. What ended with it is named, and what goes on is not.
+/// Longer than an agent stays ready where nothing runs for it: see `idle` in `pretend::fill`.
+const RESTS: u64 = 8_000;
+
+/// Whoever comes back from a coffee finds the server that they had started. On Windows it would end with its agent, so there
+/// the agent stays, too.
 #[tokio::test]
-async fn what_ends_with_a_program_that_rests_is_named() {
+async fn a_server_goes_on_however_long_its_agent_rests() {
+    let mut p = Place::by(tempfile::tempdir().unwrap(), Engine::quick).await;
+    let blog = p.site("blog");
+    let one = p.session("Blog").await;
+    p.leaves(one, &blog).await;
+    p.w.send(Up::Close { thing: one });
+    p.w.wait(RESTS).await;
+    assert!(blog.open() && on(&p.w, one) == [blog.port()], "its server is gone");
+    p.w.look_at(one).await;
+    assert_eq!((p.w.notes(one), blog.starts()), (vec![], 1));
+}
+
+/// What a person stops or puts away is named. So is what ended with a program that Nova let go, on a Mac and on Linux: there
+/// some hold what they started, and others do not.
+#[tokio::test]
+async fn what_ends_with_an_agent_is_named() {
     let mut p = Place::by(tempfile::tempdir().unwrap(), Engine::quick).await;
     let (till, blog) = (p.site("till"), p.site("blog"));
     let (one, other) = (p.session("Till").await, p.session("Blog").await);
     p.leaves(other, &blog).await;
     p.w.say(one, &format!("holds {}\nsay It runs", till.command())).await;
     p.w.until("the server in the list", |w| on(w, one) == [till.port()]).await;
-    p.w.until("that it ended", |w| !w.notes(one).is_empty()).await;
-    let notes = p.w.notes(one);
-    assert!(notes.len() == 1 && notes[0].starts_with("Ended with it: "), "{notes:?}");
-    assert!(notes[0].contains("pretend-server"), "{notes:?}");
+    if cfg!(windows) {
+        p.w.wait(RESTS).await;
+        assert!(till.open() && p.w.notes(one).is_empty(), "nobody ended it: {:?}", p.w.notes(one));
+        let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().clone();
+        p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+        p.w.until("it stands there as stopped", |w| {
+            w.jobs.iter().any(|it| it.id == job.id && it.state == JobState::Stopped)
+        })
+        .await;
+    } else {
+        p.w.until("that it ended", |w| !w.notes(one).is_empty()).await;
+        let notes = p.w.notes(one);
+        assert!(notes.len() == 1 && notes[0].starts_with("Ended with it: "), "{notes:?}");
+        assert!(notes[0].contains("pretend-server"), "{notes:?}");
+    }
     // Windows takes a program off its list a moment before it closes what that had open.
     p.w.until("its door is shut", |_| !till.open()).await;
     p.w.wait(1_000).await;
-    // On Windows whatever an agent starts goes with its program.
-    assert_eq!((blog.open(), p.w.notes(other).len()), if cfg!(windows) { (false, 1) } else { (true, 0) });
+    assert_eq!((blog.open(), p.w.notes(other)), (true, vec![]));
+    p.settle(other, true).await;
+    p.w.until("the line", |w| stopped_lines(w, other) == [format!("Stopped 1 server: {}", blog.port())]).await;
+    p.w.until("that is shut, too", |_| !blog.open()).await;
 }

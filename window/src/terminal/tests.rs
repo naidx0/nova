@@ -759,6 +759,11 @@ fn a_key_goes_where_it_belongs() {
             of(Key::Char('w'), Code::KeyW, Some('w'), Modifiers { shift: true, ..CTRL }),
             (Whose::Named("w"), None)
         );
+        assert_eq!(of(Key::Char('i'), Code::KeyI, Some('i'), CTRL), shell("\t"));
+        assert_eq!(
+            of(Key::Char('i'), Code::KeyI, Some('i'), Modifiers { shift: true, ..CTRL }),
+            (Whose::Named("i"), None)
+        );
         assert_eq!(of(Key::Char('q'), Code::KeyQ, Some('q'), CTRL), shell("\x11"), "it goes on with what Ctrl+S held");
         assert_eq!(of(Key::Char('q'), Code::KeyQ, Some('q'), Modifiers { shift: true, ..CTRL }), (Whose::Window, None));
     }

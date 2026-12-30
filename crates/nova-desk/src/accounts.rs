@@ -93,17 +93,26 @@ impl Desk {
 
     /// A session is at work with it there, so its sign-in is not taken away.
     pub fn is_at_work(&self, h: usize, agent: &str) -> bool {
+        self.holds_it(h, |it| it.agent == agent)
+    }
+
+    /// The same for one of the plans that this agent works with.
+    pub fn plan_at_work(&self, h: usize, agent: &str, plan: &str) -> bool {
+        let of = |it: &nova_model::Pick| it.model.as_deref().and_then(nova_model::plan_of).is_none_or(|it| it == plan);
+        self.holds_it(h, |it| it.agent == agent && of(it))
+    }
+
+    fn holds_it(&self, h: usize, its: impl Fn(&nova_model::Pick) -> bool) -> bool {
         self.things().filter(|it| self.host_of(it.id.0) == Some(h)).any(|it| {
             // Between two turns of a goal nothing else shows it.
             let goes_on = it.goal.as_ref().is_some_and(|goal| goal.is == Stage::Works);
-            if goes_on && self.pick_of(it.id).is_some_and(|it| it.agent == agent) {
+            if goes_on && self.pick_of(it.id).is_some_and(|it| its(&it)) {
                 return true;
             }
             let works = matches!(it.mark, Mark::Working { .. } | Mark::Asks);
             // Who comes next can be another one already. What a turn left behind is of who answered last.
             let who = it.at_it.as_ref().or(it.answers.as_ref().filter(|_| !works)).cloned();
-            (works || it.background.is_some())
-                && who.or_else(|| self.pick_of(it.id)).is_some_and(|it| it.agent == agent)
+            (works || it.background.is_some()) && who.or_else(|| self.pick_of(it.id)).is_some_and(|it| its(&it))
         })
     }
 

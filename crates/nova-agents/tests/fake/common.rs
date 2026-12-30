@@ -234,8 +234,10 @@ pub fn start() -> String {
         },
         // The words of OMP 19.8.11.
         "no model" => {
+            // As 19.9.0 says it.
             eprintln!(
-                "No models available.\n\nSet an API key environment variable:\n  ANTHROPIC_API_KEY, OPENAI_API_KEY, \
+                "No default model selected. Use /login, set an API key environment variable, or select a local model \
+                 with /model or --model.\n\nSet an API key environment variable:\n  ANTHROPIC_API_KEY, OPENAI_API_KEY, \
                  GEMINI_API_KEY, etc.\n\nOr create /home/me/.omp/agent/models.yml"
             );
             exit(1)

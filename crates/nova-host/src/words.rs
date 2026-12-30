@@ -1,5 +1,6 @@
 //! The few words Nova writes itself: names, what is happening, what came of it.
 
+use crate::turn::{LEFT, WITH_IT};
 use nova_model::{
     AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, Sent, TRIES, Thing, ThingId, Tool, Who,
     Why, Work, by_name, command, first_line, first_name, given_name, own_name, plain_line,
@@ -147,15 +148,48 @@ pub fn plan(plan: &nova_model::Plan) -> String {
     format!("Plan: {}", steps.map(|s| format!("{} {}", sign(s), s.text)).collect::<Vec<_>>().join("  "))
 }
 
-/// The talk after place `after`, for an agent that did not hear it.
+/// The talk after place `after`, for an agent that comes into it.
 pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
+    let (talk, _) = talk(thing, w.newest(thing, after, 300)?);
+    Ok(if talk.is_empty() {
+        talk
+    } else {
+        format!("This is what was said in this session before you came in.\n\n{talk}")
+    })
+}
+
+/// Stands between what an agent missed and its message. The pretend agent knows it by these words.
+pub const FOR_NOW: &str = "\n\nThis is for you now:\n\n";
+
+/// The person reads that a program broke. The message to its agent says so itself.
+pub const TRIED_AGAIN: &str = "Its program did not start, so Nova tried it once more.";
+pub const BEGAN_AGAIN: &str = "Its program ended in the middle, so Nova started it once more.";
+
+/// The same for one that goes on with its own talk, before its next message. What came to `nova` since the last turn there
+/// goes with that message already. What Nova noted there for the person, say that its program was started anew, is no news by
+/// itself.
+pub fn meanwhile(w: &Write, thing: ThingId, after: u64, nova: bool) -> Result<String> {
+    let since = w.newest(thing, after, 300)?.into_iter();
+    let (talk, news) = talk(thing, since.skip_while(|it| nova && !matches!(it.body, Body::Ended(_))));
+    Ok(if news {
+        format!("This is what was said in this session while you were away.\n\n{talk}{FOR_NOW}")
+    } else {
+        String::new()
+    })
+}
+
+/// These, the newest first, as an agent reads them. Also whether they say more than what Nova noted for the person: what an
+/// agent left running and what became of that is its work.
+fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>) -> (String, bool) {
+    let mut news = false;
     let mut parts = vec![];
     let mut room = BEFORE;
     let mut planned = false;
     // What came of its last tools nobody took up yet.
     let mut last = true;
-    for item in w.newest(thing, after, 300)? {
+    for item in items {
         let itself = by_itself(&item);
+        let noted = matches!(&item.body, Body::Note(it) if it != LEFT && !it.starts_with(WITH_IT));
         let part = match item.body {
             Body::Said(Said { by, text, files, sent: Sent::Taken, left_out: false, .. }) => match by {
                 Who::Me => format!("Person: {text}{}", crate::tools::along(&files)),
@@ -193,6 +227,7 @@ pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
             _ if itself.is_some() => itself.unwrap_or_default(),
             _ => continue,
         };
+        news |= !noted;
         if part.len() > room {
             // Its end says more than its beginning.
             parts.push(format!("…{}", &part[part.ceil_char_boundary(part.len() - room)..]));
@@ -202,12 +237,7 @@ pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
         parts.push(part);
     }
     parts.reverse();
-    let talk = parts.join("\n\n");
-    Ok(if talk.is_empty() {
-        talk
-    } else {
-        format!("This is what was said in this session before you came in.\n\n{talk}")
-    })
+    (parts.join("\n\n"), news)
 }
 
 /// About how many bytes an item takes in a frame.

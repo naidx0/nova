@@ -1,10 +1,11 @@
 //! What a phone asks for and what goes over its line: the desk as its worker drives it, a real engine, and a line on which
 //! nothing is free.
-use super::list::{Shape, fill_with};
+use super::list::{Shape, fill, fill_with};
 use super::*;
 use crate::net::{Count, Day, Router};
 use nova_desk::View;
 use nova_model::{Down, Mark, Up};
+use nova_store::{Keep, Store};
 use std::collections::BTreeMap;
 use tokio::time::Instant;
 
@@ -31,7 +32,7 @@ fn kind(it: &impl serde::Serialize) -> (String, usize) {
 }
 
 impl Phone {
-    pub fn new(road: nova_road::Road, kept: BTreeMap<String, Vec<u8>>) -> Self {
+    pub fn new(road: impl nova_link::Road, kept: BTreeMap<String, Vec<u8>>) -> Self {
         let (up, down) = connect(road, "phone");
         let mut desk = Desk::open(kept.clone(), 1_750_000_000_000, 25_u128.to_le_bytes());
         desk.called("phone");
@@ -213,4 +214,101 @@ async fn a_long_turn_opens_with_few_questions_and_without_what_nobody_opened() {
     drop(p);
     host.end().await;
     client.close().await;
+}
+
+/// So many bytes a line carries in an hour in which so many sessions work, each with a step every so many ms.
+async fn busy(sessions: usize, every: u64, hours: i64) -> f64 {
+    const LONG: u64 = 300;
+    let net = line(30, 100_000_000);
+    let own = device(&net, 0).await;
+    let dir = tempfile::tempdir().expect("folder");
+    let all = fill(dir.path(), sessions);
+    let mut store = Store::open(&dir.path().join("nova.db")).expect("store");
+    // The hours in which each of them worked before go along with its row.
+    let old = store.write(Keep::Soon, |w| {
+        for id in &all {
+            let mut it = w.thing(*id)?.expect("there");
+            it.times.hours = (1..=hours).rev().map(|h| (w.now / 3_600_000 - h, 1_234_567 + h)).collect();
+            w.put_thing(it)?;
+        }
+        Ok(())
+    });
+    old.expect("history");
+    drop(store);
+    // What the engine writes down goes by the clock of the computer. Here that goes with Tokio's.
+    let clock = tokio::spawn(async {
+        let (from, real) = (Instant::now(), std::time::Instant::now());
+        loop {
+            let ahead = from.elapsed().as_millis() as i64 - real.elapsed().as_millis() as i64;
+            nova_store::AHEAD.store(ahead, std::sync::atomic::Ordering::Relaxed);
+            sleep(Duration::from_millis(250)).await;
+        }
+    });
+    let door = Box::new(own.door());
+    let host = Host::in_folder(own, "host", dir, door);
+    let client = device(&net, 1).await;
+    let mut near = Phone::new(nova_link::Local::of(host.dir.path()).expect("local"), BTreeMap::new());
+    near.until(|d| d.thing(all[0]).is_some()).await;
+    let mut far = Phone::new(host.pair(&client).await, BTreeMap::new());
+    far.until(|d| all.iter().all(|id| d.thing(*id).is_some())).await;
+    far.rests(Duration::from_secs(10)).await;
+    for (n, id) in all.iter().enumerate() {
+        let mut script = format!("sleep {}", 1_000 + n as u64 * every / sessions as u64);
+        for k in 0..(LONG + 20) * 1_000 / every {
+            let what = format!("cargo test -p crate-{k} -- part {n} and {}", n * 1_000 + k as usize);
+            script += &format!("\nrun {what}\nsleep {}\nran {what} => ok\nsleep {}", every / 2, every / 2);
+        }
+        near.desk.typed(*id, &script);
+        near.desk.send(*id, None);
+    }
+    let near = tokio::spawn(async move {
+        near.rests(Duration::from_secs(LONG + 20)).await;
+        near
+    });
+    far.rests(Duration::from_secs(10)).await;
+    far.came.clear();
+    let since = net.count();
+    far.rests(Duration::from_secs(LONG)).await;
+    let bytes = net.count().bytes - since.bytes;
+    let sum = bytes as f64 * 3_600. / LONG as f64;
+    // A break in the middle of the work, and one more window: all of them have the same rows.
+    let mut late = Phone::new(client.road(host.device.id()).expect("paired"), BTreeMap::new());
+    net.cut();
+    far.rests(Duration::from_secs(3)).await;
+    net.restore();
+    let mut near = near.await.expect("a window");
+    for it in [&mut far, &mut late, &mut near] {
+        it.until(|d| all.iter().all(|id| d.thing(*id).is_some_and(|it| !it.busy()))).await;
+        it.rests(Duration::from_secs(5)).await;
+    }
+    for id in &all {
+        let of = |it: &Phone| it.desk.thing(*id).cloned().expect("there");
+        assert_eq!((of(&far), of(&late)), (of(&near), of(&near)));
+    }
+    println!(
+        "| {sessions} sessions, a step in {every} ms, {hours} hours before | {:.1} MB an hour | {:?}",
+        sum / 1e6,
+        far.came
+    );
+    clock.abort();
+    nova_store::AHEAD.store(0, std::sync::atomic::Ordering::Relaxed);
+    drop((far, late, near));
+    host.end().await;
+    client.close().await;
+    sum
+}
+
+/// While a session works most of its row is the same with every step: it was 1,300 bytes each time.
+#[tokio::test(start_paused = true)]
+async fn of_a_row_that_changes_all_the_time_only_the_change_goes_to_another_computer() {
+    let sum = busy(5, 5_000, 40).await / 1e6;
+    assert!(sum < 5., "{sum:.1} MB an hour for five sessions");
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "a measurement"]
+async fn what_busy_sessions_cost() {
+    for (every, hours) in [(15_000, 3), (15_000, 40), (5_000, 3), (5_000, 40)] {
+        busy(20, every, hours).await;
+    }
 }

@@ -87,6 +87,11 @@ impl Agent for Codex {
         true
     }
 
+    /// Seen of 0.180.0: `developerInstructions` go into the first message of a talk, and one that goes on keeps that.
+    fn keeps_start(&self) -> bool {
+        true
+    }
+
     /// `project_doc_max_bytes` and the settings of a thread are only about the files of the folder: tried with 0.180.0.
     fn tells_own(&self) -> bool {
         let there = |home: PathBuf| {

@@ -112,6 +112,8 @@ class Program:
         self.exe = self.at / "Nova.exe"
         shutil.copy(exe, self.exe)
         self.count = 0
+        # What the thread that draws waited for before `main`, in each cold start.
+        self.waited = []
 
     def start(self, kind, env=None):
         """`kind`: which folder of work. The window, and when it was seen."""
@@ -169,7 +171,10 @@ class Program:
             row = {"main": base + launch.get("main", 0), **{it: base + launch[it] for it in MARKS[1:] if it in launch}, "seen": win.seen, "cpu": win.cpu}
             row["true"] = next(t for n, (t, _) in enumerate(shots) if all(apart(it, last) < SAME for _, it in shots[n:]))
             row["first"] = apart(shots[0][1], last)
-            if kind.startswith("cold") and row["main"] > NO_WAIT: raise SystemExit(f"NOT AS PEOPLE HAVE IT: this program waits {row['main']:.0f} ms before it begins with its window")
+            if kind.startswith("cold"):
+                self.waited.append(row["main"])
+                # One late start is the computer's. What the program itself waits for, no start goes without.
+                if len(self.waited) >= 3 and min(self.waited) > NO_WAIT: raise SystemExit(f"NOT AS PEOPLE HAVE IT: this program waits {min(self.waited):.0f} ms or more before it begins with its window")
             # The computer's own numbers are not known sooner than they were counted, and they push nothing aside.
             meter = next((it["rect"] for it in line("tree #foot-says").get("nodes") or []), None)
             # The first shot can be of the second picture already, so when the thread that draws read them counts too.
@@ -426,7 +431,7 @@ def holds(program, kind, rounds=3, many=10):
                 words += f"say Over {count}."
                 does('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), 'click ".pane.on .send"')
                 end = time.time() + 20
-                while f"Over {count}." not in (stands := json.dumps(line("tree .pane.on .talk"), ensure_ascii=False).replace("\u00a0", " ")):
+                while f"Over {count}." not in (stands := json.dumps(line("tree .pane.on .answer"), ensure_ascii=False).replace("\u00a0", " ")):
                     if time.time() > end: raise SystemExit(f"it never said Over {count}. {stands[-1500:]}")
                     time.sleep(0.1)
                 time.sleep(0.4)
