@@ -484,7 +484,18 @@ impl Fake for Acp {
         send(update(json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "in_progress"})));
     }
 
+    fn serves(&mut self, no: u32) {
+        if self.who == "grok" && matches!(no, 76 | 77) {
+            self.background();
+            self.later = Some(json!({"jsonrpc":"2.0","method":"_x.ai/task_completed",
+                "params":{"sessionId":"s1","update":{"will_wake":no == 76,
+                    "task_snapshot":{"task_id":"job","exit_code":3,"output":"failed"}}}}));
+        }
+    }
+
     fn background(&mut self) {
+        self.later = Some(update(json!({"sessionUpdate":"tool_call_update","toolCallId":"job",
+            "status":"failed","rawOutput":{"exit_code":3}})));
         send(update(json!({"sessionUpdate":"tool_call","toolCallId":"job","title":"Build",
             "kind":"execute","status":"in_progress","rawInput":{"command":"cargo test","run_in_background":true}})));
     }

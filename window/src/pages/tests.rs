@@ -4936,13 +4936,17 @@ fn what_lies_on_the_glass_is_read_over_a_white_picture_too() {
         "over-white",
         &format!("over white, which is {white} there: names {names:.2}, quiet words {quiet:.2}"),
     );
-    // One sees through it: two fifths of 76, and a part of the light of what lies under it, so it stands out from the night,
-    // too, and white is no brighter behind it than before. On a Mac it is blurred so far that it has one tone (28 December:
-    // "whats the big reason we are using gradients so much", "little more glass").
-    let (fill, light) = if cfg!(target_os = "macos") { (0.4, 0.34) } else { (0.38, 0.51) };
+    if cfg!(target_os = "macos") {
+        assert!(quiet >= 4.5, "quiet words over white: {quiet}");
+    }
     for (ground, behind) in [("black", 0.0), ("rgb(90 90 90)", 90.0)] {
         let (is, _) = over(&mut s, ground);
-        let clear = fill * 76.0 + (1.0 - fill) * light * behind;
+        let clear = if cfg!(target_os = "macos") {
+            let y = behind / 255.0;
+            255.0 * (0.035 + 0.965 * (0.045 + 0.295 * y * (1.3 - 0.3 * y)))
+        } else {
+            0.38 * 76.0 + 0.62 * 0.51 * behind
+        };
         assert!((f32::from(is) - clear).abs() < 3.0, "{ground} comes through as {is}, not as {clear}");
     }
 }

@@ -1069,7 +1069,16 @@ impl Chat {
     }
 
     pub fn splices(&mut self) -> Vec<Splice> {
+        #[cfg(debug_assertions)]
+        assert_eq!(self.twice(), None, "a row stands in the talk twice");
         std::mem::take(&mut self.splices)
+    }
+
+    /// A list knows its rows by these, and two of one name end it.
+    #[cfg(debug_assertions)]
+    fn twice(&self) -> Option<RowId> {
+        let mut seen = HashSet::new();
+        self.slots.iter().map(|it| it.id).find(|id| !seen.insert(*id))
     }
 
     pub fn drop_rows(&mut self) {
@@ -1256,7 +1265,14 @@ impl Chat {
 
     /// It does not part the steps around it.
     fn goes_along(&self, i: &Item) -> bool {
-        !is_end(i) && (self.is_step(i) || has_picture(i) || is_blank(i) || self.is_told(i) || self.is_late(i.n))
+        !is_end(i) && (self.is_step(i) || has_picture(i) || self.hides(i))
+    }
+
+    /// It has no row where it stands.
+    fn hides(&self, i: &Item) -> bool {
+        // One of several that were put to work is in the row of the first.
+        let joins = || starts(i) && self.job(i.n).first().is_some_and(|it| it.n != i.n);
+        is_blank(i) || self.is_told(i) || self.is_late(i.n) || self.is_at_the_box(i) || joins()
     }
 
     /// `n` is in the work that goes on.
@@ -1300,13 +1316,9 @@ impl Chat {
 
     /// No thought before it belongs to the work behind it.
     fn parts(&self, i: &Item) -> bool {
-        let passes = matches!(i.body, Body::Words { .. })
-            || self.is_step(i)
-            || has_picture(i)
-            || is_blank(i)
-            || self.is_told(i)
-            || self.is_late(i.n);
-        is_end(i) || !passes
+        // Those that were put to work are in the piece that goes on.
+        let is_in = starts(i) && self.is_running(i.n);
+        !matches!(i.body, Body::Words { .. }) && !self.goes_along(i) && !is_in
     }
 
     /// The thoughts before `first` which belong to the steps there: words or a helper stand between, and no work of their own.
@@ -1315,7 +1327,7 @@ impl Chat {
         let (mut all, mut run) = (vec![], vec![]);
         for item in self.before(first).take_while(|i| !self.parts(i)) {
             match &item.body {
-                _ if is_blank(item) || self.is_told(item) || self.is_late(item.n) => {}
+                _ if self.hides(item) => {}
                 Body::Thought { .. } => run.push(item.n),
                 // Those have a line that they are in.
                 _ if self.has_line(item) => return all,
@@ -1328,21 +1340,34 @@ impl Chat {
         all
     }
 
+    /// The stretch around `n`, and all of the work that goes on when it cuts that: this is one piece, also with those that were
+    /// put to work in it and with the steps right before it.
+    fn whole(&self, n: u64) -> (u64, u64) {
+        let (first, last) = self.stretch(n);
+        let Some(run) = self.run.filter(|it| it.0 <= last && first <= it.1) else { return (first, last) };
+        // A picture with a row of its own parts them. One more of the same, or a look that waits for one, has none.
+        let own = |i: &Item| has_picture(i) && self.slots.binary_search_by_key(&(i.n, ITEM), Slot::key).is_ok();
+        let before = self.before(run.0).next().filter(|i| self.goes_along(i) && !own(i));
+        (before.map_or(run.0, |i| self.stretch(i.n).0).min(first), last.max(run.1))
+    }
+
     /// The stretch around `n`, with those before and after it whose lines can change with it.
     fn reach(&self, n: u64) -> (u64, u64) {
-        let (mut first, mut last) = self.stretch(n);
+        let (mut first, mut last) = self.whole(n);
         // The line that this begins with has its thoughts further up, too.
-        while let Some(more) = self.carried(first).last().map(|n| self.stretch(*n).0).filter(|n| *n < first) {
+        while let Some(more) = self.carried(first).last().map(|n| self.whole(*n).0).filter(|n| *n < first) {
             first = more;
         }
         let mut near = true;
         while last < self.end() {
             let behind = (last + 1..self.end()).map_while(|n| self.at(n)).take_while(|i| !self.parts(i));
-            let Some(line) = { behind }.find(|i| self.has_line(i)).map(|i| i.n) else { break };
+            // The work that goes on stands together also when it is all done by helpers, who have no such line.
+            let runs = |i: &Item| self.is_running(i.n) && self.is_step(i) && !crate::story::is_thought(i);
+            let Some(line) = { behind }.find(|i| self.has_line(i) || runs(i)).map(|i| i.n) else { break };
             if !near && self.carried(line).iter().all(|n| *n > last) {
                 break;
             }
-            (near, last) = (false, self.stretch(line).1);
+            (near, last) = (false, self.whole(line).1);
         }
         (first, last)
     }
@@ -2633,6 +2658,9 @@ impl Chat {
 }
 
 #[cfg(test)]
+mod storm;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use nova_model::{Did, Said, Spent, StartId};
@@ -2799,6 +2827,310 @@ mod tests {
                 assert_eq!(shows(&chat), shows(&fresh), "seed {seed}, {rev}: {:#?}", says());
             }
         }
+    }
+
+    /// What can come of an item, by its kind: a step ends, words grow and a message is taken.
+    #[derive(Clone, Debug)]
+    enum Comes {
+        New(Item),
+        Goes(u64),
+        Press(u64),
+    }
+
+    fn goes_on(it: &Item) -> Item {
+        let mut it = it.clone();
+        it.rev += 1;
+        match &mut it.body {
+            Body::Call(call) if call.state == CallState::Running => call.state = CallState::Done,
+            Body::Thought { took: took @ None, .. } => *took = Some(900),
+            Body::Words { text, done } if !*done => (*text, *done) = ("So it is".into(), true),
+            Body::Said(said) => said.sent = Sent::Taken,
+            _ => {}
+        }
+        it
+    }
+
+    /// The row that stands twice after this, and what was opened by then.
+    fn plays(all: &[Comes], nova: bool, opened: &mut HashSet<Part>) -> Option<(usize, RowId)> {
+        let mut chat = Chat::new(ThingId(id(0)), nova);
+        for (at, it) in all.iter().enumerate() {
+            match it {
+                Comes::New(it) => {
+                    // What was left out before it leaves no hole.
+                    let n = if chat.items.is_empty() { 1 } else { chat.end() };
+                    chat.take(vec![Item { n, ..it.clone() }]);
+                }
+                Comes::Goes(n) if !chat.items.is_empty() => {
+                    let it = goes_on(&chat.items[*n as usize % chat.items.len()]);
+                    chat.take(vec![it]);
+                }
+                Comes::Press(n) if !chat.slots.is_empty() => {
+                    let it = chat.slots[*n as usize % chat.slots.len()].id;
+                    opened.insert(it.part);
+                    chat.unfold(it);
+                }
+                _ => {}
+            }
+            if let Some(id) = chat.twice() {
+                return Some((at, id));
+            }
+        }
+        None
+    }
+
+    /// Turns come, grow and end, and any line is opened and closed, all by chance.
+    #[test]
+    fn no_row_stands_in_a_talk_twice() {
+        let mut opened = HashSet::new();
+        let mut bad: Vec<(usize, String)> = vec![];
+        let rounds = std::env::var("NOVA_ROUNDS").ok().and_then(|it| it.parse().ok()).unwrap_or(4_000_u64);
+        for seed in 1..=rounds {
+            let mut now = seed;
+            let mut to = |n: u64| {
+                now = now.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (now >> 33) % n
+            };
+            let mut run = 1;
+            let mut all = vec![];
+            for n in 1..60 {
+                let call = |tool, how: u64, target: u64| {
+                    let state = [CallState::Done, CallState::Running, CallState::Failed][how as usize % 3].clone();
+                    let changes = (tool == Tool::Write).then_some(Changes { files: 1, added: 2, removed: 1 });
+                    let picture = (tool == Tool::Read && target == 0).then(|| "a.png".into());
+                    let (target, took) = (format!("{target}.ts"), Some(900));
+                    Body::Call(Call { tool, target, state, changes, picture, took, ..Call::default() })
+                };
+                let body = match to(40) {
+                    0..12 => {
+                        all.push(Comes::Press(to(1 << 20)));
+                        continue;
+                    }
+                    12..18 => {
+                        all.push(Comes::Goes(to(1 << 20)));
+                        continue;
+                    }
+                    18..22 => Body::Thought { text: format!("Thought {n}"), took: Some(900).filter(|_| to(3) > 0) },
+                    22..25 => Body::Words { text: format!("Words {n}"), done: true },
+                    25 => Body::Words { text: String::new(), done: false },
+                    26..29 => call(Tool::Read, to(4), to(3)),
+                    29..32 => call(Tool::Write, to(4), to(3)),
+                    32..34 => call(Tool::Run, to(4), to(3)),
+                    34..36 => call(Tool::Agent, to(3), to(3)),
+                    36 | 37 => said([Sent::Taken, Sent::Waiting, Sent::Starting][to(3) as usize].clone()),
+                    _ => Body::Ended(Ended {
+                        why: [Why::Done, Why::Stopped][to(2) as usize].clone(),
+                        ..Ended::default()
+                    }),
+                };
+                let ends = matches!(body, Body::Ended(_));
+                all.push(Comes::New(item(n, 1, Some(run), body)));
+                run += u64::from(ends);
+            }
+            let nova = seed % 5 == 0;
+            let Some((last, _)) = plays(&all, nova, &mut opened) else { continue };
+            // The shortest that still does it.
+            all.truncate(last + 1);
+            let mut at = 0;
+            while at < all.len() {
+                let mut less = all.clone();
+                less.remove(at);
+                if plays(&less, nova, &mut HashSet::new()).is_some() { all = less } else { at += 1 }
+            }
+            let is = plays(&all, nova, &mut HashSet::new());
+            bad.push((all.len(), format!("seed {seed}, Nova's own {nova}: {is:?} after {all:#?}")));
+        }
+        bad.sort();
+        assert!(bad.is_empty(), "{} talks, the shortest: {}", bad.len(), bad[0].1);
+        assert!(opened.len() > 6, "only {opened:?} were opened");
+    }
+
+    fn call(tool: Tool, state: CallState) -> Body {
+        Body::Call(Call { tool, target: "a".into(), state, took: Some(900), ..Call::default() })
+    }
+
+    /// Another session that this one put on something.
+    fn put_to_work(n: u64) -> Body {
+        let said = nova_model::Sending { id: ItemId(id(n + 90)), line: "Do it".into(), waits: true };
+        let (what, thing) = (What::Helper, Some(ThingId(id(n + 900))));
+        Body::Did(Did {
+            sign_in: None,
+            what,
+            thing,
+            name: format!("Helper {n}"),
+            no: None,
+            picture: None,
+            set: None,
+            drew: None,
+            said: Some(said),
+            sorted: None,
+            leads: None,
+            shown: false,
+        })
+    }
+
+    fn asks() -> Body {
+        let kind = AskKind::Choice { options: vec![], many: false, free: true };
+        Body::Ask(Ask {
+            id: nova_model::AskId(id(7)),
+            kind,
+            text: "Which one?".into(),
+            why: String::new(),
+            window: None,
+            needs: None,
+            would: None,
+            helper: None,
+            wants: nova_model::Wants::default(),
+            state: AskState::Open,
+        })
+    }
+
+    /// They come one after the other. The rows are those of one who gets them all at once, and none stands there twice.
+    fn stands_once(chat: &mut Chat, all: Vec<Item>) {
+        let shows = |it: &Chat| it.slots.iter().map(|s| (s.id, s.inside)).collect::<Vec<_>>();
+        for it in all {
+            chat.take(vec![it]);
+            assert_eq!(chat.twice(), None, "{:#?}", shows(chat));
+            let mut fresh = Chat::new(chat.thing, chat.nova);
+            fresh.unfolded = chat.unfolded.clone();
+            fresh.begin(chat.items.iter().cloned().collect());
+            assert_eq!(shows(chat), shows(&fresh));
+        }
+    }
+
+    #[test]
+    fn a_question_behind_two_that_were_put_to_work_leaves_their_block_whole() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let (read, run) = (call(Tool::Read, CallState::Done), call(Tool::Run, CallState::Done));
+        let all = [put_to_work(1), put_to_work(2), read, run, asks()];
+        stands_once(&mut chat, (1..).zip(all).map(|(n, body)| item(n, 1, Some(1), body)).collect());
+    }
+
+    #[test]
+    fn a_question_that_is_still_open_stands_once_in_an_opened_turn() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let thought = Body::Thought { text: "It waits for the answer".into(), took: Some(900) };
+        let words = Body::Words { text: "I wait for you.".into(), done: true };
+        let all = [call(Tool::Read, CallState::Done), asks(), thought, words, Body::Ended(Ended::default())];
+        // Asked with a tool of Nova it belongs to no turn, and stays open when that is over.
+        let all = (1..).zip(all).map(|(n, body)| item(n, 1, Some(1).filter(|_| n != 2), body)).collect();
+        stands_once(&mut chat, all);
+        chat.unfold(chat.slots[0].id);
+        assert!(chat.slots.len() > 3, "it is open");
+        assert_eq!(chat.twice(), None);
+    }
+
+    #[test]
+    fn a_message_that_was_taken_back_parts_no_steps() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Done));
+        for it in [step(1, Tool::Read), step(2, Tool::Run), item(3, 1, None, said(Sent::TakenBack))] {
+            chat.take(vec![it]);
+        }
+        chat.unfold(chat.slots[0].id);
+        stands_once(&mut chat, vec![step(4, Tool::Search), item(5, 1, Some(1), asks())]);
+    }
+
+    #[test]
+    fn a_look_that_waits_for_its_picture_is_one_piece_with_the_work_behind_it() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let mut looks = put_to_work(1);
+        if let Body::Did(did) = &mut looks {
+            (did.what, did.said, did.picture) = (What::Looked, None, Some(String::new()));
+        }
+        let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
+        let helps = |rev| item(3, rev, Some(1), call(Tool::Agent, CallState::Done));
+        chat.take(vec![item(1, 1, Some(1), looks), item(2, 1, Some(1), thought), helps(1)]);
+        chat.unfold(chat.slots[0].id);
+        stands_once(&mut chat, vec![helps(2)]);
+    }
+
+    #[test]
+    fn a_look_behind_a_picture_stays_with_it_when_work_begins() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let look = |n, picture: &str| {
+            let mut body = put_to_work(n);
+            if let Body::Did(did) = &mut body {
+                (did.what, did.said, did.picture) = (What::Looked, None, Some(picture.into()));
+            }
+            item(n, 1, Some(1), body)
+        };
+        let runs = item(3, 1, Some(1), call(Tool::Web, CallState::Running));
+        stands_once(&mut chat, vec![look(1, "a.png"), look(2, ""), runs]);
+    }
+
+    #[test]
+    fn a_thought_goes_over_a_message_that_was_taken_back_to_its_work() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let thought =
+            |n, rev, took| item(n, rev, Some(1), Body::Thought { text: format!("Thought {n}"), took: Some(took) });
+        let words = item(2, 1, Some(1), Body::Words { text: "I look at the till.".into(), done: true });
+        let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Done));
+        chat.take(vec![thought(1, 1, 900), words, thought(3, 1, 900), item(4, 1, None, said(Sent::TakenBack))]);
+        chat.take(vec![step(5, Tool::Read), step(6, Tool::Write)]);
+        chat.unfold(chat.slots[1].id);
+        stands_once(&mut chat, vec![thought(1, 2, 901)]);
+    }
+
+    #[test]
+    fn a_look_that_never_got_its_picture_keeps_the_thoughts_behind_the_next_one() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let look = |n, picture: &str| {
+            let mut body = put_to_work(n);
+            if let Body::Did(did) = &mut body {
+                (did.what, did.said, did.picture) = (What::Looked, None, Some(picture.into()));
+            }
+            item(n, 1, Some(1), body)
+        };
+        let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
+        let thought = item(3, 1, Some(1), thought);
+        chat.take(vec![look(1, ""), look(2, "a.png"), thought, item(4, 1, Some(1), put_to_work(4))]);
+        chat.unfold(chat.slots[0].id);
+        stands_once(&mut chat, vec![item(5, 1, Some(1), call(Tool::Read, CallState::Failed))]);
+    }
+
+    #[test]
+    fn a_thought_goes_over_those_that_were_put_to_work_to_the_work_that_goes_on() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let words = |rev, text: &str| item(2, rev, Some(1), Body::Words { text: text.into(), done: true });
+        let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
+        chat.take(vec![item(1, 1, Some(1), thought), words(1, "Both of you.")]);
+        let more =
+            [put_to_work(3), put_to_work(4), call(Tool::Read, CallState::Done), call(Tool::Run, CallState::Failed)];
+        chat.take((3..).zip(more).map(|(n, body)| item(n, 1, Some(1), body)).collect());
+        chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest).expect("the line of the work"));
+        stands_once(&mut chat, vec![words(2, "Both of you, please.")]);
+    }
+
+    #[test]
+    fn steps_before_one_more_picture_are_one_piece_with_the_work_behind_it() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let look = |n| {
+            let mut body = put_to_work(n);
+            if let Body::Did(did) = &mut body {
+                (did.what, did.said, did.picture) = (What::Looked, None, Some("a.png".into()));
+            }
+            item(n, 1, Some(1), body)
+        };
+        let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Failed));
+        let thought = |n| item(n, 1, Some(1), Body::Thought { text: format!("Thought {n}"), took: Some(900) });
+        chat.take(vec![look(1), step(2, Tool::Run), step(3, Tool::Write), look(4)]);
+        chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest).expect("the line of the steps"));
+        stands_once(&mut chat, vec![thought(5), item(6, 1, Some(1), put_to_work(6)), thought(7)]);
+    }
+
+    #[test]
+    fn a_command_that_ends_late_stays_in_the_line_of_its_steps() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let runs = |rev, state| item(4, rev, Some(1), call(Tool::Run, state));
+        let words = Body::Words { text: "I go on.".into(), done: true };
+        let before = [put_to_work(1), call(Tool::Read, CallState::Done), put_to_work(3)];
+        chat.take((1..).zip(before).map(|(n, body)| item(n, 1, Some(1), body)).collect());
+        chat.take(vec![runs(1, CallState::Failed)]);
+        // The one that was put to work in between has no row of its own, so the line of both steps opens.
+        let line = chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest);
+        chat.unfold(line.expect("the line of both steps"));
+        chat.take(vec![item(5, 1, Some(1), words)]);
+        stands_once(&mut chat, vec![runs(2, CallState::Done)]);
     }
 
     /// Talks by chance, whole or with only their last pages. One that let go of its beginning says the same of itself as before,
