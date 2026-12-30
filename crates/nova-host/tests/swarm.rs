@@ -358,6 +358,7 @@ async fn words_for_one_in_line_wait_behind_its_order_also_over_a_kill() {
             wait: false,
             wake: false,
             take: false,
+            model: None,
         },
     )
     .await;
@@ -413,6 +414,7 @@ async fn words_that_wait_for_a_helper_whose_program_dies_come_once() {
                 wait: false,
                 wake: false,
                 take: false,
+                model: None,
             },
         )
         .await;
@@ -472,7 +474,7 @@ async fn later_words_to_one_that_dies(when: tools::When, says: &str, sent: Sent)
     let to = nova_model::tools::short(one.0);
     boss.uses(
         &mut w,
-        Want::Say { to, words: "And the phone, too.".into(), when, wait: false, wake: false, take: false },
+        Want::Say { to, words: "And the phone, too.".into(), when, wait: false, wake: false, take: false, model: None },
     )
     .await;
     boss.ends().await;
@@ -909,6 +911,7 @@ mod helper_follow {
             wait,
             wake: false,
             take: false,
+            model: None,
         };
         let at = w.got.len();
         w.send(Up::Get { id: 0, get: Get::Use(Use { proof: boss.p.proof.clone(), id: id.0, want }) });
@@ -1668,6 +1671,7 @@ async fn stop_helper_start(after_failure: bool) {
         wait: true,
         wake: false,
         take: false,
+        model: None,
     };
     let at = w.got.len();
     w.send(Up::Get { id: 0, get: Get::Use(Use { proof: boss.p.proof.clone(), id: item.0, want }) });
@@ -1747,6 +1751,7 @@ async fn stop_with_an_older_order(wait: bool) {
         wait,
         wake: false,
         take: false,
+        model: None,
     };
     let at = w.got.len();
     w.send(Up::Get { id: 0, get: Get::Use(Use { proof: boss.p.proof.clone(), id: item.0, want }) });
@@ -1836,6 +1841,7 @@ mod helper_owner {
             wait: true,
             wake: false,
             take: false,
+            model: None,
         };
         let at = w.got.len();
         w.send(Up::Get { id: 0, get: Get::Use(Use { proof: boss.p.proof.clone(), id: item.0, want }) });
@@ -2444,6 +2450,7 @@ async fn what_they_said_to_each_other_is_one_list_and_each_answer_knows_its_mess
         to: tools::short(one.0),
         words: "Is it round?".into(),
         take: false,
+        model: None,
         when: tools::When::Next,
         wait: true,
         wake: false,

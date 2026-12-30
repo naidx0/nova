@@ -1,13 +1,13 @@
 [
   {
     "name": "find",
-    "description": "Who does what, pages, terminals. words: also files, memory, visits",
+    "description": "Who does what, pages, terminals. words: also files, memory, visits, \"agents and models\", \"computers\"",
     "inputSchema": { "type": "object", "properties": { "words": { "type": "string" }, "sql": { "type": "string" } } },
     "annotations": { "readOnlyHint": true }
   },
   {
     "name": "inbox",
-    "description": "Mail, messages, tickets, requests, meetings, what agents ask: what came in for the person.",
+    "description": "Mail, messages, tickets, requests, meetings, what agents ask: what came in.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -44,7 +44,7 @@
   },
   {
     "name": "read",
-    "description": "Read a web address in the browser you share with the person (curl lacks their sign-ins), a session (its end first), page, lent window, terminal or file by id, name or path.",
+    "description": "Read a web address in the browser you share (curl lacks their sign-ins), a session (its end first), page, lent window, terminal or file by id, name or path.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -70,7 +70,7 @@
   },
   {
     "name": "draw",
-    "description": "Draw for the person on a canvas that they can change: how parts hang together, a flow, a layout, what you found.",
+    "description": "Draw on a canvas that the person can change: how parts hang together, a flow, a layout.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -82,7 +82,7 @@
   },
   {
     "name": "say",
-    "description": "Tell another session's agent, also in the middle of its work. when: instead = stop it first, also without words. wait: for its answer.",
+    "description": "Tell another session's agent, also at work. when instead: stop it first, also without words. wait: for its answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -91,7 +91,8 @@
         "when": { "type": "string", "enum": ["now", "instead"] },
         "wait": { "type": "boolean" },
         "wake": { "type": "boolean" },
-        "take": { "type": "boolean", "description": "Bring in what a helper's copy changed" }
+        "take": { "type": "boolean", "description": "Bring in what a helper's copy changed" },
+        "model": { "type": "string", "description": "\"opus high\": your helper's next turn, instead: now" }
       },
       "required": ["to"]
     }
@@ -110,14 +111,16 @@
         "project": { "type": "string", "description": "Only for Nova. Folder or name" },
         "alone": { "type": "boolean", "description": "For the person, nothing comes back" },
         "copy": { "type": "boolean", "description": "It changes files" },
-        "part": { "type": "string" }
+        "part": { "type": "string" },
+        "computer": { "type": "string", "description": "Another one, by name" },
+        "bring": { "type": "boolean", "description": "Its branch goes there" }
       },
       "required": ["words"]
     }
   },
   {
     "name": "plan",
-    "description": "Steps that the person changes and starts, when they want a plan or work is long. Empty: how it stands. After your step: state and came. They want it gone: removed.",
+    "description": "Steps that the person changes and starts, for a plan or long work. Empty: how it stands. After your step: state and came. Not wanted: removed.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -156,7 +159,7 @@
   },
   {
     "name": "show",
-    "description": "Show rows. Given numbers only, estimates in prose. Or a fence in your answer: mermaid for a small flow, numbers `Orders | 1,240 | +12%`, choice `Loft | 40 seats | €320` to press. Without anything: steps, colors, sliders, days, pictures, page.",
+    "description": "Show rows. Given numbers only, estimates in prose. Or a fence in your answer: mermaid for a small flow, numbers `Orders | 1,240 | +12%`, choice `Loft | 40 seats` to press. Empty: steps, colors, sliders, days, pictures, page.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -199,7 +202,7 @@
   },
   {
     "name": "remember",
-    "description": "Keep one sentence for later sessions: what the person wants or decided, in their words, no key or password.",
+    "description": "Keep a sentence for later sessions: what the person wants or decided, in their words, no key or password.",
     "inputSchema": {
       "type": "object",
       "properties": {

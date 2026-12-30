@@ -640,6 +640,21 @@ async fn a_step_of_a_plan_is_done_on_another_computer() {
     until(&mut near, "and then the next", |s| plan(s).unwrap().steps[1].state == plans::State::Done).await;
 }
 
+/// Its session gives it another model there, from its next turn on.
+#[tokio::test]
+async fn a_helper_elsewhere_gets_another_model() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": "Count", "model": "slow"}))).await;
+    let has = |it: &Thing| matches!(&it.kind, Kind::Thread { pick: Some(it) } if it.model.as_deref() == Some("slow"));
+    until_row(&mut far, id, "there", has).await;
+    until_row(&mut near, id, "here", has).await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": "Count", "words": "say Two"}))).await;
+    until_row(&mut near, id, "it goes on", |it| !it.busy() && it.line == "Two" && has(it)).await;
+}
+
 /// Ten helpers while the line breaks again and again, each engine ends in the middle, and both computers get another name.
 /// Each begins once, says each thing once, and nobody hears that one is done that is not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

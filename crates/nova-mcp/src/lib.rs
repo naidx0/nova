@@ -322,6 +322,7 @@ mod tests {
             wait: false,
             wake: false,
             take: false,
+            model: None,
         };
         assert_eq!(heard(line.as_bytes()), Heard::Call(json!("a"), want));
         let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find"}}"#;
@@ -467,7 +468,7 @@ mod tests {
             ]
         );
         // Told by the answer of the tool, so that nobody reads them at each step.
-        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "copy": true, "agent": "x", "model": "x", "effort": "x"});
+        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "computer": "x", "copy": true, "agent": "x", "model": "x", "effort": "x"});
         for tool in &tools {
             let schema = &tool["inputSchema"];
             let mut given = serde_json::Map::new();

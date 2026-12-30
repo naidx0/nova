@@ -44,13 +44,16 @@ pub fn before(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> No
     )
 }
 
-/// Behind it: the press that does not wait for the end of the turn.
+/// Behind it: the press that does not wait for the end of the turn, and then only for the tool that runs.
 pub fn now(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
-    let can = nova.desk.swap(thing).is_some_and(|it| !it.goes);
+    let it = nova.desk.swap(thing);
+    let (can, waits) = it.map_or((false, false), |it| (!it.goes, it.waits));
     ui!(retain doc, at =>
         <div class="swap">
             if can {
                 <button id={format!("switch-{thing}")} class="act switch-now" on:click={press(move |n| { n.act(|d| d.switch_now(thing)); n.focus_box(); })}>{words::SWITCH_NOW}</button>
+            } else if waits {
+                <span class="switch-waits" role="status">{words::AFTER_STEP}</span>
             }
         </div>
     )

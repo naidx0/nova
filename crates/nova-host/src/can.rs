@@ -10,8 +10,13 @@ struct Can {
     says: &'static str,
 }
 
-const ALL: [Can; 13] = [
+const ALL: [Can; 14] = [
     CANVAS,
+    Can {
+        words: "model effort quota",
+        tool: "start",
+        says: "Agents, models, efforts and used plans: `find` with \"agents and models\". Another model for a helper: `say` with model.",
+    },
     Can {
         words: "browser browse website internet chrome webpage",
         tool: "open",

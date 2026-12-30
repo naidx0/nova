@@ -597,3 +597,155 @@ async fn a_storm_of_choices_and_dead_engines_loses_nothing_and_answers_nothing_t
     println!("{ways:?}, {switches} pressed, {took} took over, {} spoke", speaks(&w, thing).len());
     assert!(took > 0 && took <= switches, "{took} of {switches}");
 }
+
+fn runs(target: &str, state: CallState, out: &str) -> Event {
+    let call = Call { tool: Tool::Run, target: target.into(), state, out: out.into(), ..Call::default() };
+    Event::Call { part: target.into(), call }
+}
+
+/// The program of `a` runs a command that takes a while.
+async fn at_a_command() -> Two {
+    let mut t = at_work().await;
+    t.a.tell(runs("make all", CallState::Running, "")).await;
+    let thing = t.thing;
+    t.w.until("the command", |w| {
+        w.all(thing).any(|i| matches!(&i.body, Body::Call(it) if it.state == CallState::Running))
+    })
+    .await;
+    t
+}
+
+async fn hears_nothing(w: &mut Window, p: &mut Program) {
+    w.wait(200).await;
+    let told = std::iter::from_fn(|| p.told.try_recv().ok()).find(|it| !matches!(it, Tell::Name(_)));
+    assert_eq!(told, None, "what runs would be cut off, and what it did would be lost");
+}
+
+fn state_of(w: &Window, thing: ThingId, target: &str) -> CallState {
+    w.all(thing)
+        .find_map(|i| if let Body::Call(it) = &i.body { (it.target == target).then_some(it.state) } else { None })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_tool_that_runs_comes_to_its_end_before_another_one_goes_on() {
+    let mut t = at_a_command().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    t.a.tell(runs("make docs", CallState::Running, "")).await;
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    hears_nothing(w, &mut t.a).await;
+    t.a.tell(runs("make all", CallState::Done, "42 tests passed")).await;
+    hears_nothing(w, &mut t.a).await;
+    assert!(w.busy(thing) && w.ends(thing).is_empty());
+    t.a.tell(runs("make docs", CallState::Failed, "no such page")).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+    t.a.end(t.first, Why::Stopped).await;
+    let mut p = t.of_b.next().await;
+    for had in ["Ran make all", "42 tests passed", "Ran make docs", "no such page"] {
+        assert!(p.about.contains(had), "{had} is lost: {}", p.about);
+    }
+    let (key, text, pick) = prompt(&mut p).await;
+    assert_eq!((&*text, pick), (TAKES_OVER, of("b", "sonnet")));
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!((state_of(w, thing, "make all"), handed_on(w, thing)), (CallState::Done, 1));
+}
+
+/// With the switch, with a word in the box of models, or both: nobody in between begins.
+#[tokio::test]
+async fn several_switches_while_a_tool_runs_end_at_the_last_one() {
+    let mut t = at_a_command().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    w.ok(Act::Switch { thing, pick: of("a", "sonnet") }).await;
+    w.ok(Act::Switch { thing, pick: of("b", "haiku") }).await;
+    w.ok(Act::Pick { id: thing, pick: of("b", "opus") }).await;
+    let (more, act) = say_as(thing, "and the roof", &of("b", "opus"), How::Next);
+    w.ok(act).await;
+    hears_nothing(w, &mut t.a).await;
+    t.a.tell(runs("make all", CallState::Done, "")).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+    // Still one more, while it stops.
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    t.a.end(t.first, Why::Stopped).await;
+    let mut p = t.of_b.next().await;
+    let (key, text, pick) = prompt(&mut p).await;
+    assert_eq!((&*text, pick), (TAKES_OVER, of("b", "sonnet")));
+    p.end(key, Why::Done).await;
+    let (key, text, pick) = prompt(&mut p).await;
+    assert_eq!((&*text, pick), ("and the roof", of("b", "sonnet")));
+    p.end(key, Why::Done).await;
+    w.ended(thing, 3).await;
+    assert_eq!((handed_on(w, thing), w.sent(more), chosen(w, thing)), (1, Some(Sent::Taken), of("b", "sonnet")));
+    assert!(t.of_a.none() && t.of_b.none());
+}
+
+/// There and back while a tool runs: the one at work never hears of it.
+#[tokio::test]
+async fn chosen_back_while_a_tool_runs_the_one_at_work_goes_on() {
+    for back in [|thing, pick| Act::Switch { thing, pick }, |id, pick| Act::Pick { id, pick }] {
+        let mut t = at_a_command().await;
+        let (w, thing) = (&mut t.w, t.thing);
+        w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+        w.ok(back(thing, of("a", "opus"))).await;
+        t.a.tell(runs("make all", CallState::Done, "")).await;
+        hears_nothing(w, &mut t.a).await;
+        t.a.words("x", "All is made.").await;
+        t.a.end(t.first, Why::Done).await;
+        w.ended(thing, 1).await;
+        w.wait(200).await;
+        assert_eq!((w.ends(thing), handed_on(w, thing), w.busy(thing)), (vec![Why::Done], 0, false));
+        assert!(t.of_a.none() && t.of_b.none());
+    }
+}
+
+/// The person does not wait for a tool, and nobody goes on after their stop.
+#[tokio::test]
+async fn stop_ends_a_tool_at_once_also_when_a_switch_waits_for_it() {
+    let mut t = at_a_command().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    hears_nothing(w, &mut t.a).await;
+    w.ok(Act::Stop { thing }).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+    t.a.end(t.first, Why::Stopped).await;
+    w.ended(thing, 1).await;
+    w.wait(200).await;
+    assert_eq!((w.ends(thing), handed_on(w, thing), w.busy(thing)), (vec![Why::Stopped], 0, false));
+    assert_eq!(state_of(w, thing, "make all"), CallState::CutOff);
+    assert!(t.of_b.none());
+}
+
+/// Nothing runs before the person says yes, and another one is to go on now.
+#[tokio::test]
+async fn a_tool_that_waits_for_a_yes_does_not_hold_a_switch() {
+    let mut t = at_a_command().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let kind = AskKind::Permission { tool: Tool::Run, target: "make all".into(), always: false };
+    let (text, why) = ("May I?".into(), String::new());
+    t.a.tell(Event::Ask { key: "c".into(), kind, text, why, wants: Wants::Leave, helper: None, site: None }).await;
+    w.until("the question", |w| w.asks(thing).iter().any(|it| it.state == AskState::Open)).await;
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+}
+
+/// Its program died in the middle of a command. Who goes on hears that nobody knows how far that came.
+#[tokio::test]
+async fn a_tool_that_was_cut_off_is_not_told_as_done() {
+    let mut t = at_a_command().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    w.wait(50).await;
+    t.a.leaves().await;
+    let mut p = t.of_b.next().await;
+    assert!(
+        p.about.contains("Ran make all, which was cut off. Look how far it came before you do it again"),
+        "{}",
+        p.about
+    );
+    let (key, text, _) = prompt(&mut p).await;
+    assert_eq!(text, TAKES_OVER);
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+}

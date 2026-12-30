@@ -398,6 +398,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 to: "Receipt".into(),
                 words: name,
                 take: false,
+                model: None,
                 when: When::Next,
                 wait: false,
                 wake: false,
