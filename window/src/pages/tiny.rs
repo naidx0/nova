@@ -1095,4 +1095,29 @@ mod tests {
         s.run(100.0);
         assert_eq!(s.rect(s.one(".inlay"))[3], MOST_HIGH);
     }
+
+    /// An answer on its way: this much of it is here.
+    fn comes_so_far(s: &mut Screen, text: &str) {
+        let at = s.all("#on-its-way").first().copied().unwrap_or_else(|| {
+            let (row, at) = (s.one(".row-answer"), s.window.ui.create(Tag::Div));
+            s.window.ui.set_attr(at, "id", "on-its-way");
+            s.window.ui.append(row, at);
+            at
+        });
+        crate::talk::rows::say(&mut s.window.ui, at, text, Some(""));
+        s.frame();
+    }
+
+    /// Code of more than 64 lines comes in parts. A page is one thing.
+    #[test]
+    fn a_long_page_on_its_way_is_never_code() {
+        let mut s = answer("Good");
+        for lines in [3, 10, 70, 71, 140] {
+            let page: String = (0..lines).map(|n| format!("<p>Line {n}</p>\n")).collect();
+            comes_so_far(&mut s, &format!("So it goes:\n\n```page\ntitle Lines\n{page}"));
+            assert_eq!(s.all("#on-its-way .code").len(), 0, "after {lines} lines");
+            assert_eq!(s.all("#on-its-way .inlay").len(), 1, "after {lines} lines");
+        }
+        assert_eq!(s.each("#on-its-way .part-title"), ["Lines"]);
+    }
 }
