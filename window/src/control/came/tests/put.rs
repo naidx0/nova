@@ -1,0 +1,284 @@
+//! A letter that is taken to the list at the left: onto a session, and onto an empty place, in a wide window and in one that
+//! has no room for the list. Before one lets go one reads what will happen, and nothing is ever sent by it.
+
+use super::*;
+use stencil_ui::NodeId;
+
+const BOAT: &str = "The boat for the week in May";
+
+/// The room under the last line of the list, where nothing is.
+fn empty_place(s: &mut Screen) -> (f32, f32) {
+    let list = s.one(".left");
+    let [x, top, w, high] = s.rect(list);
+    let at = (x + w / 2.0, under_all(s) + 120.0);
+    assert!(at.1 < top + high - 60.0, "there is no empty place: {at:?}");
+    at
+}
+
+/// Where the last line ends.
+fn under_all(s: &mut Screen) -> f32 {
+    let all = s.all(".left .line:not(.bye)").into_iter().map(|it| s.rect(it)).map(|[_, y, _, h]| y + h);
+    all.fold(0.0, f32::max)
+}
+
+/// It is in the hand over the line of this session, and which one that is.
+fn over_a_session(s: &mut Screen) -> ThingId {
+    let (row, line) = (row_of(s, "The boat"), s.one(".session .what"));
+    let (from, to) = (middle(s, row), middle(s, line));
+    s.carries(from, to);
+    thing_of(s, line)
+}
+
+fn name_of(s: &Screen, thing: ThingId) -> String {
+    s.window.nova.desk.thing(thing).unwrap().name.clone()
+}
+
+fn way(s: &Screen) -> Option<&'static str> {
+    s.window.nova.way().map(|it| it.0)
+}
+
+fn is_in(outer: [f32; 4], [x, y, w, h]: [f32; 4]) -> bool {
+    let [ox, oy, ow, oh] = outer;
+    x >= ox - 1.0 && y >= oy - 1.0 && x + w <= ox + ow + 1.0 && y + h <= oy + oh + 1.0
+}
+
+/// It names the session that gets it, with the word of the button in the Inbox. Then it lies in that box and is not sent.
+#[test]
+fn a_letter_over_a_session_says_who_gets_it_and_lies_in_its_box() {
+    let mut s = beside_a_session();
+    let thing = over_a_session(&mut s);
+    let name = name_of(&s, thing);
+    assert_eq!(s.says(".gives-to"), format!("Give to {name}"));
+    let line = s.one(".session .what");
+    let to = middle(&mut s, line);
+    lets_go(&mut s, to);
+    assert_eq!(s.window.nova.desk.front(), View::Control, "one stays where one is");
+    assert_eq!(s.window.nova.desk.paper(thing).files.len(), 1);
+    assert_eq!(s.window.nova.note(), Some(&*format!("Given to {name}")));
+    assert!(!s.log().contains(nova_model::FROM_INBOX), "nothing went");
+}
+
+/// One press takes it out of that box again, for ten seconds. What lay there before stays.
+#[test]
+fn what_was_given_is_brought_back_with_one_press_for_ten_seconds() {
+    for presses in [true, false] {
+        let mut s = beside_a_session();
+        let line = s.one(".session .what");
+        let thing = thing_of(&s, line);
+        let (row, to) = (row_of(&s, "Search finds nothing"), middle(&mut s, line));
+        let from = middle(&mut s, row);
+        s.pulls(from, to);
+        s.run(400.0);
+        over_a_session(&mut s);
+        lets_go(&mut s, to);
+        assert_eq!((s.window.nova.desk.paper(thing).files.len(), way(&s)), (2, Some("Bring back")));
+        s.run(9_000.0);
+        assert_eq!(way(&s), Some("Bring back"), "it still stands there");
+        if presses {
+            s.press("#note-undo");
+            let left = s.window.nova.desk.paper(thing).files.to_vec();
+            assert!(left.len() == 1 && !left[0].contains(BOAT), "{left:?}");
+            assert_eq!(s.all(".mail-one").len(), 3, "all of it is in the Inbox as before");
+        } else {
+            s.run(1_500.0);
+            assert_eq!((way(&s), s.window.nova.desk.paper(thing).files.len()), (None, 2));
+        }
+    }
+}
+
+/// Where the list has no line there is room for a new one. It lights up from under the last line, and says it.
+#[test]
+fn a_letter_on_an_empty_place_in_the_list_begins_a_session_with_it() {
+    let mut s = beside_a_session();
+    let tabs = s.window.nova.desk.tabs().len();
+    let row = row_of(&s, "The boat");
+    let (from, to) = (middle(&mut s, row), empty_place(&mut s));
+    s.carries(from, to);
+    assert_eq!(s.says(".gives-to"), "New session with this letter");
+    let (light, list, last) = (s.one(".lands"), s.one(".left"), under_all(&mut s));
+    let (light, list) = (s.rect(light), s.rect(list));
+    assert!(is_in(list, light) && light[1] >= last - 1.0, "{light:?} in {list:?} under {last}");
+    assert!(is_in(light, [to.0, to.1, 0.0, 0.0]), "the hand is in it: {light:?}");
+    lets_go(&mut s, to);
+    s.until("the chip", |s| s.all(".chip-letter").len() == 1);
+    assert_eq!(s.says(".chip-letter"), BOAT);
+    let View::New(new) = s.window.nova.desk.front() else { panic!("{:?}", s.window.nova.desk.front()) };
+    let words = s.window.ui.get_element_by_id(&crate::nova::box_id(new));
+    assert!(words.is_some() && s.window.ui.focused() == words, "the keys are there");
+    assert!(!s.log().contains(nova_model::FROM_INBOX), "nothing went");
+    s.types("Is Friday right?");
+    assert_eq!(s.window.nova.desk.paper(new).text, "Is Friday right?");
+    // It is as if nothing had been taken.
+    s.press("#note-undo");
+    assert_eq!((s.window.nova.desk.front(), s.window.nova.desk.tabs().len()), (View::New(new), tabs + 1));
+    assert_eq!(s.window.nova.desk.paper(new).text, "Is Friday right?", "what one wrote meanwhile stays");
+    assert!(s.window.nova.desk.paper(new).files.is_empty());
+}
+
+/// Brought back before anybody wrote, the new session goes too, and one is in the Inbox again.
+#[test]
+fn a_session_that_only_had_the_letter_goes_with_it() {
+    let mut s = beside_a_session();
+    let tabs = s.window.nova.desk.tabs().len();
+    let row = row_of(&s, "The boat");
+    let (from, to) = (middle(&mut s, row), empty_place(&mut s));
+    s.pulls(from, to);
+    s.until("the chip", |s| s.all(".chip-letter").len() == 1);
+    s.press("#note-undo");
+    s.run(300.0);
+    assert_eq!((s.window.nova.desk.front(), s.window.nova.desk.tabs().len()), (View::Control, tabs));
+}
+
+/// One of them is a ticket, so they are not called letters.
+#[test]
+fn several_letters_on_an_empty_place_begin_one_session_with_all_of_them() {
+    let mut s = beside_a_session();
+    for title in ["The boat", "Search finds nothing"] {
+        let row = row_of(&s, title);
+        let tick = s.window.ui.parent(row).unwrap();
+        let tick = s.part(tick, ".mail-box");
+        s.press_with(tick, PointerButton::Primary);
+    }
+    let row = row_of(&s, "The boat");
+    let (from, to) = (middle(&mut s, row), empty_place(&mut s));
+    let tabs = s.window.nova.desk.tabs().len();
+    s.carries(from, to);
+    assert_eq!(s.says(".gives-to"), "New session with these 2");
+    lets_go(&mut s, to);
+    s.until("both", |s| s.all(".chip-letter").len() == 2);
+    assert_eq!(s.window.nova.desk.tabs().len(), tabs + 1);
+}
+
+/// A line that leads somewhere, a page and what is settled are no empty place.
+#[test]
+fn what_stands_in_the_list_and_takes_nothing_does_not_light_up() {
+    let mut s = beside_a_session();
+    let thing = thing_of(&s, s.one(".session .what"));
+    s.window.nova.act(|d| d.settle(thing, true));
+    s.until("it is settled", |s| s.all("#settled").len() == 1);
+    s.run(400.0);
+    let (row, head) = (row_of(&s, "The boat"), s.one("#settled"));
+    let (from, to) = (middle(&mut s, row), middle(&mut s, head));
+    s.carries(from, to);
+    assert!(s.all(".lands").is_empty() && s.says(".gives-to").is_empty(), "{}", s.says(".carries"));
+    lets_go(&mut s, to);
+    s.run(400.0);
+    assert!(s.all(".carried").is_empty() && s.all(".chip-letter").is_empty());
+}
+
+/// Escape, the window that loses the keyboard, and letting go beside the window: nothing began and nothing lies anywhere.
+#[test]
+fn over_an_empty_place_escape_and_letting_go_outside_begin_nothing() {
+    for how in ["Escape", "away", "outside"] {
+        let mut s = beside_a_session();
+        let tabs = s.window.nova.desk.tabs().len();
+        let row = row_of(&s, "The boat");
+        let (from, to) = (middle(&mut s, row), empty_place(&mut s));
+        s.carries(from, to);
+        assert_eq!(s.all(".lands").len(), 1, "{how}");
+        match how {
+            "Escape" => plain(&mut s, Key::Escape),
+            "away" => crate::moving::breaks(&mut s.window.ui),
+            _ => moves_to(&mut s, (-60.0, to.1)),
+        }
+        let at = if how == "outside" { (-60.0, to.1) } else { to };
+        lets_go(&mut s, at);
+        s.run(400.0);
+        assert!(s.all(".carried").is_empty() && s.all(".lifted").is_empty(), "{how}");
+        assert_eq!((s.window.nova.desk.front(), s.window.nova.desk.tabs().len()), (View::Control, tabs), "{how}");
+        assert_eq!((s.all(".mail-one").len(), way(&s)), (3, None), "{how}");
+    }
+}
+
+/// Another session begins while one holds it: the empty place is under that one now.
+#[test]
+fn the_empty_place_goes_down_with_a_line_that_comes() {
+    let mut s = beside_a_session();
+    let row = row_of(&s, "The boat");
+    let (from, to) = (middle(&mut s, row), empty_place(&mut s));
+    s.carries(from, to);
+    let light = |s: &mut Screen| {
+        let it = s.one(".lands");
+        s.rect(it)[1]
+    };
+    let before = light(&mut s);
+    let mut other = s.beside();
+    other.press("#new-tab");
+    other.say("say The till is near");
+    s.until("it is in the list", |s| s.all(".session").len() == 2);
+    s.run(400.0);
+    // The hand did not move.
+    let (now, last) = (light(&mut s), under_all(&mut s));
+    assert!(now > before && now >= last - 1.0, "{before}, then {now} under {last}");
+    lets_go(&mut s, to);
+    s.until("the chip", |s| s.all(".chip-letter").len() == 1);
+}
+
+/// The one in the hand goes from the Inbox meanwhile, as when it is cleared on the phone. It is still given.
+#[test]
+fn a_letter_that_is_cleared_meanwhile_still_begins_a_session() {
+    let mut s = beside_a_session();
+    let row = row_of(&s, "Search finds nothing");
+    let (from, to) = (middle(&mut s, row), empty_place(&mut s));
+    s.carries(from, to);
+    s.window.nova.act(|d| d.look_for(|look| look.words = "boat".into()));
+    s.until("its line is gone", |s| !s.says(".mail-list").contains("Search finds nothing"));
+    lets_go(&mut s, to);
+    s.until("the chip", |s| s.says(".chip-letter").contains("Search finds nothing"));
+}
+
+/// Where a window is too narrow for the list, its button at the top brings it while one holds something over it.
+fn at_480(over: impl Fn(&mut Screen) -> (f32, f32)) -> (Screen, (f32, f32)) {
+    let mut s = beside_a_session();
+    s.window.ui.set_viewport(480.0, 900.0, 1.0);
+    s.run(600.0);
+    assert!(s.all(".session").is_empty(), "there is no room for it");
+    let (row, fold) = (row_of(&s, "The boat"), s.one("#fold"));
+    let (from, to) = (middle(&mut s, row), middle(&mut s, fold));
+    s.carries(from, to);
+    assert_eq!(s.says(".gives-to"), "Hold still for the sessions");
+    s.run(700.0);
+    assert_eq!((s.all(".left.over").len(), s.all(".carried.gives").len()), (1, 1), "it came, and the hand is full");
+    s.run(400.0);
+    let to = over(&mut s);
+    moves_to(&mut s, to);
+    (s, to)
+}
+
+fn line_in(s: &mut Screen) -> (f32, f32) {
+    let line: NodeId = s.one(".left.over .session .what");
+    middle(s, line)
+}
+
+#[test]
+fn in_a_narrow_window_the_list_comes_and_a_session_takes_it() {
+    let (mut s, to) = at_480(line_in);
+    let thing = thing_of(&s, s.one(".left.over .session .what"));
+    assert_eq!(s.says(".gives-to"), format!("Give to {}", name_of(&s, thing)));
+    lets_go(&mut s, to);
+    s.run(400.0);
+    assert_eq!(s.window.nova.desk.paper(thing).files.len(), 1);
+    assert!(s.all(".left.over").is_empty() && s.window.nova.desk.front() == View::Control, "the list goes again");
+    assert_eq!(way(&s), Some("Bring back"));
+}
+
+#[test]
+fn in_a_narrow_window_an_empty_place_of_the_list_begins_a_session() {
+    let (mut s, to) = at_480(empty_place);
+    assert_eq!(s.says(".gives-to"), "New session with this letter");
+    lets_go(&mut s, to);
+    s.until("the chip", |s| s.all(".chip-letter").len() == 1);
+    s.run(400.0);
+    assert!(s.all(".left.over").is_empty() && matches!(s.window.nova.desk.front(), View::New(_)));
+}
+
+/// The list came for what was in the hand, so with Escape it goes with it.
+#[test]
+fn in_a_narrow_window_escape_takes_the_list_away_again() {
+    let (mut s, to) = at_480(line_in);
+    plain(&mut s, Key::Escape);
+    lets_go(&mut s, to);
+    s.run(400.0);
+    assert!(s.all(".carried").is_empty() && s.all(".left.over").is_empty(), "{}", s.text());
+    assert_eq!(s.window.nova.desk.front(), View::Control);
+}

@@ -6,6 +6,7 @@ use std::path::Path;
 use stencil_ui::{Modifiers, PointerButton};
 
 mod pulled;
+mod put;
 
 /// Something came in from outside.
 fn is_there(d: &Desk) -> bool {
