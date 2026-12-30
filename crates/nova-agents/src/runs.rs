@@ -258,7 +258,7 @@ impl Look {
 impl Look {
     /// Whether the system answered. It names this program, too.
     pub fn is_whole(&self) -> bool {
-        true
+        self.procs.iter().any(|it| it.id == std::process::id())
     }
 }
 
