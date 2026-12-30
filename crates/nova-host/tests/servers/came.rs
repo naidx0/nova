@@ -170,6 +170,148 @@ async fn what_has_a_card_is_found_at_once() {
     }
 }
 
+/// What `two` brings, and a third one.
+const LETTERS: [&str; 3] = ["Is the paper 300 g or 350?", "Urgent", "Your invoice"];
+
+async fn asks(w: &mut Window, ask: brain::AskBrain) -> Vec<String> {
+    let had = w.got.len();
+    w.send(Up::Get { id: 70, get: Get::Inbox(ask) });
+    w.until("the inbox", |w| w.got.len() > had).await;
+    let Some(Got::Inbox(brain::GotBrain::Stream(it))) = w.got.last() else { return vec![] };
+    let one = |it: &brain::Talk| format!("{}{}", it.title, if it.waits { " waits" } else { "" });
+    let mut all: Vec<_> = it.talks.iter().map(one).collect();
+    all.sort();
+    all
+}
+
+/// What stands there after one more look.
+async fn looks(w: &mut Window, which: brain::Which) -> Vec<String> {
+    asks(w, brain::AskBrain::Now).await;
+    asks(w, brain::AskBrain::Look(brain::Look { which, count: 9, ..brain::Look::default() })).await
+}
+
+/// Each look wrote every letter again that a mail server had ever brought, also those that were done long ago.
+#[tokio::test]
+async fn a_look_writes_no_letter_again_that_is_done() {
+    let (folder, shop) = (tempfile::tempdir().unwrap(), Shop::new());
+    let at = folder.path();
+    let host = Engine::start(at);
+    let mut w = Window::open(at);
+    let (mut all, whole) = (two(), |it: &Decision| !it.whole.is_empty());
+    let [paper, urgent, invoice] = LETTERS;
+    shop.letters(all.clone());
+    add_with(at, &shop.mail(), true).await.unwrap();
+    // The rest of a letter comes after its beginning.
+    w.until("two mails", |w| mails(w).len() == 2 && mails(w).into_iter().all(whole)).await;
+    assert_eq!(looks(&mut w, brain::Which::Open).await, [paper, urgent]);
+    w.ok(w.press(from(&w, "The printer").id, 0)).await;
+    assert_eq!(looks(&mut w, brain::Which::Done).await, [paper]);
+
+    let inbox = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+    let again = "CREATE TABLE written (title);
+        CREATE TRIGGER again AFTER UPDATE ON talks BEGIN INSERT INTO written VALUES (NEW.title); END";
+    inbox.execute_batch(again).unwrap();
+    let written = || {
+        let mut all = inbox.prepare("DELETE FROM written RETURNING title").unwrap();
+        let mut all: Vec<String> = all.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    looks(&mut w, brain::Which::Open).await;
+    assert_eq!(written(), [urgent], "only what is not done");
+
+    let new = json!({"id": "m3", "from": "The hosting <h@example.com>", "subject": invoice, "text": "Is it paid?"});
+    all.as_array_mut().unwrap().push(new);
+    shop.letters(all);
+    w.until("a new one", |w| mails(w).len() == 2 && mails(w).into_iter().all(whole)).await;
+    assert_eq!(looks(&mut w, brain::Which::Open).await, [urgent, invoice]);
+    // Its server is still connected. So what is taken away here is back with the next look, also what is done.
+    asks(&mut w, brain::AskBrain::Feed { key: MAIL.into(), does: brain::DoFeed::On(false) }).await;
+    assert_eq!(looks(&mut w, brain::Which::Done).await, [paper]);
+    // The person wrote to them from another mailbox.
+    inbox.execute("UPDATE people SET wrote = 1", []).unwrap();
+    assert_eq!(looks(&mut w, brain::Which::Open).await, [urgent, "Your invoice waits"]);
+
+    // A newer Nova may rate them otherwise.
+    drop((w, host));
+    written();
+    let (_host, mut w) = (Engine::start(at), Window::open(at));
+    looks(&mut w, brain::Which::Open).await;
+    assert_eq!(written(), [paper, urgent, invoice], "all of them once more after a start");
+}
+
+/// A letter waits as long as its card stands open, whichever servers there are now.
+#[tokio::test]
+async fn letters_that_wait_still_wait_beside_a_mailbox() {
+    let (folder, shop, other) = (tempfile::tempdir().unwrap(), Shop::new(), Shop::new());
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let [paper, urgent, invoice] = LETTERS;
+    // It can only list them. So nobody can say which server they are from.
+    let search = tool("search_emails", &[("query", "string")], &["query"], true);
+    fs::write(shop.at.path().join("tools.json"), json!([search]).to_string()).unwrap();
+    shop.behave("only-listed");
+    shop.letters(two());
+    add_with(at, &shop.mail(), true).await.unwrap();
+    w.until("two mails", |w| mails(w).len() == 2).await;
+    assert_eq!(looks(&mut w, brain::Which::Open).await, [paper, urgent]);
+
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    let Reach::Program { command, args } = Reach::to_mailbox("me@example.com", &post.imap, &post.smtp) else { return };
+    let text = json!({"command": command, "args": args, "env": {"PASSWORD": "abcd"}}).to_string();
+    add_with(at, &text, true).await.unwrap();
+    assert_eq!(looks(&mut w, brain::Which::Open).await, [paper, urgent]);
+
+    other.letters(json!([{"id": "m3", "from": "The hosting <h@example.com>", "subject": invoice}]));
+    add_with(at, &other.mail(), true).await.unwrap();
+    w.until("three mails", |w| mails(w).len() == 3).await;
+    assert_eq!(looks(&mut w, brain::Which::Open).await, [paper, urgent, invoice]);
+    // Read elsewhere.
+    shop.letters(json!([two()[0]]));
+    w.until("two mails", |w| mails(w).len() == 2).await;
+    assert_eq!(looks(&mut w, brain::Which::Open).await, [paper, invoice]);
+}
+
+/// It was updated, say, and offers no mail for a moment. Another one does, and never brought any.
+#[tokio::test]
+async fn letters_that_wait_still_wait_while_their_server_has_no_tools() {
+    let (folder, shop, other) = (tempfile::tempdir().unwrap(), Shop::new(), Shop::new());
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let [paper, urgent, _] = LETTERS;
+    added(&mut w, at, &other.mail()).await;
+    shop.letters(two());
+    let id = add_with(at, &shop.mail(), true).await.unwrap()[0];
+    w.until("two mails", |w| mails(w).len() == 2).await;
+    assert_eq!(looks(&mut w, brain::Which::Open).await, [paper, urgent]);
+    shop.behave("only-listed");
+    w.ok(Act::Server(DoServer::Try { id })).await;
+    w.until("their cards are gone", |w| mails(w).is_empty()).await;
+    assert_eq!(looks(&mut w, brain::Which::Open).await, [paper, urgent]);
+}
+
+/// A minute without a network, and nothing came in from there any more until somebody pressed.
+#[tokio::test]
+async fn a_service_that_nobody_reached_for_a_while_is_read_again_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let mut linear = Service::linear(&[issue(1, 5)], &json!([])).await;
+    linear.shop.behave("only-listed\nsame-port");
+    let id = linear.add(&mut w, at).await;
+    w.until("the first", |w| came(w, "linear").len() == 1).await;
+    _ = linear.at.0.kill();
+    _ = linear.at.0.wait();
+    w.until("nobody reaches it", |w| matches!(w.servers[&id].works, Works::No(_))).await;
+    linear.says(&json!({"list_issues": {"issues": [issue(1, 5), issue(2, 1)]}, "list_comments": []}));
+    linear.at = Address::new(&linear.shop).await;
+    w.until("the one that came meanwhile", |w| came(w, "linear").len() == 2).await;
+}
+
 /// The rounds are as seldom here as in the real one, and what is connected again is looked at at once.
 #[tokio::test]
 async fn an_agent_finds_what_has_a_card_at_once() {

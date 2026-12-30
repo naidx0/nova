@@ -87,6 +87,15 @@ impl Fault {
 
 type Came<T> = Result<T, Fault>;
 
+const NOT_TAKEN: &str = "The address or the password is wrong.";
+const NOT_AT_GOOGLE: &str =
+    "Google did not take this password. Make a new one while you are signed in with this same address.";
+
+/// Whether this is said of a password that was not taken. With the same one it is said again.
+pub fn is_not_taken(why: &str) -> bool {
+    [NOT_TAKEN, NOT_AT_GOOGLE].contains(&why)
+}
+
 fn no<T>(words: impl Into<String>) -> Came<T> {
     Err(Fault::No(words.into()))
 }
@@ -166,11 +175,8 @@ impl Imap {
         let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
         me.ask(&format!("LOGIN {} {}", quoted(&of.address), quoted(&of.password))).map_err(|fault| match fault {
             // What the server says about it can hold the address, and helps nobody.
-            Fault::No(_) if of.imap.contains(".gmail.") => Fault::No(
-                "Google did not take this password. Make a new one while you are signed in with this same address."
-                    .into(),
-            ),
-            Fault::No(_) => Fault::No("The address or the password is wrong.".into()),
+            Fault::No(_) if of.imap.contains(".gmail.") => Fault::No(NOT_AT_GOOGLE.into()),
+            Fault::No(_) => Fault::No(NOT_TAKEN.into()),
             lost @ Fault::Lost(_) => lost,
         })?;
         Ok(me)
