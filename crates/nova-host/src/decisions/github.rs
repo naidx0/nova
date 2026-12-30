@@ -6,19 +6,21 @@ use super::{
     calls::str_of as text,
     outside::{Cannot, Found, Out, Seen, Source, There, clean},
 };
-use crate::health;
+use crate::{health, lock};
 use nova_brain::Came;
 use nova_changes::{Gh, Own, pull};
 use nova_model::{
-    ASKS_REVIEW, CHECKS_FAILED, Decision, DecisionId, Does, LOOK_AT, NoCode, RUN_AGAIN, Rule, Way,
+    ASKS_REVIEW, CHECKS_FAILED, Decision, DecisionId, Does, LOOK_AT, Ms, NoCode, RUN_AGAIN, Rule, Way,
     brain::{Entry, Pull},
     changes::CheckIs,
     health::Is,
 };
+use nova_store::now;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::Duration,
 };
 use uuid::Uuid;
@@ -38,14 +40,21 @@ fragment it on PullRequest {
     ... on CheckRun { databaseId detailsUrl name conclusion } ... on StatusContext { context state } } } } } } }
 }";
 
-/// Every pull request and issue that the person wrote, is asked about, is named in or said something in.
-const BRINGS: &str = "query { viewer { login } search(query: \"involves:@me archived:false sort:updated-desc\", type: ISSUE, first: 50) { nodes {
-  ... on PullRequest { ...pull } ... on Issue { ...issue } } } }
-fragment pull on PullRequest { id url number title body state closedAt createdAt viewerDidAuthor author { login }
+/// Every pull request and issue that the person wrote, is asked about, is named in or said something in, and when it
+/// changed.
+const CHANGED: &str = "query { viewer { login } search(query: \"involves:@me archived:false sort:updated-desc\", type: ISSUE, first: 50) { nodes {
+  ... on PullRequest { id updatedAt } ... on Issue { id updatedAt } } } }";
+/// What the Inbox shows of those that `IDS` names.
+const BRINGS: &str = "query { nodes(ids: IDS) { ... on PullRequest { ...pull } ... on Issue { ...issue } } }
+fragment pull on PullRequest { id updatedAt url number title body state closedAt createdAt viewerDidAuthor author { login }
   repository { name } comments(last: 15) { nodes { ...said } } reviews(last: 10) { nodes { id body state createdAt viewerDidAuthor author { login } } } }
-fragment issue on Issue { id url number title body state closedAt createdAt viewerDidAuthor author { login }
+fragment issue on Issue { id updatedAt url number title body state closedAt createdAt viewerDidAuthor author { login }
   repository { name } comments(last: 15) { nodes { ...said } } }
 fragment said on IssueComment { id body createdAt viewerDidAuthor author { login } }";
+/// So often all of them come once more, should GitHub ever change one and leave its time as it was.
+const ANEW: Ms = 6 * 3_600_000;
+/// That time has whole seconds: what changed just now can change again and keep it.
+const JUST_NOW: Ms = 10_000;
 
 /// How one of them stands, and whether the person approved it and which commit.
 const STANDS: &str = "query($id: ID!) { node(id: $id) { ... on PullRequest {
@@ -60,6 +69,8 @@ pub struct GitHub<G> {
     pub lasts: Duration,
     /// The command with which one signs in.
     pub sign_in: &'static str,
+    /// The last word of each talk that `brings` gave, by how the talk stood then.
+    pub had: Mutex<HashMap<String, Option<Came>>>,
 }
 
 impl GitHub<Own> {
@@ -70,6 +81,7 @@ impl GitHub<Own> {
             every: (Duration::from_secs(90), Duration::from_secs(600)),
             lasts: Duration::from_secs(65),
             sign_in: "gh auth login",
+            had: Mutex::default(),
         }
     }
 }
@@ -178,15 +190,32 @@ impl<G: Gh> Source for GitHub<G> {
     }
 
     fn brings(&self) -> Option<Vec<Came>> {
-        let said = self.gh.say(&self.folder, &["api", "graphql", "-f", &format!("query={BRINGS}")], "").ok()?;
-        let all: Value = serde_json::from_str(&said.out).ok()?;
-        Some(
-            all["data"]["search"]["nodes"]
-                .as_array()?
-                .iter()
-                .flat_map(|it| brought(it, text(&all["data"]["viewer"], "login")))
-                .collect(),
-        )
+        let ask = |query: &str| {
+            let said = self.gh.say(&self.folder, &["api", "graphql", "-f", &format!("query={query}")], "").ok()?;
+            serde_json::from_str::<Value>(&said.out).ok()
+        };
+        let there = ask(CHANGED)?;
+        let (me, turn) = (text(&there["data"]["viewer"], "login"), now() / ANEW);
+        let mark = |it: &Value| format!("{me} {turn} {} {}", text(it, "id"), text(it, "updatedAt"));
+        let there = there["data"]["search"]["nodes"].as_array()?;
+        let mut had = lock(&self.had);
+        had.retain(|was, _| there.iter().any(|it| *was == mark(it)));
+        // From the last word of a talk the Inbox works out with each look whether somebody waits there.
+        let mut all: Vec<_> = had.values().flatten().cloned().collect();
+        let new = there.iter().filter(|it| it["id"].is_string() && !had.contains_key(&mark(it)));
+        let new: Vec<_> = new.map(|it| &it["id"]).collect();
+        if new.is_empty() {
+            return Some(all);
+        }
+        let came = ask(&BRINGS.replace("IDS", &json!(new).to_string()))?;
+        for it in came["data"]["nodes"].as_array()? {
+            let talk = brought(it, me);
+            if now() - when(&it["updatedAt"]) > JUST_NOW {
+                had.insert(mark(it), talk.last().cloned());
+            }
+            all.extend(talk);
+        }
+        Some(all)
     }
 
     fn pull(&self, url: &str) -> Option<Pull> {
@@ -511,10 +540,7 @@ fn failed(it: &Value, id: &str, sha: &str, checks: &Value) -> Option<Found> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
-    };
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
     fn it() -> Value {
         json!({
@@ -632,7 +658,7 @@ mod tests {
 
     fn at<G: Gh>(gh: G) -> GitHub<G> {
         let zero = Duration::ZERO;
-        GitHub { gh, folder: PathBuf::new(), every: (zero, zero), lasts: zero, sign_in: "" }
+        GitHub { gh, folder: PathBuf::new(), every: (zero, zero), lasts: zero, sign_in: "", had: Mutex::default() }
     }
 
     /// GitHub with these talks. It gives what it is asked for and no more.
