@@ -31,13 +31,14 @@ def streams(program):
         time.sleep(4)
         line, run = Control(win.port), psutil.Process(win.pid)
         answer = lambda: len(str(line("tree .pane.on .answer").get("nodes") or ""))
-        for it in ('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "stream 14"', "key Enter"):
-            if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
+        # In a new tab some words are looked up in the web, and in a session all go to the agent.
+        for it in ('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "say Hello."', "key Enter", None, 'click ".pane.on .talk .field"', 'commit "stream 14"', "key Enter"):
+            if it and not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
             time.sleep(1)
-        end = time.time() + 10
-        while not answer():
-            if time.time() > end: raise SystemExit(f"no answer: {str(line('tree .pane.on'))[:6000]}\n{(win.at / 'log.txt').read_text(errors='replace')[-2000:]}")
-            time.sleep(0.1)
+            end = time.time() + 10
+            while not it and not answer():
+                if time.time() > end: raise SystemExit(f"no answer: {str(line('tree .pane.on'))[:6000]}")
+                time.sleep(0.1)
         line("perf reset")
         began, words = time.time(), answer()
         behind = engines(program, win.pid)
