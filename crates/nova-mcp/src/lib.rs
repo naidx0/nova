@@ -395,6 +395,17 @@ mod tests {
     }
 
     #[test]
+    fn an_existing_worktree_can_be_named_by_an_ordinary_session() {
+        let tools = list(&[]);
+        let start = tools.iter().find(|it| it["name"] == "start").unwrap();
+        assert_eq!(start["inputSchema"]["properties"]["copy"]["type"], "boolean");
+        assert_eq!(start["inputSchema"]["properties"]["folder"]["type"], "string");
+        let given = json!({"start": {"words":"check", "folder":"checkout"}});
+        let want: Want = serde_json::from_value(given).unwrap();
+        assert_eq!(serde_json::to_value(want).unwrap()["start"]["folder"], "checkout");
+    }
+
+    #[test]
     fn a_step_is_named_by_its_number_or_its_id() {
         let line = r#"{"id":1,"method":"tools/call","params":{"name":"plan","arguments":{"steps":[{"words":"a"},{"words":"b","needs":[1,"9f3ab2"]}]}}}"#;
         let Heard::Call(_, Want::Plan { steps, .. }) = heard(line.as_bytes()) else { panic!("no plan") };

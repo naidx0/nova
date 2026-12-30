@@ -7,7 +7,7 @@
   },
   {
     "name": "inbox",
-    "description": "Mail, messages, tickets, requests, meetings, what agents ask: what came in.",
+    "description": "Incoming mail, messages, tickets, requests, meetings and agent questions.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -22,7 +22,7 @@
   },
   {
     "name": "find_tool",
-    "description": "Find tools of connected services by name or task.",
+    "description": "Find tools of connected services.",
     "inputSchema": {
       "type": "object",
       "properties": { "words": { "type": "string" } },
@@ -44,12 +44,12 @@
   },
   {
     "name": "read",
-    "description": "Read a web address in the person's browser (curl lacks their sign-ins), a session (its end first), page, lent window, terminal or file by id, name or path.",
+    "description": "Read a web address in the shared browser (curl lacks their sign-ins), session (end first), page, lent window, terminal or file by id, name or path.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "what": { "type": "string" },
-        "from": { "type": "integer", "description": "Line, or place in a session" }
+        "from": { "type": "integer", "description": "Line or place" }
       },
       "required": ["what"]
     },
@@ -57,7 +57,7 @@
   },
   {
     "name": "run",
-    "description": "Work on a page or lent window with a JavaScript program of many steps. Read it first.",
+    "description": "Run many steps in JavaScript on a page or lent window. Read it first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -70,7 +70,7 @@
   },
   {
     "name": "draw",
-    "description": "Draw on a canvas that the person can change: how parts hang together, a flow, a layout.",
+    "description": "Draw connections, flows, layouts or findings on a canvas they can edit.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -82,7 +82,7 @@
   },
   {
     "name": "say",
-    "description": "Tell another session's agent, also at work. instead: stop it first, also without words. wait: for its answer.",
+    "description": "Tell another session, also at work. when instead: stop it first, also without words. wait: for its answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -110,7 +110,8 @@
         "effort": { "type": "string" },
         "project": { "type": "string", "description": "Only for Nova. Folder or name" },
         "alone": { "type": "boolean", "description": "Nothing comes back" },
-        "copy": { "type": "boolean", "description": "It changes files" },
+        "copy": { "type": "boolean", "description": "To edit: copy, or folder (full worktree path)" },
+        "folder": { "type": "string" },
         "part": { "type": "string" },
         "computer": { "type": "string" }
       },
@@ -119,7 +120,7 @@
   },
   {
     "name": "plan",
-    "description": "Steps that the person changes and starts, for a plan or long work. Empty: how it stands. After a step: state, came. Not wanted: removed.",
+    "description": "Steps for long work, which the person changes and starts. Empty: how it stands. After a step: state, came. Not wanted: removed.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -145,12 +146,13 @@
   },
   {
     "name": "open",
-    "description": "Show the person a page, file, session, mail:12, inbox, settings or server that runs on (\"$ npm run dev\"): they do not see your shell.",
+    "description": "Show a page, file, session, mail:12, inbox, settings, $ command or server that runs on. They do not see your shell.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "what": { "type": "string" },
-        "read": { "type": "boolean", "description": "To work on it: what is there" },
+        "read": { "type": "boolean", "description": "Read before working on it" },
+        "wake": { "type": "boolean", "description": "Wake this session with $ exit code" },
         "asked": { "type": "boolean", "description": "They asked to see it" }
       },
       "required": ["what"]
@@ -171,12 +173,12 @@
   },
   {
     "name": "tell_person",
-    "description": "Tell the person something in full while you work on.",
+    "description": "Tell the person something in full as you work.",
     "inputSchema": { "type": "object", "properties": { "words": { "type": "string" } }, "required": ["words"] }
   },
   {
     "name": "borrow",
-    "description": "Ask the person to lend you an open window, for what nothing else can do.",
+    "description": "Ask to borrow an open window only as a last resort.",
     "inputSchema": {
       "type": "object",
       "properties": {

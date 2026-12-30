@@ -414,6 +414,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     model: None,
                     effort: None,
                     project: None,
+                    folder: None,
                     alone: false,
                     copy: false,
                     part: None,
@@ -425,7 +426,13 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         ToolOpen => {
             return send(
-                tool(Want::Open { what: "https://example.invalid/".into(), side: None, read: false, asked: false }),
+                tool(Want::Open {
+                    what: "https://example.invalid/".into(),
+                    side: None,
+                    read: false,
+                    asked: false,
+                    wake: false,
+                }),
                 ended,
             );
         }

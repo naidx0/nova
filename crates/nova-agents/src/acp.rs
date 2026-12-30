@@ -794,7 +794,9 @@ impl Speak for Speaks {
                         self.background.remove(id);
                         if let Some(call) = desk.going(id) {
                             let state = if update["status"] == "failed" { CallState::Failed } else { CallState::Done };
-                            desk.call(id, Call { state, ..call });
+                            // Grok continues the session itself. Plain ACP has no such turn.
+                            let report_exit = if self.name == "grok" { None } else { exit(&update["rawOutput"]) };
+                            desk.call(id, Call { state, report_exit, ..call });
                         }
                         desk.runs_on(&self.background);
                     }
@@ -1337,7 +1339,8 @@ impl Speaks {
                 _ => CallState::Failed,
             };
             self.background.remove(id);
-            desk.call(id, Call { state, result: words::ran(said, exit), out: words::said(said), ..call });
+            let report_exit = exit.filter(|_| update["will_wake"] == false);
+            desk.call(id, Call { state, report_exit, result: words::ran(said, exit), out: words::said(said), ..call });
         }
         desk.runs_on(&self.background);
     }

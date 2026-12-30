@@ -468,6 +468,9 @@ fn words_to_all_are_a_choice_in_the_box() {
     super::tells_all(&mut s.window.nova, of);
     s.run(200.0);
     assert_eq!(s.typed(".helpers-all textarea"), "Only the front");
+    if cfg!(target_os = "macos") {
+        assert!(crate::glass_tests::glass(&s, s.one(".helpers-all .box")).1);
+    }
     goes(&mut s, Key::Enter);
     let said = |s: &Screen, it: ThingId| s.window.nova.desk.rows(it) > 0;
     let who: Vec<_> = s.window.nova.desk.helpers_of(of).into_iter().filter_map(|it| it.thing).collect();

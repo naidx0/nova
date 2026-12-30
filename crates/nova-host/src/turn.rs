@@ -182,6 +182,14 @@ struct Live {
 }
 
 impl Live {
+    fn serving(&mut self, host: &Arc<Host>, serves: bool) -> Result<()> {
+        if serves {
+            host.write(Keep::Disk, |w| self.inside.servers(w))?;
+        }
+        self.runs.serves = serves;
+        Ok(())
+    }
+
     /// So many things run on in it.
     fn runs(&mut self, count: usize, names: &[String]) {
         self.left = Some(count);
@@ -356,11 +364,13 @@ pub(super) fn stop_boundary(w: &Write, run: RunId) -> Result<Option<u64>> {
 
 /// What waits up to `last` does not go out after it.
 pub(super) fn stop_run(w: &mut Write, run: RunId, last: u64) -> Result<()> {
+    crate::commands::cancel_run(w, run)?;
     w.keep(STOP_RUN, run.0, Some(&last))
 }
 
 /// All that is at the agent: what runs, and a message behind a turn of its own.
 pub(super) fn stops(w: &mut Write, thing: ThingId) -> Result<()> {
+    crate::commands::cancel_for(w, thing)?;
     let handed = |it: Item| match &it.body {
         Body::Said(said) if said.sent == Sent::Starting => it.run,
         _ => None,
@@ -406,6 +416,9 @@ fn end_turn(
     let goes_on =
         |n: u64, at: Ms| goes_on || boundary.map_or_else(|| stop.is_some_and(|stop| at >= stop), |last| n > last);
     let hands_on = ended.goes_on.is_some();
+    if matches!(ended.why, Why::Failed(_) | Why::Limit { .. } | Why::CutOff) && !hands_on {
+        crate::commands::defer(w, thing, true)?;
+    }
     let stopped = ended.why == Why::Stopped && !hands_on;
     let mut waits = next.is_some();
     let behind = w.last(thing)?;
@@ -1069,7 +1082,10 @@ impl Worker {
     fn lets_go(&mut self) -> Option<Session> {
         let gone = self.live.take()?;
         if self.aside.is_empty() {
-            let _ = self.host.write(Keep::Soon, |w| left_ended(w, self.thing));
+            let _ = self.host.write(Keep::Soon, |w| {
+                gone.inside.forget_unknown(w)?;
+                left_ended(w, self.thing)
+            });
         } else {
             self.lost(&gone);
         }
@@ -1128,11 +1144,7 @@ impl Worker {
                 false
             }
             Some(Event::Call { part, call }) => {
-                if live.inside.item(&part).is_some() {
-                    let _ = self
-                        .host
-                        .write(Keep::Soon, |w| live.inside.call(w, (thing, RunId::new()), None, &part, clipped(call)));
-                }
+                let _ = background_call(&self.host, live, thing, &part, call);
                 false
             }
             Some(Event::Left(count, names)) => {
@@ -1141,7 +1153,7 @@ impl Worker {
                 false
             }
             Some(Event::Serves(serves)) => {
-                live.runs.serves = serves;
+                let _ = live.serving(&self.host, serves);
                 false
             }
             // Something has ended, and it would say what came of it. That is not its talk now.
@@ -1285,7 +1297,9 @@ impl Worker {
 
     /// Whether all that runs on are servers.
     fn serves(&mut self, serves: bool) -> Result<()> {
-        self.live.iter_mut().for_each(|live| live.runs.serves = serves);
+        if let Some(live) = &mut self.live {
+            live.serving(&self.host, serves)?;
+        }
         self.runs_on()
     }
 
@@ -2957,9 +2971,11 @@ impl Worker {
                 }
                 self.host.write(Keep::Soon, |w| live.inside.hear(w, &part, *event))?;
             }
-            Event::Call { part, call } if call.behind && live.inside.item(&part).is_some() => {
-                let at = (self.thing, RunId::new());
-                self.host.write(Keep::Soon, |w| live.inside.call(w, at, None, &part, clipped(call)))?;
+            Event::Call { part, call }
+                if call.behind
+                    && (call.report_exit.is_some() || call.exit_unknown || live.inside.item(&part).is_some()) =>
+            {
+                background_call(&self.host, live, self.thing, &part, call)?;
             }
             event => return Ok(Some(event)),
         }
@@ -2990,14 +3006,23 @@ impl Worker {
             self.host.sees(&live.folder, known, &mut call);
         }
         let Some(live) = &mut self.live else { return Ok(()) };
-        let item = self.host.write(Keep::Soon, |w| {
+        let starts = call.behind
+            && call.tool == Tool::Run
+            && call.state == CallState::Running
+            && live.inside.item(&part).is_none();
+        let keep = if starts { Keep::Disk } else { Keep::Soon };
+        let item = self.host.write(keep, |w| {
             // Of several the one that began last. When none runs, it thinks about what came of them.
             let (work, line) = t.calls.last().map_or((Work::Think, words::AT_WORK), |(_, work, line)| (*work, line));
             t.mark(w, self.thing, work, Some(line.into()))?;
             if known.is_none() {
                 hush(w, self.thing, None)?;
             }
-            live.inside.call(w, (self.thing, t.run), known, &part, call.clone())
+            let item = live.inside.call(w, (self.thing, t.run), known, &part, call.clone())?;
+            if starts {
+                crate::commands::begin(w, self.thing, item.0, Some(t.run), false)?;
+            }
+            Ok(item)
         })?;
         if let (Some(diary), Some(live)) = (&mut t.diary, &self.live) {
             diary.call(&self.host, &live.folder, self.thing, item, &call);
@@ -3367,6 +3392,9 @@ impl Worker {
             if held && matches!(got, Got::Read) {
                 waiting::was_read(w, self.thing, &item)?;
             }
+            if matches!(got, Got::Read) && !helper {
+                crate::commands::received(w, self.thing, id)?;
+            }
             crate::plans::receipt(w, item, sent, replay)?;
             then = if held && !matches!(got, Got::Read) {
                 waiting::came_back(w, self.thing, id, matches!(got, Got::LeftOut))?
@@ -3469,10 +3497,46 @@ fn take(w: &mut Write, item: Option<ItemId>, sent: Sent) -> Result<()> {
         && let Body::Said(said) = &mut item.body
         && matches!(said.sent, Sent::Starting | Sent::Unsure)
     {
+        if sent == Sent::Taken && said.by == Who::Me {
+            crate::commands::received(w, item.thing, item.id)?;
+        }
         said.sent = sent;
         w.put_item(item)?;
     }
     Ok(())
+}
+
+fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str, call: Call) -> Result<()> {
+    let Some(id) = live.inside.item(part) else { return Ok(()) };
+    let unseen = call.state == CallState::Running && call.result == nova_model::COMMAND_UNSEEN;
+    if (call.state == CallState::Running && !unseen) || call.tool != Tool::Run {
+        return host
+            .write(Keep::Soon, |w| live.inside.call(w, (thing, RunId::new()), None, part, clipped(call)).map(drop));
+    }
+    let unknown = call.exit_unknown;
+    let report = call.report_exit.filter(|_| matches!(call.state, CallState::Done | CallState::Failed));
+    let text = report
+        .map(|code| format!("Your command ended with exit code {code}."))
+        .or_else(|| unknown.then(|| "Your command ended. Exit status unknown.".to_owned()))
+        .or_else(|| unseen.then(|| nova_model::COMMAND_UNSEEN.to_owned()))
+        .map(|line| {
+            let command = tools::data("command", &words::clip(&call.target, 200));
+            format!("{line}\n{command}")
+        });
+    host.change(|w| {
+        live.inside.call(w, (thing, RunId::new()), None, part, clipped(call))?;
+        let next = if let Some(text) = text {
+            if unknown || unseen {
+                crate::commands::notice(w, id.0, &text, unknown)?
+            } else {
+                crate::commands::finish(w, id.0, &text)?
+            }
+        } else {
+            crate::commands::cancel(w, id.0)?;
+            None
+        };
+        Ok(((), next.into_iter().collect()))
+    })
 }
 
 /// As much of a call as is kept.

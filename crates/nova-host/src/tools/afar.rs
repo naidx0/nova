@@ -2154,7 +2154,20 @@ impl Host {
 
     /// `start` with the name of another computer. Nothing: that is this one.
     pub(super) async fn start_there(self: &Arc<Self>, who: WindowCall<'_>, want: &Want) -> Result<Option<String>> {
-        let Want::Start { words: text, name, agent, model, effort, project, alone, copy, part, computer, bring } = want
+        let Want::Start {
+            words: text,
+            name,
+            agent,
+            model,
+            effort,
+            project,
+            folder: _,
+            alone,
+            copy,
+            part,
+            computer,
+            bring,
+        } = want
         else {
             return refuse(NoCode::Invalid, "This is not a start.");
         };
