@@ -267,6 +267,10 @@ fn a_window_that_closes_halfway_comes_back_with_nobody_signed_in_and_a_way_on() 
     s.until("its row", |s| row(s).starts_with("Antigravity, not signed in"));
     s.press("#program-1 [data-does=\"does\"]");
     s.until("its terminal", |s| s.all(".term").len() == 1);
+    // That of the window before still waits as well, each for the page that it opened.
+    s.until("it runs", |s| did(s) == ["logout", "login", "login"]);
+    goes(&s, "in");
+    s.until("one has heard it", |s| !s.folder().join("go").exists());
     goes(&s, "in");
     connected(&mut s);
     soon(&mut s, "signed in", |s| row(s).starts_with("Antigravity, signed in"));
