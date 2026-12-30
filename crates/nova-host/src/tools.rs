@@ -2181,7 +2181,14 @@ impl Host {
             let mut orders = vec![];
             // What it says of the new model, behind that its words went out.
             let mut with = String::new();
-            if let Some(model) = &model {
+            let there = to.on.as_ref().filter(|_| model.is_some()).map(|it| plain(it.nick.as_ref().unwrap_or(&it.host.name)));
+            if let Some(there) = &there {
+                // Only that computer knows which models it has, so what comes of it is the answer.
+                if to.from != Some(me.thing.id) {
+                    return refuse(NoCode::Forbidden, format!("{name} is no helper of yours, so its model stays."));
+                }
+                with = format!(" {there} looks for that model.");
+            } else if let Some(model) = &model {
                 let (how, order) = self.switches(w, &me, &to, model, (item, text, when == Hurry::Instead))?;
                 orders.extend(order);
                 if text.trim().is_empty() {
@@ -2218,6 +2225,14 @@ impl Host {
                     format!("{name} is settled: the person is done with it. Do not ask it; read tells what it came to. Only if nobody else can know, say it with wake."),
                 );
             }
+            if let (Some(_), Some(model), true) = (&there, &model, text.trim().is_empty()) {
+                afar::say(w, &to, item, "", &[], &Who::Agent(me.thing.id), How::Now)?;
+                afar::switches(w, &me, &to, (item, step_of(item)), model, when == Hurry::Instead)?;
+                let held = w.turn(me.thing.id)?.is_some();
+                w.put_wait(&Wait { id: item, thing: me.thing.id, upon: Some(to.id), held, answer: None })?;
+                let said = format!("{name} stays as it is for now.{with} What came of it is your next message.");
+                return Ok(((said, held.then_some(to)), orders));
+            }
             if when == Hurry::Instead && to.busy() && model.is_none() {
                 orders.extend(acts::perform(w, &Act::Stop { thing: to.id }, Who::Me, self.nova, true, |name| {
                     self.has(name)
@@ -2247,6 +2262,11 @@ impl Host {
                 self.has(name)
             })?);
             w.set_chain(to.id, Chain { hops, ..w.chain(to.id)? })?;
+            if let (Some(_), Some(model)) = (&there, &model) {
+                afar::switches(w, &me, &to, (item, ItemId::new()), model, when == Hurry::Instead)?;
+            }
+            // That computer can lack the model, and then nobody got the words.
+            let wait = wait || there.is_some();
             if !wait {
                 if errand && !circle {
                     // One result, once it is through with all that it was told.

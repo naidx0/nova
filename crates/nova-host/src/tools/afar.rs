@@ -553,6 +553,8 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
         sums: false,
         hops: w.chain(by)?.hops + 1,
         outside: foreign::first(w, by)?,
+        model: None,
+        at_once: false,
     };
     wants(w, it.on.host.id, to.id, ToDo::Say(Box::new(says)))?;
     keeps(w, to.id, &it)?;
@@ -567,6 +569,29 @@ pub fn waits(w: &mut Write, wait: &Wait, sums_up: bool) -> Result<()> {
             && says.item == wait.id
         {
             (says.waits, says.sums) = (true, sums_up);
+            w.keep(ORDERS, id, Some(&kept))?;
+        }
+    }
+    Ok(())
+}
+
+/// These words want another model there, or there are no words and it is only that. Which ones there are and what they are
+/// called only that computer knows, so it looks, and whoever asks hears what became of it.
+pub(super) fn switches(
+    w: &mut Write,
+    me: &Me,
+    to: &Thing,
+    (item, step): (ItemId, ItemId),
+    model: &str,
+    at_once: bool,
+) -> Result<()> {
+    let is = words::clip(&words::line(model), 200);
+    did_as(w, me, step, What::Changed, Some(to.id), &format!("{} to {is}", to.name))?;
+    for (id, mut kept) in orders_for(w, to.id)? {
+        if let ToDo::Say(says) = &mut kept.is
+            && says.item == item
+        {
+            (says.model, says.at_once) = (Some(is.clone()), at_once);
             w.keep(ORDERS, id, Some(&kept))?;
         }
     }
@@ -657,6 +682,8 @@ pub(super) fn says_home(
         sums: false,
         hops,
         outside: foreign::first(w, me.thing.id)?,
+        model: None,
+        at_once: false,
     };
     w.keep(OUT, item.0, Some(&(it.host, Goes::Says(says))))?;
     let more = if wait { " It waits for you itself, so do not wait for it: finish what it asked for." } else { "" };
@@ -723,9 +750,15 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
             }
             return Ok(took);
         }
+        (ToDo::Say(says), None) if says.text.is_empty() => {
+            let title = w.thing(thing)?.as_ref().map(title).unwrap_or_default();
+            let text = format!("{title} goes on with {}.", says.model.as_deref().unwrap_or_default());
+            answers(w, thing, says.item, text, &mut took.orders, &mut took.soon)?;
+        }
         (ToDo::Say(says), Some(why)) => {
             let title = w.thing(thing)?.as_ref().map(title).unwrap_or_default();
-            let text = format!("{title} never got your message: {why}");
+            let never = if says.text.is_empty() { "keeps its model" } else { "never got your message" };
+            let text = format!("{title} {never}: {why}");
             answers(w, thing, says.item, text, &mut took.orders, &mut took.soon)?;
         }
         (ToDo::Act(act), Some(_)) => {
@@ -1661,10 +1694,31 @@ impl Host {
         }
         owner.step |= it.mine;
         w.keep(OWNER, it.thing.0, Some(&owner))?;
+        let has = |name: &str| self.has(name);
+        let mut then = None;
+        if let Some(model) = &it.model {
+            let there = w.thing(it.thing)?;
+            let Some(Kind::Thread { pick: Some(now) }) = there.map(|it| it.kind) else {
+                return refuse(NoCode::Invalid, "Nobody answers there.");
+            };
+            let pick = self.means(&now, model)?;
+            let act = if it.at_once {
+                Act::Switch { thing: it.thing, pick: pick.clone() }
+            } else {
+                Act::Pick { id: it.thing, pick: pick.clone() }
+            };
+            then = acts::perform(w, &act, Who::Agent(it.by), self.nova, true, has)?;
+            // Nobody else is to answer what waits there.
+            if then.is_none() && !it.at_once && turn::waits_for(w, it.thing, &pick)? {
+                then = Some((it.thing, Order::Look));
+            }
+        }
+        if it.text.is_empty() {
+            return Ok(then.into_iter().collect());
+        }
         if let Some(what) = &it.outside {
             foreign::comes(w, it.thing, what)?;
         }
-        let has = |name: &str| self.has(name);
         let order = if it.mine {
             foreign::wrote(w, it.thing, it.item)?;
             acts::generated(w, it.thing, it.item, &it.text, it.how, has)?
@@ -1675,7 +1729,7 @@ impl Host {
         if it.waits {
             w.put_wait(&Wait { id: it.item, thing: it.by, upon: Some(it.thing), held: false, answer: None })?;
         }
-        Ok(order.into_iter().collect())
+        Ok(then.into_iter().chain(order).collect())
     }
 
     /// A branch comes from another computer of the person.

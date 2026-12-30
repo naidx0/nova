@@ -182,6 +182,12 @@ pub struct Says {
     /// What from outside was in the talk of whoever says it.
     #[serde(default)]
     pub outside: Option<String>,
+    /// The model that is to answer from now on, as whoever says it calls it. Without words it is only that.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// That one goes on in the middle of the work.
+    #[serde(default)]
+    pub at_once: bool,
 }
 
 /// From the one who wants to the one who works.
