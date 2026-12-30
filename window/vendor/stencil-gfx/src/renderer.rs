@@ -700,16 +700,6 @@ struct Warm {
 	/// pipelines land.
 	#[cfg(native)]
 	wakes:       Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
-	/// Nova: whether a frame went out ([`Pipelines::after_first_frame`]).
-	#[cfg(native)]
-	drew:        Mutex<bool>,
-	/// Nova: what frames left out while phase 2 had not built it: it comes
-	/// before the rest ([`Pipelines::after_first_frame`]).
-	#[cfg(native)]
-	left_out:    Mutex<Vec<LeftOut>>,
-	/// Nova: told when it did.
-	#[cfg(native)]
-	drawn:       parking_lot::Condvar,
 }
 
 impl std::fmt::Debug for Warm {
@@ -724,19 +714,6 @@ impl std::fmt::Debug for Warm {
 		s.finish_non_exhaustive()
 	}
 }
-
-/// Nova: an effect that a frame drew without.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum LeftOut {
-	Glass,
-	/// By its slot in the registry, as the next.
-	Filter(usize),
-	Paint(usize),
-}
-
-/// Nova: so long phase 2 waits for a first frame ([`crate::GpuOptions::first_frame_first`]).
-#[cfg(native)]
-const FIRST_FRAME: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[cfg(native)]
 impl Warm {
@@ -1790,60 +1767,6 @@ impl Pipelines {
 		false
 	}
 
-	/// Nova: a frame draws without `what`.
-	#[cfg_attr(not(native), expect(clippy::unused_self, clippy::missing_const_for_fn))]
-	fn pending(&self, what: LeftOut) -> EffectState {
-		#[cfg(native)]
-		{
-			let mut left_out = self.warm.left_out.lock();
-			if !left_out.contains(&what) {
-				left_out.push(what);
-			}
-		}
-		#[cfg(not(native))]
-		let _ = what;
-		EffectState::Pending
-	}
-
-	/// Nova: returns once a frame went out and the card ran it, or after
-	/// [`FIRST_FRAME`]. What that frame left out is built then.
-	#[cfg(native)]
-	pub(crate) fn after_first_frame(&self, device: &gpu::Device) {
-		let _span = tracing::debug_span!("after_first_frame").entered();
-		let mut drew = self.warm.drew.lock();
-		let out = !self
-			.warm
-			.drawn
-			.wait_while_for(&mut drew, |drew| !*drew, FIRST_FRAME)
-			.timed_out();
-		drop(drew);
-		if out {
-			device.wait();
-		}
-		let left_out = self.warm.left_out.lock().clone();
-		stencil_thread::fan_out(stencil_thread::Qos::User, left_out, |what| {
-			match what {
-				LeftOut::Glass => {
-					self.glass(device);
-				},
-				LeftOut::Filter(slot) => {
-					if let Some(filter) = self.filters.get(slot) {
-						filter.pipeline(device, &self.filter_layout);
-					}
-				},
-				LeftOut::Paint(slot) => {
-					#[cfg(windows)]
-					if let Some(paint) = { self.warm.paints.lock().get(slot).cloned() } {
-						paint.pipeline(device, &self.main_layout);
-					}
-					#[cfg(not(windows))]
-					let _ = slot;
-				},
-			}
-			self.warm.notify_ready();
-		});
-	}
-
 	/// Phase 1 left effects to phase 2 ([`Self::warm_rest`]): until it
 	/// finishes, frames skip those not built yet ([`Self::warming`]).
 	#[cfg(native)]
@@ -1866,13 +1789,13 @@ impl Pipelines {
 		};
 		self
 			.effect(&filter.pipeline, || filter.pipeline(device, &self.filter_layout))
-			.map_or_else(|| self.pending(LeftOut::Filter(kind.slot())), EffectState::pipeline)
+			.map_or(EffectState::Pending, EffectState::pipeline)
 	}
 
 	pub(crate) fn glass_state(&self, device: &gpu::Device) -> EffectState {
 		self
 			.effect(&self.warm.glass, || self.glass(device))
-			.map_or_else(|| self.pending(LeftOut::Glass), EffectState::pipeline)
+			.map_or(EffectState::Pending, EffectState::pipeline)
 	}
 
 	pub(crate) fn graph_state(&self, device: &gpu::Device) -> EffectState {
@@ -1898,7 +1821,7 @@ impl Pipelines {
 				paints
 					.get(kind.slot())
 					.and_then(Option::as_ref)
-					.map_or_else(|| self.pending(LeftOut::Paint(kind.slot())), EffectState::pipeline)
+					.map_or(EffectState::Pending, EffectState::pipeline)
 			};
 			let full = state(&raster.paints);
 			if full != EffectState::Ready {
@@ -5276,10 +5199,6 @@ impl Renderer {
 	/// long unused. Targets leaving a canvas go to the renderer-wide
 	/// recycler.
 	fn end_window_frame(&mut self) {
-		#[cfg(native)]
-		if !std::mem::replace(&mut *self.sh.pipes.warm.drew.lock(), true) {
-			self.sh.pipes.warm.drawn.notify_all();
-		}
 		self.timings = self.root.timings;
 		self.end_canvases(web_time::Instant::now());
 	}
@@ -6214,19 +6133,12 @@ mod tests {
 		);
 	}
 
-	/// Nova: a frame of one red square, as a window draws its first, and
-	/// `paint` in its corner.
+	/// Nova: a frame of one red square, as a window draws its first.
 	#[cfg(windows)]
-	fn nova_frame(gpu: &Gpu, renderer: &mut Renderer, paint: Option<PaintKind>) {
+	fn nova_frame(gpu: &Gpu, renderer: &mut Renderer) {
 		let mut scene = Scene::new(Rgba8::TRANSPARENT);
 		let red = Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0));
 		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &red);
-		if let Some(kind) = paint {
-			let corner = Rect::new(0.0, 0.0, 2.0, 2.0);
-			let paint =
-				Paint::Custom { kind, data: [1.0; 4].into(), tile: None, offset: Vec2::ZERO };
-			scene.fill(corner, Radii::ZERO, &paint);
-		}
 		let target = renderer.offscreen_target(&gpu.device, [8, 8], Format::Bgra8);
 		let placement =
 			Placement { size: [8, 8], origin: None, format: Format::Bgra8, opaque: None };
@@ -6245,90 +6157,6 @@ mod tests {
 		renderer.submit_frame(gpu, &target, drawn, None, None);
 		renderer.end_window_frame();
 		assert_eq!(gpu.device.read_texture(&target, [4, 4, 1, 1]), [0, 0, 255, 255]);
-	}
-
-	/// Nova: what the first picture does not need took every core from it.
-	#[cfg(windows)]
-	#[test]
-	fn nova_what_the_first_frame_does_not_need_waits_for_it() {
-		let gpu =
-			Gpu::with_options(crate::GpuOptions { first_frame_first: true, ..Default::default() })
-				.unwrap();
-		if gpu.api() != gpu::Api::Direct3D11 {
-			return;
-		}
-		gpu.warm();
-		let mut renderer = Renderer::new(&gpu);
-		let rest = std::thread::spawn({
-			let gpu = gpu.clone();
-			move || gpu.warm_background()
-		});
-		std::thread::sleep(std::time::Duration::from_millis(500));
-		let warm = Arc::clone(&renderer.sh.pipes.warm);
-		let begun = || {
-			warm.glass.get().is_some() || warm.graph.get().is_some() || warm.noise.get().is_some()
-		};
-		assert!(!begun() && !rest.is_finished(), "it ran beside the first frame");
-		assert!(renderer.sh.pipes.warming());
-		nova_frame(&gpu, &mut renderer, None);
-		rest.join().unwrap();
-		assert!(begun() && !renderer.sh.pipes.warming(), "it never came");
-	}
-
-	/// Nova: the first picture is only true with what it had to leave out, and
-	/// that stood in the queue with everything that no picture asked for.
-	#[cfg(windows)]
-	#[test]
-	fn nova_what_the_first_frame_left_out_comes_before_the_rest() {
-		let paints = ["nova nobody asks", "nova asked for", "nova nobody asks either"].map(|label| {
-			crate::register_paint(PaintDesc {
-				label,
-				wgsl: "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(1.0); }"
-					.into(),
-				encode: None,
-			})
-		});
-		let gpu =
-			Gpu::with_options(crate::GpuOptions { first_frame_first: true, ..Default::default() })
-				.unwrap();
-		if gpu.api() != gpu::Api::Direct3D11 {
-			return;
-		}
-		gpu.warm();
-		let mut renderer = Renderer::new(&gpu);
-		let rest = std::thread::spawn({
-			let gpu = gpu.clone();
-			move || gpu.warm_background()
-		});
-		nova_frame(&gpu, &mut renderer, Some(paints[1]));
-		assert!(renderer.pending_pipeline_epoch.is_some(), "it left nothing out");
-		let warm = Arc::clone(&renderer.sh.pipes.warm);
-		let slots = warm.paints.lock().clone();
-		let ready = |kind: PaintKind| slots[kind.slot()].ready().is_some();
-		while !ready(paints[1]) {
-			assert!(!rest.is_finished());
-			std::thread::sleep(std::time::Duration::from_millis(1));
-		}
-		let others = [ready(paints[0]), ready(paints[2]), warm.glass.get().is_some()];
-		assert_eq!(others, [false; 3], "it stood in the queue behind them");
-		rest.join().unwrap();
-		assert!(renderer.pipelines_landed() && ready(paints[0]) && ready(paints[2]));
-	}
-
-	/// Nova: a window that is never drawn has its effects all the same.
-	#[cfg(windows)]
-	#[test]
-	fn nova_without_a_first_frame_the_rest_comes_too() {
-		let gpu =
-			Gpu::with_options(crate::GpuOptions { first_frame_first: true, ..Default::default() })
-				.unwrap();
-		if gpu.api() != gpu::Api::Direct3D11 {
-			return;
-		}
-		gpu.warm();
-		gpu.warm_background();
-		let renderer = Renderer::new(&gpu);
-		assert!(!renderer.sh.pipes.warming() && renderer.sh.pipes.warm.glass.get().is_some());
 	}
 
 	/// Nova: they were half of phase 2, at every start, and nothing drew with
@@ -6351,7 +6179,7 @@ mod tests {
 		let on = RenderOptions { msaa: 8, ..RenderOptions::default() };
 		renderer.set_options(&gpu, &on);
 		assert!(renderer.samples() > 1, "whoever asks gets none");
-		nova_frame(&gpu, &mut renderer, None);
+		nova_frame(&gpu, &mut renderer);
 	}
 
 	/// Metal's warm-up leaves liquid glass, the filter graph and noise to
