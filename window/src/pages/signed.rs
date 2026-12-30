@@ -666,7 +666,7 @@ fn fills(nova: &mut Nova, thing: ThingId, name: &str) {
     }
 }
 
-fn fills_in(nova: &mut Nova, thing: ThingId, name: &str) {
+pub(super) fn fills_in(nova: &mut Nova, thing: ThingId, name: &str) {
     // They can have switched it off while Hello asked.
     if !page(nova, thing).is_some_and(|it| fills::may(nova, &it.address)) {
         return;

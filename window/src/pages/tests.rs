@@ -2238,6 +2238,21 @@ fn one_address_of_a_site_can_be_left_out_alone() {
     assert_eq!(s.all(".page-sign").len(), 1);
 }
 
+/// Hello can stand there for a while, and what it was asked for comes after that.
+#[test]
+fn nothing_is_filled_in_when_it_was_switched_off_while_hello_asked() {
+    let mut s = Screen::new();
+    let thing = page(&mut s);
+    says(&mut s, News::Address(format!("{DOOR}/in")));
+    forms_at(&mut s, DOOR);
+    super::fills::leaves_out(&mut s.window.nova, "shop.example");
+    super::signed::fills_in(&mut s.window.nova, thing, "ada");
+    assert!(did(&s, "fill ").is_empty());
+    says(&mut s, News::Address("https://other.example/in".into()));
+    super::signed::fills_in(&mut s.window.nova, thing, "ada");
+    assert_eq!(did(&s, "fill ").len(), 1, "elsewhere it is");
+}
+
 /// The menu of the page has it, with its tick, so that it can be switched on where one is.
 #[test]
 fn the_menu_of_the_page_switches_it_off_and_on() {
@@ -2301,24 +2316,33 @@ fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
     s.run(300.0);
     assert!(s.all(".fills-one").is_empty());
     let mut s = s.again();
-    page(&mut s);
+    let thing = page(&mut s);
     forms_at(&mut s, "https://third.example");
     assert!(s.all(".page-sign").is_empty());
+    assert!(super::fills::here(&s.window.nova, thing).is_none(), "nothing to choose for one page then");
 }
 
-/// `NOVA_PICTURES=<folder>`: the pill with its menu, the settings and the menu of the page, wide and narrow.
+/// `NOVA_PICTURES=<folder>`: the pill with its menu, the menu of the page and the settings, wide and narrow, in all looks.
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_where_nothing_is_filled_in() {
-    for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
-        for ground in ["night", "ultra"] {
+    for wide in [1440.0, 900.0] {
+        for ground in ["dusk", "night", "black", "ultra"] {
             let mut s = Screen::new();
-            s.window.ui.set_viewport(wide, high, 2.0);
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
             s.window.nova.act(|d| _ = d.set("frame", ground));
             page(&mut s);
-            signed(&mut s);
-            says(&mut s, News::Address("https://mail.shop.example/in".into()));
-            forms_at(&mut s, "https://mail.shop.example");
+            for (at, door) in [
+                ("https://github.com/", "https://github.com"),
+                ("https://www.figma.com/files", "https://www.figma.com"),
+            ] {
+                says(&mut s, News::Signed { address: at.into(), door: Some(door.into()), marks: vec!["sid".into()] });
+            }
+            says(&mut s, News::Address("https://gist.github.com/login".into()));
+            came(&mut s, "Sign in to GitHub");
+            let names = ["studio@harbour.example".into(), "harbour-builds".into()].into();
+            says(&mut s, News::SignIn(Some(Form { origin: "https://gist.github.com".into(), names })));
+            s.run(500.0);
             s.press(MORE);
             s.run(500.0);
             s.shot(&format!("fills-pill-{ground}-{wide}"));
@@ -2329,10 +2353,11 @@ fn pictures_of_where_nothing_is_filled_in() {
             s.shot(&format!("fills-page-{ground}-{wide}"));
             s.key(Key::Escape, PLAIN);
             s.run(300.0);
-            for site in ["mail.shop.example", "bank.example", "forum.example"] {
+            for site in ["gist.github.com", "paypal.com", "github.com"] {
                 super::fills::leaves_out(&mut s.window.nova, site);
             }
-            super::signed::asks_never(&mut s.window.nova, "shop.example", true);
+            super::signed::asks_never(&mut s.window.nova, "figma.com", true);
+            super::signed::asks_never(&mut s.window.nova, "github.com", true);
             s.press("#connections");
             s.run(500.0);
             let line = s.one("#fills-on");
