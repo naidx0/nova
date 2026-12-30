@@ -903,6 +903,17 @@ pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
     }
 }
 
+/// Over a message that waits for that, and goes by itself then.
+pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {
+    let says = opens(until, now, ahead);
+    // A narrow window has room for this and "Switch account", and the hour stands at the end.
+    if until <= now {
+        "Plan is open again".into()
+    } else {
+        says.replacen("It opens again", "Plan opens", 1).trim_end_matches('.').to_owned()
+    }
+}
+
 pub const SWITCH_NOW: &str = "Switch now";
 
 /// Under a message for somebody else than the one at work.

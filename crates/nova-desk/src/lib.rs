@@ -3460,6 +3460,9 @@ impl Desk {
         if !self.questions(thing).is_empty() {
             return None;
         }
+        if let Some((until, ahead)) = self.waits_for_plan(thing) {
+            return Some((self.thing(thing)?.touched, words::plan_opens(until, self.now, ahead)));
+        }
         // Nothing in the talk stands for that until it is over.
         if line == words::SHORTENS {
             return Some((self.thing(thing)?.touched, line));

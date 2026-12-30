@@ -913,11 +913,12 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
 /// The hour is one of the wall, and what is days away is not called tomorrow.
 #[test]
 fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
-    use nova_desk::words::opens;
+    use nova_desk::words::{opens, plan_opens};
     const HOUR: i64 = 3_600_000;
     // It is 20:00 there, two hours ahead.
     let (now, ahead) = (18 * HOUR, 2 * HOUR);
-    let says = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR].map(|until| opens(until, now, ahead));
+    let all = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR];
+    let says = all.map(|until| opens(until, now, ahead));
     assert_eq!(
         says,
         [
@@ -926,6 +927,12 @@ fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
             "It opens again tomorrow at 1:00.",
             "It opens again in 4 days."
         ]
+    );
+    // Over a message that waits for it.
+    let says = all.map(|until| plan_opens(until, now, ahead));
+    assert_eq!(
+        says,
+        ["Plan is open again", "Plan opens at 21:07", "Plan opens tomorrow at 1:00", "Plan opens in 4 days"]
     );
 }
 
