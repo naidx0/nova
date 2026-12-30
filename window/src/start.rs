@@ -180,7 +180,14 @@ pub fn gpu() -> GpuOptions {
     crate::card::drawn();
     #[cfg(target_os = "macos")]
     crate::shaders::hurries(true);
-    GpuOptions::default()
+    wishes()
+}
+
+/// What Nova asks of the graphics card. On Windows the first picture goes first: beside it the kit made every other shader, on
+/// each core. And nothing here is drawn with more than one sample for a point (`render_options`): the kit made each shader for
+/// that too, at every start, and no driver keeps what is never drawn.
+fn wishes() -> GpuOptions {
+    GpuOptions { first_frame_first: cfg!(windows), never_msaa: true, ..GpuOptions::default() }
 }
 
 /// What is done once, without a window. `all`, or what the first picture needs, because somebody waits: on Windows this
@@ -192,7 +199,8 @@ pub fn shaders_made(all: bool) -> Result<(), String> {
         return Ok(());
     }
     keeps_shaders();
-    crate::shaders::make(GpuOptions::default(), all)
+    // No window waits here, so there is no first picture to wait for.
+    crate::shaders::make(GpuOptions { first_frame_first: false, ..wishes() }, all)
 }
 
 fn keeps_shaders() {
@@ -936,5 +944,23 @@ impl Drop for Window {
         nova_first::lifts();
         #[cfg(all(windows, feature = "harness"))]
         setup::report_release("before exit");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Somebody waits for the first picture, and a program without a window draws none and would wait for nothing.
+    #[test]
+    fn only_a_window_on_windows_lets_its_first_picture_go_first() {
+        assert_eq!(super::wishes().first_frame_first, cfg!(windows));
+        assert!(!stencil_window::GpuOptions::default().first_frame_first);
+    }
+
+    /// Else what a window draws with would be missing, and it would wait for it.
+    #[test]
+    fn what_is_never_made_is_never_asked_for() {
+        use stencil_window::GpuPolicy as _;
+        assert!(super::wishes().never_msaa);
+        assert_eq!(crate::lost::Lost::default().render_options().msaa, 1);
     }
 }

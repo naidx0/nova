@@ -31,15 +31,42 @@ jobs:
           cd ${{ matrix.at }} && rustc -V && cargo nextest --version
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
-      - name: build and test
+      - if: matrix.what == 'start'
+        name: build both and measure their starts
+        env: { ONLY: "${{ matrix.only }}", CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_STRIP: none, CARGO_PROFILE_RELEASE_DEBUG: line-tables-only, STARTS_OUT: "${{ runner.temp }}/starts" }
+        run: |
+          set -eo pipefail
+          {
+            python -m pip install -q pillow psutil
+            # What is wrong with the tool itself is said before the long build.
+            python window/tests/starts.py --help > /dev/null
+            build() { (cd window; cargo build --release --locked --features measure); cp window/target/release/nova-window.exe "$RUNNER_TEMP/$1.exe"; }
+            read -r first more <<< "$ONLY" || true
+            exes=(window/target/release/nova-window.exe)
+            second="$GITHUB_SHA"
+            if [[ "$first" =~ ^([0-9a-f]{7,40})(\.\.([0-9a-f]{7,40}))?$ ]]; then
+              before="${BASH_REMATCH[1]}" second="${BASH_REMATCH[3]:-$GITHUB_SHA}"
+              git fetch -q --unshallow origin
+              git checkout -q "$before"; build before; git checkout -q "$second"
+              exes+=("$RUNNER_TEMP/before.exe")
+            else more="$ONLY"; fi
+            build this
+            # The program that measures is this commit's, whatever it measures.
+            git checkout -q "$GITHUB_SHA"
+            python window/tests/starts.py "${exes[@]}" $more
+          } 2>&1 | tee "$RUNNER_TEMP/log.txt"
+      - if: matrix.what != 'start'
+        name: build and test
         working-directory: ${{ matrix.at }}
         env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}" }
         run: |
           set -o pipefail
-          { cargo nextest run --locked --no-run $WHAT && cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail $WHAT -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
+          # The kit's own tests have no lock file of their own: they take the window's.
+          locked=--locked; if [ ! -f Cargo.lock ]; then cp ../../Cargo.lock .; locked=; fi
+          { cargo nextest run $locked --no-run $WHAT && cargo nextest run $locked --no-fail-fast --status-level fail --final-status-level fail $WHAT -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt", if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt\n${{ runner.temp }}/starts", if-no-files-found: ignore, retention-days: 7 }
   tells:
     needs: [asks, t]
     if: ${{ always() && needs.asks.outputs.issue != '' && needs.asks.outputs.jobs != '[]' && needs.t.result != 'cancelled' }}
