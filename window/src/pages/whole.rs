@@ -38,7 +38,7 @@ pub struct Whole {
     style: String,
     data: Option<Rc<str>>,
     /// What is wrong with its file, for the line above it.
-    pub why: String,
+    why: String,
     /// What it wrote into the box last.
     wrote: String,
     says: Shut,
@@ -214,6 +214,11 @@ fn called(title: &str) -> String {
     let name = nova_model::clip(&name.split_whitespace().collect::<Vec<_>>().join(" "), 60);
     let taken = ["con", "prn", "aux", "nul"].iter().any(|it| name.eq_ignore_ascii_case(it));
     if name.is_empty() || taken { "Page".into() } else { name.trim_end_matches('\u{2026}').trim().into() }
+}
+
+/// What is wrong with the file of an answer that stands here, and nothing when that is well.
+pub fn lacks(nova: &Nova, thing: ThingId) -> Option<&str> {
+    seen(nova).open.get(&thing)?.whole.as_ref().map(|it| &*it.why)
 }
 
 /// The page at this address, when it is an answer that lies in Nova's own folder. What the engine opens is that page shut in.
@@ -527,7 +532,8 @@ mod tests {
         });
         // It is not there any more: the page forgets it, and one reads why.
         std::fs::remove_file(works(&s).join("rooms.json")).unwrap();
-        s.until("why", |s| s.says(".page-line-top").contains("rooms.json is not in the folder of this session."));
+        s.until("why", |s| s.says(".file-lies") == "rooms.json is not in the folder of this session.");
+        assert_eq!(s.says(".file-line b"), "Rooms May", "and not where Nova keeps it");
         assert_eq!(web_of(&s).open[&it].whole.as_ref().unwrap().data.as_deref(), Some("null"));
     }
 

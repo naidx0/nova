@@ -429,7 +429,9 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     let name = nova.desk.file_called(&file.to_string_lossy()).to_owned();
     let as_text = nova.see::<Files>().open.get(&thing).is_some_and(|it| it.as_text);
     // Its tab has its name already, so here stands where it lies. A folder that Nova made for it is no place anybody knows.
-    let own = file.starts_with(nova.data.join("work"));
+    // Nor is the one of an answer that stands beside its talk. That says there what is wrong with the file it follows.
+    let lacks = pages::lacks(nova, thing);
+    let own = lacks.is_some() || file.starts_with(nova.data.join("work"));
     let folder = file.parent().filter(|_| !own).map(|it| says::short_path(&it.to_string_lossy()));
     // A drawing is known by its name, and only then by its place.
     let (says, folder) = match folder {
@@ -438,6 +440,9 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
             let project = nova.desk.project_at(thing).and_then(|it| it.folder);
             let inside = project.and_then(|it| file.strip_prefix(it).ok()).map(|it| it.to_string_lossy().into_owned());
             (inside.unwrap_or(name), None)
+        }
+        _ if let Some(why) = lacks => {
+            (nova.desk.look(View::Thing(thing)).name.to_owned(), Some(why.to_owned()).filter(|it| !it.is_empty()))
         }
         folder if matches!(is, FileKind::Plug(_)) => (name, folder),
         Some(folder) if panes::is_said(nova, View::Thing(thing)) => (folder, None),
