@@ -679,14 +679,32 @@ mod tests {
         two_files(Layout::Sidebar, true);
     }
 
+    // The link resends unanswered Gets after a break. Only removal or a different host cancels an open.
     #[test]
-    fn a_lost_connection_forgets_pending_file_opens() {
-        let (mut s, talk) = far();
-        let n = &mut s.window.nova;
-        super::open(n, talk, "notes.md".into(), false);
-        assert_eq!(n.see::<Files>().far.opens.len(), 1);
-        n.hear("other", vec![Down::Bye { words: "Asleep".into() }]);
-        assert!(n.see::<Files>().far.opens.is_empty());
+    fn a_remote_file_survives_a_break_only_with_the_same_computer() {
+        for same in [false, true] {
+            let home = ThingId::new();
+            let (mut s, talk) = there(ThingId::new(), home);
+            let n = &mut s.window.nova;
+            let old = n.desk.host_on("other").unwrap();
+            super::open(n, talk, "notes.md".into(), false);
+            let request = MINE + n.see::<Files>().far.asked;
+            assert_eq!(n.see::<Files>().far.opens.len(), 1);
+            n.hear("other", vec![Down::Bye { words: "Asleep".into() }]);
+            let host = Host {
+                id: if same { old } else { HostId::new() },
+                name: "Studio".into(),
+                system: "macos".into(),
+                laptop: false,
+                made: None,
+                version: "1".into(),
+            };
+            n.hear("other", vec![Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: home }]);
+            assert_eq!(n.see::<Files>().far.opens.contains_key(&request), same);
+            hear(n, request, piece(u64::MAX, SIZE, 7, ""));
+            assert!(n.see::<Files>().far.opens.is_empty());
+            assert_eq!(n.desk.things().any(|it| it.kind.file().as_deref() == Some(AT)), same);
+        }
     }
 
     enum Layout {
