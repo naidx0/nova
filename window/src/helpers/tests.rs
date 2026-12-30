@@ -122,9 +122,11 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     s.shot("a-helper-elsewhere");
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
-    let line = s.window.ui.closest(s.one(".helpers-line .helper-on"), ".helpers-line").unwrap();
+    // Away it is one sign with its short name, in the place of the word, and not a second one beside the model.
+    let line = s.window.ui.closest(s.one(".helpers-word .gone"), ".helpers-line").unwrap();
     let says = s.window.ui.text_content(line);
-    assert!(says.contains("Away"), "{says}");
+    assert!(says.contains("Part 2") && says.contains("Mini") && !says.contains("Away"), "{says}");
+    assert!(s.all(".helpers-line .helper-on").is_empty(), "{says}");
 }
 
 /// Under the box of its talk stands the computer that it works on. This one has no numbers of that, and says so.
