@@ -919,15 +919,22 @@ pub struct ModelInfo {
     pub is: Option<String>,
 }
 
-/// The word for "without a choice". A program that has it takes it always, and lists it only as long as no other line is the
-/// same model.
+/// The word for "without a choice". It is always one, also where its program lists no such line.
 pub const DEFAULT: &str = "default";
 
 impl ModelInfo {
-    /// The one with this id. Whoever has the default without a line of its own has the first: what a program takes by itself
-    /// stands there.
-    pub fn listed<'a>(all: &'a [Self], id: &str) -> Option<&'a Self> {
-        all.iter().find(|it| it.id == id).or_else(|| all.first().filter(|_| id == DEFAULT))
+    /// The one that this agent lists with this id. Only the driver of Claude Code puts first what its program takes by itself,
+    /// so only there that is the default when it has no line of its own.
+    pub fn listed<'a>(agent: &str, all: &'a [Self], id: &str) -> Option<&'a Self> {
+        let first = || all.first().filter(|_| id == DEFAULT && crate::of_account(agent).0 == "claude");
+        all.iter().find(|it| it.id == id).or_else(first)
+    }
+
+    /// The same pick with the id that its model has in the list of its agent. A default that nobody lists is no model at all:
+    /// its program takes what it takes.
+    pub fn as_listed(all: &[Self], pick: crate::Pick) -> crate::Pick {
+        let there = pick.model.as_ref().and_then(|id| Self::listed(&pick.agent, all, id)).map(|it| it.id.clone());
+        crate::Pick { model: there.or_else(|| pick.model.filter(|id| id != DEFAULT)), ..pick }
     }
 
     /// Which of these is meant. An agent writes a name otherwise, or with the effort at its end: "Gemini 4 Neon",

@@ -247,6 +247,7 @@ impl Agent for Codex {
 
     fn start(&self, mut start: Start) -> Later<'_, Session> {
         Box::pin(async move {
+            start.pick = ModelInfo::as_listed(&[], start.pick);
             let mut program = self.found();
             if start.guarded {
                 // It takes no folder that a link leads to, and reads through itself, by the name that it was started with.
@@ -666,6 +667,7 @@ impl Speak for Speaks {
     }
 
     fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk) {
+        let pick = ModelInfo::as_listed(&[], pick);
         self.anew();
         // It can be there before its session is, and nobody hears it then.
         if let Some(is) = self.forbidden {

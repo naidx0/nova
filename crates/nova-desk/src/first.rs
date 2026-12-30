@@ -360,7 +360,9 @@ impl Desk {
     fn no_more(&self, thing: ThingId, agent: &AgentInfo, pick: &Pick) -> Option<String> {
         let model = pick.model.as_ref().filter(|it| !agent.models.is_empty() && *it != DEFAULT)?;
         // The same one can have another id in the list than when it was chosen.
-        let there = Named::find(&models::models(std::slice::from_ref(agent)), &agent.name, model).is_some();
+        let all = models::models(std::slice::from_ref(agent));
+        let there = Named::find(&all, &agent.name, model).is_some();
+        let kin = || all.iter().any(|it| Named::of_model(it).family == Named::of(model).family);
         if there || self.retired(thing).is_some() {
             return None;
         }
@@ -373,14 +375,20 @@ impl Desk {
             Some(it) if it.at <= self.now => Some(format!("no longer offers {}", model_name(model))),
             // It says its day in the list.
             Some(_) => None,
+            // "opus[1m]" says no number, so an "Opus 5.6" in the list can be that one.
+            None if Named::of(model).version.is_empty() && kin() => None,
             None => ours.then(|| format!("does not list {} now", model_name(model))),
         }
     }
 
     /// Nothing is left of the plan that this one would use: when there is again.
     fn used_up(&self, h: usize, pick: &Pick) -> Option<String> {
-        let (key, model) = (self.in_use(h, &pick.agent), pick.model.as_deref().unwrap_or_default().to_lowercase());
-        let counts = |it: &Span| it.model.is_empty() || model.contains(&it.model.to_lowercase());
+        let (key, pick) = (self.in_use(h, &pick.agent), self.as_listed(h, pick));
+        let id = pick.model.as_deref().unwrap_or_default();
+        let agent = self.hosts.get(h)?.agents.iter().find(|it| it.name == pick.agent);
+        // Its short name can be one that says nothing.
+        let is = agent.and_then(|it| it.models.iter().find(|it| it.id == id)?.is.as_deref()).unwrap_or(id);
+        let counts = |it: &Span| it.counts(id) || it.counts(is);
         let plan = self.plans_at(h).into_iter().find(|it| it.agent == key)?;
         let full = plan.spans.iter().filter(|it| it.percent >= 100 && counts(it));
         let (until, minutes) = full.filter_map(|it| Some((it.until?, it.minutes.unwrap_or(0)))).max()?;

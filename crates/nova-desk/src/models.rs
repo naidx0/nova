@@ -93,6 +93,9 @@ pub struct Choosing {
     /// Where the keys are, when they moved.
     on: Option<InList>,
     pub chosen: Option<usize>,
+    /// The line that the chat had when the list opened, with the id that it is chosen by there: "default" can be a line of
+    /// another id.
+    own: Option<(usize, Option<String>)>,
     pub effort: usize,
     /// Each model's last setting, first from its latest thread, then from this comparison.
     pub(crate) compared: Vec<usize>,
@@ -369,7 +372,8 @@ impl Choosing {
     fn pick(&self) -> Option<Pick> {
         let model = &self.all[self.chosen?];
         let effort = model.efforts.get(self.effort).cloned();
-        Some(Pick { agent: model.agent.clone(), model: model.id.clone(), effort })
+        let own = self.own.as_ref().filter(|it| Some(it.0) == self.chosen).map(|it| &it.1);
+        Some(Pick { agent: model.agent.clone(), model: own.unwrap_or(&model.id).clone(), effort })
     }
 }
 
@@ -379,8 +383,10 @@ pub(crate) fn offered(all: &[AgentInfo], pick: &Pick) -> bool {
         it.name == pick.agent
             && it.version.is_some()
             && it.signed_in != Some(false)
-            && pick.model.as_ref().is_none_or(|id| {
-                ModelInfo::listed(&it.models, id)
+            && ModelInfo::as_listed(&it.models, pick.clone()).model.is_none_or(|id| {
+                it.models
+                    .iter()
+                    .find(|m| m.id == id)
                     .is_some_and(|m| pick.effort.as_ref().is_none_or(|e| m.efforts.contains(e)))
             })
     })
@@ -429,18 +435,23 @@ impl Desk {
     }
 
     /// With the id that its model has in the list of this computer.
-    fn as_listed(&self, h: usize, pick: &Pick) -> Pick {
+    pub(crate) fn as_listed(&self, h: usize, pick: &Pick) -> Pick {
         let agent = self.hosts.get(h).and_then(|it| it.agents.iter().find(|it| it.name == pick.agent));
-        let there = agent.zip(pick.model.as_ref()).and_then(|(it, id)| ModelInfo::listed(&it.models, id));
-        Pick { model: there.map(|it| it.id.clone()).or(pick.model.clone()), ..pick.clone() }
+        ModelInfo::as_listed(agent.map_or(&[], |it| &it.models), pick.clone())
     }
 
     /// The model in the open list, when new sessions begin with another one or with another effort.
     pub fn for_new(&self) -> Option<Pick> {
         let c = self.choosing.as_ref().filter(|c| !c.waits)?;
         let h = self.host_for(c.thing);
-        let own = self.pick_for_new(h).map(|it| self.as_listed(h, &it));
-        c.pick().filter(|it| own.as_ref() != Some(it))
+        let mut own = self.pick_for_new(h).map(|it| self.as_listed(h, &it));
+        // Without an effort it has the one that its program takes.
+        if let (Some(own), Some(m)) = (&mut own, c.chosen.map(|i| &c.all[i]))
+            && own.effort.is_none()
+        {
+            own.effort = m.efforts.get(m.usual).cloned();
+        }
+        c.pick().filter(|it| own != Some(self.as_listed(h, it)))
     }
 
     /// And from now on they begin with it.
@@ -522,7 +533,9 @@ impl Desk {
     fn pick_said(&self, thing: ThingId, pick: Option<Pick>) -> (String, String) {
         let Some(pick) = pick else { return (words::CHOOSE_MODEL.into(), String::new()) };
         let (name, effort) = self.pick_name(thing, &pick);
-        let Some(real) = self.really(thing, &pick) else { return (name, effort) };
+        let Some(real) = self.really(thing, &self.as_listed(self.host_for(thing), &pick)) else {
+            return (name, effort);
+        };
         (self.model_called(thing, real), effort)
     }
 
@@ -543,7 +556,8 @@ impl Desk {
     /// The model and the effort of a pick, as the computer of this thread names them.
     pub fn pick_name(&self, thing: ThingId, pick: &Pick) -> (String, String) {
         let agent = self.agents_for(thing).iter().find(|a| a.name == pick.agent);
-        let model = agent.zip(pick.model.as_ref()).and_then(|(a, id)| ModelInfo::listed(&a.models, id));
+        let pick = &ModelInfo::as_listed(agent.map_or(&[], |it| &it.models), pick.clone());
+        let model = agent.and_then(|a| a.models.iter().find(|m| Some(&m.id) == pick.model.as_ref()));
         let gone =
             || agent?.retires.iter().find(|it| Some(&it.model) == pick.model.as_ref()).map(|it| it.label.clone());
         let name =
@@ -634,14 +648,17 @@ impl Desk {
     pub fn choose_model_of(&mut self, thing: ThingId, waits: bool) {
         let (all, h) = (self.offered_in(thing), self.host_for(thing));
         let own = self.edits(thing).filter(|_| waits).and_then(|(_, it)| it.pick.clone());
-        let pick = own.or_else(|| self.pick_of(thing)).map(|it| self.as_listed(h, &it));
+        let has = own.or_else(|| self.pick_of(thing));
+        let pick = has.as_ref().map(|it| self.as_listed(h, it));
         let is = |m: &Model| m.computer == h && pick.as_ref().is_some_and(|p| p.agent == m.agent && p.model == m.id);
         let near = all.iter().take_while(|m| m.computer == h).count();
         let real = || pick.as_ref().and_then(|p| Named::find(&all[..near], &p.agent, self.really(thing, p)?));
         let chosen = all.iter().position(is).or_else(real);
         let effort = pick.as_ref().and_then(|p| p.effort.as_ref());
         let step = |i: usize| all[i].efforts.iter().position(|e| Some(e) == effort);
-        let effort = chosen.and_then(step).unwrap_or(0);
+        // One that says no effort has that of its program.
+        let effort = chosen.and_then(|i| if effort.is_none() { Some(all[i].usual) } else { step(i) }).unwrap_or(0);
+        let own = chosen.filter(|i| is(&all[*i])).zip(has.map(|it| it.model));
         // The models of the threads that the person began, the last one first, in a tab or not.
         let of = |it: &'_ Thing| {
             let Kind::Thread { pick } = &it.kind else { return None };
@@ -677,6 +694,7 @@ impl Desk {
             asks,
             all,
             chosen,
+            own,
             effort,
             compared,
             used,

@@ -34,7 +34,7 @@ test("after a tap on a model all rows stay under the finger", async t => {
             models({current:"a", asksWho:true, choosing:{rows, efforts:["Low", "High"], effort:1, for_new}}, () => true)
             return [...document.querySelectorAll("#sheet .choice")].map(it => it.offsetTop)
         }
-        return [show(0, null), show(1, "Use for new chats on this phone"), document.getElementById("sheet").innerText]
+        return [show(0, null), show(1, "Use for new chats on this phone"), document.getElementById("sheet").textContent]
     })
     assert.equal(was.length, 3)
     assert.deepEqual(is, was)

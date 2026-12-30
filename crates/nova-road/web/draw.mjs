@@ -70,8 +70,9 @@ export function models(view, press) {
         return item
     }))
     const [used, room] = view.memory || []
+    // Below them: it comes and goes with a tap, and the rows stay under the finger.
     const mine = it.for_new ? [button(it.for_new, () => press("for_new"), "older")] : []
-    sheet(it.asks || "Who answers", efforts, ...mine, ...all, node("small", "memory", room ? used.toLocaleString() + " of " + room.toLocaleString() + " tokens of its memory are used" : ""))
+    sheet(it.asks || "Who answers", efforts, ...all, ...mine, node("small", "memory", room ? used.toLocaleString() + " of " + room.toLocaleString() + " tokens of its memory are used" : ""))
     lowered(() => { picks = false; listed = undefined })
 }
 
