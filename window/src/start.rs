@@ -251,6 +251,17 @@ pub fn folder(args: &[String]) -> Option<PathBuf> {
     told.or_else(|| setup::settles(args).then(setup::data).flatten()).or_else(home)
 }
 
+#[cfg(windows)]
+pub fn desktop_identity() -> stencil_platform::AppIdentity {
+    // Explorer reads the executable resource. Stencil uses its own identity for the taskbar and Alt+Tab.
+    static ICON: stencil_platform::AppIcon = stencil_platform::AppIcon {
+        png: &[(512, include_bytes!("../../assets/nova.png"))],
+        icns: &[],
+        ico: include_bytes!("../../assets/nova.ico"),
+    };
+    stencil_platform::AppIdentity { icon: Some(&ICON), ..<Window as stencil_window::App>::identity() }
+}
+
 /// The folder of the Nova that was set up, or else that one.
 fn work(args: &[String]) -> Option<PathBuf> {
     setup::here().map(setup::Here::data).or_else(|| folder(args))
@@ -1002,6 +1013,18 @@ impl Drop for Window {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn the_running_window_has_the_same_icon_as_the_launcher() {
+        stencil_platform::set_app_identity(super::desktop_identity());
+        // The kit registers the generated identity a second time as its event loop starts.
+        stencil_platform::set_app_identity(<super::Window as stencil_window::App>::identity());
+        let icon = stencil_platform::app_identity().icon.expect("Windows would use its generic icon");
+        assert!(icon.ico == include_bytes!("../../assets/nova.ico"));
+        // Windows asks for a PNG at registration when showing notifications.
+        assert!(icon.png_for(256) == include_bytes!("../../assets/nova.png"));
+    }
+
     /// Else what a window draws with would be missing, and it would wait for it.
     #[test]
     fn what_is_never_made_is_never_asked_for() {

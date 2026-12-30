@@ -1226,7 +1226,8 @@ async fn a_look_from_before_the_sign_out_does_not_bring_the_old_account_back() {
     let mut w = Window::open(at);
     let before = w.got.len();
     w.send(Up::Get { id: 3, get: Get::Check(health::Part::Agent("other".into())) });
-    w.wait(300).await;
+    // One that begins after the sign-out hears what is so then, and that counts.
+    w.until("the look has begun", |_| told(at).iter().any(|it| it == "hangs")).await;
     w.ok(out()).await;
     is(false);
     w.until("the check", |w| w.got[before..].iter().any(|it| matches!(it, Got::Checked(_)))).await;
@@ -1257,6 +1258,28 @@ async fn a_session_that_left_a_server_running_goes_on_with_the_new_account() {
     says(&mut w, thing, &format!("serve {runs}\nsay It runs")).await;
     w.until("the server", |w| w.jobs.iter().any(|it| it.thing == thing && it.state == JobState::Runs)).await;
     w.ok(out()).await;
+    says(&mut w, thing, "say Two").await;
+    assert_eq!(starts(at).len(), 2, "the old program had it");
+}
+
+/// The disk did not give whether it ever spoke with that agent, so it did not hear of the sign-out.
+#[tokio::test]
+async fn a_session_of_which_nobody_can_read_with_whom_it_spoke_goes_on_with_the_new_account() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(other()).await;
+    let runs = if cfg!(windows) { "ping -n 30 127.0.0.1" } else { "sleep 30" };
+    says(&mut w, thing, &format!("serve {runs}\nsay It runs")).await;
+    w.until("the server", |w| w.jobs.iter().any(|it| it.thing == thing && it.state == JobState::Runs)).await;
+    let db = rusqlite::Connection::open(at.join("nova.db")).unwrap();
+    db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let n: i64 = db.query_row("SELECT n FROM talks", [], |it| it.get(0)).unwrap();
+    db.execute("UPDATE talks SET n = 'broken'", []).unwrap();
+    w.ok(out()).await;
+    db.execute("UPDATE talks SET n = ?", [n]).unwrap();
     says(&mut w, thing, "say Two").await;
     assert_eq!(starts(at).len(), 2, "the old program had it");
 }
@@ -1364,6 +1387,37 @@ async fn what_begins_before_the_command_is_typed_is_not_signed_out() {
         w.ended(thing, 1).await;
         assert_eq!(types(at, &mut w).await, ["Goodbye"]);
     }
+}
+
+/// The disk does not give what one session is at. It may be at work with this account, and nobody can say that it is not.
+#[tokio::test]
+async fn where_nobody_can_read_who_works_nobody_is_signed_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(pick()).await;
+    w.ok(out()).await;
+    w.say(thing, "run npm test\nsay Slow\nhold").await;
+    w.until("at work", |w| spoke(w, thing, "Slow")).await;
+    let db = rusqlite::Connection::open(at.join("nova.db")).unwrap();
+    db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let was: Vec<(i64, String)> = db
+        .prepare("SELECT key, json FROM items WHERE open = 1")
+        .unwrap()
+        .query_map([], |it| Ok((it.get(0)?, it.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(!was.is_empty(), "nothing is open");
+    db.execute("UPDATE items SET json = 'broken' WHERE open = 1", []).unwrap();
+    assert_eq!(types(at, &mut w).await, [KEEPS_ACCOUNT]);
+    // It can be read again, and it works with another one.
+    for (key, json) in was {
+        db.execute("UPDATE items SET json = ?2 WHERE key = ?1", (key, json)).unwrap();
+    }
+    assert_eq!(types(at, &mut w).await, ["Goodbye"]);
 }
 
 /// It was still starting while the command ran, and may have read the old sign-in before.

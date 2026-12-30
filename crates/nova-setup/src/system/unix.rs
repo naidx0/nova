@@ -1,4 +1,7 @@
-use crate::{Made, Places, Version, now::patient};
+use crate::{
+    Made, Places, Version,
+    now::{patient, taken},
+};
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
     fs, io,
@@ -71,24 +74,42 @@ fn wrong(said: &[u8], else_: &'static str) -> io::Error {
 }
 
 /// Whole or not at all: a copy beside it first, then its name in one step.
-pub fn copy(from: &Path, bytes: &[u8], to: &Path) -> io::Result<()> {
+pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    if from.is_dir() {
+        return same(from, to);
+    }
+    let part = to.with_extension("part");
+    taken(fs::File::open(from)?, &part)?;
+    moves(&part, to).inspect_err(|_| _ = remove(&part))
+}
+
+/// A program that Nova itself fetched or made goes to its place. A Mac's is copied: its system shares the space of the two.
+pub fn moves(from: &Path, to: &Path) -> io::Result<()> {
     if from.is_dir() {
         return same(from, to);
     }
     // The right to run first. The power can go right behind its name, and then nobody would mend it.
-    nova_first::puts(to, bytes, |part| {
-        fs::set_permissions(part, fs::Permissions::from_mode(0o755))?;
-        fs::File::open(part)?.sync_all()?;
-        patient(|| fs::rename(part, to))
-    })
+    fs::set_permissions(from, fs::Permissions::from_mode(0o755))?;
+    fs::File::open(from)?.sync_all()?;
+    patient(|| fs::rename(from, to))
+}
+
+/// Whether a file is one that runs.
+pub fn runs(it: &fs::Metadata) -> bool {
+    it.permissions().mode() & 0o111 != 0
+}
+
+/// How many bytes this person may still write to the disk that has this folder.
+pub fn room(folder: &Path) -> Option<u64> {
+    let it = rustix::fs::statvfs(folder).ok()?;
+    Some(it.f_bavail.saturating_mul(it.f_frsize))
 }
 
 /// Makes `to` the same program. A folder cannot take the place of another one in one step, so the old one steps aside
 /// first; what it was is written down before (`door` in `now`), and the next start does it again.
 pub fn same(program: &Path, to: &Path) -> io::Result<()> {
     if !program.is_dir() {
-        copy(program, &fs::read(program)?, to)?;
-        return Ok(());
+        return copy(program, to);
     }
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
@@ -211,7 +232,7 @@ fn a_program_has_its_right_to_run_before_it_has_its_name() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let folder = tempfile::tempdir().unwrap();
     let (from, to) = (folder.path().join("from"), folder.path().join("to"));
-    fs::write(&from, "").unwrap();
+    fs::write(&from, "program").unwrap();
     let done = AtomicBool::new(false);
     std::thread::scope(|all| {
         let looks = all.spawn(|| {
@@ -222,7 +243,7 @@ fn a_program_has_its_right_to_run_before_it_has_its_name() {
             wrong
         });
         for _ in 0..500 {
-            copy(&from, b"program", &to).unwrap();
+            copy(&from, &to).unwrap();
         }
         done.store(true, Ordering::Relaxed);
         assert_eq!(looks.join().unwrap(), 0, "it lay there and nobody could start it");

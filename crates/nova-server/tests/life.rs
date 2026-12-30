@@ -116,6 +116,30 @@ fn a_version_that_answers_and_then_dies_each_time_makes_room_for_the_one_before(
     assert!(it.well("start").contains("Nova 0.1 runs."));
 }
 
+/// The same on a computer without a service manager, as in a container: nobody else starts it again there.
+#[test]
+fn without_a_service_manager_it_comes_back_by_itself_and_so_does_the_one_before() {
+    let it = Try::new();
+    let first = it.version("0.1.0");
+    assert!(it.runs(&first, "start").output().unwrap().status.success());
+    // It is killed, and nobody sits there.
+    let engine = || serve(&it).into_iter().map(|it| it.0).max_by_key(|it| it.parse::<u32>().unwrap());
+    let was = engine().unwrap();
+    ends(&was, "-KILL");
+    until("it is back", || engine().is_some_and(|it| it != was) && it.nova("status").0 == 0);
+    let second = it.version("0.2.0 dies");
+    let said = it.runs(&second, "start").output().unwrap();
+    assert!(String::from_utf8_lossy(&said.stdout).contains("Nova 0.2 runs."), "it answers first: {said:?}");
+    until("the one before", || it.log().contains("did not last") && it.nova("status").0 == 0);
+    let said = it.well("status");
+    assert!(said.contains("Nova 0.1 runs.") && said.contains("Nova 0.2 did not last here"), "{said}");
+    // A stop is the last word, and nothing of it stays.
+    it.well("stop");
+    assert!(serve(&it).is_empty(), "{:?}", serve(&it));
+    sleep(Duration::from_secs(3));
+    assert_eq!((it.nova("status").0, serve(&it).len()), (3, 0));
+}
+
 /// One that ran for a while is no new one any more. That the power goes three times is not its fault.
 #[test]
 fn a_version_that_lasted_stays_whatever_ends_it_later() {

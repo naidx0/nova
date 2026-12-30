@@ -83,7 +83,7 @@ peak_alloc = "0.3"
 rusqlite = { version = "0.44", features = ["bundled", "uuid"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dev-dependencies]
-# A real agent in a real window, by hand: examples/window.rs. Linux, where the free machines are quickest, has no such windows.
+# A real agent in a real window, by hand: examples/window. Linux, where the free machines are quickest, has no such windows.
 nova-windows = { path = "../nova-windows" }
 
 [target.'cfg(windows)'.dev-dependencies]

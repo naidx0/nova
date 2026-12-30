@@ -58,7 +58,7 @@
 //! A file `agents.json` beside it lists more agents that are not real, as they look now: `[{"name", "label", "version",
 //! "signed_in", "sign_in", "newer", "program", "others", "says_who", "hangs", "talks", "status", "plan", "waits_unseen", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
 //! one, by the names in `Can`, and with `"holds": false` it cannot be told to ask or only to read. Without a version it is not there. One that hangs answers once
-//! the file no longer says so. One that talks says who is signed in and its models only in a talk, and the log says
+//! the file no longer says so, and the log says `hangs` when somebody began to wait for it. One that talks says who is signed in and its models only in a talk, and the log says
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
 //!
 //! With a folder `accounts` beside the log the person can have several sign-ins at each of them. Somebody is signed in to a
@@ -293,6 +293,9 @@ impl Agent for MadeUp {
         Box::pin(async {
             let now = || made_up(&self.file).into_iter().find(|it| it["name"] == *self.name).unwrap_or_default();
             let mut it = now();
+            if it["hangs"] == true {
+                Log(self.works.log.clone()).note("hangs");
+            }
             while it["hangs"] == true {
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 it = now();
