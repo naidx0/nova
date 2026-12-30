@@ -1178,6 +1178,28 @@ fn beside_commit_and_push_a_quiet_button_commits_and_sends_nothing() {
     assert!(!git(&work, &["branch", "-r"]).contains("fix/pay-once"), "nothing went out");
 }
 
+/// Enter in the message while a pick was still on its way committed nothing, but what one only committed after it went out.
+#[test]
+fn enter_while_a_pick_is_on_its_way_sends_nothing_later() {
+    let (mut s, thing, work) = begin(|work| {
+        far(work);
+        git(work, &["switch", "-q", "-c", "fix/pay-once"]);
+    });
+    s.press(".changed");
+    did(&mut s, thing, ALL);
+    s.press(&format!("#changes-message-{thing}"));
+    let file = pane(&s, thing).files()[0].id.clone();
+    super::keep(&mut s.window.nova, thing, &file);
+    assert!(pane(&s, thing).doing.is_some());
+    s.key(Key::Enter, NONE);
+    s.until("the pick", |s| quiet(s, thing));
+    let commits = || git(&work, &["rev-list", "--count", "main..HEAD"]).trim().to_owned();
+    assert_eq!(commits(), "0");
+    presses(&mut s, "only", thing);
+    s.until("the commit", |s| quiet(s, thing) && pane(s, thing).sent.is_none() && commits() == "1");
+    assert!(!git(&work, &["branch", "-r"]).contains("fix/pay-once"), "nothing went out");
+}
+
 /// Nothing goes out that the person did not know of.
 #[test]
 fn after_a_commit_only_that_one_goes_out() {

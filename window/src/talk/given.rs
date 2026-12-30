@@ -85,14 +85,15 @@ fn coming(nova: &Nova, thing: ThingId) -> usize {
     nova.desk.gives(thing).count() + nova.see::<Looks>().0.get(&thing).copied().unwrap_or(0)
 }
 
+/// The other computer that this talk is on, and whether it is there now.
+fn far(nova: &Nova, thing: ThingId) -> Option<(String, bool)> {
+    let it = nova.desk.computer_for(thing).filter(|_| nova.desk.is_far(thing))?;
+    Some((it.name.to_owned(), it.reach != Reach::Away))
+}
+
 /// An agent on another computer would look for them there, so there they go first.
 fn lands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
-    let far = nova
-        .desk
-        .computer_for(thing)
-        .filter(|_| nova.desk.is_far(thing))
-        .map(|it| (it.name.to_owned(), it.reach != Reach::Away));
-    match far {
+    match far(nova, thing) {
         None => {
             let mut files = nova.desk.paper(thing).files.to_vec();
             for path in all.into_iter().map(|it| it.to_string_lossy().into_owned()) {
@@ -128,6 +129,13 @@ pub fn are_there(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
     let coming = coming(nova, thing);
     if lost.is_empty() && coming == 0 {
         return true;
+    }
+    // They cannot go there now, so they stay at the box, with the words.
+    if let Some((name, false)) = far(nova, thing)
+        && !lost.is_empty()
+    {
+        nova.tell(format!("{name} is away"));
+        return false;
     }
     let stay: Vec<_> = files.iter().filter(|it| astray(it).is_none()).cloned().collect();
     nova.my::<Waits>().0 = Some((thing, stay.len() + lost.len() + coming, how));
