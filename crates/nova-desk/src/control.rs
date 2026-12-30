@@ -9,7 +9,10 @@ use nova_model::{
     routines::Came, times::HOUR,
 };
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse, collections::HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 const SHORT: Ms = 10 * 60_000;
 const DAY: Ms = 24 * HOUR;
@@ -119,16 +122,21 @@ impl Desk {
         let mut all = self.all_agents();
         all.retain(|id| self.thing(*id).is_some_and(|it| matches!(it.mark, Mark::Working { .. })));
         all.sort_by_key(|id| (self.since(*id), *id));
-        let from = |id: ThingId| {
+        // Whom each of them began, the last one first.
+        let mut began: HashMap<_, Vec<_>> = all.iter().map(|id| (*id, vec![])).collect();
+        let (mut rows, mut next) = (vec![], vec![]);
+        for id in all.into_iter().rev() {
             #[cfg(test)]
             tests::ASKED.set(tests::ASKED.get() + 1);
-            self.thing(id)?.from.filter(|from| all.contains(from) && *from != id)
-        };
-        let mut rows = vec![];
-        let mut next: Vec<_> = all.iter().rev().filter(|id| from(**id).is_none()).map(|id| (*id, 0)).collect();
+            let from = self.thing(id).and_then(|it| it.from).filter(|from| *from != id);
+            match from.and_then(|from| began.get_mut(&from)) {
+                Some(those) => those.push(id),
+                None => next.push((id, 0)),
+            }
+        }
         while let Some((id, deep)) = next.pop() {
             rows.push((id, deep));
-            next.extend(all.iter().rev().filter(|it| from(**it) == Some(id)).map(|it| (*it, deep + 1)));
+            next.extend(began.remove(&id).into_iter().flatten().map(|it| (it, deep + 1)));
         }
         rows
     }
