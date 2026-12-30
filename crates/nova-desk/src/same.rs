@@ -52,7 +52,7 @@ impl Desk {
     /// The computers of the person that do not know this yet, by name.
     pub fn unheard(&self, it: &Memory) -> Vec<&str> {
         let own = self.hosts.iter().enumerate().filter(|(_, host)| host.id.is_some() && !host.room());
-        own.filter(|(h, _)| !self.has_word(*h, it)).map(|(_, host)| host.name.as_str()).collect()
+        own.filter(|(h, _)| !self.has_word(*h, it)).map(|(_, host)| host.called.as_str()).collect()
     }
 
     /// Something about a sentence, written down on this computer.

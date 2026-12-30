@@ -16,8 +16,8 @@ serde_json.workspace = true
 uuid = { workspace = true, features = ["v5"] }
 
 [dev-dependencies]
-# To count the steps a query takes.
-rusqlite = { version = "0.44", features = ["hooks"] }
+# To count the steps a query takes, and to hear which ones are asked.
+rusqlite = { version = "0.44", features = ["hooks", "trace"] }
 tempfile = "3"
 
 [lints]

@@ -1,5 +1,5 @@
 use crate::{
-    Identity, Invitation, Peer,
+    Identity, Invitation, Invited, Peer,
     access::{ACTIVE, Access, Change, Live},
     dial::{self, parse},
     exchange::{Handle, Verifier, binding, refused},
@@ -109,6 +109,9 @@ impl Device {
 
     pub fn devices(&self) -> io::Result<Vec<Peer>> {
         self.access.peers()
+    }
+    pub fn invited(&self) -> io::Result<(u64, Invited)> {
+        self.access.invited()
     }
     pub fn guests(&self) -> io::Result<Vec<(EndpointId, ThingId)>> {
         self.access.guests()

@@ -11,20 +11,20 @@ mod removal;
 pub use keys::{Identity, KeyStore, Peer, SystemStore};
 
 mod wire;
-pub use iroh::{EndpointId, RelayMode};
+pub use iroh::{EndpointId, RelayMode, RelayUrl};
 pub use wire::ALPN;
 #[cfg(not(target_arch = "wasm32"))]
 mod access;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
-pub use access::{DEVICE_CODE, Invitation, Path, ROOM_CODE};
+pub use access::{DEVICE_CODE, Invitation, Invited, Path, ROOM_CODE};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{Device, Door, Road};
 #[cfg(not(target_arch = "wasm32"))]
 mod control;
 #[cfg(not(target_arch = "wasm32"))]
-pub use control::{Control, host, host_by};
+pub use control::{Control, host, host_by, host_relayed};
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod browser;

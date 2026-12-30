@@ -26,6 +26,7 @@ pub const ALL: &[(&str, fn())] = &[
         "an_extension_opens_its_window_at_the_page_and_pages_beside_it",
         an_extension_opens_its_window_at_the_page_and_pages_beside_it,
     ),
+    ("an_extension_sends_a_tab_somewhere_that_sleeps", an_extension_sends_a_tab_somewhere_that_sleeps),
     ("what_an_extension_keeps_out_stays_out_after_a_file_too", what_an_extension_keeps_out_stays_out_after_a_file_too),
     ("an_extension_is_off_on_the_one_site_where_i_said_so", an_extension_is_off_on_the_one_site_where_i_said_so),
     (KEEPS, what_an_extension_keeps_lasts_until_it_is_removed),
@@ -287,6 +288,43 @@ fn an_extension_opens_its_window_at_the_page_and_pages_beside_it() {
     asks(&w, &view, &format!("chrome.tabs.create({{ url: '{}' }}); ''", w.site.at("/words")));
     w.wait(Duration::from_millis(700));
     assert!(!w.news.borrow().iter().any(|(_, news)| matches!(news, News::Opened { .. })));
+}
+
+/// The engine tells the view of a tab by itself what an extension wants of it, and throws when that sleeps.
+fn an_extension_sends_a_tab_somewhere_that_sleeps() {
+    let data = Data::new();
+    let w = World::with_keyboard(data.path());
+    w.pages.has_memory(crate::world::roomy);
+    no_window_comes_up();
+    let (it, all) = added(data.path());
+    on(&w, &all);
+    let page = w.open_as(Profile::Mine, "/count");
+    let room = seat(&w, page);
+    begins(&w, page, &room);
+    let behind = w.open_as(Profile::Mine, "/words");
+    w.pages.press_extension(page, &it.key);
+    w.until("its window", || !SHOWN.with_borrow(Vec::is_empty));
+    let window = SHOWN.with_borrow(|all| all[0].0.clone());
+    let view = window.contentViewController().and_then(|it| page_in(&it.view())).expect("a page in it");
+    w.until("it is drawn", || asks(&w, &view, "document.body.textContent").contains(" of "));
+    let does = |what: &str| {
+        w.hears(behind, &News::Asleep(true));
+        w.wait(Duration::from_millis(500));
+        w.clear();
+        let ask = format!("chrome.tabs.query({{ active: false }}).then(([tab]) => chrome.tabs.{what}); ''");
+        asks(&w, &view, &ask);
+    };
+    does(&format!("update(tab.id, {{ url: '{}' }})", w.site.at("/icon")));
+    w.hears(behind, &News::Title("icon".into()));
+    does("goBack(tab.id)");
+    w.hears(behind, &News::Title("/words".into()));
+    does("goForward(tab.id)");
+    w.hears(behind, &News::Title("icon".into()));
+    does("reload(tab.id)");
+    w.hears(behind, &News::Loaded { ok: true });
+    does("setZoom(tab.id, 1.5)");
+    w.hears(behind, &News::Zoom(1.5));
+    assert!(!w.heard(behind, |n| *n == News::Asleep(false)), "its size waits until somebody looks");
 }
 
 /// There it writes nothing, and what it keeps out elsewhere comes.

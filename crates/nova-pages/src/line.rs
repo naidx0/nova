@@ -186,6 +186,27 @@ impl Board {
         std::mem::take(&mut self.did).words().map(|words| self.clean(&words))
     }
 
+    pub fn hides(&mut self, words: String) {
+        if !self.secrets.contains(&words) {
+            self.secrets.push(words);
+            // The longest first, so that no rest of one stays.
+            self.secrets.sort_by_key(|it| std::cmp::Reverse(it.len()));
+        }
+    }
+
+    /// Another document stands there. What somebody wrote into the one before can be in its address and its words for as long
+    /// as the page lives, and what they write into this one takes its place in `writes`.
+    pub fn next_document(&mut self) {
+        self.document += 1;
+        std::mem::take(&mut self.writes).into_iter().for_each(|it| self.hides(it));
+    }
+
+    /// Whether this address may hold something that was written on the page and that its scripts are still saying: the engine
+    /// tells both on ways of their own. `form` is what they said of a form to sign in, and nothing yet is no reason to trust it.
+    pub fn may_hold_more(&self, address: &str, form: Option<u8>) -> bool {
+        address.contains(['?', '#']) && (form != Some(0) || !self.writes.is_empty())
+    }
+
     /// Takes every known secret out of a text.
     pub fn clean(&self, text: &str) -> String {
         let mut text = text.to_owned();
@@ -373,6 +394,30 @@ pub fn asks(board: &Board) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The letters of a password come from the page, its address from the engine, and either can be first.
+    #[test]
+    fn an_address_that_may_hold_more_is_told_behind_the_page() {
+        let mut board = Board::default();
+        let next = "https://careless.example/in?p=tiger-4711";
+        for form in [None, Some(1), Some(2), Some(3), Some(4)] {
+            assert!(board.may_hold_more(next, form), "{form:?}");
+            assert!(!board.may_hold_more("https://careless.example/in", form), "{form:?}");
+        }
+        assert!(!board.may_hold_more(next, Some(0)), "the page said that there is none");
+        // Written where the page saw no form, as in the shadow of an element.
+        board.writes = vec!["tiger-4711".into()];
+        assert!(board.may_hold_more(next, Some(0)));
+    }
+
+    #[test]
+    fn what_was_written_stays_hidden_when_the_next_page_is_written_into() {
+        let mut board = Board { writes: vec!["tiger-4711".into()], ..Board::default() };
+        board.next_document();
+        board.writes = vec!["l".into()];
+        assert_eq!(board.clean("https://careless.example/in?p=tiger-4711"), "https://careless.example/in?p=(hidden)");
+        assert_eq!(board.document, 1);
+    }
 
     /// A quick agent asked the frames of the page before, and its step hung until its time was up.
     #[test]

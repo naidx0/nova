@@ -247,6 +247,9 @@ impl Host {
     pub fn made(&self, w: &mut Write, me: &Me, what: &str) -> Result<Option<Piece>> {
         // Whoever is in a room gets nothing from elsewhere.
         let Some(it) = w.piece(what)?.filter(|it| !me.room || it.thing == me.thing.id) else { return Ok(None) };
+        if !self.may_see(w, me, it.thing)? {
+            return Ok(None);
+        }
         did(w, me, What::Read, None, &it.name)?;
         sees(w, me.thing.id, &it)?;
         Ok(Some(it))

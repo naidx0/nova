@@ -90,6 +90,12 @@ fn watch(peer: &Connection, broke: &Arc<dial::Broke>) -> dial::Watch {
     dial::watch(peer, move |_| broke.now())
 }
 
+/// Whether the line is what failed, and not what was asked for. The page tries that again by itself.
+pub(crate) fn is_cut(why: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    matches!(why.kind(), TimedOut | ConnectionReset | ConnectionAborted | NotConnected | BrokenPipe | UnexpectedEof)
+}
+
 impl Browser {
     /// Open a single writer over the browser's protected store. A failed read is never a fresh profile.
     pub async fn open(
@@ -313,6 +319,43 @@ mod tests {
         denied.endpoint().await.expect("endpoint").close().await;
         assert!(Browser::open(route(), RelayMode::Disabled, Some(&pending), None, save).await.is_err());
         assert!(saved.borrow().is_none() && host.devices().expect("list").is_empty());
+        host.close().await;
+    }
+
+    /// A phone tries a cut line again by itself, and what is wrong with the code or with its own store is not that.
+    #[tokio::test]
+    async fn only_a_cut_line_is_one_to_try_again() {
+        let book = MemoryLookup::new();
+        let route = || {
+            Endpoint::builder(presets::Minimal)
+                .clear_ip_transports()
+                .bind_addr("127.0.0.1:0")
+                .expect("private socket")
+                .address_lookup(book.clone())
+        };
+        let host = Identity::open(Arc::new(Temporary::default()))
+            .expect("test key")
+            .bind(route(), RelayMode::Disabled)
+            .await
+            .expect("test host");
+        let _door = host.door();
+        book.set_endpoint_info(EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]));
+        let offer = host.invite().await.expect("temporary offer");
+        let why = async |digits: &str, store: &dyn Fn() -> io::Result<()>| {
+            let input = Some((offer.link(), digits));
+            Browser::open(route(), RelayMode::Disabled, None, input, async |_: &[u8]| store())
+                .await
+                .err()
+                .expect("no road")
+        };
+        let full = why(offer.digits(), &|| Err(io::Error::other("no room"))).await;
+        assert!(!is_cut(&full), "its own store: {full:?}");
+        let wrong = if offer.digits() == "123456" { "654321" } else { "123456" };
+        let refused = why(wrong, &|| Ok(())).await;
+        assert!(!is_cut(&refused), "digits of another: {refused:?}");
+        for kind in [io::ErrorKind::TimedOut, io::ErrorKind::ConnectionReset, io::ErrorKind::ConnectionAborted] {
+            assert!(is_cut(&kind.into()), "{kind}");
+        }
         host.close().await;
     }
 }

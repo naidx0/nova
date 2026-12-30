@@ -1,7 +1,7 @@
 #!/bin/bash
 # Whether a window that nobody sees keeps its hands off the keyboard: a small program begins as Nova does, first without
-# unseen.m's own way (it has to take the front, or this proves nothing), then with it. For a machine where nobody sits
-# (private/tools/free.py <commit> mac26:run:window/tests/front.sh), never for a person's Mac.
+# unseen.m's own way (it has to take the front, or this proves nothing), then with it. For a Mac of GitHub, where nobody
+# sits, never for a person's Mac.
 set -e
 [ -n "$GITHUB_ACTIONS" ] || { echo "only where nobody sits"; exit 2; }
 cd "$(dirname "$0")"
