@@ -3086,6 +3086,36 @@ mod tests {
     }
 
     #[test]
+    fn a_thought_goes_over_those_that_were_put_to_work_to_the_work_that_goes_on() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let words = |rev, text: &str| item(2, rev, Some(1), Body::Words { text: text.into(), done: true });
+        let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
+        chat.take(vec![item(1, 1, Some(1), thought), words(1, "Both of you.")]);
+        let more =
+            [put_to_work(3), put_to_work(4), call(Tool::Read, CallState::Done), call(Tool::Run, CallState::Failed)];
+        chat.take((3..).zip(more).map(|(n, body)| item(n, 1, Some(1), body)).collect());
+        chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest).expect("the line of the work"));
+        stands_once(&mut chat, vec![words(2, "Both of you, please.")]);
+    }
+
+    #[test]
+    fn steps_before_one_more_picture_are_one_piece_with_the_work_behind_it() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let look = |n| {
+            let mut body = put_to_work(n);
+            if let Body::Did(did) = &mut body {
+                (did.what, did.said, did.picture) = (What::Looked, None, Some("a.png".into()));
+            }
+            item(n, 1, Some(1), body)
+        };
+        let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Failed));
+        let thought = |n| item(n, 1, Some(1), Body::Thought { text: format!("Thought {n}"), took: Some(900) });
+        chat.take(vec![look(1), step(2, Tool::Run), step(3, Tool::Write), look(4)]);
+        chat.unfold(chat.slots.iter().map(|s| s.id).find(|id| id.part == Part::Rest).expect("the line of the steps"));
+        stands_once(&mut chat, vec![thought(5), item(6, 1, Some(1), put_to_work(6)), thought(7)]);
+    }
+
+    #[test]
     fn a_command_that_ends_late_stays_in_the_line_of_its_steps() {
         let mut chat = Chat::new(ThingId(id(0)), false);
         let runs = |rev, state| item(4, rev, Some(1), call(Tool::Run, state));
