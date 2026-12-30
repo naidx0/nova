@@ -61,6 +61,7 @@ impl Flow {
         let clock = clock - self.stood;
         let mut now = vec![];
         for down in all {
+            println!("PROBE takes {clock} {}", format!("{down:?}").chars().take(160).collect::<String>());
             match down {
                 Down::Grow { thing, item, at, text } => self.wait(road, thing, (item, at, text), clock, &mut now),
                 Down::Welcome { .. } | Down::Bye { .. } | Down::Rows { anew: true, .. } => {
@@ -175,6 +176,7 @@ impl Flow {
         }
         self.stood += (clock - self.stood - self.left - CATCHES).max(0.0);
         let clock = clock - self.stood;
+        println!("PROBE step {clock} stood {} waits {:?}", self.stood, self.lines.iter().map(|it| (it.all.len(), it.speed)).collect::<Vec<_>>());
         // A late picture catches up with what it missed.
         let since = clock - self.left;
         self.left = clock;
