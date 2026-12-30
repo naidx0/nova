@@ -1,0 +1,172 @@
+"""Where the memory of Nova on Windows lies: the window, its engine, and what WebView2 runs for the pages, each by itself.
+
+    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] --parts [--rounds 3]
+
+Each program goes the same way, by turns, each time with a folder and a profile of its own: a start, five pages of this test, the five
+asleep, the five closed. In MB, 1 MB is 1,000,000 bytes:
+
+    own        what no other program shares and lies in RAM now (`uss`). Only this goes into a sum
+    reserved   what the program asked for, also what does not lie in RAM (`private`)
+
+Whose a process is goes by who started it and never by its name alone: other programs have WebView2 as well. What was once seen as
+ours is looked at until the end, so also one whose parent is gone.
+
+Nova is asked nothing about its pages. Each page of this test tells its server twice a second that it runs. One that says so is live. One
+that says nothing any more while its tab is there sleeps, or was let go, and which of the two its own program tells: that is there or not.
+No address and no title is printed.
+"""
+import collections, http.server, statistics, threading, time
+
+import psutil
+
+from hidden import Control
+
+MANY = 5
+# Twice a second, and once a second out of sight. So long nothing is a page that stands still.
+SILENT = 5
+# Each has a site of its own, so also a program of its own, and something to hold: 20 MB, and words to lay out.
+PAGE = """<!doctype html><meta charset=utf-8><title>Made up</title><body><script>
+const holds = Array.from({length: 20}, (_, n) => new Uint8Array(1e6).fill(n + 1));
+document.body.innerHTML = Array.from({length: 1500}, (_, n) => `<p>Line ${n} of a page that somebody made up for this.</p>`).join('');
+setInterval(() => fetch('/beat/%s').catch(() => {}), 500)</script>"""
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    beats = {}
+
+    def do_GET(self):
+        what, _, name = self.path.strip("/").partition("/")
+        if what == "beat": Site.beats[name] = time.time()
+        said = (PAGE % name if what == "page" else "").encode()
+        self.send_response(200 if what in ("page", "beat") else 404)
+        self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(said))); self.end_headers()
+        self.wfile.write(said)
+
+    def log_message(self, *_): pass
+
+
+class Part:
+    """All that this Nova runs. `seen`: every process that was ever its own, by number and birth, for Windows gives a number again."""
+    def __init__(self, win, data):
+        self.window, self.data, self.seen = psutil.Process(win.pid), str(data), {}
+
+    def looks(self):
+        for it in psutil.process_iter():
+            try:
+                # The engine lives on when a window closes, so it need not be a child of this one.
+                if it.pid != self.window.pid and "host" in it.cmdline()[1:2] and self.data in " ".join(it.cmdline()): self.keeps(it, "engine")
+            except psutil.Error: pass
+        # Also the children of one whose parent has ended.
+        for root in [self.window, *(it for it, _ in list(self.seen.values()))]:
+            try:
+                for it in root.children(recursive=True): self.keeps(it)
+            except psutil.Error: pass
+
+    def keeps(self, it, what=None):
+        try:
+            key = (it.pid, it.create_time())
+            if key in self.seen: return
+            if not what:
+                words = it.cmdline()
+                kind = next((word[7:] for word in words if word.startswith("--type=")), "browser")
+                if kind == "renderer" and "--extension-process" in words: kind = "extension"
+                what = kind if it.name().lower() == "msedgewebview2.exe" else "other"
+            self.seen[key] = (it, what)
+        except psutil.Error: pass
+
+    def holds(self):
+        """By part: how many processes, own and reserved. And what could not be read."""
+        self.looks()
+        rows, lacks = {it: [0, 0.0, 0.0] for it in ("window", "engine", "webview", "other")}, []
+        kinds, self.pages = collections.Counter(), []
+        for it, what in [(self.window, "window"), *self.seen.values()]:
+            try:
+                if not it.is_running(): continue
+                is_ = it.memory_full_info()
+            except psutil.NoSuchProcess: continue
+            except psutil.Error as why: lacks.append(f"{what}: {type(why).__name__}"); continue
+            part = what if what in rows else "webview"
+            if part == "webview": kinds[what] += 1
+            if what == "renderer": self.pages.append(is_.private / 1e6)
+            row = rows[part]
+            row[0] += 1; row[1] += is_.uss / 1e6; row[2] += is_.private / 1e6
+        return rows, kinds, lacks
+
+
+def beats(names):
+    now = time.time()
+    return sum(now - Site.beats.get(it, 0) < SILENT for it in names)
+
+
+def once(program, turn, port):
+    kind = f"parts-{turn}"
+    win = program.start(kind)
+    from starts import ends
+    try:
+        # Whoever has the folder has the engine, too.
+        line, all_, names = Control(win.port), Part(win, win.at / "data"), [f"{program.name}-{turn}-{n}" for n in range(MANY)]
+        rows = {}
+        def does(*words, rest=0.3):
+            for it in words:
+                if not (said := line(it)).get("ok"): raise SystemExit(f"{it.split()[0]}: it was not done, {str(said.get('error'))[:200]}")
+                time.sleep(rest)
+        def says(moment, tabs):
+            held, kinds, lacks = all_.holds()
+            live = beats(names)
+            # The engine keeps a program ready in which nothing is yet. One with a page of this test holds its 20 MB, awake or not.
+            gone = max(0, tabs - sum(it > 20 for it in all_.pages))
+            rows[moment] = {"held": held, "kinds": dict(kinds), "live": live, "asleep": max(0, tabs - live - gone), "let go": gone, "tabs": tabs, "lacks": lacks}
+            print(f"PARTS {program.name:6} run {turn + 1}, {moment:24} " + ", ".join(f"{part} {n}: {own:.1f} own {asked:.1f} reserved" for part, (n, own, asked) in held.items())
+                  + f"; of WebView2 {dict(kinds)}; {tabs} tabs with pages: {live} live, {rows[moment]['asleep']} asleep, {rows[moment]['let go']} let go; programs of pages, reserved {[round(it) for it in sorted(all_.pages)]}" + "".join(f"; NOT READ {it}" for it in lacks), flush=True)
+        time.sleep(3)
+        says("after the start", 0)
+        time.sleep(60)
+        says("a minute later", 0)
+        for n, name in enumerate(names):
+            does('click "#new-tab"', 'click "#new-page"', f'type "http://made-up-{n}.localhost:{port}/page/{name}"', "key Enter", rest=0.15)
+            end = time.time() + 40
+            while name not in Site.beats:
+                if time.time() > end: raise SystemExit(f"page {n + 1} never came")
+                time.sleep(0.05)
+        time.sleep(2)
+        says("five pages open", MANY)
+        # A new tab in front, so none of the five is in sight. They sleep after 15 seconds.
+        does('click "#new-tab"')
+        end = time.time() + 90
+        while beats(names) and time.time() < end: time.sleep(0.5)
+        time.sleep(15)
+        says("the five asleep", MANY)
+        if rows["the five asleep"]["live"]: print(f"NOT MEASURED {program.name} run {turn + 1}: {rows['the five asleep']['live']} never slept within 90 s")
+        tabs = lambda: [it for it in line("tree .tab").get("nodes") or [] if "made-up-" in str(it) or "Made up" in str(it)]
+        had = len(tabs())
+        if had != MANY: raise SystemExit(f"{had} tabs with pages where there are {MANY}")
+        while left := tabs():
+            does(f'click "#{left[-1]["id"]} .cross"')
+            if len(tabs()) >= len(left): raise SystemExit("a tab did not close")
+        says("closed", 0)
+        time.sleep(60)
+        says("closed, a minute later", 0)
+        return rows
+    finally: ends(win.at)
+
+
+def main(programs, rounds):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    got = {it.name: [] for it in programs}
+    for turn in range(rounds):
+        for it in programs if turn % 2 else programs[::-1]:
+            got[it.name].append(once(it, turn, server.server_port))
+    middle = lambda them: f"{statistics.median(them):.1f} ({', '.join(f'{it:.1f}' for it in them)})"
+    for name, runs in got.items():
+        print(f"\n== {name}: the middle, and each run")
+        print("| Moment | Window, own | reserved | Engine, own | reserved | WebView2, processes | own | reserved | All, own | Pages live, asleep, let go |\n|---|" + "---|" * 9)
+        for moment in runs[0]:
+            at = [run[moment] for run in runs]
+            of = lambda part, n: middle([it["held"][part][n] for it in at])
+            print(f"| {moment} | {of('window', 1)} | {of('window', 2)} | {of('engine', 1)} | {of('engine', 2)} | " + "/".join(str(it["held"]["webview"][0]) for it in at)
+                  + f" | {of('webview', 1)} | {of('webview', 2)} | {middle([sum(row[1] for row in it['held'].values()) for it in at])} | " + " / ".join(f"{it['live']}, {it['asleep']}, {it['let go']}" for it in at) + " |")
+        other = {moment: [run[moment]["held"]["other"][0] for run in runs] for moment in runs[0]}
+        if any(map(any, other.values())): print("Other programs that Nova started, in the sum:", other)
+    print("\nNOT MEASURED: a page of an agent, one of an extension and one within an answer, for none was opened. What WebView2 holds on a real graphics card.")
