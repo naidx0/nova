@@ -82,7 +82,10 @@ pub fn named(doc: &Document, node: NodeId) -> String {
     doc.attr(node, "data-is").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
 }
 
+/// It goes through all that stands in there, as `press::drawn_in` does.
 pub fn within(doc: &Document, node: NodeId, what: &str) -> Vec<NodeId> {
+    #[cfg(test)]
+    crate::press::LOOKED.set(crate::press::LOOKED.get() + 1);
     doc.query_all_in(node, what).unwrap_or_default()
 }
 

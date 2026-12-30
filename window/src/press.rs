@@ -1,6 +1,7 @@
 //! The one way back. A view never changes anything: it hands over what a press means, and that is done with the whole of
 //! Nova in hand before the next key or press is heard, so that nobody can type faster than the window follows.
 
+use std::marker::PhantomData;
 use std::panic::Location;
 use std::rc::Rc;
 
@@ -222,14 +223,27 @@ pub fn drawn(doc: &Document, what: &str) -> Option<NodeId> {
 
 /// It goes through all that is drawn, so nothing asks this in every picture.
 pub fn drawn_in(doc: &Document, at: NodeId, what: &str) -> Option<NodeId> {
-    all_in(doc, at, what).first().copied()
-}
-
-/// The same, all of them.
-pub fn all_in(doc: &Document, at: NodeId, what: &str) -> Vec<NodeId> {
     #[cfg(test)]
     LOOKED.set(LOOKED.get() + 1);
-    doc.query_all_in(at, what).unwrap_or_default()
+    doc.query_all_in(at, what).ok()?.first().copied()
+}
+
+/// At the root: all of one kind that were drawn, in the order they came. An answer gets long, and most have none of them.
+struct Made<Kind>(Vec<NodeId>, PhantomData<Kind>);
+
+/// This is one of them from now on, for as long as it is there.
+pub fn made<Kind: 'static>(doc: &mut Document, node: NodeId) {
+    let root = doc.root();
+    let mut all = doc.take_state::<Made<Kind>>(root).map(|it| it.0).unwrap_or_default();
+    all.retain(|it| *it != node && doc.contains(*it));
+    all.push(node);
+    doc.set_state(root, Made::<Kind>(all, PhantomData));
+}
+
+/// Those of them that stand in there. It goes through none of what else does.
+pub fn made_in<Kind: 'static>(doc: &Document, at: NodeId) -> Vec<NodeId> {
+    let all = doc.state::<Made<Kind>>(doc.root()).map_or(&[][..], |it| &it.0);
+    all.iter().copied().filter(|it| doc.contains(*it) && doc.ancestors(*it).any(|up| up == at)).collect()
 }
 
 #[cfg(test)]
