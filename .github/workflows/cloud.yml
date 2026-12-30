@@ -27,7 +27,7 @@ jobs:
         run: |
           mkdir -p ~/.cargo/bin
           case "$RUNNER_OS" in macOS) f=mac;; Windows) f=windows-tar;; *) f=linux;; esac
-          curl -LsSf https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
+          curl -LsSf --retry 5 --retry-all-errors https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
           cd ${{ matrix.at }} && rustc -V && cargo nextest --version
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
