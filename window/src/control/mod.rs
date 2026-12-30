@@ -1415,7 +1415,7 @@ impl Area for Control {
                 if small { <div>{|doc: &mut Document, at| beside::head(doc, at, nova, page)}</div> } else { <div class="rail-side">{|doc: &mut Document, at| ways::draw(doc, at, nova, page)}</div> }
                 <div class="inbox-page">
                 if page.mail { <div class="inbox-all">{|doc: &mut Document, at| table::draw(doc, at, nova, page)}</div> } else {
-                    <div class="inbox-all centre-scroll scrolls soft-end" role="tabpanel" aria-label="Inbox">
+                    <div class="inbox-all centre-scroll scrolls soft-end" class:has-library={page.shows_library()} role="tabpanel" aria-label="Inbox">
                         <div class="centre-in">
                             if page.only == Some(Only::Memory) { <div>{|doc: &mut Document, at| itself::about(doc, at, nova, page)}</div> } else { <div>{|doc: &mut Document, at| library::draw(doc, at, nova, page)}</div> }
                         </div>

@@ -435,9 +435,9 @@
 .library-bar .centre-new { padding: 0; }
 .library-bar .centre-entry { height: 32px; }
 /* The line stays as it is where the page begins to fade: what goes under it is gone there. */
-.inbox-all:has(.library-top) { animation: none; mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+.inbox-all.has-library { animation: none; mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
 /* A card that the keys go to is not under the line. */
-.inbox-all:has(.library-top) { scroll-padding-top: 68px; }
+.inbox-all.has-library { scroll-padding-top: 68px; }
 @container pane (max-width: 560px) {
   .library-bar .library-ways { display: none; }
   .library-folded { display: block; }

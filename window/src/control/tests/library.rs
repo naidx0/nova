@@ -108,7 +108,7 @@ fn pictures_of_all_types() {
     );
     let svg = |inside: &str| format!("<svg xmlns='http://www.w3.org/2000/svg' width='800' height='600'>{inside}</svg>");
     let report = "# What sold in autumn\n\nGreen tea still sells best: **214 cups** a day, and on Sundays twice that. Black tea went up by a third since the cold days began.\n\n- Mint went out of season\n- Oolong is new, and people ask for it\n- Cake sells with every third cup\n\n## Next month\n\nMore green, less mint, and one more cake on Saturdays.\n";
-    let letter = "# To the supplier\n\nDear Anna,\n\nthe last boxes came on Tuesday and all of them were whole. For December we need twice as much green tea, and none of the mint.\n\nCould you send them in two parts? The room behind the shop is small, and before Christmas it is full of cups.\n";
+    let letter = "# To the supplier\n\nGood morning,\n\nthe last boxes came on Tuesday and all of them were whole. For December we need twice as much green tea, and none of the mint.\n\nCould you send them in two parts? The room behind the shop is small, and before Christmas it is full of cups.\n";
     let steps = "# How we open\n\n1. Light and music\n2. Water on, both kettles\n3. Count the till\n4. Cakes out of the cold\n5. Look into the letters\n6. Turn the sign at nine\n7. Write down what is missing\n";
     let code = "from datetime import date\n\n\ndef low(stock, least=12):\n    \"\"\"What to order today.\"\"\"\n    return [tea for tea, left in stock.items()\n            if left < least]\n\n\ndef order(stock):\n    for tea in low(stock):\n        print(date.today(), tea)\n";
     let web = "const till = document.querySelector('#till');\n\nexport function adds(cup) {\n  const row = document.createElement('li');\n  row.textContent = `${cup.name}  ${cup.price}`;\n  till.append(row);\n  return row;\n}\n";
@@ -233,7 +233,10 @@ say There."#);
             s.still(&format!("{name}{more}"));
         }
     };
-    shoots(&mut s, "");
+    for look in ["black", "night"] {
+        assert!(s.window.nova.act(|d| d.set("frame", look)));
+        shoots(&mut s, &format!("-all-{look}"));
+    }
     // As on a Mac: there the glass is the clear one.
     let root = s.window.ui.root();
     s.window.ui.toggle_class(root, "clear", true);

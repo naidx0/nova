@@ -40,7 +40,7 @@ const AWAY: usize = 12;
 /// So many rows that went out of sight wait to become the next that come: as many as are made ready in one direction.
 const SPARE: usize = 6;
 /// What is in a card, a table or a page of words, takes longer than the card. So many come with one picture.
-const FILLS: usize = 4;
+const FILLS: usize = 3;
 
 #[derive(Default)]
 pub struct Library {
@@ -387,7 +387,8 @@ fn lays(doc: &mut Document, list: NodeId, page: &Library, seen: &Rc<Seen>) -> bo
         (hash.finish(), wide.to_bits().into())
     });
     doc.sync_items(list, ItemSelection::Widget, keys, |_, _| high);
-    doc.set_item_overscan(list, 2);
+    // With more of them ready they come many at once and seldom, and that one picture takes long.
+    doc.set_item_overscan(list, 1);
     doc.pin_item(list, at.map(|at| at / across));
     page.laid.replace(Some(Laid { list, seen: seen.clone(), wide, across }));
     true
@@ -442,10 +443,10 @@ fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, again: bo
     band.place(doc, &all);
     fills(doc, list, nova, page, if first_time { usize::MAX } else { FILLS });
     // All of them are one stop for Tab: the one that the keys are at, or the first in sight.
-    let cards = doc.query_all_in(list, ".piece-one").unwrap_or_default();
-    let here = page.at.and_then(|at| cards.iter().position(|it| piece_of(doc, *it) == Some(at))).unwrap_or(0);
-    for all in [cards, doc.query_all_in(list, ".piece-more").unwrap_or_default()] {
-        all.into_iter().enumerate().for_each(|(n, it)| doc.set_attr(it, "tabindex", stop(n == here)));
+    let cards = cards(doc, list);
+    let here = page.at.and_then(|at| cards.iter().position(|it| piece_of(doc, it[0]) == Some(at))).unwrap_or(0);
+    for (n, card) in cards.into_iter().enumerate() {
+        card.into_iter().for_each(|it| doc.set_attr(it, "tabindex", stop(n == here)));
     }
     if first < rows && first.abs_diff(page.swept.get()) >= AWAY {
         page.swept.set(first);
@@ -453,6 +454,17 @@ fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Library, again: bo
         let near: HashSet<_> = seen.all.iter().take(near.end).skip(near.start).map(|(_, it)| room_of(it)).collect();
         soon(doc, move |n| shown::lets_go(n, |id| id.starts_with(ROOM) && !near.contains(id)));
     }
+}
+
+/// Of each card what opens it and what stands on it, by the way they are built: to search for them goes through all that is
+/// in the cards.
+fn cards(doc: &Document, list: NodeId) -> Vec<[NodeId; 2]> {
+    let mut all = vec![list];
+    // The row, what it holds, the place of a card, the card.
+    for _ in 0..4 {
+        all = all.into_iter().flat_map(|it| doc.children(it).to_vec()).collect();
+    }
+    all.into_iter().filter_map(|it| doc.children(it).first_chunk().copied()).collect()
 }
 
 /// So many of the cards that have only their sign get what is in them, those in sight first. The others come with the next
@@ -761,9 +773,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, waits:
     let url = if let Made::File(url) = &it.is { Some(url.as_str()) } else { None };
     let path = url.and_then(files::file_path);
     let sign = match &it.is {
-        Made::File(url) => {
-            shown::icon(&Kind::Page { url: url.clone(), profile: Profile::Mine }).unwrap_or(Icon::FileText)
-        }
+        Made::File(_) => path.as_deref().map_or(Icon::FileText, shown::icon_of),
         Made::Shown { shape: Shape::Table | Shape::Cards, .. } => Icon::Table,
         Made::Shown { .. } => Icon::Usage,
     };
