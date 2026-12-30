@@ -1,8 +1,8 @@
 //! One reader for what an agent puts into its answer: what is a part of a line, what is a guess, in every language, and in
-//! every moment while it still comes.
+//! every moment while it still comes. And for what the person gives back.
 #![allow(clippy::unwrap_used)]
 
-use nova_model::parts::{Field, Form, Line, One, Question, cells, several, star};
+use nova_model::parts::{Back, Field, Form, How, Line, One, Question, cells, several, star};
 
 const FIVE: &str = "title Before I begin
 Which boxes? | *Small (€18), *Family (€32), Office (€58) | Nine of ten orders were for these two
@@ -361,4 +361,132 @@ fn what_is_too_much_stands_as_words_under_the_first_forty() {
     assert!(
         matches!(&it.lines[40], Line::Says(it) if it.starts_with("Question 41?") && it.ends_with("Question 5000? | a, b"))
     );
+}
+
+fn given(all: &[&[&str]]) -> Vec<Vec<String>> {
+    all.iter().map(|it| it.iter().map(|it| (*it).to_owned()).collect()).collect()
+}
+
+/// Facts, and no sentence that one has to understand again: what was asked, what the person said, and how it came to that.
+#[test]
+fn what_goes_back_says_each_answer_and_how_it_came_to_that() {
+    let it = form(FIVE);
+    let back = it.back(&given(&[&["Small", "Family"], &["2027-03-18"], &["120"], &["Both"], &[]]));
+    let says = "Before I begin
+Which boxes? | Small, Family | as you guessed
+Order until | 2027-03-18 | changed
+How many at most? | 120 | as you guessed
+How do they get them? | Both | as you guessed
+A picture for the top | | left open";
+    assert_eq!(back.says(), says);
+    assert_eq!(Back::read(says), Some(back), "and it is read again");
+    // Nothing was guessed there, so nothing was changed. What was guessed and is left out is open.
+    let back = it.back(&given(&[&[], &["2027-03-20"], &["45"], &["Pick up"], &["flyer.png"]]));
+    let how: Vec<_> = back.lines.iter().map(|it| it.how).collect();
+    assert_eq!(how, [How::Open, How::Guessed, How::Changed, How::Changed, How::Given]);
+    assert!(back.says().ends_with("\nA picture for the top | flyer.png | answered"), "{}", back.says());
+    // One without a head begins with what it asks. And the agent hears that Nova has no field for a secret.
+    assert_eq!(form("Until | a day").back(&[]).says(), "Until | | left open");
+    let back = form("The API key of the shop | words").back(&given(&[&["abc"]]));
+    assert_eq!(back.says(), "The API key of the shop | | Nova has no field for this");
+}
+
+/// Commas, bars and lines of one's own, in any language.
+#[test]
+fn what_went_back_is_read_again_as_it_was() {
+    let it = form("title Der Anfang\nWo? | any of Paris, France; *Lyon, France; Nice\nWas noch? | words\nWeg \\| Pfad | *C:\\new");
+    let own = "Zuerst das, dann | das.\n\n  Und eingerückt; ja\n| nein |";
+    let back = it.back(&given(&[&["Paris, France", "Nice"], &[own], &[r"C:\|new\"]]));
+    assert_eq!(back.lines[0].is, "Paris, France; Nice");
+    let read = Back::read(&back.says()).unwrap_or_else(|| panic!("{}", back.says()));
+    assert_eq!(read, back);
+    assert_eq!(read.lines[1].is, own);
+    assert_eq!(read.lines[2].asks, "Weg | Pfad");
+    let all = questions("Wo? | any of Paris, France; *Lyon, France; Nice\nWer? | *Ada, Bo");
+    assert_eq!(all[0].given("Paris, France; Nice"), ["Paris, France", "Nice"]);
+    assert_eq!(all[0].given("Nice"), ["Nice"]);
+    assert_eq!(all[0].given("Paris, Texas"), ["Paris, Texas"], "that is none of them, so it is the person's own words");
+    assert_eq!(all[1].given(""), Vec::<String>::new());
+    // One is the beginning of another one, and one has all the others in it.
+    let all = questions("Which? | any of Small; Small, blue; Blue; Small, blue; Blue; Small");
+    assert_eq!(all[0].given("Small, blue; Blue"), ["Small, blue", "Blue"]);
+    let mut it = form(FIVE);
+    it.title = String::new();
+    let back = it.back(&given(&[&["Office"]]));
+    assert_eq!(Back::read(&back.says()), Some(back));
+}
+
+/// The card is put away: the agent hears so, and goes on.
+#[test]
+fn not_now_is_an_answer_too() {
+    let it = form(FIVE);
+    let back = it.not_now();
+    assert_eq!(back.says(), "Before I begin\nNot now. Go on with what you guessed, where you can.");
+    assert_eq!(Back::read(&back.says()), Some(back.clone()));
+    assert!(it.hears(&back) && !form("title Something else\nWhich boxes? | *Small, Family").hears(&back));
+    let bare = form("Which boxes? | *Small, Family");
+    assert_eq!(Back::read(&bare.not_now().says()), Some(bare.not_now()));
+}
+
+/// Only what answers this card fills it in, also in a room, where it calls the agent first.
+#[test]
+fn a_card_knows_its_own_answer() {
+    let it = form(FIVE);
+    let back = it.back(&given(&[&["Office"]]));
+    assert!(it.hears(&back));
+    assert_eq!(Back::read(&format!("@agent {}", back.says())), Some(back.clone()));
+    let mut other = it.clone();
+    other.title = "Once more".into();
+    assert!(!other.hears(&back), "another head");
+    let mut other = it.clone();
+    other.lines.swap(0, 1);
+    assert!(!other.hears(&back), "another order");
+    other.lines.pop();
+    assert!(!other.hears(&back), "one less");
+    // What people write is none, also with bars in it.
+    for words in [
+        "Only the small ones, please.",
+        "Before I begin",
+        "",
+        "Till | Post",
+        "Small | Family | Office",
+        "| a | b |\n|---|---|\n| c | changed |",
+        "Which boxes? | Small | changed\nand one more thing",
+        "Not now. I am in a hurry.",
+        "a | b | changed | c",
+    ] {
+        assert_eq!(Back::read(words), None, "{words}");
+    }
+}
+
+/// Whatever an agent asks and whatever a person writes: what comes back is what was given, and the card knows it.
+#[test]
+fn nothing_that_was_given_changes_on_its_way() {
+    const OWN: [&str; 6] = ["Ja, | gern", "a\\", "\\| | \\", "eins\n\n  zwei\n|", "changed", "| | left open"];
+    let mut read = 0;
+    for (n, text) in ODD.map(String::from).into_iter().chain(odd()).enumerate() {
+        let Some(it) = Form::read(&text, true) else { continue };
+        let each = |(at, question): (usize, &Question)| match (&question.field, (n + at) % 4) {
+            (_, 0) => vec![],
+            (_, 1) => question.field.guess(),
+            (Field::List { all, .. }, 2) => all.iter().step_by(2).map(|it| it.name.clone()).collect(),
+            _ => vec![OWN[(n + at) % OWN.len()].to_owned()],
+        };
+        let all: Vec<_> = it.questions().enumerate().map(each).collect();
+        let back = it.back(&all);
+        let again = Back::read(&back.says()).unwrap_or_else(|| panic!("{:?} of {text:?}", back.says()));
+        assert_eq!(again, back, "{:?} of {text:?}", back.says());
+        assert!(it.hears(&again), "{text:?}");
+        assert!(it.hears(&Back::read(&it.not_now().says()).unwrap()), "{text:?}");
+        for ((question, line), was) in it.questions().zip(&again.lines).zip(&all) {
+            let open = question.field == Field::Never || was.concat().is_empty();
+            assert_eq!(matches!(line.how, How::Open | How::Never), open, "{line:?} of {text:?}");
+            // Two of the same name are one answer.
+            if !open && was.iter().collect::<std::collections::BTreeSet<_>>().len() == was.len() {
+                assert_eq!(question.given(&line.is).concat(), was.concat(), "{line:?} of {text:?}");
+            }
+        }
+        read += 1;
+    }
+    assert!(read > 3_000, "{read}");
 }

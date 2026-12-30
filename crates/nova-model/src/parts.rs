@@ -271,6 +271,63 @@ impl Number {
     }
 }
 
+/// What the person gave to a card of questions, as its agent reads it and as it is read again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Back {
+    pub title: String,
+    /// They put the card away, and nothing was answered.
+    pub not_now: bool,
+    pub lines: Vec<Told>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Told {
+    pub asks: String,
+    pub is: String,
+    pub how: How,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    Guessed,
+    Changed,
+    /// Nothing was guessed there.
+    Given,
+    Open,
+    /// It wanted a password, a card or a key.
+    Never,
+}
+
+impl Form {
+    pub fn back(&self, _given: &[Vec<String>]) -> Back {
+        Back::default()
+    }
+
+    pub fn not_now(&self) -> Back {
+        Back::default()
+    }
+
+    pub fn hears(&self, _back: &Back) -> bool {
+        false
+    }
+}
+
+impl Question {
+    pub fn given(&self, _is: &str) -> Vec<String> {
+        vec![]
+    }
+}
+
+impl Back {
+    pub fn says(&self) -> String {
+        String::new()
+    }
+
+    pub fn read(_words: &str) -> Option<Self> {
+        None
+    }
+}
+
 /// The parts of a line. `\|` is a bar within words, and a bar at both ends is that of a table.
 pub fn cells(line: &str) -> Vec<String> {
     let line = line.trim();
