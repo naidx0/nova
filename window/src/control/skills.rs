@@ -226,6 +226,21 @@ pub fn draw(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
     )
 }
 
+/// Where it lies. One of a plugin lies with that plugin in Nova's own folder, and in none of the two.
+fn lies(d: &Desk, id: &SkillId) -> String {
+    match id {
+        SkillId::Home(path) if path.starts_with("plugins/") => {
+            let of = path.split('/').nth(1).and_then(|it| it.parse().ok());
+            match d.plugins.iter().find(|it| Some(it.id) == of) {
+                Some(it) => format!("Comes with the plugin {}", it.name),
+                None => "Comes with a plugin".into(),
+            }
+        }
+        SkillId::Home(folder) => format!("In .agents/skills/{folder} of your home folder"),
+        SkillId::Project(folder) => format!("In .agents/skills/{folder} of the project"),
+    }
+}
+
 fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeId {
     let Skill { id, name, description, .. } = &it.skill;
     let switchable = it.skill.switchable();
@@ -265,10 +280,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
                             }}</div>
                         }
                     }
-                    <p class="connected-when">{match id {
-                        SkillId::Home(folder) => format!("In .agents/skills/{folder} of your home folder"),
-                        SkillId::Project(folder) => format!("In .agents/skills/{folder} of the project"),
-                    }}</p>
+                    <p class="connected-when">{lies(d, id)}</p>
                 </div>
             )
         },
