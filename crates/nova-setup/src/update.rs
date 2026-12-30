@@ -17,7 +17,7 @@ use crate::{Home, Places, Version, now::summed, opens, system, trial::step, whol
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fmt,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -47,8 +47,8 @@ const PAUSE: Duration = Duration::from_millis(400);
 
 /// So often it asks again when the line breaks and nothing more comes, after a second, then two, four and so on.
 const AGAIN: u32 = 6;
-/// So often a small file may bring nothing while the list does come. Then it is the next larger one's turn.
-const STUCK: u32 = 3;
+/// No computer takes so long to make a program of a small file.
+const MAKES: Duration = Duration::from_secs(600);
 /// With less room than this a disk is full.
 const LEAST: u64 = 16 << 20;
 
@@ -205,6 +205,24 @@ pub struct Reply {
 const FROM: &str = "https://github.com/naidx0/nova/releases/latest/download/";
 const KEY: &str = "5344b17e1db87d1007933d85105b82814d387df5b7cf37011b4391af29f7ac3b";
 
+/// What one look after the other knows of the files, until it is given up.
+struct Tries<'a> {
+    /// The sums of those that do not work.
+    given_up: RefCell<Vec<String>>,
+    /// The one that is being fetched. Nothing while not even the list came.
+    file: RefCell<Option<String>>,
+    /// Whether a larger one would do too.
+    larger: Cell<bool>,
+    /// How much room the disk has that has this folder.
+    room: &'a dyn Fn(&Path) -> Option<u64>,
+}
+
+impl Default for Tries<'_> {
+    fn default() -> Self {
+        Self { given_up: RefCell::default(), file: RefCell::default(), larger: Cell::new(false), room: &system::room }
+    }
+}
+
 /// Asks for a file, or for `(first, last)` bytes of it.
 pub type Get<'a> = &'a dyn Fn(&str, Option<(u64, u64)>) -> Result<Reply, String>;
 
@@ -237,7 +255,7 @@ impl Source {
     /// Looks once. When there is a newer version, fetches it slowly and puts it beside the one that runs. Gives the
     /// version that is ready, or nothing when this is the newest.
     pub fn look(&self, home: &Home, get: Get, pause: &dyn Fn(Duration)) -> Result<Option<Version>, No> {
-        self.once(home, get, pause, &|_, _| (), &Cell::new(0))
+        self.once(home, get, pause, &|_, _| (), &Tries::default())
     }
 
     /// The same, and goes on soon after a break. `comes` hears which version is on its way, and how much of it is here, in
@@ -249,31 +267,32 @@ impl Source {
         pause: &dyn Fn(Duration),
         comes: &dyn Fn(Version, u8),
     ) -> Result<Option<Version>, No> {
-        let begun = Cell::new(false);
-        let stuck = Cell::new(0);
-        let (mut had, mut waits) = (0, 0);
+        let (begun, tries) = (Cell::new(false), Tries::default());
+        let comes = |version, part| {
+            begun.set(true);
+            comes(version, part);
+        };
+        // The most that was here of one file. Where something on the way knows no parts, each try begins anew.
+        let (mut of, mut most, mut waits) = (None, 0, 0);
         loop {
-            let looked = self.once(
-                home,
-                get,
-                pause,
-                &|version, part| {
-                    begun.set(true);
-                    comes(version, part);
-                },
-                &stuck,
-            );
+            let looked = self.once(home, get, pause, &comes, &tries);
             // Whoever reaches nobody at all hears so at once.
             if !begun.get() || !matches!(looked, Err(No::Away(_))) {
                 return looked;
             }
-            let have = home.fetched();
-            // Less than before, when it went on with another file.
-            if have != had {
-                (had, waits) = (have, 0);
+            let file = tries.file.take();
+            if file.is_some() && file != of {
+                (of, most, waits) = (file.clone(), 0, 0);
+            }
+            let have = of.as_ref().map_or(0, |it| home.fetched(it));
+            if have > most {
+                (most, waits) = (have, 0);
             }
             if waits == AGAIN {
-                return looked;
+                // Somebody is there, or the list had not come. So it may be this file.
+                let Some(file) = file.filter(|_| tries.larger.get()) else { return looked };
+                tries.given_up.borrow_mut().push(file);
+                continue;
             }
             pause(Duration::from_secs(1 << waits));
             waits += 1;
@@ -286,7 +305,7 @@ impl Source {
         get: Get,
         pause: &dyn Fn(Duration),
         comes: &dyn Fn(Version, u8),
-        stuck: &Cell<u32>,
+        tries: &Tries,
     ) -> Result<Option<Version>, No> {
         if !home.looks() {
             return Ok(None);
@@ -306,7 +325,7 @@ impl Source {
         }
         if version == mine || now.bad.is_some_and(|bad| bad.version == version) {
             // What is begun of it is of no use any more.
-            home.fetch("").map_err(disk)?;
+            let _ = home.only("");
             return Ok(None);
         }
         if now.ready.is_some_and(|ready| ready.version >= version) {
@@ -318,38 +337,32 @@ impl Source {
         if let Some(there) = home.has(version, &ways) {
             return kept(home, version, &there);
         }
+        fs::create_dir_all(home.places.root.join("fetch")).map_err(disk)?;
         // What is begun goes on, or a small file that does not work would come again and again and throw away what came since.
-        let begun = ways.iter().rposition(|it| home.places.root.join("fetch").join(&it.file.sha256).exists());
-        let mut next = begun.unwrap_or(0);
+        let begun = ways.iter().rposition(|it| home.fetched(&it.file.sha256) > 0).unwrap_or(0);
+        let given_up = |it: &Way| tries.given_up.borrow().contains(&it.file.sha256);
+        let mut next = (begun..ways.len() - 1).find(|it| !given_up(&ways[*it])).unwrap_or(ways.len() - 1);
         loop {
             let way = &ways[next];
-            let part = home.fetch(&way.file.sha256).map_err(disk)?;
-            if next > 0 {
-                OpenOptions::new().create(true).append(true).open(&part).map_err(disk)?;
-            }
-            let had = home.fetched();
-            let why = match self.takes(home, version, way, &part, get, pause, comes) {
+            tries.file.replace(Some(way.file.sha256.clone()));
+            tries.larger.set(next + 1 < ways.len());
+            let why = match self.takes(home, version, way, get, pause, comes, tries) {
                 Ok(None) => return Ok(None),
                 Ok(Some(program)) => return kept(home, version, &program),
                 Err(why) => why,
             };
-            if home.fetched() != had {
-                stuck.set(0);
-            }
             next = match why {
                 why if next + 1 == ways.len() => return Err(why),
-                // The list came a moment ago, so somebody is there. Once or twice says nothing against the file.
-                No::Away(why) if !never(&why) && stuck.replace(stuck.get() + 1) + 1 < STUCK => {
-                    return Err(No::Away(why));
-                }
-                No::Full => match fits(system::room(&home.places.root), home.fetched(), raw.size) {
+                // It says nothing against the file. Whoever looks again and again finds out whether it ever comes.
+                No::Away(why) if !never(&why) => return Err(No::Away(why)),
+                No::Full if fits((tries.room)(&home.places.root), home.fetched(&way.file.sha256), raw.size) => {
                     // It asks for the least room: nothing is made of it.
-                    true => ways.len() - 1,
-                    false => return Err(No::Full),
-                },
+                    ways.len() - 1
+                }
+                No::Full => return Err(No::Full),
                 _ => next + 1,
             };
-            stuck.set(0);
+            tries.given_up.borrow_mut().push(way.file.sha256.clone());
         }
     }
 
@@ -360,12 +373,13 @@ impl Source {
         home: &Home,
         version: Version,
         way: &Way,
-        part: &Path,
         get: Get,
         pause: &dyn Fn(Duration),
         comes: &dyn Fn(Version, u8),
+        tries: &Tries,
     ) -> Result<Option<PathBuf>, No> {
         let file = way.file;
+        let part = &home.places.root.join("fetch").join(&file.sha256);
         let here = |have: u64| comes(version, u8::try_from(have * 100 / file.size).unwrap_or(100));
         if !self.fetch(home, version, file, part, get, pause, &here)? {
             return Ok(None);
@@ -383,7 +397,7 @@ impl Source {
             return Ok(Some(program));
         }
         // What wrote it says only in words why it could not.
-        let full = system::room(&home.places.root).is_some_and(|it| it < LEAST);
+        let full = (tries.room)(&home.places.root).is_some_and(|it| it < LEAST);
         system::remove(&to).map_err(disk)?;
         Err(if made.is_err() && full { No::Full } else { No::Other })
     }
@@ -447,6 +461,10 @@ impl Source {
                     Ok(n) => n,
                     Err(e) => break e.to_string(),
                 };
+                if came == 0 {
+                    // Not before: the line may break here, and what came of another file is all there is.
+                    home.only(&file.sha256).map_err(disk)?;
+                }
                 to.write_all(&some[..n]).map_err(disk)?;
                 let before = came / PIECE;
                 came += n as u64;
@@ -531,7 +549,7 @@ fn kept(home: &Home, version: Version, program: &Path) -> Result<Option<Version>
         return Err(No::Away("it was cleared away while it got ready".into()));
     }
     // What is still open goes with the next one.
-    let _ = home.fetch("");
+    let _ = home.only("");
     Ok(home.looks().then_some(version))
 }
 
@@ -544,32 +562,33 @@ impl Home {
         there.into_iter().find(|it| whole(it).is_ok_and(|it| it == sum))
     }
 
-    /// Where the start of a file waits for the rest. Those of other files go.
-    fn fetch(&self, sum: &str) -> io::Result<PathBuf> {
-        let folder = self.places.root.join("fetch");
-        fs::create_dir_all(&folder)?;
-        for entry in fs::read_dir(&folder)? {
+    /// What was begun of all other files goes.
+    fn only(&self, sum: &str) -> io::Result<()> {
+        for entry in fs::read_dir(self.places.root.join("fetch")).into_iter().flatten() {
             let entry = entry?;
             if entry.file_name() != *sum {
                 system::remove(&entry.path())?;
             }
         }
-        Ok(folder.join(sum))
+        Ok(())
     }
 
     /// What broke off while a program was made goes. The start of a file stays, for it goes on there, unless nobody wants it.
     pub(crate) fn tidies(&self) {
+        // Another Nova may be making it right now.
+        let new = |it: &fs::Metadata| it.modified().is_ok_and(|it| it.elapsed().is_ok_and(|it| it < MAKES));
         for entry in fs::read_dir(self.places.root.join("fetch")).into_iter().flatten().flatten() {
-            if !self.looks() || entry.file_name().to_str().and_then(bytes::<32>).is_none() {
+            let begun = entry.file_name().to_str().and_then(bytes::<32>).is_some();
+            let stays = if begun { self.looks() } else { entry.metadata().is_ok_and(|it| new(&it)) };
+            if !stays {
                 let _ = system::remove(&entry.path());
             }
         }
     }
 
-    /// How much of a new version waits for its rest.
-    fn fetched(&self) -> u64 {
-        let all = fs::read_dir(self.places.root.join("fetch")).into_iter().flatten().flatten();
-        all.filter_map(|it| it.metadata().ok()).map(|it| it.len()).sum()
+    /// How much of this file waits for its rest.
+    fn fetched(&self, sum: &str) -> u64 {
+        fs::metadata(self.places.root.join("fetch").join(sum)).map_or(0, |it| it.len())
     }
 
     /// Whether nothing of what was offered could be taken for a whole day. `refused`: so it was just now.
@@ -653,4 +672,47 @@ fn on_a_full_disk_the_raw_file_comes_only_where_it_has_room() {
     assert!(!fits(Some(mb(130)), mb(50), mb(170)), "not to the last byte");
     assert!(!fits(Some(mb(10)), mb(50), mb(170)));
     assert!(!fits(None, mb(50), mb(170)), "nobody knows how much there is");
+}
+
+/// It says that the disk is full and not that the file is wrong, keeps what came, and takes the raw file where that has room.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_disk_that_gets_full_while_a_small_file_is_opened_costs_no_download() {
+    use sha2::{Digest, Sha256};
+    let mb = |it: u64| Some(it << 20);
+    for (rooms, came, asks) in [
+        ([mb(1), mb(1)], Err(No::Full), &["small"][..]),
+        ([mb(1), mb(400)], Ok(Some(Version(0, 3, 0))), &["small", "raw"]),
+        // The disk has room, so the file is wrong.
+        ([mb(400), mb(400)], Ok(Some(Version(0, 3, 0))), &["small", "raw"]),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = Home::new(Places::in_folder(temp.path().join("it")));
+        let first = temp.path().join("first");
+        fs::write(&first, "a Nova").unwrap();
+        home.bring(&first, Version(0, 2, 0)).unwrap();
+        let sum = |it: &[u8]| crate::hex(&Sha256::digest(it));
+        let (raw, small) = (b"the next Nova, all of it", b"nothing to open");
+        let list = serde_json::json!({"version": "0.3.0", "made": 0,
+            "files": [{"system": SYSTEM, "name": "raw", "size": raw.len(), "sha256": sum(raw)}],
+            "small": [{"system": SYSTEM, "name": "small", "size": small.len(), "sha256": sum(small), "whole": sum(raw)}]});
+        let list = signed(list.to_string().as_bytes(), &[7; 32]);
+        let asked = RefCell::new(vec![]);
+        let get = |url: &str, _: Option<(u64, u64)>| {
+            let bytes = match url {
+                "latest.txt" => list.clone(),
+                "raw" => raw.to_vec(),
+                _ => small.to_vec(),
+            };
+            asked.borrow_mut().push(url.to_owned());
+            Ok(Reply { part: false, body: Box::new(io::Cursor::new(bytes)) })
+        };
+        let at = Cell::new(0);
+        let room = |_: &Path| rooms[at.replace(at.get() + 1).min(1)];
+        let tries = Tries { room: &room, ..Tries::default() };
+        let source = Source { from: String::new(), key: public(&[7; 32]) };
+        assert_eq!(source.once(&home, &get, &|_| (), &|_, _| (), &tries), came);
+        assert_eq!(asked.borrow()[1..], *asks);
+        assert_eq!(home.fetched(&sum(small)), if came.is_err() { small.len() as u64 } else { 0 });
+    }
 }

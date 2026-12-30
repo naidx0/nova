@@ -92,7 +92,7 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
 
 /// A program that Nova itself fetched or made goes to its place: it is on the disk before it has its name there.
 pub fn moves(from: &Path, to: &Path) -> io::Result<()> {
-    OpenOptions::new().write(true).open(from)?.sync_all()?;
+    patient(|| OpenOptions::new().write(true).open(from)?.sync_all())?;
     patient(|| fs::rename(from, to))
 }
 

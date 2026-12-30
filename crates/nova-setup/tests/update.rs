@@ -759,6 +759,16 @@ fn what_broke_off_is_gone_after_the_next_start() {
     let half = fetch.join(&begun[0]).with_extension("open");
     fs::create_dir(&half).unwrap();
     fs::write(half.join("half"), "of it").unwrap();
+    let mut folder = fs::OpenOptions::new();
+    #[cfg(unix)]
+    folder.read(true);
+    // The right to write its times, and that it may be a folder.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(
+        std::os::windows::fs::OpenOptionsExt::access_mode(&mut folder, 0x100),
+        0x0200_0000,
+    );
+    folder.open(&half).unwrap().set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
     fs::write(t.home.places.root.join("versions/comes"), "half").unwrap();
     starts();
     assert_eq!(left(), begun, "only what goes on");
