@@ -946,7 +946,7 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
     list_seven(dir.path(), "opencode");
     phone.desk.look_again();
     let screen = phone.until("what is wrong", |v| v["lacks"].is_string()).await;
-    assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on Workshop"), &own));
+    assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on that computer"), &own));
 }
 
 #[tokio::test]

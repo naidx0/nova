@@ -5014,7 +5014,9 @@ fn whatever_way_a_model_is_chosen_in_a_chat_it_is_for_that_chat() {
     let keys = |w: &mut World, chat: ThingId, agent: &str| {
         let d = &mut w.app.desk;
         d.choose_model(chat);
-        d.find_model(&d.choosing().unwrap().all.iter().find(|it| it.id == of(agent, 1, "").model).unwrap().name.clone());
+        d.find_model(
+            &d.choosing().unwrap().all.iter().find(|it| it.id == of(agent, 1, "").model).unwrap().name.clone(),
+        );
         d.move_model(Move::Enter);
         d.choose_model(chat);
         (0..5).for_each(|_| _ = d.move_model(Move::Left));

@@ -1,12 +1,6 @@
 //! What is used of the plans, as the computers heard it.
 
-use crate::{
-    Asked, Desk, Host, Reach, Show, View,
-    known::pays,
-    models::models,
-    sorts::Named,
-    words,
-};
+use crate::{Asked, Desk, Host, Reach, Show, View, known::pays, models::models, sorts::Named, words};
 use nova_model::{
     Get, Ms, ThingId,
     brain::LETTERS,

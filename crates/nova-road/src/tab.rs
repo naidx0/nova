@@ -67,6 +67,8 @@ enum Action {
     OlderModels { group: usize },
     Model { n: usize, name: String },
     Effort { step: usize },
+    // New chats begin with the one that is chosen in the open list.
+    ForNew,
     // Where a new thread works, and on which computer.
     Project { thread: ThingId, project: WorkspaceId },
     Computer { thread: ThingId, n: usize, name: String },
@@ -343,6 +345,7 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
         Action::Effort { step } if desk.choosing().is_some_and(|it| step < it.efforts().len()) => {
             desk.take_effort(step)
         }
+        Action::ForNew if desk.for_new().is_some() => desk.use_for_new(),
         Action::Project { thread, project }
             if desk.front() == View::New(thread) && desk.projects().iter().any(|it| it.id == project) =>
         {
@@ -816,8 +819,14 @@ fn choosing(desk: &Desk) -> Option<Value> {
     };
     let efforts: Vec<_> = it.efforts().iter().map(|it| words::effort(it)).collect();
     Some(
-        json!({"asks":it.asks, "rows":it.rows().into_iter().map(row).collect::<Vec<_>>(), "efforts":efforts, "effort":it.effort}),
+        json!({"asks":it.asks, "rows":it.rows().into_iter().map(row).collect::<Vec<_>>(), "efforts":efforts, "effort":it.effort,
+            "for_new":desk.for_new().map(|_| words::FOR_NEW)}),
     )
+}
+
+/// Why the one that would answer here cannot.
+fn lacks(desk: &Desk, id: ThingId) -> Option<String> {
+    desk.retired(id).map(|it| it.0).or_else(|| desk.wrong(id).map(|it| it.says))
 }
 
 /// Where a new thread will work, and where else it could.
@@ -905,6 +914,7 @@ pub fn view(desk: &Desk) -> Value {
         "owner":owner, "room":room, "people":people, "guest":guest,
         "unsent":guest && current.is_some_and(|id|unsent(desk,id)),
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),
+        "lacks":current.filter(|id|owner && !inside(desk, *id)).and_then(|id| lacks(desk, id)),
         "routines":desk.nova().map(|_|desk.routines().into_iter().map(routine).collect::<Vec<_>>()),
         "reach":reach, "threads":threads, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
         "settled":desk.put_by().into_iter().filter(|id| desk.thing(*id).is_some_and(|it| it.settled && matches!(it.kind, Kind::Thread { .. }))).collect::<Vec<_>>(),
