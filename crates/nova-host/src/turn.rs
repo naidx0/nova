@@ -1242,6 +1242,15 @@ impl Worker {
         }
     }
 
+    /// It comes while the turn that others were said for has not begun, so it is for that one too.
+    fn joins_early(&mut self, order: &Order) {
+        if let Order::Steer(it) | Order::Now(it) = order
+            && !self.early.is_empty()
+        {
+            self.comes_early(*it);
+        }
+    }
+
     /// Some of that waits behind a message that a person is changing.
     fn keeps_early(&self) -> bool {
         let held = |w: &mut Write| {
@@ -1487,11 +1496,7 @@ impl Worker {
                 }
                 match order {
                     Some(order) if order.wakes(&mut self.wants) => {
-                        if let Order::Steer(it) | Order::Now(it) = order
-                            && !self.early.is_empty()
-                        {
-                            self.comes_early(it);
-                        }
+                        self.joins_early(&order);
                         return true;
                     }
                     Some(Order::Leave) => {
@@ -1540,7 +1545,10 @@ impl Worker {
                     return true;
                 }
                 order = self.orders.recv() => match order {
-                    Some(order) if order.wakes(&mut self.wants) => return true,
+                    Some(order) if order.wakes(&mut self.wants) => {
+                        self.joins_early(&order);
+                        return true;
+                    }
                     Some(Order::StopCall(call)) => self.stops_call(call),
                     Some(Order::Ends(all)) => self.ends(all),
                     // Its turn is over, and nobody knows yet whether it was read.
