@@ -386,18 +386,25 @@ fn end(mut app: App, mut computers: Vec<Engine>, sent: &[String], rng: &mut Rng,
         let of = fresh.desk.thing(**id).filter(|t| is(t)).and_then(|t| t.with.or(t.from));
         of.is_some_and(|of| fresh.desk.thing(of).is_some())
     };
-    let carried = things.iter().filter(carried).count();
-    // A helper is put away with the session that it helps, unless it needs the person or they gave it a place.
+    // A settled helper stays under its parent even while the parent is active.
+    // An unsettled one can also rest with an ancestor unless given a place of its own.
     let settled = |t: &Thing| t.settled && t.mark != Mark::Asks;
     let with_it = |id: &&ThingId| {
         let of = |id: &ThingId| fresh.desk.thing(*id).filter(|t| t.is_thread());
         let Some(it) = of(id).filter(|t| t.mark != Mark::Asks) else { return false };
-        let mut above = std::iter::successors(it.from, |id| of(id)?.from);
-        (it.settled || !it.pinned && it.group.is_none()) && above.any(|id| of(&id).is_some_and(settled))
+        let Some(parent) = it.from.filter(|id| of(id).is_some()) else { return false };
+        let mut above = std::iter::successors(Some(parent), |id| of(id)?.from);
+        let rests = it.settled || !it.pinned && it.group.is_none() && above.any(|id| of(&id).is_some_and(settled));
+        rests && fresh.desk.helpers_of(parent).iter().any(|h| h.thing == Some(it.id))
     };
-    let with_it = things.iter().filter(with_it).count();
-    let listed = fresh.desk.threads().len() + fresh.desk.settled().len();
-    assert_eq!(listed + carried + with_it, things.len(), "every session stands somewhere");
+    let listed = fresh.desk.threads().iter().chain(fresh.desk.settled());
+    let mut accounted: Vec<_> = listed.copied().collect();
+    accounted.extend(things.iter().filter(carried).copied());
+    accounted.extend(things.iter().filter(with_it).copied());
+    accounted.sort_unstable();
+    let mut expected: Vec<_> = things.iter().copied().collect();
+    expected.sort_unstable();
+    assert_eq!(accounted, expected, "every session stands somewhere exactly once");
     let novas = computers.iter().map(|c| ThingId(c.me.id.0)).filter(|_| seed.is_multiple_of(2));
     let all: Vec<_> = things.into_iter().chain(novas).collect();
     // Before any of them is opened: that brings back what stood beside it, and in front no draft is told.
