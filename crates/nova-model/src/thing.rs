@@ -560,7 +560,7 @@ pub struct Host {
     #[serde(default)]
     pub laptop: bool,
     /// What it is, as far as its maker says that. An older one says nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::computer::known")]
     pub made: Option<crate::computer::Kind>,
     pub version: String,
 }

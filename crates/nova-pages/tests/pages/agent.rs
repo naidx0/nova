@@ -1164,7 +1164,7 @@ fn every_test_here_runs_on_the_mac_too() {
 }
 
 /// It does so after half a minute at the earliest.
-fn sleeps(w: &World, page: PageId) {
+pub fn sleeps(w: &World, page: PageId) {
     let mut times = 0;
     while !w.heard(page, |n| *n == News::Asleep(true)) {
         assert!(times < 90, "it stays awake; heard {:?}", w.news.borrow());

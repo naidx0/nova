@@ -10,6 +10,8 @@ mod came;
 mod compare;
 use crate::desk;
 use crate::house;
+#[path = "servers/linear.rs"]
+mod linear;
 #[path = "servers/pressed.rs"]
 mod pressed;
 #[path = "servers/rank.rs"]

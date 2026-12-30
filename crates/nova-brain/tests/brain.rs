@@ -71,6 +71,25 @@ fn what_comes_twice_is_there_once_and_who_waits_stands_first() {
     );
 }
 
+/// A service brought all of it once, and now only how it stands.
+#[test]
+fn what_was_read_only_in_part_changes_its_own_lines_and_leaves_the_rest() {
+    let (_folder, mut it) = brain();
+    let says = |it: &Brain| it.talk(all(it).talks[0].id).unwrap().0[0].text.clone();
+    let part = |text: &str| Came { part: true, ..came("1", "till", "ada", HOUR, text) };
+    let whole = "It gives too much back.\nStatus: is a word, too\nStatus: Todo\nPriority: High";
+    it.put("mail", &[came("1", "till", "ada", HOUR, whole)], None, NOW).unwrap();
+    it.put("mail", &[part("Status: Done\nProject: Tills")], None, NOW).unwrap();
+    let now = "It gives too much back.\nStatus: is a word, too\nStatus: Done\nPriority: High\nProject: Tills";
+    assert_eq!(says(&it), now);
+    it.put("mail", &[part("")], None, NOW).unwrap();
+    assert_eq!(says(&it), now);
+    it.put("mail", &[came("1", "till", "ada", HOUR, "Status: Todo")], None, NOW).unwrap();
+    assert_eq!(says(&it), "Status: Todo", "read as a whole it is what it says");
+    it.put("mail", &[part("Status: Done")], None, NOW).unwrap();
+    assert_eq!(says(&it), "Status: Done");
+}
+
 /// Cleared, taken back and cleared again before anybody heard whether the mailbox has it unread already. It may have, so it
 /// is told once more, and what Nova marked is unread again when that is taken back, too.
 #[test]

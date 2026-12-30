@@ -324,7 +324,7 @@ fn cards(w: &Window) -> Vec<(&str, &str, &str)> {
     came(w, "slack").into_iter().map(|it| (&*it.from, &*it.title, &*it.why)).collect()
 }
 
-async fn talks(w: &mut Window, words: &str) -> Vec<brain::Talk> {
+pub(super) async fn talks(w: &mut Window, words: &str) -> Vec<brain::Talk> {
     let look = brain::Look { words: words.into(), count: 20, ..brain::Look::default() };
     let had = w.got.len();
     w.send(Up::Get { id: 70, get: Get::Inbox(brain::AskBrain::Now) });

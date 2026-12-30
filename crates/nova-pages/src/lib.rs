@@ -11,6 +11,8 @@ pub mod extension;
 mod hand;
 #[cfg(target_os = "macos")]
 mod icon;
+#[cfg(test)]
+mod inside_tests;
 mod line;
 mod log;
 mod look;

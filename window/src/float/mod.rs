@@ -550,7 +550,12 @@ impl Float {
         } else if let Under::Face(name) = open.under {
             doc.add_class(node, &format!("from-{name}"));
         } else if view.is_none() {
-            doc.add_class(node, if open.name == yes::NAME { "yes-mid" } else { "high" });
+            let class = match open.name {
+                yes::NAME => "yes-mid",
+                crate::talk::projects::NAME => "folders-high",
+                _ => "high",
+            };
+            doc.add_class(node, class);
         }
         doc.set_layer_light_dismiss(node, invoker);
         // Who came by key to what opened it is there again after Escape. A press beside it goes to the box, as ever.

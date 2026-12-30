@@ -254,12 +254,14 @@ fn a_place_is_pressed_only_after_a_picture_and_only_inside() {
 fn a_file_gets_another_name_in_a_list_of_files() {
     if hidden("modern::a_file_gets_another_name_in_a_list_of_files") {
         let folder = tempfile::tempdir().expect("a folder");
-        std::fs::write(folder.path().join("draft.txt"), "words").expect("a file");
-        let program = "waitFor('draft.txt'); press('option \"draft.txt\"'); key('F2', 'option \"draft.txt\"'); pause(0.5); \
-const field = +look().match(/(\\d+)\\] field = \"draft.txt\"/)[1]; type(field, 'final.txt'); \
-            key('Enter', field); waitFor('final.txt')";
+        // An ending that Windows knows is in its name or not, as the person has set it. This one is always there.
+        std::fs::write(folder.path().join("draft.novatest"), "words").expect("a file");
+        let program = "waitFor('draft.novatest'); press('option \"draft.novatest\"'); \
+            key('F2', 'option \"draft.novatest\"'); pause(0.5); \
+            const field = +look().match(/(\\d+)\\] field = \"draft.novatest\"/)[1]; type(field, 'final.novatest'); \
+            key('Enter', field); waitFor('final.novatest')";
         quietly("folder", folder.path(), program);
-        assert!(folder.path().join("final.txt").exists());
+        assert!(folder.path().join("final.novatest").exists());
     }
 }
 
