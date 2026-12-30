@@ -218,6 +218,28 @@ fn a_project_that_nobody_opened_since_the_start_is_cleared_too() {
 }
 
 /// Half of a book says nothing of what the other half named.
+/// Nova ended in the middle of a day, and is not started anew for weeks. The first thing after that is the clearing.
+#[test]
+fn every_turn_of_a_project_that_nobody_opened_again_can_still_be_read() {
+    let k = Kept::new();
+    let runs: Vec<_> = (0..12).map(|n| k.turn(["a.txt", "b.txt"][n % 2], text(n as u64, 3_000))).collect();
+    let reads = |shelf: &Shelf| {
+        let book = shelf.book(&k.w.root).unwrap();
+        let all = runs.iter().map(|run| {
+            let look = book.look(k.w.thing, Span::Job(*run), "").unwrap();
+            let lines = book.lines(&look.id, 0, 0, 20_000).unwrap();
+            lines.into_iter().map(|it| it.text).collect::<Vec<_>>()
+        });
+        all.collect::<Vec<_>>()
+    };
+    let was = reads(&shelf(&k.w.room.path().join("other"), None));
+    assert!(was.iter().all(|it| it.len() > 100));
+    ages(&k.own());
+    let next = shelf(&k.w.room.path().join("other"), None);
+    next.clears(&|| true).unwrap();
+    assert_eq!(reads(&next), was);
+}
+
 /// Which files are the memory of a project may change with each version of Nova. Whatever lies there and names a state keeps it.
 #[test]
 fn what_any_file_of_the_project_names_stays() {
