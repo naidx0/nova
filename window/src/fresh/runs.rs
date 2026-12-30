@@ -18,7 +18,14 @@ const MADE: usize = 3;
 /// The list as it stood when the pointer came over it: nothing moves under a hand, so what ends keeps its row and what
 /// begins comes last until the pointer has left. It is about one new tab, and is over with that one.
 #[derive(Default)]
-pub struct Still(Option<(ThingId, Vec<Job>)>);
+pub struct Still(Option<Held>);
+
+struct Held {
+    new: ThingId,
+    jobs: Vec<Job>,
+    /// What each line is known by, from the first to the last.
+    lines: Vec<uuid::Uuid>,
+}
 
 /// The new tab in which all of those files are shown.
 #[derive(Default)]
@@ -96,16 +103,21 @@ fn fit(doc: &mut Document, line: NodeId) {
 }
 
 fn still(nova: &mut Nova, of: Option<(ThingId, ThingId)>) {
-    let now = of.map(|(new, talk)| (new, nova.desk.jobs_of(talk).into_iter().cloned().collect()));
-    if nova.see::<Still>().0.as_ref().map(|it| it.0) != of.map(|it| it.0) {
-        nova.my::<Still>().0 = now;
+    if nova.see::<Still>().0.as_ref().map(|it| it.new) == of.map(|it| it.0) {
+        return;
     }
+    let held = of.map(|(new, talk)| Held {
+        new,
+        jobs: nova.desk.jobs_of(talk).into_iter().cloned().collect(),
+        lines: all(nova, new, talk).into_iter().map(|(line, _)| line).collect(),
+    });
+    nova.my::<Still>().0 = held;
 }
 
 /// Each with whether it is still there.
 fn rows(nova: &Nova, new: ThingId, talk: ThingId) -> Vec<(&Job, bool)> {
     let live = nova.desk.jobs_of(talk);
-    let held = nova.see::<Still>().0.iter().filter(|it| it.0 == new).flat_map(|it| &it.1);
+    let held = nova.see::<Still>().0.iter().filter(|it| it.new == new).flat_map(|it| &it.jobs);
     let mut all: Vec<_> =
         held.map(|old| live.iter().find(|it| it.id == old.id).map_or((old, false), |it| (*it, true))).collect();
     for it in live {
@@ -124,22 +136,25 @@ enum One<'a> {
     Shell(ThingId, Entry<'a>),
 }
 
-/// All of them, each with what it is known by. A terminal keeps its line and its place when it turns out what runs there: a
-/// press that begins on the one before that ends on the same.
+/// All of them, each with what it is known by: what listens first, then as they began, then the terminals. A terminal keeps its
+/// line when it turns out what runs there, and under the hand its place too: a press that begins on it ends on the same.
 fn all(nova: &Nova, new: ThingId, talk: ThingId) -> Vec<(uuid::Uuid, One<'_>)> {
-    let (jobs, tools) = (rows(nova, new, talk), nova.desk.tools_of(talk));
+    let jobs = rows(nova, new, talk);
     let in_job = |id: &ThingId| jobs.iter().any(|(it, _)| it.terminal == Some(*id));
-    let shells: Vec<_> = tools.iter().filter(|it| terminal::runs(nova, **it) && !in_job(it)).copied().collect();
+    let shells: Vec<_> =
+        nova.desk.tools_of(talk).into_iter().filter(|it| terminal::runs(nova, *it) && !in_job(it)).collect();
     let mut seen = HashSet::new();
     let mut all: Vec<_> = vec![];
     for (it, there) in jobs {
         // Two can run in one terminal, one of them behind.
         let first = it.terminal.filter(|id| seen.insert(*id));
-        all.push((first, first.map_or(it.id.0, |id| id.0), One::Job(it, there)));
+        all.push((first.map_or(it.id.0, |id| id.0), One::Job(it, there)));
     }
-    all.extend(shells.into_iter().filter_map(|id| Some((Some(id), id.0, One::Shell(id, nova.desk.entry(id)?)))));
-    all.sort_by_key(|(terminal, ..)| terminal.map(|id| tools.iter().position(|it| *it == id)));
-    all.into_iter().map(|(_, key, it)| (key, it)).collect()
+    all.extend(shells.into_iter().filter_map(|id| Some((id.0, One::Shell(id, nova.desk.entry(id)?)))));
+    if let Some(held) = nova.see::<Still>().0.as_ref().filter(|it| it.new == new) {
+        all.sort_by_key(|(line, _)| held.lines.iter().position(|it| it == line).unwrap_or(usize::MAX));
+    }
+    all
 }
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, talk: ThingId) -> NodeId {
