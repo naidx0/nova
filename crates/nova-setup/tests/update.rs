@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{
     cell::Cell,
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -413,5 +413,61 @@ fn the_rest_grows_with_a_large_piece_and_not_on_a_slow_line() {
     for (large, rest) in large.into_iter().zip(&rests) {
         let ms = rest.as_millis();
         assert!(if large { ms >= 600 } else { ms == 400 }, "{rests:?}");
+    }
+}
+
+/// A request has a minute. A line that becomes slow within a large piece needs longer for it, and then small ones go on.
+#[test]
+fn a_line_that_becomes_slow_within_a_large_piece_goes_on_with_a_small_one() {
+    // A look ends the next time it is so: then nobody is there.
+    for (often, wants) in [(1, Ok(Some(Version(0, 3, 0)))), (2, Err(No::Away("the time is over".into())))] {
+        let t = Try::new(Wrong::Nothing);
+        let bytes = t.offer_this("0.3.0", &large("0.3.0"), |_| ());
+        let asked = std::cell::RefCell::new(vec![]);
+        let slow = |url: &str, part: Option<(u64, u64)>| {
+            let mut reply = get(url, part)?;
+            if let Some((first, last)) = part {
+                asked.borrow_mut().push((first, last + 1 - first));
+                let broke = asked.borrow().iter().filter(|it| it.1 > 1 << 20).count();
+                if last + 1 - first > 1 << 20 && broke <= often {
+                    reply.body = Box::new(reply.body.take(1_500_000).chain(Ends));
+                }
+            }
+            Ok(reply)
+        };
+        assert_eq!(t.source.look(&t.home, &slow, &|_| ()), wants);
+        let asked = asked.into_inner();
+        let at = asked.iter().position(|it| it.1 > 1 << 20).unwrap();
+        assert_eq!(asked[at + 1], (asked[at].0 + 1_500_000, 1 << 20), "from the same byte, and small: {asked:?}");
+        if wants.is_ok() {
+            let ready = t.home.program(t.home.now().unwrap().ready.unwrap());
+            assert_eq!(fs::read(inside(&ready)).unwrap(), large("0.3.0"));
+        } else {
+            let part = fs::read_dir(t.home.places.root.join("fetch")).unwrap().next().unwrap().unwrap().path();
+            assert!(bytes.starts_with(&fs::read(part).unwrap()), "what came is kept");
+        }
+    }
+    // Where nothing comes at all nobody asks again.
+    let t = Try::new(Wrong::Nothing);
+    t.offer_this("0.3.0", &large("0.3.0"), |_| ());
+    let asked = Cell::new(0);
+    let gone = |url: &str, part: Option<(u64, u64)>| {
+        let mut reply = get(url, part)?;
+        asked.set(asked.get() + usize::from(part.is_some()));
+        if part.is_some_and(|(first, last)| last + 1 - first > 1 << 20) {
+            reply.body = Box::new(Ends);
+        }
+        Ok(reply)
+    };
+    assert_eq!(t.source.look(&t.home, &gone, &|_| ()), Err(No::Away("the time is over".into())));
+    assert_eq!(asked.get(), 4, "three small ones, and the large one");
+}
+
+/// A line on which nothing more comes in time.
+struct Ends;
+
+impl Read for Ends {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::new(io::ErrorKind::TimedOut, "the time is over"))
     }
 }

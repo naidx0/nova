@@ -216,3 +216,83 @@ fn a_talk_that_was_let_go_of_comes_back_as_it_is_now() {
     assert!(fresh["rows"].to_string().contains("Another part 1."), "{}", fresh["rows"]);
     assert_eq!(kept, fresh);
 }
+
+/// The head of some steps closes what was opened with it, also a step that stands outside. On the phone that one stayed open.
+#[test]
+fn whatever_a_press_opens_or_closes_is_so_on_the_phone_too() {
+    let call = |tool, target: String, state, helper| {
+        let out = "one line".into();
+        Body::Call(Call { tool, target, out, state, took: Some(900), helper, ..Call::default() })
+    };
+    let ended = |why| Body::Ended(Ended { why, ..Ended::default() });
+    let body = |kind: usize, n: usize| match kind {
+        0 => Body::Words { text: format!("Now the next part {n}."), done: true },
+        1 => Body::Thought { text: format!("I thought {n}"), took: Some(900) },
+        2 => call(Tool::Write, format!("src/a{n}.ts"), CallState::Done, None),
+        3 => call(Tool::Run, format!("cargo test {n}"), CallState::Done, None),
+        4 => call(Tool::Agent, "Look at it".into(), CallState::Running, Some(ThingId(id(77 + n)))),
+        5 => ended(Why::Stopped),
+        _ => ended(Why::Done),
+    };
+    let mut phone = Phone::new(5, 3);
+    let (thing, run) = (session(0), Some(RunId(id(4))));
+    for talk in 0..7_usize.pow(3) {
+        let kinds = [talk % 7, talk / 7 % 7, talk / 49];
+        let item = |(at, kind): (usize, &usize)| {
+            let n = at as u64 + 1;
+            let id = ItemId(id(10_000 + talk * 10 + at));
+            Item { id, thing, n, rev: talk as Rev, at: T, run, stands: None, body: body(*kind, at) }
+        };
+        let items = kinds.iter().enumerate().map(item).collect();
+        let rev = talk as Rev;
+        phone.desk.hear("web", Down::Items { thing, rev, items, older: Some(false), anew: true });
+        both(&mut phone);
+        let rows: Vec<_> = phone.desk.talk(thing).map(|it| it.id).collect();
+        for row in rows.iter().chain(rows.iter().rev()) {
+            phone.desk.unfold(thing, *row);
+            let [kept, fresh] = both(&mut phone);
+            assert_eq!(kept["rows"], fresh["rows"], "a talk of {kinds:?}, and a press on {row:?}");
+        }
+    }
+}
+
+/// The page of a talk can begin with an answer, and its question comes with the one before. Then it stood there twice.
+#[test]
+fn an_answer_does_not_say_its_question_again_once_that_stands_above_it() {
+    let mut phone = Phone::new(5, 3);
+    let (thing, run) = (session(0), Some(RunId(id(4))));
+    let item =
+        |n: u64, body| Item { id: ItemId(id(8_000 + n as usize)), thing, n, rev: 9, at: T, run, stands: None, body };
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let text = "You asked: Which colour?\nMy answer: Blue".into();
+    let (by, sent) = (Who::Me, Sent::Taken);
+    let said = Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false });
+    let items = vec![item(3, said), item(4, words("Blue it is."))];
+    phone.desk.hear("web", Down::Items { thing, rev: 9, items, older: Some(true), anew: true });
+    all_is_here(&mut phone.desk);
+    let [kept, _] = both(&mut phone);
+    assert_eq!(kept["rows"][0]["to"], "Which colour?");
+    phone.desk.scrolled_up(thing);
+    let asked = tab::takes(&mut phone.desk).into_iter().find_map(|out| match out {
+        nova_desk::Out::Say { up: Up::Get { id, get: Get::Older { .. } }, .. } => Some(id),
+        _ => None,
+    });
+    let ask = Body::Ask(Ask {
+        id: AskId(id(8_002)),
+        kind: AskKind::Choice { options: vec![], many: false, free: true },
+        text: "Which colour?".into(),
+        why: String::new(),
+        window: None,
+        needs: None,
+        would: None,
+        helper: None,
+        wants: Default::default(),
+        state: AskState::Answered(Answer::Allow),
+    });
+    let got = Got::Older { items: vec![item(2, ask), item(1, words("I begin."))], older: false };
+    phone.desk.hear("web", Down::Got { id: asked.unwrap(), got: Ok(got) });
+    let [kept, fresh] = both(&mut phone);
+    assert_eq!(kept["rows"][1]["asked"], "Which colour?");
+    assert_eq!(kept["rows"][2]["to"], Value::Null);
+    assert_eq!(kept["rows"], fresh["rows"]);
+}

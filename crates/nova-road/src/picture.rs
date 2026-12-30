@@ -1,7 +1,7 @@
 //! The picture for the page, kept from one turn to the next. A session in the list and a row of the talk is made anew only
 //! where the desk says that it is another one, or cannot say. All that is short is made each time.
 use super::{talk, thread};
-use nova_desk::{Desk, Order, RowId};
+use nova_desk::{Desk, Order, RowId, RowNumber};
 use nova_model::{ThingId, rooms::May};
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, rc::Rc};
@@ -58,7 +58,7 @@ pub struct Pictures {
     threads: Rc<Vec<Kept>>,
     settled: Kept,
     talk: Option<(ThingId, bool)>,
-    rows: HashMap<RowId, ((u32, u32, u8), Kept)>,
+    rows: HashMap<RowId, (RowNumber, Kept)>,
 }
 
 fn same(a: &Kept, b: &Kept) -> bool {
@@ -131,12 +131,12 @@ impl Pictures {
         }
         let mut all = vec![];
         for (at, (id, stands)) in desk.row_stands(thread).enumerate() {
-            if let Some(it) = was.remove(&id).filter(|it| it.0 == stands) {
+            if let Some(it) = was.remove(&id).filter(|it| Some(it.0) == stands) {
                 all.push(it.1.clone());
                 self.rows.insert(id, it);
             } else if let Some((row, stays)) = talk::row(desk, thread, allowed, at) {
                 let row = Rc::new(row);
-                if stays {
+                if let Some(stands) = stands.filter(|_| stays) {
                     self.rows.insert(id, (stands, row.clone()));
                 }
                 all.push(row);

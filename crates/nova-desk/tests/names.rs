@@ -437,6 +437,27 @@ fn who_finishes_no_words_asks_for_the_files_only_behind_a_sign() {
     assert_eq!(w.all[0].asked_names, 2);
 }
 
+/// The list is asked for only when it is wanted, so a line that breaks just then must not cost it.
+#[test]
+fn a_line_that_breaks_behind_the_first_sign_still_brings_the_files() {
+    for before in [true, false] {
+        let mut w = World::new();
+        w.app.desk.finishes_no_words();
+        w.rows("Add them to");
+        if before {
+            w.app.cut(&mut w.all, 0);
+        }
+        w.app.desk.typed(w.talk, "Add them to @");
+        w.app.act(&mut w.all);
+        if !before {
+            w.app.cut(&mut w.all, 0);
+        }
+        w.rest();
+        let files = w.rows("Add them to @pay").iter().filter(|it| it.starts_with("File: ")).count();
+        assert!(files > 1, "away before it was typed: {before}");
+    }
+}
+
 /// "You have to @Nova, @threads, in different chats."
 #[test]
 fn at_offers_nova_then_sessions_then_files_then_the_other_computers() {
