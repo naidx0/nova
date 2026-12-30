@@ -629,6 +629,23 @@ mod finder_tests {
         assert_eq!((&*meant(typed), written(&meant(typed))), ("//nowhere.invalid/Tea shop", None));
     }
 
+    /// Each path that is asked for holds a thread until its disk is back.
+    #[test]
+    fn finder_asks_a_disk_that_is_away_for_no_more_than_four_paths_at_once() {
+        let (disk, asked) = (tempfile::tempdir().unwrap(), Asked::default());
+        let may = |path: &str| asked.may(&disk.path().join(path).display().to_string(), disk.path());
+        let mut held: Vec<_> = ["away/t", "away/te", "away/tea", "away/tea-old"].map(|it| may(it).unwrap()).into();
+        assert!(may("away/tea-older").is_none());
+        assert!(may("work/tea").is_some(), "another disk answers");
+        // One came back.
+        held.pop();
+        assert!(may("away/tea-older").is_some());
+        // It is the folder itself that does not answer, wherever in it one goes.
+        held.iter().for_each(|it| *it.at.lock().unwrap() = disk.path().join("away"));
+        held.push(may("away").unwrap());
+        assert!(may("away/work/deep/tea").is_none() && may("work/tea").is_some());
+    }
+
     /// To look at one can bring the name and the password of the person to that computer.
     #[cfg(windows)]
     #[test]
