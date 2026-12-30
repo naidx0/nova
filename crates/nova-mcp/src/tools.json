@@ -1,13 +1,13 @@
 [
   {
     "name": "find",
-    "description": "Who does what, pages, terminals. words: also files, memory, visits, \"agents and models\", \"computers\"",
+    "description": "Who does what, pages, terminals. words: also files, memory, visits, agents and models, computers",
     "inputSchema": { "type": "object", "properties": { "words": { "type": "string" }, "sql": { "type": "string" } } },
     "annotations": { "readOnlyHint": true }
   },
   {
     "name": "inbox",
-    "description": "Incoming mail, messages, tickets, requests, meetings and agent questions.",
+    "description": "Mail, messages, tickets, requests, meetings, what agents ask.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -70,7 +70,7 @@
   },
   {
     "name": "draw",
-    "description": "Draw connections, flows, layouts or findings on a canvas they can edit.",
+    "description": "Draw flows, layouts or findings on a canvas they can edit.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -91,15 +91,15 @@
         "when": { "type": "string", "enum": ["now", "instead"] },
         "wait": { "type": "boolean" },
         "wake": { "type": "boolean" },
-        "take": { "type": "boolean", "description": "Bring in what its copy changed" },
-        "model": { "type": "string", "description": "\"opus high\": its next turn, instead: now" }
+        "take": { "type": "boolean", "description": "Bring in its copy" },
+        "model": { "type": "string", "description": "\"opus high\": helper's next turn, instead: now" }
       },
       "required": ["to"]
     }
   },
   {
     "name": "start",
-    "description": "Start a helper. It knows only your words: what to do, what to give back.",
+    "description": "Start a helper, also on another computer. It knows only your words: what to do, what to give back.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -109,11 +109,12 @@
         "model": { "type": "string" },
         "effort": { "type": "string" },
         "project": { "type": "string", "description": "Only for Nova. Folder or name" },
-        "alone": { "type": "boolean", "description": "Nothing comes back" },
-        "copy": { "type": "boolean", "description": "To edit: copy, or folder (full worktree path)" },
+        "alone": { "type": "boolean", "description": "For the person, not you" },
+        "copy": { "type": "boolean", "description": "To edit. Or folder: a worktree's full path" },
         "folder": { "type": "string" },
         "part": { "type": "string" },
-        "computer": { "type": "string" }
+        "computer": { "type": "string" },
+        "bring": { "type": "boolean" }
       },
       "required": ["words"]
     }
@@ -151,8 +152,8 @@
       "type": "object",
       "properties": {
         "what": { "type": "string" },
-        "read": { "type": "boolean", "description": "Read before working on it" },
-        "wake": { "type": "boolean", "description": "Wake this session with $ exit code" },
+        "read": { "type": "boolean", "description": "To work on it" },
+        "wake": { "type": "boolean", "description": "Wakes you when $ ends" },
         "asked": { "type": "boolean", "description": "They asked to see it" }
       },
       "required": ["what"]
@@ -160,7 +161,7 @@
   },
   {
     "name": "show",
-    "description": "Show rows. Given numbers only, estimates in prose. Or a fence in your answer: mermaid for a small flow, numbers `Orders | 1,240 | +12%`, choice `Loft | 40 seats` to press. Empty: steps, colors, sliders, days, pictures, page.",
+    "description": "Show rows. Given numbers only, estimates in prose. Or a fence in your answer: mermaid for a flow, numbers `Orders | 1,240 | +12%`, choice `Loft | 40 seats` to press. Empty: steps, colors, sliders, days, pictures, page.",
     "inputSchema": {
       "type": "object",
       "properties": {

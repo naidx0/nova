@@ -93,6 +93,7 @@ impl Seat {
                     sent: Sent::Taken,
                     answers: vec![],
                     left_out: false,
+                    chosen: vec![],
                 };
                 let at = T + 5_000;
                 let item = ItemId(Uuid::from_u128(thing.0.as_u128() ^ 1 << 40));

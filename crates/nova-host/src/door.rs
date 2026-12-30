@@ -471,7 +471,7 @@ fn makes_room(folder: &Path, file: &Path, begins: bool, to: u64) -> io::Result<(
 pub async fn clears(host: Arc<Host>) {
     loop {
         let of = host.clone();
-        if spawn_blocking(move || of.clears_brought()).await.unwrap_or(false) {
+        if spawn_blocking(move || of.clears_files()).await.unwrap_or(false) {
             sleep(AGAIN).await;
         } else {
             host.brought.left.notified().await;
@@ -774,7 +774,7 @@ impl Host {
     }
 
     /// Whether there are some that go later.
-    fn clears_brought(self: &Arc<Self>) -> bool {
+    fn clears_files(self: &Arc<Self>) -> bool {
         let mut later = false;
         for one in fs::read_dir(self.folder.join("brought")).into_iter().flatten().flatten() {
             let Some(id) = one.file_name().to_str().and_then(|it| Uuid::parse_str(it).ok()).map(CallerId) else {

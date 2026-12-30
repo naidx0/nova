@@ -159,7 +159,7 @@ fn a_helper_elsewhere_has_the_sign_of_that_computer() {
     host.calm = true;
     let space = host.space("Shop");
     let (boss, near, far) = (host.thread(space, "Boss"), host.thread(space, "Near"), host.thread(space, "Far"));
-    let works = Mark::Working { work: nova_model::Work::Think };
+    let works = Mark::Working { work: Work::Think };
     host.change(near, |t| (t.from, t.mark) = (Some(boss), works));
     host.change(far, |t| (t.from, t.mark, t.on) = (Some(boss), works, Some(Box::new(elsewhere("Mac mini")))));
     let (mut app, mut hosts, mut rng) = (App::new(1, 1), [host], Rng(1));

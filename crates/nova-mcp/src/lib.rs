@@ -478,8 +478,12 @@ mod tests {
                 "app"
             ]
         );
+        let start = tools.iter().find(|it| it["name"] == "start").unwrap();
+        for word in ["computer", "bring"] {
+            assert!(start["inputSchema"]["properties"][word].is_object(), "{word}: {start}");
+        }
         // Told by the answer of the tool, so that nobody reads them at each step.
-        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "copy": true, "agent": "x", "model": "x", "effort": "x", "computer": "x"});
+        let told = json!({"step": "x", "after": "x", "drop": true, "folder": "x", "computer": "x", "copy": true, "agent": "x", "model": "x", "effort": "x"});
         for tool in &tools {
             let schema = &tool["inputSchema"];
             let mut given = serde_json::Map::new();

@@ -141,12 +141,10 @@ async fn nobody_says_that_it_works_with_a_model_which_that_computer_lacks() {
     assert!(!said.contains("works with claude sonnet"), "{said}");
     until(&mut near, "what came of it", |s| answers(s).contains("keeps its model: claude has no model sonnet")).await;
     // With words it is the same: they went to nobody, and whoever said them hears that.
+    until_row(&mut near, it.boss, "the boss rests again", |it| !it.busy()).await;
     asks(&mut near, it.boss, &tool("say", json!({"to": there.0, "words": "say Two", "model": "sonnet"}))).await;
-    let said = |s: &Seat| {
-        let told = |it: &Down| format!("{it:?}").contains("never got your message: claude has no model sonnet");
-        s.heard.iter().any(told)
-    };
-    until(&mut near, "that nobody got the words", said).await;
+    until(&mut near, "that nobody got the words", |s| answers(s).matches("It was told nothing").count() == 2).await;
+    assert!(!it.told(1).contains("say Two"), "{}", it.told(1));
     assert!(chosen(&helper(&mut far, it.boss, "Till").await).is_some_and(|it| it.model.as_deref() == Some("opus")));
 }
 
