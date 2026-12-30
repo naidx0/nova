@@ -579,8 +579,13 @@ async fn storm(seed: u64) {
         s.p.end(key.clone(), Why::Done).await;
         match goes_on(&mut s, &mut read).await {
             Some(next) => key = next,
-            None if all.iter().all(|it| s.w.sent(it.0) == Some(Sent::Taken)) => break,
-            None => {}
+            None => {
+                // That the last ones were taken is known here only once this window has read its own mail.
+                s.w.wait(20).await;
+                if all.iter().all(|it| s.w.sent(it.0) == Some(Sent::Taken)) {
+                    break;
+                }
+            }
         }
     }
     let mut said: Vec<_> = all.iter().map(|it| it.1.clone()).collect();
