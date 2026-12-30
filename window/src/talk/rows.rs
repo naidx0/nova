@@ -167,9 +167,9 @@ fn open_code(text: &str) -> Option<(usize, &str)> {
             open = if open.is_none() { Some((at, line)) } else { None };
         }
     }
-    // A chart is one thing, however long.
+    // A chart is one thing, however long, and so is a small page.
     let (from, head) = open.filter(|(_, head)| {
-        !["mermaid", "canvas", "excalidraw"].iter().any(|lang| head[3..].trim().eq_ignore_ascii_case(lang))
+        !["mermaid", "canvas", "excalidraw", "page"].iter().any(|lang| head[3..].trim().eq_ignore_ascii_case(lang))
     })?;
     let mut ends = text[from..].trim_end().match_indices('\n');
     let whole = ends.clone().count() / PART * PART;
