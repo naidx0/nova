@@ -117,6 +117,7 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     }
     let entry = s.window.nova.desk.entry(who[1]).unwrap();
     assert_eq!((entry.on, entry.nick.as_str()), ("Mac mini", "Mini"));
+    s.shot("a-helper-elsewhere");
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
     let line = s.window.ui.closest(s.one(".helpers-line .helper-on"), ".helpers-line").unwrap();

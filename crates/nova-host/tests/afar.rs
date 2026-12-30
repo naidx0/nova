@@ -5,7 +5,10 @@
 use crate::house::{self, LONG_ENOUGH, Seat, say};
 use nova_host::{Limits, Options, Pretend, Within};
 use nova_link::{Accepted, Computer, Door, Later, Outside, Road, Stream, Way};
-use nova_model::*;
+use nova_model::{
+    changes::{AskChanges, Span},
+    *,
+};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -638,6 +641,34 @@ async fn a_step_of_a_plan_is_done_on_another_computer() {
     assert_eq!(step.came, "Counted them all");
     until(&mut far, "it was done there", |s| rows(s).contains_key(&step.thing.unwrap())).await;
     until(&mut near, "and then the next", |s| plan(s).unwrap().steps[1].state == plans::State::Done).await;
+}
+
+/// Its files and what it changed lie there. A file here of the same name is another one, so nothing of this disk is shown for
+/// it, and one line says where it is.
+#[tokio::test]
+async fn nothing_of_this_disk_is_shown_for_one_that_works_elsewhere() {
+    let (it, mut near, _far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    let gets = [
+        Get::File { thing: id, name: "till.txt".into(), at: 0 },
+        Get::Names { workspace: it.space, thing: id },
+        Get::Changes(AskChanges::Look { thing: id, span: Span::default() }),
+        Get::Changes(AskChanges::File { thing: id, path: "till.txt".into() }),
+        Get::Changes(AskChanges::Branches { thing: id }),
+    ];
+    for (n, get) in gets.into_iter().enumerate() {
+        let (ask, says) = (70 + n as u64, format!("{get:?}"));
+        near.up(&Up::Get { id: ask, get });
+        let got = loop {
+            match timeout(LONG_ENOUGH, near.hear()).await.unwrap().unwrap() {
+                Down::Got { id, got } if id == ask => break got,
+                _ => {}
+            }
+        };
+        assert_eq!(got.err().map(|no| no.words).as_deref(), Some("Its files lie on Desk."), "{says}");
+    }
 }
 
 /// Ten helpers while the line breaks again and again, each engine ends in the middle, and both computers get another name.
