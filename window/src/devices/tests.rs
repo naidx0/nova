@@ -32,13 +32,13 @@ pub fn link() -> String {
     format!("nova://join/#{}.{}", "5d".repeat(32), "a0".repeat(16))
 }
 
-async fn device(book: &MemoryLookup) -> Device {
+async fn device(book: &MemoryLookup, own: Arc<Memory>) -> Device {
     let builder = Endpoint::builder(presets::Minimal)
         .clear_ip_transports()
         .bind_addr("127.0.0.1:0")
         .unwrap()
         .address_lookup(book.clone());
-    let identity = Identity::open(Arc::new(Memory::default())).unwrap();
+    let identity = Identity::open(own).unwrap();
     let device = identity.bind(builder, RelayMode::Disabled).await.unwrap();
     book.set_endpoint_info(EndpointAddr::new(device.id()).with_ip_addr(device.sockets()[0]));
     device
@@ -50,17 +50,55 @@ pub fn screen(name: &str, book: &MemoryLookup) -> Screen {
 }
 
 pub fn screen_with(name: &str, book: &MemoryLookup, before: impl FnOnce(&std::path::Path)) -> Screen {
+    screen_and_engine(name, book, before).0
+}
+
+/// The same, and with it the engine, which one can turn off and on again.
+pub fn screen_and_engine(name: &str, book: &MemoryLookup, before: impl FnOnce(&std::path::Path)) -> (Screen, TurnsOff) {
     let data = tempfile::tempdir().unwrap();
     before(data.path());
-    engine(&data, name, book);
-    Screen::on(data)
+    let engine = TurnsOff { path: data.path().into(), name: name.into(), book: book.clone(), own: Arc::default() };
+    engine.on();
+    (Screen::on(data), engine)
 }
 
 fn engine(data: &TempDir, name: &str, book: &MemoryLookup) {
-    let (path, name, book) = (data.path().to_path_buf(), name.to_string(), book.clone());
+    TurnsOff { path: data.path().into(), name: name.into(), book: book.clone(), own: Arc::default() }.on();
+}
+
+/// The engine of one computer. It keeps who it is, as a real one does in its key store.
+pub struct TurnsOff {
+    path: std::path::PathBuf,
+    name: String,
+    book: MemoryLookup,
+    own: Arc<Memory>,
+}
+
+impl TurnsOff {
+    /// As `nova stop` does it, whatever runs there.
+    pub fn off(&self) {
+        use nova_link::Road;
+        Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let stream = nova_link::Local::of(&self.path).unwrap().dial().await.unwrap();
+            let (mut ear, line, send) = nova_link::open(stream);
+            let it = nova_model::MakeRoom { program: String::new(), now: true, idle: false, stops: true };
+            line.send(nova_link::Out::words(&it).unwrap());
+            tokio::select! {
+                said = ear.next::<nova_model::Stays>() => assert_eq!(said.unwrap(), nova_model::Stays::Leaves),
+                _ = send => panic!("the line ended before the engine said anything"),
+            }
+        });
+    }
+
+    pub fn on(&self) {
+        runs(self.path.clone(), self.name.clone(), self.book.clone(), self.own.clone());
+    }
+}
+
+fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Memory>) {
     std::thread::spawn(move || {
         Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
-            let device = device(&book).await;
+            let device = device(&book, own).await;
             let agents = nova_host::pretend_agents(&path);
             let mut words = ["--exact", "--ignored", "tests::the_tools_of_an_agent", "mcp"].map(String::from).to_vec();
             words.push(path.display().to_string());

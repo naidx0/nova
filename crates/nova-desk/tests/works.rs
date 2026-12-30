@@ -636,3 +636,83 @@ fn a_first_page_offers_only_who_can_answer_now() {
     two.app.cut(&mut two.all, DESK);
     assert_eq!(names(&two), [""; 0], "it is away");
 }
+
+/// Everything of every kind works on the Desk, and here only one agent does.
+fn lends_all() -> Two {
+    let mut two = Two::new(&["Mac", "Desk"]);
+    for name in AGENTS {
+        two.set(MAC, Kind::Agent(name), Missing);
+        two.set(DESK, Kind::Agent(name), Good);
+        two.all[DESK].agents.last_mut().unwrap().models =
+            vec![ModelInfo { id: name.into(), label: name.into(), efforts: vec![], usual: None, is: None }];
+    }
+    for kind in [Kind::Service, Kind::Program, Kind::Mailbox, Kind::GitHub, Kind::Plugin] {
+        two.set(DESK, kind, Good);
+    }
+    two.rest();
+    two
+}
+
+/// What stands under which head, the plugins with it.
+fn heads(two: &Two) -> Vec<(Where, usize)> {
+    let d = &two.app.desk;
+    let plugins = works::plugins(d);
+    let of = |(at, rows): (Where, Vec<Line>)| (at, rows.len() + plugins.iter().filter(|it| it.place.at == at).count());
+    two.list.groups(d).into_iter().map(of).collect()
+}
+
+/// The models of the Desk that a new session here can choose.
+fn from_there(two: &mut Two) -> usize {
+    let d = &mut two.app.desk;
+    d.choose_model(ThingId::new());
+    d.choosing().unwrap().all.iter().filter(|it| it.computer == DESK).count()
+}
+
+#[test]
+fn what_is_lent_stands_there_away_and_back_and_while_the_other_one_waits_for_a_yes() {
+    let mut two = lends_all();
+    let was = heads(&two);
+    assert_eq!(was, [(Where::Here, 1), (Where::There, 12)]);
+    assert_eq!(from_there(&mut two), 7);
+    two.cut(DESK);
+    assert_eq!((heads(&two), from_there(&mut two)), (was.clone(), 0), "away");
+    assert!(two.app.desk.absent(DESK).is_some());
+    two.rest();
+    assert_eq!((heads(&two), from_there(&mut two)), (was.clone(), 7), "back");
+    let says = |two: &Two| {
+        two.list.rows().iter().map(|row| two.list.stands(&two.app.desk, *row)).map(|it| (it.about, it.does)).collect()
+    };
+    let before: Vec<_> = says(&two);
+    let space = two.all[DESK].space("Shop");
+    let waits = two.all[DESK].thread(space, "Refunds");
+    two.all[DESK].change(waits, |it| it.mark = Mark::Asks);
+    two.rest();
+    assert_eq!(two.app.desk.thing(waits).unwrap().mark, Mark::Asks);
+    let now: Vec<_> = says(&two);
+    assert_eq!((heads(&two), now), (was, before), "a yes at the Desk is given there, and no row here offers one");
+}
+
+/// Whichever of the two took it back. Nothing says that it would work again with the other computer on.
+#[test]
+fn what_was_lent_is_gone_with_the_pairing() {
+    for there in [true, false] {
+        let mut two = lends_all();
+        assert_eq!(from_there(&mut two), 7);
+        let road = two.app.road(DESK);
+        two.app.desk.hear(&road, Down::Bye { words: nova_model::NO_ENTRY.into() });
+        if !there {
+            two.app.desk.forget_computer(&road);
+        }
+        let open = two.app.desk.choosing().is_some_and(|it| it.all.iter().any(|it| it.computer == DESK));
+        assert!(!open, "the choice that was open while it happened");
+        two.list.turn(&two.app.desk, None, 103.0);
+        let d = &two.app.desk;
+        assert_eq!((heads(&two), works::plugins(d).len()), (vec![], 0), "one computer, as before the pairing");
+        let left = two.list.rows().iter().map(|row| two.list.stands(d, *row));
+        let left: Vec<_> = left.filter(|it| it.about.contains("Desk")).collect();
+        assert_eq!(left, [], "taken back there: {there}");
+        assert!(works::lends(d).is_empty());
+        assert_eq!(d.own_computers().len(), 1 + usize::from(there), "it says why, until one removes it here too");
+        assert_eq!(from_there(&mut two), 0);
+    }
+}

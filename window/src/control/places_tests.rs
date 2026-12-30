@@ -6,7 +6,7 @@ use stencil_ui::{InputEvent, Key, Modifiers};
 
 use super::orchard::{Orchard, allow};
 use super::tests::connected;
-use crate::devices::tests::{joined, screen_with, shown};
+use crate::devices::tests::{TurnsOff, joined, screen_and_engine, screen_with, shown};
 use crate::tests::Screen;
 use nova_model::servers::Works;
 
@@ -50,10 +50,16 @@ const SIGN_IN: &str = "wants-sign-in";
 /// The Desk with a service and with Codex signed in, and a new Laptop where Grok wants a sign-in and Codex is not.
 /// `nobody`: no other agent works on the Laptop.
 fn two(site: &Orchard, nobody: bool) -> (Screen, Screen) {
+    let (a, b, _) = two_and_engine(site, nobody);
+    (a, b)
+}
+
+/// The same, with the engine of the Desk.
+fn two_and_engine(site: &Orchard, nobody: bool) -> (Screen, Screen, TurnsOff) {
     let book = MemoryLookup::new();
     let desk = [("codex", "Codex", Some(true)), ("grok", "Grok Build", Some(false)), ("mine", "Mine", Some(true))];
     let laptop = [("codex", "Codex", None), ("grok", "Grok Build", Some(false))];
-    let mut a = screen_with("Desk", &book, |data| agents(data, &desk));
+    let (mut a, engine) = screen_and_engine("Desk", &book, |data| agents(data, &desk));
     connects(&mut a, &site.link());
     let mut b = screen_with("Laptop", &book, |data| {
         agents(data, &laptop);
@@ -67,7 +73,7 @@ fn two(site: &Orchard, nobody: bool) -> (Screen, Screen) {
     assert!(heads.contains("Agents") && !heads.contains("Works here"), "{heads}");
     joins(&mut b, &mut a);
     b.until("the other computer", |s| s.window.nova.desk.own_computers().len() == 2);
-    (a, b)
+    (a, b, engine)
 }
 
 /// With the link and the digits that the other one shows.
@@ -157,6 +163,68 @@ fn a_first_page_offers_who_works_on_the_other_computer() {
     a.run(16.0);
 }
 
+/// The other computer is turned off, comes back, waits for a yes of its own person and takes back what it gave.
+#[test]
+fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends_with_the_pairing() {
+    let site = Orchard::open();
+    let (mut a, mut b, engine) = two_and_engine(&site, false);
+    no(&mut b);
+    b.until("all three", |s| under(s, THERE).len() == 3);
+    b.over_nothing();
+    let chooses = |s: &mut Screen| {
+        s.window.nova.act(|d| d.choose_model(nova_model::ThingId::new()));
+        let some = s.window.nova.desk.choosing().unwrap().all.iter().any(|it| it.agent == "mine");
+        s.window.nova.act(|d| d.close_models());
+        some
+    };
+    assert!(chooses(&mut b), "Mine is only on the Desk");
+    let was = [HERE, THERE, SIGN_IN].map(|it| under(&b, it));
+    let row = "#works-there .plug-row";
+
+    engine.off();
+    b.until("it is away, everywhere in the list", |s| s.each(&format!("{row} .gone")).len() == 3);
+    assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was, "nothing moves for that");
+    assert!(!b.says("#works-there").contains("Works while") && !chooses(&mut b), "{}", b.says(".plugs"));
+
+    engine.on();
+    b.until("it is back", |s| s.all(&format!("{row} .gone")).is_empty());
+    b.until("and says so", |s| s.says("#works-there").matches("Works while Desk is on").count() == 3);
+    assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was);
+    // Its models come right behind it.
+    let begun = std::time::Instant::now();
+    while !chooses(&mut b) {
+        assert!(begun.elapsed().as_secs() < 20, "nobody can choose it");
+        b.run(50.0);
+    }
+
+    // Somebody over there has to say yes. That is no matter of this list, and here nothing offers to.
+    let said = b.says(".plug-places");
+    a.until("its engine", |s| s.window.nova.desk.computers()[0].reach == nova_desk::Reach::Here);
+    a.press("#settings-close");
+    a.window.nova.act(|d| d.let_agents(0, nova_model::Rights::Asks));
+    a.until("it asks", |s| s.window.nova.desk.rights_at(0) == Some(nova_model::Rights::Asks));
+    a.say("ask rm -r old");
+    a.until("the question there", |s| !s.all(".question").is_empty());
+    b.until("the session that waits", |s| s.window.nova.desk.things().any(|it| it.mark == nova_model::Mark::Asks));
+    b.run(300.0);
+    assert_eq!(b.says(".plug-places"), said);
+
+    // The Desk takes the Laptop off its list.
+    connected(&mut a);
+    a.until("the Laptop", |s| !s.all("[id^=\"phone-\"] .entry").is_empty());
+    a.window.ui.scroll_into_view(a.one("[id^=\"phone-\"]"), stencil_ui::ScrollBlock::Center);
+    a.run(300.0);
+    a.press("[id^=\"phone-\"] .entry");
+    a.run(300.0);
+    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    b.until("why", |s| s.says(".set [id^=\"computer-\"]").contains("did not let you in"));
+    b.run(64.0);
+    assert!(b.all(".plug-places").is_empty(), "one computer again: {}", b.says(".plugs"));
+    assert!(!b.says(".plugs").contains("Mine") && !b.says(".plugs").contains("while Desk"), "{}", b.says(".plugs"));
+    assert!(!chooses(&mut b));
+}
+
 /// Of another computer one sees which plugins and skills it has, and not what they are made of. What a plugin is made of, and
 /// the way to remove it, are on its own computer.
 #[test]
@@ -201,6 +269,10 @@ fn a_plugin_and_a_skill_of_the_other_computer_are_there_with_its_name_and_withou
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
     assert_eq!(b.says("#works-there .gone"), "Desk\nDesk", "both stay, with its sign: {}", b.says(".plugs"));
+    b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::NO_ENTRY.into() }));
+    b.run(300.0);
+    let all = b.says(".plugs");
+    assert!(!all.contains("tea") && !all.contains("stock"), "the Desk took them back: {all}");
     a.run(16.0);
 }
 
