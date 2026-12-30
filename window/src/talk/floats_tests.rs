@@ -139,7 +139,7 @@ fn a_session_and_nova_share_the_same_ground_of_the_box() {
     for (s, selector) in [(middle(""), ".box"), (novas(false), ".messenger .box")] {
         let ground = s.window.ui.node(s.one(selector)).style().computed.color(Property::BackgroundColor);
         assert!(crate::glass_tests::glass(&s, s.one(selector)).1, "{selector}");
-        assert!((0.02..=0.04).contains(&ground.a()), "{selector}: {ground:?}");
+        assert!((0.55..=0.8).contains(&ground.a()), "{selector}: {ground:?}");
     }
 }
 

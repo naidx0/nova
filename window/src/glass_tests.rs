@@ -38,7 +38,7 @@ fn evening() -> crate::files::Seen {
     crate::files::Seen::read(&path, WIDE).unwrap()
 }
 
-/// The three kinds: what one writes in, what opens, and where one reads for minutes.
+/// The three kinds: small pills, what one writes in and what opens, and where one reads for minutes.
 const KINDS: [(&str, &str); 3] = [("clear", "glass clear"), ("frost", "glass"), ("deep", "glass deep")];
 
 /// How light a grey is to the eye, from 0 to 100 (CIE L*).
@@ -128,8 +128,8 @@ fn the_light_of_a_row_is_there_at_once_and_goes_out_in_80_ms() {
 }
 
 /// The owner of 0.0.10: "Mac shows glass but too much now", "save some of the glass. Doesn't mean get rid of it, just means
-/// improve it." So the box is clear, what opens is frosted, and where one reads for minutes the glass is nearly solid. The
-/// three are the same on both systems.
+/// improve it." So the box and what opens are frosted, and where one reads for minutes the glass is nearly solid. The three are
+/// the same on both systems.
 #[test]
 fn decided_everything_that_floats_is_glass() {
     let mut s = Screen::new();
@@ -137,7 +137,7 @@ fn decided_everything_that_floats_is_glass() {
         s.window.nova.act(|d| _ = d.set("frame", look.key()));
         s.run(400.0);
         let (fill, blur) = glass(&s, s.one(".box"));
-        assert!(fill <= 0.15 && blur, "{look:?}, the box: {fill}, {blur}");
+        assert!((0.4..=0.8).contains(&fill) && blur, "{look:?}, the box: {fill}, {blur}");
         s.press("button[aria-label^=\"Model\"]");
         s.run(400.0);
         let menu = glass(&s, s.one(".sheet"));
@@ -157,6 +157,93 @@ fn decided_everything_that_floats_is_glass() {
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
     }
+}
+
+/// A talk that is busy behind the box, and the dots of an empty part of it: right of the words, between them and its foot.
+fn behind_the_box(s: &mut Screen) -> Vec<Rgba8> {
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.say(&format!("say {}\nhold", RECEIPT.repeat(10)));
+    s.until("it works", |s| s.says(".answer").len() > 1500 && !s.all(".talk-now").is_empty());
+    s.run(900.0);
+    s.wheel(".talk-scroll", -330.0);
+    s.over_nothing();
+    s.window.ui.add_sheet("bare", ".box > * { visibility: hidden; }");
+    s.run(600.0);
+    empty_part(s)
+}
+
+fn empty_part(s: &mut Screen) -> Vec<Rgba8> {
+    let [x, y, w, h] = s.rect(s.one(".box"));
+    let place = [x + 24.0, y + 6.0, w - 48.0, h - 12.0];
+    crate::tests::dots(&s.image(), place)
+}
+
+/// Seen in the first pictures of 0.0.11: "Words behind it are smears right under what one types." A colour behind the box, a
+/// letter never: its lightest and its darkest dot are 6 apart at most, as in Settings, on both systems and in each look.
+#[test]
+fn a_busy_talk_is_no_shape_behind_the_box() {
+    let mut s = Screen::new();
+    behind_the_box(&mut s);
+    let mut wrong = vec![];
+    for (system, look) in ["windows", "mac"].into_iter().flat_map(|it| nova_desk::Ground::ALL.map(|look| (it, look))) {
+        let root = s.window.ui.root();
+        s.window.ui.toggle_class(root, "clear", system == "mac");
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(500.0);
+        let all: Vec<_> = empty_part(&mut s).iter().map(|it| it.0[1]).collect();
+        let (low, high) = (all.iter().min().unwrap(), all.iter().max().unwrap());
+        if high - low > 6 {
+            wrong.push(format!("{system}, {look:?}: from {low} to {high}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// "Windows doesn't show glass": over a picture one sees its colour in the box, on both systems and in each look.
+#[test]
+fn the_box_has_the_colour_of_what_lies_behind_it() {
+    let mut s = Screen::new();
+    behind_the_box(&mut s);
+    s.window.ui.add_sheet("picture", ".answer { background: rgb(36 160 110); } .answer > * { visibility: hidden; } .box-above::before { display: none; }");
+    let mut wrong = vec![];
+    for (system, look) in ["windows", "mac"].into_iter().flat_map(|it| nova_desk::Ground::ALL.map(|look| (it, look))) {
+        let root = s.window.ui.root();
+        s.window.ui.toggle_class(root, "clear", system == "mac");
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(500.0);
+        let all = empty_part(&mut s);
+        let [r, g, _, _] = all[all.len() / 2].0;
+        if g < r + 10 {
+            wrong.push(format!("{system}, {look:?}: red {r}, green {g}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Seen there too: "An empty box looks like a filled one." Its placeholder and quiet words are read over a white picture, and
+/// what one types is clearly lighter than they.
+#[test]
+fn an_empty_box_does_not_look_like_a_filled_one() {
+    let mut s = Screen::new();
+    behind_the_box(&mut s);
+    s.window.ui.add_sheet(
+        "picture",
+        ".answer { background: #fff; } .answer > * { visibility: hidden; } .box-above::before { display: none; }",
+    );
+    let mut wrong = vec![];
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(500.0);
+        let all = empty_part(&mut s);
+        let paper = *all.iter().max_by_key(|it| it.0[1]).unwrap();
+        let style = &s.window.ui.node(s.one(".field")).style().computed;
+        let [typed, quiet] = ["--words", "--words3"].map(|it| style.var_color(it).unwrap().to_rgba8().rgb());
+        let (reads, tells) = (quiet.contrast(paper.rgb()), typed.contrast(paper.rgb()) / quiet.contrast(paper.rgb()));
+        if reads < 4.5 || tells < 1.6 {
+            wrong.push(format!("{look:?}: {quiet:?} on {paper:?} has {reads:.2}, typed words are {tells:.2} lighter"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// "What lies behind is a colour and never a shape": lines as those of a talk behind each kind.
@@ -555,5 +642,50 @@ fn pictures_of_the_kinds_of_glass() {
         s.press("#settings");
         s.run(600.0);
         shot(&mut s, "evening-settings");
+    }
+}
+
+/// How much is blurred in one picture: what a graphics card pays for glass, counted and not timed.
+/// `cargo test -- --ignored --exact --nocapture glass_tests::how_much_is_blurred_in_one_picture`
+#[test]
+#[ignore = "a measurement"]
+fn how_much_is_blurred_in_one_picture() {
+    let counts = |s: &Screen, name: &str| {
+        let [wide, high] = [s.window.ui.viewport.w, s.window.ui.viewport.h];
+        let (mut many, mut dots, mut who) = (0, 0.0, vec![]);
+        for node in s.all("*").into_iter().filter(|it| {
+            glass(s, *it).1 && s.window.ui.node(*it).style().computed.number(Property::Opacity) != Some(0.0)
+        }) {
+            let [x, y, w, h] = s.seen(node);
+            let [w, h] = [(x + w).min(wide) - x.max(0.0), (y + h).min(high) - y.max(0.0)];
+            if w > 0.0 && h > 0.0 {
+                many += 1;
+                dots += w * h * 4.0;
+                who.push(format!("{w:.0}x{h:.0}"));
+            }
+        }
+        println!("{name}: {many} blurred, {:.2} million dots ({})", dots / 1e6, who.join(", "));
+    };
+    for system in ["windows", "mac"] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        let root = s.window.ui.root();
+        s.window.ui.toggle_class(root, "clear", system == "mac");
+        s.say(&format!("say {}", RECEIPT.repeat(6)));
+        s.until("the first answer", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+        s.run(900.0);
+        s.over_nothing();
+        counts(&s, &format!("{system}, the talk at rest"));
+        s.say(&format!("say {}\nhold", RECEIPT.repeat(5)));
+        s.until("it works", |s| s.all(".answer").len() > 1 && !s.all(".talk-now").is_empty());
+        s.run(900.0);
+        counts(&s, &format!("{system}, words come"));
+        for (name, open) in [("the model list", ".model"), ("Settings", "#settings")] {
+            s.press(open);
+            s.run(600.0);
+            counts(&s, &format!("{system}, words come and {name} is open"));
+            s.key(Key::Escape, Modifiers::default());
+            s.run(500.0);
+        }
     }
 }
