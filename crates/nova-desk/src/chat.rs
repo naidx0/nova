@@ -3040,10 +3040,10 @@ mod tests {
             (did.what, did.said, did.picture) = (What::Looked, None, Some(String::new()));
         }
         let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
-        let helps = |rev| item(3, rev, Some(1), call(Tool::Agent, CallState::Done));
-        chat.take(vec![item(1, 1, Some(1), looks), item(2, 1, Some(1), thought), helps(1)]);
+        let reads = |rev, state| item(3, rev, Some(1), call(Tool::Read, state));
+        chat.take(vec![item(1, 1, Some(1), looks), item(2, 1, Some(1), thought), reads(1, CallState::Running)]);
         chat.unfold(chat.slots[0].id);
-        stands_once(&mut chat, vec![helps(2)]);
+        stands_once(&mut chat, vec![reads(2, CallState::Done)]);
     }
 
     #[test]
@@ -3128,16 +3128,22 @@ mod tests {
     }
 
     #[test]
-    fn a_thought_behind_a_message_that_was_read_in_the_work_belongs_to_the_work_that_goes_on() {
-        let mut chat = Chat::new(ThingId(id(0)), false);
+    fn a_thought_behind_a_message_that_was_read_in_the_work_belongs_to_the_work_behind_it() {
         let words = |n, rev, text: &str| item(n, rev, Some(1), Body::Words { text: text.into(), done: true });
         let thought = Body::Thought { text: "It could be the till".into(), took: Some(900) };
         // It was read behind the command, so its row parts that from the thought.
         let read = Item { stands: Some(3), ..item(2, 1, None, said(Sent::Taken)) };
         let step = |n, tool| item(n, 1, Some(1), call(tool, CallState::Failed));
-        chat.take(vec![words(1, 1, "I look."), read, step(3, Tool::Run), item(4, 1, Some(1), thought)]);
-        chat.take(vec![words(5, 1, "Now you."), step(6, Tool::Agent), step(7, Tool::Read)]);
-        stands_once(&mut chat, vec![words(1, 2, "I look at it.")]);
+        let all = vec![words(1, 1, "I look."), read, step(3, Tool::Run), item(4, 1, Some(1), thought)];
+        let more = vec![words(5, 1, "Now you."), step(6, Tool::Agent), step(7, Tool::Read)];
+        // While the work goes on, and once words stand behind it: then its line opens into the thought.
+        for ends in [vec![], vec![words(8, 1, "It is mended.")]] {
+            let mut chat = Chat::new(ThingId(id(0)), false);
+            [all.clone(), more.clone(), ends].into_iter().for_each(|items| chat.take(items));
+            let line = chat.slots.iter().rev().find(|it| it.id.part == Part::Rest).map(|it| it.id);
+            line.into_iter().for_each(|id| chat.unfold(id));
+            stands_once(&mut chat, vec![words(1, 2, "I look at it.")]);
+        }
     }
 
     #[test]
