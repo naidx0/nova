@@ -6214,6 +6214,38 @@ mod tests {
 		);
 	}
 
+	/// Nova: on a computer without a graphics card each pane lacked the right
+	/// and the bottom side of its rim. One color was drawn as it should be.
+	#[cfg(windows)]
+	#[test]
+	fn nova_a_rim_of_a_gradient_has_all_four_sides_without_a_card() {
+		use crate::{Gradient, GradientGeometry, GpuChoice, Stop};
+		let options = crate::GpuOptions { choice: GpuChoice::Cpu, ..Default::default() };
+		let gpu = Gpu::with_options(options).unwrap();
+		if gpu.info.cpu_missing {
+			return;
+		}
+		let color = Rgba::new(1.0, 1.0, 1.0, 0.5);
+		let stops = [0.0, 1.0].map(|offset| Stop { offset, color }).to_vec();
+		let line = GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::new(0.0, 20.0) };
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let rim = Paint::Gradient(Gradient::new(line, stops));
+		scene.ring(Rect::new(4.0, 4.0, 24.0, 20.0), Radii::all(6.0), 1.0, &rim);
+		let image = Renderer::new(&gpu).render_to_image(
+			&gpu,
+			&scene,
+			&mut NoGlyphs,
+			32,
+			28,
+			1.0,
+			Rgba::BLACK,
+		);
+		let sides = [(4, 14), (27, 14), (16, 4), (16, 23)];
+		let sides = sides.map(|(x, y): (usize, usize)| image.pixels[y * 32 + x].0[0]);
+		assert!(sides.iter().all(|it| (126..=129).contains(it)), "left, right, top, bottom: {sides:?}");
+		assert_eq!(image.pixels[14 * 32 + 16].0[0], 0, "and nothing inside");
+	}
+
 	/// Nova: a frame of one red square, as a window draws its first, and
 	/// `paint` in its corner.
 	#[cfg(windows)]

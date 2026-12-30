@@ -17,6 +17,8 @@ it can go to a newer kit, or to them.
 - On Windows the first frame goes first: what it does not need is built when the card has run it, or after three seconds
   (`first_frame_first` in `lib.rs`, `after_first_frame` in `renderer.rs`). A window asks for it, a program without one does not.
   What that frame drew without comes before the rest.
+- A rim whose paint is a gradient has its right and bottom side also on a computer without a graphics card (`shade_rrect` in
+  `prim.wgsl`).
 - What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
 
 Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with
