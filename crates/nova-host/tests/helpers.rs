@@ -718,7 +718,7 @@ async fn a_late_exit_leaves_stopped_and_settled_sessions_alone() {
             assert_eq!(p.hear().await, Tell::StopCall("job".into()));
         }
         if case == "settled" {
-            w.ok(Act::Settle { id: thing, settled: true }).await;
+            w.ok(Act::Settle { id: thing, settled: true, at: None }).await;
         }
         if case == "resumed" {
             w.say(thing, "another turn").await;
