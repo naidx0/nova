@@ -187,6 +187,15 @@ pub fn asks(w: &mut Write, thing: ThingId, back: bool) -> Result<()> {
     Ok(())
 }
 
+/// An old message waits anew, perhaps for another one: the talk is read again from there.
+pub fn asks_again(w: &mut Write, thing: ThingId, n: u64) -> Result<()> {
+    if let Some(mut it) = w.kept::<Used>(USED, thing.0)?.filter(|it| it.upto >= n) {
+        it.upto = n - 1;
+        w.keep(USED, thing.0, Some(&it))?;
+    }
+    asks(w, thing, false)
+}
+
 /// What a guest may call behind `@` in each of their sessions, wherever it stands in the talk: agents, and what is open.
 pub type There = HashMap<ThingId, (Vec<String>, Vec<Shared>)>;
 

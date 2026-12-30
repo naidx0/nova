@@ -10,6 +10,7 @@ use nova_store::{Result, Write};
 use uuid::Uuid;
 
 use crate::acts::{self, LONG, Then};
+use crate::rooms;
 use crate::tools::refuse;
 use crate::turn::{Attempt, Order};
 use crate::words;
@@ -35,6 +36,7 @@ fn put(w: &mut Write, item: Item, said: Said) -> Result<()> {
 /// It goes where it stands now, into a running turn when it was meant for that.
 fn goes(w: &mut Write, thing: ThingId, item: ItemId) -> Result<Then> {
     acts::goes_on(w, thing)?;
+    rooms::asks(w, thing, false)?;
     looks_at(w, thing, item)
 }
 
@@ -229,7 +231,9 @@ pub fn perform(w: &mut Write, thing: ThingId, does: &DoWaiting) -> Result<Then> 
                 return refuse(NoCode::Late, "It is back already.");
             }
             said.sent = Sent::Waiting;
+            let n = it.n;
             put(w, it, said)?;
+            rooms::asks_again(w, thing, n)?;
             goes(w, thing, *item)
         }
     }

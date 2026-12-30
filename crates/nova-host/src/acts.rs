@@ -811,8 +811,9 @@ pub fn send_again(w: &mut Write, mut item: Item) -> Result<Then> {
     if let Body::Said(said) = &mut item.body {
         said.sent = Sent::Waiting;
     }
-    let thing = item.thing;
+    let (thing, n) = (item.thing, item.n);
     w.put_item(item)?;
+    rooms::asks_again(w, thing, n)?;
     tools::person(w, thing)?;
     goes_on(w, thing)?;
     Ok(Some((thing, Order::Look)))
