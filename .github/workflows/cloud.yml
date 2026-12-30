@@ -29,6 +29,10 @@ jobs:
           case "$RUNNER_OS" in macOS) f=mac;; Windows) f=windows-tar;; *) f=linux;; esac
           curl -LsSf https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
           cd ${{ matrix.at }} && rustc -V && cargo nextest --version
+      # Where the code of others lies says no now and then. It is asked again, and what is built and tested is not.
+      - name: fetch
+        working-directory: ${{ matrix.at }}
+        run: for n in 1 2 3 4; do cargo fetch --locked && exit; sleep $((n * 10)); done; exit 1
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
       # The tests of nova-chrome work in it, and are for Windows alone.

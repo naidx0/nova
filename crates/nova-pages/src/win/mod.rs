@@ -488,12 +488,14 @@ impl Inner {
         let folder = HSTRING::from(self.data.as_os_str());
         let weak = Rc::downgrade(self);
         let done = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, env| {
+            crate::probe("engine there");
             if let Some(inner) = weak.upgrade() {
                 inner.engine_is(result.and_then(|()| ready(env)));
             }
             Ok(())
         }));
         // SAFETY: called on the window's own thread; every argument outlives the call.
+        crate::probe("engine asked");
         let asked = unsafe { CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &folder, &switches(), &done) };
         if let Err(why) = asked {
             self.engine_is(Err(why));

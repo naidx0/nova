@@ -57,3 +57,22 @@ fn a_load_tells_nothing_of_a_door() {
     w.wait(Duration::from_secs(4));
     assert_eq!(took(&w, page), None);
 }
+
+/// PROBE: where the time goes until the first page, in a new folder and then again in the same one.
+#[cfg(windows)]
+#[test]
+fn probe_where_a_start_goes() {
+    let data = crate::world::Data::new();
+    for round in 0..3 {
+        nova_pages::probe(&format!("round {round}"));
+        let w = World::new(data.path());
+        let page = w.open_as(Profile::Mine, "/one");
+        w.until("ready", || w.heard(page, |n| matches!(n, News::Ready)));
+        nova_pages::probe("ready");
+        w.until("whole", || took(&w, page).is_some());
+        nova_pages::probe(&format!("whole {:?}", took(&w, page)));
+        drop(w);
+        std::thread::sleep(Duration::from_secs(4));
+    }
+    panic!("PROBE shown");
+}

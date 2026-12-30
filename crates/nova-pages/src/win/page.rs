@@ -232,6 +232,7 @@ impl Page {
         } else {
             self.believes();
         }
+        crate::probe("made");
         // Calls are answered in order, so everything above is in force before the page starts.
         let page = Rc::downgrade(self);
         self.call(
@@ -249,6 +250,7 @@ impl Page {
 
     pub fn begin(self: &Rc<Self>) {
         let Some(control) = self.control() else { return };
+        crate::probe("begin");
         if self.waits_for_extensions(&control.view) {
             return;
         }
@@ -266,6 +268,7 @@ impl Page {
                 self.navigate(&control, &address);
             }
         }
+        crate::probe("navigated");
         self.shared.note(|board| board.open = true);
         self.cast();
         if !self.awake() {
