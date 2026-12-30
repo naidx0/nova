@@ -1480,6 +1480,39 @@ fn what_stands_there_stays_until_the_disk_answers_and_no_line_is_lit_by_itself()
     assert_eq!(s.says(".folder-row.on .folder-name"), "work");
 }
 
+/// What ran at night, and what an agent began for its own work, is not where the person was.
+#[test]
+fn a_run_of_a_routine_and_a_helper_are_not_where_one_worked_last() {
+    use nova_model::{Down, Row, Thing};
+    let names = ["mine", "nightly", "helped", "inside"];
+    let mut s = Screen::with(|data| {
+        names.iter().for_each(|it| std::fs::create_dir_all(data.join("disk").join(it)).unwrap());
+    });
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let disk = s.folder().join("disk");
+    let all = names.map(|it| crate::talk::projects::of(&mut s.window.nova, &disk.join(it)));
+    super::begin_in(&mut s.window.nova, all[0]);
+    s.run(200.0);
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello"));
+    let mine = s.window.nova.desk.thing(s.window.nova.here().unwrap()).unwrap().clone();
+    let later = |n: i64| Thing {
+        workspace: all[n as usize],
+        touched: mine.touched + n,
+        ..Thing::new(nova_model::ThingId::new(), all[0], Kind::Thread { pick: None }, "Orders".into(), mine.touched)
+    };
+    let rows = [
+        Thing { routine: Some(nova_model::RoutineId::new()), ..later(1) },
+        Thing { from: Some(mine.id), ..later(2) },
+        Thing { from: Some(mine.id), inside: true, ..later(3) },
+    ];
+    let rows = rows.map(Row::Thing).to_vec();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows, anew: false }));
+    opens_a_folder(&mut s);
+    s.until("the folders", |s| folders(s).len() == 5);
+    assert_eq!(folders(&s)[0], "mine", "{:?}", folders(&s));
+}
+
 /// The same with Cmd+T first: the new tab knows where one stood when it was opened.
 #[test]
 fn a_folder_let_go_on_a_new_tab_begins_in_the_group_one_came_from() {
