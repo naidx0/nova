@@ -389,15 +389,32 @@ fn end(mut app: App, mut computers: Vec<Engine>, sent: &[String], rng: &mut Rng,
     // A settled helper stays under its parent even while the parent is active.
     // An unsettled one can also rest with an ancestor unless given a place of its own.
     let settled = |t: &Thing| t.settled && t.mark != Mark::Asks;
+    let listed = fresh.desk.threads().iter().chain(fresh.desk.settled());
     let with_it = |id: &&ThingId| {
         let of = |id: &ThingId| fresh.desk.thing(*id).filter(|t| t.is_thread());
         let Some(it) = of(id).filter(|t| t.mark != Mark::Asks) else { return false };
-        let Some(parent) = it.from.filter(|id| of(id).is_some()) else { return false };
-        let mut above = std::iter::successors(Some(parent), |id| of(id)?.from);
-        let rests = it.settled || !it.pinned && it.group.is_none() && above.any(|id| of(&id).is_some_and(settled));
-        rests && fresh.desk.helpers_of(parent).iter().any(|h| h.thing == Some(it.id))
+        let above = std::iter::successors(it.from, |id| of(id)?.from).take(things.len());
+        let rests =
+            it.settled || !it.pinned && it.group.is_none() && above.clone().any(|id| of(&id).is_some_and(settled));
+        if !rests {
+            return false;
+        }
+        // The helpers list must lead all the way back to a visible session.
+        let mut child = it.id;
+        for parent in above {
+            if computers.iter().any(|c| c.me.id.0 == parent.0)
+                || !fresh.desk.helpers_of(parent).iter().any(|h| h.thing == Some(child))
+                || of(&parent).is_none()
+            {
+                return false;
+            }
+            if listed.clone().any(|id| *id == parent) {
+                return true;
+            }
+            child = parent;
+        }
+        false
     };
-    let listed = fresh.desk.threads().iter().chain(fresh.desk.settled());
     let mut accounted: Vec<_> = listed.copied().collect();
     accounted.extend(things.iter().filter(carried).copied());
     accounted.extend(things.iter().filter(with_it).copied());

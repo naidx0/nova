@@ -498,17 +498,21 @@ impl Desk {
         self.all_put_by().count()
     }
 
-    /// A helper belongs in its parent's history even while the parent is active.
-    /// A conversation begun from a page is still a conversation of the person's own.
-    fn settled_on_its_own(&self, it: &Thing) -> bool {
-        !it.inside && !(it.is_thread() && it.from.and_then(|id| self.thing(id)).is_some_and(Thing::is_thread))
+    /// Helpers stay in their parent's history. Nova starts sessions for the person,
+    /// and neither Nova nor a page has a helper list to bring them back from.
+    pub fn settled_on_its_own(&self, it: &Thing) -> bool {
+        if !it.settled || it.inside {
+            return false;
+        }
+        let Some(parent) = it.from.filter(|_| it.is_thread()) else { return true };
+        self.is_nova(parent) || !self.thing(parent).is_some_and(Thing::is_thread)
     }
 
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {
         let runs = |id: &&ThingId| self.thing(**id).is_some_and(|t| matches!(t.kind, Kind::Terminal { .. }));
         let closed = self.list.threads.iter().filter(runs).copied();
         let open = self.places.tabs.iter().flat_map(Tab::views).filter_map(|v| self.talk_in(v));
-        let read = open.filter(|id| self.thing(*id).is_some_and(|t| t.settled && self.settled_on_its_own(t)));
+        let read = open.filter(|id| self.thing(*id).is_some_and(|t| self.settled_on_its_own(t)));
         self.list.settled.iter().copied().chain(closed).chain(read)
     }
 
