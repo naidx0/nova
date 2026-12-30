@@ -113,7 +113,8 @@ fn may(tool: Option<&Tool>, says: &str) -> String {
         Some(Tool::Read) => "May I read this?".into(),
         Some(Tool::Search) => "May I search here?".into(),
         Some(Tool::Web) => "May I open this address?".into(),
-        Some(Tool::Agent) => "May I start another agent?".into(),
+        // A longer question says more, such as that this helper asks nobody, and here one answers it as well.
+        Some(Tool::Agent) if says.len() <= "Start another agent?".len() => "May I start another agent?".into(),
         _ => cut(says, WHAT),
     }
 }
