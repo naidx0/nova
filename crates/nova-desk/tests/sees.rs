@@ -5033,7 +5033,8 @@ fn my_own_model_that_cannot_answer_now_says_so_in_a_new_chat_and_stays_mine() {
             w.rest();
             let (line, _) = says(&mut w).unwrap_or_else(|| panic!("{agent}: nothing says it, gone: {gone}"));
             let why = if gone { "is not on" } else { "is not signed in" };
-            assert!(line.starts_with(&format!("{label} {why}")) || line == format!("{label} has no key yet"), "{line}");
+            let empty = format!("{label} has nothing to use yet");
+            assert!(line.starts_with(&format!("{label} {why}")) || line == empty, "{line}");
         }
     }
 }
