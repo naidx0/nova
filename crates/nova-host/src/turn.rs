@@ -42,6 +42,8 @@ const RESULT: usize = 2_000;
 const OUT: usize = 6_000;
 /// So many programs stay ready without work. Each holds 40 to 150 MB, and one that starts anew costs a tenth of a second.
 const READY: usize = 5;
+/// The same where memory is short, and then none longer than `Limits::tight`.
+const READY_WHERE_SHORT: usize = 2;
 /// A program that does not say what it left running is asked about at the system. When something runs, again after this.
 const LOOKS_AGAIN: Duration = Duration::from_secs(10);
 /// Before the names of what went with a program that had nothing to do.
@@ -1473,7 +1475,11 @@ impl Worker {
         let helps = self.helps();
         let mut wakes = Instant::now() + host.limits.wakes;
         let (mut looks, mut ran) = (Instant::now(), false);
-        let enough = |all: &Vec<ThingId>| all.iter().rev().skip(READY).any(|it| *it == thing);
+        let enough = |all: &Vec<ThingId>| {
+            let most = if host.is_short() { READY_WHERE_SHORT } else { READY };
+            all.iter().rev().skip(most).any(|it| *it == thing)
+        };
+        let mut tight = Instant::now() + host.limits.tight;
         loop {
             // The one that worked here last is gone, and something runs on in one from before.
             if self.live.is_none() {
@@ -1640,6 +1646,7 @@ impl Worker {
                         let _ = self.left(count, names);
                         // It may wake now and say what came of it.
                         until = Instant::now() + host.limits.idle;
+                        tight = Instant::now() + host.limits.tight;
                         if !owes {
                             wakes = Instant::now() + host.limits.wakes;
                         }
@@ -1667,10 +1674,19 @@ impl Worker {
                 () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if idle => {
                     looks = self.goes_if_free(&mut ran).await;
                 }
-                // Enough others came to rest after it, and nobody looks at it.
+                // Enough others came to rest after it, or it rested long enough where memory is short, and nobody looks at it.
                 () = async {
-                    while ready.wait_for(enough).await.is_ok() && host.shows(thing) {
-                        let _ = ready.changed().await;
+                    loop {
+                        let (all, over) = (enough(&ready.borrow_and_update()), tight <= Instant::now());
+                        let short = host.is_short();
+                        if (all || short && over) && !host.shows(thing) {
+                            break;
+                        }
+                        tokio::select! {
+                            // The engine goes, and ends this with it.
+                            changed = ready.changed() => if changed.is_err() { std::future::pending().await },
+                            () = sleep_until(tight), if short && !over => {}
+                        }
                     }
                 }, if idle => looks = self.goes_if_free(&mut ran).await,
                 // Nobody looks at it, so nobody waits for it, and its folder is free again.
@@ -3625,8 +3641,25 @@ impl Host {
         self.core().windows.values().any(|it| it.open.contains(&thing))
     }
 
+    fn is_short(&self) -> bool {
+        self.short.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Looks whether memory is short now. Who rests hears it when that is no more as it was.
+    pub(crate) fn feels(&self) {
+        let was = self.is_short();
+        let is = (self.limits.short)(was);
+        if is != was {
+            self.short.store(is, std::sync::atomic::Ordering::Relaxed);
+            self.ready.send_modify(|_| {});
+        }
+    }
+
     /// Its program is ready and has nothing to do from now on, or is not.
     pub(crate) fn rests(&self, thing: ThingId, on: bool) {
+        if on {
+            self.feels();
+        }
         self.ready.send_modify(|all| {
             all.retain(|it| *it != thing);
             all.extend(on.then_some(thing));

@@ -799,6 +799,7 @@ pub async fn keep(host: Arc<Host>) {
     let mut told = Instant::now();
     loop {
         host.settles().await;
+        host.feels();
         loops::joined(host.looks_now().await);
         loops::point(&host, "background-commands");
         let moves = |known: &Known| !known.ends.is_empty() || !known.starts.is_empty();

@@ -347,6 +347,8 @@ struct Host {
     wanted: watch::Sender<bool>,
     /// Whose programs are there without work, the longest first. Told also when a window looks at something else.
     ready: watch::Sender<Vec<ThingId>>,
+    /// Memory was short at the last look, see `feels`.
+    short: AtomicBool,
     left: Notify,
     control: decisions::Control,
     pub(crate) inbox: brain::Inbox,
@@ -587,6 +589,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         copying: Mutex::default(),
         wanted: watch::Sender::new(false),
         ready: watch::Sender::default(),
+        short: AtomicBool::new(false),
         left: Notify::new(),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
