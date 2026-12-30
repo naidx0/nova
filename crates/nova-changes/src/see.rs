@@ -43,8 +43,8 @@ pub struct Shown {
 
 /// The names of what became of each file: with the same ones two looks show the same.
 pub(crate) fn became(files: &[FileChange]) -> Uuid {
-    let all: String = files.iter().map(|f| format!("{}\0", f.id)).collect();
-    Uuid::new_v5(&Uuid::NAMESPACE_OID, all.as_bytes())
+    let all: Vec<&str> = files.iter().map(|f| &*f.id).collect();
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, all.join("\0").as_bytes())
 }
 
 /// The looks of all folders in which somebody may still read on, the last used at the end.
