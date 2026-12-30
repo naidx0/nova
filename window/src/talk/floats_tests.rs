@@ -1,0 +1,679 @@
+//! The box floats: the talk goes on behind it and out at the foot of the pane.
+
+use stencil_ui::color::Rgba8;
+use stencil_ui::css::Property;
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId};
+
+use crate::tests::Screen;
+
+fn send(s: &mut Screen, words: String) {
+    s.does(InputEvent::Text(words));
+    s.run(32.0);
+    s.for_an_agent();
+    s.key(Key::Enter, Modifiers::default());
+}
+
+/// A long talk at 900 by 700, and one stands in the middle of it.
+fn middle(then: &str) -> Screen {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    let line = "The till takes the order once now, and a second press while it is on its way does nothing.\\n\\n";
+    send(&mut s, format!("say {}{then}", line.repeat(80)));
+    s.until("the whole answer", |s| {
+        s.says(".answer").len() > 6000 && (!then.is_empty() || s.window.nova.desk.running().is_empty())
+    });
+    s.run(600.0);
+    s.wheel(".talk-scroll", -900.0);
+    s.over_nothing();
+    s.run(600.0);
+    s
+}
+
+/// One long talk of Nova's own, in its glass or in the pane beside.
+fn novas(hold: bool) -> Screen {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 1.0);
+    s.until("Nova", |s| s.window.nova.desk.nova().is_some());
+    crate::reach::come(&mut s.window.nova);
+    s.run(300.0);
+    let line = "Two people paid twice, both on Monday.\\n\\n";
+    let then = if hold { "\nhold" } else { "" };
+    send(&mut s, format!("say {}{then}", line.repeat(60)));
+    s.until("its answer", |s| {
+        s.says(".from-nova .answer").len() > 2000 && s.window.nova.desk.running().is_empty() != hold
+    });
+    s.run(600.0);
+    s.wheel(".from-nova .talk-scroll", -500.0);
+    s.run(600.0);
+    s
+}
+
+fn is_over(s: &mut Screen, x: f32, y: f32, what: &str) -> bool {
+    let hit = s.window.ui.hit_test(x, y).unwrap();
+    s.window.ui.closest(hit, what).is_some()
+}
+
+/// What is drawn at a place with all words of `less` away.
+fn grounds(s: &mut Screen, less: &str, places: &[(f32, f32)]) -> Vec<Rgba8> {
+    let away: Vec<NodeId> = s.all(less);
+    away.iter().for_each(|it| s.window.ui.set_style(*it, "visibility: hidden"));
+    s.run(50.0);
+    let image = s.image();
+    away.iter().for_each(|it| s.window.ui.set_style(*it, ""));
+    let scale = s.window.ui.scale;
+    places
+        .iter()
+        .map(|(x, y)| image.pixels[(y * scale) as usize * image.width as usize + (x * scale) as usize])
+        .collect()
+}
+
+/// How well the words of the first `what` are read there, over a talk that is one white picture.
+fn read(s: &mut Screen, what: &str) -> f64 {
+    let node = s.all(what)[0];
+    // The light is drawn as a background clipped to transparent letters. Use its dimmest ink.
+    if what == ".talk-says" {
+        s.window.ui.set_style(node, "color: var(--calm)");
+        s.run(50.0);
+    }
+    let ink = s.window.ui.node(node).style().computed.color(Property::Color).to_rgba8();
+    let at = s.middle(node);
+    let ground = grounds(s, what, &[at])[0];
+    ink.rgb().contrast(ground.rgb())
+}
+
+fn white(s: &mut Screen) {
+    let rows = s.one(".talk-rows");
+    s.window.ui.set_style(rows, "background: white");
+    s.run(100.0);
+}
+
+#[test]
+fn the_talk_goes_on_behind_the_box_and_takes_no_press_there() {
+    let mut s = middle("");
+    let [x, y, _, h] = s.rect(s.one(".box"));
+    let [_, from, _, high] = s.rect(s.one(".answer"));
+    assert!(from < y && from + high > y + h, "words behind all of it");
+    assert!(
+        is_over(&mut s, x + 100.0, y - 3.0, ".answer") && !is_over(&mut s, x + 100.0, y - 3.0, ".box"),
+        "just above it one is at the words"
+    );
+    assert!(
+        is_over(&mut s, x + 100.0, y + h / 2.0, ".box") && !is_over(&mut s, x + 100.0, y + h / 2.0, ".answer"),
+        "on it at the box"
+    );
+    s.pulls((x + 100.0, y - 3.0), (x + 32.0, y - 52.0));
+    assert!(!stencil_ui::input::selection_text(&s.window.ui).is_empty());
+    white(&mut s);
+    let [_, top, _, height] = s.rect(s.one(".talk-scroll"));
+    let below = top + height - y;
+    let dots = grounds(&mut s, ".none", &[(x - 4.0, y + h - 5.0), (x - 4.0, y + below - 6.0)]);
+    assert!(dots[0].0[0] > 150 && dots[1].0[0] < 48, "the footer is clear of the talk: {dots:?}");
+}
+
+#[test]
+fn at_the_end_the_last_words_stand_free_above_the_box() {
+    for then in ["", "\nhold", "\nchoose Refund both, Only tell me"] {
+        let mut s = middle(then);
+        let above = match then {
+            "" => ".box",
+            "\nhold" => ".talk-now",
+            _ => ".question",
+        };
+        s.until("what stands at the box", |s| !s.all(above).is_empty());
+        s.press(".to-end");
+        s.run(900.0);
+        let [_, y, _, h] = s.rect(s.one(".row-answer"));
+        let [_, end, ..] = s.rect(s.one(".talk-end"));
+        let [_, paper, ..] = s.rect(s.one(above));
+        assert!(y + h <= end + 0.5 && end <= paper - 24.0, "{above}: {y} and {h} before {end} over {paper}");
+        let scroll = s.one(".talk-scroll");
+        assert!((s.window.ui.max_scroll(scroll).y - s.window.ui.node(scroll).scroll.y).abs() < 1.0);
+    }
+}
+
+/// The full and floating composers share one material.
+#[test]
+fn a_session_and_nova_share_the_same_ground_of_the_box() {
+    // letters.rs says why Windows never has all of it.
+    let full = if cfg!(windows) { 0.997 } else { 1.0 };
+    // Nova can float over a new tab that has a composer of its own.
+    for (s, selector) in [(middle(""), ".box"), (novas(false), ".messenger .box")] {
+        let ground = s.window.ui.node(s.one(selector)).style().computed.color(Property::BackgroundColor);
+        if cfg!(target_os = "macos") {
+            assert!(crate::glass_tests::glass(&s, s.one(selector)).1 && ground.a() <= 0.04);
+        } else {
+            assert_eq!((ground.to_rgba8().rgb().0, ground.a()), ([45; 3], full));
+        }
+    }
+}
+
+/// The blurred lines can show through. A letter must not leave a sharp edge in the glass.
+#[test]
+fn no_letter_of_the_talk_comes_through_what_stands_at_the_box() {
+    let mut said = String::new();
+    for (name, then) in [("rests", ""), ("works", "\nhold"), ("nova", "")] {
+        let nova = name == "nova";
+        let mut s = if nova { novas(false) } else { middle(then) };
+        let (wide, high) = (s.window.ui.viewport.w, s.window.ui.viewport.h);
+        s.window.ui.set_viewport(wide, high, 2.0);
+        for look in ["night", "ultra"] {
+            s.window.ui.replace_sheet("bare", "");
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.run(600.0);
+            s.shot(&format!("box-{name}-{look}"));
+            let [paper, rows] =
+                if nova { [".messenger .box", ".messenger .talk-rows"] } else { [".box", ".talk-rows"] };
+            let [x, y, w, h] = s.rect(s.one(paper));
+            s.window.ui.replace_sheet("bare", ".box > * { visibility: hidden; }");
+            s.run(100.0);
+            let place = [x + 22.0, y + 6.0, w - 44.0, h - 12.0];
+            let with = crate::tests::dots(&s.image(), place);
+            let words = s.one(rows);
+            s.window.ui.set_style(words, "visibility: hidden");
+            s.run(100.0);
+            let without = crate::tests::dots(&s.image(), place);
+            s.window.ui.set_style(words, "");
+            let width = (place[2] * s.window.ui.scale) as usize;
+            let off = with.chunks(width).zip(without.chunks(width)).flat_map(|(a, b)| {
+                a.windows(2).zip(b.windows(2)).map(|(a, b)| {
+                    let delta = |p: &[Rgba8]| i16::from(p[0].0[0]) - i16::from(p[1].0[0]);
+                    delta(a).abs_diff(delta(b))
+                })
+            });
+            let (many, most) = (off.clone().filter(|it| *it > 4).count(), off.max().unwrap());
+            let all = with.len();
+            said.push_str(&format!("{name}, {look}: {many} of {all} dots show a letter, by {most} of 255 at most\n"));
+        }
+    }
+    crate::tests::notes("box-letters", &said);
+    assert!(said.lines().all(|it| it.contains(": 0 of ")), "{said}");
+}
+
+/// At Nova's own box, where nothing fades before it, it lay half on the box.
+#[test]
+fn the_way_back_to_the_end_stands_right_over_the_box() {
+    for (mut s, talk) in [(middle(""), ".talk"), (novas(false), ".messenger")] {
+        let [_, y, _, h] = s.rect(s.one(&format!("{talk} .to-end")));
+        let [_, top, ..] = s.rect(s.one(&format!("{talk} .box")));
+        assert!((4.0..12.0).contains(&(top - y - h)), "{talk}: {y} and {h} over {top}");
+    }
+}
+
+#[test]
+fn what_stands_at_the_box_is_read_over_a_white_picture() {
+    for (then, look) in
+        ["", "\nhold"].into_iter().flat_map(|then| ["night", "dusk", "ultra", "black"].map(move |look| (then, look)))
+    {
+        let mut s = middle(then);
+        assert!(s.window.nova.act(|d| d.set("frame", look)));
+        white(&mut s);
+        let style = &s.window.ui.node(s.one(".field")).style().computed;
+        let ink = style.var_color("--words3").unwrap().to_rgba8().rgb();
+        let at = s.middle(s.one(".field"));
+        let ground = grounds(&mut s, ".writes", &[at])[0].rgb();
+        assert!(ink.contrast(ground) >= 4.5, "{look} placeholder {ink:?} on {ground:?}");
+        let line = [".talk-says", ".talk-since"].into_iter().filter(|_| !then.is_empty());
+        for what in [".foot-under-box .fades", ".foot-under-box", ".box .model", ".box .effort"].into_iter().chain(line)
+        {
+            let is = read(&mut s, what);
+            assert!(is >= 4.5, "{look} {then} {what}: {is}");
+        }
+    }
+}
+
+/// Read the actual row colours over a picture, including the highlight under the chosen row.
+#[test]
+#[cfg(target_os = "macos")]
+fn clear_glass_menu_words_are_read_over_a_white_image() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("white.png");
+    stencil_image::write_png(&path, 64, 64, &[Rgba8([255; 4]); 4096]).unwrap();
+    let picture = crate::files::Seen::read(&path, 64).unwrap();
+    let mut wrong = vec![];
+    for look in nova_desk::Ground::ALL {
+        let mut s = middle("");
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        let row = s.one(".answer");
+        super::sees::paint(&mut s.window.ui, row, "white", &picture);
+        s.window.ui.add_sheet("picture", ".answer > * { visibility: hidden; }");
+        s.run(400.0);
+        let [x, y, w, _] = s.rect(s.one(".box"));
+        let behind = grounds(&mut s, ".none", &[(x + w / 2.0, y - 180.0)])[0];
+        assert!(behind.0[..3].iter().all(|it| *it > 220), "{behind:?}");
+        s.types("/");
+        s.run(400.0);
+        let mut check = |s: &mut Screen, what: &str| {
+            let ratio = read(s, what);
+            if ratio < 4.5 {
+                wrong.push(format!("{look:?} {what}: {ratio:.2}"));
+            }
+        };
+        for row in [".name-row.on", ".name-row:not(.on)"] {
+            for part in [".is", ".tells", ".whose"] {
+                check(&mut s, &format!("{row} {part}"));
+            }
+        }
+        s.key(Key::Escape, Modifiers::default());
+        s.key(Key::Backspace, Modifiers::default());
+        s.press("button[aria-label^=\"Model\"]");
+        s.run(400.0);
+        for what in [".sheet .model-row:not(.on) .models-name", ".sheet .model-row.on .models-name"] {
+            check(&mut s, what);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A lone earlier-page button must not dim the whole conversation.
+#[test]
+fn an_earlier_page_leaves_novas_words_visible_to_the_box() {
+    let mut s = novas(true);
+    let nova = s.window.nova.desk.nova().unwrap();
+    // A page opened from the floating window starts in front until the person puts it away.
+    let page = crate::pages::tests::left_there(&mut s, nova, &["https://shop.example/"])[0];
+    s.window.nova.act(|d| d.put_behind(page));
+    for beside in [false, true] {
+        if beside {
+            s.press("#reach-beside");
+            s.run(900.0);
+            s.wheel(".messenger .talk-scroll", -500.0);
+        }
+        s.run(500.0);
+        s.shot(&format!("nova-page-{beside}"));
+        let sign = s.one(".messenger .over-sign.past");
+        let (sx, sy) = s.middle(sign);
+        assert!(is_over(&mut s, sx, sy, ".over-sign"));
+        let [x, y, ..] = s.rect(s.one(".messenger .box"));
+        let row = s.one(".messenger .talk-rows");
+        s.window.ui.set_style(row, "background: white");
+        s.run(300.0);
+        let light = grounds(&mut s, ".messenger .talk-row", &[(x + 56.0, y - 4.0), (x + 56.0, sy)]);
+        assert!(light.iter().all(|px| px.0[0] > 140), "beside {beside}: {light:?}");
+        s.window.ui.set_style(row, "");
+        s.run(200.0);
+    }
+    s.press(".messenger .over-sign.past");
+    s.until("the page can still be opened", |s| s.says(".going").contains("shop.example"));
+}
+
+/// In its glass and beside another page. There it ran out before the box.
+#[test]
+fn novas_talk_goes_on_behind_its_box_too() {
+    let mut s = novas(false);
+    for beside in [false, true] {
+        if beside {
+            s.press("#reach-beside");
+            s.run(900.0);
+            s.wheel(".from-nova .talk-scroll, .messenger .talk-scroll", -500.0);
+            s.run(600.0);
+        }
+        let row = s.one(".messenger .talk-rows");
+        s.window.ui.set_style(row, "background: white");
+        let paper = s.window.ui.query_all_in(s.one(".messenger"), ".box").unwrap()[0];
+        let [x, y, _, h] = s.rect(paper);
+        let at = grounds(&mut s, ".messenger .talk-row", &[(x + 60.0, y - 2.0), (x - 3.0, y + 12.0)]);
+        assert!(at.iter().all(|it| it.0[0] > 110), "beside {beside}: {at:?}");
+        assert!(is_over(&mut s, x + 60.0, y + h / 2.0, ".box"));
+        assert!(read(&mut s, ".messenger .model") >= 4.5, "beside {beside}");
+    }
+}
+
+/// A panel is narrower than the words behind it, and no first or last letter of them stands beside it.
+#[test]
+fn no_letters_stand_beside_what_comes_out_of_the_box() {
+    let line =
+        "The till takes the order once now, and a second press while it is on its way does nothing at all there.\\n\\n";
+    for (what, panel, open) in [
+        ("plan Read the code, Mend it, Run the checks", ".over-view.open", true),
+        ("choose Refund both, Only tell me", ".question-place", false),
+    ] {
+        let (plan, asks) = if open { (what, "run npm test\nhold") } else { ("sleep 1", what) };
+        let mut s = Screen::new();
+        send(&mut s, format!("{plan}\nsay {}\n{asks}", line.repeat(30).trim_end_matches("\\n")));
+        s.until("it", |s| {
+            !s.all(".answer").is_empty() && !s.all(if open { ".step-now" } else { ".question" }).is_empty()
+        });
+        s.run(600.0);
+        if open {
+            s.press(".step-now");
+        }
+        for wide in [1440.0, 900.0, 480.0, 400.0] {
+            s.window.ui.set_viewport(wide, 700.0, 2.0);
+            s.run(600.0);
+            s.wheel(".talk-scroll", -480.0);
+            s.over_nothing();
+            s.run(600.0);
+            let [x, y, w, h] = s.rect(s.one(panel));
+            let [words, ..] = s.rect(s.all(".answer .md p")[0]);
+            assert!(words < x, "{panel} {wide}: the words begin at {words}, the panel at {x}");
+            let image = s.image();
+            for side in [[words - 1.0, y + 8.0, x - words, h - 16.0], [x + w + 1.0, y + 8.0, x - words, h - 16.0]] {
+                let all = crate::tests::dots(&image, side);
+                let light = all.iter().map(|it| it.0[0]).max().unwrap();
+                assert!(light < 48, "{panel} {wide}: letters as light as {light} beside it");
+            }
+        }
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_box_that_floats() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("white.png");
+    stencil_image::write_png(&path, 64, 64, &[Rgba8([255; 4]); 4096]).unwrap();
+    let picture = crate::files::Seen::read(&path, 64).unwrap();
+    let code = "```rust\npub fn pay(order: &Order) -> Result<Paid> {\n    let once = seen.insert(order.id);\n    if !once { return Ok(Paid::Before); }\n    charge(order)\n}\n```\n\n".repeat(8);
+    let line = "The till takes the order **once** now, and a second press while it is on its way does nothing. I tried it with 12 orders.\n\n".repeat(30);
+    let table = format!(
+        "| Day | Orders | Double | Paid back | Who looked | What it was | When |\n|---|---|---|---|---|---|---|\n{}\n",
+        "| Monday | 214 | 2 | 2 | The shop | A second press | 14:32 |\n".repeat(40)
+    );
+    for (name, action) in [("rests", ""), ("works", "\nhold"), ("asks", "\nchoose Refund both, Only tell me")] {
+        for (of, text) in [("text", &line), ("code", &code), ("table", &table), ("white", &line)] {
+            let mut s = Screen::new();
+            send(&mut s, format!("say {}{action}", text.trim().replace('\n', "\\n")));
+            s.until("the answer", |s| {
+                !s.all(".answer").is_empty()
+                    && match name {
+                        "asks" => !s.all(".question").is_empty(),
+                        "works" => !s.all(".talk-now").is_empty(),
+                        _ => s.window.nova.desk.running().is_empty(),
+                    }
+            });
+            for (wide, high) in [(1440.0, 900.0), (900.0, 700.0), (480.0, 700.0)] {
+                s.window.ui.set_viewport(wide, high, 2.0);
+                s.run(600.0);
+                s.wheel(".talk-scroll", 100_000.0);
+                s.run(500.0);
+                if of == "text" {
+                    s.still(&format!("{name}-end-{wide}"));
+                }
+                s.wheel(".talk-scroll", -480.0);
+                s.over_nothing();
+                s.run(500.0);
+                if of == "white" {
+                    let row = s.one(".answer");
+                    super::sees::paint(&mut s.window.ui, row, "white", &picture);
+                    s.window.ui.add_sheet("picture", ".answer > * { visibility: hidden; }");
+                    s.run(100.0);
+                    let [x, y, ..] = s.rect(s.one(".box"));
+                    let ink = grounds(&mut s, ".none", &[(x + 80.0, y - 180.0)])[0];
+                    assert!(ink.0[0] > 220, "{name} {wide}: {ink:?}");
+                }
+                s.still(&format!("{name}-{of}-{wide}"));
+            }
+        }
+    }
+    let mut s = Screen::new();
+    send(
+        &mut s,
+        format!(
+            "plan Read the code, Mend it, Run the checks\nsay {}\nrun npm test\nhold",
+            line.trim().replace('\n', "\\n")
+        ),
+    );
+    s.until("the plan", |s| !s.all(".step-now").is_empty() && !s.all(".answer").is_empty());
+    s.run(600.0);
+    s.wheel(".talk-scroll", -480.0);
+    s.press(".step-now");
+    s.still("plan");
+    let mut s = novas(false);
+    s.window.ui.set_viewport(1280.0, 800.0, 2.0);
+    s.run(500.0);
+    s.still("nova-glass");
+    s.press("#reach-beside");
+    s.run(900.0);
+    s.wheel(".messenger .talk-scroll", -500.0);
+    s.run(500.0);
+    s.still("nova-beside");
+    let mut s = middle("");
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.types(&"One more thing about the till, before you go on with it. ".repeat(12));
+    s.run(400.0);
+    s.still("grown");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn box_glass_shows_colour_without_a_fade_or_outline() {
+    let mut s = middle("");
+    let rows = s.one(".talk-rows");
+    s.window.ui.add_sheet("bare", ".talk-rows > *, .box > * { visibility: hidden; }");
+    s.window.ui.set_style(rows, "background: linear-gradient(to right, #783acc 50%, #111 50%)");
+    s.run(500.0);
+    let [x, y, w, h] = s.rect(s.one(".box"));
+    let image = s.image();
+    let sample = |dx: f32, dy: f32| image.pixel((x + dx) as u32, (y + dy) as u32).rgb().0;
+    let (a, b) = (sample(w * 0.25, h * 0.5), sample(w * 0.75, h * 0.5));
+    let side: Vec<_> = (0..h as usize).map(|at| sample(-4.0, at as f32)[2]).collect();
+    for dx in [12.0, w - 13.0] {
+        assert!(sample(dx, h - 1.0)[2] < 48, "picture sticks out at {dx}");
+    }
+    let left = sample(0.0, h * 0.5);
+    let inner = sample(4.0, h * 0.5);
+    assert!(a[2] > b[2] + 24 && a[2] > a[1] + 24, "{a:?} beside {b:?}");
+    // One hard stop inside the corners, with no intermediate tint on either side.
+    let (picture, footer) = side.split_at(side.len() - 4);
+    assert!(picture.iter().all(|it| *it == 204) && footer == [17; 4], "{side:?}");
+    assert!(left.iter().zip(inner).all(|(x, y)| x.abs_diff(y) < 6), "{left:?} beside {inner:?}");
+}
+
+// Of the second reader.
+
+/// Files over the talk: the box says where they will be.
+#[test]
+fn reader_the_box_lights_up_while_files_are_over_the_talk() {
+    use stencil_ui::{DragKinds, DragOps};
+    let mut s = Screen::new();
+    s.run(400.0);
+    let ground =
+        |s: &Screen| s.window.ui.node(s.one(".box")).style().computed.color(Property::BackgroundColor).to_rgba8();
+    let before = ground(&s);
+    let (x, y) = s.middle(s.one(".talk"));
+    let (allowed, mods) = (DragOps::COPY, Modifiers::default());
+    let kinds = DragKinds { files: 1, text: false, urls: false };
+    s.does(InputEvent::DragEnter { x, y, kinds, allowed, mods });
+    s.does(InputEvent::DragOver { x, y, allowed, mods });
+    s.run(600.0);
+    assert_eq!(s.all(".talk-takes").len(), 1);
+    assert_ne!(ground(&s), before, "the box looks the same with files over it");
+}
+
+/// A session of an agent that works, before it has said how full it is, and one that is hardly used.
+#[test]
+fn reader_the_light_along_the_box_runs_in_a_new_talk_too() {
+    let mut s = Screen::new();
+    s.say("say It begins.\nhold");
+    s.until("it works", |s| s.says(".answer").contains("It begins."));
+    s.run(500.0);
+    assert_eq!(s.all(".edge-light").len(), 1);
+    let seen = s.window.ui.node(s.one(".edge")).style().computed.number(Property::Opacity).unwrap_or(1.0);
+    assert!(seen > 0.0, "the light is there and nobody sees it");
+}
+
+/// How many dots of a place change when the words of the talk go away: those that stand behind what is there.
+fn come_through(s: &mut Screen, what: &str, rows: &str) -> (usize, usize) {
+    let place = s.rect(s.one(what));
+    let with = crate::tests::dots(&s.image(), place);
+    let rows = s.one(rows);
+    s.window.ui.set_style(rows, "visibility: hidden");
+    s.run(100.0);
+    let without = crate::tests::dots(&s.image(), place);
+    s.window.ui.set_style(rows, "");
+    s.run(100.0);
+    let off = with.iter().zip(&without).filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 40).count();
+    (off, with.len())
+}
+
+/// Over the box of a helper stands what it does, and under it goes its talk.
+#[test]
+fn reader_no_words_of_a_helpers_talk_stand_behind_what_it_does() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 2.0);
+    let line = "The till takes the order once now, and a second press while it is on its way does nothing. ";
+    s.say("help a asks Explore | Check the prices | Read all of them.\nwait");
+    s.watch();
+    s.until("one works", |s| s.all(".helps").len() == 1);
+    let session = s.window.nova.here().unwrap();
+    s.goes_to(s.one(".helper"));
+    s.until("its talk", |s| !s.all(".looks-on .field").is_empty() && s.says(".bubble").contains("Read all of them."));
+    let helper = s.window.nova.desk.helping(session)[0].thing.unwrap();
+    let said = nova_model::Body::Words { text: format!("{line}\n\n").repeat(80), done: true };
+    super::tests::hears_in(&mut s, helper, [said]);
+    s.run(600.0);
+    s.wheel(".talk:has(.looks-on) .talk-scroll", -600.0);
+    s.over_nothing();
+    s.run(600.0);
+    s.shot("helper-line");
+    let (off, all) = come_through(&mut s, ".looks-now", ".talk:has(.looks-on) .talk-rows");
+    assert!(off == 0, "{off} of {all} dots of the line over its box are words of the talk");
+}
+
+/// What Nova asks has no ground of its own. In its glass its talk ends before it. Beside another page nothing does that.
+#[test]
+fn reader_no_words_of_novas_talk_stand_behind_what_it_asks() {
+    let mut wrong = vec![];
+    for beside in [false, true] {
+        let mut s = novas(false);
+        s.window.ui.set_viewport(1280.0, 800.0, 2.0);
+        s.say("choose Refund both, Only tell me");
+        s.until("it asks", |s| !s.all(".messenger .question .pill").is_empty());
+        if beside {
+            s.press("#reach-beside");
+            s.run(900.0);
+        }
+        s.wheel(".messenger .talk-scroll", -500.0);
+        s.over_nothing();
+        s.run(600.0);
+        s.shot(&format!("nova-asks-{beside}"));
+        let (off, all) = come_through(&mut s, ".messenger .question-place", ".messenger .talk-rows");
+        if off > 0 {
+            wrong.push(format!("beside {beside}: {off} of {all} dots of what it asks are its talk"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Less transparency: solid glass, and one still sees where a box ends and which row is chosen.
+#[test]
+#[cfg(target_os = "macos")]
+fn reader_a_solid_box_is_seen_with_less_transparency() {
+    let mut said = vec![];
+    for (name, mut s, paper) in [("talk", middle(""), ".box"), ("nova", novas(false), ".from-nova .box")] {
+        s.window.ui.set_reduced_transparency(true);
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.run(400.0);
+            let [x, y, w, h] = s.rect(s.one(paper));
+            let at = [(x + w / 2.0, y + 6.0), (x - 5.0, y + h / 2.0)];
+            let all = grounds(&mut s, ".talk-scroll", &at);
+            said.push((name, look, all[0].rgb().contrast(all[1].rgb()), all));
+        }
+    }
+    let mut s = middle("");
+    s.window.ui.set_reduced_transparency(true);
+    s.types("/");
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(400.0);
+        let at = [".name-row.on", ".name-row:not(.on)"].map(|it| {
+            let [x, y, _, h] = s.rect(s.all(it)[0]);
+            (x + 5.0, y + h / 2.0)
+        });
+        let all = grounds(&mut s, ".none", &at);
+        said.push(("row", look, all[0].rgb().contrast(all[1].rgb()), all));
+    }
+    assert!(said.iter().all(|it| it.2 >= 1.15), "{said:#.3?}");
+}
+
+#[test]
+fn solid_composer_stands_out_from_the_sheet_and_page() {
+    for (mut s, selector) in [(middle(""), ".box"), (novas(false), ".from-nova .box")] {
+        let root = s.window.ui.root();
+        s.window.ui.set_reduced_transparency(true);
+        for clear in [true, false] {
+            s.window.ui.toggle_class(root, "clear", clear);
+            for look in nova_desk::Ground::ALL {
+                s.window.nova.act(|d| _ = d.set("frame", look.key()));
+                s.run(400.0);
+                let [x, y, w, h] = s.rect(s.one(selector));
+                let at = [(x + w / 2.0, y + 6.0), (x - 5.0, y + h / 2.0)];
+                let dots = grounds(&mut s, ".talk-scroll", &at);
+                let ratio = dots[0].rgb().contrast(dots[1].rgb());
+                assert!(ratio >= 1.2, "{selector} {look:?} clear={clear} {ratio} {dots:?}");
+                if selector == ".from-nova .box" {
+                    s.shot(&format!("sheet-{look:?}-{clear}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn helper_clock_probe() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 2.0);
+    let line = "The till takes the order once now, and a second press while it is on its way does nothing. ";
+    s.say("help a asks Explore | Check the prices | Read all of them.\nwait");
+    s.watch();
+    s.until("one works", |s| s.all(".helps").len() == 1);
+    let session = s.window.nova.here().unwrap();
+    s.goes_to(s.one(".helper"));
+    s.until("its talk", |s| !s.all(".looks-on .field").is_empty() && s.says(".bubble").contains("Read all of them."));
+    let helper = s.window.nova.desk.helping(session)[0].thing.unwrap();
+    let said = nova_model::Body::Words { text: format!("{line}\n\n").repeat(80), done: true };
+    super::tests::hears_in(&mut s, helper, [said]);
+    s.run(600.0);
+    s.wheel(".talk:has(.looks-on) .talk-scroll", -600.0);
+    s.over_nothing();
+    s.run(600.0);
+    let area = s.rect(s.one(".looks-now"));
+    let clock = s.rect(s.one(".looks-now .helper-time"));
+    let line = s.one(".looks-now");
+    let rows = s.one(".talk:has(.looks-on) .talk-rows");
+    let snap = |s: &mut Screen| crate::tests::dots(&s.image(), area);
+    let off = |a: &[Rgba8], b: &[Rgba8]| {
+        a.iter()
+            .zip(b)
+            .enumerate()
+            .filter_map(|(i, (a, b))| (a.0[0].abs_diff(b.0[0]) > 40).then_some(i))
+            .collect::<Vec<_>>()
+    };
+    let still = |s: &mut Screen| {
+        let before = snap(s);
+        s.window.ui.set_style(rows, "visibility: hidden");
+        s.stands();
+        let changed = off(&before, &snap(s));
+        s.window.ui.set_style(rows, "");
+        s.stands();
+        changed.len()
+    };
+    assert_eq!(still(&mut s), 0);
+    let mut ticks = vec![];
+    for _ in 0..24 {
+        let before = snap(&mut s);
+        let was = s.says(".looks-now .helper-time");
+        s.run(100.0);
+        let changed = off(&before, &snap(&mut s));
+        if changed.is_empty() {
+            continue;
+        }
+        let now = s.says(".looks-now .helper-time");
+        let w = (area[2] * 2.0) as usize;
+        let inside = changed.iter().all(|i| {
+            let x = area[0] + (i % w) as f32 / 2.0;
+            let y = area[1] + (i / w) as f32 / 2.0;
+            x >= clock[0] && x <= clock[0] + clock[2] && y >= clock[1] && y <= clock[1] + clock[3]
+        });
+        ticks.push((was, now, changed.len(), inside));
+        if changed.len() == 89 {
+            break;
+        }
+    }
+    s.window.ui.set_style(line, "background: transparent");
+    s.stands();
+    assert!(still(&mut s) > 0);
+    assert!(ticks.iter().any(|(a, b, n, inside)| a != b && *n == 89 && *inside), "{ticks:?}, {clock:?}");
+}

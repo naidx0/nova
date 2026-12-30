@@ -1,0 +1,251 @@
+//! What is glass over a page. The kit's blur sees only the window's own picture, and that has a hole where a page lies. So
+//! on a Mac the system blurs the page below the glass (`mac.rs`). On Windows what the page looks like now is drawn into the
+//! hole under the glass, and the kit blurs that like everything else.
+
+use std::sync::{Arc, Once};
+
+use nova_model::ThingId;
+use nova_pages::Glass;
+use stencil_ui::css::{Property, Value};
+use stencil_ui::extension::{ElementExtension, ExtensionDesc, Interest, register_extension};
+use stencil_ui::gfx::{BlendMode, Layer, Paint, Radii, Rect, Sampling};
+use stencil_ui::{ComputedStyle, Document, ImageKey, NativeLayer, NativeView, NodeId, PaintCx, Painted};
+
+use super::{pixels, view};
+
+/// Before the first document: from then on whatever blurs what is behind it is known.
+pub fn tells() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        register_extension(ExtensionDesc {
+            name: "nova-glass",
+            properties: vec![Property::BackdropFilter],
+            paints: None,
+            transforms: None,
+            prepare: None,
+            finish: None,
+            create: |_| Box::new(Blurs),
+        });
+    });
+}
+
+struct Blurs;
+
+impl ElementExtension for Blurs {
+    fn style_changed(&mut self, doc: &mut Document, node: NodeId, style: &ComputedStyle) -> Interest {
+        if matches!(style.get(Property::BackdropFilter), Value::Filters(all) if !all.is_empty()) {
+            doc.native_slot_or_embed(node, || Box::new(Blur));
+            return Interest::Track;
+        }
+        if is_glass(doc, node) {
+            doc.unembed_native(node);
+        }
+        Interest::Ignore
+    }
+}
+
+/// The kit says of it where it is, as of a page, also while it moves.
+struct Blur;
+
+impl NativeView for Blur {
+    fn kind(&self) -> &'static str {
+        "glass"
+    }
+}
+
+fn is_glass(doc: &Document, node: NodeId) -> bool {
+    doc.native_slot(node).is_some_and(|slot| slot.view.downcast_ref::<Blur>().is_some())
+}
+
+/// What is seen of it.
+pub fn shown(layer: &NativeLayer) -> Option<Rect> {
+    layer.clip.or(layer.rect).filter(|_| layer.alpha > 0.0)
+}
+
+pub fn meet(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/// The glass that lies over a page, whole, from below to above: `layers` has what is painted later behind.
+pub fn glass_over_pages(doc: &Document, layers: &[NativeLayer]) -> Vec<Glass> {
+    let mut pages = Vec::new();
+    let mut all = Vec::new();
+    for (layer, room) in layers.iter().filter_map(|it| Some((it, shown(it)?))) {
+        if !is_glass(doc, layer.node) {
+            pages.push(room);
+        } else if pages.iter().any(|page| meet(*page, room)) {
+            // The enclosing sheet already blurs the web page. The inner glass
+            // still filters the window content drawn over that sheet.
+            if std::iter::successors(doc.parent(layer.node), |it| doc.parent(*it)).any(|it| is_glass(doc, it)) {
+                continue;
+            }
+            let dots = |v: f32| f64::from(v * doc.scale);
+            all.push(Glass {
+                room: [room.x, room.y, room.w, room.h].map(dots),
+                corner: dots(layer.radius.top_left * layer.zoom),
+                there: f64::from(layer.alpha),
+            });
+        }
+    }
+    all
+}
+
+/// In points again.
+fn room_of(glass: &Glass, scale: f32) -> Rect {
+    let [x, y, w, h] = glass.room.map(|v| v as f32 / scale);
+    Rect::new(x, y, w, h)
+}
+
+/// Cut out of the window's picture: the page lies below it.
+#[derive(Default)]
+pub struct Hole {
+    /// The glass over it, and what the page looks like below that. Never on a Mac. It is kept from when the page was loaded:
+    /// asked for only when something comes over it, it took 60 ms, and so long its letters stood sharp behind the glass.
+    glass: Vec<Glass>,
+    looks: Option<ImageKey>,
+    /// The engine sends what it looks like.
+    watched: bool,
+}
+
+impl Painted for Hole {
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        let (room, corners): (Rect, _) = (cx.content.raw(), cx.radii());
+        cx.scene.push_layer(Layer { blend: BlendMode::DestinationOut, ..Layer::new(room) });
+        cx.scene.fill(room, corners, &Paint::Solid(stencil_ui::color::Rgba::new(0.0, 0.0, 0.0, 1.0)));
+        cx.scene.pop_layer();
+        let Some(looks) = self.looks.and_then(|key| cx.image(key)) else { return };
+        cx.scene.push_clip(room, corners);
+        for it in &self.glass {
+            cx.scene.push_clip(room_of(it, cx.scale), Radii::all(it.corner as f32 / cx.scale));
+            // It comes and goes with the glass, so that nobody sees a letter jump.
+            cx.scene.image(room, Radii::default(), looks, it.there as f32, Sampling::Linear);
+            cx.scene.pop_clip();
+        }
+        cx.scene.pop_clip();
+    }
+}
+
+/// Enough below a blur. The engine sends the next one when something in the page changed, and none while it rests.
+#[cfg(windows)]
+const LOOKS: nova_pages::Watch =
+    nova_pages::Watch { wide: 480, high: 480, every: std::time::Duration::from_millis(100) };
+
+/// Before each picture on Windows: which glass lies over which page. A page is looked at while some does, and once when it
+/// has loaded.
+#[cfg(windows)]
+pub fn fit(doc: &mut Document, nova: &crate::nova::Nova) {
+    use super::seen;
+    let has = |kind| doc.native_slots().iter().any(|it| it.view.kind() == kind);
+    let mut all = vec![];
+    if has("page") && has("glass") {
+        let mut layers = vec![];
+        doc.native_layers(&mut layers, &mut vec![]);
+        all = glass_over_pages(doc, &layers);
+    }
+    // Until the engine showed what is there, the glass hides more of it.
+    let mut blurs = !all.is_empty();
+    for (thing, is) in &seen(nova).open {
+        let Some(node) = doc.get_element_by_id(&view::node_id(*thing)) else { continue };
+        let (page, scale) = (doc.rect(node).raw(), doc.scale);
+        let over = |it: &&Glass| meet(page, room_of(it, scale));
+        let now: Vec<Glass> = all.iter().filter(over).copied().collect();
+        let Some((same, watched, looks)) = doc.painted::<Hole>(node).map(|it| (it.glass == now, it.watched, it.looks))
+        else {
+            continue;
+        };
+        let has = !now.is_empty();
+        blurs &= !has || looks.is_some();
+        // What it looked like before is not what comes.
+        let old = looks.filter(|_| is.loading && !has);
+        let watches = has || !is.loading && looks.is_none();
+        if same && watches == watched && old.is_none() {
+            continue;
+        }
+        if watches != watched {
+            seen(nova).with(*thing, |pages, id| pages.watch(id, watches.then_some(LOOKS)));
+        }
+        if let Some(key) = old {
+            doc.remove_image(key);
+        }
+        doc.update_painted::<Hole, _>(node, |it| {
+            (it.glass, it.watched, it.looks) = (now, watches, it.looks.filter(|_| old.is_none()))
+        });
+    }
+    let body = doc.body();
+    doc.toggle_class(body, "web-blurs", blurs);
+}
+
+/// What a page looks like now. False when nobody wants to know: it is out of sight, or loads anew.
+pub fn looks(doc: &mut Document, thing: ThingId, picture: &[u8]) -> bool {
+    let hole = doc.get_element_by_id(&view::node_id(thing)).and_then(|node| Some((node, doc.painted::<Hole>(node)?)));
+    let Some((node, had)) = hole.filter(|it| it.1.watched).map(|(node, it)| (node, it.looks)) else { return false };
+    let Some(dots) = pixels(picture).map(|it| Arc::unwrap_or_clone(it.0)) else { return true };
+    let key = match had {
+        Some(had) => doc.replace_image_for(node, had, dots),
+        None => doc.add_image_for(node, dots),
+    };
+    doc.update_painted::<Hole, _>(node, |it| it.looks = Some(key));
+    true
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn glass_over_a_page_has_what_the_page_looks_like_to_blur() {
+    use stencil_ui::color::Rgba8;
+    use stencil_ui::{Key, Modifiers};
+
+    struct Page;
+    impl NativeView for Page {
+        fn kind(&self) -> &'static str {
+            "page"
+        }
+    }
+
+    let mut s = crate::tests::Screen::new();
+    let thing = super::tests::page(&mut s);
+    let node = s.one(".page-lies");
+    s.window.ui.set_painted(node, Hole::default());
+    s.window.ui.native_slot_or_embed(node, || Box::new(Page));
+    let mut picture = vec![];
+    stencil_image::encode_png(8, 8, &[Rgba8([200, 0, 0, 255]); 64], &mut picture).unwrap();
+    let shows = |s: &mut crate::tests::Screen| {
+        looks(&mut s.window.ui, thing, &picture);
+        s.run(32.0);
+    };
+    let loads = |s: &mut crate::tests::Screen, loading| {
+        super::web(&mut s.window.nova).open.get_mut(&thing).unwrap().loading = loading;
+        s.run(32.0);
+    };
+    let is = |s: &crate::tests::Screen| {
+        let hole = s.window.ui.painted::<Hole>(node).expect("the hole of the page");
+        (hole.glass.len(), hole.looks.is_some(), !s.all(".web-blurs").is_empty())
+    };
+    shows(&mut s);
+    assert_eq!(is(&s), (0, false, false), "while it loads nobody wants to know");
+    s.key(Key::Char('f'), Modifiers { primary: true, ..Default::default() });
+    s.run(320.0);
+    assert_eq!(is(&s), (1, false, false), "until the engine showed the page the glass hides more of it");
+    shows(&mut s);
+    assert_eq!(is(&s), (1, true, true));
+    let find = s.one(".page-finds");
+    let find = s.rect(find);
+    let glass = room_of(&s.window.ui.painted::<Hole>(node).unwrap().glass[0], s.window.ui.scale);
+    assert!((glass.x - find[0]).abs() < 1.0 && (glass.w - find[2]).abs() < 1.0, "{glass:?} is not {find:?}");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(600.0);
+    assert_eq!(is(&s), (0, false, false), "it goes with the glass, because the page still loads");
+    // Until 26 December nothing was kept without glass, and for 60 ms the letters of a page stood sharp behind Settings.
+    loads(&mut s, false);
+    let watched = |s: &crate::tests::Screen| s.window.ui.painted::<Hole>(node).unwrap().watched;
+    assert!(watched(&s), "once it has loaded it is looked at");
+    shows(&mut s);
+    assert_eq!((is(&s), watched(&s)), ((0, true, false), false), "and one look is enough");
+    s.key(Key::Char('f'), Modifiers { primary: true, ..Default::default() });
+    s.frame();
+    assert_eq!(is(&s), (1, true, true), "the first picture of the glass has it");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(600.0);
+    assert_eq!((is(&s), watched(&s)), ((0, true, false), false), "it stays for the next one");
+    loads(&mut s, true);
+    assert_eq!(is(&s), (0, false, false), "what comes looks different");
+}
