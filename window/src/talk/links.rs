@@ -6,7 +6,7 @@ use nova_desk::{
 };
 use nova_model::files::{FileKind, file_path, local};
 use nova_model::{Kind, Profile, ThingId, does};
-use stencil_ui::{Document, EventKind, NodeId, PointerButton, ui};
+use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, ui};
 
 use crate::files::{self, kept};
 use crate::float::Under;
@@ -135,18 +135,16 @@ pub fn signed(doc: &mut Document, at: NodeId) {
     }
 }
 
-/// The small number of a source. One that leads nowhere says why, and nobody can press it.
+/// The small number of a source: see `sources::stand`. One that leads nowhere says why, and nobody can press it.
 fn cites(doc: &mut Document, at: NodeId, it: Named) {
     let n = doc.text_content(at);
     doc.add_class(at, "cites");
-    // Among the words that somebody chose it is no number of theirs.
-    doc.set_copy_text(at, Some(format!("[{n}]").into()));
-    let Named::No(why) = it else { return doc.set_attr(at, "aria-label", format!("Source {n}")) };
+    // Nobody sees it while they choose words.
+    doc.set_copy_text(at, Some("".into()));
+    let Named::No(why) = it else { return doc.set_attr(at, "tabindex", "0") };
     doc.add_class(at, "cites-not");
-    if !why.is_empty() {
-        doc.set_attr(at, "aria-label", format!("Source {n}, {why}"));
-        doc.set_attr(at, "title", why);
-    }
+    doc.set_attr(at, "aria-label", format!("Source {n}, {why}"));
+    doc.set_attr(at, "title", why);
     ["data-href", "href", "data-go"].into_iter().for_each(|it| doc.remove_attr(at, it));
 }
 
@@ -176,6 +174,20 @@ struct Told;
 struct Pointed(Option<NodeId>);
 
 pub fn listen(doc: &mut Document, scroll: NodeId, thing: ThingId) {
+    super::sources::listen(doc, scroll);
+    // The kit presses only what is a button.
+    doc.on_event(scroll, EventKind::KeyDown, move |doc, ev| {
+        if ev.key == Some(Key::Enter)
+            && doc.has_class(ev.target, "cites")
+            && let Some(link) = link(doc, ev.target)
+        {
+            taken(ev);
+            open(doc, move |n| {
+                let link = whole(n, thing, link);
+                follow(n, thing, &link)
+            });
+        }
+    });
     doc.on_capture_event(scroll, EventKind::Click, move |doc, ev| {
         if crate::press::wants_tab(doc)
             && let Some(file) = doc.closest(ev.target, "[data-tab-file]")

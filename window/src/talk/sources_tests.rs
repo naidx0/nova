@@ -158,6 +158,12 @@ fn points(s: &mut Screen, words: &str) {
     s.run(400.0);
 }
 
+/// The pointer goes out of the window.
+fn leaves(s: &mut Screen) {
+    s.does(InputEvent::PointerLeave);
+    s.frame();
+}
+
 /// "There's lots of all these numbers": of itself an answer shows none, and stands as if it had no source at all.
 #[test]
 fn an_answer_with_nine_sources_is_as_high_as_without_one() {
@@ -166,7 +172,7 @@ fn an_answer_with_nine_sources_is_as_high_as_without_one() {
     for (wide, high) in SIZES {
         for s in [&mut with, &mut without] {
             s.window.ui.set_viewport(wide, high, 1.0);
-            s.over_nothing();
+            leaves(s);
             s.run(600.0);
         }
         assert_eq!(stands(&mut with), stands(&mut without), "{wide}");
@@ -187,12 +193,46 @@ fn the_line_that_is_there_says_how_many_pages_and_whether_two_disagree() {
     assert!((1..=3).contains(&signs), "{signs}");
     // It is as quiet as what stands beside it, and as high.
     let [line, pages, took] =
-        [".row-newest .told", ".row-newest .read-pages", ".row-newest .took"].map(|it| s.all(it)[0]);
+        [".row-newest .told", ".row-newest .read-pages", ".row-newest .told .digits"].map(|it| s.all(it)[0]);
     let colour = |s: &Screen, at| s.window.ui.node(at).style().computed.color(Property::Color);
     assert_eq!(colour(&s, pages), colour(&s, took));
     assert_eq!(s.rect(line)[3], 26.0);
     let s = answered("It runs every 20 minutes [s1].", Some(Read { against: vec![], ..read() }));
     assert_eq!(s.each(".row-newest .told .read-pages"), ["3 pages"]);
+}
+
+/// A round sign in this colour for each of these sites, as if one had been there.
+fn signs(s: &mut Screen, all: &[(&str, [u8; 3])]) {
+    let file = s.folder().join("sign.png");
+    for (url, [r, g, b]) in all {
+        let dot = |n: i32| if (n % 32 - 16).pow(2) + (n / 32 - 16).pow(2) < 225 { [*r, *g, *b, 255] } else { [0; 4] };
+        let dots: Vec<_> = (0..32 * 32).map(|n| stencil_ui::color::Rgba8(dot(n))).collect();
+        stencil_image::write_png(&file, 32, 32, &dots).unwrap();
+        crate::pages::was_at(&mut s.window.nova, url, "A page");
+        crate::pages::is_signed(&mut s.window.nova, url, &std::fs::read(&file).unwrap());
+    }
+}
+
+const SIGNS: [(&str, [u8; 3]); 3] = [
+    ("https://harbour.example/ferry", [58, 134, 255]),
+    ("https://town.example/prices", [255, 159, 67]),
+    ("https://boats.example/sunday", [46, 196, 138]),
+];
+
+/// Of up to three sites, one a little over the other. Those that nobody was at look alike, so one stands for all of them.
+#[test]
+fn the_line_has_the_signs_of_three_sites_at_the_most() {
+    let mut s = super::tests::talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let (text, read) = nine();
+    comes(&mut s, &text, Some(read.clone()));
+    let all = |s: &mut Screen| -> Vec<_> { s.all(".row-newest .read-sign").into_iter().map(|it| s.rect(it)).collect() };
+    assert_eq!(all(&mut s).len(), 1);
+    signs(&mut s, &[1, 3, 5, 8].map(|n| (&*format!("https://site{n}.example/a").leak(), [200, 80, 80])));
+    comes(&mut s, &text, Some(read));
+    let three = all(&mut s);
+    assert_eq!(three.len(), 3);
+    assert!(three.windows(2).all(|it| it[1][0] > it[0][0] && it[1][0] < it[0][0] + it[0][2]), "{three:?}");
 }
 
 #[test]
@@ -213,7 +253,7 @@ fn a_statement_under_the_pointer_shows_its_number_and_nothing_moves() {
         assert_eq!(numbers(&s), shows, "{words}");
         assert_eq!(stands(&mut s), was, "nothing moves for it: {words}");
     }
-    s.over_nothing();
+    leaves(&mut s);
     s.run(400.0);
     assert_eq!((numbers(&s), stands(&mut s)), (vec![], was));
 }
@@ -233,7 +273,7 @@ fn a_number_stands_raised_behind_its_statement() {
         assert!((a[0] - x - w).abs() < 4.0, "{wide}: {a:?} behind {:?}", [x, y, w, h]);
         assert!(a[1] < y + h * 0.4 && a[1] > y - 12.0, "{wide}: raised, {a:?} {:?}", [x, y, w, h]);
         assert!(b[0] >= a[0] + a[2] - 1.0 && b[1] == a[1], "{wide}: beside each other, {a:?} {b:?}");
-        s.over_nothing();
+        leaves(&mut s);
         s.run(300.0);
     }
 }
@@ -275,7 +315,7 @@ fn one_press_shows_which_pages_and_one_more_which_could_not_be_read() {
     let was = stands(&mut s);
     assert!(s.all(".read-one").is_empty());
     s.press(".row-newest .read-pages");
-    s.over_nothing();
+    leaves(&mut s);
     s.run(600.0);
     assert_eq!(s.each(".read-one .read-name"), ["The ferry to the island", "What it costs", "Boats on Sundays"]);
     assert_eq!(s.each(".read-one .read-site"), ["harbour.example", "town.example", "boats.example"]);
@@ -293,10 +333,11 @@ fn one_press_shows_which_pages_and_one_more_which_could_not_be_read() {
     s.run(600.0);
     assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot there", "club.example/ferryNeeds a sign-in"]);
     assert_eq!(s.each(".read-own"), ["ferry island price", "https://search.example/boats"]);
-    s.press(".read-one:last-child");
+    let last = *s.all(".read-one").last().unwrap();
+    s.press_with(last, PointerButton::Primary);
     s.until("the page", |s| pages(s).iter().any(|it| it.1 == "https://boats.example/sunday"));
     s.press(".row-newest .read-pages");
-    s.over_nothing();
+    leaves(&mut s);
     s.run(600.0);
     assert_eq!((s.all(".read-one").len(), numbers(&s)), (0, vec![]));
 }
@@ -448,14 +489,22 @@ fn pictures_of_sources_in_the_smallest_window_and_under_the_pointer() {
     s.shots("nova-open", &[(1440.0, 900.0)], 400.0);
     let mut s = answered(TEXT, Some(read()));
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    for (name, what) in
-        [("source", ".answer .cites:not(.cites-not)"), ("unseen", ".answer .cites-not"), ("row", ".read-one")]
-    {
-        let at = *s.all(what).last().unwrap();
+    for (name, words, what) in [
+        ("source", "What it costs", ".answer .cites:not(.cites-not)"),
+        ("unseen", "A night boat", ".answer .cites-not"),
+    ] {
+        points(&mut s, words);
+        s.shot(&format!("pointed-{name}"));
+        let at = s.all(what).into_iter().filter(|it| seen(&s, *it)).next_back().unwrap();
         s.over(at);
         s.run(1_500.0);
-        s.shot(&format!("pointed-{name}"));
+        s.shot(&format!("pointed-{name}-number"));
     }
+    s.press(".row-newest .read-pages");
+    s.press(".read-rest");
+    s.over(s.all(".read-one")[1]);
+    s.run(1_500.0);
+    s.shot("pointed-row");
 }
 
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: the same question and the same answer as `photos_of_an_answer_with_its_sources`
@@ -466,6 +515,7 @@ fn photos_of_an_answer_with_its_sources() {
     let mut s = super::tests::talk("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
     crate::nova::WALL.set(Some(60_000));
+    signs(&mut s, &SIGNS);
     comes(&mut s, TEXT, Some(read()));
     for open in [false, true] {
         if open {
@@ -475,8 +525,50 @@ fn photos_of_an_answer_with_its_sources() {
         for look in ["night", "ultra"] {
             s.window.nova.act(|d| _ = d.set("frame", look));
             let name = if open { "open" } else { "rest" };
-            s.shots(&format!("answer-{name}-{look}"), &[(1440.0, 900.0), (860.0, 900.0)], 600.0);
+            s.shots(&format!("answer-{name}-{look}"), &[(1440.0, 900.0), (400.0, 900.0)], 600.0);
         }
+    }
+    crate::nova::WALL.set(None);
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: sixty pictures a second of a statement under the pointer, the list that
+/// opens and what could not be read. `ffmpeg -framerate 60 -i sources-film-%04d.png -pix_fmt yuv420p sources-film.mp4`.
+#[test]
+#[ignore = "a film"]
+fn film_of_an_answer_with_its_sources() {
+    let mut s = super::tests::talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    crate::nova::WALL.set(Some(60_000));
+    signs(&mut s, &SIGNS);
+    comes(&mut s, TEXT, Some(read()));
+    s.window.ui.set_viewport(1100.0, 700.0, 1.5);
+    leaves(&mut s);
+    s.run(1_500.0);
+    let n = std::cell::Cell::new(0);
+    let rolls = |s: &mut Screen, ms: f64| {
+        for _ in 0..(ms * 0.06).round() as usize {
+            s.frame_at(s.now + 1000.0 / 60.0);
+            s.shot(&format!("sources-film-{:04}", n.replace(n.get() + 1)));
+        }
+    };
+    let goes = |s: &mut Screen, at: NodeId, press: bool| {
+        let ((x, y), button, pointer, mods) =
+            (s.middle(at), PointerButton::Primary, Pointer::default(), Modifiers::default());
+        s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        rolls(s, 250.0);
+        if press {
+            s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+            s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        }
+    };
+    rolls(&mut s, 300.0);
+    let price = s.all(".answer strong")[1];
+    goes(&mut s, price, false);
+    rolls(&mut s, 500.0);
+    for (what, ms) in [(".row-newest .read-pages", 800.0), (".read-rest", 700.0), (".row-newest .read-pages", 600.0)] {
+        let at = s.one(what);
+        goes(&mut s, at, true);
+        rolls(&mut s, ms);
     }
     crate::nova::WALL.set(None);
 }

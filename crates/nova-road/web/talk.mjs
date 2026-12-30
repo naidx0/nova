@@ -216,6 +216,65 @@ function step(row, press, open, thread) {
     return item
 }
 
+/** What the words say that one tapped: the number behind them shows, over the line, and nothing moves for it. A tap on the
+ * number opens its page, and one more on the words puts it away. The next number is meant, or else the one before, as long as
+ * no sentence ends between the two, as in `sources.rs` of nova-desk. */
+function points(item, {target, clientX, clientY}) {
+    if (target.closest(".cites,[data-file],a,button")) return
+    const block = target.closest("p,li,td,th,h1,h2,h3,h4,h5,h6"), all = [...block?.querySelectorAll(".cites") ?? []]
+    const was = item.querySelectorAll(".cites.shows"), at = document.caretPositionFromPoint?.(clientX, clientY), old = !at && document.caretRangeFromPoint?.(clientX, clientY)
+    const [node, offset] = at ? [at.offsetNode, at.offset] : old ? [old.startContainer, old.startOffset] : []
+    const one = node && block?.contains(node) && meant(block, all, node, offset)
+    const same = one && one.classList.contains("shows")
+    for (const it of was) it.classList.remove("shows")
+    if (one && !same) for (const it of beside(all, one)) it.classList.add("shows")
+}
+/** The numbers that stand behind the same words as this one. */
+function beside(all, one) {
+    const from = all.indexOf(one) - one.dataset.at
+    let to = from
+    while (all[to]?.dataset.at == to - from) to++
+    return all.slice(from, to)
+}
+function meant(block, all, node, offset) {
+    const words = (from, to) => {
+        const range = document.createRange()
+        range.setStart(...from)
+        range.setEnd(...to)
+        const part = range.cloneContents()
+        for (const it of part.querySelectorAll(".cites")) it.remove()
+        for (const it of part.querySelectorAll("p,li,br")) it.prepend("\n")
+        return part.textContent
+    }
+    const place = it => [it.parentNode, [...it.parentNode.childNodes].indexOf(it)]
+    const goes_on = says => !/\n|[.!?\u2026]\s/.test(says.replace(/[.!?\u2026\s]+$/, ""))
+    const next = all.find(it => node.compareDocumentPosition(it) & Node.DOCUMENT_POSITION_FOLLOWING)
+    if (next && goes_on(words([node, offset], place(next)))) return next
+    const last = all.findLast(it => node.compareDocumentPosition(it) & Node.DOCUMENT_POSITION_PRECEDING)
+    return last && goes_on(words(place(last), [node, offset])) ? last : undefined
+}
+
+/** How many pages were read for an answer, as quiet as its other lines. A tap shows which. */
+function reads(row, press, thread) {
+    const item = node("div", "reads"), head = button("", () => press("unfold", {thread, row:row.id}))
+    head.ariaExpanded = String(row.open)
+    head.append(icon("page"), node("span", "clip", row.pages))
+    item.append(head)
+    for (const it of row.all ?? []) {
+        const one = node(it.url ? "a" : "p")
+        if (it.url) Object.assign(one, {href:it.url, target:"_blank", rel:"noreferrer"})
+        one.append(icon("page"), node("span", "clip", it.name), node("small", "clip", it.site), ...it.against ? [node("small", "", it.against.split(",")[0])] : [])
+        if (it.against) one.setAttribute("aria-description", it.against)
+        item.append(one)
+    }
+    if (row.rest) {
+        const more = node("details")
+        more.append(node("summary", "", row.rest), ...row.not.map(it => node("small", "", it)))
+        item.append(more)
+    }
+    return item
+}
+
 // What stands for others: work that stands together, a chapter, steps of a kind, or how many more there are.
 function line(row, press, thread) {
     const item = node("div", row.wrong ? "step wrong" : "step"), head = button("", () => press("unfold", {thread, row:row.id}))
@@ -401,13 +460,16 @@ function draw(row, old, view, press, open) {
     const thread = view.current
     if (row.html) {
         const item = answer(row, old)
+        item.classList.toggle("sources", !!row.sources)
         // A file that it names opens here, for whom the computer belongs to.
-        if (view.owner) item.onclick = ({target}) => {
-            const file = target.closest("[data-file]")?.dataset.file
+        item.onclick = ev => {
+            const file = view.owner && ev.target.closest("[data-file]")?.dataset.file
             if (file) look("look", file.split(/[\\/]/).pop(), {thread, file}, press)
+            else points(item, ev)
         }
         return item
     }
+    if (row.pages) return reads(row, press, thread)
     if (row.line) return line(row, press, thread)
     if (Array.isArray(row.now)) return goes(row.now)
     if (row.verb != null) return step(row, press, open, thread)

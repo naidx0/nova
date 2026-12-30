@@ -19,7 +19,7 @@ use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
     Ask, AskKind, AskState, Body, Call, CallState, Can, Changes, Copied, Ended, Fares, Fill, Item, ItemId, Ms,
     NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, plain_line,
-    sources::{Page, Read},
+    sources::{Page, Read, marks},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -37,8 +37,10 @@ pub enum Part {
     Chapter,
     Kind,
     Item,
-    /// The pages of the web that were read for an answer that names them, right under its last words.
+    /// The pages of the web that were read for an answer that names them, under all else of it, and those of them that
+    /// could not be read. The second has no row: it is only open or shut.
     Read,
+    Unread,
     /// What came out of a turn to be looked at, under those.
     Made,
     /// The pictures that its agent looked at since it changed something last, while its steps are put away.
@@ -1075,6 +1077,7 @@ impl Chat {
             | Part::Kind
             | Part::Item
             | Part::Read
+            | Part::Unread
             | Part::Made
             | Part::Saw
             | Part::Files
@@ -1113,6 +1116,15 @@ impl Chat {
         } else if id.part == Part::Item && self.at(n).is_some_and(crate::story::is_thought) {
             // Closed again it goes to its work.
             self.refresh(n, n, &[n], &[])
+        } else if id.part == Part::Read
+            && let Some((from, ..)) = self.turn_of(n)
+        {
+            // Its numbers stand in the words as long.
+            let named = |n: &u64| {
+                self.at(*n).is_some_and(|it| matches!(&it.body, Body::Words { text, .. } if !marks(text).is_empty()))
+            };
+            let all: Vec<_> = (from..n).filter(named).chain([n]).collect();
+            self.refresh(all[0], n, &all, &[])
         } else {
             self.touch(id.item)
         }
@@ -2066,7 +2078,7 @@ impl Chat {
         let come = |new: &mut Vec<Slot>, behind: u64| {
             let before = new.len();
             new.extend(
-                (END + 4..).zip(self.read_behind(behind)).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))),
+                (END + 5..).zip(self.read_behind(behind)).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))),
             );
             new.len() > before
         };
@@ -2136,9 +2148,6 @@ impl Chat {
                 now_made.extend(it.made.map(|made| (it.id, made)));
             }
             if let Body::Ended(ended) = &item.body {
-                if read_for(ended).is_some() {
-                    new.push(slot(n, END - 1, item.id, Part::Read, same(n)));
-                }
                 if !ended.made.is_empty() {
                     new.push(slot(n, END, item.id, Part::Made, same(n)));
                 }
@@ -2161,6 +2170,9 @@ impl Chat {
                     let (id, files) = (RowId { item: item.id, part: Part::Files }, Made::Files(files));
                     new.push(slot(n, END + 3, item.id, Part::Files, made.get(&id) == Some(&files)));
                     now_made.push((id, files));
+                }
+                if read_for(ended).is_some() {
+                    new.push(slot(n, END + 4, item.id, Part::Read, same(n)));
                 }
             } else if starts(item)
                 && let all = self.job(n)
@@ -2919,14 +2931,9 @@ impl Chat {
             Part::Files => item,
             Part::Saw => Some(item).filter(|i| none(i, Part::Files))?,
             Part::Made => Some(item).filter(bare)?,
-            Part::Read => {
-                Some(item).filter(bare).filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
-            }
             Part::Item if words(item) => {
                 let end = (item.n + 1..self.end()).filter_map(|n| self.at(n)).find(|i| words(i) || is_end(i))?;
-                Some(end).filter(bare).filter(
-                    |it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty() || read_for(it).is_some()),
-                )?
+                Some(end).filter(bare).filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
             }
             _ => return None,
         };
@@ -2938,6 +2945,12 @@ impl Chat {
         let (_, end, _) = self.turn_of(self.item(item)?.n)?;
         let Body::Ended(ended) = &self.at(end)?.body else { return None };
         Some(ended.read.as_deref())
+    }
+
+    /// Whether what was read for the turn that this item is in stands open under it.
+    pub(crate) fn shows_sources(&self, item: ItemId) -> bool {
+        let end = self.item(item).and_then(|it| self.at(self.turn_of(it.n)?.1));
+        end.is_some_and(|end| self.is_open(RowId { item: end.id, part: Part::Read }))
     }
 
     /// The page that goes by this number in the answers that are here.

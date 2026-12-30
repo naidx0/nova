@@ -293,6 +293,15 @@ article p {white-space:pre-wrap}
 .answer li::marker {color:var(--hint)}
 .answer blockquote {padding-left:16px;color:var(--quiet)}
 .answer .goes {position:relative;padding-left:20px;color:var(--link);text-decoration:none;text-underline-offset:3px;cursor:pointer}
+/* The number of a source has no room: it lies over the line behind its statement, and shows once one taps on that. */
+.answer .cites {position:absolute;z-index:1;margin-top:-6px;padding-left:2px;font:500 11px/16px Geist,system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--quiet);text-decoration:none;opacity:0;pointer-events:none;transition:opacity .14s}
+.answer .cites[data-at="1"] {margin-left:14px}
+.answer .cites[data-at="2"] {margin-left:28px}
+.answer .cites[data-at="3"] {margin-left:42px}
+.answer .cites:not([data-at="0"],[data-at="1"],[data-at="2"],[data-at="3"]) {margin-left:56px}
+.answer .cites::after {content:"";position:absolute;inset:-14px -2px}
+.answer .cites:is(.shows,:focus-visible),.sources .cites {opacity:1;pointer-events:auto}
+@media (prefers-reduced-motion:reduce) {.answer .cites {transition:none}}
 .answer .goes::before {content:"";position:absolute;left:0;top:calc((1.3em - 16px)/2);width:16px;height:16px;background:currentColor;mask:url(icons/code.svg) center/contain no-repeat}
 .answer a.goes::before {mask-image:url(icons/page.svg)}
 .answer :is([data-kind=Document],[data-kind=PDF])::before {mask-image:url(icons/document.svg)}
@@ -317,6 +326,16 @@ table {width:max-content;min-width:100%;border-spacing:0;overflow-wrap:break-wor
 th {font:var(--goes);color:var(--quiet)}
 /* What was done: a line each, open to what came out. */
 .step>button,.changed {display:flex;align-items:center;gap:6px;width:100%;min-height:44px;text-align:left;border-radius:0;font:var(--name);font-weight:400;color:var(--quiet);white-space:nowrap}
+/* How many pages an answer was read from, and which: a line each. */
+.reads {margin-top:-4px;font:var(--name);font-weight:400}
+.reads :is(button,a,p,summary) {display:flex;align-items:center;gap:8px;width:100%;min-height:44px;color:var(--quiet);font:inherit;text-align:left;text-decoration:none;white-space:nowrap}
+.reads a {color:var(--ink)}
+.reads i {flex:none;width:16px;height:16px;color:var(--hint)}
+.reads small {flex:none;color:var(--hint)}
+.reads small.clip {max-width:38%}
+.reads summary {display:list-item;list-style:none;line-height:44px;color:var(--hint)}
+.reads summary::-webkit-details-marker {display:none}
+.reads details>small {display:block;white-space:normal;overflow-wrap:anywhere;line-height:24px}
 .step>button:active,.changed:active,.worked:active {background:none;color:var(--ink)}
 .step>button>:nth-child(2) {flex:0 1000 auto;color:var(--hint)}
 .step .came {flex:none;max-width:55%;margin-left:auto;color:var(--hint)}

@@ -80,7 +80,8 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         }
         Is::Words { text, live } => {
             let text = desk.with_links(thread, row.id.item, text);
-            json!({"text":desk.by_name(thread, &words::citations(&text, live)), "md":true, "live":live})
+            let sources = desk.shows_sources(thread, row.id.item);
+            json!({"text":desk.by_name(thread, &words::citations(&text, live)), "md":true, "live":live, "sources":sources})
         }
         Is::Ask(q) if q.open && (allowed != May::Ask || q.wants.is_some() && desk.nova().is_none()) => {
             json!({"note":"Waiting for the owner"})
@@ -132,9 +133,7 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             let fact = it.port.map(|port| format!("localhost:{port}")).or(it.changes());
             json!({"name":it.name, "kind":it.is, "fact":fact, "old":it.old, "url":Some(it.url).filter(|it| on_the_net(it)), "file":files::file_path(it.url)})
         }).collect::<Vec<_>>()}),
-        Is::Read { read, open } => {
-            json!({"line":sources::pages_read(read), "result":sources::opposites(read).join(", "), "folds":true, "open":open, "whole":open.then(|| sources::in_words(read))})
-        }
+        Is::Read { read, open, .. } => pages(read, open),
         Is::Saw(all) => {
             json!({"made":all.iter().rev().take(3).rev().map(|it| json!({"name":it.name, "kind":"Picture", "file":it.kept})).collect::<Vec<_>>()})
         }
@@ -209,6 +208,20 @@ pub fn waits(desk: &Desk, thread: ThingId) -> Vec<Value> {
     desk.said_waiting(thread).into_iter().map(one).collect()
 }
 
+/// How many pages were read for an answer, and once that was tapped which.
+fn pages(read: &nova_model::sources::Read, open: bool) -> Value {
+    let one = |it: &sources::Source| {
+        let url = Some(&it.page.address).filter(|it| on_the_net(it));
+        json!({"name":sources::page_called(it.page), "site":it.page.host(), "url":url, "against":it.against.then(|| sources::against(it.page))})
+    };
+    let no = |(page, why): (&nova_model::sources::Page, nova_model::sources::Unread)| {
+        format!("{}: {}", sources::bare(&page.address), why.words())
+    };
+    let all = open.then(|| sources::list(read).iter().map(one).collect::<Vec<_>>());
+    let not = open.then(|| read.unread().map(no).chain(read.own.what.iter().cloned()).collect::<Vec<_>>());
+    json!({"pages":sources::pages_read(read), "open":open, "all":all, "rest":sources::rest(read).filter(|_| open), "not":not})
+}
+
 fn work(desk: &Desk, it: &Line) -> Value {
     let out = if it.out.is_empty() { it.result } else { &it.out }.trim_end();
     let there = |id: &ThingId| desk.thing(*id).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }));
@@ -259,54 +272,79 @@ fn way(to: &str) -> (String, &'static str) {
 
 fn parts(text: &str) -> Vec<String> {
     let raw = |words: String| Event::InlineHtml(CowStr::from(words));
-    let (mut ends, mut diff) = (vec![], false);
+    let (mut ends, mut diff): (Vec<&str>, bool) = (vec![], false);
+    // Numbers of sources one after the other: each has its place beside the last one.
+    let (mut beside, mut cites) = (0, false);
     let events =
         Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS);
-    let events = events.flat_map(|event| match event {
-        // Nobody writes into the page itself.
-        Event::Html(words) | Event::InlineHtml(words) => vec![Event::Text(words)],
-        // What an agent writes on a line of its own stands on one, as in a terminal.
-        Event::SoftBreak => vec![Event::HardBreak],
-        Event::Code(words) => match words::site(&words) {
-            Some((url, _)) if on_the_net(&url) => vec![raw(format!("{}{}</a>", way(&url).0, sign(&words)))],
-            _ if words::is_file(&words) => {
-                let ((begins, ends), (folder, name)) = (way(&words), words.split_at(words::name_in(&words)));
-                let folder =
-                    if folder.is_empty() { String::new() } else { format!("<span hidden>{}</span>", sign(folder)) };
-                vec![raw(format!("{begins}{folder}{}{ends}", sign(name)))]
+    let events = events.flat_map(|event| {
+        if !cites && !matches!(event, Event::Start(Tag::Link { .. })) {
+            beside = 0;
+        }
+        match event {
+            // What stands in the link of a source is its number, and the words behind it end that place.
+            Event::Text(_) if cites => vec![event],
+            Event::End(TagEnd::Link) if cites => {
+                cites = false;
+                vec![raw(ends.pop().unwrap_or_default().into())]
             }
-            _ => vec![raw(format!("<code>{}</code>", sign(&words)))],
-        },
-        // A picture from somewhere would tell that somebody reads it.
-        Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-            let (begins, end) = way(&dest_url);
-            ends.push(end);
-            vec![raw(begins)]
-        }
-        Event::End(TagEnd::Link | TagEnd::Image) => vec![raw(ends.pop().unwrap_or_default().into())],
-        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(what))) => {
-            diff = &*what == "diff";
-            let drawn = (&*what == "mermaid")
-                .then(|| raw("<small>A diagram. The window on your computer draws it.</small>".into()));
-            std::iter::once(Event::Start(Tag::CodeBlock(CodeBlockKind::Indented))).chain(drawn).collect()
-        }
-        Event::End(TagEnd::CodeBlock) => {
-            diff = false;
-            vec![event]
-        }
-        Event::Text(words) if diff => {
-            let line = |line: &str| {
-                let is = match line.as_bytes() {
-                    [b'+', b'+', b'+', ..] | [b'-', b'-', b'-', ..] | [b'@', ..] => "where",
-                    [b'+', ..] => "added",
-                    [b'-', ..] => "less",
-                    _ => return raw(sign(line)),
+            // Nobody writes into the page itself.
+            Event::Html(words) | Event::InlineHtml(words) => vec![Event::Text(words)],
+            // What an agent writes on a line of its own stands on one, as in a terminal.
+            Event::SoftBreak => vec![Event::HardBreak],
+            Event::Code(words) => match words::site(&words) {
+                Some((url, _)) if on_the_net(&url) => vec![raw(format!("{}{}</a>", way(&url).0, sign(&words)))],
+                _ if words::is_file(&words) => {
+                    let ((begins, ends), (folder, name)) = (way(&words), words.split_at(words::name_in(&words)));
+                    let folder =
+                        if folder.is_empty() { String::new() } else { format!("<span hidden>{}</span>", sign(folder)) };
+                    vec![raw(format!("{begins}{folder}{}{ends}", sign(name)))]
+                }
+                _ => vec![raw(format!("<code>{}</code>", sign(&words)))],
+            },
+            Event::Start(Tag::Link { ref dest_url, ref title, .. }) if let Some(name) = sources::titled(title) => {
+                let (at, name) = (beside, sign(name));
+                (beside, cites) = (beside + 1, true);
+                let of = format!("class=\"cites\" data-at=\"{at}\" aria-label=\"Source {name}\"");
+                let link = on_the_net(dest_url);
+                ends.push(if link { "</a>" } else { "</span>" });
+                vec![raw(if link {
+                    format!("<a {of} href=\"{}\">", sign(dest_url))
+                } else {
+                    format!("<span {of} role=\"note\">")
+                })]
+            }
+            // A picture from somewhere would tell that somebody reads it.
+            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                let (begins, end) = way(&dest_url);
+                ends.push(end);
+                vec![raw(begins)]
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => vec![raw(ends.pop().unwrap_or_default().into())],
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(what))) => {
+                diff = &*what == "diff";
+                let drawn = (&*what == "mermaid")
+                    .then(|| raw("<small>A diagram. The window on your computer draws it.</small>".into()));
+                std::iter::once(Event::Start(Tag::CodeBlock(CodeBlockKind::Indented))).chain(drawn).collect()
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                diff = false;
+                vec![event]
+            }
+            Event::Text(words) if diff => {
+                let line = |line: &str| {
+                    let is = match line.as_bytes() {
+                        [b'+', b'+', b'+', ..] | [b'-', b'-', b'-', ..] | [b'@', ..] => "where",
+                        [b'+', ..] => "added",
+                        [b'-', ..] => "less",
+                        _ => return raw(sign(line)),
+                    };
+                    raw(format!("<span class=\"{is}\">{}</span>", sign(line)))
                 };
-                raw(format!("<span class=\"{is}\">{}</span>", sign(line)))
-            };
-            words.split_inclusive('\n').map(line).collect()
+                words.split_inclusive('\n').map(line).collect()
+            }
+            event => vec![event],
         }
-        event => vec![event],
     });
     let (mut all, mut one, mut deep) = (vec![], vec![], 0);
     for event in events {
@@ -353,12 +391,12 @@ mod tests {
     /// It leads to its page and says to whoever hears it what that is. Several beside each other have a place each.
     #[test]
     fn the_number_of_a_source_is_a_link_to_its_page_on_the_phone() {
-        let text = "It runs[1](https://harbour.example/ferry?a=1%20b \"nova:source The \\\"ferry\\\", harbour.example\")\
-                    [3](https://town.example/ \"nova:source Prices\"), gone[4](nova:did/source/Not%20there).";
+        let text = "It runs[1](https://harbour.example/ferry?a=1%20b \"nova:source 1, The \\\"ferry\\\", harbour.example\")\
+                    [3](https://town.example/ \"nova:source 3, Prices\"), gone[4](# \"nova:source 4, Not there\").";
         let html = read(text, false).concat();
         let is = "It runs<a class=\"cites\" data-at=\"0\" aria-label=\"Source 1, The &quot;ferry&quot;, harbour.example\" href=\"https://harbour.example/ferry?a=1%20b\">1</a>\
                   <a class=\"cites\" data-at=\"1\" aria-label=\"Source 3, Prices\" href=\"https://town.example/\">3</a>, gone\
-                  <span class=\"cites\" data-at=\"0\" role=\"note\" aria-label=\"Source 4, Not there\">4</span>.";
+                  <span class=\"cites\" data-at=\"0\" aria-label=\"Source 4, Not there\" role=\"note\">4</span>.";
         assert!(html.contains(is), "{html}");
         assert!(!read("[x](https://a.example \"nova\")", false).concat().contains("cites"));
     }

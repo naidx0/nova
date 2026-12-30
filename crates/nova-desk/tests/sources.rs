@@ -4,7 +4,7 @@
 use crate::sees::World;
 use nova_desk::*;
 use nova_model::{
-    Act, Body, Ended, RunId, ThingId, Why,
+    Body, Ended, RunId, ThingId, Why,
     sources::{Own, Page, Read, Unread},
 };
 
@@ -112,7 +112,7 @@ fn one_line_under_the_answer_says_what_was_read() {
     let made = vec!["file:///shop/report.md".to_owned()];
     answered(&mut w, t, TEXT, Some(read()));
     let rows = w.rows(t);
-    let [Is::Words { .. }, Is::Read { read: it, open: false }] = &rows[..] else { panic!("{rows:?}") };
+    let [Is::Words { .. }, Is::Read { read: it, open: false, rest: false }] = &rows[..] else { panic!("{rows:?}") };
     assert_eq!(sources::pages_read(it), "2 pages, 2 disagree");
     let (row, told) = (w.app.desk.row(t, 1).unwrap(), (0..2).map(|at| w.app.desk.told(t, at).is_some()));
     assert_eq!(told.collect::<Vec<_>>(), [true, false], "how long ago stands under the words, and the list under that");
@@ -193,7 +193,7 @@ fn a_phone_has_the_same_numbers() {
     answered(&mut w, t, "It runs [s2], gone [s4].", Some(read()));
     let row = w.app.desk.row(t, 0).unwrap();
     let Is::Words { text, .. } = row.is else { panic!("{row:?}") };
-    let is = "It runs[1](https://harbour.example/ferry \"nova:source The ferry, harbour.example, 14 May 2026, disagrees with 3\"), \
-              gone[4](nova:did/source/Not%20there).";
+    let is = "It runs[1](https://harbour.example/ferry \"nova:source 1, The ferry, harbour.example, 14 May 2026, disagrees with 3\"), \
+              gone[4](# \"nova:source 4, Not there\").";
     assert_eq!(w.app.desk.with_links(t, row.id.item, text), is);
 }
