@@ -766,7 +766,7 @@ impl Doc for Window {
         crate::replay::sees(&mut self.ui, &self.nova);
         if std::mem::take(&mut self.drawing) {
             if self.ui.needs_paint() && !self.ui.occluded() {
-                self.counted.picture(&self.nova.data, Instant::now());
+                self.counted.picture(&self.nova.data, Instant::now(), &mut self.nova.flow.ways);
             }
         } else if press::urgent(&self.ui) {
             self.pressed();

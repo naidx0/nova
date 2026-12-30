@@ -1,11 +1,14 @@
-//! How many pictures the window drew in each second and how long the longest wait for one was, in milliseconds. For whoever
-//! has to know how words come on a computer that nobody of us sees. Only where somebody made a folder `pieces` in Nova's own,
-//! as for `nova-host/src/pieces.rs`. Numbers, and nothing else.
+//! How many pictures the window drew in each second and how long the longest wait for one was, in milliseconds: `pictures 60
+//! 17`. And of each piece of words how many letters, how long after the one before it it came, and how long until its last word
+//! was drawn: `piece 26 120 210`. For whoever has to know how words come on a computer that nobody of us sees. Only where
+//! somebody made a folder `pieces` in Nova's own, as for `nova-host/src/pieces.rs`. Numbers, and nothing else.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use crate::flow::Ways;
 
 /// So often it looks whether somebody wants to know.
 const LOOKS: Duration = Duration::from_secs(10);
@@ -25,15 +28,19 @@ pub struct Counted {
 }
 
 impl Counted {
-    pub fn picture(&mut self, folder: &Path, now: Instant) {
+    pub fn picture(&mut self, folder: &Path, now: Instant, ways: &mut Option<Ways>) {
         if self.looked.is_none_or(|it| now - it >= LOOKS) {
             self.looked = Some(now);
             let file = folder.join("pieces");
             let small = |it: &File| it.metadata().is_ok_and(|it| it.len() < FULL);
             let open = |it: std::path::PathBuf| OpenOptions::new().create(true).append(true).open(it).ok();
             self.to = file.is_dir().then(|| open(file.join("pictures.txt"))).flatten().filter(small);
+            *ways = self.to.is_some().then(|| ways.take().unwrap_or_default());
         }
         let Some(file) = &mut self.to else { return };
+        for (letters, since, way) in ways.iter_mut().flat_map(|it| it.gone.drain(..)) {
+            let _ = writeln!(file, "piece {letters} {:.0} {:.0}", since * 1000.0, way * 1000.0);
+        }
         let from = *self.from.get_or_insert(now);
         if now - from >= SECOND {
             // It is only for who measures: what cannot be written is not worth a word on the way of a picture.
@@ -57,9 +64,9 @@ mod tests {
     fn pictures_are_counted_only_where_somebody_asks() {
         let folder = tempfile::tempdir().unwrap();
         let (to, begins) = (folder.path().join("pieces"), Instant::now());
-        let mut it = Counted::default();
+        let (mut it, mut ways) = (Counted::default(), None);
         let mut plays = |from: u64, to: u64| {
-            (from..to).for_each(|ms| it.picture(folder.path(), begins + Duration::from_millis(ms * 20)));
+            (from..to).for_each(|ms| it.picture(folder.path(), begins + Duration::from_millis(ms * 20), &mut ways));
         };
         plays(0, 400);
         assert!(!to.exists(), "nobody asked");
@@ -68,5 +75,9 @@ mod tests {
         let all = std::fs::read_to_string(to.join("pictures.txt")).unwrap();
         // It looks again at the tenth second.
         assert_eq!(all, "pictures 50 20\n".repeat(3));
+        ways.as_mut().expect("the flow is asked too").gone.push((26, 0.12, 0.21));
+        it.picture(folder.path(), begins + Duration::from_secs(14), &mut ways);
+        let all = std::fs::read_to_string(to.join("pictures.txt")).unwrap();
+        assert!(all.contains("piece 26 120 210\n") && ways.unwrap().gone.is_empty(), "{all}");
     }
 }

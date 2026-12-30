@@ -137,6 +137,16 @@ fn as_before() -> bool {
     false
 }
 
+/// How long each piece is on its way, for `counted.rs`.
+#[derive(Default)]
+pub struct Ways {
+    /// Whose words, where they end, how many letters they are, when they came, and how long after the piece before them.
+    waits: Vec<(ItemId, u64, usize, f64, f64)>,
+    came: Option<f64>,
+    /// Letters, seconds since the piece before it, and seconds until its last word left for a picture.
+    pub gone: Vec<(usize, f64, f64)>,
+}
+
 #[derive(Default)]
 pub struct Flow {
     lines: Vec<Line>,
@@ -146,6 +156,8 @@ pub struct Flow {
     left: f64,
     /// So long the computer stood still. Whatever waits here waits by a clock without it.
     stood: f64,
+    /// Only where somebody wants to know.
+    pub ways: Option<Ways>,
 }
 
 impl Flow {
@@ -237,6 +249,11 @@ impl Flow {
 
     fn wait(&mut self, road: &str, thing: ThingId, more: (ItemId, u64, String), clock: f64, now: &mut Vec<Down>) {
         let (item, at, text) = more;
+        if let Some(ways) = &mut self.ways {
+            let heard = clock + self.stood;
+            let since = heard - ways.came.replace(heard).unwrap_or(heard);
+            ways.waits.push((item, at + text.len() as u64, text.chars().count(), heard, since));
+        }
         if self.lines.is_empty() {
             // The first word after a silence need not wait for a step that began in it.
             self.left = self.left.max(clock - STEP);
@@ -356,7 +373,22 @@ impl Flow {
             all.extend(now.into_iter().map(|down| (line.road.clone(), down)));
             !line.all.is_empty()
         });
+        self.leave(&all, clock + self.stood);
         all
+    }
+
+    fn leave(&mut self, all: &[(String, Down)], clock: f64) {
+        let Some(mut ways) = self.ways.take() else { return };
+        for (_, down) in all {
+            let Down::Grow { item, at, text, .. } = down else { continue };
+            let to = at + text.len() as u64;
+            for (.., letters, came, since) in ways.waits.extract_if(.., |it| it.0 == *item && it.1 <= to) {
+                ways.gone.push((letters, since, clock - came));
+            }
+        }
+        // What left all at once is on no way.
+        ways.waits.retain(|it| !self.waits(it.0).is_empty());
+        self.ways = Some(ways);
     }
 }
 
@@ -833,6 +865,28 @@ mod tests {
         other.take(HERE, vec![items(1, ItemId::new(), "Before.", true)], 1.0);
         other.take(HERE, vec![items(2, ItemId::new(), &block, false)], 1.0);
         assert!(other.next().is_none());
+    }
+
+    #[test]
+    fn how_long_a_piece_is_on_its_way_is_known_where_somebody_asks() {
+        let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
+        flow.ways = Some(Ways::default());
+        say(&mut flow, id, 0, "One and two and ", 1.0);
+        say(&mut flow, id, 16, "three and four ", 1.1);
+        let mut clock = 1.1;
+        while flow.next().is_some() {
+            flow.step(clock);
+            clock += 1.0 / 60.0;
+        }
+        let gone = std::mem::take(&mut flow.ways.as_mut().unwrap().gone);
+        let [(16, 0.0, first), (15, since, second)] = gone[..] else { panic!("{gone:?}") };
+        assert!((since - 0.1).abs() < 0.001 && first >= 0.1 && second > 0.0 && second < clock - 1.1, "{gone:?}");
+        // What somebody who comes back sees at once is on no way.
+        say(&mut flow, id, 31, "five ", 9.0);
+        flow.out();
+        say(&mut flow, (id.0, ItemId::new()), 0, "six ", 9.0);
+        flow.step(9.1);
+        assert_eq!(flow.ways.unwrap().gone.len(), 1);
     }
 
     /// Its next answer begins with a short piece, and what is known of its pauses is no reason to wait for that.
