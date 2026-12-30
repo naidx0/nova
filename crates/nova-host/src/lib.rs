@@ -1691,9 +1691,7 @@ impl Host {
                 let got = self.core().paces();
                 give(got.map(Got::Paces).map_err(failed));
             }
-            Get::Running => {
-                tokio::task::spawn_blocking(move || give(Ok(Got::Running(host.running()))));
-            }
+            Get::Running => self.spawn(async move { give(Ok(Got::Running(host.running().await))) }),
             Get::Spent { since } => {
                 tokio::task::spawn_blocking(move || {
                     // Its own way into the file: a search meanwhile does not wait for it.

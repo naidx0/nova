@@ -78,11 +78,14 @@ struct Found {
 }
 
 impl Host {
+    pub async fn running(self: &Arc<Self>) -> Vec<Running> {
+        let Some(look) = self.programs_seen().await else { return vec![] };
+        let host = self.clone();
+        tokio::task::spawn_blocking(move || host.running_in(&look)).await.unwrap_or_default()
+    }
+
     /// Takes a moment: not on a thread that others wait for.
-    pub fn running(self: &Arc<Self>) -> Vec<Running> {
-        #[cfg(feature = "pretend")]
-        crate::jobs::LOOKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let look = Look::now();
+    fn running_in(self: &Arc<Self>, look: &Look) -> Vec<Running> {
         let read = self.write(Keep::Soon, |w| {
             let mut free = vec![];
             for it in self.terminals.shells() {
@@ -99,14 +102,14 @@ impl Host {
         known.extend(runs::programs().into_iter().flat_map(|it| it.1));
         let mut found = vec![];
         for it in shells {
-            let Some(ran) = runs::within(&look, it.thing.0, it.program, !it.plain) else { continue };
+            let Some(ran) = runs::within(look, it.thing.0, it.program, !it.plain) else { continue };
             known.extend(ran.all.iter().map(|it| it.id));
             let name = named(&runs::file(ran.root.id).unwrap_or_default());
             let one = |port| Found { name: name.clone(), by: ran.root, port, terminal: Some(it.thing), shows: false };
             found.push(one(ran.ports.first().copied()));
         }
         let projects = projects(spaces, std::env::home_dir().as_deref());
-        found.extend(outside(&look, &known, &projects));
+        found.extend(outside(look, &known, &projects));
         found.sort_by_key(|it| (it.terminal.is_none(), it.by.born, it.by.id));
         let mut ports = HashSet::new();
         found.retain(|it| it.port.is_none_or(|port| ports.insert(port)));
