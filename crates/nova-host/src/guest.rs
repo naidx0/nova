@@ -384,6 +384,19 @@ mod tests {
 
     const CAME: Ms = 10 * nova_model::times::HOUR;
 
+    /// Another computer of the owner.
+    fn another() -> nova_model::afar::On {
+        let host = nova_model::Host {
+            id: HostId(Uuid::from_u128(7)),
+            name: "The owner's tower".into(),
+            system: "linux".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        nova_model::afar::On { host, nick: Some("Tower".into()), away: None, lost: false }
+    }
+
     /// Every field stands here by its name, so that a new one asks what a guest may know of it.
     #[test]
     fn no_field_of_the_row_tells_a_guest_what_was_before_they_came() {
@@ -405,6 +418,7 @@ mod tests {
             account: Some("claude@2".into()),
             at_it: Some(pick.clone()),
             spoke: Some(CAME - 1),
+            on: Some(Box::new(another())),
             ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
         };
         was.touched = CAME - 1;
@@ -419,7 +433,7 @@ mod tests {
         #[rustfmt::skip]
         let Thing {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
-            call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
+            on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
         } = got;
@@ -430,6 +444,7 @@ mod tests {
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
+        assert_eq!(on, None, "which computers the owner has is theirs");
         assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
@@ -456,6 +471,7 @@ mod tests {
         assert_eq!((got.mark, got.limit, got.made, got.touched), (was.mark, was.limit, 1, CAME - 1));
         assert_eq!((got.times, got.answers, space), (was.times, was.answers, Some(1)));
         assert_eq!((got.role, got.steps, got.part, got.did, got.again), (was.role, 7, was.part, was.did, was.again));
+        assert_eq!(got.on, None, "that is not of before, it is of the owner");
     }
 
     #[test]
