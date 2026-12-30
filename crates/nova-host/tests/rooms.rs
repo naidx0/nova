@@ -1358,3 +1358,54 @@ async fn a_file_of_windows_is_nobody_and_stays_whole() {
     owner.until_said("late").await;
     assert!(told(2).contains("@C:/plans/note.txt what is this, @agent?"), "{}", told(2));
 }
+
+/// Who comes from now on and may ask learns the name of the agent that answers now, and nothing else of how it is set.
+#[tokio::test]
+async fn a_guest_from_now_who_may_ask_finds_the_agent_that_answers_now() {
+    let (house, mut owner) = House::with(&["other"]).await;
+    let thing = house.thread;
+    let pick = |agent: &str, model: &str| Pick {
+        agent: agent.into(),
+        model: Some(model.into()),
+        effort: Some("the effort".into()),
+    };
+    owner.does(Act::Pick { id: thing, pick: pick("pretend", "costly") }).await;
+    let (id, mut ada) = house.guest(&mut owner, May::Ask, See::FromNow, "Ada").await;
+    let (_, mut ben) = house.guest(&mut owner, May::Write, See::FromNow, "Ben").await;
+    let (_, mut cleo) = house.guest(&mut owner, May::Read, See::FromNow, "Cleo").await;
+    let agents = |seat: &Seat| seat.room().unwrap().agents.unwrap();
+    let is = |all: &'static [&'static str]| move |s: &Seat| s.room().is_some_and(|it| it.agents.unwrap() == all);
+    ada.until("the agent that answers now", is(&["pretend"])).await;
+
+    // The new one comes and the old one goes, as long as nobody asked it since they came.
+    owner.does(Act::Pick { id: thing, pick: pick("other", "dear") }).await;
+    ada.until("the new one alone", is(&["other"])).await;
+    let rooms = |seat: &Seat| seat.all().matches("\"agents\"").count();
+    let before = rooms(&ada);
+    owner.does(Act::Pick { id: thing, pick: pick("other", "cheap") }).await;
+    owner.does(Act::Rename { id: thing, name: "Birds".into() }).await;
+    ada.until("the name", |s| rows(s, thing).last().is_some_and(|t| t.name == "Birds")).await;
+    assert_eq!(rooms(&ada), before, "that its model is another one is not told");
+    assert_eq!(ada.act(chooses(thing, "@other\nsay hello", "other", Called::Agent("other".into()))).await, Outcome::Ok);
+    ada.until_said("hello").await;
+    ada.until_over().await;
+    owner.does(Act::Pick { id: thing, pick: pick("pretend", "costly") }).await;
+    ada.until("both", is(&["pretend", "other"])).await;
+
+    // Also when they come back. Who may not ask is told only whom somebody asked.
+    let mut again = house.enters_by(id, 1 << 20).await;
+    again.until("both", is(&["pretend", "other"])).await;
+    owner.does(Act::Rename { id: thing, name: "Trees".into() }).await;
+    for seat in [&mut ada, &mut again, &mut ben, &mut cleo] {
+        seat.until("the last name", |s| rows(s, thing).last().is_some_and(|t| t.name == "Trees")).await;
+        for hidden in ["costly", "dear", "cheap", "the effort"] {
+            assert!(!seat.all().contains(hidden), "{hidden} in {}", seat.all());
+        }
+        assert!(rows(seat, thing).iter().all(|t| t.kind == Kind::Thread { pick: None }));
+    }
+    assert_eq!([agents(&ben), agents(&cleo)], [["other"], ["other"]]);
+
+    // What they may changes while they are there.
+    owner.does(Act::Room(DoRoom::Let { guest: id, may: May::Write })).await;
+    ada.until("only whom somebody asked", is(&["other"])).await;
+}
