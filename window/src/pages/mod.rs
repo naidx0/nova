@@ -261,6 +261,8 @@ struct Page {
     refused: Option<nova_pages::May>,
     /// Who listens or looks there, and with what.
     listens: Vec<(String, nova_pages::May)>,
+    /// Nobody needed it for a while, so it does nothing now.
+    sleeps: bool,
     /// What is looked for in it.
     find: Option<Find>,
     /// What it does, while the person looks at that.
@@ -1237,6 +1239,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         Says::Starts(it) => wishes::starts(nova, thing, it),
         Says::Refused(what) => wishes::refused(nova, thing, what),
         Says::Listens(all) => page.listens = all,
+        Says::Asleep(on) => page.sleeps = on,
         Says::SignIn(form) => page.form = form,
         Says::Offers(offer) => signed::offers(nova, thing, offer),
         Says::Signed { address, door, marks } => signed::came(nova, &address, door, marks),
@@ -1304,6 +1307,20 @@ fn keeps(nova: &Nova) -> Vec<ThingId> {
     all
 }
 
+/// Which pages sleep and could close, and nothing would be lost. Before its sleep each was asked for what the window does not
+/// know: a film, a call, words in a form. `keeps`: what may not go away.
+fn sleep_empty(nova: &Nova, keeps: &[ThingId]) -> Vec<ThingId> {
+    let web = seen(nova);
+    let empty = |page: &Page| {
+        let there = web.pages.as_ref().zip(page.id);
+        page.sleeps && there.is_none_or(|(pages, id)| pages.loses_nothing(id))
+    };
+    let its = |it: &ThingId| !keeps.contains(it) && nova.road_for(*it) == Some(HERE);
+    let mut all: Vec<_> = web.open.iter().filter(|(it, page)| its(it) && empty(page)).map(|(it, _)| *it).collect();
+    all.sort();
+    all
+}
+
 /// The engine hears which pages are alive here, and at which of them an agent waits for the person.
 fn tell_alive(nova: &mut Nova, mut alive: Vec<ThingId>, mut yours: Vec<Yours>) {
     alive.retain(|&page| nova.road_for(page) == Some(HERE));
@@ -1312,7 +1329,13 @@ fn tell_alive(nova: &mut Nova, mut alive: Vec<ThingId>, mut yours: Vec<Yours>) {
         web(nova).alive.clone_from(&alive);
         nova.ask_road(HERE, Up::Pages(alive));
     }
-    let (keeps, said) = (keeps(nova), seen(nova));
+    let keeps = keeps(nova);
+    let rests = sleep_empty(nova, &keeps);
+    if seen(nova).rests != rests {
+        web(nova).rests.clone_from(&rests);
+        nova.ask_road(HERE, Up::Rests(rests));
+    }
+    let said = seen(nova);
     // With no page here and nothing to keep the engine thinks the same without a word: a window that starts asks nothing.
     let counts = said.keeps.is_some() || !keeps.is_empty() || !said.alive.is_empty();
     if counts && said.keeps.as_ref() != Some(&keeps) {

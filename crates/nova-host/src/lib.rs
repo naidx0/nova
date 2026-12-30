@@ -458,6 +458,8 @@ struct Window {
     open: HashSet<ThingId>,
     /// Pages that are alive there.
     pages: Vec<ThingId>,
+    /// Those of them that sleep, and nothing would be lost if they closed.
+    rests: Vec<ThingId>,
     /// What may not go away there by itself, and the pages that the person took over. None: it never said the first.
     keeps: Option<Vec<ThingId>>,
     yours: Vec<ThingId>,
@@ -959,6 +961,7 @@ async fn listen(
         changes: changes && device.is_some() && person.is_none(),
         open: HashSet::new(),
         pages: vec![],
+        rests: vec![],
         keeps: None,
         yours: vec![],
         tells_uses: false,
@@ -1395,7 +1398,11 @@ impl Host {
                 self.answers.notify_waiters();
             }
             Up::Keeps(keeps) => self.kept(id, keeps),
-            Up::Rests(_) => {}
+            Up::Rests(rests) => {
+                if let Some(window) = self.core().windows.get_mut(&id) {
+                    window.rests = rests;
+                }
+            }
             Up::Yours(all) => {
                 if let Some(window) = self.core().windows.get_mut(&id) {
                     window.yours = all.iter().map(|it| it.page).collect();

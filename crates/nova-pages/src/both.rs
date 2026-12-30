@@ -543,6 +543,11 @@ impl Pages {
         self.0.page(id).is_some_and(|page| page.typed.get().0 || page.brings() || page.sends().is_some())
     }
 
+    /// It sleeps, or was put away, and would load again as it is.
+    pub fn loses_nothing(&self, id: PageId) -> bool {
+        self.0.page(id).is_some_and(|page| page.loses_nothing())
+    }
+
     /// The person takes the page without touching it.
     pub fn take(&self, id: PageId) {
         self.with(id, |page| self.0.hold(page, Holder::Person));
@@ -1429,12 +1434,13 @@ impl Page {
         self.address.borrow().as_deref().is_some_and(|it| !crate::shut::is_shut(it))
     }
 
+    fn loses_nothing(&self) -> bool {
+        self.loads_again() && self.asleep.get().is_some() && self.typed.get() == (false, false) && !self.awake()
+    }
+
     pub fn may_be_put_away(&self) -> bool {
-        self.loads_again()
-            && self.asleep.get().is_some()
+        self.loses_nothing()
             && !self.away.get()
-            && self.typed.get() == (false, false)
-            && !self.awake()
             // Whoever comes back to the window finds the one in front as it was, as long as there is memory for that.
             && (self.is_persons() || !(self.placed() && self.up.upgrade().is_some_and(|inner| inner.has_room())))
     }

@@ -78,7 +78,7 @@ pub struct Around<'a> {
     pub programs: Option<&'a Programs>,
     /// The talks that a window has open: in front, or because they ask something.
     pub open: HashSet<ThingId>,
-    /// The pages that are alive in a window.
+    /// The pages that are alive in a window, without those of which it says that nothing would be lost there.
     pub pages: HashSet<ThingId>,
     /// The sessions that have a window of another program, or that a command for a terminal is on its way to.
     pub lent: HashSet<ThingId>,
@@ -271,7 +271,7 @@ impl Core {
             needed,
             programs,
             open: windows().flat_map(|it| it.open.iter().copied()).collect(),
-            pages: windows().flat_map(|it| it.pages.iter().copied()).collect(),
+            pages: windows().flat_map(|it| it.pages.iter().filter(|page| !it.rests.contains(page)).copied()).collect(),
             lent: host.lends.whose().into_iter().chain(host.terminals.waited_for()).collect(),
         }
     }

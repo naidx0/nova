@@ -96,11 +96,12 @@ async fn a_page_holds_its_session_until_every_window_says_that_nothing_is_in_it(
     let mut w = Window::open(folder.path());
     let mut other = Window::open(folder.path());
     uses(&w, vec![]);
-    uses(&other, vec![]);
     let (used, old) = (session(&mut w).await, session(&mut w).await);
     let site = Kind::Page { url: "https://shop.example".into(), profile: Profile::Mine };
     let page = w.make(site).await;
     w.ok(Act::With { id: page, to: Some(old) }).await;
+    other.until("the list", |w| w.things.contains_key(&page)).await;
+    uses(&other, vec![]);
     for it in [&w, &other] {
         it.send(Up::Pages(vec![page]));
         it.send(Up::Keeps(vec![]));

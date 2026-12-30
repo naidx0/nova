@@ -687,6 +687,8 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
         w.until("this page to sleep", || asleep(*id));
     }
     assert!([kept, typed].iter().chain(&others).all(|id| asleep(*id)));
+    assert!(w.pages.loses_nothing(kept) && others.iter().all(|id| w.pages.loses_nothing(*id)));
+    assert!(!w.pages.loses_nothing(typed), "words that were not sent");
     let loads = |id| w.news.borrow().iter().filter(|(p, n)| *p == id && matches!(n, News::Loaded { .. })).count();
     let (was, was_typed) = (loads(kept), loads(typed));
     assert_eq!(w.does(typed, r#"return read("Note")"#), "do not lose this");

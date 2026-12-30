@@ -80,6 +80,7 @@ never! {
     worked(id: PageId) -> Option<Duration>;
     at(id: PageId) -> Option<String>;
     is_in_the_middle(id: PageId) -> bool;
+    loses_nothing(id: PageId) -> bool;
     take(id: PageId);
     give_back(id: PageId);
     leave(id: PageId, by: Uuid);

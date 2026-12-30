@@ -1812,6 +1812,8 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
         w.hears(*id, &News::Asleep(true));
     }
     assert!([kept, typed].iter().chain(&others).all(|id| asleep(*id)));
+    assert!(w.pages.loses_nothing(kept) && others.iter().all(|id| w.pages.loses_nothing(*id)));
+    assert!(!w.pages.loses_nothing(typed), "words that were not sent");
     w.clear();
     seat(typed);
     assert_eq!(w.js(&room, "document.querySelector('input').value"), "x");
