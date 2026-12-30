@@ -25,27 +25,29 @@ unsafe extern "system" fn hears(it: HWND, message: u32, w: WPARAM, l: LPARAM) ->
     LRESULT(0)
 }
 
-pub fn run(how: How) {
-    let class = HSTRING::from("nova-specimen-page");
-    let folder = HSTRING::from(how.log.with_extension("browser").as_os_str());
-    // SAFETY: one thread makes, uses and drops everything here.
+/// PROBE: `more` are switches for the browser; when it gives no page, once more with the next ones.
+unsafe fn opens(it: HWND, folder: std::path::PathBuf, tries: &'static [&'static str], kept: Rc<RefCell<Option<ICoreWebView2Controller>>>) {
+    let Some((switches, next)) = tries.split_first() else { return };
+    let from = std::time::Instant::now();
+    // SAFETY: the thread of the window.
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        RegisterClassW(&WNDCLASSW {
-            lpfnWndProc: Some(hears),
-            lpszClassName: PCWSTR(class.as_ptr()),
-            ..Default::default()
-        });
-        let it = window(&how, &class, WS_OVERLAPPEDWINDOW, None);
-        let _ = ShowWindow(it, SW_SHOWNOACTIVATE);
-        let keep: Rc<RefCell<Option<ICoreWebView2Controller>>> = Rc::default();
-        let kept = keep.clone();
-        eprintln!("PROBE begins");
+        let options = CoreWebView2EnvironmentOptions::default();
+        options.set_additional_browser_arguments((*switches).to_owned());
+        let options: ICoreWebView2EnvironmentOptions = options.into();
+        let own = HSTRING::from(folder.with_extension(format!("browser{}", next.len())).as_os_str());
         let made = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |why, engine| {
-            eprintln!("PROBE engine {why:?} {}", engine.is_some());
+            eprintln!("PROBE [{switches}] engine {why:?} {} after {:?}", engine.is_some(), from.elapsed());
             let made = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |why, controller| {
-                eprintln!("PROBE controller {why:?} {}", controller.is_some());
-                let Some(controller) = controller else { return Ok(()) };
+                eprintln!(
+                    "PROBE [{switches}] controller {why:?} {} after {:?}, window {}",
+                    controller.is_some(),
+                    from.elapsed(),
+                    IsWindow(Some(it)).as_bool()
+                );
+                let Some(controller) = controller else {
+                    opens(it, folder, next, kept);
+                    return Ok(());
+                };
                 let mut room = RECT::default();
                 GetClientRect(it, &mut room)?;
                 controller.SetBounds(room)?;
@@ -69,7 +71,25 @@ pub fn run(how: How) {
             }));
             engine.ok_or_else(windows::core::Error::empty)?.CreateCoreWebView2Controller(it, &made)
         }));
-        CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &folder, None, &made).expect("a browser");
+        CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &own, &options, &made).expect("a browser");
+    }
+}
+
+pub fn run(how: How) {
+    let class = HSTRING::from("nova-specimen-page");
+    // SAFETY: one thread makes, uses and drops everything here.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(hears),
+            lpszClassName: PCWSTR(class.as_ptr()),
+            ..Default::default()
+        });
+        let it = window(&how, &class, WS_OVERLAPPEDWINDOW, None);
+        let _ = ShowWindow(it, SW_SHOWNOACTIVATE);
+        eprintln!("PROBE elevated {}", windows::Win32::UI::Shell::IsUserAnAdmin().as_bool());
+        let keep: Rc<RefCell<Option<ICoreWebView2Controller>>> = Rc::default();
+        opens(it, how.log.clone(), &["", "--do-not-de-elevate", ""], keep.clone());
         turn(it);
         if let Some(controller) = keep.take() {
             let _ = controller.Close();

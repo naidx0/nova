@@ -1010,17 +1010,29 @@ fn check_surround(mode: &str, frame: u8) {
             for (a, b) in [(x + 40.0, y), (x + 40.0, y + h - 1.0), (x, y + h - 28.0), (x + w - 1.0, y + h - 28.0)] {
                 let rim = image.pixels[b as usize * image.width as usize + a as usize].rgb().0;
                 if !rim.iter().all(|v| (23..=30).contains(v)) {
-                    let grey = |x: usize, y: usize| image.pixels[y * image.width as usize + x].rgb().0[0];
-                    for x in [a as usize, a as usize + 100, (x + w / 2.0) as usize, (x + w) as usize - 40] {
-                        let all: Vec<_> = (y as usize + h as usize - 40..840).map(|y| grey(x, y)).collect();
-                        println!("PROBE column {x} from {}: {all:?}", y as usize + h as usize - 40);
-                    }
-                    for what in [".pane", ".pane .body", ".composer", ".foot", ".foot-ground", "#foot", ".pane *", ".pane .prompt", ".pane .talk-fade", ".pane .talk-scroll"] {
-                        for it in s.window.ui.query_all(what).unwrap() {
-                            let r = s.window.ui.rect(it).raw();
-                            if r.y + r.h > y + h - 30.0 {
-                                println!("PROBE {what} {it:?} {r:?}");
-                            }
+                    let (wide, a, b) = (image.width as usize, a as usize, b as usize);
+                    let at = |image: &stencil_ui::gfx::Image| image.pixels[b * wide + a].rgb().0[0];
+                    let left: Vec<_> = (56..802).step_by(20).map(|y| image.pixels[y * wide + 272].rgb().0[0]).collect();
+                    println!("PROBE left edge {left:?}");
+                    println!("PROBE the same again {}", at(&s.image()));
+                    let gpu = crate::tests::gpu();
+                    let mut other = stencil_ui::gfx::Renderer::new(&gpu);
+                    println!("PROBE another renderer {}", at(&crate::tests::drawn(&mut s.window.ui, &gpu, &mut other)));
+                    let mut near = s.all(".pane, .pane *");
+                    near.extend(s.all(".foot, .foot *, #panes"));
+                    for it in near {
+                        if s.window.ui.node(it).is_text() {
+                            continue;
+                        }
+                        let r = s.window.ui.rect(it).raw();
+                        let class = s.window.ui.attr(it, "class").and_then(|it| it.text()).map(|it| it.into_owned());
+                        s.window.ui.set_style(it, "visibility:hidden");
+                        let grey = at(&s.image());
+                        s.window.ui.set_style(it, "opacity:.99");
+                        let part = at(&s.image());
+                        s.window.ui.set_style(it, "");
+                        if grey != 17 || part != 17 || r.y + r.h > 790.0 {
+                            println!("PROBE without {class:?} {r:?}: {grey}, by itself {part}");
                         }
                     }
                 }

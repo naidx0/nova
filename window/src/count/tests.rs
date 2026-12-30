@@ -133,6 +133,36 @@ fn only_the_changed_place_rolls_up_or_down_and_a_reversal_picks_up_its_picture()
         let mid = c.image(15.0);
         let before = column(&first, 0, split);
         assert!(before.iter().any(|v| *v > 128));
+        {
+            let off = |what: &str, one: &Image, two: &Image| {
+                let all: Vec<_> = column(one, 0, split).into_iter().zip(column(two, 0, split)).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, b))| (i % split, i / split, a, b)).collect();
+                println!("PROBE {from} {to} {what}: {} off, {:?}", all.len(), &all[..all.len().min(8)]);
+            };
+            for ground in ["opacity:.99", "opacity:1", "opacity:1;background:#000", "opacity:.99;background:#000"] {
+                let mut d = Count::new(320);
+                let look = |d: &mut Count, ms: f64| {
+                    let it = d.doc.children(d.doc.body())[0];
+                    d.doc.set_style(it, &format!("display:flex;align-items:center;box-sizing:border-box;width:100%;height:100px;border:1px solid #111;{ground}"));
+                    d.image(ms)
+                };
+                d.set(from);
+                let one = look(&mut d, 0.0);
+                let again = look(&mut d, 1.0);
+                off(&format!("{ground}, twice"), &one, &again);
+                d.renderer = Renderer::new(&d.gpu);
+                let other = look(&mut d, 2.0);
+                off(&format!("{ground}, another renderer"), &one, &other);
+                d.set(to);
+                let ten = look(&mut d, 10.0);
+                off(&format!("{ground}, at 10"), &one, &ten);
+                let mid = look(&mut d, 15.0);
+                off(&format!("{ground}, 10 and 15"), &ten, &mid);
+                let more = look(&mut d, 60.0);
+                off(&format!("{ground}, 15 and 60"), &mid, &more);
+                let last = look(&mut d, 400.0);
+                off(&format!("{ground}, at the end"), &one, &last);
+            }
+        }
         assert_eq!(before, column(&mid, 0, split));
         let centre = |pic: &Image| {
             // Only the brighter, outgoing digit. The incoming digit starts on the other side.
