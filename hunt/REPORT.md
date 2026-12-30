@@ -2,8 +2,8 @@
 
 Base `next` at 76b8f4328. Measuring code only, never to be joined. All data is made up.
 
-**There is one win of 10x and more, and it is on the path that runs most: each streamed piece makes everything again.**
-It grows with the number of sessions. With 100 sessions the work shrinks as much, but nobody would feel it.
+**There are two wins of 10x and more. The first is on the path that runs most: each streamed piece makes everything again. The second
+(1b) is for slow lines: the first letter of a message makes the computer send the names of all files.** The first grows with the number of sessions. With 100 sessions the work shrinks as much, but nobody would feel it.
 
 ## How it was measured
 - **Machine**: Linux, 4 cores, Chromium by Playwright, 390 x 844. "Old phone" is this machine slowed 6 times. No real phone was used.
@@ -68,6 +68,34 @@ after each event, covers that. **Sure**: very, of the cause and the numbers. Les
 **#675** changes one line within `view` (`"made"`), `run`'s neighbours in `worker.rs` (errors, `begin`) and `client.mjs` around the
 start. It does not touch `news`, `with_saved`, the loop, or the block in `live` that takes the splice. A fix meets it in `tab.rs`
 `view` and in `live` (one line beside), so small conflicts at most.
+
+## 1b. The names of all files come at the first letter
+Asked for by the lead after the first report. `nova-desk/src/names.rs` `ask_names`, called by each `typed` (`acts.rs`), asks for every file name of
+the project, whether there is an `@` or not. The host answers with up to 20,000 paths (`nova-host/src/tools.rs` `names`), and the phone sorts
+them by word itself (`Files::of`). They are used only behind an `@`.
+
+**How often** (`cost names`, a letter each 250 ms): **not for each letter**. At most once in 60 s for a folder while somebody types: 1 time in a
+minute, 10 in ten minutes of typing without an `@`. And once more for each `@` at the end of the words: 61 for 60 messages with one each. Whoever writes
+one message every few minutes pays it once a message. So the claim holds in that sense.
+
+| files | bytes | on the phone, wasm slowed 6x, ms (7) | a piece of the answer behind it on slow 3G, ms (5) |
+|---|---|---|---|
+| none | 0 | 0 | 216 (206..231) |
+| 1,855 (this repository) | 64,029 | 31 (30..99) | 3,183 (1,763..3,559) |
+| 20,000 | 910,073 | 604 (588..715) | 21,744 (20,262..22,002) |
+
+The last column is the real road (QUIC) between two simulated devices, 400 kbit/s and 400 ms there and back, on Tokio's clock:
+`cargo test --release -p nova-road --test simulated -- --ignored --exact company::names_on_a_slow_line --nocapture`. All goes in one stream in order
+(`nova-link/src/frame.rs`), so everything the computer says after the names waits behind them. Whole engine and browser were not in that run. The first
+column comes from `git ls-files | cost names`, the second from `node hunt/wasm.cjs names <file> 6`. The 20,000 paths are mostly of open crates.
+
+**What a person feels**: on a slow line, the first letter of a message stops the answer that is running, for about 3 s here and 21 s in a very large
+project. On fast Wi-Fi nothing at this size.
+**Ceiling** (from the code, not run): without an `@` nothing is sent, so 216 ms instead of 3,183: 15 times, and 100 at 20,000 files.
+**Fix**: over a road that is not this computer, ask only when an `@` stands in the words. The window on the same computer keeps asking early. For the `@` itself
+the whole list still comes: there the host would have to search and give the best few, which changes the wire, so a second step.
+**Risk**: low for the first step: the first names behind an `@` come one way there and back later, plus the list. **Sure**: very. **#675** changes one other
+line in `names.rs` (the name of a computer), no conflict.
 
 ## 2. All of a streaming answer is made and sent again
 `tab.rs` `news` reads the whole Markdown of the row for each piece (`talk::read`), and all parts go to the page.

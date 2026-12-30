@@ -60,6 +60,21 @@ fn quick(name: &str, it: &mut Cost, which: usize, does: impl Fn(&mut Cost)) {
 const MORE: &str = "twenty letters more ";
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args[0] == "names" {
+        // The paths come by the input, a line each: git ls-files | cost names
+        let paths: Vec<String> = std::io::stdin().lines().map(Result::unwrap).collect();
+        let words = Cost::names(paths.clone());
+        let mut all = vec![];
+        for _ in 0..TIMES {
+            assert!(time(&mut all, || Cost::reads(&words)));
+        }
+        println!("{} files: {} bytes, read by the phone's desk natively in {} ms", paths.len(), words.len(), mid(all));
+        for (minutes, sends, sign) in [(1, 40, false), (10, 40, false), (10, 40, true)] {
+            let asked = Cost::new(100, 40, 1_000).types(minutes * 240, sends, sign, &paths);
+            println!("  {minutes} min of typing, a message each {sends} letters ({} messages), {} @: asked {asked} times", minutes * 240 / sends, if sign { "one" } else { "no" });
+        }
+        return;
+    }
     let sizes: Vec<usize> = args[1..].iter().map(|it| it.parse().unwrap()).collect();
     println!("ms, middle (least..most) of {TIMES}");
     for size in sizes {

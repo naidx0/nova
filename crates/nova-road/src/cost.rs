@@ -139,6 +139,34 @@ impl Cost {
         draft.shown(&self.desk);
         assert!(tab::act(&mut self.desk, &message) || draft.finish(&mut self.desk, &message));
     }
+    /// Types this many letters, one each 250 ms, sends after each `sends` of them, and answers what is asked for names of files.
+    /// Gives how often they were asked for. `sign`: whether one `@` is in each message.
+    pub fn types(&mut self, letters: usize, sends: usize, sign: bool, paths: &[String]) -> usize {
+        let (mut asked, mut text) = (0, String::new());
+        for n in 0..letters {
+            self.rev += 1;
+            self.desk.time(T + self.rev as i64 * 250);
+            if n % sends == 0 {
+                text.clear();
+            }
+            text.push(if sign && n % sends == sends / 2 { '@' } else if n % 6 == 5 { ' ' } else { 'a' });
+            self.desk.typed(session(0), &text);
+            for out in self.desk.take() {
+                if let nova_desk::Out::Say { up: Up::Get { id, get: Get::Names { .. } }, .. } = out {
+                    asked += 1;
+                    self.desk.hear("web", Down::Got { id, got: Ok(Got::Names(files::Files::of("/work/project-0".into(), paths.to_vec()))) });
+                }
+            }
+        }
+        asked
+    }
+    /// What the computer sends for it, and what the phone does when it comes.
+    pub fn names(paths: Vec<String>) -> String {
+        serde_json::to_string(&Down::Got { id: 1, got: Ok(Got::Names(files::Files::bare("/work/project-0".into(), paths))) }).expect("words")
+    }
+    pub fn reads(words: &str) -> bool {
+        serde_json::from_str::<Down>(words).is_ok()
+    }
     pub fn part(&mut self, which: usize) -> usize {
         tab::part(&self.desk, which).as_array().map_or(0, Vec::len)
     }

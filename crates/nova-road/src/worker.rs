@@ -319,6 +319,10 @@ impl Bench {
     pub fn turn(&mut self) -> String {
         self.0.turn()
     }
+    /// Reads one answer of the computer, as the link does.
+    pub fn reads(words: &str) -> bool {
+        crate::cost::Cost::reads(words)
+    }
     pub fn letter(&mut self) {
         self.0.letter();
     }

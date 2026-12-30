@@ -304,6 +304,40 @@ async fn the_relay_sees_sizes_but_the_road_does_not_shrink_repetition() {
     }
 }
 
+/// MEASURING ONLY: how long a piece of an answer waits on a slow line behind the names of all files. Slow 3G: 400 kbit/s.
+/// cargo test --release -p nova-road --test simulated -- --ignored --exact company::names_on_a_slow_line --nocapture
+#[tokio::test(start_paused = true)]
+#[ignore]
+async fn names_on_a_slow_line() {
+    use crate::net::{Day, Router};
+    use nova_link::{Door as _, Road as _};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    for (before, name) in [(0, "alone"), (64_029, "1,855 files"), (910_073, "20,000 files")] {
+        let mut all = vec![];
+        for seed in 0..5 {
+            let net = Net::new(53 + seed, Day { delay: 200, loss: 0, rate: 400_000, router: [Router::Open; 2], ..clear() });
+            let (host, client) = tokio::join!(device(&net, 0), device(&net, 1));
+            let mut door = host.door();
+            let offer = host.invite().await.expect("invitation");
+            let road = client.pair(offer.link(), offer.digits()).await.expect("pair");
+            let mut phone = road.dial().await.expect("window");
+            let mut computer = door.next().await.expect("host");
+            sleep(Duration::from_millis(500)).await;
+            let mut got = vec![0; before + 200];
+            let start = tokio::time::Instant::now();
+            let sends = async {
+                computer.write_all(&vec![7; before + 200]).await.expect("write");
+                computer.flush().await.expect("flush");
+            };
+            let (_, read) = tokio::join!(sends, timeout(Duration::from_secs(120), phone.read_exact(&mut got)));
+            read.expect("in two minutes").expect("read");
+            all.push(start.elapsed().as_millis());
+        }
+        all.sort_unstable();
+        eprintln!("a piece of 200 bytes behind the names, {name}: {} ms ({}..{})", all[2], all[0], all[4]);
+    }
+}
+
 #[path = "guest.rs"]
 mod guest;
 

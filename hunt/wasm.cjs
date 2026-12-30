@@ -1,6 +1,25 @@
 // The phone's engine in the page itself and not in a worker, because Chromium slows only a page. So these are slowed for real.
 // node hunt/wasm.cjs <sessions> <talk> <answer> [slower]
 const {chromium} = require("playwright"), {mid} = require("./bench.cjs")
+// node hunt/wasm.cjs names <file of paths> [slower]: what the phone does when the names of all files come.
+if (process.argv[2] === "names") {
+    const paths = require("fs").readFileSync(process.argv[3], "utf8").trim().split("\n"), rate = Number(process.argv[4] || 6)
+    ;(async () => {
+        const {serve} = await import("./server.mjs"), server = await serve(process.env.ROOT, {}), browser = await chromium.launch(), page = await browser.newPage()
+        await page.goto(server.url + "bench.json")
+        await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", {rate})
+        const words = JSON.stringify({got:{id:1, got:{Ok:{names:{folder:"/work/project-0", paths}}}}})
+        const all = await page.evaluate(async words => {
+            const {default:init, Bench} = await import("/pkg/nova_road.js"), all = []
+            await init()
+            for (let i = 0; i < 7; i++) { const t = performance.now(); if (!Bench.reads(words)) throw Error("not read"); all.push(performance.now() - t) }
+            return all
+        }, words)
+        console.log(`${paths.length} files, ${words.length} bytes: read and sorted in ${mid(all)} ms, CPU slowed ${rate}x`)
+        await browser.close(); server.close()
+    })().catch(e => { console.error(e); process.exit(1) })
+    return
+}
 const [sessions, talk, answer] = process.argv.slice(2, 5).map(Number), rate = Number(process.argv[5] || 6)
 ;(async () => {
     const {serve} = await import("./server.mjs")
