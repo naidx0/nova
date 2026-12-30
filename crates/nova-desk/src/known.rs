@@ -184,13 +184,6 @@ impl Use {
     }
 }
 
-/// In which order the roads of OMP to one model are taken: a plan before what one pays by use, and a key that it found last.
-pub fn pays_at(id: &str, name: &str) -> usize {
-    let by_key = name.split(" / ").next().is_some_and(|it| it.ends_with(nova_model::BY_KEY));
-    let at = nova_model::plan_of(id).and_then(|plan| USES.iter().position(|it| it.id == plan));
-    if by_key { USES.len() + 1 } else { at.unwrap_or(USES.len()) }
-}
-
 /// Whose models it has now, by their ids and as one calls them. First comes the one that it begins with.
 pub fn used(agent: &AgentInfo) -> Vec<(&str, String)> {
     if takes_others(&agent.name) { nova_model::services(&agent.models) } else { vec![] }

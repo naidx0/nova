@@ -989,10 +989,10 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
     assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on that computer"), &own));
 }
 
-/// The rows on top of the list, as the phone presses them: who answers now, the same model in another agent, and one used
-/// last, which brings the effort that it had.
+/// The rows on top of the list, as the phone presses them: the one of this chat first, and then one used last, which brings
+/// the effort that it had.
 #[tokio::test]
-async fn a_press_on_the_phone_brings_one_used_last_back_with_its_effort_and_goes_on_in_another_agent() {
+async fn a_press_on_the_phone_brings_one_used_last_back_with_its_effort() {
     let dir = tempfile::tempdir().unwrap();
     let agent = |name: &str, label: &str, all: &[&str]| {
         let models: Vec<_> = all.iter().map(|it| json!({"name":it, "efforts":["low", "high"]})).collect();
@@ -1050,20 +1050,18 @@ async fn a_press_on_the_phone_brings_one_used_last_back_with_its_effort_and_goes
     phone.press(json!({"action":"new"}));
     let chat = phone.screen()["current"].clone();
     phone.press(json!({"action":"models","thread":chat}));
-    assert_eq!(row(&mut phone, "Now: ")["head"], "Now: claude-opus-5-6, Claude Code");
+    let rows = phone.screen()["choosing"]["rows"].clone();
+    assert_eq!((&rows[0]["head"], &rows[1]["title"]), (&json!("Last used"), &json!("claude-opus-5-6, High")));
     let last = row(&mut phone, "gpt-6.2-luna, Codex, Low");
     assert_eq!(last["last"], true);
-    // Somebody tries it with more effort first: the line used last still means what it says.
+    // Somebody tries it with more effort first and goes back: the line used last still means what it says.
+    let opus = row(&mut phone, "claude-opus-5-6, High");
     press(&mut phone, &luna);
     phone.press(json!({"action":"effort","step":1}));
     assert_eq!(phone.screen()["model"], json!(["gpt-6.2-luna", "High"]));
+    press(&mut phone, &opus);
     press(&mut phone, &last);
     assert_eq!(phone.screen()["model"], json!(["gpt-6.2-luna", "Low"]));
-    let same = row(&mut phone, "The same in OMP");
-    press(&mut phone, &same);
-    let front = phone.desk.front().thing().unwrap();
-    let pick = phone.desk.pick_of(front).unwrap();
-    assert_eq!((&*pick.agent, pick.model.as_deref()), ("omp", Some("openai-codex/gpt-6.2-luna")));
 }
 
 /// Its program lists "default" only until another line is the same model.

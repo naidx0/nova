@@ -1,4 +1,4 @@
-//! The list of who answers: who does now, the same model in another agent, those used last, and what is in the way of each.
+//! The list of who answers: those used last with the one of this chat first, each agent, and what is in the way of each.
 #![allow(clippy::unwrap_used)]
 
 use crate::sees::World;
@@ -84,109 +84,75 @@ fn says(w: &mut World, thing: ThingId) {
     w.rest();
 }
 
-fn ways(c: &Choosing) -> Vec<String> {
-    c.rows().into_iter().filter_map(|it| if let InList::Same(i) = it { Some(c.way(i)) } else { None }).collect()
-}
-
 /// Those used last, as one reads them.
 fn last(c: &Choosing) -> Vec<String> {
     let one = |i| format!("{} {:?}", c.title_alone(i), c.effort_of_last(i).map(|step| &*c.all[i].efforts[step]));
     c.rows().into_iter().filter_map(|it| if let InList::Last(i) = it { Some(one(i)) } else { None }).collect()
 }
 
+/// The owner did not know what a block "Now" over the list was for. The model one has is the first of those used last, and its
+/// agent is open under them.
 #[test]
-fn on_top_stands_who_answers_now_and_one_press_goes_to_the_same_model_in_another_agent() {
+fn the_list_begins_with_those_used_last_and_the_one_of_this_chat_is_the_first() {
     let mut w = world(seven());
     let t = w.thread(0, "a");
     let d = &mut w.app.desk;
     takes(d, t, "codex", "gpt-6.2-sol", 2);
     d.choose_model(t);
     let c = d.choosing().unwrap();
-    let now = c.now.clone().unwrap();
-    assert_eq!(
-        (&*now.agent, &*now.name, &*now.whose, &*now.effort, &*now.says),
-        ("codex", "GPT-6.2 Sol", "Codex", "High", "")
-    );
-    assert_eq!(c.rows()[0], InList::Now);
-    // OMP has it over two roads: the plan comes before what one pays by use, and it says which.
-    assert_eq!(ways(c), ["OMP, ChatGPT", "OpenCode, OpenAI"]);
-    let omp = at(c, "omp", "openai-codex/gpt-6.2-sol");
-    assert_eq!(c.rows()[1], InList::Same(omp));
-    d.take_model(omp);
-    let pick = d.pick_of(t).unwrap();
-    assert_eq!(
-        (&*pick.agent, pick.model.as_deref(), pick.effort.as_deref()),
-        ("omp", Some("openai-codex/gpt-6.2-sol"), Some("high"))
-    );
-    // It stays open, says who answers now, and the way back stands there.
-    let c = d.choosing().unwrap();
-    assert_eq!(
-        (&*c.now.as_ref().unwrap().whose, ways(c)),
-        ("OMP, ChatGPT", vec!["Codex".into(), "OpenCode, OpenAI".into()])
-    );
+    let sol = at(c, "codex", "gpt-6.2-sol");
+    let InList::Head(group) = c.rows()[0] else { panic!("{:?}", c.rows()) };
+    assert_eq!((c.head(group), c.rows()[1], c.at()), ("Last used", InList::Last(sol), Some(InList::Last(sol))));
+    assert_eq!(last(c), [r#"GPT-6.2 Sol, Codex Some("high")"#]);
+    // It goes with the slider, and stays where it is when another one is chosen.
     d.take_effort(0);
-    assert_eq!(d.choosing().unwrap().now.as_ref().unwrap().effort, "Low");
+    assert_eq!(last(d.choosing().unwrap()), [r#"GPT-6.2 Sol, Codex Some("low")"#]);
+    let luna = at(d.choosing().unwrap(), "codex", "gpt-6.2-luna");
+    let rows = d.choosing().unwrap().rows();
+    d.take_model(luna);
+    let c = d.choosing().unwrap();
+    assert_eq!((c.rows(), c.at()), (rows, Some(InList::Model(luna))));
     assert!(w.app.shows.contains(&Show::Models));
 }
 
-/// "Sonnet 5.6" of Antigravity has the label of the one in Claude Code and another name, and "auto" is in two agents.
+/// It stands under each agent that has it, and who types its name sees all of them.
 #[test]
-fn the_same_is_only_what_its_maker_calls_the_same() {
-    let mut w = world(seven());
-    let t = w.thread(0, "a");
-    for (agent, id) in [("claude", "sonnet"), ("antigravity", "sonnet-5-6"), ("grok", "auto"), ("devin", "auto")] {
-        w.app.desk.choose_model(t);
-        let i = at(w.app.desk.choosing().unwrap(), agent, id);
-        w.app.desk.take_model(i);
-        assert!(ways(w.app.desk.choosing().unwrap()).is_empty(), "{agent} {id}");
-    }
-}
-
-/// Half of a long talk is lost where the same model holds less.
-#[test]
-fn the_switch_says_where_the_room_for_a_talk_is_another() {
+fn the_same_model_in_another_agent_is_found_by_its_name() {
     let mut w = world(seven());
     let t = w.thread(0, "a");
     let d = &mut w.app.desk;
-    takes(d, t, "claude", "opus[1m]", 0);
+    takes(d, t, "codex", "gpt-6.2-sol", 2);
     d.choose_model(t);
+    d.find_model("6.2 sol");
     let c = d.choosing().unwrap();
-    let omp = at(c, "omp", "anthropic/claude-opus-5-6");
-    assert_eq!((ways(c), c.room_there(omp)), (vec!["OMP, Claude".into()], "maybe less than 1M memory".into()));
-    d.take_model(omp);
-    let c = d.choosing().unwrap();
-    assert_eq!(c.room_there(at(c, "claude", "opus[1m]")), "1M memory");
-    let i = at(c, "codex", "gpt-6.2-sol");
-    d.take_model(i);
-    let c = d.choosing().unwrap();
-    assert_eq!(c.room_there(at(c, "omp", "openai-codex/gpt-6.2-sol")), "", "nothing to say");
+    let mut found: Vec<_> = c.shown().into_iter().map(|i| &*c.all[i].agent).collect();
+    found.sort();
+    assert_eq!(found, ["codex", "omp", "omp", "opencode"]);
+    d.take_model(at(d.choosing().unwrap(), "omp", "openai-codex/gpt-6.2-sol"));
+    let pick = d.pick_of(t).unwrap();
+    assert_eq!((&*pick.agent, pick.effort.as_deref()), ("omp", Some("high")), "with the effort of before");
 }
 
 #[test]
-fn an_agent_that_would_not_answer_is_no_way_to_go_on() {
-    let mut all = seven();
-    all[4].signed_in = Some(false);
-    let mut w = world(all);
+fn one_at_its_limit_or_signed_out_says_so_on_its_line() {
+    let mut w = world(seven());
     let t = w.thread(0, "a");
     takes(&mut w.app.desk, t, "codex", "gpt-6.2-sol", 0);
     let now = w.app.desk.now();
-    let spans = vec![Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(now + 3_600_000) }];
-    w.app
-        .desk
-        .hear(nova_desk::HERE, Down::Plans(vec![Used { agent: "codex".into(), at: now, spans, ..Used::default() }]));
     let road = w.app.road(0);
     let spans = vec![Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(now + 3_600_000) }];
     w.app.desk.hear(&road, Down::Plans(vec![Used { agent: "codex".into(), at: now, spans, ..Used::default() }]));
     w.app.desk.choose_model(t);
     let c = w.app.desk.choosing().unwrap();
-    assert_eq!(ways(c), ["OpenCode, OpenAI"], "OMP is signed out");
-    // It stands where one looks, on top and in its line, and one can choose it all the same.
-    assert!(c.now.as_ref().unwrap().says.starts_with("at its limit until"), "{:?}", c.now);
-    assert!(c.note(at(c, "codex", "gpt-6.2-luna")).starts_with("at its limit until"));
+    assert!(c.note(at(c, "codex", "gpt-6.2-sol")).starts_with("at its limit until"));
     assert_eq!(c.note(at(c, "claude", "sonnet")), "");
-    let i = at(c, "opencode", "openai/gpt-6.2-sol");
-    w.app.desk.take_model(i);
-    assert!(ways(w.app.desk.choosing().unwrap()).is_empty(), "back to one at its limit");
+    w.all[0].agents[1].signed_in = Some(false);
+    w.app.desk.look_again();
+    w.rest();
+    w.app.desk.choose_model(t);
+    let c = w.app.desk.choosing().unwrap();
+    let sol = at(c, "codex", "gpt-6.2-sol");
+    assert_eq!(c.note(sol), "not signed in");
 }
 
 /// One chat went through four of them. Its session knows only the one of now.
@@ -202,8 +168,7 @@ fn the_last_three_pairs_that_i_used_come_back_with_one_press_and_their_effort() 
     }
     // Only looked at is not used.
     takes(&mut w.app.desk, t, "antigravity", "gemini-4-pro", 0);
-    let three =
-        [r#"Grok 5 Some("medium")"#, r#"GPT-6.2 Sol, Codex Some("high")"#, r#"Sonnet 5.6, Claude Code Some("low")"#];
+    let three = [r#"SWE-2 Some("low")"#, r#"Grok 5 Some("medium")"#, r#"GPT-6.2 Sol, Codex Some("high")"#];
     takes(&mut w.app.desk, t, "devin", "swe-2", 0);
     for tomorrow in [false, true] {
         if tomorrow {
@@ -218,11 +183,10 @@ fn the_last_three_pairs_that_i_used_come_back_with_one_press_and_their_effort() 
     let pick = w.app.desk.pick_of(t).unwrap();
     assert_eq!((&*pick.agent, pick.effort.as_deref()), ("codex", Some("high")));
     assert_eq!(last(w.app.desk.choosing().unwrap()), three, "nothing goes away under the hand");
-    // With the keys too: from now over the two others that have it to the first of them.
+    // With the keys too, one down from the one of now.
     w.app.desk.close_models();
     w.app.desk.choose_model(t);
-    let steps = ways(w.app.desk.choosing().unwrap()).len() + 1;
-    (0..steps).for_each(|_| _ = w.app.desk.move_model(Move::Down));
+    w.app.desk.move_model(Move::Down);
     w.app.desk.move_model(Move::Enter);
     let pick = w.app.desk.pick_of(t).unwrap();
     assert_eq!((&*pick.agent, pick.effort.as_deref()), ("devin", Some("low")));
@@ -245,7 +209,7 @@ fn a_pair_that_cannot_be_had_any_more_is_not_among_the_last_ones() {
     w.app.desk.look_again();
     w.rest();
     w.app.desk.choose_model(t);
-    assert_eq!(last(w.app.desk.choosing().unwrap()), [r#"Grok 5 Some("low")"#]);
+    assert_eq!(last(w.app.desk.choosing().unwrap()), [r#"SWE-2 Some("low")"#, r#"Grok 5 Some("low")"#]);
 }
 
 #[test]
@@ -269,7 +233,7 @@ fn each_computer_has_its_own_last_ones() {
     for (thing, only) in [(here, "Grok 5"), (there, "Haiku 5.5")] {
         w.app.desk.choose_model(thing);
         let all = last(w.app.desk.choosing().unwrap());
-        assert!(all.len() == 1 && all[0].starts_with(only), "{all:?}");
+        assert!(all.len() == 2 && all[1].starts_with(only), "{all:?}");
     }
 }
 
@@ -291,36 +255,33 @@ fn a_helper_on_another_computer_never_shows_the_models_of_this_one() {
     let c = w.app.desk.choosing().unwrap();
     assert!(c.all.is_empty() && c.providers.is_empty(), "{:?}", c.all);
     assert_eq!(c.lacks.as_deref(), Some("It works on Mini. Its models are chosen there."));
-    assert_eq!(c.rows(), [InList::Now]);
-    assert_eq!(c.now.as_ref().unwrap().says, "", "nobody here knows better");
+    assert_eq!(c.rows()[1..], [InList::Unlisted]);
+    assert_eq!(c.unlisted.as_ref().unwrap().says, "", "nobody here knows better");
     assert!(w.app.desk.wrong(t).is_none());
 }
 
 #[test]
-fn what_is_gone_or_signed_out_is_said_on_top() {
+fn what_is_gone_is_the_first_of_those_used_last_and_says_why() {
     let mut all = seven();
     all[1].listed = Listed::Program;
     let mut w = world(all.clone());
     let t = w.thread(0, "a");
     takes(&mut w.app.desk, t, "codex", "gpt-6.2-luna", 0);
     says(&mut w, t);
-    let now = |w: &mut World, all: &[AgentInfo]| {
+    let mut why = |all: &[AgentInfo]| {
         w.all[0].agents = all.to_vec();
         w.app.desk.look_again();
         w.rest();
         w.app.desk.choose_model(t);
-        let now = w.app.desk.choosing().unwrap().now.clone().unwrap();
-        (now.name, now.whose, now.says)
+        let c = w.app.desk.choosing().unwrap();
+        assert_eq!(c.rows()[1], InList::Unlisted);
+        c.unlisted.clone().unwrap().says
     };
-    let gone = |says: &str| ("GPT-6.2 Luna".to_owned(), "Codex".to_owned(), says.to_owned());
-    all[1].signed_in = Some(false);
-    assert_eq!(now(&mut w, &all), gone("not signed in"));
-    all[1].signed_in = Some(true);
     all[1].models.pop();
-    let (_, whose, says) = now(&mut w, &all);
-    assert!(whose == "Codex" && says.starts_with("does not list"), "{says}");
+    let gone = why(&all);
+    assert!(gone.starts_with("does not list"), "{gone}");
     all[1].version = None;
-    assert_eq!(now(&mut w, &all).2, "is not on this computer");
+    assert_eq!(why(&all), "is not on this computer");
 }
 
 #[test]
@@ -347,10 +308,12 @@ fn before_the_list_is_known_the_top_stands_already() {
     };
     let c = hush(&mut w);
     assert!(c.waits_for_list && c.lacks.is_none(), "{c:?}");
-    assert_eq!(c.rows(), [InList::Now]);
+    assert_eq!(c.rows()[1..], [InList::Unlisted]);
+    let top = w.app.desk.choosing().unwrap().rows().len();
     w.rest();
     let c = w.app.desk.choosing().unwrap();
-    assert!(!c.waits_for_list && c.rows()[0] == InList::Now && c.rows().len() > 5);
+    assert!(!c.waits_for_list && c.rows().len() > top);
+    assert!(matches!(c.rows()[..2], [InList::Head(_), InList::Last(_)]), "the model that stood there stays there");
 }
 
 /// Thirty models of ten makers, and one maker with one.
@@ -433,6 +396,7 @@ fn agents_of_a_computer_that_sleeps_stand_at_the_end_and_say_what_they_need() {
     assert!(asleep(&w.app.desk).is_empty(), "all of them are awake");
     let (all, pick) = (w.app.desk.choosing().unwrap().rows(), w.app.desk.pick_of(t));
     let nick = w.app.desk.nick(1);
+    let first = w.app.desk.choosing().unwrap().chosen.unwrap();
 
     // It goes while the list is open: what stands there stays where it is.
     w.away(1);
@@ -452,7 +416,7 @@ fn agents_of_a_computer_that_sleeps_stand_at_the_end_and_say_what_they_need() {
     w.app.desk.move_model(Move::Down);
     assert_eq!(
         w.app.desk.choosing().unwrap().at(),
-        Some(InList::Now),
+        Some(InList::Last(first)),
         "the name of the computer is no row for the keys"
     );
 

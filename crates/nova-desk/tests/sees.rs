@@ -11968,7 +11968,7 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
             InList::Last(i) => Some(format!("last {}", c.title(i))),
             InList::Model(i) => Some(c.title(i).to_owned()),
             InList::More(group) => Some(c.more(group)),
-            InList::Head(_) | InList::Now | InList::Same(_) => None,
+            InList::Head(_) | InList::Unlisted => None,
             InList::Add | InList::Away(_) | InList::Asleep(_) => None,
         };
         c.rows().into_iter().filter_map(line).collect::<Vec<_>>()
@@ -12543,10 +12543,8 @@ fn a_favourite_stands_on_top_and_is_still_there_tomorrow() {
     let top = |w: &World| {
         let c = w.app.desk.choosing().unwrap();
         let rows = c.rows();
-        let (InList::Now, InList::Head(group), InList::Model(i)) = (rows[0], rows[1], rows[2]) else {
-            panic!("{rows:?}")
-        };
-        (c.head(group).to_owned(), c.title(i).to_owned(), rows.iter().filter(|row| **row == rows[2]).count())
+        let (InList::Head(group), InList::Model(i)) = (rows[0], rows[1]) else { panic!("{rows:?}") };
+        (c.head(group).to_owned(), c.title(i).to_owned(), rows.iter().filter(|row| **row == rows[1]).count())
     };
     let sol = w.app.desk.choosing().unwrap().all.iter().position(|m| m.name == "Sol 6.1").unwrap();
     w.app.desk.star_model(sol);

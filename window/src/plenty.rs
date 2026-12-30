@@ -8,7 +8,7 @@ use nova_model::health::{Span, Used};
 use nova_model::servers::{Login, Reach, Works};
 use nova_model::{DoAccount, Down, Kind, Pick, Row, Server, ServerId, Thing, ThingId, Workspace, WorkspaceId};
 use serde_json::json;
-use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
+use stencil_ui::{Key, Modifiers, NodeId};
 
 use crate::crowd::elsewhere;
 use crate::tests::Screen;
@@ -246,23 +246,13 @@ fn thirty_models_begin_with_the_ones_i_use_and_each_stands_once() {
     s.until("a model", |s| !s.all(".model").is_empty());
     s.press(".model");
     s.run(400.0);
-    // Those used last are on top, so none is open before one asks for it.
-    assert!(s.all(".models-its").is_empty());
-    s.press_with(s.all(".models-provider .models-opens")[0], PointerButton::Primary);
-    s.run(400.0);
-    for _ in 0..5 {
-        s.key(Key::Up, Modifiers::default());
-    }
-    s.run(100.0);
     let c = s.window.nova.desk.choosing().unwrap().clone();
     let rows = c.rows();
     // On top the one in use and those used last, each with its program where another one has the same.
     let last: Vec<_> = rows.iter().filter_map(|it| if let InList::Last(i) = it { Some(*i) } else { None }).collect();
-    assert_eq!((rows[0], last.len()), (InList::Now, 3), "{:?}", s.each(".model-row"));
-    assert!(!last.contains(&c.chosen.unwrap()), "it stands under now");
-    let twice: Vec<_> =
-        c.chosen.iter().chain(&last).map(|i| c.title_alone(*i)).filter(|it| it.starts_with("Opus 5.6")).collect();
-    assert_eq!(twice, ["Opus 5.6, Claude Code", "Opus 5.6, GitHub Copilot"]);
+    assert_eq!((last.len(), c.chosen), (3, Some(last[0])), "{:?}", s.each(".model-row"));
+    let twice: Vec<_> = last.iter().map(|i| c.title_alone(*i)).filter(|it| it.starts_with("Opus 5.6")).collect();
+    assert_eq!(twice, ["Opus 5.6, Claude Code"], "another program has the same");
     // Then each program in one line with its account, and what the first of them offers.
     let lines = s.each(".models-provider");
     assert!(lines[0].contains("Claude Code") && lines[0].contains(WORK), "{lines:?}");
@@ -284,9 +274,7 @@ fn thirty_models_begin_with_the_ones_i_use_and_each_stands_once() {
     assert_eq!(lit.iter().collect::<Vec<_>>(), steps.collect::<Vec<_>>());
     s.window.nova.act(|d| d.take_model(all[2]));
     s.run(200.0);
-    // Only the other agents that have the same model are those of this one.
-    let below = |rows: Vec<InList>| rows.into_iter().filter(|it| !matches!(it, InList::Same(_))).collect::<Vec<_>>();
-    assert_eq!(below(s.window.nova.desk.choosing().unwrap().rows()), below(rows));
+    assert_eq!(s.window.nova.desk.choosing().unwrap().rows(), rows);
 
     for at in &SIZES[..2] {
         size(&mut s, *at);
