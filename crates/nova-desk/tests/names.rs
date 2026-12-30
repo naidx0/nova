@@ -764,6 +764,26 @@ fn agents_are_all_there_behind_the_letters_that_found_them() {
     assert_eq!(w.rows("@ag"), ["Person: Agent Smith", ": Add an agent"]);
 }
 
+/// It stays where it stood with its reason, so the list does not jump, and it cannot be taken.
+#[test]
+fn an_agent_that_is_signed_out_keeps_its_place_and_says_why() {
+    let mut w = World::new();
+    w.all[0].agents = vec![agent("claude", "Claude Code"), agent("codex", "Codex")];
+    w.all[0].agents.iter_mut().for_each(|it| it.can.rooms = true);
+    room_of(&mut w, &["Ada"], None, vec![]);
+    let mut there = |signed_in| {
+        w.all[0].agents[0].signed_in = Some(signed_in);
+        w.app.desk.look_again();
+        w.rest();
+        let desk = &w.app.desk;
+        let all = desk.room_names(desk.room(w.talk).unwrap(), "", true);
+        all.into_iter().map(|it| (it.name, it.about, it.is == nova_desk::Offered::Unavailable)).collect::<Vec<_>>()
+    };
+    let codex = ("Codex".to_owned(), String::new(), false);
+    assert_eq!(there(true), [("Claude Code".into(), String::new(), false), codex.clone()]);
+    assert_eq!(there(false), [("Claude Code".into(), "Signed out".into(), true), codex]);
+}
+
 #[test]
 fn a_guest_of_an_older_engine_sees_what_the_window_has_of_the_talk() {
     let mut w = World::new();
