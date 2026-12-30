@@ -294,6 +294,32 @@ fn omp_stands_over_the_five_and_none_of_these_is_larger() {
     assert_eq!(s.says(".minute-own"), "Or the maker's own program");
 }
 
+/// What stands under Claude takes two lines. It stays in its tile, the marks stay in one row, and in the least window all of
+/// it is there without scrolling.
+#[test]
+fn what_stands_under_each_of_the_six_stays_in_its_tile() {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &omp(Some("19.9.0"), &[]));
+    });
+    for (wide, high) in [(1440.0, 900.0), (860.0, 800.0), (480.0, 800.0), (480.0, 400.0)] {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.until("the six", |s| s.all(".minute-plan").len() == 6);
+        s.run(400.0);
+        let mut all = |which: &str| s.all(which).into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
+        let (tiles, names, marks) = (all(".minute-plan"), all(".minute-name"), all(".minute-plan .minute-mark"));
+        for (tile, name) in tiles.iter().zip(&names) {
+            let inside = |at: usize| name[at] >= tile[at] && name[at] + name[at + 2] <= tile[at] + tile[at + 2];
+            assert!(inside(0) && inside(1), "{wide} x {high}: {name:?} in {tile:?}");
+        }
+        for row in [&marks[..3], &marks[3..]] {
+            assert!(row.iter().all(|it| it[1] == row[0][1]), "{wide} x {high}: {marks:?}");
+        }
+        let last = s.rect(s.one("#uses-else"));
+        assert!(tiles[0][1] >= 0.0 && last[1] + last[3] <= high, "{wide} x {high}: {last:?}");
+    }
+}
+
 /// Its own sign-in is a list of 108 rows in a terminal. One says here what it is to use, also while it still comes, and only
 /// that sign-in opens.
 #[test]
@@ -1113,7 +1139,8 @@ fn pictures() {
     let shows = |s: &mut Screen, name: &str| {
         for dark in ["night", "ultra"] {
             s.window.nova.act(|d| d.set("frame", dark));
-            s.shots(&format!("first-{name}-{dark}"), &[(480.0, 800.0), (860.0, 800.0), (1440.0, 800.0)], 400.0);
+            let sizes = [(480.0, 400.0), (480.0, 800.0), (860.0, 800.0), (1440.0, 800.0)];
+            s.shots(&format!("first-{name}-{dark}"), &sizes, 400.0);
         }
         s.window.nova.act(|d| d.set("frame", "night"));
     };

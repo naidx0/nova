@@ -2043,7 +2043,8 @@ fn omp_says_which_plans_it_uses_and_gets_and_loses_one_with_two_presses() {
 fn omp_says_who_goes_by_a_key_and_one_can_sign_in_there() {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     let omp = |router: &str| {
-        let models = json!(["openai-codex/gpt-6.2-sol", {"name": "openrouter/twin", "label": format!("{router} / Twin")}]);
+        let models =
+            json!(["openai-codex/gpt-6.2-sol", {"name": "openrouter/twin", "label": format!("{router} / Twin")}]);
         json!([{"name": "omp", "label": "OMP", "version": "19.9.0", "signed_in": true, "sign_in": "echo login", "can": {"signs_out": false}, "no_model": true, "models": models}])
     };
     let mut s = Screen::with(|data| tells(data, "agents.json", &omp("OpenRouter by key")));
