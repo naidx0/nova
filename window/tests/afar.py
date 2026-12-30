@@ -244,6 +244,7 @@ def main(exes):
     shutil.copy(told, out)
     if word in log.read_text(errors="replace"): log.unlink(); raise SystemExit("the client writes down the word")
     tells(told, log)
+    print("\n" + "\n".join((out / "counts.csv").read_text(errors="replace").splitlines()[:1] + (out / "counts.csv").read_text(errors="replace").splitlines()[60:64]) if (out / "counts.csv").exists() else "Windows counted nothing")
     if said.strip(): raise SystemExit("it did not come to its end")
 
 
