@@ -363,6 +363,7 @@ fn a_link_that_is_typed_in_goes_to_a_known_session_before_the_engine_answers() {
     s.window.nova.my::<Said>().listed = false;
     s.say("nova://abcdef");
     s.run(300.0);
+    assert!(!s.window.nova.see::<Said>().listed, "the engine answered meanwhile");
     assert_eq!((s.window.nova.here(), s.window.nova.note()), (new, Some(super::NOT_YET)));
     let field = s.one(&format!("#{}", crate::nova::box_id(new.unwrap())));
     assert_eq!(s.window.ui.input_value(field), "nova://abcdef", "it stays, for one more press");
