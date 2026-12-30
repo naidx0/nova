@@ -424,6 +424,51 @@ async fn a_look_that_finds_nothing_new_says_nothing_and_a_letter_that_needs_nobo
     assert_eq!(s.w.waits_said, once + 1, "what the person does is said");
 }
 
+/// Cards are never deleted, so after years they are thousands. Each look read all of them again, with every other row of the
+/// work file, and a row that nobody can read ended it.
+#[tokio::test]
+async fn a_look_reads_no_card_again_that_did_not_change() {
+    let (folder, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let at = folder.path();
+    let made = chrono::DateTime::from_timestamp_millis(nova_store::now() - 3_600_000).unwrap().to_rfc3339();
+    let pull = json!({"id": "P7", "url": "https://github.com/small/shop/pull/7", "number": 7, "title": "Search fix",
+        "body": "It looks in both lists.", "state": "OPEN", "createdAt": made, "author": {"login": "bo"},
+        "headRefOid": "sha7", "repository": {"name": "shop"}, "comments": {"nodes": []}});
+    let all = json!({"data": {"asked": {"nodes": [pull]}, "mine": {"nodes": []}}, "involves": [pull]});
+    std::fs::write(at.join("gh.json"), all.to_string()).unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    // This one is no mailbox, and has no letter yet.
+    let args = json!(["pretend-server", other.path(), "mail"]);
+    let text = json!({"command": env!("CARGO_BIN_EXE_nova-host"), "args": args}).to_string();
+    s.w.send(Up::Get { id: 8, get: Get::Server(AskServer::Add { text, mail: true }) });
+    s.w.until("both work", |w| w.servers.values().filter(|it| it.works == Works::Yes).count() == 2).await;
+    let open = |w: &Window| w.decisions.iter().filter(|it| it.state == Decided::Open).cloned().collect::<Vec<_>>();
+    s.w.until("a review and a letter", |w| open(w).len() == 2).await;
+    s.asked(AskBrain::Now).await;
+    let seen = s.stream(Which::Open).await;
+    assert!(seen.talks.len() == 2 && seen.talks.iter().all(|it| it.card.is_some()), "{seen:?}");
+
+    let file = rusqlite::Connection::open(at.join("nova.db")).unwrap();
+    file.execute("INSERT INTO rows (id, rev, json) VALUES (randomblob(16), 1, '{')", []).unwrap();
+    for card in open(&s.w) {
+        let leave = card.choices.iter().position(|it| it.does == Does::Back).unwrap();
+        s.w.ok(card.press(leave as u32).unwrap()).await;
+    }
+    let plums = json!([{"id": "m1", "from": "Ada <ada@example.com>", "subject": "Plums", "text": "They are ripe."}]);
+    std::fs::write(other.path().join("new"), plums.to_string()).unwrap();
+    std::fs::rename(other.path().join("new"), other.path().join("mail.json")).unwrap();
+    s.w.until("its first letter", |w| open(w).len() == 1).await;
+    s.asked(AskBrain::Now).await;
+    let (seen, done) = (s.stream(Which::Open).await, s.stream(Which::Done).await);
+    assert_eq!((seen.talks.len(), done.talks.len()), (1, 2), "what came is here, and what is done is done: {seen:?}");
+    let review = s.w.decisions.iter().find(|it| it.source == "github").unwrap().id;
+    let GotBrain::Pull(it) = s.asked(AskBrain::Pull(review)).await else { panic!("no pull request") };
+    assert_eq!(it.state, "open");
+}
+
 /// Gmail has judged its letters already, and says so over the way that Nova reads them.
 #[tokio::test]
 async fn what_gmail_calls_important_comes_first_and_its_categories_come_last() {
