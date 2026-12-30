@@ -824,6 +824,12 @@ impl Nova {
         }
     }
 
+    /// From here on nobody but the test tells it anything. What the engine says between streaming words takes them all along.
+    #[cfg(test)]
+    pub fn by_itself(&mut self) {
+        self.said = channel().1;
+    }
+
     /// Does what other threads said. True when they said something.
     pub fn listen(&mut self) -> bool {
         let said: Vec<_> = self.said.try_iter().collect();

@@ -541,7 +541,9 @@ async fn what_ends_with_a_program_that_rests_is_named() {
     p.w.until("that it ended", |w| !w.notes(one).is_empty()).await;
     let notes = p.w.notes(one);
     assert!(notes.len() == 1 && notes[0].starts_with("Ended with it: "), "{notes:?}");
-    assert!(notes[0].contains("pretend-server") && !till.open(), "{notes:?}");
+    assert!(notes[0].contains("pretend-server"), "{notes:?}");
+    // Windows takes a program off its list a moment before it closes what that had open.
+    p.w.until("its door is shut", |_| !till.open()).await;
     p.w.wait(1_000).await;
     // On Windows whatever an agent starts goes with its program.
     assert_eq!((blog.open(), p.w.notes(other).len()), if cfg!(windows) { (false, 1) } else { (true, 0) });
