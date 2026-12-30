@@ -1139,8 +1139,8 @@ fn pictures() {
     let shows = |s: &mut Screen, name: &str| {
         for dark in ["night", "ultra"] {
             s.window.nova.act(|d| d.set("frame", dark));
-            let sizes = [(480.0, 400.0), (480.0, 800.0), (860.0, 800.0), (1440.0, 800.0)];
-            s.shots(&format!("first-{name}-{dark}"), &sizes, 400.0);
+            s.shots(&format!("first-{name}-{dark}"), &[(480.0, 800.0), (860.0, 800.0), (1440.0, 800.0)], 400.0);
+            s.shots(&format!("first-{name}-least-{dark}"), &[(480.0, 400.0)], 400.0);
         }
         s.window.nova.act(|d| d.set("frame", "night"));
     };
