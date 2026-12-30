@@ -17,11 +17,16 @@ const MOST: f64 = 1.2;
 const STOPS: f64 = 1.5;
 /// Pieces that come closer than this came together.
 const TOGETHER: f64 = 0.01;
-/// The usual pause is the middle one of so many, or one time that the engine stood still would count for long.
-const COUNTS: usize = 9;
+/// Of the pauses only those longer than this count, for what always waits outlasts the others. Pieces can come in bursts:
+/// four at once and then nothing for half a second.
+const COUNTS: f64 = 0.22;
+/// The usual pause is the middle one of these in so many seconds of words. One alone is no habit.
+const HEARS: f64 = 5.0;
 /// Letters a second that an agent usually writes, and the longest pause that is guessed from it.
 const USUAL: f64 = 150.0;
 const GUESS: f64 = 0.6;
+/// Whoever begins with more letters than this has given somebody enough to read until the next piece.
+const BLOCK: usize = 240;
 /// Of so many threads at the most it is known how they send.
 const KNOWN: usize = 32;
 /// What follows words, like the end of an answer, waits for them, but no longer than this.
@@ -76,10 +81,16 @@ struct Beat {
     thing: ThingId,
     /// The place of the lowest thing in it that was heard of. 0 when there was none.
     lowest: u64,
+    /// What has only its first piece until now.
+    only: Option<ItemId>,
     /// When its last piece came.
     came: f64,
-    /// The last pauses between two of them, in seconds.
-    pauses: VecDeque<f64>,
+    /// So many seconds of words came until then, without what was no pause between two pieces.
+    said: f64,
+    /// The long pauses of the last of these seconds, and when each ended.
+    pauses: VecDeque<(f64, f64)>,
+    /// It had a short one.
+    often: bool,
 }
 
 impl Beat {
@@ -90,13 +101,23 @@ impl Beat {
         }
         let since = clock - std::mem::replace(&mut self.came, clock);
         if (TOGETHER..=STOPS).contains(&since) {
-            self.pauses.truncate(COUNTS - 1);
-            self.pauses.push_front(since);
+            self.said += since;
+            if since > COUNTS {
+                self.pauses.push_back((self.said, since));
+            } else {
+                self.often = true;
+            }
+            self.pauses.retain(|it| it.0 > self.said - HEARS);
         }
-        let mut all: Vec<_> = self.pauses.iter().copied().collect();
+        let mut all: Vec<_> = self.pauses.iter().map(|it| it.1).collect();
         all.sort_by(f64::total_cmp);
-        // Who begins with much sends seldom. That is only a guess, and the second piece says how it is.
-        let usual = all.get(all.len().saturating_sub(1) / 2).copied().unwrap_or((letters as f64 / USUAL).min(GUESS));
+        let usual = match all.len() {
+            // Who begins with much sends seldom. That is only a guess, and the second piece says how it is.
+            0 if !self.often => (letters as f64 / USUAL).min(GUESS),
+            0 => 0.0,
+            1 if self.often => 0.0,
+            many => all[(many - 1) / 2],
+        };
         // What always waits outlasts a shorter one by itself.
         clock + if usual > HOLDS { (usual * LASTS).min(MOST) } else { HOLDS }
     }
@@ -105,7 +126,8 @@ impl Beat {
 #[cfg(test)]
 thread_local! {
     /// For `tests/flows.rs`: every agent is taken for one that sends small and often, as it was until 0.0.10.
-    pub static AS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `NOVA_AS_BEFORE=1`: in any test, to see whether a red one is because of that.
+    pub static AS_BEFORE: std::cell::Cell<bool> = std::cell::Cell::new(std::env::var_os("NOVA_AS_BEFORE").is_some());
 }
 
 fn as_before() -> bool {
@@ -134,12 +156,22 @@ impl Flow {
         let mut now = vec![];
         for down in all {
             match down {
-                Down::Grow { thing, item, at, text } => self.wait(road, thing, (item, at, text), clock, &mut now),
+                Down::Grow { thing, item, at, text } => {
+                    self.beat(road, thing).only = None;
+                    self.wait(road, thing, (item, at, text), clock, &mut now);
+                }
                 Down::Welcome { .. } | Down::Bye { .. } | Down::Rows { anew: true, .. } => {
                     self.lines.extract_if(.., |it| it.road == road).for_each(|mut it| it.out(&mut now));
                     now.push(down);
                 }
                 Down::Items { thing, rev, mut items, older, anew } => {
+                    // All of it was in its first piece, so it does not come word by word.
+                    let whole = self.beat(road, thing).only.is_some_and(|id| items.iter().any(|it| it.id == id));
+                    if whole {
+                        self.lines
+                            .extract_if(.., |it| it.road == road && it.thing == thing)
+                            .for_each(|mut it| it.out(&mut now));
+                    }
                     let more = self.begins(road, &mut items, older.is_none() && !anew, clock);
                     let down = Down::Items { thing, rev, items, older, anew };
                     self.after(road, down, clock, &mut now, |it| it.thing == thing);
@@ -191,7 +223,7 @@ impl Flow {
             return None;
         }
         let text = match &mut last.body {
-            Body::Words { text, done: false } | Body::Thought { text, took: None } => text,
+            Body::Words { text, done: false } | Body::Thought { text, took: None } if text.len() <= BLOCK => text,
             _ => return None,
         };
         // What it did before this is no pause between two pieces.
@@ -199,6 +231,7 @@ impl Flow {
         // A sign of Markdown alone is no word.
         let letter = text.find(char::is_alphanumeric)?;
         let rest = text.split_off(letter + first(&text[letter..])?);
+        beat.only = Some(last.id);
         (!rest.is_empty()).then_some((last.id, text.len() as u64, rest))
     }
 
@@ -251,8 +284,11 @@ impl Flow {
             road: road.into(),
             thing,
             lowest: 0,
+            only: None,
             came: f64::MIN,
+            said: 0.0,
             pauses: VecDeque::new(),
+            often: false,
         });
         self.beats.truncate(KNOWN - 1);
         self.beats.insert(0, beat);
