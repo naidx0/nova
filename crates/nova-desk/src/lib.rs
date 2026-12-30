@@ -16,6 +16,7 @@ pub mod came;
 mod card;
 mod chart;
 mod chat;
+mod command;
 pub mod connected;
 mod control;
 mod deeds;

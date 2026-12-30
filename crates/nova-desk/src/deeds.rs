@@ -1,104 +1,16 @@
 //! What an agent did beside what a person wants to see of it, in one line of words: what its commands were for, where that is
 //! sure, and else only how many they were.
 
-use crate::{story::counted, words};
+use crate::{
+    command::{self, For},
+    story::counted,
+    words,
+};
 use nova_model::{Body, Call, CallState, Item, ItemId, Tool, tools::What, used};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum For {
-    Tests,
-    Build,
-    Packages,
-    Git,
-    Search,
-    Script,
-    Other,
-}
-
-/// What one part of a command is for. Nothing: it only goes somewhere, waits or says something.
-fn of_part(part: &str) -> Option<For> {
-    let mut words = part.split_whitespace().skip_while(|it| {
-        it.split_once('=').is_some_and(|(name, _)| name.chars().all(|c| c.is_ascii_uppercase() || c == '_'))
-            || ["env", "time", "npx", "bunx", "uvx"].contains(it)
-    });
-    let program = words.next()?.rsplit('/').next().unwrap_or_default();
-    let mut rest = words.filter(|it| !it.starts_with('-'));
-    let (first, second) = (rest.next().unwrap_or_default(), rest.next().unwrap_or_default());
-    // "npm run test:unit" is "test".
-    let run = if first == "run" { second } else { first };
-    let run = run.split([':', '.']).next().unwrap_or_default();
-    Some(match (program, first) {
-        ("cd" | "echo" | "sleep" | "true" | "export" | "set", _) => return None,
-        ("npm" | "pnpm" | "yarn" | "bun" | "deno", _) => match run {
-            "test" | "t" | "tests" => For::Tests,
-            "build" => For::Build,
-            "install" | "i" | "ci" | "add" | "update" => For::Packages,
-            _ if first == "run" => For::Script,
-            _ => For::Other,
-        },
-        ("cargo", "test" | "nextest") | ("go" | "swift" | "dotnet" | "mvn" | "gradle" | "make", "test") => For::Tests,
-        ("vitest" | "jest" | "mocha" | "pytest" | "rspec" | "ctest" | "phpunit", _) | ("playwright", "test") => {
-            For::Tests
-        }
-        ("cargo" | "go" | "swift" | "dotnet" | "vite" | "docker" | "make", "build") | ("xcodebuild", _) => For::Build,
-        ("pip" | "pip3" | "brew" | "apt" | "apt-get" | "gem" | "composer", "install")
-        | ("cargo" | "uv" | "poetry", "add") => For::Packages,
-        ("git", _) => For::Git,
-        ("rg" | "grep" | "ag", _) => For::Search,
-        ("node" | "python" | "python3" | "bash" | "sh" | "ruby", file)
-            if [".js", ".mjs", ".cjs", ".ts", ".py", ".sh", ".rb"].iter().any(|it| file.ends_with(it)) =>
-        {
-            For::Script
-        }
-        _ => For::Other,
-    })
-}
-
-/// These only show what they are given, less of it or in another order.
-const SHOWS: [&str; 13] =
-    ["head", "tail", "grep", "rg", "sed", "sort", "uniq", "wc", "cut", "tr", "cat", "less", "column"];
-
-/// The command with nothing in quotes that parts it. Nothing: something else runs within it, or a quote never ends.
-fn without_quotes(command: &str) -> Option<String> {
-    let (mut quote, mut skips) = (None, false);
-    let all = command.chars().map(|c| {
-        if std::mem::take(&mut skips) {
-            return '_';
-        }
-        match (quote, c) {
-            (None | Some('"'), '\\') => skips = true,
-            (None, '"' | '\'') => quote = Some(c),
-            (Some(it), _) if it == c => quote = None,
-            (Some(_), '|' | ';' | '&' | '\n') => return '_',
-            _ => {}
-        }
-        c
-    });
-    let all: String = all.collect();
-    let runs = ["$(", "`", "<(", ">("].iter().any(|it| command.contains(it));
-    (quote.is_none() && !runs).then_some(all)
-}
-
-/// All parts of it are for the same, or nobody can say it in a word.
+/// What a command is for.
 fn of(command: &str) -> For {
-    let Some(command) = without_quotes(command) else { return For::Other };
-    // What takes what came out can do anything with it, and what runs behind can be anything.
-    let shows = |part: &str| {
-        let mut words = part.split_whitespace();
-        let program = words.next().unwrap_or_default();
-        SHOWS.contains(&program)
-            && !words.any(|it| program == "sed" && (it.starts_with("-i") || it.starts_with("--in")))
-    };
-    let one = |part: &str| {
-        let mut all = part.split('|');
-        let first = all.next().unwrap_or_default();
-        let sure = all.all(shows) && !part.split_whitespace().any(|it| it.ends_with('&'));
-        if sure { of_part(first) } else { Some(For::Other) }
-    };
-    let mut all =
-        command.split("&&").flat_map(|it| it.split("||")).flat_map(|it| it.split([';', '\n'])).filter_map(one);
-    let first = all.next().unwrap_or(For::Other);
-    if all.all(|it| it == first) { first } else { For::Other }
+    command::read(command).what
 }
 
 /// What stands before a line of what goes on.
@@ -187,7 +99,7 @@ pub(crate) fn found_nothing(call: &Call) -> bool {
     call.tool == Tool::Run
         && call.result.trim() == "exit 1"
         && call.out.trim().is_empty()
-        && of(&call.target) == For::Search
+        && command::only_searches(&call.target)
 }
 
 /// The newest of these in words that all differ, and the items that they stand for. The same once more moves its line to the
