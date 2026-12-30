@@ -59,10 +59,11 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
     two(&mut s);
     let [one, other] = s.all(".session")[..] else { panic!() };
     let name = |s: &Screen, of| s.window.ui.text_content(s.window.ui.query_all(".name").unwrap()[of]);
+    // 0.8 s until 29 December, and that again on each: "a little bit delayed. When I'm searching or moving, it should be pretty fast".
     s.over(one);
-    s.run(700.0);
+    s.run(250.0);
     assert!(s.all("#about").is_empty(), "not while it only passes");
-    s.run(200.0);
+    s.run(100.0);
     assert_eq!(s.says(".about-name"), name(&s, 0));
     // Since 25 December a sign says what a line is, and no word does.
     // Nor is said twice what its line beside it says already: project and computer, unless its line is only its name.
@@ -80,11 +81,15 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
         rect(&mut s, node)
     });
     assert!(card.y == line.y && card.x > line.x + line.w, "{card:?} beside {line:?}");
-    // On the next one it waits again, and stands beside that one.
+    // Who looks through the list has the next one at once, beside that one, also after a way over something else.
     s.over(other);
-    s.run(700.0);
-    assert!(s.all("#about").is_empty(), "{}", s.says(".about"));
+    s.run(17.0);
+    assert_eq!(s.says(".about-name"), name(&s, 1));
+    s.over(s.one("#foot"));
     s.run(200.0);
+    assert!(s.all("#about").is_empty(), "{}", s.says(".about"));
+    s.over(other);
+    s.run(17.0);
     assert_eq!(s.says(".about-name"), name(&s, 1));
     let (line, card) = (rect(&mut s, other), {
         let node = s.one("#about");
@@ -119,8 +124,14 @@ fn a_card_waits_until_the_pointer_lies_still() {
         s.run(100.0);
         assert!(s.all("#about").is_empty(), "after {step} steps");
     }
-    s.run(800.0);
+    s.run(350.0);
     assert_eq!(s.all("#about").len(), 1);
+    // Who was away for longer begins anew.
+    s.over(s.one("#foot"));
+    s.run(600.0);
+    s.over(one);
+    s.run(250.0);
+    assert!(s.all("#about").is_empty(), "it only passes again");
 }
 
 #[test]
@@ -1431,9 +1442,9 @@ fn a_tile_says_who_it_is_soon_and_settings_make_it_slim_and_whole() {
     let named = attr(&s, s.all(".session .what")[0], "aria-label");
     let (x, y) = s.middle(tile);
     s.does(stencil_ui::InputEvent::PointerMove { x, y, pointer: Default::default(), mods: Modifiers::default() });
-    s.run(500.0);
+    s.run(250.0);
     assert!(s.all("#about").is_empty(), "not while it only passes");
-    s.run(200.0);
+    s.run(100.0);
     assert!(!s.says(".about-name").is_empty() && named.starts_with(&s.says(".about-name")), "{named}");
     assert_eq!(s.each(".about-says")[..2], ["No project", "MacBook Pro"], "what a tile leaves out");
     let card = s.rect(s.one("#about"));

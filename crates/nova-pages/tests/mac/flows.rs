@@ -97,6 +97,9 @@ all! {
     the_tabs_used_last_are_still_there_on_a_full_computer,
     when_the_system_runs_out_one_tab_goes_before_it_is_asked_again,
     a_tab_one_comes_back_to_goes_no_more,
+    of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_first,
+    of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_last,
+    a_window_that_never_had_the_keyboard_is_not_the_last_one,
     tabs_that_share_a_program_weigh_as_much_as_that,
     a_page_that_is_kept_ready_is_made_before_its_program_begins,
     a_page_that_is_kept_ready_sleeps_and_rings_no_more,
@@ -2189,6 +2192,56 @@ fn a_tab_one_comes_back_to_goes_no_more() {
     w.wait(Duration::from_secs(12));
     assert!(w.pages.weighs(next).is_some(), "its program was ended");
     assert!(!w.heard(next, |n| matches!(n, News::Loading)), "it had to load again");
+}
+
+fn of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_first() {
+    covered_at_once(true, true);
+}
+
+fn of_two_windows_covered_at_once_the_page_of_the_last_one_stays_told_last() {
+    covered_at_once(false, true);
+}
+
+fn a_window_that_never_had_the_keyboard_is_not_the_last_one() {
+    covered_at_once(true, false);
+}
+
+/// The person went from one window to the other and back, and then something lies over both. Which of them hears that first
+/// says nothing. `first`: the one they were in last.
+/// `both`: they were in the other one too.
+fn covered_at_once(first: bool, both: bool) {
+    let (data, w) = world();
+    let other = World::new(data.path());
+    let (here, there) = (Room::new(&w, [0.0, 0.0, 700.0, 500.0]), Room::new(&other, [0.0, 0.0, 700.0, 500.0]));
+    let (last, left) = (w.open_as(Profile::Mine, "/me"), other.open_as(Profile::Mine, "/me"));
+    for (w, page, room) in [(&w, last, &here), (&other, left, &there)] {
+        w.pages.has_memory(crate::world::roomy);
+        w.pages.place(page, room.place());
+    }
+    w.wait(Duration::from_millis(500));
+    for it in [&other, &w].into_iter().skip(usize::from(!both)) {
+        it.pages.in_front(true);
+        it.pages.in_front(false);
+    }
+    let mut both = [&w, &other];
+    if !first {
+        both.reverse();
+    }
+    both.iter().for_each(|it| it.pages.covered(true));
+    other.hears(left, &News::Asleep(true));
+    w.hears(last, &News::Asleep(true));
+    both.iter().for_each(|it| it.pages.has_memory(crate::world::runs_out));
+    // One that was put away has no view any more.
+    w.until("one of them to go", || here.page().is_none() || there.page().is_none());
+    w.wait(Duration::from_secs(6));
+    let loads = |w: &World, page| {
+        w.clear();
+        w.pages.covered(false);
+        w.hears(page, &News::Asleep(false));
+        w.wait(Duration::from_millis(700));
+        w.heard(page, |n| matches!(n, News::Loading))
+    };
+    assert_eq!([loads(&w, last), loads(&other, left)], [false, true], "which of them had to load again");
 }
 
 /// A page and the windows it opened have one program. Its memory counted once for each of them.

@@ -98,6 +98,8 @@ struct Inner {
     engine: RefCell<Engine>,
     /// Nobody sees the window.
     covered: Cell<bool>,
+    /// It has the keyboard of the person.
+    front: Cell<bool>,
     pages: RefCell<Vec<Rc<Page>>>,
     runs: Cell<u64>,
     jobs: Arc<Jobs>,
@@ -265,6 +267,7 @@ impl Pages {
             ours,
             engine: RefCell::new(Engine::Off),
             covered: Cell::new(false),
+            front: Cell::new(false),
             leaves: RefCell::default(),
             pages: RefCell::default(),
             runs: Cell::new(1),
