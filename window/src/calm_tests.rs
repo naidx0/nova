@@ -174,3 +174,73 @@ fn the_foot() {
         LOAD.set(None);
     });
 }
+
+/// What a list of 2,000 costs: a step of the wheel, and one session of them that changes. The middle and the slowest twentieth
+/// of 120 steps, in milliseconds. It says something only beside another version on the same machine.
+#[test]
+#[ignore = "a measure"]
+fn two_thousand_sessions() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    let (now, road, space) = (crate::nova::now(), "ssh:Many", WorkspaceId::new());
+    let mut all: Vec<Thing> = (0..2_000_i64)
+        .map(|n| {
+            let mark = match n % 40 {
+                0 => Mark::Asks,
+                1 => Mark::Fresh,
+                2 => Mark::Working { work: nova_model::Work::Run },
+                _ => Mark::Seen,
+            };
+            let pick = Kind::Thread { pick: None };
+            Thing {
+                rev: 1,
+                mark,
+                group: Some("All of them".into()),
+                line: format!("Step {n} of the receipt"),
+                ..Thing::new(ThingId::new(), space, pick, format!("Receipt {n}"), now - n * 5_000)
+            }
+        })
+        .collect();
+    let mut rows = vec![Row::Workspace(Workspace::new(space, "Website".into(), None, now))];
+    rows.extend(all.iter().cloned().map(Row::Thing));
+    let (id, system) = (HostId::new(), "macos".into());
+    let host = Host { id, name: "Studio".into(), system, laptop: false, made: Some(Made::Studio), version: "1".into() };
+    s.window.nova.act(|d| {
+        d.link(road);
+        d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear(road, Down::Rows { rev: 1, rows, anew: true });
+    });
+    s.run(900.0);
+    if s.all(".session").len() < 5 {
+        s.press(".head.group");
+        s.run(900.0);
+    }
+    let list = s.one(".list");
+    let whole = s.window.ui.max_scroll(list).y;
+    assert!(whole > 50_000.0, "{whole}: all of them are in the list");
+    let timed = |s: &mut Screen, does: &mut dyn FnMut(&mut Screen, usize)| {
+        let mut took: Vec<f64> = (0..140)
+            .map(|n| {
+                // The window's own work for this picture, without the drawing of it.
+                s.moment_of(|s| does(s, n)).works
+            })
+            .skip(20)
+            .collect();
+        took.sort_by(f64::total_cmp);
+        (took[60], took[114])
+    };
+    for round in 1..=3 {
+        let wheel = timed(&mut s, &mut |s, n| {
+            let y = 400.0 + n as f32 * 90.0;
+            s.window.ui.scroll_to(list, 0.0, y, stencil_ui::ScrollBehavior::Instant);
+        });
+        let change = timed(&mut s, &mut |s, n| {
+            let it = &mut all[n * 5];
+            (it.rev, it.touched) = (it.rev + 1, now + n as i64);
+            it.line = format!("Another step {round} {n}");
+            let rows = vec![Row::Thing(it.clone())];
+            s.window.nova.act(|d| d.hear(road, Down::Rows { rev: it.rev, rows, anew: false }));
+        });
+        println!("MANY {round}: wheel {:.2} and {:.2}, change {:.2} and {:.2}", wheel.0, wheel.1, change.0, change.1);
+    }
+}
