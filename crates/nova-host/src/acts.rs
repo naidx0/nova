@@ -56,8 +56,8 @@ pub fn perform(
     there: bool,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
-    if let Act::Halt { thing, task, now, .. } = act {
-        meant(w, *thing, *task, *now)?;
+    if let Act::Halt { thing, task, now, with } = act {
+        meant(w, *thing, *task, *now, with)?;
         if let Some(then) = tools::afar::perform(w, act, &by)? {
             return Ok(then);
         }
@@ -567,7 +567,7 @@ pub fn perform(
             return Ok(Some((*thing, Order::End)));
         }
         // It is one of these two by now.
-        Act::Halt { .. } => {}
+        Act::Halt { .. } => return refuse(NoCode::Invalid, "Nova does not know what this is to stop."),
         Act::Shorten { thing } => {
             let it = thing_of(w, *thing)?;
             if it.busy() {
@@ -982,16 +982,29 @@ pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
 }
 
 /// Says no when the work that whoever pressed Stop saw is over.
-fn meant(w: &mut Write, thing: ThingId, task: u32, now: bool) -> Result<()> {
+fn meant(w: &mut Write, thing: ThingId, task: u32, now: bool, with: &[ItemId]) -> Result<()> {
     let row = thing_of(w, thing)?;
     if row.busy() {
-        // One that works elsewhere began with a message, and that computer has not said so yet.
-        let begins = row.on.is_some() && row.task.checked_add(1) == Some(task);
-        return if row.task == task || begins { Ok(()) } else { refuse(NoCode::Late, nova_model::HAD_ENDED_GOES_ON) };
+        // One that works elsewhere began with a message, and that computer has not said so yet. What became of those that were
+        // taken back is known only there.
+        let there = row.on.is_some() && (row.task.checked_add(1) == Some(task) || !with.is_empty());
+        let its = row.task == task || there || is_at(w, thing, with)?;
+        return if its { Ok(()) } else { refuse(NoCode::Late, nova_model::HAD_ENDED_GOES_ON) };
     }
     // Its turn is over, and a Stop is also for what it waits for.
     let waits = row.task == task && !now && !(row.commands.is_empty() && crate::commands::left(w, thing)?.is_empty());
     if waits { Ok(()) } else { refuse(NoCode::Late, nova_model::HAD_ENDED) }
+}
+
+/// Whether the turn that runs here has one of these messages.
+pub fn is_at(w: &Write, thing: ThingId, with: &[ItemId]) -> Result<bool> {
+    let Some(turn) = w.turn(thing)?.filter(|_| !with.is_empty()) else { return Ok(false) };
+    for item in with {
+        if w.item(waiting::now(w, thing, *item)?)?.is_some_and(|it| it.thing == thing && it.run == Some(turn.run)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What `goes` does here goes on with the same work by itself, so a Stop that was pressed before is for that too.

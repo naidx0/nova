@@ -292,12 +292,15 @@ impl Desk {
     pub fn stop_batch(&mut self, batch: &Batch) {
         let things = self.in_batch(batch, |_, it| !it.over() && self.ends_alone(it) && !self.stopping(it.id));
         let Some(id) = batch.id.filter(|id| !things.is_empty() && self.stops_here(ThingId(id.0))) else { return };
+        let mut with = vec![];
         for id in &things {
             if self.thing(*id).is_some_and(|it| !it.inside) {
-                self.says_stopping(*id);
+                with.extend(self.says_stopping(*id));
             }
         }
-        self.act(id.0, Act::Batch { batch: id, things, does: DoBatch::Stop, at: None, tasks: vec![], with: vec![] });
+        let saw = |id: &ThingId| if let Act::Halt { task, .. } = self.halt(*id, false) { task } else { 0 };
+        let tasks = things.iter().map(saw).collect();
+        self.act(id.0, Act::Batch { batch: id, things, does: DoBatch::Stop, at: None, tasks, with });
     }
 
     /// Everybody in it, in one press.

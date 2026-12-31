@@ -238,40 +238,32 @@ pub(crate) fn for_host(act: &Act) -> bool {
 
 /// Worth nothing later, so it is never written down: it goes out now or not at all.
 pub(crate) fn passes(act: &Act) -> bool {
-    matches!(
-        act,
-        Act::Seen { .. }
-            | Act::Stop { .. }
-            | Act::Batch { does: DoBatch::Stop, .. }
-            | Act::StopCall { .. }
-            | Act::Job { .. }
-            | Act::KeepJob { .. }
-            | Act::SendNow { .. }
-            | Act::Switch { .. }
-            | Act::End { .. }
-            | Act::Halt { .. }
-            | Act::Shorten { .. }
-            | Act::NameAnew { .. }
-            | Act::Plan(DoPlan::Stop { .. })
-            | Act::Know(_)
-            | Act::GoOn { .. }
-            | Act::StartNow { .. }
-    )
+    stops(act)
+        || matches!(
+            act,
+            Act::Seen { .. }
+                | Act::Job { .. }
+                | Act::KeepJob { .. }
+                | Act::Switch { .. }
+                | Act::Shorten { .. }
+                | Act::NameAnew { .. }
+                | Act::Know(_)
+                | Act::GoOn { .. }
+                | Act::StartNow { .. }
+        )
 }
 
 /// Ends what runs there when it arrives.
 pub(crate) fn stops(act: &Act) -> bool {
-    matches!(
+    let others = matches!(
         act,
-        Act::Stop { .. }
-            | Act::StopCall { .. }
+        Act::StopCall { .. }
             | Act::Job { on: false, .. }
             | Act::SendNow { .. }
-            | Act::End { .. }
-            | Act::Halt { .. }
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Batch { does: DoBatch::Stop, .. }
-    )
+    );
+    others || act.halts().is_some()
 }
 
 /// What the window says by itself. Nobody misses it, so nobody hears that it did not go.
@@ -1138,14 +1130,15 @@ impl Desk {
         here
     }
 
-    /// It says so at once, however long the program takes.
-    pub(crate) fn says_stopping(&mut self, thing: ThingId) {
-        self.all_back(thing);
+    /// It says so at once, however long the program takes. What waits there comes back, and these are the messages.
+    pub(crate) fn says_stopping(&mut self, thing: ThingId) -> Vec<ItemId> {
+        let with = self.all_back(thing);
         // A command that it waits for ends without an end in the talk.
         if self.thing(thing).is_some_and(Thing::busy) {
             let end = self.chat(thing).and_then(Chat::last_end);
             self.stopped.insert(thing, (end, self.now, false));
         }
+        with
     }
 
     /// The same was pressed and has not left yet. One is enough.
@@ -1164,7 +1157,7 @@ impl Desk {
     }
 
     /// The press on Stop for the work that this session shows, or for the one that begins with what is on its way there.
-    fn halt(&self, thing: ThingId, now: bool) -> Act {
+    pub(crate) fn halt(&self, thing: ThingId, now: bool) -> Act {
         let Some(it) = self.thing(thing) else { return if now { Act::End { thing } } else { Act::Stop { thing } } };
         let slip = self.slips.get(&thing.0);
         let next = !it.busy() && slip.is_some_and(|it| it.acts.iter().any(|it| it.no.is_none() && begins(&it.act)));
@@ -1281,8 +1274,12 @@ impl Desk {
         }
         // One press is enough. It says so at once, however long the program takes.
         if !self.stopping(thing) && !self.stop_waits(thing) {
-            self.says_stopping(thing);
-            self.act(thing.0, self.halt(thing, false));
+            let took = self.says_stopping(thing);
+            let mut act = self.halt(thing, false);
+            if let Act::Halt { with, .. } = &mut act {
+                *with = took;
+            }
+            self.act(thing.0, act);
             self.show(Show::Box(thing));
         }
     }

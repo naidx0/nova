@@ -1633,8 +1633,8 @@ impl Host {
             None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
             None if other => tools::refuse(NoCode::Late, nova_model::BEGAN_SINCE),
             None => {
-                if let Act::Batch { batch, things, does, at, .. } = &it.act {
-                    return batches::press(w, (*batch, things, *does), *at, self.nova, agent_is_here);
+                if let Act::Batch { batch, things, does, tasks, with, at } = &it.act {
+                    return batches::press(w, (*batch, things, *does), (tasks, with), *at, self.nova, agent_is_here);
                 }
                 if let Act::Say { thing, text, .. } = &it.act {
                     goals::wished(self, w, *thing, text)?;
