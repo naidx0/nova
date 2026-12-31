@@ -186,7 +186,7 @@ mod unix {
 
     /// Everything that Nova asks git for. A new one has no line here, and then these tests are red until somebody has
     /// thought about it.
-    const CALLS: [(&str, Call); 45] = [
+    const CALLS: [(&str, Call); 46] = [
         ("add", Word),
         ("branch", Looks),
         ("bundle", Looks),
@@ -220,6 +220,8 @@ mod unix {
         ("rebase", Word),
         // The one that `clone` left.
         ("remote", Looks),
+        // The folder of that name. A newer git has a word for it, too.
+        ("refs", Word),
         ("reset", Looks),
         // This and show-index only read objects.
         ("rev-list", Looks),
