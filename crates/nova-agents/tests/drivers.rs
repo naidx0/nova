@@ -2643,7 +2643,7 @@ async fn what_agents_may_do_is_said_in_the_words_of_each_program() {
     }
     // Who cannot be told so says it, and never works with more than the person allowed.
     let open = Acp { program: env!("CARGO_BIN_EXE_fake-acp").into(), ..known("opencode") };
-    assert!(open.holds(Rights::All) && !open.holds(Rights::Asks) && !open.holds(Rights::Reads));
+    assert!(open.holds(Rights::All) && open.holds(Rights::Asks) && !open.holds(Rights::Reads));
     let folder = Folder::new();
     let mut session = open.start(Start { rights: Rights::Reads, ..plain("opencode", &folder.0) }).await;
     assert!(matches!(session.events.recv().await, Some(Event::Gone(Why::Failed(_)))));
@@ -2690,7 +2690,15 @@ async fn the_choices_in_the_words_of_each_first_agent_including_opencode() {
             ],
         ),
         ("devin", true, ["accept-edits", "smart", "accept-edits"]),
-        ("opencode", true, ["", "opencode/free default", "opencode/free default"]),
+        (
+            "opencode",
+            true,
+            [
+                "commands ask outside ask edits ask",
+                "commands ask outside ask edits allow",
+                "commands allow outside allow edits allow",
+            ],
+        ),
     ];
     let mut names: Vec<_> = builtins().iter().map(|it| it.0).collect();
     let mut told_of: Vec<_> = all.iter().map(|it| it.0).collect();
@@ -2698,7 +2706,9 @@ async fn the_choices_in_the_words_of_each_first_agent_including_opencode() {
     assert_eq!(names, told_of);
     for (name, it) in builtins() {
         let (_, own, says) = all.iter().find(|it| it.0 == name).unwrap();
-        assert_eq!(nova_agents::can(&*it, Can::default()).holds_auto, *own, "{name}");
+        // What only its program can tell, OpenCode has told here.
+        let took = Can { holds_auto: true, ..Can::default() };
+        assert_eq!(nova_agents::can(&*it, took).holds_auto, *own, "{name}");
         assert_eq!(nova_agents::told(&*it, Rights::Auto, true), Rights::Asks, "{name}: alone or with others");
         for (rights, says) in [Rights::Asks, Rights::Auto, Rights::All].into_iter().zip(says) {
             if says.is_empty() {

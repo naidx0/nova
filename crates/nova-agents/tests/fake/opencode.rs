@@ -1,5 +1,8 @@
 //! The OpenCode 2.7 wire, from packages/cli/src/acp at anomalyco/opencode v2.7.0.
 #![allow(clippy::unwrap_used)]
+mod rules;
+
+use rules::Rules;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -56,7 +59,9 @@ fn options(linked: bool, model: &str, effort: &str) -> Value {
         let levels = [high, "default"].map(|e| json!({"name":e,"value":e}));
         options.push(json!({"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":effort,"options":levels}));
     }
-    options.push(json!({"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":[{"name":"Build","value":"build"},{"name":"Plan","value":"plan"}]}));
+    let agents = ["build".into(), "plan".into()].into_iter().chain(Rules::read().agents());
+    let agents: Vec<_> = agents.map(|it: String| json!({"name":it,"value":it})).collect();
+    options.push(json!({"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":agents}));
     options.into()
 }
 
@@ -108,8 +113,9 @@ fn main() {
     let mut switched = profile("switched");
     let linked = profile("connected") || profile("failed") || unchanged || silent || empty || switched;
     let args: Vec<_> = env::args().skip(1).collect();
+    let version = if profile("old") { "2.5.0" } else { "2.7.0" };
     if args == ["--version"] {
-        return println!("2.7.0");
+        return println!("{version}");
     }
     if args == ["--standalone", "auth", "list", "--format", "json"] {
         if profile("broken") {
@@ -136,7 +142,7 @@ fn main() {
                 children = p["clientCapabilities"]["_meta"]["opencode/child-session-updates"] == true;
                 reply(
                     id,
-                    json!({"protocolVersion":1,"agentInfo":{"name":"OpenCode","version":"2.7.0"},
+                    json!({"protocolVersion":1,"agentInfo":{"name":"OpenCode","version":version},
                     "authMethods":[{"id":"opencode-login","name":"Login with opencode","description":"Run opencode auth login in the terminal"}],
                     "agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{},"close":{},"delete":{}},
                         "promptCapabilities":{"embeddedContext":true,"image":true},"mcpCapabilities":{"http":true,"sse":false},
@@ -213,7 +219,30 @@ fn main() {
             "session/prompt" => {
                 assert!(pending.is_null());
                 let ask = p["prompt"][0]["text"].as_str().unwrap();
+                // "explore does shell ls": what that agent of it would do, by all rules that it has.
+                if let Some((who, what)) = ask.split_once(" does ") {
+                    let (action, resource) = what.split_once(' ').unwrap();
+                    match Rules::read().say(who, action, resource) {
+                        "ask" => {
+                            pending = id.clone();
+                            let call = json!({"toolCallId":"cmd","name":action,"kind":"execute","title":resource,
+                                "rawInput":{"command":resource}});
+                            permission(json!("approval"), "ses_here", &call);
+                        }
+                        says => {
+                            say(says);
+                            end(id);
+                        }
+                    }
+                    continue;
+                }
                 match ask {
+                    "rights" => {
+                        let rules = Rules::read();
+                        let is = |action: &str, on: &str| rules.say("build", action, on);
+                        let (shell, outside) = (is("shell", "ls"), is("external_directory", "/else/*"));
+                        say(&format!("commands {shell} outside {outside} edits {}", is("edit", "src/main.rs")));
+                    }
                     "hold" => {
                         pending = id.clone();
                         say("working");

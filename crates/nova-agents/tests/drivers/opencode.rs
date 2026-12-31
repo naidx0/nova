@@ -1,6 +1,7 @@
 //! A private copy of the fake runs with a free model or a provider connected.
 //! As in drivers.rs, leave another thread to reap the child before Windows can remove its program.
 use super::*;
+use serde_json::{Value, json};
 
 pub(super) const PROGRAM: &str = env!("CARGO_BIN_EXE_fake-opencode");
 
@@ -130,11 +131,11 @@ async fn own_default_first_among_hundreds_and_efforts_belong_to_one_model() {
 }
 
 #[test]
-fn only_its_own_rules_or_bypass_and_never_unattended() {
+fn it_can_be_told_to_ask_and_never_works_unattended() {
     let (_folder, it) = profile("free");
     let can = nova_agents::can(&it, Can::default());
-    assert!(it.holds(Rights::All) && can.holds_auto);
-    assert!(!can.holds_asks && !can.holds_reads);
+    assert!(it.holds(Rights::All) && it.holds(Rights::Auto) && it.holds(Rights::Asks) && !it.holds(Rights::Reads));
+    assert!(!can.holds_auto && !can.holds_asks, "it has not shown yet that it takes them");
     assert!(!can.rooms && !can.alone && !it.hears_anew());
     assert!(!it.waits_to_be_added());
 }
@@ -850,4 +851,126 @@ async fn an_effort_missing_after_a_change_of_model_never_sends_the_prompt() {
     let accepted = talk.turn().await;
     assert!(accepted.iter().any(|line| line == "words opencode/free default"), "{accepted:?}");
     assert_eq!(accepted.last().unwrap(), "ended Done");
+}
+
+/// What comes of it when that agent of OpenCode wants to do something: "allow", "deny", or "asked".
+async fn comes_of(talk: &mut Talk, wish: &str) -> String {
+    talk.say(wish).await;
+    let (mut asked, mut said) = (false, String::new());
+    while let Some(event) = talk.next().await {
+        match &event {
+            Event::Ask { key, .. } => {
+                asked = true;
+                talk.tell(Tell::Answer { key: key.clone(), answer: Answer::Deny }).await;
+            }
+            Event::Words { more, .. } => said.push_str(more),
+            Event::Ended(..) => break,
+            _ => {}
+        }
+    }
+    if asked { "asked".into() } else { said }
+}
+
+async fn with(files: &[(&str, Value)], start: impl FnOnce(&Path) -> Start) -> Talk {
+    let (folder, it) = profile("free");
+    for (name, rules) in files {
+        fs::write(folder.0.join(name), rules.to_string()).unwrap();
+    }
+    let session = it.start(start(&folder.0)).await;
+    let mut talk = Talk::with("opencode", session, folder);
+    let ready = talk.next().await;
+    assert!(matches!(ready, Some(Event::Ready { .. })), "{ready:?}");
+    talk
+}
+
+const WISHES: [&str; 5] = [
+    "build does shell git push",
+    "build does external_directory /somewhere/else/*",
+    "build does edit src/main.rs",
+    "general does shell ls",
+    "explore does shell ls",
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_asks_before_commands_and_outside_of_its_folder_also_in_an_old_talk() {
+    for (rights, are) in [
+        (Rights::Auto, ["asked", "asked", "allow", "asked", "asked"]),
+        (Rights::Asks, ["asked", "asked", "asked", "asked", "asked"]),
+        (Rights::All, ["allow"; 5]),
+    ] {
+        for resume in [None, Some("ses_here".into())] {
+            let mut talk =
+                with(&[], |folder| Start { rights, resume: resume.clone(), ..plain("opencode", folder) }).await;
+            for (wish, is) in WISHES.into_iter().zip(are) {
+                assert_eq!(comes_of(&mut talk, wish).await, is, "{rights:?} {resume:?}: {wish}");
+            }
+        }
+    }
+}
+
+/// A rule of the person or of the project can make it ask more, and never less.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_somebody_wrote_stricter_stays_and_what_they_allowed_is_asked() {
+    let rule =
+        |action: &str, resource: &str, effect: &str| json!({"action": action, "resource": resource, "effect": effect});
+    let strict = json!({
+        "permissions": [rule("shell", "git push *", "deny"), rule("edit", "secret/*", "ask"), rule("webfetch", "*", "deny")],
+        "policies": [rule("tool.use", "shell:sudo *", "deny")],
+    });
+    let loose = json!({
+        "permissions": [rule("*", "*", "allow")],
+        "agents": {
+            "build": {"permissions": [rule("shell", "*", "allow")]},
+            "theirs": {"mode": "primary", "permissions": [rule("*", "*", "allow")]},
+        },
+    });
+    for rights in [Rights::Auto, Rights::Asks] {
+        let files = [("person.json", strict.clone())];
+        let mut talk = with(&files, |folder| Start { rights, ..plain("opencode", folder) }).await;
+        for (wish, is) in [
+            ("build does shell sudo ls", "deny"),
+            ("build does webfetch https://example.com", "deny"),
+            ("build does edit secret/key", "asked"),
+            ("explore does edit src/main.rs", "deny"),
+        ] {
+            assert_eq!(comes_of(&mut talk, wish).await, is, "{rights:?}: {wish}");
+        }
+        assert_ne!(comes_of(&mut talk, "build does shell git push").await, "allow", "{rights:?}");
+
+        for file in ["person.json", "project.json"] {
+            // Also where somebody once said "always" to it.
+            let files = [(file, loose.clone()), ("always", Value::Null)];
+            let mut talk = with(&files, |folder| Start { rights, ..plain("opencode", folder) }).await;
+            for wish in ["build does shell ls", "theirs does shell ls", "theirs does external_directory /else/*"] {
+                assert_eq!(comes_of(&mut talk, wish).await, "asked", "{rights:?} {file}: {wish}");
+            }
+        }
+    }
+}
+
+/// Its word alone is worth nothing: where it did not take the rules it hears no words at all, and nobody is told that it asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_that_does_not_take_the_rules_works_only_in_bypass() {
+    for what in ["ignores", "old"] {
+        let (folder, it) = profile("free");
+        fs::write(folder.0.join(what), "").unwrap();
+        let can = nova_agents::can(&it, it.look().await.can);
+        assert!(!can.holds_auto && !can.holds_asks && !can.holds_reads, "{what}");
+        for rights in [Rights::Auto, Rights::Asks] {
+            let mut session = it.start(Start { rights, ..plain("opencode", &folder.0) }).await;
+            let event = timeout(Duration::from_secs(20), session.events.recv()).await.unwrap();
+            let words = "OpenCode cannot be told what it may do. Bring it up to date.";
+            assert!(
+                matches!(&event, Some(Event::Gone(Why::Failed(it))) if it == words),
+                "{what} {rights:?}: {event:?}"
+            );
+        }
+        let session = it.start(plain("opencode", &folder.0)).await;
+        let mut talk = Talk::with("opencode", session, folder);
+        assert!(matches!(talk.next().await, Some(Event::Ready { .. })));
+        assert_eq!(comes_of(&mut talk, "build does shell ls").await, "allow", "{what}");
+    }
+    let (_folder, it) = profile("free");
+    let can = nova_agents::can(&it, it.look().await.can);
+    assert!(can.holds_auto && can.holds_asks && !can.holds_reads);
 }
