@@ -22,7 +22,7 @@ use nova_model::{
     routines::DoRoutine,
     servers::{self, AskServer, DoServer},
     terminal::{Size, Spot, TerminalUp},
-    tools::{Deed, Shape, When},
+    tools::{Deed, PartKind, Shape, When},
     waiting::Words,
 };
 use rand::{RngExt, SeedableRng, rngs::SmallRng};
@@ -554,6 +554,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         ToolShow => {
             let show = Want::Show { shape: Shape::Table, title: name, columns: vec![], rows: vec![] };
             return send(tool(show), ended);
+        }
+        ToolPart => {
+            let part = Want::Part { kind: PartKind::Form, title: name, columns: vec![], rows: vec![] };
+            return send(tool(part), ended);
         }
         ToolTellPerson => return send(tool(Want::TellPerson { words: name }), ended),
         ToolQuery => return send(tool(Want::Query { sql: "SELECT * FROM talks".into(), words: String::new() }), ended),

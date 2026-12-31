@@ -1,5 +1,7 @@
 //! Names that Nova gives by itself. Here, so that a window shows the same one before the host has answered.
 
+use crate::parts;
+
 /// The first `most` letters, cut between words when that is near.
 pub fn clip(text: &str, most: usize) -> String {
     let Some((end, _)) = text.char_indices().nth(most) else { return text.into() };
@@ -25,20 +27,29 @@ pub fn plain(text: &str) -> String {
 }
 
 fn plain_lines(text: &str) -> impl Iterator<Item = String> {
-    let (mut code, mut drawn) = (false, false);
+    let mut code = None;
     let lines = text.lines().map(move |line| {
         let line = line.trim();
-        if line.starts_with("```") {
-            (code, drawn) = (!code, line == "```mermaid");
+        if let Some(lang) = line.strip_prefix("```") {
+            code = if code.is_none() { Some(lang) } else { None };
             return String::new();
         }
-        // Of a drawing and of cards their names.
-        if drawn {
-            return line.trim_start_matches("pie ").strip_prefix("title ").unwrap_or("").trim_matches('"').into();
+        // Of a drawing, of cards and of what one presses their names.
+        match code {
+            Some("mermaid") => {
+                return line.trim_start_matches("pie ").strip_prefix("title ").unwrap_or("").trim_matches('"').into();
+            }
+            Some("ask" | "choice" | "numbers") => return called_in_a_part(line),
+            Some("steps") => {
+                let step =
+                    line.split_once(' ').filter(|it| ["done", "now", "next"].contains(&it.0.trim_end_matches(':')));
+                return called_in_a_part(step.map_or(line, |it| it.1));
+            }
+            _ => {}
         }
         let line = line.strip_prefix(":::").map_or(line, |it| it.split_once(' ').map_or("", |it| it.1));
         // What stands in code is meant as it is.
-        if code {
+        if code.is_some() {
             return line.into();
         }
         let line = crate::signals::plain(line);
@@ -46,6 +57,12 @@ fn plain_lines(text: &str) -> impl Iterator<Item = String> {
         without_marks(line.trim().trim_start_matches(|c: char| "#>*- ".contains(c)))
     });
     lines.filter(|line| !line.is_empty())
+}
+
+/// What one line of a part is called. Its first one can be the title of all of it.
+fn called_in_a_part(line: &str) -> String {
+    let name = line.strip_prefix("title ").map_or_else(|| parts::cells(line).remove(0), Into::into);
+    parts::star(&name).1
 }
 
 fn without_marks(mut rest: &str) -> String {

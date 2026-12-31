@@ -1,4 +1,18 @@
-What the person sees drawn when it stands in your answer. One thing a line, the first line may be `title X`.
+One number is a sentence, several to compare are a chart or a table. What they decide is a choice, your advice starred. What only they know is one form before you begin, each with your guess, starred, and why you ask. What you can find out you never ask.
+Give the rows to `show`, or write a fence into your answer: one thing a line, the first may be `title X`. What they press comes as their next message.
+```choice
+*Loft | €320 | 40 seats
+Barn | €180 | No heating
+One more offer first
+```
+A form:
+```ask
+Which boxes? | any of *Small (€18), *Family, Office | Most took these
+Until when? | a day, *2027-03-20 | The post needs four days
+How many? | 20 to 130, *120
+A picture for the top | a file
+What stands on it?
+```
 ```numbers
 Orders | 1,240 | +12% | 31, 35, 48
 ```
@@ -16,22 +30,7 @@ flowchart LR
   a[Order] --> b[Pay]
 ```
 A sketch: a fence excalidraw with its JSON, with elements. What is larger or stays goes onto the canvas with `draw`.
-To let the person choose. You hear what they pressed. One of these, or several with choices:
-```choice
-Loft | 40 seats | €320
-```
-```choices
-Flowers | €40
-```
-A number, with sums below it:
-```slider
-guests | 10 to 60 by 2 | 24
-Dinner | 45 * x | €
-```
-```day
-2027-01-05 | 9:00, 10:30
-```
-To show your work, one beside the other, or several in a row:
+Your work, one beside the other, or several in a row:
 ```compare
 old.png | Before
 new.png | After

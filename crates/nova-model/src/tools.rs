@@ -176,6 +176,17 @@ pub enum Want {
         #[serde(default)]
         rows: Vec<Vec<Value>>,
     },
+    /// One thing a line: what one takes in at a glance, or presses.
+    Part {
+        #[serde(rename = "as")]
+        kind: PartKind,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        columns: Vec<String>,
+        #[serde(default)]
+        rows: Vec<Vec<Value>>,
+    },
     /// To the person, in the middle of the work. They read it as they read an answer.
     TellPerson {
         words: String,
@@ -360,6 +371,16 @@ pub enum Shape {
     Line,
     Pie,
     Cards,
+}
+
+/// What `show` draws besides those. The library keeps none of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartKind {
+    Numbers,
+    Steps,
+    Choice,
+    Form,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

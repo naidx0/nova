@@ -15,8 +15,9 @@ use nova_link::{Local, connect};
 use nova_model::{
     Down, Get, Got, Up, Use, Want,
     servers::{AskServer, DirectTool},
-    tools::PROOF,
+    tools::{PROOF, PartKind},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -262,7 +263,14 @@ fn heard(line: &[u8], direct: &[DirectTool]) -> Heard {
                 Ok(Want::GaveUp) => wrong(id, -32602, "There is no such tool."),
                 Ok(want) => Heard::Call(id.clone(), want),
                 // Told to the model, not to its program: it can do better at once.
-                Err(e) => Heard::Say(came(id, &format!("This call does not fit the tool: {e}."), true)),
+                Err(e) => {
+                    let mut why = e.to_string();
+                    // What `show` draws stands in two lists, and this names only the first.
+                    if why.ends_with("`cards`") {
+                        why += ", `numbers`, `steps`, `choice`, `form`";
+                    }
+                    Heard::Say(came(id, &format!("This call does not fit the tool: {why}."), true))
+                }
             }
         }
         (Some("notifications/cancelled"), _) => Heard::Cancel(params["requestId"].clone()),
@@ -272,7 +280,8 @@ fn heard(line: &[u8], direct: &[DirectTool]) -> Heard {
 }
 
 /// What is needed so seldom that it has no line of its own in the list: the goal, which `/goal` explains, to forget, and
-/// to sort the inbox, which `find` explains. To ask the inbox in SQL is a way to find.
+/// to sort the inbox, which `find` explains. To ask the inbox in SQL is a way to find, and to let the person press something
+/// is a way to show.
 fn seldom(name: &str, mut given: Value) -> (&str, Value) {
     let blank = |it: &Value| it.as_str().unwrap_or_default().trim().is_empty();
     for its in ["goal", "change"] {
@@ -282,6 +291,9 @@ fn seldom(name: &str, mut given: Value) -> (&str, Value) {
     }
     if name == "find" && !blank(&given["sql"]) {
         return ("query", given);
+    }
+    if name == "show" && PartKind::deserialize(&given["as"]).is_ok() {
+        return ("part", given);
     }
     if name == "remember" && blank(&given["words"]) && !blank(&given["instead"]) {
         return ("forget", json!({"what": given["instead"]}));

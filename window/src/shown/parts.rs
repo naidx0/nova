@@ -1,7 +1,7 @@
 //! Numbers, steps and colours in an answer. Each is a fence with one thing a line and its parts between `|`, so whoever does
 //! not draw them reads them all the same. While one is written each whole line stands, and none that is there moves.
 
-use nova_model::parts::Form;
+use nova_model::parts::{Form, cells};
 use stencil_kit::components::meter::paths;
 use stencil_markdown_view::{Builder, EmbedFence};
 use stencil_math::DVec2;
@@ -82,14 +82,14 @@ pub struct Colour {
 
 impl Number {
     fn read(line: &str) -> Option<Self> {
-        let mut all = line.split('|').map(str::trim);
-        let mut it = Self { name: all.next()?.into(), is: all.next()?.into(), ..Self::default() };
+        let mut all = cells(line).into_iter();
+        let mut it = Self { name: all.next()?, is: all.next()?, ..Self::default() };
         for more in all.filter(|it| !it.is_empty()) {
             let was = more.split(',').map(|it| it.trim().parse().ok().filter(|it: &f64| it.abs() < 1e15));
             match was.collect::<Option<Vec<_>>>() {
                 Some(was) if was.len() > MOST_BEFORE => return None,
                 Some(was) if was.len() > 2 && it.was.is_empty() => it.was = was,
-                _ if it.note.is_empty() => it.note = more.into(),
+                _ if it.note.is_empty() => it.note = more,
                 _ => return None,
             }
         }
@@ -106,9 +106,10 @@ impl Step {
             "next" => Stands::Next,
             _ => return None,
         };
-        let (name, note) = rest.split_once('|').unwrap_or((rest, ""));
-        let (name, note) = (name.trim().to_owned(), note.trim().to_owned());
-        (!name.is_empty()).then_some(Self { stands, name, note })
+        let mut all = cells(rest);
+        let name = all.remove(0);
+        all.retain(|it| !it.is_empty());
+        (!name.is_empty()).then(|| Self { stands, name, note: all.join(", ") })
     }
 
     fn heard(&self) -> &'static str {
