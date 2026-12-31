@@ -200,3 +200,30 @@ fn the_words_that_the_box_offers_are_read_where_they_lie() {
     let more = holds().saturating_sub(before);
     assert!(more < 300_000, "{more} bytes of words");
 }
+
+/// The kit kept the last 32 that were drawn, also of talks that were closed long ago, until Nova was closed: 8 MB after a day.
+#[test]
+fn diagrams_that_nobody_sees_go() {
+    let mut s = crate::shown::tests::answer("Good");
+    let mut shows = |from: usize, to: usize| {
+        let row = s.one(".row-answer");
+        let at = s.window.ui.create(Tag::Div);
+        s.window.ui.append(row, at);
+        let steps = |n: usize| {
+            (0..12).map(|i| format!("  A{i}[Order {n} step {i}] -->|then| A{}\n", i + 1)).collect::<String>()
+        };
+        let all: String = (from..to).map(|n| format!("```mermaid\nflowchart TD\n{}```\n\n", steps(n))).collect();
+        crate::talk::rows::say(&mut s.window.ui, at, &all, None);
+        s.run(1_000.0);
+        assert_eq!(s.all(".row-answer .mmd svg").len(), to - from, "all of them are there");
+        s.window.ui.remove(at);
+        s.run(100.0);
+        // The words that were set for them go by a rule of their own.
+        (0..2).for_each(|_| s.jump(crate::lately::STAYS + 1.0));
+        holds()
+    };
+    // With the first one come the letters and the rules that all of them share.
+    let before = shows(0, 2);
+    let left = shows(2, 26).saturating_sub(before);
+    assert!(left < 2_000_000, "{left} bytes of 24 drawings that nobody can see");
+}
