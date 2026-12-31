@@ -1,4 +1,4 @@
-"""For one proof: one fault of each kind that only a build shows, planted on the base, and what before-push.py says to it, once more."""
+"""For one proof: one fault of each kind that only a build shows, planted on the base, and what before-push.py says to it, for the third time."""
 import json, os, re, subprocess, sys, time
 TOOL = ".claude/skills/verify/tools/before-push.py"
 def sh(*words): return subprocess.run(words, check=True, capture_output=True, text=True).stdout.strip()
