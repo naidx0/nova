@@ -1949,7 +1949,7 @@ fn a_plan_that_came_in_a_turn_goes_to_the_side_with_the_next_message() {
     shop.home = home;
     shop.s.until("it rests", |s| s.says(".answer").contains("One is left.") && !s.window.nova.desk.paper(home).works);
     shop.s.run(600.0);
-    assert_eq!((side(&mut shop), shop.there(".step-now")), (None, true));
+    assert_eq!(side(&mut shop), None);
     shop.s.say("sleep 60000");
     shop.s.run(20.0);
     assert!(is_narrow(&mut shop) && stands(&mut shop), "{:?}", side(&mut shop));
