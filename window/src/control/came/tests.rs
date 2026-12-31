@@ -3416,7 +3416,7 @@ fn moves_to(s: &mut Screen, (x, y): (f32, f32)) {
 }
 
 /// One session at the left, and the Inbox in front with its three lines.
-fn beside_a_session() -> Screen {
+pub fn beside_a_session() -> Screen {
     let mut s = Screen::with(boat);
     s.say("say The harbour is far");
     s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));

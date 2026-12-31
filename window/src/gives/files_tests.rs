@@ -159,7 +159,7 @@ fn files_over_a_session_that_goes_are_given_to_nobody() {
 }
 
 /// A session in a folder of its own whose answer made a file, and one before it, "Till on one page".
-fn made(s: &mut Screen) -> (ThingId, ThingId, PathBuf) {
+pub fn made(s: &mut Screen) -> (ThingId, ThingId, PathBuf) {
     let other = begins(s, "Till on one page");
     s.press("#new-tab");
     let thing = s.window.nova.here().unwrap();
