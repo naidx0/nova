@@ -5202,6 +5202,91 @@ fn says_to(w: &mut World, t: ThingId, text: &str) {
     w.act();
 }
 
+/// Of each that nobody has read: its words, whether it stands there as one that went, and what is under it.
+fn unread(w: &World, t: ThingId) -> Vec<(String, bool, Option<String>)> {
+    w.app.desk.said_waiting(t).into_iter().map(|it| (it.text.into(), it.sent, it.note)).collect()
+}
+
+/// What goes into the work stands there as sent from the press on, before its engine has said anything, and over all that waits.
+/// Only what one wants to wait does, and what cannot go in (number 117).
+#[test]
+fn what_i_say_into_the_work_is_sent_from_the_press_on() {
+    let sent = |text: &str| (text.to_owned(), true, Some("Sent".to_owned()));
+    let waits = |text: &str| (text.to_owned(), false, None);
+    let (mut w, t, run) = at_work(true, true);
+    w.app.desk.typed(t, "After that.");
+    w.app.desk.send(t, Some(How::Next));
+    assert_eq!(unread(&w, t), [waits("After that.")]);
+    w.act();
+    w.rest();
+    w.app.desk.typed(t, "The other till.");
+    w.app.desk.send(t, None);
+    assert_eq!(unread(&w, t), [sent("The other till."), waits("After that.")], "at once");
+    w.act();
+    w.rest();
+    assert_eq!(unread(&w, t), [sent("The other till."), waits("After that.")], "its engine has it");
+    becomes(&mut w, t, "The other till.", run, Sent::Starting, Some(1));
+    assert_eq!(unread(&w, t), [sent("The other till."), waits("After that.")], "its agent has it");
+    // The one that waits goes in with one press.
+    let item = w.app.desk.said_waiting(t)[1].item;
+    w.app.desk.send_now(t, item);
+    assert_eq!(unread(&w, t), [sent("The other till."), sent("After that.")]);
+
+    let (mut w, t, _) = at_work(false, false);
+    says_to(&mut w, t, "The other till.");
+    w.rest();
+    assert_eq!(unread(&w, t), [waits("The other till.")], "it hears nothing until it is done");
+}
+
+/// Its engine could not hand it over, so it waits, and does not say that it was sent.
+#[test]
+fn what_does_not_get_into_the_work_waits_a_second_later() {
+    let (mut w, t, _) = at_work(true, true);
+    says_to(&mut w, t, "The other till.");
+    w.rest();
+    assert!(unread(&w, t)[0].1);
+    let due = w.app.desk.due().expect("it is looked at again");
+    assert!(due <= w.app.now + 1_000, "{due}");
+    w.app.now += 1_000;
+    w.app.desk.time(w.app.now);
+    assert_eq!(unread(&w, t), [("The other till.".to_owned(), false, None)]);
+}
+
+/// Over a slow line nothing comes back for seconds, and the message does not blink for that: only its engine says that it waits.
+#[test]
+fn over_a_slow_line_it_stays_as_it_went() {
+    let (mut w, t, run) = at_work(true, true);
+    let later = |w: &mut World, ms: Ms| {
+        w.app.now += ms;
+        w.app.desk.time(w.app.now);
+    };
+    w.app.desk.typed(t, "The other till.");
+    w.app.desk.send(t, None);
+    later(&mut w, 4_000);
+    assert!(unread(&w, t)[0].1, "nobody said that it waits");
+    w.act();
+    w.rest();
+    later(&mut w, 900);
+    assert!(unread(&w, t)[0].1, "its engine has it since a moment");
+    becomes(&mut w, t, "The other till.", run, Sent::Starting, Some(1));
+    later(&mut w, 60_000);
+    assert!(unread(&w, t)[0].1, "its agent has it");
+
+    w.app.desk.typed(t, "The last till.");
+    w.app.desk.send(t, None);
+    later(&mut w, 10_000);
+    assert!(!unread(&w, t)[1].1, "nothing at all came back");
+}
+
+/// At a computer that is away nothing goes into any work.
+#[test]
+fn what_i_say_to_a_computer_that_is_away_is_not_sent() {
+    let (mut w, t, _) = at_work(true, true);
+    w.away(0);
+    says_to(&mut w, t, "The other till.");
+    assert!(unread(&w, t).iter().all(|it| !it.1), "{:?}", unread(&w, t));
+}
+
 /// A long one is folded from the press on that sends it. Its computer can be away for hours, and one reads it all the same.
 #[test]
 fn a_message_that_has_not_arrived_opens_and_is_still_open_when_it_has() {
@@ -5259,9 +5344,9 @@ fn words_to_one_that_works_say_when_they_are_read_and_stand_where_they_were() {
     };
     let note = |w: &World| stands(w, t);
     says_to(&mut w, t, "The milk.");
-    assert_eq!(note(&w), (None, false, true), "at once");
+    assert_eq!(note(&w), (Some("Sent".into()), false, true), "at once");
     w.rest();
-    assert_eq!(note(&w), (None, true, true), "its engine has it");
+    assert_eq!(note(&w), (Some("Sent".into()), true, true), "its engine has it");
     becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(2));
     assert_eq!(note(&w), (Some("Sent".into()), false, true), "its agent has it");
     let more = |w: &mut World, text: &str| {

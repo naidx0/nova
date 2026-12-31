@@ -57,6 +57,8 @@ pub struct Closed<'a> {
     /// Nothing: an older Nova closed it.
     pub at: Option<Ms>,
     pub by_itself: bool,
+    /// A terminal that goes on without its tab.
+    pub runs: bool,
 }
 
 impl Desk {
@@ -342,12 +344,17 @@ impl Desk {
         }
     }
 
-    /// What was closed in this window and is open nowhere in it, the last one first. Of what went by itself only the last
-    /// ones: a list has to be read, and the line about them brings back all.
+    /// What was closed in this window and is open nowhere in it: what runs on, and then the last one first. Of what went by
+    /// itself only the last ones: a list has to be read, and the line about them brings back all.
     pub fn closed_tabs(&self) -> Vec<Closed<'_>> {
         let there = |it: &View| match it {
             View::New(id) => self.slips.get(&id.0).is_some_and(crate::Slip::has_words),
             _ => it.thing().is_none_or(|id| self.thing(id).is_some()),
+        };
+        let runs = |it: View| {
+            let ended = |it: &Thing| it.settled || matches!(it.mark, Mark::Seen | Mark::Fresh | Mark::Stopped);
+            let it = it.thing().and_then(|id| self.thing(id)).filter(|it| matches!(it.kind, Kind::Terminal { .. }));
+            it.is_some_and(|it| !ended(it))
         };
         let (mut seen, mut went) = (HashSet::new(), 0);
         let mut all = vec![];
@@ -367,14 +374,24 @@ impl Desk {
                 name: self.look(main).name,
                 at: tab.closed,
                 by_itself: tab.by_itself,
+                runs: runs(main),
             });
         }
         // Whatever runs here has to be found, also when its tab was closed long ago or in another window.
         for id in self.list.threads.iter().filter(|it| !seen.contains(&View::Thing(**it))) {
             if let Some(it) = self.thing(*id).filter(|it| matches!(it.kind, Kind::Terminal { .. })) {
-                all.push(Closed { id: None, main: View::Thing(*id), name: &it.name, at: None, by_itself: false });
+                all.push(Closed {
+                    id: None,
+                    main: View::Thing(*id),
+                    name: &it.name,
+                    at: None,
+                    by_itself: false,
+                    runs: runs(View::Thing(*id)),
+                });
             }
         }
+        // Nothing else says of these that they go on.
+        all.sort_by_key(|it| !it.runs);
         all
     }
 
