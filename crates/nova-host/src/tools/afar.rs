@@ -2764,6 +2764,9 @@ impl Host {
             if me.room {
                 return refuse(NoCode::Forbidden, "A session in a shared room starts helpers only on this computer.");
             }
+            if me.alone {
+                return refuse(NoCode::Forbidden, ONLY_HERE);
+            }
             if *alone {
                 return refuse(NoCode::Invalid, "On another computer you start only helpers. Leave alone out.");
             }
@@ -3264,8 +3267,14 @@ pub struct Begin {
     pub copy: bool,
 }
 
+/// Nobody sits at a run of a routine, and only the engine that runs it knows that.
+pub const ONLY_HERE: &str = "Helpers of a routine work only on the computer where it runs.";
+
 /// It stands here from now on, and that computer hears of it.
 pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
+    if routines::alone(w, home.me.id)? {
+        return refuse(NoCode::Forbidden, ONLY_HERE);
+    }
     stands_there(w, home, &it)?;
     wants_start(w, home, it)
 }
