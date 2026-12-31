@@ -23,6 +23,8 @@ const COUNTS: f64 = 0.22;
 /// The usual pause is the middle one of these in so many seconds of words. One alone is no habit.
 const HEARS: f64 = 5.0;
 /// Nor are they one where they take less than so much of that time: Claude begins with two bursts, and then sends small and often.
+/// That is unlearned a third of a second later, after three bursts it takes 0.6. An agent whose stops take between half and two
+/// thirds of its time is given up for this, as until 0.0.10: its words stand still at each of them. None is known.
 const MOSTLY: f64 = 2.0 / 3.0;
 /// Letters a second that an agent usually writes, and the longest pause that is guessed from it.
 const USUAL: f64 = 150.0;
