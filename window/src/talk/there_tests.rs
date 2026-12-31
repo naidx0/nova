@@ -4,9 +4,9 @@
 use nova_desk::View;
 use nova_model::tools::{Did, LENT, What};
 use nova_model::{
-    Act, Body, Call, CallState, Down, Ended, Get, Got, Host, HostId, InFront, Item, ItemId, Kind, Lacks, LentId, Mark,
-    No, NoCode, PROTOCOL, Pick, Place, Profile, Relay, Row, RunId, Said, Sent, StartId, Thing, ThingId, Tool, Up, Who,
-    Why, Work, Workspace, WorkspaceId,
+    Act, Body, Call, CallState, Down, Elsewhere, Ended, Get, Got, Host, HostId, InFront, Item, ItemId, Kind, Lacks,
+    Leaving, LentId, Mark, No, NoCode, PROTOCOL, Pick, Place, Profile, Relay, Row, RunId, Said, Sent, StartId, Thing,
+    ThingId, Tool, Up, Who, Why, Work, Workspace, WorkspaceId,
 };
 
 use crate::tests::Screen;
@@ -550,4 +550,112 @@ fn the_list_in_the_talk_has_the_presses_as_soon_as_they_are_known() {
     a.s.window.nova.hear(ROAD, vec![Down::Done { id: id.unwrap(), outcome }]);
     a.s.run(200.0);
     assert_eq!((presses(&a).len(), a.note().as_str()), (2, words), "it was refused, and stands there as before");
+}
+
+/// A session of the person on Studio, and what its engine says of where it goes.
+fn mine(a: &mut There, rev: u64, elsewhere: Option<(Leaving, HostId, &str)>) {
+    let talk = a.s.window.nova.desk.thing(a.talk).unwrap().clone();
+    let goes = elsewhere.map(|(way, id, name)| {
+        let host = Host { id, name: name.into(), ..a.host.clone() };
+        Box::new(Elsewhere { host, nick: None, thing: a.page, way })
+    });
+    let pick = Pick { agent: "claude".into(), model: None, effort: None };
+    let row = Thing { rev, mark: Mark::Seen, kind: Kind::Thread { pick: Some(pick) }, elsewhere: goes, ..talk };
+    a.s.window.nova.act(|d| d.hear(ROAD, Down::Rows { rev, rows: vec![Row::Thing(row)], anew: false }));
+    a.s.run(400.0);
+}
+
+/// The act that went out since the last look, if any.
+fn sent(a: &There) -> Option<(ThingId, Option<HostId>)> {
+    let sent = a.s.window.nova.asked.iter().filter_map(|up| match up {
+        Up::Do(it) => match it.act {
+            Act::GoElsewhere { thing, on, .. } => Some((thing, on)),
+            _ => None,
+        },
+        _ => None,
+    });
+    sent.last()
+}
+
+/// From the menu of the session to the other computer: what stays and what stands in the way is read before the press.
+#[test]
+fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
+    let mut a = There::new();
+    let talk = a.talk;
+    mine(&mut a, 9, None);
+    a.s.in_all_looks("elsewhere-0-talk");
+    a.s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    a.s.run(400.0);
+    a.s.window.nova.asked.clear();
+    crate::left::change::session(&mut a.s.window.nova, talk, crate::float::Under::Point(300.0, 200.0));
+    a.s.run(400.0);
+    let lines = a.s.all(".pop:not(.closing) .mi");
+    let line = lines.into_iter().find(|it| a.s.window.ui.text_content(*it).contains("Go on elsewhere"));
+    a.s.shot("elsewhere-1-menu");
+    a.s.press_with(line.expect("it stands in the menu"), stencil_ui::PointerButton::Primary);
+    a.s.run(400.0);
+    let asked = a.s.window.nova.asked.iter().find_map(|up| match up {
+        Up::Get { id, get: Get::Elsewhere(of) } if *of == talk => Some(*id),
+        _ => None,
+    });
+    assert!(a.s.all(".leaving-to:not(:disabled)").is_empty(), "nobody knows yet how it is there");
+    let (desk, attic, barn) = (HostId::new(), HostId::new(), HostId::new());
+    let stays = [".env", "id_rsa", "prod.key", "deploy.pem"].map(String::from).to_vec();
+    let places = vec![
+        Place { stays, ..Place::new(desk, "Desk", None) },
+        Place::new(attic, "Attic", Some("Codex is not signed in there".into())),
+        Place::new(barn, "Barn", Some("away".into())),
+    ];
+    a.hears(asked.expect("Studio is asked"), Ok(Got::Places(places)));
+    a.s.run(400.0);
+    // Another size would close it, as it does with every sheet.
+    for look in nova_desk::Ground::ALL.into_iter().filter(|_| std::env::var_os("NOVA_PICTURES").is_some()) {
+        a.s.window.nova.act(|d| d.set("frame", look.key()));
+        a.s.run(400.0);
+        a.s.shot(&format!("elsewhere-2-where-{}-1440", look.key()));
+    }
+    assert_eq!(a.s.each(".leaving-to .room-called"), ["Desk", "Attic", "Barn"]);
+    assert_eq!(a.s.each(".leaving-to .room-more"), ["Without .env and 3 more", "Codex is not signed in there", "Away"]);
+    assert_eq!(a.s.all(".leaving-to:disabled").len(), 2);
+    let seen = |it: &str| {
+        let style = &a.s.window.ui.node(a.s.all(it)[0]).style().computed;
+        style.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0)
+    };
+    assert!(
+        seen(".leaving-to:disabled .room-called") < seen(".leaving-to:not(:disabled) .room-called"),
+        "one sees which can be pressed"
+    );
+    a.s.press(".leaving-to:not(:disabled)");
+    a.s.run(400.0);
+    assert_eq!(sent(&a), Some((talk, Some(desk))));
+    assert!(a.s.all(".leaving-to").is_empty(), "the sheet is gone");
+}
+
+/// Over the box stands where it goes, with the way to stay. When it is there nobody writes here, and the line leads to it.
+#[test]
+fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
+    let mut a = There::new();
+    let (talk, desk) = (a.talk, HostId::new());
+    let field = format!("#{}", crate::nova::box_id(talk));
+    let height = |a: &mut There, it: &str| a.s.rect(a.s.one(it))[3];
+    mine(&mut a, 9, Some((Leaving::Waits, desk, "Desk")));
+    a.s.in_all_looks("elsewhere-3-waits");
+    a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    a.s.run(400.0);
+    assert_eq!(a.s.says(".talk-relay b"), "Goes to Desk when it is done");
+    assert!(height(&mut a, &field) > 10.0, "one can still write");
+    a.s.window.nova.asked.clear();
+    a.s.press(".talk-relay [data-does=\"stays\"]");
+    a.s.run(100.0);
+    assert_eq!(sent(&a), Some((talk, None)));
+
+    mine(&mut a, 10, Some((Leaving::Went, desk, "Desk")));
+    a.s.in_all_looks("elsewhere-4-went");
+    a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    a.s.run(400.0);
+    assert_eq!(a.s.says(".talk-relay b"), "Went on at Desk");
+    assert!(height(&mut a, &field) < 1.0, "nobody writes here any more");
+    a.s.press(".talk-relay [data-does=\"there\"]");
+    a.s.run(100.0);
+    assert_eq!(a.s.window.nova.desk.front(), View::Thing(a.page));
 }

@@ -52,6 +52,8 @@ pub enum Next {
     Waits,
     /// Its computer has to come back.
     Back,
+    /// All of it goes to another computer, and it can stay after all.
+    Stays,
 }
 
 /// How far it is, and what it is at or comes next.
@@ -173,7 +175,7 @@ impl Desk {
     /// Why it does not go on, or who goes on with it. While it works its own line and its computer under the box say all.
     pub fn stands_at(&self, id: ThingId) -> Option<Stands> {
         let it = self.thing(id).filter(|it| it.is_thread() && !it.inside)?;
-        self.relayed(it).or_else(|| self.stands_away(id))
+        self.stands_elsewhere(it).or_else(|| self.relayed(it)).or_else(|| self.stands_away(id))
     }
 
     /// Its computer is away. In the window that is said here and nowhere else, and the list has its small sign (decided 67).
