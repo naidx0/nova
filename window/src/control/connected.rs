@@ -581,7 +581,7 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Option<Of>, Icon) {
         Row::Server(_) => Icon::Plug,
     };
     let of = match row {
-        Row::Agent(_) | Row::GitHub => None,
+        Row::Agent(_) | Row::Theirs { .. } | Row::GitHub => None,
         Row::This | Row::Computer(_) | Row::Way | Row::Phone(_) | Row::Offer => Some(Of::Computers),
         Row::Server(_) if icon == Icon::Inbox => Some(Of::Letters),
         Row::Server(_) => Some(Of::Web),
