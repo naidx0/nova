@@ -70,8 +70,8 @@ pub struct Own {
     pub waited: Cell<u8>,
     /// The document whose icon was asked for, and where it named some.
     icon: RefCell<Option<(u64, Vec<String>)>>,
-    /// Something was typed into a frame of it.
-    pub typed_inside: Cell<bool>,
+    /// The script that brings back what the site kept.
+    gives: RefCell<Option<Retained<WKUserScript>>>,
     /// What stands there came as the answer to something that was sent. Loading it again would send that twice.
     sent: Cell<bool>,
     /// The person silenced it.
@@ -94,6 +94,8 @@ pub struct Own {
 
 /// After a load that was given up another one begins within this time, or none.
 const NOTHING_COMES: Duration = Duration::from_millis(500);
+/// So many milliseconds a page may take to be as large again as it was in the window, before what it drew is kept.
+const LAYS_OUT: u32 = 100;
 
 /// A file on its way, and how much of it was told.
 pub type File = (Retained<WKDownload>, u8, PathBuf);
@@ -192,8 +194,12 @@ impl Page {
             if self.address.borrow().as_deref().is_some_and(crate::shut::is_shut) {
                 hears.addUserScript(&script(crate::shut::TAKEN, false, &WKContentWorld::pageWorld(main), main));
             }
-            if let Some(back) = self.storage_back() {
-                hears.addUserScript(&script(&back, true, &inner.world, main));
+            // One that could not be taken out again would give it to every document after the first one.
+            let once = hears.respondsToSelector(sel!(_removeUserScript:));
+            if let Some(back) = once.then(|| self.storage_back()).flatten() {
+                let back = script(&format!("{back}; globalThis.novaTyped?.('back')"), true, &inner.world, main);
+                hears.addUserScript(&back);
+                *self.gives.borrow_mut() = Some(back);
             }
         }
         let view = Sheet::new(self, room, how, main);
@@ -242,6 +248,16 @@ impl Page {
         view
     }
 
+    /// The others stay as they are.
+    pub fn gives_no_more(&self) {
+        if let (Some(it), Some(view)) = (self.gives.take(), self.view()) {
+            // SAFETY: `start` looked whether it is there. Live objects on their own thread.
+            super::safely(|| unsafe {
+                let _: () = msg_send![&*view.controller(), _removeUserScript: &*it];
+            });
+        }
+    }
+
     /// Nothing of the engine's reaches the page after this. `loading` as in `empties`.
     pub fn closes(&self, loading: bool) {
         self.answer(false, None);
@@ -273,8 +289,18 @@ impl Page {
     }
 
     pub fn place(self: &Rc<Self>, place: Option<Place>) {
-        if self.place.replace(place) == place {
+        let was = self.place.replace(place);
+        if was == place {
             return;
+        }
+        if place.is_none() && was.is_some_and(|was| !was.small) && self.is_persons() && !self.lent() {
+            // It is asked before its size changes, and answers in that order.
+            let (page, kept) = (self.same_profile(), self.let_go.get());
+            self.corner("nova.place()", move |at| page().iter().for_each(|page| page.leaves_at(kept, at.clone())));
+        }
+        if let Some(view) = self.view().filter(|_| place.is_none()) {
+            let size = view.seat().frame().size;
+            self.sat.set(Some((size.width, size.height)));
         }
         self.shared.note(|board| board.seen = place.is_some());
         if place.is_some() {
@@ -332,6 +358,9 @@ impl Page {
     // The person's hand.
 
     pub fn focus(&self) {
+        if self.is_behind_its_picture() {
+            return;
+        }
         self.tab_in_front();
         if let Some(view) = self.view()
             && let Some(window) = view.seat().window()
@@ -420,6 +449,7 @@ impl Page {
     }
 
     pub fn go(self: &Rc<Self>, address: &str) {
+        self.asks_to_go.take();
         *self.address.borrow_mut() = Some(address.into());
         self.load(address);
     }
@@ -763,6 +793,35 @@ impl Page {
         self.shot(NSBitmapImageFileType::JPEG, None, done);
     }
 
+    /// What it drew last is what one saw, and costs no new picture.
+    pub fn last_look(self: &Rc<Self>, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
+        let Some(inner) = self.up.upgrade() else { return done(None) };
+        // SAFETY: made on the main thread.
+        let how = unsafe {
+            let how = WKSnapshotConfiguration::new(inner.main);
+            how.setAfterScreenUpdates(false);
+            how
+        };
+        // Its width is said in points, and the picture has the dots of the screen.
+        let scale = inner.window.backingScaleFactor();
+        let by = self.sat.get().map_or(1.0, |(wide, high)| crate::rests::fits(wide * scale, high * scale));
+        if let Some((wide, _)) = self.sat.get().filter(|_| by < 1.0) {
+            // SAFETY: as above.
+            unsafe { how.setSnapshotWidth(Some(&NSNumber::new_f64(wide * by))) };
+        }
+        // For Nova it sleeps on.
+        let (Some(view), Some((width, height))) = (self.resumed(), self.sat.get()) else {
+            return self.shot_of(self.resumed(), NSBitmapImageFileType::JPEG, Some(&how), done);
+        };
+        view.setFrame(CGRect { origin: CGPoint::ZERO, size: CGSize { width, height } });
+        let (page, done) = (self.same_profile(), Cell::new(Some(done)));
+        self.says_after(&view, LAYS_OUT, "0", move |_| {
+            if let (Some(page), Some(done)) = (page(), done.take()) {
+                page.shot_of(page.resumed(), NSBitmapImageFileType::JPEG, Some(&how), done);
+            }
+        });
+    }
+
     pub fn glance(self: &Rc<Self>, wide: u32, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
         let Some(inner) = self.up.upgrade() else { return done(None) };
         // SAFETY: made on the main thread. What it drew last is good enough and costs no new picture.
@@ -782,7 +841,17 @@ impl Page {
         how: Option<&WKSnapshotConfiguration>,
         done: impl FnOnce(Option<Vec<u8>>) + 'static,
     ) {
-        let Some(view) = self.roused() else { return done(None) };
+        self.shot_of(self.roused(), kind, how, done);
+    }
+
+    fn shot_of(
+        &self,
+        view: Option<Retained<Sheet>>,
+        kind: NSBitmapImageFileType,
+        how: Option<&WKSnapshotConfiguration>,
+        done: impl FnOnce(Option<Vec<u8>>) + 'static,
+    ) {
+        let Some(view) = view else { return done(None) };
         let done = Cell::new(Some(done));
         let answer = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
             // SAFETY: the engine hands over a live picture or nothing.
@@ -853,9 +922,11 @@ impl Page {
     }
 
     /// An agent need not wait for the rest.
-    pub fn has_words(&self) {
+    pub fn has_words(self: &Rc<Self>) {
         if !self.awaited.get() {
             self.shared.note(|board| board.loading = false);
+            // The engine brings the page itself back to its place, and no column of it.
+            self.has_first_words();
         }
     }
 
@@ -872,8 +943,8 @@ impl Page {
         self.no_form();
         self.up.upgrade().iter().for_each(|inner| inner.at_the_door(self));
         self.typed.set((false, self.typed.get().0 && self.sent.get()));
-        self.typed_inside.set(false);
-        self.forgets_files();
+        self.begins_anew(self.sent.get());
+        self.has_document();
         self.hand.docs.borrow_mut().clear();
         self.promised_nothing();
         // What was there before stays until the page draws, so nothing flashes. From here on a site that says nothing

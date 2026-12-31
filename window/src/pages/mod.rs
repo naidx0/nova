@@ -146,6 +146,12 @@ const AGENTS: nova_pages::Profile = nova_pages::Profile::Account(Uuid::from_u128
 #[derive(Clone)]
 pub struct Pixels(Arc<ImageData>);
 
+/// What one saw last of the tabs that nobody looks at.
+pub fn weighs(nova: &Nova) -> nova_desk::Weight {
+    let (many, bytes) = seen(nova).pages.as_ref().map_or((0, 0), |pages| pages.lasts());
+    nova_desk::Weight { what: "last pictures of web pages", many, bytes }
+}
+
 fn pixels(png: &[u8]) -> Option<Pixels> {
     let dots = stencil_image::Limits::EMBEDDED.decode_premul(png)?;
     let (width, height) = (dots.width, dots.height);
@@ -1151,6 +1157,15 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         small::hear(nova, id, &says);
         return loads::of_nobody(nova, says);
     };
+    // Of a page that was put away one sees what it looked like until it has drawn itself, or something needs to be seen.
+    if let Says::Drawn | Says::Died { .. } | Says::Asks(Some(_)) | Says::Wishes(Some(_)) | Says::Hangs(true) = &says {
+        nova.later(move |doc, nova| {
+            // With it goes the line that says what it is.
+            if glass::drawn(doc, thing) {
+                nova.post().send(|n| _ = web(n));
+            }
+        });
+    }
     if whole::hear(nova, thing, &says) {
         return;
     }

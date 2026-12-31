@@ -16,7 +16,7 @@ use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{DefinedClass, msg_send, sel};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSNumber, NSURL, ns_string};
-use objc2_web_kit::{WKFullscreenState, WKMediaCaptureState, WKWebView, WKWebsiteDataStore};
+use objc2_web_kit::{WKFullscreenState, WKMediaCaptureState, WKUserContentController, WKWebView, WKWebsiteDataStore};
 
 use super::both::Page;
 use super::pane::Tracking;
@@ -117,6 +117,11 @@ impl Still {
         unsafe { self.0.configuration().websiteDataStore() }
     }
 
+    /// What its documents get, and whom they tell.
+    pub fn controller(&self) -> Retained<WKUserContentController> {
+        unsafe { self.0.configuration().userContentController() }
+    }
+
     /// The program that draws it.
     pub fn program(&self) -> Option<i32> {
         let says = self.0.respondsToSelector(sel!(_webProcessIdentifier));
@@ -144,6 +149,16 @@ impl Still {
         if self.0.respondsToSelector(sel!(_setShouldSuppressFirstResponderChanges:)) {
             let _: () = unsafe { msg_send![&*self.0, _setShouldSuppressFirstResponderChanges: on] };
         }
+    }
+
+    /// Asks the site whether it lets go of its document. The answer comes as if it closed itself, or as its question whether one
+    /// wants to leave. False: nothing runs there that could be asked, or the engine does not know how.
+    pub fn asks_its_site(&self) -> bool {
+        if !self.0.respondsToSelector(sel!(_tryClose)) {
+            return false;
+        }
+        let closed: bool = unsafe { msg_send![&*self.0, _tryClose] };
+        !closed
     }
 
     /// The engine lets a page out of sight run on slowly. This stops it, or lets it go on.

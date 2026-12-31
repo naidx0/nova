@@ -106,6 +106,9 @@ impl Page {
     }
 
     pub fn leaves(&self, say: &DynBlock<dyn Fn(Bool)>) {
+        if self.answers_to_go(false) {
+            return say.call((false.into(),));
+        }
         if self.lent() {
             // An agent that leaves means it.
             return say.call((true.into(),));
