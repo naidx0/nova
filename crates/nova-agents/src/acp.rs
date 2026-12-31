@@ -1967,6 +1967,32 @@ mod tests {
         }
     }
 
+    /// Nova's words stand before those of the person in the first prompt. Antigravity 1.5.30 calls some talks for them.
+    #[test]
+    fn a_talk_is_called_for_what_the_person_wrote_and_not_for_the_words_of_nova() {
+        let nova = "In Nova a person has several agents. Its server reaches them and pages. You are session 0430e5.";
+        for (said, name, counts) in [
+            ("Look for what makes the start slow", "Initialize Nova agent session", false),
+            ("Look for what makes the start slow", "Initialize session 0430e5", false),
+            ("hi", "Configure Nova agent context", false),
+            ("Look for what makes the start slow", "Find slow start", true),
+            ("Which agents does Nova know? Make a table", "Table of Nova agents", true),
+            ("It takes for ever until I see anything", "Investigate startup delay", true),
+        ] {
+            let about = Some(nova.into());
+            let mut speaks = Speaks { session: "s1".into(), opened: true, about, ..Speaks::default() };
+            let mut desk = Desk::new(words::Folder::default());
+            let pick = Pick { agent: "antigravity".into(), model: None, effort: None };
+            speaks.say(said.into(), vec![], pick, &mut desk);
+            assert_eq!(desk.sent().last().unwrap()["params"]["prompt"][1]["text"], said);
+            let update = json!({"sessionUpdate": "session_info_update", "title": name});
+            let params = json!({"sessionId": "s1", "update": update});
+            speaks.hear(json!({"method": "session/update", "params": params}), &mut desk);
+            let named = desk.told().iter().any(|it| matches!(it, Event::Named(is) if is == name));
+            assert_eq!(named, counts, "{said}: {name}");
+        }
+    }
+
     /// It may wait for these before it stops.
     #[test]
     fn a_stop_says_no_to_everything_that_is_open() {
