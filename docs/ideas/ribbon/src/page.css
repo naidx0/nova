@@ -1,0 +1,59 @@
+/* The drawing around the ribbons: its bar and Nova's window, as far as one needs it. */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { min-height: 100%; background: #000; color: var(--words); font: var(--interface); -webkit-font-smoothing: antialiased; }
+body.ultra-dark { --navigation: var(--black-frame); --nav-raised: var(--black-raised); --nav-chosen: var(--black-chosen); --nav-pressed: var(--black-pressed); }
+svg { display: block; width: 16px; height: 16px; flex: none; } canvas { display: block; }
+button { font: inherit; color: inherit; background: none; border: 0; text-align: left; cursor: default; } i, em { font-style: normal; }
+.bar { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 12px 24px 16px; background: linear-gradient(#000 80%, transparent); color: #a6a6a6; }
+.one-of { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 16px; background: #1c1c1c; } .one-of button { height: 28px; padding: 0 13px; border-radius: 999px; white-space: nowrap; } .one-of button:hover { color: #f5f5f5; } .one-of .on { background: #3a3a3a; color: #f5f5f5; }
+button:focus-visible { outline: 2px solid var(--words3); outline-offset: 1px; }
+.stage { display: flex; justify-content: center; padding: 8px 24px 40px; }
+
+/* Where a ribbon lies. All four kinds of place there are. */
+.ground { position: absolute; inset: 0; width: 100%; height: 100%; }
+.head, .card, .invites { position: relative; overflow: hidden; background: #0b0b0c; color: #f5f5f5; }
+.head::after, .card::after, .invites::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255/8%); transition: box-shadow var(--slides) var(--lands); pointer-events: none; }
+.head { height: 148px; border-radius: 16px; } .head .on-it { position: absolute; left: 24px; bottom: 20px; } .head h1 { font: var(--title); letter-spacing: -.01em; } .head p { margin-top: 4px; font: var(--second); color: #cdcdcd; }
+.card { display: block; width: 100%; height: 148px; border-radius: 16px; } .card .words { position: absolute; left: 14px; right: 14px; bottom: 12px; } .words b { display: block; font: var(--name); } .words > span { display: block; margin-top: 3px; font: var(--second); color: #b4b4b4; white-space: nowrap; overflow: hidden; }
+.invites { height: 260px; border-radius: 20px; } .invites .on-it { position: absolute; left: 24px; right: 24px; bottom: 22px; display: flex; align-items: flex-end; gap: 16px; } .invites .on-it > div { flex: 1; min-width: 0; } .invites h2 { font: var(--title); letter-spacing: -.01em; } .invites p { margin-top: 4px; font: var(--second); color: #cdcdcd; }
+/* A sign that floats over the ribbon: 40 on a card, 72 on the one that invites. Its middle stands where the ribbon does, at 73% of the width. Its shadows are those of ground.css, by its own size. */
+.floats { --s: 40px; position: absolute; left: calc(73% - var(--s) / 2); top: 22px; } .invites .floats { --s: 72px; top: 52px; } .floats svg { width: var(--s); height: var(--s); filter: drop-shadow(0 0 calc(var(--s) * .12) rgb(0 0 0/60%)) drop-shadow(0 calc(var(--s) * .026) calc(var(--s) * .026) rgb(0 0 0/55%)) drop-shadow(0 calc(var(--s) * .13) calc(var(--s) * .15) rgb(0 0 0/60%)); }
+/* Under the pointer the ribbon turns and its edge gets lighter; with less motion only the edge does. */
+[data-turns]:hover::after, .under [data-turns]::after { box-shadow: inset 0 0 0 1px rgb(255 255 255/22%); } .card.on::after { box-shadow: inset 0 0 0 1.5px rgb(255 255 255/50%) !important; }
+.card:focus-visible { outline: 2px solid var(--words3); outline-offset: 1px; }
+/* A head comes once: it is drawn whole and then uncovered from the left. */
+@keyframes comes { from { mask-position: 100% 0; } to { mask-position: 0 0; } }
+.comes { mask-image: linear-gradient(100deg, #000 40%, transparent 60%); mask-size: 300% 100%; animation: comes 700ms cubic-bezier(.2, .7, .2, 1) both; }
+.reduced * { transition: none !important; animation: none !important; } .reduced .comes { mask-image: none; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } .comes { mask-image: none; } }
+
+/* The table */
+.table { width: 1240px; max-width: calc(100vw - 48px); margin: 0 auto; padding: 24px 0 60px; } .table > h1 { font: 500 25px/32px Geist; letter-spacing: -.01em; padding: 0 20px; }
+.class { margin-top: 28px; padding: 20px; border-radius: 20px; background: var(--page); box-shadow: inset 0 0 0 1px var(--pane-rim); } .class > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 16px; } .class > header b { font: 500 20px/28px Geist; } .class > header em { font: 500 14.5px/22px Geist; color: var(--words2); } .class > header span { font: 400 14.5px/22px Geist; color: var(--words3); }
+.member { display: grid; grid-template-columns: 116px 64px 96px 232px minmax(0, 1fr); gap: 20px; align-items: center; } .member + .member { margin-top: 12px; } .its { display: flex; align-items: center; gap: 10px; } .its b { font: var(--name); }
+@media (max-width: 1080px) { .member { grid-template-columns: 116px 64px 96px minmax(0, 1fr); } .member > .head { grid-column: 1 / -1; } .member + .member { margin-top: 28px; } }
+@media (max-width: 640px) { .member { grid-template-columns: 1fr 64px 96px; } .member > .card { grid-column: 1 / -1; } }
+
+/* Nova's window */
+.nova { position: relative; flex: none; height: 900px; border-radius: 12px; overflow: hidden; background: var(--navigation); } .w480 { width: 480px; } .w860 { width: 860px; } .w1440 { width: 1440px; }
+.slot { position: absolute; top: 8px; height: 34px; border-radius: 10px; background: var(--nav-raised); display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--nav-name); font: var(--tab); } .slot.tab { background: var(--nav-chosen); color: var(--words); justify-content: flex-start; padding: 0 12px; } .slot .away { margin-left: auto; } .slot .away svg { width: 14px; height: 14px; }
+.at { position: absolute; color: var(--nav-name); } .its-face svg { width: 34px; height: 34px; } .its-name { position: absolute; left: 58px; top: 64px; } .its-name b { display: block; font: var(--nova); } .its-name span { font: var(--row-second); color: var(--nav-quiet); }
+.pane { position: absolute; left: 272px; top: 56px; right: 8px; bottom: 39px; border-radius: 16px; background: var(--page); overflow: hidden auto; } .nova:not(.w1440) .pane { left: 8px; } .pane::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--pane-rim); pointer-events: none; }
+.bare-sign { flex: none; display: grid; place-items: center; width: 28px; height: 28px; } .bare-sign svg { width: 20px; height: 20px; }
+.act { flex: none; height: 28px; padding: 0 12px; border-radius: 8px; background: var(--pressed); color: var(--words); font: var(--interface); white-space: nowrap; } .act:hover { background: var(--box-rim); } .act.main { background: var(--send); color: var(--on-white); font-weight: 500; } .act.bare { background: none; color: var(--words3); } .act.bare:hover { color: var(--words); }
+.page { max-width: 760px; margin: 0 auto; padding: 24px 24px 40px; } .body { padding: 0 8px; } .body.alone > h1 { font: var(--title); letter-spacing: -.01em; margin: 24px 0 20px; } .alone .invites { margin: 0 -8px; }
+.of { display: flex; align-items: center; gap: 14px; min-height: 52px; } .of .w { flex: 1; min-width: 0; } .of .w b { display: block; font: var(--row-name); } .of .w span { display: block; font: var(--second); color: var(--words2); } .of > small { font: var(--second); color: var(--words3); }
+.group { display: flex; align-items: center; gap: 10px; font: var(--nova); margin: 26px 0 8px; } .sets { display: flex; align-items: center; justify-content: space-between; min-height: 40px; gap: 12px; flex-wrap: wrap; } .several { display: flex; padding: 2px; border-radius: 999px; background: var(--raised); color: var(--words2); } .several i { padding: 5px 12px; border-radius: 999px; white-space: nowrap; } .several .on { background: var(--picked); color: var(--words); }
+.turns { width: 38px; height: 22px; border-radius: 11px; background: var(--words); position: relative; } .turns::after { content: ''; position: absolute; right: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #0b0b0b; }
+/* First start: this one has no edge, it lies on the page itself and goes over into it */
+.over { position: relative; height: 320px; overflow: hidden; } .over::after { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent 46%, var(--page) 97%); } .w480 .over { height: 220px; }
+.asks-it { position: relative; margin-top: -48px; text-align: center; } .asks-it h1, .set-up h1 { font: var(--hello); letter-spacing: -.01em; margin-bottom: 24px; }
+.plans { max-width: 424px; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; } .plan { width: 136px; height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border-radius: 16px; background: var(--kind); font: var(--name); text-align: center; } .plan:hover { background: var(--raised); } .plan small { display: block; font: var(--second); color: var(--words3); margin-top: 2px; } .plan svg { width: 24px; height: 24px; }
+.plan.all { width: 100%; height: 76px; flex-direction: row; justify-content: flex-start; gap: 16px; padding: 0 20px; text-align: left; } .plan.all > span { flex: 1; } .plan.all > em { font: var(--second); color: var(--words2); } .own-words { margin: 14px 0; width: 100%; font: var(--second); color: var(--words3); }
+/* Set up: only the one whose turn it is has a ribbon */
+.set-up { width: 760px; max-width: calc(100% - 32px); margin: 0 auto; padding-top: 118px; } .w480 .set-up, .w860 .set-up { padding-top: 48px; } .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; } .w480 .tiles { grid-template-columns: 1fr 1fr; }
+.tile { position: relative; height: 148px; border-radius: 16px; background: var(--kind); } .tile.card { background: #0b0b0c; } .tile:not(.card):hover { background: var(--raised); } .tile .words { position: absolute; left: 14px; right: 14px; bottom: 12px; } .tile:not(.card) .words > span { color: var(--words3); } .rests { position: absolute; left: 14px; top: 16px; color: var(--words2); } .rests svg { width: 24px; height: 24px; }
+.piece { margin-top: 8px; border-radius: 16px; background: var(--kind); padding: 6px 14px; } .ends { display: flex; justify-content: flex-end; gap: 6px; margin-top: 16px; }
+/* The sheet of the settings */
+.sheet { position: absolute; left: 50%; top: 86px; transform: translateX(-50%); width: 976px; height: 728px; display: flex; border-radius: 16px; overflow: hidden; background: #131313; box-shadow: inset 0 0 0 1px rgb(255 255 255/9%), 0 8px 28px rgb(0 0 0/40%); } .dusk .sheet { background: #2d2d2d; } .night .sheet { background: #222; } .nova:not(.w1440) .sheet { width: calc(100% - 24px); left: 12px; transform: none; }
+.lists { flex: none; width: 196px; padding: 16px; display: flex; flex-direction: column; gap: 4px; } .lists span { height: 32px; padding: 7px 10px; border-radius: 10px; color: var(--words2); } .lists .on { background: var(--chosen); color: var(--words); font: var(--name); } .w480 .lists { display: none; } .of-set { flex: 1; min-width: 0; overflow: hidden auto; padding: 16px 16px 24px; } .nova:not(.w480) .of-set { padding-left: 0; } .of-set .body { padding: 0 20px; }
