@@ -98,7 +98,8 @@ function site(name, page) {
 function seen(name, picture, drawing) {
     const image = node("img"), bytes = drawing ?? Uint8Array.from(atob(picture), c => c.charCodeAt(0))
     image.alt = name
-    image.src = URL.createObjectURL(new Blob([bytes], {type:drawing ? "image/svg+xml" : ""}))
+    // A drawing begins with words, and is one only when that is said.
+    image.src = URL.createObjectURL(new Blob([bytes], {type:drawing || bytes[0] === 60 ? "image/svg+xml" : ""}))
     return image
 }
 // A file stays open as it was read, whatever becomes of the computer meanwhile.
@@ -335,6 +336,10 @@ function peek() {
 function first(tile) {
     const it = firsts.get(tile.place)
     if (!it) return
+    if (it.says) {
+        tile.textContent = it.says
+        return
+    }
     // A file can stand in two places. Share its source, never its node.
     firsts.delete(tile.place)
     firsts.set(tile.place, it)
@@ -343,12 +348,21 @@ function first(tile) {
     tile.replaceChildren(item)
     tile.parentElement.classList.add("seen")
 }
+/** The pictures that an answer names have their places in it. A small one comes for each, and a press shows it large. */
+function shots(item, thread, row) {
+    for (const tile of item.querySelectorAll(".shot>i")) if (!tile.place) {
+        const room = tile.closest(".both") ? [540, 1040] : [1080, 540]
+        tile.place = place(thread, row, tile.parentElement.dataset.file, room)
+        if (firsts.has(tile.place)) first(tile)
+        else sight.observe(tile)
+    }
+}
 export async function came(all = []) {
     const asked = pending
-    for (const {thread, row, file, picture, drawing, page} of all) {
-        const at = place(thread, row, file)
+    for (const {thread, row, file, room, picture, drawing, page, says} of all) {
+        const at = place(thread, row, file, ...room ? [room] : [])
         if (!asked.has(at)) continue
-        let look = page != null ? {page} : null
+        let look = page != null ? {page} : room && says ? {says} : null
         if (!look && (picture || drawing)) {
             const image = seen("", picture, drawing)
             const good = await image.decode().then(() => true, () => false)
@@ -421,6 +435,7 @@ function draw(row, old, view, press, open) {
     const thread = view.current
     if (row.html) {
         const item = answer(row, old)
+        if (view.owner) shots(item, thread, row.id)
         // A file that it names opens here, for whom the computer belongs to.
         if (view.owner) item.onclick = ({target}) => {
             const file = target.closest("[data-file]")?.dataset.file

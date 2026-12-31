@@ -98,7 +98,7 @@ async fn a_picture_of_an_answer_goes_to_another_computer_as_large_as_its_place()
     fs::write(&at, &whole).unwrap();
     let mut far = elsewhere(&house).await;
     for (name, room, light) in [
-        ("shop.png", [720, 300], 100 << 10),
+        ("shop.png", [720, 300], 720 * 300),
         (&*at.to_string_lossy(), [1_600, 1_040], 512 << 10),
         // Nobody gets more by saying that there is room for it.
         ("shop.png", [u32::MAX, u32::MAX], 512 << 10),

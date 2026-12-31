@@ -111,6 +111,24 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
         gone
     }
 
+    /// Those of which this is so stay as if somebody had just asked for them, and in their order.
+    pub fn holds(&self, now: f64, held: impl Fn(&K, &V) -> bool) {
+        for (_, one) in self.all.iter().filter(|(key, one)| held(key, &one.it)) {
+            one.asked.set((one.asked.get().0, now));
+        }
+    }
+
+    pub fn forget<Q: Eq + Hash + ?Sized>(&mut self, key: &Q)
+    where
+        K: Borrow<Q>,
+    {
+        self.all.remove(key);
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.all.keys()
+    }
+
     /// How many there are, the tiny ones too, and how large they are together.
     pub fn weighs(&self) -> (usize, usize) {
         (self.all.len(), self.all.values().map(|one| one.weighs).sum())

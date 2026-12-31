@@ -193,3 +193,48 @@ test("returning during decode keeps the rest of the old batch out of the new tal
     })
     assert.deepEqual([result, seen], [[false, [2, 2]], ["New", false]])
 })
+
+/** As the engine makes them out of the words of an agent. */
+const shot = (file, says) => `<span class="shot" role="button" aria-label="Open ${says}" data-file="${file}"><i></i><small>${says}</small></span>`
+const answers = (page, reach = "Here") => page.evaluate(async ([html, reach]) => {
+    const {talk} = await import("./talk.mjs")
+    window.presses = []
+    talk({current:"a", reach, owner:true, rows:[{id:"1", html}]}, {}, (...it) => presses.push(it), null, true)
+    await new Promise(resolve => setTimeout(resolve, 100))
+}, [["<p>The till is calmer now.</p>", `<p>The till</p><div class="shots both">${shot("was.png", "Last week")}${shot("is.png", "Now")}</div>`,
+    `<div class="shots">${["Night", "Black", "Paper", "Narrow"].map(it => shot(it + ".png", it)).join("")}</div>`], reach])
+
+test("the pictures of an answer come into their places and a press shows one large", async t => {
+    const page = await phone(t)
+    await answers(page)
+    const got = await page.evaluate(async () => {
+        const asked = requests.flatMap(it => it.files)
+        const draw = (w, h, sky) => {
+            const it = Object.assign(document.createElement("canvas"), {width:w, height:h}), on = it.getContext("2d")
+            on.fillStyle = sky; on.fillRect(0, 0, w, h)
+            on.fillStyle = "#ecbe54"; on.fillRect(w / 8, h / 5, w / 3, h / 8); on.fillRect(w / 8, h / 2, w * .7, h / 4)
+            return it.toDataURL("image/png").split(",")[1]
+        }
+        const {came} = await import("./talk.mjs"), skies = {"was.png":"#54412c", "is.png":"#1f3a4d", "Night.png":"#1b2030"}
+        await came(asked.map(([row, file, room]) => ({thread:"a", row, file, room, ...file === "Black.png"
+            ? {says:"This picture is not there"} : {picture:draw(480, 300, skies[file] ?? "#333333")}})))
+        const tiles = [...document.querySelectorAll(".shot>i")]
+        await Promise.all([...document.querySelectorAll(".shot img")].map(it => it.decode()))
+        const [was, is, third] = tiles.map(it => it.getBoundingClientRect())
+        document.querySelector(".shot").click()
+        const row = document.querySelector(".shots:not(.both)")
+        return {asked, seen:tiles.map(it => !!it.querySelector("img")), says:tiles[3].textContent, beside:was.top === is.top && was.width === is.width, whole:Math.round(third.width) === 288,
+            swipes:row.scrollWidth > row.clientWidth, page:document.documentElement.scrollWidth <= innerWidth, presses}
+    })
+    if (process.env.NOVA_PICTURES) {
+        mkdirSync(process.env.NOVA_PICTURES, {recursive:true})
+        await page.evaluate(() => document.querySelector("dialog[open]")?.close())
+        await page.waitForTimeout(600)
+        await page.screenshot({path:join(process.env.NOVA_PICTURES, "phone-pictures.png")})
+    }
+    assert.deepEqual(got.asked.slice(0, 3), [["1", "was.png", [540, 1040]], ["1", "is.png", [540, 1040]], ["1", "Night.png", [1080, 540]]])
+    assert.ok(got.asked.length < 6, "those further along the row wait until somebody swipes")
+    assert.deepEqual([got.seen.slice(0, 3), got.says], [[true, true, true], "This picture is not there"])
+    assert.ok(got.beside && got.whole && got.swipes && got.page, JSON.stringify(got))
+    assert.deepEqual(got.presses[0].slice(0, 2).map(it => it.file ?? it), ["look", "was.png"])
+})

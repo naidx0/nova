@@ -1,9 +1,9 @@
-//! The first looks of what was made, small, as they come into sight. One after the other, so that the talk never waits long
+//! The first looks of what was made, and the pictures that an answer names, small, as they come into sight. One after the other, so that the talk never waits long
 //! behind them.
 use super::reading;
 use nova_desk::{Desk, words};
 use nova_model::{
-    Down, Get, Got, ThingId, Up,
+    Down, FilePiece, Get, Got, No, NoCode, ThingId, Up,
     changes::{AskChanges, GotChanges},
 };
 use serde::Deserialize;
@@ -17,13 +17,19 @@ const SMALL: u64 = 1 << 43;
 #[derive(Deserialize)]
 struct Sight {
     thread: ThingId,
-    files: Vec<(String, String)>,
+    files: Vec<One>,
 }
+
+/// The row of the talk, the file in it, and for a picture of an answer how many dots its place has.
+#[derive(Deserialize)]
+struct One(String, String, #[serde(default)] Option<[u32; 2]>);
 
 #[derive(Default)]
 pub struct Small {
-    /// The row of the talk and the file in it. The first of them is asked for.
-    all: VecDeque<(ThingId, String, String)>,
+    /// The first of them is asked for.
+    all: VecDeque<(ThingId, One)>,
+    /// The engine there is from before the question for a picture. It has the look of a file.
+    old: bool,
     asked: bool,
     count: u64,
     got: Vec<Value>,
@@ -35,28 +41,46 @@ impl Small {
         if desk.nova().is_none() || !reading::on_page(desk, thread) {
             return false;
         }
-        self.all.extend(files.into_iter().map(|(row, file)| (thread, row, file)));
+        self.all.extend(files.into_iter().map(|it| (thread, it)));
         true
     }
 
     pub fn ask(&mut self) -> Option<Up> {
-        let (thing, _, file) = self.all.front().filter(|_| !self.asked)?;
+        let (thing, One(_, file, dots)) = self.all.front().filter(|_| !self.asked)?;
         (self.asked, self.count) = (true, self.count + 1);
-        let get = Get::Changes(AskChanges::Small { thing: *thing, path: words::file_link(file).0 });
+        let (thing, name) = (*thing, words::file_link(file).0);
+        let get = match dots.filter(|_| !self.old) {
+            Some(dots) => Get::Picture { thing, name, dots },
+            None => Get::Changes(AskChanges::Small { thing, path: name }),
+        };
         Some(Up::Get { id: SMALL + self.count, get })
     }
 
     pub fn hear(&mut self, down: &Down) -> bool {
+        if matches!(down, Down::Welcome { .. }) {
+            self.old = false;
+        }
         let Down::Got { id, got } = down else { return false };
-        if *id == SMALL + self.count
-            && let Some((thread, row, file)) = self.all.pop_front()
-        {
+        if *id == SMALL + self.count && self.asked {
             self.asked = false;
+            let of_answer = self.all.front().is_some_and(|it| it.1.2.is_some());
+            if of_answer && !self.old && matches!(got, Err(No { code: NoCode::Invalid, .. })) {
+                self.old = true;
+                return true;
+            }
+            let Some((thread, One(row, file, room))) = self.all.pop_front() else { return true };
             let mut it = match got {
                 Ok(Got::Changes(GotChanges::File(it))) if !it.inside.is_empty() => reading::file(it, None),
+                Ok(Got::File(FilePiece { piece, .. })) if !piece.is_empty() => json!({"picture":piece}),
+                Ok(Got::File(_)) => json!({"says":"Large. Press to see it"}),
+                Err(No { code: NoCode::Missing, .. }) if of_answer => json!({"says":"This picture is not there"}),
+                _ if of_answer => json!({"says":"This cannot be shown as a picture"}),
                 _ => json!({}),
             };
             (it["thread"], it["row"], it["file"]) = (json!(thread), json!(row), json!(file));
+            if room.is_some() {
+                it["room"] = json!(room);
+            }
             self.got.push(it);
         }
         *id > SMALL
@@ -64,5 +88,46 @@ impl Small {
 
     pub fn take(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.got)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn got(small: &Small, got: Result<Got, No>) -> Down {
+        Down::Got { id: SMALL + small.count, got }
+    }
+
+    /// What was made is asked for as before. A picture of an answer has its own question, and an engine that does not know
+    /// it is asked for the look of the file.
+    #[test]
+    fn a_picture_of_an_answer_comes_for_its_place_also_from_an_engine_before_this() {
+        let thread = ThingId(Default::default());
+        let mut small = Small::default();
+        let files = r#"[["1","a.png"],["2","b.png",[1080,540]],["2","c.png",[1080,540]],["2","d.png",[9,9]]]"#;
+        let files: Vec<One> = serde_json::from_str(files).unwrap_or_default();
+        assert_eq!(files.len(), 4);
+        small.all.extend(files.into_iter().map(|it| (thread, it)));
+        assert!(matches!(small.ask(), Some(Up::Get { get: Get::Changes(AskChanges::Small { .. }), .. })));
+        assert!(small.ask().is_none(), "one after the other");
+        let no = |code| Err(No { code, words: String::new() });
+        assert!(small.hear(&got(&small, no(NoCode::Missing))));
+        let Some(Up::Get { get: Get::Picture { name, dots, .. }, .. }) = small.ask() else { panic!("no picture") };
+        assert_eq!((&*name, dots), ("b.png", [1_080, 540]));
+        let piece = FilePiece { path: String::new(), written: 0, size: 3, at: 0, piece: "AAAA".into() };
+        assert!(small.hear(&got(&small, Ok(Got::File(piece)))));
+        assert!(small.ask().is_some() && small.hear(&got(&small, no(NoCode::Missing))));
+        assert!(small.ask().is_some() && small.hear(&got(&small, no(NoCode::Invalid))));
+        let Some(Up::Get { get: Get::Changes(AskChanges::Small { path, .. }), .. }) = small.ask() else {
+            panic!("it is not asked another way")
+        };
+        assert_eq!(path, "d.png");
+        assert!(small.hear(&got(&small, no(NoCode::Failed))) && small.ask().is_none());
+        let all = small.take();
+        let says: Vec<_> = all.iter().map(|it| it["says"].as_str().unwrap_or("")).collect();
+        assert_eq!(says, ["", "", "This picture is not there", "This cannot be shown as a picture"]);
+        assert_eq!((&all[1]["picture"], &all[1]["room"]), (&json!("AAAA"), &json!([1_080, 540])));
+        assert!(all[0]["room"].is_null());
     }
 }

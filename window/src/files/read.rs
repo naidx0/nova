@@ -204,16 +204,20 @@ impl Seen {
     /// `large`: no side has more dots than this.
     pub fn read(path: &Path, large: u32) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|why| gone(&why))?;
-        let end = path.extension().and_then(|it| it.to_str()).unwrap_or("").to_lowercase();
+        Self::of(&bytes, &path.extension().and_then(|it| it.to_str()).unwrap_or("").to_lowercase(), large)
+    }
+
+    /// `end`: of its name, for what does not say in its first bytes what it is.
+    pub fn of(bytes: &[u8], end: &str, large: u32) -> Result<Self, String> {
         let no = "This picture cannot be read.";
         if end == "svg" {
-            let svg = Svg::parse(&bytes, None).map_err(|_| no)?;
+            let svg = Svg::parse(bytes, None).map_err(|_| no)?;
             let on_light = Backdrop::measured(&svg) == Some(Backdrop::Light);
             return Ok(Self { size: svg.size(), is: Drawn::Lines(svg), on_light, says: None, tiny: Tiny::No });
         }
-        let format = Format::sniff(&bytes).or_else(|| Format::from_extension(&end)).ok_or(no)?;
+        let format = Format::sniff(bytes).or_else(|| Format::from_extension(end)).ok_or(no)?;
         let most = Limits { side: 32_768, pixels: 200_000_000 };
-        let dots = stencil_image::decode(format, &bytes, most).map_err(|_| no)?;
+        let dots = stencil_image::decode(format, bytes, most).map_err(|_| no)?;
         // One that lets nothing through is already as the card wants it. Working it over took 10 of 26 ms for 12 million points.
         let mut dots = if dots.pixels.iter().all(|it| it.0[3] == u8::MAX) {
             PremulBitmap {

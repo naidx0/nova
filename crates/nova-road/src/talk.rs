@@ -264,10 +264,35 @@ pub fn read(text: &str, live: bool) -> Vec<String> {
     let (text, _) = nova_model::marks::out(text);
     let text = words::drives(&text);
     if !live {
-        return parts(&text);
+        return parts(&text, true);
     }
     let (from, last) = words::on_its_way(&text);
-    [parts(&text[..from]), parts(&last)].concat()
+    // The last line of a fence that is still open may be half of one.
+    let open = text[from..].lines().filter(|it| it.trim_start().starts_with("```")).count() % 2 == 1;
+    [parts(&text[..from], true), parts(&last, !open || text.ends_with('\n'))].concat()
+}
+
+/// The pictures of an answer, `compare` and `pictures`, each with its place. The page asks for them when they are in sight,
+/// and a press shows one large.
+fn shots(two: bool, text: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim).filter(|it| !it.is_empty()).peekable();
+    let title = lines.next_if(|it| it.starts_with("title "));
+    let all = lines.map(words::shot).collect::<Option<Vec<_>>>()?;
+    if all.is_empty() || two && all.len() != 2 {
+        return None;
+    }
+    let title = title.map_or(String::new(), |it| format!("<p>{}</p>", sign(it[6..].trim())));
+    let one = |(at, (file, says)): (usize, (&str, &str))| {
+        let says = if two && says.is_empty() { ["Before", "After"][at] } else { says };
+        let name = sign(if says.is_empty() { file } else { says });
+        let under = if says.is_empty() { String::new() } else { format!("<small>{}</small>", sign(says)) };
+        let file = sign(file);
+        format!(
+            "<span class=\"shot\" role=\"button\" aria-label=\"Open {name}\" data-file=\"{file}\"><i></i>{under}</span>"
+        )
+    };
+    let all: String = all.into_iter().enumerate().map(one).collect();
+    Some(format!("{title}<div class=\"shots{}\">{all}</div>\n", if two { " both" } else { "" }))
 }
 
 fn sign(text: &str) -> String {
@@ -297,14 +322,36 @@ fn cites(all: &[Event]) -> bool {
     on_the_net(dest_url) && sources::number(&words.collect::<String>()).is_some()
 }
 
-fn parts(text: &str) -> Vec<String> {
+/// `whole`: nothing more of its last line comes.
+fn parts(text: &str, whole: bool) -> Vec<String> {
     let raw = |words: String| Event::InlineHtml(CowStr::from(words));
-    let (mut ends, mut diff) = (vec![], false);
+    let (mut ends, mut diff, mut drawn) = (vec![], false, None::<(bool, String)>);
     let events: Vec<_> =
         Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS)
             .collect();
     let small: Vec<_> = (0..events.len()).map(|at| cites(&events[at..])).collect();
-    let events = events.into_iter().zip(small).flat_map(|(event, small)| match event {
+    let last = events.iter().rposition(|it| matches!(it, Event::End(TagEnd::CodeBlock)));
+    let events = events.into_iter().zip(small).enumerate().flat_map(|(at, (event, small))| match event {
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(what))) if matches!(&*what, "compare" | "pictures") => {
+            drawn = Some((&*what == "compare", String::new()));
+            vec![]
+        }
+        Event::Text(words) if let Some((_, all)) = &mut drawn => {
+            all.push_str(&words);
+            vec![]
+        }
+        Event::End(TagEnd::CodeBlock) if let Some((two, all)) = drawn.take() => {
+            if whole || last != Some(at) {
+                return match shots(two, &all) {
+                    Some(it) => vec![raw(it)],
+                    // One with a mistake in it stands there as its words.
+                    None => vec![Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)), Event::Text(all.into()), event],
+                };
+            }
+            let all = all.trim_end();
+            let there = &all[..all.rfind('\n').unwrap_or(0)];
+            vec![raw(shots(two, there).unwrap_or_else(|| "<div class=\"shots\"></div>\n".into()))]
+        }
         // Nobody writes into the page itself.
         Event::Html(words) | Event::InlineHtml(words) => vec![Event::Text(words)],
         // What an agent writes on a line of its own stands on one, as in a terminal.
