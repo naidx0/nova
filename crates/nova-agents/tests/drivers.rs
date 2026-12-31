@@ -647,11 +647,33 @@ async fn a_claude_code_that_asks_nobody_by_itself_still_says_what_is_used_now() 
         );
         assert!(!claude.plan_after(), "once for what was used since");
     }
-    // Whoever manages the computer can forbid it all the same, or its maker does not answer. What was said before stays then,
-    // with why there is nothing newer.
+    // Its maker does not answer. What was said before stays then, with why there is nothing newer.
     fs::write(home.join("no-answer"), "").unwrap();
     let no = "Claude Code did not say how much is used.".to_owned();
     assert_eq!(claude.plan().await, Some(Used { no, ..Used::default() }));
+}
+
+/// Whoever manages a computer sets it for everybody there, and that goes before what Nova hands the program with its question.
+/// So it still says what it heard once, and Nova says that it does not know.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_code_that_a_company_keeps_quiet_has_no_old_numbers() {
+    let settings = |word: &str| format!(r#"{{"env": {{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "{word}"}}}}"#);
+    let (folder, home) = (Folder::new(), Folder::new());
+    let claude = agent("claude", FAKES[0].1).at(&home.0).unwrap();
+    nova_agents::process::lives_in(folder.0.clone());
+    let more = folder.0.join("managed/managed-settings.d");
+    fs::create_dir_all(&more).unwrap();
+    fs::write(folder.0.join("managed/managed-settings.json"), settings("1")).unwrap();
+    fs::write(home.0.join("managed.json"), settings("1")).unwrap();
+    let no = "Claude Code did not say how much is used.".to_owned();
+    assert_eq!(claude.plan().await, Some(Used { no, ..Used::default() }));
+    // Of several files the later one counts, by its name. What is no such file says nothing.
+    fs::write(more.join("10-all.json"), settings("1")).unwrap();
+    fs::write(more.join("20-us.json"), settings("")).unwrap();
+    fs::write(more.join("30-notes.txt"), settings("1")).unwrap();
+    fs::write(home.0.join("managed.json"), settings("")).unwrap();
+    let said = claude.plan().await.unwrap();
+    assert_eq!(said.spans.iter().map(|it| it.percent).collect::<Vec<_>>(), [34, 61, 80]);
 }
 
 /// OMP spends the plans of others, and each of them stood there as if it was one more.

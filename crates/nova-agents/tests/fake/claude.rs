@@ -45,18 +45,17 @@ struct Claude {
 
 /// With this word it asks nobody by itself, not even what is used of the plan, and says what it heard last. What `--settings`
 /// says counts more than the person's own file, and that more than what is around it. "0" is a yes too, and nothing is a no.
-/// So did 2.1.358.
+/// So did 2.1.358. What whoever manages the computer says goes before all of them. Here a file of their own stands for that.
 fn quiet() -> bool {
     const WORD: &str = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
     let says = |it: String| Some(serde_json::from_str::<Value>(&it).ok()?["env"][WORD].as_str()?.to_owned());
     let told = env::args().skip_while(|it| it != "--settings").nth(1).and_then(says);
-    let own =
-        || env::var_os("CLAUDE_CONFIG_DIR").and_then(|it| std::fs::read_to_string(beside(it)).ok()).and_then(says);
-    told.or_else(own).or_else(|| env::var(WORD).ok()).is_some_and(|it| !it.is_empty())
-}
-
-fn beside(home: std::ffi::OsString) -> std::path::PathBuf {
-    std::path::PathBuf::from(home).join("settings.json")
+    let own = |name: &str| {
+        let home = std::path::PathBuf::from(env::var_os("CLAUDE_CONFIG_DIR")?);
+        std::fs::read_to_string(home.join(name)).ok().and_then(says)
+    };
+    let managed = own("managed.json");
+    managed.or(told).or_else(|| own("settings.json")).or_else(|| env::var(WORD).ok()).is_some_and(|it| !it.is_empty())
 }
 
 /// What it was told about time, for a test that asks.
