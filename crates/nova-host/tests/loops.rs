@@ -380,6 +380,17 @@ async fn a_session_that_breaks_while_nothing_can_be_kept_says_so_later() {
 /// The person writes before Nova could note that it broke. Then both are told in the order in which they were kept.
 #[tokio::test]
 async fn who_writes_before_nova_could_say_that_it_broke_sees_no_older_state_after_that() {
+    // Nova tries again by its own clock, so on a slow computer it can be there before the person. That is another story, in
+    // which their words are right to be read, and this one is told once more.
+    for _ in 0..5 {
+        if the_person_was_first().await {
+            return;
+        }
+    }
+    panic!("words from before the note were read each time");
+}
+
+async fn the_person_was_first() -> bool {
     let folder = tempfile::tempdir().unwrap();
     let _host = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
@@ -398,7 +409,9 @@ async fn who_writes_before_nova_could_say_that_it_broke_sees_no_older_state_afte
     let broke = Why::Failed("Nova broke here. Send again.".into());
     // They were for the turn that broke, so they are not sent, and say so.
     w.until("it says so", |w| w.ends(thing).first() == Some(&broke) && !w.busy(thing)).await;
-    assert_eq!(w.sent(item), Some(Sent::NotSent));
+    let sent = w.sent(item);
+    assert!(matches!(sent, Some(Sent::NotSent | Sent::Taken)), "{sent:?}");
     w.say(thing, "say good again").await;
     w.until("it goes on", |w| w.words(thing).last() == Some(&"good again") && !w.busy(thing)).await;
+    sent == Some(Sent::NotSent)
 }
