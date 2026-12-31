@@ -484,3 +484,41 @@ fn a_mail_server_that_says_nothing_by_itself_is_left_alone() {
     assert_eq!(it.unread().len(), 2, "it answers as before, and nothing stands before the answer");
     assert!(!post.heard().contains(&"IDLE".to_owned()), "{:?}", post.heard());
 }
+
+const PLANS: &str = "From: Ada <ada@example.com>\nReply-To: Office <office@example.com>\nTo: me@example.com, Bo <bo@example.com>\n\
+Cc: Cy <cy@example.com>\nSubject: The plans\nMessage-ID: <plans@example.com>\nReferences: <first@example.com>\n\
+Date: Wed, 30 Dec 2026 10:00:00 +0000\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"x\"\n\n\
+--x\nContent-Type: multipart/related; boundary=\"y\"\n\n--y\nContent-Type: text/plain; charset=utf-8\n\nHere they are.\n\
+--y\nContent-Type: image/png; name=\"logo.png\"\nContent-ID: <logo@example.com>\nContent-Disposition: inline; filename=\"logo.png\"\n\
+Content-Transfer-Encoding: base64\n\niVBORw==\n--y--\n\
+--x\nContent-Type: application/pdf\nContent-Disposition: attachment;\n filename*=UTF-8''Gr%C3%B6%C3%9Fe.pdf\n\
+Content-Transfer-Encoding: base64\n\nJVBERi0xLjQK\n--x--\n";
+
+/// #743, 80. What came with a letter could only be seen in the mailbox itself.
+#[test]
+fn a_letter_says_what_is_attached_and_gives_a_file_when_it_is_asked() {
+    for gmail in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let post = PostOffice::open("abcd", &[BANK]).unwrap();
+        post.archives(&PLANS.replace("%C3%9Fe.pdf", "%C3%9Fe%E2%80%AE.pdf"));
+        if gmail {
+            post.marks(1, false, "");
+        }
+        let mut it = Program::start(&post, "abcd");
+        let named = it.ask("tools/list", json!({})).to_string();
+        assert!(!named.contains("name_files") && !named.contains("take_file"), "no agent finds it: {named}");
+        let files = brought(&mut it, "name_files", json!({"ids": ["none@example.com", "plans@example.com"]}));
+        // The picture stands in the text and is no file. What turns a name around for the eye is not in it.
+        assert_eq!(files, json!([{"name": "Größe.pdf", "bytes": 9, "part": "2"}]));
+        let (to, other) = (folder.path().join("it.pdf"), folder.path().join("other"));
+        let given = json!({"ids": ["plans@example.com"], "part": "2", "to": to});
+        assert_eq!(brought(&mut it, "take_file", given.clone()), json!(9));
+        assert_eq!(std::fs::read(&to).unwrap(), b"%PDF-1.4\n");
+        // Nothing is written over, and no part but a file is given.
+        assert!(!it.call("take_file", given).0);
+        assert!(!it.call("take_file", json!({"ids": ["plans@example.com"], "part": "1.1", "to": other})).0);
+        assert!(!other.exists() && !it.call("name_files", json!({"ids": ["none@example.com"]})).0);
+        assert_eq!(brought(&mut it, "name_files", json!({"ids": ["7-1"]})), json!([]));
+        assert_eq!(post.changes(), [""; 0]);
+    }
+}

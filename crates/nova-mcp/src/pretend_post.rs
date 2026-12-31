@@ -297,6 +297,49 @@ impl Post {
     }
 }
 
+/// What a mail server says of the parts of a letter.
+fn structure(part: &mail_parser::MessagePart<'_>) -> String {
+    let quoted = |it: &str| format!("\"{}\"", it.replace('\\', "\\\\").replace('"', "\\\""));
+    let (kind, sub) = part.content_type().map_or(("text".into(), "plain".into()), |it| {
+        (it.ctype().to_owned(), it.subtype().unwrap_or_default().to_owned())
+    });
+    if part.is_multipart() {
+        let all: String = part.children().map(|it| structure(&it)).collect();
+        return format!("({all} {} NIL NIL NIL)", quoted(&sub));
+    }
+    let id = part.content_id().map_or("NIL".into(), |it| quoted(&format!("<{it}>")));
+    let how = quoted(part.content_transfer_encoding().unwrap_or("7BIT"));
+    let size = part.raw_body().len();
+    let place = part.content_disposition().map_or("NIL".into(), |it| {
+        let name = part.attachment_name().map_or("NIL".into(), |it| format!("(\"FILENAME\" {})", quoted(it)));
+        format!("({} {name})", quoted(it.ctype()))
+    });
+    let more = if kind == "text" { " 1" } else { "" };
+    format!("({} {} NIL {id} NIL {how} {size}{more} NIL {place} NIL)", quoted(&kind), quoted(&sub))
+}
+
+/// These bytes of a letter, as `BODY[...]` names them.
+fn section(letter: &str, what: &str) -> Vec<u8> {
+    let Some(read) = mail_parser::MessageParser::default().parse(letter.as_bytes()) else { return vec![] };
+    let root = read.root_part();
+    let (path, head) = match what {
+        "" => return letter.into(),
+        "HEADER" => return root.raw_headers().into(),
+        what => what.strip_suffix(".MIME").map_or((what, false), |it| (it, true)),
+    };
+    let mut at = root;
+    for n in path.split('.') {
+        if !at.is_multipart() {
+            continue;
+        }
+        let Some(next) = n.parse::<usize>().ok().and_then(|n| at.children().nth(n.checked_sub(1)?)) else {
+            return vec![];
+        };
+        at = next;
+    }
+    if head { at.raw_headers().into() } else { at.raw_body().into() }
+}
+
 fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
     let mut lines = BufReader::new(wire.try_clone()?);
     write!(wire, "* OK Pretend\r\n")?;
@@ -480,6 +523,36 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
                 let head: String = head.map(|it| format!("{it}\r\n")).chain(["\r\n".into()]).collect();
                 let what = "BODY[HEADER.FIELDS (MESSAGE-ID REFERENCES IN-REPLY-TO)]";
                 write!(wire, "* {number} FETCH (UID {number} {what} {{{}}}\r\n{head})\r\n", head.len())?;
+            }
+            write!(wire, "{tag} OK fetched\r\n")?;
+        } else if let Some(number) =
+            what.strip_prefix("UID FETCH ").and_then(|it| it.strip_suffix(" (UID BODYSTRUCTURE)"))
+        {
+            let letter = lock(post).folder(&folder).get(number.parse::<usize>().unwrap_or(0).wrapping_sub(1)).cloned();
+            let read = letter.as_ref().and_then(|it| mail_parser::MessageParser::default().parse(it.as_bytes()));
+            if let Some(it) = read {
+                write!(wire, "* {number} FETCH (UID {number} BODYSTRUCTURE {})\r\n", structure(&it.root_part()))?;
+            }
+            write!(wire, "{tag} OK fetched\r\n")?;
+        } else if let Some((number, section, from, many)) = what.strip_prefix("UID FETCH ").and_then(|it| {
+            let (number, rest) = it.split_once(" (UID BODY.PEEK[")?;
+            let (section, rest) = rest.strip_suffix(')')?.split_once(']')?;
+            let part = rest.strip_prefix('<').and_then(|it| it.strip_suffix('>')?.split_once('.'));
+            // All of several letters from their beginning goes as below.
+            if section.is_empty() && part.is_none_or(|it| it.0 == "0" && it.1 != "2097152") {
+                return None;
+            }
+            let (from, many) =
+                part.map_or((0, usize::MAX), |it| (it.0.parse().unwrap_or(0), it.1.parse().unwrap_or(0)));
+            Some((number, section, from, many))
+        }) {
+            let letter = lock(post).folder(&folder).get(number.parse::<usize>().unwrap_or(0).wrapping_sub(1)).cloned();
+            if let Some(it) = letter {
+                let all = self::section(&it, section);
+                let piece = &all[from.min(all.len())..from.saturating_add(many).min(all.len())];
+                write!(wire, "* {number} FETCH (UID {number} BODY[{section}] {{{}}}\r\n", piece.len())?;
+                wire.write_all(piece)?;
+                write!(wire, ")\r\n")?;
             }
             write!(wire, "{tag} OK fetched\r\n")?;
         } else if let Some(rest) = what.strip_prefix("UID FETCH ") {
