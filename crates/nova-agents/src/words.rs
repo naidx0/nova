@@ -479,8 +479,8 @@ pub(crate) fn search(matches: &Value, files: &Value) -> Option<String> {
 }
 
 /// What came of a command. A number of tests in what it printed is its own only when it ran some: `tail` of an old log prints it too.
-pub(crate) fn ran(_command: &str, output: &str, exit: Option<i64>) -> String {
-    match (tests(output), exit) {
+pub(crate) fn ran(command: &str, output: &str, exit: Option<i64>) -> String {
+    match (tests(output).filter(|_| nova_model::runs_tests(command)), exit) {
         (Some(tests), _) => tests,
         (None, Some(exit)) if exit != 0 => format!("exit {exit}"),
         _ => lines(output),
