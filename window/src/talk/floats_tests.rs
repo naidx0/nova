@@ -760,7 +760,9 @@ fn an_earlier_page_leaves_novas_words_visible_to_the_box() {
         let row = s.one(".messenger .talk-rows");
         s.window.ui.set_style(row, "background: white");
         s.run(300.0);
-        let light = grounds(&mut s, ".messenger .talk-row", &[(x + 56.0, y - 4.0), (x + 56.0, sy)]);
+        // On its page it goes out over the last 20, as it does with nothing there.
+        let last = if beside { y - 22.0 } else { y - 4.0 };
+        let light = grounds(&mut s, ".messenger .talk-row", &[(x + 56.0, last), (x + 56.0, sy)]);
         assert!(light.iter().all(|px| px.0[0] > 140), "beside {beside}: {light:?}");
         s.window.ui.set_style(row, "");
         s.run(200.0);
