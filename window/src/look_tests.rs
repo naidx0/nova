@@ -14,8 +14,9 @@ use std::process::{Command, Stdio};
 use nova_brain::{Brain, Came};
 use nova_desk::{HERE, Lines, Strip, View};
 use nova_model::{
-    Body, Decided, Decision, DecisionId, Down, Ended, Host, HostId, Item, ItemId, Job, JobId, JobKind, JobState, Kind, Mark,
-    Memory, MemoryId, Ms, PROTOCOL, Port, Row, Said, Sent, StartId, Thing, ThingId, Who, Work, Workspace, WorkspaceId,
+    Body, Decided, Decision, DecisionId, Down, Ended, Host, HostId, Item, ItemId, Job, JobId, JobKind, JobState, Kind,
+    Mark, Memory, MemoryId, Ms, PROTOCOL, Port, Row, Said, Sent, StartId, Thing, ThingId, Who, Work, Workspace,
+    WorkspaceId,
 };
 use nova_pages::{Form, News};
 use serde_json::{Value, json};
@@ -458,14 +459,18 @@ fn the_list_of_models_with_two_missing() {
         }
         agents(data, &all);
     };
-    each("02-missing", move || models_of(missing), |it| {
-        assert!(it.press(&[".pane.on .model"]));
-        it.shot("1-opens");
-        // Before there was no such line, and what is missing stood at the end.
-        it.to(&[".models-add", ".models-part:last-child"]);
-        it.press(&[".models-add"]);
-        it.shot("2-end");
-    });
+    each(
+        "02-missing",
+        move || models_of(missing),
+        |it| {
+            assert!(it.press(&[".pane.on .model"]));
+            it.shot("1-opens");
+            // Before there was no such line, and what is missing stood at the end.
+            it.to(&[".models-add", ".models-part:last-child"]);
+            it.press(&[".models-add"]);
+            it.shot("2-end");
+        },
+    );
 }
 
 /// 4: with which model a new session begins, where one takes it and in the settings.
@@ -1566,7 +1571,8 @@ fn sorting(look: &str) {
         let mut s = starts(|_| ());
         let given = remembers(&mut s);
         counted(&mut s, &given);
-        let mut film = Film::of(&format!("11-memory-film-{look}-{}", size.0), s, look, (size.0 as u16, size.1 as u16), 1);
+        let mut film =
+            Film::of(&format!("11-memory-film-{look}-{}", size.0), s, look, (size.0 as u16, size.1 as u16), 1);
         // The first that may be moved, and past its neighbours.
         let (from, to) = (2, if size.0 > 1000.0 { 4 } else { 3 });
         // In a narrow window they stand further down.

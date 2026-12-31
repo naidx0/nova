@@ -474,10 +474,8 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     };
     // How many run at once no row says, and "Could not stop it" is about the command that this line names.
     // Nor that it waits, for those who help or until its plan opens.
-    let own = runs.len() > 1
-        || one.is_some_and(|it| it.3)
-        || plan.is_some()
-        || !nova.desk.waits_for_help(thing).is_empty();
+    let own =
+        runs.len() > 1 || one.is_some_and(|it| it.3) || plan.is_some() || !nova.desk.waits_for_help(thing).is_empty();
     // What one sees in the talk is not said a second time under it: there stands what all of it is for, and how long that takes.
     let now = now.map(|(since, says)| {
         let quiet = [words::WRITES, words::WAITS, words::LOOKS, words::STOPS_NEXT].contains(&&*says)

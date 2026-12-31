@@ -840,7 +840,8 @@ impl Area for Talk {
             }
             (self.pressed, self.at_once, self.softly) = (Some(line), nova.clock, nova.clock + SOON);
             // A key opens without movement, but a card is answered by key as by hand.
-            let still = crate::pace::at_once(doc) || doc.has_class(doc.root(), "by-key") && !did.is_some_and(|it| it.leaves);
+            let still =
+                crate::pace::at_once(doc) || doc.has_class(doc.root(), "by-key") && !did.is_some_and(|it| it.leaves);
             self.lines = if still { vec![] } else { self.lines(doc) };
             self.after = (self.lines.last().map_or(0.0, |it| it.2 + it.3), vec![]);
             // Where one sees them, also on their way: a row that changes gets another node.

@@ -1007,7 +1007,8 @@ impl Nova {
         let note = self.note.as_ref().map(|(_, until)| *until);
         let write = drafts::turn(self);
         let stands = crate::press::turn(self);
-        let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, calls, held, letters];
+        let all =
+            [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, calls, held, letters];
         self.flow.wakes(crate::start::LATER).into_iter().chain(all.into_iter().flatten()).reduce(f64::min)
     }
 

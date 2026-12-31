@@ -294,7 +294,11 @@ fn words_to_a_letter_that_is_answered_elsewhere_stay_where_they_are() {
         stands(&mut s, !side);
         s.run(600.0);
         let there = (places(&s), s.typed(".small #centre-words"), s.says(".small .need-over"));
-        assert_eq!(there, (at(side), "Tuesday is good".into(), ELSEWHERE.into()), "while one writes nothing jumps over");
+        assert_eq!(
+            there,
+            (at(side), "Tuesday is good".into(), ELSEWHERE.into()),
+            "while one writes nothing jumps over"
+        );
         plain(&mut s, Key::Escape);
         s.run(300.0);
         assert!(s.all("#centre-words").is_empty(), "side {side}: it is over");
@@ -1312,14 +1316,12 @@ fn pictures_of_the_inbox_beside_a_session() {
 fn own_words_to_a_question_that_is_answered_elsewhere_stay_where_they_are() {
     for (side, more) in [(false, false), (true, false), (false, true)] {
         let (mut s, one, other) = asked(if more { "free Left, Right\nfree Up, Down" } else { "free Left, Right" });
+        stands(&mut s, false);
         asks(&mut s);
         begins(&mut s, one);
-        if side {
-            s.press("#inbox-place");
-            s.run(600.0);
-        }
+        stands(&mut s, side);
         s.run(300.0);
-        let stands = s.rect(s.one(".small #own-words"));
+        let was = s.rect(s.one(".small #own-words"));
         let ask = s.window.nova.desk.questions(one)[0].id;
         s.window.nova.act(|d| d.answer(one, ask, nova_model::Answer::Picked(vec![0])));
         s.until("the agent heard it", |s| s.window.nova.desk.questions(one).iter().all(|it| it.id != ask));
@@ -1331,20 +1333,28 @@ fn own_words_to_a_question_that_is_answered_elsewhere_stay_where_they_are() {
         let talk = format!("[id=\"{}\"]", box_id(other));
         assert_eq!(s.typed(&talk), "", "side {side}");
         assert_eq!(s.typed(".small #own-words"), "Neither one of them", "side {side}");
-        assert_eq!(s.rect(s.one(".small #own-words"))[0], stands[0]);
+        assert_eq!(s.rect(s.one(".small #own-words"))[0], was[0]);
         assert_eq!(s.says(".small .need-over"), ELSEWHERE);
         assert!(s.all(".small .need-acts").is_empty(), "no button that does nothing");
         s.shot(&format!("question-answered-elsewhere-{side}-{more}"));
         plain(&mut s, Key::Enter);
         assert_eq!((&*s.typed(".small #own-words"), &*s.typed(&talk)), ("Neither one of them", ""));
-        s.press("#inbox-place");
+        stands(&mut s, !side);
         s.run(600.0);
-        assert_eq!((s.typed(".small #own-words"), s.says(".small .need-over")), ("Neither one of them".into(), ELSEWHERE.into()));
+        assert_eq!(
+            (s.typed(".small #own-words"), s.says(".small .need-over")),
+            ("Neither one of them".into(), ELSEWHERE.into())
+        );
         plain(&mut s, Key::Escape);
         s.run(300.0);
         // It is over, and a field that stands there now is that of its next question.
-        let fields: Vec<_> = s.all(".small #own-words").iter().map(|at| s.window.ui.input_value(*at).to_owned()).collect();
-        assert_eq!((fields, s.all(".small .need-over").len()), (vec![String::new(); usize::from(more)], 0), "side {side}");
+        let fields: Vec<_> =
+            s.all(".small #own-words").iter().map(|at| s.window.ui.input_value(*at).to_owned()).collect();
+        assert_eq!(
+            (fields, s.all(".small .need-over").len()),
+            (vec![String::new(); usize::from(more)], 0),
+            "side {side}"
+        );
         assert!(has_keys(&s, ".small"), "side {side}: the keys are for the lines, and not for the box");
     }
 }
