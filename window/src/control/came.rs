@@ -62,7 +62,13 @@ pub fn talks<'a>(d: &'a Desk, page: &Page) -> Vec<(usize, &'a One)> {
         };
         plain && open != Some(At::Talk(it.id)) && it.card.as_ref().is_some_and(shows)
     };
-    let all = d.came().talks().enumerate().filter(move |it| !works && !asks(it.1));
+    // Its computer names only cards that are open. One that is not was answered here just now, and the list does not know yet.
+    let over = move |it: &One| {
+        open != Some(At::Talk(it.id))
+            && matches!(it.stand, Stand::New | Stand::Seen)
+            && it.card.and_then(|id| d.decision(id)).is_some_and(|it| it.state != Decided::Open)
+    };
+    let all = d.came().talks().enumerate().filter(move |it| !works && !asks(it.1) && !over(it.1));
     all.filter(|it| page.only != Some(Only::Waits) || d.is_waiting(it.1)).collect()
 }
 

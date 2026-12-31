@@ -973,13 +973,23 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     </div>)
 }
 
+/// A letter whose answer is ready stands there as a question, and is the same line under the pointer.
+fn key_of(d: &Desk, lines: &Lines, slot: &Slot) -> u64 {
+    let card =
+        if let Slot::Talk { n, deep: false, .. } = slot { d.came().nth(*n).and_then(|it| it.card) } else { None };
+    let asks = card.map(|id| Asked::Need(Need::Decision(id)));
+    let asks = asks.filter(|at| !lines.places.contains_key(&Is::Asks(*at)));
+    asks.map_or_else(|| slot.key(), |at| Slot::Asks(at).key())
+}
+
 fn list(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let list = ui!(retain doc, host => <div class="mail-lines"></div>);
     let lines = lines(&nova.desk, page);
     if page.drawn.borrow().as_ref().is_none_or(|(at, had)| *at != list || !Rc::ptr_eq(had, &lines)) {
         let slots = &lines.all;
         WALKED.set(WALKED.get() + slots.len() as u64);
-        doc.sync_items(list, ItemSelection::Widget, once(slots.iter().map(|it| (it.key(), 0))), |i, _| slots[i].high());
+        let keys = slots.iter().map(|it| (key_of(&nova.desk, &lines, it), 0));
+        doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| slots[i].high());
         doc.set_item_overscan(list, 4);
         if let Some((_, had)) = page.drawn.borrow().as_ref().filter(|it| it.0 == list) {
             let mut late = page.late.borrow_mut();
@@ -1162,7 +1172,8 @@ fn sign(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, talk: Option<&One>)
 
 /// What stands on a line comes where one was about to press the line itself, so in the first blink a press is for that.
 fn too_early(nova: &mut Nova, is: Is) -> bool {
-    let early = nova.clock - nova.see::<Over>().0 < BLINK;
+    // It is about what was there as the press began. The line may have come elsewhere since, and another one under it.
+    let early = (0.0..BLINK).contains(&(nova.down - nova.see::<Over>().0));
     if early {
         if let Is::Same(key) = is { unfolds(nova, key) } else { shows_beside(nova, is) }
     }

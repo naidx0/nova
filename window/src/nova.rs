@@ -94,6 +94,8 @@ pub struct Nova {
     pub clock: f64,
     /// When the pointer last went down or up.
     pub pressed: f64,
+    /// When it last went down.
+    pub down: f64,
     /// The second of two quick presses is a 2. The first may have done what one wanted, and another button is there now.
     pub presses: u32,
     pub data: PathBuf,
@@ -267,6 +269,7 @@ impl Nova {
             undrawn: false,
             clock: 0.0,
             pressed: f64::NEG_INFINITY,
+            down: f64::NEG_INFINITY,
             presses: 1,
             data,
             pretend: false,

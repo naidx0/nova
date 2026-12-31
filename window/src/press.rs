@@ -308,7 +308,7 @@ pub fn listen(doc: &mut Document) {
         doc.set_state(root, Aimed(aim));
         let presses = ev.clicks;
         soon(doc, move |n| {
-            (n.pressed, n.presses) = (n.clock, presses);
+            (n.pressed, n.down, n.presses) = (n.clock, n.clock, presses);
             n.act(nova_desk::Desk::somebody_is_here);
         });
     });
