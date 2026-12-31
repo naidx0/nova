@@ -1703,7 +1703,9 @@ impl Desk {
             if (is_silent || stale)
                 && let Some(before) = host.agents.iter().find(|old| old.name == it.name && !old.silent())
             {
-                *it = before.clone();
+                // The check asked nothing about its other accounts.
+                let accounts = it.accounts.take().filter(|_| !is_silent).or_else(|| before.accounts.clone());
+                *it = AgentInfo { accounts, ..before.clone() };
             }
         }
         host.silent = (silent, if silent == host.silent.0 { host.silent.1.saturating_add(1) } else { 0 });
