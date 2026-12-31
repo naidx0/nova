@@ -33,6 +33,7 @@
 .told-copy.copied > :last-child { display: block; }
 /* The files stand right under the words, and it under them. One points at any of it. */
 .row-told:hover .told, .row-answer:hover + .row-told .told, .row-answer:hover + .row-fold + .row-told .told, .row-made:hover + .row-told .told, .row-answer:hover + .row-made + .row-told .told, .row-answer:hover + .row-saw + .row-told .told, .row-saw:hover + .row-told .told { --points: 1; pointer-events: auto; opacity: 1; transition: opacity var(--goes) var(--lands) var(--rests); }
+:root.by-finger .told { --points: 1; pointer-events: auto; opacity: 1; animation: none; }
 /* What was true then says when that was. The row itself knows that: asked for with :has(), each row that comes has all styled anew. */
 .row-large.row-told .told, .row-large.row-whole:not(.row-told) + .row-told .told { pointer-events: auto; opacity: 1; }
 /* In Nova's talk a bubble takes the room a chart or cards need. */
@@ -127,6 +128,7 @@
 .code-head, .answer .mfig-head { position: absolute; top: 7px; right: 7px; z-index: 1; pointer-events: none; opacity: 0; }
 .answer .mfig-head { display: flex; gap: 6px; right: max(7px, calc(50% - var(--own, 100%) * 0.5 - 116px)); }
 .code:hover .code-head, .code-head:focus-within, .answer .mfig:hover .mfig-head, .answer .mfig-head:focus-within { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+:root.by-finger :is(.code-head, .answer .mfig-head) { opacity: 1; pointer-events: auto; animation: none; }
 .code-head span { display: none; }
 .answer :is(.code-head, .mfig-head) button { height: 28px; padding: 0 10px; border-radius: var(--r-row); background: var(--raised); font: var(--interface); color: var(--words2); }
 .answer .mfig-head button { justify-content: flex-start; gap: 20px; width: 28px; padding: 0 7px; overflow: hidden; }
@@ -598,6 +600,7 @@
 .minute .fresh-asks, .fresh .now-ready { margin-bottom: 22px; font: var(--hello); letter-spacing: -0.015em; text-align: center; }
 .project-more { margin-right: 4px; pointer-events: none; opacity: 0; }
 .folder-row:hover .project-more, .folder-row.on .project-more, .project-more:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+:root.by-finger .project-more { opacity: 1; pointer-events: auto; animation: none; }
 .folders { width: min(476px, calc(100vw - 16px)); padding: 10px; border-radius: var(--r-sheet); }
 /* Opened from the list of sessions: where Find stands, and as wide as it is itself. */
 .folders-high { top: 92px; left: calc(50% - min(238px, 50vw - 16px)); width: min(476px, 100vw - 32px); }
@@ -743,6 +746,7 @@
 /* Beside the square of the box it comes with the pointer or the keyboard on its line. Who listens always hears it. */
 .talk-does .line-stop { pointer-events: none; opacity: 0; }
 .talk-does:is(:hover, :has(:focus-visible)) .line-stop { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+:root.by-finger .talk-does .line-stop { opacity: 1; pointer-events: auto; animation: none; }
 .act.going-end { top: 0; }
 .page-look { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(480px, calc(100vw - 16px)); height: 300px; border-radius: var(--r-row); overflow: hidden; pointer-events: none; animation: appears var(--comes) var(--lands); }
 
@@ -800,6 +804,8 @@
 .helper-end { position: absolute; top: 9px; right: 10px; pointer-events: none; opacity: 0; }
 .helps:hover .helper-end, .helper-end:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .helps:has(.helper-end):hover .helper-time { visibility: hidden; }
+:root.by-finger .helper-end { opacity: 1; pointer-events: auto; animation: none; }
+:root.by-finger .helps:has(.helper-end) .helper-time { visibility: hidden; }
 .helper-stop, .line-stop { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: var(--r-pill); }
 .going-end .ico { width: 14px; height: 14px; }
 /* The square of the round button, 8 where that has 10. */
@@ -861,7 +867,7 @@
 .crew-list .helper-role { color: var(--words3); }
 /* Here it is always seen, so it counts at once. */
 .crew-list .helps .helper-end { top: 1px; right: 8px; opacity: 1; pointer-events: auto; animation: none; }
-.crew-list .helps:has(.helper-end):hover .helper-time { visibility: visible; }
+:root.by-finger .crew-list .helps:has(.helper-end) .helper-time, .crew-list .helps:has(.helper-end):hover .helper-time { visibility: visible; }
 .crew-list .helps .helper-now { margin-right: 0; font: var(--second); line-height: 18px; }
 .crew-list .broke .helper-now { color: var(--words2); }
 .crew-list .helper-acts { height: 28px; padding: 0 0 6px 35px; }
@@ -1243,6 +1249,7 @@ a.named:hover { background: var(--pressed); }
 .model-star { flex: none; display: grid; place-items: center; width: 26px; height: 26px; color: var(--words2); pointer-events: none; opacity: 0; }
 .model-star svg { width: 16px; height: 16px; }
 .model-row:hover .model-star, .model-star.on, .model-star:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+:root.by-finger .model-star { opacity: 1; pointer-events: auto; animation: none; }
 .model-star:hover { color: var(--words); }
 /* Its program cannot be told what the person lets agents do, so it would not answer. */
 .models-rests { flex: none; margin-left: auto; padding-right: 10px; color: var(--words3); }

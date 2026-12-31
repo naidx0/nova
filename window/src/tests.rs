@@ -480,6 +480,40 @@ impl Screen {
         self.frame();
     }
 
+    /// A finger touched the window at its upper edge, where nothing is. From then on the last one here was a finger.
+    pub fn by_finger(&mut self) {
+        let pointer = Pointer { kind: stencil_ui::PointerType::Touch, id: 7, pressure: 0.5, ..Pointer::default() };
+        let (x, y, button, mods) = (self.window.ui.viewport.w / 2.0, 1.0, PointerButton::Primary, Modifiers::default());
+        self.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+        self.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        self.run(300.0);
+    }
+
+    /// Whether one sees it, and a press in its middle goes to it.
+    pub fn can_be_pressed(&mut self, node: NodeId) -> bool {
+        let (x, y) = self.middle(node);
+        let ui = &self.window.ui;
+        let part = |it| ui.node(it).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
+        ui.inclusive_ancestors(node).map(part).product::<f32>() > 0.99
+            && ui.hit_test(x, y).is_some_and(|it| ui.inclusive_ancestors(it).any(|it| it == node))
+    }
+
+    /// At rest none of these is there. With a finger all are, and as soon as the mouse moves none again.
+    pub fn is_there_for_a_finger(&mut self, what: &str) {
+        self.over_nothing();
+        self.run(400.0);
+        let all = self.all(what);
+        assert!(!all.is_empty(), "no {what} in {}", self.text());
+        let there = |s: &mut Self| all.iter().filter(|it| s.can_be_pressed(**it)).count();
+        assert_eq!(there(self), 0, "{what} at rest");
+        self.by_finger();
+        assert_eq!(there(self), all.len(), "{what} with a finger");
+        self.over_nothing();
+        self.run(400.0);
+        assert_eq!(there(self), 0, "{what} when the mouse moved");
+        self.by_finger();
+    }
+
     /// Whatever is there.
     pub fn press_at(&mut self, x: f32, y: f32, button: PointerButton) {
         self.press_at_with(x, y, button, Modifiers::default());
@@ -1417,6 +1451,30 @@ fn what_comes_only_under_the_pointer_is_no_place_to_press_before() {
         }
     }
     assert!(takes.is_empty(), "hidden, and they take a press: {takes:?}");
+    assert!(found > 15, "they were found: {found}");
+}
+
+/// A finger is over nothing, so what shows only under a pointer is there for it always, or a finger that is held gets its menu.
+#[test]
+fn what_comes_only_under_the_pointer_is_there_for_a_finger() {
+    // `finger_tests::who_has_a_menu_has_it_for_a_finger_that_is_held` holds them.
+    const MENU: [&str; 8] = ["can", "over", "now-acts", "mail-box", "mail-acts", "made-keeps", "cross", "waits-grip"];
+    const SIGNS: [&str; 5] = ["arrow", "over-down", "made-beside", "mail-sign", "reach-grip"];
+    let (mut found, mut lacks) = (0, vec![]);
+    for (name, sheet) in files("css") {
+        let all = comes_under_the_pointer(&sheet).into_iter();
+        for it in all.filter(|it| !SIGNS.contains(&it.as_str()) && !MENU.contains(&it.as_str())) {
+            found += 1;
+            let shows = |rule: &str| {
+                let Some((of, does)) = rule.rsplit_once('{') else { return false };
+                of.contains("by-finger") && of.contains(&format!(".{it}")) && does.contains("opacity: 1")
+            };
+            if !sheet.split('}').any(shows) {
+                lacks.push(format!("{name}: .{it}"));
+            }
+        }
+    }
+    assert!(lacks.is_empty(), "no finger gets at them: {lacks:?}");
     assert!(found > 15, "they were found: {found}");
 }
 

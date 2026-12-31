@@ -140,6 +140,7 @@
 /* What ends something comes with the pointer or with the keyboard. */
 :is(.foot-with, .foot-inner) > .icon { pointer-events: none; opacity: 0; }
 :is(.foot-with, .foot-inner):is(:hover, :has(:focus-visible)) > .icon { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+:root.by-finger :is(.foot-with, .foot-inner) > .icon { opacity: 1; pointer-events: auto; animation: none; }
 .foot-run > .foot-by { flex: 0 1 auto; max-width: 40%; color: var(--words3); }
 .foot-clears { margin: 6px 10px 8px; }
 .foot-inner { height: 28px; padding-left: 34px; font: var(--second); color: var(--on-glass); }

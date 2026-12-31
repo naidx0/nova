@@ -56,6 +56,8 @@
 .bundle-forget { position: absolute; right: 6px; top: 6px; pointer-events: none; opacity: 0; }
 .bundle-line:hover .bundle-forget, .bundle-forget:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .bundle-line:is(:hover, :has(.bundle-forget:focus-visible)) { --when-seen: 0; }
+:root.by-finger .bundle-forget { opacity: 1; pointer-events: auto; animation: none; }
+:root.by-finger .bundle-line { --when-seen: 0; }
 .bundle-dot { display: block; width: 10px; height: 10px; border-radius: 5px; background: var(--hue); }
 /* The one that it has now. */
 .bundle-dot.is { outline: 2px solid var(--hue); outline-offset: 2px; }

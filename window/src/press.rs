@@ -342,6 +342,12 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     None
 }
 
+/// A finger is over nothing before it presses. What comes only under a pointer stands there always while the last one was a
+/// finger, where its row has no menu for one that is held: beside each such rule in the sheets is one for this.
+fn by_finger(doc: &mut Document, ev: &Event) {
+    doc.toggle_class(doc.root(), "by-finger", ev.pointer.kind == PointerType::Touch);
+}
+
 /// Everything that is pressed anywhere comes here.
 pub fn listen(doc: &mut Document) {
     let root = doc.root();
@@ -375,6 +381,7 @@ pub fn listen(doc: &mut Document) {
         doc.set_state(root, Pressed { on: now, at: (ev.x, ev.y), stray });
         let aim = aim.filter(|_| !stray);
         doc.toggle_class(root, "by-key", false);
+        by_finger(doc, ev);
         if ev.button == PointerButton::Auxiliary {
             doc.set_state(root, Middle(doc.closest(ev.target, TARGET)));
         }
@@ -388,6 +395,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::PointerMove, |doc, ev| {
         let root = doc.root();
+        by_finger(doc, ev);
         let far = |it: &mut Pressed| (ev.x - it.at.0).hypot(ev.y - it.at.1) > STILL && it.on.take().is_some();
         if doc.state_mut::<Pressed>(root).is_some_and(far) {
             doc.toggle_class(root, "goes-on", false);

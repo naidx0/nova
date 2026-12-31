@@ -151,6 +151,7 @@
 .md:not(.plain-md) .has-page:not(:has(.part-title)) { padding-top: 16px; }
 .inlay-ways { position: absolute; right: 0; bottom: calc(100% + 4px); display: flex; gap: 2px; pointer-events: none; opacity: 0; transition: opacity var(--comes) var(--lands); }
 .has-page:is(:hover, :focus-within) .inlay-ways, :is(.inlay-long, .inlay-lives) > .inlay-ways { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+:root.by-finger .inlay-ways { opacity: 1; pointer-events: auto; animation: none; }
 :is(.still-comes, .inlay-none) > .inlay-ways { display: none; }
 .inlay-long > .inlay-use { mask-image: linear-gradient(to bottom, #000 calc(100% - 64px), transparent); }
 .md:not(.plain-md) .inlay-lacks { margin: 8px 0 0; color: var(--words3); font: var(--second); }

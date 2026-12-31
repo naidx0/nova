@@ -67,6 +67,7 @@ button.pl-goes:hover { background: var(--under); }
 .pl-who { pointer-events: none; opacity: 0; }
 .pl-who[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
 .pl-line:hover .pl-who, .pl-line:focus-within .pl-who { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+:root.by-finger .pl-step:not(.open) .pl-who { position: static; flex: none; margin: -1px 20px -1px 0; opacity: 1; pointer-events: auto; animation: none; }
 /* Of an opened step nothing is covered: it stands under all of it. */
 .pl-step.open { padding-bottom: 32px; }
 .open > .act.pl-who { right: auto; left: 17px; top: auto; bottom: 4px; opacity: 1; pointer-events: auto; }

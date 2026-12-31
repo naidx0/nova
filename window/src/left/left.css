@@ -61,6 +61,8 @@
 .opened .on-air, .session .on-air { position: absolute; left: 4px; top: calc(50% - 10px); }
 .opened.lives .mark { visibility: hidden; }
 .opened:hover .opened-shut, .opened-shut:focus-visible { opacity: 1; pointer-events: auto; }
+:root.by-finger .opened-shut { opacity: 1; pointer-events: auto; animation: none; }
+:root.by-finger .opened-go { padding-right: 34px; }
 
 /* When a session goes the lines under its own slide over that, and nothing is laid out on the way (`slide` in glide.rs). One
    that goes is behind all others for the window, so each says its place, and the one that goes the one it had. */

@@ -8,7 +8,9 @@ use nova_desk::{LineNote, Show, View, words};
 use nova_model::ThingId;
 use nova_model::changes::{Became, DoChanges, FileChange, Holds, Is, Kept, Line, Look, Needs, Next, Part, Pull, Span};
 use stencil_kit::MenuItem;
-use stencil_ui::{Document, Event, ItemSelection, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag, sheet, ui};
+use stencil_ui::{
+    Document, Event, ItemSelection, Key, NodeId, PointerButton, PointerType, ScrollBlock, Sheet, Tag, sheet, ui,
+};
 
 use super::rows::{Row, picked};
 use super::{
@@ -98,6 +100,9 @@ pub struct Page {
 /// Lines are being chosen by their numbers: the part, and the line it began with.
 struct Pulls(Option<(String, u32)>);
 
+/// At the list: the row that a finger touched last, which is over none.
+struct Touched(usize);
+
 impl Page {
     pub fn new(doc: &mut Document, host: NodeId, thing: ThingId, _: &Nova) -> Self {
         let mut to = Places::default();
@@ -144,6 +149,8 @@ impl Page {
         let keys = doc.has_class(self.to.scroll, "keys") && doc.focused() == Some(self.to.scroll);
         let row = if keys {
             super::row_of(pane, pane.at.as_ref()?)?
+        } else if doc.has_class(doc.root(), "by-finger") {
+            doc.state::<Touched>(self.to.list)?.0
         } else if doc.hovered_within(self.to.undo).is_some() {
             self.undo.as_ref().map(|it| it.0.row)?
         } else {
@@ -363,6 +370,10 @@ fn takes(doc: &mut Document, ev: &mut Event, thing: ThingId) {
     }
     let (row, right) = (doc.item_index(list, ev.target), is_right(doc, list, ev.x));
     let Some(row) = row else { return };
+    if ev.pointer.kind == PointerType::Touch {
+        doc.set_state(list, Touched(row));
+        doc.wake_at(doc.now);
+    }
     if number(doc, list, ev.target).is_none() {
         return hand(doc, move |n| {
             let Some(pane) = n.see::<Changes>().panes.get(&thing) else { return };

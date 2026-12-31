@@ -42,6 +42,8 @@ mod engine;
 mod eyes;
 mod files;
 mod find;
+#[cfg(test)]
+mod finger_tests;
 mod first;
 mod float;
 mod flow;

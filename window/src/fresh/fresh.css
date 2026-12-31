@@ -23,6 +23,8 @@
 .run-does { position: absolute; right: 8px; top: 6px; pointer-events: none; opacity: 0; background: var(--raised); }
 .run-line:hover .run-does, .run-does:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .run-line:hover:has(.run-does) .run-goes > button > span:last-child { opacity: 0; }
+:root.by-finger .run-does { opacity: 1; pointer-events: auto; animation: none; }
+:root.by-finger .run-line:has(.run-does) .run-goes > button > span:last-child { opacity: 0; }
 .made-last { max-width: 180px; }
 .made-line:not(.made-whole) { flex-wrap: nowrap; }
 /* The signs of the lists are drawn at the edge of their place, 2 further in than those of the row. */
@@ -47,6 +49,7 @@
 .sites-end:only-child { width: 36px; height: 36px; margin: 0; }
 .sites-more { position: absolute; left: 4px; top: 4px; color: var(--words3); pointer-events: none; opacity: 0; transition: opacity var(--row) var(--lands); }
 .sites-row:hover .sites-more, .sites-more:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+:root.by-finger .sites-more { opacity: 1; pointer-events: auto; animation: none; }
 @container pane (max-width: 480px) { .site-one:nth-child(n + 9) { display: none; } }
 @container pane (max-width: 400px) { .site-one:nth-child(n + 7) { display: none; } }
 /* What one goes on with is quieter than what waits. */
