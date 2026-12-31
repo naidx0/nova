@@ -299,6 +299,30 @@ fn the_keys_go_through_the_panels_open_one_and_put_it_elsewhere() {
     assert_eq!(here(&s), order[3], "the keys go with it");
 }
 
+/// Whoever put one down by hand goes on by key from there.
+#[test]
+fn after_the_hand_the_keys_go_on_from_the_panel_that_was_put_down() {
+    let mut s = Screen::new();
+    four(&mut s);
+    let names = s.each(NAMES);
+    let (from, to) = (middle(&mut s, &names[2]), middle(&mut s, &names[3]));
+    s.carries(from, to);
+    lets_go(&mut s, to);
+    assert_eq!(s.each(NAMES), [0, 1, 3, 2].map(|it| names[it].clone()));
+    let alt = Modifiers { alt: true, ..Modifiers::default() };
+    s.key(Key::Left, alt);
+    s.run(100.0);
+    assert_eq!(s.says(".panel-place.here .panel-name"), names[2]);
+    // One ring, at the one that the keys are at.
+    assert!(s.window.ui.focused().is_none_or(|it| s.window.ui.closest(it, ".panel-place").is_none()));
+    assert_eq!(s.each(NAMES), names);
+    key(&mut s, Key::Down);
+    assert_eq!(s.says(".panel-place.here .panel-name"), names[3]);
+    s.key(Key::Left, alt);
+    s.run(100.0);
+    assert_eq!(s.each(NAMES), [0, 1, 3, 2].map(|it| names[it].clone()));
+}
+
 /// Far down in the list one is opened from its beginning, and back one is where one was.
 #[test]
 fn a_panel_opens_at_its_beginning_and_back_one_is_where_one_was() {
