@@ -5723,7 +5723,7 @@ fn setup_here_previews_a_plugin_folder_before_installing_anything() {
     }
     s.press("#setup-here");
     s.run(300.);
-    s.choose("Plugin folder");
+    s.press("#set-plugin");
     let (dialog, then) = s.window.nova.take_dialogs().pop().expect("a folder picker");
     assert!(matches!(dialog.pick, stencil_window::system::Pick::Directories));
     then(&mut s.window.nova, vec![at.into()]);

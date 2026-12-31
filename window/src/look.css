@@ -214,6 +214,9 @@ button.head:hover, button.head.here { background: var(--raised); }
 .mark .held { color: var(--step); }
 .held .glyph { color: inherit; }
 .mark .rests { color: var(--words3); }
+/* The box behind a sign, see boxed.rs: its colour goes over into a darker one. What is somebody else's has the quiet ground. */
+.boxed { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-strip); font-style: normal; color: #fff; background: linear-gradient(160deg, color-mix(in srgb, var(--of) 94%, #000), color-mix(in srgb, var(--of) 56%, #000)); box-shadow: inset 0 0 0 1px var(--soft); }
+.boxed.theirs { color: var(--words); background: linear-gradient(160deg, var(--pressed), var(--raised)); }
 /* The own picture of a site, see pages::mark. */
 .mark .site-mark { display: block; width: 16px; height: 16px; border-radius: 3px; }
 /* The same small, on the shoulder of what keeps its picture: Nova's face, and the list of the tabs that have no room. */
