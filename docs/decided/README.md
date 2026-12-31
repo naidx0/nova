@@ -3,6 +3,116 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 140. The browser, the Inbox and the agents at work are refined
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> it's getting a lot better though. I'm actually loving this. It just needs to get refined on some of the browser aspects, the actual inbox aspects, and some of the agentic UI/UX stuff.
+
+**So:** These three before anything new.
+
+**Where it stands:** The cloud: one session each uses Nova as the person does and names the ten roughest places.
+
+## 139. Words and steps come as in 0.0.9 and 0.0.10
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> 0.09, 0.010: the text streaming was okay. Right now it's a little bit cluttered. […] It was really good, 0.09, 0.010, about how fast it came out, how the tool calls appreciated. I like these sectioned-off things […] but on delays, when it kind of stops sometimes, it might seem a little bit buggy.
+
+**So:** The sections stay. The page slides as seldom as in 0.0.10, the words are there as fast, and a pause looks like work and not like a fault.
+
+**Where it stands:** Measured: in one turn the page slid 3 times in 0.0.10 and 19 times in 0.0.11. The page with 99, by the cloud. The words are mended on the Mac.
+
+## 138. A picture in an answer shows on every computer and on the phone
+
+**Asked for**, 31 December 2026. An answer with pictures, read on their second computer
+
+> I can't see this preview. The picture is not there on that Windows computer […] when people are on mobile they might want to see it on mobile. […] Just make sure we're actually able to show up properly
+
+**So:** Pictures and before and after stand in the talk wherever one reads it, not only on the computer where the agent works.
+
+**Where it stands:** Built, being read.
+
+## 137. One theme for the program and the website
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> You want to establish some theme, right? Our website establishes a theme of bit, not personal agent but a side AI kind of focus, connecting a unified workspace experience. We need to really brand-theme this well.
+
+**So:** Many things become one place to work. Ribbon, first start, empty pages, website and icon are one family.
+
+**Where it stands:** The cloud: a plan with pictures first, nothing is built before it was seen.
+
+## 136. "General" folds out into its parts
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> We should do better organization around general settings. Should kind of have a dropdown in general and each separate part under it, about computers, visual (which is like appearance, your look, themes, the fly, and stuff). We need to make sure everything is actually ordered correctly.
+
+**So:** At the left under "General": appearance, agents, browser, notifications, computers. Each setting stands where one looks for it.
+
+**Where it stands:** The cloud, with 124.
+
+## 135. The set up stays in sight until all is there, and can always be found
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> It should persist until you pretty much fill out or have populated at least everything so it's easy to see. The setup should always be there, just maybe under Key or something like that.
+
+**So:** It goes by itself only when everything is filled in. In the settings it stands at the left below "Keys", with the ribbon.
+
+**Where it stands:** The cloud, at once.
+
+## 134. The ground round the chat box
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> Under the chat box, below it, the MacBook and the context area shouldn't be solid. It should be kind of faded, like the top part, versus writing the answer. […] Just blur it, just blur it out nicely. […] It should be a very nice clean blur around that area, not some sectioned-off part.
+
+**So:** The line under the box stands on no band: the talk goes out softly there, as at the top. "Writing the answer" has one clean blur without a corner or an end that one sees.
+
+**Where it stands:** The cloud, at once.
+
+## 133. The order: 0.0.12, then a version that is all look and feel, then the phone
+
+**Decided**, 31 December 2026. The queue for 0.0.12
+
+> Let's just get a really good version out, which is 0.0.12, and then we can look at a strong version: awesome UX, awesome UI. From that point we can sort of establish this mobile application afterwards
+
+**So:** The app for the phone waits until after the version of look and feel.
+
+**Where it stands:** 0.0.12 first.
+
+## 132. No question of a session reaches the person
+
+**Decided**, 31 December 2026. The sessions in the cloud
+
+> A lot of them seem to need my input. Answer all their questions. I'm not going to sit here and monitor the 20 sessions you opened up. You can literally take care of them all on your own.
+
+**So:** The two leads answer. What the person decides are pictures, money and what goes out in their name.
+
+**Where it stands:** Kept from now on.
+
+## 131. The list a little sorted, a little cleaner
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> Agent list should be a little bit sorted, a little bit cleaner, stuff like that.
+
+**So:** 88 in full. The order is one rule, without groups.
+
+**Where it stands:** The cloud, with 88.
+
+## 130. Nothing pushes one's place in the talk
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> Sometimes when you leave a lane, come back, or a big new fold opens up, it looks a little bit iffy in terms of shoving your scroll experience really high.
+
+**So:** Who comes back to a session finds the line they read at the same height, and a fold that opens pushes nothing that one reads.
+
+**Where it stands:** The cloud, with 99.
+
 ## 129. What is used of a plan is that of the account of that computer
 
 **Asked for**, 31 December 2026. 0.0.11 on their second computer
@@ -75,13 +185,13 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 ## 122. The turning sign
 
-**Asked for**, 31 December 2026. 0.0.11 on both computers
+**Decided**, 31 December 2026. 0.0.11 on both computers
 
-> The rotation on the little hexagon spinner is okay but it's a little bit iffy. We could definitely make it cooler. […] the sidebar hexagons look a little bit iffy sometimes. […] I like those icons for sure, more centered.
+> The rotation on the little hexagon spinner is okay but it's a little bit iffy. We could definitely make it cooler. […] Arc will sit on the sidebar. Instead of rotating like Today, the fairy, it'll be the arc. Above the chat box should probably use line. Orbit is cool but line is probably better.
 
-**So:** Clean at the size of the list, on every screen. The signs on the ribbons stand in the middle.
+**So:** Two movements in the shape of the hexagon: Arc in the list at the side, on the tabs and in the rows of helpers, Line over the chat box. Orbit rests.
 
-**Where it stands:** Three movements are drawn and shown: Hop, Relay, Pulse. The choice is open.
+**Where it stands:** Built for 0.0.12.
 
 ## 121. Every skill has a sign
 
@@ -221,7 +331,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** The glass of 0.0.10 (98) for whatever opens over something, notices and the menu of the "+" as well.
 
-**Where it stands:** With 98, by the cloud.
+**Where it stands:** Shown beside 0.0.11 and liked. In the base of 0.0.12.
 
 ## 107. No proxy for the programs
 
@@ -237,11 +347,13 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **Decided**, 31 December 2026. 0.0.11 on both computers
 
-> The desktop icon is what I was talking about for that logo, making it a little bit refined.
+> The desktop icon is what I was talking about for that logo, making it a little bit refined. […] I like Rise. I still like Today. The Today one can get a little bit bigger though. […] You can see how small inside that little square it is. It's too small. / Keep those two […] I wouldn't work with the word Nova itself, more about what the app really does and the shape the app takes.
 
-**So:** The same star. Not a new sign.
+**So:** Today's sign stays and is larger. Rise is the one beside it. New ideas come from what the program does, not from its name.
 
-**Where it stands:** Four ways are drawn and shown: Glass, Exact, Ribbon, Free. The choice is open.
+**Where it stands:** The larger one is built for 0.0.12. Rise and three from what Nova does (Panes, Relay, Cells) were shown on 31 December, the choice is open.
+
+![Nova's own icon: that of the desktop, a little refined](pictures/106-icon.png)
 
 ## 105. What Nova proposes stands under the routines, with a switch
 
@@ -291,7 +403,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** An agent may use a program of the person when they lend it, for one session.
 
-**Where it stands:** Goes into 0.0.12.
+**Where it stands:** Goes into 0.0.12 in its first two steps: a program is lent for one session, and one sees that it is. The third with the same card, "Open and lend", its picture first.
 
 ## 100. Passwords between one's own computers, and from Chrome on the same Mac
 
@@ -321,7 +433,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** The menus, the lists at / and @, the list of models and whatever else opens over something take the clear glass that 0.0.10 had on a Mac, now on both systems. The settings keep the deep glass of 0.0.11. The rest of 0.0.11 looks good.
 
-**Where it stands:** The cloud builds it, with a pair of pictures for the owner.
+**Where it stands:** Shown beside 0.0.11 and liked. In the base of 0.0.12.
 
 ## 97. The sign of what one installs inside Nova
 
@@ -423,7 +535,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** One chooses one, two or three lines; two is what one begins with. One line: a quiet row, and a card beside it when the pointer rests. Two: rows that breathe, what rests is small, what asks opens for its whole question. Three: three lines and the same card. No Yes and No in the list, neither in a row (red) nor on the card: one answers where one sees what it is about. Rows keep their place, a new one comes on top.
 
-**Where it stands:** #738. The last drawing with every measure is made on the Mac tonight, then it is built. "Signs that stay" is not chosen.
+**Where it stands:** #738. The last drawing with every measure is made on the Mac tonight, then it is built. "Signs that stay" is not chosen. The order is one rule: a row stands where its last moment with the person puts it. No groups, and nothing moves while the pointer is over the list.
 
 ![The list: one, two or three lines, each in its best way](pictures/88-list.png)
 
@@ -823,7 +935,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** The chat box is dark and lets a little through: colours, now and then a hint of words, strongly blurred. One thin clean edge around it. That replaces "one flat tone" in 20.
 
-**Where it stands:** #729, being built once more, beside how Tern shows OMP.
+**Where it stands:** Shown beside 0.0.11: "Both fades, borders, glass, everything nice. Definitely better." The box goes into 0.0.12, the ground round it is 134.
 
 ![Only through the chat box one sees the talk go by](pictures/53-chat-box.png)
 
