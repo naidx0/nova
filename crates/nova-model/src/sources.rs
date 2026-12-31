@@ -166,6 +166,10 @@ pub struct Read {
     /// What the agent looked up with a tool of its own. Nova did not see what came.
     #[serde(skip_serializing_if = "own_none")]
     pub own: Own,
+    /// The answer says under itself where it comes from. The end of its turn decides that once, by what was done. Not so in
+    /// what was kept before that was asked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stands: bool,
 }
 
 /// Lookups past Nova.
@@ -362,7 +366,7 @@ impl Kept {
         let pages: Vec<_> = self.pages.iter().filter(is).map(bare).collect();
         let before = pages.iter().filter(|it| it.at < at && it.n > 0).map(|it| it.n).collect();
         let named = cited.iter().copied().filter(|n| self.page(*n).is_some()).collect();
-        Read { pages, against, named, before, own: Own::default() }
+        Read { pages, against, named, before, ..Read::default() }
     }
 }
 
