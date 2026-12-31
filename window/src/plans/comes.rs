@@ -107,7 +107,7 @@ pub fn way(doc: &mut Document, at: NodeId, it: &Plan, id: String) -> NodeId {
     let title = if it.title.is_empty() { "A plan".into() } else { plain(&it.title) };
     ui!(retain doc, at =>
         <button id={id} class="step-now plan-off" title={title.clone()} aria-label={format!("Open the plan: {title}")} on:click={press(move |n| open(n, thing))}>
-            {|doc: &mut Document, at| super::ring::draw(doc, at, &it.real().map(nova_desk::far).collect::<Vec<_>>())}<span class="fades">"Plan"</span>
+            {|doc: &mut Document, at| super::strokes::draw(doc, at, &it.real().map(nova_desk::far).collect::<Vec<_>>())}<span class="fades">"Plan"</span>
         </button>
     )
 }

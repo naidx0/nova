@@ -839,37 +839,65 @@ fn escape_says_that_one_more_stops_also_while_a_plan_stands_at_the_box() {
     s.until("it stopped", |s| !s.window.nova.desk.paper(home).works);
 }
 
-/// Its sign was a list with ticks, and "1 of 3" had to be read. The ring has a part for each step (125).
+/// Its sign was a list with ticks, and "1 of 3" had to be read. A stroke stands for each step now, and no ring: every ring for a
+/// number is out (50, 51, 125).
 #[test]
-fn a_ring_says_how_far_a_plan_is() {
+fn upright_strokes_say_how_far_a_plan_is() {
     let steps =
         json!({"title": "Three", "steps": [{"words": "say One"}, {"words": "sleep 60000"}, {"words": "say Three"}]});
     let mut shop = Shop::unopened(steps);
-    let ring = |shop: &Shop| super::ring::says(&shop.s.window.ui, shop.s.one(".talk-now .plan-ring"));
+    let says = |shop: &Shop| super::strokes::says(&shop.s.window.ui, shop.s.one(".talk-now .plan-strokes"));
     let home = shop.home;
     shop.press(&format!("#{}", box_id(home)));
     shop.s.say("say Thank you");
     shop.s.until("the answer", |s| s.says(".answer").contains("Thank you"));
     shop.s.run(400.0);
-    assert_eq!(ring(&shop), [0, 0, 3]);
+    assert_eq!(says(&shop), [0, 0, 3]);
     shop.press(&format!("#start-{home}"));
     shop.until("the second", |it| it.steps[1].state == State::Works);
     shop.s.run(400.0);
-    assert_eq!((ring(&shop), shop.s.says(".step-now")), ([1, 1, 1], "sleep 60000".into()));
+    assert_eq!((says(&shop), shop.s.says(".step-now")), ([1, 1, 1], "sleep 60000".into()));
     let line = shop.s.one(&format!("#doing-{home}"));
     assert_eq!(name(&shop.s, line), "sleep 60000, step 2 of 3, at work", "who does not see it hears the numbers");
-    // Between its parts is the ground, and what is done is brighter than what is to come.
+    // Side by side with the ground between them, each as high as the others: full, half lit and pale.
     shop.s.window.ui.set_viewport(1440.0, 900.0, 4.0);
     shop.s.run(400.0);
-    let [x, y, w, h] = shop.s.rect(shop.s.one(".talk-now .plan-ring"));
+    let [x, y, w, h] = shop.s.rect(shop.s.one(".talk-now .plan-strokes"));
+    assert_eq!((w, h), (10.0, 12.0));
     let image = shop.s.image();
-    let at = |turn: f32| {
-        let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
-        let [x, y] = [x + w / 2.0 + sin * super::ring::WAY, y + h / 2.0 - cos * super::ring::WAY];
-        image.pixel((x * 4.0) as u32, (y * 4.0) as u32).0[0]
+    let at = |right: f32, down: f32| image.pixel(((x + right) * 4.0) as u32, ((y + down) * 4.0) as u32).0[0];
+    for down in [2.0, 6.0, 10.0] {
+        let [first, gap, second, other, third] = [1.0, 3.0, 5.0, 7.0, 9.0].map(|right| at(right, down));
+        let ground = gap.max(other);
+        assert!(
+            first > second && second > third && third > ground + 10,
+            "{down}: {first} {second} {third} on {ground}"
+        );
+    }
+}
+
+/// Of many steps there are six strokes that fill, and the last one is full only when all is done.
+#[test]
+fn of_many_steps_there_are_six_strokes() {
+    use nova_desk::Far::{Done, ToCome, Works};
+    let of = |done: usize, works: usize, all: usize| {
+        let far = |at| {
+            if at < done {
+                Done
+            } else if at < done + works {
+                Works
+            } else {
+                ToCome
+            }
+        };
+        super::strokes::of(&(0..all).map(far).collect::<Vec<_>>())
     };
-    let [first, second, third, gap] = [1.0 / 6.0, 0.5, 5.0 / 6.0, 0.0].map(at);
-    assert!(first > second && second > third && third > gap + 10, "{first} {second} {third} {gap}");
+    assert_eq!(of(2, 1, 4), [Done, Done, Works, ToCome], "a few are told apart");
+    assert_eq!(of(0, 1, 12), [Works, ToCome, ToCome, ToCome, ToCome, ToCome]);
+    assert_eq!(of(6, 1, 12), [Done, Done, Done, Works, ToCome, ToCome]);
+    assert_eq!(of(11, 1, 12), [Done, Done, Done, Done, Done, Works]);
+    assert_eq!(of(11, 0, 12), [Done, Done, Done, Done, Done, ToCome]);
+    assert_eq!(of(12, 0, 12), [Done; 6]);
 }
 
 /// "Getting rid of the plan is super hard and annoying and difficult."

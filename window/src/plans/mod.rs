@@ -4,9 +4,9 @@
 mod comes;
 mod glass;
 mod pull;
-pub mod ring;
 #[cfg(test)]
 mod same_tests;
+pub mod strokes;
 #[cfg(test)]
 mod tests;
 mod view;

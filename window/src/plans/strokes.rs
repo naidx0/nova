@@ -19,7 +19,7 @@ struct Ring(Vec<Far>);
 
 /// Its place, the ring in the ink of what stands there. The words beside it, or the name of its button, say the same.
 pub fn draw(doc: &mut Document, at: NodeId, steps: &[Far]) -> NodeId {
-    let node = ui!(retain doc, at => <i class="plan-ring" aria-hidden="true"></i>);
+    let node = ui!(retain doc, at => <i class="plan-strokes" aria-hidden="true"></i>);
     if doc.painted::<Ring>(node).is_none_or(|it| it.0 != steps) {
         doc.set_painted(node, Ring(steps.to_vec()));
     }
@@ -47,6 +47,11 @@ fn parts(steps: &[Far]) -> Vec<(f32, f32, f32)> {
     let now = steps.iter().filter(|it| !matches!(it, Far::Done | Far::ToCome)).count() as f32 * one;
     let all = [(0.0, done, Far::Done), (done, done + now, Far::Works), (done + now, 1.0, Far::ToCome)];
     all.into_iter().filter(|it| it.1 - it.0 > 1e-4).map(|(from, to, far)| (from, to, light(far))).collect()
+}
+
+/// The strokes that stand for these steps.
+pub fn of(steps: &[Far]) -> Vec<Far> {
+    steps.to_vec()
 }
 
 impl Painted for Ring {

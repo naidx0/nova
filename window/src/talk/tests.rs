@@ -7957,16 +7957,20 @@ fn each_step_is_a_line_while_it_works_and_what_goes_on_stands_above_the_box() {
     s.run(1200.0);
     // Each has its own line, in words or as the command that it is (#730).
     assert_eq!(s.each(".told-now:not(.bye) .told-what"), ["Read pay.ts", "Ran the tests", "npm run pay"]);
-    assert_eq!((s.says(".step-now"), rings(&s)), ("Mend it".into(), vec![[1, 0, 2]]), "how far it is says the ring");
+    assert_eq!(
+        (s.says(".step-now"), strokes(&s)),
+        ("Mend it".into(), vec![[1, 0, 2]]),
+        "how far it is say the strokes"
+    );
     assert!(s.all(".took").is_empty(), "it is not over");
     // The list of the agent opens from there, by pointer and by key.
     s.press(".step-now");
     s.until("the list", |s| s.text().contains("Mend it"));
 }
 
-/// How many steps each ring in sight says are done, at work and to come.
-fn rings(s: &Screen) -> Vec<[usize; 3]> {
-    s.all(".talk-now .plan-ring").into_iter().map(|it| crate::plans::ring::says(&s.window.ui, it)).collect()
+/// How many steps each sign of a plan in sight says are done, at work and to come.
+fn strokes(s: &Screen) -> Vec<[usize; 3]> {
+    s.all(".talk-now .plan-strokes").into_iter().map(|it| crate::plans::strokes::says(&s.window.ui, it)).collect()
 }
 
 /// "Even though that one is done it is just like a plan format": the last tick takes the line with it, also while the answer
@@ -9723,7 +9727,7 @@ fn a_number_that_changes_moves_nothing_beside_it() {
     let mut s = talk(&format!("plan a, b, c, d, e, f, g, h, i, j, k, l\n{}run npm test\nwait", many(1).1));
     s.watch();
     s.until("it works", |s| {
-        [".talk-says", ".step-now .plan-ring", ".helper .clock", ".helper-stop", ".session .end .clock"]
+        [".talk-says", ".step-now .plan-strokes", ".helper .clock", ".helper-stop", ".session .end .clock"]
             .iter()
             .all(|it| !s.all(it).is_empty())
     });
