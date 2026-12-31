@@ -930,43 +930,45 @@ impl Host {
     }
 
     /// A letter stands as a card and in its talk. What the person did with the card is done there, too.
+    /// All of it in one moment, or what was taken back in between is done once more, and then opened as read.
     fn letter_cards(self: &Arc<Self>) -> Vec<(String, DecisionId)> {
-        let had = crate::lock(&self.inbox.letters).clone();
-        // The first look after a start knows of no change.
-        let first = had.is_none();
-        let was = had.unwrap_or_default();
-        let done = |state: &Decided| matches!(state, Decided::Chosen { .. } | Decided::Handled { .. });
-        let Ok(mut open) = self.standing(&self.core()) else { return was };
-        let read = self.write(Keep::Soon, |w| {
-            open.retain(|it| it.source == MAIL);
-            open.sort_by_key(|it| (it.made, it.id));
-            // Another service for mail has its letters in the Inbox under the number of their card.
-            let ext = |it: &nova_model::Decision| if it.same.is_empty() { it.id.to_string() } else { it.same.clone() };
-            let open: Vec<_> = open.iter().map(|it| (ext(it), it.id)).collect();
-            let mut over = vec![];
-            for (ext, id) in was.iter().filter(|it| !open.contains(it)) {
-                if w.decision(*id)?.is_some_and(|it| done(&it.state)) {
-                    over.push(ext.clone());
-                }
-            }
-            let mut back = vec![];
-            for (ext, id) in open.iter().filter(|it| !first && !was.contains(it)) {
-                if crate::decisions::was_taken_back(w, *id)? {
-                    back.push(ext.clone());
-                }
-            }
-            Ok((open, over, back))
-        });
-        let Ok((open, over, back)) = read else { return was };
-        crate::loops::held(self, "letters", || format!("{} open", open.len()));
         let says = self.inbox.with(|b| {
-            over.iter().try_for_each(|it| b.letter_done(it))?;
-            back.iter().try_for_each(|it| b.letter_back(it))
+            let had = crate::lock(&self.inbox.letters).clone();
+            // The first look after a start knows of no change.
+            let first = had.is_none();
+            let was = had.unwrap_or_default();
+            let done = |state: &Decided| matches!(state, Decided::Chosen { .. } | Decided::Handled { .. });
+            let Ok(mut open) = self.standing(&self.core()) else { return Ok(was) };
+            let read = self.write(Keep::Soon, |w| {
+                open.retain(|it| it.source == MAIL);
+                open.sort_by_key(|it| (it.made, it.id));
+                // Another service for mail has its letters in the Inbox under the number of their card.
+                let ext =
+                    |it: &nova_model::Decision| if it.same.is_empty() { it.id.to_string() } else { it.same.clone() };
+                let open: Vec<_> = open.iter().map(|it| (ext(it), it.id)).collect();
+                let mut over = vec![];
+                for (ext, id) in was.iter().filter(|it| !open.contains(it)) {
+                    if w.decision(*id)?.is_some_and(|it| done(&it.state)) {
+                        over.push(ext.clone());
+                    }
+                }
+                let mut back = vec![];
+                for (ext, id) in open.iter().filter(|it| !first && !was.contains(it)) {
+                    if crate::decisions::was_taken_back(w, *id)? {
+                        back.push(ext.clone());
+                    }
+                }
+                Ok((open, over, back))
+            });
+            let Ok((open, over, back)) = read else { return Ok(was) };
+            crate::loops::held(self, "letters", || format!("{} open", open.len()));
+            let says = over.iter().try_for_each(|it| b.letter_done(it));
+            if says.and_then(|()| back.iter().try_for_each(|it| b.letter_back(it))).is_ok() {
+                *crate::lock(&self.inbox.letters) = Some(open.clone());
+            }
+            Ok(open)
         });
-        if says.is_ok() {
-            *crate::lock(&self.inbox.letters) = Some(open.clone());
-        }
-        open
+        says.unwrap_or_default()
     }
 
     async fn letters(self: &Arc<Self>, it: &Server) -> Result<(), String> {
