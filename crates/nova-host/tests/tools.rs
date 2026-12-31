@@ -3335,9 +3335,12 @@ async fn a_program_on_a_page_is_not_done_again_after_the_engine_was_killed() {
     p.w.send(Up::Pages(vec![page]));
     p.w.say(one, &tool("run", json!({"page": short(page.0), "program": "press(1)"}))).await;
     p.w.until("the program", |w| w.pages.len() == 1).await;
-    // The program goes another way than the line that names the step, and may be there first.
-    let runs = |i: &Item| matches!(&i.body, Body::Call(it) if it.state == CallState::Running);
-    p.w.until("the step", |w| w.all(one).any(runs)).await;
+    // The program goes another way than the line that names the step, and may be there first. Of its own tools Nova shows none.
+    let db = rusqlite::Connection::open(p.folder.path().join("nova.db")).unwrap();
+    db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let steps = "SELECT count(*) FROM kept WHERE kind = 'uses-of-nova'";
+    p.w.until("the step", |_| db.query_row(steps, [], |it| it.get::<_, i64>(0)).unwrap() == 1).await;
+    drop(db);
     p.kill().await;
     p.w.send(Up::Pages(vec![page]));
     // It goes on by itself, and hears that nobody knows what came of this step.
