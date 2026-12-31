@@ -978,7 +978,11 @@ fn a_terminal_that_nobody_looks_at_keeps_the_rows_that_one_comes_back_to() {
     let id = shell(&mut s);
     awake(&mut s, id);
     line(&mut s, "seq -f 'row %g' 900");
-    until(&mut s, id, "the last row", |s| screen(s, id).contains("row 900\n"));
+    // The shell is ready again a moment after that, and its line is one row more.
+    until(&mut s, id, "the last row and the shell", |s| {
+        let all = screen(s, id);
+        all.contains("row 900\n") && all.trim_end().ends_with(['$', '%', '#'])
+    });
     let has = |s: &Screen| {
         let pane = super::seen(&s.window.nova, id).unwrap();
         (pane.edges().3..pane.edges().0).filter(|n| pane.copy.row(*n).is_some()).count()
