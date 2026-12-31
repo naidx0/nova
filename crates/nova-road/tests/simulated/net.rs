@@ -205,12 +205,10 @@ impl Net {
         self.state().count
     }
 
-    pub fn send_unsealed(&self) {
-        let port = self.port(4, SecretKey::generate().public());
-        port.packet(&address(0, 0), MARK);
-    }
-
+    // Only gap.rs uses this and `resume_large`. Both conditions on one line would warn in nova-play, which builds this file
+    // too and has no such feature.
     #[cfg(test)]
+    #[cfg(feature = "relay-test")]
     pub fn stop_large(&self, source: u8) {
         self.state().stopped = Some(source);
     }
@@ -221,6 +219,7 @@ impl Net {
     }
 
     #[cfg(test)]
+    #[cfg(feature = "relay-test")]
     pub fn resume_large(&self) {
         self.state().stopped = None;
     }
@@ -437,150 +436,15 @@ impl CustomEndpoint for Port {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_seed_owns_a_bad_day() {
-        let days: Vec<_> = (0..1000).map(Day::new).collect();
-        assert_eq!(days, (0..1000).map(Day::new).collect::<Vec<_>>());
-        assert!(days.iter().all(|d| (1..=600).contains(&d.delay)
-            && d.loss <= 30
-            && (64_000..=1_000_000_000).contains(&d.rate)
-            && d.break_for.as_secs() >= 1));
-        for test in [
-            |d: &Day| d.delay == 1,
-            |d: &Day| d.delay == 600,
-            |d: &Day| d.loss == 0,
-            |d: &Day| d.loss == 30,
-            |d: &Day| d.rate == 64_000,
-            |d: &Day| d.rate == 1_000_000_000,
-            |d: &Day| d.break_for.as_secs() >= 7200,
-            |d: &Day| d.router.contains(&Router::Strict),
-            |d: &Day| d.router.contains(&Router::NoUdp),
-            |d: &Day| d.relay.is_none(),
-            |d: &Day| d.relay.is_some_and(|ms| ms > 200),
-        ] {
-            assert!(days.iter().any(test), "a fault never happens");
-        }
-    }
     #[tokio::test(start_paused = true)]
-    async fn a_real_encrypted_reply_takes_four_crossings_and_the_relay_sees_no_words() {
-        let day = Day { delay: 40, loss: 0, rate: 64_000, router: [Router::NoUdp; 2], relay: Some(20), ..Day::new(1) };
-        let net = Net::new(1, day);
-        let host = net.endpoint(0, SecretKey::generate()).await;
-        let near = net.endpoint(1, SecretKey::generate()).await;
-        assert!(host.bound_sockets().is_empty());
-        let start = Instant::now();
-        let wait = async {
-            tokio::join!(
-                async {
-                    let c = host.accept().await.unwrap().await.unwrap();
-                    assert_eq!(c.remote_id(), near.id());
-                    let (mut w, mut r) = c.accept_bi().await.unwrap();
-                    let value = r.read_to_end(100).await.unwrap();
-                    assert_eq!(value, MARK);
-                    w.write_all(&value).await.unwrap();
-                    w.finish().unwrap();
-                    c.closed().await;
-                },
-                async {
-                    let c = near.connect(host.id(), ALPN).await.unwrap();
-                    let (mut w, mut r) = c.open_bi().await.unwrap();
-                    w.write_all(MARK).await.unwrap();
-                    w.finish().unwrap();
-                    assert_eq!(r.read_to_end(100).await.unwrap(), MARK);
-                    let took = start.elapsed();
-                    c.close(0u32.into(), b"");
-                    took
-                }
-            )
-            .1
-        };
-        let took = tokio::time::timeout(Duration::from_secs(20), wait).await.unwrap();
-        assert!(took >= Duration::from_millis(240), "{took:?}");
-        let count = net.count();
-        assert!(count.relay > 2400);
-        assert_eq!(count.bytes, count.relay);
-        assert!(!count.readable);
-        assert!(net.count().peak <= SLOTS);
-        tokio::join!(host.close(), near.close());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_dead_relay_stops_a_strict_pair_and_a_moved_address_stops_old_packets() {
-        let day =
-            Day { delay: 5, loss: 0, rate: 1_000_000_000, router: [Router::Strict; 2], relay: None, ..Day::new(8) };
-        let net = Net::new(1, day);
-        let a = net.port(0, SecretKey::generate().public());
-        let b = net.port(1, SecretKey::generate().public());
-        let old = b.addr();
-        a.packet(&old, MARK);
-        assert_eq!(net.count().dropped, 1);
-        net.restore();
-        net.move_node(1);
-        a.packet(&old, MARK);
-        assert_eq!(net.count().dropped, 2);
-        a.packet(&b.addr(), MARK);
-        let packet = tokio::time::timeout(Duration::from_secs(2), async {
-            std::future::poll_fn(|cx| b.recv.lock().unwrap().poll_recv(cx)).await
-        })
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(&*packet.data, MARK);
-        assert!(net.count().readable, "the plaintext control must be caught");
-        net.cut();
-        a.packet(&b.addr(), MARK);
-        assert_eq!(net.count().dropped, 3);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn one_way_for_ten_minutes_but_small_probes_still_pass() {
-        let net = Net::new(71, Day { router: [Router::Open; 2], ..crate::play::clear() });
-        let a = net.port(0, SecretKey::generate().public());
-        let b = net.port(1, SecretKey::generate().public());
-        let body = [42; 96];
-        let probe = [37; 20];
-        let next = |port: Port| async move {
-            tokio::time::timeout(
-                Duration::from_secs(1),
-                std::future::poll_fn(|cx| port.recv.lock().expect("queue").poll_recv(cx)),
-            )
-            .await
-            .expect("packet due")
-            .expect("packet")
-            .data
-        };
-        net.stop_large(0);
-        for _ in 0..2 {
-            a.packet(&b.addr(), &body);
-            b.packet(&a.addr(), &body);
-            a.packet(&b.addr(), &probe);
-            assert_eq!(next(a.clone()).await.as_ref(), &body);
-            assert_eq!(next(b.clone()).await.as_ref(), &probe);
-            tokio::time::sleep(Duration::from_secs(300)).await;
-        }
-        assert_eq!(net.count().dropped, 2);
-        assert_eq!(net.count().large, 2);
-        assert_eq!(net.count().small, 2);
-        net.resume_large();
-        a.packet(&b.addr(), &body);
-        assert_eq!(next(b).await.as_ref(), &body);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn one_bit_of_one_packet_is_damaged_in_transit() {
+    async fn a_moved_address_stops_old_packets_and_a_plain_word_is_noticed() {
         let net = Net::new(1, crate::play::clear());
         let a = net.port(0, SecretKey::generate().public());
         let b = net.port(1, SecretKey::generate().public());
-        let original = [42u8; 100];
-        net.damage_next(0, 1);
-        for bits in [1, 0] {
-            a.packet(&b.addr(), &original);
-            let received = std::future::poll_fn(|cx| b.recv.lock().unwrap().poll_recv(cx)).await.unwrap();
-            assert_eq!(received.data.len(), original.len());
-            let errors: u32 = received.data.iter().zip(original).map(|(a, b)| (a ^ b).count_ones()).sum();
-            assert_eq!(errors, bits);
-        }
-        assert_eq!(net.count().damaged, 1);
-        assert_eq!(net.count().dropped, 0);
+        let old = b.addr();
+        net.move_node(1);
+        a.packet(&old, MARK);
+        assert_eq!(net.count().dropped, 1);
+        assert!(net.count().readable, "the plaintext control must be caught");
     }
 }

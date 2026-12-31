@@ -565,9 +565,7 @@ fn pictures_of_many_thoughts() {
         "say I look at each part.\n{}hold\nsay Three parts ask twice.",
         (0..40).map(step).collect::<String>()
     ));
-    s.until("all steps", |s| {
-        s.says(".told-quiet").contains("Ran the tests") && s.says(".told-now").contains("part-38")
-    });
+    s.until("all steps", |s| s.says(".talk-row:not(.row-mine)").contains("Part 39"));
     let sizes = [(1440.0, 900.0), (860.0, 900.0), (400.0, 900.0)];
     s.shots("many-now", &sizes, 500.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);

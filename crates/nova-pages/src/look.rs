@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::line::{Board, Line, No, Session, Step};
+use crate::line::{Board, Extensions, Line, No, Session, Step};
 
 /// More than this is not a look but a book.
 const MOST: usize = 15_000;
@@ -73,7 +73,7 @@ impl Numbers {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Room {
+pub struct Room {
     left: f64,
     top: f64,
     right: f64,
@@ -88,6 +88,10 @@ impl Room {
             right: self.right.min(other.right),
             bottom: self.bottom.min(other.bottom),
         }
+    }
+
+    pub fn holds(self, x: f64, y: f64) -> bool {
+        self.left <= x && x <= self.right && self.top <= y && y <= self.bottom
     }
 
     fn any(self) -> bool {
@@ -210,9 +214,13 @@ fn learn_secrets(line: &Line, frames: &[Frame]) -> Step<()> {
             Err(No::Why(_)) => continue,
         };
         let mut board = line.shared.board();
-        for secret in found.as_array().into_iter().flatten().filter_map(Value::as_str) {
-            if !board.secrets.iter().any(|s| s == secret) {
-                board.secrets.push(secret.into());
+        let words = |of: &str| found[of].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned);
+        for word in words("alone").filter(|it| !board.alone.contains(it)).collect::<Vec<_>>() {
+            board.alone.push(word);
+        }
+        for secret in words("all") {
+            if !board.secrets.iter().any(|s| *s == secret) {
+                board.secrets.push(secret);
                 // The longest first, so that no rest of one stays.
                 board.secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
             }
@@ -373,6 +381,76 @@ fn layout(line: &Line, session: &str) -> Step<HashMap<String, Value>> {
         documents.insert(id, document);
     }
     Ok(documents)
+}
+
+/// Where an extension shows something of its own in what one program draws, as a password manager the names in a vault: by frame,
+/// as the window of that document has it. That is for the person alone. The engine tells nothing of these frames, so this goes
+/// by what the page holds, also where the extension hides them from the site.
+pub fn shown_by_extensions(line: &Line, session: &str) -> Step<Vec<(String, Room)>> {
+    match line.shared.jobs().extensions() {
+        Extensions::None => return Ok(vec![]),
+        Extensions::Some => {
+            // This takes no time on a large page, and says no nearly always. What it finds can be words of the site too.
+            let words = json!({ "query": "-extension://", "includeUserAgentShadowDOM": true });
+            let asks = || {
+                line.call(session, "DOM.enable", json!({}))?;
+                let found = line.call(session, "DOM.performSearch", words);
+                line.call(session, "DOM.disable", json!({}))?;
+                found
+            };
+            match asks() {
+                Ok(found) if found["resultCount"] == 0 => return Ok(vec![]),
+                // Where it did not answer the slow question does.
+                Ok(_) | Err(No::Why(_)) => {}
+                Err(no) => return Err(no),
+            }
+        }
+        Extensions::Unknown => {}
+    }
+    let shot = match line.call(session, "DOMSnapshot.captureSnapshot", json!({ "computedStyles": [] })) {
+        Ok(shot) => shot,
+        Err(No::Why(_)) if !session.is_empty() => return Ok(vec![]),
+        Err(no) => return Err(no),
+    };
+    Ok(frames_of_extensions(&shot))
+}
+
+fn is_extension(address: &str) -> bool {
+    address.split_once("://").is_some_and(|(scheme, _)| scheme.ends_with("-extension"))
+}
+
+fn holds_a_document(kind: &str) -> bool {
+    ["IFRAME", "FRAME", "OBJECT", "EMBED"].iter().any(|it| kind.eq_ignore_ascii_case(it))
+}
+
+fn frames_of_extensions(shot: &Value) -> Vec<(String, Room)> {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let strings = list(&shot["strings"]);
+    let word = |at: &Value| strings.get(at.as_u64()? as usize)?.as_str();
+    let theirs = |at: &Value| word(at).is_some_and(is_extension);
+    let mut all = Vec::new();
+    for document in list(&shot["documents"]) {
+        let (nodes, layout) = (&document["nodes"], &document["layout"]);
+        let (names, asks) = (list(&nodes["nodeName"]), list(&nodes["attributes"]));
+        let is = |node: usize| {
+            let kind = names.get(node).and_then(word).unwrap_or_default();
+            holds_a_document(kind)
+                && asks
+                    .get(node)
+                    .and_then(Value::as_array)
+                    .is_some_and(|it| it.chunks(2).any(|it| it.get(1).is_some_and(theirs)))
+        };
+        let (x, y) = (number(&document["scrollOffsetX"]), number(&document["scrollOffsetY"]));
+        for (node, bounds) in list(&layout["nodeIndex"]).iter().zip(list(&layout["bounds"])) {
+            let [left, top, wide, high] = [0, 1, 2, 3].map(|n| number(&bounds[n]));
+            // Many keep one that is as large as a dot, and nobody sees that.
+            if wide > 1.0 && high > 1.0 && node.as_u64().is_some_and(|it| is(it as usize)) {
+                let room = Room { left, top, right: left + wide, bottom: top + high }.moved(-x, -y);
+                all.push((word(&document["frameId"]).unwrap_or_default().to_owned(), room));
+            }
+        }
+    }
+    all
 }
 
 fn sight(document: &Value, window: Option<Room>) -> Sight {

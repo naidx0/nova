@@ -46,16 +46,3 @@ fn a_day_with_sleep_skew_and_two_kinds_of_restart() {
     assert_eq!(passed, days, "{log}");
     assert!(log.contains(&format!("{} days passed", days.len())), "{log}");
 }
-
-#[test]
-fn the_other_screen_follows_a_move_when_the_host_changes_networks() {
-    for day in ["cut", "move"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
-            .args(["trace", "17", day, "74:1:1:Move"])
-            .output()
-            .expect("one move");
-        let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success(), "{log}");
-        assert!(log.contains(&format!("tried {day} Move")), "{log}");
-    }
-}

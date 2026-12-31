@@ -11,7 +11,7 @@ use crate::{
     inside::Inside,
     jobs, library, made, memory, own,
     pieces::Pieces,
-    place, rooms, routines, skills, tools, waiting, whereabouts, windows, words,
+    place, rooms, routines, skills, sources, tools, waiting, whereabouts, windows, words,
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
@@ -38,15 +38,15 @@ use tokio::{
 
 /// The most words in one item. More goes on in a new one, so a flood never makes a frame or a save too big.
 pub const LONG: usize = 256 << 10;
-/// The longest that the command of a goal may take.
-const CHECK: Duration = Duration::from_secs(30 * 60);
+/// The command of a goal that ends at once has no time that one could read.
+const SHOWS: Duration = Duration::from_millis(1_500);
 const RESULT: usize = 2_000;
 const OUT: usize = 6_000;
 /// So many programs stay ready without work. Each holds 40 to 150 MB, and one that starts anew costs a tenth of a second.
 const READY: usize = 5;
 /// The same where memory is short, and then none longer than `Limits::tight`.
 const READY_WHERE_SHORT: usize = 2;
-/// Before the names of what went with a program that had nothing to do.
+/// Before the names of what went with a program that had nothing to do. Only talks from before have it.
 pub const WITH_IT: &str = "Ended with it: ";
 pub const LEFT: &str = "The agent's program has ended, and with it what it had left running. Say something to go on.";
 /// Kept while a thread makes the memory of its agent shorter: that is no turn, and who starts next has to know.
@@ -167,6 +167,7 @@ struct Live {
     /// Nothing runs on in it any more, and nobody works with it: then it goes.
     until: Option<Instant>,
     says_left: bool,
+    says_commands: bool,
     /// The driver can say whether a message reached the turn after it has reported the end.
     steering: HashMap<String, Steering>,
     /// A late receipt may precede the next Began or just confirm the previous turn.
@@ -205,7 +206,8 @@ impl Live {
 
     /// So many things run on in it.
     fn runs(&mut self, count: usize, names: &[String]) {
-        self.left = Some(count);
+        // "Nothing" says nothing of a command that it does not tell of.
+        self.left = (count > 0 || self.says_commands).then_some(count);
         let names = names.iter().take(count.min(32)).map(|it| words::line(it)).filter(|it| !it.is_empty()).collect();
         // Said once more it is what it was.
         let serves = self.runs.serves && self.runs.count == count && self.runs.names == names;
@@ -410,7 +412,7 @@ pub(super) fn stops(w: &mut Write, thing: ThingId) -> Result<()> {
 }
 
 /// Ends the turn that runs in a thread, and everything in it that is still open. `next` is already at the agent and has
-/// its own turn after this one. `stop` is when the person stopped it.
+/// its own turn after this one. `stop` is when the person stopped it. `rows` when they were read already.
 fn end_turn(
     w: &mut Write,
     thing: ThingId,
@@ -418,6 +420,7 @@ fn end_turn(
     next: Option<ItemId>,
     stop: Option<Ms>,
     prompt: Option<(ItemId, RunId, &Pick)>,
+    rows: Option<&sources::Rows>,
 ) -> Result<()> {
     let Some(turn) = w.turn(thing)? else { return Ok(()) };
     let boundary = w.kept::<u64>(STOP_RUN, turn.run.0)?;
@@ -492,6 +495,15 @@ fn end_turn(
         w.put_item(item)?;
     }
     let came = words::came_of(w, thing, Some(turn.run), &ended)?;
+    if let Some(row) = w.thing(thing)? {
+        let read = match rows {
+            Some(_) => None,
+            None => Some(sources::rows(&w.newest(thing, 0, sources::BACK)?, turn.run)),
+        };
+        if let Some(rows) = rows.or(read.as_ref()) {
+            sources::ends(w, &row, &turn, rows, &mut ended)?;
+        }
+    }
     let why = ended.why.clone();
     let last = w.add(thing, ItemId::new(), Some(turn.run), Body::Ended(ended.clone()))?.n;
     let (resume, _) = w.talk(thing, &turn.agent)?;
@@ -643,7 +655,7 @@ fn nobody_runs(w: &mut Write, thing: ThingId, why: Why) -> Result<()> {
     let last = w.newest(thing, 0, 1)?.first().map_or(turn.at, |i| i.at);
     // What it did since then nobody knows, and the computer may have been off.
     w.change_thing(thing, |it| it.times.end(last.max(it.touched)))?;
-    end_turn(w, thing, Ended { why, took: (last - turn.at).max(0), ..Ended::default() }, None, None, None)
+    end_turn(w, thing, Ended { why, took: (last - turn.at).max(0), ..Ended::default() }, None, None, None, None)
 }
 
 /// The one who was at work here broke. Gives what is to go on by itself, and whether that is what it broke at before anybody
@@ -766,7 +778,7 @@ fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, why: &Why) -> Result<()>
     w.set_turn(thing, Some(&Turn { run, agent: pick.agent.clone(), at: w.now }))?;
     let (resume, knows) = w.talk(thing, &pick.agent)?;
     let ended = Ended { why: why.clone(), took: 0, goes_on: goes_on.then_some(item.id), ..Ended::default() };
-    end_turn(w, thing, ended, None, None, Some((item.id, run, pick)))?;
+    end_turn(w, thing, ended, None, None, Some((item.id, run, pick)), None)?;
     // One that never started has heard no more than before.
     w.set_talk(thing, &pick.agent, resume.as_deref(), knows)?;
     back.map_or(Ok(()), |back| falls_back(w, item.id, pick, back, why))
@@ -1093,16 +1105,36 @@ impl Worker {
 
     /// Runs the command that decides the goal, as long as nobody wants anything else.
     async fn checks(&mut self) -> Result<()> {
+        // Also when an engine before this one ended while it ran.
+        self.host.goal_runs(self.thing, None)?;
+        let came = self.measures().await;
+        came.and(self.host.goal_runs(self.thing, None))
+    }
+
+    async fn measures(&mut self) -> Result<()> {
         let (host, thing) = (self.host.clone(), self.thing);
         let looks = spawn_blocking(move || host.goal_looks(thing)).await.map_err(io::Error::other)??;
         let Some((command, folder)) = looks else { return Ok(()) };
         crate::loops::point(&self.host, "goals");
-        // Keep waiting interruptible, and charge only the command for its time.
+        // Two at once would measure each other. But one that takes long, or hangs, holds no other goal up.
         static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let host = self.host.clone();
+        // Keep waiting interruptible, and charge only the command for its time.
         let mut run = pin!(async {
-            let _one = ONE.lock().await;
-            let began = Instant::now();
-            (timeout(CHECK, by_shell(&command, Path::new(&folder))).await, began.elapsed().as_millis() as Ms)
+            let one = ONE.lock().await;
+            let (began, since) = (Instant::now(), nova_store::now());
+            let beside = async {
+                sleep(SHOWS).await;
+                let _ = host.goal_runs(thing, Some(since));
+                sleep_until(began + host.limits.place).await;
+                drop(one);
+                std::future::pending::<std::convert::Infallible>().await
+            };
+            let came = tokio::select! {
+                came = timeout(host.limits.check_ends, by_shell(&command, Path::new(&folder))) => came,
+                never = beside => match never {},
+            };
+            (came, began.elapsed().as_millis() as Ms)
         });
         let (came, took) = loop {
             tokio::select! {
@@ -1121,7 +1153,7 @@ impl Worker {
         };
         let (said, code) = match came {
             Ok(came) => came.unwrap_or_else(|e| (e.to_string(), None)),
-            Err(_) => ("It took longer than half an hour, so Nova ended it.".into(), None),
+            Err(_) => ("It ran for 24 hours, so Nova ended it.".into(), None),
         };
         let host = self.host.clone();
         spawn_blocking(move || host.goal_came(thing, said, code, took)).await.map_err(io::Error::other)?
@@ -1130,33 +1162,6 @@ impl Worker {
     /// Ends the program, and with it all that it started.
     fn let_go(&mut self) {
         drop(self.lets_go());
-    }
-
-    /// The same for a program that does not say what it left running. The system knows that, before and after, so the person
-    /// hears of what has ended with it and of nothing else.
-    async fn let_go_and_say(&mut self) {
-        let (host, thing) = (self.host.clone(), self.thing);
-        let was = host.left_by(thing).await;
-        if self.is_wanted() {
-            return;
-        }
-        let Some(live) = &self.live else { return };
-        let label = host.label_of(&live.agent);
-        let Some(session) = self.lets_go() else { return };
-        // Nobody can read it there: `eprintln` would break.
-        let mut log = std::io::stderr();
-        _ = std::io::Write::write_fmt(&mut log, format_args!("{label}: ended after a while without work\n"));
-        if !was.iter().any(|it| it.thing == thing) {
-            return;
-        }
-        let _ = timeout(host.limits.stop, session.ends()).await;
-        let goes_on = host.left_by(thing).await;
-        let gone = was.iter().filter(|it| it.thing == thing && !goes_on.iter().any(|on| on.id == it.id));
-        let gone: Vec<_> = gone.map(|it| words::clip(&it.words, 80)).collect();
-        if !gone.is_empty() {
-            let note = Body::Note(format!("{WITH_IT}{}", gone.join(", ")));
-            let _ = host.write(Keep::Soon, |w| w.add(thing, ItemId::new(), None, note));
-        }
     }
 
     /// Ends a program that rests, unless something that it does not tell of runs on for it. Gives when to look again. `ran`:
@@ -1762,14 +1767,8 @@ impl Worker {
                 }
                 // What it left running is work, however long that takes.
                 () = sleep_until(until), if last.is_none() && live.left.is_none_or(|count| count == 0) => {
-                    // On Windows all that it started ends with it, and nobody wants to find their server gone.
-                    if live.left.is_none() && cfg!(windows) {
-                        until = self.goes_if_free(&mut ran).await;
-                    } else if live.left.is_none() {
-                        self.let_go_and_say().await;
-                    } else {
-                        self.let_go();
-                    }
+                    // What it started may end with it, and nobody wants to find their server or their long test gone.
+                    until = self.goes_if_free(&mut ran).await;
                 }
             }
         }
@@ -2144,7 +2143,7 @@ impl Worker {
                         let note = Body::Note(TOLD_ANEW.into());
                         let _ = host.write(Keep::Soon, |w| w.add(self.thing, ItemId::new(), None, note));
                     }
-                    let says_left = agent.says_what_it_left();
+                    let (says_left, says_commands) = (agent.says_what_it_left(), agent.says_its_commands());
                     let agent = pick.agent.clone();
                     // Taken back while it started counts as before it: nobody has asked it anything yet.
                     let taken_back = host.write(Keep::Soon, |w| self::taken_back(w, self.thing)).unwrap_or(taken_back);
@@ -2159,6 +2158,7 @@ impl Worker {
                         missed: resume.is_some(),
                         until: None,
                         says_left,
+                        says_commands,
                         steering: HashMap::new(),
                         accepted: None,
                         table,
@@ -2316,6 +2316,7 @@ impl Worker {
         let own = matches!(what, What::Own);
         let message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
         let folder = self.live.as_ref().map(|it| it.folder.display().to_string()).unwrap_or_default();
+        let rights = self.live.as_ref().map(|it| it.rights);
         let claimed = host.write(Keep::Disk, |w| {
             if shortens.is_some() {
                 return Ok(true);
@@ -2337,16 +2338,7 @@ impl Worker {
             windows::over(w, self.thing, false)?;
             if let Some(mut it) = w.thing(self.thing)? {
                 it.at_it = who.as_ref().map(accounts::plain);
-                if let Some(pick) = it.at_it.clone() {
-                    // What its program said since the last turn counts for this one. What was known before may be of another.
-                    let said =
-                        it.answers.as_ref().filter(|said| said.agent == pick.agent).and_then(|it| it.model.clone());
-                    let known = it.ran.iter().rev().find_map(|it| it.model.clone());
-                    it.runs(Ran { at: w.now, host: host.me.clone(), pick, model: None, folder: folder.clone() });
-                    if let Some(model) = said.filter(|said| !said.is_empty() && known.as_ref() != Some(said)) {
-                        it.runs_with(&model, w.now);
-                    }
-                }
+                let answered = it.answers.clone();
                 if who.as_ref().is_some_and(switched) {
                     it.answers = None;
                 }
@@ -2354,6 +2346,25 @@ impl Worker {
                     it.fill = None;
                 }
                 accounts::begins(w, &mut it, &turn.agent)?;
+                let lies = tools::lies(w, &it)?;
+                if let Some(pick) = it.at_it.clone() {
+                    // What its program said since the last turn counts for this one. What was known before may be of another.
+                    let said = answered.filter(|said| said.agent == pick.agent).and_then(|it| it.model.clone());
+                    let known = it.ran.iter().rev().find_map(|it| it.model.clone());
+                    it.runs(Ran {
+                        at: w.now,
+                        host: host.me.clone(),
+                        pick,
+                        model: None,
+                        folder: folder.clone(),
+                        lies: Some(lies),
+                        rights,
+                        account: it.account.clone(),
+                    });
+                    if let Some(model) = said.filter(|said| !said.is_empty() && known.as_ref() != Some(said)) {
+                        it.runs_with(&model, w.now);
+                    }
+                }
                 if !tools::asks(w, self.thing)? {
                     showing(&mut it, w.now, Mark::Working { work: Work::Think }, Some(words::WAITS.into()));
                 }
@@ -2774,7 +2785,13 @@ impl Worker {
             ended.wrote = diary.ends().await;
         }
         let mut seen: Vec<library::Seen> = vec![];
-        if let Ok(mut told) = host.write(Keep::Soon, |w| made::told(w, self.thing, t.run)) {
+        let mut rows = None;
+        let looks_back = |w: &mut Write| {
+            let items = w.newest(self.thing, 0, sources::BACK)?;
+            Ok((sources::rows(&items, t.run), made::told(w, items, t.run)?))
+        };
+        if let Ok((all, mut told)) = host.write(Keep::Soon, looks_back) {
+            rows = Some(all);
             told.changed |= !ended.wrote.is_empty();
             let looks = move || {
                 let (all, sites) = made::all(&told, &folder, t.at);
@@ -2815,7 +2832,7 @@ impl Worker {
             {
                 take(w, Some(id), Sent::NotSent)?;
             }
-            end_turn(w, self.thing, ended, None, t.stopped, prompt)?;
+            end_turn(w, self.thing, ended, None, t.stopped, prompt, rows.as_ref())?;
             if let Some(((pick, (item, _)), before)) = back {
                 falls_back(w, item, pick, before, &why)?;
             }
@@ -2976,7 +2993,7 @@ impl Worker {
                 let ended = t.ended(why);
                 t.turns(Runs::Nothing, run);
                 let stops = host.write(Keep::Soon, |w| {
-                    end_turn(w, thing, ended, Some(item), None, None)?;
+                    end_turn(w, thing, ended, Some(item), None, None, None)?;
                     w.set_turn(thing, Some(&t.turn()))?;
                     stopping(w, run)
                 })?;
@@ -3054,6 +3071,9 @@ impl Worker {
                     if starts {
                         live.left = None;
                     }
+                }
+                if let Some(live) = self.live.as_mut().filter(|live| call.tool == Tool::Run && !live.says_commands) {
+                    live.left = None;
                 }
                 let (work, line) = words::doing_for(&call);
                 let at = t.calls.iter().position(|(of, ..)| *of == part);
@@ -3172,7 +3192,7 @@ impl Worker {
                 })?;
             }
             // Of a helper alone, and that is told before.
-            Event::Heard(_) => {}
+            Event::Heard(_) | Event::Cloud => {}
             Event::Told { helper, name, text, no } => {
                 let to = helper.and_then(|part| self.live.as_ref()?.inside.who(&part));
                 host.write(Keep::Soon, |w| {
@@ -4154,7 +4174,7 @@ mod tests {
         fn ends(&self, w: &mut Write, it: ThingId, why: Why) -> Result<bool> {
             let Some(turn) = w.turn(it)? else { return Ok(false) };
             w.add(it, ItemId::new(), Some(turn.run), Body::Words { text: "So it is".into(), done: false })?;
-            end_turn(w, it, Ended { why, ..Ended::default() }, None, None, None)?;
+            end_turn(w, it, Ended { why, ..Ended::default() }, None, None, None, None)?;
             self.rested(w)?;
             Ok(true)
         }

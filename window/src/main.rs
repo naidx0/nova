@@ -51,6 +51,8 @@ mod gives;
 #[cfg(test)]
 mod glass_tests;
 mod glide;
+#[cfg(test)]
+mod gone_tests;
 mod grip;
 #[cfg(all(test, target_os = "macos"))]
 mod heap;

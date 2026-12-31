@@ -162,6 +162,12 @@ impl Claude {
             "tool_name": tool, "input": input, "decision_reason": "It deletes a file", "permission_suggestions": rules}}));
     }
 
+    fn sends_as(&mut self, task: &str) {
+        self.call("job", "Agent", json!({"description": "Pear", "prompt": "Look at the pear."}));
+        send(json!({"type": "system", "subtype": "task_started", "task_id": "a9", "tool_use_id": "job",
+            "task_type": task, "is_backgrounded": false, "prompt": "Look at the pear."}));
+    }
+
     fn event(event: Value) -> Value {
         json!({"type": "stream_event", "event": event, "parent_tool_use_id": null, "session_id": "s1"})
     }
@@ -428,9 +434,11 @@ impl Fake for Claude {
 
     fn sends(&mut self, no: u32) {
         self.no = no;
-        self.call("job", "Agent", json!({"description": "Pear", "prompt": "Look at the pear."}));
-        send(json!({"type": "system", "subtype": "task_started", "task_id": "a9", "tool_use_id": "job",
-            "task_type": "local_agent", "is_backgrounded": false, "prompt": "Look at the pear."}));
+        self.sends_as("local_agent");
+    }
+
+    fn clouds(&mut self) {
+        self.sends_as("remote_agent");
     }
 
     fn joins(&mut self) {
@@ -704,7 +712,7 @@ impl Fake for Claude {
 
     fn about(&self) -> String {
         let tools: Value = serde_json::from_str(self.after("--mcp-config")).unwrap_or_default();
-        let tools = &tools["mcpServers"][common::server()];
+        let tools = &tools["mcpServers"]["nova"];
         // It fills in what it has in its own environment, as the real one does.
         let proof = tools["env"]["NOVA_PROOF"].as_str().and_then(|v| v.strip_prefix("${")?.strip_suffix('}'));
         let proof = proof.and_then(|name| std::env::var(name).ok()).unwrap_or_default();

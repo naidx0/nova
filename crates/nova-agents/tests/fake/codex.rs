@@ -805,13 +805,13 @@ impl Fake for Codex {
     }
 
     fn at_hand(&self) -> String {
-        let nova = &self.open["config"]["mcp_servers"][common::server()];
-        if nova["omit_tools_from"] == json!(["deferred"]) { common::server() } else { String::new() }
+        let nova = &self.open["config"]["mcp_servers"]["nova"];
+        if nova["omit_tools_from"] == json!(["deferred"]) { "nova".into() } else { String::new() }
     }
 
     fn about(&self) -> String {
         let text = |value: &Value| value.as_str().unwrap_or("").to_owned();
-        let tools = &self.open["config"]["mcp_servers"][common::server()];
+        let tools = &self.open["config"]["mcp_servers"]["nova"];
         // It hands on only what is named.
         let proof = tools["env_vars"][0].as_str().and_then(|name| std::env::var(name).ok()).unwrap_or_default();
         format!(

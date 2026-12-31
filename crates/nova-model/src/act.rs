@@ -1,6 +1,6 @@
 use crate::{
-    ActId, Answer, AskId, DecisionId, DoControl, DoDraft, ItemId, JobId, Kind, Memory, MemoryId, Ms, ThingId,
-    WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::Chosen, rooms::DoRoom, routines::DoRoutine,
+    ActId, Answer, AskId, DecisionId, DoControl, DoDraft, ItemId, JobId, Kind, Memory, MemoryId, Ms, SkillGoneId,
+    ThingId, WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::Chosen, rooms::DoRoom, routines::DoRoutine,
     servers::DoServer, waiting::DoWaiting,
 };
 use serde::{Deserialize, Serialize};
@@ -206,6 +206,17 @@ pub enum Act {
     AddSkill {
         workspace: WorkspaceId,
         source: crate::SkillSource,
+    },
+    /// Its folder is put aside whole, and comes back with `BringSkill` for so many days as the engine says.
+    RemoveSkill {
+        id: SkillGoneId,
+        workspace: WorkspaceId,
+        skill: crate::SkillId,
+    },
+    /// Back to where it was. What stands there by now is not overwritten.
+    BringSkill {
+        id: SkillGoneId,
+        workspace: WorkspaceId,
     },
     Plan(DoPlan),
     Draft(DoDraft),

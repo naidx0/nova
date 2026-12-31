@@ -70,15 +70,8 @@ fn the_inbox_opens_the_right_talk_if_the_office_was_quiet() {
 }
 
 #[test]
-fn the_running_talk_follows_its_owner_onto_a_new_network() {
-    let (code, log) = play("owner");
-    assert_eq!(code, Some(0), "{log}");
-    assert!(log.contains("240 numbers in order, 1 later reply on all four screens"), "{log}");
-}
-
-#[test]
 fn a_change_of_network_needs_no_later_message_to_finish_the_reply() {
-    for (args, later) in [(&["371", "owner", "0,1"][..], 0), (&["17", "platform"][..], 1)] {
+    for (args, later) in [(&["371", "owner"][..], 1), (&["371", "owner", "0,1"][..], 0), (&["17", "platform"][..], 1)] {
         let out = Command::new(env!("CARGO_BIN_EXE_nova-play")).arg("stream").args(args).output().expect("commute");
         let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "{log}");

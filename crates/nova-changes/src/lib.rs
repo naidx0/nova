@@ -7,6 +7,7 @@
 
 mod act;
 mod both;
+mod clear;
 mod copy;
 mod edit;
 mod git;
@@ -206,6 +207,9 @@ struct Inner {
     /// Git knows who commits. Asked until it does.
     named: std::sync::atomic::AtomicBool,
 }
+
+/// What was put aside because it could not be read.
+const BROKEN: &str = "state.broken.json";
 
 /// What outlives the host, in one file.
 #[derive(Default, Serialize, Deserialize)]

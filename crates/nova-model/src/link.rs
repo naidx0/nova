@@ -455,6 +455,8 @@ pub enum Get {
     },
     /// The skills this computer found for the project.
     Skills(WorkspaceId),
+    /// Which of them the person can take away, and which were. Git is asked for it, so it comes by itself.
+    SkillWays(WorkspaceId),
     /// What is used of the plans, asked now and not after a turn. Only for the owner.
     Plans,
     /// How fast each model was here lately. Only for the owner.
@@ -634,6 +636,7 @@ pub enum Got {
     Names(crate::files::Files),
     Slashes(Vec<Slash>),
     Skills(Vec<crate::Skill>),
+    SkillWays(crate::SkillWays),
     SkillLinks(Vec<crate::SkillLink>),
     Plans(Vec<Used>),
     Paces(Vec<Pace>),
@@ -752,6 +755,16 @@ pub enum Rights {
 }
 
 impl Rights {
+    /// What one may that was started with it, in the middle of a line.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::All => "works without asking",
+            Self::Auto => "decides itself what to ask",
+            Self::Asks => "asks before commands",
+            Self::Reads => "only reads",
+        }
+    }
+
     fn less(self) -> u8 {
         match self {
             Self::All => 0,

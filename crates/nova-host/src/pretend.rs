@@ -73,7 +73,7 @@
 use crate::{
     Keys, Limits, Options,
     copies::CLASH,
-    decisions::{Pages, PretendGh},
+    decisions::{GitHub, Pages, PretendGh},
     errands::{AT, NOBODY, WRITTEN},
     goals::{TURN, WISH},
     memory::MAY_MATTER,
@@ -760,6 +760,15 @@ pub fn fill(all: &mut Options, quick: bool) {
     if folder.join("seldom").exists() {
         all.limits.mail = Limits::default().mail;
     }
+    // And everything else as seldom, to count what an engine does while nobody does anything: `tools/rest.py`.
+    let rests = folder.join("at-rest").exists();
+    if rests {
+        all.outside = vec![
+            Arc::new(GitHub { every: GitHub::here(&folder).every, ..PretendGh::source(&folder, ms(0)) }),
+            Arc::new(Pages::default()),
+        ];
+        (all.limits.tick, all.limits.mail) = (Limits::default().tick, Limits::default().mail);
+    }
     // How much room there is on the disk of whoever runs it is no question of a test.
     all.limits.room = if folder.join("tight").exists() { u64::MAX } else { 0 };
     // Nor are the names of what really runs there. Each takes the same part of the processors all the time.
@@ -795,22 +804,30 @@ pub fn fill(all: &mut Options, quick: bool) {
             page: ms(1_500),
             servers: Patience { start: 2_000, silent: 2_500 },
             check: ms(1_000),
+            place: ms(1_000),
             ..all.limits
         };
     }
+    // With a file `hasty` there the day that a check of a goal has at most is two seconds.
+    if folder.join("hasty").exists() {
+        all.limits.check_ends = ms(2_000);
+    }
     // A picture for others has no real name in it.
     all.name = std::env::var("NOVA_COMPUTER").unwrap_or_else(|_| all.name.clone());
-    wind(folder.join("clock"));
+    wind(folder.join("clock"), rests);
 }
 
-/// Its clock goes ahead by as many milliseconds as this file says, from the start on.
-fn wind(file: PathBuf) {
+/// Its clock goes ahead by as many milliseconds as this file says, from the start on. `once`: nobody writes it later.
+fn wind(file: PathBuf, once: bool) {
     let look = move || {
         if let Some(ahead) = std::fs::read_to_string(&file).ok().and_then(|ms| ms.trim().parse().ok()) {
             nova_store::AHEAD.store(ahead, std::sync::atomic::Ordering::Relaxed);
         }
     };
     look();
+    if once {
+        return;
+    }
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(10));
