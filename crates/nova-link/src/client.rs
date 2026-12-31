@@ -67,21 +67,23 @@ pub fn connect_waking(
     window: &str,
     wake: Arc<Notify>,
 ) -> (mpsc::UnboundedSender<Up>, mpsc::Receiver<Down>) {
-    start(road, window, wake, |up| (None, up, None))
+    start(road, window, wake, false, |up| (None, up, None))
 }
 
-/// For a window that can still be sending to the last computer while a new Welcome waits in its inbox.
+/// For a window that can still be sending to the last computer while a new Welcome waits in its inbox. Its acts have their ids
+/// from the clock of this computer, so a Stop goes out for half a minute after the press and not later.
 pub fn connect_to(
     road: impl Road,
     window: &str,
     wake: Arc<Notify>,
 ) -> (mpsc::UnboundedSender<(Option<HostId>, Up)>, mpsc::Receiver<Down>) {
-    start(road, window, wake, |(host, up)| (host, up, None))
+    start(road, window, wake, true, |(host, up)| (host, up, None))
 }
 
-/// For a window whose work can wait behind a save even after the link has published a greeting.
+/// For a window whose work can wait behind a save even after the link has published a greeting. Its Stops are as those of
+/// `connect_to`.
 pub fn connect_window(road: impl Road, window: &str, wake: Arc<Notify>) -> (WindowSender, mpsc::Receiver<Down>) {
-    let (up, down) = start(road, window, wake, |(host, up, seen)| (host, up, Some(seen)));
+    let (up, down) = start(road, window, wake, true, |(host, up, seen)| (host, up, Some(seen)));
     (WindowSender { up, seen: 0 }, down)
 }
 
@@ -108,6 +110,7 @@ fn start<T: Send + 'static>(
     road: impl Road,
     window: &str,
     wake: Arc<Notify>,
+    dated: bool,
     address: Address<T>,
 ) -> (mpsc::UnboundedSender<T>, mpsc::Receiver<Down>) {
     let (up, ups) = mpsc::unbounded_channel();
@@ -118,6 +121,7 @@ fn start<T: Send + 'static>(
             road: Arc::new(road),
             wake,
             hello,
+            dated,
             address,
             ups,
             downs,
@@ -141,6 +145,8 @@ struct Client<R, T> {
     road: Arc<R>,
     wake: Arc<Notify>,
     hello: crate::Greeting,
+    /// The ids of its acts are from the clock of this computer: they say when something was pressed.
+    dated: bool,
     address: Address<T>,
     ups: mpsc::UnboundedReceiver<T>,
     downs: mpsc::Sender<Down>,
@@ -280,8 +286,12 @@ impl<R: Road, T: Send> Client<R, T> {
         pending().await
     }
 
-    /// Keeps what was said, ready to go. What could never arrive gets its answer here.
+    /// Keeps what was said, ready to go. What could never arrive gets its answer here. A Stop that is too late gets none: the
+    /// window counts the same time and has given it up.
     async fn take(&mut self, up: Up) -> Option<Out> {
+        if matches!(&up, Up::Do(it) if self.dated && it.is_too_late()) {
+            return None;
+        }
         let out = Out::words(&up).ok();
         match up {
             Up::Do(it) if out.is_none() => {
@@ -405,6 +415,8 @@ impl<R: Road, T: Send> Client<R, T> {
             {
                 all.retain(|loan| !loan.tab);
             }
+            let dated = self.dated;
+            self.kept.acts.retain(|it| !dated || !it.is_too_late());
             for out in self.kept.again().iter().flat_map(Out::words) {
                 line.send(out);
             }

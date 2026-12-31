@@ -17,7 +17,8 @@ use crate::{
 use nova_model::{
     AHEAD, ALONG, Act, ActId, AgentInfo, AgentMay, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId,
     Do, DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms, NoCode,
-    Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace, WorkspaceId,
+    Outcome, Pick, Profile, Rights, Row, STOP_WAITS, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace,
+    WorkspaceId,
     changes::DoChanges,
     files,
     parts::Back,
@@ -34,8 +35,6 @@ use nova_model::waiting::Held;
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
 /// So often a computer hears that somebody still writes in a new tab.
 const SOON: Ms = 30_000;
-/// So long a Stop waits until it can leave. It names no turn, so later it could end something that the person never saw.
-const STOP_WAITS: Ms = 30_000;
 
 /// What the person wrote on lines of a change. The agent reads it below their next words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,19 +235,6 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Know(_)
             | Act::GoOn { .. }
-    )
-}
-
-/// Ends what runs there when it arrives.
-pub(crate) fn stops(act: &Act) -> bool {
-    matches!(
-        act,
-        Act::Stop { .. }
-            | Act::StopCall { .. }
-            | Act::Job { on: false, .. }
-            | Act::SendNow { .. }
-            | Act::End { .. }
-            | Act::Plan(DoPlan::Stop { .. })
     )
 }
 
@@ -1086,10 +1072,11 @@ impl Desk {
         self.waits_already(thing.0, &Act::Stop { thing })
     }
 
-    /// Every Stop that has not left yet, and until when it may: the line is not there, or what goes before it has no answer.
+    /// Every Stop without an answer, and until when it counts: the line is not there, what goes before it has no answer, or it
+    /// left just as the line broke. The link lets it go at the same time.
     fn stops_waiting(&self) -> impl Iterator<Item = (Uuid, ActId, Ms)> {
         self.slips.iter().flat_map(|(about, slip)| {
-            let mine = slip.acts.iter().filter(|it| !it.said && stops(&it.act));
+            let mine = slip.acts.iter().filter(|it| !it.done && it.act.stops());
             mine.map(move |it| (*about, it.id, it.at + STOP_WAITS))
         })
     }
@@ -1098,7 +1085,7 @@ impl Desk {
         self.stops_waiting().map(|it| it.2).min()
     }
 
-    /// They did not leave in time: they go nowhere, and the person hears that.
+    /// Nobody heard them in time: they go nowhere, and the person hears that.
     pub(crate) fn give_up_stops(&mut self) {
         let late: Vec<_> = self.stops_waiting().filter(|it| it.2 <= self.now).collect();
         let mut says = vec![];

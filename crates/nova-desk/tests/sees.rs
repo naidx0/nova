@@ -16733,6 +16733,42 @@ fn a_stop_that_waits_goes_out_with_a_fresh_line_and_its_time_runs_on() {
     }
 }
 
+/// The line had just broken, and this window did not know it yet: the Stop left and never arrived. It said for ever that it stops.
+#[test]
+fn a_stop_that_left_as_the_line_broke_is_given_up_too() {
+    for (what, press, is) in STOPS {
+        for breaks in [false, true] {
+            let mut w = World::new(1);
+            let t = w.thread(0, "Payments");
+            let item = w.all[0].add(t, Body::Words { text: "I begin.".into(), done: true });
+            w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+            w.rest();
+            w.app.notes.clear();
+            press(&mut w.app.desk, t, item);
+            w.act();
+            let sent = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if is(&it.act))).count();
+            assert_eq!(sent(&w), 1, "{what}: its computer is there, as far as anybody knows");
+            let pressed = w.app.now;
+            if breaks {
+                w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+                w.act();
+            }
+            assert!(w.app.desk.due().is_some_and(|at| at <= pressed + 30_000), "{what}: the window sleeps through it");
+            w.app.now = pressed + 29_999;
+            w.act();
+            assert_eq!(w.app.notes, Vec::<String>::new(), "{what}: too early");
+            w.app.now = pressed + 30_000;
+            w.act();
+            assert_eq!(
+                w.app.notes,
+                [words::no_stop(words::COMPUTER_SILENT)],
+                "{what}, and it heard of a break: {breaks}"
+            );
+            assert!(!w.app.desk.stopping(t), "{what}: it goes on, and says so");
+        }
+    }
+}
+
 /// What its agent may do goes out before all else, and its computer has to answer that first. It never did, and the talk said
 /// for ever that it stops.
 #[test]

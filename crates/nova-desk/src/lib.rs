@@ -1064,7 +1064,7 @@ impl Desk {
         let mut told = vec![];
         for (about, slip) in self.slips.iter_mut().filter(|(_, s)| s.h == h) {
             // A Stop that has not left yet goes out with the next one, as long as it may wait at all.
-            slip.acts.retain(|s| !acts::passes(&s.act) || !s.said && acts::stops(&s.act));
+            slip.acts.retain(|s| !acts::passes(&s.act) || !s.said && s.act.stops());
             slip.acts.iter_mut().for_each(|s| s.said = s.done);
             told.push(*about);
         }

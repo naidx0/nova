@@ -22,6 +22,35 @@ pub struct Do {
     pub act: Act,
 }
 
+/// So long after the press a Stop still counts. It names no turn: later it would end one that the person never meant.
+pub const STOP_WAITS: Ms = 30_000;
+
+impl Do {
+    /// Whether it is a Stop that must not go out any more. Its id says when it was pressed, by the clock of this computer.
+    pub fn is_too_late(&self) -> bool {
+        let at = |id: ActId| id.0.get_timestamp().map(|it| it.to_unix());
+        self.act.stops()
+            && at(self.id).zip(at(ActId::new())).is_some_and(|((then, a), (now, b))| {
+                (now as Ms - then as Ms) * 1_000 + (Ms::from(b) - Ms::from(a)) / 1_000_000 >= STOP_WAITS
+            })
+    }
+}
+
+impl Act {
+    /// Ends what runs there when it arrives.
+    pub fn stops(&self) -> bool {
+        matches!(
+            self,
+            Self::Stop { .. }
+                | Self::StopCall { .. }
+                | Self::Job { on: false, .. }
+                | Self::SendNow { .. }
+                | Self::End { .. }
+                | Self::Plan(DoPlan::Stop { .. })
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
