@@ -272,6 +272,8 @@ impl Desk {
             // Nobody knows whether it still does.
             Mark::Working { .. } if away => Sign::None,
             Mark::Working { .. } if self.list.helpers.contains_key(&thing.id) => Sign::Works(Shape::Helpers),
+            // Nobody works there, and that can be so for days.
+            Mark::Working { .. } if thing.waits_for_plan() => Sign::Limit,
             Mark::Working { work, .. } => Sign::Works(match work {
                 Work::Think => Shape::Think,
                 Work::Read => Shape::Read,

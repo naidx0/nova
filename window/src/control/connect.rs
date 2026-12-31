@@ -326,8 +326,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             nova.tell(why);
         }
         for (thing, service) in on {
-            // One that still works finds it by itself.
-            if nova.desk.thing(thing).is_some() && !nova.desk.running().contains(&thing) {
+            // One that still works finds it by itself, and one whose message waits for its plan does once that is open.
+            if nova.desk.thing(thing).is_some_and(|it| !it.waits_for_plan()) && !nova.desk.running().contains(&thing) {
                 nova.say_to(thing, &format!("{} is connected now. Go on.", service.name));
             }
         }

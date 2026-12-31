@@ -3249,6 +3249,8 @@ impl Desk {
         let stopping = self.stopping(thing);
         let now = self.entry(thing).and_then(|e| match e.sign {
             Sign::Works(shape) => Some((shape, e.line)),
+            // It goes on by itself once its plan is open, and can be stopped until then.
+            Sign::Limit if self.thing(thing).is_some_and(Thing::waits_for_plan) => Some((Shape::Think, e.line)),
             // Its question counts no more.
             Sign::NeedsYou if stopping => Some((Shape::Think, String::new())),
             _ => None,

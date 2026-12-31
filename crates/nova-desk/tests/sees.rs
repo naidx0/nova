@@ -13756,6 +13756,11 @@ fn one_that_waits_for_its_plan_is_not_silent_and_does_not_go_on() {
         all.iter().map(|it| it.says(w.app.desk.now() - it.time.unwrap_or(0))).collect::<Vec<_>>().join(" ")
     };
     assert_eq!(goes(&w), "1 agent goes on without you.");
+    // The list says so too, and nothing turns there for days. Its talk has a line for it all the same.
+    let row = w.app.desk.entry(waits).unwrap();
+    assert_eq!((row.sign, row.limit.as_deref(), row.until.is_some()), (Sign::Limit, Some("Limit"), true));
+    assert_eq!(w.app.desk.running(), [works]);
+    assert!(w.app.desk.around(waits).now.is_some());
     w.app.now += 3 * HOUR;
     w.act();
     assert_eq!([waits, works].map(|id| w.app.desk.still(id).is_some()), [false, true]);
