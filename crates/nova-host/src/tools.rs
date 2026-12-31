@@ -956,7 +956,9 @@ impl Host {
             Want::Open { what, read, asked, .. } => {
                 self.leads((thing, &proof, it.id), what, [read, asked, reads]).await.map(only)
             }
-            Want::Show { .. } => self.write(Keep::Disk, |w| show(w, thing, ItemId(it.id), it.want)).map(only),
+            Want::Show { .. } | Want::Part { .. } => {
+                self.write(Keep::Disk, |w| show(w, thing, ItemId(it.id), it.want)).map(only)
+            }
             Want::TellPerson { words } => {
                 self.write(Keep::Disk, |w| tell_person(w, thing, ItemId(it.id), &words)).map(only)
             }
@@ -3417,7 +3419,7 @@ fn tried(want: &Want) -> (What, String) {
             (if *alone { What::Started } else { What::Helper }, name.as_ref().unwrap_or(words))
         }
         Want::Open { what, .. } => (What::Opened, what),
-        Want::Show { title, .. } => (What::Showed, title),
+        Want::Show { title, .. } | Want::Part { title, .. } => (What::Showed, title),
         Want::TellPerson { words } => return (What::Told, nova_model::said_line(words)),
         Want::Ask { question, .. } => (What::AskedYou, question),
         // It may be a password.

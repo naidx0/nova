@@ -116,7 +116,9 @@
 .part-tick .ico { width: 12px; height: 12px; }
 .part-pick.on .part-tick { background: var(--words); color: var(--on-white); }
 .part-about { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.part-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 .part-about b { color: var(--words2); }
+.part-advice { color: var(--ask); font: var(--second); }
 .part-pick:hover:not([disabled]) b, .part-pick.on b { color: var(--words); }
 .part-figure { flex: none; max-width: 40%; color: var(--words2); font: var(--interface); text-align: right; }
 .part-digit { position: absolute; inset: 0; color: var(--words2); font: var(--count); line-height: 18px; text-align: center; }

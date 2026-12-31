@@ -8,6 +8,7 @@ The flow of A in the card of B, as the owner chose it. Films of the real window 
 
 - Answered, first by hand, then by key, and sent: [wide](card/wide.mp4), at [400](card/400.mp4).
 - Put away with "Not now", and opened again: [wide](card/not-now-wide.mp4), at [400](card/not-now-400.mp4).
+- A choice says what its agent would take: [wide](card/choice-black.png), at [400](card/choice-black-400.png).
 
 One question is open, the others say in one line what is filled in. Answered, it closes into its line and the next one opens in the same movement. The card stays as high as it is, so nothing else in the talk moves. Any line opens again. "Send" is there from the first moment, "Skip" at each question, "Not now" at the card.
 
@@ -124,46 +125,13 @@ A picture for the top | | left open
 
 One colour for what the answer is about, grey for what it is compared with. Only where several are equal are there more: `#cf8f22`, `#8f7cf0`, `#22a79a`, `#dd6b3d`, in this order. The first three can be told apart by who sees no red and green in every pair, the fourth beside its neighbours, so four are also named at their ends. Checked by a program against the ground of Night and of Ultra black. Green, red and blue stay what they are: done, failed, asks you.
 
-## What agents would read
+## What agents read
 
-The first words of a session and the list of tools stay as long as they are. This is what an empty `show` gives, at the moment when it is needed: 1,013 letters, today it is 1,092.
+The first words of a session say when: what only the person knows is a form with guesses, what they decide is a choice with the advice first. `show` draws both from rows, as it draws a table, and numbers and steps too. Its description has one example each. Called with nothing it gives the rest, `crates/nova-host/src/fences.md`.
 
-````
-One number is a sentence, three or more to compare a chart. A decision is a choice, your advice starred. More than two facts missing: one ask, your guess starred, and why. What you can find out, never ask.
-It is drawn in your answer. A thing a line, * before the one that counts. First may stand `title X` and `from till.csv`: the part follows that file of your work folder.
-```numbers
-Orders | 1,240 | 12% more | 31, 35, 48
-```
-```chart
-Day | Now | Before
-*Sat | 286 | 221
-```
-```choice
-*Loft | €320 | Seats 40
-One more offer first
-```
-```ask
-Which boxes? | *Small (€18), *Family, Office | Most took these
-Until | a day, *2027-03-20 | The post needs four days
-How many? | 20 to 130, *120
-Picture | a file
-```
-```steps
-done Export
-now Check | 2 left
-next Move
-```
-```quiz
-Who pays? | *You, We | The law says so
-```
-Also colors `Ink #1b2a41 | text`, pictures and compare `old.png | Before`, mermaid for a flow, excalidraw for a sketch (larger: `draw`). A board or a small tool is a page: `show` with title `page`.
-````
+A fence in an answer is the same thing written by hand, so all seven agents have both ways. The first count showed why the tool comes first: "Numbers go into show" worked ten times out of ten, and a `choice` that stood only as a fence in its description never did.
 
-In the list of tools, both together 838 letters, today 841:
-
-> **show** Show given numbers as rows, estimates in prose. Or a fence in your answer: mermaid for a flow, numbers `Orders | 1,240 | +12%`, choice `*Loft | 40 seats`, your advice starred. Empty: all kinds, when to show or ask.
->
-> **ask** Ask what only the person can decide. Several at once: an ask fence, see show.
+How long all of that may be is held by `crates/nova-host/tests/thrift.rs`. How often agents do it counts `cargo run -p nova-host --example fits -- claude --words <commit>`, their old words against the new ones.
 
 ## What is from where
 
