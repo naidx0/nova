@@ -214,7 +214,7 @@ impl Files {
     ) {
         let had = nova.desk.paper(thing).files.len();
         if self.far.is_some() {
-            given::stands(nova, thing, all)
+            given::lies_there(nova, thing, all)
         } else {
             given::put(nova, thing, all)
         }

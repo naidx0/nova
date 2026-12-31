@@ -139,6 +139,13 @@ pub fn stands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
     types(nova, thing);
 }
 
+/// These lie on the computer of this talk already, and something else can have their names here.
+pub fn lies_there(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
+    let names: Vec<_> = all.iter().map(|it| it.to_string_lossy().into_owned()).collect();
+    stands(nova, thing, all);
+    nova.act(|d| d.lies_there(thing, &names));
+}
+
 /// One can give to a session in the list and stay where one is.
 fn types(nova: &mut Nova, thing: ThingId) {
     if nova.here() == Some(thing) {

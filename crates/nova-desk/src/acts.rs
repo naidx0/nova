@@ -53,6 +53,9 @@ pub struct LineNote {
 pub(crate) struct Slip {
     pub text: String,
     pub files: Vec<String>,
+    /// Those of them that lie on the other computer already: `Desk::lies_there`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub there: Vec<String>,
     /// What was named with `@` since the box was empty. It goes along as long as it stands in the words.
     pub named: Vec<String>,
     /// Who and what was taken from the list of a room, and where it stands in the words.
@@ -425,7 +428,9 @@ impl Desk {
 
     /// The files that go with the next message.
     pub fn attach(&mut self, thing: ThingId, files: Vec<String>) {
-        self.slip(thing).files = files;
+        let slip = self.slip(thing);
+        slip.there.retain(|it| files.contains(it));
+        slip.files = files;
         self.show(Show::Box(thing));
     }
 
@@ -546,6 +551,7 @@ impl Desk {
         let slip = self.slip(thing);
         slip.hand.clear();
         slip.named.clear();
+        slip.there.clear();
         let (mut text, mut files) = (std::mem::take(&mut slip.text), std::mem::take(&mut slip.files));
         let mut chosen = std::mem::take(&mut slip.chosen);
         chosen.retain(|it| it.ends(&text).is_some());
@@ -877,6 +883,7 @@ impl Desk {
         let (text, files) = (&*words.text, &*words.files);
         let (named, chosen) = (self.names_in(text, files), self.chosen_in(thing, item, text));
         self.slip(thing).give_back(text, files, &named, &chosen);
+        self.lies_there(thing, files);
         self.keep_slip(thing.0, true);
         self.show(Show::Box(thing));
     }
@@ -933,7 +940,8 @@ impl Desk {
     fn back_to(&mut self, thing: ThingId, said: &str, files: &[String], chosen: &[Chosen]) {
         let Some((names, _)) = nova_model::to_helpers(said) else {
             let named = self.names_in(said, files);
-            return self.slip(thing).give_back(said, files, &named, chosen);
+            self.slip(thing).give_back(said, files, &named, chosen);
+            return self.lies_there(thing, files);
         };
         let text = nova_model::own_words(said);
         // A press on "Try again" has no words.
@@ -1545,10 +1553,11 @@ impl Desk {
         let said: Vec<_> = slip.acts.iter().rev().filter_map(said).collect();
         let to = self.slip(new);
         to.give_back(&slip.text, &slip.files, &[], &[]);
-        (to.notes, to.named) = (slip.notes, slip.named);
+        (to.notes, to.named, to.there) = (slip.notes, slip.named, slip.there);
         for (text, files, named) in &said {
             to.give_back(text, files, named, &[]);
         }
+        said.iter().for_each(|it| self.lies_there(new, &it.1));
         // First the new place, then the old one goes.
         self.keep_slip(new.0, true);
         self.throw_away(thing);

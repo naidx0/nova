@@ -869,9 +869,13 @@ impl Desk {
         for (about, mut kept) in slips {
             let edit = kept.slip.edit.as_ref().map(|it| &it.words);
             let named = edit.map(|it| desk.names_in(&it.text, &it.files)).unwrap_or_default();
+            let sent = edit.map(|it| it.files.clone()).unwrap_or_default();
             kept.slip.edit_in_box(&named);
             // Where it was seen last counts more than where it was meant to go.
             let h = desk.host_of(about).unwrap_or_else(|| desk.host_at(kept.host, kept.road));
+            if h != desk.home() {
+                kept.slip.there.extend(sent);
+            }
             desk.seq = kept.slip.acts.iter().map(|s| s.seq).fold(desk.seq, u64::max);
             desk.acts.extend(kept.slip.acts.iter().map(|s| (s.id, about)));
             if kept.slip.acts.iter().any(|s| !acts::for_host(&s.act)) {
