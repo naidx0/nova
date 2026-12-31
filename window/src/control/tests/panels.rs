@@ -864,6 +864,35 @@ const DRAWN: [(&str, u64, &[&str]); 9] = [
     ),
 ];
 
+/// Fourteen more of somebody who has much to do, one with a long name, for the pictures. Made up as well.
+const MORE: [(&str, &[&str]); 14] = [
+    ("The till", &["Every sale is written down before it is shown", "Runs on the Studio, port 8080"]),
+    ("New website", &["Four words at most in a heading", "The front is dark blue with a gold sun", "German first"]),
+    ("Taxes", &["Quarterly, the next one is due 10 January"]),
+    (
+        "Tasting evenings with the hotels by the harbour, spring and summer",
+        &[
+            "Twelve guests at most",
+            "Four teas and one cake",
+            "Tuesdays only",
+            "The hotel sends the names a week before",
+        ],
+    ),
+    ("Trip to Oslo", &["Near the harbour, with breakfast", "Three nights"]),
+    (
+        "New counter",
+        &["Oak, oiled, 3.20 m long", "Must stand before the first of March", "The old one goes to a school"],
+    ),
+    ("Letters", &["Ends with kind words and the first name"]),
+    ("Tea of the month", &["Never the same region twice in a row", "The picture is taken by daylight"]),
+    ("Stock", &["Counted on the last evening of the month"]),
+    ("Deliveries", &["Not before eight, the street is closed until then", "Tins stand upright"]),
+    ("Garden tables", &["Six, and one of them for a wheelchair", "Out from April to October"]),
+    ("Photos", &["No people without a yes from them"]),
+    ("Recipes", &["Water at 80 degrees for green tea", "Weights in grams"]),
+    ("Music", &["Quiet until noon", "Nothing with words"]),
+];
+
 /// All of that, as another computer of the person knows it. `more`: so many projects with one sentence after them.
 fn drawn_then(s: &mut Screen, more: usize) {
     let mut studio = Studio::new(s);
@@ -981,15 +1010,8 @@ fn pictures_of_the_page_of_29_december() {
     let mut s = Screen::new();
     let mut studio = Studio::new(&s);
     outside(&mut studio, "Guests who write in the evening get an answer in the morning, and a very short one at once");
-    outside(&mut studio, "Deploy with force");
-    for n in 0..14 {
-        let name = if n == 3 {
-            "A project with a name that is far longer than its panel is wide".into()
-        } else {
-            format!("Project {n:02}")
-        };
-        (0..n % 5 + 1).for_each(|at| _ = of(&mut studio, &name, &format!("Sentence {at} of it is here to be read")));
-    }
+    outside(&mut studio, "Letters from hotels go to the front of the queue");
+    MORE.iter().for_each(|(name, texts)| texts.iter().for_each(|text| _ = of(&mut studio, name, text)));
     studio.comes(&mut s);
     memory(&mut s);
     s.run(400.0);
