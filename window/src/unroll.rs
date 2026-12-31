@@ -65,7 +65,6 @@ mod tests {
     const FOLDS: [(&str, usize, &str); 37] = [
         ("changes/view.rs", 2, "the list: glide, .ch-rows"),
         ("control/came.rs", 2, "rolls"),
-        ("control/connected.rs", 2, "rolls, and the list: glide"),
         ("control/itself.rs", 2, "rolls"),
         ("control/memory.rs", 1, "rolls"),
         ("control/looks.rs", 1, "a sheet"),
@@ -76,7 +75,6 @@ mod tests {
             1,
             "at once: only the lines in sight are built, and `glide` does not know such a list yet",
         ),
-        ("control/whole.rs", 1, "rolls"),
         ("files/card.rs", 3, "the talk: Talk::unfolds"),
         ("float/picks.rs", 1, "rolls"),
         ("foot/mod.rs", 1, "a sheet"),
@@ -84,7 +82,6 @@ mod tests {
         ("fresh/going.rs", 1, "rolls"),
         ("left/mod.rs", 4, "rolls, and the list: glide::slide"),
         ("pages/does.rs", 1, "rolls"),
-        ("pages/extensions.rs", 1, "rolls"),
         ("pages/signed.rs", 1, "rolls"),
         ("panes/mod.rs", 1, "a menu"),
         ("plans/view.rs", 3, "the page: glide, .pl-in, and a sheet"),
