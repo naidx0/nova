@@ -287,16 +287,19 @@ fn copies(nova: &mut Nova, link: String) {
     nova.tell("Copied. Give the digits another way.");
 }
 
+/// What one line of "Set up this computer" does.
+pub type Does = std::rc::Rc<dyn Fn(&mut Nova)>;
+
 /// Use the other computer's installed agents and plugins where they already work.
-pub fn sessions(nova: &Nova) -> Vec<stencil_kit::MenuItem> {
+pub fn sessions(nova: &Nova) -> Vec<(Icon, String, Does)> {
     let d = &nova.desk;
-    let mut items = vec![];
+    let mut items: Vec<(_, _, Does)> = vec![];
     for (at, computer) in d.own_computers() {
         let Some(road) = computer.road.filter(|road| *road != HERE && computer.reach == Reach::Here) else { continue };
         let Some(host) = d.host_on(road) else { continue };
         let road = road.to_owned();
         let label = format!("New session on {}", d.nick(at));
-        items.push(crate::press::item(crate::marks::computer(computer.made), label, move |n| {
+        let does = move |n: &mut Nova| {
             // It may have gone away or been unpaired since the menu opened.
             let available = n
                 .desk
@@ -313,7 +316,8 @@ pub fn sessions(nova: &Nova) -> Vec<stencil_kit::MenuItem> {
                 let thing = d.new_tab(nova_desk::Strip::Agent);
                 d.choose_computer(thing, at);
             });
-        }));
+        };
+        items.push((crate::marks::computer(computer.made), label, std::rc::Rc::new(does)));
     }
     items
 }
