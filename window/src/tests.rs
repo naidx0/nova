@@ -1702,6 +1702,61 @@ fn the_same_thing_has_the_same_picture_in_every_menu() {
     assert!(two.is_empty(), "{two:?}");
 }
 
+/// The sign that stands with these words: on the same line of the source, else the last one before them.
+fn signs_with<'a>(source: &'a str, says: &str) -> Vec<&'a str> {
+    let icons = |part: &'a str| {
+        let name = |it: &'a str| it.split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default();
+        part.split("Icon::").skip(1).map(name).collect::<Vec<_>>()
+    };
+    let at = source.match_indices(says).map(|it| it.0).filter(|at| !source[..*at].ends_with("const "));
+    at.filter_map(|at| {
+        let begins = source[..at].rfind('\n').map_or(0, |it| it + 1);
+        let ends = source[at..].find('\n').map_or(source.len(), |it| at + it);
+        let before = source[..begins].rfind(";\n").map_or(0, |it| it + 1);
+        icons(&source[begins..ends]).first().or(icons(&source[before..begins]).last()).copied()
+    })
+    .collect()
+}
+
+/// One sign stands for one thing: the cross closed and signed out, a folder was a project, the library and a program, and
+/// the arrows of "Update" also found a name and brought back.
+#[test]
+fn a_sign_says_what_it_is() {
+    let planted = "(Icon::X, way(\"Close\"));\nall.push((\n    Icon::Folder,\n    way(\"program\", \"Choose\"),\n));\n";
+    assert_eq!((signs_with(planted, "\"Close\""), signs_with(planted, "\"Choose\"")), (vec!["X"], vec!["Folder"]));
+    let all: Vec<_> = files("rs").into_iter().filter(|it| !it.0.contains("tests")).collect();
+    let mut wrong = vec![];
+    for (says, icon) in [
+        ("\"Sign out\"", "SignOut"),
+        ("\"Sign out of ", "SignOut"),
+        ("\"Another password\"", "Key"),
+        ("\"Find a better name\"", "Spark"),
+        ("\"Choose the program\"", "Terminal"),
+        ("\"Use {other}\"", "Terminal"),
+        ("\"The maker's own program\"", "Terminal"),
+        (", CHANGE, move", "Person"),
+        ("accounts::CHANGE, changes", "Person"),
+        ("SWITCH, move", "Person"),
+        ("keep::NAME, move", "Zap"),
+        ("\"Library\", icon", "Library"),
+        ("came::IMPORTANT, icon", "Flag"),
+        ("this one is important\"", "Flag"),
+        ("All from {who} is important\"", "Flag"),
+        ("\"Messages on this Mac\", adds", "Message"),
+        ("Kind::Message => Icon", "Message"),
+        ("{if settled {", "Undo"),
+    ] {
+        let found: Vec<_> = all.iter().flat_map(|(_, source)| signs_with(source, says)).collect();
+        if found.is_empty() || found.iter().any(|it| *it != icon) {
+            wrong.push(format!("{says}: {found:?}, not {icon}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // Both say when.
+    let drawn = |name: &str| std::fs::read_to_string(format!("{}/svg/{name}.svg", env!("OUT_DIR"))).unwrap();
+    assert_eq!(drawn("clock"), drawn("time"));
+}
+
 #[test]
 fn a_new_session_works_in_the_folder_that_was_chosen() {
     let mut s = Screen::new();

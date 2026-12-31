@@ -4522,6 +4522,53 @@ fn what_stands_under_each_other_begins_on_one_edge() {
     }
 }
 
+/// What is in a small box, by its colour: `var(--of-agents)`, or nothing for what is somebody else's.
+fn kinds(s: &Screen, all: &str) -> Vec<String> {
+    let kind = |it: stencil_ui::NodeId| {
+        let style = s.window.ui.attr(it, "style").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
+        style.trim_start_matches("--of: var(--of-").trim_end_matches(')').to_owned()
+    };
+    s.all(all).into_iter().map(kind).collect()
+}
+
+#[test]
+fn every_row_of_the_connections_has_its_sign_in_a_box_before_its_words() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    let rows = s.all(".set .plug-row .plug-entry");
+    assert!(rows.len() > 1, "{}", s.text());
+    let head = s.one(".set-head h2");
+    let edge = s.rect(head)[0];
+    for row in rows {
+        let [sign, words] = [".boxed", ".plug-what"].map(|it| {
+            let it = s.part(row, it);
+            s.rect(it)
+        });
+        assert_eq!([sign[2], sign[3]], [28.0, 28.0]);
+        assert_eq!((sign[0] + 40.0, words[0]), (edge, edge), "{}", s.window.ui.text_content(row));
+    }
+    assert_eq!(kinds(&s, "[id^=\"program-\"] .boxed")[0], "", "an agent has the sign of its maker");
+    assert!(kinds(&s, ".set .plug-row .boxed").contains(&"computers".to_owned()), "{}", s.text());
+}
+
+#[test]
+fn each_group_of_the_settings_has_one_box_at_its_head_and_none_at_its_lines() {
+    let mut s = Screen::new();
+    settings(&mut s, "general");
+    s.run(300.0);
+    let heads = s.all(".set .centre-head");
+    assert!(heads.len() > 4, "{}", s.text());
+    assert_eq!(s.all(".set .centre-head > .boxed").len(), heads.len());
+    assert!(s.all(".set .settings-line .boxed").is_empty());
+    let kinds = heads.iter().map(|it| s.window.ui.text_content(*it)).zip(kinds(&s, ".set .centre-head > .boxed"));
+    let kinds: std::collections::BTreeMap<_, _> = kinds.collect();
+    for (head, kind) in
+        [("Look", "looks"), ("Pages", "web"), ("Notifications", "letters"), ("While you write", "memory")]
+    {
+        assert_eq!(kinds[head], kind, "{kinds:?}");
+    }
+}
+
 /// A long Inbox was cut in the middle of a line where its pane ends.
 #[test]
 fn a_long_inbox_fades_where_it_goes_on() {
