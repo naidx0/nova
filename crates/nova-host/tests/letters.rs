@@ -187,7 +187,7 @@ async fn a_letter_that_was_begun_is_still_there_after_a_restart_with_its_files()
     assert_eq!(it.says.cc, ["Cleo Marsh <cleo@example.com>"]);
     let says = Says { text: "Dear both,\n\nhere are".into(), ..it.says.clone() };
     s.does(DoLetter::Keep { id: it.id, says: says.clone() }).await.unwrap();
-    s.does(DoLetter::File { id: it.id, path: prices.display().to_string() }).await.unwrap();
+    s.does(DoLetter::File { id: it.id, path: prices.display().to_string(), gift: false }).await.unwrap();
     // What one does with it afterwards changes nothing of the letter.
     fs::remove_file(&prices).unwrap();
     let was = s.letter(it.id).await.unwrap();
@@ -272,7 +272,7 @@ async fn a_letter_that_could_not_go_is_a_draft_again_and_says_why() {
     }
     let large = folder.path().join("film.mov");
     fs::File::create(&large).unwrap().set_len(26_000_000).unwrap();
-    let no = s.does(DoLetter::File { id: it.id, path: large.display().to_string() }).await.unwrap_err();
+    let no = s.does(DoLetter::File { id: it.id, path: large.display().to_string(), gift: false }).await.unwrap_err();
     assert!(no.words.contains("25 MB"), "{no:?}");
     let it = s.letter(it.id).await.unwrap();
     assert_eq!((it.files.len(), post.sent().len()), (0, 0));
@@ -331,7 +331,7 @@ async fn a_letter_that_was_thrown_away_is_nowhere_any_more() {
     for n in [12, 20, SECRET.len()] {
         s.does(DoLetter::Keep { id: it.id, says: says(&it, &SECRET[..n]) }).await.unwrap();
     }
-    s.does(DoLetter::File { id: it.id, path: note.display().to_string() }).await.unwrap();
+    s.does(DoLetter::File { id: it.id, path: note.display().to_string(), gift: false }).await.unwrap();
     assert!(!having(folder.path(), SECRET).is_empty(), "it is kept until then");
     // Nothing else of Nova knows it while it is there.
     let GotBrain::Stream(found) =
@@ -343,13 +343,13 @@ async fn a_letter_that_was_thrown_away_is_nowhere_any_more() {
     s.does(DoLetter::Drop(it.id)).await.unwrap();
     assert_eq!(having(folder.path(), SECRET), Vec::<String>::new());
     // Nothing is copied for it afterwards either.
-    let late = s.does(DoLetter::File { id: it.id, path: note.display().to_string() }).await.unwrap_err();
+    let late = s.does(DoLetter::File { id: it.id, path: note.display().to_string(), gift: false }).await.unwrap_err();
     assert_eq!((late.code, having(folder.path(), SECRET).len()), (NoCode::Missing, 0));
     // One that was on its way from another computer goes away with that, too.
     let came = folder.path().join("pasted").join("0000").join("plan.txt");
     fs::create_dir_all(came.parent().unwrap()).unwrap();
     fs::write(&came, SECRET).unwrap();
-    let late = s.does(DoLetter::File { id: it.id, path: came.display().to_string() }).await.unwrap_err();
+    let late = s.does(DoLetter::File { id: it.id, path: came.display().to_string(), gift: true }).await.unwrap_err();
     assert_eq!((late.code, having(folder.path(), SECRET).len()), (NoCode::Missing, 0));
 }
 
@@ -366,13 +366,13 @@ async fn a_picture_out_of_a_talk_goes_with_a_letter_and_all_that_talks_have_stay
     fs::create_dir_all(far.parent().unwrap()).unwrap();
     [&shop, &tree, &far].into_iter().for_each(|it| fs::write(it, "x").unwrap());
     for from in [&shop, &far] {
-        s.does(DoLetter::File { id: it.id, path: from.display().to_string() }).await.unwrap();
+        s.does(DoLetter::File { id: it.id, path: from.display().to_string(), gift: false }).await.unwrap();
         assert!([&shop, &tree, &far].iter().all(|it| it.exists()), "{}", from.display());
     }
     // Not even when the letter takes it no more.
     s.does(DoLetter::Drop(it.id)).await.unwrap();
     for from in [&shop, &far] {
-        s.does(DoLetter::File { id: it.id, path: from.display().to_string() }).await.unwrap_err();
+        s.does(DoLetter::File { id: it.id, path: from.display().to_string(), gift: false }).await.unwrap_err();
         assert!([&shop, &tree, &far].iter().all(|it| it.exists()), "{}", from.display());
     }
 }

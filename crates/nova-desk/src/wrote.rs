@@ -303,7 +303,7 @@ impl Desk {
         } else if it.begins {
             it.waits.push(path);
         } else {
-            self.does_letter(DoLetter::File { id, path });
+            self.does_letter(DoLetter::File { id, path, gift: false });
         }
         self.show(Show::Control);
     }
@@ -313,7 +313,7 @@ impl Desk {
         match got {
             Ok(Got::Brought(Some(path))) => {
                 let Some(on) = self.hosts[h].id else { return };
-                self.ask_came(on, Of::Letter(id, Did::Rest), AskBrain::Letter(DoLetter::File { id, path }));
+                self.ask_came(on, Of::Letter(id, Did::Rest), AskBrain::Letter(DoLetter::File { id, path, gift: true }));
             }
             Err(no) if self.letter(id).is_some() => self.say_note(&no.words),
             _ => {}
@@ -442,7 +442,7 @@ impl Desk {
                 (had.begins, had.turn, had.it) = (false, had.turn + 1, *it);
                 had.wrong.clear();
                 for path in std::mem::take(&mut had.waits) {
-                    self.does_letter(DoLetter::File { id, path });
+                    self.does_letter(DoLetter::File { id, path, gift: false });
                 }
             }
             Ok(GotBrain::Letter(it)) => {

@@ -110,6 +110,9 @@ pub enum DoLetter {
     File {
         id: Uuid,
         path: String,
+        /// It was brought here for this letter alone, so it goes away once the letter has its copy.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        gift: bool,
     },
     NoFile {
         id: Uuid,

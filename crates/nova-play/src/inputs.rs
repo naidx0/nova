@@ -372,7 +372,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let (does, no) = match verb {
                 LetterBegin => (DoLetter::Begin { id, feed, begins: Begins::New, talk: None }, missing),
                 LetterKeep => (DoLetter::Keep { id, says }, missing),
-                LetterFile => (DoLetter::File { id, path: "never/made.txt".into() }, Some(NoCode::Failed)),
+                LetterFile => (DoLetter::File { id, path: "never/made.txt".into(), gift: false }, Some(NoCode::Failed)),
                 LetterNoFile => (DoLetter::NoFile { id, name: "made.txt".into() }, missing),
                 LetterFrom => (DoLetter::From { id, feed }, missing),
                 LetterSend => (DoLetter::Send { id, says }, missing),

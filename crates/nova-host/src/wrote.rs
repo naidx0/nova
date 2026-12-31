@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -236,7 +236,14 @@ impl Host {
                 _ = fs::remove_dir_all(self.letter_folder(id));
                 Ok(())
             }
-            DoLetter::File { id, path } => self.takes_file(id, &PathBuf::from(path)),
+            DoLetter::File { id, path, gift } => {
+                let from = PathBuf::from(path);
+                let done = self.takes_file(id, &from);
+                if gift {
+                    self.ends_gift(&from);
+                }
+                done
+            }
             DoLetter::NoFile { id, name } => {
                 self.changes_letter(id, |it| match it.stage {
                     Stage::Draft | Stage::Unknown => {
@@ -252,7 +259,7 @@ impl Host {
     }
 
     /// Nova takes a copy: what the person does with theirs afterwards changes nothing of the letter.
-    fn takes_file(self: &Arc<Self>, id: Uuid, from: &PathBuf) -> Result<(), No> {
+    fn takes_file(self: &Arc<Self>, id: Uuid, from: &Path) -> Result<(), No> {
         let called = from.file_name().map(|it| it.to_string_lossy().into_owned()).unwrap_or_default();
         let cannot = |_| no(NoCode::Failed, format!("Nova cannot read {called}."));
         let about = fs::metadata(from).map_err(cannot)?;
@@ -260,7 +267,7 @@ impl Host {
             return Err(wrong(format!("{called} is a folder. Only files go with a letter.")));
         }
         let folder = self.letter_folder(id);
-        let done = self.changes_letter(id, |it| {
+        self.changes_letter(id, |it| {
             if !matches!(it.stage, Stage::Draft | Stage::Unknown) {
                 return Err(late("It has gone already."));
             }
@@ -279,12 +286,14 @@ impl Host {
             let size = fs::copy(from, folder.join(&name)).map_err(cannot)?;
             it.files.push(Paper { name, size });
             Ok(())
-        });
-        // It came from another computer for this letter alone.
-        if from.starts_with(self.folder.join("pasted")) {
-            _ = from.parent().map(fs::remove_dir_all);
+        })
+    }
+
+    /// What came from another computer lies in a folder of its own. Directly in `pasted` lie the pictures of all talks.
+    fn ends_gift(&self, from: &Path) {
+        if let Some(own) = from.parent().filter(|it| it.parent() == Some(&*self.folder.join("pasted"))) {
+            _ = fs::remove_dir_all(own);
         }
-        done
     }
 
     async fn begins_letter(
