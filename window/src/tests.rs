@@ -73,6 +73,8 @@ pub fn server(name: &str, at: &std::path::Path, mail: bool) -> String {
 thread_local! {
     /// How many cards of who helps and lines of a list were built.
     pub static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How often all that Nova knows was put together as panels.
+    pub static PUT_TOGETHER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Session 0 is that of services, where a program started from another computer lands. It never has a screen.

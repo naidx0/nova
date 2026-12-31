@@ -11,6 +11,7 @@ use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollPh
 use super::memory::{Studio, counted, hint, shop};
 use super::*;
 use crate::control::Only;
+use crate::tests::PUT_TOGETHER;
 
 const DAY: Ms = 24 * 3_600_000;
 const NAMES: &str = ".panel-place .panel-name";
@@ -596,4 +597,156 @@ fn forty_panels_scroll_like_three() {
     println!("{says}");
     crate::tests::notes("panels-forty", &says);
     assert!(many < (few * 2.0).max(8.0), "{says}");
+}
+
+/// Two thousand sentences of forty projects, or of one. 300 say which session they come from.
+fn knows_much(s: &mut Screen, projects: usize) -> Given {
+    let mut studio = Studio::new(s);
+    let sessions: Vec<_> = (0..30).map(|n| studio.session(&format!("Session {n:02}"))).collect();
+    for n in 0..2_000 {
+        let text = format!("{}as in part {n}", "The page has to be read in the train, ".repeat(2));
+        studio.knows(&text, 30 * DAY + n as Ms * 60_000, |it| {
+            it.folder = Some(format!("/work/Project {:02}", n % projects));
+            if n < 300 {
+                (it.from, it.learned) = (Some(sessions[n % 30]), true);
+            }
+        });
+    }
+    let today = nova_desk::table::day_of(studio.now, super::super::wall());
+    let day = |n: usize| {
+        let folder = Some(format!("/work/Project {:02}", n % projects));
+        GivenDay { folder, day: today - (n / projects) as i64, times: 1 + (n * 7 % 11) as u64 }
+    };
+    studio.comes(s);
+    Given { of: vec![], days: (0..projects * 28).map(day).collect() }
+}
+
+/// The longest picture until all stands, and how long all of them worked. In ms.
+fn stands(s: &mut Screen, does: impl FnOnce(&mut Screen)) -> [f64; 2] {
+    let mut took = vec![s.moment_of(does)];
+    took.extend((0..40).map(|_| s.moment_of(|_| ())));
+    let each = took.iter().map(|it| it.works);
+    [each.clone().fold(0.0, f64::max), each.sum()]
+}
+
+/// With 2,000 sentences: how many panels it opens with, and how long until it stands. Asked for by hand.
+#[test]
+#[ignore]
+fn how_long_memory_takes_to_open() {
+    let mut says = String::new();
+    for projects in [40, 1] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        let given = knows_much(&mut s, projects);
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+        s.window.nova.act(|d| d.go(View::Control));
+        s.run(1_000.0);
+        let opens = |s: &mut Screen| stands(s, |s| super::super::itself::knows(&mut s.window.nova));
+        let [first, all] = opens(&mut s);
+        let panels = s.all(".panel-place").len();
+        counted(&mut s, &given);
+        s.run(1_000.0);
+        let [one, one_all] = stands(&mut s, |s| s.press("#panel-0"));
+        let rows = s.all("[id^=\"knows-\"]").len();
+        s.press("#panel-back");
+        s.run(400.0);
+        s.window.nova.act(|d| d.go(View::Control));
+        s.press("#new-tab");
+        s.run(1_000.0);
+        let [again, again_all] = opens(&mut s);
+        says += &format!(
+            "{projects} projects, 2000 sentences: {panels} panels, first {first:.1} ms (all {all:.1}), again {again:.1} ms (all {again_all:.1}); one panel opens in {one:.1} ms (all {one_all:.1}), {rows} rows made\n"
+        );
+    }
+    println!("{says}");
+    crate::tests::notes("memory-opens", &says);
+}
+
+/// What is alive in the heap, in bytes: all pieces, and the large ones that stand alone.
+#[cfg(target_os = "linux")]
+fn alive() -> usize {
+    /// `struct mallinfo2` of the C library.
+    #[repr(C)]
+    struct Info([usize; 10]);
+    unsafe extern "C" {
+        fn mallinfo2() -> Info;
+    }
+    // SAFETY: it only counts.
+    let Info(it) = unsafe { mallinfo2() };
+    it[7] + it[4]
+}
+
+/// "What the window holds more after it, and whether all of that is gone a minute after one left the page. The mend when it is
+/// more than 5 MB."
+#[cfg(target_os = "linux")]
+#[test]
+fn two_thousand_sentences_make_the_window_hardly_heavier() {
+    let mb = |now: usize, before: usize| (now as f64 - before as f64) / 1e6;
+    let mut says = String::new();
+    let mut most = 0.0_f64;
+    for projects in [40, 1] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        let empty = alive();
+        let given = knows_much(&mut s, projects);
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+        // Another page was there, so that what is made once for all of them is no part of it.
+        s.window.nova.act(|d| d.go(View::Control));
+        s.run(1_000.0);
+        s.press("#new-tab");
+        s.run(1_000.0);
+        s.jump(61.0);
+        let before = alive();
+        memory(&mut s);
+        counted(&mut s, &given);
+        s.run(1_000.0);
+        let page = alive();
+        s.press("#panel-0");
+        s.run(1_000.0);
+        let panel = alive();
+        let (x, y) = s.middle(s.one(".inbox-all.centre-scroll"));
+        for _ in 0..200 {
+            let (phase, mods) = (ScrollPhase::default(), Modifiers::default());
+            s.does(InputEvent::Wheel { x, y, dx: 0.0, dy: -400.0, precise: true, phase, momentum: phase, mods });
+            s.frame();
+        }
+        let read = alive();
+        s.press("#new-tab");
+        s.run(1_000.0);
+        s.jump(61.0);
+        s.run(1_000.0);
+        let [known, page, panel, read, later] =
+            [mb(before, empty), mb(page, before), mb(panel, before), mb(read, before), mb(alive(), before)];
+        most = [most, page, panel, read, later].into_iter().fold(0.0, f64::max);
+        says += &format!(
+            "{projects} projects, 2000 sentences: what the desk knows {known:.2} MB. More than before: the page {page:.2}, one panel open {panel:.2}, read to its end {read:.2}, a minute after it was left {later:.2} MB\n"
+        );
+    }
+    println!("{says}");
+    crate::tests::notes("memory-holds", &says);
+    assert!(most < 5.0, "{says}");
+}
+
+/// To put them together, all sentences are looked at. So it is done once for a picture and not for each of its parts.
+#[test]
+fn the_panels_are_put_together_once_for_a_picture() {
+    let mut s = Screen::new();
+    let given = knows_much(&mut s, 40);
+    memory(&mut s);
+    counted(&mut s, &given);
+    s.run(1_000.0);
+    assert_eq!(s.all(".panel-place").len(), 40);
+    // Each has its sign, its name, how many there are, four sentences and its days.
+    let boxes = s.all(".knows-panels *").len();
+    assert!(boxes <= 40 * 16, "{boxes} boxes for 40 panels");
+    PUT_TOGETHER.set(0);
+    s.window.nova.act(|_| ());
+    s.frame();
+    assert_eq!(PUT_TOGETHER.get(), 1);
+    s.press("#panel-0");
+    s.run(1_000.0);
+    PUT_TOGETHER.set(0);
+    s.window.nova.act(|_| ());
+    s.frame();
+    assert_eq!(PUT_TOGETHER.get(), 1, "of one that is open");
 }

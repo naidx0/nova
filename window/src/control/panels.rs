@@ -42,9 +42,15 @@ pub fn key(of: &Known) -> u64 {
     it.finish()
 }
 
+fn all(d: &Desk) -> Vec<Panel> {
+    #[cfg(test)]
+    crate::tests::PUT_TOGETHER.set(crate::tests::PUT_TOGETHER.get() + 1);
+    d.panels()
+}
+
 /// All of them, for the keys.
 pub fn places(d: &Desk) -> impl Iterator<Item = At> {
-    d.panels().into_iter().map(|it| At::Panel(key(&it.of)))
+    all(d).into_iter().map(|it| At::Panel(key(&it.of)))
 }
 
 fn kind(of: &Known, nth: usize) -> String {
@@ -86,7 +92,7 @@ pub fn by(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 pub fn can_sort(nova: &Nova, page: &Page) -> bool {
     page.panel.is_none()
         && page.find.trim().is_empty()
-        && nova.desk.panels().iter().filter(|it| it.of.place().is_some()).count() > 1
+        && all(&nova.desk).iter().filter(|it| it.of.place().is_some()).count() > 1
 }
 
 fn sorts(nova: &mut Nova) {
@@ -99,7 +105,7 @@ fn sorts(nova: &mut Nova) {
 
 /// The hand put it before that one, or behind all. Their names are those at `data-place`.
 fn puts(nova: &mut Nova, name: &str, before: Option<&str>) {
-    let all = nova.desk.panels();
+    let all = all(&nova.desk);
     let known = |name: &str| all.iter().map(|it| &it.of).find(|it| it.place() == Some(name)).cloned();
     if let Some(of) = known(name) {
         let before = before.and_then(known);
@@ -113,7 +119,7 @@ fn puts(nova: &mut Nova, name: &str, before: Option<&str>) {
 /// By key it changes places with the one before it or behind it.
 pub fn takes_along(nova: &mut Nova, back: bool) {
     let Some(At::Panel(here)) = nova.see::<Mine>().0.borrow().at else { return };
-    let all: Vec<_> = nova.desk.panels().into_iter().map(|it| it.of).filter(|it| it.place().is_some()).collect();
+    let all: Vec<_> = all(&nova.desk).into_iter().map(|it| it.of).filter(|it| it.place().is_some()).collect();
     let Some(at) = all.iter().position(|it| key(it) == here) else { return };
     let before = if back { at.checked_sub(1).map(|to| all.get(to)) } else { Some(all.get(at + 2)) };
     if let Some(before) = before.filter(|_| back || at + 1 < all.len()) {
@@ -166,7 +172,7 @@ fn gone<'a>(page: &'a Page, of: &Known) -> Vec<&'a Gone> {
 }
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let mut all = nova.desk.panels();
+    let mut all = all(&nova.desk);
     if !gone(page, &Known::Waits).is_empty() && all.first().is_none_or(|it| it.of != Known::Waits) {
         all.insert(0, Panel { of: Known::Waits, nth: 0, rows: vec![], used: 0, days: [0; DAYS] });
     }
@@ -256,7 +262,7 @@ pub fn opens(nova: &mut Nova, of: Known) {
 
 /// By its key it opens.
 pub fn opens_at(nova: &mut Nova, at: u64) {
-    let of = nova.desk.panels().into_iter().map(|it| it.of).find(|it| key(it) == at);
+    let of = all(&nova.desk).into_iter().map(|it| it.of).find(|it| key(it) == at);
     of.into_iter().for_each(|of| opens(nova, of));
 }
 
@@ -300,7 +306,7 @@ fn told(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: MemoryId, 
 }
 
 pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: &Known) -> NodeId {
-    let all = nova.desk.panels();
+    let all = all(&nova.desk);
     let nth = all.iter().find(|it| it.of == *of).map_or(0, |it| it.nth);
     let rows = all.iter().find(|it| it.of == *of).map_or(0, |it| it.rows.len());
     let when = page.moments.stand(&nova.desk);
