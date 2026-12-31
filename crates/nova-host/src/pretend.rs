@@ -334,6 +334,7 @@ impl Agent for MadeUp {
                 signed_in: it["signed_in"].as_bool(),
                 says_who: it["says_who"] != false,
                 catalog_failed: it["catalog_failed"] == true,
+                works_without_sign_in: it["works_without_sign_in"] == true,
                 waits: it["waits"] == true,
                 // Never the real one.
                 sign_in: text("sign_in").unwrap_or_else(|| "echo Welcome".into()),

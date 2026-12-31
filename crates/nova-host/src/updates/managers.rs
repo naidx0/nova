@@ -81,6 +81,11 @@ impl Put {
         Some(Self { file: way, folder, name: key.into(), has: String::new(), by: By::Maker })
     }
 
+    /// The word of its maker to become newer.
+    fn verb(&self) -> &'static str {
+        if self.name == "opencode" { "upgrade" } else { "update" }
+    }
+
     /// It becomes the new one while it is fetched, and nobody can say when.
     pub fn at_once(&self) -> bool {
         matches!(self.by, By::Maker)
@@ -193,7 +198,7 @@ impl Put {
                 let Some(it) = process::find(&self.file) else {
                     return Took::Failed("It is not there any more.".into());
                 };
-                let done = it.quietly().tells(&["update"], &std::env::temp_dir(), &env, MAKES).await;
+                let done = it.quietly().tells(&[self.verb()], &std::env::temp_dir(), &env, MAKES).await;
                 return done.map_or_else(why, |_| Took::New);
             }
             By::Brew => ("brew", &["fetch", "--cask", &self.name][..]),
@@ -254,7 +259,7 @@ impl Put {
             By::Npm(_) => format!("sudo npm install --global {name}@{version}"),
             By::Brew => format!("brew upgrade --cask {name}"),
             By::Scoop => format!("scoop update {name}"),
-            By::Maker => process::typed(&self.file, "update"),
+            By::Maker => process::typed(&self.file, self.verb()),
         }
     }
 }

@@ -364,8 +364,8 @@ impl Host {
         let says = known.pressed || self.may_renew();
         let (stuck, renew) = if says { (known.stuck, known.renew) } else { Default::default() };
         Renewal {
-            check_sign_in: false,
             agent: agent.into(),
+            check_sign_in: false,
             version: version.into(),
             models: vec![],
             newer: if later(&known.newer, version) { known.newer } else { String::new() },
@@ -378,16 +378,25 @@ impl Host {
 
     /// The windows hear how it is with the program of this agent, and which models it names now.
     pub(crate) fn tells_renewal(self: &Arc<Self>, agent: &str) {
+        self.tells_change(agent, false);
+    }
+
+    /// `check_sign_in`: they are to ask anew who is signed in.
+    pub(crate) fn tells_change(self: &Arc<Self>, agent: &str, check_sign_in: bool) {
         let known = self.renewed(agent);
         let said = crate::lock(&self.versions).get(agent).cloned().unwrap_or_default();
         // A bad one says nothing of itself, and no window may go on showing that it is on its way.
         let version = if said.is_empty() { known.version.clone() } else { said };
-        if version.is_empty() {
+        if version.is_empty() && !check_sign_in {
             return;
         }
         let it = self.how_newer(agent, known, &version);
         let models = crate::lock(&self.models).get(agent).cloned().unwrap_or_default();
-        self.core().send(&Down::Renewal(Renewal { models, ..it }), |w| w.watches && w.guest.is_none());
+        let mut core = self.core();
+        if check_sign_in {
+            core.windows.values_mut().for_each(|w| w.look = None);
+        }
+        core.send(&Down::Renewal(Renewal { models, check_sign_in, ..it }), |w| w.watches && w.guest.is_none());
     }
 
     /// The person wants the newer one.
