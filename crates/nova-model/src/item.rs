@@ -315,11 +315,13 @@ impl Item {
     /// Of a step that is over only the last line of what it said, and a few of one that failed.
     pub fn cut(&mut self) {
         let Body::Call(it) = &mut self.body else { return };
-        // What a helper said begins its line. Of a patch of several files only this says which they were.
+        // What a helper said begins its line. Of a patch of several files only this says which they were, and of a script whose
+        // name says nothing of tests that some can have run.
         if it.state == CallState::Running
             || it.tool == Tool::Agent
             || it.out.len() <= SHORT
             || it.tool == Tool::Write && crate::proof::is_several(it)
+            || it.tool == Tool::Run && !crate::counts_tests(&it.result) && crate::counts_tests(&it.out)
         {
             return;
         }

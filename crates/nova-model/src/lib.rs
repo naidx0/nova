@@ -76,7 +76,7 @@ pub use newest::*;
 pub use page::*;
 pub use rooms::Person;
 pub use routines::Routine;
-pub use runs::runs_tests;
+pub use runs::{counts_tests, runs_tests};
 pub use servers::Server;
 pub use service::{BY_KEY, WORKS_WITH, has_sign_in, plan_of, service, services, works_with};
 pub use site::*;

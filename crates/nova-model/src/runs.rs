@@ -7,6 +7,15 @@ pub fn runs_tests(command: &str) -> bool {
     within(command, DEEP)
 }
 
+/// Whether a number of tests stands in what a command printed: "12 passed". Whose they are it does not say.
+pub fn counts_tests(output: &str) -> bool {
+    let ends = |it: &str| it == "passed" || it == "failed";
+    output.lines().filter(|it| it.contains("passed") || it.contains("failed")).any(|line| {
+        let words = line.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty());
+        words.clone().zip(words.skip(1)).any(|(many, what)| ends(what) && many.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 /// A command can stand in another one, and that in the next. Nobody writes more of them.
 const DEEP: usize = 8;
 

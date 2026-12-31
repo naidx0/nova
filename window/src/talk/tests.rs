@@ -3259,7 +3259,7 @@ fn thoughts_stand_whole_between_the_steps_where_they_were_thought() {
 #[test]
 fn a_row_is_never_wider_than_the_talk_and_its_count_is_whole() {
     let mut s = talk(
-        "ran find . -name a-file-with-a-very-long-name-that-nobody-reads-to-its-end-in-a-narrow-window -print -exec wc -l => 1 passed\nsay I look.",
+        "ran node a-file-with-a-very-long-name-that-nobody-reads-to-its-end-in-a-narrow-window.test.mjs --all --of --them => 1 passed\nsay I look.",
     );
     s.until("it rests", |s| s.says(".answer").contains("I look") && !s.window.nova.desk.paper(thing(s)).works);
     later(&mut s);

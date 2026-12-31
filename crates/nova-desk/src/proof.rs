@@ -249,7 +249,8 @@ impl Chat {
             let mut words = call.target.split(|c: char| !c.is_alphanumeric());
             words.any(|it| ["test", "spec", "check"].iter().any(|word| it.to_lowercase().starts_with(word)))
         };
-        let counts = || many(call, "passed").is_some() || many(call, words::FAILED).is_some();
+        // An older engine has it in the result of any command.
+        let counts = || [&call.result, &call.out].iter().any(|it| nova_model::counts_tests(it));
         call.tool == Tool::Agent
             || call.tool == Tool::Run
                 && matches!(self.kept.get(item).what, For::Script | For::Other)
