@@ -81,6 +81,7 @@ pub mod steps;
 mod story;
 pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
 pub use story::{BLOCK, Tally};
+pub use story::{CARD, CLOCK};
 pub mod panels;
 mod swap;
 pub mod table;

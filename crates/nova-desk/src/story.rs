@@ -29,6 +29,11 @@ pub(crate) struct Told {
     pub of: Vec<u64>,
 }
 
+/// So long a step runs until what it says stands under it.
+pub const CARD: Ms = 1_000;
+/// So long it has to run until a clock counts it.
+pub const CLOCK: Ms = 2_000;
+
 pub(crate) fn is_thought(item: &Item) -> bool {
     matches!(item.body, Body::Thought { .. })
 }
@@ -335,11 +340,16 @@ impl Chat {
             Body::Did(did) => is_small(did),
             _ => false,
         };
+        // "A step opens its card only when it runs longer than about a second" (99, #743).
+        let long = |i: &&Item| !call(i).is_some_and(|it| it.took.is_some_and(|took| took < CARD));
         let places = if runs {
-            crate::deeds::places(&items.iter().copied().filter(|i| small(&i) && !has_picture(i)).collect::<Vec<_>>())
+            let steps = items.iter().copied().filter(|i| small(&i) && !has_picture(i));
+            crate::deeds::places(&steps.filter(long).collect::<Vec<_>>())
         } else {
             vec![]
         };
+        // It is the one that one sees now, and has its line for itself.
+        let newest = items.last().filter(|i| i.n >= self.chapter).map(|i| i.id);
         let step = |item: &Item, open| {
             let under = places.iter().find(|it| it.0 == item.id).map_or(OpenPlace::No, |it| it.1);
             let mut it = crate::deeds::step(item, &self.kept, self.wrong.contains(&item.id), under, open)?;
@@ -351,7 +361,10 @@ impl Chat {
         };
         // What somebody opened they read, and it stays a line of its own.
         let stands_alone = |i: &Item| {
-            self.wrong.contains(&i.id) || is_not_let(i) || self.is_open(RowId { item: i.id, part: Part::Live })
+            newest == Some(i.id)
+                || self.wrong.contains(&i.id)
+                || is_not_let(i)
+                || self.is_open(RowId { item: i.id, part: Part::Live })
         };
         let (mut seen, mut steps): (Vec<&Item>, Vec<(&Item, Option<crate::deeds::Kind>)>) = (vec![], vec![]);
         let bunches = |steps: &mut Vec<(&Item, Option<crate::deeds::Kind>)>, told: &mut Vec<Told>| {
@@ -381,7 +394,8 @@ impl Chat {
                 // They stand under it, wherever their own places are.
                 for (item, order) in all.iter().zip(ITEM + 1..).filter(|_| shows) {
                     let open = self.is_open(RowId { item: item.id, part: Part::Step });
-                    let took = call(item).and_then(|it| it.took).and_then(words::took).unwrap_or_default();
+                    let took = call(item).and_then(|it| it.took).filter(|took| *took >= CLOCK);
+                    let took = took.and_then(words::took).unwrap_or_default();
                     let it = crate::deeds::step(item, &self.kept, false, OpenPlace::No, open);
                     let it = it.map(|it| crate::deeds::Now { took, ..it });
                     told.extend(it.map(|it| Told { n: first.n, order, ..row(item, Part::Step, 3, it) }));
@@ -399,7 +413,9 @@ impl Chat {
             let row = match &item.body {
                 Body::Thought { .. } => {
                     let id = RowId { item: item.id, part: Part::Item };
-                    let live = matches!(item.body, Body::Thought { took: None, .. }) && self.turn_of(item.n).is_none();
+                    // Over, it stands as it came until the next one takes its place: it gets no lower for that, and says no "more".
+                    let live = matches!(item.body, Body::Thought { took, .. } if took.is_none() || newest == Some(item.id))
+                        && self.turn_of(item.n).is_none();
                     let made = Some(Made::Thought { open: self.is_open(id), live });
                     Told { n: item.n, order: ITEM, id, inside: 2, made, of: vec![item.n] }
                 }

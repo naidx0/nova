@@ -31,6 +31,11 @@ pub fn short(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
     counts(doc, at, since, words::clock)
 }
 
+/// The same for a step, and nothing until it is worth to be said.
+pub fn step(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
+    counts(doc, at, since, |ms| if ms < nova_desk::CLOCK { String::new() } else { words::clock(ms) })
+}
+
 /// Beside a question between agents.
 pub fn waits(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
     counts(doc, at, since, words::no_answer)

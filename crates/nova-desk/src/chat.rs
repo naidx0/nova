@@ -501,7 +501,7 @@ pub(crate) struct Chat {
     /// From here on somebody is at it. The very first place: nothing folds at all.
     hand: Option<u64>,
     /// Where the open chapter of the turn that goes on begins. Those before it are folded.
-    chapter: u64,
+    pub(crate) chapter: u64,
     /// From where on the lines of each chapter stand, by its first place.
     lines_from: RefCell<BTreeMap<u64, u64>>,
     /// How much has gone into the lines "9 steps before", so that a window sees when more of it did.
@@ -549,9 +549,6 @@ type Step<'a> = (Slot, Vec<&'a Item>);
 const HEAD: u32 = 1 << 16;
 /// From here on in order comes what stands behind the rows of a turn.
 const END: u32 = 1 << 31;
-
-/// So many of the steps that are done in an open chapter stand as lines.
-const STAND: usize = 3;
 
 /// The places of a turn between which its steps are put away, and before which its words are too.
 pub(crate) struct Away {
@@ -3001,31 +2998,17 @@ impl Chat {
             let is = |places: &std::ops::Range<u64>, is: &dyn Fn(&Item) -> bool| {
                 places.clone().filter_map(|n| self.at(n)).any(is)
             };
-            // Different commands in one line were lines of their own, and what went for them does not come back.
-            let mut left = STAND;
-            let from = lines.iter().rev().find(|(_, places)| {
-                let mut last = None;
-                let mut done = 0;
-                for call in places.clone().filter_map(|n| self.at(n)).filter(|i| !is_live(i)) {
-                    let of = if let Body::Call(call) = &call.body { Some(&call.target) } else { None };
-                    done += usize::from(
-                        !crate::story::is_thought(call)
-                            && (done == 0 || tool_of(call) == Some(&Tool::Run) && of != last),
-                    );
-                    last = of;
-                }
-                left = left.saturating_sub(done);
-                left == 0
-            });
             let headed = first.checked_sub(1).and_then(|n| self.at(n)).is_some_and(
                 |i| matches!(&i.body, Body::Words { text, .. } if nova_model::last_sentence(text).is_some()),
             );
-            let to = match from {
-                _ if until <= self.chapter && !headed => u64::MAX,
-                Some(it) => it.1.start,
-                None => first,
+            // "In a section the finished steps are one line that counts, and under it is the one that runs" (99, #743). One that was
+            // opened later shows all of them.
+            let to = match lines.last() {
+                _ if until <= self.chapter && headed => 0,
+                Some(it) if until > self.chapter => it.1.start,
+                _ => u64::MAX,
             };
-            let to = self.folds_to(stood.get(&first).copied().unwrap_or(0), to);
+            let to = if to == 0 { 0 } else { self.folds_to(stood.get(&first).copied().unwrap_or(0), to) };
             stood.insert(first, to);
             let goes = |places: &std::ops::Range<u64>| {
                 places.start < to
@@ -3042,14 +3025,20 @@ impl Chat {
             };
             let steps = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).count();
             // One line says no less than that of it would.
-            if gone.len() < 2 || steps == 0 {
+            if !gone.is_empty() {
+                self.lines_went.set(self.lines_went.get().wrapping_add(to).wrapping_add(1));
+            }
+            if steps == 0 {
+                // Thoughts alone say nothing of what was done, and they are in the line of the first step.
+                for (at, _) in gone.iter().rev() {
+                    slots.remove(*at);
+                }
                 continue;
             }
-            self.lines_went.set(self.lines_went.get().wrapping_add(to).wrapping_add(1));
             let id = RowId { item: slots[lines[0].0].id.item, part: Part::Past };
             let (failed, open) = (self.failed(first..until, its), self.is_open(id));
-            let before = if gone.len() < lines.len() { " before" } else { "" };
-            let says = words::many(steps, "step", "steps") + before;
+            let done: Vec<_> = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).collect();
+            let says = words::activity(done.into_iter(), false);
             let line = Made::Quiet { says, wrong: !failed.is_empty(), figure: failed, reads: vec![], open };
             let at = gone[0].0;
             let slot = Slot { id, version: version(id, &line), inside: 2, ..slots[at] };

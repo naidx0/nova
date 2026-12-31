@@ -740,13 +740,11 @@ impl Talk {
         doc.set_scroll(self.scroll, 0.0, to);
     }
 
-    /// Whether lines of what it did are gone that stood there in the last picture, and what took them still stands.
+    /// Whether lines of what it did are gone that stood there in the last picture.
     fn folded(&self, doc: &Document, nova: &Nova) -> bool {
         let now: HashSet<_> = nova.desk.row_ids(self.thing).map(|it| it.0).collect();
-        let takes = |id: &RowId| matches!(id.part, nova_desk::Part::Past | nova_desk::Part::Chapter);
-        let work = |it: &&NodeId| is_work(doc, **it);
         let gone = |it: &NodeId| rows::line_of(doc, *it).is_some_and(|it| !now.contains(&it.0));
-        now.iter().any(takes) && doc.children(self.list).iter().filter(work).any(gone)
+        doc.children(self.list).iter().any(|it| is_work(doc, *it) && gone(it))
     }
 
     /// Where somebody is in what it did: the first line of it that is under the pointer or the keys, or has something chosen in it.
@@ -1005,6 +1003,9 @@ impl Area for Talk {
         // Also when all of a turn went into its line, and not for a message that takes its own place.
         let over = nova.desk.steps_from(thing) != self.steps && did.is_none() && self.pressed.is_none();
         self.keeps = if (self.falls || over) && self.eye.follows.get() { self.last_kept(doc, nova) } else { None };
+        if self.falls {
+            opened::takes_turn(doc);
+        }
         if self.falls && self.lines.is_empty() && !crate::pace::at_once(doc) {
             self.lines = self.lines(doc);
             for (_, node, y, _) in &mut self.lines {
