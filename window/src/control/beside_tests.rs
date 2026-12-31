@@ -496,6 +496,42 @@ fn one_looks_for_letters_beside_the_session_and_goes_through_them() {
     }
 }
 
+/// What one looks for is no answer that one writes: with the width it goes to the place that fits, as all of the Inbox, with
+/// its word, its caret and what was found.
+#[test]
+fn while_one_looks_for_letters_the_width_says_where_the_inbox_is_too() {
+    let (mut s, _) = session();
+    asks(&mut s);
+    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
+    plain(&mut s, Key::Char('/'));
+    s.types("p");
+    s.until("those that fit", |s| s.all(".small .mail-one").len() < 4);
+    let caret = |s: &Screen| s.window.ui.focused() == Some(s.one(".small #find-came"));
+    for (wide, is) in [(900.0, (1, 0)), (1440.0, (0, 1)), (900.0, (1, 0))] {
+        sized(&mut s, wide);
+        assert_eq!((places(&s), s.typed(".small #find-came")), (is, "p".into()), "at {wide}");
+        assert!(caret(&s), "at {wide}");
+    }
+    // A letter that one reads there goes on with the line, or the one would not be the other.
+    plain(&mut s, Key::Down);
+    sized(&mut s, 1440.0);
+    plain(&mut s, Key::Down);
+    let read = s.says(".small .mail-head");
+    sized(&mut s, 900.0);
+    plain(&mut s, Key::Down);
+    s.run(300.0);
+    assert!(
+        !read.is_empty() && !s.says(".small .mail-head").is_empty() && s.says(".small .mail-head") != read,
+        "{read}"
+    );
+    s.types("lums");
+    s.until("that one", |s| s.each(".small .mail-title") == ["Plums"]);
+    // Asked for there it is there too.
+    plain(&mut s, Key::Escape);
+    plain(&mut s, Key::Char('/'));
+    assert!(caret(&s) && places(&s) == (1, 0));
+}
+
 /// Where the side does not fit it is over the box, and at the side again with the room.
 #[test]
 fn with_too_little_room_it_is_over_the_box_and_at_the_side_again_with_more() {

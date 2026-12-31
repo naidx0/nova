@@ -28,6 +28,20 @@ pub struct Files {
     from: Option<(ThingId, String)>,
 }
 
+/// The same files for another window.
+#[derive(Clone)]
+pub struct Parcel {
+    all: Vec<PathBuf>,
+    far: Option<ThingId>,
+    from: Option<(ThingId, String)>,
+}
+
+impl From<Parcel> for Files {
+    fn from(it: Parcel) -> Self {
+        Self { many: it.all.len(), all: it.all.into(), far: it.far, from: it.from }
+    }
+}
+
 impl Files {
     /// What this link of that session names, when it is a file and there.
     pub fn of(nova: &Nova, from: ThingId, link: &str) -> Option<Self> {
@@ -91,6 +105,11 @@ impl Taken for Files {
         self.many
     }
 
+    fn parcel(&self) -> Option<super::Parcel> {
+        let (all, far, from) = (self.all.borrow().clone(), self.far, self.from.clone());
+        Some(super::Parcel::Files(Parcel { all, far, from })).filter(|_| self.many > 0)
+    }
+
     fn over(&self, nova: &Nova, at: &Below, was: Option<&Over>) -> Option<Over> {
         let row = "lands gives-light over-row";
         let (place, whose, light) = match at {
@@ -140,8 +159,14 @@ impl Taken for Files {
     }
 
     fn lands(self: Rc<Self>, nova: &mut Nova, to: To, plate: Vec2) -> bool {
-        let all = self.all.borrow().clone();
+        let mut all = self.all.borrow().clone();
         if all.is_empty() {
+            return false;
+        }
+        // Somebody can have deleted it meanwhile. What lies on another computer says that one.
+        all.retain(|it| self.far.is_some() || it.exists());
+        if all.is_empty() {
+            nova.tell(format!("{} {} not there any more.", self.what(), if self.many == 1 { "is" } else { "are" }));
             return false;
         }
         match to {

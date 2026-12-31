@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 
+use nova_desk::came::Id;
 use nova_desk::{Over as Lies, View};
 use nova_model::ThingId;
 use stencil_ui::{Document, NodeId, ScrollBlock, ui};
@@ -109,6 +110,11 @@ fn writes(doc: &Document) -> bool {
     doc.focused().is_some_and(|it| doc.matches(it, "textarea, input"))
 }
 
+/// One says there what one looks for. That is no answer, and its word goes along to the other place.
+fn looks(doc: &Document) -> bool {
+    doc.focused().is_some_and(|it| doc.matches(it, super::came::FIELD))
+}
+
 /// What fades has no names any more: a field of the same name is looked for in the new place.
 fn forgets(doc: &mut Document, at: NodeId) {
     for it in doc.query_all_in(at, "[id]").unwrap_or_default() {
@@ -173,6 +179,17 @@ pub fn come(nova: &mut Nova) {
         }
     }
     nova.later(|doc, _| super::inbox(doc));
+}
+
+/// This letter is read at the side of this session, or over its box where there is no room.
+pub fn reads(nova: &mut Nova, of: ThingId, id: Id) {
+    begins(nova);
+    let to = wants(nova);
+    stands(nova, of, to, true);
+    nova.later(move |doc, _| {
+        super::inbox(doc);
+        crate::press::soon(doc, move |n| super::came::comes_to(n, id));
+    });
 }
 
 /// It opens with all that is important, whatever one saw in it last.
@@ -292,7 +309,7 @@ pub fn turn(nova: &mut Nova) {
         return;
     }
     nova.later(move |doc, _| {
-        if has_keys(doc) && writes(doc) {
+        if has_keys(doc) && writes(doc) && !looks(doc) {
             return;
         }
         let stood = Stood::of(doc);

@@ -158,8 +158,41 @@ fn files_over_a_session_that_goes_are_given_to_nobody() {
     assert_eq!((files(&s, all[1]).len(), s.window.nova.desk.tabs().len()), (0, 1));
 }
 
+/// Another session comes while one holds them. Nothing moves under the hand, and who was read there gets them.
+#[test]
+fn files_go_to_whom_one_read_when_the_list_changes_in_the_middle() {
+    let (mut s, all) = sessions(&["Till", "Receipt"]);
+    let path = file(&s, "prices.txt");
+    let at = over(&mut s, all[0]);
+    comes(&mut s, at, 1);
+    let new = s.window.nova.act(|d| {
+        d.new_tab(nova_desk::Strip::Agent);
+        d.front().thing().unwrap()
+    });
+    s.run(600.0);
+    assert_eq!(s.says(".gives-to"), "Give to Till");
+    drops(&mut s, at, &[&path]);
+    assert_eq!((files(&s, all[0]).len(), files(&s, all[1]).len(), files(&s, new).len()), (1, 0, 0));
+    nothing_is_left(&s);
+}
+
+/// Somebody deleted it while it was in the hand.
+#[test]
+fn a_file_that_is_gone_when_it_is_let_go_lies_nowhere_and_that_is_said() {
+    let mut s = Screen::new();
+    let (other, _, folder) = made(&mut s);
+    let card = s.one(".made-go");
+    let (from, to) = (s.middle(card), over(&mut s, other));
+    s.carries(from, to);
+    std::fs::remove_file(folder.join("notes.md")).unwrap();
+    lets_go(&mut s, to);
+    s.run(400.0);
+    assert_eq!((files(&s, other).len(), s.all(".carried").len()), (0, 0));
+    assert_eq!(s.window.nova.note(), Some("notes.md is not there any more."));
+}
+
 /// A session in a folder of its own whose answer made a file, and one before it, "Till on one page".
-fn made(s: &mut Screen) -> (ThingId, ThingId, PathBuf) {
+pub fn made(s: &mut Screen) -> (ThingId, ThingId, PathBuf) {
     let other = begins(s, "Till on one page");
     s.press("#new-tab");
     let thing = s.window.nova.here().unwrap();

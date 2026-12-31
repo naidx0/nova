@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use nova_desk::came::Id;
 use nova_desk::notice::About;
 use nova_desk::{Hold, Onto, Show, Side, TabId, View};
 use nova_model::brain::Kind as Came;
@@ -14,7 +15,7 @@ use stencil_math::Vec2;
 use stencil_ui::{Document, NodeId, ui};
 
 use crate::areas::Area;
-use crate::control::came;
+use crate::control::{self, beside, came};
 use crate::find;
 use crate::float::Under;
 use crate::glide;
@@ -60,6 +61,8 @@ pub struct Given {
     pub name: String,
     /// The same in the hand, where several are a pile with its number.
     pile: String,
+    /// Where the first one came from. Another window may not know that source yet.
+    source: Option<(Came, String)>,
 }
 
 impl Given {
@@ -69,7 +72,9 @@ impl Given {
             of.into_iter().filter_map(|it| Some((it, nova.desk.letter_of(it)?))).unzip();
         let first = letters.first()?.says.clone();
         let name = if let more @ 1.. = of.len() - 1 { format!("{first} and {more} more") } else { first };
-        let mut it = Self { of, letters, pile: name.clone(), name };
+        let mut it = Self { of, letters, pile: name.clone(), name, source: None };
+        it.source =
+            it.letters.first().and_then(|it| nova.desk.came().feed(&it.feed)).map(|it| (it.kind, it.name.clone()));
         it.pile = match (it.of.len(), what(nova, &it.letters)) {
             (1, _) => it.pile,
             (many, "") => format!("{many} from the Inbox"),
@@ -105,7 +110,11 @@ pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
 
 impl Taken for Given {
     fn sign(&self, doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-        sign(doc, at, nova, self.letters.first().map_or("", |it| &it.feed))
+        let feed = self.letters.first().map_or("", |it| &it.feed);
+        match &self.source {
+            Some((kind, name)) if nova.desk.came().feed(feed).is_none() => came::logo(doc, at, feed, *kind, name),
+            _ => sign(doc, at, nova, feed),
+        }
     }
 
     fn name(&self) -> String {
@@ -124,8 +133,32 @@ impl Taken for Given {
         lets_go(nova, &self, to, plate)
     }
 
+    fn parcel(&self) -> Option<Parcel> {
+        Some(Parcel::Letters(self.clone()))
+    }
+
     fn is(&self, of: About) -> bool {
         self.of.contains(&of)
+    }
+}
+
+/// What goes from one window of Nova into another: which it is, and not how it looks here.
+#[derive(Clone)]
+pub enum Parcel {
+    /// With what they are: a window that never opened its Inbox does not know them.
+    Letters(Given),
+    Files(files::Parcel),
+    Session(ThingId),
+}
+
+impl Parcel {
+    /// The same thing for the desk of that window. Nothing when it is not known there.
+    pub fn opens(self, nova: &Nova) -> Option<Rc<dyn Taken>> {
+        match self {
+            Self::Letters(it) => Some(Rc::new(it)),
+            Self::Files(it) => Some(Rc::new(files::Files::from(it))),
+            Self::Session(it) => held(nova, it),
+        }
     }
 }
 
@@ -422,9 +455,22 @@ fn says_row(nova: &Nova, thing: ThingId) -> String {
 }
 
 /// Of one alone, when it has a page of its own.
-fn page_of(nova: &Nova, given: &Given) -> Option<String> {
-    let [of] = given.of[..] else { return None };
-    nova.desk.place_outside(of)?.url
+fn read_as_one(given: &Given) -> Option<Id> {
+    if let [About::Talk(id)] = given.of[..] { Some(id) } else { None }
+}
+
+/// The session in this pane, at whose side the Inbox can come with a letter. It comes at the right.
+fn reads_beside(nova: &Nova, pane: u64) -> Option<ThingId> {
+    let view = nova.desk.tab()?.panes().iter().find(|it| it.id == pane)?.view;
+    view.thing().filter(|it| talks(nova, *it) && matches!(view, View::Thing(_)) && nova.desk.nova() != Some(*it))
+}
+
+/// How a letter is over a pane. Beside its session it is read, but where the Inbox stands there already.
+fn letter_in_pane(nova: &Nova, given: &Given, id: u64, x: f32, r: Box4) -> Option<(Place, Option<ThingId>, Box4)> {
+    let there = nova.desk.front() != View::Control;
+    let has = beside::at(nova).is_some_and(|it| reads_beside(nova, id) == Some(it.0));
+    let side = read_as_one(given).is_some() && (!there || reads_beside(nova, id).is_some() && !has && x > r[2] / 2.0);
+    in_pane(nova, id, x, r, side)
 }
 
 /// Its sides, for what can stand beside it, and else the box of its talk.
@@ -471,7 +517,7 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
         Below::Group(_, r) => (Place::Group, None, *r),
         Below::Tabs(r) => (Place::Tabs, None, *r),
         Below::Place(..) => return None,
-        Below::Pane(id, x, r) => in_pane(nova, *id, *x, *r, page_of(nova, given).is_some())?,
+        Below::Pane(id, x, r) => letter_in_pane(nova, given, *id, *x, *r)?,
         Below::Fold(r) => {
             return Some(is_over(nova, To::List, HOLD_STILL.into(), *r, "lands gives-light over-row", was));
         }
@@ -489,7 +535,7 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
             Below::Group(name, _) => (To::New(Some(name.clone())), format!("New session in {name}")),
             _ => (To::New(None), given.begins(nova)),
         },
-        Does::Tab => page_of(nova, given).map(|_| (To::Tab, "Open as a tab".into()))?,
+        Does::Tab => read_as_one(given).map(|_| (To::Tab, "Open in the Inbox".into()))?,
         Does::Beside => {
             let Below::Pane(id, x, r) = at else { return None };
             at_side(*id, *x, *r)
@@ -560,11 +606,13 @@ pub fn lands(nova: &mut Nova, given: &Rc<Given>, to: To) {
                 into(nova, given, thing, true, began);
             }
         }
-        To::Tab => _ = given.of.first().is_some_and(|of| nova.act(|d| d.go_there(*of))),
-        To::Beside(pane, side) => {
-            let Some(of) = given.of.first().copied() else { return };
-            opens_beside(nova, pane, side, |n| n.act(|d| _ = d.go_there(of)));
-        }
+        // It is read in Nova. Its page elsewhere opens with a press, and never because something was let go.
+        To::Tab => given.of.first().into_iter().for_each(|of| control::reads(nova, *of)),
+        To::Beside(pane, _) => match (read_as_one(given), reads_beside(nova, pane)) {
+            (Some(id), Some(thing)) if nova.desk.front() != View::Control => beside::reads(nova, thing, id),
+            (Some(id), _) => control::reads(nova, About::Talk(id)),
+            _ => {}
+        },
     }
 }
 
@@ -841,11 +889,32 @@ impl Taken for Held {
     }
 
     fn over(&self, nova: &Nova, at: &Below, was: Option<&Over>) -> Option<Over> {
-        held_over(nova, self.0, at, was)
+        // In its own window it is moved there. Here it came out of another one, and opens.
+        match at {
+            Below::Tabs(r) => {
+                Some(is_over(nova, To::Tab, "Open as a tab".into(), *r, "lands gives-light over-row", was))
+            }
+            Below::Pane(id, x, r) => match in_pane(nova, *id, *x, *r, true)? {
+                (Place::Side, _, light) => {
+                    let (to, says) = at_side(*id, *x, *r);
+                    Some(is_over(nova, to, says, light, "lands gives-light in-pane", was))
+                }
+                (_, thing, light) => held_over(nova, self.0, &Below::Box(thing?, light), was),
+            },
+            _ => held_over(nova, self.0, at, was),
+        }
     }
 
     fn lands(self: Rc<Self>, nova: &mut Nova, to: To, plate: Vec2) -> bool {
-        hold_lands(nova, self.0, &to, plate)
+        let Hold::Thing(thing) = self.0 else { return hold_lands(nova, self.0, &to, plate) };
+        match to {
+            To::Tab => nova.act_then_type(|d| d.go(View::Thing(thing))),
+            To::Beside(pane, side) => {
+                nova.act_then_type(|d| d.put_down(Hold::Thing(thing), Onto::Pane(pane, side)));
+            }
+            to => return hold_lands(nova, self.0, &to, plate),
+        }
+        true
     }
 }
 

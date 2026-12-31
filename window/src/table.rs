@@ -8,7 +8,7 @@ use nova_desk::notice::About;
 use stencil_math::Vec2;
 use stencil_ui::{Document, NodeId};
 
-use crate::gives::{Below, Over, To};
+use crate::gives::{Below, Over, Parcel, To};
 use crate::nova::Nova;
 
 /// Whatever is given by hand. To build the next one: say what it is (`sign`, `name`), where it may go and what one reads there
@@ -26,6 +26,10 @@ pub trait Taken {
     fn over(&self, nova: &Nova, at: &Below, was: Option<&Over>) -> Option<Over>;
     /// It was let go there, with its plate here. False when nobody takes it any more: it goes home.
     fn lands(self: Rc<Self>, nova: &mut Nova, to: To, plate: Vec2) -> bool;
+    /// The same for another window of Nova, which has a desk of its own. Nothing: it stays in this one.
+    fn parcel(&self) -> Option<Parcel> {
+        None
+    }
     /// This line of the Inbox is it, or in it.
     fn is(&self, _: About) -> bool {
         false
