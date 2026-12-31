@@ -18,6 +18,8 @@ mod kept;
 #[cfg(test)]
 mod places_tests;
 pub use hand::page_of;
+#[cfg(test)]
+pub use known::SORTS as WALKS;
 mod keys;
 /// The before and after of each change, which is built in the version before too.
 #[cfg(test)]
@@ -57,9 +59,9 @@ mod nowhere;
 mod open;
 mod places;
 mod ports;
-mod set_up;
+pub mod set_up;
 #[cfg(test)]
-mod set_up_tests;
+pub mod set_up_tests;
 #[cfg(target_os = "macos")]
 mod sign_ins;
 #[cfg(all(test, target_os = "macos"))]
@@ -96,8 +98,8 @@ use crate::press::soon;
 use crate::setup;
 use crate::talk::sees;
 
-pub use behind::{large, lines, rests, shows};
-pub use brings::{brings, ends, imported, marked, marks};
+pub use behind::{key_of, large, lines, rests, shows};
+pub use brings::{Came, brings, came, ends, imported, marked, marks, misses_one};
 pub use does::{opens as says_why, was_slow};
 pub use fills::here as fills_here;
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};

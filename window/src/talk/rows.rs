@@ -2054,11 +2054,8 @@ fn steps(doc: &mut Document, node: NodeId, plan: &Plan, count: &str, above: bool
             <p class="card-name">{words::OWN_LIST}<span class="digits">{count}</span></p>
             for (i, step) in all.enumerate(), key = i {
                 <p class="todo" class:done={step.state == StepState::Done} class:now={step.state == StepState::Now}>
-                    <span class="sign">match step.state {
-                        StepState::Done => <i:check/>,
-                        StepState::Now => <i:arrow-right/>,
-                        StepState::Todo => <i></i>,
-                    }</span>
+                    // While it works this list stands over the box, with the Comb at its step. Here nobody is at one.
+                    <span class="sign">if step.state == StepState::Done { <i:check/> } else { {|doc: &mut Document, at| crate::signs::helper(doc, at, None, nova_desk::Far::ToCome)} }</span>
                     <span>{&step.text}</span>
                 </p>
             }
@@ -2107,7 +2104,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     let ways = helps.and_then(|it| nova.desk.card(it, None)).map_or_else(Vec::new, |it| it.answers);
     // The message itself has that button.
     let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
-    let switches = nova.desk.switches_at(thing).filter(|_| helps.is_some());
+    let past = helps.and_then(|_| control::accounts::Past::of(nova, thing));
     // What signs in is typed at this computer.
     let no_plan = nova.desk.no_plan_at(thing).filter(|it| nova_desk::connected::here(&nova.desk) == Some(it.0));
     ui!(retain doc, at =>
@@ -2131,9 +2128,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 let does = way.does.clone();
                 press(move |n| control::inbox::pressed(n, &does))
             }}>{&way.words}</button> }
-            if let Some((at, agent)) = switches { <button id={format!("other-account-{thing}")} class="act" on:click={press(move |n| {
-                control::accounts::open(n, at, agent.clone(), crate::float::Under::Below(format!("other-account-{thing}")), Some(thing));
-            })}>{control::accounts::SWITCH}</button> }
+            if let Some(past) = past { {|doc: &mut Document, at| past.draw(doc, at, thing, "act", crate::float::Under::Below)} }
         </div> }
         if !nova.desk.thing(thing).is_some_and(|it| it.inside) {
             {|doc: &mut Document, at| super::waits::draw(doc, at, nova, thing)}

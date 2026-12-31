@@ -118,6 +118,18 @@ impl Desk {
         }
     }
 
+    /// The person gave what stands at a limit to another agent: it goes there at once, with the talk.
+    pub fn gives_to(&mut self, thing: ThingId, pick: Pick) {
+        if self.thing(thing).is_some_and(|it| it.limit.is_some()) && self.only_now(thing) {
+            let slip = self.slip(thing);
+            slip.pick = None;
+            slip.picked = false;
+            self.has_used(thing, &pick);
+            self.act(thing.0, Act::Switch { thing, pick });
+            self.show(Show::Box(thing));
+        }
+    }
+
     /// The one at work is to stay: all that was for another one is for this one again.
     pub fn stay(&mut self, thing: ThingId) {
         if self.accounts_of(thing).is_some()

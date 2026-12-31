@@ -745,6 +745,10 @@ fn card(doc: &mut Document, at: NodeId, nova: &Nova, it: &Seat) -> NodeId {
                 if it.switches.is_some() { <span class="usage-uses" title="In use"><i:{Icon::Check12} class="small"/></span> }
                 <span class="usage-about" title={if it.switches.is_some() { format!("{}, in use", it.about) } else { it.about.clone() }}>{&it.about}</span>
                 <span class="usage-old" role={it.asks.then_some("status")}>if it.asks { "Asking" } else if !bare(it) { {|doc: &mut Document, at| clock::said(doc, at, it.said)} }</span>
+                if let Some((on, account)) = &it.takes { <button id={format!("use-{}", it.id)} class="act bare usage-use" aria-label={format!("Use {}", account.name)} title={format!("Use {} from the next message on", account.name)} on:click={{
+                    let (on, agent, account) = (*on, it.agent.clone(), account.clone());
+                    press(move |n| control::accounts::uses_from_now(n, on, agent.clone(), &account))
+                }}>"Use"</button> }
                 {|doc: &mut Document, at| dots(doc, at, format!("plan-more-{}", it.id), it.at, &it.key, [&it.name, &name])}
             </div>
             <div class:usage-long={long(&it.limits)}>{|doc: &mut Document, at| stretches(doc, at, &it.limits)}</div>

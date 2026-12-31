@@ -80,6 +80,7 @@ impl Write<'_> {
         thing.was_settled(before.as_ref(), self.now);
         // Both are said only of one that works, whoever ends that.
         thing.waits &= matches!(thing.mark, nova_model::Mark::Working { .. });
+        thing.lacks = thing.lacks.filter(|_| thing.waits);
         thing.did = thing.did.filter(|_| matches!(thing.mark, nova_model::Mark::Working { .. }) && !thing.waits);
         // Windows only hear of what is different.
         if let Some(before) = &before {
@@ -336,6 +337,16 @@ impl Write<'_> {
         let sql = "SELECT json FROM items WHERE key > ? AND key < ? ORDER BY key DESC LIMIT ?";
         let before = before.min(PLACES as u64) as i64;
         self.items(sql, [key * PLACES + after as i64, key * PLACES + before, i64::from(count)])
+    }
+
+    /// The newest of those between two places that begin as this one is written in the file, say `ask`, newest first.
+    pub fn newest_of(&self, thing: ThingId, (after, before): (u64, u64), body: &str, count: u32) -> Result<Vec<Item>> {
+        let Some(key) = key(&self.db, thing.0)? else { return Ok(vec![]) };
+        // What somebody says there has other quotes.
+        let sql = "SELECT json FROM items WHERE key > ? AND key < ? AND instr(json, ?) ORDER BY key DESC LIMIT ?";
+        let before = before.min(PLACES as u64) as i64;
+        let from = key * PLACES;
+        self.items(sql, params![from + after as i64, from + before, format!("\"body\":{{\"{body}\":"), count])
     }
 
     /// Those that changed after this change, wherever they stand, newest first.
