@@ -5,7 +5,8 @@ use nova_desk::View;
 use std::path::Path;
 use stencil_ui::{Modifiers, PointerButton};
 
-mod pulled;
+mod feel;
+pub mod pulled;
 mod put;
 
 /// Something came in from outside.
@@ -3766,7 +3767,9 @@ fn several_that_are_chosen_go_together_into_a_new_session() {
     let (row, new) = (row_of(&s, "The boat"), s.one("#new-tab"));
     let (from, to) = (middle(&mut s, row), middle(&mut s, new));
     s.carries(from, to);
-    assert!(s.says(".carried.gives").contains("and 1 more") && s.says(".gives-to") == "New session with these 2");
+    // They are a letter and a ticket.
+    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "2 from the Inbox");
+    assert_eq!(s.says(".gives-to"), "New session with these 2");
     lets_go(&mut s, to);
     s.until("both", |s| s.all(".chip-letter").len() == 2);
     presses(&mut s, ".chip-away");

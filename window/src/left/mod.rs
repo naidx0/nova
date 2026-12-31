@@ -15,6 +15,7 @@ use stencil_ui::{
 
 use crate::areas::Area;
 use crate::float::Under;
+use crate::gives::To;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::once::once;
@@ -29,6 +30,7 @@ pub mod edge;
 mod sides_tests;
 #[cfg(test)]
 mod tests;
+pub mod unsent;
 use change::Named;
 use edge::Edge;
 
@@ -122,6 +124,58 @@ pub fn hides(nova: &mut Nova) {
     }
 }
 
+/// The ids of the heads that hide what stands under them.
+const DEFAULT: &str = "default";
+const SETTLES: &str = "settled";
+const MORE_OF_IT: &str = "more-default";
+const GROUP: &str = "group-";
+
+pub fn can_fold(id: &str) -> bool {
+    [DEFAULT, SETTLES, MORE_OF_IT].contains(&id) || id.starts_with(GROUP)
+}
+
+/// As a press on this head: it opens, or closes.
+pub fn folds(nova: &mut Nova, id: &str) {
+    match id {
+        SETTLES => {
+            let mine = nova.my::<Mine>();
+            mine.settled = if mine.settled > 0 { 0 } else { FEW };
+        }
+        DEFAULT => nova.act(|d| d.fold_default()),
+        MORE_OF_IT => nova.act(|d| d.more_default()),
+        _ => id.strip_prefix(GROUP).into_iter().for_each(|name| nova.act(|d| d.fold_group(name))),
+    }
+}
+
+/// Whether one sees what stands under this head.
+pub fn is_open(nova: &Nova, id: &str) -> bool {
+    match id {
+        SETTLES => nova.see::<Mine>().settled > 0,
+        DEFAULT => nova.desk.is_unfolded(None),
+        MORE_OF_IT => nova.desk.has_more_default(),
+        _ => id.strip_prefix(GROUP).is_some_and(|name| nova.desk.is_unfolded(Some(name))),
+    }
+}
+
+/// Under which head a group's sessions stand, and those in none.
+pub fn head_named(group: Option<&str>) -> String {
+    group.map_or(DEFAULT.into(), |name| format!("{GROUP}{name}"))
+}
+
+/// Whether what stands under `into` would go out of sight with this head.
+pub fn shows_in(head: &str, into: &str) -> bool {
+    head == into || head == MORE_OF_IT && into == DEFAULT
+}
+
+/// Under which head it stands when it was let go there.
+pub fn head_of(nova: &Nova, to: &To) -> Option<String> {
+    match to {
+        To::Line(thing) => Some(head_named(nova.desk.thing(*thing)?.group.as_deref())),
+        To::New(group) => Some(head_named(group.as_deref())),
+        _ => None,
+    }
+}
+
 pub fn is_there(nova: &Nova) -> bool {
     nova.is_open(OVER) || edge::is_out(nova, Edge::List) || !nova.narrow && !nova.large()
 }
@@ -156,8 +210,12 @@ fn go(nova: &mut Nova, id: ThingId) {
 impl Area for Left {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let turned = std::mem::replace(&mut self.slim, slim(nova)) != slim(nova);
-        let about =
-            |show: &Show| matches!(show, Show::List | Show::Tabs | Show::Thing(_) | Show::Computers | Show::Control);
+        let about = |show: &Show| match show {
+            Show::List | Show::Tabs | Show::Thing(_) | Show::Computers | Show::Control => true,
+            // Something was laid into the box of one that is not before the eyes.
+            Show::Box(id) => !unsent::is_seen(nova, *id),
+            _ => false,
+        };
         let own = news.own::<Mine>() || news.own::<pages::Web>() || news.own::<edge::Edges>() || turned;
         let changed = news.any(about) || own;
         // The card is about somebody by itself.
@@ -239,7 +297,7 @@ impl Area for Left {
                     </button>
                 } else {
                 <button id="settled" class="head" aria-expanded={(shown > 0).to_string()} aria-label={heard}
-                    on:click={press(|n| { let mine = n.my::<Mine>(); mine.settled = if mine.settled > 0 { 0 } else { FEW }; })}>
+                    on:click={press(|n| folds(n, SETTLES))}>
                     <span>{words::SETTLED}</span>{|doc: &mut Document, at| arrow(doc, at, shown > 0)}<span class="grows"></span>
                     <span class="count digits">{|doc: &mut Document, at| crate::count::draw(doc, at, &many.to_string())}</span>
                 </button>
@@ -685,7 +743,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let alone = wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
     let before = marks::listed(&[entry.name, calls.unwrap_or(state), waits.map_or("", |it| it.short), does]);
-    let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with]);
+    let lies = unsent::of(nova, id).filter(|_| !tile);
+    let behind =
+        marks::listed(&[&helpers, entry.project, entry.on, stays, &with, lies.as_ref().map_or("", |it| &it.says)]);
     // Among the settled when it was put away, or their order would look like none.
     let away_since = nova.desk.thing(id).filter(|_| settled).map(|it| it.put_away());
     let rests = away_since.unwrap_or(entry.touched);
@@ -776,6 +836,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     else {
                         <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name grows fades" class:from-right={marks::from_right(entry.name)} class:parted={!ends.is_empty()}>if ends.is_empty() { {entry.name} } else { <span ref={&mut part} class="name-begins">{begins}</span><span class="name-ends">{ends}</span> }</span>
                         if !with.is_empty() { <i:{Icon::Users} class="shared-with"/> }
+                        if let Some(it) = lies.as_ref().filter(|_| lines == Lines::One) { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                         if lines != Lines::Three { {|doc: &mut Document, at| end(doc, at)} }
                     }
                 </span>
@@ -787,12 +848,14 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                             if counts { <span class="how-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &helpers)}</span> }
                         </span> }
                         {|doc: &mut Document, at| far(doc, at, alone)}
+                        if let Some(it) = &lies { if alone { <span class="grows"></span> } {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                     </span>
                 }
                 if lines == Lines::Three {
                     <span class="works-in at-foot">
                         {|doc: &mut Document, at| far(doc, at, true)}
                         <span class="grows"></span>
+                        if let Some(it) = &lies { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                         {|doc: &mut Document, at| end(doc, at)}
                     </span>
                 }

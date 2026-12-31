@@ -3735,6 +3735,11 @@ impl Desk {
         all.peek().is_some() && all.all(|it| it)
     }
 
+    /// What is written and laid into the box of it and did not go yet, whoever wrote it on whichever device.
+    pub fn unsent(&self, thing: ThingId) -> Option<(&str, &[String])> {
+        self.slips.get(&thing.0).map(|slip| (&*slip.text, &*slip.files))
+    }
+
     /// The box under a thread, or on an empty page.
     pub fn paper(&self, thing: ThingId) -> Paper<'_> {
         let slip = self.slips.get(&thing.0);

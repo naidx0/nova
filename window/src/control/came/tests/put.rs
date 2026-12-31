@@ -154,6 +154,37 @@ fn several_letters_on_an_empty_place_begin_one_session_with_all_of_them() {
     assert_eq!(s.window.nova.desk.tabs().len(), tabs + 1);
 }
 
+/// The hand holds a pile, and says how many. The row of who got them says that they lie there.
+#[test]
+fn three_letters_in_the_hand_are_one_pile_with_its_number() {
+    let mut s = Screen::with(|data| letters(data, &POST));
+    s.say("say The harbour is far");
+    s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));
+    s.until("its end", |s| s.window.nova.desk.running().is_empty());
+    let thing = s.window.nova.here().unwrap();
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == POST.len());
+    ticks(&mut s, &["Keys for the shed", "Who opens on Monday", "The plums are ripe"]);
+    let (row, line) = (row_of(&s, "Who opens on Monday"), s.one(".session .what"));
+    let (from, to) = (middle(&mut s, row), middle(&mut s, line));
+    s.carries(from, to);
+    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "3 letters");
+    assert_eq!(s.says(".gives-to"), format!("Give to {}", name_of(&s, thing)));
+    lets_go(&mut s, to);
+    assert_eq!(s.window.nova.desk.paper(thing).files.len(), 3);
+    let sign = s.one(".session .unsent");
+    assert_eq!(s.window.ui.attr(sign, "title").unwrap().text().unwrap(), "3 letters are not sent yet");
+}
+
+fn ticks(s: &mut Screen, titles: &[&str]) {
+    for title in titles {
+        let row = row_of(s, title);
+        let row = s.window.ui.parent(row).unwrap();
+        let tick = s.part(row, ".mail-box");
+        s.press_with(tick, PointerButton::Primary);
+    }
+}
+
 /// A line that leads somewhere, a page and what is settled are no empty place.
 #[test]
 fn what_stands_in_the_list_and_takes_nothing_does_not_light_up() {
@@ -460,30 +491,45 @@ const POST: [(&str, &str, bool); 7] = [
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_a_letter_onto_a_session() {
-    films((1440.0, 900.0), false);
+    films((1440.0, 900.0), false, 1);
 }
 
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_a_letter_onto_an_empty_place() {
-    films((1440.0, 900.0), true);
+    films((1440.0, 900.0), true, 1);
 }
 
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_a_letter_onto_a_session_at_480() {
-    films((480.0, 900.0), false);
+    films((480.0, 900.0), false, 1);
 }
 
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_a_letter_onto_an_empty_place_at_480() {
-    films((480.0, 900.0), true);
+    films((480.0, 900.0), true, 1);
 }
 
-fn films(size: (f32, f32), empty: bool) {
-    let (name, title) =
-        if empty { ("empty", "A letter onto an empty place") } else { ("session", "A letter onto a session") };
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_three_letters_onto_a_session() {
+    films((1440.0, 900.0), false, 3);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_three_letters_onto_a_session_at_480() {
+    films((480.0, 900.0), false, 3);
+}
+
+fn films(size: (f32, f32), empty: bool, many: usize) {
+    let (name, title) = match (empty, many) {
+        (true, _) => ("empty", "A letter onto an empty place"),
+        (_, 1) => ("session", "A letter onto a session"),
+        _ => ("three", "Three letters onto a session"),
+    };
     let Some(mut film) = super::pulled::Film::new(&format!("27-drag-{name}-{}-", size.0), size, 2) else { return };
     let mut s = Screen::with(|data| letters(data, &POST));
     for (name, says) in [("Receipt one cent off", "The till rounds twice."), ("Till on one page", "It is on one page.")]
@@ -497,6 +543,9 @@ fn films(size: (f32, f32), empty: bool) {
     s.window.nova.act(|d| _ = d.set("frame", "black"));
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() == POST.len());
+    if many > 1 {
+        ticks(&mut s, &["My receipt says", "Keys for the shed", "Who opens on Monday"]);
+    }
     film.begins(&mut s, title);
     let row = row_of(&s, "one cent less");
     film.takes(&mut s, row);
@@ -516,6 +565,9 @@ fn films(size: (f32, f32), empty: bool) {
     film.moves(&mut s, to, 80);
     // As long as one reads what will happen, and shorter than it takes to open the session.
     film.runs(&mut s, 44);
-    film.lets_go(&mut s, 150);
+    film.lets_go(&mut s, 70);
+    // Away from the row, or one sees what one can press there and not what lies in its box.
+    film.moves(&mut s, (size.0 * 0.6, size.1 * 0.7), 50);
+    film.runs(&mut s, 70);
     assert_eq!(way(&s), Some("Bring back"));
 }

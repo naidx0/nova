@@ -2160,6 +2160,22 @@ fn with(count: i64, more: impl Fn(i64, &mut nova_model::Thing)) -> Screen {
     s
 }
 
+/// Words that wait for a session on a computer that is not there are the ones one forgets.
+#[test]
+fn what_is_unsent_stands_in_the_row_while_its_computer_is_away() {
+    let mut s = with(3, |_, _| {});
+    let id = s.window.nova.desk.things().find(|it| it.name == "Session 1").unwrap().id;
+    s.window.nova.act(|d| d.typed(id, "Is Friday right?"));
+    s.window.nova.act(|d| d.link("other"));
+    s.run(400.0);
+    assert!(!s.window.nova.desk.away_from(id).is_empty());
+    let says = |s: &Screen| s.all(".unsent").into_iter().map(|it| attr(s, it, "title")).collect::<Vec<_>>();
+    assert_eq!(says(&s), ["Words are not sent yet"]);
+    s.window.nova.act(|d| d.typed(id, ""));
+    s.run(32.0);
+    assert_eq!(says(&s), [""; 0]);
+}
+
 /// Forty that help somebody else took a tenth of a core once: with each of their steps the list, the tabs, the heads and the
 /// open talk were made anew, and all that is settled was sorted, also while nobody saw it.
 #[test]

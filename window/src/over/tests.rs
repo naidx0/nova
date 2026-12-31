@@ -1574,26 +1574,38 @@ fn film_of_a_tab_that_goes_into_its_own_window() {
     assert_eq!(two.window.nova.desk.paper(thing).text, "half a thought, and more");
 }
 
-/// `NOVA_PICTURES=<folder>`: a tab is pulled out of the row, along the one of another window, and let go there.
+/// `NOVA_PICTURES=<folder>`, Ultra black: a tab is pulled out of the row, along the one of another window, let go there, and
+/// comes back in the same way.
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_a_tab_that_is_pulled_into_another_window() {
+    pulled_and_back(960.0);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_tab_that_is_pulled_into_another_window_at_480() {
+    pulled_and_back(480.0);
+}
+
+fn pulled_and_back(wide: f32) {
     use stencil_ui::PointerButton;
     let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
-    let folder = folder.join("pulled");
+    let next = wide + 40.0;
     std::fs::create_dir_all(&folder).unwrap();
     let mut all = beside_each_other();
     // 40 points lie between the two, as in the film.
     both(|b| {
         for it in &mut b.larges {
-            it.stands = Some(stencil_window::Rect::new(1000.0 * (it.no - 1) as f32, 0.0, 960.0, 640.0));
+            it.stands = Some(stencil_window::Rect::new(next * (it.no - 1) as f32, 0.0, wide, 640.0));
         }
     });
     for s in &mut all {
         let root = s.window.ui.root();
         s.window.ui.toggle_class(root, "by-key", false);
-        s.window.ui.set_viewport(960.0, 640.0, 2.0);
+        s.window.ui.set_viewport(wide, 640.0, 2.0);
         s.window.rate.screen = 120.0;
+        s.window.nova.act(|d| _ = d.set("frame", "black"));
         s.run(900.0);
         s.pictures.invalidate();
     }
@@ -1601,40 +1613,57 @@ fn film_of_a_tab_that_is_pulled_into_another_window() {
     let mut n = 0;
     let mut films = |all: &mut [Screen; 2], hand: (f32, f32), many: usize| {
         for _ in 0..many {
+            n += 1;
             for (name, s) in ["one", "two"].iter().zip(&mut *all) {
                 // What the other one said wakes a real window.
                 s.pictures.invalidate();
                 s.moment();
-                s.picture(&folder.join(format!("{name}-{n:04}.png")));
+                if n % 2 == 0 {
+                    s.picture(&folder.join(format!("27-drag-window-{wide}-{name}-{:04}.png", n / 2)));
+                }
             }
-            std::fs::write(folder.join(format!("hand-{n:04}")), format!("{} {}", hand.0, hand.1)).unwrap();
-            n += 1;
+            if n % 2 == 0 {
+                let at = format!("{} {}", hand.0, hand.1);
+                std::fs::write(folder.join(format!("27-drag-window-{wide}-hand-{:04}", n / 2)), at).unwrap();
+            }
         }
     };
-    let tab = all[0].all(".tab")[1];
-    let from = all[0].middle(tab);
-    let row = {
-        let tab = all[1].all(".tab")[1];
-        let [x, y, _, h] = all[1].rect(tab);
-        (1000.0 + x + 30.0, y + h / 2.0)
-    };
-    films(&mut all, from, 10);
-    all[0].does(InputEvent::PointerMove { x: from.0, y: from.1, pointer, mods });
-    all[0].does(InputEvent::PointerDown { x: from.0, y: from.1, button, clicks: 1, pointer, mods });
-    // Down over the first one, over to the middle of the other, up into its row.
-    let mut hand = from;
-    for (to, many) in [((760.0, 260.0), 40), ((1500.0, 330.0), 60), (row, 50)] {
-        let was = hand;
-        for step in 1..=many {
-            let part = step as f32 / many as f32;
-            let part = part * part * (3.0 - 2.0 * part);
-            hand = (was.0 + (to.0 - was.0) * part, was.1 + (to.1 - was.1) * part);
-            all[0].does(InputEvent::PointerMove { x: hand.0, y: hand.1, pointer, mods });
-            films(&mut all, hand, 1);
+    // From the first one into the second, and back. Each window knows only where the hand is in itself.
+    let mut hand = (wide / 2.0, 500.0);
+    for (from, to) in [(0, 1), (1, 0)] {
+        let left = |of: usize| next * of as f32;
+        let tab = *all[from].all(".tab").last().unwrap();
+        let start = all[from].middle(tab);
+        let start = (start.0 + left(from), start.1);
+        let last = {
+            let tab = *all[to].all(".tab").last().unwrap();
+            let [x, y, w, h] = all[to].rect(tab);
+            (left(to) + x + w * 0.8, y + h / 2.0)
+        };
+        let mut goes = |all: &mut [Screen; 2], hand: &mut (f32, f32), at: (f32, f32), many: usize| {
+            let was = *hand;
+            for step in 1..=many {
+                let part = step as f32 / many as f32;
+                let part = part * part * (3.0 - 2.0 * part);
+                *hand = (was.0 + (at.0 - was.0) * part, was.1 + (at.1 - was.1) * part);
+                all[from].does(InputEvent::PointerMove { x: hand.0 - left(from), y: hand.1, pointer, mods });
+                films(all, *hand, 1);
+            }
+        };
+        fronts(&mut all, from);
+        goes(&mut all, &mut hand, start, 40);
+        let (x, y) = (hand.0 - left(from), hand.1);
+        all[from].does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+        // Down over its own window, over to the middle of the other, up into its row.
+        for (at, many) in
+            [((left(from) + wide * 0.6, 260.0), 50), ((left(to) + wide / 2.0, 330.0), 60), (last, 50), (last, 16)]
+        {
+            goes(&mut all, &mut hand, at, many);
         }
-        films(&mut all, hand, 12);
+        let (x, y) = (hand.0 - left(from), hand.1);
+        all[from].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        goes(&mut all, &mut hand, last, 70);
+        let many = if to == 1 { [1, 3] } else { [2, 2] };
+        assert_eq!([names(&all[0]).len(), names(&all[1]).len()], many);
     }
-    all[0].does(InputEvent::PointerUp { x: hand.0, y: hand.1, button, pointer, mods });
-    films(&mut all, hand, 50);
-    assert_eq!([names(&all[0]).len(), names(&all[1]).len()], [1, 3]);
 }

@@ -3,15 +3,16 @@
 //! land. Whoever can be held says so where it is pressed (`grip`); everything else is here. What is given and moves nowhere
 //! (`gives`) is held in the same way, and only where it can go to is another question.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use nova_desk::notice::About;
-use nova_desk::{Bundle, Hold, Onto, Show, Side, Strip, TabId, View};
+use nova_desk::{Bundle, Hold, Onto, Show, Side, Strip, TabId, View, words};
 use nova_model::ThingId;
-use stencil_kit::drag::{Arm, Axis};
+use stencil_kit::drag::{Arm, AutoScroll, Axis, edge_speed, scroll_axis};
 use stencil_math::Vec2;
 use stencil_ui::top_layer::{InputTrap, LayerTier};
-use stencil_ui::{Document, Event, EventKind, Key, NodeId, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, PointerType, Sheet, TimerId, sheet, ui};
 
 use crate::areas::Area;
 use crate::gives::{self, Given};
@@ -21,14 +22,18 @@ use crate::news::News;
 use crate::nova::Nova;
 use crate::over::{hand as under, larges};
 use crate::press::{drawn_in, hand, soon};
-use crate::rooms;
 use crate::start::Icon;
+use crate::table::Taken;
 use crate::top::{self, GAP, HAND, LINE, Slots};
 
 pub const SHEET: Sheet = sheet!("moving.css");
 
 /// So far the pointer goes before a press is no press any more.
-const FAR: f32 = 6.0;
+const FAR: f32 = 5.0;
+/// So long a finger rests before it takes hold, in milliseconds: one that goes on at once scrolls.
+const RESTS: f64 = 300.0;
+/// So near the ends of the list it goes on under a hand, and so far in each picture.
+const END: (f32, f32) = (36.0, 14.0);
 /// How far below the row a hand still holds it there, so that it does not come and go at the edge.
 const STAYS: f32 = 14.0;
 /// Where a name is taken that is not as wide as a tab yet, and how wide one is that never stood in the row.
@@ -42,14 +47,16 @@ const OUT: f32 = 24.0;
 const UNDER: Vec2 = Vec2::new(12.0, 8.0);
 /// And so far it stays away from the edges of the window.
 const FREE: f32 = 8.0;
+/// A closed group opens after so many seconds.
+const HALF: f64 = 0.5;
 /// Behind every tab there can be.
 const FAR_RIGHT: f32 = 100_000.0;
 
 /// x, y, how wide, how high, on the screen.
 pub type Box4 = [f32; 4];
 
-/// What a line is about, asked only when it is really pulled.
-type Gets = Rc<dyn Fn(&Nova) -> Vec<About>>;
+/// What it is, asked only when it is really pulled.
+type Gets = Rc<dyn Fn(&Nova) -> Option<Rc<dyn Taken>>>;
 
 #[derive(Clone)]
 enum Holds {
@@ -69,6 +76,11 @@ struct Grip {
     inside: (f32, f32),
     in_row: bool,
     from: Took,
+    /// A finger that did not rest yet: until then it scrolls.
+    light: Option<TimerId>,
+    scroll: AutoScroll,
+    /// The system moves them, and not a press.
+    outside: Option<Rc<gives::files::Files>>,
 }
 
 /// What was pressed, by its name when it has one, and where in it the hand was.
@@ -122,8 +134,10 @@ struct Held {
     in_row: bool,
     /// Where the light is, but in the row, where the gap says it.
     lands: Option<(Onto, Option<Box4>)>,
-    /// Over the box of a talk, and what happens there: it lies in it, or is shared with the others, and moves nowhere.
-    room: Option<(ThingId, String, Box4)>,
+    /// Over somebody who gets it, or a new session begins with it there: it moves nowhere.
+    room: Option<gives::Over>,
+    /// In a window that has no room for it the list came for this, and goes with it.
+    list: bool,
     /// It is outside, where it gets a window of its own.
     out: Option<(f32, f32)>,
     /// Another large window is under the hand and takes it.
@@ -134,12 +148,19 @@ struct Held {
     blind: bool,
 }
 
+impl Held {
+    /// A tab in its row, or a card with these words.
+    fn looks(&self) -> (bool, Option<String>) {
+        (self.in_row, self.room.as_ref().map(|it| it.says.clone()))
+    }
+}
+
 #[derive(Default)]
 struct Mine(Option<Held>);
 
 /// What is given, while it is in the hand.
 struct Offers {
-    given: Rc<Given>,
+    given: Rc<dyn Taken>,
     /// Where its plate is: beside the hand, and always in the window.
     plate: Vec2,
     over: Option<gives::Over>,
@@ -182,14 +203,32 @@ pub fn comes(nova: &mut Nova, id: TabId) {
     nova.my::<Front>().0 = was.map(|was| (id, was));
 }
 
+/// The closed heads of the list that opened while something was held over them, by their ids, and the one under the hand now
+/// with when it does.
+#[derive(Default)]
+struct Opened {
+    all: Vec<String>,
+    waits: Option<(String, f64)>,
+}
+
 /// The button went down on something that can be held.
 pub fn grip(doc: &mut Document, ev: &Event, hold: Hold, name: &str) {
-    takes(doc, ev, Holds::Place(hold), name);
+    takes(doc, ev, ev.current, Holds::Place(hold), name);
 }
 
 /// The same on something that is only given: it stays where it is, whatever happens.
 pub fn gives(doc: &mut Document, ev: &Event, of: impl Fn(&Nova) -> Vec<About> + 'static) {
-    takes(doc, ev, Holds::Gives(Rc::new(of)), "");
+    taken(doc, ev, move |nova| Some(Rc::new(Given::new(nova, of(nova))?)));
+}
+
+/// And whatever else is given: `table::Taken` says how.
+pub fn taken(doc: &mut Document, ev: &Event, what: impl Fn(&Nova) -> Option<Rc<dyn Taken>> + 'static) {
+    taken_at(doc, ev, ev.current, what);
+}
+
+/// The same where one place hears of the presses on many things: this one is it.
+pub fn taken_at(doc: &mut Document, ev: &Event, node: NodeId, what: impl Fn(&Nova) -> Option<Rc<dyn Taken>> + 'static) {
+    takes(doc, ev, node, Holds::Gives(Rc::new(what)), "");
 }
 
 /// Whether anything is.
@@ -199,17 +238,46 @@ pub fn is_held(nova: &Nova) -> bool {
 
 /// Whether this is in the hand.
 pub fn has_in_hand(nova: &Nova, of: About) -> bool {
-    nova.see::<Offered>().0.as_ref().is_some_and(|it| it.given.of.contains(&of))
+    nova.see::<Offered>().0.as_ref().is_some_and(|it| it.given.is(of))
 }
 
-fn takes(doc: &mut Document, ev: &Event, hold: Holds, name: &str) {
+fn takes(doc: &mut Document, ev: &Event, node: NodeId, hold: Holds, name: &str) {
     let arm = Arm::new(Vec2::new(ev.x, ev.y), FAR, Axis::Both);
     let tab = doc.closest(ev.target, ".tab").map(|it| doc.rect(it).raw());
     let inside = tab.map_or(INSIDE, |r| (ev.x - r.x, ev.y - r.y));
-    let from = Took::new(doc, ev.current, Vec2::new(ev.x, ev.y));
-    let grip = Grip { hold, name: name.into(), arm, at: (ev.x, ev.y), inside, in_row: false, from };
+    let from = Took::new(doc, node, Vec2::new(ev.x, ev.y));
+    lets(doc);
     let root = doc.root();
+    let light = (ev.pointer.kind == PointerType::Touch).then(|| {
+        doc.after_for(root, RESTS, |doc| {
+            let root = doc.root();
+            let grip = doc.state_mut::<Option<Grip>>(root).and_then(Option::as_mut);
+            grip.into_iter().for_each(|it| it.light = None);
+        })
+    });
+    let scroll = AutoScroll::default();
+    let grip = Grip {
+        hold,
+        name: name.into(),
+        arm,
+        at: (ev.x, ev.y),
+        inside,
+        in_row: false,
+        from,
+        light,
+        scroll,
+        outside: None,
+    };
     doc.set_state(root, Some(grip));
+}
+
+/// The hand is empty, and nothing waits for it.
+fn lets(doc: &mut Document) -> Option<Grip> {
+    let root = doc.root();
+    let mut grip = doc.state_mut::<Option<Grip>>(root).and_then(Option::take)?;
+    grip.scroll.stop(doc);
+    grip.light.into_iter().for_each(|it| doc.cancel_timer_for(root, it));
+    Some(grip)
 }
 
 pub fn listen(doc: &mut Document) {
@@ -219,6 +287,10 @@ pub fn listen(doc: &mut Document) {
         let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::as_mut) else { return };
         let was = grip.arm.active();
         if !grip.arm.advance(Vec2::new(ev.x, ev.y)) {
+            return;
+        }
+        if grip.light.is_some() {
+            lets(doc);
             return;
         }
         grip.at = (ev.x, ev.y);
@@ -236,7 +308,7 @@ pub fn listen(doc: &mut Document) {
             soon(doc, move |n| match hold {
                 Holds::Place(hold) => begin(n, hold, name),
                 Holds::Gives(of) => {
-                    let given = Given::new(n, of(n)).map(Rc::new);
+                    let given = of(n);
                     // Nothing changes its place under the hand.
                     n.act(|d| d.hold(true));
                     n.my::<Offered>().0 =
@@ -258,6 +330,80 @@ pub fn listen(doc: &mut Document) {
     });
 }
 
+/// Files from outside are over the list, so many. True when somebody there could take them. The system moves them, and no
+/// press began here.
+pub fn brought(doc: &mut Document, many: usize, at: (f32, f32)) -> bool {
+    use gives::Below;
+    let there = matches!(
+        gives::under(doc, at),
+        Some(Below::Line(..) | Below::Group(..) | Below::Empty(_) | Below::Fold(_) | Below::New(_) | Below::Nova(_))
+    ) || list_at(doc, at).is_some();
+    if !there {
+        brought_ends(doc, None);
+        return false;
+    }
+    let root = doc.root();
+    if let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::as_mut) {
+        grip.at = at;
+        over(doc, false);
+        return true;
+    }
+    let point = Vec2::new(at.0, at.1);
+    let mut arm = Arm::new(point, 0.0, Axis::Both);
+    arm.advance(point);
+    let given = Rc::new(gives::files::Files::outside(many));
+    let hold: Gets = Rc::new({
+        let given = Rc::clone(&given);
+        move |_| Some(Rc::clone(&given) as Rc<dyn Taken>)
+    });
+    let from = Took::new(doc, root, point);
+    let grip = Grip {
+        hold: Holds::Gives(hold),
+        name: String::new(),
+        arm,
+        at,
+        inside: INSIDE,
+        in_row: false,
+        from,
+        light: None,
+        scroll: AutoScroll::default(),
+        outside: Some(Rc::clone(&given)),
+    };
+    doc.set_state(root, Some(grip));
+    soon(doc, move |n| {
+        n.act(|d| d.hold(true));
+        n.my::<Offered>().0 = Some(Offers { given, plate: Vec2::ZERO, over: None, back: None, list: false });
+    });
+    over(doc, false);
+    true
+}
+
+/// These are let go. True when they are for the list: for what one read last, whatever stands there now.
+pub fn brought_lands(doc: &mut Document, all: Vec<PathBuf>, at: (f32, f32)) -> bool {
+    let root = doc.root();
+    let there = doc.state::<Option<Grip>>(root).is_some_and(|it| it.as_ref().is_some_and(|it| it.outside.is_some()));
+    (there || brought(doc, all.len(), at)) && brought_ends(doc, Some(all))
+}
+
+/// They are let go there, or went away again: then nothing is left of them. True when it was here.
+pub fn brought_ends(doc: &mut Document, all: Option<Vec<PathBuf>>) -> bool {
+    let root = doc.root();
+    // A press that holds something of ours hears nothing of files.
+    let Some(given) = doc.state::<Option<Grip>>(root).and_then(|it| it.as_ref()?.outside.clone()) else { return false };
+    lets(doc);
+    let lands = all.is_some();
+    given.are(all.unwrap_or_default());
+    // Behind what the last move said: it can be quicker than a picture.
+    soon(doc, move |n| {
+        let Some(mut it) = n.my::<Offered>().0.take() else { return };
+        let to = empties(n, &mut it, lands);
+        if let Some(to) = to {
+            given.lands(n, to, it.plate);
+        }
+    });
+    true
+}
+
 /// The window has the keyboard no more, also because the screen was locked: nobody may hear that the button goes up.
 pub fn breaks(doc: &mut Document) {
     ends(doc, false);
@@ -266,24 +412,21 @@ pub fn breaks(doc: &mut Document) {
 /// It was let go: it stays where the gap or the light is. Or all is as it was before the press.
 fn ends(doc: &mut Document, lands: bool) {
     let root = doc.root();
-    let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::take) else { return };
+    let Some(grip) = lets(doc) else { return };
     if grip.arm.active() && matches!(grip.hold, Holds::Gives(_)) {
         let line = grip.from.now(doc).filter(|_| !doc.reduced_motion);
         let all = doc.query_all_in(root, ".lifted").unwrap_or_default();
         all.into_iter().for_each(|it| doc.remove_class(it, "lifted"));
         return hand(doc, move |n| {
             let Some(mut it) = n.my::<Offered>().0.take() else { return };
-            n.act(|d| d.hold(false));
-            if it.list {
-                left::hides(n);
-            }
-            let to = it.over.take().filter(|_| lands).map(|it| it.to);
-            if to.is_none_or(|to| !gives::lets_go(n, &it.given, to, it.plate)) {
+            let to = empties(n, &mut it, lands);
+            if to.is_none_or(|to| !Rc::clone(&it.given).lands(n, to, it.plate)) {
                 goes_back(n, it, line);
             }
         });
     }
     if grip.arm.active() {
+        let line = grip.from.now(doc).filter(|_| !doc.reduced_motion);
         hand(doc, move |n| {
             // Quicker than a picture: it lands when it is known where.
             if lands && n.see::<Mine>().0.as_ref().is_some_and(|it| it.blind) {
@@ -296,6 +439,18 @@ fn ends(doc: &mut Document, lands: bool) {
             }
             let Some(held) = n.my::<Mine>().0.take() else { return };
             under::ends();
+            let into = match (&held.room, &held.lands) {
+                (Some(over), _) => left::head_of(n, &over.to),
+                (None, Some((Onto::Group(group), _))) => {
+                    let name = group.and_then(|at| n.desk.group(at)).map(|it| it.name.as_str());
+                    Some(left::head_named(name))
+                }
+                _ => None,
+            };
+            closes_heads(n, into.filter(|_| lands));
+            if held.list {
+                left::hides(n);
+            }
             let joins = n.see::<Row>().joins;
             row(n, Row::default());
             if let (Some(to), Hold::Tab(id)) = (held.over, held.hold) {
@@ -311,10 +466,23 @@ fn ends(doc: &mut Document, lands: bool) {
                 held.before.into_iter().for_each(|it| n.act(|d| d.go_tab(it)));
                 return larges::part_at(n, id, at);
             }
-            match (held.room.filter(|_| lands), held.lands.filter(|_| lands)) {
-                (Some((room, ..)), _) if rooms::of(n, room).is_some() => rooms::onto_box(n, held.hold, room),
-                (Some((thing, ..)), _) => gives::onto_box(n, held.hold, thing, Vec2::new(held.at.0, held.at.1)),
-                (_, Some((onto, _))) => {
+            if let Some(over) = held.room.filter(|_| lands) {
+                let given = gives::hold_lands(n, held.hold, &over.to, Vec2::new(held.at.0, held.at.1));
+                if !given {
+                    goes_home(n, &held.name, held.hold, held.at, line);
+                }
+                // One stays where one was before the press, but for where one goes with it.
+                if !given || matches!(over.to, gives::To::Line(_)) {
+                    held.before.into_iter().for_each(|it| n.act_then_type(|d| d.go_tab(it)));
+                }
+                return;
+            }
+            match held.lands.filter(|_| lands) {
+                Some((onto, _)) => {
+                    // As after a press on a session: what lies there now is what one wants to see.
+                    if matches!(onto, Onto::Pane(..)) {
+                        left::hides(n);
+                    }
                     if held.in_row {
                         n.my::<Landed>().0 = Some(held.at);
                     }
@@ -326,10 +494,58 @@ fn ends(doc: &mut Document, lands: bool) {
                         top::moved(n, id);
                     }
                 }
-                _ => held.before.into_iter().for_each(|it| n.act_then_type(|d| d.go_tab(it))),
+                _ => {
+                    // In the row its gap has already said where it is.
+                    if !held.in_row && !held.blind {
+                        goes_home(n, &held.name, held.hold, held.at, line);
+                    }
+                    held.before.into_iter().for_each(|it| n.act_then_type(|d| d.go_tab(it)));
+                }
             }
         });
     }
+}
+
+/// What has a place and keeps it, on its way there.
+struct Home {
+    name: String,
+    of: Option<View>,
+}
+
+impl Taken for Home {
+    fn sign(&self, doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+        top::sign(doc, at, nova, self.of.unwrap_or(View::Control), false)
+    }
+
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn over(&self, _: &Nova, _: &gives::Below, _: Option<&gives::Over>) -> Option<gives::Over> {
+        None
+    }
+
+    fn lands(self: Rc<Self>, _: &mut Nova, _: gives::To, _: Vec2) -> bool {
+        false
+    }
+}
+
+fn goes_home(nova: &mut Nova, name: &str, hold: Hold, at: (f32, f32), line: Option<(f32, f32)>) {
+    let given = Rc::new(Home { name: name.into(), of: view(nova, hold) });
+    let plate = Vec2::new(at.0, at.1);
+    goes_back(nova, Offers { given, plate, over: None, back: None, list: false }, line);
+}
+
+/// What came for a hand that is empty now goes again. Gives where it lands, if it does.
+fn empties(nova: &mut Nova, it: &mut Offers, lands: bool) -> Option<gives::To> {
+    nova.act(|d| d.hold(false));
+    let to = it.over.take().filter(|_| lands).map(|it| it.to);
+    let into = to.as_ref().and_then(|to| left::head_of(nova, to));
+    closes_heads(nova, into);
+    if it.list {
+        left::hides(nova);
+    }
+    to
 }
 
 /// To where the hand took it, and there it fades. Without a line, and with less movement, it fades where it is.
@@ -370,6 +586,7 @@ fn begin(nova: &mut Nova, hold: Hold, name: String) {
         in_row: false,
         lands: None,
         room: None,
+        list: false,
         out: None,
         over: None,
         before,
@@ -397,21 +614,16 @@ fn over(doc: &mut Document, drawn: bool) {
     else {
         return;
     };
+    scrolls(doc, at);
+    head(doc, at);
     if doc
         .state::<Option<Grip>>(root)
         .is_some_and(|it| it.as_ref().is_some_and(|it| matches!(it.hold, Holds::Gives(_))))
     {
         let below = gives::under(doc, at);
-        let all = doc.viewport;
-        let held = doc.get_element_by_id("in-hand").map_or([0.0; 2], |it| [doc.rect(it).raw().w, doc.rect(it).raw().h]);
-        let inside = |at: f32, all: f32, held: f32| at.min(all - held - FREE).max(0.0);
-        let plate = Vec2::new(inside(at.0 + UNDER.x, all.w, held[0]), inside(at.1 + UNDER.y, all.h, held[1]));
+        let plate = plate(doc, at);
         return soon(doc, move |n| {
-            let over = n
-                .see::<Offered>()
-                .0
-                .as_ref()
-                .and_then(|it| gives::over(n, &it.given, below.as_ref()?, it.over.as_ref()));
+            let over = n.see::<Offered>().0.as_ref().and_then(|it| it.given.over(n, below.as_ref()?, it.over.as_ref()));
             let Some(it) = n.my::<Offered>().0.as_mut() else { return };
             let says = |over: &Option<gives::Over>| over.as_ref().map(|it| it.says.clone());
             let wider = says(&it.over) != says(&over);
@@ -422,7 +634,11 @@ fn over(doc: &mut Document, drawn: bool) {
             }
         });
     }
-    let (spot, over_box) = (spot(doc, at, inside, in_row), box_at(doc, at));
+    let below = gives::under(doc, at);
+    let plate = plate(doc, at);
+    // The button that brings the list stands before the row.
+    let fold = matches!(below, Some(gives::Below::Fold(_)));
+    let spot = if fold { Spot::Nowhere } else { spot(doc, at, inside, in_row) };
     if let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::as_mut) {
         grip.in_row = matches!(spot, Spot::Row(_));
     }
@@ -435,7 +651,11 @@ fn over(doc: &mut Document, drawn: bool) {
     let when: fn(&mut Document, _) = if outside { hand } else { soon };
     when(doc, move |n: &mut Nova| {
         let Some(held) = n.my::<Mine>().0.as_mut() else { return };
-        (held.at, held.in_row) = ((at.0 - inside.0, at.1 - inside.1), false);
+        let looked = held.looks();
+        // Out of the row it is a card beside the hand, so that one sees what is under that.
+        let air = if outside { (at.0 - inside.0, at.1 - inside.1) } else { (plate.x, plate.y) };
+        let from = std::mem::replace(&mut held.at, air);
+        held.in_row = false;
         if held.blind && !drawn {
             return;
         }
@@ -487,14 +707,22 @@ fn over(doc: &mut Document, drawn: bool) {
         let lands = lands(n, &spot)
             .filter(|(onto, _)| back.is_none() && !same(n, hold, *onto))
             .map(|(onto, r)| (onto, in_side(n, &spot, hold, onto).unwrap_or(r)));
-        let room = over_box.filter(|_| back.is_none()).and_then(|(thing, r)| {
-            let shares = rooms::goes_in(n, hold, thing).map(|names| format!("Let go to share it with {names}"));
-            Some((thing, shares.or_else(|| gives::names(n, hold, thing))?, r))
-        });
+        let was = n.see::<Mine>().0.as_ref().and_then(|it| it.room.as_ref());
+        let room = below.as_ref().filter(|_| back.is_none()).and_then(|it| gives::held_over(n, hold, it, was));
         row(n, Row { lifted, ..Row::default() });
         if let Some(held) = n.my::<Mine>().0.as_mut() {
             held.lands = lands.filter(|_| room.is_none()).map(|(onto, r)| (onto, Some(r)));
             (held.room, held.blind) = (room, back.is_some());
+            // With other words it is as wide as they are, and the hand may not move again.
+            let now = held.looks();
+            if looked != now {
+                n.later(move |doc, _| {
+                    if looked.0 {
+                        lifts(doc, Vec2::new(from.0, from.1));
+                    }
+                    over_again(doc);
+                });
+            }
         }
         if let Some(before) = back {
             n.act(|d| d.go_tab(before));
@@ -503,8 +731,39 @@ fn over(doc: &mut Document, drawn: bool) {
     });
 }
 
-/// Before each picture. Gives when what is held still over a session opens that, or what goes back is there.
+/// Beside the hand, and always in the window.
+fn plate(doc: &mut Document, at: (f32, f32)) -> Vec2 {
+    let root = doc.root();
+    let (all, held) = (doc.viewport, drawn_in(doc, root, ".carried.gives").map(|it| doc.rect(it).raw()));
+    let (wide, high) = held.map_or((0.0, 0.0), |it| (it.w, it.h));
+    let inside = |at: f32, all: f32, held: f32| at.min(all - held - FREE).max(0.0);
+    Vec2::new(inside(at.0 + UNDER.x, all.w, wide), inside(at.1 + UNDER.y, all.h, high))
+}
+
+/// Before each picture. Gives when what is held still over a session or a closed head opens that, or what goes back is there.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
+    let head = opens_head(nova);
+    [head, turns(nova)].into_iter().flatten().reduce(f64::min)
+}
+
+fn turns(nova: &mut Nova) -> Option<f64> {
+    if let Some(it) = nova.see::<Mine>().0.as_ref() {
+        let over = it.room.clone()?;
+        if let Err(at) = gives::opens(nova, &over, true) {
+            return Some(at).filter(|at| *at < f64::MAX);
+        }
+        let front = nova.desk.tab().map(|it| it.id);
+        if let Some(it) = nova.my::<Mine>().0.as_mut() {
+            it.room = None;
+            match over.to {
+                gives::To::List => it.list = true,
+                // That one is in front now, so what is held goes beside it.
+                _ => it.before = front,
+            }
+        }
+        nova.later(|doc, _| over_again(doc));
+        return None;
+    }
     let it = nova.see::<Offered>().0.as_ref()?;
     match it.back {
         Some(Back::Starts) => {
@@ -520,7 +779,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         None => {}
     }
     let over = it.over.clone()?;
-    match gives::opens(nova, &over) {
+    match gives::opens(nova, &over, false) {
         Err(at) => return Some(at).filter(|at| *at < f64::MAX),
         Ok(()) => {}
     }
@@ -531,6 +790,99 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     // The hand did not move, and something else is under it now.
     nova.later(|doc, _| over_again(doc));
     None
+}
+
+/// The tab was in the row, there, and is a card now: it comes out of there.
+fn lifts(doc: &mut Document, from: Vec2) {
+    let root = doc.root();
+    let Some(it) = drawn_in(doc, root, ".carried.gives").filter(|_| !doc.reduced_motion) else { return };
+    let r = doc.rect(it).raw();
+    glide::goes(doc, it, from - Vec2::new(r.x, r.y), glide::SLIDES);
+}
+
+/// The list this is over.
+fn list_at(doc: &mut Document, (x, y): (f32, f32)) -> Option<(NodeId, Box4)> {
+    let all = doc.query_all(".left .list").unwrap_or_default();
+    all.into_iter().find_map(|it| {
+        let r = doc.rect(it).raw();
+        (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h).then_some((it, [r.x, r.y, r.w, r.h]))
+    })
+}
+
+/// Near its ends the list goes on, the quicker the nearer, so that what is out of sight comes into it.
+fn scrolls(doc: &mut Document, at: (f32, f32)) {
+    let root = doc.root();
+    let speed = list_at(doc, at).map_or(0.0, |(_, [_, top, _, high])| {
+        let part = doc.current_zoom(root);
+        edge_speed(at.1, top, high, part, END.0, END.1)
+    });
+    let Some(mut scroll) = doc.state::<Option<Grip>>(root).and_then(|it| Some(it.as_ref()?.scroll)) else { return };
+    scroll.update(doc, root, speed, goes_on);
+    if let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::as_mut) {
+        grip.scroll = scroll;
+    }
+}
+
+/// Another line is under the hand, which did not move.
+fn goes_on(doc: &mut Document) {
+    let root = doc.root();
+    let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::as_mut) else { return };
+    let (speed, at) = (grip.scroll.tick(), grip.at);
+    if let Some((list, _)) = list_at(doc, at)
+        && scroll_axis(doc, list, speed, Axis::Vertical)
+    {
+        // The line that comes next is drawn with the next picture, and until then one reads what one read.
+        if gives::under(doc, at).is_some() {
+            over(doc, true);
+        } else {
+            scrolls(doc, at);
+            soon(doc, |n| n.later(|doc, _| over_again(doc)));
+        }
+    }
+}
+
+/// Whether a head is under the hand that hides who is in it.
+fn head(doc: &mut Document, at: (f32, f32)) {
+    let hit = doc.hit_test(at.0, at.1);
+    let head = hit.and_then(|it| doc.closest(it, ".left .head:not(.empty)"));
+    let head = head.and_then(|it| name_of(doc, it)).filter(|it| left::can_fold(it));
+    soon(doc, move |n| {
+        let was = n.see::<Opened>().waits.as_ref();
+        let head = head.filter(|it| !left::is_open(n, it));
+        if is_held(n) && was.map(|it| &it.0) != head.as_ref() {
+            let at = n.clock + HALF;
+            n.quiet::<Opened>().waits = head.map(|it| (it, at));
+        }
+    });
+}
+
+/// Held still over a closed head it opens. Gives when.
+fn opens_head(nova: &mut Nova) -> Option<f64> {
+    let at = nova.see::<Opened>().waits.as_ref()?.1;
+    if nova.clock < at {
+        return Some(at);
+    }
+    let opened = nova.quiet::<Opened>();
+    let (head, _) = opened.waits.take()?;
+    if left::is_open(nova, &head) {
+        return None;
+    }
+    nova.quiet::<Opened>().all.push(head.clone());
+    left::folds(nova, &head);
+    nova.later(|doc, _| over_again(doc));
+    None
+}
+
+/// The hand is empty. What opened for it closes again, but for the one in which that is now what it held.
+fn closes_heads(nova: &mut Nova, into: Option<String>) {
+    let opened = std::mem::take(nova.quiet::<Opened>());
+    for head in opened.all.into_iter().filter(|it| !into.as_ref().is_some_and(|into| left::shows_in(it, into))) {
+        // Somebody else can have closed it meanwhile.
+        if !left::is_open(nova, &head) {
+            continue;
+        }
+        left::folds(nova, &head);
+    }
 }
 
 fn over_again(doc: &mut Document) {
@@ -556,6 +908,7 @@ fn guest(doc: &mut Document, thing: ThingId, name: String, at: (f32, f32), insid
     crate::pace::moved(doc);
     let root = doc.root();
     let _ = doc.rect(root);
+    let plate = plate(doc, at);
     let in_row = if let Spot::Row(x) = spot(doc, at, inside, false) { Some(x) } else { None };
     let strip = doc.get_element_by_id("tabs");
     let left = strip.map(|it| doc.rect(it).raw());
@@ -567,7 +920,7 @@ fn guest(doc: &mut Document, thing: ThingId, name: String, at: (f32, f32), insid
         let part = n.larger();
         let at = match (in_row, left) {
             (Some(x), Some(r)) => (x.max(-8.0) * part + r.x, r.y),
-            _ => (at.0 - inside.0, at.1 - inside.1),
+            _ => (plate.x, plate.y),
         };
         n.my::<Mine>().0 = Some(Held {
             hold,
@@ -576,6 +929,7 @@ fn guest(doc: &mut Document, thing: ThingId, name: String, at: (f32, f32), insid
             in_row: in_row.is_some(),
             lands: None,
             room: None,
+            list: false,
             out: None,
             over: None,
             before: None,
@@ -699,15 +1053,6 @@ fn spot(doc: &mut Document, (x, y): (f32, f32), inside: (f32, f32), in_row: bool
     Spot::List(id.unwrap_or_default(), on(doc, list))
 }
 
-/// The box of a talk under the pointer.
-fn box_at(doc: &mut Document, (x, y): (f32, f32)) -> Option<(ThingId, Box4)> {
-    let hit = doc.hit_test(x, y)?;
-    let node = doc.closest(hit, ".box")?;
-    let thing = doc.attr(node, "id")?.text()?.strip_prefix("paper-")?.parse().ok()?;
-    let r = doc.rect(node).raw();
-    Some((thing, [r.x, r.y, r.w, r.h]))
-}
-
 /// Where that is for the desk, and where the light is then.
 fn lands(nova: &Nova, spot: &Spot) -> Option<(Onto, Box4)> {
     match spot {
@@ -801,6 +1146,10 @@ impl Area for Moving {
         let held = nova.see::<Mine>().0.as_ref();
         let offers = nova.see::<Offered>().0.as_ref();
         let over = offers.and_then(|it| it.over.as_ref());
+        // Over the box of a talk that says it, and over the list the hand.
+        let room = held.and_then(|it| it.room.as_ref());
+        let in_box = |it: &&gives::Over| matches!(it.to, gives::To::Box(_));
+        let (into, onto) = (room.filter(in_box), room.filter(|it| !in_box(it)));
         let joins = nova.see::<Row>().joins.and_then(|it| nova.desk.bundle_in(it));
         // Where a gap is for it, it is as wide as that.
         let slots = doc.get_element_by_id("tabs").and_then(|it| doc.state::<Slots>(it));
@@ -813,24 +1162,26 @@ impl Area for Moving {
                 if let Some((onto, r)) = light {
                     <div class="lands" class:in-pane={matches!(onto, Onto::Pane(..))} style={place(r)}></div>
                 }
-                if let Some((_, says, r)) = held.and_then(|it| it.room.as_ref()) {
-                    <div class="lands in-room" style={place(*r)}>{says}</div>
-                }
-                if let Some(it) = over.filter(|it| it.to != gives::To::No) { <div class={it.like} style={place(it.light)}></div> }
+                if let Some(it) = into { <div class={it.like} style={place(it.light)}>{&it.says}</div> }
+                if let Some(it) = over.or(onto).filter(|it| it.to != gives::To::No) { <div class={it.like} style={place(it.light)}></div> }
                 if let Some(it) = offers {
-                    <div id="in-hand" class="carried gives glass" class:returns={it.back.is_some()} style={format!("transform: translate({}px, {}px)", it.plate.x / part, it.plate.y / part)}>
-                        <span class="sign">{|doc: &mut Document, at| gives::sign(doc, at, nova, it.given.letters.first().map_or("", |it| &it.feed))}</span>
-                        <span class="gives-what"><span class="fades">{&it.given.name}</span><span class="gives-to fades">{over.map_or("", |it| &it.says)}</span></span>
+                    <div id="in-hand" class="carried gives glass" class:pile={it.given.many() > 1} class:returns={it.back.is_some()} style={format!("transform: translate({}px, {}px)", it.plate.x / part, it.plate.y / part)}>
+                        <span class="sign">{|doc: &mut Document, at| it.given.sign(doc, at, nova)}</span>
+                        <span class="gives-what"><span class="fades">{it.given.name()}</span><span class="gives-to fades">{over.map_or("", |it| &it.says)}</span></span>
                     </div>
                 }
                 if let Some(it) = held {
-                    <div class="carried" class:glass={!it.in_row} class:in-row={it.in_row} style={carried(it.at, wide, part)}>
+                    <div class="carried" class:glass={!it.in_row} class:in-row={it.in_row} class:gives={!it.in_row} style={if !it.in_row { beside(it.at, part) } else { carried(it.at, wide, part) }}>
                         <span class="sign">{|doc: &mut Document, at| match (it.hold, view(nova, it.hold)) {
                             // What is in the hand is the tab, with how it stands.
                             (Hold::Tab(id), _) if let Some(tab) = nova.desk.tabs().iter().find(|tab| tab.id == id) => top::picture(doc, at, nova, tab),
                             (_, view) => top::sign(doc, at, nova, view.unwrap_or(View::Control), false),
                         }}</span>
-                        <span class="grows fades">{&it.name}</span>
+                        if it.in_row {
+                            <span class="grows fades">{&it.name}</span>
+                        } else {
+                            <span class="grows gives-what"><span class="fades">{&it.name}</span><span class="gives-to fades">{onto.map_or_else(|| it.lands.map_or(String::new(), |it| goes_to(nova, it.0)), |it| it.says.clone())}</span></span>
+                        }
                         if let Some(group) = joins.as_ref() { <i class="bundle-hue" style:--hue={&*top::bundles::hue(group)}></i> }
                         if it.in_row { <span class="cross"><i:x/></span> }
                     </div>
@@ -848,6 +1199,24 @@ impl Area for Moving {
         let all = doc.root();
         doc.toggle_class(all, "hand-full", offers.is_some_and(|it| it.back.is_none()) || held.is_some());
     }
+}
+
+/// What happens to it when it is let go now.
+fn goes_to(nova: &Nova, onto: Onto) -> String {
+    match onto {
+        Onto::Pane(_, Side::Left | Side::Right) => "Open beside".into(),
+        Onto::Pane(_, Side::Up) => "Open above".into(),
+        Onto::Pane(_, Side::Down) => "Open below".into(),
+        Onto::Group(group) => {
+            format!("Into {}", group.and_then(|at| nova.desk.group(at)).map_or(words::DEFAULT, |it| &it.name))
+        }
+        Onto::Tab(_) => "Into this tab".into(),
+        Onto::Strip(_) => String::new(),
+    }
+}
+
+fn beside((x, y): (f32, f32), part: f32) -> String {
+    format!("transform: translate({}px, {}px)", x / part, y / part)
 }
 
 fn carried((x, y): (f32, f32), wide: f32, part: f32) -> String {

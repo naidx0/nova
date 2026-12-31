@@ -1309,6 +1309,9 @@ fn escape_cancels_a_drag_before_the_terminal_gets_it() {
     s.carries(from, (700.0, 400.0));
     assert_eq!(s.all(".carried").len(), 1);
     s.key(Key::Escape, Modifiers::default());
+    // In no hand any more, and gone when it is home.
+    assert!(s.all(".carried:not(.returns)").is_empty());
+    s.run(400.0);
     assert!(s.all(".carried").is_empty());
 }
 

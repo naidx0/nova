@@ -515,7 +515,7 @@ const SLIDES: [(&str, usize, &str); 20] = [
     ("glide.rs", 6, "the pieces themselves"),
     ("helpers/mod.rs", 1, "a line of the list takes another place: goes"),
     ("left/mod.rs", 1, "a line comes, goes or takes another place: slide"),
-    ("moving.rs", 1, "what nobody took goes back to its line: goes"),
+    ("moving.rs", 2, "what nobody took goes back to its line, its place among the tabs or in the list: goes"),
     ("pages/view.rs", 1, "a page is told its size once"),
     ("panes/mod.rs", 5, "a half opens and closes, the list gets slim, whole or goes: shapes, covered, goes"),
     ("rove.rs", 1, "the plate under one of several: transform"),

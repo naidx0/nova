@@ -936,10 +936,10 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
         && it.parts.len() > 1
         && !it.parts.iter().any(|p| p.kept == Kept::Committed)
         && !pane.goes(&it.id);
-    let (path, id) = (it.path.clone(), it.id.clone());
+    let (path, pulls, id) = (it.path.clone(), it.path.clone(), it.id.clone());
     ui!(retain doc, at =>
         <div class="ch-head" role="heading">
-            <button class="ch-title" class:shut={shut} aria-expanded={(!shut).to_string()} title={it.path.clone()} on:click={opens(move |n| {
+            <button class="ch-title" class:shut={shut} aria-expanded={(!shut).to_string()} title={it.path.clone()} on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { crate::gives::files::takes(doc, ev, ev.current, thing, pulls.clone()) }} on:click={opens(move |n| {
                 if n.desk.in_a_tab().is_some() { return crate::talk::links::open_file(n, thing, &path, false); }
                 lay_out(n, thing, |pane| turn_fold(pane, &path));
                 n.focus_box();

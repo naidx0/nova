@@ -552,3 +552,20 @@ fn pictures_of_what_an_agent_saw_on_another_computer() {
         shoots(&mut a.s, "4-large");
     }
 }
+
+/// What lies there can be read there: Nova on this computer says so, and one on that computer takes it as it is.
+#[test]
+fn a_file_of_another_computer_goes_only_to_who_works_there() {
+    use crate::gives::{Below, files::Files};
+    use crate::table::Taken;
+    let a = read(1);
+    let link = r"C:\Users\ada\shop\week.txt";
+    let nova = &a.s.window.nova;
+    let it = Files::of(nova, a.talk, link).unwrap();
+    assert_eq!(it.name(), "week.txt");
+    let r = [0.0, 0.0, 200.0, 30.0];
+    let says = |at: Below| it.over(nova, &at, None).map(|it| it.says);
+    assert_eq!(says(Below::Nova(r)).as_deref(), Some("On another computer"));
+    assert_eq!(says(Below::Line(a.talk, r)).as_deref(), Some("Give to Review"));
+    assert_eq!(says(Below::Empty(r)), None, "a new session begins on this computer");
+}

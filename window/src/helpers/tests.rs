@@ -1009,3 +1009,19 @@ fn photos_of_who_helps() {
         }
     }
 }
+
+/// A helper is a session: its line is taken as a row of the list is, and a press still goes to it.
+#[test]
+fn a_helper_is_taken_from_its_line_and_stands_beside() {
+    let mut s = Screen::new();
+    let (_, who) = parts(&mut s, 2);
+    let line = s.all(".helpers-line")[0];
+    let from = s.middle(line);
+    let pane = s.one(".pane.on");
+    let [x, y, w, h] = s.rect(pane);
+    s.pulls(from, (x + w * 0.97, y + h * 0.5));
+    s.run(400.0);
+    assert_eq!(s.all(".pane").len(), 3, "the session, the list of its helpers, and this one");
+    let there = s.window.nova.desk.tab().unwrap().panes().iter().map(|it| it.view.thing()).collect::<Vec<_>>();
+    assert!(who.iter().any(|it| there.contains(&Some(*it))), "{there:?}");
+}

@@ -3,10 +3,10 @@
 
 use std::collections::HashMap;
 
-use nova_desk::{Helper, Show, View, words};
+use nova_desk::{Helper, Hold, Show, View, words};
 use nova_model::{Fares, Ms, ThingId};
 use stencil_ui::gfx::Vec2;
-use stencil_ui::{Document, Event, EventKind, ExitTransition, Key, NodeId, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, EventKind, ExitTransition, Key, NodeId, PointerButton, Sheet, sheet, ui};
 
 use crate::areas::Area;
 use crate::news::News;
@@ -14,7 +14,7 @@ use crate::nova::Nova;
 use crate::press::{hand, opens, press, soon, taken};
 use crate::start::Icon;
 use crate::talk::{Talk, crew};
-use crate::{glide, marks, rove, signs};
+use crate::{glide, marks, moving, rove, signs};
 
 pub mod how;
 #[cfg(test)]
@@ -307,8 +307,11 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
         title = format!("{title}\n{ran}");
     }
     title += &one.how;
+    let does = it.does.clone();
     let node = ui!(retain doc, at =>
-        <button id={line_id(to)} class={format!("helpers-line {class}")} title={title} on:click={opens(move |n| shows(n, of, to))}>
+        <button id={line_id(to)} class={format!("helpers-line {class}")} title={title}
+            on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { moving::grip(doc, ev, Hold::Thing(to), &does) }}
+            on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
             <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span>if let Some((made, name)) = far { <span class="helper-on helpers-far" title={name.clone()}><i:{marks::computer(*made)}/></span> }</span>

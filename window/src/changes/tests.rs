@@ -2507,3 +2507,21 @@ mod alone {
         assert!(matches!(&does, Some(DoChanges::Push { head, .. }) if head == "abc"), "{does:?}");
     }
 }
+
+/// Its head takes it along: another session gets the file, and the change stays as it is.
+#[test]
+fn a_changed_file_is_given_to_another_session() {
+    let (mut s, thing, folder) = begin(|_| ());
+    let other = crate::table::tests::begins(&mut s, "Till");
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
+    s.run(400.0);
+    s.press(".changed");
+    s.until("the changed file", |s| !s.all(".ch-title").is_empty());
+    s.run(300.0);
+    let (head, row) = (s.all(".ch-title")[0], crate::table::tests::row_of(&s, other));
+    let path = s.window.ui.attr(head, "title").unwrap().text().unwrap().into_owned();
+    let (from, to) = (s.middle(head), s.middle(row));
+    s.pulls(from, to);
+    s.run(200.0);
+    assert_eq!(s.window.nova.desk.paper(other).files, [folder.join(path).display().to_string()]);
+}

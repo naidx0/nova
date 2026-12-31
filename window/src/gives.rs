@@ -27,7 +27,11 @@ use crate::press::{drawn_in, item, press};
 use crate::reach;
 use crate::rooms;
 use crate::start::Icon;
-use crate::table::{self, Does, Place, What};
+use crate::table::{self, Does, Place, Taken, What};
+
+pub mod files;
+#[cfg(test)]
+pub mod files_tests;
 
 /// A fifth of a pane at its edge is beside it, but no less and no more than this.
 const EDGE: (f32, f32) = (80.0, 160.0);
@@ -40,6 +44,10 @@ const LEAST: f32 = 32.0;
 const EDGE_OF_ALL: f32 = 12.0;
 const LATELY: usize = 8;
 const ASKS: &str = "Who will see it";
+const HOLD_STILL: &str = "Hold still for the sessions";
+const GONE: &str = "That session is not there any more.";
+/// The box of a talk says itself what happens there.
+const IN_ROOM: &str = "lands in-room";
 
 /// What is in the hand.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +57,8 @@ pub struct Given {
     pub letters: Vec<Letter>,
     /// Of the first, and how many more there are.
     pub name: String,
+    /// The same in the hand, where several are a pile with its number.
+    pile: String,
 }
 
 impl Given {
@@ -58,27 +68,63 @@ impl Given {
             of.into_iter().filter_map(|it| Some((it, nova.desk.letter_of(it)?))).unzip();
         let first = letters.first()?.says.clone();
         let name = if let more @ 1.. = of.len() - 1 { format!("{first} and {more} more") } else { first };
-        Some(Self { of, letters, name })
+        let mut it = Self { of, letters, pile: name.clone(), name };
+        it.pile = match (it.of.len(), what(nova, &it.letters)) {
+            (1, _) => it.pile,
+            (many, "") => format!("{many} from the Inbox"),
+            (many, what) => format!("{many} {what}s"),
+        };
+        Some(it)
     }
 
     /// What a new session with it is called before there is one.
     fn begins(&self, nova: &Nova) -> String {
-        let kind =
-            |it: &Letter| if it.feed == MAIL { Some(Came::Mail) } else { Some(nova.desk.came().feed(&it.feed)?.kind) };
-        let all = |is: Came| self.letters.iter().all(|it| kind(it) == Some(is));
-        let what = if all(Came::Mail) {
-            "letter"
-        } else if all(Came::Message) {
-            "message"
-        } else {
-            ""
-        };
-        match (self.letters.len(), what) {
+        match (self.letters.len(), what(nova, &self.letters)) {
             (1, "") => "New session with this".into(),
             (1, what) => format!("New session with this {what}"),
             (many, "") => format!("New session with these {many}"),
             (many, what) => format!("New session with these {many} {what}s"),
         }
+    }
+}
+
+/// What all of them are, when they are the same.
+pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
+    let kind =
+        |it: &Letter| if it.feed == MAIL { Some(Came::Mail) } else { Some(nova.desk.came().feed(&it.feed)?.kind) };
+    let all = |is: Came| letters.iter().all(|it| kind(it) == Some(is));
+    if all(Came::Mail) {
+        "letter"
+    } else if all(Came::Message) {
+        "message"
+    } else {
+        ""
+    }
+}
+
+impl Taken for Given {
+    fn sign(&self, doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+        sign(doc, at, nova, self.letters.first().map_or("", |it| &it.feed))
+    }
+
+    fn name(&self) -> String {
+        self.pile.clone()
+    }
+
+    fn many(&self) -> usize {
+        self.of.len()
+    }
+
+    fn over(&self, nova: &Nova, at: &Below, was: Option<&Over>) -> Option<Over> {
+        over(nova, self, at, was)
+    }
+
+    fn lands(self: Rc<Self>, nova: &mut Nova, to: To, plate: Vec2) -> bool {
+        lets_go(nova, &self, to, plate)
+    }
+
+    fn is(&self, of: About) -> bool {
+        self.of.contains(&of)
     }
 }
 
@@ -97,6 +143,8 @@ pub enum Below {
     New(Box4),
     Nova(Box4),
     Tabs(Box4),
+    /// Something that takes in its own way, by its id: where the hand is in it, from 0 to 1, and where it stands.
+    Place(String, (f32, f32), Box4),
 }
 
 /// Where it goes when it is let go now.
@@ -112,6 +160,8 @@ pub enum To {
     List,
     /// Nor there, and it says why.
     No,
+    /// The place of somebody else's own, by whatever name that gave it.
+    Place(String),
 }
 
 /// Over what it is, what is said there, and where the light is.
@@ -126,6 +176,13 @@ pub struct Over {
     empty: bool,
     /// Since when it is there.
     since: f64,
+}
+
+impl Over {
+    /// It goes to `to`, one reads `says`, and the light has the corners of a row.
+    pub fn new(nova: &Nova, to: To, says: &str, light: Box4, was: Option<&Self>) -> Self {
+        is_over(nova, to, says.into(), light, "lands gives-light over-row", was)
+    }
 }
 
 pub fn under(doc: &mut Document, (x, y): (f32, f32)) -> Option<Below> {
@@ -145,6 +202,10 @@ pub fn under(doc: &mut Document, (x, y): (f32, f32)) -> Option<Below> {
         Some((id, [r.x, r.y, r.w, r.h]))
     };
     let thing = |id: &str| id.split_once('-').and_then(|it| it.1.parse().ok());
+    if let Some((id, r)) = find(doc, ".takes") {
+        let part = |at: f32, from: f32, all: f32| ((at - from) / all.max(1.0)).clamp(0.0, 1.0);
+        return Some(Below::Place(id, (part(x, r[0], r[2]), part(y, r[1], r[3])), r));
+    }
     if let Some((id, r)) = find(doc, ".box") {
         return thing(&id).map(|it| Below::Box(it, r));
     }
@@ -259,30 +320,90 @@ fn is_there(nova: &Nova, thing: ThingId) -> bool {
     nova.desk.thing(thing).is_some() || nova.desk.nova() == Some(thing) || nova.desk.tab().is_some_and(new)
 }
 
-/// A tab, a pane or a session over the box of a talk: it lies there as a chip, and stays where it is.
-pub fn names(nova: &Nova, hold: Hold, thing: ThingId) -> Option<String> {
-    let it = moving::view(nova, hold)?.thing()?;
-    let talks = nova.desk.thing(it).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }));
-    let what = if talks { What::Session } else { What::Page };
-    // In a room it is shared, with a question of its own.
-    let may = table::does(what, Place::Box) == Does::Gives
-        && rooms::of(nova, thing).is_none()
-        && takes(nova, thing)
-        && nova.desk.chip_of(thing, it).is_some();
-    may.then(|| says(nova, thing))
+/// What stands in the window already in the hand: a tab, a pane, a line of the list. Where it is given and moves nowhere.
+/// Nothing where it gets another place, or stays where it is.
+pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Option<Over> {
+    // A group of tabs stays in its row.
+    let it = moving::view(nova, hold).filter(|_| !matches!(hold, Hold::Bundle(_)))?.thing()?;
+    let row = "lands gives-light over-row";
+    let talks_itself = nova.desk.thing(it).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }));
+    let what = if talks_itself { What::Session } else { What::Page };
+    let (place, whose, light) = match at {
+        Below::Box(thing, r) => (Place::Box, Some(*thing), *r),
+        Below::Nova(r) => (Place::Row, nova.desk.nova(), *r),
+        Below::Line(thing, r) => (Place::Row, Some(*thing), *r),
+        Below::Empty(r) => (Place::Empty, None, *r),
+        Below::Group(_, r) => (Place::Group, None, *r),
+        Below::Fold(r) => {
+            return Some(is_over(nova, To::List, HOLD_STILL.into(), *r, row, was));
+        }
+        Below::Pane(..) | Below::New(_) | Below::Tabs(_) | Below::Place(..) => return None,
+    };
+    match table::does(what, place) {
+        Does::Gives => {
+            let thing = whose.filter(|thing| *thing != it && talks(nova, *thing))?;
+            let to = if place == Place::Box { To::Box(thing) } else { To::Line(thing) };
+            // In a room it is shared, with a question of its own.
+            if let Some(names) = rooms::goes_in(nova, hold, thing) {
+                let says = format!("Let go to share it with {names}");
+                return Some(is_over(nova, to, says, light, if place == Place::Box { IN_ROOM } else { row }, was));
+            }
+            let no = refuses(nova, thing).or(rooms::of(nova, thing).map(|_| "Not into a room")).or(nova
+                .desk
+                .chip_of(thing, it)
+                .is_none()
+                .then_some("On another computer"));
+            match no {
+                // Over the box of a talk one sees whose it is.
+                Some(_) if place == Place::Box => None,
+                Some(why) => Some(is_over(nova, To::No, why.into(), light, row, was)),
+                None if place == Place::Box => Some(is_over(nova, to, says(nova, thing), light, IN_ROOM, was)),
+                None => Some(is_over(nova, to, says_row(nova, thing), light, row, was)),
+            }
+        }
+        Does::Begins => {
+            nova.desk.thing(it)?;
+            let (to, says) = match at {
+                Below::Group(name, _) => (To::New(Some(name.clone())), format!("New session in {name}")),
+                _ => (To::New(None), "New session with this".into()),
+            };
+            Some(Over { empty: matches!(at, Below::Empty(_)), ..is_over(nova, to, says, light, row, was) })
+        }
+        Does::Tab | Does::Beside | Does::Sorts => None,
+    }
 }
 
-pub fn onto_box(nova: &mut Nova, hold: Hold, thing: ThingId, plate: Vec2) {
-    let Some(it) = moving::view(nova, hold).and_then(View::thing) else { return };
+/// It was let go there. False when nobody takes it: then it is as if it had not been taken.
+pub fn hold_lands(nova: &mut Nova, hold: Hold, to: &To, plate: Vec2) -> bool {
+    let Some(it) = moving::view(nova, hold).and_then(View::thing) else { return false };
+    if let To::Box(thing) | To::Line(thing) = to
+        && !is_there(nova, *thing)
+    {
+        nova.tell(GONE);
+        return false;
+    }
+    match to {
+        To::Box(thing) | To::Line(thing) if rooms::goes_in(nova, hold, *thing).is_some() => {
+            rooms::onto_box(nova, hold, *thing);
+        }
+        To::Box(thing) => chips(nova, *thing, it, true, None, plate),
+        To::Line(thing) => chips(nova, *thing, it, false, None, plate),
+        To::New(group) => {
+            if let Some((thing, began)) = begins(nova, group.clone()) {
+                chips(nova, thing, it, true, began, plate);
+            }
+        }
+        To::Beside(..) | To::Tab | To::List | To::No | To::Place(_) => return false,
+    }
+    true
+}
+
+fn chips(nova: &mut Nova, thing: ThingId, it: ThingId, goes: bool, began: Option<Began>, plate: Vec2) {
     let had = nova.desk.paper(thing).files.len();
     nova.act(|d| d.add_chip(thing, it));
-    let new = nova.desk.paper(thing).files.iter().skip(had).cloned().collect();
-    arrives(nova, thing, new, Some(plate));
-    if nova.desk.nova() == Some(thing) {
-        nova.focus_on(crate::nova::box_id(thing), Some(usize::MAX));
-    } else {
-        nova.focus_box();
-    }
+    nova.my::<Plate>().0 = Some(plate);
+    lies_there(nova, thing, had, goes, began);
+    nova.my::<Plate>().0 = None;
 }
 
 fn says(nova: &Nova, thing: ThingId) -> String {
@@ -293,10 +414,50 @@ fn says(nova: &Nova, thing: ThingId) -> String {
     name.map_or_else(|| "Give to the new session".into(), |name| format!("Give to {name}"))
 }
 
+/// The same of a row. It can stand under Settled.
+fn says_row(nova: &Nova, thing: ThingId) -> String {
+    let says = says(nova, thing);
+    if is_settled(nova, thing) { format!("{says}, back from Settled") } else { says }
+}
+
 /// Of one alone, when it has a page of its own.
 fn page_of(nova: &Nova, given: &Given) -> Option<String> {
     let [of] = given.of[..] else { return None };
     nova.desk.place_outside(of)?.url
+}
+
+/// Its sides, for what can stand beside it, and else the box of its talk.
+fn in_pane(nova: &Nova, id: u64, x: f32, r: Box4, beside: bool) -> Option<(Place, Option<ThingId>, Box4)> {
+    let part = nova.larger();
+    let edge = (r[2] * 0.2).clamp(EDGE.0 * part, EDGE.1 * part);
+    let half = |left: f32| [left, r[1], r[2] / 2.0, r[3]];
+    if beside && x < edge {
+        return Some((Place::Side, None, half(r[0])));
+    }
+    if beside && x > r[2] - edge {
+        return Some((Place::Side, None, half(r[0] + r[2] / 2.0)));
+    }
+    let pane = nova.desk.tab()?.panes().iter().find(|it| it.id == id)?.view;
+    let (View::Thing(thing) | View::New(thing)) = pane else { return None };
+    Some((Place::Box, Some(thing), r))
+}
+
+/// At which side of a pane that wide, and what is said there.
+fn at_side(id: u64, x: f32, r: Box4) -> (To, String) {
+    (To::Beside(id, if x < r[2] / 2.0 { Side::Left } else { Side::Right }), "Open beside".into())
+}
+
+/// It opens as a tab, and that goes beside this pane.
+fn opens_beside(nova: &mut Nova, pane: u64, side: Side, opens: impl FnOnce(&mut Nova)) {
+    let Some(was) = nova.desk.tab().map(|it| it.id) else { return };
+    opens(nova);
+    nova.act(|d| {
+        let new = d.front().thing().filter(|_| d.tab().is_some_and(|it| it.id != was));
+        d.go_tab(was);
+        if let Some(new) = new {
+            d.put_down(Hold::Thing(new), Onto::Pane(pane, side));
+        }
+    });
 }
 
 pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Option<Over> {
@@ -308,23 +469,10 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
         Below::New(r) | Below::Empty(r) => (Place::Empty, None, *r),
         Below::Group(_, r) => (Place::Group, None, *r),
         Below::Tabs(r) => (Place::Tabs, None, *r),
-        Below::Pane(id, x, r) => {
-            let part = nova.larger();
-            let edge = (r[2] * 0.2).clamp(EDGE.0 * part, EDGE.1 * part);
-            let half = |left: f32| [left, r[1], r[2] / 2.0, r[3]];
-            match page_of(nova, given) {
-                Some(_) if *x < edge => (Place::Side, None, half(r[0])),
-                Some(_) if *x > r[2] - edge => (Place::Side, None, half(r[0] + r[2] / 2.0)),
-                _ => {
-                    let pane = nova.desk.tab()?.panes().iter().find(|it| it.id == *id)?.view;
-                    let (View::Thing(thing) | View::New(thing)) = pane else { return None };
-                    (Place::Box, Some(thing), *r)
-                }
-            }
-        }
+        Below::Place(..) => return None,
+        Below::Pane(id, x, r) => in_pane(nova, *id, *x, *r, page_of(nova, given).is_some())?,
         Below::Fold(r) => {
-            let says = "Hold still for the sessions".into();
-            return Some(is_over(nova, To::List, says, *r, "lands gives-light over-row", was));
+            return Some(is_over(nova, To::List, HOLD_STILL.into(), *r, "lands gives-light over-row", was));
         }
     };
     let (to, says) = match table::does(What::Letter, place) {
@@ -333,10 +481,7 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
             match refuses(nova, thing) {
                 Some(why) => (To::No, why.into()),
                 None if place == Place::Box => (To::Box(thing), says(nova, thing)),
-                None if is_settled(nova, thing) => {
-                    (To::Line(thing), format!("{}, back from Settled", says(nova, thing)))
-                }
-                None => (To::Line(thing), says(nova, thing)),
+                None => (To::Line(thing), says_row(nova, thing)),
             }
         }
         Does::Begins => match at {
@@ -346,8 +491,7 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
         Does::Tab => page_of(nova, given).map(|_| (To::Tab, "Open as a tab".into()))?,
         Does::Beside => {
             let Below::Pane(id, x, r) = at else { return None };
-            let side = if *x < r[2] / 2.0 { Side::Left } else { Side::Right };
-            (To::Beside(*id, side), "Open beside".into())
+            at_side(*id, *x, *r)
         }
         Does::Sorts => return None,
     };
@@ -366,8 +510,8 @@ fn is_over(nova: &Nova, to: To, says: String, light: Box4, like: &'static str, w
 }
 
 /// Held still over a session it opens, and the list over the button that brings it. One goes on pulling there. Gives when, or
-/// that it did.
-pub fn opens(nova: &mut Nova, over: &Over) -> Result<(), f64> {
+/// that it did. `stays`: what is in front is in the hand, and it keeps its tab.
+pub fn opens(nova: &mut Nova, over: &Over, stays: bool) -> Result<(), f64> {
     let there = match over.to {
         To::Line(thing) => is_there(nova, thing),
         To::List => !left::is_there(nova),
@@ -381,6 +525,7 @@ pub fn opens(nova: &mut Nova, over: &Over) -> Result<(), f64> {
         return Err(at);
     }
     match over.to {
+        To::Line(thing) if stays => nova.act(|d| d.go(View::Thing(thing))),
         To::Line(thing) => nova.act(|d| d.visit(View::Thing(thing))),
         _ => left::shows(nova),
     }
@@ -389,13 +534,13 @@ pub fn opens(nova: &mut Nova, over: &Over) -> Result<(), f64> {
 
 /// It was let go there, with its plate here. False when there is nobody to take it any more.
 pub fn lets_go(nova: &mut Nova, given: &Rc<Given>, to: To, plate: Vec2) -> bool {
-    if matches!(to, To::List | To::No) {
+    if matches!(to, To::List | To::No | To::Place(_)) {
         return false;
     }
     if let To::Box(thing) | To::Line(thing) = to
         && !is_there(nova, thing)
     {
-        nova.tell("That session is not there any more.");
+        nova.tell(GONE);
         return false;
     }
     nova.my::<Plate>().0 = Some(plate);
@@ -408,33 +553,31 @@ pub fn lands(nova: &mut Nova, given: &Rc<Given>, to: To) {
     match to {
         To::Box(thing) => into(nova, given, thing, true, None),
         To::Line(thing) => into(nova, given, thing, false, None),
-        To::List | To::No => {}
+        To::List | To::No | To::Place(_) => {}
         To::New(group) => {
-            let before = nova.desk.front();
-            let had: Vec<TabId> = nova.desk.tabs().iter().map(|it| it.id).collect();
-            let project = group.as_ref().and_then(|name| {
-                (0..).map_while(|at| nova.desk.group(at)).find(|it| it.name == *name && !it.own)?.project
-            });
-            left::begin(nova, project, group.filter(|_| project.is_none()));
-            if let View::New(thing) = nova.desk.front() {
-                // An empty one that was there already is no new one.
-                let tab = nova.desk.tab().map(|it| it.id).filter(|it| !had.contains(it));
-                into(nova, given, thing, true, tab.map(|tab| Began { tab, before }));
+            if let Some((thing, began)) = begins(nova, group) {
+                into(nova, given, thing, true, began);
             }
         }
         To::Tab => _ = given.of.first().is_some_and(|of| nova.act(|d| d.go_there(*of))),
         To::Beside(pane, side) => {
-            let (Some(of), Some(was)) = (given.of.first(), nova.desk.tab().map(|it| it.id)) else { return };
-            nova.act(|d| {
-                d.go_there(*of);
-                let new = d.front().thing();
-                d.go_tab(was);
-                if let Some(new) = new {
-                    d.put_down(Hold::Thing(new), Onto::Pane(pane, side));
-                }
-            });
+            let Some(of) = given.of.first().copied() else { return };
+            opens_beside(nova, pane, side, |n| n.act(|d| _ = d.go_there(of)));
         }
     }
+}
+
+/// A new session, there. With its tab when that is new: an empty one that was there already is no new one.
+fn begins(nova: &mut Nova, group: Option<String>) -> Option<(ThingId, Option<Began>)> {
+    let before = nova.desk.front();
+    let had: Vec<TabId> = nova.desk.tabs().iter().map(|it| it.id).collect();
+    let project = group
+        .as_ref()
+        .and_then(|name| (0..).map_while(|at| nova.desk.group(at)).find(|it| it.name == *name && !it.own)?.project);
+    left::begin(nova, project, group.filter(|_| project.is_none()));
+    let View::New(thing) = nova.desk.front() else { return None };
+    let tab = nova.desk.tab().map(|it| it.id).filter(|it| !had.contains(it));
+    Some((thing, tab.map(|tab| Began { tab, before })))
 }
 
 /// Where the plate of it was when it was let go, for the chip that it becomes.
@@ -553,6 +696,11 @@ fn puts(nova: &mut Nova, given: &Given, thing: ThingId, goes: bool, began: Optio
     let had = nova.desk.paper(thing).files.len();
     nova.act(|d| d.add_letters(thing, &given.letters));
     says_yes(nova, thing);
+    lies_there(nova, thing, had, goes, began);
+}
+
+/// All in the box of it but the first `had` came now. `goes`: one is there then, else one stays where one is.
+fn lies_there(nova: &mut Nova, thing: ThingId, had: usize, goes: bool, began: Option<Began>) {
     // It comes back to the others with what lies in its box.
     let settled = !goes && is_settled(nova, thing);
     if settled {
