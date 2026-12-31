@@ -304,7 +304,7 @@ fn not_installed(nova: &mut Nova) {
         nova.my::<Minute>().signs[at].over = now;
         if was.is_none() {
             looks(nova);
-            back(nova);
+            is_over(nova);
         }
         return;
     }
@@ -712,7 +712,7 @@ fn goes_on(nova: &mut Nova) {
             details(nova);
         }
         if just {
-            back(nova);
+            is_over(nova);
         }
     }
     if let Some(words) = news {
@@ -744,9 +744,18 @@ fn stuck(nova: &Nova) -> bool {
 
 /// The window is in front again, perhaps from a sign-in in the browser or in a terminal.
 pub fn back(nova: &mut Nova) {
+    asks(nova, nova_desk::Desk::check);
+}
+
+/// What was begun is over. An answer that is still to come was asked for before that.
+fn is_over(nova: &mut Nova) {
+    asks(nova, nova_desk::Desk::check_now);
+}
+
+fn asks(nova: &mut Nova, how: fn(&mut nova_desk::Desk, usize, Part)) {
     if let Some(all) = begun(nova) {
         let Some(at) = nova_desk::connected::here(&nova.desk) else { return };
-        nova.act(|d| all.into_iter().for_each(|it| d.check(at, Part::Agent(it))));
+        nova.act(|d| all.into_iter().for_each(|it| how(d, at, Part::Agent(it))));
     } else if stuck(nova) || signing(nova) {
         nova.act(nova_desk::Desk::look_again);
     }
