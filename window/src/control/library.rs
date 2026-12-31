@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use nova_desk::table::{self, MadeBy};
-use nova_desk::{Desk, known, words};
+use nova_desk::{Desk, is_code, known, words};
 use nova_model::{Kind, Made, Ms, Piece, PieceId, Profile, ThingId, files, tools::Shape};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, ItemSelection, Key, NodeId, Tag, ui};
@@ -91,7 +91,10 @@ struct Seen {
 /// The menus, each with its name for the code and for the person.
 const MENUS: [(&str, &str); 4] =
     [("made-kind", "Kind"), ("made-project", "Project"), ("made-agent", "Agent"), ("made-when", "When")];
+const KIND: usize = 0;
 const WHEN: usize = 3;
+/// What this kind is called. "All" leaves it out.
+const CODE: &str = "Code";
 type Chosen = [Option<String>; MENUS.len()];
 
 /// How the cards stand: in which list, how wide it is, and so many beside each other.
@@ -180,7 +183,7 @@ impl Library {
             had.iter().flat_map(|it| &it.all).enumerate().map(|(n, it)| (it.1.id, (n, &it.1))).collect();
         // Of a computer that says something for the first time all is new that would stand between them.
         let oldest = had.iter().flat_map(|it| &it.all).map(|it| it.1.at).min();
-        let library = d.library();
+        let library = d.library_with_code();
         let knew = had.as_ref().map(|it| it.knew.clone()).unwrap_or_else(|| {
             let mut knew = HashMap::new();
             library.iter().for_each(|(h, it)| _ = knew.entry(*h).or_insert(it.at));
@@ -202,7 +205,10 @@ impl Library {
         let mut many: [HashMap<String, (usize, usize)>; MENUS.len()] = Default::default();
         // Beyond this something of another computer may be missing, and would come between.
         let from = d.library_from().filter(|_| self.find.trim().is_empty() && by == MadeBy::Newest);
-        let mut all = d.found_made(&self.find);
+        let looks = !self.find.trim().is_empty();
+        let mut all = if looks { d.found_made(&self.find) } else { library.clone() };
+        // Programs show when somebody looks for one, or chose them.
+        let asks = looks || self.chosen[KIND].as_deref() == Some(CODE);
         for (h, it) in &mut all {
             // Made again meanwhile, it would go to the front: until then it stands there as it was.
             if let Some((_, old)) = stood.get(&it.id).filter(|old| it.at > old.1.at) {
@@ -213,9 +219,10 @@ impl Library {
         }
         all.retain(|(h, it)| {
             let stands = stood.contains_key(&it.id);
-            let its = its(it);
-            let fits: [bool; MENUS.len()] =
+            let (its, hides) = (its(it), !asks && is_code(it));
+            let mut fits: [bool; MENUS.len()] =
                 std::array::from_fn(|n| self.chosen[n].as_ref().is_none_or(|it| *it == its[n]));
+            fits[KIND] &= !hides;
             let there = stands || from.is_none_or(|from| it.at >= from);
             if !there {
                 return false;
@@ -226,7 +233,7 @@ impl Library {
                 places.insert(place(*h, it));
                 return false;
             }
-            for (n, its) in its.into_iter().enumerate().filter(|it| !it.1.is_empty()) {
+            for (n, its) in its.into_iter().enumerate().filter(|it| !it.1.is_empty() && (it.0 == KIND || !hides)) {
                 // So many there would be with this one, whatever else is chosen in its own menu.
                 let others = fits.iter().enumerate().all(|(other, fits)| other == n || *fits);
                 let many = many[n].entry(its).or_default();
@@ -247,8 +254,10 @@ impl Library {
         let mut n = 0;
         let many = many.map(|many| {
             let (chosen, when) = (self.chosen[n].as_ref(), n == WHEN);
+            // Alone the programs are something to choose too, for without that they do not show.
+            let waits = n == KIND && !asks && many.contains_key(CODE);
             n += 1;
-            if many.len() < 2 && chosen.is_none() {
+            if many.len() < 2 && chosen.is_none() && !waits {
                 return vec![];
             }
             let mut many: Vec<_> = many.into_iter().collect();
@@ -641,13 +650,14 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let seen = mine.seen(d, mine.is_held(doc));
     let waits = d.library_waits();
     let whole = waits.is_none() && d.library_from().is_none();
+    let narrowed = !mine.find.trim().is_empty() || mine.chosen.iter().any(Option::is_some);
     ui!(retain doc, at => <section class="library" aria-label="Library">
         if seen.empty && whole { <p class="centre-none">"Nothing made yet."</p> }
         if !seen.empty {
             <div class="library-top">{|doc: &mut Document, at| bar(doc, at, nova, page, &seen)}
                 if seen.came.0 > 0 { <button class="glass act library-came" on:click={press(brings)}>{came(&seen.came)}</button> }
             </div>
-            if seen.all.is_empty() && whole { <p class="centre-lead">{NONE}</p> }
+            if seen.all.is_empty() && whole { <p class="centre-lead">{if narrowed { NONE } else { "Only code so far. It is under Kind." }}</p> }
             <div>{|doc: &mut Document, at| {
                 let list = ui!(retain doc, at => <div class="piece-list"></div>);
                 lays(doc, list, mine, &seen);
@@ -678,7 +688,10 @@ fn project<'a>(d: &'a Desk, it: &Piece) -> Option<&'a str> {
 /// What it is called, and what it is.
 pub fn name(it: &Piece) -> (String, &'static str) {
     let (name, kind) = match &it.is {
-        Made::File(url) => nova_desk::words::made(url),
+        Made::File(url) => {
+            let (name, kind) = nova_desk::words::made(url);
+            (name, if is_code(it) { CODE } else { kind })
+        }
         Made::Shown { title, shape } => (
             title.clone(),
             match shape {
@@ -735,7 +748,7 @@ fn goes(nova: &mut Nova, thing: ThingId, is: &Made, item: nova_model::ItemId, si
 /// Found by its name, it stands beside the session that made it.
 pub fn opens_made(nova: &mut Nova, id: nova_model::PieceId) {
     let d = &nova.desk;
-    let it = d.library().into_iter().find(|it| it.1.id == id);
+    let it = d.library_with_code().into_iter().find(|it| it.1.id == id);
     let it = it.map(|(h, it)| (host_of(d, h, it), it.thing, it.is.clone(), it.item));
     if let Some((host, thing, is, item)) = it {
         goes(nova, thing, &is, item, false, host);

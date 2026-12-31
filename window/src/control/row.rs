@@ -274,6 +274,7 @@ pub fn bind(
         let Some(line) = lines.get(i) else { return host };
         doc.add_class(host, if let Line::Head(_) = line { "centre-list-head" } else { "need-place" });
         doc.toggle_class(host, "first", i == 0);
+        doc.set_attr(host, "style", pales(page, i, lines.len()));
         match line {
             Line::Head(name) => {
                 heads(doc, host, page, name);
@@ -287,6 +288,12 @@ pub fn bind(
         }
         host
     });
+}
+
+/// On a panel that is open the sentences get paler towards the end, where those stand that are given least.
+fn pales(page: &Page, at: usize, many: usize) -> String {
+    let on = page.panel.is_some() && page.find.trim().is_empty() && many > 1;
+    if on { format!("--pale: {:.1}%", at as f32 * 100.0 / (many - 1) as f32) } else { String::new() }
 }
 
 /// The groups of a list with their headings, and where they stood those that just went out of it: no row any longer.
@@ -307,7 +314,8 @@ pub fn groups(
         }
     }
     // Only what is remembered grows for years.
-    if page.only == Some(super::Only::Memory) && all.iter().map(|it| it.1.len()).sum::<usize>() > MANY {
+    let many = all.iter().map(|it| it.1.len()).sum::<usize>();
+    if page.only == Some(super::Only::Memory) && many > MANY {
         return ui!(retain doc, at => <div class="centre-groups"><div>{|doc: &mut Document, at| long(doc, at, page, &all, &one)}</div></div>);
     }
     ui!(retain doc, at =>
@@ -316,7 +324,7 @@ pub fn groups(
                 <section>
                     if !name.is_empty() { {|doc: &mut Document, at| heads(doc, at, page, name)} }
                     for (n, line) in rows.iter().enumerate(), key = line.map_or_else(|it| format!("gone-{}", it.id), id_of) {
-                        <div class="need-place" class:first={n == 0} exit={ExitTransition::class("need-goes")}>
+                        <div class="need-place" class:first={n == 0} style={pales(page, n, many)} exit={ExitTransition::class("need-goes")}>
                             {|doc: &mut Document, at| match line {
                                 Ok(row) => one(doc, at, *row),
                                 Err(it) => goes(doc, at, it),

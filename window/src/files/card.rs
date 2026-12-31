@@ -36,7 +36,7 @@ use crate::talk::{self, rows};
 const ROOM: [f32; 2] = [132.0, 84.0];
 /// The same in the Library, of the form that a card has there: how its room begins, and how large it is.
 const IN_LIBRARY: (&str, [f32; 2]) = ("library-", [128.0, 96.0]);
-/// The last picture of a page is kept for so many: a card of the Library is larger than one in a talk.
+/// The picture of a page is kept for so many: a card of the Library is larger than one in a talk.
 const LAST: [f32; 2] = [160.0, 120.0];
 /// A new picture replaces just the oldest one at capacity.
 pub(super) const KEPT: usize = 80;
@@ -332,7 +332,7 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
         if looks_only {
             // For a look at many things no page is opened: the last picture of it, or its sign.
             let made = || path.as_ref().and_then(|path| small::of_file(path, ROOM, &data));
-            let got = small::read(&small::last_of(&url, &data)).or_else(|| small::read(&made()?));
+            let got = small::last_of(&url, &data).or_else(|| small::read(&made()?));
             let got = got.map(|it| begins(&id, it));
             return post.send(move |n| came(n, id, got));
         }
@@ -446,11 +446,11 @@ fn page(nova: &mut Nova, id: String, url: String, points: [f32; 2], more: u32, k
                 })
             }
             Some(it) if !blank(&it) => {
-                let last = small::last_of(&url, &n.data);
+                let data = n.data.clone();
                 _ = std::thread::spawn(move || {
-                    small::write(&last, &of_a_site(it.clone(), LAST));
-                    let got = of_a_site(it, points);
-                    kept.iter().for_each(|at| small::write(at, &got));
+                    let got = of_a_site(it, [points[0].max(LAST[0]), points[1].max(LAST[1])]);
+                    let at = kept.unwrap_or_else(|| small::of_page(&url, &data));
+                    small::write_page(&at, &url, &data, &got);
                     post.send(move |n| {
                         // The Library looks once more.
                         let mine = n.my::<Files>();

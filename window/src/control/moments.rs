@@ -1,8 +1,10 @@
 //! Beside the sentences of an open panel: when they came, as cards that lie on each other, the newest in front. The
 //! wheel, an arrow or a press on one behind it goes through them, and what was done there is taken back line by line, or all of it.
 
+use std::borrow::Cow;
+
 use nova_desk::{Desk, whence::Known, words};
-use nova_model::{Moment, MomentBy, MomentChange, MomentLine, ThingId};
+use nova_model::{Moment, MomentBy, MomentChange, MomentId, MomentLine, ThingId};
 use stencil_ui::{Document, Event, EventKind, ExitTransition, NodeId, ui};
 
 use super::row;
@@ -24,6 +26,8 @@ pub struct Moments {
     of: Vec<Option<String>>,
     /// So many are newer than the one in front.
     front: usize,
+    /// Something was taken back here, and it can be put back as long as one stays.
+    pub took: bool,
 }
 
 impl Moments {
@@ -35,10 +39,10 @@ impl Moments {
         let mut folders: Vec<_> = d.on_panel(of).iter().map(|it| it.folder.clone()).collect();
         folders.sort();
         folders.dedup();
-        Self { of: folders, front: 0 }
+        Self { of: folders, ..Self::default() }
     }
 
-    fn all<'a>(&self, d: &'a Desk) -> Vec<(usize, &'a Moment)> {
+    fn all<'a>(&self, d: &'a Desk) -> Vec<(usize, Cow<'a, Moment>)> {
         d.moments(&self.of)
     }
 
@@ -73,13 +77,13 @@ pub fn draw(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
     let all = it.all(d);
     let last = all.len().saturating_sub(1);
     let front = it.front.min(last);
-    let some: Vec<_> = all.into_iter().enumerate().skip(front).take(BEHIND + 1).collect();
+    let some: Vec<_> = all.iter().map(|(h, it)| (*h, &**it)).enumerate().skip(front).take(BEHIND + 1).collect();
     let deep = some.len().saturating_sub(1);
     let place = |n: usize| {
         let behind = n - front;
         let (y, small, light) = (deep - behind, 1.0 - behind as f32 * 0.047, 80 - behind * 16);
         format!(
-            "transform: translateY(calc({y} * var(--step))) scale({small:.3}); background: color-mix(in srgb, var(--picked) {light}%, var(--kind))"
+            "transform: translateY(calc({y} * var(--step))) scale({small:.3}); background: color-mix(in srgb, var(--picked) {light}%, var(--known))"
         )
     };
     // Its card gets narrower, and its words stay as large as they are.
@@ -106,6 +110,14 @@ pub fn draw(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
     }
     doc.set_state(stack, Turned { far: turned.map_or(0.0, |it| it.far), newer: front > 0, older: front < last });
     node
+}
+
+/// This line of it, or all of it, is taken back or put back.
+fn takes(nova: &mut Nova, h: usize, id: MomentId, line: Option<i64>, puts: bool) {
+    change(nova, |page, d| {
+        page.moments.took = true;
+        d.take_back_moment(h, id, line, puts);
+    });
 }
 
 /// How far the wheel turned since the last card went, and where there are more.
@@ -201,18 +213,18 @@ fn first(doc: &mut Document, at: NodeId, d: &Desk, h: usize, it: &Moment, front:
                         </span>
                         if may(it, line, d) {
                             if line.back {
-                                if left > 0 || back > 1 { <button class="act bare moment-again" data-does="again" aria-label={format!("{} {}", words::UNDO, says(&line.change).2)} on:click={press(move |nova| nova.act(|d| d.take_back_moment(h, id, Some(n), true)))}>{words::UNDO}</button> }
+                                if left > 0 || back > 1 { <button class="act bare moment-again" data-does="again" aria-label={format!("{} {}", words::UNDO, says(&line.change).2)} on:click={press(move |nova| takes(nova, h, id, Some(n), true))}>{words::UNDO}</button> }
                             } else if left > 1 || back > 0 {
-                                <button class="icon small moment-goes" data-does="back" title="Remove" aria-label={format!("Remove: {}", says(&line.change).2)} on:click={press(move |nova| nova.act(|d| d.take_back_moment(h, id, Some(n), false)))}><i:x/></button>
+                                <button class="icon small moment-goes" data-does="back" title="Remove" aria-label={format!("Remove: {}", says(&line.change).2)} on:click={press(move |nova| takes(nova, h, id, Some(n), false))}><i:x/></button>
                             }
                         }
                     </li>
                 }
             </ul>
             if left > 0 {
-                <button id="moment-all" class="act" title={if left > 1 { "All of it" } else { "" }} on:click={press(move |n| n.act(|d| d.take_back_moment(h, id, None, false)))}>"Remove"</button>
+                <button id="moment-all" class="act" title={if left > 1 { "All of it" } else { "" }} on:click={press(move |n| takes(n, h, id, None, false))}>"Remove"</button>
             } else if back > 0 {
-                <button id="moment-all" class="act" on:click={press(move |n| n.act(|d| d.take_back_moment(h, id, None, true)))}>{words::UNDO}</button>
+                <button id="moment-all" class="act" on:click={press(move |n| takes(n, h, id, None, true))}>{words::UNDO}</button>
             }
         </div>
     )

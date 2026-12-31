@@ -506,6 +506,7 @@
 .nova-about { padding: 0 8px; }
 .knows-finds { margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
 .knows-finds > .centre-new { flex: 1; min-width: 0; padding: 0; }
+.knows-finds :is(.centre-entry:not(:focus), .several) { background: var(--faint); }
 .nova-about :is(.head, .centre-none, .may, .row-of) { --side: 12px; }
 /* Those are ways and no memory: far from it, and quieter than a sentence. */
 .nova-ways { margin-top: 82px; }
@@ -520,7 +521,7 @@
 .panel-place.row-0 { min-height: 304px; }
 .panel-place.row-1 { min-height: 238px; }
 /* All of them are painted at once, so what is out of sight is not even set in letters. */
-.knows-panel { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 18px 0; border-radius: var(--r-pane); background: var(--kind); text-align: left; overflow: hidden; content-visibility: auto; }
+.knows-panel { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 18px 0; border-radius: var(--r-pane); background: linear-gradient(var(--known-high), var(--known-low)); text-align: left; overflow: hidden; content-visibility: auto; }
 .knows-panel.panel-opens:hover, .panel-place.here .knows-panel { background: var(--raised); }
 .panel-name { flex: none; font: var(--name); color: var(--words3); }
 .panel-says { flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 64px), transparent calc(100% - 8px)); }
@@ -537,11 +538,16 @@
 .panel-asked p { font: var(--talk); color: var(--words); overflow-wrap: anywhere; }
 .panel-asked em { display: block; margin-top: 2px; font: var(--second); font-style: normal; color: var(--words3); overflow-wrap: anywhere; }
 .panel-gone p { color: var(--words3); }
+/* Over the end of the panel, also where nothing else is left on it. */
+.panel-forgot { position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 2px 2px 2px 10px; border-radius: var(--r-row); background: var(--raised); animation: appears var(--comes) var(--lands); }
+.panel-place.forgets .panel-says { margin-bottom: 42px; }
+.panel-forgot > div { display: flex; align-items: center; gap: 8px; }
+.panel-forgot p { flex: 1; font: var(--interface); color: var(--words3); }
 .panel-ways { flex: none; display: flex; align-items: center; gap: 4px; margin: -3px -8px 0 0; }
 .panels-foot { display: flex; justify-content: center; gap: 4px; padding-top: 12px; }
 /* One of them over the page: its ground, and what stands on it. */
 .panel-open { position: relative; display: flex; min-height: calc(100vh - 178px); }
-.panel-ground { position: absolute; inset: 0; border-radius: var(--r-pane); background: var(--kind); transform-origin: 0 0; }
+.panel-ground { position: absolute; inset: 0; border-radius: var(--r-pane); background: var(--known); transform-origin: 0 0; }
 .panel-in { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 10px 14px 12px; }
 #panel-back { align-self: flex-start; max-width: 100%; padding-left: 6px; }
 #panel-back .panel-name { color: var(--words2); }
@@ -558,10 +564,11 @@
 .knows.on-panel { padding: 6px 8px; }
 .knows.here, .knows:hover { background: var(--raised); }
 .knows-line { display: flex; align-items: flex-start; gap: 12px; }
-.knows-says { display: block; flex: 1; min-width: 0; padding: 0; font: var(--talk); color: var(--words2); text-align: left; overflow-wrap: anywhere; user-select: text; }
-.knows.often .knows-says { color: var(--words); }
+.knows-says { display: block; flex: 1; min-width: 0; padding: 0; font: var(--talk); color: var(--words); text-align: left; overflow-wrap: anywhere; user-select: text; }
+/* The first ones were given most, and towards the end they go out. The one that somebody is at does not. */
+.panel-open .on-panel:not(.here, .open, .knows-gone, :hover, :focus-within) .knows-says { color: color-mix(in srgb, var(--words3) var(--pale, 0%), var(--words)); }
 .panel-open .first .on-panel { padding-bottom: 12px; }
-.panel-open .first .on-panel .knows-says { font: var(--hello); text-wrap: balance; color: var(--words); }
+.panel-open .first .on-panel .knows-says { font: var(--hello); text-wrap: balance; }
 .knows-field { field-sizing: content; background: none; caret-color: var(--words); resize: none; }
 .knows-from { margin-top: 2px; font: var(--interface); color: var(--words3); overflow-wrap: anywhere; }
 .knows-lead { display: inline; padding: 0; font: inherit; color: var(--words2); text-align: left; }
@@ -570,6 +577,7 @@
 .knows.on-panel:not(.open) { position: relative; }
 .knows.on-panel:not(.open) .knows-acts { position: absolute; right: 8px; top: 6px; padding-left: 8px; background: var(--raised); }
 /* As high as the line beside it, so that nothing moves when it comes. */
+.knows-many { font: var(--second); color: var(--words3); }
 .knows-acts { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; margin: -3px 0; }
 .knows .knows-acts { pointer-events: none; opacity: 0; }
 .knows:hover .knows-acts, .knows:focus-within .knows-acts, .knows.here .knows-acts, .knows.open .knows-acts, .knows-waits .knows-acts, .knows-gone .knows-acts { pointer-events: auto; opacity: 1; }
@@ -621,14 +629,14 @@
   .panel-both { flex-direction: column; gap: 20px; }
   .panel-both > .knows-page { flex: none; max-width: none; }
   /* They stay at the lower end, and the sentences go under them. */
-  .moments-room { flex: none; align-self: stretch; bottom: 0; margin: auto 0 -12px; padding-bottom: 12px; background: var(--kind); }
+  .moments-room { flex: none; align-self: stretch; bottom: 0; margin: auto 0 -12px; padding-bottom: 12px; background: var(--known); }
   .moments { --step: 34px; }
   .moment-in { min-height: 240px; }
   .inbox-all:has(.moments-room) { scroll-padding-bottom: 480px; }
-  .moments-room::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 56px; background: linear-gradient(transparent, var(--kind)); pointer-events: none; }
+  .moments-room::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 56px; background: linear-gradient(transparent, var(--known)); pointer-events: none; }
 }
 /* Too low for both: they come after the sentences. */
-@container pane (max-width: 860px) and (max-height: 700px) {
+@container pane (max-width: 860px) and (max-height: 800px) {
   .moments-room { position: relative; }
   .moments-room::before { display: none; }
   .inbox-all:has(.moments-room) { scroll-padding-bottom: 0; }

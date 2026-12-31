@@ -1003,7 +1003,13 @@ fn pictures_of_the_page_of_29_december() {
     each(&mut s, "2-open");
     s.press_with(s.all(".knows-says")[2], PointerButton::Primary);
     each(&mut s, "3-one");
+    s.instead(&"Black tea sells best on a cold day, and green tea on a warm one. ".repeat(5));
+    each(&mut s, "9-too-long");
     key(&mut s, Key::Escape);
+    s.press_with(s.all(".knows [data-does=forget]")[8], PointerButton::Primary);
+    s.press("#panel-back");
+    each(&mut s, "10-forgot");
+    s.jump(11.0);
     s.press("#memory-words");
     each(&mut s, "4-words");
     s.press("#memory-use");

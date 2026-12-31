@@ -264,6 +264,10 @@ say The numbers are in."#);
     }
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(200.0);
+    takes(&mut s, "#made-kind", "Code");
+    shoots(&mut s, "-code");
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.run(200.0);
     takes(&mut s, "#made-kind", "Document");
     takes(&mut s, "#made-project", "Tea shop");
     shoots(&mut s, "-two");

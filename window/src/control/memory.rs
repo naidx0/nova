@@ -16,7 +16,7 @@ use stencil_ui::{Document, Event, NodeId, ui};
 use super::itself::fill;
 use super::panels;
 use super::row::{self, Entry, WORDS, groups as drawn, way, ways};
-use super::{At, Field, Gone, Page, change, visit, wall, write, written};
+use super::{At, Field, Gone, Page, change, visit, wall, write, writing, written};
 use crate::clock;
 use crate::nova::Nova;
 use crate::press::{self, ends, hand, press, typing};
@@ -42,6 +42,9 @@ fn remember(nova: &mut Nova, words: &str) {
     if words.is_empty() {
         return;
     }
+    if writing::too_long(words) {
+        return writing::says_too_long(nova);
+    }
     let new = change(nova, |page, d| {
         let found = page.places(d).into_iter().find(|at| matches!(at, At::Sentence(_)));
         if let Some(at) = found {
@@ -52,17 +55,18 @@ fn remember(nova: &mut Nova, words: &str) {
         }
         let here = d.own_computers().first().map_or(0, |(at, _)| *at);
         d.remember(here, words, None);
+        page.returned.pop_if(|it| *it == page.find);
         page.find.clear();
         true
     });
     if new {
-        fill(nova, "remember", "");
+        fill(nova, writing::NEW, "");
     }
 }
 
 /// The field, and as what one sees it.
 fn top(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let types = |n: &mut Nova, text: &str| change(n, |page, _| page.find = text.into());
+    let types = |n: &mut Nova, text: &str| change(n, |page, _| page.finds(text));
     let turns = |n: &mut Nova, to| {
         change(n, |page, d| {
             page.shuts();
@@ -74,7 +78,7 @@ fn top(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let name = if doc.viewport.w < NARROW { "Find" } else { "Find, or say what to remember" };
     ui!(retain doc, at =>
         <div class="knows-finds"><div class="centre-new">{|doc: &mut Document, at|
-            Entry { id: "remember", name, begins: &page.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(remember), leave: None }.draw(doc, at)
+            Entry { id: writing::NEW, name, begins: &page.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(remember), leave: None }.draw(doc, at)
         }</div>
         {|doc: &mut Document, at| several(doc, at, "Seen as", "several", panels::WAYS.map(|(it, id, says)| (id.into(), says.into(), it)), nova.desk.memory_as(), turns)}</div>
     )
@@ -86,7 +90,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let mut all = if lists { vec![] } else { panels::all(&nova.desk) };
     let none = if lists { nova.desk.remembers(&page.find).is_empty() } else { all.is_empty() };
     let gone = page.gone.iter().any(|it| it.shows(page));
+    let long = writing::counts(&page.find).filter(|_| writing::too_long(&page.find));
     let words = match () {
+        () if none && let Some(long) = &long => long,
         () if none && typed => "Nothing like it. Enter remembers it.",
         () if none && !gone && nova.desk.came().facts.is_empty() => {
             "Nothing yet. What you wish or correct in a session comes here by itself."
@@ -159,16 +165,20 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
     let (says, ways_of) = if open { more(d, it) } else { Default::default() };
     let forget = move |n: &mut Nova| change(n, |page, d| page.forget(d, id));
     let from = |doc: &mut Document, at| ui!(retain doc, at => <p class="knows-from">for (n, part) in line.iter().enumerate(), key = n { <span>{|doc: &mut Document, at| tells(doc, at, page, id, part)}</span> }</p>);
+    let writes = page.field == Some(Field::Sentence(id));
+    let now = page.writes(id).unwrap_or(&it.text);
+    let many = writing::counts(now).filter(|_| writes);
     let unrolls = open && quiet || !says.is_empty() || !ways_of.is_empty();
     ui!(retain doc, at =>
-        <div id={row::id_of(row)} class="knows" class:here={here} class:open={open} class:knows-waits={waits} class:on-panel={quiet} class:often={!quiet || panels::often(d, id)} role="group" aria-label={it.text.clone()}>
+        <div id={row::id_of(row)} class="knows" class:here={here} class:open={open} class:knows-waits={waits} class:on-panel={quiet} role="group" aria-label={it.text.clone()}>
             <div class="knows-line">
-                if page.field == Some(Field::Sentence(id)) {
-                    {|doc: &mut Document, at| field(doc, at, id, &it.text)}
+                if writes {
+                    {|doc: &mut Document, at| field(doc, at, id, now)}
                 } else {
                     <button class="knows-says" aria-expanded={open.to_string()} on:click={press(move |n| opens(n, id, waits))}>{&it.text}</button>
                 }
                 <div class="knows-acts">
+                    if let Some(many) = &many { <span class="knows-many digits" role="status">{many}</span> }
                     if waits { <button class="act pill" data-does="keep" on:click={{ let text = it.text.clone(); press(move |n| n.act(|d| d.reword(id, &text))) }}>"Keep"</button> }
                     <button class="act bare" data-does="forget" title="Forget, Delete" aria-label={format!("Forget: {}", it.text)} on:click={press(forget)}>"Forget"</button>
                 </div>
@@ -222,41 +232,41 @@ pub fn tells(doc: &mut Document, at: NodeId, page: &Page, of: MemoryId, part: &W
 /// The sentence as a field, with the same letters in the same place. Whoever goes on elsewhere keeps what they wrote.
 fn field(doc: &mut Document, at: NodeId, id: MemoryId, begins: &str) -> NodeId {
     let what = Field::Sentence(id);
-    let fresh = doc.get_element_by_id(WORDS).is_none();
-    let was = begins.to_owned();
+    // One in another place has the same name.
+    let fresh = row::stands(doc, at, WORDS).is_none();
     let node = ui!(retain doc, at =>
         <textarea id={WORDS} class="knows-says knows-field" rows="1" placeholder="Other words. None forget it." aria-label="Other words. None forget it."
-            on:input={|doc: &mut Document, ev: &mut Event| typing(doc, ev, |_, _| ())}
+            on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| writing::types(n, id, text))}
             on:keydown={move |doc: &mut Document, ev: &mut Event| if !super::fills(ev) {
                 ends(doc, ev, move |n, text| match text {
-                    Some(text) => {
-                        written(n, what, &text);
-                        change(n, |page, _| page.open = None);
-                    }
-                    None => change(n, |page, _| {
-                        page.unwrite();
-                        page.open = None;
-                    }),
+                    Some(text) => written(n, what, &text),
+                    None => change(n, |page, _| writing::drops(page)),
                 });
             }}
             on:blur={move |doc: &mut Document, ev: &mut Event| {
-                let (text, was) = (doc.input_value(ev.current).trim().to_owned(), was.clone());
-                hand(doc, move |n| {
-                    // Enter and Escape were here already. And words that are gone are no wish to forget it.
-                    if n.see::<super::Mine>().0.borrow().field != Some(what) {
-                        return;
+                let this = ev.current;
+                hand(doc, move |n| n.later(move |doc, _| {
+                    // When the list is made in another way it stands there anew.
+                    let anew = doc.query_all(&format!("#{WORDS}")).is_ok_and(|all| all.iter().any(|it| *it != this));
+                    if !anew && doc.focused() != Some(this) {
+                        hand(doc, move |n| change(n, |page, _| if page.field == Some(what) { page.unwrite() }));
                     }
-                    if text.is_empty() || text == was {
-                        return change(n, |page, _| page.unwrite());
-                    }
-                    written(n, what, &text);
-                });
+                }));
             }}></textarea>
     );
     if fresh {
         doc.set_input_value(node, begins);
-        doc.focus(node);
-        doc.select_input_range(node, usize::MAX, usize::MAX);
+        if !writing::elsewhere(doc) {
+            // In a long list its row is not in the page yet.
+            hand(doc, move |n| {
+                n.later(move |doc, _| {
+                    if doc.is_attached(node) {
+                        doc.focus(node);
+                        doc.select_input_range(node, usize::MAX, usize::MAX);
+                    }
+                })
+            });
+        }
     }
     node
 }

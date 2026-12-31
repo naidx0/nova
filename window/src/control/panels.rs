@@ -33,7 +33,7 @@ const FIRST: usize = 9;
 const ROOM: [(usize, usize); 3] = [(9, 1_200), (7, 700), (5, 400)];
 /// So many that wait are answered on their panel. The next one comes when one of them was.
 const DECIDED: usize = 4;
-/// Given so often in four weeks, a sentence is as bright as it gets.
+/// Given so often in four weeks, a sentence on a panel is as bright as it gets.
 const OFTEN: u64 = 5;
 /// The highest of the waves, and as low as one gets.
 const WAVE: (f64, f64) = (90.0, 46.0);
@@ -68,9 +68,14 @@ pub fn all(d: &Desk) -> Vec<Panel> {
     d.panels()
 }
 
+/// So many of them show.
+fn shown(whole: bool) -> usize {
+    if whole { usize::MAX } else { FIRST }
+}
+
 /// Those that show, for the keys.
 pub fn places(d: &Desk, whole: bool) -> impl Iterator<Item = At> {
-    all(d).into_iter().take(if whole { usize::MAX } else { FIRST }).map(|it| At::Panel(key(&it.of)))
+    all(d).into_iter().take(shown(whole)).map(|it| At::Panel(key(&it.of)))
 }
 
 /// In which row each of them stands, how much of that is its own, and how many stand there. Most given is widest.
@@ -85,11 +90,6 @@ fn stands_at(all: &[Panel]) -> Vec<(usize, f32, usize)> {
         (left, row) = (rest, row + 1);
     }
     places
-}
-
-/// It was given to sessions so often that it is as bright as it gets.
-pub fn often(d: &Desk, id: MemoryId) -> bool {
-    d.given_times(id) >= OFTEN
 }
 
 fn many(many: usize) -> String {
@@ -121,7 +121,12 @@ fn puts(nova: &mut Nova, name: &str, before: Option<&str>) {
     let all = all(&nova.desk);
     let known = |name: &str| all.iter().map(|it| &it.of).find(|it| it.place() == Some(name)).cloned();
     if let Some(of) = known(name) {
-        let before = before.and_then(known);
+        // Behind the last one that shows it still shows.
+        let shown = shown(nova.see::<Mine>().0.borrow().all_panels);
+        let before = match before {
+            Some(name) => known(name),
+            None => all.get(shown).map(|it| it.of.clone()),
+        };
         nova.act(|d| d.put_panel(&of, before.as_ref()));
         // The keys go on from there, and no longer from the button that the hand was on.
         change(nova, |page, _| page.at = Some(At::Panel(key(&of))));
@@ -131,11 +136,20 @@ fn puts(nova: &mut Nova, name: &str, before: Option<&str>) {
 
 /// By key it changes places with the one before it or behind it.
 pub fn takes_along(nova: &mut Nova, back: bool) {
-    let Some(At::Panel(here)) = nova.see::<Mine>().0.borrow().at else { return };
-    let all: Vec<_> = all(&nova.desk).into_iter().map(|it| it.of).filter(|it| it.place().is_some()).collect();
+    let (here, shown) = match *nova.see::<Mine>().0.borrow() {
+        Page { at: Some(At::Panel(here)), all_panels, .. } => (here, shown(all_panels)),
+        _ => return,
+    };
+    let all = all(&nova.desk);
+    let last = all.iter().take(shown).filter(|it| it.of.place().is_some()).count();
+    let all: Vec<_> = all.into_iter().map(|it| it.of).filter(|it| it.place().is_some()).collect();
     let Some(at) = all.iter().position(|it| key(it) == here) else { return };
     let before = if back { at.checked_sub(1).map(|to| all.get(to)) } else { Some(all.get(at + 2)) };
     if let Some(before) = before.filter(|_| back || at + 1 < all.len()) {
+        // Past the last one that shows the list opens, so that it and the keys stay in sight.
+        if !back && at + 1 >= last {
+            change(nova, |page, _| page.all_panels = true);
+        }
         nova.act(|d| d.put_panel(&all[at], before));
     }
     nova.later(|doc, _| {
@@ -178,18 +192,26 @@ pub fn walks(doc: &Document, to: Key) -> Option<At> {
     best.map(|it| At::Panel(it.2))
 }
 
-/// One that waited on its panel and was forgotten there: for ten seconds its place is the way back.
+/// What was forgotten on this panel: for ten seconds the way back stands on it.
 fn gone<'a>(page: &'a Page, of: &Known) -> Vec<&'a Gone> {
-    let its = |it: &&Gone| *of == Known::Waits && it.of.as_ref() == Some(of) && it.shows(page);
-    page.gone.iter().filter(its).collect()
+    page.gone.iter().filter(|it| it.of.as_ref() == Some(of) && it.shows(page)).collect()
+}
+
+/// One whose last sentence was forgotten stands where it stood as long as that can be taken back.
+fn stays(page: &Page, all: &mut Vec<Panel>) {
+    // What went last goes in first: the places of those before it were counted with it.
+    for it in page.gone.iter().rev().filter(|it| it.shows(page)) {
+        if let Some(of) = it.of.as_ref().filter(|of| !all.iter().any(|it| it.of == **of)) {
+            let (at, used) = it.stood;
+            all.insert(at.min(all.len()), Panel { of: of.clone(), rows: vec![], used, days: [0; DAYS] });
+        }
+    }
 }
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, mut all: Vec<Panel>) -> NodeId {
-    if !gone(page, &Known::Waits).is_empty() && all.first().is_none_or(|it| it.of != Known::Waits) {
-        all.insert(0, Panel { of: Known::Waits, rows: vec![], used: 0, days: [0; DAYS] });
-    }
+    stays(page, &mut all);
     let sorts = can_sort(&all);
-    let rest = all.len().saturating_sub(if page.all_panels { all.len() } else { FIRST });
+    let rest = all.len().saturating_sub(shown(page.all_panels));
     all.truncate(all.len() - rest);
     let here = |of: &Known| page.at == Some(At::Panel(key(of)));
     let shape = |(row, share, beside): (usize, f32, usize)| {
@@ -200,9 +222,14 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, mut all: V
         <div class="memory-picture">
             <div class="knows-panels">
                 for (n, (it, (row, (class, style)))) in all.iter().zip(&shapes).enumerate(), key = key(&it.of) {
-                    <div id={format!("panel-of-{:x}", key(&it.of))} class={format!("panel-place {class}")} class:of-waits={it.of == Known::Waits} class:here={here(&it.of)} style={style.clone()} data-shape={style.clone()} data-place={it.of.place().map(str::to_owned)}
+                    <div id={format!("panel-of-{:x}", key(&it.of))} class={format!("panel-place {class}")} class:of-waits={it.of == Known::Waits} class:here={here(&it.of)} class:forgets={it.of != Known::Waits && !gone(page, &it.of).is_empty()} style={style.clone()} data-shape={style.clone()} data-place={it.of.place().filter(|_| !it.rows.is_empty()).map(str::to_owned)}
                         on:pointerdown={|doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { moving::sorts(doc, ev, puts); }}>
                         {|doc: &mut Document, at| one(doc, at, nova, page, (n, *row), it)}
+                        if it.of != Known::Waits && !gone(page, &it.of).is_empty() {
+                            <div class="panel-forgot">
+                                for it in gone(page, &it.of), key = it.id { <div role="group" aria-label={format!("Forgotten: {}", it.title)}><p class="fades">{&it.title}</p>{|doc: &mut Document, at| undo(doc, at, it)}</div> }
+                            </div>
+                        }
                     </div>
                 }
             </div>
@@ -250,13 +277,17 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, (n, row): (usiz
 /// It opens from where a hand pressed it. By key it is there at once.
 fn grows(doc: &mut Document, ev: &mut Event, of: &Known) {
     let place = doc.closest(ev.current, ".panel-place").unwrap_or(ev.current);
-    let it = doc.rect(place).raw();
-    let from = (!doc.reduced_motion && !doc.has_class(doc.root(), "by-key")).then_some([it.x, it.y, it.w, it.h]);
+    let (it, keys) = (doc.rect(place).raw(), by_key(doc));
+    let from = (!doc.reduced_motion && !keys).then_some([it.x, it.y, it.w, it.h]);
     let of = of.clone();
     hand(doc, move |n| {
         n.see::<Mine>().0.borrow().grows.set(from);
-        opens(n, of);
+        opens(n, of, keys);
     });
+}
+
+fn by_key(doc: &Document) -> bool {
+    doc.has_class(doc.root(), "by-key")
 }
 
 /// After it was laid out: its ground comes from where it was pressed, and the words come with it.
@@ -272,6 +303,11 @@ pub fn fits(doc: &mut Document, at: NodeId, page: &Page) {
     let from = way((x - to.x) / zoom, (y - to.y) / zoom, w / to.w.max(1.0), h / to.h.max(1.0));
     doc.animate(ground, frames(Property::Transform, [from, way(0.0, 0.0, 1.0, 1.0)]), timing());
     doc.animate(words, frames(Property::Opacity, ["0".into(), "1".into()]), timing());
+}
+
+fn undo(doc: &mut Document, at: NodeId, it: &Gone) -> NodeId {
+    let id = it.id;
+    ui!(retain doc, at => <button class="act bare need-undo" aria-label={format!("{} {}", words::UNDO, it.title)} on:click={press(move |n| change(n, |page, d| page.undo(d, id)))}>{words::UNDO}<kbd>"Z"</kbd></button>)
 }
 
 /// Nobody opens it for one press: each of them has its two answers beside it, and the head opens all of it.
@@ -294,7 +330,7 @@ fn asks(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, n: usize, it: 
             for it in gone(page, &it.of), key = format!("gone-{}", it.id) {
                 <div class="panel-asks panel-gone" role="group" aria-label={format!("Forgotten: {}", it.title)}>
                     <div class="panel-asked"><p>{&it.title}</p><em>"Forgotten"</em></div>
-                    <div class="panel-ways"><button class="act bare need-undo" aria-label={format!("{} {}", words::UNDO, it.title)} on:click={{ let id = it.id; press(move |n| change(n, |page, d| page.undo(d, id))) }}>{words::UNDO}<kbd>"Z"</kbd></button></div>
+                    <div class="panel-ways">{|doc: &mut Document, at| undo(doc, at, it)}</div>
                 </div>
             }
         </div>
@@ -306,8 +342,8 @@ fn stands(doc: &Document) -> Option<(NodeId, f32)> {
     drawn(doc, ".inbox-all.centre-scroll").map(|it| (it, doc.node(it).scroll.y))
 }
 
-/// It begins where it begins, wherever the panel stood.
-pub fn opens(nova: &mut Nova, of: Known) {
+/// It begins where it begins, wherever the panel stood. `tabs`: Tab led to it, and goes on from the way back.
+pub fn opens(nova: &mut Nova, of: Known, tabs: bool) {
     nova.later(move |doc, _| {
         let was = stands(doc);
         hand(doc, move |n| {
@@ -317,6 +353,11 @@ pub fn opens(nova: &mut Nova, of: Known) {
                 (page.panel, page.stood) = (Some(of), was.map_or(0.0, |it| it.1));
             });
             goes_to(n, 0.0);
+            // What had the keyboard is gone with the panels.
+            n.later(move |doc, _| match drawn(doc, "#panel-back").filter(|_| tabs) {
+                Some(it) => doc.focus(it),
+                None => super::inbox(doc),
+            });
         });
     });
 }
@@ -324,7 +365,7 @@ pub fn opens(nova: &mut Nova, of: Known) {
 /// By its key it opens.
 pub fn opens_at(nova: &mut Nova, at: u64) {
     let of = all(&nova.desk).into_iter().map(|it| it.of).find(|it| key(it) == at);
-    of.into_iter().for_each(|of| opens(nova, of));
+    of.into_iter().for_each(|of| opens(nova, of, false));
 }
 
 fn goes_to(nova: &mut Nova, down: f32) {
@@ -344,7 +385,17 @@ pub fn closes(nova: &mut Nova, keys: bool) {
         page.at = was.filter(|_| keys).map(|it| At::Panel(key(&it)));
         std::mem::take(&mut page.stood)
     });
+    comes_back(nova, stood);
+}
+
+/// As far down as one was, and the keys are for the page: the button that had them is gone.
+pub fn comes_back(nova: &mut Nova, stood: f32) {
     goes_to(nova, stood);
+    nova.later(|doc, _| {
+        if !super::writing::elsewhere(doc) {
+            super::inbox(doc);
+        }
+    });
 }
 
 /// Where one that waits comes from, without who had it last.
@@ -367,7 +418,7 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: &Kno
         <section class="panel-open" aria-label={of.name().to_owned()}>
             <i class="panel-ground" aria-hidden="true"></i>
             <div class="panel-in">
-                <button id="panel-back" class="act bare" aria-label={format!("Back from {}", of.name())} on:click={press(|n| closes(n, false))}><i:arrow-left/><span class="panel-name fades">{of.name()}</span></button>
+                <button id="panel-back" class="act bare" aria-label={format!("Back from {}", of.name())} on:click={|doc: &mut Document, _: &mut Event| { let keys = by_key(doc); hand(doc, move |n| closes(n, keys)) }}><i:arrow-left/><span class="panel-name fades">{of.name()}</span></button>
                 <div class="panel-both">
                     <div class="knows-page">if *of == Known::Waits { <p class="knows-why">{WAITS_WHY}</p> }
                         {|doc: &mut Document, at| memory::rows(doc, at, nova, page)}</div>
@@ -422,7 +473,7 @@ pub fn uses(doc: &mut Document, at: NodeId, nova: &Nova, mut all: Vec<Panel>) ->
     };
     ui!(retain doc, at =>
         <section class="memory-used" aria-label="Given to sessions">
-            if all.is_empty() { <p class="centre-none">"No session was given anything since this is counted."</p> } else {
+            if all.is_empty() { <p class="centre-none">"No session was given any of it yet."</p> } else {
                 for it in all.iter(), key = key(&it.of) {
                     <div class="memory-wave">
                         <div class="wave-name"><b class="fades">{it.of.name()}</b><p class="digits">{times(sum(it))}</p></div>
@@ -430,7 +481,7 @@ pub fn uses(doc: &mut Document, at: NodeId, nova: &Nova, mut all: Vec<Panel>) ->
                     </div>
                 }
                 <div class="memory-wave memory-when" aria-hidden="true"><p>"Given to sessions"</p><p><span>{words::WEEKS}</span><span>"Today"</span></p></div>
-                if let Some(day) = d.counted_since() { <p class="memory-since">{format!("Counted since {}. Of before that nothing is known.", called(day))}</p> }
+                if let Some(day) = d.counted_since() { <p class="memory-since">{format!("Counted since {}. Before that nothing was counted.", called(day))}</p> }
                 <div class="memory-agents">
                     for (agent, many) in agents.iter(), key = agent.clone() {
                         <div class="memory-agent">

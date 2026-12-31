@@ -49,6 +49,7 @@ pub mod table;
 #[cfg(test)]
 pub mod tests;
 mod ways;
+mod writing;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -185,18 +186,22 @@ pub struct Gone {
     group: String,
     after: usize,
     above: usize,
+    /// When it went, and until when it can be taken back.
+    at: Ms,
     until: Ms,
     what: What,
     /// What one looked for then. Whoever looks for something else finds nothing of it.
     find: String,
     /// The panel of Memory in which it stood.
     of: Option<Known>,
+    /// Which one that was among all panels, and how often it was given.
+    stood: (usize, u64),
 }
 
 impl Gone {
     fn shows(&self, page: &Page) -> bool {
-        // Of all panels at a look only what waits is forgotten there.
-        let on = self.of == page.panel || page.panel.is_none() && self.of == Some(Known::Waits);
+        // Back from its panel one still sees it, and on another panel not.
+        let on = self.of == page.panel || page.panel.is_none();
         let same = !matches!(self.what, What::Forgot(..)) || on && self.find.trim() == page.find.trim();
         same && self.list == page.list
     }
@@ -242,6 +247,10 @@ pub struct Page {
     typed: bool,
     /// Words that one began to a question of an agent, or to Nova about a letter, by what they are about.
     begun: HashMap<String, String>,
+    /// The sentence whose field is there, and what stands in it.
+    writing: Option<writing::Writing>,
+    /// What one said to remember and an engine did not take. The last one stands in the field for a new sentence.
+    returned: Vec<String>,
     /// Of what Nova knows this has the page.
     panel: Option<Known>,
     moments: moments::Moments,
@@ -249,6 +258,8 @@ pub struct Page {
     grows: Cell<Option<[f32; 4]>>,
     /// Also those after the first ones stand there.
     all_panels: bool,
+    /// The one that was open is no longer there, and the window has still to go back to all of them.
+    emptied: bool,
     /// So far down one was among all of them when that one opened.
     stood: f32,
     /// Agents that something is done with together.
@@ -343,6 +354,16 @@ impl Page {
                     What::Server(id) => d.server(*id).is_some(),
                 }
         });
+        if let Some(of) = &self.panel
+            && self.only == Some(Only::Memory)
+            && !self.moments.took
+            && !self.gone.iter().any(|it| it.of.as_ref() == Some(of))
+            && d.on_panel(of).is_empty()
+        {
+            // Its project has another name now, its computer went away, or nothing of it waits any longer.
+            self.shuts();
+            (self.panel, self.moments, self.emptied) = (None, Default::default(), true);
+        }
         if !self.picked.is_empty() {
             let there: Vec<_> = d.all_at_work().iter().map(|it| it.0).collect();
             self.picked.retain(|id| there.contains(id));
@@ -459,8 +480,11 @@ impl Page {
         self.connected.leave();
         let (plugs, skills, own) = (self.plugs.leave(), self.skills.leave(), self.own.leave());
         let library = self.library.leave();
-        let Self { list, through, gone, count, connected, drops, begun, .. } = std::mem::take(self);
-        let kept = Self { list, through, gone, count, connected, drops, begun, ..Self::default() };
+        // A sentence that is being written is put down with the next change.
+        let Self { list, through, gone, count, connected, drops, begun, writing, returned, .. } = std::mem::take(self);
+        let find = returned.last().cloned().unwrap_or_default();
+        let kept =
+            Self { list, through, gone, count, connected, drops, begun, writing, returned, find, ..Self::default() };
         *self = Self { plugs, skills, own, library, left: true, ..kept };
     }
 
@@ -564,10 +588,14 @@ impl Page {
         };
         let (group, after, above) = groups.iter().enumerate().find_map(place).unwrap_or_default();
         self.count += 1;
-        let until = d.now() + if let What::Forgot(..) = what { UNDO_SENTENCE } else { UNDO };
+        let at_once = d.now();
+        let until = at_once + if let What::Forgot(..) = what { UNDO_SENTENCE } else { UNDO };
         let waits = self.panel.is_none() && self.find.trim().is_empty() && d.memory_as() == MemoryAs::Picture;
         let of = self.panel.clone().or(waits.then_some(Known::Waits));
         let find = self.find.clone();
+        let panels = if of.is_some() && matches!(what, What::Forgot(..)) { panels::all(d) } else { vec![] };
+        let stood = panels.iter().enumerate().find(|it| Some(&it.1.of) == of.as_ref());
+        let stood = stood.map(|(n, it)| (n, it.used)).unwrap_or_default();
         self.gone.push(Gone {
             id: self.count,
             list: self.list,
@@ -576,10 +604,12 @@ impl Page {
             group,
             after,
             above,
+            at: at_once,
             until,
             what,
             find,
             of,
+            stood,
         });
     }
 
@@ -680,10 +710,12 @@ pub fn wall() -> Ms {
 fn change<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T {
     let mut page = nova.my::<Mine>().0.take();
     let clock = nova.clock;
+    let mut back = None;
     let out = nova.act(|d| {
         d.wall(wall());
         page.turn(d, clock);
         let out = does(&mut page, d);
+        back = page.gets_back(d);
         page.comes_there(d);
         match page.open {
             Some(At::Talk(id)) => d.open_talk(id),
@@ -697,6 +729,7 @@ fn change<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T
             d.look_for(|it| (it.which, it.worth) = (Default::default(), it.worth || it.count > 0));
         }
         page.turn(d, clock);
+        page.keeps_words(d);
         for drop in std::mem::take(&mut page.drops) {
             match drop {
                 What::Routine(id) => d.do_routine(DoRoutine::Drop { id }),
@@ -709,7 +742,12 @@ fn change<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T
         out
     });
     let lost = std::mem::take(&mut page.lost);
+    let (emptied, stood) = (std::mem::take(&mut page.emptied), page.stood);
     nova.my::<Mine>().0.replace(page);
+    back.into_iter().for_each(|it| writing::puts_back(nova, it));
+    if emptied {
+        panels::comes_back(nova, stood);
+    }
     if lost {
         came::empties(nova);
         nova.tell("This letter was not found");
@@ -754,7 +792,7 @@ fn write(nova: &mut Nova, field: Field) {
 fn written(nova: &mut Nova, field: Field, text: &str) {
     let text = text.trim();
     match field {
-        Field::Sentence(id) if text.is_empty() => change(nova, |page, d| page.forget(d, id)),
+        Field::Sentence(id) => return writing::enters(nova, id, text),
         // Without words this drops it.
         Field::Rule(id) => nova.act(|d| d.reword_rule(id, text)),
         Field::Nick(_) if text.chars().count() > nova_model::NICK => {
@@ -767,7 +805,6 @@ fn written(nova: &mut Nova, field: Field, text: &str) {
             let all = change(nova, |page, _| std::mem::take(&mut page.picked));
             nova.act(|d| d.say_to_all(&all, text));
         }
-        Field::Sentence(id) => nova.act(|d| d.reword(id, text)),
         Field::Search => {
             if !nova.act(|d| d.search_with(text)) {
                 return nova.tell("Write it with %s where the words go, like example.org/find?q=%s.");
@@ -957,7 +994,7 @@ fn undoes_last(nova: &mut Nova) -> bool {
     let last = {
         let page = nova.see::<Mine>().0.borrow();
         let asks = page.through.undoes().filter(|_| page.asks_here());
-        let gone = page.gone.iter().rfind(|it| it.list == page.list).map(|it| it.until - UNDO);
+        let gone = page.gone.iter().rfind(|it| it.list == page.list).map(|it| it.at);
         // Elsewhere, as among the skills, the key is for what one sees there.
         let came = nova.desk.undoes_came().filter(|_| page.list == List::Inbox);
         came.max(asks).filter(|it| gone.is_none_or(|gone| gone <= *it))
@@ -1624,7 +1661,9 @@ impl Area for Control {
         let page = &mut *nova.see::<Mine>().0.borrow_mut();
         self.due = page.turn(&nova.desk, nova.clock);
         self.due_wall = self.due.map(|at| nova.desk.now() + ((at - nova.clock).max(0.0) * 1000.0) as Ms);
-        if !page.asks.is_empty() || !page.drops.is_empty() || !page.skills.wants.is_empty() || page.left {
+        let waits =
+            page.left || page.emptied || page.writing.is_some() && page.field.is_none() || nova.desk.has_not_known();
+        if !page.asks.is_empty() || !page.drops.is_empty() || !page.skills.wants.is_empty() || waits {
             soon(doc, |n| change(n, |_, _| ()));
         }
         let page = &*page;
@@ -1711,6 +1750,13 @@ impl Area for Control {
             } else {
                 memory::bind(doc, list, nova, &page);
             }
+        }
+    }
+
+    /// By a key one goes away from a field that nobody left.
+    fn leaves(&mut self, doc: &mut Document, nova: &Nova) {
+        if nova.see::<Mine>().0.borrow().writing.is_some() {
+            soon(doc, |n| change(n, |page, _| page.unwrite()));
         }
     }
 

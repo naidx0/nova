@@ -13,7 +13,7 @@
   --bundle-7: #bfc3c9; --learned: #32303a; --learned-over: #3c3945;
   --modal-fill: rgb(43 43 43 / 97%); --ask-words: #84b2ff; --ask: #84b2ff; --nav-name: #dcdcdc; --good: #2fc96d;
   --stopped: #ff8e7d; --hand: #2f6ce0; --grip: #686868; --idle-on-glass: #d4d4d4;
-  --writes-quiet: #bebebe;
+  --writes-quiet: #bebebe; --known-high: #2e2e2e; --known-low: #282828; --known: #2c2c2c;
 }
 /* So close to black the step that Night takes is not seen in a room with light in it. Only the page, the frame and the box are
    a step down here: what else lies on the page stands out from it by as much contrast as in Night. */
@@ -24,7 +24,7 @@
   --kind-on: #181818; --edge: #161616; --hair: #2b2b2b; --down: #222222;
   --under-output: #040404; --picked: #2f2f2f; --hover: #0b0b0b; --line: #0f0f0f; --learned: #1a1822;
   --learned-over: #22202c; --modal-fill: rgb(11 11 11 / 97%);
-  --pane-rim: rgb(255 255 255 / 7%);
+  --pane-rim: rgb(255 255 255 / 7%); --known-high: #151515; --known-low: #0f0f0f; --known: #131313;
 }
 /* Nova's own talk lies on glass, which is lighter than the page. */
 .dusk .talk-on-glass { --box-ground: #3d3d3d; }
