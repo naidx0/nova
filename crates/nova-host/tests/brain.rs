@@ -970,6 +970,38 @@ async fn the_first_question_finds_what_lies_in_a_mailbox_that_was_only_just_conn
     assert!(said.contains("Paper"), "{said}");
 }
 
+/// A mailbox that was only just connected has the letters of three months to give, and an agent wants the one that came now.
+#[tokio::test]
+async fn what_came_last_is_brought_first_when_an_agent_asks_and_much_is_still_to_be_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    // More than come in one go.
+    (2..=120).for_each(|n| post.comes(&format!("From: Bo <bo@example.com>\nSubject: Letter {n}\n\nHello.\n")));
+    post.comes("From: The orchard <no-reply@orchard.example>\nSubject: Your code\n\n482913 is your code to sign in.\n");
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let agent = s.session().await;
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    let said = s.tool(agent, "inbox", json!({"words": "code"})).await;
+    assert!(said.contains("482913"), "{said}");
+    let first = post.heard().into_iter().find(|it| it.contains("UID FETCH")).unwrap();
+    assert!(first.contains("121"), "the oldest came first: {first}");
+    // And nothing of what lies before it is left out.
+    s.w.until("all are read", |_| (1..=121).all(|n| post.heard().iter().any(|it| fetched(it, n)))).await;
+}
+
+/// Whether this line asks for the letter with this number.
+fn fetched(line: &str, number: u32) -> bool {
+    let which = line.split_once("UID FETCH ").and_then(|it| it.1.split_once(' ')).map_or("", |it| it.0);
+    which.split(',').any(|it| match it.split_once(':') {
+        Some((from, to)) => (from.parse().unwrap_or(u32::MAX)..=to.parse().unwrap_or(0)).contains(&number),
+        None => it.parse() == Ok(number),
+    })
+}
+
 /// Who says a wrong password again and again is shut out of the mailbox in the end.
 #[tokio::test]
 async fn a_password_that_a_mailbox_did_not_take_is_not_said_again_by_itself() {

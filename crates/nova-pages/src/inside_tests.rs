@@ -223,6 +223,9 @@ fn a_field_for_a_code_that_was_sent_is_told_from_every_other_field() {
         r#"labels: [{ textContent: "Confirmation code" }]"#,
         r#"placeholder: "Login code""#,
         r#"labels: [{ textContent: "Code" }]"#,
+        r#"name: "code", labels: [{ textContent: "Enter the code to restore access" }]"#,
+        // So many sites call it, and it is also what stands on the back of a card. Its own mark says which one it is.
+        r#"autocomplete: "one-time-code", labels: [{ textContent: "Security code" }]"#,
     ] {
         assert!(asks(field), "{field}");
     }
@@ -231,6 +234,11 @@ fn a_field_for_a_code_that_was_sent_is_told_from_every_other_field() {
         r#"name: "postcode""#,
         r#"labels: [{ textContent: "Promo code" }]"#,
         r#"labels: [{ textContent: "Country code" }]"#,
+        r#"name: "code", labels: [{ textContent: "Product code" }]"#,
+        r#"name: "code", placeholder: "Invitation code""#,
+        // Nobody can type into these.
+        r#"type: "checkbox", labels: [{ textContent: "Two-factor authentication" }]"#,
+        r#"type: "radio", name: "otp_method""#,
         r#"placeholder: "Security code (3 digits)""#,
         r#"autocomplete: "cc-csc""#,
         r#"autocomplete: "one-time-code", getClientRects: () => []"#,
