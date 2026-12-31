@@ -5,6 +5,11 @@ ENDS = r"(?:FAIL|TIMEOUT|TMT|SIG\w+|ABORT)(?: \+ LEAK)?"
 NAME = r" \[.*?\] +(?:\[.*?\] +)?(?:\(.*?\) +)?(.*?)\r?$"
 
 
+def ours(text):
+    """Without what is said to the runner, `::add-mask::` and its like: a password that it hides in its own log stands in clear there."""
+    return re.sub(r"(?m)^(?:\s*::.*|.*::add-mask::.*)(?:\n|\Z)", "", text)
+
+
 def reds(text):
     """Each red and how often. It stands there twice, as it happened and again below the summary. Of two tries it is one red."""
     text = text.rsplit("Summary [", 1)[0]
@@ -25,7 +30,7 @@ def tell():
         if not log.exists():
             # With one artifact alone the folder is not named after it.
             log = pathlib.Path("logs/log.txt")
-        text = log.read_text(errors="replace") if log.exists() else ""
+        text = ours(log.read_text(errors="replace")) if log.exists() else ""
         if job["what"] == "start":
             said = re.search(r"^(?:middle, ms from|One hour in which) .*?(?=^marks in the profile|\Z)", text, re.M | re.S)
             print(f"- {job['name']} `{job['only']}`\n\n```\n{(said[0] if said else text[-1500:]).strip()[:6000]}\n```")
