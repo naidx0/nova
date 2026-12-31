@@ -64,16 +64,59 @@ fn a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back(
     w.until("the place where it was", || sight(&w.look(page, false)) == sight(&was));
 }
 
+/// The person has it in the window for a while, 700 by 500, and goes on to another.
+fn shown(w: &World, path: &str) -> PageId {
+    let page = w.open_as(Profile::Mine, path);
+    #[cfg(windows)]
+    let (_room, place) = {
+        let room = crate::world::Room::new(w.window);
+        let place = room.place([0, 0, 700, 500], 1.0, false);
+        (room, place)
+    };
+    #[cfg(target_os = "macos")]
+    let (_room, place) = {
+        let room = crate::world::Room::new(w, [0.0, 0.0, 700.0, 500.0]);
+        let place = room.place();
+        (room, place)
+    };
+    w.pages.place(page, place);
+    w.wait(Duration::from_secs(1));
+    w.pages.place(page, None);
+    page
+}
+
+/// Wide and high, as a JPEG says it in its frame.
+fn size_of(jpeg: &[u8]) -> (u32, u32) {
+    let mut at = 2;
+    loop {
+        let (kind, long) = (jpeg[at + 1], usize::from(jpeg[at + 2]) << 8 | usize::from(jpeg[at + 3]));
+        if matches!(kind, 0xc0..=0xc3) {
+            let n = |at: usize| u32::from(jpeg[at]) << 8 | u32::from(jpeg[at + 1]);
+            return (n(at + 7), n(at + 5));
+        }
+        at += 2 + long;
+    }
+}
+
+/// Out of sight every page is as large as the others. What one saw had the size of its room.
+#[cfg_attr(windows, test)]
+fn what_one_saw_of_it_last_is_as_large_as_it_was() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let page = shown(&w, "/keeps");
+    three(&w);
+    goes(&w, page, "a page that somebody saw");
+    let (wide, high) = size_of(&w.pages.last(page).expect("what one saw of it"));
+    // A Mac may draw two dots for each point.
+    assert_eq!((wide % 700, wide * 5), (0, high * 7), "{wide} by {high}");
+}
+
 #[cfg(windows)]
 #[test]
 fn what_one_saw_of_it_last_is_what_was_there() {
     let (_data, w) = crate::world();
     begins(&w);
-    let page = w.open_as(Profile::Mine, "/loud");
-    let room = crate::world::Room::new(w.window);
-    w.pages.place(page, room.place([0, 0, 700, 500], 1.0, false));
-    w.wait(Duration::from_secs(1));
-    w.pages.place(page, None);
+    let page = shown(&w, "/loud");
     three(&w);
     goes(&w, page, "a page of one colour");
     let last = w.pages.last(page).expect("what one saw of it");
@@ -255,6 +298,7 @@ pub const ALL: &[(&str, fn())] = &[
         "a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back",
         a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back,
     ),
+    ("what_one_saw_of_it_last_is_as_large_as_it_was", what_one_saw_of_it_last_is_as_large_as_it_was),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
     (
