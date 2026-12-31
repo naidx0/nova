@@ -272,8 +272,8 @@ fn what_was_on_its_way_when_the_window_closed_is_not_written_over_newer_words() 
     w.types(id, "Page four");
     w.after(1_000);
     // The window closes at once, and the line loses what it said last.
-    for newer in ["", "Page six, from the other computer"] {
-        w.types(id, "Page four is right.");
+    for (own, newer) in [("Page four is right.", ""), ("Page five is right.", "Page six, from the other computer")] {
+        w.types(id, own);
         w.app.close_and_open(&mut w.all);
         w.app.link_anew(&mut w.all, LAPTOP);
         let there = &mut w.all[LAPTOP].wrote.as_mut().unwrap()[0];
@@ -283,7 +283,7 @@ fn what_was_on_its_way_when_the_window_closed_is_not_written_over_newer_words() 
         w.rest();
         w.app.desk.look_at_came();
         (0..2).for_each(|_| w.after(1_000));
-        let want = if newer.is_empty() { "Page four is right." } else { newer };
+        let want = if newer.is_empty() { own } else { newer };
         assert_eq!((w.text(id), &*w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text), (want, want));
     }
     w.app.desk.drop_letter(id);
