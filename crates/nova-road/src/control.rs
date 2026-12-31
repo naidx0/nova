@@ -177,13 +177,11 @@ impl Control {
         Ok(())
     }
 
-    /// Waits for an answer that can take hours. An error: the engine ended, or it is an older one that hangs up on this.
-    async fn waits(mut pipe: Box<dyn Stream>, what: Ask) -> io::Result<()> {
+    /// Waits for an answer that can take hours: whether it came to that, or this engine cannot look now, as one whose keys are
+    /// not open. An error: it ended, or it is an older one that hangs up on this.
+    async fn waits(mut pipe: Box<dyn Stream>, what: Ask) -> io::Result<bool> {
         send(&mut *pipe, what).await?;
-        match read(&mut *pipe).await? {
-            Answer::Done => Ok(()),
-            _ => Err(refused(())),
-        }
+        Ok(matches!(read(&mut *pipe).await?, Answer::Done))
     }
 
     pub fn road(&self, id: EndpointId) -> impl nova_link::Road + Clone + use<> {
@@ -208,10 +206,11 @@ impl nova_link::Road for Via {
             let mut tries = crate::stands::LONG.as_secs();
             while tries > 0 {
                 if let Ok(pipe) = self.0.0.dial().await {
-                    if Control::waits(pipe, Ask::Gone(self.1)).await.is_ok() {
-                        return;
+                    match Control::waits(pipe, Ask::Gone(self.1)).await {
+                        Ok(true) => return,
+                        Ok(false) => {}
+                        Err(_) => tries -= 1,
                     }
-                    tries -= 1;
                 }
                 sleep(Duration::from_secs(1)).await;
             }
@@ -221,7 +220,7 @@ impl nova_link::Road for Via {
     fn calls(&self) -> Later<'_, ()> {
         Box::pin(async {
             let Ok(pipe) = self.0.0.dial().await else { return std::future::pending().await };
-            if Control::waits(pipe, Ask::Calls(self.1)).await.is_err() {
+            if !matches!(Control::waits(pipe, Ask::Calls(self.1)).await, Ok(true)) {
                 std::future::pending().await
             }
         })
@@ -848,6 +847,37 @@ mod tests {
         assert!(matches!(answers(Ask::Invite).await, Answer::Invitation(..)));
         assert!(matches!(answers(Ask::List).await, Answer::List(peers) if peers.is_empty()));
         service.active.get().expect("open now").close().await;
+    }
+
+    /// Its key store can wait for a password, or fail. Then the engine here knows nothing of another computer, and only one
+    /// from before this question hangs up on it.
+    #[tokio::test(start_paused = true)]
+    async fn an_engine_here_that_cannot_look_calls_nobody_away() {
+        use nova_link::{Door as _, Road as _};
+        let answers: [(&str, fn() -> Option<Answer>, bool); 4] = [
+            ("its key is closed", || Some(Answer::Closed), false),
+            ("its key store fails", || Some(Answer::Unavailable), false),
+            ("an older one", || None, true),
+            ("it is away", || Some(Answer::Done), true),
+        ];
+        let id = iroh::SecretKey::generate().public();
+        for (name, answer, ends) in answers {
+            let dir = tempfile::tempdir().expect("a folder");
+            let within = dir.path().join("road");
+            fs::create_dir(&within).expect("a folder");
+            let mut door = Local::of(&within).and_then(|it| it.listen()).expect("a pipe");
+            let engine = tokio::spawn(async move {
+                while let Ok(mut window) = door.next().await {
+                    assert!(matches!(read(&mut *window).await, Ok(Ask::Gone(_))));
+                    if let Some(says) = answer() {
+                        send(&mut *window, says).await.expect("said");
+                    }
+                }
+            });
+            let road = Control::of(dir.path()).expect("a road").road(id);
+            assert_eq!(timeout(Duration::from_secs(600), road.gone()).await.is_ok(), ends, "{name}");
+            engine.abort();
+        }
     }
 
     // A named pipe cannot close only its writing half. Until it sees a disconnect the window can stay idle forever.
