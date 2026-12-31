@@ -1853,40 +1853,69 @@ fn pictures_of_the_edges_of_the_settings() {
 #[test]
 fn an_agent_that_waits_to_be_added_says_so_and_one_press_adds_it() {
     let mut s = Screen::with(|data| {
-        let waits = json!({"name": "opencode", "label": "OpenCode", "waits": true});
+        let waits = json!({"name": "copilot", "label": "GitHub Copilot", "waits": true});
         let unknown = json!({"name": "devin", "label": "Devin", "version": "1.0.0", "says_who": false, "talks": true});
         tells(data, "agents.json", &json!([unknown, waits]));
     });
     connected(&mut s);
-    assert!(!rows(&s).iter().any(|it| it.starts_with("OpenCode")), "{:?}", rows(&s));
+    assert!(!rows(&s).iter().any(|it| it.starts_with("GitHub Copilot")), "{:?}", rows(&s));
     s.press("#add-agent");
-    s.until("it can be added", |s| hears(s, "OpenCode, on this computer, not added to Nova"));
+    s.until("it can be added", |s| hears(s, "GitHub Copilot, on this computer, not added to Nova"));
     s.run(400.0);
     s.shot("agents-not-added");
     s.window.nova.act(|d| d.set("frame", "ultra"));
     s.run(400.0);
     s.shot("agents-not-added-black");
     let added = json!([{"name": "devin", "label": "Devin", "version": "1.0.0", "says_who": false, "talks": true},
-        {"name": "opencode", "label": "OpenCode", "version": "1.2.0", "signed_in": true}]);
+        {"name": "copilot", "label": "GitHub Copilot", "version": "1.2.0", "signed_in": true}]);
     tells(s.folder(), "agents.json", &added);
     s.press("#program-2 [data-does=\"does\"]");
-    s.until("it was added", |s| hears(s, "OpenCode, signed in"));
+    s.until("it was added", |s| hears(s, "GitHub Copilot, signed in"));
 }
 
-/// Its only press asked for a file that nobody has who does not have the program.
+/// It has an installer of its own like the others, and before anybody signs in it works with its free models.
 #[test]
-fn an_agent_without_an_installer_leads_to_the_page_of_its_maker() {
-    for (name, label, page) in [("opencode", "OpenCode", "opencode.ai")] {
-        let mut s = Screen::with(|data| {
-            std::fs::write(data.join("absent"), "").unwrap();
-            tells(data, "agents.json", &json!([{"name": name, "label": label}]));
-        });
-        connected(&mut s);
-        s.until("it was looked for", |s| hears(s, &format!("{label}, not on this computer")));
-        assert_eq!(s.says("#program-1 [data-does=\"does\"]"), "Get it");
-        s.press("#program-1 [data-does=\"does\"]");
-        assert!(s.window.nova.went.last().is_some_and(|it| it.contains(page)), "{:?}", s.window.nova.went);
-    }
+fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    nova_desk::known::pretend("echo wizard of {agent}");
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        tells(data, "agents.json", &json!([{"name": "opencode", "label": "OpenCode"}]));
+    });
+    connected(&mut s);
+    s.until("it was looked for", |s| hears(s, "OpenCode, not on this computer, with free models"));
+    assert_eq!(s.says("#program-1 [data-does=\"does\"]"), "Install");
+    s.run(400.0);
+    s.shot("opencode-missing");
+    s.press("#program-1 [data-does=\"does\"]");
+    s.until("its installer", |s| {
+        let mut all = s.window.nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
+        all.any(|it| crate::terminal::tests::screen(s, it.id).contains("\nwizard of opencode\n"))
+    });
+    assert_eq!(s.window.nova.notes, ["Some free models may be trained on what you send"]);
+    let mut works = json!([{"name": "opencode", "label": "OpenCode", "version": "2.7.0", "says_who": false,
+        "works_without_sign_in": true, "models": ["OpenCode Zen / First Free"]}]);
+    tells(s.folder(), "agents.json", &works);
+    s.jump(5.0);
+    connected(&mut s);
+    s.until("it works", |s| hears(s, "OpenCode, works without a sign-in"));
+    assert_eq!(s.says("#program-1 [data-does=\"does\"]"), "Sign in");
+    s.shot("opencode-works");
+    works[0]["models"] = json!([]);
+    works[0]["works_without_sign_in"] = json!(false);
+    works[0]["catalog_failed"] = json!(true);
+    tells(s.folder(), "agents.json", &works);
+    s.window.nova.act(|d| d.look_again());
+    s.until("it says so", |s| hears(s, "OpenCode, has no model yet, needs you"));
+    assert_eq!(s.says("#program-1 [data-does=\"does\"]"), "Sign in");
+    assert_eq!(s.says("#program-1 [data-does=\"also\"]"), "Try again");
+    s.shot("opencode-without-models");
+    works[0]["signed_in"] = json!(true);
+    tells(s.folder(), "agents.json", &works);
+    s.press("#program-1 [data-does=\"also\"]");
+    s.until("it was asked again", |s| hears(s, "OpenCode, could not load models, needs you"));
+    assert_eq!(s.says("#program-1 [data-does=\"does\"]"), "Try again");
+    assert!(s.all("#program-1 [data-does=\"also\"]").is_empty());
 }
 
 /// Words, ticks and the tile of "Add an agent" ended at three edges, and what a new person has to press looked like what is
@@ -5599,7 +5628,7 @@ fn what_all_sessions_made_stands_in_the_library_of_the_inbox() {
     // Up to the answer of the engine nobody knows, so nothing is said that may be wrong.
     let nothing = std::cell::Cell::new(false);
     s.until("both", |s| {
-        nothing.set(nothing.get() || s.says(".library").contains("Nothing made yet."));
+        nothing.set(nothing.get() || s.says(".library").contains("Nothing made yet"));
         s.all(".library .piece").len() == 2
     });
     assert!(!nothing.get(), "it said that there is nothing, and there are two");
