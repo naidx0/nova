@@ -181,7 +181,7 @@ impl Chat {
         let open = if is(Part::Tests) {
             run.as_ref().and_then(|it| Some(Shows::Tests(self.ran(end, it.1?, it.0.is))))
         } else if is(Part::Numbers) {
-            Some(Shows::Numbers).filter(|_| !numbers.is_empty())
+            (!numbers.is_empty()).then_some(Shows::Numbers)
         } else if is(Part::Lines) {
             Some(self.lines(end, files))
         } else {
