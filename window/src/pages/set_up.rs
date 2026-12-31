@@ -18,7 +18,7 @@ use stencil_ui::gfx::{ImageData, ImageFormat};
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
 use super::brings::{self, bin, chooses, count};
-use super::{Pixels, icon, seen, signed, web};
+use super::{Pixels, crossing, icon, seen, signed, web};
 use crate::areas::Area;
 use crate::control::connect;
 use crate::devices;
@@ -527,16 +527,19 @@ const AGAIN: &str = "Sites ask you to sign in again";
 impl Area for Glass {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let first = std::mem::take(&mut self.first);
-        if !first && !news.own::<super::Web>() {
+        if !first && !news.own::<super::Web>() && !news.own::<crossing::Crossing>() {
             return;
         }
         let (all, short, node) = (its(nova), self.short, self.at);
         let several = all.browsers.len() > 1;
         let sessions = if short { vec![] } else { devices::sessions(nova) };
+        let over = if short { vec![] } else { crossing::lines(nova) };
         ui!(retain doc, node =>
             <div class="set-up scrolls" on:keydown={move |doc: &mut Document, ev: &mut Event| {
                 rove::along(doc, ev, node, "button:not([disabled])", [&[Key::Up], &[Key::Down]]);
             }}>
+                for (n, it) in over.iter().enumerate(), key = it.road.clone() { <div class="set-more">{|doc: &mut Document, at| from_there(doc, at, n, it)}</div> }
+                if !over.is_empty() { <div class="set-apart"></div> }
                 if several { <div class="set-more">{|doc: &mut Document, at| everything(doc, at, all)}</div> }
                 for it in all.browsers.iter(), key = it.other.name { <div class="set-more">{|doc: &mut Document, at| one(doc, at, it, several && all.all)}</div> }
                 {|doc: &mut Document, at| passwords(doc, at, nova)}
@@ -628,6 +631,22 @@ fn everything(doc: &mut Document, at: NodeId, all: &SetUp) -> NodeId {
         _ => End::Says(names),
     };
     row(doc, at, "set-all", |doc, at| boxed(doc, at, Of::Web, Icon::ArrowDown), "Bring over everything", end, takes_all)
+}
+
+/// What another computer of the person has for this one.
+fn from_there(doc: &mut Document, at: NodeId, n: usize, it: &crossing::Line) -> NodeId {
+    let end = match it.next {
+        Some(next) => End::More(vec![it.says.clone()], next),
+        None if it.came => End::Tick(it.says.clone(), None),
+        None => End::Says(it.says.clone()),
+    };
+    let (road, presses) = (it.road.clone(), it.next.is_some());
+    let sign = |doc: &mut Document, at| boxed(doc, at, Of::Computers, marks::computer(it.made));
+    row(doc, at, &format!("set-over-{n}"), sign, &format!("From {}", it.name), end, move |n| {
+        if presses {
+            crossing::bring(n, &road);
+        }
+    })
 }
 
 fn sign(doc: &mut Document, at: NodeId, it: &Browser) -> NodeId {

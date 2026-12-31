@@ -31,7 +31,8 @@ fn of(id: Uuid) -> String {
 impl Asking {
     /// None: the system has no random numbers, and then nothing is asked.
     pub fn new() -> Option<Self> {
-        None
+        let key = Key::once()?;
+        Some(Self { wish: Wish { id: Uuid::now_v7(), lock: BASE64.encode(key.lock().bytes()) }, key })
     }
 
     pub fn wish(&self) -> &Wish {
@@ -40,8 +41,13 @@ impl Asking {
 
     /// All of it or nothing.
     pub fn opens(self, sealed: &Sealed) -> Result<Vec<Login>, String> {
-        let _ = sealed;
-        Err(NOT_MINE.into())
+        let bytes = BASE64.decode(&sealed.0).ok().and_then(|it| self.key.open(&it, &of(self.wish.id)));
+        let bytes = bytes.ok_or(NOT_MINE)?;
+        let all: Vec<(String, String, String)> = serde_json::from_slice(&bytes).map_err(|_| NOT_MINE)?;
+        let all: Vec<_> =
+            all.into_iter().map(|(origin, name, words)| Login { origin, name, secret: Secret::new(words) }).collect();
+        // It becomes the name of an entry, so it is one that Nova would have given itself.
+        if all.iter().any(|it| !is_origin(&it.origin)) { Err(NOT_MINE.into()) } else { Ok(all) }
     }
 }
 
@@ -52,8 +58,19 @@ fn is_origin(it: &str) -> bool {
 impl Logins {
     /// These, by their site and name, for who asked, and how many of them did not open here and stay.
     pub fn gives(&self, wish: &Wish, picked: &[(String, String)]) -> Result<(Sealed, usize), String> {
-        let _ = (wish, picked);
-        Err(NOT_SEALED.into())
+        let lock = BASE64.decode(&wish.lock).ok().and_then(|it| Lock::read(&it)).ok_or(NOT_ASKED)?;
+        let all: Vec<_> = picked
+            .iter()
+            .filter(|(origin, _)| is_origin(origin))
+            .filter_map(|(origin, name)| Some((origin, name, self.secret(origin, name).ok()??)))
+            .collect();
+        if all.is_empty() {
+            return Err("None of them opened, so nothing went.".into());
+        }
+        let words: Vec<_> = all.iter().map(|(origin, name, secret)| (origin, name, secret.words())).collect();
+        let words = Zeroizing::new(serde_json::to_vec(&words).map_err(|_| NOT_SEALED)?);
+        let sealed = lock.seal(&words, &of(wish.id)).ok_or(NOT_SEALED)?;
+        Ok((Sealed(BASE64.encode(sealed)), picked.len() - all.len()))
     }
 }
 

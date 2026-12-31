@@ -312,7 +312,12 @@ fn after_hello(nova: &mut Nova, not: &'static str, then: impl FnOnce(&mut Nova) 
     }
 }
 
-fn says_hello(nova: &mut Nova, not: &'static str, then: impl FnOnce(&mut Nova, Result<(), String>) + Send + 'static) {
+/// Asks it each time, also when all is open already.
+pub(super) fn says_hello(
+    nova: &mut Nova,
+    not: &'static str,
+    then: impl FnOnce(&mut Nova, Result<(), String>) + Send + 'static,
+) {
     web(nova).signed.hello_asks = true;
     if nova.note().is_some_and(|it| it == NOT_FILLED || it == NOT_KEPT) {
         nova.untell();
@@ -425,6 +430,11 @@ pub fn came(nova: &mut Nova, address: &str, door: Option<String>, marks: Vec<Str
     (it.address, it.marks, it.signed) = (address.split(['?', '#']).next().unwrap_or(address).into(), marks, true);
     it.doors.extend(door.filter(|door| !it.doors.contains(door)));
     changed(nova);
+}
+
+/// Where the forms stand for which something is kept.
+pub(super) fn kept_doors(nova: &Nova) -> Vec<String> {
+    seen(nova).signed.all.iter().flat_map(|it| it.doors.iter().cloned()).collect()
 }
 
 /// Something is kept at these now.

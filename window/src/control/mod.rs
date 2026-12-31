@@ -1355,6 +1355,7 @@ impl Area for Control {
             && !news.own::<crate::setup::Said>()
             && !news.own::<crate::devices::Devices>()
             && !news.own::<crate::pages::Web>()
+            && !news.own::<crate::pages::crossing::Crossing>()
             && !news.own::<crate::over::Asks>()
             && !news.own::<crate::first::round::Round>()
             && !news.own::<crate::over::rights::Page>()

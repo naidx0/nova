@@ -25,10 +25,12 @@ use crate::nova::Nova;
 use crate::press::{hand, press, rests, soon};
 use crate::start::Icon;
 
+mod picks;
 #[cfg(test)]
 mod tests;
 mod yes;
 
+pub use picks::{Group, Pick, Picks};
 pub use yes::{Ask, Writes, Yes};
 
 pub const SHEET: Sheet = sheet!("float.css");
