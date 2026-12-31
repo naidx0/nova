@@ -22,7 +22,7 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
-`--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
+`--holds`: instead of all that, a day in short: sessions come and go, many words stream, and what the window has in memory at each moment, by whom.
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
 `--afar`: no start, but how Nova is seen over Remote Desktop (`afar.py`).
@@ -444,6 +444,18 @@ def holds(program, kind, rounds=3, many=10):
             does(*['key Cmd+w'] * many, rest=0.15)
             time.sleep(12)
             says("  their tabs closed", win, line)
+        # Words that come in, one answer after the other in one session.
+        does('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "say Now many words."', 'click ".pane.on .send"', rest=1)
+        for turn in range(1, 13):
+            does('click ".pane.on .talk .field"', 'commit "stream 10"', "key Enter", rest=4)
+            # An answer gets larger while words come in. Of its words only the first 200 letters are told.
+            stand = lambda: [it["rect"] for it in line("tree .pane.on .answer").get("nodes") or []]
+            early = stand(); time.sleep(3)
+            if stand() == early: raise SystemExit(f"nothing was written in answer {turn}: {early}")
+            time.sleep(4.5)
+            if turn in (1, 4, 12): says(f"{turn} answers of ten seconds streamed", win, line)
+        does("key Cmd+w", rest=12)
+        says("  its tab closed", win, line)
         does('click "#settings"', rest=2)
         says("the settings are open", win, line)
         does("key Escape", rest=12)
