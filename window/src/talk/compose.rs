@@ -368,8 +368,8 @@ fn computer(nova: &Nova, thing: ThingId) -> Option<(String, Computer<'_>)> {
     Some((nova.desk.nick(at), now))
 }
 
-/// It sends, has our cells until the agent gives a sign, and then stops. It never moves. `below`: another button is the white
-/// one while the box is empty.
+/// It sends, and from then on it stops. The line over the box says that somebody is at work, and the button what a press does. It
+/// never moves. `below`: another button is the white one while the box is empty.
 fn round(doc: &mut Document, at: NodeId, thing: ThingId, button: Round, own: Option<ask::Give>, below: bool) -> NodeId {
     let name = match button {
         Round::Rests | Round::Send => words::SEND,
@@ -377,7 +377,7 @@ fn round(doc: &mut Document, at: NodeId, thing: ThingId, button: Round, own: Opt
         Round::Stopping => words::STOPPING,
     };
     ui!(retain doc, at =>
-        <button class="send" class:stops={button == Round::Stop} class:send-waits={matches!(button, Round::Waits | Round::Stopping)} class:send-below={below}
+        <button class="send" class:stops={matches!(button, Round::Waits | Round::Stop)} class:send-ends={button == Round::Stopping} class:send-below={below}
             title={name} aria-label={name}
             on:click={press(move |n| match button {
                 // The first of two quick presses sent it, and nobody means to stop that with the second.
@@ -387,8 +387,7 @@ fn round(doc: &mut Document, at: NodeId, thing: ThingId, button: Round, own: Opt
                 Round::Rests | Round::Stopping => {}
             })}>
             match button {
-                Round::Waits | Round::Stopping => <span class="send-ring">{|doc: &mut Document, at| signs::now(doc, at, Shape::Think)}</span>,
-                Round::Stop => <i:stop/>,
+                Round::Waits | Round::Stop | Round::Stopping => <i:stop/>,
                 Round::Rests | Round::Send => <i:arrow-up/>,
             }
         </button>

@@ -1225,10 +1225,9 @@ a.named:hover { background: var(--pressed); }
 @container pane (max-width: 440px) { .with:has(:is(.word, .word-computer)) .model .effort { display: none; } }
 /* Who hears it matters more than how much its model thinks. */
 .send { flex: none; width: 28px; height: 28px; margin-left: 4px; display: grid; place-items: center; border-radius: 50%; background: var(--words); color: var(--on-white); transition: transform var(--goes) var(--lands); }
-.send:is(.send-waits, .send-below) { background: var(--soft); color: var(--words); }
+.send:is(.send-ends, .send-below) { background: var(--soft); color: var(--words); }
 .send:active { transform: scale(0.94); }
-.send[disabled] { opacity: 0.4; }
-.send-ring { display: grid; }
+.send:is([disabled], .send-ends) { opacity: 0.4; }
 .taken { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 12px 0; }
 .chip { max-width: 220px; }
 /* Words that are longer end before what takes the chip away. */
