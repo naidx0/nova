@@ -2,8 +2,8 @@
 
 use crate::turn::{LEFT, LEFT_LONG, WITH_IT};
 use nova_model::{
-    AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, Sent, TRIES, Thing, ThingId, Tool, Who,
-    Why, Work, by_name, first_line, first_name, given_name, own_name, plain_line,
+    Answer, AskKind, AskState, AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, Sent, TRIES,
+    Thing, ThingId, Tool, Who, Why, Work, by_name, first_line, first_name, given_name, own_name, plain_line,
     tools::{What, short},
 };
 pub use nova_model::{NEW, clip};
@@ -17,6 +17,10 @@ const BEFORE: usize = 24 << 10;
 /// Of that so much for how it began, when all of it is more. Claude Code and OMP get it on their command line, and that of
 /// Windows ends at 32,767 letters.
 const BEGAN: usize = 4 << 10;
+/// And so much for what the person said and chose after that, of each so much, and so many of them are looked at.
+const WANTED: usize = 6 << 10;
+const WANTED_EACH: usize = 600;
+const WANTED_MOST: u32 = 100;
 /// So many of its newest items are looked at.
 const ITEMS: u32 = 300;
 /// Of what a tool said, for who goes on behind it.
@@ -171,7 +175,7 @@ pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
 const CAME_IN: &str = "This is what was said in this session before you came in.";
 
 /// The same for one that has our tools. Of a talk that is too long it hears its first message, for that is what all of it is
-/// about, then its end, and how it reads what is between them.
+/// about, then a word of all that the person said and chose since, then its end, and how it reads what is between them.
 pub fn before_with_tools(w: &Write, thing: ThingId, after: u64) -> Result<String> {
     let all = w.newest(thing, after, ITEMS)?;
     let is_first =
@@ -180,20 +184,59 @@ pub fn before_with_tools(w: &Write, thing: ThingId, after: u64) -> Result<String
     let whole = talk(thing, all.clone(), BEFORE);
     // What it is about can stand at the end of a long first message, and there it is with all behind it.
     let Some(mut first) = first.filter(|it| whole.from > it.n) else { return before(w, thing, after) };
-    if let Body::Said(Said { text, .. }) = &mut first.body
-        && text.len() > BEGAN
-    {
-        let (head, tail) = (text.floor_char_boundary(BEGAN / 2), text.ceil_char_boundary(text.len() - BEGAN / 2));
-        *text = format!("{} … {}", &text[..head], &text[tail..]);
+    if let Body::Said(Said { text, .. }) = &mut first.body {
+        both_ends(text, BEGAN);
     }
     let (n, next) = (first.n, all.first().map_or(0, |it| it.n + 1));
     let began = talk(thing, [first], usize::MAX).says;
-    let end = talk(thing, all.into_iter().filter(|it| it.n > n), BEFORE.saturating_sub(began.len()));
+    let room = BEFORE.saturating_sub(began.len());
+    let since = |room| talk(thing, all.iter().filter(|it| it.n > n).cloned(), room);
+    // What the one does not need the other has.
+    let needs = wanted(w, thing, (n, since(room.saturating_sub(WANTED)).from))?.len();
+    let end = since(room.saturating_sub(needs));
+    let wanted = wanted(w, thing, (n, end.from))?;
     let rest = format!("read {} from {}", short(thing.0), (end.from.saturating_add(end.cut.into())).min(next));
+    let (also, wanted) = if wanted.is_empty() {
+        ("", wanted)
+    } else {
+        (", what the person said and chose since,", format!("\n\n[…]\n\n{wanted}"))
+    };
     Ok(format!(
-        "{CAME_IN} Here are its first message and its end. What is between them: {rest}.\n\n{began}\n\n[…]\n\n{}",
+        "{CAME_IN} Here are its first message{also} and its end. What is between them: {rest}.\n\n{began}{wanted}\n\n[…]\n\n{}",
         end.says
     ))
+}
+
+/// Its beginning and its end, for what it is about can stand at either.
+fn both_ends(text: &mut String, most: usize) {
+    if text.len() > most {
+        let (head, tail) = (text.floor_char_boundary(most / 2), text.ceil_char_boundary(text.len() - most / 2));
+        *text = format!("{} … {}", &text[..head], &text[tail..]);
+    }
+}
+
+/// What the people said between these places, and what they chose where they were asked. That a command was allowed says
+/// nothing about the work.
+fn wanted(w: &Write, thing: ThingId, between: (u64, u64)) -> Result<String> {
+    let mut all = w.newest_of(thing, between, "said", WANTED_MOST)?;
+    all.extend(w.newest_of(thing, between, "ask", WANTED_MOST)?);
+    all.retain_mut(|it| match &mut it.body {
+        Body::Said(Said { by: Who::Me | Who::Person(_), text, .. }) => {
+            both_ends(text, WANTED_EACH);
+            true
+        }
+        Body::Ask(ask) => {
+            both_ends(&mut ask.text, WANTED_EACH);
+            let AskState::Answered(answer) = &mut ask.state else { return false };
+            if let Answer::Words(words) = answer {
+                both_ends(words, WANTED_EACH);
+            }
+            matches!(ask.kind, AskKind::Choice { .. })
+        }
+        _ => false,
+    });
+    all.sort_unstable_by_key(|it| std::cmp::Reverse(it.n));
+    Ok(talk(thing, all, WANTED).says)
 }
 
 /// Stands between what an agent missed and its message. The pretend agent knows it by these words.
