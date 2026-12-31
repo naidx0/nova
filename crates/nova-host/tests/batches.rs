@@ -250,3 +250,55 @@ async fn what_one_press_puts_away_one_press_brings_back() {
     p.w.until("the others too", |w| is(w, &[one])).await;
     assert!(p.batch(one).away.is_empty());
 }
+
+/// A file from before batches has the talk, and in it which helper was started in which turn. Where that stands the batch is
+/// the same as if it had been written then. Where it does not, nobody makes up a message.
+#[tokio::test]
+async fn helpers_from_before_are_put_into_their_batches_once_from_what_stands_in_the_talk() {
+    let mut p = Shop::open().await;
+    let inside = "help h asks Explore | Check | Count again\nhelp h done Two";
+    p.w.say(p.boss, &format!("{}\n{}\n{inside}", start("One", "say 1"), start("Two", "wait"))).await;
+    let (one, two, check) = (p.rests("One").await, p.helper("Two").await, p.rests("Check").await);
+    p.w.until("its turn is over", |w| w.thing(p.boss).line.starts_with("Waits for")).await;
+    // Written while nobody was started, and between two that were.
+    p.w.say(p.boss, "say Nothing to do").await;
+    p.w.until("it said so", |w| w.words(p.boss).contains(&"Nothing to do")).await;
+    p.w.say(p.boss, &start("Three", "say 3")).await;
+    let three = p.rests("Three").await;
+    let all = [one, two, check, three];
+    let before = all.map(|id| p.batch(id).clone());
+    assert_eq!(before.iter().map(|it| it.id).collect::<std::collections::BTreeSet<_>>().len(), 2);
+
+    p.host.kill();
+    let db = rusqlite::Connection::open(p.at().join("nova.db")).unwrap();
+    let old = "UPDATE rows SET json = json_remove(json, '$.thing.batch') WHERE json LIKE '{\"thing\"%'";
+    assert!(db.execute(old, []).unwrap() >= 4);
+    db.execute("DELETE FROM rows WHERE json LIKE '{\"batch\"%'", []).unwrap();
+    db.execute("DELETE FROM kept WHERE kind = 'at-message'", []).unwrap();
+    // Of this one the talk says nothing any more.
+    let line = "DELETE FROM items WHERE json LIKE '%\"what\":\"helper\"%' AND json LIKE '%' || ? || '%'";
+    assert_eq!(db.execute(line, [two.to_string()]).unwrap(), 1);
+    drop(db);
+    let mut w = Window::open(p.at());
+    p.host.start_again();
+    w.until("all have one", |w| {
+        all.iter().all(|id| w.things.get(id).is_some_and(|it| it.batch.is_some_and(|it| w.batches.contains_key(&it))))
+    })
+    .await;
+    let after = all.map(|id| w.batches[&w.thing(id).batch.unwrap()].clone());
+    let what = |it: &Batch| (it.id, it.of, it.by.clone(), it.made);
+    for at in [0, 2, 3] {
+        assert_eq!(what(&after[at]), what(&before[at]));
+    }
+    assert_eq!((after[1].of, &after[1].by), (p.boss, &None));
+
+    let rows = |w: &Window| all.map(|id| (w.thing(id).rev, w.thing(id).batch));
+    let was = rows(&w);
+    drop(w);
+    p.host.kill_and_start();
+    let mut w = Window::open(p.at());
+    w.until("all of it again", |w| all.iter().all(|id| w.things.contains_key(id))).await;
+    called(&mut w, "Three").await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(rows(&w)[3], was[3], "it is done once");
+}
