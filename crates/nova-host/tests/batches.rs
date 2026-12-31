@@ -5,8 +5,9 @@ use crate::desk;
 
 use desk::*;
 use nova_model::{plans::DoPlan, routines::DoRoutine, *};
+use nova_store::{Keep, Store};
 use serde_json::json;
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 fn start(name: &str, words: &str) -> String {
     format!("tool start {}", json!({"name": name, "words": words}))
@@ -301,4 +302,70 @@ async fn helpers_from_before_are_put_into_their_batches_once_from_what_stands_in
     called(&mut w, "Three").await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(rows(&w)[3], was[3], "it is done once");
+}
+
+/// One session with so many helpers in one batch, all of them done.
+fn fill(folder: &Path, count: usize) -> (ThingId, BatchId, Vec<ThingId>) {
+    let mut store = Store::open(&folder.join("nova.db")).unwrap();
+    let (workspace, boss) = (WorkspaceId::new(), ThingId::new());
+    let item = ItemId::new();
+    let batch = BatchId::of(boss, item.0);
+    let by = Some(StartedBy::Said { item, n: 1, line: "Look at every part".into() });
+    let kind = || Kind::Thread { pick: Some(Pick { agent: "pretend".into(), model: None, effort: None }) };
+    let all: Vec<_> = (0..count).map(|_| ThingId::new()).collect();
+    store
+        .write(Keep::Soon, |w| {
+            w.put_workspace(Workspace::new(workspace, "Work".into(), None, 1))?;
+            w.put_thing(Thing::new(boss, workspace, kind(), "Boss".into(), 1))?;
+            w.put_batch(Batch { id: batch, rev: 0, of: boss, by, made: 1, away: vec![] })?;
+            for (n, id) in all.iter().enumerate() {
+                let new = Thing::new(*id, workspace, kind(), format!("Part {n}"), 1);
+                w.put_thing(Thing { from: Some(boss), batch: Some(batch), ..new })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    (boss, batch, all)
+}
+
+/// A window hears of each helper once when it opens. After that one change costs the same with 3 and with 500, and a press
+/// says each of them once.
+#[tokio::test]
+async fn only_what_is_new_goes_over_the_line_with_three_and_with_five_hundred_helpers() {
+    let mut one_change = vec![];
+    for count in [3, 50, 500] {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, batch, all) = fill(folder.path(), count);
+        let _engine = Engine::start(folder.path());
+        let mut w = Window::open(folder.path());
+        w.received = Some(0);
+        let start = Instant::now();
+        w.until("all of them", |w| all.iter().all(|id| w.things.contains_key(id))).await;
+        let (opens, took) = (w.received.replace(0).unwrap(), start.elapsed());
+        // What the start itself still says is not of this.
+        w.act(Act::Stop { thing: ThingId::new() }).await;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        w.act(Act::Stop { thing: ThingId::new() }).await;
+
+        let mut costs = |w: &mut Window| (w.received.replace(0).unwrap(), std::mem::take(&mut w.came));
+        costs(&mut w);
+        assert_eq!(w.act(Act::Rename { id: all[0], name: "Another name".into() }).await, Outcome::Ok);
+        w.until("its name", |w| w.thing(all[0]).name == "Another name").await;
+        let change = costs(&mut w);
+        let put = Act::Batch { batch, things: all.clone(), does: DoBatch::PutAway, at: None };
+        assert_eq!(w.act(put).await, Outcome::Ok);
+        w.until("all away", |w| all.iter().all(|id| w.thing(*id).settled)).await;
+        let away = costs(&mut w);
+        let back = Act::Batch { batch, things: vec![], does: DoBatch::BringBack, at: None };
+        assert_eq!(w.act(back).await, Outcome::Ok);
+        w.until("all back", |w| all.iter().all(|id| !w.thing(*id).settled)).await;
+        let back = costs(&mut w);
+        println!("| {count} | opens {opens} in {took:?} | one change {change:?} | away {away:?} | back {back:?} |");
+        assert!(opens < 12_000 + count * 700, "{count}: {opens}");
+        for (bytes, _) in [away, back] {
+            assert!(bytes < 3_000 + count * 700, "{count}: {bytes}");
+        }
+        one_change.push(change.0);
+    }
+    assert!(one_change[2] < one_change[0] + 300, "{one_change:?}");
 }
