@@ -263,7 +263,9 @@ fn beside_the_signs_what_is_done_now_stays_and_the_step_is_its_number() {
         s.rect(says),
         s.window.ui.max_scroll(says).x
     );
-    assert_eq!(s.sees(".step-now > *").concat(), "2 of 3");
+    // The ring says how far it is, however little room there is.
+    let ring = s.one(".step-now .plan-ring");
+    assert_eq!((s.rect(ring)[2], s.sees(".step-now > *").concat()), (16.0, String::new()));
 }
 
 #[test]

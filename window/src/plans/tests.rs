@@ -812,10 +812,7 @@ fn a_plan_comes_at_the_box_and_is_said_once() {
     shop.s.say("say Thank you");
     shop.s.until("the answer", |s| s.says(".answer").contains("Thank you"));
     shop.s.run(400.0);
-    assert_eq!(
-        (there(&shop), shop.s.says(".step-now")),
-        ([false, true, false], "4 stepsOpen the shop on Sundays too".into())
-    );
+    assert_eq!((there(&shop), shop.s.says(".step-now")), ([false, true, false], "Open the shop on Sundays too".into()));
     shop.press(&format!("#dismiss-{home}"));
     assert_eq!((there(&shop), shop.s.says(".step-now")), ([false, true, false], "Plan".into()));
     assert_eq!(shop.s.window.ui.focused(), Some(shop.s.one(&format!("#{}", box_id(home)))));
@@ -840,6 +837,39 @@ fn escape_says_that_one_more_stops_also_while_a_plan_stands_at_the_box() {
     assert!(s.window.nova.desk.paper(home).works && !s.all(".plan-comes").is_empty());
     s.key(Key::Escape, none);
     s.until("it stopped", |s| !s.window.nova.desk.paper(home).works);
+}
+
+/// Its sign was a list with ticks, and "1 of 3" had to be read. The ring has a part for each step (125).
+#[test]
+fn a_ring_says_how_far_a_plan_is() {
+    let steps =
+        json!({"title": "Three", "steps": [{"words": "say One"}, {"words": "sleep 60000"}, {"words": "say Three"}]});
+    let mut shop = Shop::unopened(steps);
+    let ring = |shop: &Shop| super::ring::says(&shop.s.window.ui, shop.s.one(".talk-now .plan-ring"));
+    let home = shop.home;
+    shop.press(&format!("#{}", box_id(home)));
+    shop.s.say("say Thank you");
+    shop.s.until("the answer", |s| s.says(".answer").contains("Thank you"));
+    shop.s.run(400.0);
+    assert_eq!(ring(&shop), [0, 0, 3]);
+    shop.press(&format!("#start-{home}"));
+    shop.until("the second", |it| it.steps[1].state == State::Works);
+    shop.s.run(400.0);
+    assert_eq!((ring(&shop), shop.s.says(".step-now")), ([1, 1, 1], "sleep 60000".into()));
+    let line = shop.s.one(&format!("#doing-{home}"));
+    assert_eq!(name(&shop.s, line), "sleep 60000, step 2 of 3, at work", "who does not see it hears the numbers");
+    // Between its parts is the ground, and what is done is brighter than what is to come.
+    shop.s.window.ui.set_viewport(1440.0, 900.0, 4.0);
+    shop.s.run(400.0);
+    let [x, y, w, h] = shop.s.rect(shop.s.one(".talk-now .plan-ring"));
+    let image = shop.s.image();
+    let at = |turn: f32| {
+        let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
+        let [x, y] = [x + w / 2.0 + sin * super::ring::WAY, y + h / 2.0 - cos * super::ring::WAY];
+        image.pixel((x * 4.0) as u32, (y * 4.0) as u32).0[0]
+    };
+    let [first, second, third, gap] = [1.0 / 6.0, 0.5, 5.0 / 6.0, 0.0].map(at);
+    assert!(first > second && second > third && third > gap + 10, "{first} {second} {third} {gap}");
 }
 
 /// "Getting rid of the plan is super hard and annoying and difficult."
@@ -985,7 +1015,7 @@ fn the_short_offer_has_start_and_dismiss_and_the_running_step_has_neither() {
     shop.s.say("say Thank you");
     shop.s.until("the answer", |s| s.says(".answer").contains("Thank you"));
     shop.s.run(400.0);
-    assert_eq!(shop.s.says(".step-now"), "one stepDo you want a PR?");
+    assert_eq!(shop.s.says(".step-now"), "Do you want a PR?");
     let controls = [format!("#start-{home}"), format!("#dismiss-{home}")];
     for wide in [1440.0, 860.0] {
         shop.s.window.ui.set_viewport(wide, 800.0, 1.0);
@@ -997,7 +1027,7 @@ fn the_short_offer_has_start_and_dismiss_and_the_running_step_has_neither() {
     shop.press(&controls[0]);
     shop.until("it starts", Plan::begun);
     shop.s.run(300.0);
-    assert_eq!(shop.s.says(".step-now"), "1 of 1sleep 60000");
+    assert_eq!(shop.s.says(".step-now"), "sleep 60000");
     assert!(controls.iter().all(|id| !shop.there(id)));
 }
 
@@ -1064,7 +1094,7 @@ fn start_at_the_box_leaves_the_line_that_says_how_far_it_is() {
     shop.until("it begins", |it| it.begun());
     shop.s.run(500.0);
     assert!(!shop.there(".plan-comes") && !shop.there(".plan"));
-    assert_eq!(shop.s.says(".step-now"), "1 of 2sleep 60000");
+    assert_eq!(shop.s.says(".step-now"), "sleep 60000");
 }
 
 #[test]

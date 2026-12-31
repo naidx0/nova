@@ -4,6 +4,7 @@
 mod comes;
 mod glass;
 mod pull;
+pub mod ring;
 #[cfg(test)]
 mod same_tests;
 #[cfg(test)]
