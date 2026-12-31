@@ -590,8 +590,10 @@ impl Thing {
 
     /// How long it was at work, all its stretches together and also the one that goes on. What it waited for the person is not
     /// in it. Nothing: it never began, or nobody wrote it down.
-    pub fn worked(&self, _now: Ms) -> Option<Ms> {
-        None
+    pub fn worked(&self, now: Ms) -> Option<Ms> {
+        let over: Ms = self.times.hours.iter().map(|it| it.1).sum();
+        let goes = self.times.last.last().filter(|it| it.until.is_none() && !it.waits).map(|it| (now - it.from).max(0));
+        (goes.is_some() || over > 0 || !self.times.last.is_empty()).then(|| over + goes.unwrap_or_default())
     }
 
     /// From then on it is quiet, unless something comes of it. Nothing: a step of it runs, or it does not work.

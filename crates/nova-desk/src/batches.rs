@@ -92,17 +92,17 @@ impl Desk {
             tops.sort_by_key(|it| (it.made, it.id));
             let row = id.and_then(|id| self.one::<nova_model::Batch>(id.0));
             let told = row.is_some_and(|it| it.by.is_some());
-            for its in tops.chunk_by(|a, b| told || b.made - a.made < Ms::MAX) {
+            for its in tops.chunk_by(|a, b| told || b.made - a.made < APART) {
                 all.push(self.batch(row, its));
             }
         }
         all.sort_by_key(|it| (Reverse(it.began), it.id));
+        self.begin_next(of, &mut all);
         all
     }
 
     pub fn helpers_by_batch(&self, of: ThingId) -> ByBatch {
         let mut page = ByBatch::default();
-        if true { return page; }
         let mut needs = vec![];
         let (now, today) = (self.now(), day_of(self.now, self.ahead));
         for it in self.batches(of) {
@@ -150,7 +150,11 @@ impl Desk {
     /// As `Helper::fares`, without all that the line of one says.
     fn fares_now(&self, it: &Thing, now: Ms) -> Fares {
         let above = || it.from.filter(|_| it.inside && it.busy() && it.mark != Mark::Asks);
-        if above().is_some_and(|from| self.helpers_asking(from).contains(&it.id)) { Fares::Needs } else { it.stands(now) }
+        if above().is_some_and(|from| self.helpers_asking(from).contains(&it.id)) {
+            Fares::Needs
+        } else {
+            it.stands(now)
+        }
     }
 
     fn sent_by(&self, of: ThingId) -> impl Iterator<Item = &Thing> {
@@ -192,7 +196,9 @@ impl Desk {
                 Fares::Needs | Fares::Stopped { failed: true } => {}
                 Fares::Works | Fares::Quiet => works.push(it.id),
                 Fares::Waits => waits.push(it.id),
-                Fares::Done | Fares::Stopped { .. } | Fares::Aside => over.push((it.ended().unwrap_or(it.touched), it.id)),
+                Fares::Done | Fares::Stopped { .. } | Fares::Aside => {
+                    over.push((it.ended().unwrap_or(it.touched), it.id))
+                }
             }
         }
         over.sort_by_key(|it| Reverse(*it));
@@ -246,7 +252,8 @@ impl Desk {
         let mut all = vec![];
         for (at, step) in plan.steps.iter().enumerate().filter(|(_, step)| to_begin(step)) {
             let needs = plan.needs(at);
-            let open: Vec<_> = needs.iter().filter_map(|id| plan.step(*id)).filter(|it| it.state != State::Done).collect();
+            let open: Vec<_> =
+                needs.iter().filter_map(|id| plan.step(*id)).filter(|it| it.state != State::Done).collect();
             let helper = |id: &ThingId| *id != plan.thing;
             let begun = open.iter().filter(|it| it.at_work()).filter_map(|before| {
                 let thing = self.thing(before.thing.filter(helper)?)?;
@@ -283,8 +290,7 @@ impl Desk {
 
     /// Everybody in it, as it was in sight, who can be stopped now, and nobody who comes later.
     pub fn stop_batch(&mut self, batch: &Batch) {
-        let things =
-            self.in_batch(batch, |_, it| !it.over() && self.ends_alone(it) && !self.stopping(it.id));
+        let things = self.in_batch(batch, |_, it| !it.over() && self.ends_alone(it) && !self.stopping(it.id));
         let Some(id) = batch.id.filter(|id| !things.is_empty() && self.stops_here(ThingId(id.0))) else { return };
         for id in &things {
             if self.thing(*id).is_some_and(|it| !it.inside) {
@@ -322,7 +328,6 @@ impl Desk {
     /// One choice for all sessions, and for all computers of the person.
     pub fn show_as_board(&mut self, on: bool) {
         let at = self.now.max(self.board().map_or(0, |it| it.at + 1));
-        if true { return; }
         for id in self.own_novas().map(|(_, it)| it.id).collect::<Vec<_>>() {
             self.act(id.0, Act::Board { id, board: Board { on, at } });
         }

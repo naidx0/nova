@@ -203,7 +203,16 @@ pub fn perform(
                 w.put_thing(Thing { face: face.clone(), ..thing })?;
             }
         }
-        Act::Board { .. } => return refuse(NoCode::Invalid, "Not yet."),
+        Act::Board { id, board } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only Nova has this choice.");
+            }
+            let thing = thing_of(w, *id)?;
+            // As with the face: one that was chosen earlier can come later.
+            if thing.board.is_none_or(|old| old.at <= board.at) {
+                w.put_thing(Thing { board: Some(*board), ..thing })?;
+            }
+        }
         Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,
         Act::Pick { id, pick } => {
             here(&agent_is_here, pick)?;

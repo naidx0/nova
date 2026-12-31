@@ -1417,7 +1417,7 @@ impl Desk {
                 if a.group != b.group && b.kind.is_site() {
                     self.show(Show::Tabs);
                 }
-                if (&a.ran, a.cloud, &a.follows) != (&b.ran, b.cloud, &b.follows) {
+                if (&a.ran, a.cloud, &a.follows, a.batch) != (&b.ran, b.cloud, &b.follows, b.batch) {
                     // The list of the helpers says where each of them ran.
                     [Some(thing), b.from].into_iter().flatten().for_each(|it| self.show(Show::Thing(it)));
                 }
@@ -1439,6 +1439,9 @@ impl Desk {
                 }
                 if a.face != b.face {
                     [Show::List, Show::Tabs, Show::Control].into_iter().for_each(|it| self.show(it));
+                }
+                if a.board != b.board {
+                    self.show(Show::Tabs);
                 }
                 if a.copy != b.copy {
                     // Its line stands over the box of who asked it too.
@@ -1481,6 +1484,8 @@ impl Desk {
                 self.stale = true;
                 self.show(Show::Plan(it.thing));
             }
+            // Only the page of the helpers says anything of it.
+            (Some(Said::Batch(it)), _) | (None, Some(Said::Batch(it))) => self.show(Show::Thing(it.of)),
             (Some(Said::Draft(old)), Some(Said::Draft(new))) => self.draft_in(Some(old), Some(&new)),
             (Some(Said::Draft(old)), _) => self.draft_in(Some(old), None),
             (None, Some(Said::Draft(new))) => self.draft_in(None, Some(&new)),

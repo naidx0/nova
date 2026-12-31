@@ -233,7 +233,8 @@ pub fn press(
             w.put_batch(it)?;
         }
         DoBatch::BringBack => {
-            for id in std::mem::take(&mut it.away) {
+            let back = |id: &mut ThingId| things.is_empty() || things.contains(id);
+            for id in it.away.extract_if(.., back).collect::<Vec<_>>() {
                 // One that was spoken to is back already.
                 if w.thing(id)?.is_some_and(|row| row.settled && !row.inside) {
                     act(w, Act::Settle { id, settled: false, at })?;

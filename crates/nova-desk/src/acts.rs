@@ -286,6 +286,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Move { workspace, .. }, Row::Thing(thing)) => thing.workspace = *workspace,
         (Act::Group { group, .. }, Row::Thing(thing)) => thing.group.clone_from(group),
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
+        (Act::Board { board, .. }, Row::Thing(thing)) => thing.board = Some(*board),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
         (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,
@@ -1806,13 +1807,16 @@ impl Desk {
                 slip.acts[at].no = Some(why);
             }
             // Nothing that the person did: it has a later word, or is too old to know this.
-            (Some(_), Act::Know(_)) => {
+            (Some(_), Act::Know(_) | Act::Board { .. }) => {
                 slip.acts.remove(at);
                 self.acts.remove(&id);
             }
             (Some(why), act) => {
                 if let Act::Stop { thing } = act {
                     self.stopped.remove(thing);
+                }
+                if let Act::Batch { does: DoBatch::Stop, things, .. } = act {
+                    things.iter().for_each(|it| _ = self.stopped.remove(it));
                 }
                 let answered = if let Act::Answer { ask, .. } = act { Some(*ask) } else { None };
                 if let Act::SendAgainWith { pick, .. } = act
