@@ -100,11 +100,10 @@ impl Site {
 pub struct Signed {
     pub(super) all: Vec<Site>,
     /// Where any window of this computer kept something, see `DOORS`. Each has its own `all`, and more of them can be open.
-    /// One where nothing is left stays in here: the key store says so.
     kept: BTreeSet<String>,
-    /// So many of them are on the disk. None are ever fewer.
-    on_disk: usize,
-    /// The others heard of them since this window opened.
+    /// Those that are on the disk.
+    on_disk: BTreeSet<String>,
+    /// The others heard of them as they are now.
     told: bool,
     /// What the setting said when the browser heard of it last.
     uses: Option<(SignIns, BTreeMap<String, bool>)>,
@@ -163,7 +162,7 @@ impl Signed {
         }
         let kept = kept.iter().find(|(name, _)| name == DOORS);
         let mut kept: BTreeSet<_> = kept.and_then(|(_, bytes)| serde_json::from_slice(bytes).ok()).unwrap_or_default();
-        let on_disk = kept.len();
+        let on_disk = kept.clone();
         kept.extend(all.iter().flat_map(|it| it.doors.iter().cloned()));
         Self { all, kept, on_disk, ..Self::default() }
     }
@@ -185,6 +184,22 @@ impl Signed {
     fn at(&mut self, address: &str) -> Option<&mut Site> {
         let site = site_of(address)?;
         self.all.iter_mut().find(|it| it.site == site)
+    }
+
+    /// The key store says whether something is kept there. Where nothing is left the door goes, also from what this window knows
+    /// of the site. One that cannot be read stays. Gives whether one went.
+    fn settles(&mut self, all: &Logins, doors: impl IntoIterator<Item = String>) -> bool {
+        let mut went = false;
+        for door in doors {
+            if all.names(&door).is_ok_and(|names| names.is_empty()) {
+                self.all.iter_mut().for_each(|it| it.doors.retain(|its| *its != door));
+                went |= self.kept.remove(&door);
+            } else {
+                self.told &= !self.kept.insert(door);
+            }
+        }
+        self.told &= !went;
+        went
     }
 
     fn of_door(&mut self, door: &str) -> Option<&mut Site> {
@@ -355,7 +370,8 @@ pub(super) fn says_hello(
             Hello::Unfit => signed.has_hello = Has::Unfit,
             Hello::Signed(it) => {
                 signed.has_hello = Has::One;
-                let doors: Vec<_> = signed.all.iter().flat_map(|it| it.doors.iter().cloned()).collect();
+                // Also what another window kept while nothing could seal.
+                let doors: Vec<_> = signed.kept.iter().cloned().collect();
                 match all.opens(&it, &doors) {
                     Ok(opened) => {
                         signed.opened = opened;
@@ -425,8 +441,11 @@ fn changed(nova: &mut Nova) {
     signed.kept.extend(signed.all.iter().flat_map(|it| it.doors.iter().cloned()));
     signed.told &= signed.kept.len() == had;
     tells_doors(nova);
-    let bytes = serde_json::to_vec(&seen(nova).signed.all).ok();
-    nova.keep(PIECE, bytes);
+    keeps_sites(nova);
+}
+
+fn keeps_sites(nova: &Nova) {
+    nova.keep(PIECE, serde_json::to_vec(&seen(nova).signed.all).ok());
 }
 
 /// The setting and what counts for one site can change in any window.
@@ -469,28 +488,46 @@ pub(super) fn kept_doors(nova: &Nova) -> Vec<String> {
     seen(nova).signed.kept.iter().cloned().collect()
 }
 
-/// The other windows hear of them, once for each time that there are more.
+/// The other windows hear of them, once for each time that they are others.
 pub(super) fn tells_doors(nova: &mut Nova) {
     if seen(nova).signed.told {
         return;
     }
     let signed = &mut web(nova).signed;
     signed.told = true;
-    let bytes = serde_json::to_vec(&signed.kept).unwrap_or_default();
-    let new = signed.kept.len() > std::mem::replace(&mut signed.on_disk, signed.kept.len());
-    crate::over::shares(nova, DOORS, &bytes);
+    let kept = signed.kept.clone();
+    let new = kept != std::mem::replace(&mut signed.on_disk, kept.clone());
+    says_doors(nova, false, &kept);
     if new {
-        nova.keep(DOORS, Some(bytes));
+        nova.keep(DOORS, serde_json::to_vec(&kept).ok());
     }
 }
 
-/// Another window of this computer knows of these. One that knows of fewer hears the rest. Gives what is on the disk with it.
+/// `answers`: another window told of its own, and one that is an answer gets none.
+fn says_doors(nova: &mut Nova, answers: bool, kept: &BTreeSet<String>) {
+    let bytes = serde_json::to_vec(&(answers, kept)).unwrap_or_default();
+    crate::over::shares(nova, DOORS, &bytes);
+}
+
+/// Another window of this computer knows of these. Where the two are not the same the key store decides, so nobody has to
+/// know what was first. A window that did not know of all hears the rest. Gives what is on the disk with it.
 pub fn kept_too(nova: &mut Nova, theirs: &[u8]) -> Vec<u8> {
+    let all = logins(nova);
     let signed = &mut web(nova).signed;
-    let theirs: BTreeSet<String> = serde_json::from_slice(theirs).unwrap_or_default();
-    signed.told &= signed.kept.is_subset(&theirs);
-    signed.kept.extend(theirs);
-    tells_doors(nova);
+    if let Ok((answers, theirs)) = serde_json::from_slice::<(bool, BTreeSet<String>)>(theirs) {
+        let told = signed.told;
+        let others: Vec<_> = signed.kept.symmetric_difference(&theirs).cloned().collect();
+        let went = signed.settles(&all, others);
+        signed.told = told;
+        signed.on_disk = signed.kept.clone();
+        let kept = signed.kept.clone();
+        if !answers && !kept.is_subset(&theirs) {
+            says_doors(nova, true, &kept);
+        }
+        if went {
+            keeps_sites(nova);
+        }
+    }
     serde_json::to_vec(&seen(nova).signed.kept).unwrap_or_default()
 }
 
@@ -516,8 +553,8 @@ pub(super) fn all_go(nova: &mut Nova, sites: &[String], doors: &[String]) {
     signed.names.clear();
     for it in &mut signed.all {
         it.signed &= !sites.contains(&it.site);
-        it.doors.retain(|door| !doors.contains(door) || logins.names(door).map_or(true, |names| !names.is_empty()));
     }
+    signed.settles(&logins, doors.iter().cloned());
     changed(nova);
 }
 
@@ -926,12 +963,9 @@ pub(super) fn forget(nova: &mut Nova, door: &str, name: &str) {
     if let Err(why) = all.forget(door, name) {
         return nova.tell(why);
     }
-    let left = all.names(door).unwrap_or_default();
     let signed = &mut web(nova).signed;
-    if let Some(it) = signed.of_door(door).filter(|it| left.is_empty() && !it.signed) {
-        it.doors.retain(|d| d != door);
-    }
-    signed.names.insert(door.into(), Ok(left));
+    signed.settles(&all, [door.to_owned()]);
+    signed.names.insert(door.into(), all.names(door));
     changed(nova);
 }
 
@@ -943,9 +977,10 @@ fn sign_out(nova: &mut Nova, site: &str) {
     if nova.desk.signed().get(site) == Some(&true) {
         nova.act(|d| d.say_signed(site, None));
     }
+    let doors = web(nova).signed.all.iter().find(|it| it.site == site).map_or(vec![], |it| it.doors.clone());
+    web(nova).signed.settles(&all, doors);
     sets(nova, site, |it| {
         (it.signed, it.agents) = (false, false);
-        it.doors.retain(|door| all.names(door).map_or(true, |names| !names.is_empty()));
         address.clone_from(&it.address);
     });
     // Nobody may have opened a page since Nova started.
