@@ -38,16 +38,16 @@ fn evening() -> crate::files::Seen {
     crate::files::Seen::read(&path, WIDE).unwrap()
 }
 
-/// The three kinds: small pills, what one writes in and what opens, and where one reads for minutes.
-const KINDS: [(&str, &str); 3] = [("clear", "glass clear"), ("frost", "glass"), ("deep", "glass deep")];
+/// The three kinds: small pills, what opens, and where one reads for minutes.
+const KINDS: [(&str, &str); 3] = [("clear", "glass clear"), ("opens", "glass"), ("deep", "glass deep")];
 
-/// How much colour comes through what opens and through Settings is one value each. What has to hold does so with the amounts of
-/// now and with others that were looked at: less in a menu, and four times as much in Settings.
-pub const AMOUNTS: [(&str, &str); 2] = [("0.42", "0.3"), ("0.3", "1.35")];
+/// How much colour comes through Settings is one value. What has to hold does so with the amount of now and with four times as
+/// much, which was looked at too.
+pub const AMOUNTS: [&str; 2] = ["0.3", "1.35"];
 
-pub fn lets_through(s: &mut Screen, (frost, deep): (&str, &str)) {
+pub fn lets_through(s: &mut Screen, deep: &str) {
     let root = s.window.ui.root();
-    s.window.ui.style(root).var("--frost-colour", frost).var("--deep-colour", deep);
+    s.window.ui.style(root).var("--deep-colour", deep);
 }
 
 /// How light a grey is to the eye, from 0 to 100 (CIE L*).
@@ -130,7 +130,7 @@ fn the_light_of_a_row_is_there_at_once_and_goes_out_in_80_ms() {
         assert_eq!(lit(&s, one), 0.0);
         s.over(one);
         let whole = lit(&s, one);
-        assert!((whole - 0.09).abs() < 0.005, "in the first picture it has {whole}, by key {by_key}");
+        assert!((whole - 0.08).abs() < 0.005, "in the first picture it has {whole}, by key {by_key}");
         s.over(next);
         assert!((lit(&s, next) - whole).abs() < 0.001, "the next one is lit at once, by key {by_key}");
         s.frame();
@@ -141,8 +141,8 @@ fn the_light_of_a_row_is_there_at_once_and_goes_out_in_80_ms() {
     }
 }
 
-/// The owner of 0.0.10: "Mac shows glass but too much now", "save some of the glass. Doesn't mean get rid of it, just means
-/// improve it." So the box and what opens are frosted, and where one reads for minutes the glass is nearly solid. The three are
+/// The owner, who had seen both beside each other: "0.0.10 is good for glass on pop ups, just not settings". So what opens is as
+/// clear as the small pills, the box has a ground of its own, and where one reads for minutes the glass is nearly solid. They are
 /// the same on both systems.
 #[test]
 fn decided_everything_that_floats_is_glass() {
@@ -155,7 +155,7 @@ fn decided_everything_that_floats_is_glass() {
         s.press("button[aria-label^=\"Model\"]");
         s.run(400.0);
         let menu = glass(&s, s.one(".sheet"));
-        assert!((0.4..=0.75).contains(&menu.0) && menu.1, "{look:?}, the models: {menu:?}");
+        assert!((0.01..=0.1).contains(&menu.0) && menu.1, "{look:?}, the models: {menu:?}");
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
         s.types("/");
@@ -311,15 +311,15 @@ fn an_empty_box_does_not_look_like_a_filled_one() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// "What lies behind is a colour and never a shape": lines as those of a talk behind each kind.
+/// "What lies behind is a colour and never a shape", where one reads for minutes: lines as those of a talk behind it.
 #[test]
-fn behind_what_opens_a_line_of_words_is_no_shape() {
+fn behind_settings_a_line_of_words_is_no_shape() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
     let mut hues = vec![];
-    for (amount, (kind, class)) in AMOUNTS.into_iter().flat_map(|it| KINDS[1..].iter().map(move |kind| (it, kind))) {
+    for amount in AMOUNTS {
         lets_through(&mut s, amount);
-        let (behind, rows) = sheet_of(&mut s, class);
+        let (behind, rows) = sheet_of(&mut s, "glass deep");
         rows.iter().for_each(|it| s.window.ui.set_style(*it, "display: none"));
         // White lines of 11 on black, each 22 high.
         doc_background(
@@ -330,21 +330,20 @@ fn behind_what_opens_a_line_of_words_is_no_shape() {
         let image = s.image();
         let all: Vec<_> = (250..450).map(|y| image.pixel(450, y).0[0]).collect();
         let (low, high) = (all.iter().min().unwrap(), all.iter().max().unwrap());
-        assert!(high - low <= 2, "{kind}, {amount:?}: the lines stand from {low} to {high}");
+        assert!(high - low <= 2, "{amount}: the lines stand from {low} to {high}");
         // And a colour is one.
         doc_background(&mut s, behind, "rgb(36 84 214)");
         let [r, _, b, _] = s.image().pixel(450, 350).0;
-        let least = if *kind == "deep" { 3 } else { 12 };
-        assert!(b >= r + least, "{kind}: blue comes through as {r} and {b}");
+        assert!(b >= r + 3, "{amount}: blue comes through as {r} and {b}");
         hues.push(b - r);
         s.window.ui.remove(behind);
     }
-    // One value says how much of it: more of it has more on both kinds.
-    assert!(hues[0] > hues[2] + 5 && hues[3] > hues[1] + 5, "{hues:?}");
+    // One value says how much of it: more of it has more.
+    assert!(hues[1] > hues[0] + 5, "{hues:?}");
 }
 
 /// The quietest words of each kind over a white page: at rest, under the pointer and on the row that was chosen. And what is
-/// dark blue behind the clear one stays that.
+/// dark blue behind a clear one stays that.
 #[test]
 fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
     let mut s = Screen::new();
@@ -370,7 +369,7 @@ fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
                     wrong.push(format!("{kind}, {amount:?}, {look:?}, {state}: {ink:?} on {paper:?} has {is:.2}"));
                 }
             }
-            if kind == "clear" {
+            if kind != "deep" {
                 doc_background(&mut s, behind, "#101030");
                 let plain = s.image().pixel(450, 350).0;
                 if plain[2].saturating_sub(plain[0]) < 24 {
@@ -495,8 +494,8 @@ fn clear_glass_pictures() {
     }
 }
 
-/// Equal 32-point changes, one lighter and one darker, in the same sheet. The clear one shows both as well as each other, and
-/// through the others there is not a third as much of them.
+/// Equal 32-point changes, one lighter and one darker, in the same sheet. A pill and what opens show both as well as each other,
+/// and through Settings there is not a third as much of them.
 #[test]
 fn each_kind_shows_as_much_over_white_as_over_dark() {
     let mut s = Screen::new();
@@ -522,7 +521,7 @@ fn each_kind_shows_as_much_over_white_as_over_dark() {
         let [dark, light_line, white, dark_line] = [120, 220, 780, 680].map(|x| image.pixel(x, 350).0[0]);
         let (a, b) = (light_line.saturating_sub(dark), white.saturating_sub(dark_line));
         said.push_str(&format!("{kind}: {dark} to {light_line}, {white} to {dark_line}\n"));
-        let right = if kind == "clear" { a >= 16 && b >= 16 } else { a <= 5 && b <= 5 };
+        let right = if kind == "deep" { a <= 5 && b <= 5 } else { a >= 16 && b >= 16 };
         if !right || a.abs_diff(b) > 6 {
             wrong.push(format!("{kind}: {dark} to {light_line}, {white} to {dark_line}"));
         }
@@ -820,7 +819,7 @@ fn what_a_picture_costs_with_something_open() {
     s.until("it works", |s| s.says(".answer").len() > 2000 && !s.all(".talk-now").is_empty());
     let states = [("nothing", None), ("the model list", Some(".model")), ("Settings", Some("#settings"))];
     if let Ok(amount) = std::env::var("NOVA_AMOUNT") {
-        lets_through(&mut s, ("0.42", &amount));
+        lets_through(&mut s, &amount);
     }
     let mut took: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
     // The first turn only warms up.
