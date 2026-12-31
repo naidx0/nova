@@ -441,6 +441,38 @@ fn mailbox() -> (tempfile::TempDir, Screen) {
     (mail, s)
 }
 
+/// After two seconds without a movement the pointer meant nothing any more, and with that its line was forgotten. So when an answer
+/// got ready then, the first press was for a question that nobody had read.
+#[test]
+fn a_letter_that_becomes_a_question_under_a_pointer_that_rests_takes_no_press_at_once() {
+    use nova_model::{Down, Row};
+    for rests in [400.0, 2_600.0] {
+        let (_mail, mut s) = mailbox();
+        let it = s.window.nova.desk.came_in().iter().find(|it| it.quiet).map(|it| (*it).clone()).unwrap();
+        let row = line(&s, "Your invoice");
+        let (x, y) = s.middle(row);
+        s.over(row);
+        s.run(rests);
+        assert!(s.all(".mail-open").is_empty());
+        let ready = nova_model::Decision { draft: "Paid, thank you.".into(), quiet: false, rev: it.rev + 1, ..it };
+        let rows = vec![Row::Decision(ready)];
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows, anew: false }));
+        // As long as the pointer moves now and then it is still a letter there.
+        if rests < 2_000.0 {
+            s.run(300.0);
+            s.window.nova.act(|d| d.hold_needs(false));
+        }
+        s.until("a question", |s| s.all(".mail-row").iter().any(|it| s.window.ui.text_content(*it).contains("Paid, thank you.")));
+        s.run(50.0);
+        s.press_at(x, y, PointerButton::Primary);
+        s.run(100.0);
+        assert!(s.all(".mail-open").is_empty(), "after {rests}: that press was for the letter: {}", s.says(".centre"));
+        s.run(400.0);
+        s.press_at(x, y, PointerButton::Primary);
+        s.until("now it is meant", |s| !s.all(".mail-open").is_empty());
+    }
+}
+
 /// "Should be able to just clear all."
 #[test]
 fn clear_all_takes_what_needs_no_answer_and_undo_brings_it_back() {
