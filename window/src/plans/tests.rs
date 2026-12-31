@@ -1813,7 +1813,9 @@ fn a_step_whose_helper_waits_for_its_plan_has_no_light_and_says_until_when() {
     assert!(helper(&shop).is_some());
     assert_eq!(shop.s.all(".pl-step .held .ico").len(), 1, "the sign of a limit");
     assert!(shop.s.all(".pl-step .gleam").is_empty(), "a light says that somebody works");
-    assert!(shop.s.says(".pl-step .pl-says-now").starts_with("Plan opens at "), "{}", shop.page());
+    // Its limit is an hour and a half from now, which late in the day is tomorrow.
+    let says = shop.s.says(".pl-step .pl-says-now");
+    assert!(says.starts_with("Plan opens ") && says.contains(" at "), "{}", shop.page());
     assert!(shop.s.all(".pl-step .pl-since").is_empty(), "no second is counted while nobody works");
     assert!(shop.s.all(".talk-now .gleam").is_empty(), "nor in the line over the box");
 }
