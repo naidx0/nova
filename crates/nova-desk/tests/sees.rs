@@ -16321,10 +16321,11 @@ fn a_stop_that_waits_goes_out_with_a_fresh_line_and_its_time_runs_on() {
             w.app.link_anew(&mut w.all, 0);
             w.act();
             assert_eq!(w.app.desk.stopping(t), stops, "{what}: what it said is gone");
+            assert_eq!(w.app.notes, Vec::<String>::new(), "{what}: there is nothing to say yet");
             let sent = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if is(&it.act))).count();
             if comes {
                 w.rest();
-                assert_eq!((sent(&w), &w.app.notes), (1, &vec![]), "{what}: it went with the line before");
+                assert_eq!(sent(&w), 1, "{what}: it went with the line before");
                 // What left on a line that broke is not sent once more: nobody knows whether it did its work.
                 w.app.link_anew(&mut w.all, 0);
                 w.rest();

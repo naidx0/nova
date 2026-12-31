@@ -33,7 +33,7 @@ use nova_model::waiting::Held;
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
 /// So often a computer hears that somebody still writes in a new tab.
 const SOON: Ms = 30_000;
-/// So long a Stop waits for the line. It names no turn, so later it could end something that the person never saw.
+/// So long a Stop waits until it can leave. It names no turn, so later it could end something that the person never saw.
 const STOP_WAITS: Ms = 30_000;
 
 /// What the person wrote on lines of a change. The agent reads it below their next words.
@@ -232,7 +232,7 @@ pub(crate) fn passes(act: &Act) -> bool {
 }
 
 /// Ends what runs there when it arrives.
-fn stops(act: &Act) -> bool {
+pub(crate) fn stops(act: &Act) -> bool {
     matches!(
         act,
         Act::Stop { .. }
@@ -1031,10 +1031,29 @@ impl Desk {
         !away
     }
 
-    /// Every Stop that waits for the line to its computer, and until when.
+    /// What does not wait for the line either: it starts something, or goes on in another way, and by then that could be wrong.
+    pub(crate) fn only_now(&mut self, thing: ThingId) -> bool {
+        let here = self.reaches(thing);
+        if !here {
+            let who = if self.out_of_reach(thing) { self.away_from(thing) } else { words::COMPUTER_SILENT };
+            self.say_note(&words::no_change(who));
+        }
+        here
+    }
+
+    /// The same was pressed and has not left yet. One is enough.
+    pub(crate) fn waits_already(&self, about: Uuid, act: &Act) -> bool {
+        self.slips.get(&about).is_some_and(|slip| slip.acts.iter().any(|it| !it.said && it.act == *act))
+    }
+
+    /// Whoever works there has not heard of this Stop yet.
+    pub(crate) fn stop_waits(&self, thing: ThingId) -> bool {
+        self.waits_already(thing.0, &Act::Stop { thing })
+    }
+
+    /// Every Stop that has not left yet, and until when it may: the line is not there, or what goes before it has no answer.
     fn stops_waiting(&self) -> impl Iterator<Item = (Uuid, ActId, Ms)> {
-        let waits = self.slips.iter().filter(|(_, slip)| self.hosts[slip.h].reach != Reach::Here);
-        waits.flat_map(|(about, slip)| {
+        self.slips.iter().flat_map(|(about, slip)| {
             let mine = slip.acts.iter().filter(|it| !it.said && stops(&it.act));
             mine.map(move |it| (*about, it.id, it.at + STOP_WAITS))
         })
@@ -1044,7 +1063,7 @@ impl Desk {
         self.stops_waiting().map(|it| it.2).min()
     }
 
-    /// No line came about in time: they go nowhere, and the person hears that.
+    /// They did not leave in time: they go nowhere, and the person hears that.
     pub(crate) fn give_up_stops(&mut self) {
         let late: Vec<_> = self.stops_waiting().filter(|it| it.2 <= self.now).collect();
         let mut says = vec![];
@@ -1071,16 +1090,18 @@ impl Desk {
 
     /// "Send now": what waits for the turn goes into it, or that is stopped for it.
     pub fn send_now(&mut self, thing: ThingId, item: ItemId) {
-        if self.stops_here(thing) {
+        let act = Act::SendNow { item };
+        if self.stops_here(thing) && !self.waits_already(thing.0, &act) {
             self.sent_as_it_was(thing, item);
-            self.act(thing.0, Act::SendNow { item });
+            self.act(thing.0, act);
         }
     }
 
     /// Ends one command that runs, in the turn (`Command`) or behind it (`Helper::runs`).
     pub fn stop_call(&mut self, thing: ThingId, call: ItemId) {
-        if self.stops_here(thing) {
-            self.act(thing.0, Act::StopCall { thing, call });
+        let act = Act::StopCall { thing, call };
+        if self.stops_here(thing) && !self.waits_already(thing.0, &act) {
+            self.act(thing.0, act);
         }
     }
 
@@ -1101,7 +1122,7 @@ impl Desk {
             return;
         }
         // One press is enough. It says so at once, however long the program takes.
-        if !self.stopping(thing) {
+        if !self.stopping(thing) && !self.stop_waits(thing) {
             self.all_back(thing);
             // A command that it waits for ends without an end in the talk.
             if self.thing(thing).is_some_and(Thing::busy) {

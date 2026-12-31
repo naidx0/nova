@@ -1020,8 +1020,8 @@ impl Desk {
         if let Some(road) = self.hosts[h].road.as_ref() {
             self.outs.retain(|out| !matches!(out, Out::Say { road: to, .. } if to == road));
         }
-        let gone: Vec<_> = self.stopped.keys().copied().filter(|t| self.host_of(t.0) == Some(h)).collect();
-        gone.into_iter().for_each(|t| _ = self.stopped.remove(&t));
+        let gone = self.stopped.keys().copied().filter(|t| self.host_of(t.0) == Some(h) && !self.stop_waits(*t));
+        gone.collect::<Vec<_>>().into_iter().for_each(|t| _ = self.stopped.remove(&t));
         self.hosts[h].watching = false;
         self.server_lost(h);
         self.came_lost(h);
@@ -1046,7 +1046,8 @@ impl Desk {
         // This link was told nothing yet.
         let mut told = vec![];
         for (about, slip) in self.slips.iter_mut().filter(|(_, s)| s.h == h) {
-            slip.acts.retain(|s| !acts::passes(&s.act));
+            // A Stop that has not left yet goes out with the next one, as long as it may wait at all.
+            slip.acts.retain(|s| !acts::passes(&s.act) || !s.said && acts::stops(&s.act));
             slip.acts.iter_mut().for_each(|s| s.said = s.done);
             told.push(*about);
         }
@@ -3742,7 +3743,8 @@ impl Desk {
     /// How long it still may take to stop before the person is asked whether to end it. Nothing when that was not told, also
     /// while its computer has not heard of it.
     pub fn stops_in(&self, thing: ThingId) -> Option<Ms> {
-        let (_, at, _) = self.stopped.get(&thing).filter(|_| self.reaches(thing) && self.stopping(thing))?;
+        let heard = self.reaches(thing) && !self.stop_waits(thing);
+        let (_, at, _) = self.stopped.get(&thing).filter(|_| heard && self.stopping(thing))?;
         Some(at + SLOW - self.now)
     }
 
