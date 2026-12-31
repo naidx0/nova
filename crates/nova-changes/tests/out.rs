@@ -102,7 +102,7 @@ fn a_name_that_was_just_set_and_a_merge_that_just_began_show_at_the_next_look() 
     w.git(&["config", "user.name", "Kim"]);
     w.git(&["config", "user.email", "kim@example.com"]);
     assert_eq!(w.look(Span::Folder).commit.needs, Needs::Nothing);
-    w.git(&["branch", "other", &w.git(&["commit-tree", "-p", "HEAD", "-m", "Beside", "HEAD^{tree}"]).trim()]);
+    w.git(&["branch", "other", w.git(&["commit-tree", "-p", "HEAD", "-m", "Beside", "HEAD^{tree}"]).trim()]);
     w.git(&["merge", "-q", "--no-ff", "--no-commit", "-s", "ours", "other"]);
     let look = w.look(Span::Folder);
     assert!(look.notes.iter().any(|it| it.contains("merge")) && look.commit.no.is_some(), "{look:#?}");
