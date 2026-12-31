@@ -111,7 +111,8 @@ pub mod trace;
 #[cfg(test)]
 mod turns_tests;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::rc::Rc;
 
@@ -232,6 +233,10 @@ pub fn looks_at(nova: &mut Nova, thing: ThingId, card: (NodeId, f32), sent: bool
     nova.my::<Looks>().0 = Some(Did { thing, line: Some(card), sent, leaves: true });
 }
 
+/// Which row was on top in the talks that went out of sight, and how far down in it one was. That row the desk keeps too.
+#[derive(Default)]
+struct Places(RefCell<HashMap<ThingId, (RowId, f32)>>);
+
 /// Where the person looks. The listeners of the talk change it, too.
 #[derive(Default)]
 struct Eye {
@@ -326,6 +331,10 @@ pub struct Talk {
     first: Option<RowId>,
     /// It began with this row again, and still stands there.
     began: Option<usize>,
+    /// The same, and how far down in it one stood, until it is laid out.
+    back_to: Option<(RowId, f32)>,
+    /// The row on top and how far down in it one is, for who reads further up.
+    stands: Option<(RowId, f32)>,
     writing: Option<RowId>,
     /// From when on the end is there at once, by the clock. It is still to come: without end.
     at_once: f64,
@@ -451,6 +460,12 @@ impl Talk {
         doc.toggle_class(view, "at-once", self.at_once == f64::INFINITY);
         doc.style(view).var("--high", &format!("{}px", high / part));
         [now, high]
+    }
+
+    /// Where one stood when it went out of sight, if that row is there.
+    fn stood_at(&self, nova: &Nova) -> Option<(usize, RowId, f32)> {
+        let (id, down) = *nova.see::<Places>().0.borrow().get(&self.thing)?;
+        Some((nova.desk.row_ids(self.thing).position(|it| it.0 == id)?, id, down))
     }
 
     /// Every row that is near the eye, as it is now. One that looks the same is left alone.
@@ -874,7 +889,8 @@ impl Area for Talk {
             let gone: Vec<_> = self.joins.iter().filter(|it| had(&it.0)).map(|it| it.1).collect();
             opened::joins(doc, &gone);
         }
-        if std::mem::replace(&mut self.rows, count) == 0 || sent && line.is_none() {
+        let opens = std::mem::replace(&mut self.rows, count) == 0;
+        if opens || sent && line.is_none() {
             self.at_once = f64::INFINITY;
         }
         // Nova speaks now, or rests: what it did goes where it stood, also when new rows push its place down.
@@ -958,11 +974,16 @@ impl Area for Talk {
         // That it works, stops or has a plan above the box changes rows that say nothing new themselves.
         self.bind(doc, nova);
         rows::end(doc, self.end, nova, thing);
-        for show in news.all() {
+        // In its tab again, at another side or in a window that is wide enough again it is drawn anew, and one reads on there.
+        let again = opens.then(|| self.stood_at(nova)).flatten().map(|it| Show::On { thing, row: it.0 });
+        for show in again.iter().chain(news.all()) {
             if let Show::At { thing: it, row } | Show::On { thing: it, row } = show
                 && *it == thing
             {
                 let looked_for = matches!(show, Show::At { .. });
+                let stood = self.stood_at(nova).filter(|_| !looked_for);
+                let row = &stood.map_or(*row, |it| it.0);
+                self.back_to = stood.map(|it| (it.1, it.2));
                 self.began = Some(*row).filter(|_| !looked_for);
                 self.eye.follows.set(false);
                 // The desk knows it, for it led there. So it hears when this is at the end again.
@@ -1037,6 +1058,23 @@ impl Area for Talk {
         }
         if doc.items_pending(self.list) {
             self.bind(doc, nova);
+        }
+        // How far down in a long row that is shows only when it is there.
+        if let Some((id, down)) = self.back_to {
+            doc.rect(self.scroll);
+            let row = nova.desk.row_ids(self.thing).position(|it| it.0 == id).filter(|_| !self.eye.follows.get());
+            if row.is_none_or(|row| doc.mounted_items(self.list).contains(&row)) {
+                self.back_to = None;
+            }
+            if let Some(row) = row {
+                let y = doc.item_top(self.list, row) + down * nova.larger();
+                self.eye.y.set(y.clamp(0.0, doc.max_scroll(self.scroll).y));
+                doc.set_scroll(self.scroll, 0.0, self.eye.y.get());
+                doc.rect(self.scroll);
+                if doc.items_pending(self.list) {
+                    self.bind(doc, nova);
+                }
+            }
         }
         // What was marked from one end of a long talk to the other is copied whole.
         for i in doc.missing_item_texts(self.list) {
@@ -1170,6 +1208,17 @@ impl Area for Talk {
             // Else its end is still that of the picture before, and the way there too long.
             doc.rect(self.scroll);
         }
+        // Who is led to a row at the end, or in a talk that is seen whole, is at the end, though nothing moved for it.
+        let stays = doc.scroll_target(self.scroll).is_none() && !doc.items_pending(self.list);
+        let left = doc.max_scroll(self.scroll).y - self.eye.room.get() - doc.node(self.scroll).scroll.y;
+        if !self.eye.follows.get() && self.back_to.is_none() && stays && left < 2.0 {
+            self.eye.follows.set(true);
+        }
+        // A press on "To the end" goes there without an event, and the desk would lead one back to where one read before.
+        let (thing, follows) = (self.thing, self.eye.follows.get());
+        if self.eye.told.replace(Some(follows)) != Some(follows) {
+            soon(doc, move |n| n.act(|d| d.reads_above(thing, !follows)));
+        }
         let end = doc.max_scroll(self.scroll).y - covers * room;
         let open = |doc: &Document, line| {
             // Of a row with several buttons the row itself is held.
@@ -1228,10 +1277,12 @@ impl Area for Talk {
         doc.toggle_class(self.at, "before-the-end", up && end - y > part);
         // What it did is put away where nobody sees it: over the first row in sight.
         let (thing, first) = (self.thing, doc.visible_items(self.list).start);
+        self.stands = None;
         if !self.eye.follows.get() {
             // The row over the one that it began with shows its edge there, and nobody went up to it.
             self.began = self.began.filter(|row| (first..=first + 1).contains(row));
-            nova.desk.on_top(thing, self.began.unwrap_or(first));
+            let row = self.began.unwrap_or(first);
+            self.stands = nova.desk.on_top(thing, row).map(|id| (id, (y - doc.item_top(self.list, row)) / part));
         }
         if let Some(from) = nova.desk.stands_from(thing, first) {
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
@@ -1273,6 +1324,14 @@ impl Area for Talk {
             doc.wake_at(doc.now);
         } else {
             self.eye.clear_box.set(false);
+        }
+    }
+
+    fn leaves(&mut self, _: &mut Document, nova: &Nova) {
+        let mut all = nova.see::<Places>().0.borrow_mut();
+        match self.back_to.or(self.stands) {
+            Some(it) => _ = all.insert(self.thing, it),
+            None => _ = all.remove(&self.thing),
         }
     }
 }

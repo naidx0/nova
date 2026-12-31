@@ -1,6 +1,6 @@
 //! The line about what went by itself, and that nothing moves while somebody has their hands on something.
 
-use nova_desk::{Command, Ground, HERE, Strip, View};
+use nova_desk::{Command, Ground, HERE, Hold, Onto, Side, Strip, View};
 use nova_model::{Down, Kind, Profile, Row, ThingId, Tidy};
 use stencil_ui::{Key, Modifiers, PointerButton};
 
@@ -321,6 +321,119 @@ fn a_talk_that_was_closed_opens_again_where_one_read() {
     }
     // The end is not in sight, and one press goes there.
     assert!(!s.all(".talk.before-the-end").is_empty());
+}
+
+/// The first line of the talk in this pane that one sees, and how far down it stands.
+fn first_line(s: &mut Screen, pane: usize) -> (String, f32) {
+    let scroll = s.all(".talk-scroll")[pane];
+    let top = s.rect(scroll)[1];
+    let all = s.window.ui.query_all_in(scroll, ".answer p").unwrap();
+    let mut all: Vec<_> = all.into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it)[1] - top)).collect();
+    all.retain(|it| it.1 >= 0.0);
+    all.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
+}
+
+/// Decided 81: one stands where one stood. Who looks into another tab and comes back reads on at the same line, also in the middle
+/// of one long answer, and in both of two that stand side by side. It stood at its end.
+#[test]
+fn a_talk_that_one_comes_back_to_from_another_tab_stands_at_the_same_line() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 1.0);
+    let mut talks = vec![];
+    for name in ["Plums", "Pears"] {
+        s.press("#new-tab");
+        let lines: String = (0..90).map(|n| format!("{name}, line {n}.\\n\\n")).collect();
+        s.say(&format!("say {lines}"));
+        s.until("its answer", |s| {
+            s.says(".answer").contains(&format!("{name}, line 89")) && s.window.nova.desk.running().is_empty()
+        });
+        s.run(600.0);
+        talks.push(s.window.nova.desk.front().thing().unwrap());
+    }
+    s.wheel(".talk-scroll", -1_300.0);
+    s.run(600.0);
+    let was = first_line(&mut s, 0);
+    assert!(was.0.starts_with("Pears, line") && !s.all(".talk.before-the-end").is_empty(), "{was:?}");
+    let leaves_and_comes = |s: &mut Screen| {
+        s.press("#new-tab");
+        s.run(400.0);
+        assert!(s.all(".answer").is_empty());
+        s.window.nova.act(|d| d.go(View::Thing(talks[1])));
+        // Nobody sees it on its way there.
+        s.frame();
+    };
+    for _ in 0..3 {
+        leaves_and_comes(&mut s);
+        let now = first_line(&mut s, 0);
+        assert!(now.0 == was.0 && (now.1 - was.1).abs() < 1.0, "{now:?}, and it was {was:?}");
+        s.run(600.0);
+        let now = first_line(&mut s, 0);
+        assert!(now.0 == was.0 && (now.1 - was.1).abs() < 1.0, "it stays there: {now:?}, and it was {was:?}");
+    }
+    let pane = s.window.nova.desk.tab().unwrap().pane_of(View::Thing(talks[1])).unwrap();
+    s.window.nova.act(|d| d.put_down(Hold::Thing(talks[0]), Onto::Pane(pane, Side::Left)));
+    s.until("both", |s| s.all(".talk-scroll").len() == 2);
+    s.run(600.0);
+    for talk in &talks {
+        s.window.nova.act(|d| d.go(View::Thing(*talk)));
+        s.run(100.0);
+        s.wheel(".pane.on .talk-scroll", -700.0);
+        s.run(600.0);
+    }
+    assert_eq!(s.all(".talk.before-the-end").len(), 2);
+    let was = [0, 1].map(|pane| first_line(&mut s, pane));
+    leaves_and_comes(&mut s);
+    s.run(600.0);
+    let now = [0, 1].map(|pane| first_line(&mut s, pane));
+    let same = |(a, b): (&(String, f32), &(String, f32))| a.0 == b.0 && (a.1 - b.1).abs() < 1.0;
+    assert!(was.iter().zip(&now).all(same), "{now:?}, and it was {was:?}");
+    // And when one of them goes to the other side, where it is drawn anew.
+    let pane = s.window.nova.desk.tab().unwrap().pane_of(View::Thing(talks[1])).unwrap();
+    s.window.nova.act(|d| d.put_down(Hold::Thing(talks[0]), Onto::Pane(pane, Side::Right)));
+    s.run(900.0);
+    let now = [1, 0].map(|pane| first_line(&mut s, pane));
+    assert!(was.iter().zip(&now).all(same), "at the other side: {now:?}, and it was {was:?}");
+    // Who went to the end is there again.
+    s.window.nova.act(|d| d.go(View::Thing(talks[1])));
+    s.run(300.0);
+    s.press(".pane.on .to-end");
+    s.run(900.0);
+    leaves_and_comes(&mut s);
+    s.run(600.0);
+    assert!(s.all(".pane.on .talk.before-the-end").is_empty());
+}
+
+/// Who is led to a row of a short talk, by Find or a link, sees all of it. There is nothing to scroll, so one is at its end, and
+/// what comes next is followed. The talk stood still, and the new words came in out of sight.
+#[test]
+fn a_short_talk_that_one_was_led_to_is_followed() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 1.0);
+    s.say("say Plums are in.");
+    s.until("its answer", |s| s.says(".answer").contains("Plums are in.") && s.window.nova.desk.running().is_empty());
+    s.run(600.0);
+    let talk = s.window.nova.desk.front().thing().unwrap();
+    let said = s.window.nova.desk.row_ids(talk).next().unwrap().0.item;
+    s.window.nova.act(|d| d.go_to(talk, Some(said)));
+    s.run(900.0);
+    let rev = s.window.nova.desk.thing(talk).unwrap().rev + 1;
+    let n = s.window.nova.desk.below(talk, said).map(|it| it.n).max().unwrap() + 1;
+    let item = nova_model::Item {
+        id: nova_model::ItemId::new(),
+        thing: talk,
+        n,
+        rev,
+        at: crate::nova::now(),
+        run: None,
+        stands: None,
+        body: nova_model::Body::Words { text: "Another line.\n\n".repeat(80), done: true },
+    };
+    let down = nova_model::Down::Items { thing: talk, rev, items: vec![item], older: None, anew: false };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    s.run(1_500.0);
+    let scroll = s.one(".talk-scroll");
+    let (y, most) = (s.window.ui.node(scroll).scroll.y, s.window.ui.max_scroll(scroll).y);
+    assert!(most > 500.0 && most - y < 2.0, "it stands at {y} of {most}");
 }
 
 /// `cargo nextest run --run-ignored all -E 'test(what_twenty_sessions_hold)' --no-capture`: what is alive in the heap of this

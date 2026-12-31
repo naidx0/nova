@@ -372,10 +372,19 @@ fn a_talk_that_was_closed_opens_where_the_person_read_also_after_a_restart() {
     let at = back(&w);
     assert_eq!(at.len(), 1);
     assert_eq!(w.rows(talk)[at[0].1], Is::Words { text: "Line 330", live: false });
-    // As long as its tab is open whoever draws it knows the place.
+    // The same from another tab: out of sight nobody draws it, so nobody but the desk knows the place (decided 81).
+    for _ in 0..2 {
+        w.app.shows.clear();
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        w.app.desk.go(View::Thing(talk));
+        w.rest();
+        let at = back(&w);
+        assert_eq!((at.len(), at[0].0), (1, talk));
+        assert_eq!(w.rows(talk)[at[0].1], Is::Words { text: "Line 330", live: false });
+    }
+    // Where it stands in front there is nowhere to go.
     w.app.shows.clear();
-    w.app.desk.go(View::Thing(other));
-    w.rest();
     w.app.desk.go(View::Thing(talk));
     w.rest();
     assert_eq!(back(&w), []);
@@ -387,6 +396,58 @@ fn a_talk_that_was_closed_opens_where_the_person_read_also_after_a_restart() {
     w.app.desk.go(View::Thing(talk));
     w.rest();
     assert_eq!(back(&w), []);
+}
+
+/// A long talk that nobody looks at lets go of its beginning after a minute. The place where one read comes back all the same.
+#[test]
+fn a_long_talk_that_let_go_of_its_beginning_is_there_again_where_one_read() {
+    let mut w = World::new(1);
+    let [other, talk] = ["Other", "Long"].map(|name| w.thread(0, name));
+    for turn in 0..120 {
+        let says = Body::Words { text: format!("Line {turn}"), done: true };
+        for body in [says, Body::Ended(Ended::default())] {
+            w.all[0].add(talk, body);
+        }
+    }
+    w.rest();
+    w.app.desk.go(View::Thing(talk));
+    w.rest();
+    reads(&mut w, talk, 30);
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    later(&mut w, MINUTE + 30 * SECOND);
+    assert!(!w.rows(talk).contains(&Is::Words { text: "Line 30", live: false }), "it let go of it");
+    w.app.shows.clear();
+    w.app.desk.go(View::Thing(talk));
+    w.rest();
+    let at = back(&w);
+    assert_eq!(at.len(), 1);
+    assert_eq!(w.rows(talk)[at[0].1], Is::Words { text: "Line 30", live: false });
+}
+
+/// Of two that stand side by side each is where one read it, also the one that the keys are not at.
+#[test]
+fn two_side_by_side_are_both_where_one_read_them() {
+    let mut w = World::new(1);
+    let other = w.thread(0, "Other");
+    let (one, _) = w.long_talk(300);
+    reads(&mut w, one, 230);
+    let (two, _) = w.long_talk(300);
+    reads(&mut w, two, 260);
+    let pane = w.app.desk.tab().unwrap().pane_of(View::Thing(two)).unwrap();
+    w.app.desk.put_down(Hold::Thing(one), Onto::Pane(pane, Side::Left));
+    w.rest();
+    assert_eq!(w.app.desk.tab().unwrap().views().len(), 2);
+    w.app.shows.clear();
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.desk.go(View::Thing(two));
+    w.rest();
+    let at = back(&w);
+    let read = |of: ThingId, line: &str| {
+        at.iter().any(|(thing, row)| *thing == of && w.rows(of)[*row] == Is::Words { text: line, live: false })
+    };
+    assert!(at.len() == 2 && read(one, "Line 230") && read(two, "Line 260"), "{at:?}");
 }
 
 /// The last words of a talk can be taken back, and then nobody looks for them in all of it.

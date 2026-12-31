@@ -238,7 +238,7 @@ pub enum Show {
         thing: ThingId,
         row: usize,
     },
-    /// The person read here when they left the talk: it begins with this row.
+    /// The person read here when they left the talk: it begins with this row again.
     On {
         thing: ThingId,
         row: usize,
@@ -698,9 +698,9 @@ pub struct Desk {
     /// What Find looks for, and what it has.
     finds: String,
     hits: Vec<find::Place>,
-    /// The item of a thread that the person wants to see, and how many are asked for next on the way there.
-    seek: Option<(ThingId, find::Seek, u32)>,
-    /// The talks that stand in a tab and were seen there: whoever draws them knows where one reads.
+    /// The item of a thread that the person wants to see, and where they read in those that came into sight.
+    seek: Vec<find::Sought>,
+    /// The talks in sight: whoever draws them knows where one reads.
     seen_since: HashSet<ThingId>,
     /// Threads whose turn the person stopped, the last end there was then, when, and whether the host heard Stop.
     stopped: HashMap<ThingId, (Option<ItemId>, Ms, bool)>,
@@ -3188,12 +3188,12 @@ impl Desk {
         self.chat(thing)?.newest().find(is).map(|it| it.at)
     }
 
-    /// From where on the steps of this talk stand when somebody reads it from this row on, if that is another place than now.
     /// Who reads further up has this row on top. It is remembered when they leave the talk.
-    pub fn on_top(&self, thing: ThingId, row: usize) {
-        self.chat(thing).into_iter().for_each(|chat| chat.on_top(row));
+    pub fn on_top(&self, thing: ThingId, row: usize) -> Option<RowId> {
+        self.chat(thing)?.on_top(row)
     }
 
+    /// From where on the steps of this talk stand when somebody reads it from this row on, if that is another place than now.
     pub fn stands_from(&self, thing: ThingId, row: usize) -> Option<u64> {
         self.chat(thing)?.stands_from(row)
     }

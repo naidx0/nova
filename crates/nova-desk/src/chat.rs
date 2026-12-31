@@ -706,8 +706,8 @@ impl Chat {
         self.items.len() > keeps
     }
 
-    /// Nobody has looked at it for a while, so what is far above its end goes, and only the last `keeps` items stay. Who comes
-    /// back reads it from its end, and the rest comes when they go up to it, as in any talk.
+    /// Nobody has looked at it for a while, so what is far above its end goes, and only the last `keeps` items stay. The rest
+    /// comes when somebody goes up to it, as in any talk, and at once for who read there when they left it.
     ///
     /// It goes up to the end of a turn, for what is said of a turn is counted from all of it. And nothing goes from where on
     /// something waits or goes on, also a helper that `works` or a message that has begun no work yet, or that the list and the
@@ -953,8 +953,10 @@ impl Chat {
         more
     }
 
-    pub fn on_top(&self, row: usize) {
-        self.top.set(self.slots.get(row).map(|it| (it.id.item, it.n)));
+    pub fn on_top(&self, row: usize) -> Option<RowId> {
+        let row = self.slots.get(row);
+        self.top.set(row.map(|it| (it.id.item, it.n)));
+        row.map(|it| it.id)
     }
 
     /// Where the person reads when that is further up. Nothing: at the end. `Some(None)`: nobody has said it yet.
