@@ -67,7 +67,7 @@ impl Makers {
         std::fs::write(at.join("signs"), signs).unwrap();
         // The line that brings the program of GitHub signs in to it, too.
         std::fs::write(at.join("gh.new"), json!({"does": "well", "data": {}}).to_string()).unwrap();
-        let github = "if [ \"$1\" = github ]; then mv gh.new ../gh.json; exit; fi; ";
+        let github = "if [ \"$1\" = github ]; then [ ! -e gh.asks ] || { printf 'Open github.com now?'; read it; touch gh.heard; }; mv gh.new ../gh.json; exit; fi; ";
         let brings = format!("cd '{}'; touch \"$1.came\"; {github}cp \"$1.out\" \"$1.is\"; {joins}\n", at.display());
         std::fs::write(at.join("brings"), brings).unwrap();
         nova_desk::known::pretend(&format!("sh '{}' {{agent}}", file("brings")));
@@ -433,6 +433,108 @@ fn one_that_asks_in_its_terminal_stays_behind_for_who_went_somewhere_else() {
     b.until("its terminal", |s| !s.all(".term").is_empty());
     makers.yes("devin");
     waits(&mut b, "the end", |s| s.all(ROUND).is_empty() && terminals(s) == 0);
+    a.run(16.0);
+}
+
+/// The page of a service comes when the service has answered, which is a while after it began. Who writes again by then goes on
+/// writing, and when it comes no key goes to it before one pressed there.
+#[test]
+fn the_page_of_a_service_waits_while_somebody_writes_and_does_not_take_the_keyboard() {
+    let site = Orchard::open();
+    let (mut a, mut b, makers) = two(&[], &[("codex", "Codex", Is::Out)], Some(&site));
+    crate::pages::allow::pretends(&mut b.window.nova);
+    let id = b.window.nova.desk.servers()[0].id;
+    let page = nova_desk::View::Allow(id);
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("codex.began"));
+    b.press("#settings-close");
+    b.press("#whole-close");
+    b.window.nova.focus_box();
+    b.run(400.0);
+    let talk = b.window.nova.here().unwrap();
+    site.holds(true);
+    makers.yes("codex");
+    waits(&mut b, "the service", |s| s.says(ROUND).contains("Sign in to") && !s.says(ROUND).contains("Codex"));
+    assert_ne!(b.window.nova.desk.front(), page, "it has not answered yet");
+    for n in 0..20 {
+        b.types("word ");
+        site.holds(n == 0);
+        b.run(200.0);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_ne!(b.window.nova.desk.front(), page, "somebody writes");
+    }
+    assert_eq!(b.window.nova.desk.paper(talk).text, "word ".repeat(20));
+    waits(&mut b, "its page", |s| s.window.nova.desk.front() == page);
+    b.run(400.0);
+    assert!(!crate::pages::allow::has_keys(&b.window.nova), "an Enter would be for that page");
+    b.press(".page-lies");
+    b.run(100.0);
+    assert!(crate::pages::allow::has_keys(&b.window.nova), "one press and one types in it");
+    a.run(16.0);
+}
+
+/// A program that asks in its terminal asks there with Enter for yes. The person pressed for the first one only.
+#[test]
+fn a_terminal_that_comes_by_itself_does_not_take_the_keyboard() {
+    let here = [("codex", "Codex", Is::Out), ("devin", "Devin", Is::Out)];
+    let (mut a, mut b, makers) = two(&[], &here, None);
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("codex.began"));
+    makers.yes("codex");
+    waits(&mut b, "the second one", |s| makers.has("devin.began") && !s.all(".term").is_empty());
+    b.run(600.0);
+    let typed = |s: &Screen| s.window.ui.focused().is_some_and(|it| s.window.ui.closest(it, ".term").is_some());
+    assert!(!typed(&b), "an Enter would be a yes in there");
+    b.press(".term");
+    b.run(100.0);
+    assert!(typed(&b), "one press and one types in it");
+    makers.yes("devin");
+    waits(&mut b, "the end", |s| s.all(ROUND).is_empty());
+    a.run(16.0);
+}
+
+/// GitHub asks before it opens the browser. Its terminal comes to the front for that, and nobody gives it by accident.
+#[test]
+fn the_terminal_of_github_comes_by_itself_without_the_keyboard() {
+    let (mut a, mut b, makers) = two(&[("github", "GitHub")], &[("grok", "Grok Build", Is::Out)], None);
+    b.until("GitHub of the Desk", |s| s.says("#whole").contains("2 need a sign-in"));
+    std::fs::write(makers.at.join("gh.asks"), "").unwrap();
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("grok.began"));
+    makers.yes("grok");
+    waits(&mut b, "its terminal", |s| s.window.nova.desk.over() == nova_desk::Over::Nothing);
+    b.run(600.0);
+    b.key(Key::Enter, Modifiers::default());
+    b.run(600.0);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(!makers.has("gh.heard"), "that Enter was meant for something else");
+    b.press(".term");
+    b.key(Key::Enter, Modifiers::default());
+    waits(&mut b, "the end", |s| makers.has("gh.heard") && s.all(ROUND).is_empty());
+    a.run(16.0);
+}
+
+/// A web page keeps its letters to itself. While one has the keyboard it counts when this computer was last touched, and in a
+/// test that is always now.
+#[test]
+fn it_waits_too_while_somebody_writes_in_a_web_page() {
+    let here = [("codex", "Codex", Is::Out), ("devin", "Devin", Is::Out)];
+    let (mut a, mut b, makers) = two(&[], &here, None);
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("codex.began"));
+    b.press("#settings-close");
+    b.press("#whole-close");
+    b.window.nova.act(|d| d.page_has_keyboard(true));
+    makers.yes("codex");
+    waits(&mut b, "it is done", |s| s.says(ROUND).contains("Codex works here now"));
+    for _ in 0..10 {
+        b.run(1_000.0);
+        assert!(!makers.has("devin.began"), "they write in that page");
+    }
+    b.window.nova.act(|d| d.page_has_keyboard(false));
+    waits(&mut b, "the second one", |_| makers.has("devin.began"));
+    makers.yes("devin");
+    waits(&mut b, "the end", |s| s.all(ROUND).is_empty());
     a.run(16.0);
 }
 

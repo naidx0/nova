@@ -214,7 +214,7 @@ fn github_goes_on(nova: &mut Nova) {
     let over = terminal::rests(nova, id).then(|| it.over.unwrap_or(clock));
     let asks = terminal::asks(nova, id).then(|| it.asks.unwrap_or(clock));
     let needs = is == Some(Is::SignedOut) || asks.is_some_and(|at| clock >= at + ASKS);
-    let shows = needs && !it.shown && over.is_none() && clock >= nova.typed + round::WRITES;
+    let shows = needs && !it.shown && over.is_none() && clock >= round::rests_at(nova);
     let closed = nova.desk.thing(id).is_some_and(|it| it.settled);
     let said = terminal::said(nova, id);
     // It was looked at again since, and it is as it was.
@@ -238,6 +238,9 @@ fn github_goes_on(nova: &mut Nova) {
     }
     if shows {
         shows_github(nova);
+        if round::github_itself(nova) {
+            nova.no_keys();
+        }
     }
 }
 

@@ -10,8 +10,8 @@ use nova_desk::connected::{Does, Row, Signs, here};
 use nova_desk::first::did_not_sign_in;
 use nova_desk::works::{self, Lack, Want};
 use nova_desk::{Over, Strip, View, known};
-use nova_model::ThingId;
 use nova_model::health::Part;
+use nova_model::{ServerId, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::{AGAIN, Minute, Runs, back, change, looks};
@@ -19,7 +19,7 @@ use crate::control::{self, connect};
 use crate::nova::Nova;
 use crate::press::press;
 use crate::start::Icon;
-use crate::{signs, terminal};
+use crate::{alerts, signs, terminal};
 
 /// So long one sees that it is done, in seconds, before the next one lies over that.
 const SEEN: f64 = 1.6;
@@ -40,6 +40,8 @@ struct One {
     seen: Option<(Over, View)>,
     /// One of all.
     all: bool,
+    /// It began at the end of the one before it, and nobody pressed for it.
+    itself: bool,
 }
 
 #[derive(Default)]
@@ -80,6 +82,24 @@ pub fn runs(nova: &Nova) -> bool {
 /// All of them are being signed in to.
 pub fn of_all(nova: &Nova) -> bool {
     nova.see::<Round>().of_all()
+}
+
+/// Nobody pressed for the sign-in to this service.
+pub fn began_itself(nova: &Nova, id: ServerId) -> bool {
+    let is = |want: &Want| matches!(want, Want::Server(_)) && connect::is_ours(&nova.desk, want, id);
+    nova.see::<Round>().ones.iter().any(|it| it.itself && is(&it.want))
+}
+
+/// The same of GitHub.
+pub(super) fn github_itself(nova: &Nova) -> bool {
+    nova.see::<Round>().ones.iter().any(|it| it.itself && it.want == Want::GitHub)
+}
+
+/// From when on something may come up by itself. What is typed in a web page no window hears, so while one has the keyboard it
+/// counts when anybody last touched this computer.
+pub fn rests_at(nova: &Nova) -> f64 {
+    let touched = nova.desk.is_in_page().then(|| nova.clock - alerts::idle() as f64 / 1000.0);
+    touched.map_or(nova.typed, |at| at.max(nova.typed)) + WRITES
 }
 
 /// The press in the row of an agent. False: it is none of these, and goes the way it always did.
@@ -160,11 +180,13 @@ pub(super) fn behind(nova: &mut Nova, command: String, name: &str) -> ThingId {
 
 fn begins(nova: &mut Nova, it: &Lack, by: By) {
     let all = by != By::Row;
-    let one = One { want: it.want.clone(), title: it.title.clone(), terminal: None, over: None, seen: None, all };
+    let itself = by == By::Itself;
+    let one =
+        One { want: it.want.clone(), title: it.title.clone(), terminal: None, over: None, seen: None, all, itself };
     let (Want::Agent(name), Does::Run(command)) = (&it.want, &it.does) else {
         nova.my::<Round>().ones.push(one);
         let does = |nova: &mut Nova| control::connected::act(nova, it.row, &it.does);
-        return if by == By::Itself { nova.asks_by_itself(does) } else { does(nova) };
+        return if itself { nova.asks_by_itself(does) } else { does(nova) };
     };
     // It changes its account at this moment, which is a sign-in too.
     if change::goes_already(nova, command, None) {
@@ -189,8 +211,11 @@ fn begins(nova: &mut Nova, it: &Lack, by: By) {
     nova.my::<Round>().ones.push(One { terminal: Some(terminal), ..one });
     control::signs(nova, name, Some(if it.comes { Signs::Comes } else { Signs::Browser }));
     // Its program asks in there. Who went somewhere else meanwhile stays there, and the line leads to it.
-    if known::signs_in_itself(name) && !(by == By::Itself && is_alone(nova)) {
+    if known::signs_in_itself(name) && !(itself && is_alone(nova)) {
         shows(nova, name);
+        if itself {
+            nova.no_keys();
+        }
     }
 }
 
@@ -361,7 +386,7 @@ pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
     // Until then only what happens can change it, and that brings a picture of its own.
     let judged = |it: &One| Some(it.over? + long(&it.want)).filter(|at| *at > nova.clock);
     let again = nova.see::<Round>().ones.iter().filter_map(judged).reduce(f64::min);
-    match nova.see::<Round>().done.as_ref().map(|it| it.1.max(nova.typed + WRITES)) {
+    match nova.see::<Round>().done.as_ref().map(|it| it.1.max(rests_at(nova))) {
         Some(until) if nova.clock >= until => {
             next(nova, By::Itself);
             Some(nova.clock)

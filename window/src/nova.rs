@@ -390,6 +390,11 @@ impl Nova {
         });
     }
 
+    /// What came by itself is in front now. It gets the keyboard with a press there and not before, for Enter is a yes in there.
+    pub fn no_keys(&mut self) {
+        self.later(|doc, _| doc.blur());
+    }
+
     /// The same, and what is typed next goes into the box in front.
     pub fn act_then_type<T>(&mut self, does: impl FnOnce(&mut Desk) -> T) {
         self.act(does);
