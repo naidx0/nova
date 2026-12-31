@@ -2717,16 +2717,29 @@ fn what_proves_work_on_code() {
 #[test]
 #[ignore = "pictures to look at"]
 fn the_plan_at_the_right_side_of_its_talk() {
-    let asked = "Round in one place then, and print the receipts of last week anew.";
-    let play = "say I change it in one place, and the till and the receipt both ask it. Then I print last week.\n\
-        plan +Read how the till rounds, +Read how the receipt adds, Round in one place, Run the tests, Print last week anew\n\
+    let asked = "The total on the receipt is one cent less than at the till. Find out why, and make it right.";
+    let play = "called Receipt one cent off\n\
+        say The receipt rounds every line and adds then. The till adds first and rounds once. I change it in one place, and both ask it.\n\
+        plan +Read how the till rounds, +Read how the receipt adds, Round in one place, Run the tests, Print the receipts of last week anew\n\
         read src/till.ts, src/receipt.ts\nran npm test => 46 passed\nedit src/till.ts one\\ntwo\nrun npm run build\nhold";
     let makes = || {
         let plays = json!({ asked: play });
         let mut s = starts(|data| std::fs::write(data.join("plays.json"), plays.to_string()).unwrap());
-        let of = talks(&mut s);
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
         s.say(asked);
+        let of = s.window.nova.here().unwrap();
         s.until("its list", |s| !s.all(&format!("#doing-{of}")).is_empty() && s.says(".pane").contains("build"));
+        let (space, now) = (s.window.nova.desk.thing(of).unwrap().workspace, crate::nova::now());
+        let more = [
+            ("Opening hours for the spring", "The page has the new hours", 25),
+            ("Labels for the honey jars", "Twelve labels, ready to print", 130),
+            ("Order form on the phone", "The button is large enough now", 1500),
+        ];
+        let rows = more.map(|(name, line, ago)| {
+            let it = Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, name.into(), now - ago * MINUTE);
+            Row::Thing(Thing { rev: 5000, mark: Mark::Seen, line: line.into(), ..it })
+        });
+        s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 5000, rows: rows.to_vec(), anew: false }));
         s
     };
     each_of(&["night", "black"], "125-plan", makes, |it| {
