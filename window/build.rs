@@ -74,6 +74,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("split", "carbon/split-screen"),
     ("split-below", "own/split-below"),
     ("undo", "carbon/undo"),
+    ("sweep", "carbon/clean"),
     ("replied", "own/replied"),
     ("redo", "carbon/redo"),
     ("paste", "carbon/document-import"),

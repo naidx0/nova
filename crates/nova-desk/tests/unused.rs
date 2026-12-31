@@ -933,7 +933,7 @@ fn what_closed_by_itself_says_so_for_as_long_as_it_is_closed() {
     w.app.close_and_open(&mut w.all);
     w.rest();
     assert_eq!((line(&w), went(&w)), (None, both));
-    let id = w.app.desk.closed_tabs()[1].id;
+    let id = w.app.desk.closed_tabs()[1].id.unwrap();
     w.app.desk.open_closed(id);
     w.rest();
     assert_eq!((open(&w, &all), went(&w)), (vec![true, false], vec![("News".into(), true), ("Shop".into(), false)]));
