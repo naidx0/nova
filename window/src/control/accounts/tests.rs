@@ -267,7 +267,7 @@ fn what_waits_at_a_limit_goes_at_once_with_the_account_that_is_chosen_there() {
     }
 }
 
-/// It can stand there for hours, and nobody works. So its talk has the sign of the list, and the window draws nothing.
+/// It can stand there for hours, and nobody works. So its row, its tab and its talk have the sign of a limit, and the window rests.
 #[test]
 fn at_its_limit_nothing_moves() {
     let mut s = several();
@@ -280,13 +280,11 @@ fn at_its_limit_nothing_moves() {
     s.still("at-its-limit");
     assert!(!crate::signs::at_work(&s.window.ui), "a sign says that somebody works");
     assert_eq!(s.all(".pane.on .talk-does .held .ico").len(), 1, "the sign that it has in the list");
-    // Nova's face looks about for half a minute.
+    assert!(s.says(".session .end").starts_with("Until "), "{}", s.says(".session"));
+    // Nova's face looks about for half a minute. Then only the line where one types goes on and off, twice a second.
     crate::tests::asked(&mut s, 35_000.0);
-    let moves = (0..250).filter(|_| {
-        s.frame();
-        s.window.ui.animating()
-    });
-    assert_eq!(moves.count(), 0, "of 250 pictures");
+    let count = crate::tests::asked(&mut s, 10_000.0);
+    assert!(count <= 22, "{count} pictures in ten seconds, and nobody works");
     assert!(!s.window.rate.at_work());
 }
 
