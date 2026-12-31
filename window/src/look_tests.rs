@@ -532,36 +532,45 @@ fn filling_in_a_password() {
     });
 }
 
+const JARS: &str = "How many jars are left in the stock list?";
+const ORDERS: &str = "Put this month's orders into the stock list.";
+
+/// A session about the shop, and two windows of one program beside Nova.
 fn two_windows() -> Screen {
-    let mut s = Screen::new();
-    s.say("say Hello");
-    s.until("an answer", |s| s.says(".answer").contains("Hello"));
+    let hello = "Is the order form ready for the spring?";
+    let borrow = |window| format!("call borrow {}", json!({"window": window, "why": "The numbers are only there."}));
+    let does = [
+        (hello, "say It is. All nine fields work on a phone, too.".to_owned()),
+        (JARS, borrow("Stock list") + "\nsay There are 412 jars left."),
+        (ORDERS, borrow("Order form") + "\nwait"),
+    ];
+    let does: serde_json::Map<_, _> = does.into_iter().map(|(said, does)| (said.into(), json!(does))).collect();
+    let mut s = Screen::with(|data| std::fs::write(data.join("plays.json"), Value::Object(does).to_string()).unwrap());
+    s.say(hello);
+    s.until("an answer", |s| s.says(".answer").contains("nine fields"));
     s.until("it rests", |s| s.window.nova.desk.running().is_empty());
     lies_open(&mut s, vec![window(1, "Order form", None), window(3, "Stock list", None)]);
     s
 }
 
-/// 32: an agent needs two windows of one program.
+/// 35: an agent needs two windows of one program.
 #[test]
 #[ignore = "pictures to look at"]
 fn two_windows_of_one_program() {
-    each("32-program", two_windows, |it| {
-        let borrows = |it: &mut Look, window: &str| {
-            it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
-            it.s.run(1100.0);
-            it.s.say(&format!("tool borrow {{\"window\":\"{window}\",\"why\":\"The numbers are only there.\"}}"));
-        };
-        borrows(it, "Stock list");
+    each("35-program", two_windows, |it| {
+        it.s.say(JARS);
         it.s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
         it.shot("1-question");
         // The version before has no word for the whole program.
         let whole = it.s.says(".question .pill").contains("session");
         assert!(it.press(&[if whole { ".question .pill:nth-child(2)" } else { ".question .pill" }]));
-        it.s.until("it has it", |s| s.log().contains("lends it to you"));
+        it.s.until("it has it", |s| s.text().contains("412 jars left"));
+        it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
         it.shot("2-lent");
-        borrows(it, "Order form");
+        it.s.run(1100.0);
+        it.s.say(ORDERS);
         it.s.until("it has it or asks", |s| {
-            !s.all(".question .pill").is_empty() || s.log().contains("whole program, so you have it")
+            !s.all(".question .pill").is_empty() || s.text().contains("Took \"Order form\" of Shop")
         });
         it.shot("3-another");
     });
