@@ -21,8 +21,10 @@ fn lock(folder: &Path, name: &str) -> File {
     lock.expect("the lock")
 }
 
-fn real(path: &Path) -> String {
-    fs::canonicalize(path).unwrap_or_default().to_string_lossy().into_owned()
+/// The version that this program is, by the folder in which it lies.
+fn which(program: &Path) -> String {
+    let below = program.iter().skip_while(|it| *it != "versions").nth(1);
+    below.unwrap_or(program.as_os_str()).to_string_lossy().into_owned()
 }
 
 fn log(folder: &Path, words: &str) {
@@ -56,7 +58,7 @@ impl Engine for Little {
         Command::new(program).arg("host").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
     }
     fn answers(&self, program: &Path) -> bool {
-        self.runs() && fs::read_to_string(self.0.join("engine")).is_ok_and(|it| it == real(program))
+        self.runs() && fs::read_to_string(self.0.join("engine")).is_ok_and(|it| it == which(program))
     }
 }
 
@@ -80,7 +82,7 @@ fn engine(folder: &Path, me: &Path, version: Version, check: bool) -> ExitCode {
     }
     let _ = fs::remove_file(folder.join("room"));
     if how != "silent" {
-        fs::write(folder.join("engine"), real(me)).expect("its name");
+        fs::write(folder.join("engine"), which(me)).expect("its name");
         log(folder, &format!("answers {version}"));
     }
     while !folder.join("room").exists() || folder.join("works").exists() {

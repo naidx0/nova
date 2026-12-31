@@ -31,7 +31,8 @@ pub fn brings() -> Option<nova_host::Brings> {
 }
 
 fn program(folder: &Path, pressed: bool) -> Command {
-    let mut run = Command::new(std::env::current_exe().unwrap_or_default());
+    let me = std::env::current_exe().unwrap_or_default();
+    let mut run = Command::new(me);
     run.arg(BEHIND).arg(folder).args(pressed.then_some(PRESSED));
     run
 }

@@ -146,6 +146,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         LinkOffers => return send(Up::Offers(true), None),
         // As it is already: this window wants all of it.
         LinkPrints => return send(Up::Prints(true), None),
+        // Nobody asked this window for it, so nothing comes of it.
+        LinkNewest => return send(Up::Newest(nova_model::HowNew::Newest), None),
         // Nobody sends the message for which this one gets ready.
         LinkSoon => {
             let pick = fine();
