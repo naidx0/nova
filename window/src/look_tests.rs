@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use nova_brain::{Brain, Came};
 use nova_desk::{HERE, Lines, Strip, View};
 use nova_model::{
-    Body, Decided, Decision, DecisionId, Down, Ended, Host, HostId, Item, ItemId, Kind, Mark, Ms, PROTOCOL, Row, Said,
+    Body, Decided, Decision, DecisionId, Down, Ended, Host, HostId, Item, ItemId, Job, JobId, JobKind, JobState, Kind, Mark, Ms, PROTOCOL, Port, Row, Said,
     Sent, StartId, Thing, ThingId, Who, Work, Workspace, WorkspaceId,
 };
 use nova_pages::{Form, News};
@@ -798,6 +798,93 @@ impl Film {
             assert!(to.wait().unwrap().success(), "ffmpeg");
         }
     }
+}
+
+/// A session with this name, once it works or asks.
+fn begins(s: &mut Screen, name: &str, does: &str) -> ThingId {
+    s.key(Key::Char('t'), CTRL);
+    s.run(200.0);
+    s.say(&format!("called {name}\n{does}"));
+    let id = s.window.nova.here().unwrap();
+    s.until(name, |s| {
+        let d = &s.window.nova.desk;
+        d.thing(id).is_some_and(|it| it.name == name)
+            && if does == "wait" { d.running().contains(&id) } else { d.waits_for(id).is_some() }
+    });
+    id
+}
+
+fn left(n: u128, thing: ThingId, words: &str, port: Option<(u16, &str)>) -> Job {
+    Job {
+        id: JobId(uuid::Uuid::from_u128(n)),
+        thing,
+        kind: if port.is_some() { JobKind::Server } else { JobKind::Command },
+        words: words.into(),
+        folder: "/home/shop".into(),
+        call: None,
+        terminal: None,
+        ports: port.map(|(port, page)| Port { port, page: Some(page.into()) }).into_iter().collect(),
+        since: crate::nova::now() - 3 * MINUTE * n as i64,
+        state: JobState::Runs,
+        settled: false,
+    }
+}
+
+/// What it is called, where it listens and the title there, and the number of the terminal that it runs in.
+type Beside = (&'static str, Option<(u16, &'static str)>, Option<u128>);
+
+/// What runs outside of a session. 0.0.10 does not know it.
+fn beside(_: &mut Screen, _: &[Beside]) {}
+
+/// 31: a new tab while three go on, and while thirteen do.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_runs_now_under_a_new_tab() {
+    const GARDEN: Beside = ("garden", Some((4321, "Garden")), None);
+    let shows = |s: &mut Screen, jobs: Vec<Job>, others: &[Beside]| {
+        s.key(Key::Char('t'), CTRL);
+        s.window.nova.act(|d| d.hear(HERE, Down::Jobs(jobs)));
+        beside(s, others);
+        s.run(500.0);
+    };
+    let three = || {
+        let mut s = Screen::new();
+        let tea = begins(&mut s, "Tea page", "wait");
+        shows(&mut s, vec![left(1, tea, "npm run dev", Some((5173, "Shop")))], &[GARDEN]);
+        s
+    };
+    let thirteen = || {
+        let mut s = Screen::new();
+        let tea = begins(&mut s, "Tea page", "wait");
+        let cups = begins(&mut s, "Cups in the list", "wait");
+        begins(&mut s, "Clean the builds", "choose Clean, Leave");
+        begins(&mut s, "Which red is it", "choose Red, Green");
+        begins(&mut s, "Prices of the winter", "wait");
+        let long = "Docs of the shop with all that was written there";
+        let jobs = vec![
+            left(1, tea, "npm run dev", Some((5173, "Shop"))),
+            left(2, cups, "cargo watch -x test", None),
+            left(3, cups, "npm run docs", Some((4000, long))),
+        ];
+        let others = [
+            GARDEN,
+            ("letters", Some((8000, "")), None),
+            ("api", Some((3000, "")), Some(71)),
+            ("tail server.log", None, Some(70)),
+            ("htop", None, Some(72)),
+        ];
+        shows(&mut s, jobs, &others);
+        s
+    };
+    each("31-runs-now", three, |it| it.shot("3"));
+    each("31-runs-now", thirteen, |it| {
+        it.shot("13");
+        // The rest of them, where there is a button for it.
+        if it.press(&[".now-on-more"]) {
+            it.s.over_nothing();
+            it.shot("13-all");
+        }
+    });
 }
 
 /// 8: it opens over the box, a letter is read, and it goes to the side.
