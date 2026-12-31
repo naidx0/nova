@@ -361,6 +361,25 @@ fn a_long_name_moves_no_port_out_of_its_line() {
     });
 }
 
+/// "3 more" is a button as wide as its words, in the middle, and no bar across the list.
+#[test]
+fn the_button_for_more_is_as_wide_as_its_words() {
+    each_time(|s, many| {
+        if many < 13 {
+            return;
+        }
+        for says in ["3 more", "Fewer"] {
+            let (more, all) = (s.one(".now-on-more"), s.one(".now-on"));
+            assert_eq!(s.says(".now-on-more"), says);
+            let (more, all) = (s.rect(more), s.rect(all));
+            assert!(more[2] < 120.0, "{says}: {more:?}");
+            assert!((more[0] + more[2] / 2.0 - all[0] - all[2] / 2.0).abs() < 1.0, "in the middle: {more:?} {all:?}");
+            s.press(".now-on-more");
+            s.run(500.0);
+        }
+    });
+}
+
 /// Every five seconds while a new tab is in sight, and never else.
 #[test]
 fn a_computer_is_looked_at_only_while_a_new_tab_is_in_sight() {
