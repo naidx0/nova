@@ -4099,6 +4099,18 @@ fn hits_button(s: &mut Screen, button: NodeId, part: NodeId) {
     );
 }
 
+/// In their list it is always seen, so it counts as soon as the pointer is there. A press on it opened the helper.
+#[test]
+fn stop_in_the_list_of_helpers_counts_at_once() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    job(&mut s, 3, 0);
+    s.watch();
+    let stop = s.all(".crew-list .helper-stop")[0];
+    s.over(stop);
+    hits_button(&mut s, stop, stop);
+}
+
 #[test]
 fn the_middle_button_on_a_swarm_sign_opens_just_that_helper() {
     let mut s = Screen::new();
