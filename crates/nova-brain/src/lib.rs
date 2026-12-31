@@ -294,6 +294,39 @@ fn sifted(it: &Sift) -> (String, Vec<Value>) {
     (ways.join(" AND "), given)
 }
 
+/// Each talk with the newest of its messages that have the words.
+const HITS: &str = "hits h CROSS JOIN talks t ON t.id = h.talk";
+
+/// What one looks for, only in this direction, and whether many messages have it.
+struct Hits {
+    words: String,
+    direction: &'static str,
+    many: bool,
+}
+
+impl Hits {
+    fn all(&self) -> String {
+        format!(
+            "WITH hits AS MATERIALIZED (SELECT e.talk, e.mine, e.person, max(e.at) FROM words CROSS JOIN entries e ON e.id = words.rowid
+             WHERE words MATCH ? {} GROUP BY e.talk)",
+            self.direction
+        )
+    }
+
+    /// Only of the first talks that fit, in this order.
+    fn recent(&self, fits: &str, order: &str) -> String {
+        format!(
+            "WITH first AS MATERIALIZED (SELECT t.id FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person
+                 WHERE {fits} ORDER BY {order} LIMIT 256),
+             span AS MATERIALIZED (SELECT min(e.id) AS a, max(e.id) AS b FROM first CROSS JOIN entries e ON e.talk = first.id),
+             has AS MATERIALIZED (SELECT words.rowid AS id FROM span CROSS JOIN words WHERE words MATCH ? AND words.rowid BETWEEN a AND b),
+             hits AS MATERIALIZED (SELECT e.talk, e.mine, e.person, max(e.at) FROM first CROSS JOIN entries e ON e.talk = first.id
+                 WHERE e.id IN (SELECT id FROM has) {} GROUP BY e.talk)",
+            self.direction
+        )
+    }
+}
+
 const TALK: &str = "SELECT t.id, t.feed, f.kind, t.title, coalesce(p.name, ''), t.line, t.at, t.many, t.stand, t.waits, t.bulk, \
     t.until, t.url, t.thing, t.topic, t.worth, t.why, t.ext, t.mine, t.answer_at, \
     CASE WHEN t.waits THEN (SELECT e.text FROM entries e WHERE e.talk = t.id AND e.mine = 0 ORDER BY e.at DESC, e.id DESC LIMIT 1) END \
@@ -980,6 +1013,16 @@ impl Brain {
         w.commit()
     }
 
+    /// These talks are in these projects now. Who asks from the one before finds them no more.
+    pub fn now_in<'a>(&mut self, feed: &str, all: impl Iterator<Item = (&'a str, &'a str)>) -> Result<()> {
+        let w = self.db.transaction()?;
+        for (ext, space) in all {
+            w.prepare_cached("UPDATE talks SET space = ?3 WHERE feed = ?1 AND ext = ?2 AND space IS NOT ?3")?
+                .execute([feed, ext, space])?;
+        }
+        w.commit()
+    }
+
     /// Only these talks are there still. Whatever was missed goes now.
     pub fn only(&mut self, feed: &str, there: impl Fn(&str) -> bool) -> Result<()> {
         let mut all: Vec<String> = self
@@ -1164,12 +1207,7 @@ impl Brain {
         Ok(if there { (Some(first), rest) } else { (None, words) })
     }
 
-    /// Whether one looks for words, and not only for a place.
-    fn finds(&self, look: &Look) -> Result<bool> {
-        Ok(matching(self.within(&look.words)?.1).is_some())
-    }
-
-    /// Which talks this look is about, before anything is let through or held back.
+    /// Which talks this look is about, before anything is let through or held back. Whether they have the words is asked apart.
     fn ways(&self, look: &Look, now: Ms) -> Result<(String, Vec<Value>)> {
         let mut ways = vec![match look.which {
             // What the person sent is there also when the conversation was cleared.
@@ -1182,9 +1220,8 @@ impl Brain {
         let mut given: Vec<Value> = vec![];
         let (place, words) = self.within(&look.words)?;
         let matching = matching(words);
-        if let Some(words) = &matching {
-            ways = vec!["t.id IN (SELECT talk FROM hits)"];
-            given.push(words.clone().into());
+        if matching.is_some() {
+            ways.clear();
         }
         if let Some(way) = look.way {
             ways.push("f.kind IN ('mail','message')");
@@ -1225,7 +1262,7 @@ impl Brain {
 
     /// Each kind is counted as if nothing of it were chosen, so that one sees what else there is. All of it in one walk:
     /// there can be a hundred thousand of them.
-    fn sifts(&self, look: &Look, ways: &str, given: &[Value]) -> Result<Sifts> {
+    fn sifts(&self, look: &Look, hits: Option<&Hits>, ways: &str, given: &[Value]) -> Result<Sifts> {
         let mut sum = Sifts { days: vec![0; look.days.len()], ..Sifts::default() };
         if look.days.is_empty() {
             return Ok(sum);
@@ -1238,13 +1275,14 @@ impl Brain {
         };
         let (mut who, mut feeds) = (HashMap::new(), HashMap::new());
         let (mut not_who, mut not_feeds) = (HashMap::new(), HashMap::new());
-        let hits = self.hits(look)?;
+        let (with, from) = hits.map_or_else(|| (String::new(), "talks t"), |it| (it.all(), HITS));
         let sql = format!(
-            "{hits}SELECT {WHO}, t.feed, t.at, t.stand = 0, t.waits FROM talks t CROSS JOIN feeds f ON f.key = t.feed \
+            "{with} SELECT {WHO}, t.feed, t.at, t.stand = 0, t.waits FROM {from} CROSS JOIN feeds f ON f.key = t.feed \
              LEFT JOIN people p ON p.id = t.person WHERE {ways}"
         );
         let mut asks = self.db.prepare_cached(&sql)?;
-        let mut rows = asks.query(params_from_iter(given.iter().cloned()))?;
+        let words = hits.map(|it| Value::from(it.words.clone()));
+        let mut rows = asks.query(params_from_iter(words.into_iter().chain(given.iter().cloned())))?;
         while let Some(row) = rows.next()? {
             let (name, feed) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
             let (at, unread, waits): (Ms, bool, bool) = (row.get(2)?, row.get(3)?, row.get(4)?);
@@ -1290,21 +1328,21 @@ impl Brain {
         Ok(sum)
     }
 
-    /// Keep the existing search bound. Filter individual matches before grouping them into conversations.
-    fn hits(&self, look: &Look) -> Result<String> {
-        if !self.finds(look)? {
-            return Ok(String::new());
-        }
+    /// The messages with the words that one looks for, when one does.
+    fn hits(&self, look: &Look) -> Result<Option<Hits>> {
+        let Some(words) = matching(self.within(&look.words)?.1) else { return Ok(None) };
         let direction = match look.way {
             Some(MailWay::Received) => "AND e.mine = 0",
             Some(MailWay::Sent) => "AND e.mine = 1",
             _ => "",
         };
-        Ok(format!(
-            "WITH hits AS MATERIALIZED (SELECT e.talk, e.mine, e.at, e.id, e.person FROM
-             words CROSS JOIN entries e ON e.id = words.rowid
-             WHERE words MATCH ? {direction} ORDER BY words.rowid DESC LIMIT 2000) "
-        ))
+        let many = self.many(&words)?;
+        Ok(Some(Hits { words, direction, many }))
+    }
+
+    /// Whether so many messages have the words that it is worth to look at the newest talks first.
+    fn many(&self, words: &str) -> Result<bool> {
+        self.db.prepare_cached("SELECT 1 FROM words WHERE words MATCH ? LIMIT 1 OFFSET 2000")?.exists([words])
     }
 
     pub fn stream(&self, look: &Look, now: Ms) -> Result<Stream> {
@@ -1316,33 +1354,45 @@ impl Brain {
             Which::Done => "t.at DESC",
         };
         let hits = self.hits(look)?;
-        let order = if !hits.is_empty() || look.way.is_some() { "t.at DESC, t.id DESC" } else { order };
+        let order = if hits.is_some() || look.way.is_some() { "t.at DESC, t.id DESC" } else { order };
         let order = if look.way == Some(MailWay::NoAnswer) { "t.at, t.id" } else { order };
         let (fits, sifts) = sifted(&look.sift);
-        let select = if hits.is_empty() {
-            Cow::Borrowed(TALK)
-        } else {
-            Cow::Owned(TALK.replace(
-                " FROM talks",
-                ", (SELECT mine FROM hits WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1),
-                   (SELECT name FROM people WHERE id = (SELECT person FROM hits WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1)) FROM talks",
-            ))
-        };
-        let sql = format!("{hits}{select} WHERE {ways} AND ({fits} OR t.id = ?) ORDER BY {order} LIMIT ?");
-        let last = [look.keep.unwrap_or(0).into(), ((count + 1) as i64).into()];
-        let all = given.iter().cloned().chain(sifts).chain(last);
-        let mut talks: Vec<Talk> = self
-            .db
-            .prepare_cached(&sql)?
-            .query_map(params_from_iter(all), |row| {
+        let filter = format!("{ways} AND ({fits} OR t.id = ?)");
+        let fit: Vec<Value> = given.iter().cloned().chain(sifts).chain([Value::from(look.keep.unwrap_or(0))]).collect();
+        let most = Value::from((count + 1) as i64);
+        let ask = |sql: &str, all: Vec<Value>| -> Result<Vec<Talk>> {
+            let mut asks = self.db.prepare_cached(sql)?;
+            let one = |row: &rusqlite::Row<'_>| {
                 let mut it = talk(row)?;
-                if !hits.is_empty() {
+                if hits.is_some() {
                     it.hit_mine = Some(row.get(21)?);
                     it.hit_who = row.get(22)?;
                 }
                 Ok(it)
-            })?
-            .collect::<Result<_>>()?;
+            };
+            asks.query_map(params_from_iter(all), one)?.collect()
+        };
+        let list = |with: &str, from: &str| {
+            let select = TALK.replace(" FROM talks t", from);
+            format!("{with} {select} WHERE {filter} ORDER BY {order} LIMIT ?")
+        };
+        let words = |it: &Hits| Value::from(it.words.clone());
+        let mut talks = match &hits {
+            None => ask(&list("", " FROM talks t"), [fit, vec![most]].concat())?,
+            Some(it) => {
+                let from = format!(", h.mine, (SELECT name FROM people WHERE id = h.person) FROM {HITS}");
+                // The newest conversations nearly always fill the page.
+                let mut talks = vec![];
+                if it.many {
+                    let all = [fit.clone(), vec![words(it)], fit.clone(), vec![most.clone()]].concat();
+                    talks = ask(&list(&it.recent(&filter, order), &from), all)?;
+                }
+                if talks.len() <= count {
+                    talks = ask(&list(&it.all(), &from), [vec![words(it)], fit, vec![most]].concat())?;
+                }
+                talks
+            }
+        };
         let more = talks.len() > count;
         talks.truncate(count);
         let mut many = Stream {
@@ -1357,7 +1407,7 @@ impl Brain {
             dream: self.dreamt()?,
             sorted: self.sorted(now - DAY)?,
             habits: self.habits(now)?,
-            sifts: Some(self.sifts(look, &ways, &given)?),
+            sifts: Some(self.sifts(look, hits.as_ref(), &ways, &given)?),
             now,
             ..Stream::default()
         };
