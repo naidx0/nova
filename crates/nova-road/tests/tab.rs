@@ -11,7 +11,7 @@ use nova_host::{Limits, Options, Pretend, Within};
 use nova_link::Local;
 use nova_model::{
     Down, Errand, ErrandId, Row, Stands, ThingId, Up,
-    plans::{DoPlan, Set},
+    plans::{By, DoPlan, Set},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
@@ -1620,6 +1620,32 @@ async fn one_that_waits_for_its_plan_is_not_counted_at_work_in_the_inbox_of_the_
     assert!(row["stands"].as_str().is_some_and(|it| it.starts_with("Until ")), "{row}");
     win.press(json!({"action":"halt","thread":thread}));
     win.until("it is taken back", |v| v["inbox"]["works"] == json!([])).await;
+}
+
+/// A step whose helper waits for its plan had a sign that moves.
+#[tokio::test]
+async fn a_step_whose_helper_waits_for_its_plan_is_not_at_work_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 64);
+    win.until("the first list", |v| v["reach"] == "Here").await;
+    win.press(json!({"action":"new"}));
+    let thread = tab::view(&win.desk)["current"].clone();
+    win.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    win.press(json!({"action":"send","thread":thread}));
+    win.until("the answer", |v| shows(v, "Hello")).await;
+    let thing = serde_json::from_value(thread).unwrap();
+    let step = win.desk.new_step(thing, None, "limit 95");
+    win.desk.do_plan(DoPlan::Step { thing, step, set: Set::By(By::Helper(None)) });
+    win.flush();
+    let screen = win.until("the plan", |v| !v["plan"].is_null()).await;
+    win.press(offered(&screen["plan"], "Start"));
+    let screen = win.until("it waits", |v| lines_of(v).contains("Plan opens ")).await;
+    assert_eq!(states(&screen), ["waits for its plan"]);
+}
+
+fn lines_of(screen: &Value) -> String {
+    screen["plan"]["steps"][0]["lines"].to_string()
 }
 
 /// In a turn that is over the phone says why a command failed, and names what was looked at: a press shows one.
