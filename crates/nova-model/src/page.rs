@@ -68,11 +68,14 @@ pub struct Undone {
 /// As the person and the agent read it: `press "Send" at shop.example`. Its name can stand among words that are shown with
 /// their marks, so it makes none itself.
 pub fn left(it: &Undone) -> String {
+    // An address that is cut leads nowhere.
+    let whole = it.does == "Open" && it.what.starts_with("http") && !it.what.contains(char::is_whitespace);
+    let most = if whole { 400 } else { 80 };
     let clean = |text: &str| -> String {
         let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let plain =
             line.replace(['"', '`', '<', '>'], "'").replace('[', "(").replace(']', ")").replace(['*', '\\', '|'], "");
-        let short = crate::clip(plain.trim(), 80);
+        let short = crate::clip(plain.trim(), most);
         if short.is_empty() { short } else { format!(" \"{short}\"") }
     };
     let mut does = it.does.chars();

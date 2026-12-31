@@ -219,10 +219,15 @@ fn once_it_read_what_others_wrote_a_run_opens_only_what_it_should() {
     let reads = [r#"readAll("css=a")"#, "picture()", r#"waitFor("Your order")"#, r#"press("Older letters")"#, "look()"];
     for reads in reads.into_iter().chain([r#"try { press("Nothing like it") } catch (e) {}"#]) {
         let answer = runs(&w, its, &format!("{reads}; {goes}"), None);
-        assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", &address, ""))), "{reads}: {}", answer.text);
+        assert_eq!(
+            (answer.end, answer.left),
+            (End::Left, Some(left("Open", &address, ""))),
+            "{reads}: {}",
+            answer.text
+        );
     }
     // To go somewhere brings nothing, not even what a page is called. First there and then to read is free.
-    let bare = format!("return [goto({:?}), back()].join('|')", w.site.at("/one"));
+    let bare = format!("return [await goto({:?}), await back()].join('|')", w.site.at("/one"));
     assert_eq!(runs(&w, its, &bare, None).text, "|");
     well(its, &format!("{goes}; read()"), None);
     w.run(its, &format!("goto({:?})", w.site.at("/alone")));

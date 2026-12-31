@@ -196,20 +196,31 @@ impl Hand {
             other => other.to_string(),
         };
         if !matches!(name, "answer" | "say" | "yourTurn" | "pause") {
-            let board = self.line.shared.board();
-            if board.dialog.is_some() {
-                return Err(No::Why(asks(&board)));
+            let asked = Some(self.line.shared.board()).filter(|it| it.dialog.is_some()).map(|it| asks(&it));
+            if let Some(asked) = asked {
+                self.has_read();
+                return Err(No::Why(asked));
             }
-            drop(board);
             self.wipe()?;
             if !matches!(name, "read" | "readAll" | "waitFor" | "log") {
                 self.stays(matches!(name, "look" | "picture" | "scroll" | "key"));
             }
         }
         let alone = self.line.shared.board().nobody.is_some();
-        if alone && let Some(done) = self.only_reads(name, args) {
+        if alone {
+            let done = self.only_reads(name, args).unwrap_or_else(|| self.takes(name, args));
+            // Why something could not be done can say what stands there.
+            if done.is_err() {
+                self.has_read();
+            }
             return done;
         }
+        self.takes(name, args)
+    }
+
+    fn takes(&self, name: &str, args: &[Value]) -> Step<Value> {
+        let arg = |n: usize| args.get(n).unwrap_or(&Value::Null);
+        let text = |n: usize| arg(n).as_str().unwrap_or_default().to_owned();
         match name {
             "say" => {
                 self.line.record(|board| board.say(text(0)));
@@ -364,6 +375,7 @@ impl Hand {
         let sees = Sees { role: "link".into(), name: name.clone(), also: all_of(&it["says"]), to: to.clone(), away };
         match to {
             Some(to) if sees.is_harmless() && self.line.shared.board().reaches(&to) => self.goes_to(to, None),
+            Some(to) if sees.is_in_doubt() => self.leaves("Open", &to, ""),
             _ if name.trim().is_empty() => self.leaves("Press a button without a name", "", &at),
             _ => self.leaves("Press", &name, &at),
         }
@@ -1358,7 +1370,8 @@ impl Hand {
             self.loaded()?;
         }
         let board = self.line.shared.board();
-        Ok(json!(board.clean(&board.title)))
+        // What a page is called are words of the page, and a run that only goes there has read none.
+        Ok(if board.nobody.is_some() { Value::Null } else { json!(board.clean(&board.title)) })
     }
 
     fn wait_for(&self, what: &Value, most: Duration) -> Step<Value> {

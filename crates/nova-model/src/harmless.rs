@@ -33,6 +33,18 @@ impl Sees {
         !self.away
             || can_be_read && !all.iter().any(|it| asks(it)) && (name.len() >= FEW || shown(&name)) && !has_key(to)
     }
+
+    /// Left out only because nobody can tell: the number of a story is as long as a key, and other letters are not known here.
+    pub fn is_in_doubt(&self) -> bool {
+        let number = |it: &str| it.len() >= 10 && it.chars().all(|it| it.is_ascii_digit());
+        let known = |it: &&String| is_plain(it);
+        let to = self.to.as_deref().unwrap_or_default();
+        let parts: Vec<_> = to.split('/').map(|it| if number(it) { "" } else { it }).collect();
+        let (also, plain) = (self.also.iter().filter(known).cloned().collect(), is_plain(&self.name));
+        let name = if plain { self.name.clone() } else { "Why the ferry is late".into() };
+        let same = Sees { role: self.role.clone(), name, also, to: Some(parts.join("/")), away: self.away };
+        !self.is_harmless() && same.is_harmless()
+    }
 }
 
 /// Letters that take no room, so that a word with one of them looks like the word without it.
@@ -368,6 +380,22 @@ mod tests {
         ] {
             assert!(!link("Your day", to, true), "{to}");
             assert!(link("Your day", to, false), "on its own site that is how a page is called: {to}");
+        }
+    }
+
+    #[test]
+    fn what_nobody_can_tell_is_in_doubt_and_a_key_or_a_yes_is_not() {
+        let link = |name: &str, to: &str| Sees { to: Some(to.into()), away: true, ..sees("link", name) }.is_in_doubt();
+        let (story, plain) = ("https://news.example/482139771205", "https://news.example/bridge");
+        assert!(link("Why the bridge is shut", story) && link("Почему мост закрыт", plain) && link("橋は閉鎖", story));
+        for (name, to) in [
+            ("Why the bridge is shut", plain),
+            ("Why the bridge is shut", "https://news.example/x?t=8fK2Lq9ZxW"),
+            ("Почему мост закрыт", "https://news.example/x?t=8fK2Lq9ZxW"),
+            ("Approve this sign-in", story),
+            ("Почему мост закрыт", "https://news.example/unsubscribe"),
+        ] {
+            assert!(!link(name, to), "{name} {to}");
         }
     }
 

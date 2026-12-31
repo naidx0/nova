@@ -1239,7 +1239,8 @@ impl Page {
                     // Only what hands something over says of which kind that is.
                     let posts = ask(|p| args.RequestHeaders()?.Contains(w!("Content-Type"), p)).as_bool();
                     let was_there = kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
-                    if !(was_there || page.beside(&address) && page.far_may(&address)) || !page.may_go(&address, posts) {
+                    if !(was_there || page.beside(&address) && page.far_may(&address)) || !page.may_go(&address, posts)
+                    {
                         return args.SetCancel(true);
                     }
                     page.far.goes_to(&address);
