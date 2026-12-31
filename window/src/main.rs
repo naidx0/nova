@@ -151,9 +151,10 @@ fn main() -> ExitCode {
             if let Ok(way) = std::env::var("NOVA_ROAD") {
                 return nova_host::program_with_door(rest, move |folder, _| nova_road::host_by(folder, way == "relay"));
             }
-            nova_host::program_with_door(rest, nova_road::host)
+            nova_host::program_with(rest, nova_road::host, setup::brings())
         }
         Some("mcp") => nova_mcp::program(rest),
+        Some(setup::BEHIND) => setup::behind(&args[1..]),
         Some(nova_windows::MAY_SEE) => ExitCode::from(u8::from(!nova_windows::allowed(nova_windows::Right::See))),
         // Chrome starts it when a tab is lent.
         Some(first) if nova_chrome::is_call(first) => windows::carry(),

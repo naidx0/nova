@@ -191,6 +191,12 @@ impl Here {
         }
     }
 
+    /// The same because the person pressed it at another computer, which counts also where updates are off.
+    pub fn take_asked(&self) -> io::Result<()> {
+        self.home.clone().asked().take()?;
+        self.take()
+    }
+
     /// The version that waits is the one from now on. The window closes next, and `after` opens the other.
     pub fn take(&self) -> io::Result<()> {
         if !self.home.take()? && !self.is_old() {
@@ -298,6 +304,26 @@ pub fn here() -> Option<&'static Here> {
     HERE.get()
 }
 
+<<<<<<< the-base
+||||||| ffdb144dc2
+/// In a try the folder of the try says it: two lines, the address and the key.
+fn source(home: &Home) -> Option<Source> {
+    let said = Places::is_try().then(|| std::fs::read_to_string(home.places.data.with_file_name("source")).ok());
+    let said = said.flatten().unwrap_or_else(|| format!("{FROM}\n{KEY}"));
+    let (from, key) = said.trim_end().split_once('\n')?;
+    Some(Source { from: from.into(), key: bytes(key)? })
+}
+
+=======
+/// In a try the folder of the try says it: two lines, the address and the key.
+pub(super) fn source(home: &Home) -> Option<Source> {
+    let said = Places::is_try().then(|| std::fs::read_to_string(home.places.data.with_file_name("source")).ok());
+    let said = said.flatten().unwrap_or_else(|| format!("{FROM}\n{KEY}"));
+    let (from, key) = said.trim_end().split_once('\n')?;
+    Some(Source { from: from.into(), key: bytes(key)? })
+}
+
+>>>>>>> as-it-was
 /// One day of these, and the person hears of it: nothing new came. That the disk is full is said at once.
 fn refuses(no: &No) -> bool {
     !matches!(no, No::Away(_) | No::Older(_) | No::Full)

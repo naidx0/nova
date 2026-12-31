@@ -608,6 +608,7 @@ impl Kept {
                 true
             }
             Down::Bye { .. }
+            | Down::ComesNewest
             | Down::Does { .. }
             | Down::Page(_)
             | Down::Window(_)

@@ -1537,6 +1537,7 @@ impl Link {
             | Down::Jobs(_)
             | Down::Waits(_)
             | Down::Renewal(_)
+            | Down::ComesNewest
             | Down::Busy(_) => true,
         }
     }

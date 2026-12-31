@@ -14383,6 +14383,25 @@ fn a_computer_says_whether_it_is_this_one_awake_asleep_or_lets_nobody_in() {
     assert_eq!(says(d, Row::Computer(1)), (two, "This is not open to you.".into()), "it is not asleep");
 }
 
+#[test]
+fn which_nova_a_computer_had_is_still_known_when_it_is_away() {
+    let mut one = Desk::open([], 0, [0; 16]);
+    one.link("studio");
+    assert_eq!(one.computers()[0].version, None, "it was never here");
+    let host = nova_model::Host {
+        id: HostId::new(),
+        name: "Studio".into(),
+        system: "test".into(),
+        laptop: false,
+        version: "0.0.9".into(),
+    };
+    one.hear("studio", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+    let kept: Vec<_> = one.lists().collect();
+    let again = Desk::open(kept, 0, [0; 16]);
+    assert_eq!(again.computers()[0].reach, Reach::Away);
+    assert_eq!(again.computers()[0].version, Some("0.0.9"));
+}
+
 /// Its talk is there over whatever is open: what it says comes, counts as seen, and nothing in front changes for it.
 #[test]
 fn novas_talk_is_within_reach_over_everything_and_stands_beside_a_talk() {

@@ -345,8 +345,14 @@ pub(crate) struct Host {
     /// The same, with a number where another one has that name: see `tells_apart`.
     pub called: String,
     pub laptop: bool,
+<<<<<<< the-base
     /// What it says that it is. Nothing from an older version.
     pub made: Option<nova_model::computer::Kind>,
+||||||| ffdb144dc2
+=======
+    /// The Nova that ran there when it was last here.
+    pub version: String,
+>>>>>>> as-it-was
     system: String,
     /// Its main agent.
     nova: Option<ThingId>,
@@ -655,7 +661,12 @@ struct Last {
     road: Option<String>,
     name: String,
     laptop: bool,
+<<<<<<< the-base
     made: Option<nova_model::computer::Kind>,
+||||||| ffdb144dc2
+=======
+    version: String,
+>>>>>>> as-it-was
     system: String,
     nova: Option<ThingId>,
     seen: Ms,
@@ -840,14 +851,25 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
+<<<<<<< the-base
         let Last { id, road, name, laptop, made, system, nova, seen, agents, .. } = last;
+||||||| ffdb144dc2
+        let Last { id, road, name, laptop, system, nova, seen, agents, .. } = last;
+=======
+        let Last { id, road, name, laptop, version, system, nova, seen, agents, .. } = last;
+>>>>>>> as-it-was
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
             road,
             name,
             laptop,
+<<<<<<< the-base
             made,
+||||||| ffdb144dc2
+=======
+            version,
+>>>>>>> as-it-was
             system,
             nova,
             seen,
@@ -986,6 +1008,7 @@ impl Desk {
             // Pages are not in here: whoever has them hears that before.
             Down::Welcome { .. }
             | Down::Bye { .. }
+            | Down::ComesNewest
             | Down::Page(_)
             | Down::Window(_)
             | Down::PageCut { .. }
@@ -1184,8 +1207,17 @@ impl Desk {
             h = to;
         }
         let it = &mut self.hosts[h];
+<<<<<<< the-base
         (it.id, it.name, it.laptop, it.made, it.system, it.nova) =
             (Some(host.id), host.name, host.laptop, host.made, host.system, Some(nova));
+||||||| ffdb144dc2
+        (it.id, it.name, it.laptop, it.system, it.nova) =
+            (Some(host.id), host.name, host.laptop, host.system, Some(nova));
+=======
+        (it.id, it.name, it.laptop, it.system, it.nova) =
+            (Some(host.id), host.name, host.laptop, host.system, Some(nova));
+        it.version = host.version;
+>>>>>>> as-it-was
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
         (it.start, it.there) = (Some(start), false);
         it.told.clear();
@@ -3762,7 +3794,12 @@ impl Desk {
             road: host.road.clone(),
             name: host.name.clone(),
             laptop: host.laptop,
+<<<<<<< the-base
             made: host.made,
+||||||| ffdb144dc2
+=======
+            version: host.version.clone(),
+>>>>>>> as-it-was
             system: host.system.clone(),
             nova: host.nova,
             seen: host.seen,

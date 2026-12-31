@@ -557,6 +557,174 @@ fn who_threw_it_away_can_open_the_file_again() {
     assert!(inside(&t.folder.join("Applications/Nova.app")).is_file(), "{}", t.log());
 }
 
+/// The computer where nobody sits: 0.1 ran well, its engine goes on without a window, and 0.2 was fetched.
+fn nobody_sits_there(says: &str) -> (Try, PathBuf) {
+    let mut t = Try::new();
+    let file = t.file("0.1.0");
+    t.open(&file);
+    t.hears("settled 0.1");
+    t.close();
+    let old = t.home.program(t.home.now().unwrap().now.unwrap());
+    fs::write(t.folder.join("breaks"), says).unwrap();
+    let engine = t.command(&old).arg("host").spawn().unwrap();
+    t.children.push(engine);
+    t.hears("answers 0.1");
+    waits(&t, "0.2.0");
+    (t, old)
+}
+
+/// This version lies there and waits, as after it was fetched.
+fn waits(t: &Try, version: &str) {
+    let bytes = fs::read(inside(&t.file(version))).unwrap();
+    let id = format!("{version}-00000002");
+    let place = t.home.program(id.parse().unwrap());
+    let made = made::program(place.parent().unwrap(), "Nova", &bytes);
+    // On Linux the program there has another name than a file that one gets.
+    if made != place {
+        fs::rename(made, place).unwrap();
+    }
+    let file = t.home.places.root.join("now");
+    let now = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("{now}ready {id}\n")).unwrap();
+}
+
+/// The old version changes over, and nobody looks. `stop`: cut off at this step.
+fn behind(t: &Try, old: &Path, stop: Option<u32>) -> bool {
+    let mut run = t.command(old);
+    if let Some(stop) = stop {
+        run.env("NOVA_SETUP_STOP", stop.to_string());
+    }
+    run.arg("behind").status().unwrap().success()
+}
+
+fn windows(t: &Try) -> usize {
+    t.log().lines().filter(|it| it.starts_with("window ")).count()
+}
+
+/// Which engine answers in the end, the last that said so.
+fn engine(t: &Try) -> String {
+    let runs = fs::File::options().write(true).open(t.folder.join("engine.lock")).unwrap().try_lock().is_err();
+    assert!(runs, "an engine runs: {}", t.log());
+    t.log().lines().rfind(|it| it.starts_with("answers ")).unwrap().replace("answers ", "")
+}
+
+#[test]
+fn without_a_window_the_engine_alone_changes_over_and_nothing_comes_up() {
+    let (mut t, old) = nobody_sits_there("");
+    assert!(behind(&t, &old, None));
+    assert_eq!((t.counts(), engine(&t), windows(&t)), ("0.2".into(), "0.2".into(), 1), "{}", t.log());
+    // Said again it does nothing.
+    assert!(behind(&t, &old, None));
+    assert!(t.log().ends_with("behind Ok(Nothing)\n"), "{}", t.log());
+    // Its first window is still watched, and it comes from the same door.
+    let door = t.home.door();
+    t.open(&door);
+    t.hears("watched 0.2");
+    t.hears("settled 0.2");
+    assert_eq!(engine(&t), "0.2");
+}
+
+#[test]
+fn without_a_window_an_engine_that_does_not_answer_gives_way_to_the_one_before() {
+    for how in ["ends", "silent"] {
+        let (mut t, old) = nobody_sits_there(&format!("0.2 {how}"));
+        assert!(behind(&t, &old, None));
+        assert_eq!((t.counts(), engine(&t), windows(&t)), ("0.1".into(), "0.1".into(), 1), "{how}: {}", t.log());
+        let now = t.home.now().unwrap();
+        assert!(now.ready.is_none() && now.bad.is_some_and(|it| it.version.to_string() == "0.2"), "{now:?}");
+        // The next window says it.
+        let door = t.home.door();
+        t.open(&door);
+        t.hears("said Nova 0.2 did not open, so this is 0.1 again.");
+    }
+}
+
+#[test]
+fn updates_that_are_off_come_when_the_person_presses_and_stay_off() {
+    let (t, old) = nobody_sits_there("");
+    t.home.look_or_not(false).unwrap();
+    assert!(behind(&t, &old, None));
+    assert_eq!((t.counts(), engine(&t)), ("0.1".into(), "0.1".into()), "nobody pressed");
+    assert!(t.command(&old).args(["behind", "--asked"]).status().unwrap().success());
+    assert_eq!((t.counts(), engine(&t)), ("0.2".into(), "0.2".into()), "{}", t.log());
+    assert!(!t.home.looks());
+}
+
+#[test]
+fn a_new_one_that_stands_in_the_tray_is_no_broken_one_and_its_first_window_is_still_watched() {
+    let mut t = Try::new();
+    let file = t.file("0.1.0");
+    t.open(&file);
+    t.hears("settled 0.1");
+    t.close();
+    waits(&t, "0.2.0");
+    let door = t.home.door();
+    // Whoever started it is done, and says so as one that handed over.
+    let done = t.command(&door).arg("--tray").status().unwrap().code();
+    assert_eq!(done, Some(i32::from(nova_setup::HANDED)), "{}", t.log());
+    t.hears("tray 0.2");
+    assert_eq!((t.counts(), t.home.now().unwrap().tried, windows(&t)), ("0.2".into(), Some(0), 1), "{}", t.log());
+    t.close();
+    t.open(&door);
+    t.hears("watched 0.2");
+    t.hears("settled 0.2");
+}
+
+#[test]
+fn one_that_cannot_open_the_work_disturbs_nobody_and_may_try_later() {
+    let (t, old) = nobody_sits_there("0.2 reads");
+    assert!(behind(&t, &old, None));
+    assert!(!t.log().contains("leaves") && t.log().contains("Unread"), "{}", t.log());
+    assert_eq!((t.counts(), engine(&t)), ("0.1".into(), "0.1".into()));
+    fs::remove_file(t.folder.join("breaks")).unwrap();
+    assert!(behind(&t, &old, None));
+    assert_eq!((t.counts(), engine(&t)), ("0.2".into(), "0.2".into()), "{}", t.log());
+}
+
+#[test]
+fn work_is_never_cut_off_and_a_window_that_opens_meanwhile_takes_it_over() {
+    let (mut t, old) = nobody_sits_there("");
+    fs::write(t.folder.join("works"), "").unwrap();
+    let waits = t.command(&old).arg("behind").spawn().unwrap();
+    t.children.push(waits);
+    t.wait("the wish", |t| t.folder.join("room").exists());
+    // The person comes back and opens Nova while it waits. It does not wait for the work, too.
+    let door = t.home.door();
+    t.open(&door);
+    t.hears("window 0.2");
+    assert!(!t.log().contains("leaves"), "{}", t.log());
+    fs::remove_file(t.folder.join("works")).unwrap();
+    t.hears("behind Ok(Window)");
+    t.hears("settled 0.2");
+    // Open already, it is asked at once.
+    let next = t.home.program(t.home.now().unwrap().now.unwrap());
+    self::waits(&t, "0.3.0");
+    assert!(behind(&t, &next, None));
+    assert_eq!(t.log().matches("behind Ok(Window)").count(), 2, "{}", t.log());
+}
+
+/// Without power at each step. The old one counts, or the new one, and either can go on by itself.
+#[test]
+fn without_a_window_it_can_be_cut_off_at_each_step() {
+    for says in ["", "0.2 ends"] {
+        let good = if says.is_empty() { "0.2" } else { "0.1" };
+        let mut cut = 0;
+        for stop in 1.. {
+            let (t, old) = nobody_sits_there(says);
+            if behind(&t, &old, Some(stop)) {
+                break;
+            }
+            cut += 1;
+            assert!(["0.1", good].contains(&&*t.counts()), "{stop}: {}", t.log());
+            // Whoever starts it again: the one that counts.
+            let now = t.home.program(t.home.now().unwrap().now.unwrap());
+            assert!(behind(&t, &now, None), "{stop}");
+            assert_eq!(t.counts(), good, "{stop}: {}", t.log());
+        }
+        assert!(cut >= 2, "{cut}");
+    }
+}
+
 #[test]
 fn taking_it_off_leaves_the_work() {
     let mut t = Try::new();

@@ -5,7 +5,13 @@ use std::path::{Path, PathBuf};
 const MAY: [(&str, usize, &str); 6] = [
     ("crates/nova-model/src/files.rs", 2, "`real` itself, and its test"),
     ("crates/nova-model/tests/spelling.rs", 3, "this"),
+<<<<<<< the-base
     ("crates/nova-setup/", 16, "compares only what it asked itself, and brings none of Nova's words along"),
+||||||| ffdb144dc2
+    ("crates/nova-setup/", 14, "compares only what it asked itself, and brings none of Nova's words along"),
+=======
+    ("crates/nova-setup/", 15, "compares only what it asked itself, and brings none of Nova's words along"),
+>>>>>>> as-it-was
     ("window/src/setup/one.rs", 1, "its name for the open window is the same in every version of Nova"),
     ("window/src/setup/mac/", 5, "only on a Mac"),
     ("window/src/setup/", 3, "only on a Mac"),

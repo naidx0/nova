@@ -2,6 +2,7 @@
 //! newer one. All of it is `nova-setup`; here is what needs the window. Only a program that was packed settles down on a
 //! computer: one that was just built runs where it lies.
 
+mod behind;
 mod engine;
 pub mod known;
 #[cfg(target_os = "macos")]
@@ -31,6 +32,7 @@ use crate::nova::{HERE, Nova, Post};
 use crate::over;
 use crate::press::press;
 use crate::signs;
+pub use behind::{BEHIND, brings, run as behind};
 use engine::Runs;
 pub use off::trouble;
 use one::One;
@@ -77,7 +79,7 @@ pub struct Said {
 /// Before everything: the words that this program goes on with, or how it ends when it only answers.
 pub fn words(args: Vec<String>) -> Result<Vec<String>, ExitCode> {
     let inner = |word: &str| {
-        ["host", "mcp", nova_windows::MAY_SEE, nova_setup::SHADERS].contains(&word)
+        ["host", "mcp", BEHIND, nova_windows::MAY_SEE, nova_setup::SHADERS].contains(&word)
             || nova_chrome::is_call(word)
             || stencil_window::cli::child_flag(word)
     };
@@ -512,8 +514,17 @@ pub fn lines(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 
 /// The one press. The window closes with everything kept, and the new one opens where it was.
 fn change(nova: &mut Nova) {
+    changes(nova, Here::take);
+}
+
+/// The same from another computer of the person.
+pub fn comes_newest(nova: &mut Nova) {
+    changes(nova, Here::take_asked);
+}
+
+fn changes(nova: &mut Nova, take: fn(&Here) -> std::io::Result<()>) {
     let Some(here) = here() else { return };
-    match here.take() {
+    match take(here) {
         Ok(()) => {
             nova.my::<Said>().line = Line::Nothing;
             over::larges::all_close(nova);

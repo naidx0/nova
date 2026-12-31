@@ -202,6 +202,9 @@ pub enum Down {
         /// The one main agent of this host: a thread like others, but in no list, and it always stays.
         nova: ThingId,
     },
+    /// The person wants the newest Nova on this computer, and said so at another one of theirs. It lies ready, and the window
+    /// that is open here changes over. An older window skips this.
+    ComesNewest,
     /// `rev` covers everything up to it: ask from there after a break. An answer in several parts has it only in the last;
     /// the others repeat the one that was asked from. `anew`: this is the beginning of all that there
     /// is, and rows that the window had before are void.

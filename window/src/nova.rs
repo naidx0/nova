@@ -791,6 +791,7 @@ impl Nova {
                     pages::signed::said(self, by, &site, may)
                 }
                 Down::Busy(load) => foot::heard(self, road, load),
+                Down::ComesNewest if road == HERE => setup::comes_newest(self),
                 Down::Does { thing, id, is, said } => terminal::does(self, thing, id, is, said),
                 Down::Got { id, got } if id > terminal::MINE => terminal::taken(self, id, got),
                 Down::Got { id, got } if id > files::far::MINE => files::far::hear(self, road, id, got),

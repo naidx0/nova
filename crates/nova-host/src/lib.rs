@@ -34,6 +34,7 @@ mod logs;
 mod loops;
 mod made;
 mod memory;
+mod newest;
 mod opened;
 mod own;
 mod picks;
@@ -104,11 +105,20 @@ use uuid::Uuid;
 pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 pub use guest::CLOSED;
+pub use newest::Brings;
 #[cfg(feature = "pretend")]
+<<<<<<< the-base
 pub use jobs::LOOKED;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
 pub use program::{CHECK, program, program_with_door};
+||||||| ffdb144dc2
+pub use pretend::{Pretend, PretendKeys, Within};
+pub use program::{CHECK, program, program_with_door};
+=======
+pub use pretend::{Pretend, PretendKeys, Within};
+pub use program::{CHECK, program, program_with, program_with_door};
+>>>>>>> as-it-was
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;
 #[cfg(feature = "pretend")]
@@ -177,6 +187,8 @@ pub struct Limits {
     pub mail: Duration,
     /// With the servers that agents use.
     pub servers: Patience,
+    /// The program that brings this computer to the newest Nova, when it can do that by itself.
+    pub newest: Option<newest::Brings>,
     /// For one part to say how it stands.
     pub check: Duration,
     /// How long a window waits at most for an agent that does not say how it is, before it hears about the others.
@@ -243,6 +255,7 @@ impl Default for Limits {
             tick: Duration::from_secs(30),
             mail: Duration::from_secs(120),
             // The first start of one often fetches it from the network.
+            newest: None,
             servers: Patience { start: 60_000, silent: 300_000 },
             check: health::PATIENCE,
             looks: Duration::from_secs(10),
@@ -362,6 +375,8 @@ struct Host {
     outside: Option<Arc<dyn nova_link::Outside>>,
     /// A window waits for this engine to leave: see `leave`.
     wanted: watch::Sender<bool>,
+    /// How far this computer is on its way to the newest Nova.
+    newest: newest::Bringing,
     /// Whose programs are there without work, the longest first. Told also when a window looks at something else.
     ready: watch::Sender<Vec<ThingId>>,
     /// Memory was short at the last look, see `feels`.
@@ -611,6 +626,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         changes: changes::Changes::new(&folder, private),
         copying: Mutex::default(),
         wanted: watch::Sender::new(false),
+        newest: Default::default(),
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
@@ -904,6 +920,12 @@ async fn first(
         if let Ok(nova_model::afar::Between::Helpers(what)) = serde_json::from_slice(&first) {
             return host.serve_helpers(what, ear, line, active).await;
         }
+    }
+    // Before any question of versions, so that two that no longer understand each other still get to the same one.
+    if from.0.is_none()
+        && let Ok(ask) = serde_json::from_slice::<nova_model::Newest>(&first)
+    {
+        return host.asked_for_newest(ask, ear, line, active).await;
     }
     if let Ok(hello) = serde_json::from_slice(&first) {
         listen(host, id, hello, ear, line, from, active).await;

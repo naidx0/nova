@@ -318,14 +318,22 @@ impl Source {
         }
         let (list, small) = self.lists(&text, SystemTime::now())?;
         let version: Version = list.version.parse().map_err(|()| No::Garbled)?;
+        // Two that write into the same file at its end spoil it, and the second finds here what the first one got.
+        let _one = home.lock("fetches").map_err(disk)?;
         let now = home.now().map_err(disk)?;
         let mine = now.now.ok_or(No::Disk("Nova is not in its place".into()))?.version;
         if version < mine {
             return Err(No::Older(version));
         }
+<<<<<<< the-base
         if version == mine || now.bad.is_some_and(|bad| bad.version == version) {
             // What is begun of it is of no use any more.
             let _ = home.only("");
+||||||| ffdb144dc2
+        if version == mine || now.bad.is_some_and(|bad| bad.version == version) {
+=======
+        if version == mine || !home.asked && now.bad.is_some_and(|bad| bad.version == version) {
+>>>>>>> as-it-was
             return Ok(None);
         }
         if now.ready.is_some_and(|ready| ready.version >= version) {
@@ -610,7 +618,7 @@ impl Home {
 
     /// The person can say that Nova should not look for new versions.
     pub fn looks(&self) -> bool {
-        self.places.root.join("stay").try_exists().is_ok_and(|off| !off)
+        self.asked || self.places.root.join("stay").try_exists().is_ok_and(|off| !off)
     }
 
     pub fn look_or_not(&self, looks: bool) -> io::Result<()> {

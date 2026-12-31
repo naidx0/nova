@@ -346,6 +346,7 @@ fn an_empty_place_answers_with_words() {
     let gone = |_: &str, _: Option<(u64, u64)>| -> Result<Reply, String> { Err("nobody is there".into()) };
     assert_eq!(t.source.look(&t.home, &gone, &|_| ()).unwrap_err(), No::Away("nobody is there".into()));
 }
+<<<<<<< the-base
 
 /// A program as large as real ones begin to be: twenty megabytes and a little.
 fn large(says: &str) -> Vec<u8> {
@@ -953,3 +954,24 @@ fn a_long_break_does_not_cost_what_came_of_a_small_file() {
     let size = fs::metadata(t.files.join(CHANGED)).unwrap().len();
     assert_eq!((t.asked_for(), line.came.get()), (vec![CHANGED.into()], size - 900));
 }
+||||||| ffdb144dc2
+=======
+
+#[test]
+fn a_press_gets_it_where_updates_are_off_and_also_one_that_did_not_open() {
+    let t = Try::new(Wrong::Nothing);
+    t.offer("0.3.0", |_| ());
+    t.home.look_or_not(false).unwrap();
+    assert!(matches!(t.look(), Ok(None)));
+    // It showed no window here once.
+    let file = t.home.places.root.join("now");
+    fs::write(&file, fs::read_to_string(&file).unwrap() + "bad 0.3.0-00000003\n").unwrap();
+    t.home.look_or_not(true).unwrap();
+    assert!(matches!(t.look(), Ok(None)), "it is not fetched again and again");
+    t.home.look_or_not(false).unwrap();
+    let pressed = t.home.clone().asked();
+    assert!(matches!(t.source.look(&pressed, &get, &|_| ()), Ok(Some(Version(0, 3, 0)))));
+    assert_eq!(t.home.now().unwrap().ready.unwrap().version, Version(0, 3, 0));
+    assert!(!t.home.looks(), "the switch stays as it was");
+}
+>>>>>>> as-it-was

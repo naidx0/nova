@@ -206,8 +206,14 @@ pub struct Computer<'a> {
     /// Its own name, also of the one that the person sits at: it is called the same on all of them.
     pub name: &'a str,
     pub laptop: bool,
+<<<<<<< the-base
     /// What it is, for its sign.
     pub made: computer::Kind,
+||||||| ffdb144dc2
+=======
+    /// The Nova that ran there when it was last here. Nothing: it never was. See `nova_model::beside`.
+    pub version: Option<&'a str>,
+>>>>>>> as-it-was
     pub road: Option<&'a str>,
     pub reach: Reach,
     /// Why it is not here, or when it was.
@@ -693,9 +699,27 @@ impl Desk {
         let reach = if h.reach == Reach::Here && !h.listed() { Reach::Coming } else { h.reach };
         // Until it answered for the first time it has only the name of its road.
         let unknown = h.id.is_none() && h.road.as_deref() == Some(HERE);
+<<<<<<< the-base
         let name = if unknown { words::THIS_COMPUTER } else { &h.called };
         let made = h.made.unwrap_or_else(|| computer::kind(&h.name, h.laptop));
         Computer { name, laptop: h.laptop, made, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
+||||||| ffdb144dc2
+        let name = if unknown { words::THIS_COMPUTER } else { &h.name };
+        Computer { name, laptop: h.laptop, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
+=======
+        let name = if unknown { words::THIS_COMPUTER } else { &h.name };
+        let version = (!h.version.is_empty()).then_some(&*h.version);
+        Computer {
+            name,
+            laptop: h.laptop,
+            version,
+            road: h.road.as_deref(),
+            reach,
+            words,
+            seen: h.seen,
+            room: h.room(),
+        }
+>>>>>>> as-it-was
     }
 
     /// What waits for the person: what holds up most work first, then what has waited longest.
