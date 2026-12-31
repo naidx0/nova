@@ -3,6 +3,7 @@
 
 mod agent;
 mod alone;
+mod alone_tries;
 mod asks;
 mod extends;
 mod files;
