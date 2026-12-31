@@ -2241,6 +2241,17 @@ impl Desk {
             for sending in self.slips.get(&about).into_iter().flat_map(Slip::waits) {
                 row = apply(&sending.act, row, sending.at);
             }
+            // It asked more than this one thing, and goes on asking when this is answered.
+            let answers = |slip: &Slip| slip.waits().any(|it| matches!(it.act, Act::Answer { .. }));
+            if self.slips.get(&about).is_some_and(answers)
+                && let Some(Some(Row::Thing(was))) = self.under.get(&about)
+                && was.mark == Mark::Asks
+                && self.open_asks(ThingId(about)).next().is_some()
+                && let Some(Row::Thing(thing)) = &mut row
+                && matches!(thing.mark, Mark::Working { .. })
+            {
+                thing.mark = Mark::Asks;
+            }
             self.put(about, h, row);
         } else if let Some(row) = self.under.remove(&about) {
             self.put(about, h, row);

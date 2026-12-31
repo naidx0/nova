@@ -3224,15 +3224,19 @@ impl Worker {
             let items = w.newest(self.thing, 0, sources::BACK)?;
             Ok((sources::rows(&items, t.run), made::told(w, items, t.run)?))
         };
-        if let Ok((all, mut told)) = host.write(Keep::Soon, looks_back) {
-            rows = Some(all);
+        if let Ok((mut all, mut told)) = host.write(Keep::Soon, looks_back) {
             told.changed |= !ended.wrote.is_empty();
+            rows = Some(all.clone());
             let looks = move || {
-                let (all, sites) = made::all(&told, &folder, t.at);
-                let seen = all.iter().filter_map(|url| library::look(url)).collect();
-                (all, sites, seen)
+                all.looks(&folder);
+                let (made, sites) = made::all(&told, &folder, t.at);
+                let seen = made.iter().filter_map(|url| library::look(url)).collect();
+                (all, made, sites, seen)
             };
-            (ended.made, ended.sites, seen) = spawn_blocking(looks).await.unwrap_or_default();
+            if let Ok((all, made, sites, all_seen)) = spawn_blocking(looks).await {
+                (ended.made, ended.sites, seen) = (made, sites, all_seen);
+                rows = Some(all);
+            }
         }
         if let (Why::Done, Some(Spent { output: Some(tokens), .. })) = (&ended.why, ended.spent) {
             let ms = t.writes.0.as_millis() as u64;

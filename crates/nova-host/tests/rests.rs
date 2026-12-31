@@ -143,7 +143,7 @@ impl Drop for Rest {
     }
 }
 
-fn options(folder: &Path) -> Options {
+pub fn options(folder: &Path) -> Options {
     let mut all = Options {
         folder: folder.into(),
         name: "The computer".into(),

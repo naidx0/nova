@@ -112,6 +112,8 @@ use turn::{Order, Worker};
 use uuid::Uuid;
 
 pub use awake::{Here as ThisComputer, Power};
+#[cfg(feature = "pretend")]
+pub use brain::BEFORE_SAID;
 pub use decisions::Source;
 #[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
@@ -735,6 +737,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "memory", holds::keep));
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
+    running.spawn(loops::keeps(host.clone(), "meetings", brain::hears));
     running.spawn(brain::sorts_old(host.clone()));
     running.spawn(loops::keeps(host.clone(), "helpers from before", batches::from_before));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
@@ -1061,6 +1064,7 @@ async fn listen(
     {
         let mut core = host.core();
         core.windows.insert(id, window);
+        host.inbox.named.notify_one();
         if person.is_some() {
             // The owner may have changed their mind since `enter`.
             guest::look_again(&mut core);

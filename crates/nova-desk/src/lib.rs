@@ -75,6 +75,7 @@ pub mod settings;
 mod short;
 pub mod skills;
 pub mod sorts;
+pub mod sources;
 mod steers;
 mod story;
 pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
@@ -1221,6 +1222,13 @@ impl Desk {
                     chat.take(items);
                 }
                 chat.list_heard(self.hosts[h].since);
+                // What was filled in for a question goes with it, wherever it was answered.
+                let over = |id| matches!(chat.item(id).map(|it| &it.body), Some(Body::Ask(ask)) if ask.state != AskState::Open);
+                let filled = self.slips.get_mut(&thing.0).is_some_and(|slip| {
+                    let had = slip.cards.len();
+                    slip.cards.retain(|it| !over(it.0));
+                    slip.cards.len() < had
+                });
                 let back: Vec<_> = self.wants_back.iter().filter_map(|id| chat.item(*id)).cloned().collect();
                 if opened {
                     let rows = &self.rows;
@@ -1243,6 +1251,9 @@ impl Desk {
                     self.show(Show::Says(thing));
                 }
                 self.came_back(back);
+                if filled {
+                    self.keep_slip(thing.0, true);
+                }
                 // A helper that failed counts since the last wish of the person, which is in there.
                 self.stale |= (said || anew) && self.rows.kin(thing).next().is_some();
                 if said {
@@ -3056,11 +3067,41 @@ impl Desk {
         })
     }
 
+    /// The card with questions that waits while its agent works on, in which answer that is, which card of it, and the words of
+    /// that answer. Whether it was answered stands `below` it.
+    pub fn loose(&self, thing: ThingId) -> Option<(ItemId, usize, &str)> {
+        self.chat(thing).filter(|_| !self.is_nova(thing))?.loose()
+    }
+
     /// What this thread waits to be told, oldest first. It can be answered with the thread open nowhere. Nothing while
     /// its computer has not said it yet, or is away and never did.
     pub fn questions(&self, thing: ThingId) -> Vec<Question<'_>> {
         let all = self.asks_here(thing).filter(|_| !self.stopping(thing));
         all.map(|(_, ask)| row::question(ask, false)).collect()
+    }
+
+    /// Several things that an agent wants to know at once, in the order in which it asked, each with the place of the answer that
+    /// it would take itself. They stand on one card, so none of them gives a right: that has one of its own. Empty when one
+    /// stands there alone, or when one of another kind comes first. The last one that is left of several stays there when
+    /// something is filled in for it.
+    pub fn several(&self, thing: ThingId) -> Vec<(Question<'_>, Option<usize>)> {
+        let plain = |ask: &nova_model::Ask| {
+            ask.is_for_a_room() && !ask.is_given_there() && self.begins(thing, ask.id).is_none()
+        };
+        let all: Vec<_> = self.asks_here(thing).map(|it| it.1).collect();
+        let first = all.first().filter(|it| plain(it) && !self.stopping(thing) && !self.is_nova(thing));
+        let Some(by) = first.map(|it| it.helper) else { return vec![] };
+        let all = all.into_iter().filter(|it| it.helper == by && plain(it));
+        let all: Vec<_> = all.map(|it| (row::question(it, false), self.would_take(thing, it))).collect();
+        let filled = |it: &Question<'_>| self.in_cards(thing, ItemId(it.id.0)).next().is_some();
+        if all.len() > 1 || all.iter().any(|it| filled(&it.0)) { all } else { vec![] }
+    }
+
+    /// The answer that it says it would take. With Nova's own tool, whose questions belong to no turn, that is the first.
+    fn would_take(&self, thing: ThingId, ask: &nova_model::Ask) -> Option<usize> {
+        let nova_model::AskKind::Choice { options, .. } = &ask.kind else { return None };
+        let own = self.chat(thing)?.item(ItemId(ask.id.0))?.run.is_none() && !options.is_empty();
+        options.iter().position(|it| words::advised(&it.label).is_some()).or(own.then_some(0))
     }
 
     /// The person has answered all it asked, and its computer has not said yet that it knows.
@@ -3642,6 +3683,15 @@ impl Desk {
             says_took: !done || ended.is_some(),
             end: ended,
         })
+    }
+
+    /// The pages behind the answer that ends with this row, the row that `unfold` opens and shuts under it, and whether that is
+    /// open. Nothing: this answer does not say where it comes from.
+    pub fn looked_up(&self, thing: ThingId, row: usize) -> Option<(&nova_model::sources::Read, RowId, bool)> {
+        let chat = self.chat(thing)?;
+        let (end, it) = chat.ended_with(row)?;
+        let id = RowId { item: end.id, part: Part::Read };
+        Some((chat::read_for(it)?, id, chat.is_open(id)))
     }
 
     /// The files that stand as made under the turn that ends here.
