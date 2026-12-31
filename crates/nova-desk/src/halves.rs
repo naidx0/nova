@@ -77,7 +77,14 @@ impl Desk {
         tool.into_iter().for_each(|it| self.belongs(it));
     }
 
-    /// The same for one that was looked for, open or not. What cannot come is opened where it stands.
+    /// Escape in its box, with nothing written there: the half closes. False: it is none, or it has words.
+    pub fn leaves_half(&mut self, new: ThingId) -> bool {
+        let Some((_, pane)) = self.half(new).filter(|_| !self.waits_in_box(View::New(new))) else { return false };
+        self.close_pane(pane);
+        true
+    }
+
+    /// `comes_into` for one that was looked for, open or not. What cannot come is opened where it stands.
     pub fn finds_into(&mut self, new: ThingId, it: ThingId) {
         let view = View::Thing(it);
         let home = self.half(new).map(|(tab, _)| tab.id);

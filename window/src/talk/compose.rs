@@ -230,7 +230,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                             hand(doc, move |n| waits::from_box(n, thing, down));
                         }
                     }
-                    if ev.key == Some(Key::Escape) && alone && !new {
+                    if ev.key == Some(Key::Escape) && alone && !page {
                         crate::keys::escapes(doc, thing);
                     }
                     // In a new tab they go through what Enter could do, and out of an empty box to what is under it.

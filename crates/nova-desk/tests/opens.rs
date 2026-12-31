@@ -1058,3 +1058,20 @@ fn what_was_typed_in_the_half_is_not_lost_and_the_half_keeps_its_size() {
     s.rest();
     assert_eq!(s.app.desk.paper(half).text, "Half a sentence");
 }
+
+/// Escape in the box of a half: nothing was chosen, so it closes. A tab of its own and one with words in it stay.
+#[test]
+fn an_empty_half_is_left_again_and_one_with_words_stays() {
+    let mut s = stage();
+    s.used(&["Taxes"]);
+    let half = s.splits(Side::Right);
+    s.desk().typed(half, "Half a sentence");
+    assert!(!s.desk().leaves_half(half));
+    assert_eq!(s.stands(), "*[Shop !new] [Taxes]");
+    s.desk().typed(half, "");
+    assert!(s.desk().leaves_half(half));
+    s.rest();
+    assert_eq!(s.stands(), "*[!Shop] [Taxes]");
+    let new = s.desk().new_tab(Strip::Agent);
+    assert!(!s.desk().leaves_half(new), "a tab of its own is no half");
+}
