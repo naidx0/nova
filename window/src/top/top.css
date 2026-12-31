@@ -37,7 +37,7 @@
 .tab-place.bye { order: var(--was); width: 0; opacity: 0; }
 .tab-place.bye .tab { background: none; }
 /* It fades with the edge of the row (`fades` in glide.rs), however late a picture is, and stays until that says it is over. */
-.fades-out { animation: stays-out 60s; }
+.fades-out { animation: stays-out var(--lives); }
 @keyframes stays-out { from, to { outline-offset: 0; } }
 /* The one line of the window: before the first page of the browser. */
 .tab-place.parts { width: calc(var(--wide) * 1px + 17px); }

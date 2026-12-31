@@ -378,7 +378,11 @@ fn six() -> Value {
 
 /// The six, three of whose models have answered already, and a session in front.
 fn models() -> Screen {
-    let mut s = starts(|_| ());
+    models_of(|_| ())
+}
+
+fn models_of(before: impl FnOnce(&Path)) -> Screen {
+    let mut s = starts(before);
     let asked = [
         ("Kimi K3", "Labels for the honey jars", "Twelve labels are ready to print."),
         ("GPT-6.2 Sol", "Opening hours for the spring", "The page has the new hours."),
@@ -429,6 +433,31 @@ fn the_list_of_models() {
         it.s.run(500.0);
         assert!(it.press(&[".pane.on .model"]));
         it.shot("4-in-a-session");
+    });
+}
+
+/// 2: one of the six is signed out, and one is not on this computer.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_list_of_models_with_two_missing() {
+    let missing = |data: &Path| {
+        let mut all = six();
+        for it in all.as_array_mut().unwrap() {
+            match it["name"].as_str() {
+                Some("grok") => it["signed_in"] = json!(false),
+                Some("devin") => (it["version"], it["models"]) = (Value::Null, json!([])),
+                _ => {}
+            }
+        }
+        agents(data, &all);
+    };
+    each("02-missing", move || models_of(missing), |it| {
+        assert!(it.press(&[".pane.on .model"]));
+        it.shot("1-opens");
+        // Before there was no such line, and what is missing stood at the end.
+        it.to(&[".models-add", ".models-part:last-child"]);
+        it.press(&[".models-add"]);
+        it.shot("2-end");
     });
 }
 

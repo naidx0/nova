@@ -559,7 +559,7 @@
 .row-told + .talk-row.row-read { padding-top: 0; }
 .row-read + .talk-row:not(.row-turns) { padding-top: 12px; }
 .read-all { max-height: 360px; margin: 0 -12px; padding: 2px 12px 10px; }
-.act:is(.read-one, .read-no, .read-rest) { display: flex; align-items: center; justify-content: flex-start; gap: 0; width: 100%; min-width: 0; height: 28px; padding: 0; font: var(--work); color: var(--words2); text-align: left; }
+.act.read-one, .act.read-no, .act.read-rest { display: flex; align-items: center; justify-content: flex-start; gap: 0; width: 100%; min-width: 0; height: 28px; padding: 0; font: var(--work); color: var(--words2); text-align: left; }
 .act.bare:is(.read-one, .read-no, .read-rest):is(:hover, [aria-expanded="true"]) { color: var(--words); background: none; }
 .read-one .read-sign { margin-right: 9px; color: var(--words3); }
 .act.bare > .read-name { flex: 0 1 auto; margin-right: 0; padding-right: 7px; mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent); }

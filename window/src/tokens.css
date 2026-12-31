@@ -72,6 +72,8 @@
   --rests: 200ms;
   /* A button that comes under the pointer takes no press before one could see it. */
   --seen: 250ms;
+  /* What fades with the edge of a row is drawn until that says it is over (`fades` in glide.rs): longer than any of it takes. */
+  --lives: 60s;
 }
 /* What a key does is there with the next picture (`listen` in press.rs). */
 :root.by-key { --comes: 0ms; --goes: 0ms; --unrolls: 0ms; --row: 0ms; }
