@@ -94,6 +94,10 @@ struct Went {
     ever: HashSet<String>,
 }
 
+/// A test can stand between working out who waits and saying it.
+#[cfg(feature = "pretend")]
+pub static BEFORE_SAID: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
 pub struct Inbox {
     brain: Mutex<Result<Brain, String>>,
     calls: Calls,
@@ -516,6 +520,10 @@ impl Host {
     }
 
     fn say_waits(&self, all: Vec<Talk>, always: bool) {
+        #[cfg(feature = "pretend")]
+        if let Some(holds) = BEFORE_SAID.get() {
+            holds();
+        }
         let mut said = self.inbox.waits();
         if always || *said != all {
             *said = all;

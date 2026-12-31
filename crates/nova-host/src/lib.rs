@@ -110,6 +110,8 @@ use uuid::Uuid;
 pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 #[cfg(feature = "pretend")]
+pub use brain::BEFORE_SAID;
+#[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
 pub use nova_model::CLOSED;
 #[cfg(feature = "pretend")]
