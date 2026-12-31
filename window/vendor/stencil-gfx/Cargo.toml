@@ -215,6 +215,7 @@ version = "0.4"
 [workspace]
 
 [dev-dependencies]
+stencil-checkout = { git = "https://github.com/stencil-hq/tern", rev = "17a8e817a18b5f6e85438fd484e678fdceae648a" }
 tempfile = { version = "3" }
 
 [target.'cfg(windows)'.dev-dependencies.windows]

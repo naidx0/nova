@@ -2774,6 +2774,37 @@ fn repeated_small_paths_are_cached_on_compact_devices_alone() {
 	);
 }
 
+/// Nova: whoever looks does not see that a path came into the atlas. A ring in
+/// some grey is the same to the last bit, drawn itself or read from there. Only
+/// devices that draw paths slowly have them there: in Nova the tests on Linux.
+#[test]
+fn a_path_looks_the_same_drawn_and_read_from_the_atlas() {
+	let path = stencil_path::PathBuilder::from_circle(Vec2::splat(16.0), 15.5).unwrap();
+	let gpu = Gpu::new().unwrap();
+	for grey in [0.2, 0.4, 0.53, 0.8, 1.0] {
+		let mut renderer = Renderer::new(&gpu);
+		let mut drawn = Vec::new();
+		for frame in 0..4u8 {
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			// Each frame changes something under the path, and so draws it.
+			let under = Rgba::new(f32::from(frame / 3) / 4.0, 0.0, 0.0, 1.0);
+			scene.fill(Rect::new(0.0, 0.0, 32.0, 32.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+			scene.fill(Rect::new(32.0, 0.0, 8.0, 32.0), Radii::ZERO, &Paint::Solid(under));
+			scene.fill_path(
+				&path,
+				stencil_path::FillRule::NonZero,
+				stencil_math::Affine2::IDENTITY,
+				&Paint::Solid(Rgba::new(grey, grey, grey, 0.7)),
+			);
+			let image =
+				renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 32, 32, 1.0, Rgba::BLACK);
+			drawn.push(image.pixels);
+		}
+		let other = drawn[0].iter().zip(&drawn[3]).filter(|(a, b)| a != b).count();
+		assert_eq!(other, 0, "dots that are another when it is read, in {grey}");
+	}
+}
+
 /// A layer under a small clip off the pixel grid shades no more than the
 /// clip's box and its edge ramp, whichever of its clips that is.
 #[test]
