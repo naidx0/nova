@@ -191,6 +191,14 @@ pub fn shows(nova: &mut Nova, agent: &str) {
     nova.focus_box();
 }
 
+/// The person typed in this terminal, so its command runs in another one.
+pub(super) fn moves(nova: &mut Nova, from: ThingId, to: ThingId) {
+    let is = |it: &One| it.terminal == Some(from);
+    if nova.see::<Round>().ones.iter().any(is) {
+        nova.my::<Round>().ones.iter_mut().filter(|it| is(it)).for_each(|it| it.terminal = Some(to));
+    }
+}
+
 /// Nobody waits for it any more.
 fn gives_up(nova: &mut Nova, it: &One) {
     match (&it.want, it.terminal) {

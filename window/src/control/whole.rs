@@ -51,6 +51,13 @@ pub fn in_sight(nova: &Nova) -> bool {
     nova.desk.over() == Over::Nothing && matches!(nova.desk.front(), View::New(it) if on_page(nova, it))
 }
 
+/// The card counts GitHub, too, for which else only the list asks.
+pub fn turn(nova: &mut Nova) {
+    if in_sight(nova) && super::lacks_github(nova) {
+        change(nova, |page, d| page.connected.asks_github(d));
+    }
+}
+
 /// What has to be known before the press.
 fn first(it: &Sum) -> Option<String> {
     let comes: Vec<_> = it.lacks.iter().filter(|it| it.comes).map(|it| it.title.clone()).collect();

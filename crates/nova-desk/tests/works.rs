@@ -862,7 +862,8 @@ fn the_github_of_a_computer_that_comes_while_the_list_is_open_is_known() {
     two.arrives();
     let row = nova_desk::connected::Row::GitHub;
     let clock = [102.0, 103.0, 104.0];
-    let asks = clock.map(|clock| two.list.turn(&two.app.desk, None, clock).asks.iter().filter(|it| **it == row).count());
+    let asks =
+        clock.map(|clock| two.list.turn(&two.app.desk, None, clock).asks.iter().filter(|it| **it == row).count());
     assert_eq!(asks, [1, 0, 0], "it is asked once");
     nova_desk::connected::ask(&mut two.app.desk, row);
     two.arrives();
