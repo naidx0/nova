@@ -111,6 +111,9 @@ fn a_ring_at_the_gear_leads_to_what_is_not_set_up_until_i_say_not_now() {
 #[test]
 fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
     let mut s = knows(Screen::new());
+    // Before all was looked at a Mac would say "1 of 4" and then "2 of 5".
+    assert!(s.all(".start-card, .start-line").is_empty(), "nothing is said that is not known");
+    s.until("it was looked", |s| !s.all(".start-card").is_empty());
     // What a Mac has to allow is one more there, and done.
     let mac = usize::from(cfg!(target_os = "macos"));
     assert_eq!(s.says(".start-far"), format!("Set up, {} of {}", 1 + mac, 4 + mac));
@@ -154,6 +157,7 @@ fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
     s.run(400.0);
     assert_eq!(s.says(".start-line"), "Set up, 3 left");
     let mut s = knows(s.again());
+    s.until("it was looked", |s| !s.all(".start-line").is_empty());
     assert_eq!(s.says(".start-line"), "Set up, 3 left", "also the next day");
     s.press(".start-line");
     s.run(400.0);
@@ -173,6 +177,7 @@ fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
 #[test]
 fn the_card_of_a_new_tab_does_what_it_says() {
     let mut s = knows(Screen::new());
+    s.until("it was looked", |s| !s.all(".start-card").is_empty());
     s.press(".start-card .act.main");
     s.until("where the other computer comes in", |s| s.says(".set-head h2") == "Connections");
     s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
