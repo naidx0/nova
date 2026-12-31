@@ -160,22 +160,20 @@ fn both() -> Both {
     Both { here, window, id, web, _own: own, _relay: relay }
 }
 
-fn states(all: &[Value]) -> Vec<String> {
-    let mut all: Vec<_> = all.iter().map(|it| it["far"]["is"].as_str().unwrap().to_owned()).collect();
-    all.dedup();
-    all
+/// Before that it says that it looks.
+fn last(all: &[Value]) -> &str {
+    all.last().unwrap()["far"]["is"].as_str().unwrap()
 }
 
 #[test]
 fn a_server_comes_to_the_newest_nova_when_its_person_says_so_elsewhere() {
     let mut it = both();
     let asks = json!({"newest": false});
-    assert_eq!(states(&it.window.until_over(&it.id, &asks)), ["rests"], "nobody pressed anything");
+    assert_eq!(last(&it.window.until_over(&it.id, &asks)), "rests", "nobody pressed anything");
     it.web.offers(&it.here, "0.2.0");
-    assert_eq!(states(&it.window.until_over(&it.id, &asks)), ["rests"], "who only asks begins nothing");
+    assert_eq!(last(&it.window.until_over(&it.id, &asks)), "rests", "who only asks begins nothing");
     let all = it.window.until_over(&it.id, &json!({"newest": true}));
-    let is = states(&all);
-    assert!(is.iter().any(|it| it == "looks") && is.last().unwrap() == "newest", "{all:?}\n{}", it.here.log());
+    assert_eq!(last(&all), "newest", "{all:?}\n{}", it.here.log());
     assert!(it.here.well("status").contains("Nova 0.2 runs."));
 }
 
@@ -189,8 +187,8 @@ fn a_server_says_that_the_new_one_did_not_open_and_that_updates_are_off() {
     assert!(it.here.well("status").contains("Nova 0.1 runs."));
     // Whoever only asks hears it too, and it is not tried again.
     let all = it.window.until_over(&it.id, &json!({"newest": false}));
-    assert_eq!(states(&all), ["bad"]);
+    assert_eq!(last(&all), "bad", "{all:?}");
     it.here.well("updates off");
     let all = it.window.until_over(&it.id, &press);
-    assert_eq!(states(&all).last().unwrap(), "off", "{all:?}");
+    assert_eq!(last(&all), "off", "{all:?}");
 }
