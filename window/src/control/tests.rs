@@ -12,6 +12,7 @@ use crate::tests::Screen;
 
 mod library;
 pub mod memory;
+mod panels;
 mod routines;
 mod zero;
 

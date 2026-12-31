@@ -24,11 +24,11 @@ pub mod may_one;
 #[cfg(test)]
 mod may_tests;
 mod memory;
-mod panels;
 pub mod now;
 #[cfg(test)]
 pub mod orchard;
 mod own;
+mod panels;
 pub mod plus;
 mod programs;
 #[cfg(test)]

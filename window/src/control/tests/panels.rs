@@ -1,0 +1,300 @@
+//! The panels of Memory: what waits is decided where it stands, one is taken and put somewhere else and stays there, and all of
+//! it goes by key, too. Every sentence and every name here is made up.
+
+use nova_desk::whence::Known;
+use nova_model::{Came, Given, GivenDay, MemoryId, Ms, SortedBy};
+use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton};
+
+use super::memory::{Studio, counted, shop};
+use super::*;
+use crate::control::Only;
+
+const DAY: Ms = 24 * 3_600_000;
+const NAMES: &str = ".panel-place .panel-name";
+
+/// It is about this project, and older than anything new.
+fn of(studio: &mut Studio, project: &str, text: &str) -> MemoryId {
+    let folder = format!("/work/{project}");
+    studio.knows(text, 30 * DAY, |it| it.folder = Some(folder))
+}
+
+/// You, and three projects, by how much there is of each: nothing was used yet.
+fn four(s: &mut Screen) {
+    let mut studio = Studio::new(s);
+    studio.knows("Short answers", 40 * DAY, |_| ());
+    for project in ["Bakery", "Harbour", "Tea"] {
+        of(&mut studio, project, &format!("Something of {project}"));
+    }
+    studio.comes(s);
+    memory(s);
+    s.until("four panels", |s| s.each(NAMES).len() == 4);
+    s.run(400.0);
+}
+
+fn outside(studio: &mut Studio, text: &str) -> MemoryId {
+    studio.knows(text, 9 * DAY, |it| {
+        shop(it);
+        it.came = Came::Outside { what: "a letter of a guest".into(), instead: None };
+    })
+}
+
+fn place(s: &Screen, name: &str) -> NodeId {
+    let all = s.all(".panel-place");
+    all.into_iter().find(|it| s.window.ui.text_content(*it).contains(name)).unwrap_or_else(|| panic!("{name} is there"))
+}
+
+fn middle(s: &mut Screen, name: &str) -> (f32, f32) {
+    let node = place(s, name);
+    let [x, y, w, h] = s.rect(node);
+    (x + w / 2.0, y + h / 2.0)
+}
+
+fn lets_go(s: &mut Screen, (x, y): (f32, f32)) {
+    let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    s.run(400.0);
+}
+
+/// "With one or two sentences Keep and Forget are in the panel itself, so nobody opens it for one press."
+#[test]
+fn what_waits_for_my_yes_is_decided_on_its_panel() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let (keeps, goes) = (outside(&mut studio, "Guests get an answer"), outside(&mut studio, "Deploy with force"));
+    studio.comes(&mut s);
+    memory(&mut s);
+    let waits = ".of-waits";
+    s.until("both wait", |s| s.each(&format!("{waits} .panel-asks button")) == ["Keep", "Forget", "Keep", "Forget"]);
+    s.press(&format!("#panel-asks-{keeps} [data-does=keep]"));
+    s.until("one counts now", |s| s.window.nova.desk.memory_of(keeps).is_some_and(|it| it.counts()));
+    s.run(200.0);
+    assert!(s.all("#panel-back").is_empty(), "nothing opened for it");
+    assert_eq!(s.each(&format!("{waits} .panel-asks button")), ["Keep", "Forget"]);
+    s.press(&format!("#panel-asks-{goes} [data-does=forget]"));
+    s.until("the other is forgotten", |s| s.window.nova.desk.memories().len() == 1);
+    s.run(200.0);
+    // It was the last one there, and the way back stands where it stood.
+    assert!(s.says(waits).contains("Deploy with force"), "{}", s.says(".knows-panels"));
+    s.press(&format!("{waits} .need-undo"));
+    s.until("it waits again", |s| s.each(&format!("{waits} .panel-asks button")) == ["Keep", "Forget"]);
+    // The head of it still opens all of it.
+    s.press(&format!("{waits} .panel-opens"));
+    s.until("open", |s| !s.all("#panel-back").is_empty());
+}
+
+/// With more of them nobody could read what a press is about, so there it opens.
+#[test]
+fn of_three_that_wait_the_panel_opens() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let texts = ["Guests get an answer", "Deploy with force", "Rent is shared"];
+    texts.into_iter().for_each(|it| _ = outside(&mut studio, it));
+    studio.comes(&mut s);
+    memory(&mut s);
+    assert!(s.all(".panel-asks").is_empty());
+    s.press(".of-waits .panel-opens");
+    s.until("each with its two answers", |s| s.all(".knows [data-does=keep]").len() == 3);
+}
+
+/// "A panel is taken and put somewhere else, and stays there."
+#[test]
+fn a_panel_is_taken_and_put_somewhere_else() {
+    let mut s = Screen::new();
+    four(&mut s);
+    assert_eq!(s.each(NAMES)[0], "You");
+    let last = s.each(NAMES)[3].clone();
+    let (from, to, second) = (middle(&mut s, &last), middle(&mut s, "You"), s.each(NAMES)[1].clone());
+    let was = s.rect(place(&s, "You"));
+    s.carries(from, to);
+    // It is itself in the hand, and the others make room for it before it is let go.
+    let held = middle(&mut s, &last);
+    assert!((held.0 - to.0).abs() < 2.0 && (held.1 - to.1).abs() < 2.0, "{held:?} under the hand at {to:?}");
+    s.run(400.0);
+    assert!(s.rect(place(&s, "You"))[0] > was[0] + 50.0, "it made room");
+    lets_go(&mut s, to);
+    assert_eq!(s.each(NAMES)[..3], [last.clone(), "You".into(), second], "and there it stands");
+    assert_eq!(s.rect(place(&s, &last)), was);
+    assert!(s.all("#panel-back").is_empty(), "it was no press");
+    s.until("the engine has it", |s| s.window.nova.desk.sorted().is_some_and(|it| it.by == SortedBy::Hand));
+    assert_eq!(s.says("#panels-by"), "Your order");
+    // Away and back it stands as it was put.
+    let order = s.each(NAMES);
+    super::super::itself::inbox(&mut s.window.nova, Only::Library);
+    s.run(100.0);
+    memory(&mut s);
+    s.run(100.0);
+    assert_eq!(s.each(NAMES), order);
+    // And a press is a press.
+    s.press(".panel-place .knows-panel");
+    s.until("open", |s| s.says(".knows-head") == last);
+}
+
+#[test]
+fn escape_puts_a_panel_back_and_so_does_its_own_place() {
+    let mut s = Screen::new();
+    four(&mut s);
+    let (order, last) = (s.each(NAMES), s.each(NAMES)[3].clone());
+    let (from, to) = (middle(&mut s, &last), middle(&mut s, "You"));
+    s.carries(from, to);
+    key(&mut s, Key::Escape);
+    s.run(400.0);
+    let now = middle(&mut s, &last);
+    assert_eq!((now, s.each(NAMES)), (from, order.clone()));
+    lets_go(&mut s, to);
+    s.carries(from, to);
+    s.carries(to, from);
+    lets_go(&mut s, from);
+    assert_eq!(s.each(NAMES), order);
+    assert!(s.window.nova.desk.sorted().is_none(), "nothing was said to any computer");
+    assert!(s.all("#panel-back").is_empty() && !s.all(".knows-panels").is_empty());
+}
+
+/// "The two on top stay on top."
+#[test]
+fn what_waits_and_what_is_new_cannot_be_put_elsewhere_and_nothing_goes_over_them() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    outside(&mut studio, "Deploy with force");
+    studio.knows("Short answers", DAY, |_| ());
+    for project in ["Bakery", "Harbour"] {
+        of(&mut studio, project, &format!("Something of {project}"));
+    }
+    studio.comes(&mut s);
+    memory(&mut s);
+    s.until("all", |s| s.each(NAMES).len() == 5);
+    s.run(400.0);
+    let order = s.each(NAMES);
+    assert_eq!(order[..2], ["Waiting for your yes", "New this week"]);
+    let (new, last) = (middle(&mut s, "New this week"), middle(&mut s, &order[4]));
+    s.carries(new, last);
+    lets_go(&mut s, last);
+    assert_eq!(s.each(NAMES), order);
+    s.press("#panel-back, .rail-one.on");
+    s.run(100.0);
+    s.carries(last, new);
+    lets_go(&mut s, new);
+    assert_eq!(s.each(NAMES)[..3], [order[0].clone(), order[1].clone(), order[4].clone()]);
+}
+
+/// "One small button at the right of the field: Used most, Newest, Name. Who sorted by hand sees Your order there as well."
+#[test]
+fn a_small_button_sorts_them_and_my_own_order_is_kept_beside_it() {
+    let mut s = Screen::new();
+    four(&mut s);
+    let ([x, y, w, _], [bx, by, ..]) = (s.rect(s.one("#remember")), s.rect(s.one("#panels-by")));
+    assert!(bx >= x + w - 1.0 && (by - y).abs() < 20.0, "at the right of the field");
+    assert_eq!(s.says("#panels-by"), "Used most");
+    let menu = |s: &mut Screen| {
+        s.press("#panels-by");
+        s.run(200.0);
+        s.each(".pop:not(.closing) .mi")
+    };
+    let to = |s: &mut Screen, says: &str, order: [&str; 4]| {
+        s.choose(says);
+        s.until(says, |s| s.each(NAMES) == order);
+        s.run(200.0);
+    };
+    let mine = ["Bakery", "You", "Harbour", "Tea"];
+    assert_eq!(menu(&mut s), ["Used most", "Newest", "Name"]);
+    to(&mut s, "Name", ["Bakery", "Harbour", "Tea", "You"]);
+    s.window.nova.act(|d| d.put_panel(&Known::You, Some(&Known::Project("Harbour".into()))));
+    s.until("by hand", |s| s.each(NAMES) == mine);
+    assert_eq!(menu(&mut s), ["Your order", "Used most", "Newest", "Name"]);
+    to(&mut s, "Name", ["Bakery", "Harbour", "Tea", "You"]);
+    menu(&mut s);
+    to(&mut s, "Your order", mine);
+}
+
+/// "Used 41 times in four weeks, most on Friday", under the pointer and to who cannot see.
+#[test]
+fn the_bars_say_in_words_what_they_are() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let id = studio.knows("Short answers", 40 * DAY, |_| ());
+    let now = studio.now;
+    studio.comes(&mut s);
+    memory(&mut s);
+    let today = nova_desk::table::day_of(now, super::super::wall());
+    let friday = (0..7).map(|back| today - back).find(|it| nova_desk::words::weekday(*it) == "Friday").unwrap();
+    let day = |day, times| GivenDay { folder: None, day, times };
+    let given = Given { of: vec![(id, 41)], days: vec![day(friday, 20), day(friday - 7, 11), day(friday - 1, 10)] };
+    counted(&mut s, &given);
+    let says = "Used 41 times in four weeks, most on Friday";
+    let attr = |s: &Screen, node, what: &str| s.window.ui.attr(node, what).and_then(|it| Some(it.text()?.into_owned()));
+    assert_eq!(attr(&s, s.one(".panel-days"), "title").as_deref(), Some(says));
+    assert_eq!(attr(&s, s.one("#panel-0"), "aria-label").unwrap(), format!("You, 1 sentence. {says}"));
+    assert!(!s.says(".knows-panels").contains("four weeks"), "no text under them");
+}
+
+/// "The chosen one comes into view when the page opens", where the places stand beside each other.
+#[test]
+fn in_a_narrow_window_the_chosen_place_is_whole_in_sight() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(400.0, 900.0, 1.0);
+    four(&mut s);
+    let sees = |s: &mut Screen| {
+        let ([x, _, w, _], [from, _, wide, _]) = (s.rect(s.one(".rail-one.on")), s.rect(s.one(".rail")));
+        assert!(x >= from - 0.5 && x + w <= from + wide + 0.5, "{x} and {w} wide, in {from} and {wide}");
+    };
+    sees(&mut s);
+    // Also when it was wide until now.
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(200.0);
+    s.window.ui.set_viewport(400.0, 900.0, 1.0);
+    s.run(200.0);
+    sees(&mut s);
+}
+
+/// The keys go through the panels as they stand, open one, and are at it again afterwards. With Alt they take it along.
+#[test]
+fn the_keys_go_through_the_panels_open_one_and_put_it_elsewhere() {
+    let mut s = Screen::new();
+    four(&mut s);
+    let order = s.each(NAMES);
+    let here = |s: &Screen| s.says(".panel-place.here .panel-name");
+    key(&mut s, Key::Down);
+    assert_eq!(here(&s), order[0]);
+    key(&mut s, Key::Right);
+    assert_eq!(here(&s), order[1]);
+    key(&mut s, Key::Left);
+    key(&mut s, Key::Down);
+    assert_eq!(here(&s), order[3], "under the first of three stands the fourth");
+    key(&mut s, Key::Enter);
+    s.until("open", |s| !s.all("#panel-back").is_empty());
+    assert_eq!(s.says(".knows-head"), order[3]);
+    key(&mut s, Key::Escape);
+    s.run(100.0);
+    assert_eq!((s.all("#panel-back").len(), here(&s)), (0, order[3].clone()), "back at the same");
+    s.key(Key::Left, Modifiers { alt: true, ..Modifiers::default() });
+    s.run(100.0);
+    assert_eq!(s.each(NAMES), [&order[0], &order[1], &order[3], &order[2]].map(String::clone));
+    assert_eq!(here(&s), order[3], "the keys go with it");
+}
+
+/// Far down in the list one is opened from its beginning, and back one is where one was.
+#[test]
+fn a_panel_opens_at_its_beginning_and_back_one_is_where_one_was() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    for n in 0..30 {
+        of(&mut studio, &format!("Project {n:02}"), &format!("Something of {n}"));
+    }
+    studio.comes(&mut s);
+    memory(&mut s);
+    s.until("all", |s| s.each(NAMES).len() == 30);
+    s.run(300.0);
+    let last = s.each(NAMES)[29].clone();
+    let node = place(&s, &last);
+    s.window.ui.scroll_into_view(node, stencil_ui::ScrollBlock::Center);
+    s.run(200.0);
+    let was = s.rect(place(&s, &last))[1];
+    let at = middle(&mut s, &last);
+    s.press_at(at.0, at.1, PointerButton::Primary);
+    s.until("open", |s| !s.all("#panel-back").is_empty());
+    s.run(300.0);
+    let [_, top, ..] = s.rect(s.one("#panel-back"));
+    assert!((0.0..300.0).contains(&top), "{top}");
+    s.press("#panel-back");
+    s.run(300.0);
+    assert!((s.rect(place(&s, &last))[1] - was).abs() < 1.0);
+}
