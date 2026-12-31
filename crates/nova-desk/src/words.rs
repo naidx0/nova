@@ -1103,12 +1103,12 @@ pub use crate::usage::weekday;
 
 /// What Nova closed or settled and nobody pressed, and on which day. `ahead`: how far the clock at the wall is.
 pub fn by_itself(at: Ms, now: Ms, ahead: Ms) -> String {
-    format!("{BY_ITSELF}, {}", on_day(at, now, ahead))
+    format!("{BY_ITSELF}, {}", day_alone(at, now, ahead))
 }
 pub const BY_ITSELF: &str = "by itself";
 
 /// The day alone, as short as one says it.
-pub fn on_day(at: Ms, now: Ms, ahead: Ms) -> String {
+pub fn day_alone(at: Ms, now: Ms, ahead: Ms) -> String {
     let day = |at| crate::table::day_of(at, ahead);
     match day(now) - day(at) {
         ..=0 => "today".into(),

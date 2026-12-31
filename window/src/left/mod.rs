@@ -689,7 +689,7 @@ fn line_of(nova: &Nova, id: ThingId) -> String {
 fn went(doc: &mut Document, at: NodeId, nova: &Nova, then: Ms) -> NodeId {
     let ahead = nova.desk.wall_ahead();
     // With two lines the word stands under it, so that the name keeps its room.
-    let says = if nova.desk.lines() == Lines::Two { words::on_day } else { words::by_itself };
+    let says = if nova.desk.lines() == Lines::Two { words::day_alone } else { words::by_itself };
     clock::tells(doc, at, then, move |ms| says(then, then + ms, ahead))
 }
 
