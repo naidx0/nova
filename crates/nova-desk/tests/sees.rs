@@ -13650,6 +13650,110 @@ fn a_step_whose_rest_cannot_come_says_so_and_has_it_when_its_computer_is_back() 
     assert_eq!(lacks(&w), None);
 }
 
+/// Two turns that changed a file in many lines each. The second goes on, and `last` is its newest step.
+fn talk_that_changes(last: Call) -> (World, ThingId, ThingId) {
+    let mut w = World::new(1);
+    let (other, t) = (w.thread(0, "Other"), w.thread(0, "Changes"));
+    let out = (0..60).map(|n| format!("+line {n} of it\n")).collect::<String>();
+    let changed = Call {
+        tool: Tool::Write,
+        target: "src/pay.rs".into(),
+        state: CallState::Done,
+        changes: Some(nova_model::Changes { files: 1, added: 60, removed: 0 }),
+        out,
+        ..Call::default()
+    };
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let first = [i_say("Change it"), Body::Call(changed), words("It is changed."), Body::Ended(Ended::default())];
+    for turn in [first.to_vec(), vec![i_say("And now"), Body::Call(last)]] {
+        let run = Some(RunId(w.all[0].id()));
+        for body in turn {
+            let item = w.all[0].item(t, run, body);
+            w.all[0].write(vec![], vec![item]);
+            w.rest();
+        }
+    }
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    (w, t, other)
+}
+
+/// A chapter shows what changed in a file though nobody pressed its row, so that is open too.
+#[test]
+fn the_lines_of_a_changed_file_that_a_turn_shows_by_itself_are_there_after_a_rest() {
+    let shows = |w: &World, t| {
+        let of = |it: &Is| if let Is::Change { out, open, .. } = it { Some((out.lines().count(), *open)) } else { None };
+        w.rows(t).iter().filter_map(of).collect::<Vec<_>>()
+    };
+    let opens = |w: &mut World, t: ThingId| {
+        let changed = w.all[0].file.items[&t][1].id;
+        for part in [Part::Fold, Part::Rest] {
+            w.app.desk.unfold(t, RowId { item: changed, part });
+            w.act();
+        }
+        RowId { item: changed, part: Part::Kind }
+    };
+    // The turn is open while nobody looks, or somebody opens it afterwards.
+    for before in [true, false] {
+        let (mut w, t, other) = talk_that_changes(Call::default());
+        if before {
+            opens(&mut w, t);
+            assert_eq!(shows(&w, t), [(60, false)]);
+        }
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        w.app.now += 301_000;
+        w.rest();
+        w.app.desk.go(View::Thing(t));
+        w.act();
+        if before {
+            assert_eq!(shows(&w, t), [(60, false)], "in the first picture");
+        } else {
+            w.away(0);
+            let row = opens(&mut w, t);
+            assert_eq!(shows(&w, t), [(1, false)]);
+            let lacks = w.app.desk.lacks_lines(t, row);
+            assert_eq!(lacks, Some(("59 more lines come when PC 0 is back".into(), false)));
+            w.app.link_anew(&mut w.all, 0);
+        }
+        w.rest();
+        assert_eq!(shows(&w, t), [(60, false)], "open before: {before}");
+    }
+}
+
+/// What stands under the newest step of a turn that goes on stands there without a press as well.
+#[test]
+fn what_stands_under_the_newest_step_is_the_same_after_a_rest() {
+    let out = |sign: &str| (0..60).map(|n| format!("{sign}line {n} of it\n")).collect::<String>();
+    let done = |tool, target: &str, sign| {
+        let changes = (tool == Tool::Write).then_some(nova_model::Changes { files: 1, added: 60, removed: 0 });
+        Call { tool, target: target.into(), state: CallState::Done, out: out(sign), changes, ..Call::default() }
+    };
+    for last in [
+        done(Tool::Run, "npm test", ""),
+        done(Tool::Search, "sum_of", "src/pay.rs:"),
+        done(Tool::Write, "src/order.rs", "+"),
+        Call { result: "exit 1".into(), state: CallState::Failed, ..done(Tool::Run, "npm run build", "") },
+    ] {
+        let (mut w, t, other) = talk_that_changes(last);
+        let shows = |w: &World| {
+            let of = |it: &Is| if let Is::Live { it, .. } = it { Some((it.last.clone(), it.more)) } else { None };
+            w.rows(t).iter().filter_map(of).collect::<Vec<_>>()
+        };
+        let all = shows(&w);
+        assert!(all.len() == 1 && all[0].0.len() == 5, "{all:?}");
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        w.app.now += 301_000;
+        w.rest();
+        w.app.desk.go(View::Thing(t));
+        w.act();
+        assert_eq!(shows(&w), all, "in the first picture");
+        w.rest();
+        assert_eq!(shows(&w), all);
+    }
+}
+
 /// Nobody could bring it again.
 #[test]
 fn a_talk_keeps_what_its_steps_said_while_its_computer_is_away() {
