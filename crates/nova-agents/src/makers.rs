@@ -1,4 +1,4 @@
-//! The installers of the makers themselves. Each has a word to become newer, `update`, and its maker says at an address of its
+//! The installers of the makers themselves. Each has a word to become newer, and its maker says at an address of its
 //! own which version there is. A program that came another way is not taken for one of these: its word could put a second one
 //! beside it.
 
@@ -16,7 +16,7 @@ struct Maker {
     ends: &'static [&'static str],
 }
 
-const MAKERS: [Maker; 6] = [
+const MAKERS: [Maker; 7] = [
     Maker {
         agent: "claude",
         news: "https://downloads.claude.ai/claude-code-releases/latest",
@@ -58,6 +58,14 @@ const MAKERS: [Maker; 6] = [
         says: &["build", "version"],
         below: &[],
         ends: &["/.local/bin/omp", "/omp/omp.exe"],
+    },
+    // Its script and WinGet. A copy of npm is brought up to date by npm, as any other is.
+    Maker {
+        agent: "opencode",
+        news: "https://registry.npmjs.org/@opencode%2fcli/latest",
+        says: &["version"],
+        below: &["/winget/packages/anomaly.opencode_"],
+        ends: &["/.opencode/bin/opencode", "/.opencode/bin/opencode.exe"],
     },
 ];
 

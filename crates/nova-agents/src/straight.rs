@@ -255,6 +255,9 @@ pub(crate) fn acp(all: &[u8]) -> Option<Piece<'_>> {
         /// Which helper says it.
         #[serde(rename = "_meta")]
         meta: Option<IgnoredAny>,
+        /// Another message begins a stretch of its own.
+        #[serde(borrow, rename = "messageId")]
+        message: Option<Cow<'a, str>>,
         #[serde(borrow)]
         content: Content<'a>,
     }
@@ -264,10 +267,10 @@ pub(crate) fn acp(all: &[u8]) -> Option<Piece<'_>> {
         text: Cow<'a, str>,
     }
     let Line { method, id: None, params } = line(all)? else { return None };
-    let Update { kind, meta: None, content } = params.update else { return None };
+    let Update { kind, meta: None, message, content } = params.update else { return None };
     let is = method == "session/update" && ["agent_message_chunk", "agent_thought_chunk"].contains(&&*kind);
     let prompt = params.meta.and_then(|it| it.prompt).unwrap_or_default();
-    is.then(|| Piece::new([kind, params.session, prompt, "".into()], 0, content.text))
+    is.then(|| Piece::new([kind, params.session, prompt, message.unwrap_or_default()], 0, content.text))
 }
 
 pub(crate) fn omp(all: &[u8]) -> Option<Piece<'_>> {
