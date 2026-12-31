@@ -123,14 +123,15 @@ fn thoughts_stream_where_they_came_and_move_nothing() {
     let before = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
     s.say(&format!("{before}{TURN}"));
     in_time(&mut s, "a thought", |s| !s.all(".told-thought").is_empty());
-    let four = s.all(".row-heads").into_iter().find(|it| s.window.ui.text_content(*it).contains("Four.")).unwrap();
+    // The parts before it are folded, and what stands over one that folds comes down (99, #743). This one is open.
+    let five = s.all(".row-heads").into_iter().find(|it| s.window.ui.text_content(*it).contains("Five.")).unwrap();
     let mut stood = f32::INFINITY;
     let (mut saw, mut came) = (vec![], vec![]);
     let (from, start) = (std::time::Instant::now(), s.now);
     while !ends(&s) || s.says(".row-answer:last-child").is_empty() {
         assert!(s.keeps_time(from, start) < 30_000.0, "never over: {}", s.text());
         std::thread::sleep(std::time::Duration::from_millis(5));
-        let y = s.rect(four)[1];
+        let y = s.rect(five)[1];
         let rows: Vec<_> = s
             .all(".talk-row")
             .into_iter()

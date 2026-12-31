@@ -303,6 +303,8 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
             s.window.nova.act(|d| d.stand(it, u64::MAX));
             s.run(400.0);
             s.press(".took");
+            s.run(400.0);
+            super::tests::opens_parts(&mut s);
         }
         for wide in [1440.0, 860.0, 480.0] {
             s.window.ui.set_viewport(wide, 4_000.0, 1.0);
@@ -314,7 +316,11 @@ fn messages_and_the_work_around_them_have_the_same_two_edges() {
                 (of(&mut s, ".row-hops .work-head"), of(&mut s, if over { ".told-quiet" } else { ".told-does" }));
             assert!(hops.len() == 2 && !work.is_empty(), "{wide}: {}", s.text());
             let (left, right) = (hops[0][0], hops[0][0] + hops[0][2]);
-            let same = |it: &[f32; 4]| (it[0] - left).abs() < 0.6 && (it[0] + it[2] - right).abs() < 0.6;
+            // The part that they came into is folded, and they stay (99, #743): at the edge of the words, over the steps of the next.
+            let same = |it: &[f32; 4]| {
+                ((it[0] - left).abs() < 0.6 || !over && (it[0] - left - 25.0).abs() < 0.6)
+                    && (it[0] + it[2] - right).abs() < 0.6
+            };
             assert!(hops.iter().chain(&work).all(same), "{wide}: {hops:?} and {work:?}");
             // Its words end there, and not the room around them that is lit under the hand.
             let many = of(&mut s, ".row-hops .hop-many > *");
@@ -407,10 +413,7 @@ fn what_failed_is_red_beside_the_messages_of_a_turn_that_is_shut() {
     let it = thing(&s);
     s.window.nova.act(|d| d.stand(it, u64::MAX));
     s.run(600.0);
-    assert_eq!(
-        (s.all(".hops .hop-line").len(), s.each(".told-quiet.wrong")),
-        (2, vec!["Ran the tests2 failed".to_owned()])
-    );
+    assert_eq!((s.all(".hops .hop-line").len(), s.each(".row-fold .told-wrong")), (2, vec!["2 failed".to_owned()]));
     assert!(s.each(".hop-line")[1].starts_with("It went wrong"), "{:?}", s.each(".hop-line"));
 }
 

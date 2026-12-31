@@ -1029,6 +1029,7 @@ fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
         let list = s.one(".talk-rows");
         let mut stood: Vec<(nova_desk::RowId, f32, f32)> = vec![];
         let mut ids: Vec<nova_desk::RowId> = vec![];
+        let mut folds = 0.0;
         for n in 0..(ends * 0.06) as usize {
             let at = n as f64 * 1000.0 / 60.0;
             WALL.set(Some(reel.wall + at as Ms));
@@ -1042,13 +1043,17 @@ fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
             }
             s.frame_at(from + at + 1.0);
             let all: Vec<_> = s.window.nova.desk.row_ids(thing).map(|it| it.0).collect();
-            // "What the agent says before it begins with something is the head" of that, in its place, and a step that is over may
-            // go into the line over it. Nothing else goes, and nothing comes between.
+            // "What the agent says before it begins with something is the head" of that, in its place. What is done goes into the
+            // line over it (99, #743). All else keeps its order, and nothing comes between.
             let is = |a: &nova_desk::RowId, b: &nova_desk::RowId| a.item == b.item;
-            let stays = ids.iter().filter(|it| all.iter().any(|now| is(it, now))).count();
-            let went = ids.len() - stays;
-            assert!(went == 0 || went == 1 && all.len() == stays, "{wide}, {at:.0} ms: {ids:?} {all:?}");
-            assert!(all.iter().zip(&ids).take(stays).all(|(now, was)| is(now, was)), "{ids:?} {all:?}");
+            let mut items: Vec<_> = all.iter().map(|it| it.item).collect();
+            items.dedup();
+            let mut had: Vec<_> = ids.iter().filter(|it| all.iter().any(|now| is(it, now))).map(|it| it.item).collect();
+            had.dedup();
+            assert!(items.starts_with(&had), "{wide}, {at:.0} ms: {ids:?} {all:?}");
+            if had.len() < ids.len() {
+                folds = at + 250.0;
+            }
             ids = all;
             let nodes = s.window.ui.children(list).to_vec();
             let row = |node| Some((super::rows::line_of(&s.window.ui, node)?.0, node));
@@ -1073,21 +1078,124 @@ fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
                 .iter()
                 .filter_map(|it| stood.iter().find(|old| old.0 == it.1).map(|old| (it.0, it.2 - old.1)))
                 .collect();
-            for (row, by) in &ways {
+            // Only what stands over lines that fold comes down to what stands under them.
+            let last = ways.last().map(|it| it.0);
+            for (row, by) in ways.iter().filter(|it| at > folds || Some(it.0) == last) {
                 assert!(*by <= 0.6, "{wide}, {at:.0} ms: row {row} came down by {by}: {ways:?}");
             }
             stood = rows.into_iter().map(|it| (it.1, it.2, it.3)).collect();
         }
         WALL.set(None);
         assert!(reel.all.is_empty());
-        let says = s.each(".told-what").join(", ");
-        let twice = says.matches("tests of the receipt").count();
-        assert_eq!((twice, s.each(".told-wrong")), (2, vec!["1 failed".to_owned()]), "each run is a row: {says}");
         assert!(s.says(".told-end").starts_with("Done in"), "{}", s.text());
-        // The person goes on: all of it goes into its line, and nothing over that line moves down for it.
-        super::looks(&mut s.window.nova, thing, None);
         s.run(1000.0);
         assert_eq!((s.all(".told-now").len(), s.all(".row-fold").len()), (0, 1), "{}", s.text());
+    }
+}
+
+/// How each row stands now, from the top, and in whole pixels.
+fn stand(s: &mut Screen) -> Vec<(nova_desk::RowId, f32)> {
+    let list = s.one(".talk-rows");
+    let nodes = s.window.ui.children(list).to_vec();
+    let row = |node| Some((super::rows::line_of(&s.window.ui, node)?.0, s.window.ui.rect_now(node).raw().y));
+    let mut all: Vec<_> = nodes.into_iter().filter_map(row).collect();
+    all.sort_by(|a, b| a.1.total_cmp(&b.1));
+    all
+}
+
+/// "After a step is done it should be folded, right? Right now everything's unfolded. It gets really messy." "Nothing folds after
+/// finishing." (99, #743). One part is open, the one that runs, and in it the last three that are done. A second after the end all
+/// of it is one line over the answer, in one movement of at most 200 ms, and the answer stands still for it.
+#[test]
+fn what_is_done_folds_itself_and_the_answer_stands_still() {
+    for (wide, turn, parts) in [
+        (480.0, chapters as fn(&mut Screen) -> Reel, 3),
+        (620.0, chapters, 3),
+        (1440.0, chapters, 3),
+        (620.0, forty, 5),
+    ] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(wide, 860.0, 1.0);
+        s.window.rate.screen = 60.0;
+        let reel = turn(&mut s);
+        let thing = reel.thing.id;
+        let (mut most, mut over, mut fold, mut was) = (0, None, None, vec![]);
+        let (mut answer, mut moved, mut opened) = (None, 0.0_f64, 0);
+        plays(&mut s, reel, |s, at| {
+            if s.window.nova.desk.thing(thing).is_some_and(|it| matches!(it.mark, Mark::Working { .. })) {
+                most = most.max(s.all(".in-story").len());
+                opened = opened.max(s.all(".told-head[aria-expanded=true]").len());
+            } else if over.is_none() && at > 5_000.0 {
+                over = Some(at);
+            }
+            if over.is_none() {
+                return;
+            }
+            if fold.is_none() && !s.all(".row-fold").is_empty() {
+                fold = Some(at);
+            }
+            let now = stand(s);
+            let last = *s.all(".answer").last().unwrap();
+            let y = s.window.ui.rect_now(last).raw().y;
+            if let Some(fold) = fold {
+                let before = answer.replace(y).unwrap_or(y);
+                assert!((y - before).abs() <= 1.0, "{wide}, {at:.0} ms: the answer went from {before} to {y}");
+                if now != was {
+                    moved = moved.max(at - fold);
+                }
+            } else {
+                answer = Some(y);
+            }
+            was = now;
+        });
+        let (over, fold) =
+            (over.expect("it ends"), fold.unwrap_or_else(|| panic!("{wide}: nothing folds: {}", s.text())));
+        assert!((950.0..1_150.0).contains(&(fold - over)), "{wide}: it folds {} ms after the end", fold - over);
+        assert!(moved <= 200.0, "{wide}: that moves for {moved} ms");
+        assert!(most <= parts + 6, "{wide}: {most} lines of work at once");
+        assert!(opened <= 1, "{wide}: {opened} parts are open at once");
+        assert_eq!((s.all(".row-fold").len(), s.all(".in-story").len()), (1, 0), "{}", s.text());
+        assert!(
+            s.text().matches("Done in").count() + s.text().matches("Ended after").count() == 1,
+            "the time stands once: {}",
+            s.text()
+        );
+    }
+}
+
+/// "Never under a hand: not while the pointer or the keys are at it, something in it is chosen, or one reads further up. It does so
+/// when that is over." (99, #743).
+#[test]
+fn what_is_done_does_not_fold_under_a_hand() {
+    for hand in ["pointer", "above"] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(620.0, 420.0, 1.0);
+        s.window.rate.screen = 60.0;
+        let reel = chapters(&mut s);
+        let thing = reel.thing.id;
+        let mut there = false;
+        plays(&mut s, reel, |s, at| {
+            let works = s.window.nova.desk.thing(thing).is_some_and(|it| matches!(it.mark, Mark::Working { .. }));
+            if there || works || at < 5_000.0 {
+                return;
+            }
+            there = true;
+            match hand {
+                "pointer" => {
+                    let row = *s.all(".in-story").last().unwrap();
+                    s.over(row);
+                }
+                _ => s.wheel(".talk", -300.0),
+            }
+        });
+        assert!(there);
+        assert!(s.all(".row-fold").is_empty() && !s.all(".in-story").is_empty(), "{hand}: {}", s.text());
+        match hand {
+            "pointer" => s.over_nothing(),
+            _ => s.wheel(".talk", 3_000.0),
+        }
+        s.run(600.0);
+        assert_eq!((s.all(".row-fold").len(), s.all(".in-story").len()), (1, 0), "{hand}: {}", s.text());
     }
 }
 

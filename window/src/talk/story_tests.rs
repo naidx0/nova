@@ -61,21 +61,30 @@ fn what_failed_is_red_in_its_line_for_good() {
         s.run(400.0);
     };
     goes(&mut s, ran("npm run deploy", CallState::Failed, "exit 2"));
-    (20..26).for_each(|n| goes(&mut s, step(n)));
+    (20..22).for_each(|n| goes(&mut s, step(n)));
     s.run(1200.0);
     assert_eq!(s.each(".told-now .told-wrong"), ["exit 2"], "{}", s.text());
     let colour =
         |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
-    let step = s.window.ui.closest(s.one(".told-now .told-wrong"), ".told-does").unwrap();
-    let says = s.window.ui.query_all_in(step, ".told-what").unwrap()[0];
+    let line = s.window.ui.closest(s.one(".told-now .told-wrong"), ".told-does").unwrap();
+    let says = s.window.ui.query_all_in(line, ".told-what").unwrap()[0];
     assert_ne!(
         colour(&s, ".told-now .told-wrong"),
         s.window.ui.node(says).style().computed.color(stencil_ui::css::Property::Color)
     );
+    // "What failed and nobody put right is folded too, with its red sign" (99, #743).
+    (22..26).for_each(|n| goes(&mut s, step(n)));
+    s.run(1200.0);
+    assert_eq!(
+        (s.all(".told-now .told-wrong").len(), s.each(".told-quiet.wrong .told-result")),
+        (0, vec!["1 failed".into()]),
+        "{}",
+        s.text()
+    );
     let high = high(&mut s, ".told-now", "part-25.ts");
     goes(&mut s, ran("npm run deploy --silent", CallState::Done, ""));
     s.run(1200.0);
-    assert_eq!(s.each(".told-now .told-wrong"), ["exit 2"], "{}", s.text());
+    assert_eq!(s.each(".told-quiet.wrong .told-result"), ["1 failed"], "{}", s.text());
     let now = self::high(&mut s, ".told-now", "part-25.ts");
     assert!((now - (high - 30.0)).abs() < 1.0, "it went up by the new line and by nothing else: {high} {now}");
 }
@@ -84,7 +93,7 @@ fn what_failed_is_red_in_its_line_for_good() {
 #[test]
 fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
     let (mut s, n) = works(9);
-    let step = s.all(".told-now").into_iter().find(|it| s.window.ui.text_content(*it).contains("part-2.ts")).unwrap();
+    let step = s.all(".told-now").into_iter().find(|it| s.window.ui.text_content(*it).contains("part-7.ts")).unwrap();
     let line = s.window.ui.query_all_in(step, "button").unwrap()[0];
     s.press_with(line, stencil_ui::PointerButton::Primary);
     s.press(".pane.on textarea");
@@ -101,8 +110,9 @@ fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
 #[test]
 fn one_more_step_moves_the_others_up_in_one_movement() {
     let (mut s, mut n) = works(9);
-    assert_eq!((s.all(".told-now").len(), s.all(".told-quiet").len()), (9, 0));
-    for at in 9..12 {
+    // The last three stand, and one line over them says how many came before (99, #743).
+    assert_eq!((s.all(".told-now").len(), s.each(".told-quiet")), (3, vec!["6 steps before".to_owned()]));
+    for at in 9..11 {
         let from = high(&mut s, ".told-now", "part-8.ts");
         comes(&mut s, n, step(at));
         n += 1;
@@ -113,7 +123,7 @@ fn one_more_step_moves_the_others_up_in_one_movement() {
         }
         assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6 && it[0] - it[1] < 12.0), "in one movement: {way:?}");
         assert!((from - way[way.len() - 1] - 30.0).abs() < 1.0, "{way:?}");
-        assert_eq!(s.all(".told-now").len(), at + 1, "every step stays");
+        assert_eq!((s.all(".told-now").len(), s.says(".told-quiet")), (3, format!("{} steps before", at - 2)));
     }
 }
 
@@ -129,7 +139,7 @@ fn its_words_come_under_its_steps_and_no_step_goes() {
         assert!(now <= was + 0.6 && was - now < 12.0, "in one movement: {was} {now}");
         was = now;
     }
-    assert_eq!(s.all(".told-now").len(), 9);
+    assert_eq!(s.all(".told-now").len(), 3);
     assert!(high(&mut s, ".answer", "Now I know.") > was + 28.0);
 }
 
@@ -169,11 +179,12 @@ fn each_step_comes_under_the_one_before_it_and_nothing_jumps() {
             println!("long {long}, step {at}: {way:.1?}");
             let most = way.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
             assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6) && most < 12.0, "{most}: {way:?}");
-            let up = if long { 30.0 } else { 0.0 };
+            // From the fifth on one goes into the line over the last three with each that comes (99, #743).
+            let up = if long && at < 4 { 30.0 } else { 0.0 };
             assert!((said - way[way.len() - 1] - up).abs() < 1.0, "long {long}, step {at}: {way:?}");
         }
-        let [first, last] = ["part-0.ts", "part-5.ts"].map(|it| high(&mut s, ".told-now", it));
-        assert!((last - first - 5.0 * 30.0).abs() < 0.6, "{first} {last}");
+        let [first, last] = ["part-3.ts", "part-5.ts"].map(|it| high(&mut s, ".told-now", it));
+        assert!((last - first - 2.0 * 30.0).abs() < 0.6, "{first} {last}");
         let free = s.rect(s.one(".dock"))[1] - last - 30.0;
         assert!(!bubble || free >= 60.0, "{free} under the last step");
     }
@@ -253,7 +264,7 @@ fn after_a_thousand(steps: usize) -> Vec<f64> {
         let hears = began.elapsed().as_secs_f64() * 1000.0;
         n += 1;
         let new = rows(&s).iter().filter(|(id, version)| was.get(id) != Some(version)).count();
-        assert_eq!(new, 1, "only the step");
+        assert_eq!(new, 2, "the step, and the line that counts those before (99, #743)");
         let first = s.moment();
         parts.push([hears, first.works, first.lays]);
         took.push(hears + first.works);

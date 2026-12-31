@@ -2938,6 +2938,15 @@ fn a_step_unrolls_in_a_talk_of_ten_thousand_and_what_one_reads_stands_still() {
     hears(&mut s, (0..10_000).map(|n| if n % 2 == 1 { call(n) } else { words(n) }));
     s.wheel(".talk-scroll", -900.0);
     s.run(600.0);
+    // What was done before the newest part is shut (99, #743): three that stand together are opened.
+    let mut shut: Vec<_> = s.all(".told-chapter").into_iter().map(|it| (s.rect(it)[1], it)).collect();
+    shut.retain(|it| it.0 > 150.0 && it.0 < 400.0);
+    shut.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, it) in shut.into_iter().take(3) {
+        s.press_with(it, PointerButton::Primary);
+        s.run(400.0);
+    }
+    s.over_nothing();
     let mut lines: Vec<_> = s.all(".told-does").into_iter().map(|it| (s.rect(it)[1], it)).collect();
     lines.retain(|it| it.0 > 150.0 && it.0 < 600.0);
     lines.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -4566,7 +4575,7 @@ fn an_answer_says_what_it_took_and_the_newest_one_always() {
     let says: Vec<_> = s.window.ui.children(told).to_vec().into_iter().map(|it| s.window.ui.text_content(it)).collect();
     // "Under the answer: Done in 18 s, and what the last run of its tests said" (#730), and nothing of it a second time.
     assert!(says[0].starts_with("Done in ") && says[1] == "The tests passed" && says[3] == "just now", "{says:?}");
-    assert!(says[4].ends_with(" tokens written") && s.all(".took").is_empty(), "{says:?}");
+    assert!(says[4].ends_with(" tokens written") && !s.says(".took").contains("Done in"), "{says:?}");
     let tokens = s.window.ui.children(told)[4];
     assert_eq!(seen(&s, tokens), 0.0, "what it cost is for who asks");
     s.over(answer);
@@ -5799,6 +5808,7 @@ fn an_hour_has_one_line_with_one_time() {
     );
     s.press(".took");
     s.run(400.0);
+    opens_parts(&mut s);
     assert!(s.rect(s.one(".row-job"))[3] > 30.0);
     assert!(
         !s.says(".took").contains("1 h") && s.says(".row-newest .told").starts_with("Done in 1 h"),
@@ -5814,6 +5824,7 @@ fn an_hour_has_one_line_with_one_time() {
     not_kept(&mut s);
     s.press(".took");
     s.run(400.0);
+    opens_parts(&mut s);
     assert_eq!((s.all(".seen-tile").len(), s.says(".seen-strip")), (0, "One tap, Two fast taps, On a phone".into()));
 }
 
@@ -6324,7 +6335,7 @@ fn who_failed_within_the_program_stays_after_the_turn() {
     });
     later(&mut s);
     // What was done went into the line of its turn. Shut, a red one says who failed, and each has a line of its own in there.
-    assert_eq!(s.each(".told-quiet.wrong"), ["Asked 2 helpersfailed"], "{}", s.text());
+    assert_eq!(s.each(".row-fold .told-wrong"), ["2 failed"], "{}", s.text());
     opens_work(&mut s);
     let names = |s: &Screen| {
         ["h0.rs", "h1.rs", "h2.rs", "h3.rs"].into_iter().filter(|it| card(s, it).is_some()).collect::<Vec<_>>()
@@ -6388,8 +6399,8 @@ fn who_failed_within_the_program_stays_after_the_turn() {
 fn who_was_set_aside_within_the_program_starts_again_from_its_page() {
     let mut s = talk(&format!("{}help h0 fail The till is shut.\nhelp h1 done Fine.\nsay That is all.", many(2).1));
     s.watch();
-    // The work is put away, and who failed keeps a line of its own under that.
-    let failed = |s: &Screen| s.says(".told-quiet.wrong").contains("failed") && s.all(".helps.broke").len() == 1;
+    // The work is put away, and its line says that somebody failed (99, #743).
+    let failed = |s: &Screen| s.says(".row-fold .told-wrong").contains("failed") && s.all(".helps.broke").len() == 1;
     s.until("the turn is over", |s| {
         s.says(".answer").contains("That is all") && !s.window.nova.desk.paper(thing(s)).works
     });
@@ -6397,14 +6408,14 @@ fn who_was_set_aside_within_the_program_starts_again_from_its_page() {
     s.until("who failed", |s| failed(s) && s.all(".took").len() == 1);
     s.run(300.0);
     let home = thing(&s);
-    let stand = |s: &mut Screen| [".told-quiet", ".row-answer"].map(|it| s.rect(s.one(it)));
+    let stand = |s: &mut Screen| [".row-fold", ".row-answer"].map(|it| s.rect(s.one(it)));
     let stood = stand(&mut s);
     s.press(".crew-glass [data-does=without]");
     s.run(100.0);
     // The line stays where it is and is not red any more, and nothing under it moves.
-    let line = s.says(".told-quiet");
-    assert!(line.contains("Look at h0.rs") && line.contains("Set aside") && !line.contains("failed"), "{line}");
-    assert!(s.all(".told-quiet.wrong").is_empty() && s.all(".helps.broke").is_empty());
+    let line = s.says(".row-fold");
+    assert!(!line.contains("failed"), "{line}");
+    assert!(s.all(".row-fold .told-wrong").is_empty() && s.all(".helps.broke").is_empty());
     let signs = ":is(.told-quiet, .row-fold) :is(.sign-wrong, .sign-done)";
     assert!(s.all(signs).is_empty(), "{line}");
     s.run(400.0);
@@ -6412,6 +6423,7 @@ fn who_was_set_aside_within_the_program_starts_again_from_its_page() {
     s.still("set-aside-under-the-turn");
     s.press(".took");
     s.run(400.0);
+    opens_parts(&mut s);
     assert!(s.all(".helped.broke").is_empty() && s.each(".helped .helper-now").contains(&"Set aside".to_owned()));
     assert!(s.all(".told-quiet").is_empty(), "it stands once");
     s.still("set-aside-in-the-talk");
@@ -7618,13 +7630,19 @@ fn what_failed_and_is_put_right_moves_nothing_over_it() {
     s.run(1500.0);
     let lines = s.all(".told-does");
     // The three files that it read last are one line (#730).
-    assert_eq!(lines.len(), 7, "{}", s.text());
-    let red = lines[5];
+    assert_eq!(lines.len(), 3, "the parts before it are folded (99, #743): {}", s.text());
+    let red = lines[2];
     std::fs::write(s.folder().join("go"), "").unwrap();
     let mut way = vec![];
     s.live(1_500.0, |s, _| way.push(s.rect(red)[1]));
-    assert_eq!((s.all(".told-now").len(), s.all(".told-quiet, .took").len()), (9, 0), "{}", s.text());
-    assert_eq!(s.each(".told-wrong"), ["2 failed", "1 failed"], "red in its line for good");
+    // The last three stand, and what came before is one line over them (99, #743).
+    assert_eq!(
+        (s.all(".told-now").len(), s.each(".told-quiet")),
+        (3, vec!["2 steps before".to_owned()]),
+        "{}",
+        s.text()
+    );
+    assert_eq!(s.each(".told-now .told-wrong"), ["1 failed"], "red in its line for good");
     assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6), "it came down: {way:?}");
 }
 
@@ -7641,11 +7659,13 @@ fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
         s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
         s.until("it is red", |s| s.says(".told-now:not(.bye)").contains("1 failed"));
         s.run(1500.0);
-        let red = s.all(".told-does")[5];
+        let red = s.all(".told-does")[2];
         std::fs::write(s.folder().join("go"), "").unwrap();
         // The words after the last step need a moment to come as well.
         let from = std::time::Instant::now();
-        s.comes("the last step", |s| s.all(".told-now").len() == 9 && from.elapsed().as_millis() > 500);
+        s.comes("the last step", |s| {
+            s.each(".told-now").last().is_some_and(|it| it.ends_with("0 errors")) && from.elapsed().as_millis() > 500
+        });
         let mut way = vec![s.rect(red)[1]];
         for _ in 0..90 {
             s.frame_at(s.now + step);
@@ -7727,10 +7747,13 @@ fn what_goes_on_is_said_once_in_a_long_turn() {
     }
     s.shot("long-turn-5");
     assert!(moments.is_empty() && saw.len() > 4, "it was looked at while it went on: {moments:?} of {saw:?}");
-    s.run(600.0);
-    assert_eq!((s.all(".told-now").len(), s.all(".took").len()), (9, 0), "over, it stands as it was: {}", s.text());
-    later(&mut s);
-    assert_eq!((s.all(".in-story").len(), s.all(".took").len()), (0, 1), "later it is one line: {}", s.text());
+    s.run(1_600.0);
+    assert_eq!(
+        (s.all(".in-story").len(), s.all(".took").len()),
+        (0, 1),
+        "over, it is one line (99, #743): {}",
+        s.text()
+    );
     opens_work(&mut s);
     assert_eq!(
         (s.all(".told-head").len(), s.all(".told-quiet").len(), s.all(".told-thought").len(), s.all(".helped").len()),
@@ -8126,6 +8149,16 @@ fn hears_over(s: &mut Screen, bodies: impl IntoIterator<Item = Body>) {
 }
 
 /// Opens the turns that are put away, then each thing they set out to do, then the line for all else: all as a press does.
+/// Each part of a turn is shut until one opens it: "you can open all of it" (99, #743).
+pub fn opens_parts(s: &mut Screen) {
+    for _ in 0..40 {
+        let shut = ":is(.told-head, .told-chapter)[aria-expanded=\"false\"]";
+        let Some(it) = s.all(shut).first().copied() else { return };
+        s.window.ui.click(it);
+        s.run(300.0);
+    }
+}
+
 pub fn opens_work(s: &mut Screen) {
     s.run(100.0);
     for what in [".took", ".told-head", ".told-quiet"] {
@@ -10643,7 +10676,7 @@ fn a_turn_that_is_opened_shows_its_chapters_and_a_press_opens_one() {
     );
     let whole = s.says(".talk-row:not(.row-mine)");
     assert!(!whole.contains("I will look") && !whole.contains("npm") && !whole.contains("rg "), "{whole}");
-    assert_eq!(open(&s), [false, true, true, true, true]);
+    assert_eq!(open(&s), [false; 5], "each part is shut until one opens it (99, #743)");
     // Each is 30 high and the press does not move what was pressed.
     for at in [1, 1, 0] {
         let line = s.all(".told-head")[at];
@@ -10655,6 +10688,7 @@ fn a_turn_that_is_opened_shows_its_chapters_and_a_press_opens_one() {
         let turned: Vec<_> = (0..5).filter(|it| open(&s)[*it] != before[*it]).collect();
         assert_eq!(turned, [at], "that one and no other");
     }
+    opens_parts(&mut s);
     // The change of each, and all else in one line of words.
     assert_eq!((s.all(".told-change").len(), s.each(".told-quiet:not(.wrong)").len()), (5, 5));
     assert!(s.each(".told-quiet:not(.wrong)")[1].starts_with("Ran the tests 3 times"), "{:?}", s.each(".told-quiet"));
@@ -10781,6 +10815,11 @@ fn opens_a_turn(s: &mut Screen, all: Vec<Body>) {
     comes_back(s);
     s.press(".took");
     s.run(400.0);
+    // The part with the pictures, which is shut like all of them (99, #743).
+    if let Some(it) = s.all(".told-head").get(1).copied() {
+        s.press_with(it, PointerButton::Primary);
+        s.run(400.0);
+    }
 }
 
 /// What one looked at and what failed, in a turn that is over.
