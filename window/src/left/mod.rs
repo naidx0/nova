@@ -228,21 +228,20 @@ enum Says {
 const TWO: u32 = 58;
 
 /// What the row of this one says with two lines when nothing holds it.
-fn has(nova: &Nova, id: ThingId) -> Says {
+fn has(nova: &Nova, id: ThingId, alike: &[bool]) -> Says {
     let Some(sign) = nova.desk.sign_of(id) else { return Says::One };
-    let twins = || nova.desk.absent_from(id).is_some_and(|it| !it.engine && nova.desk.looks_like_another(&it));
     match marks::stands(nova, id, sign) {
         Sign::NeedsYou => Says::Whole,
         Sign::Works(_) | Sign::Waits | Sign::New | Sign::Stopped => Says::Two,
         // The name of its computer has that line, because the sign alone does not say which of the two it is.
-        _ if twins() => Says::Two,
+        _ if nova.desk.stands_alike(id, alike) => Says::Two,
         _ => Says::One,
     }
 }
 
 /// The same with the pointer in the list, and how high the row is. None: as high as what is in it.
-fn breathes(nova: &Nova, id: ThingId) -> (Says, Option<u32>) {
-    let own = has(nova, id);
+fn breathes(nova: &Nova, id: ThingId, alike: &[bool]) -> (Says, Option<u32>) {
+    let own = has(nova, id, alike);
     match nova.see::<Mine>().highs.get(&id) {
         Some(36) => (Says::One, Some(36)),
         Some(was) => (own, Some(*was)),
@@ -251,22 +250,22 @@ fn breathes(nova: &Nova, id: ThingId) -> (Says, Option<u32>) {
 }
 
 /// How high the row of this one is, and the air to the next. In the slim list all are tiles.
-fn high(nova: &Nova, id: ThingId) -> (Option<u32>, f32) {
+fn high(nova: &Nova, id: ThingId, alike: &[bool]) -> (Option<u32>, f32) {
     let (tall, gap) = tall(nova);
-    let own = if nova.desk.lines() == Lines::Two && !slim(nova) { breathes(nova, id).1 } else { Some(tall) };
+    let own = if nova.desk.lines() == Lines::Two && !slim(nova) { breathes(nova, id, alike).1 } else { Some(tall) };
     (own, gap)
 }
 
 /// The pointer came into the list or left it: until then no row changes its place or its height.
 fn holds(nova: &mut Nova, held: bool) {
-    let mine = nova.see::<Mine>();
+    let (mine, alike) = (nova.see::<Mine>(), nova.desk.away_alike());
     if held && mine.highs.is_empty() && nova.desk.lines() == Lines::Two {
         let all = nova.desk.left().iter();
         let all = all.filter_map(|it| if let Line::One(id) | Line::In(id) = it { Some(*id) } else { None });
-        let stood = |id| high(nova, id).0.or_else(|| mine.asks.get(&id).copied()).unwrap_or(TWO);
+        let stood = |id| high(nova, id, &alike).0.or_else(|| mine.asks.get(&id).copied()).unwrap_or(TWO);
         nova.quiet::<Mine>().highs = all.map(|id| (id, stood(id))).collect();
     } else if !held {
-        let another = |(id, was): (&ThingId, &u32)| match has(nova, *id) {
+        let another = |(id, was): (&ThingId, &u32)| match has(nova, *id, &alike) {
             // Only the kit knows how high that is.
             Says::Whole => true,
             says => [36, TWO][says as usize] != *was,
@@ -570,7 +569,7 @@ fn draw_line(doc: &mut Document, at: NodeId, nova: &Nova, line: Line) -> NodeId 
         Line::Default { asks, failed, open, .. } => first(doc, at, nova, [asks, failed], open),
         Line::One(id) | Line::In(id) => {
             // Most are as high as the list says, and a row that says so itself costs a look at its rules for each picture.
-            let own = high(nova, id).0;
+            let own = high(nova, id, &nova.desk.away_alike()).0;
             match own.filter(|it| *it != tall(nova).0) {
                 Some(own) => _ = doc.style(at).var("--tall", &own.to_string()),
                 None => _ = doc.style(at).clear_var("--tall"),
@@ -600,7 +599,8 @@ fn draw_line(doc: &mut Document, at: NodeId, nova: &Nova, line: Line) -> NodeId 
 fn visible(doc: &mut Document, host: NodeId, nova: &Nova, lines: &[Line]) -> NodeId {
     let list = ui!(retain doc, host => <div class="left-lines"></div>);
     // Each is asked once. With two thousand of them that is what a change costs.
-    let high = |line: &Line| if let Line::One(id) | Line::In(id) = line { Some(high(nova, *id)) } else { None };
+    let alike = nova.desk.away_alike();
+    let high = |line: &Line| if let Line::One(id) | Line::In(id) = line { Some(high(nova, *id, &alike)) } else { None };
     let highs: Vec<_> = lines.iter().map(high).collect();
     let keys = lines.iter().zip(&highs).map(|(line, high)| {
         let mut hash = DefaultHasher::new();
@@ -918,7 +918,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let tile = slim(nova) && !settled;
     // With two lines each says as much as it has to say, and what is settled only its name.
     let breathes = lines == Lines::Two && !tile;
-    let (as_much, tall) = if breathes && !settled { self::breathes(nova, id) } else { (Says::One, None) };
+    let alike = nova.desk.away_alike();
+    let (as_much, tall) = if breathes && !settled { self::breathes(nova, id, &alike) } else { (Says::One, None) };
     let lines = if breathes && as_much == Says::One { Lines::One } else { lines };
     let sign = marks::stands(nova, id, entry.sign);
     // Its colour in the list, and at its end the sign and the word.
@@ -979,7 +980,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let said = place == Place::Group && nova.desk.thing(id).is_some_and(|it| it.group.is_none());
     let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
     // With nothing before it the computer begins its line. Whoever waits or has something to say has the line for that.
-    let two = gone.is_some_and(|it| nova.desk.looks_like_another(it));
+    let two = gone.is_some() && nova.desk.stands_alike(id, &alike);
     let works_there = two || sign != Sign::Waits && wants.is_none();
     let whole_asks = wants.filter(|_| as_much == Says::Whole && !two);
     let alone = says.is_empty() && wants.is_none() && project.is_none() && !counts;

@@ -1,7 +1,7 @@
 //! Beside the session that the pointer rests on: all that its line leaves out.
 
 use nova_desk::{Sign, words};
-use nova_model::{Fares, Kind, ThingId};
+use nova_model::ThingId;
 use stencil_ui::top_layer::{InputTrap, LayerTier};
 use stencil_ui::{Document, NodeId, ui};
 
@@ -14,6 +14,7 @@ use crate::nova::Nova;
 use crate::press::soon;
 use crate::signs;
 use crate::start::Icon;
+use crate::talk::crew;
 
 /// The pointer lies still for so many seconds before it comes: one that goes through the list brings none.
 const AFTER: f64 = 0.3;
@@ -25,9 +26,13 @@ const FREE: f32 = 8.0;
 const GAP: f32 = 4.0;
 /// As wide as there is room, up to this. With less than the other it does not come: nobody could read it.
 const WIDE: f32 = 280.0;
+/// With lines for those who help, so that a name and a model have room beside each other.
+const HELPED: f32 = 320.0;
 const LEAST: f32 = 180.0;
 /// So many of those who help have a line. With more it is one less, and how many more there are.
 const LINES: usize = 5;
+/// Among the facts at its foot the agent stands here, also without a word.
+const MAKER: usize = 2;
 
 /// The session that the pointer is on and the id of its line, when its card is due, and whether it is there. On none:
 /// since when.
@@ -142,7 +147,8 @@ fn place(nova: &Nova) -> Option<(f32, f32)> {
         false => nova.left_wide(),
     };
     let left = list + GAP;
-    let wide = (nova.wide - left - FREE).min(WIDE);
+    let helped = nova.see::<Rests>().on.as_ref().is_some_and(|(id, _)| !nova.desk.crew(*id).is_empty());
+    let wide = (nova.wide - left - FREE).min(if helped { HELPED } else { WIDE });
     // Of a list that went from under the pointer nothing says so.
     let is_there = lies_over || !nova.narrow;
     (is_there && wide >= LEAST).then_some((left, wide))
@@ -170,6 +176,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         let settled = thing.is_some_and(|it| it.settled);
                         let word = match (it.stands(sign), settled) {
                             (_, true) => words::SETTLED,
+                            // The dot says that it rests, and the time since when.
+                            ("", _) if matches!(sign, Sign::Seen | Sign::None) => "",
                             ("", _) => words::sign(sign),
                             (says, _) => says,
                         };
@@ -182,17 +190,19 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         let does = if [word, words::AWAY].contains(&does) { "" } else { does };
                         let wants = waits.map_or("", |it| it.wants);
                         let then = if settled { thing.map(|it| it.put_away()) } else { it.seen };
-                        let model = match it.kind {
-                            Kind::Thread { .. } => marks::listed(&{ let (model, effort) = nova.desk.pick_words(it.id); [model, effort, nova.desk.account_of(it.id).unwrap_or_default().to_owned()] }.each_ref().map(|w| &**w)),
-                            _ => String::new(),
-                        };
+                        // Until one knows the model the sign of its agent stands there alone.
+                        let (agent, model) = nova.desk.agent_and_model(it.id).unwrap_or_default();
+                        let model = model.map_or(String::new(), |model| {
+                            let effort = nova.desk.pick_words(it.id).1;
+                            marks::listed(&[&model, &effort, nova.desk.account_of(it.id).unwrap_or_default()])
+                        });
                         let shown = if crew.len() > LINES { LINES - 1 } else { crew.len() };
                         let more = crew.len() - shown;
                         let wrote = nova.desk.wrote(it.id).map_or(String::new(), |(files, added, removed)| {
                             format!("{} in {}", words::lines(added, removed).replace('-', "\u{2212}"), words::many(files, "file", "files"))
                         });
                         let asked = thing.and_then(|it| it.asked.clone());
-                        let maker = nova.desk.pick_of(it.id).map_or(Icon::MessageSquare, |it| marks::agent(&it.agent));
+                        let maker = marks::agent(&agent);
                         let unsent = unsent::of(nova, it.id);
                         // Its sign says what a fact is, so none has a word for that. A computer that is away has its own line.
                         let on = if gone.is_some() { "" } else { it.on };
@@ -205,10 +215,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                                 <p class={format!("about-stands {light}")}>
                                     if let Some(it) = picture.filter(|_| !settled) { <span class="about-mark">{|doc: &mut Document, at| marks::picture(doc, at, it)}</span> }
                                     else if !settled { <span class="about-mark"><i:rests class="idle"/></span> }
-                                    <span class="about-word">{word}</span>
+                                    if !word.is_empty() { <span class="about-word">{word}</span> }
                                     if sign != Sign::Limit { <span class="about-time digits">{|doc: &mut Document, at| match it.since {
                                         Some(since) => clock::short(doc, at, since),
-                                        None => clock::brief(doc, at, then.unwrap_or(it.touched)),
+                                        None => clock::ago(doc, at, then.unwrap_or(it.touched)),
                                     }}</span> }
                                 </p>
                                 if !does.is_empty() { <p class={match sign { Sign::NeedsYou => "about-asks", Sign::Stopped => "about-does broke", _ => "about-does" }}>{does}</p> }
@@ -217,19 +227,13 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                                     for (id, fares) in crew.iter().copied().take(shown), key = id {
                                         <p>
                                             {|doc: &mut Document, at| super::helper(doc, at, id, fares, gone.is_some())}
-                                            <span class="about-who fades">{nova.desk.thing(id).map_or("", |it| &*it.name)}</span>
-                                            <span>{match fares {
-                                                Fares::Needs => words::sign(Sign::NeedsYou),
-                                                Fares::Stopped { .. } => words::sign(Sign::Stopped),
-                                                _ if gone.is_some() => words::AWAY,
-                                                _ => nova.desk.sign_of(id).map_or("", words::sign),
-                                            }}</span>
+                                            {|doc: &mut Document, at| helps(doc, at, nova, id, &it.nick)}
                                         </p>
                                     }
                                     if more > 0 { <p class="about-more">{format!("{more} more")}</p> }
                                 </div> }
                                 <div class="about-facts">
-                                    for (at, (sign, says)) in facts.into_iter().enumerate().filter(|(_, it)| !it.1.is_empty()), key = at {
+                                    for (at, (sign, says)) in facts.into_iter().enumerate().filter(|(n, it)| !it.1.is_empty() || *n == MAKER && !agent.is_empty()), key = at {
                                         <p><span class="about-sign"><i:{sign}/></span><span class="about-says">{says}</span></p>
                                     }
                                     if let Some(it) = gone { <p class="about-gone"><span class="about-sign">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</span><span class="about-says">{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.seen, move |ms| it.tells(ms)) }}</span></p> }
@@ -248,6 +252,25 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
     {
         doc.show_top_layer(card, LayerTier::Tooltip, InputTrap::None);
     }
+}
+
+/// Who helps, behind their sign: the name, with which model, on which computer when that is another one, and since when.
+fn helps(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, home: &str) -> NodeId {
+    let (agent, model) = nova.desk.agent_and_model(id).unwrap_or_default();
+    let on = nova.desk.where_it_ran(id).map(|it| it.nick).filter(|it| !it.is_empty() && it != home);
+    let it = nova.desk.helper(id);
+    ui!(retain doc, at => <span class="about-helps">
+        <span class="about-who fades">{nova.desk.thing(id).map_or("", |it| &*it.name)}</span>
+        <span class="about-with">
+            if !agent.is_empty() { <i:{marks::agent(&agent)}/> }
+            if let Some(model) = model { <span class="about-model">{model}</span> }
+            if let Some(on) = on { <span class="about-on">{on}</span> }
+        </span>
+        if let Some(it) = it { <span class="about-since digits">{|doc: &mut Document, at| match it.took {
+            Some(took) => clock::brief(doc, at, it.since + took),
+            None => crew::time(doc, at, &it),
+        }}</span> }
+    </span>)
 }
 
 /// As high as its session, unless there is no room for it down there. `was`: how high it stood.

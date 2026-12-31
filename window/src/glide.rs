@@ -400,6 +400,9 @@ pub fn lines(doc: &Document, at: NodeId, list: &str, under: &[&str]) -> Lines {
     found
 }
 
+/// What a row of the list has when it is more than its name.
+const NEW: &str = ".works-in, .asks-whole";
+
 /// The lines go to where they stand now. Those that are gone stay where they were, and the edge of what comes up under them goes
 /// over them.
 pub fn slide(doc: &mut Document, list: NodeId, was: &Lines, now: &Lines) {
@@ -434,14 +437,17 @@ pub fn slide(doc: &mut Document, list: NodeId, was: &Lines, now: &Lines) {
             kids(doc, *line).into_iter().for_each(|it| rests(doc, it));
         }
     }
-    // One that grew has its new words at once, and the next line, which was right under it, uncovers them.
+    // The next line stood right under one that grew. Its new words come out as soon as that one is off them.
     for ((name, line, y), below) in now.iter().zip(now.iter().skip(1)) {
         let Some(at) = was.iter().position(|it| it.0 == *name) else { continue };
         let Some(under) = was.get(at + 1).filter(|it| it.0 == below.0) else { continue };
         let grew = (below.2 - y) - (under.2 - was[at].2);
-        if let Some(its) = kids(doc, *line).first().copied().filter(|_| grew > LEAST) {
-            let high = doc.box_size(its).h;
-            closes(doc, its, 0.0, [grew - high, -high]);
+        if grew > LEAST {
+            for its in doc.query_all_in(*line, NEW).unwrap_or_default() {
+                let shows = |at: f32, it: &str| Keyframe::new().at(at).text(Property::Opacity, it);
+                let timing = Timing { duration: SLIDES, easing: TimingFunction::Linear, ..Timing::default() };
+                doc.animate(its, vec![shows(0.0, "0"), shows(0.5, "0"), shows(1.0, "1")], timing);
+            }
         }
     }
     passes(doc, was, now);

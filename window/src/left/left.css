@@ -243,7 +243,7 @@
 .about-mark { flex: none; width: 14px; height: 14px; }
 .about-mark .ico { width: 14px; height: 14px; }
 .about-mark .idle { width: 7px; height: 7px; margin: 3.5px; }
-.about-word { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.about-word { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .about-time { flex: none; font: var(--second); color: var(--on-glass); }
 .about-stands.asks { color: var(--ask); }
 .about-stands.ready { color: var(--good); }
@@ -256,7 +256,13 @@
 .about-crew p { display: flex; align-items: center; gap: 8px; }
 .about-crew p > :first-child { flex: none; }
 .about-crew p > :not(span), .about-crew .ico { width: 14px; height: 14px; }
-.about-who { flex: 1 1 0; min-width: 0; color: var(--words); }
+.about-helps { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; font: var(--second); white-space: nowrap; }
+.about-since { flex: none; }
+/* The name is whole while anything beside it can give way: first the name of the computer goes, all of it, then the model. */
+.about-with { flex: 1 1 0; min-width: 14px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 20px 6px; height: 18px; overflow: hidden; }
+.about-with > * { flex: none; line-height: 18px; }
+.about-with > .ico { margin: 2px 0; }
+.about-who { flex: 0 1 auto; min-width: 0; font: var(--row-second); color: var(--words); }
 .about-more { padding-left: 22px; }
 .about-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font: var(--second); }
 .about-facts:empty { display: none; }
