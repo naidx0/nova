@@ -29,7 +29,7 @@ use crate::pages::{extensions, makes};
 use crate::press::{Press, press, soon};
 use crate::rove::several;
 use crate::signs;
-use crate::signs::boxed::{Of, sign_of};
+use crate::signs::boxed::{Of, sign_of, theirs};
 use crate::start::Icon;
 
 /// Under the pointer: why that is asked at all.

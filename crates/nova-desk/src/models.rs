@@ -857,7 +857,7 @@ impl Desk {
 
     /// Who got the last messages of the person on this computer, each once with its last effort. What was written down here
     /// comes together with what its sessions have now: an older Nova and a phone write only there.
-    fn lately(&self, h: usize) -> Vec<Pick> {
+    fn used_lately(&self, h: usize) -> Vec<Pick> {
         let Some(id) = self.hosts.get(h).and_then(|it| it.id) else { return vec![] };
         let of = |(it, at): (&Thing, usize)| {
             let Kind::Thread { pick: Some(pick) } = &it.kind else { return None };
@@ -900,7 +900,7 @@ impl Desk {
         // One that says no effort has that of its program.
         let effort = chosen.and_then(|i| if effort.is_none() { Some(all[i].usual) } else { step(i) }).unwrap_or(0);
         let own = chosen.filter(|i| is(&all[*i])).zip(has.as_ref().map(|it| it.model.clone()));
-        let picks = self.lately(h);
+        let picks = self.used_lately(h);
         let used: Vec<_> =
             all.iter().map(|m| picks.iter().position(|p| p.agent == m.agent && p.model == m.id)).collect();
         let compared = all

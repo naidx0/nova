@@ -11,7 +11,7 @@ use super::given;
 use crate::float::{self, Under};
 use crate::glide;
 use crate::nova::Nova;
-use crate::press::{focus, hand, in_groups, item as line, press, soon, taken, typing};
+use crate::press::{hand, in_groups, item as line, press, soon, taken, typing};
 use crate::start::Icon;
 
 /// So far the pointer goes before a press is no press any more.

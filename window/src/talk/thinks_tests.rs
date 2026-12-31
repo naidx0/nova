@@ -1,7 +1,6 @@
 //! What the agent thinks, while it does and when it is over.
 
 use nova_desk::Round;
-use stencil_ui::PointerButton;
 
 use super::tests::{later, opens_work, thing};
 use crate::tests::Screen;

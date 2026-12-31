@@ -3,7 +3,6 @@
 
 use nova_desk::relay::{ELSEWHERE, Next};
 use nova_model::{HostId, Place, ThingId, computer::Kind};
-use stencil_kit::components::MenuChild;
 use stencil_ui::{Document, NodeId, ui};
 
 use crate::float::Under;
