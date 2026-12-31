@@ -60,6 +60,8 @@ pub enum Then {
     /// The talk of this is in front, and there the person chooses another model or another folder for it.
     Model(ThingId),
     Folder(ThingId),
+    /// The person chooses which old sessions this question gets.
+    Sessions(ThingId, AskId),
     Say(&'static str),
 }
 

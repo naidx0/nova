@@ -1156,6 +1156,7 @@ mod tests {
             many: false,
             free: false,
             needs: false,
+            sessions: false,
             window: None,
             would: None,
             open: true,
