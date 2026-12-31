@@ -3,6 +3,7 @@
 
 use nova_model::{
     Act, Body, DoWaiting, Item, ItemId, Ms, Pick, Sent, ThingId,
+    parts::Back,
     rooms::{Chosen, moves},
     waiting::{Held, SILENT, Words},
 };
@@ -280,7 +281,9 @@ impl Desk {
     /// From the box to the last of them, and from each to the one before or behind it. False: there is none.
     pub fn edit_next(&mut self, thing: ThingId, down: bool) -> bool {
         let now = self.edits.get(&thing).map(|it| it.item);
-        let all: Vec<_> = self.said_waiting(thing).into_iter().filter(|it| it.changes).map(|it| it.item).collect();
+        // What was given to a card is changed in the card.
+        let writes = |it: &Waits| it.changes && Back::read(it.text).is_none();
+        let all: Vec<_> = self.said_waiting(thing).into_iter().filter(writes).map(|it| it.item).collect();
         let at = now.and_then(|now| all.iter().position(|it| *it == now)).unwrap_or(all.len());
         let to = if down { Some(at + 1) } else { at.checked_sub(1) };
         to.and_then(|at| all.get(at)).is_some_and(|it| self.edit(thing, *it))

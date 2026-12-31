@@ -256,7 +256,7 @@ impl Field {
     /// The same, unless one would write a secret into it.
     fn unless_secret(self, asks: &str, why: &str) -> Self {
         let wants = match &self {
-            Self::Words { hint, .. } => format!("{asks} {hint}"),
+            Self::Words { hint, .. } => format!("{asks} {hint} | {why}"),
             Self::Number(_) => asks.into(),
             Self::File => format!("{asks} {why}"),
             _ => return self,
@@ -426,6 +426,13 @@ impl Question {
             }
             _ => ", ",
         }
+    }
+
+    /// Beside what its list offers one can say something else, but not where any of it speaks of a secret.
+    pub fn takes_words(&self) -> bool {
+        let Field::List { all, .. } = &self.field else { return false };
+        let choices = all.iter().flat_map(|it| [&*it.name, &*it.note]);
+        ![&*self.asks, &*self.why].into_iter().chain(choices).any(is_secret)
     }
 
     /// The answers in what came back: those of its list, or the person's own words.

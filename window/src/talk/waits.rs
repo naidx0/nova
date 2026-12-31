@@ -12,6 +12,7 @@ use crate::float::{self, Under};
 use crate::glide;
 use crate::nova::Nova;
 use crate::press::{hand, in_groups, item as line, press, soon, taken, typing};
+use crate::shown::card;
 use crate::start::Icon;
 
 /// So far the pointer goes before a press is no press any more.
@@ -133,11 +134,18 @@ fn pulls(doc: &mut Document, ev: &Event) {
     soon(doc, move |n| n.act(|d| d.place_waiting(thing, item, to)));
 }
 
+/// What was given to a card goes back into it, and that one asks again as soon as this waits no more. False: it is something else.
+fn card_has(nova: &mut Nova, thing: ThingId, item: ItemId, writes: bool) -> bool {
+    let all = nova.desk.said_waiting(thing);
+    let Some(it) = all.iter().find(|it| it.item == item && it.changes) else { return false };
+    let (text, files) = (it.text.to_owned(), it.files.to_vec());
+    card::comes_back(nova, thing, (&text, &files), writes)
+}
+
 /// The person presses it, and writes in it.
 fn edit(nova: &mut Nova, thing: ThingId, item: ItemId) {
-    // What was given to a card is changed in the card, and that one asks again as soon as this waits no more.
-    if nova.desk.said_waiting(thing).iter().any(|it| it.item == item && it.changes && Back::read(it.text).is_some()) {
-        return removes(nova, thing, item);
+    if card_has(nova, thing, item, true) {
+        return goes(nova, thing, item);
     }
     if nova.act(|d| d.edit(thing, item)) {
         writes(nova, thing);
@@ -200,10 +208,15 @@ fn keeps(nova: &mut Nova, thing: ThingId) {
 }
 
 fn removes(nova: &mut Nova, thing: ThingId, item: ItemId) {
+    card_has(nova, thing, item, false);
+    goes(nova, thing, item);
+    nova.focus_box();
+}
+
+fn goes(nova: &mut Nova, thing: ThingId, item: ItemId) {
     if nova.act(|d| d.remove(thing, item)) {
         gone(nova, thing);
     }
-    nova.focus_box();
 }
 
 fn gone(nova: &mut Nova, thing: ThingId) {
@@ -315,7 +328,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
                     }
                 }}
                 on:click={press(move |n| edit(n, thing, item))}>
-                if let Some(back) = &back { {|doc: &mut Document, at| crate::shown::card::bubble(doc, at, back)} }
+                if let Some(back) = &back { {|doc: &mut Document, at| card::bubble(doc, at, back)} }
                 else { <span class="waits-words">{if it.text.trim().is_empty() { says.as_str() } else { it.text }}</span> }
             </button>
             <div class="waits-under">

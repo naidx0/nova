@@ -20,6 +20,7 @@ use nova_model::{
     Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace, WorkspaceId,
     changes::DoChanges,
     files,
+    parts::Back,
     plans::DoPlan,
     rooms::{AGENT, Chosen},
     tools::{HELPER, NAMED, ROUTINE, helpers_in, is_for},
@@ -953,6 +954,10 @@ impl Desk {
     /// Words that were taken back go where they were written: the box of the session, that of the helper they are for, or
     /// where one tells several.
     fn back_to(&mut self, thing: ThingId, said: &str, files: &[String], chosen: &[Chosen]) {
+        // What was given to a card is there, and no words that anybody typed.
+        if Back::read(said).is_some() {
+            return;
+        }
         let Some((names, _)) = nova_model::to_helpers(said) else {
             let named = self.names_in(said, files);
             self.slip(thing).give_back(said, files, &named, chosen);

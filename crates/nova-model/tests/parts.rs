@@ -239,6 +239,8 @@ fn nobody_is_asked_for_a_password_a_card_or_a_key() {
         "The key of the shop | your secret key",
         "PIN | 0 to 9999",
         "Key file | a file | The private key of the server",
+        "What do I still need? | words | Your password for the shop",
+        "What opens the door? | words, *0000 | The PIN of the caretaker",
     ] {
         assert_eq!(field(asks), Field::Never, "{asks}");
     }
@@ -251,6 +253,29 @@ fn nobody_is_asked_for_a_password_a_card_or_a_key() {
         "Pink or red?",
     ] {
         assert_ne!(field(asks), Field::Never, "{asks}");
+    }
+}
+
+/// A list stays a list, whatever it speaks of. But where its question, its explanation or one of its choices speaks of a secret,
+/// nobody types words of their own beside it.
+#[test]
+fn beside_a_list_that_speaks_of_a_secret_nobody_types_anything() {
+    let takes = |line: &str| {
+        let question = questions(line).remove(0);
+        assert!(matches!(question.field, Field::List { .. }), "{line}");
+        question.takes_words()
+    };
+    for line in [
+        "Which password do I take? | the old one, *the new one",
+        "How do I sign in? | *with a link, as before | I have no password of yours",
+        "How do I sign in? | *with a link, with your password",
+        "How do I sign in? | *with a link, as before (you give me the API key)",
+        "Was machen wir? | any of *Link, Passwort",
+    ] {
+        assert!(!takes(line), "{line}");
+    }
+    for line in ["Which cards do we print? | *A6, A5", "When? | any of Mon, *Tue, Wed | The shop is shut on Sunday"] {
+        assert!(takes(line), "{line}");
     }
 }
 

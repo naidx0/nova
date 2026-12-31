@@ -465,7 +465,9 @@ fn its_edge_goes_up_with_its_lines_and_with_what_stands_under_it() {
         let at = |s: &mut Screen, x: f32, y: f32| s.image().pixel(x as u32, y as u32).rgb().0[0];
         let tone = |s: &mut Screen, y: f32| at(s, x + 9.0, y);
         let (card, page) = (tone(&mut s, y + 20.0), tone(&mut s, y - 4.0));
-        assert!(card > page && tone(&mut s, y + tall - 10.0) == card, "{card} on {page}");
+        // Where no graphics card paints, the same colour comes out one shade beside itself.
+        let is = |tone: u8, of: u8| tone.abs_diff(of) <= 1;
+        assert!(card > page + 4 && is(tone(&mut s, y + tall - 10.0), card), "{card} on {page}");
         let (mut way, mut foots) = (vec![], vec![s.window.ui.rect_now(foot).raw().y]);
         if by_key {
             s.window.ui.focus(s.one(NEXT));
@@ -484,13 +486,24 @@ fn its_edge_goes_up_with_its_lines_and_with_what_stands_under_it() {
             };
             for row in &rows {
                 let y = middle(&s, *row);
-                assert_eq!(tone(&mut s, y), card, "{press}, {by_key}: a line is not on the card at {y}, picture {n}");
+                let on = tone(&mut s, y);
+                assert!(
+                    is(on, card),
+                    "{press}, {by_key}: a line is not on the card at {y}, picture {n}: {on} of {card}"
+                );
             }
             let y = middle(&s, foot);
-            assert_eq!(tone(&mut s, y), page, "{press}, {by_key}: the card lies under its foot at {y}, picture {n}");
+            let on = tone(&mut s, y);
+            assert!(
+                is(on, page),
+                "{press}, {by_key}: the card lies under its foot at {y}, picture {n}: {on} of {page}"
+            );
             let said = s.window.ui.rect_now(*s.all(".row-mine .bubble").last().unwrap()).raw();
             let seen = at(&mut s, said.x + said.w / 2.0, y);
-            assert_eq!(seen, page, "{press}, {by_key}: what was said is seen beside the foot at {y}, picture {n}");
+            assert!(
+                is(seen, page),
+                "{press}, {by_key}: what was said is seen beside the foot at {y}, picture {n}: {seen}"
+            );
             way.push(said.y);
             foots.push(s.window.ui.rect_now(foot).raw().y);
         }
@@ -557,6 +570,73 @@ fn what_still_waits_for_its_agent_was_answered_too() {
     s.until("it asks a third time", |s| !s.all(SEND).is_empty());
     assert!(s.all(".waits-edit").is_empty() && s.all(".waits-line").is_empty());
     assert_eq!((open(&s), on(&s)), ("Which boxes?".into(), vec!["Small".into()]));
+}
+
+/// Taken back in a window that was opened later, or on another computer: the card has all that was given, and one goes on from
+/// there. It had what the agent guessed, and after the seconds of the Undo the rest was gone.
+#[test]
+fn an_answer_that_is_taken_back_elsewhere_is_in_the_card_again() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    s.say(&format!("say {}", EASTER.replace('\n', "\\n")));
+    s.until("it asks", |s| !s.all(".ask-card").is_empty() && s.window.nova.desk.running().is_empty());
+    // Behind it so much more was said that it is out of sight, and its agent is at work now.
+    let lines_of: String = (0..60).map(|n| format!("Line {n}.\\n\\n")).collect();
+    s.say(&format!("say {lines_of}\nhold"));
+    s.until("it works", |s| s.each(".answer").iter().any(|it| it.contains("Line 59.")));
+    let talk = thing(&s);
+    (0..60).for_each(|_| s.wheel(".talk-scroll", -900.0));
+    s.until("the card", |s| !s.all(SEND).is_empty());
+    s.run(300.0);
+    let hare = s.window.nova.data.join("hare.png");
+    std::fs::write(&hare, "a picture").unwrap();
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    s.press(NEXT);
+    s.press(SKIP);
+    s.run(100.0);
+    s.instead("95");
+    s.key(Key::Enter, PLAIN);
+    s.run(100.0);
+    s.press(".ask-body.is-open .ask-own");
+    s.types("A courier");
+    s.key(Key::Enter, PLAIN);
+    s.run(100.0);
+    hit(&mut s, "[data-does=choose-file]", 0);
+    let (_, then) = s.window.nova.take_dialogs().pop().expect("the window of the system");
+    then(&mut s.window.nova, vec![hare.clone()]);
+    s.run(200.0);
+    s.press(SEND);
+    s.until("it waits", |s| !s.all(".waits-line").is_empty());
+    let given = s.window.nova.desk.said_waiting(talk)[0].text.to_owned();
+    let was = [
+        "Order until: Skipped",
+        "How many at most?: 95",
+        "How do they get them?: A courier",
+        "A picture for the top: hare.png",
+    ];
+    for changes in [true, false] {
+        let mut b = s.beside();
+        b.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+        b.until("it waits here too", |b| !b.all(".waits-line").is_empty());
+        b.run(400.0);
+        // What one can do with it is there under the pointer.
+        b.over(b.one(".waits-line"));
+        b.run(200.0);
+        b.press(if changes { ".waits-says" } else { ".waits-away" });
+        b.until("it asks again", |b| !b.all(SEND).is_empty());
+        for wait in [400.0, 9_000.0] {
+            b.run(wait);
+            assert_eq!((open(&b), on(&b)), ("Which boxes?".into(), vec!["Small".into()]), "{wait}");
+            assert_eq!(lines(&b), was, "{wait}");
+        }
+        let ([_, top, _, high], [_, y, _, _]) = (b.rect(b.one(".talk-scroll")), b.rect(b.one(".ask-body.is-open")));
+        assert!(y >= top && y < top + high * 0.8, "it is in sight: {y} in {top} {high}");
+        assert_eq!(b.window.ui.focused().is_some_and(|it| b.window.ui.closest(it, ".ask-card").is_some()), changes);
+        b.press(SEND);
+        b.until("it waits again", |b| !b.all(".waits-line").is_empty());
+        let waits = &b.window.nova.desk.said_waiting(talk)[0];
+        assert_eq!((waits.text, waits.files), (&*given, &[hare.to_string_lossy().into_owned()][..]));
+        b.run(400.0);
+    }
 }
 
 /// Words in the box go as always, and the card stays as it is, with what was chosen so far.
@@ -709,6 +789,15 @@ fn nobody_types_a_password_into_it() {
     assert_eq!(
         said(&mut s, SEND),
         "Password of the shop | | Nova has no field for this\nWhich shop? | South | as you guessed"
+    );
+    // A list that speaks of one stays a list, with nothing to type into beside it.
+    let text = "```ask\nHow do I sign in? | *With a link, With your password\nWhat do I need? | words | The password of the shop\n```\n";
+    let mut s = asked(text);
+    assert!(s.all(".ask-card :is(input, textarea)").is_empty());
+    assert_eq!(s.each(".ask-body.is-open .ask-one b"), ["With a link", "With your password"]);
+    assert_eq!(
+        said(&mut s, SEND),
+        "How do I sign in? | With a link | as you guessed\nWhat do I need? | | Nova has no field for this"
     );
 }
 
@@ -1043,6 +1132,84 @@ fn one_gets_out_of_it_by_key() {
     s.run(48.0);
     assert!(in_box(&s), "{:?}", s.window.ui.focused());
     assert_eq!(told(&s).len(), 1, "and nothing was sent");
+}
+
+/// Escape throws nothing away that was typed. With words in its field, and on a line that is closed, one is in the box again and
+/// the card is as it was. It counted as "Skip".
+#[test]
+fn escape_keeps_what_was_typed() {
+    let mut s = asks();
+    let leaves = |s: &mut Screen| {
+        s.key(Key::Escape, PLAIN);
+        s.run(200.0);
+        assert!(s.window.ui.focused().is_some_and(|it| s.window.ui.matches(it, ".field")), "in the box");
+        (open(s), lines(s))
+    };
+    hit(&mut s, ".ask-line", 2);
+    s.press(".ask-body.is-open .ask-own");
+    s.types("A courier");
+    s.run(48.0);
+    let was = (open(&s), lines(&s));
+    assert_eq!(was.0, "How do they get them?");
+    assert_eq!(leaves(&mut s), was);
+    assert_eq!(s.typed(".ask-body.is-open .ask-own"), "A courier");
+    // Also from the choice beside those words, and from the button under them.
+    for what in [".ask-body.is-open .ask-one", SKIP, NEXT] {
+        s.window.ui.focus(s.all(what)[0]);
+        assert_eq!(leaves(&mut s), was, "{what}");
+        assert_eq!(s.typed(".ask-body.is-open .ask-own"), "A courier", "{what}");
+    }
+    hit(&mut s, ".ask-line", 2);
+    s.instead("95");
+    s.run(48.0);
+    let was = (open(&s), lines(&s));
+    assert_eq!((&*was.0, s.typed(".ask-body.is-open .ask-number")), ("How many at most?", "95"));
+    assert_eq!(leaves(&mut s), was);
+    assert_eq!(s.typed(".ask-body.is-open .ask-number"), "95");
+    s.window.ui.focus(s.all(".ask-line")[0]);
+    assert_eq!(leaves(&mut s), was, "from a closed line");
+    // On a choice alone it leaves that question open and goes on, as before.
+    hit(&mut s, ".ask-line", 0);
+    assert_eq!(open(&s), "Which boxes?");
+    s.window.ui.focus(s.all(".ask-body.is-open .ask-one")[0]);
+    s.key(Key::Escape, PLAIN);
+    s.run(200.0);
+    assert_eq!((open(&s), &*lines(&s)[0]), ("Order until".into(), "Which boxes?: Skipped"));
+}
+
+/// Two quick clicks are one answer. The question that opened with the first one came under the pointer, and the second one
+/// answered that as well.
+#[test]
+fn a_double_click_answers_one_question() {
+    let text = "```ask\nFirst? | Red, Green, *Blue\nSecond? | Red, Green, *Blue\nThird? | Red, Green, *Blue\nFourth? | Red, Green, *Blue\nMany? | any of Red, *Green\n```\n";
+    let mut s = asked(text);
+    // Pressed so quickly the second one is at the same place, wherever what it presses has gone meanwhile.
+    let twice = |s: &mut Screen, what: &str, nth: usize| {
+        let ((x, y), button) = (s.middle(s.all(what)[nth]), PointerButton::Primary);
+        let (pointer, mods) = (stencil_ui::Pointer::default(), PLAIN);
+        for clicks in 1..=2 {
+            // In the middle of the button that is there now, so that it is sure to be one of the same kind.
+            let (x, y) = if clicks == 1 { (x, y) } else { s.middle(s.all(what)[nth]) };
+            s.does(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+            s.frame();
+            s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+            s.run(120.0);
+        }
+        s.run(400.0);
+    };
+    twice(&mut s, ".ask-body.is-open .ask-one", 1);
+    assert_eq!((open(&s), on(&s)), ("Second?".into(), vec!["Blue".into()]));
+    twice(&mut s, NEXT, 0);
+    assert_eq!(open(&s), "Third?");
+    twice(&mut s, SKIP, 0);
+    assert_eq!(open(&s), "Fourth?");
+    assert_eq!(lines(&s)[..3], ["First?: Green", "Second?: Blue", "Third?: Skipped"]);
+    // Two that are not quick are two.
+    hit(&mut s, ".ask-body.is-open .ask-one", 0);
+    assert_eq!(open(&s), "Many?");
+    // Where nothing opens each of them counts.
+    twice(&mut s, ".ask-body.is-open .ask-one", 0);
+    assert_eq!(on(&s), ["Green"]);
 }
 
 /// What a screen reader hears: which question, what is filled in, and how it stands.

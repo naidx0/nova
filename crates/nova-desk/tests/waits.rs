@@ -300,6 +300,42 @@ fn the_arrow_goes_through_them() {
     assert_eq!(says(&w, t), ["One."]);
 }
 
+/// What was given to a card is changed in the card, and its lines are nothing that a person writes. The arrow passes over them,
+/// and taken back they come into no box: from its agent, with a stop, and while its computer is away.
+#[test]
+fn what_was_given_to_a_card_comes_into_no_box() {
+    let lines = "Before I begin\nWhich boxes? | Small | changed\nOrder until | | left open";
+    let (mut w, t) = at_work(&["One."]);
+    let one = of(&w, t, "One.");
+    let gives = |w: &mut World| {
+        w.app.desk.say_back(t, lines, vec![]);
+        w.act();
+        w.rest();
+        of(w, t, lines)
+    };
+    let given = gives(&mut w);
+    assert!(w.app.desk.edit_next(t, false));
+    assert_eq!(w.app.desk.edits(t).map(|it| it.0), Some(one), "the arrow passes over it");
+    assert!(!w.app.desk.edit_next(t, true));
+    w.app.desk.let_go(t);
+    w.app.desk.take_back(t, given);
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t), w.app.desk.paper(t).text), (vec!["One.".into()], ""));
+    gives(&mut w);
+    w.app.desk.stop(t);
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t).len(), w.app.desk.paper(t).text), (0, "One."), "what one wrote is back, and only that");
+    w.app.desk.typed(t, "");
+    w.app.cut(&mut w.all, 0);
+    w.app.desk.say_back(t, lines, vec![]);
+    w.act();
+    let given = of(&w, t, lines);
+    w.app.desk.take_back(t, given);
+    assert_eq!((says(&w, t).len(), w.app.desk.paper(t).text), (0, ""));
+}
+
 /// Its computer is away and has not heard of it: it is changed right here, and goes as it is now.
 #[test]
 fn one_that_never_left_is_changed_here() {
@@ -726,8 +762,8 @@ fn undo_passes_over_what_a_stop_brought_back() {
     assert_eq!((there(&w, t), w.app.desk.paper(t).text), (vec!["One.".into()], "Two, changed."));
 }
 
-/// The arrow brings what the person typed. An answer comes without its question, and what is not read yet does not come:
-/// sent once more it would be there twice.
+/// The arrow brings what the person typed. An answer comes without its question, what was given to a card not at all, and what is
+/// not read yet does not come: sent once more it would be there twice.
 #[test]
 fn what_was_said_before_is_in_the_persons_own_words() {
     let (mut w, t) = at_work(&[]);
@@ -748,6 +784,7 @@ fn what_was_said_before_is_in_the_persons_own_words() {
         said("Look at the till.", Sent::Taken),
         said("You asked: Which colour?\nMy answer: Blue", Sent::Taken),
         said("Go on from where you were.", Sent::Taken),
+        said("Before I begin\nWhich boxes? | Small | changed", Sent::Taken),
     ];
     let mut all: Vec<_> = all.into_iter().map(|it| w.all[0].item(t, None, it)).collect();
     let there = w.all[0].item(t, None, said("Not read yet.", Sent::Starting));

@@ -1533,8 +1533,9 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
 
 /// Whether a message has arrived, and what one can do while it has not.
 fn arrives(doc: &mut Document, at: NodeId, thing: ThingId, item: ItemId, it: &Message) -> NodeId {
-    // Their own words come back into the box, and one goes on writing there.
+    // Their own words come back into the box, and one goes on writing there. What was given to a card comes back into that.
     let own = !matches!(it.by, Who::Agent(_));
+    let (text, files) = if it.back { (it.text.to_owned(), it.files.to_vec()) } else { Default::default() };
     ui!(retain doc, at =>
         <div class="arrives">
             if it.note.as_deref() == Some(words::STEERED) {
@@ -1544,7 +1545,7 @@ fn arrives(doc: &mut Document, at: NodeId, thing: ThingId, item: ItemId, it: &Me
             }
             if it.again { <button class="act bare" on:click={press(move |n| n.act(|d| d.send_again(thing, item)))}>{words::SEND_AGAIN}</button> }
             if it.now { <button class="act bare" title={words::WHAT_NOW} on:click={press(move |n| n.act_then_type(|d| d.send_now(thing, item)))}>{words::SEND_NOW}</button> }
-            if it.back { <button class="act bare" on:click={press(move |n| if own { n.act_then_type(|d| d.take_back(thing, item)) } else { n.act(|d| d.take_back(thing, item)) })}>{it.back_says()}</button> }
+            if it.back { <button class="act bare" on:click={press(move |n| if own { shown::card::comes_back(n, thing, (&text, &files), false); n.act_then_type(|d| d.take_back(thing, item)) } else { n.act(|d| d.take_back(thing, item)) })}>{it.back_says()}</button> }
         </div>
     )
 }
