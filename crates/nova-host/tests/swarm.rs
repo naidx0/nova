@@ -107,6 +107,32 @@ async fn does(p: &mut Program) -> (String, String) {
     (name, key)
 }
 
+/// Its program goes as soon as it is done. Whoever writes to it had it begun, and ended in the same moment, with each letter.
+#[tokio::test]
+async fn a_helper_that_somebody_writes_to_is_there_for_their_message() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let limits = Limits { spare: || true, soon: Duration::from_secs(60), ..limits(|_, _| Some(8)) };
+    let _host = Here::by(folder.path(), &[&a, &b], limits, Some(("nova".into(), vec!["mcp".into()])));
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut of_a).await;
+    let thing = boss.starts(&mut w, "Till", "b").await;
+    let mut p = of_b.next().await;
+    p.answer("Done.").await;
+    w.ended(thing, 1).await;
+    p.gone().await;
+    let soon = Soon { thing, workspace: w.things[&thing].workspace, pick: pick_of("b") };
+    w.send(Up::Soon(Some(soon.clone())));
+    let mut p = of_b.next().await;
+    w.wait(600).await;
+    assert!(!p.is_gone(), "it ended at once");
+    w.say(thing, "And the stock?").await;
+    p.answer("That too.").await;
+    w.ended(thing, 2).await;
+    assert!(of_b.none(), "it began twice");
+    p.gone().await;
+}
+
 fn waits(w: &Window) -> usize {
     w.things.values().filter(|it| it.waits).count()
 }
