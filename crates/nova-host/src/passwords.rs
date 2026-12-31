@@ -148,7 +148,9 @@ impl Host {
         if active()
             && let Ok(out) = Out::words(&answer)
         {
-            line.send(out);
+            // Whoever only sends and goes takes the answer along, see `serve`.
+            line.end(Some(out));
+            std::future::pending().await
         }
     }
 
