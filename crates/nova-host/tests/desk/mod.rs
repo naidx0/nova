@@ -418,6 +418,7 @@ impl Window {
             | Down::Devices(_)
             | Down::Door(_)
             | Down::Busy(_)
+            | Down::Passwords(_)
             | Down::Does { .. } => {}
             Down::Jobs(it) => self.jobs = it,
             Down::Renewal(it) => self.renewals.push(it),

@@ -80,7 +80,7 @@ pub fn head(doc: &mut Document, at: NodeId, name: &str) -> NodeId {
         AGENTS_MAY => (Of::Agents, Icon::MayAsks),
         "Notifications" => (Of::Letters, Icon::Asks),
         "Inbox" => (Of::Letters, Icon::Inbox),
-        "While you write" => (Of::Memory, Icon::Memories),
+        "While you write" => (Of::Memory, Icon::Brain),
         PROGRAMS => (Of::Computers, Icon::Terminal),
         "This Nova" => (Of::Computers, Icon::Settings),
         // The lines that the window shows.

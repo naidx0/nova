@@ -910,6 +910,8 @@ impl Engine {
                     | Get::File { .. }
                     | Get::Seen { .. }
                     | Get::Join { .. }
+                    | Get::Carry(_)
+                    | Get::Passwords(_)
                     | Get::Unknown(_) => Got::Find(vec![]),
                 };
                 line.down.push_back(Down::Got { id, got: Ok(got) });
@@ -1733,6 +1735,7 @@ impl Link {
             | Down::Plans(_)
             | Down::Rights(_)
             | Down::Freely(_)
+            | Down::Passwords(_)
             | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)

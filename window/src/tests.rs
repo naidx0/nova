@@ -112,6 +112,8 @@ pub fn server(name: &str, at: &std::path::Path, mail: bool) -> String {
 thread_local! {
     /// How many cards of who helps and lines of a list were built.
     pub static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How often all that Nova knows was put together as panels.
+    pub static PUT_TOGETHER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Session 0 is that of services, where a program started from another computer lands. It never has a screen.
@@ -486,7 +488,7 @@ impl Screen {
     }
 
     /// Nobody presses what is not in sight yet: where its place opens just now, one waits until it is there.
-    fn opens_first(&mut self, node: NodeId) {
+    pub fn opens_first(&mut self, node: NodeId) {
         // A pane beside another one comes from its edge. A busy machine draws few pictures until what is in it is known.
         for _ in 0..40 {
             let Some(pane) = self.window.ui.closest(node, ".pane") else { break };
@@ -1608,7 +1610,7 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
     const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
-        given-picture goes helper helpers-line hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address \
+        given-picture goes helper helpers-line hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
         part-colour part-day part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
@@ -3834,11 +3836,27 @@ fn every_value_that_a_sheet_asks_for_is_set() {
     assert!(bare.is_empty(), "nothing sets {bare:?}");
 }
 
-/// What a sheet draws, each by its whole name.
+/// What a sheet draws, each by its whole name. A comma in brackets is within one name.
 fn drawn_names(sheet: &str) -> Vec<String> {
     let rules = sheet.split("*/").map(|part| part.split("/*").next().unwrap_or("")).collect::<String>();
     let heads = rules.split('}').filter_map(|rule| rule.rsplit_once('{')).map(|(head, _)| head);
-    heads.flat_map(|head| head.rsplit('{').next().unwrap_or("").split(',')).map(|one| one.trim().to_owned()).collect()
+    let mut names = vec![];
+    for head in heads {
+        let mut deep = 0;
+        let ends = |it: char| {
+            deep += i32::from(it == '(') - i32::from(it == ')');
+            it == ',' && deep == 0
+        };
+        names.extend(head.rsplit('{').next().unwrap_or("").split(ends).map(|one| one.trim().to_owned()));
+    }
+    names
+}
+
+#[test]
+fn a_comma_in_brackets_begins_no_name() {
+    let sheet =
+        "/* .no, */ .hit:is(:hover, .on), .row > b { color: red } @media (x) { .hit:not(.a, :is(.b, .c)) { top: 0 } }";
+    assert_eq!(drawn_names(sheet), [".hit:is(:hover, .on)", ".row > b", ".hit:not(.a, :is(.b, .c))"]);
 }
 
 /// A name that two areas use looks in one as the other wants it: a question stood in the middle of its row once.
@@ -4224,7 +4242,7 @@ fn pictures_of_the_rest() {
     });
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.window.nova.act(|d| d.run(nova_desk::Command::Nova));
-    s.until("its field", |s| !s.all("#new-routine").is_empty());
+    s.until("its place", |s| !s.all(".nova-does").is_empty());
     shot(&mut s, "nova-empty", &|_| ());
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);
