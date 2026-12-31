@@ -74,6 +74,8 @@ struct Sits {
 }
 /// So long somebody waits for the rest of a conversation: less than a message waits for the words of a letter in its box.
 const COMPLETES: std::time::Duration = std::time::Duration::from_millis(1_800);
+/// So long an agent waits for what its question makes Nova fetch.
+const ARRIVES: std::time::Duration = std::time::Duration::from_secs(5);
 /// So often at most, while somebody looks.
 const NEAR: Ms = 3_000;
 const HOUR: Ms = 3_600_000;
@@ -1550,6 +1552,36 @@ impl Host {
         self.from_cards();
         let space = self.space_of(&me);
         Ok((me, space))
+    }
+
+    /// A site sends its code the moment one signs in, and by itself Nova looks every two minutes. So a question of an agent
+    /// fetches first what came to where it may read. What takes longer is there for the next question.
+    pub async fn fetches(self: &Arc<Self>) {
+        let old = |host: &Self| {
+            let letters = |it: &str| it == MESSAGES || it.starts_with(MAILS);
+            let feeds = host.inbox.with(|b| b.feeds(now())).unwrap_or_default();
+            feeds.iter().any(|it| it.agents && letters(&it.key) && now() - it.looked > NEAR)
+        };
+        if !old(self) {
+            return;
+        }
+        let host = self.clone();
+        let looks = async move {
+            let _one = host.inbox.looks.lock().await;
+            // A look that was on its way has brought it.
+            if old(&host) {
+                let near = host.clone();
+                loops::joined(spawn_blocking(move || near.looks_at_messages()).await);
+                host.from_mail().await;
+                host.says_waits(false);
+            }
+        };
+        _ = timeout(ARRIVES, tokio::spawn(looks)).await;
+    }
+
+    fn looks_at_messages(&self) {
+        let wrong = self.from_messages().err().unwrap_or_default();
+        _ = self.inbox.with(|b| b.looked(MESSAGES, now(), &wrong));
     }
 
     /// What came in, a line for each.

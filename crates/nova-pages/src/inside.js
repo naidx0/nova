@@ -688,6 +688,9 @@
       if (/^i?frame$/.test(at.localName)) return /^[a-z]+-extension:/.test(at.src);
       return at.tabIndex < 0 && !at.hasAttribute("tabindex") && !at.isContentEditable;
     },
+    // Whether it wants a code that was sent, for which it can have a name that no browser knows.
+    asksCode: () => everywhere("input").some((el) => !el.disabled && isSeen(el) && !isCard(el) && (isCode(el) ||
+      calls(el, /^code$|(confirmation|login|signin|access|digit|enter(the|your)?)code$/) && !calls(el, /promo|coupon|gift|discount|voucher|zip|post|country|area|referral/))),
     asksIn: () => everywhere("input").some((el) =>
       el.type === "password" || (secret.has(el) && !isCard(el)) || /username|password|one-time-code|webauthn/.test(el.autocomplete || "")) || location.href,
     isSecret,
