@@ -188,9 +188,17 @@ fn a_program_that_is_not_open_opens_once_after_the_question_and_its_window_is_le
     s.until("it is found", |s| s.says(".meant") == "Ledger is not open yet.");
     assert_eq!(s.says(".question .pill"), "Open and lend\nOpen and lend all of Ledger\nNot now");
     assert!(!did(&mut s).contains(&"starts"), "nothing opens by asking");
+    let asked = |s: &Screen| {
+        let question =
+            s.window.ui.attr(s.one(".question"), "aria-label").and_then(|it| it.text()).unwrap().into_owned();
+        (s.says(".question .asked span"), question)
+    };
+    let opens = "May I open Ledger?".to_owned();
+    assert_eq!(asked(&s), (opens.clone(), opens.clone()), "no window is there to use");
     s.press(".question .pill:nth-child(2)");
     s.until("it opens", |s| s.says(".meant") == "Ledger is opening.");
     assert_eq!(s.says(".question .pill"), "Not now", "it opens once, and one can still say no");
+    assert_eq!(asked(&s).0, opens, "the words stay while it opens");
     // A window that shows for a moment only, as many programs begin, and one of another program.
     let mut all =
         vec![window(1, "Order form", None), of(20, "Ledger", "Ledger", 30), of(21, "Ledger help", "Paper", 31)];

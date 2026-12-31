@@ -418,6 +418,12 @@ fn end(mut app: App, mut computers: Vec<Engine>, sent: &[String], rng: &mut Rng,
     let mut accounted: Vec<_> = listed.clone().copied().collect();
     accounted.extend(things.iter().filter(carried).copied());
     accounted.extend(things.iter().filter(with_it).copied());
+    // A page or a terminal of its own that was closed is no session. It stands in no list.
+    let closed = |id: &&ThingId| {
+        let its = fresh.desk.thing(**id).is_some_and(|t| !t.is_thread() && settled(t));
+        its && !carried(id) && !listed.clone().any(|it| it == *id)
+    };
+    accounted.extend(things.iter().filter(closed).copied());
     accounted.sort_unstable();
     let mut expected: Vec<_> = things.iter().copied().collect();
     expected.sort_unstable();

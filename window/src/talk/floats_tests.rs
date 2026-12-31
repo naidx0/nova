@@ -749,7 +749,7 @@ fn what_stands_at_the_box_is_read_over_a_white_picture() {
         let at = s.middle(s.one(".field"));
         let ground = grounds(&mut s, ".writes", &[at])[0].rgb();
         assert!(ink.contrast(ground) >= 4.5, "{look} placeholder {ink:?} on {ground:?}");
-        let line = [".talk-says", ".talk-since", ".talk-now .of", ".step-now .fades"];
+        let line = [".talk-says", ".talk-since", ".step-now .fades"];
         let line = line.into_iter().filter(|_| then.ends_with("hold"));
         for what in [".foot-under-box .fades", ".foot-under-box", ".box .model", ".box .effort"].into_iter().chain(line)
         {
@@ -924,6 +924,7 @@ fn no_letters_stand_beside_what_comes_out_of_the_box() {
         });
         s.run(600.0);
         if open {
+            s.no_side();
             s.press(".step-now");
         }
         for wide in [1440.0, 900.0, 480.0, 400.0] {

@@ -325,6 +325,57 @@ fn the_line_above_the_box_says_the_title_until_start_and_then_the_step_that_need
     assert!(world.app.desk.doing(world.home).is_none(), "nothing to say, nothing there");
 }
 
+/// "Even though that one is done it is just like a plan": over the box stands only what goes on (125).
+#[test]
+fn a_plan_that_rests_says_how_much_is_left_and_not_the_name_of_a_step() {
+    let mut world = World::new(&["Change the hours", "Change the page", "Tell the staff"]);
+    let mut plan = world.kept();
+    plan.steps.iter_mut().for_each(|step| step.due = true);
+    plan.steps[0].state = State::Done;
+    plan.steps[1].state = State::Works;
+    world.says(plan.clone());
+    assert_eq!(world.app.desk.doing(world.home).unwrap().says, "Change the page", "it is at work");
+
+    plan.steps[1].state = State::Done;
+    plan.steps[2].due = false;
+    world.says(plan.clone());
+    let doing = world.app.desk.doing(world.home).unwrap();
+    assert_eq!((&*doing.says, doing.heard()), ("1 step left", "1 step left, a plan of 3 steps".into()));
+    plan.steps[1].state = State::Todo;
+    plan.steps[1].due = false;
+    world.says(plan.clone());
+    assert_eq!(world.app.desk.doing(world.home).unwrap().says, "2 steps left");
+
+    plan.steps[1].state = State::Stopped("No page".into());
+    world.says(plan);
+    assert_eq!(world.app.desk.doing(world.home).unwrap().says, "Change the page", "what stopped has its name");
+}
+
+fn list(states: &[StepState]) -> Body {
+    let step =
+        |(at, state): (usize, &StepState)| nova_model::Step { text: format!("Step {at}"), state: *state, at: None };
+    let steps = states.iter().enumerate().map(step).collect();
+    Body::Plan(nova_model::Plan { phases: vec![Phase { name: String::new(), steps }] })
+}
+
+/// The line goes with the last tick, also while the agent still writes its answer. The list itself is kept.
+#[test]
+fn a_list_of_which_all_is_done_is_no_longer_what_goes_on() {
+    let mut world = World::new(&[]);
+    world.all[0].change(world.home, |it| it.mark = Mark::Working { work: Work::Think });
+    for (states, there) in [
+        ([StepState::Done, StepState::Now], true),
+        ([StepState::Done, StepState::Todo], true),
+        ([StepState::Done, StepState::Done], false),
+    ] {
+        world.all[0].add(world.home, list(&states));
+        world.rest();
+        let (doing, kept) = (world.app.desk.doing(world.home), world.app.desk.list_of(world.home));
+        assert_eq!(doing.is_some(), there, "{states:?}");
+        assert_eq!(kept.unwrap().steps.len(), 2, "{states:?}");
+    }
+}
+
 #[test]
 fn a_step_says_in_plain_words_what_holds_it_and_what_came_of_it() {
     let mut world = World::new(&["Change the hours", "Change the page", "Tell the staff", "Check it all"]);
@@ -618,4 +669,37 @@ fn a_computer_that_is_too_old_leaves_it_to_the_window() {
     w.rest();
     assert_eq!(w.app.desk.take_off_only_here(), [], "it was taken back before its computer answered");
     assert!(offers(&w.app, home) && w.app.notes.is_empty(), "{:?}", w.app.notes);
+}
+
+/// At the right side of its talk it is as narrow as the window lets it be, until something else comes there. The keyboard stays
+/// with the talk.
+#[test]
+fn a_plan_beside_its_talk_takes_little_room_and_the_next_one_follows() {
+    let mut world = World::new(&["Change the hours", "Change the page"]);
+    let home = world.home;
+    let share = |world: &World| world.app.desk.tab().unwrap().dividers()[0].share;
+    assert!(!world.app.desk.wants_plan(home), "nobody put one there");
+    world.app.desk.plan_beside(home);
+    assert_eq!((world.app.desk.front(), share(&world)), (View::Thing(home), 0.9));
+    let side = world.app.desk.tab().unwrap().pane_of(View::Plan(home)).unwrap();
+    world.app.desk.open_tool(side, Opens::Page);
+    assert_eq!(share(&world), 0.54, "a page has the room of one");
+
+    // One that waits for Start stands at the box. The next one that goes on comes by itself.
+    let space = world.all[0].spaces()[0];
+    let next = world.all[0].thread(space, "Tell the staff");
+    let mut plan = Plan::new(next, 1);
+    plan.steps = vec![plans::Step::new(StepId(world.all[0].id()), "Write it")];
+    world.says(plan.clone());
+    world.app.desk.go(View::Thing(next));
+    world.rest();
+    assert!(world.app.desk.plans_follow() && !world.app.desk.wants_plan(next));
+    plan.steps[0].due = true;
+    world.says(plan);
+    assert!(world.app.desk.wants_plan(next));
+    world.app.desk.plan_follows(next);
+    assert!(!world.app.desk.wants_plan(next), "it is there");
+    assert_eq!(world.app.desk.front(), View::Thing(next));
+    world.app.desk.shut_tool(View::Plan(next));
+    assert!(!world.app.desk.plans_follow() && !world.app.desk.wants_plan(next), "closed, and it stays so");
 }
