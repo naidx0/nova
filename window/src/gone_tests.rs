@@ -296,7 +296,7 @@ fn in_the_list_the_computer_of_a_session_is_that_sign() {
     s.over(s.one(&format!("#side-{works}")));
     s.run(700.0);
     let card = s.says("#about");
-    lacks.so("the card of the session", card.contains(SAYS) && !card.contains("Away"), card);
+    lacks.so("the card of the session", card.contains(SAYS) && card.contains("Away"), card);
     lacks.end();
 }
 

@@ -68,15 +68,14 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
     assert_eq!(s.says(".about-name"), name(&s, 0));
     // Since 25 December a sign said what a line is, and no word did. "Legible text for waiting, running and finished, not just an
     // icon" (#730): what is done says so, and one that was read and rests has nothing to say.
-    // Nor is said twice what its line beside it says already: project and computer, unless its line is only its name.
-    let facts = s.each(".about-says");
-    assert!(!facts.is_empty() && !s.says(".about").contains("MacBook"), "{facts:?}");
-    s.window.nova.act(|d| d.show_lines(Lines::One));
-    s.run(100.0);
-    assert_eq!(s.each(".about-says")[..2], ["No project", "MacBook Pro"]);
-    s.window.nova.act(|d| d.show_lines(Lines::Two));
-    s.run(100.0);
-    assert_eq!((s.says(".about-facts"), s.all(".about-sign .ico").len()), (facts.concat(), facts.len()));
+    // The project and the whole name of the computer are there with every number of lines (decided 88).
+    for lines in [Lines::One, Lines::Two] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        s.run(100.0);
+        let facts = s.each(".about-says");
+        assert_eq!(facts[..2], ["No project", "MacBook Pro"]);
+        assert_eq!((s.says(".about-facts"), s.all(".about-sign .ico").len()), (facts.concat(), facts.len()));
+    }
     let rect = |s: &mut Screen, node| s.window.ui.rect(node).raw();
     let (line, card) = (rect(&mut s, one), {
         let node = s.one("#about");
@@ -111,6 +110,84 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
     s.over(one);
     s.run(1200.0);
     assert!(s.all("#about").is_empty() && s.all(".sheet:not(.bye) .models").len() == 1, "{}", s.says(".about"));
+}
+
+/// Decided 88: the card has all that the row leaves out. How it stands with its time, the whole question or what came, and who
+/// helps, one line each.
+#[test]
+fn the_card_says_how_a_session_stands_the_whole_question_and_who_helps() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    let long = LONG.repeat(2);
+    turns_to(&mut s, "Receipt one cent off", nova_model::Mark::Asks, &long);
+    for lines in [Lines::One, Lines::Two, Lines::Three] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        s.over_nothing();
+        s.run(600.0);
+        let card = |s: &mut Screen, name: &str| {
+            s.over(row(s, name));
+            s.run(400.0);
+            assert_eq!(s.says(".about-name"), name);
+            assert_eq!(s.all(".about-mark .ico, .about-mark .glyph").len(), 1, "{name}");
+            [".about-word", ".about-time"].map(|it| s.says(it))
+        };
+        let ink = |s: &Screen, of: &str| s.window.ui.node(s.one(of)).style().computed.color(Property::Color);
+        let look = |s: &Screen, name: &str| s.window.ui.node(s.one("#about")).style().computed.var_color(name).unwrap();
+        assert_eq!(card(&mut s, "Receipt one cent off"), ["Needs you", "2 min"]);
+        assert_eq!(ink(&s, ".about-stands"), look(&s, "--ask"));
+        assert_eq!(s.says(".about-asks"), long);
+        let asks = s.one(".about-asks");
+        assert!(s.rect(asks)[3] >= 5.0 * 22.0, "all of its lines: {:?}", s.rect(asks));
+        assert_eq!(card(&mut s, "Send the invoices"), ["Failed", "5 min"]);
+        assert_eq!(
+            (s.says(".about-does.broke"), ink(&s, ".broke")),
+            ("No room left on the disk".into(), look(&s, "--stopped"))
+        );
+        assert_eq!(s.each(".about-says")[..2], ["Accounts", "Mac mini"], "{lines:?}");
+        assert_eq!(card(&mut s, "Prices for the summer"), ["Done", "9 min"]);
+        assert_eq!(s.says(".about-does"), "The prices are in.");
+        for (name, count, last) in
+            [("Order form on the phone", 4, "Part 3Reading"), ("Search finds nothing", 5, "3 more")]
+        {
+            card(&mut s, name);
+            let crew = s.each(".about-crew p");
+            assert_eq!((crew.len(), crew.last().map(|it| &**it)), (count, Some(last)), "{crew:?}");
+            assert_eq!(s.all(".about-crew .who").len(), 4, "each has its sign");
+        }
+        card(&mut s, "Till for the market");
+        assert_eq!(s.each(".about-crew p")[0], "Part 1Needs you", "who needs the person is the first");
+    }
+}
+
+/// The person has seen it: what happens to its row afterwards draws that anew under the pointer, and brings no card.
+#[test]
+fn after_a_press_the_card_comes_only_with_another_row() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    let name = "Prices for the summer";
+    let at = row(&s, name);
+    s.over(at);
+    s.run(500.0);
+    assert_eq!(s.all("#about").len(), 1);
+    s.press_with(at, PointerButton::Primary);
+    turns_to(&mut s, name, nova_model::Mark::Working { work: nova_model::Work::Read }, "");
+    let (x, y) = s.middle(row(&s, name));
+    for step in 0..12 {
+        let x = x - 20.0 + step as f32;
+        s.does(InputEvent::PointerMove { x, y, pointer: Default::default(), mods: Modifiers::default() });
+        s.run(100.0);
+        assert!(s.all("#about").is_empty(), "after {step} steps");
+    }
+    s.over_nothing();
+    s.over(row(&s, name));
+    s.run(1_000.0);
+    assert!(s.all("#about").is_empty(), "nor when the pointer comes back to it");
+    s.over(row(&s, "Letter to all customers"));
+    s.run(500.0);
+    assert_eq!(s.says(".about-name"), "Letter to all customers");
+    s.over(row(&s, name));
+    s.run(500.0);
+    assert_eq!(s.says(".about-name"), name);
 }
 
 /// A hand that goes slowly over a line means the one below it.
@@ -989,9 +1066,8 @@ fn every_state_that_one_waits_for_has_its_word_in_the_list_and_for_a_reader() {
                     continue;
                 }
                 assert!(heard.contains(word), "{light}: {heard}");
-                // One line has room for the first word alone.
-                let short = if lines == Lines::One { word.split(" for").next().unwrap() } else { word };
-                assert!(seen.contains(short), "{light} in {lines:?}: {seen}");
+                // With one line the sign says it alone, and the card and a reader have the word (decided 88).
+                assert_eq!(seen.contains(word), lines != Lines::One, "{light} in {lines:?}: {seen}");
             }
         }
         for light in ["busy", "read:not(.holds)"] {
@@ -1116,7 +1192,7 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_is_one_line_once_it_is_read()
     let thing = |s: &Screen, id| mine(s, id, ".where-it-works") + &mine(s, id, ".asks-whole");
     s.until("their names", |s| all.iter().all(|id| mine(s, *id, ".name").len() > 30));
     assert_eq!(s.rect(s.one(".left"))[2], 272.0);
-    let says = ["rm -r builds/2025", "Which one?", "prices.csv is not there", "DoneOne request now, not 41"];
+    let says = ["rm -r builds/2025", "Which one?", "prices.csv is not there", "One request now, not 41"];
     assert_eq!(all.iter().map(|id| thing(&s, *id)).collect::<Vec<_>>(), says);
     for (id, word) in all.iter().zip(["Needs you", "Needs you", "Failed", "Done"]) {
         assert_eq!(s.all(&format!("#side-{id} .stands")).len(), 1);
@@ -2916,6 +2992,24 @@ fn real() -> Screen {
     s.over_nothing();
     s.run(400.0);
     s
+}
+
+/// For whom it waits has the first of three lines for itself: beside the project a letter or two would be left of either.
+#[test]
+fn with_three_lines_one_that_waits_says_for_whom_and_not_its_project() {
+    let mut s = real();
+    s.window.nova.act(|d| d.show_lines(Lines::Three));
+    s.run(400.0);
+    let waits = s.all(".list .session.holds").into_iter();
+    let waits: Vec<_> = waits.filter(|it| s.window.ui.text_content(*it).contains("Waits for")).collect();
+    assert!(!waits.is_empty());
+    for row in waits {
+        let over = s.part(row, ".works-in");
+        assert_eq!(s.window.ui.text_content(over), "Waits for npm run build");
+        let part = s.part(over, ".comes-for");
+        let ([x, _, w, _], [at, _, long, _]) = (s.rect(over), s.rect(part));
+        assert!((x - at).abs() < 0.6 && long > w - 0.6, "all of the line: {long} of {w}");
+    }
 }
 
 /// "Everything's the same size, everything's the same color so it's not really clear what's the most important."
