@@ -13,8 +13,16 @@ use stencil_ui::color::Rgba;
 use stencil_ui::gfx::{FillRule, Gradient, GradientGeometry, LineCap, Paint, PathBuilder, Stop, StrokeStyle, Vec2};
 use stencil_ui::{PaintCx, Painted, VarColor, css::Property};
 
+<<<<<<< the-base
 use super::small::{self, wave};
 use super::{FRAME, LATE, LONG, follow, mix, under};
+||||||| 993d694b1b
+use super::small::wave;
+use super::{FRAME, LATE, LONG, follow, mix};
+=======
+use super::small::wave;
+use super::{FRAME, LATE, LONG, follow, mix, under};
+>>>>>>> as-it-was
 
 /// How grey it is at work where there is no light, of 255.
 const DIM: f64 = 170.0;

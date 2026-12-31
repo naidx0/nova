@@ -880,8 +880,12 @@ fn agents(s: &mut Screen, besides: &[&str], uses: &str, is_in: bool) {
         sign_in: format!("made-up login {id}"),
         sign_out: String::new(),
     };
-    let accounts =
-        |uses: &str, all: Vec<Account>| Accounts { next: account("9", "New", false), uses: uses.into(), all };
+    let accounts = |uses: &str, all: Vec<Account>| Accounts {
+        next: account("9", "New", false),
+        uses: uses.into(),
+        each: true,
+        all,
+    };
     let info = |name: &str, signed_in, accounts| AgentInfo {
         name: name.into(),
         label: words::capital(name),
@@ -1808,6 +1812,7 @@ fn six(s: &mut Screen) {
             accounts: all.first().is_some().then(|| Accounts {
                 next: account(agent, "9", "New", false),
                 uses: String::new(),
+                each: true,
                 all,
             }),
             kept: format!("/made-up/{agent}"),
@@ -1863,7 +1868,12 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         "Add a plan",
         "Sign in",
         "Sign in again",
+<<<<<<< the-base
         "Change account",
+||||||| 993d694b1b
+=======
+        "Add a key",
+>>>>>>> as-it-was
         "Sign out",
         "Name this account",
         "Switch account",
@@ -1881,6 +1891,7 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         s.run(300.0);
         let mut is: Vec<_> = order.to_vec();
         let lacks: &[&str] = match who {
+<<<<<<< the-base
             "claude" | "claude-2" => &["Sign in", "Change account"],
             "codex" => &["Sign in", "Change account", "Switch account"],
             // Their programs keep one sign-in: another one takes its place.
@@ -1905,8 +1916,31 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
                 "Switch account",
                 "Add another account",
             ],
+||||||| 993d694b1b
+            "claude" | "claude-2" => &["Sign in"],
+            "codex" => &["Sign in", "Switch account"],
+            "antigravity" | "devin" => &["Sign in", "Name this account", "Switch account", "Add another account"],
+            "grok" => &["Sign in again", "Sign out", "Name this account", "Switch account", "Add another account"],
+            // It signs out only within itself.
+            _ => &["Sign in again", "Sign out", "Name this account", "Switch account", "Add another account"],
+=======
+            "claude" | "claude-2" => &["Sign in"],
+            "codex" => &["Sign in", "Switch account"],
+            "antigravity" | "devin" => &["Sign in", "Name this account", "Switch account", "Add another account"],
+            "grok" => &["Sign in again", "Sign out", "Name this account", "Switch account", "Add another account"],
+            // It has no sign-in of its own, only keys, and signs out within itself.
+            _ => {
+                &["Sign in", "Sign in again", "Sign out", "Name this account", "Switch account", "Add another account"]
+            }
+>>>>>>> as-it-was
         };
+<<<<<<< the-base
         is.retain(|it| !lacks.contains(it) && (*it != "Add a plan" || who == "omp"));
+||||||| 993d694b1b
+        is.retain(|it| !lacks.contains(it));
+=======
+        is.retain(|it| !lacks.contains(it) && (who == "omp" || *it != "Add a key"));
+>>>>>>> as-it-was
         assert_eq!(offers(&s), is, "{who}");
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);

@@ -1,19 +1,37 @@
 //! Several sign-ins of the person at one agent. The first is where its program has it anyway, and Nova leaves that alone. Each
 //! other one is a folder of Nova that the maker's program is pointed to, and only that program ever reads or writes there.
 //!
-//! Every run asks here which one it has, and keeps it to its end. Only a press of the person changes which one that is: not a
-//! limit, not a sign-in that is over, not a folder that is gone.
+//! Every run asks here which one it has, and keeps it to its end: the one that was chosen for its session, else that of whoever
+//! started it, else the one in use. Only a press of the person changes which one that is: not a limit, not a sign-in that is
+//! over, not a folder that is gone.
 
+<<<<<<< the-base
 use crate::{Host, decisions::clean, tools::refuse};
 use nova_agents::{Agent, Key};
 use nova_model::health::Who;
+||||||| 993d694b1b
+use crate::{Host, decisions::clean, tools::refuse};
+use nova_agents::Agent;
+=======
+use crate::{Host, decisions, decisions::clean, tools::refuse};
+use nova_agents::Agent;
+>>>>>>> as-it-was
 use nova_model::{
+<<<<<<< the-base
     ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, KEEPS_ACCOUNT, Kind, NoCode, Pick, Stage,
     Thing, ThingId, account_folder, account_key, gone, of_account, unnamed,
+||||||| 993d694b1b
+    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, DoAccount, NoCode, Pick, ThingId, account_folder, account_key, gone,
+    of_account, unnamed,
+=======
+    ACCOUNT_LETTERS, Account, Accounts, AgentInfo, DoAccount, Does, Kind, NoCode, Pick, Soon, Thing, ThingId,
+    Workspace, account_folder, account_key, gone, of_account, unnamed,
+>>>>>>> as-it-was
 };
 use nova_store::{Keep, Result, Write};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -21,6 +39,7 @@ use tokio::{sync::oneshot, task::JoinSet};
 use uuid::Uuid;
 
 const ACCOUNTS: &str = "accounts";
+<<<<<<< the-base
 /// What this store makes the names of accounts into numbers with, once. It never leaves it.
 const KEY: &str = "accounts-key";
 /// With whom a talk was, as such numbers.
@@ -71,6 +90,14 @@ pub fn had(w: &mut Write, thing: ThingId, key: &str) -> Result<()> {
     }
     Ok(())
 }
+||||||| 993d694b1b
+=======
+/// Under this name the store keeps what was chosen for a session or in a project. Their rows show it, and an older version
+/// that writes one of them leaves it out.
+const OWN: &str = "own-accounts";
+/// Of a session that has one which was removed since. No other one takes its place.
+pub const REMOVED: &str = "The account of this session was removed. Choose another one, and it goes on.";
+>>>>>>> as-it-was
 
 /// What the store keeps of one agent. Nobody who has one sign-in has any of it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -120,6 +147,7 @@ fn kept(w: &Write, agent: &str) -> Result<Kept> {
     Ok(w.kept(ACCOUNTS, id(agent))?.unwrap_or_default())
 }
 
+<<<<<<< the-base
 /// A turn runs with the only account of this agent or is about to, or something that such a turn left behind.
 fn at_work(w: &Write, agent: &str) -> Result<bool> {
     if w.running_with(agent)? {
@@ -150,6 +178,13 @@ fn at_work(w: &Write, agent: &str) -> Result<bool> {
     Ok(false)
 }
 
+||||||| 993d694b1b
+=======
+pub fn several(w: &Write, agent: &str) -> Result<bool> {
+    Ok(!kept(w, agent)?.more.is_empty())
+}
+
+>>>>>>> as-it-was
 /// What the person does with one.
 pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
     let (DoAccount::New { agent, account }
@@ -194,25 +229,164 @@ pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
         DoAccount::Remove { .. } if w.running_with(&account_key(agent, account))? => {
             return refuse(NoCode::Late, "A turn still uses this account. Wait for it to finish, then try again.");
         }
+<<<<<<< the-base
         DoAccount::Remove { .. } => all.more.retain(|it| it.id != *account),
         DoAccount::SignsOut { .. } => {}
+||||||| 993d694b1b
+        DoAccount::Remove { .. } => all.more.retain(|it| it.id != *account),
+=======
+        DoAccount::Remove { .. } => {
+            all.more.retain(|it| it.id != *account);
+            // Nothing new begins with it. A session that has it says so and asks.
+            for project in w.workspaces()? {
+                let mut own = own(w, project.id.0)?;
+                if own.get(agent) == Some(account) {
+                    own.remove(agent);
+                    remembers(w, project, own)?;
+                }
+            }
+        }
+>>>>>>> as-it-was
     }
     w.keep(ACCOUNTS, id(agent), Some(&all))?;
     Ok(None)
 }
 
-/// With which sign-in this session runs next. A helper has that of whoever started it.
+/// The id of the account at each agent.
+type Own = BTreeMap<String, String>;
+
+fn own(w: &Write, of: Uuid) -> Result<Own> {
+    Ok(w.kept(OWN, of)?.unwrap_or_default())
+}
+
+fn has_own(w: &mut Write, thing: ThingId, all: &Own) -> Result<()> {
+    w.keep(OWN, thing.0, Some(all).filter(|it| !it.is_empty()))?;
+    shows(w, thing)
+}
+
+/// A new session in this project begins with these.
+fn remembers(w: &mut Write, project: Workspace, all: Own) -> Result<()> {
+    w.keep(OWN, project.id.0, Some(&all).filter(|it| !it.is_empty()))?;
+    w.put_workspace(Workspace { own_accounts: all, ..project })
+}
+
+/// After an older version, which leaves it out where it writes a row. Of a session its next turn sees to it.
+pub fn pick_up(w: &mut Write) -> Result<()> {
+    let mut all: BTreeMap<_, Own> = w.all_kept(OWN)?.into_iter().collect();
+    if all.is_empty() {
+        return Ok(());
+    }
+    for it in w.workspaces()? {
+        let own_accounts = all.remove(&it.id.0).unwrap_or_default();
+        if it.own_accounts != own_accounts {
+            w.put_workspace(Workspace { own_accounts, ..it })?;
+        }
+    }
+    Ok(())
+}
+
+/// An older version that wrote its row since then did not know this, and left it out.
+pub fn shows(w: &mut Write, thing: ThingId) -> Result<()> {
+    let all = own(w, thing.0)?;
+    if w.thing(thing)?.is_some_and(|it| it.own_accounts != all) {
+        w.change_thing(thing, |it| it.own_accounts = all)?;
+    }
+    Ok(())
+}
+
+/// The person chose this one for a session. Also one that was removed meanwhile: then it says so, and has no other one.
+pub fn here(w: &mut Write, it: &Thing, agent: &str, account: &str) -> Result<()> {
+    if of_account(&account_key(agent, account)) != (agent, account) {
+        return refuse(NoCode::Invalid, "There is no such account.");
+    }
+    let mut all = own(w, it.id.0)?;
+    let other = all.insert(agent.into(), account.into()).is_none_or(|was| was != account);
+    has_own(w, it.id, &all)?;
+    if other {
+        decisions::chose(w, it.id, &Does::Model)?;
+    }
+    // At a limit it is the way on for this session, and says nothing about the next one.
+    let learns = it.from.is_none() && it.routine.is_none() && it.limit.is_none() && kept(w, agent)?.has(account);
+    if let Some(project) = w.workspace(it.workspace)?.filter(|it| learns && it.folder.is_some()) {
+        let mut all = own(w, project.id.0)?;
+        if all.insert(agent.into(), account.into()).is_none_or(|was| was != account) {
+            remembers(w, project, all)?;
+        }
+    }
+    Ok(())
+}
+
+/// A new session begins with what its project has. `by`: whoever starts it. In the same project it has what was chosen for that
+/// one, and a helper asks there again each time.
+pub fn born(w: &mut Write, new: ThingId, by: Option<ThingId>) -> Result<()> {
+    let Some(it) = w.thing(new)? else { return Ok(()) };
+    let mut all = own(w, it.workspace.0)?;
+    if let Some(by) = by.map_or(Ok(None), |by| w.thing(by))?.filter(|by| by.workspace == it.workspace) {
+        match &it.kind {
+            _ if it.from.is_none() => all.extend(own(w, by.id.0)?),
+            Kind::Thread { pick: Some(pick) } if theirs(w, by.id, &pick.agent)?.is_some() => return Ok(()),
+            _ => {}
+        }
+    }
+    if all.is_empty() { Ok(()) } else { has_own(w, new, &all) }
+}
+
+/// The one that an agent names for a helper: as the person calls it, or by its number.
+pub fn named(w: &mut Write, helper: ThingId, agent: &str, said: &str) -> Result<()> {
+    let (all, said) = (kept(w, agent)?, said.trim().to_lowercase());
+    let called = all.all().find(|id| all.name(id).to_lowercase() == said);
+    let Some(id) = called.or_else(|| all.all().find(|id| said == if id.is_empty() { "1" } else { *id })) else {
+        let all: Vec<_> = all.all().map(|id| crate::tools::plain(&all.name(id))).collect();
+        return refuse(NoCode::Missing, format!("There is no such account of {agent}. There are: {}.", all.join(", ")));
+    };
+    let mut own = own(w, helper.0)?;
+    own.insert(agent.into(), id.into());
+    has_own(w, helper, &own)
+}
+
+/// With which sign-in this session runs next.
 pub fn resolve(w: &Write, thing: ThingId, pick: &Pick) -> Result<Pick> {
     let (agent, _) = of_account(&pick.agent);
-    let all = kept(w, agent)?;
-    let from = w.thing(thing)?.and_then(|it| it.from);
-    let theirs = match from {
-        // While it works it has the one of its turn, whatever was pressed since.
-        Some(from) => w.turn(from)?.map(|it| it.agent).or(w.thing(from)?.and_then(|it| it.account)),
-        None => None,
+    let id = chosen(w, thing, agent)?;
+    else_in_use(w, pick, id)
+}
+
+/// The same for a tab that is no session yet.
+pub fn ahead(w: &Write, soon: &Soon) -> Result<Pick> {
+    let (agent, _) = of_account(&soon.pick.agent);
+    let id = soon.account.clone().or(own(w, soon.workspace.0)?.remove(agent));
+    else_in_use(w, &soon.pick, id)
+}
+
+fn else_in_use(w: &Write, pick: &Pick, id: Option<String>) -> Result<Pick> {
+    let (agent, _) = of_account(&pick.agent);
+    let id = match id {
+        Some(id) => id,
+        None => kept(w, agent)?.uses,
     };
-    let theirs = theirs.as_deref().map(of_account).filter(|(of, id)| *of == agent && all.has(id)).map(|(_, id)| id);
-    Ok(Pick { agent: account_key(agent, theirs.unwrap_or(&all.uses)), ..pick.clone() })
+    Ok(Pick { agent: account_key(agent, &id), ..pick.clone() })
+}
+
+/// Nothing: the one in use counts.
+fn chosen(w: &Write, thing: ThingId, agent: &str) -> Result<Option<String>> {
+    if let Some(id) = own(w, thing.0)?.remove(agent) {
+        return Ok(Some(id));
+    }
+    w.thing(thing)?.and_then(|it| it.from).map_or(Ok(None), |from| theirs(w, from, agent))
+}
+
+/// What a helper of this one has: that of the turn at work, whatever was pressed since. Else what was chosen, or what ran last.
+fn theirs(w: &Write, from: ThingId, agent: &str) -> Result<Option<String>> {
+    let all = kept(w, agent)?;
+    let there = |key: String| {
+        let (of, id) = of_account(&key);
+        (of == agent && all.has(id)).then(|| id.to_owned())
+    };
+    if let Some(id) = w.turn(from)?.and_then(|it| there(it.agent)) {
+        return Ok(Some(id));
+    }
+    let chosen = chosen(w, from, agent)?;
+    Ok(chosen.or(w.thing(from)?.and_then(|it| it.account).and_then(there)))
 }
 
 /// As the person chose it, without the account. That is not a part of the choice in a session.
@@ -425,7 +599,8 @@ impl Host {
             let sign_in = if id == all.uses && !is.sign_in.is_empty() { is.sign_in.clone() } else { sign_in };
             Account { id: id.into(), name: all.name(id), signed_in, sign_in, sign_out }
         };
-        let accounts = Accounts { all: all.all().map(one).collect(), uses: all.uses.clone(), next: one(&all.next()) };
+        let next = one(&all.next());
+        let accounts = Accounts { all: all.all().map(one).collect(), uses: all.uses.clone(), each: true, next };
         AgentInfo { accounts: Some(accounts), ..is }
     }
 

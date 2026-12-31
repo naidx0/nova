@@ -9,7 +9,12 @@ use super::cells::{self, STEP, blunt, next_of_comb};
 use super::gleam::HALF;
 use super::letters::Letters;
 use super::small::{Bit, dots};
+<<<<<<< the-base
 use crate::clock::{self, TITLE_LIGHT};
+||||||| 993d694b1b
+=======
+use crate::clock;
+>>>>>>> as-it-was
 use nova_desk::Shape;
 
 /// What plays, and so all that its pictures follow from.
@@ -110,6 +115,7 @@ pub fn light(wide: usize, high: usize, ink: Rgba) -> Vec<u8> {
     row.collect::<Vec<_>>().repeat(high)
 }
 
+<<<<<<< the-base
 /// What goes over words, one dot high: the light as wide as there, and once more where the next round has it. So words as
 /// wide as nearly two rounds still have both.
 pub fn lights(dots: f64, ink: Rgba) -> Vec<u8> {
@@ -161,6 +167,20 @@ pub fn lit(size: f64, inside: [f64; 2], [wide, high]: [usize; 2], drawing: &Lett
     .collect()
 }
 
+||||||| 993d694b1b
+=======
+/// What goes over words, one dot high: the light as wide as there, and once more where the next round has it. So words as
+/// wide as nearly two rounds still have both.
+pub fn lights(dots: f64, ink: Rgba) -> Vec<u8> {
+    let whole = |it: f64| (it * dots).round() as usize;
+    let one = light(whole(clock::WIDE), 1, ink);
+    let mut all = one.clone();
+    all.resize(4 * whole(clock::WAY), 0);
+    all.extend(one);
+    all
+}
+
+>>>>>>> as-it-was
 /// As we paint them the light is all of its alpha.
 pub fn dot(ink: Rgba, part: f64) -> [u8; 4] {
     let [r, g, b] = [ink.r(), ink.g(), ink.b()].map(|it| f64::from(it) * part);

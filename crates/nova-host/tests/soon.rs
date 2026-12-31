@@ -39,7 +39,7 @@ fn host(folder: &Path, agents: &[&Arc<Puppet>]) -> Here {
 
 /// A new tab, with what is chosen in it.
 async fn tab(w: &mut Window, pick: Pick) -> Soon {
-    Soon { thing: ThingId::new(), workspace: w.workspace().await, pick }
+    Soon { thing: ThingId::new(), workspace: w.workspace().await, pick, account: None }
 }
 
 fn writes(w: &Window, soon: &Soon) {
@@ -48,7 +48,7 @@ fn writes(w: &Window, soon: &Soon) {
 
 /// Enter.
 async fn sends(w: &mut Window, soon: &Soon, text: &str) {
-    let Soon { thing: id, workspace, pick } = soon.clone();
+    let Soon { thing: id, workspace, pick, .. } = soon.clone();
     w.ok(Act::Make { id, workspace, kind: Kind::Thread { pick: Some(pick) }, name: None }).await;
     w.look_at(id).await;
     w.say(id, text).await;

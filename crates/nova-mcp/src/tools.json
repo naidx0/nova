@@ -109,12 +109,23 @@
         "model": { "type": "string" },
         "effort": { "type": "string" },
         "project": { "type": "string", "description": "Only for Nova. Folder or name" },
+<<<<<<< the-base
         "alone": { "type": "boolean", "description": "For the person, not you" },
         "copy": { "type": "boolean", "description": "To edit. Or folder: a worktree's full path" },
         "folder": { "type": "string" },
         "part": { "type": "string" },
         "computer": { "type": "string" },
         "bring": { "type": "boolean" }
+||||||| 993d694b1b
+        "alone": { "type": "boolean", "description": "For the person, nothing comes back" },
+        "copy": { "type": "boolean", "description": "It changes files" },
+        "part": { "type": "string" }
+=======
+        "alone": { "type": "boolean", "description": "For the person, nothing comes back" },
+        "copy": { "type": "boolean", "description": "It changes files" },
+        "part": { "type": "string" },
+        "account": { "type": "string", "description": "Only when the person names one" }
+>>>>>>> as-it-was
       },
       "required": ["words"]
     }

@@ -8,7 +8,12 @@ use stencil_ui::gfx::{FillRule, Gradient, GradientGeometry, Paint, PathBuilder, 
 use stencil_ui::{Document, NodeId, PaintCx, Painted, css::Property, ui};
 
 use super::cells::{self, EARLY};
+<<<<<<< the-base
 use super::{lent, small, under};
+||||||| 993d694b1b
+=======
+use super::under;
+>>>>>>> as-it-was
 use crate::clock;
 
 /// So long it is on its way over one of them.
@@ -116,6 +121,7 @@ impl Painted for Gleam {
         if !cx.in_view(cx.content) || cx.doc.state::<lent::Lent>(cx.node).is_some() {
             return;
         }
+<<<<<<< the-base
         if cx.doc.reduced_motion {
             // Nothing goes over it. All of it gets brighter and darker while it works.
             if matches!(self.goes, Goes::Round(_)) {
@@ -128,6 +134,13 @@ impl Painted for Gleam {
         let held = under::holds(cx);
         let ago = cx.now - held.unwrap_or(cx.now);
         let (far, next) = far(self.goes, clock::light(cx.doc) - ago, cx.now - ago);
+||||||| 993d694b1b
+        let (far, next) = far(self.goes, clock::light(cx.doc), cx.now);
+=======
+        let held = under::holds(cx);
+        let ago = cx.now - held.unwrap_or(cx.now);
+        let (far, next) = far(self.goes, clock::light(cx.doc) - ago, cx.now - ago);
+>>>>>>> as-it-was
         #[cfg(test)]
         if self.turns {
             turned(cx, far.unwrap_or(0.0));

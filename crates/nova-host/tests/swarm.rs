@@ -92,9 +92,14 @@ fn start(name: &str, agent: &str) -> Want {
         alone: false,
         copy: false,
         part: Some("All of it".into()),
+<<<<<<< the-base
         follows: None,
         computer: None,
         bring: false,
+||||||| 993d694b1b
+=======
+        account: None,
+>>>>>>> as-it-was
     }
 }
 
@@ -878,6 +883,54 @@ async fn an_order_that_reached_nobody_goes_once_more_as_the_same_message() {
     assert_eq!((orders(&w, one), programs.none()), (vec![Sent::Taken], true));
 }
 
+<<<<<<< the-base
+||||||| 993d694b1b
+/// What goes once more is not a command either, and still says whose task it is.
+#[tokio::test]
+async fn an_order_that_goes_once_more_is_never_a_command() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let limits = Limits { start: Duration::from_millis(700), ..limits(|_, _| Some(9)) };
+    let _host = Here::by(folder.path(), &[&a], limits, Some(("nova".into(), vec!["mcp".into()])));
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    a.slow.store(60_000, SeqCst);
+    let Want::Start { name, agent, model, effort, project, alone, copy, part, .. } = start("one", "a") else {
+        panic!()
+    };
+    let words = "/share it".into();
+    boss.uses(&mut w, Want::Start { words, name, agent, model, effort, project, alone, copy, part }).await;
+    w.wait(300).await;
+    a.slow.store(0, SeqCst);
+    let mut p = programs.next().await;
+    let Tell::Say { text, .. } = p.hear().await else { panic!("not a message") };
+    assert!(text.starts_with("The agent that started you gives you this.") && text.contains("/share it"), "{text}");
+}
+
+=======
+/// What goes once more is not a command either, and still says whose task it is.
+#[tokio::test]
+async fn an_order_that_goes_once_more_is_never_a_command() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let limits = Limits { start: Duration::from_millis(700), ..limits(|_, _| Some(9)) };
+    let _host = Here::by(folder.path(), &[&a], limits, Some(("nova".into(), vec!["mcp".into()])));
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    a.slow.store(60_000, SeqCst);
+    let Want::Start { name, agent, model, effort, project, alone, copy, part, account, .. } = start("one", "a") else {
+        panic!()
+    };
+    let words = "/share it".into();
+    boss.uses(&mut w, Want::Start { words, name, agent, model, effort, project, alone, copy, part, account }).await;
+    w.wait(300).await;
+    a.slow.store(0, SeqCst);
+    let mut p = programs.next().await;
+    let Tell::Say { text, .. } = p.hear().await else { panic!("not a message") };
+    assert!(text.starts_with("The agent that started you gives you this.") && text.contains("/share it"), "{text}");
+}
+
+>>>>>>> as-it-was
 mod helper_follow {
     use super::*;
     use nova_agents::{Agent, Later, Session, Start};

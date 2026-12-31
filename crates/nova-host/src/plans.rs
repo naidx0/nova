@@ -760,6 +760,7 @@ fn begin(
                         w.now,
                     )
                 })?;
+                crate::accounts::born(w, thing, Some(home.id))?;
                 crate::rooms::placed(w, thing, Some(workspace))?;
                 let depth = w.chain(home.id)?.depth + 1;
                 w.set_chain(thing, Chain { by: Some(home.id), depth, hops: 0 })?;

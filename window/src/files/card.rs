@@ -35,7 +35,13 @@ const ROOM: [f32; 2] = [132.0, 84.0];
 /// A new picture replaces just the oldest one at capacity.
 pub(super) const KEPT: usize = 80;
 /// And so much memory. The disk has them all.
+<<<<<<< the-base
 pub(super) const WEIGH: usize = 8 << 20;
+||||||| 993d694b1b
+const WEIGH: usize = 24 << 20;
+=======
+pub(super) const WEIGH: usize = 24 << 20;
+>>>>>>> as-it-was
 /// Until a page that had nothing on it is looked at once more.
 const AGAIN: std::time::Duration = std::time::Duration::from_millis(1_500);
 /// So many stand beside each other. The rest comes with a press.

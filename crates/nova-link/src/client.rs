@@ -616,6 +616,7 @@ impl Kept {
             | Down::SetHere(_)
             | Down::PageCut { .. }
             | Down::PageMay { .. } => true,
+<<<<<<< the-base
             Down::Devices(_)
             | Down::Plans(_)
             | Down::Rights(_)
@@ -625,6 +626,19 @@ impl Kept {
             | Down::Waits(_)
             | Down::Renewal(_)
             | Down::Busy(_) => true,
+||||||| 993d694b1b
+            Down::Devices(_) | Down::Plans(_) | Down::Rights(_) | Down::Jobs(_) | Down::Waits(_) | Down::Busy(_) => {
+                true
+            }
+=======
+            Down::Devices(_)
+            | Down::Plans(_)
+            | Down::Rights(_)
+            | Down::Jobs(_)
+            | Down::Waits(_)
+            | Down::Renewal(_)
+            | Down::Busy(_) => true,
+>>>>>>> as-it-was
         }
     }
 

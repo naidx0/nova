@@ -157,6 +157,7 @@ enum Stand<'a> {
     Part(&'a str, Vec<&'a Helper>),
 }
 
+<<<<<<< the-base
 /// All that the line of one shows and does.
 #[derive(PartialEq)]
 pub struct Shows(Box<(Helper, Fares, Option<Stops>, bool, Option<String>)>);
@@ -169,6 +170,21 @@ impl Shows {
     }
 }
 
+||||||| 993d694b1b
+=======
+/// All that the line of one shows and does.
+#[derive(PartialEq)]
+pub struct Shows(Box<(Helper, Fares, Option<Stops>, bool, Option<String>, Option<(Vec<String>, bool)>)>);
+
+impl Shows {
+    pub fn of(nova: &Nova, thing: ThingId, it: &Helper) -> Self {
+        let copy = it.copy.as_ref().and(it.thing).and_then(|of| nova.desk.thing(of)).map(|it| it.name.clone());
+        let (stops, gave_up) = (stops(nova, thing, it), gave_up(nova, thing, it));
+        Self(Box::new((it.clone(), it.fares(now()), stops, gave_up, copy, steps(nova, it))))
+    }
+}
+
+>>>>>>> as-it-was
 /// All that a card shows and does. While it is the same the card is not built again: with a hundred at work one of them takes
 /// a step twenty times in a second, and the other ninety-nine are as they were.
 #[derive(PartialEq)]
@@ -306,8 +322,18 @@ impl Crew {
                     if let Some(since) = since { <span class="crew-sum"><b>{|doc: &mut Document, at| clock::short(doc, at, since)}</b><span>"at work"</span></span> }
                     for (count, one, more) in counts.into_iter().filter(|it| it.0 > 0), key = one { <span class="crew-sum"><b>{|doc: &mut Document, at| crate::count::bare(doc, at, &count.to_string())}</b><span>{if count == 1 { one } else { more }}</span></span> }
                     <span class="with-grows"></span>
+<<<<<<< the-base
                     if self.all.iter().filter(|it| it.thing.is_some_and(|it| it != thing)).count() > 1 && nova.desk.nova() != Some(thing) {
                         <button id="crew-see" class="icon mid" title="See all" aria-label="See all" on:click={press(move |n| helpers::sees(n, thing))}><i:{Icon::List}/></button>
+||||||| 993d694b1b
+                    if self.all.len() > 1 && nova.desk.nova() != Some(thing) {
+                        if works > 1 { <button id="crew-tell" class="icon mid" title="Tell all" aria-label="Tell all" on:click={press(move |n| control::tell_all(n, thing))}><i:{Icon::MessageSquare}/></button> }
+                        <button id="crew-see" class="icon mid" title="See all" aria-label="See all" on:click={press(move |n| n.act_then_type(|d| d.view_beside(thing, View::Helpers(thing))))}><i:{Icon::List}/></button>
+=======
+                    if self.all.len() > 1 && nova.desk.nova() != Some(thing) {
+                        if works > 1 { <button id="crew-tell" class="icon mid" title="Tell all" aria-label="Tell all" on:click={press(move |n| helpers::tells_all(n, thing))}><i:{Icon::MessageSquare}/></button> }
+                        <button id="crew-see" class="icon mid" title="See all" aria-label="See all" on:click={press(move |n| n.act_then_type(|d| d.view_beside(thing, View::Helpers(thing))))}><i:{Icon::List}/></button>
+>>>>>>> as-it-was
                     }
                 </div>
             )
@@ -354,6 +380,7 @@ impl Crew {
         let node = ui!(retain doc, at =>
             <div retain="fragment" class="who-helps" style:--letters={letters} role="group" aria-label={self.called(nova, thing)}
                 on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".helper:not([disabled])", [&[Key::Up], &[Key::Down]])}>
+<<<<<<< the-base
                 <div ref={&mut lines} class="job-lines">
                     for (n, it) in stands.iter().enumerate(), key = it.key() {
                         <div class="crew-card" style:--at={n} exit={ExitTransition::class("bye")}>
@@ -365,6 +392,22 @@ impl Crew {
                     }
                 </div>
                 if more > 0 { <button class="act bare job-more digits" on:click={press(move |n| helpers::sees(n, thing))}>{format!("{more} more")}</button> }
+||||||| 993d694b1b
+                {|doc: &mut Document, at| self.cards(doc, at, nova, thing, &stands, false)}
+                if more > 0 { <button class="act bare job-more digits" on:click={press(move |n| n.act_then_type(|d| d.view_beside(thing, View::Helpers(thing))))}>{format!("{more} more")}</button> }
+=======
+                <div ref={&mut lines} class="job-lines">
+                    for (n, it) in stands.iter().enumerate(), key = it.key() {
+                        <div class="crew-card" style:--at={n} exit={ExitTransition::class("bye")}>
+                            <div class="job-line" memo={self.looks(nova, thing, it)}>{|doc: &mut Document, at| match it {
+                                Stand::One(it) => helps(doc, at, nova, thing, it, false),
+                                _ => at,
+                            }}</div>
+                        </div>
+                    }
+                </div>
+                if more > 0 { <button class="act bare job-more digits" on:click={press(move |n| n.act_then_type(|d| d.view_beside(thing, View::Helpers(thing))))}>{format!("{more} more")}</button> }
+>>>>>>> as-it-was
             </div>
         );
         passes(doc, lines, stands.iter().map(Stand::key).collect());
@@ -632,8 +675,15 @@ fn gave_up(nova: &Nova, thing: ThingId, it: &Helper) -> bool {
 }
 
 /// A helper or what the session itself has, as such a card.
+<<<<<<< the-base
 /// A press goes to its talk. `glass`: it stands over the box, where the light of the line there goes over what it does.
 pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Helper, glass: bool) -> NodeId {
+||||||| 993d694b1b
+fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Helper, glass: bool) -> NodeId {
+=======
+/// `glass`: a press reads the last steps there. In the talk it goes to the list of all of them, and to this one in it.
+pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Helper, glass: bool) -> NodeId {
+>>>>>>> as-it-was
     let (to, gave_up) = (it.thing.filter(|to| *to != thing), gave_up(nova, thing, it));
     let copy =
         it.copy.as_ref().map(|copy| words::copied(copy, it.took.is_none(), it.no_env)).filter(|it| !it.is_empty());
@@ -704,7 +754,31 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
                 Fares::Done | Fares::Aside | Fares::Stopped { .. } => "crew-over",
                 _ => "",
             },
+<<<<<<< the-base
             goes: to.map(|to| opens(move |n| helpers::shows(n, thing, to))),
+||||||| 993d694b1b
+            goes: to.map(|to| {
+                let open = open.is_some();
+                opens(move |n| {
+                    if glass && n.desk.in_a_tab().is_none() {
+                        show_steps(n, (!open).then_some((to, false)));
+                    } else {
+                        n.act_then_type(|d| d.look_beside(thing, to));
+                    }
+                })
+            }),
+=======
+            goes: to.map(|to| {
+                let open = open.is_some();
+                opens(move |n| {
+                    if n.desk.in_a_tab().is_none() {
+                        if glass { show_steps(n, (!open).then_some((to, false))) } else { helpers::goes(n, thing, to) }
+                    } else {
+                        n.act_then_type(|d| d.look_beside(thing, to));
+                    }
+                })
+            }),
+>>>>>>> as-it-was
         },
     );
     if let Some(button) = doc.query_all_in(node, ".helper").into_iter().flatten().next() {
@@ -717,9 +791,16 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
 /// What it does now or what came of it, in words.
 pub fn does(it: &Helper, copy: Option<&str>) -> String {
     match copy {
+<<<<<<< the-base
         _ if let Some(who) = &it.away => who.says(),
         _ if it.fares(0) == Fares::Aside => words::ASIDE.into(),
         _ if it.asks && it.took.is_none() && !it.question.is_empty() => it.question.clone(),
+||||||| 993d694b1b
+        _ if let Some((says, _)) = &it.away => says.clone(),
+=======
+        _ if let Some((says, _)) = &it.away => says.clone(),
+        _ if it.asks && it.took.is_none() && !it.question.is_empty() => it.question.clone(),
+>>>>>>> as-it-was
         _ if it.asks && it.took.is_none() => "Needs you".into(),
         Some(copy) if it.took.is_some() => copy.into(),
         _ if !it.line.is_empty() => it.line.clone(),

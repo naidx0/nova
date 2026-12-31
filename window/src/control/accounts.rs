@@ -111,16 +111,21 @@ fn uses(nova: &mut Nova, at: usize, agent: String, it: &Account, thing: Option<T
     if !nova.desk.own_computers().iter().any(|(h, c)| *h == at && c.reach == Reach::Here) {
         return;
     }
+<<<<<<< the-base
     let words = format!("{} from the next message on", it.name);
     let account = it.id.clone();
+||||||| 993d694b1b
+    let words = format!("{} is used from the next message on.", it.name);
+    let account = it.id.clone();
+=======
+    let (words, account) = (format!("{} is used from the next message on.", it.name), it.id.clone());
+>>>>>>> as-it-was
     nova.shut_over();
-    nova.act(|d| {
-        d.do_account(at, DoAccount::Use { agent, account });
-        thing.into_iter().for_each(|thing| d.goes_on_with_account(thing));
-    });
-    if thing.is_none() {
-        nova.tell(words)
+    if let Some(thing) = thing {
+        return nova.act(|d| d.goes_on_as(thing, &account));
     }
+    nova.act(|d| d.do_account(at, DoAccount::Use { agent, account }));
+    nova.tell(words);
 }
 
 fn more(nova: &mut Nova, at: usize, agent: String, it: Row, under: String) {
@@ -187,7 +192,11 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
             });
         })
     };
-    let says = if signed_in == Some(false) { "Sign in" } else { "Sign in again" };
+    let says = match signed_in {
+        _ if programs::wants_key(&agent) => "Add a key",
+        Some(false) => "Sign in",
+        _ => "Sign in again",
+    };
     let sign_in = match own.filter(|it| !it.sign_in.is_empty()).cloned() {
         Some(it) => {
             let agent = agent.clone();
@@ -309,7 +318,7 @@ impl Area for Glass {
             return;
         }
         let (d, at) = (&nova.desk, self.at);
-        let rows = d.account_rows(at, &self.agent);
+        let rows = self.thing.map_or_else(|| d.account_rows(at, &self.agent), |it| d.accounts_here(it, &self.agent));
         let host = d.own_computers().into_iter().find(|(h, _)| *h == at).map(|(_, c)| c);
         let local = host.as_ref().is_some_and(|c| c.road == Some(HERE));
         let away = host.is_none_or(|c| c.reach != Reach::Here);

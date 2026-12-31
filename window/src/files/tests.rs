@@ -1748,6 +1748,7 @@ fn a_closed_file_takes_no_memory() {
     s.until("all of it again", |s| all(s));
 }
 
+<<<<<<< the-base
 /// Who goes to and fro between tabs sees it at once. After a while nobody comes back to it.
 #[test]
 fn a_picture_in_a_tab_that_nobody_sees_goes_after_a_while() {
@@ -1810,6 +1811,48 @@ fn a_small_picture_stays_with_its_card_and_goes_a_while_after_it() {
     s.until("it was read again", |s| wide(s).is_some() && !s.all(".made-shot").is_empty());
 }
 
+||||||| 993d694b1b
+=======
+/// Who goes to and fro between tabs sees it at once. After a while nobody comes back to it.
+#[test]
+fn a_picture_in_a_tab_that_nobody_sees_goes_after_a_while() {
+    let mut photo = vec![];
+    stencil_image::encode_png(1600, 1000, &vec![Rgba8([200, 100, 0, 255]); 1_600_000], &mut photo).unwrap();
+    let (mut s, _) = opened("photo.png", &photo, ".file-size");
+    let whole = |it: &Got| matches!(it, Got::Picture(Seen { is: Drawn::Dots(it), .. }) if it.width == 1600);
+    let all = |s: &Screen| s.window.nova.see::<Files>().open.values().any(|it| it.got.as_ref().is_some_and(whole));
+    s.until("all of it", |s| all(s));
+    s.jump(STAYS + 1.0);
+    assert!(all(&s), "one sees it");
+    s.press("#new-tab");
+    s.run(400.0);
+    s.jump(STAYS - 1.0);
+    assert!(all(&s), "somebody may come back");
+    s.jump(2.0);
+    assert_eq!(read_files(&s), 0);
+    s.press_with(s.all(".tab")[0], PointerButton::Primary);
+    s.until("all of it again", |s| all(s) && s.says(".file-size") == "1600 by 1000");
+}
+
+/// A press on a card has its picture at once, so that stays for as long as the card stands there.
+#[test]
+fn a_small_picture_stays_with_its_card_and_goes_a_while_after_it() {
+    let mut photo = vec![];
+    stencil_image::encode_png(1600, 1000, &vec![Rgba8([200, 100, 0, 255]); 1_600_000], &mut photo).unwrap();
+    let (mut s, _) = talk("I made [photo.png](photo.png).", &[("photo.png", &photo)]);
+    s.until("its small picture", |s| wide(s).is_some() && !s.all(".made-shot").is_empty());
+    s.jump(STAYS + 1.0);
+    assert!(wide(&s).is_some(), "its card stands there");
+    s.press("#new-tab");
+    s.run(400.0);
+    assert!(wide(&s).is_some(), "somebody may come back");
+    s.jump(STAYS + 1.0);
+    assert_eq!(wide(&s), None);
+    s.press_with(s.all(".tab")[0], PointerButton::Primary);
+    s.until("it was read again", |s| wide(s).is_some() && !s.all(".made-shot").is_empty());
+}
+
+>>>>>>> as-it-was
 /// A whole tab that was closed comes back as it was, also what stood beside its talk.
 #[test]
 fn a_file_whose_tab_was_closed_comes_back_as_one_left_it() {

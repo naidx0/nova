@@ -442,9 +442,21 @@ fn due(doc: &Document, of: impl Fn(Light) -> bool) -> Option<f64> {
     let since = (doc.now - sweep.start).rem_euclid(LINE);
     let lit = sweep.lit.iter().filter(|ray| of(ray.light) && doc.state::<Lit>(ray.it).is_some());
     lit.filter_map(|ray| {
+<<<<<<< the-base
         // The system plays it. Of the one along the line a Mac has to hear each time when it goes next, all else goes on.
+||||||| 993d694b1b
+        // The system plays it, and has to hear each time when it goes next.
+=======
+        // The system plays it. Of the one along the line it has to hear each time when it goes next, the other goes on.
+>>>>>>> as-it-was
         if doc.state::<Lent>(ray.it).is_some() {
+<<<<<<< the-base
             return (ray.light == Light::Line && ONCE).then_some(LINE - since);
+||||||| 993d694b1b
+            return Some(LINE - since);
+=======
+            return (ray.light == Light::Line).then_some(LINE - since);
+>>>>>>> as-it-was
         }
         let (_, wide) = ray.seen?;
         let (period, duration) = match ray.light {
@@ -473,19 +485,47 @@ pub fn line(doc: &Document) -> Option<f64> {
     Some(start + (((doc.now - start) / LINE).floor() + next) * LINE)
 }
 
+<<<<<<< the-base
 /// When the lights of a talk began, all of them. In milliseconds of the document.
 pub fn began(doc: &Document) -> Option<f64> {
     doc.state::<Sweep>(doc.root()).map(|sweep| sweep.start)
 }
 
 /// The system has this light, or it is ours again and goes on where it is.
+||||||| 993d694b1b
+/// The system has the light along the line, or it is ours again and goes on where it is.
+#[cfg(target_os = "macos")]
+=======
+/// When the lights of a talk began, all of them. In milliseconds of the document.
+#[cfg(any(test, target_os = "macos"))]
+pub fn began(doc: &Document) -> Option<f64> {
+    doc.state::<Sweep>(doc.root()).map(|sweep| sweep.start)
+}
+
+/// The system has this light, or it is ours again and goes on where it is.
+#[cfg(target_os = "macos")]
+>>>>>>> as-it-was
 pub fn lends(doc: &mut Document, node: NodeId, it: bool) {
+<<<<<<< the-base
     if title(doc, node) {
         doc.toggle_class(node, "title-played", it);
         if !it {
             goes_over(doc, node);
         }
         return;
+||||||| 993d694b1b
+    let Some(start) = doc.state::<Sweep>(doc.root()).map(|sweep| sweep.start) else { return };
+    if doc.has_class(node, "edge-light") {
+        doc.toggle_class(node, "edge-played", it);
+        doc.set_style(node, format!("animation-delay: -{}ms", (doc.now - start).rem_euclid(LINE)));
+=======
+    let Some(start) = began(doc) else { return };
+    for (light, played) in [("edge-light", "edge-played"), ("talk-says", "says-played")] {
+        if doc.has_class(node, light) {
+            doc.toggle_class(node, played, it);
+            joins(doc, node, start);
+        }
+>>>>>>> as-it-was
     }
     let Some(start) = began(doc) else { return };
     for (light, played) in [("edge-light", "edge-played"), ("talk-says", "says-played")] {
@@ -494,6 +534,13 @@ pub fn lends(doc: &mut Document, node: NodeId, it: bool) {
             joins(doc, node, start);
         }
     }
+}
+
+/// It begins now, on this beat, where the others are. With the next picture another one can have come.
+fn joins(doc: &mut Document, node: NodeId, start: f64) {
+    let beat = doc.frame_policy().beat_floor(doc.now);
+    doc.set_style(node, format!("animation-delay: -{}ms", (beat - start).rem_euclid(LINE)));
+    doc.resolve_pending_styles(node);
 }
 
 /// It begins now, on this beat, where the others are. With the next picture another one can have come.

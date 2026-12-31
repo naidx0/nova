@@ -70,6 +70,7 @@ fn space(n: u128, name: &str) -> Row {
         closed: false,
         made: NOW - 100 * HOUR,
         skills_off: vec![],
+        own_accounts: Default::default(),
     })
 }
 

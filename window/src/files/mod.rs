@@ -67,6 +67,7 @@ pub fn stopped(nova: &Nova, url: &str) -> bool {
 /// So long a picture waits for the words of a document. Tests run on computers that are busy with others.
 const WAITS: Duration = Duration::from_millis(if cfg!(test) { 9_000 } else { 4 });
 
+<<<<<<< the-base
 /// Dots of a picture for each point of its place: as on a fine screen, for a window can go to another one.
 pub fn fine(nova: &Nova) -> f32 {
     2.0 * nova.larger().max(1.0)
@@ -75,6 +76,19 @@ pub fn fine(nova: &Nova) -> f32 {
 /// So much of pictures in tabs that nobody sees stays in memory, and as long as `lately`, so that going to and fro between them
 /// is quick: one as large as a whole screen, or two usual ones.
 const HIDDEN: usize = 32 << 20;
+||||||| 993d694b1b
+/// So much of pictures in tabs that nobody sees stays in memory, so that going to and fro between them is quick.
+const HIDDEN: usize = 64 << 20;
+=======
+/// Dots of a picture for each point of its place: as on a fine screen, for a window can go to another one.
+pub fn fine(nova: &Nova) -> f32 {
+    2.0 * nova.larger().max(1.0)
+}
+
+/// So much of pictures in tabs that nobody sees stays in memory, and as long as `lately`, so that going to and fro between them
+/// is quick.
+const HIDDEN: usize = 64 << 20;
+>>>>>>> as-it-was
 
 /// What is open, and how each was left. A tab one comes back to stands where it stood.
 #[derive(Default)]
@@ -222,12 +236,21 @@ pub fn leave(nova: &Nova) {
 pub fn comes(nova: &mut Nova) {
     nova.see::<watch::Watch>().rests(nova.undrawn);
     rests(nova);
+<<<<<<< the-base
     far::rests(nova);
     let now = nova.clock;
     let files = nova.quiet::<Files>();
     for gone in files.small.rests(now, Got::is_held) {
         files.asked.get_mut().remove(&gone);
     }
+||||||| 993d694b1b
+=======
+    let now = nova.clock;
+    let files = nova.quiet::<Files>();
+    for gone in files.small.rests(now, Got::is_held) {
+        files.asked.get_mut().remove(&gone);
+    }
+>>>>>>> as-it-was
     let all = nova.desk.tab().map(|it| it.panes()).unwrap_or_default();
     let new = |it: &ThingId| nova.desk.is_here(*it) && !nova.see::<Files>().open.contains_key(it);
     for thing in all.iter().filter_map(|it| of(nova, it.view)).filter(new).collect::<Vec<_>>() {
@@ -244,9 +267,18 @@ pub fn comes(nova: &mut Nova) {
     }
 }
 
+<<<<<<< the-base
 /// Of a closed file only stays how one left it. Of the pictures in tabs that nobody sees those stay whole that were seen last,
 /// as many as weigh `HIDDEN` together, and models and pictures until nobody saw them for a while. Then they go, and are read
 /// again when somebody looks.
+||||||| 993d694b1b
+/// Of a closed file only stays how one left it. Pictures in tabs that nobody sees stay whole until they weigh more than
+/// `HIDDEN` together. Then all of them go, and are read again when somebody looks.
+=======
+/// Of a closed file only stays how one left it. Pictures in tabs that nobody sees stay whole until they weigh more than
+/// `HIDDEN` together, and models and pictures until nobody saw them for a while. Then they go, and are read again when somebody
+/// looks.
+>>>>>>> as-it-was
 fn rests(nova: &mut Nova) {
     let (now, seen) = (nova.clock, nova.desk.tab().map(|it| it.panes()).unwrap_or_default());
     let hidden = |it: &ThingId| !seen.iter().any(|pane| pane.view == View::Thing(*it));
@@ -257,6 +289,7 @@ fn rests(nova: &mut Nova) {
     let closed: Vec<_> = files.open.keys().filter(|it| gone(it) || !nova.desk.needs_page(**it)).copied().collect();
     let over: Vec<_> = files.left.keys().filter(|it| gone(it)).copied().collect();
     let weighs = |it: &Open| it.got.as_ref().map_or(0, Got::weighs);
+<<<<<<< the-base
     let old = |it: &Open| now - it.seen > STAYS && matches!(it.got, Some(Got::Picture(_) | Got::Solid(_)));
     let mut hidden: Vec<_> = files.open.iter().filter(|(id, _)| hidden(id)).collect();
     hidden.sort_by(|a, b| b.1.seen.total_cmp(&a.1.seen));
@@ -266,6 +299,17 @@ fn rests(nova: &mut Nova) {
         weighs(it) > 0 && all > HIDDEN || old(it)
     });
     let heavy: Vec<_> = heavy.map(|(id, _)| *id).collect();
+||||||| 993d694b1b
+    let hidden: Vec<_> = files.open.iter().filter(|(id, it)| weighs(it) > 0 && hidden(id)).collect();
+    let heavy = hidden.iter().map(|(_, it)| weighs(it)).sum::<usize>() > HIDDEN;
+    let heavy: Vec<_> = hidden.into_iter().filter(|_| heavy).map(|(id, _)| *id).collect();
+=======
+    let old = |it: &Open| now - it.seen > STAYS && matches!(it.got, Some(Got::Picture(_) | Got::Solid(_)));
+    let hidden: Vec<_> = files.open.iter().filter(|(id, _)| hidden(id)).collect();
+    let much = hidden.iter().map(|(_, it)| weighs(it)).sum::<usize>() > HIDDEN;
+    let heavy = hidden.into_iter().filter(|(_, it)| much && weighs(it) > 0 || old(it));
+    let heavy: Vec<_> = heavy.map(|(id, _)| *id).collect();
+>>>>>>> as-it-was
     if closed.is_empty() && over.is_empty() && heavy.is_empty() {
         return;
     }

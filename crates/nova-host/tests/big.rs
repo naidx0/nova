@@ -48,6 +48,7 @@ fn fill_with(folder: &Path, threads: usize, items: usize, among: usize) -> Thing
             closed: false,
             made: now,
             skills_off: vec![],
+            own_accounts: Default::default(),
         })?;
         let mut all = vec![];
         for n in 0..threads {

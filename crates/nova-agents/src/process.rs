@@ -220,6 +220,7 @@ impl Program {
     }
 
     pub async fn prints(&self, args: &[&str], folder: &Path, env: &[(&str, &str)], within: Duration) -> Option<String> {
+<<<<<<< the-base
         let out = self.asks(args, folder, env, None, within).await?;
         Some(String::from_utf8_lossy(&out.stdout).into_owned())
     }
@@ -234,6 +235,23 @@ impl Program {
         question: Option<String>,
         within: Duration,
     ) -> Option<Output> {
+||||||| 993d694b1b
+=======
+        let out = self.asks(args, folder, env, None, within).await?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Starts it, gives it the question, and waits for all that it says. When it takes longer, or whoever wants to know goes
+    /// away, it is ended with all that it started: behind a program of npm is another one, and that one went on alone.
+    async fn asks(
+        &self,
+        args: &[&str],
+        folder: &Path,
+        env: &[(&str, &str)],
+        question: Option<String>,
+        within: Duration,
+    ) -> Option<Output> {
+>>>>>>> as-it-was
         let args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
         let mut command = self.command(&args, folder);
         command.envs(env.iter().copied()).stdout(Stdio::piped()).stderr(Stdio::piped());

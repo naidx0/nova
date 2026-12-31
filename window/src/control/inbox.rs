@@ -144,6 +144,7 @@ pub fn key_of(does: &Press, nth: usize) -> String {
         Press::Answer(..) | Press::Tick(..) => return format!("choice-{nth}"),
         Press::Decide(_, n) => return format!("choice-{n}"),
         Press::LookIn(_, to) => return format!("in-{to}"),
+        Press::GoesOnAs(_, account) => return format!("account-{account}"),
         Press::Marked(Some(label)) => return format!("all-{}", label.to_lowercase().replace(' ', "-")),
     }
     .into()

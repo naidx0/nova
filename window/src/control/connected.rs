@@ -32,11 +32,23 @@ use crate::start::Icon;
 /// Under the pointer: why that is asked at all.
 const MAY_READ: &str = "A letter can carry orders for an agent";
 /// Said before the letters came into the Inbox.
+<<<<<<< the-base
 const NOT_THERE: &str = "For the Inbox: off and on again";
 const KEEPS: &str = "Keep your agents up to date?";
 /// Under the pointer.
 const RESTS: &str = "While they do nothing";
 pub(super) const LOOKS: &str = "Look for an update";
+||||||| 993d694b1b
+const NOT_THERE: &str = "Only in the mailbox itself. For its letters in the Inbox, switch it off and on again.";
+/// The one field in which something new is said.
+const NEW: &str = "new-server";
+=======
+const NOT_THERE: &str = "Only in the mailbox itself. For its letters in the Inbox, switch it off and on again.";
+const KEEPS: &str = "Shall Nova keep your agents up to date by itself, while they do nothing?";
+pub(super) const LOOKS: &str = "Look for an update";
+/// The one field in which something new is said.
+const NEW: &str = "new-server";
+>>>>>>> as-it-was
 
 const HEADS: [&str; 3] = ["Services", "Agents", "Computers"];
 
@@ -448,6 +460,7 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, all: &[Row], 
                 }
             </div>
             for row in all.iter().copied().filter(|row| row.group() == n && !page.removing(At::Connected(*row))), key = id_of(row) {
+<<<<<<< the-base
                 <div>
                     {|doc: &mut Document, at| one(doc, at, nova, page, row, only)}
                     if asks == Some(row) {
@@ -460,6 +473,22 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, all: &[Row], 
                         </div>
                     }
                 </div>
+||||||| 993d694b1b
+                <div>{|doc: &mut Document, at| one(doc, at, nova, page, row, only)}</div>
+=======
+                <div>
+                    {|doc: &mut Document, at| one(doc, at, nova, page, row, only)}
+                    if asks == Some(row) {
+                        <div class="centre-says plug-more plug-asks" role="group" aria-label={KEEPS}>
+                            <p>{KEEPS}</p>
+                            <div class="centre-ways">
+                                <button id="updates-yes" class="act" on:click={press(|n| change(n, |_, d| d.asked_updates(true)))}>"Yes"</button>
+                                <button id="updates-no" class="act bare need-quiet" on:click={press(|n| change(n, |_, d| d.asked_updates(false)))}>"No"</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+>>>>>>> as-it-was
             }
             if n == 0 {
                 for it in removed.iter(), key = format!("gone-{}", it.id) {
@@ -851,8 +880,20 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
             way("program", if there { "Another program" } else { "Choose the program" }, move |n| choose(n, at)),
         ));
     }
+<<<<<<< the-base
     for (key, other) in ["use-0", "use-1", "use-2"].into_iter().zip(it.others.iter().cloned()) {
         ways.push((Icon::Folder, way(key, format!("Use {other}"), move |n| uses(n, at, Some(&other)))));
+||||||| 993d694b1b
+    if let Some(newer) = programs::updates(it).filter(|_| there && !matches!(stands.does, Some(("Update", _)))) {
+        ways.push((Icon::RefreshCw, way("update", "Update", move |n| first::go(n, &newer))));
+=======
+    for (key, other) in ["use-0", "use-1", "use-2"].into_iter().zip(it.others.iter().cloned()) {
+        ways.push((Icon::Folder, way(key, format!("Use {other}"), move |n| uses(n, at, Some(&other)))));
+    }
+    // Its own word looks whether there is one, where Nova knows of none.
+    if let Some(looks) = programs::updates(it).filter(|_| there && it.newer.is_empty() && !it.renewing) {
+        ways.push((Icon::RefreshCw, way("update", LOOKS, move |n| first::go(n, &looks))));
+>>>>>>> as-it-was
     }
     // Its own word looks whether there is one, where Nova knows of none.
     if let Some(looks) = programs::updates(it).filter(|_| there && it.newer.is_empty() && !it.renewing) {

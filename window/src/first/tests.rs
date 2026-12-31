@@ -537,8 +537,16 @@ fn what_one_writes_while_the_agent_comes_goes_as_soon_as_it_is_there() {
     s.until("the first answer, without another press", |s| s.says(".answer").contains("One"));
 }
 
+<<<<<<< the-base
 /// A link of Nova needs no agent, so it does not wait for one.
+||||||| 993d694b1b
+/// "Claude Code is ready", and not a word that it is older than what Nova knows. Only Connections said it.
+=======
+/// "Claude Code is ready", and not a word that a newer one is there. Only Connections said it. That Nova was tried with a later
+/// one, which an engine of before still says, makes none old. The engine brings the newer one, so nobody has to see a terminal.
+>>>>>>> as-it-was
 #[test]
+<<<<<<< the-base
 fn a_link_of_nova_does_not_wait_for_the_agent_that_comes() {
     let mut s = Screen::with(|data| {
         std::fs::write(data.join("absent"), "").unwrap();
@@ -560,6 +568,16 @@ fn a_link_of_nova_does_not_wait_for_the_agent_that_comes() {
 fn a_newer_program_that_is_there_comes_with_one_press_from_the_first_page() {
     let claude = |newer: &str| {
         json!([{"name": "claude", "label": "Claude Code", "version": "0.1.0", "newer": newer, "tried": "1.0.0",
+||||||| 993d694b1b
+fn an_agent_that_is_too_old_is_brought_up_to_date_from_the_first_page() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let claude = |version: &str| {
+        json!([{"name": "claude", "label": "Claude Code", "version": version, "tried": "1.0.0",
+=======
+fn a_newer_program_that_is_there_comes_with_one_press_from_the_first_page() {
+    let claude = |newer: &str| {
+        json!([{"name": "claude", "label": "Claude Code", "version": "0.1.0", "newer": newer, "tried": "1.0.0",
+>>>>>>> as-it-was
         "signed_in": true, "sign_in": "echo auth login", "models": ["Claude Code One"]}])
     };
     let mut s = Screen::with(|data| {

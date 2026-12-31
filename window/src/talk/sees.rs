@@ -16,8 +16,15 @@ use stencil_ui::{
 };
 
 use super::rows::unfold;
+<<<<<<< the-base
 use crate::files::{Drawn, Seen, far, fine};
 use crate::lately::Lately;
+||||||| 993d694b1b
+use crate::files::{Drawn, Seen};
+=======
+use crate::files::{Drawn, Seen, fine};
+use crate::lately::Lately;
+>>>>>>> as-it-was
 use crate::nova::Nova;
 use crate::press::{open, opens, soon};
 use crate::start::Icon;
@@ -27,6 +34,7 @@ use crate::{control, pages, reach, windows};
 const MOST: usize = 24;
 /// The most dots across of a live one, large and small.
 const DOTS: [u32; 2] = [1_400, 320];
+<<<<<<< the-base
 /// The places of those that are read from the disk, in points: one that goes on is as wide as the words, the largest of the
 /// small ones is a tile, and those that were read stand whole, tiny in a row, one that goes on, and the last ones under an
 /// answer. And the memory for them, the newest large one and some tiles: an agent that goes through pages fills it in a
@@ -36,6 +44,14 @@ const TINY_ONE: usize = 2;
 const NEWEST: usize = 3;
 const UNDER: usize = 4;
 const KEEPS: usize = 12 << 20;
+||||||| 993d694b1b
+const KEEPS: usize = 32 << 20;
+=======
+/// The places of those that are read from the disk, in points: one that goes on is as wide as the words, and the largest of
+/// the small ones is a tile. And the memory for them.
+const PLACES: [[f32; 2]; 2] = [[800.0, 500.0], [264.0, 165.0]];
+const KEEPS: usize = 32 << 20;
+>>>>>>> as-it-was
 /// How long one picture takes to become the next, in seconds.
 const FADES: f64 = 0.12;
 /// Width by height, as in the sheet of styles.
@@ -326,10 +342,19 @@ fn path_of(doc: &Document, stage: NodeId) -> Option<(String, usize)> {
     Some((doc.attr(stage, "data-path")?.text()?.into_owned(), place))
 }
 
+<<<<<<< the-base
 /// Those that were read from the disk, those and all that are being read, and all that were found there and whether they can
 /// be drawn. A file that is gone has none. The last are those of another computer that nobody can make small: a press shows
 /// them.
+||||||| 993d694b1b
+/// Those that were read from the disk, those that are being read, and all that were found there and whether they can be drawn.
+/// A file that is gone has none.
+=======
+/// Those that were read from the disk, those and all that are being read, and all that were found there and whether they can
+/// be drawn. A file that is gone has none.
+>>>>>>> as-it-was
 #[derive(Default)]
+<<<<<<< the-base
 struct Read(
     Lately<(String, usize), Option<Seen>, { usize::MAX }, KEEPS>,
     RefCell<HashSet<(String, usize)>>,
@@ -349,6 +374,25 @@ pub fn copies(nova: &Nova) -> Vec<[u32; 2]> {
     };
     nova.see::<Read>().0.values().filter_map(dots).collect()
 }
+||||||| 993d694b1b
+struct Read(HashMap<(String, bool), Option<Seen>>, RefCell<HashSet<(String, bool)>>, RefCell<HashMap<String, bool>>);
+=======
+struct Read(
+    Lately<(String, bool), Option<Seen>, { usize::MAX }, KEEPS>,
+    RefCell<HashSet<(String, bool)>>,
+    RefCell<HashMap<String, bool>>,
+);
+
+/// How many dots each has that is kept here.
+#[cfg(test)]
+pub fn copies(nova: &Nova) -> Vec<[u32; 2]> {
+    let dots = |it: &Option<Seen>| match &it.as_ref()?.is {
+        Drawn::Dots(it) => Some([it.width, it.height]),
+        Drawn::Lines(_) => None,
+    };
+    nova.see::<Read>().0.values().filter_map(dots).collect()
+}
+>>>>>>> as-it-was
 
 /// As after a restart.
 #[cfg(test)]
@@ -374,12 +418,34 @@ pub fn there(nova: &Nova, thing: ThingId, is: &Is) -> usize {
     looks + of(is).iter().filter(|it| is_small(nova, thing, it)).count()
 }
 
+<<<<<<< the-base
 /// The pictures that were read here and stand under this line.
 fn of<'a, 'b>(is: &'b Is<'a>) -> &'b [Shot<'a>] {
     match is {
         Is::Work(it) if !it.shown => &it.reads,
         Is::Service { reads, .. } | Is::Quiet { reads, .. } | Is::Rest { reads, .. } | Is::Saw(reads) => reads,
         _ => &[],
+||||||| 993d694b1b
+fn read(doc: &mut Document, stage: NodeId, nova: &Nova, path: (String, bool)) {
+    let cache = nova.see::<Read>();
+    if let Some(Some(seen)) = cache.0.get(&path) {
+        return paint(doc, stage, &path.0, seen);
+=======
+/// Which one stands in a place. One that came to rest stands there large until the small one was read.
+fn name((path, small): &(String, bool)) -> String {
+    format!("{} {path}", if *small { "small" } else { "large" })
+}
+
+fn read(doc: &mut Document, stage: NodeId, nova: &Nova, path: (String, bool)) {
+    let name = name(&path);
+    // One that stands there needs no other copy of itself.
+    if doc.painted::<Shot>(stage).is_some_and(|it| it.is.0 == name) {
+        return;
+    }
+    let cache = nova.see::<Read>();
+    if let Some(Some(seen)) = cache.0.get(&path, nova.clock) {
+        return paint(doc, stage, &name, seen);
+>>>>>>> as-it-was
     }
 }
 
@@ -448,6 +514,7 @@ pub fn read_stands(
     if all.is_empty() && gone == 0 && !had(doc) {
         return;
     }
+<<<<<<< the-base
     let named = |it: &Shot| crate::files::shot_called(nova, it);
     let newest = all.last().filter(|_| works).map(|it| (it.kept, named(it)));
     let tiny = if newest.is_some() { &[][..] } else { &all[..all.len().min(TINY[0])] };
@@ -545,12 +612,25 @@ fn read(doc: &mut Document, stage: NodeId, nova: &Nova, path: (String, usize)) {
         return;
     }
     let (post, fine) = (nova.post(), fine(nova));
+||||||| 993d694b1b
+    let post = nova.post();
+=======
+    let (post, fine) = (nova.post(), fine(nova));
+>>>>>>> as-it-was
     std::thread::spawn(move || {
+<<<<<<< the-base
         let seen = Seen::read(Path::new(&path.0), u32::MAX).ok().map(|it| in_place(it, path.1, fine));
+||||||| 993d694b1b
+        let seen = Seen::read(Path::new(&path.0), DOTS[usize::from(path.1)]).ok();
+=======
+        let place = PLACES[usize::from(path.1)].map(|it| it * fine);
+        let seen = Seen::read(Path::new(&path.0), u32::MAX).ok().map(|it| it.filling(place));
+>>>>>>> as-it-was
         post.send(move |n| was_read(n, path, seen));
     });
 }
 
+<<<<<<< the-base
 /// With no more dots than this place has. The tiny one and the newest stand whole, the others fill theirs.
 fn in_place(it: Seen, place: usize, fine: f32) -> Seen {
     let room = PLACES[place].map(|it| it * fine);
@@ -625,6 +705,21 @@ pub fn was_read(nova: &mut Nova, path: (String, usize), seen: Option<Seen>) {
     let weighs = seen.as_ref().map_or(0, Seen::weighs);
     for gone in cache.0.put(path.clone(), seen.clone(), weighs, now) {
         cache.1.get_mut().remove(&gone);
+||||||| 993d694b1b
+pub(super) fn was_read(nova: &mut Nova, path: (String, bool), seen: Option<Seen>) {
+    let cache = nova.my::<Read>();
+    let size = |it: &Seen| if let Drawn::Dots(it) = &it.is { it.bytes.len() } else { 0 };
+    if cache.0.values().flatten().chain(&seen).map(size).sum::<usize>() > KEEPS {
+        cache.0.clear();
+        cache.1.take();
+=======
+pub(super) fn was_read(nova: &mut Nova, path: (String, bool), seen: Option<Seen>) {
+    let now = nova.clock;
+    let cache = nova.my::<Read>();
+    let weighs = seen.as_ref().map_or(0, Seen::weighs);
+    for gone in cache.0.put(path.clone(), seen.clone(), weighs, now) {
+        cache.1.get_mut().remove(&gone);
+>>>>>>> as-it-was
     }
     let Some(seen) = seen else {
         // It is a line from now on, as one that is gone.

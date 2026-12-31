@@ -282,12 +282,23 @@ pub enum Act {
         thing: ThingId,
         rights: Option<crate::Rights>,
     },
+<<<<<<< the-base
     /// The same for one agent on the computer of this Nova. Nothing: as the others.
     AgentMay {
         id: ThingId,
         agent: String,
         rights: Option<crate::Rights>,
     },
+||||||| 993d694b1b
+=======
+    /// With which account this session goes on at this agent from its next message on, by its id. The others keep what they
+    /// have, and new ones in its project begin with it. A separate act so an older host refuses instead of using another one.
+    AccountHere {
+        thing: ThingId,
+        agent: String,
+        account: String,
+    },
+>>>>>>> as-it-was
     /// Takes back a yes that holds in every session. From then on it is asked again.
     DropLasting(crate::Lasting),
     /// One of several sign-ins at the same agent.

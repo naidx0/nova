@@ -151,6 +151,24 @@ pub fn of_job(nova: &mut Nova, of: Among) {
     nova.act(|d| d.follow_job(of));
 }
 
+<<<<<<< the-base
+||||||| 993d694b1b
+/// The messages that this one wrote or heard, beside the session that it helps.
+pub fn of(nova: &mut Nova, session: ThingId, id: ThingId) {
+    let work = nova.desk.work_of(session);
+    nova.my::<Reads>().0.insert(work, id);
+    nova.act(|d| d.follow_all(session));
+}
+
+=======
+/// All messages of this work, beside the session.
+pub fn of_all(nova: &mut Nova, session: ThingId) {
+    let work = nova.desk.work_of(session);
+    nova.my::<Reads>().0.remove(&work);
+    nova.act(|d| d.follow_all(session));
+}
+
+>>>>>>> as-it-was
 /// Over the talk that one went to from here, until one goes elsewhere.
 pub fn back(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let came = nova.desk.came_by(thing).is_some();

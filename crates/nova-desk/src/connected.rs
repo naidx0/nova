@@ -715,13 +715,34 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good if let Some(all) = here(d).and_then(|h| d.accounts_in_short(h, &it.name)) => {
             (GOOD, format!("signed in, {all}"), None)
         }
+        Is::Good if !it.makers.is_empty() => {
+            let about = match &it.makers[..] {
+                [one, two, more @ ..] if more.len() > 1 => format!("{one}, {two} and {} more", more.len()),
+                all => words::and(all.to_vec()),
+            };
+            (GOOD, about, None)
+        }
         // Only a talk says it, and nobody asked for one yet. The first message does as well.
         Is::Good if it.signed_in.is_none() && !it.says_who && asked(d, row).is_none() => {
             (IDLE, "not checked yet".into(), Some(("Check", Does::Look)))
         }
+<<<<<<< the-base
         Is::Good | Is::Old if let Some(uses) = uses(it) => (GOOD, uses, None),
         Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
         Is::SignedOut if known::takes_others(&it.name) => (BAD, "has nothing to use yet".into(), signs_in()),
+||||||| 993d694b1b
+        Is::Good => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
+        Is::SignedOut if known::wants_key(&it.name) => {
+            let does = ("Add a key", Does::Run(known::signs_in(it)));
+            (BAD, "needs a key, or a model on this computer".into(), Some(does))
+        }
+=======
+        Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
+        Is::SignedOut if known::wants_key(&it.name) => {
+            let does = ("Add a key", Does::Run(known::signs_in(it)));
+            (BAD, "needs a key, or a model on this computer".into(), Some(does))
+        }
+>>>>>>> as-it-was
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
         Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "asking it".into(), None),
         Is::Wrong => (BAD, "does not say if you are signed in".into(), signs_in()),

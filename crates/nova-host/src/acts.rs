@@ -98,6 +98,18 @@ pub fn perform(
             }
             health::let_here(w, *thing, *rights)?;
         }
+        Act::AccountHere { thing, agent, account } => {
+            if !agent_is_here(agent) {
+                return refuse(NoCode::Missing, "Nova does not know this agent.");
+            }
+            let it = thing_of(w, *thing)?;
+            if !it.is_thread() || it.inside {
+                return refuse(NoCode::Invalid, "Only a session with an agent of its own has an account.");
+            }
+            accounts::here(w, &it, agent, account)?;
+            // What starts for the one before starts anew.
+            return Ok(Some((*thing, Order::Look)));
+        }
         Act::Account(it) => {
             if !agent_is_here(it.agent()) {
                 return refuse(NoCode::Missing, "Nova does not know this agent.");
@@ -132,6 +144,7 @@ pub fn perform(
             };
             w.put_thing(Thing::new(*id, *workspace, kind.clone(), name, w.now))?;
             if matches!(kind, Kind::Thread { .. }) {
+                accounts::born(w, *id, None)?;
                 rooms::placed(w, *id, Some(*workspace))?;
             }
         }

@@ -178,9 +178,16 @@ button.head:hover, button.head.here { background: var(--raised); }
   color: transparent; background: linear-gradient(90deg, var(--calm), var(--a) 12px, var(--b) 24px, var(--c) 36px, var(--light) 48px, var(--c) 60px, var(--b) 72px, var(--a) 84px, var(--calm) 96px) -96px 0 / 720px 100%;
   background-clip: text; animation: at-work var(--at-work);
 }
+<<<<<<< the-base
 /* The system shows these words, and we paint none of them. */
 .talk-says.says-played { animation: none; background: none; }
 .talk-says.under-glass, .step-lit.under-glass { animation: none; }
+||||||| 993d694b1b
+=======
+/* The system of a Mac shows these words, and we paint none of them. */
+.talk-says.says-played { animation: none; background: none; }
+.talk-says.under-glass { animation: none; }
+>>>>>>> as-it-was
 /* Once the band has left the words, hold the same paint until it comes round again. */
 @keyframes at-work { from { background-position: -96px 0; } 50% { background-position: 264px 0; } to { background-position: var(--light-end, 624px) 0; } }
 @media (prefers-reduced-motion: reduce) { .talk-says, .step-lit { animation: none; } }

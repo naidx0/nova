@@ -1484,6 +1484,7 @@ fn nothing_can_be_written_into_what_is_gone() {
                 closed: false,
                 made: 0,
                 skills_off: vec![],
+                own_accounts: Default::default(),
             })
         }),
         ("a turn", &|w| w.set_turn(thing, Some(&turn()))),

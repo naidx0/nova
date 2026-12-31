@@ -14,7 +14,13 @@ pub const NOVA: &str = "nova";
 pub const ROOM: &str = "room";
 pub const ALONE: &str = "alone";
 pub const READS: &str = "reads";
+<<<<<<< the-base
 pub const PROGRAM: &str = "program";
+||||||| 993d694b1b
+=======
+/// Beside one of these: the person has several accounts at an agent, so that one can be named.
+pub const SEVERAL: &str = "several";
+>>>>>>> as-it-was
 /// What the host refuses to each of them whatever they say, so they do not hear of it. See `Host::used`.
 pub const NOT_FOR: [(&str, &[&str]); 4] = [
     (

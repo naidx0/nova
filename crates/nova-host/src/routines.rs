@@ -822,6 +822,7 @@ impl Look<'_, '_> {
             routine: Some(it.id),
             ..Thing::new(id, project.unwrap_or(own), Kind::Thread { pick: Some(pick.clone()) }, it.called(), now)
         })?;
+        crate::accounts::born(self.w, id, None)?;
         if !brought.is_empty() {
             foreign::comes(self.w, id, "GitHub")?;
         }

@@ -90,11 +90,17 @@ fn in_front(nova: &Nova, what: What) -> bool {
     let seen = |view: &View| match (view, to) {
         // A new tab lists what waits and what is done by itself.
         (View::New(new), View::Thing(id)) => fresh::shows(nova, *new, id),
+<<<<<<< the-base
         // So does the list of those who help. While the talk of one of them covers it only that one is seen.
         (View::Helpers(of), View::Thing(id)) => {
             nova.desk.thing(id).is_some_and(|it| it.from == Some(*of))
                 && nova.desk.looked_at(*of).is_none_or(|it| it == id)
         }
+||||||| 993d694b1b
+=======
+        // So does the list of those who help, with its question in the line of who asks.
+        (View::Helpers(of), View::Thing(id)) => nova.desk.thing(id).is_some_and(|it| it.from == Some(*of)),
+>>>>>>> as-it-was
         _ => *view == to,
     };
     // The Inbox has all of it.

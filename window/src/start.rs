@@ -427,7 +427,13 @@ impl Window {
 
     pub fn of(nova: Nova) -> Self {
         crate::pages::tells();
+<<<<<<< the-base
         crate::signs::letters::tells();
+||||||| 993d694b1b
+=======
+        #[cfg(target_os = "macos")]
+        crate::signs::letters::tells();
+>>>>>>> as-it-was
         crate::shown::begins();
         let mut ui = paper();
         #[cfg(target_os = "macos")]
@@ -794,6 +800,16 @@ impl Doc for Window {
         #[cfg(target_os = "macos")]
         {
             nova_pages::stays_dark();
+<<<<<<< the-base
+||||||| 993d694b1b
+            // Only in builds for tests until it was seen and measured in a real window.
+            self.rate.plays =
+                !self.nova.small && cfg!(feature = "harness") && std::env::var_os("NOVA_DRAWS_SIGNS").is_none();
+=======
+            // To compare: a build for tests draws them itself when it is told to.
+            let draws = cfg!(feature = "harness") && std::env::var_os("NOVA_DRAWS_SIGNS").is_some();
+            self.rate.plays = !self.nova.small && !draws;
+>>>>>>> as-it-was
             nova_windows::ends_whole();
         }
     }

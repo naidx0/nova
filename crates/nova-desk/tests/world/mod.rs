@@ -358,6 +358,7 @@ impl Engine {
                 closed: false,
                 made,
                 skills_off: vec![],
+                own_accounts: Default::default(),
             })],
             vec![],
         );
@@ -853,7 +854,7 @@ impl Engine {
             Act::MakeWorkspace { id, name, folder } => match row(&self.file, id.0) {
                 Some(_) => no(NoCode::Clash),
                 None => {
-                    let space = Workspace { id, rev: 0, name, folder, closed: false, made: now, skills_off: vec![] };
+                    let space = Workspace::new(id, name, folder, now);
                     self.write(vec![Fact::Workspace(space)], vec![]);
                     Outcome::Ok
                 }
@@ -873,11 +874,13 @@ impl Engine {
             Act::Make { id, workspace, kind, name } => {
                 if row(&self.file, id.0).is_some() {
                     no(NoCode::Clash)
-                } else if !matches!(row(&self.file, workspace.0), Some(Fact::Workspace(_))) {
-                    no(NoCode::Missing)
-                } else {
-                    self.put(Thing::new(id, workspace, kind, name.unwrap_or("New session".into()), now));
+                } else if let Some(Fact::Workspace(space)) = row(&self.file, workspace.0) {
+                    let own_accounts = space.own_accounts;
+                    let new = Thing::new(id, workspace, kind, name.unwrap_or("New session".into()), now);
+                    self.put(Thing { own_accounts, ..new });
                     Outcome::Ok
+                } else {
+                    no(NoCode::Missing)
                 }
             }
             Act::Say { thing: to, item, text, files, pick, how, chosen } => match thing(&self.file, to) {
@@ -970,6 +973,14 @@ impl Engine {
             }
             Act::RightsHere { thing, rights } => {
                 self.with(thing, |t| t.rights = rights.map(|rights| JustHere { rights, over: Rights::Reads }))
+            }
+            Act::AccountHere { thing, agent, account } => {
+                self.with(thing, |t| drop(t.own_accounts.insert(agent, account)))
+            }
+            Act::Account(DoAccount::Use { agent, account }) => {
+                let its = self.agents.iter_mut().filter(|it| it.name == agent);
+                its.filter_map(|it| it.accounts.as_mut()).for_each(|all| all.uses.clone_from(&account));
+                Outcome::Ok
             }
             Act::Pin { id, pinned } => self.with(id, |t| t.pinned = pinned),
             Act::Pick { id, pick } | Act::Switch { thing: id, pick } => {
@@ -1529,6 +1540,7 @@ impl Link {
             | Down::SetHere(_)
             | Down::PageCut { .. }
             | Down::PageMay { .. } => true,
+<<<<<<< the-base
             Down::Devices(_)
             | Down::Plans(_)
             | Down::Rights(_)
@@ -1538,6 +1550,19 @@ impl Link {
             | Down::Waits(_)
             | Down::Renewal(_)
             | Down::Busy(_) => true,
+||||||| 993d694b1b
+            Down::Devices(_) | Down::Plans(_) | Down::Rights(_) | Down::Jobs(_) | Down::Waits(_) | Down::Busy(_) => {
+                true
+            }
+=======
+            Down::Devices(_)
+            | Down::Plans(_)
+            | Down::Rights(_)
+            | Down::Jobs(_)
+            | Down::Waits(_)
+            | Down::Renewal(_)
+            | Down::Busy(_) => true,
+>>>>>>> as-it-was
         }
     }
 

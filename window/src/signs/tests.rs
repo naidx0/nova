@@ -562,6 +562,7 @@ fn the_system_has_the_signs_only_while_nothing_about_them_changes() {
     assert_eq!(lent(&doc), [false; 3], "the computer saves power");
 }
 
+<<<<<<< the-base
 /// With nine at work Nova drew them all again, 30 and 60 times a second.
 #[test]
 fn the_system_has_the_signs_of_a_long_list_too() {
@@ -872,6 +873,202 @@ fn what_moves_is_under_the_menus_of_the_window() {
     assert_eq!(s.window.nova.here(), Some(thing));
 }
 
+||||||| 993d694b1b
+=======
+/// With nine at work Nova drew them all again, 30 and 60 times a second.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_system_has_the_signs_of_a_long_list_too() {
+    use super::lent::{Lends, Lent, May};
+    let mut doc = Document::new();
+    doc.set_viewport(400.0, 1100.0, 2.0);
+    let (root, body) = (doc.root(), doc.body());
+    doc.set_state(root, May(true));
+    let signs: Vec<_> = (0..40)
+        .map(|n| {
+            let place = doc.create(stencil_ui::Tag::Div);
+            doc.append(body, place);
+            let [left, top] = [20 + n % 2 * 100, 20 + n / 2 * 52];
+            // As in the app, where a sign lies in a row: by itself it would have no size.
+            doc.set_style(place, format!("position: absolute; display: flex; left: {left}px; top: {top}px"));
+            if n % 2 == 0 { super::ring(&mut doc, place, false) } else { super::cells(&mut doc, place, Shape::Run, 16) }
+        })
+        .collect();
+    let gpu = crate::tests::gpu();
+    let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+    let (mut lends, mut drawn) = (Lends::default(), 0);
+    for picture in 0..360 {
+        doc.update(f64::from(picture) * 1000.0 / 120.0);
+        lends.looks(&mut doc);
+        if doc.needs_paint() {
+            doc.scene(&gpu, &mut renderer);
+            drawn += u32::from(picture >= 120);
+        }
+    }
+    assert!(signs.iter().all(|it| doc.state::<Lent>(*it).is_some()), "{} of 40", lends.out.len());
+    assert_eq!(drawn, 0, "pictures in two seconds");
+}
+
+/// Under the settings a light and a sign went on, and with each of their pictures the graphics blurred that whole glass. Here,
+/// as on the screen of a small MacBook Pro, the line of the box comes out a few points beside them.
+#[test]
+fn what_moves_under_the_settings_holds_still_until_they_are_shut() {
+    use crate::clock::{WAY, WIDE, WORDS};
+    use stencil_ui::css::{Property, Value};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1512.0, 982.0, 2.0);
+    s.say("say Good\nwait");
+    s.until("the light", |s| s.says(".answer").contains("Good") && !s.all(".talk-says").is_empty());
+    s.run(600.0);
+    let (words, line) = (s.one(".talk-says"), s.one(".edge-light"));
+    let light = |s: &Screen| {
+        let Value::Positions(at) = s.window.ui.node(words).style().computed.get(Property::BackgroundPosition).clone()
+        else {
+            panic!("no place")
+        };
+        at[0].x.resolve(&Default::default())
+    };
+    let [x, y, w, h] = s.rect(words);
+    let around = [x - 60.0, y - 20.0, w + 90.0, h + 40.0];
+    // In how many of 48 pictures, a whole round, the light, and what one sees there and around it, are others than in the one
+    // before, and between which corners. The light is past these few words in half of them.
+    let changes = |s: &mut Screen| {
+        let (mut all, wide, mut place) = (vec![], (around[2] * 2.0) as usize, [f32::MAX, f32::MAX, 0.0, 0.0]);
+        for _ in 0..48 {
+            s.run(50.0);
+            let shot = s.image();
+            all.push((light(s), crate::tests::dots(&shot, around)));
+        }
+        for two in all.windows(2) {
+            for i in (0..two[0].1.len()).filter(|i| two[0].1[*i] != two[1].1[*i]) {
+                let [x, y] = [around[0] + (i % wide) as f32 / 2.0, around[1] + (i / wide) as f32 / 2.0];
+                place = [place[0].min(x), place[1].min(y), place[2].max(x), place[3].max(y)];
+            }
+        }
+        let count = |other: fn(&[(f32, Vec<_>)]) -> bool| all.windows(2).filter(|it| other(it)).count();
+        ([count(|it| it[0].0 != it[1].0), count(|it| it[0].1 != it[1].1)], place)
+    };
+    let (before, _) = changes(&mut s);
+    assert!(before[0] >= 6 && before[1] >= 20, "the light goes on: {before:?}");
+    s.press("#settings");
+    s.run(900.0);
+    s.shot("light-under-the-settings");
+    let (under, place) = changes(&mut s);
+    let held = [words, line].map(|it| s.window.ui.has_class(it, "under-glass"));
+    let next = crate::clock::runs(&s.window.ui);
+    assert!(held == [true; 2] && next.is_none(), "they hold still: {held:?}, and the next picture comes in {next:?}");
+    // The time beside the words is another one with each second.
+    assert!(under[0] == 0 && under[1] <= 6, "{under:?} pictures behind the glass are others, between {place:?}");
+    let ([left, _, wide, _], [x, _, w, _], tab) = (s.rect(s.one(".sheet")), s.rect(line), s.one(".tab .glyph"));
+    assert!(x + w > left + wide, "the line ends at {} and the settings at {}", x + w, left + wide);
+    assert!(!super::under::is(&s.window.ui, tab), "what stands beside the glass goes on");
+
+    s.press("#settings");
+    s.run(700.0);
+    let (began, mut off, mut moves) = (crate::clock::began(&s.window.ui).unwrap(), 0.0_f64, 0);
+    for _ in 0..60 {
+        s.run(50.0);
+        let gone = (s.window.ui.now - began).rem_euclid(WORDS);
+        // Later it is past these few words and waits for its next round.
+        if (60.0..1100.0).contains(&gone) {
+            moves += 1;
+            off = off.max((f64::from(light(&s)) - (gone * WAY / WORDS - WIDE)).abs());
+        }
+    }
+    assert!(moves > 10 && off < 20.0, "it is {off} points from where the others are, in {moves} pictures");
+}
+
+/// The light over a helper and the face of Nova went on under the settings, and that light stood still for good after another
+/// desktop.
+#[test]
+fn every_sign_holds_still_where_nobody_sees_it_and_goes_on_after_it() {
+    type Sign = fn(&mut Document, NodeId) -> NodeId;
+    let signs: [(&str, Sign); 5] = [
+        ("a helper", |doc, at| super::works(doc, at, 0)),
+        ("what happens now", |doc, at| now(doc, at, Shape::Run)),
+        ("a session in the list", |doc, at| ring(doc, at, false)),
+        ("words on their way", writes),
+        ("the face of Nova", |doc, at| face(doc, at, Mood::Works, ("white", super::face::Form::Soft), 20)),
+    ];
+    let gpu = crate::tests::gpu();
+    let all = signs.map(|(name, sign)| {
+        let mut doc = helpers_at_work(0, false, false);
+        let (body, sheet) = (doc.body(), doc.create(stencil_ui::Tag::Div));
+        sign(&mut doc, body);
+        doc.set_style(sheet, "position: absolute; inset: 0");
+        doc.append(body, sheet);
+        let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+        let mut drawn = |doc: &mut Document, seconds: std::ops::Range<u32>| {
+            let looks = (seconds.start * 120..seconds.end * 120).filter(|i| {
+                doc.update(f64::from(*i) * 1000.0 / 120.0);
+                doc.needs_paint() && {
+                    doc.scene(&gpu, &mut renderer);
+                    true
+                }
+            });
+            looks.count()
+        };
+        let moves = drawn(&mut doc, 0..3) > 10;
+        super::under::lies(&mut doc, &[sheet]);
+        // The picture that was asked for before that still comes.
+        let rests = drawn(&mut doc, 3..4) < 3 && drawn(&mut doc, 4..7) == 0;
+        super::under::lies(&mut doc, &[]);
+        let goes_on = drawn(&mut doc, 7..10) > 10;
+        doc.set_occluded(true);
+        drawn(&mut doc, 10..12);
+        doc.set_occluded(false);
+        super::go_on(&mut doc);
+        (name, moves, rests, goes_on, drawn(&mut doc, 12..15) > 10)
+    });
+    assert_eq!(
+        all,
+        signs.map(|(name, _)| (name, true, true, true, true)),
+        "it moves, rests under it, goes on, and again"
+    );
+}
+
+/// While the settings stood in front of an agent at work Nova drew every sign of the window itself, for the line of the box
+/// that lies partly under them.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_system_keeps_the_signs_beside_the_settings() {
+    use super::lent::{Lends, Lent, May};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1512.0, 982.0, 2.0);
+    let root = s.window.ui.root();
+    s.window.ui.set_state(root, May(true));
+    s.say("say Good\nwait");
+    s.until("the light", |s| s.says(".answer").contains("Good") && !s.all(".talk-says").is_empty());
+    let (tab, line, mut lends) = (s.one(".tab .glyph"), s.one(".edge-light"), Lends::default());
+    // The light over the titles has just gone by, and comes again in twenty seconds.
+    let left = 23_000.0 - s.now % 23_000.0;
+    s.jump((left + 3_000.0) / 1000.0);
+    let has = |s: &mut Screen, lends: &mut Lends| {
+        for picture in 0..240 {
+            s.frame();
+            lends.looks(&mut s.window.ui);
+            // What an agent does is another thing only once that was painted.
+            if picture % 20 == 0 {
+                s.image();
+            }
+        }
+        [tab, line].map(|it| s.window.ui.state::<Lent>(it).is_some())
+    };
+    assert_eq!(has(&mut s, &mut lends), [true; 2]);
+    s.press("#settings");
+    assert_eq!(has(&mut s, &mut lends), [true, false], "the sign of the tab, and the line that holds still");
+    // Only what the window asks for by itself, as the time that goes on. One sign alone would be 72.
+    let mut asked = 0;
+    for _ in 0..288 {
+        asked += u32::from(s.moment().drawn);
+        lends.looks(&mut s.window.ui);
+    }
+    assert!(asked < 24, "{asked} pictures in 2.4 seconds");
+    s.press("#settings");
+    assert_eq!(has(&mut s, &mut lends), [true; 2], "they are shut again");
+}
+
+>>>>>>> as-it-was
 /// The light along the line is the system's too, in the same step, and comes back where it is.
 #[test]
 fn the_light_of_the_line_goes_to_the_system_and_comes_back_where_it_is() {
@@ -920,6 +1117,7 @@ fn the_light_of_the_line_goes_to_the_system_and_comes_back_where_it_is() {
     assert!(s.window.ui.state::<Lent>(line).is_none() && !s.window.ui.has_class(line, "edge-played"));
 }
 
+<<<<<<< the-base
 /// Goes on until the system has the words, and says how the window looks without them.
 fn lends_words(s: &mut Screen, lends: &mut super::lent::Lends, words: NodeId) -> stencil_ui::gfx::Image {
     for _ in 0..180 {
@@ -1250,6 +1448,144 @@ fn the_system_has_the_light_over_helpers_and_it_looks_as_what_we_paint() {
     }
 }
 
+||||||| 993d694b1b
+=======
+/// Goes on until the system has the words, and says how the window looks without them.
+#[cfg(target_os = "macos")]
+fn lends_words(s: &mut Screen, lends: &mut super::lent::Lends, words: NodeId) -> stencil_ui::gfx::Image {
+    for _ in 0..120 {
+        s.frame();
+        lends.looks(&mut s.window.ui);
+        let image = s.image();
+        if s.window.ui.state::<super::lent::Lent>(words).is_some() {
+            return image;
+        }
+    }
+    panic!("the system never got them");
+}
+
+/// The system shows these words in the place of ours, with the light where it is, and nobody can tell the two apart. Those that
+/// have no room for their end fade there too.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
+    use super::lent::{Lends, May};
+    use super::{letters, still::lights};
+    use crate::clock::{self, WAY, WIDE, WORDS};
+    let mut seen = [0; 2];
+    for (scale, long) in [(1.0, false), (2.0, false), (2.0, true)] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1100.0, 800.0, scale);
+        let root = s.window.ui.root();
+        s.window.ui.set_state(root, May(true));
+        let does = if long {
+            format!("run {}\nwait", "check the till and what was paid back, ".repeat(5))
+        } else {
+            "wait".into()
+        };
+        s.say(&format!("say Good\n{does}"));
+        s.until("the light", |s| {
+            // What stops a command comes a moment after it, and takes room from its words.
+            let whole = s.all(".talk-does .line-stop").len() == usize::from(long);
+            whole
+                && s.says(".answer").contains("Good")
+                && s.each(".talk-says").iter().any(|it| it.contains("the till") == long)
+        });
+        s.run(600.0);
+        let (words, mut lends) = (s.one(".talk-says"), Lends::default());
+        let bare = lends_words(&mut s, &mut lends, words);
+        let looks = lends.out[&words];
+        let letters = letters::of(&mut s.window.ui, words, looks).unwrap();
+        s.window.ui.set_state(root, May(false));
+        assert!(lends.looks(&mut s.window.ui));
+        let stood = s.rect(words);
+        let (dots, left) = (f64::from(scale), f64::from(stood[0]));
+        let colour = |name: &str| s.window.ui.node(words).style().computed.var_color(name).unwrap();
+        let (calm, light) = (colour("--calm"), lights(dots, colour("--light")));
+        let calm = [calm.r(), calm.g(), calm.b()].map(f64::from);
+        let still = &letters.still;
+        assert_eq!(still.wide > (WAY * 0.5 * dots) as usize, long);
+        assert_eq!(s.window.ui.max_scroll(words).x > 20.0, long, "whether their end is cut");
+        let (mut most, mut where_) = (0.0_f64, [0; 2]);
+        for _ in 0..16 {
+            s.run(150.0);
+            assert_eq!(s.rect(words), stood, "they stand elsewhere, and the system would not have them");
+            let ours = s.image();
+            let gone = (s.window.ui.now - clock::began(&s.window.ui).unwrap()).rem_euclid(WORDS) / WORDS;
+            let from = (left - WIDE + WAY * gone) * dots;
+            // Between two dots of the light the system takes both, as much of each as it is near.
+            let lit = |x: f64, part: usize| {
+                let (at, near) = ((x - from).floor(), (x - from).rem_euclid(1.0));
+                let of = |at: f64| light.get(4 * at.max(-1.0) as usize + part).map_or(0.0, |it| f64::from(*it) / 255.0);
+                let of = |at: f64| if at < 0.0 { 0.0 } else { of(at) };
+                of(at) * (1.0 - near) + of(at + 1.0) * near
+            };
+            for (i, dot) in still.dots.chunks(4).enumerate() {
+                let covers = f64::from(dot[3]) / 255.0;
+                let [x, y] = [letters.at[0] as usize + i % still.wide, letters.at[1] as usize + i / still.wide];
+                // All letters of a line have a place in it, and none is seen past where the line ends.
+                if x as f64 >= (left + f64::from(stood[2])) * dots + 1.0 {
+                    assert_eq!(dot[3], 0, "a letter at {x}, {y}, past the end of {stood:?}");
+                    continue;
+                }
+                let there = y * ours.width as usize + x;
+                for part in 0..3 {
+                    let shows = calm[part] * (1.0 - lit(x as f64, 3)) + lit(x as f64, part);
+                    let theirs = f64::from(bare.pixels[there].0[part]) * (1.0 - covers) + 255.0 * shows * covers;
+                    let off = (theirs - f64::from(ours.pixels[there].0[part])).abs();
+                    if off > most {
+                        (most, where_) = (off, [x, y]);
+                    }
+                }
+                seen[0] += usize::from(covers > 0.9);
+                seen[1] += usize::from(covers > 0.9 && lit(x as f64, 3) > 0.9);
+            }
+        }
+        assert!(most <= 6.0, "{most} of 255 at {where_:?}, at {scale}, words that fade: {long}, {stood:?}");
+    }
+    assert!(seen[0] > 5000 && seen[1] > 200, "dots of letters, and lit ones: {seen:?}");
+}
+
+/// Nova draws nothing for the light over what an agent does now while the system has it. It comes back in the same picture in
+/// which the words are others.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_light_over_words_goes_to_the_system_until_they_are_others() {
+    use super::lent::{Lends, Lent, May};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1100.0, 800.0, 2.0);
+    let root = s.window.ui.root();
+    s.window.ui.set_state(root, May(true));
+    s.say("say Good\nwait");
+    s.until("the light", |s| s.says(".answer").contains("Good") && !s.all(".talk-says").is_empty());
+    let (words, mut lends) = (s.one(".talk-says"), Lends::default());
+    let inked = |s: &mut Screen, bare: &stencil_ui::gfx::Image| {
+        let [x, y, w, h] = s.rect(words);
+        let now = s.image();
+        crate::tests::dots(&now, [x, y, w, h]) != crate::tests::dots(bare, [x, y, w, h])
+    };
+    let bare = lends_words(&mut s, &mut lends, words);
+    let mut asks = 0;
+    for _ in 0..600 {
+        s.frame();
+        lends.looks(&mut s.window.ui);
+        asks += usize::from(crate::clock::runs(&s.window.ui) == Some(0.0));
+    }
+    assert_eq!(asks, 0, "pictures for a light that the system plays");
+    assert!(s.window.ui.state::<Lent>(words).is_some() && !inked(&mut s, &bare), "it is painted as well");
+
+    s.window.ui.set_text(words, "Reads pay.ts");
+    s.frame();
+    lends.looks(&mut s.window.ui);
+    assert!(s.window.ui.state::<Lent>(words).is_none() && inked(&mut s, &bare), "nobody shows the new words");
+    let bare = lends_words(&mut s, &mut lends, words);
+    s.window.ui.set_state(root, May(false));
+    s.frame();
+    lends.looks(&mut s.window.ui);
+    assert!(s.window.ui.state::<Lent>(words).is_none() && inked(&mut s, &bare), "the computer saves power");
+}
+
+>>>>>>> as-it-was
 /// "I do like the shimmer things, just make it happen much less often, but a brighter shimmer and slower." Then: "too long,
 /// maybe max 2 seconds is good". That is for the whole list and not for each title.
 #[test]

@@ -33,7 +33,13 @@ pub const TOOLS: &str = include_str!("tools.json");
 /// Those that only the main agent gets.
 pub const MORE: &str = include_str!("more.json");
 /// What the host says behind the folder about who gets the list.
+<<<<<<< the-base
 pub use nova_model::does::{ALONE, NOVA, PROGRAM, READS, ROOM, refused};
+||||||| 993d694b1b
+pub use nova_model::does::{ALONE, NOVA, READS, ROOM, refused};
+=======
+pub use nova_model::does::{ALONE, NOVA, READS, ROOM, SEVERAL, refused};
+>>>>>>> as-it-was
 /// The newest version of the protocol that this was tried with. An agent that speaks an older one gets that one.
 const PROTOCOL: &str = "2025-11-25";
 const KNOWN: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", PROTOCOL];
@@ -200,6 +206,7 @@ pub fn list(who: &[String]) -> Vec<Value> {
     let nova = is(NOVA) || is(ALONE);
     for given in all.iter_mut().filter_map(|tool| tool["inputSchema"]["properties"].as_object_mut()) {
         given.retain(|_, about| nova || !about["description"].as_str().is_some_and(|it| it.contains("Only for Nova")));
+        given.retain(|name, _| is(SEVERAL) || name != "account");
         // Whoever has it need not hear that others do not.
         for about in given.values_mut().filter_map(Value::as_object_mut) {
             let Some(words) = about.get("description").and_then(Value::as_str) else { continue };
@@ -428,6 +435,16 @@ mod tests {
         }
     }
 
+    /// Whoever has one account pays nothing for that, and is not asked which.
+    #[test]
+    fn an_account_can_be_named_where_there_are_several() {
+        let names = |who: &[&str]| {
+            let all = list(&who.iter().map(|it| it.to_string()).collect::<Vec<_>>());
+            all.iter().filter(|it| it["inputSchema"]["properties"]["account"].is_object()).count()
+        };
+        assert_eq!((names(&[]), names(&[NOVA]), names(&[SEVERAL]), names(&[NOVA, SEVERAL])), (0, 0, 1, 1));
+    }
+
     /// What an agent also could do with its shell, and what it has to read so that it does not. When `read` no longer said
     /// that it takes a web address, a real model took curl each time.
     #[test]
@@ -462,7 +479,7 @@ mod tests {
 
     #[test]
     fn the_list_and_the_words_are_the_same() {
-        let tools = list(&[NOVA.into()]);
+        let tools = list(&[NOVA.into(), SEVERAL.into()]);
         assert_eq!(list(&[]).len() + 4, tools.len(), "only the main agent gets the last four");
         let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(

@@ -10,8 +10,16 @@ use stencil_ui::color::Rgba;
 use stencil_ui::gfx::{FillRule, Paint, Path, PathBuilder, Vec2};
 use stencil_ui::{PaintCx, Painted, css::Property};
 
+<<<<<<< the-base
 use super::small::{Bit, STILL, breathes};
 use super::{lent, mix, under};
+||||||| 993d694b1b
+use super::small::{Bit, STILL};
+use super::{lent, mix};
+=======
+use super::small::{Bit, STILL};
+use super::{lent, mix, under};
+>>>>>>> as-it-was
 
 /// How long they take from one kind of work into the next, in seconds.
 const TURNS: f64 = 0.26;
@@ -117,7 +125,16 @@ impl Painted for Ring {
             return;
         }
         let calm = self.still || cx.doc.reduced_motion;
+<<<<<<< the-base
         let held = under::holds(cx);
+||||||| 993d694b1b
+        let step = if calm { 0 } else { ((cx.now + EARLY) / STAYS).floor() as i64 };
+        // At three points across nobody sees corners, and a path for each cell cost ten times as much.
+=======
+        let held = under::holds(cx);
+        let step = if calm { 0 } else { ((held.unwrap_or(cx.now) + EARLY) / STAYS).floor() as i64 };
+        // At three points across nobody sees corners, and a path for each cell cost ten times as much.
+>>>>>>> as-it-was
         let (place, ink) = (cx.content.raw(), cx.style.color(Property::Color));
         if lent::is(cx, &mut self.ink) {
             return;
@@ -136,9 +153,17 @@ impl Painted for Ring {
             );
             cx.scene.fill_path(edge, FillRule::NonZero, at, &Paint::Solid(ink.with_alpha(light as f32)));
         }
+<<<<<<< the-base
         if !calm && !cx.doc.occluded() && held.is_none() {
             let apart = crate::pace::apart(cx.doc) * 2.0;
             cx.request_frame_at(next_of_comb(t, apart / 1000.0) * 1000.0 - EARLY);
+||||||| 993d694b1b
+        if !calm && !cx.doc.occluded() {
+            cx.request_frame_at((step + 1) as f64 * STAYS - EARLY);
+=======
+        if !calm && !cx.doc.occluded() && held.is_none() {
+            cx.request_frame_at((step + 1) as f64 * STAYS - EARLY);
+>>>>>>> as-it-was
         }
     }
 }
@@ -181,6 +206,7 @@ impl Painted for Cells {
         if lent::is(cx, &mut self.ink) {
             return;
         }
+<<<<<<< the-base
         let held = under::holds(cx);
         let mut all = if calm { cells(self.does, STILL) } else { self.at(held.unwrap_or(cx.now) / 1000.0) };
         // One whose computer is away is still for everybody.
@@ -188,6 +214,12 @@ impl Painted for Cells {
             let breath = breathes(cx, held);
             all.iter_mut().for_each(|it| it.2 *= breath);
         }
+||||||| 993d694b1b
+        let all = if calm { cells(self.does, STILL) } else { self.at(cx.now / 1000.0) };
+=======
+        let held = under::holds(cx);
+        let all = if calm { cells(self.does, STILL) } else { self.at(held.unwrap_or(cx.now) / 1000.0) };
+>>>>>>> as-it-was
         fill(cx, &all);
         if !calm && !cx.doc.occluded() && held.is_none() {
             // Hold the last picture of a turn or a full row of cells until movement resumes.

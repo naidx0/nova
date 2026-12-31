@@ -60,6 +60,8 @@ pub enum Press {
     /// The message that somebody was changing goes, with the change or as it was.
     Changed(ThingId, bool),
     ThrowAway(ThingId),
+    /// These stand at the limit of a plan or without an account, and go on with this one.
+    GoesOnAs(Vec<ThingId>, String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -470,6 +472,14 @@ impl Desk {
                 _ => card.answers.push(Button { main: would == Some(n), ..Button::new(&way.label, does) }),
             }
         }
+        if it.source == "trouble" {
+            let stand: Vec<_> = it.about.iter().map(|it| it.0).chain(it.also.iter().copied()).collect();
+            let others = self.goes_on_with(&stand);
+            // Where they stand by their names nothing has to be opened to choose one.
+            let opens = |b: &Button| matches!(b.does, Press::Decide(id, n) if self.way(id, n) == Some(&Does::Model));
+            card.answers.retain(|it| others.is_empty() || !opens(it));
+            card.answers.extend(others);
+        }
         let helps = |way: &Way| way.label == LOOKS || way.does == Does::Back && way.label != words::LEAVE_IT;
         let helped = it.choices.iter().any(helps);
         let comment = || Button::new(format!("Comment on {}", crate::inbox::service(it)), Press::Write(it.id));
@@ -514,6 +524,16 @@ impl Desk {
         card.tall = card.answers.len() > 2 || card.answers.iter().any(|it| it.words.chars().count() > SHORT_WAY);
         dots.push(self.reminds(Need::Decision(it.id)));
         card.quiets = dots.into_iter().chain(off).collect();
+    }
+
+    /// The other accounts with which these sessions can go on where they stand, and what is left of each.
+    pub fn goes_on_with(&self, all: &[ThingId]) -> Vec<Button> {
+        let others = all.first().map_or_else(Vec::new, |it| self.others_at(*it));
+        let one = |it: crate::accounts::Row| {
+            let words = [Some(it.is.name), it.left].into_iter().flatten().collect::<Vec<_>>().join(", ");
+            Button::new(words, Press::GoesOnAs(all.to_vec(), it.is.id))
+        };
+        others.into_iter().map(one).collect()
     }
 
     /// Letters that want nothing: one answer fits all of them.

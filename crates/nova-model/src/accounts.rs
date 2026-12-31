@@ -26,9 +26,12 @@ pub struct Account {
 pub struct Accounts {
     /// The first one first, then in the order they came.
     pub all: Vec<Account>,
-    /// The id of the one that every run begins with. Only a press of the person changes it.
+    /// The id of the one that every run begins with whose session has none of its own. Only a press of the person changes it.
     #[serde(default)]
     pub uses: String,
+    /// A session can have its own: see `Act::AccountHere`. An older engine does not say so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub each: bool,
     /// The one to come, with its command. It is there from `DoAccount::New` on.
     pub next: Account,
 }
@@ -66,7 +69,7 @@ pub enum DoAccount {
         account: String,
         name: String,
     },
-    /// From the next message on. What runs ends with the one it has.
+    /// From the next message on, wherever none was chosen for the session. What runs ends with the one it has.
     Use {
         agent: String,
         account: String,

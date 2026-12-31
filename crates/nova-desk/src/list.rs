@@ -13,7 +13,13 @@ use crate::{
 };
 use nova_model::{
     AskKind, Decided, Decision, DecisionId, Does, ErrandId, Fares, InRow, Kind, Mark, Memory, Ms, Profile, Row, Stands,
+<<<<<<< the-base
     Thing, ThingId, Work, Workspace, WorkspaceId, computer, files,
+||||||| 993d694b1b
+    Thing, ThingId, Work, Workspace, WorkspaceId, files,
+=======
+    Thing, ThingId, Work, Workspace, WorkspaceId, account_key, files,
+>>>>>>> as-it-was
 };
 use std::{
     borrow::Cow,
@@ -267,8 +273,8 @@ impl Desk {
         }
     }
 
-    /// It stands at a limit, and the person can do something about that: the time is over, another agent is signed in
-    /// that has something left, or only this one model is used up.
+    /// It stands at a limit, and the person can do something about that: the time is over, another agent or another account of
+    /// this one is signed in that has something left, or only this one model is used up.
     pub(crate) fn past_limit(&self, thing: &Thing) -> bool {
         let Some(limit) = thing.limit else { return false };
         let used = self.host_of(thing.id.0).map_or(vec![], |h| self.plans_at(h));
@@ -279,13 +285,19 @@ impl Desk {
                 .any(|it| it.percent >= 100 && it.model.is_empty() != model)
         };
         let agent = self.pick_of(thing.id).map(|it| it.agent).unwrap_or_default();
-        let uses = |agent: &str| self.host_of(thing.id.0).map_or(agent.to_owned(), |h| self.in_use(h, agent));
+        let uses = |agent: &str| self.key_for(thing.id, agent);
         let now = uses(&agent);
         limit.until.is_some_and(|until| until <= self.now)
             || full(&now, true) && !full(&now, false)
-            // The person has another account in use since.
+            // The person chose another account since.
             || thing.account.as_ref().is_some_and(|it| *it != now) && !full(&now, false)
-            || self.agents_for(thing.id).iter().any(|it| it.name != agent && it.signed_in == Some(true) && !full(&uses(&it.name), false))
+            || self.agents_for(thing.id).iter().any(|it| match &it.accounts {
+                Some(all) if it.name == agent => all.all.iter().any(|own| {
+                    let key = account_key(&agent, &own.id);
+                    own.signed_in == Some(true) && key != now && !full(&key, false)
+                }),
+                _ => it.name != agent && it.signed_in == Some(true) && !full(&uses(&it.name), false),
+            })
     }
 
     /// Why nothing comes from there.
@@ -720,9 +732,14 @@ impl Desk {
         self.drafts_due()
             .into_iter()
             .chain(held)
+<<<<<<< the-base
             .chain(self.edits_due())
             .chain(self.escape_due())
             .chain(self.lets_go_next())
+||||||| 993d694b1b
+=======
+            .chain(self.lets_go_next())
+>>>>>>> as-it-was
             .chain(self.list.away.first().map(|(until, _)| *until))
             .chain(asks)
             .chain(self.groups.opens)

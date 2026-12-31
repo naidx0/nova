@@ -1,11 +1,13 @@
-//! Two sign-ins of one person at one agent: each run has the one that is in use, and only the person changes which that is.
+//! Two sign-ins of one person at one agent: each run has the one that was chosen for its session, else the one in use, and
+//! only the person changes which that is.
 #![allow(clippy::unwrap_used)]
 
 use crate::desk;
 
 use desk::*;
-use nova_model::*;
-use std::{fs, path::Path};
+use nova_model::{routines::DoRoutine, *};
+use nova_store::{Keep, Store};
+use std::{collections::BTreeMap, fs, path::Path};
 
 fn new(id: &str) -> Act {
     Act::Account(DoAccount::New { agent: "pretend".into(), account: id.into() })
@@ -17,6 +19,33 @@ fn uses(id: &str) -> Act {
 
 fn remove(id: &str) -> Act {
     Act::Account(DoAccount::Remove { agent: "pretend".into(), account: id.into() })
+}
+
+fn here(thing: ThingId, id: &str) -> Act {
+    Act::AccountHere { thing, agent: "pretend".into(), account: id.into() }
+}
+
+fn own(all: &BTreeMap<String, String>) -> Vec<(&str, &str)> {
+    all.iter().map(|(agent, id)| (&**agent, &**id)).collect()
+}
+
+async fn project(w: &mut Window, at: &Path, name: &str) -> WorkspaceId {
+    let (id, folder) = (WorkspaceId::new(), at.join(name));
+    fs::create_dir_all(&folder).unwrap();
+    w.ok(Act::MakeWorkspace { id, name: name.into(), folder: Some(folder.display().to_string()) }).await;
+    id
+}
+
+async fn begins_in(w: &mut Window, workspace: WorkspaceId, pick: Pick) -> ThingId {
+    let id = ThingId::new();
+    w.ok(Act::Make { id, workspace, kind: Kind::Thread { pick: Some(pick) }, name: None }).await;
+    w.look_at(id).await;
+    id
+}
+
+/// The folder that the last program was started with.
+fn last(at: &Path) -> String {
+    starts(at).pop().unwrap().0
 }
 
 fn pick() -> Pick {
@@ -545,6 +574,7 @@ async fn an_account_that_cannot_begin_gives_nothing_back_to_the_one_before() {
     );
     assert!(matches!(w.ends(thing)[1], Why::Failed(_)) && !spoke(&w, thing, "Two"));
 }
+<<<<<<< the-base
 
 /// Whose account has no plan could only fail again. With another account, that the person chose, it goes on without a press.
 #[tokio::test]
@@ -1592,3 +1622,297 @@ async fn one_that_works_without_a_sign_in_is_not_said_to_be_out() {
     checked(&mut Window::open(at)).await;
     assert_eq!(passing(at).await, Some(false));
 }
+||||||| 993d694b1b
+=======
+
+/// Two plans of one person side by side. Neither session takes the other one along, and nobody changed the one in use.
+#[tokio::test]
+async fn two_sessions_work_at_the_same_time_each_with_an_account_of_its_own() {
+    let folder = several();
+    let at = folder.path();
+    let mut host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    second(&mut w, at, "3").await;
+    let (one, other) = (w.thread_with(pick()).await, w.thread_with(pick()).await);
+    w.ok(here(other, "2")).await;
+    w.say(one, "say One\nhold\nsay One to its end").await;
+    w.until("the first works", |w| spoke(w, one, "One")).await;
+    w.say(other, "say Two\nhold\nsay Two to its end").await;
+    w.until("the second works", |w| spoke(w, other, "Two")).await;
+    assert!(w.busy(one) && w.busy(other));
+    assert_eq!(starts(at), [(String::new(), false), ("pretend-2".into(), false)]);
+    assert_eq!([one, other].map(|it| w.things[&it].account.as_deref()), [Some("pretend"), Some("pretend@2")]);
+    fs::write(at.join("go"), "").unwrap();
+    w.until("both are over", |w| w.ends(one) == [Why::Done] && w.ends(other) == [Why::Done]).await;
+    assert_eq!(look(&mut w).await.uses, "", "nobody changed the one in use");
+
+    // Another one in use is for those that none was chosen for. An older window names none where it chooses a model.
+    w.ok(uses("3")).await;
+    w.ok(Act::Pick { id: other, pick: Pick { model: Some("other".into()), ..pick() } }).await;
+    host.kill_and_start();
+    let mut w = Window::open(at);
+    w.look_at(one).await;
+    w.look_at(other).await;
+    says(&mut w, one, "say Three").await;
+    assert_eq!(starts(at).last().unwrap(), &("pretend-3".into(), false));
+    says(&mut w, other, "say Four").await;
+    assert_eq!(starts(at).last().unwrap(), &("pretend-2".into(), true), "it goes on with the same talk");
+    assert_eq!(
+        (own(&w.things[&one].own_accounts), own(&w.things[&other].own_accounts)),
+        (vec![], vec![("pretend", "2")])
+    );
+}
+
+#[tokio::test]
+async fn chosen_while_it_works_an_account_counts_from_the_next_message_on() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    let thing = w.thread_with(pick()).await;
+    w.say(thing, "say One\nhold\nsay Still").await;
+    w.until("at work", |w| spoke(w, thing, "One")).await;
+    w.ok(here(thing, "2")).await;
+    w.ok(Act::Say { thing, item: ItemId::new(), text: "say Two".into(), files: vec![], pick: None, how: How::Now })
+        .await;
+    w.wait(300).await;
+    assert_eq!((starts(at).len(), w.things[&thing].account.as_deref()), (1, Some("pretend")));
+    fs::write(at.join("go"), "").unwrap();
+    w.until("both are over", |w| w.ends(thing) == [Why::Done, Why::Done]).await;
+    assert_eq!(starts(at), [(String::new(), false), ("pretend-2".into(), false)]);
+    assert!(spoke(&w, thing, "Still") && spoke(&w, thing, "Two"));
+    assert_eq!(
+        (w.no(here(thing, "../2")).await, w.no(here(ThingId::new(), "2")).await),
+        (NoCode::Invalid, NoCode::Missing)
+    );
+}
+
+/// Chosen once, for the work in this project: what begins there later has it, and nothing else does.
+#[tokio::test]
+async fn a_project_remembers_its_account_for_what_begins_there() {
+    let folder = several();
+    let at = folder.path();
+    let mut host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    second(&mut w, at, "3").await;
+    let (shop, garden) = (project(&mut w, at, "shop").await, project(&mut w, at, "garden").await);
+    let (old, first) = (begins_in(&mut w, shop, pick()).await, begins_in(&mut w, shop, pick()).await);
+    w.ok(here(first, "2")).await;
+    let (new, elsewhere) = (begins_in(&mut w, shop, pick()).await, begins_in(&mut w, garden, pick()).await);
+    for (thing, home) in [(old, ""), (new, "pretend-2"), (elsewhere, "")] {
+        says(&mut w, thing, "say Here").await;
+        assert_eq!(last(at), home);
+    }
+    let is = |w: &Window, thing| own(&w.things[&thing].own_accounts).len();
+    assert_eq!((is(&w, old), is(&w, new), is(&w, elsewhere)), (0, 1, 0));
+    assert_eq!(
+        (own(&w.spaces[&shop].own_accounts), own(&w.spaces[&garden].own_accounts)),
+        (vec![("pretend", "2")], vec![])
+    );
+
+    // So has what Nova does there by itself.
+    let id = RoutineId::new();
+    w.ok(Act::Routine(DoRoutine::Put {
+        id,
+        text: "Every hour say All is well".into(),
+        project: Some(shop),
+        name: None,
+    }))
+    .await;
+    w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    w.until("the routine ran", |_| starts(at).len() == 4).await;
+    assert_eq!(last(at), "pretend-2");
+
+    // Outside of every project nothing is remembered: there the one in use counts.
+    let loose = w.thread_with(pick()).await;
+    w.ok(here(loose, "3")).await;
+    let space = w.things[&loose].workspace;
+    let next = begins_in(&mut w, space, pick()).await;
+    says(&mut w, next, "say Here").await;
+    assert_eq!(last(at), "");
+
+    // An older version writes these rows and knows nothing of it.
+    host.kill();
+    Store::open(&at.join("nova.db"))
+        .unwrap()
+        .write(Keep::Disk, |w| {
+            let space = w.workspace(shop)?.unwrap();
+            w.put_workspace(Workspace { own_accounts: BTreeMap::new(), ..space })?;
+            w.change_thing(new, |it| it.own_accounts.clear())
+        })
+        .unwrap();
+    host.start_again();
+    let mut w = Window::open(at);
+    w.until("the project says it", |w| {
+        w.spaces.get(&shop).is_some_and(|it| own(&it.own_accounts) == [("pretend", "2")])
+    })
+    .await;
+    w.look_at(new).await;
+    says(&mut w, new, "say Still here").await;
+    assert_eq!(starts(at).last().unwrap(), &("pretend-2".into(), true));
+    w.until("the session says it", |w| own(&w.things[&new].own_accounts) == [("pretend", "2")]).await;
+}
+
+/// Whoever helps works with the account of its session, unless the person named another one for it.
+#[tokio::test]
+async fn a_helper_has_the_account_of_its_session_or_the_one_that_was_named() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    second(&mut w, at, "3").await;
+    w.ok(Act::Account(DoAccount::Name { agent: "pretend".into(), account: "3".into(), name: "Work".into() })).await;
+    let thing = w.thread_with(pick()).await;
+    w.ok(here(thing, "2")).await;
+    let start =
+        |name: &str, account: &str| format!("tool start {{\"name\": \"{name}\", \"words\": \"say I help\"{account}}}");
+    let all = [
+        start("Hotel", ""),
+        start("India", ", \"account\": \"work\""),
+        start("Juliet", ", \"account\": \"1\""),
+        start("Kilo", ", \"account\": \"Home\""),
+    ];
+    w.say(thing, &all.join("\n")).await;
+    let account =
+        |w: &Window, name: &str| w.things.values().find(|it| it.name == name).and_then(|it| it.account.clone());
+    w.until("all three help", |w| ["Hotel", "India", "Juliet"].iter().all(|it| account(w, it).is_some())).await;
+    let has = ["Hotel", "India", "Juliet"].map(|it| account(&w, it).unwrap());
+    assert_eq!(has, ["pretend@2", "pretend@3", "pretend"]);
+    w.until("it hears why", |w| spoke(w, thing, "There are: Account 1, Account 2, Work.")).await;
+    assert!(told(at).iter().any(|it| it == "who several"), "its list of tools has a place for the name");
+    assert!(w.things.values().all(|it| it.name != "Kilo"), "nobody starts with another one than was named");
+}
+
+/// It has nothing to inherit from a session with another agent, so what its project remembers counts.
+#[tokio::test]
+async fn a_helper_of_another_agent_has_the_account_of_the_project() {
+    let folder = several();
+    let at = folder.path();
+    fs::write(at.join("agents.json"), r#"[{"name": "second", "version": "1.0.0", "signed_in": true}]"#).unwrap();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let (agent, id) = ("second".to_owned(), "2".to_owned());
+    w.ok(Act::Account(DoAccount::New { agent: agent.clone(), account: id.clone() })).await;
+    fs::write(at.join("accounts/second-2/in"), "").unwrap();
+    let shop = project(&mut w, at, "shop").await;
+    let thing = begins_in(&mut w, shop, pick()).await;
+    let other = begins_in(&mut w, shop, Pick { agent: agent.clone(), model: None, effort: None }).await;
+    w.ok(Act::AccountHere { thing: other, agent, account: id }).await;
+    w.say(thing, r#"tool start {"name": "Hotel", "words": "say I help", "agent": "second"}"#).await;
+    w.until("it helps", |w| w.things.values().any(|it| it.from == Some(thing) && it.account.is_some())).await;
+    let helper = w.things.values().find(|it| it.from == Some(thing)).unwrap();
+    assert_eq!(helper.account.as_deref(), Some("second@2"));
+}
+
+/// Without a press nothing goes on. One press, and the whole talk does, for this session alone.
+#[tokio::test]
+async fn at_a_limit_one_press_goes_on_with_another_account_in_this_session_alone() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    let shop = project(&mut w, at, "shop").await;
+    let (one, other) = (begins_in(&mut w, shop, pick()).await, begins_in(&mut w, shop, pick()).await);
+    for thing in [one, other] {
+        w.say(thing, "say Half of it\nlimit 60").await;
+        w.until("at its limit", |w| w.things[&thing].limit.is_some()).await;
+    }
+    w.wait(500).await;
+    assert_eq!((w.ends(one).len(), starts(at).iter().all(|it| it.0.is_empty())), (1, true));
+    w.ok(here(one, "2")).await;
+    w.wait(500).await;
+    assert_eq!((w.ends(one).len(), starts(at).len()), (1, 2), "it is chosen, and nobody said to go on");
+    w.ok(Act::Switch { thing: one, pick: pick() }).await;
+    w.until("it went on", |w| w.ends(one).len() == 2 && !w.busy(one)).await;
+    assert_eq!((last(at), w.things[&one].limit, speaks(&w, one)), ("pretend-2".into(), None, vec!["pretend@2"]));
+    assert!(told(at).iter().any(|it| it.starts_with("about ") && it.contains("Half of it")), "it heard the whole talk");
+    assert_eq!((w.ends(other).len(), w.things[&other].limit.is_some()), (1, true), "the other one waits as before");
+    let new = begins_in(&mut w, shop, pick()).await;
+    assert_eq!((look(&mut w).await.uses.as_str(), own(&w.things[&new].own_accounts)), ("", vec![]));
+}
+
+/// Its card says what is left of the others, and nobody asked them for a while. After every other turn they are left alone.
+#[tokio::test]
+async fn at_a_limit_the_other_accounts_are_asked_what_is_left() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    fs::write(home(at, "2").join("used"), "18").unwrap();
+    let thing = w.thread_with(pick()).await;
+    says(&mut w, thing, "say One").await;
+    w.wait(500).await;
+    let used = |w: &Window| w.used.iter().find(|it| it.agent == "pretend@2").map(|it| it.spans[0].percent);
+    assert_eq!(used(&w), None);
+    w.say(thing, "limit 60").await;
+    w.until("what is used of the other one", |w| used(w) == Some(18)).await;
+}
+
+/// Removed under a session that has it. No other one takes its place: it asks, and goes on with the one that is chosen then.
+#[tokio::test]
+async fn a_session_whose_account_was_removed_asks_and_takes_no_other_one() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    second(&mut w, at, "3").await;
+    let shop = project(&mut w, at, "shop").await;
+    let thing = begins_in(&mut w, shop, pick()).await;
+    w.ok(here(thing, "2")).await;
+    says(&mut w, thing, "say One").await;
+    w.ok(remove("2")).await;
+    w.until("the project forgets it", |w| w.spaces[&shop].own_accounts.is_empty()).await;
+    assert_eq!(own(&w.things[&thing].own_accounts), [("pretend", "2")], "and the session does not");
+    // Another window that had not heard of it yet.
+    let late = begins_in(&mut w, shop, pick()).await;
+    w.ok(here(late, "2")).await;
+    w.until("it has that one", |w| own(&w.things[&late].own_accounts) == [("pretend", "2")]).await;
+    assert!(w.spaces[&shop].own_accounts.is_empty(), "nothing new begins with one that is gone");
+    w.say(thing, "say Two").await;
+    w.until("it was not sent", |w| w.ends(thing).len() == 2).await;
+    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("was removed")), "{:?}", w.ends(thing));
+    let asks = |w: &Window| {
+        let open = w.decisions.iter().filter(|it| it.source == "trouble" && it.state == Decided::Open);
+        open.map(|it| (it.title.clone(), it.choices[0].label.clone(), it.choices[0].does.clone())).collect::<Vec<_>>()
+    };
+    w.until("it asks", |w| !asks(w).is_empty()).await;
+    assert_eq!(asks(&w), [("The account was removed".into(), "Choose another account".into(), Does::Model)]);
+    assert_eq!(starts(at).len(), 1, "nobody else was asked");
+    w.ok(here(thing, "3")).await;
+    w.until("the message goes out", |w| spoke(w, thing, "Two") && !w.busy(thing)).await;
+    assert_eq!((last(at), asks(&w).len()), ("pretend-3".into(), 0));
+}
+
+/// A program starts with the first letters in a new tab: with the account of its project, or the one chosen in that tab.
+#[tokio::test]
+async fn what_starts_ahead_has_the_account_that_its_session_will_have() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    second(&mut w, at, "3").await;
+    let shop = project(&mut w, at, "shop").await;
+    let first = begins_in(&mut w, shop, pick()).await;
+    w.ok(here(first, "2")).await;
+    let thing = ThingId::new();
+    let soon = |account| Up::Soon(Some(Soon { thing, workspace: shop, pick: pick(), account }));
+    w.send(soon(None));
+    w.until("it starts", |_| starts(at).len() == 1).await;
+    w.send(soon(Some("3".into())));
+    w.until("the other one starts", |_| starts(at).len() == 2).await;
+    assert_eq!(starts(at).into_iter().map(|it| it.0).collect::<Vec<_>>(), ["pretend-2", "pretend-3"]);
+    w.ok(Act::Make { id: thing, workspace: shop, kind: Kind::Thread { pick: Some(pick()) }, name: None }).await;
+    w.ok(here(thing, "3")).await;
+    w.look_at(thing).await;
+    says(&mut w, thing, "say Here I am").await;
+    assert_eq!(starts(at).len(), 2, "the one that was ready answers");
+}
+>>>>>>> as-it-was

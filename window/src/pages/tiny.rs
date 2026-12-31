@@ -17,9 +17,17 @@ use stencil_markdown_view::{Builder, Embed, EmbedFence, register_embed};
 use stencil_ui::gfx::{ImageData, ImageFormat, Rect, Sampling};
 use stencil_ui::{Document, Event, ImageKey, NodeId, PaintCx, Painted, Tag, ui};
 
+<<<<<<< the-base
 use super::small::unpacked;
 use super::{AGENTS, Pixels, seat, seen, start, web, whole};
 use crate::lately::Lately;
+||||||| 993d694b1b
+use super::{AGENTS, Pixels, seat, seen, start, web};
+=======
+use super::small::unpacked;
+use super::{AGENTS, Pixels, seat, seen, start, web};
+use crate::lately::Lately;
+>>>>>>> as-it-was
 use crate::nova::Nova;
 use crate::press::{hand, made, made_in, open, soon};
 use crate::start::Icon;
@@ -47,8 +55,15 @@ const RESTS: Duration = Duration::from_millis(250);
 const ALIVE: usize = 4;
 /// Pictures that are kept, and so many bytes of those that are unpacked.
 const KEPT: usize = 24;
+<<<<<<< the-base
 const WEIGH: usize = 16 << 20;
 pub(super) const LETTERS: &[u8] = include_bytes!("../../../assets/fonts/Geist.woff2");
+||||||| 993d694b1b
+const LETTERS: &[u8] = include_bytes!("../../../assets/fonts/Geist.woff2");
+=======
+const WEIGH: usize = 64 << 20;
+const LETTERS: &[u8] = include_bytes!("../../../assets/fonts/Geist.woff2");
+>>>>>>> as-it-was
 
 type Key = u64;
 
@@ -70,6 +85,7 @@ struct Wide(f32);
 struct Look {
     high: f32,
     /// None: there is no engine, or the page came to nothing.
+<<<<<<< the-base
     picture: Option<Arc<Packed>>,
 }
 
@@ -86,6 +102,26 @@ impl Packed {
         let whole = SMALL_OUT_OF_SIGHT.0 as f32;
         Arc::new(Self { bytes, wide: wide / whole, high: high.clamp(24.0, MOST_HIGH) / whole })
     }
+||||||| 993d694b1b
+    picture: Option<Pixels>,
+=======
+    picture: Option<Arc<Packed>>,
+}
+
+/// The still picture as the engine gives it, whole and packed: 0.1 MB where its dots are 4. The page takes so much of it, in
+/// parts of its width.
+struct Packed {
+    bytes: Vec<u8>,
+    wide: f32,
+    high: f32,
+}
+
+impl Packed {
+    fn new(bytes: Vec<u8>, wide: f32, high: f32) -> Arc<Self> {
+        let whole = OUT_OF_SIGHT.0 as f32;
+        Arc::new(Self { bytes, wide: wide / whole, high: high.clamp(24.0, MOST_HIGH) / whole })
+    }
+>>>>>>> as-it-was
 }
 
 #[derive(Clone)]
@@ -420,12 +456,20 @@ fn stand(doc: &mut Document, nova: &Nova, at: NodeId, wide: f32) {
     let Some(wants) = wants(doc, at) else { return };
     let tiny = &seen(nova).tiny;
     match tiny.looks.get(&wants.key) {
+<<<<<<< the-base
         Some(look) => shows(doc, nova, at, wants.key, look),
         None => {
             // While it was written it already looked so.
             if let Some(last) = tiny.last.borrow().as_ref().filter(|it| it.is(wants.thing, &wants.html)) {
                 stands_as(doc, at, &last.look, &last.dots);
             }
+||||||| 993d694b1b
+        Some(look) => shows(doc, at, look),
+        None => hand(doc, {
+=======
+        Some(look) => shows(doc, nova, at, wants.key, look),
+        None => hand(doc, {
+>>>>>>> as-it-was
             let wants = wants.clone();
             hand(doc, move |n| {
                 // All of it is there.
@@ -530,6 +574,7 @@ fn shows(doc: &mut Document, nova: &Nova, at: NodeId, key: Key, look: &Look) {
     doc.toggle_class(at, "inlay-long", look.high >= MOST_HIGH);
     doc.toggle_class(at, "inlay-none", look.picture.is_none());
     let Some(button) = crate::press::drawn_in(doc, at, ".inlay-use") else { return };
+<<<<<<< the-base
     let Some(picture) = &look.picture else { return };
     let comes = doc.state::<Comes>(at).is_some();
     if doc.painted::<Still>(button).is_none_or(|it| !Arc::ptr_eq(&it.of, picture)) {
@@ -544,7 +589,29 @@ fn shows(doc: &mut Document, nova: &Nova, at: NodeId, key: Key, look: &Look) {
             let last = Last { thing, html, look: look.clone(), dots: Pixels(dots.0.clone()) };
             *seen(nova).tiny.last.borrow_mut() = Some(last);
         }
+||||||| 993d694b1b
+    let Some(Pixels(picture)) = &look.picture else { return };
+    doc.remove_attr(button, "disabled");
+    let was = doc.painted::<Still>(button).map(|it| (Arc::ptr_eq(&it.of, picture), it.image));
+    match was {
+        Some((true, _)) => return,
+        Some((_, gone)) => doc.remove_image(gone),
+        None => {}
+=======
+    let Some(picture) = &look.picture else { return };
+    let was = doc.painted::<Still>(button).map(|it| (Arc::ptr_eq(&it.of, picture), it.image));
+    if was.is_none_or(|it| !it.0) {
+        let dots = seen(nova).tiny.dots.get(&key, nova.clock).filter(|it| Arc::ptr_eq(&it.0, picture));
+        let Some((_, Some(Pixels(dots)))) = dots else {
+            // What stood there stays until it is unpacked.
+            return hand(doc, move |n| unpacks(n, key));
+        };
+        was.into_iter().for_each(|(_, gone)| doc.remove_image(gone));
+        let image = doc.add_image_for(button, (**dots).clone());
+        doc.set_painted(button, Still { of: picture.clone(), image, wide: dots.width, high: dots.height });
+>>>>>>> as-it-was
     }
+<<<<<<< the-base
     if !comes {
         doc.remove_attr(button, "disabled");
     }
@@ -828,6 +895,42 @@ fn unpacks(nova: &mut Nova, key: Key) {
 pub fn rests(nova: &mut Nova) {
     let now = nova.clock;
     nova.quiet::<super::Web>().tiny.dots.rests(now, |_| false);
+||||||| 993d694b1b
+    let image = doc.add_image_for(button, (**picture).clone());
+    doc.set_painted(button, Still { of: picture.clone(), image });
+=======
+    doc.remove_attr(button, "disabled");
+}
+
+/// For all who have a place for it.
+fn unpacks(nova: &mut Nova, key: Key) {
+    let (now, post) = (nova.clock, nova.post());
+    let tiny = &mut nova.quiet::<super::Web>().tiny;
+    let Some(it) = tiny.looks.get(&key).and_then(|it| it.picture.clone()) else { return };
+    if tiny.dots.get(&key, now).is_some_and(|(of, _)| Arc::ptr_eq(of, &it)) {
+        return;
+    }
+    tiny.dots.put(key, (it.clone(), None), 0, now);
+    std::thread::spawn(move || {
+        let dots = unpacked(&it.bytes).and_then(|all| cut(all, it.wide, it.high));
+        post.send(move |n| {
+            let of = |look: &Look| look.picture.as_ref().is_some_and(|its| Arc::ptr_eq(its, &it));
+            if !seen(n).tiny.looks.get(&key).is_some_and(of) {
+                return;
+            }
+            let Some(dots) = dots else { return keeps(n, key, Look::default()) };
+            let (now, weighs) = (n.clock, dots.0.bytes.len());
+            n.quiet::<super::Web>().tiny.dots.put(key, (it, Some(dots)), weighs, now);
+            stand_there(n, key);
+        });
+    });
+}
+
+/// Before each picture. One that stands there needs no other copy of itself.
+pub fn rests(nova: &mut Nova) {
+    let now = nova.clock;
+    nova.quiet::<super::Web>().tiny.dots.rests(now, |_| false);
+>>>>>>> as-it-was
 }
 
 struct Still {

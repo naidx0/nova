@@ -1138,6 +1138,7 @@ fn a_row_of_pictures_opens_one_large_and_says_when_one_is_gone() {
     }
 }
 
+<<<<<<< the-base
 /// What stands there is with the graphics. Nova's own copy, for who goes to and fro, goes after a while, and then the file is
 /// read again.
 #[test]
@@ -1196,6 +1197,50 @@ fn a_picture_in_an_answer_has_as_many_dots_as_its_place() {
     assert_eq!(place[2..], [240.0, 150.0], "each of its dots is one of a fine screen");
 }
 
+||||||| 993d694b1b
+=======
+/// What stands there is with the graphics. Nova's own copy, for who goes to and fro, goes after a while, and then the file is
+/// read again.
+#[test]
+fn a_picture_in_an_answer_stands_there_without_a_copy_of_it() {
+    use super::pictures::copies;
+    let mut s = Screen::new();
+    let one = dots(&s, "one.png", 400, 200, [9, 90, 9]).replace('\\', "/");
+    // Its engine has it too, for who comes back to it.
+    s.say(&format!("say ```pictures\\n{one} | Night\\n```"));
+    let there = |s: &Screen| s.all(".part-open:not([disabled])").len();
+    s.until("it is there", |s| there(s) == 1);
+    assert_eq!(copies(&s.window.nova), [[400, 200]]);
+    s.jump(crate::lately::STAYS + 1.0);
+    assert_eq!((there(&s), copies(&s.window.nova).len()), (1, 0));
+    s.press("#new-tab");
+    s.run(400.0);
+    assert_eq!(there(&s), 0);
+    s.press_with(s.all(".tab")[0], PointerButton::Primary);
+    s.until("it was read again", |s| there(s) == 1 && copies(&s.window.nova).len() == 1);
+}
+
+/// One of a whole screen took forty times as much memory in a row as one sees of it, here and at the graphics card.
+#[test]
+fn a_picture_in_an_answer_has_as_many_dots_as_its_place() {
+    let mut s = answer("Good");
+    let [one, two] = ["one.png", "two.png"].map(|it| dots(&s, it, 1_920, 1_200, [9, 90, 9]));
+    hears(
+        &mut s,
+        [wrote(&format!("```pictures\n{one} | Night\n```\n\n```compare\n{one} | Before\n{two} | After\n```\n"))],
+    );
+    let all =
+        |s: &Screen| s.all(".part-shot").iter().all(|it| s.window.ui.painted::<crate::files::Stage>(*it).is_some());
+    s.until("all are there", |s| s.all(".part-shot").len() == 3 && all(s));
+    s.run(100.0);
+    let mut kept = super::pictures::copies(&s.window.nova);
+    kept.sort_unstable();
+    assert_eq!(kept, [[480, 300], [1_600, 1_000], [1_600, 1_000]]);
+    let place = s.rect(s.one(".part-open .part-shot"));
+    assert_eq!(place[2..], [240.0, 150.0], "each of its dots is one of a fine screen");
+}
+
+>>>>>>> as-it-was
 /// Agents keep theirs in temporary folders. Another computer is not even asked, also where a link of this one leads to it.
 #[test]
 fn a_picture_in_an_answer_comes_from_anywhere_on_this_computer_and_from_no_other() {

@@ -40,6 +40,7 @@ fn rows() -> Vec<Row> {
             closed: false,
             made: T,
             skills_off: vec![],
+            own_accounts: Default::default(),
         })
     });
     let pick = Pick { agent: "claude".into(), model: Some("opus".into()), effort: Some("high".into()) };

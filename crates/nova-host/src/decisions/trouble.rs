@@ -467,8 +467,14 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         let old = nova_model::gone(&it.agent).map(|label| format!("Nova does not run {label} any more"));
         let (title, main, does) = if let Some(old) = &old {
             (&**old, "Choose another model", Does::Model)
+<<<<<<< the-base
         } else if nova_model::no_plan(&words) {
             ("This account has no plan for it", "Another plan", Does::Model)
+||||||| 993d694b1b
+=======
+        } else if words == accounts::REMOVED {
+            ("The account was removed", "Choose another account", Does::Model)
+>>>>>>> as-it-was
         } else if states.contains(&Some(Sent::Unsure)) {
             ("Nobody knows whether your message arrived", send, Does::Back)
         } else if nova_model::folder_gone(&words).is_some() {

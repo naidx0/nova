@@ -214,6 +214,7 @@ fn a_changed_project_overtakes_a_skill_list_that_has_not_arrived_yet() {
             closed: false,
             made: 1,
             skills_off: vec![],
+            own_accounts: Default::default(),
         })],
     };
     let asked = |desk: &mut Desk| {

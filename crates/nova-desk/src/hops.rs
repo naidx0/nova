@@ -4,7 +4,15 @@ use crate::{
     Asked, Desk, Show,
     chat::{Helper, RowId},
     places::View,
+<<<<<<< the-base
     words::{Ends, Stand},
+||||||| 993d694b1b
+    row::Is,
+    words::Ends,
+=======
+    row::Is,
+    words::{Ends, Stand},
+>>>>>>> as-it-was
 };
 use nova_model::{
     Body, Did, Fares, Get, Got, Hop, Item, ItemId, LINE, Ms, No, Said, Sending, Sent, Thing, ThingId, Who, clip,
@@ -513,12 +521,24 @@ impl Desk {
             .collect();
         let things: Vec<&Thing> = who.iter().filter_map(|it| self.thing(*it)).collect();
         let asking = self.helpers_asking(thing);
+<<<<<<< the-base
         let fares = |it: &&Thing| if it.busy() && asking.contains(&it.id) { Fares::Needs } else { it.stands(self.now) };
         // One that is gone is over.
         let gone = std::iter::repeat_n((Fares::Done, true), who.len() - things.len());
         let stand = Stand::of(things.iter().map(|it| (fares(it), !it.busy() && fares(it) != Fares::Waits)).chain(gone));
         let (asks, ends) = (stand.needs, stand.ends);
         let works = ends.all - ends.over;
+||||||| 993d694b1b
+        let needs = |it: &&&Thing| it.fares(self.now) == Fares::Needs || it.busy() && asking.contains(&it.id);
+        let at_work = things.iter().filter(|it| it.busy() && !needs(it)).count();
+=======
+        let fares = |it: &&Thing| if it.busy() && asking.contains(&it.id) { Fares::Needs } else { it.fares(self.now) };
+        // One that is gone is over.
+        let gone = std::iter::repeat_n((Fares::Done, true), who.len() - things.len());
+        let stand = Stand::of(things.iter().map(|it| (fares(it), !it.busy())).chain(gone));
+        let (asks, ends) = (stand.needs, stand.ends);
+        let works = ends.all - ends.over;
+>>>>>>> as-it-was
         let signs = things.iter().take(SIGNS).map(|it| self.who(it)).collect();
         // In the order in which they were sent: they stand in the middle of a talk, and nobody changes place there.
         let open = open || works > 0 || asks > 0 || who.len() == 1;

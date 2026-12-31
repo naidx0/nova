@@ -101,9 +101,18 @@ impl Agent for Omp {
                 patient: true,
                 ..Can::default()
             };
+<<<<<<< the-base
             let mut info = crate::unasked("omp", LABEL, can);
             let Some(program) = self.found().map(Program::quietly) else { return info };
             (info.program, info.others) = crate::process::several(&self.program);
+||||||| 993d694b1b
+            let mut info = crate::unasked("omp", LABEL, can, "");
+            let Some(program) = find(&self.program).map(Program::quietly) else { return info };
+=======
+            let mut info = crate::unasked("omp", LABEL, can);
+            let Some(program) = find(&self.program).map(Program::quietly) else { return info };
+            (info.program, info.others) = crate::process::several(&self.program);
+>>>>>>> as-it-was
             info.sign_in = self.help().sign_in.unwrap_or_default();
             let here = env::temp_dir();
             let (version, all, mut has) = tokio::join!(
@@ -114,6 +123,7 @@ impl Agent for Omp {
             let version = version.unwrap_or_default();
             info.version = Some(version.trim().rsplit(['/', ' ']).next().unwrap_or_default().into());
             if let Some(all) = all.and_then(|all| serde_json::from_str::<Value>(&all).ok()) {
+<<<<<<< the-base
                 info.models = models(list(&all["models"]), &has.by_key);
                 // By itself it may begin with a key that it found, also when somebody is signed in to a plan.
                 let by_key =
@@ -126,6 +136,14 @@ impl Agent for Omp {
                     info.models[..=at].rotate_right(1);
                 }
                 // Somebody can be signed in to many there. What counts is whether any model can be used.
+||||||| 993d694b1b
+                info.models = models(list(&all["models"]));
+                // It has no sign-in of its own. What counts is whether any model can be used.
+=======
+                info.models = models(list(&all["models"]));
+                info.makers = makers(&info.models);
+                // It has no sign-in of its own. What counts is whether any model can be used.
+>>>>>>> as-it-was
                 info.signed_in = Some(!info.models.is_empty());
             }
             info
@@ -135,9 +153,41 @@ impl Agent for Omp {
     /// It says what it does behind `/` as soon as it runs. The rest it says without a talk.
     fn opens(&self, folder: PathBuf, _: bool) -> Later<'_, Option<Opened>> {
         Box::pin(async move {
+<<<<<<< the-base
             let commands =
                 |line: &Value| (line["type"] == "available_commands_update").then(|| line["commands"].clone());
             let all = self.says(&folder, &[], &[], |line, _| commands(line)).await?;
+||||||| 993d694b1b
+            let program = find(&self.program)?.quietly();
+            let files = Files::new(vec![], None, Rights::Reads, false).ok()?;
+            let mut args: Vec<String> = ["--mode", "rpc-ui", "--no-title"].map(Into::into).into();
+            args.push(format!("--config={}", files.0.join("config.yml").to_string_lossy()));
+            let mut process = Process::start(&program, &args, &folder, &[]).ok()?;
+            let says = async {
+                loop {
+                    let line = process.lines.recv().await?;
+                    if line["type"] == "available_commands_update" {
+                        return Some(line["commands"].clone());
+                    }
+                }
+            };
+            let all = timeout(LOOK, says).await.ok().flatten()?;
+=======
+            let program = find(&self.program)?.quietly();
+            let files = Files::new(vec![], None, Rights::Reads, false).ok()?;
+            let mut args: Vec<String> = ["--mode", "rpc-ui", "--no-title"].map(Into::into).into();
+            args.push(format!("--config={}", files.0.join("config.yml").to_string_lossy()));
+            let mut process = Process::asks(&program, &args, &folder).ok()?;
+            let says = async {
+                loop {
+                    let line = process.lines.recv().await?;
+                    if line["type"] == "available_commands_update" {
+                        return Some(line["commands"].clone());
+                    }
+                }
+            };
+            let all = timeout(LOOK, says).await.ok().flatten()?;
+>>>>>>> as-it-was
             let one = |it: &Value| Slash {
                 writes: format!("/{}", text(&it["name"])),
                 about: words::one_line(text(&it["description"]), 200),
@@ -350,10 +400,32 @@ fn models(all: &[Value], by_key: &[String]) -> Vec<ModelInfo> {
     all.iter().filter(chat).map(info).collect()
 }
 
+<<<<<<< the-base
 /// The one that it works with, of what it says about itself.
 fn works_with(state: &Value) -> Option<String> {
     let model = &state["model"];
     model["id"].as_str().map(|id| format!("{}/{id}", text(&model["provider"])))
+||||||| 993d694b1b
+/// What the person themself switched off. A list for one run replaces theirs, so theirs goes into ours.
+async fn switched_off(program: &Program, folder: &Path) -> Vec<Value> {
+    let said = program.print(&["config", "get", "disabledProviders", "--json"], folder).await;
+    let said = said.and_then(|said| serde_json::from_str::<Value>(&said).ok());
+    said.and_then(|mut said| said["value"].as_array_mut().map(std::mem::take)).unwrap_or_default()
+=======
+/// Each once, in its own order. With which of several keys it goes there it decides itself.
+fn makers(all: &[ModelInfo]) -> Vec<String> {
+    let mut makers: Vec<_> = all.iter().filter_map(|it| Some(it.id.split_once('/')?.0)).collect();
+    let mut seen = HashSet::new();
+    makers.retain(|it| seen.insert(*it));
+    makers.into_iter().map(limits::called).collect()
+}
+
+/// What the person themself switched off. A list for one run replaces theirs, so theirs goes into ours.
+async fn switched_off(program: &Program, folder: &Path) -> Vec<Value> {
+    let said = program.print(&["config", "get", "disabledProviders", "--json"], folder).await;
+    let said = said.and_then(|said| serde_json::from_str::<Value>(&said).ok());
+    said.and_then(|mut said| said["value"].as_array_mut().map(std::mem::take)).unwrap_or_default()
+>>>>>>> as-it-was
 }
 
 /// What Nova has a place of its own for. It would not hear that the model is another one now.

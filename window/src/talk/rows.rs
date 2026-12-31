@@ -5,7 +5,13 @@ use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+<<<<<<< the-base
 use nova_desk::{File, Is, Line, Message, Need, Passed, Question, Row, RowId, Talk, Told, View, words};
+||||||| 993d694b1b
+use nova_desk::{File, Is, Line, Message, Need, Passed, Question, Row, RowId, Told, View, words};
+=======
+use nova_desk::{File, Is, Line, Message, Need, Passed, Press, Question, Row, RowId, Told, View, words};
+>>>>>>> as-it-was
 use nova_model::{
     Along, Changes, ItemId, Ms, NOT_LET, Plan, StepState, ThingId, Tool, What, Who,
     plans::DoPlan,
@@ -1989,10 +1995,22 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     });
     let ways = helps.and_then(|it| nova.desk.card(it, None)).map_or_else(Vec::new, |it| it.answers);
     // The message itself has that button.
+<<<<<<< the-base
     let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
     let switches = nova.desk.switches_at(thing).filter(|_| helps.is_some());
     // What signs in is typed at this computer.
     let no_plan = nova.desk.no_plan_at(thing).filter(|it| nova_desk::connected::here(&nova.desk) == Some(it.0));
+||||||| 993d694b1b
+    let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
+    let switches = nova.desk.switches_at(thing).filter(|_| helps.is_some());
+=======
+    let mut ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
+    // Here another account is for this session alone, and in the Inbox for all that stand there.
+    ways.retain(|it| !matches!(it.does, Press::GoesOnAs(..)));
+    let others = if helps.is_some() { nova.desk.goes_on_with(&[thing]) } else { vec![] };
+    let switches = nova.desk.switches_at(thing).filter(|_| helps.is_some() && others.is_empty());
+    ways.extend(others);
+>>>>>>> as-it-was
     ui!(retain doc, at =>
         <div>
         {|doc: &mut Document, at| reach::first(doc, at, nova, thing)}

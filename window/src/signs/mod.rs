@@ -7,8 +7,14 @@ mod cells;
 mod face;
 mod gleam;
 pub mod lent;
+<<<<<<< the-base
 pub mod letters;
 mod players;
+||||||| 993d694b1b
+=======
+#[cfg(target_os = "macos")]
+pub mod letters;
+>>>>>>> as-it-was
 mod small;
 mod still;
 #[cfg(test)]
@@ -125,6 +131,7 @@ pub fn done(doc: &mut Document, at: NodeId) -> NodeId {
     ui!(retain doc, at => <i class="gleams helper-is done" aria-hidden="true"><i:{Icon::Done} class="sign-shape sign-done"/>{|doc: &mut Document, at| gleam::over(doc, at, Goes::Once(now))}</i>)
 }
 
+<<<<<<< the-base
 /// A sign asks for its next picture when it is painted, and for none where nobody sees it. So all are painted anew when
 /// somebody does.
 pub fn go_on(doc: &mut Document) {
@@ -143,6 +150,15 @@ pub fn at_work(doc: &Document) -> bool {
     doc.query_all(".glyph, .gleam").into_iter().flatten().any(works)
 }
 
+||||||| 993d694b1b
+=======
+/// A sign asks for its next picture when it is painted, and for none where nobody sees it. So all are painted anew when
+/// somebody does.
+pub fn go_on(doc: &mut Document) {
+    doc.query_all(".glyph, .gleam").into_iter().flatten().for_each(|sign| doc.mark_repaint(sign));
+}
+
+>>>>>>> as-it-was
 /// A session at work, before its time in the list. `still`: it only waits for something that it began.
 pub fn ring(doc: &mut Document, at: NodeId, still: bool) -> NodeId {
     let node = ui!(retain doc, at => <i class="glyph" style="width: 14px; height: 14px" aria-hidden="true"></i>);

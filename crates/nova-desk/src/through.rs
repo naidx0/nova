@@ -629,6 +629,7 @@ impl Through {
             }
             Press::Changed(thing, with) => d.goes_changed(thing, with),
             Press::ThrowAway(thing) => d.throw_away(thing),
+            Press::GoesOnAs(all, account) => all.into_iter().for_each(|it| d.goes_on_as(it, &account)),
         }
         Then::Nothing
     }

@@ -3,8 +3,14 @@
 
 use std::path::PathBuf;
 
+<<<<<<< the-base
 use stencil_ui::{Key, Modifiers};
 use stencil_window::Doc;
+||||||| 993d694b1b
+use stencil_ui::{Key, Modifiers};
+=======
+use stencil_ui::{Key, Modifiers, PointerButton};
+>>>>>>> as-it-was
 
 use crate::tests::Screen;
 
@@ -165,32 +171,44 @@ fn at_a_limit_another_account_is_a_press_and_never_comes_by_itself() {
     let mut s = several();
     s.run(200.0);
     second(&mut s);
-    s.press("#new-tab");
-    s.say("used 300 100 108\nsay Here is the page.\nlimit 60");
-    s.until("at its limit", |s| !s.all(".goes-on [id^=\"other-account-\"]").is_empty());
-    s.run(1_000.0);
-    let log = std::fs::read_to_string(s.folder().join("pretend.log")).unwrap();
-    assert!(!log.contains("home pretend-2"), "nobody pressed");
-    s.shots("accounts-limit", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
-    s.press(".goes-on [id^=\"other-account-\"]");
-    s.shots("accounts-limit-open", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
-    s.press("#account-2");
-    s.until("its task goes on with the other one", |s| {
-        std::fs::read_to_string(s.folder().join("pretend.log")).unwrap().contains("home pretend-2")
+    // Each session has its own: this one works with the second.
+    let begins = |s: &mut Screen, account: &str, says: &str| {
+        s.press("#new-tab");
+        let thing = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| d.choose_account(thing, "pretend", account));
+        s.say(says);
+    };
+    begins(&mut s, "2", "used 300 18 108\nsay There is room.");
+    s.until("its answer", |s| s.says(".answer").contains("There is room."));
+    begins(&mut s, "", "used 300 100 108\nsay Here is the page.\nlimit 60");
+    let others =
+        |s: &Screen| s.each(".goes-on button").into_iter().filter(|it| it.contains("ccount")).collect::<Vec<_>>();
+    s.until("at its limit, the other one by its name with what is left of it", |s| {
+        others(s) == ["Account 2, 82% left"]
     });
+    s.run(1_000.0);
+    let runs =
+        |s: &Screen| std::fs::read_to_string(s.folder().join("pretend.log")).unwrap().matches("home pretend-2").count();
+    let before = runs(&s);
+    assert!(before > 0 && s.all(".row-speaks").is_empty(), "nobody pressed");
+    s.shots("accounts-limit", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
+    let of = |it: &stencil_ui::NodeId| s.window.ui.text_content(*it).starts_with("Account 2");
+    let button = s.all(".goes-on button").into_iter().find(of).unwrap();
+    s.press_with(button, PointerButton::Primary);
+    s.until("its task goes on with the other one", |s| runs(s) > before);
     s.until("the line in the talk", |s| s.all(".row-speaks").len() == 1);
     assert!(s.says(".row-speaks").contains("Account 2"), "{}", s.says(".row-speaks"));
     s.shots("accounts-goes-on", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
     s.press("#usage");
-    s.until("the plan", |s| !s.all(".usage-limit").is_empty());
-    // Only the one with the limit has a card, since 27 December ("not signed in" and "says no limit" were horrible). The one
-    // in use now stands in the quiet line, and the card changes it.
-    assert!(s.each(".usage-about")[0].starts_with("Account 1"), "{:?}", s.each(".usage-about"));
-    assert_eq!((s.all(".usage-limit").len(), s.says(".usage-besides")), (1, "Also set upPretend, Account 2".into()));
+    s.until("both plans", |s| s.all(".usage-limit").len() == 2);
+    let about = s.each(".usage-about");
+    assert!(about[0].starts_with("Account 1") && about[1].starts_with("Account 2"), "{about:?}");
+    assert!(s.all(".usage-besides").is_empty(), "{}", s.says(".usage-besides"));
     s.press("#plan-more-pretend");
     s.choose("Switch account");
     s.run(300.0);
-    assert_eq!(chosen(&s), ["Account 2"]);
+    // The press was for that session alone. Until several could work side by side, it changed the one in use for all of them.
+    assert_eq!(chosen(&s), ["Account 1"]);
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     s.shots("accounts-usage", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
@@ -263,8 +281,10 @@ fn while_one_works_the_box_says_which_account_comes_next_and_one_can_keep_it() {
     s.shots("accounts-next", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
     s.press(".swap-now");
     s.until("it stays", |s| s.all(".swap-now").is_empty());
-    assert_eq!(s.window.nova.desk.accounts(0, "pretend").unwrap().uses, "");
-    uses(&mut s);
+    // In this session. The others have what was chosen for all: this press took that back while there was one for all of them.
+    assert_eq!(s.window.nova.desk.accounts(0, "pretend").unwrap().uses, "2");
+    let thing = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| d.choose_account(thing, "pretend", "2"));
     s.until("the press", |s| !s.all(".switch-now").is_empty());
     s.press(".switch-now");
     s.until("the other one goes on", |s| s.says(".row-speaks").contains("Account 2"));

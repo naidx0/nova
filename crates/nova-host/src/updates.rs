@@ -1,6 +1,7 @@
 //! Keeps the programs of the agents up to date, so that nobody has to think of it. Once a day it looks what there is, and
 //! takes it while nothing of that program runs. How one is changed without ever being half there: `nova_agents::updates`.
 //!
+<<<<<<< the-base
 //! Only what came by a way that Nova knows is changed: `managers`, and `nova_agents::makers` for the installers of the makers. Of any
 //! other program nobody can say what is newer and could be had, so nothing is said about it.
 //!
@@ -13,9 +14,27 @@
 //! - A session that only rests. It is told to let go, and is waited for: see `Order::Goes`.
 //! - Whoever Nova did not start: a terminal, another Nova, a program that goes on without a window. Their end does, and Nova
 //!   only looks again.
+||||||| 993d694b1b
+//! Only what an installer put there that Nova can use beside the old one is changed. A program whose maker updates it does
+//! that itself, and here it is only seen that it did.
+=======
+//! Only what came by a way that Nova knows is changed: `managers`, and `makers` for the installers of the makers. Of any
+//! other program nobody can say what is newer and could be had, so nothing is said about it.
+//!
+//! Where nobody wants updates by themselves Nova looks once a day all the same, and only says what there is.
+//!
+//! No program is changed while anything holds it. Who that can be, and what ends the wait:
+//! - Nova itself, which asks it something. Its answer does, or the end of the time it has for that, and nobody hears of it:
+//!   see `Gate` and `runs::gone`.
+//! - A session that works or has left something running, and so a helper, a routine and a room. Their end does. They are named.
+//! - A session that only rests. It is told to let go, and is waited for: see `Order::Goes`.
+//! - Whoever Nova did not start: a terminal, another Nova, a program that goes on without a window. Their end does, and Nova
+//!   only looks again.
+>>>>>>> as-it-was
 
 mod before;
 mod launched;
+mod makers;
 mod managers;
 
 use crate::{Host, health, turn::Order};
@@ -285,6 +304,7 @@ async fn who(folder: &Path) -> Who {
     #[cfg(feature = "pretend")]
     LOOKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let folder = folder.to_owned();
+<<<<<<< the-base
     // Where nobody can say it, somebody may.
     spawn_blocking(move || runs::who(&folder)).await.unwrap_or(Who { others: true, ..Who::default() })
 }
@@ -304,6 +324,23 @@ async fn used(key: &str, program: &Path, folder: &Path) -> bool {
 async fn back(put: &Put, name: &str, keep: &Path) -> bool {
     runs::gone().await;
     put.back(name, keep).await.is_ok()
+||||||| 993d694b1b
+    spawn_blocking(move || runs::uses(&folder)).await.unwrap_or(true)
+=======
+    // Where nobody can say it, somebody may.
+    spawn_blocking(move || runs::who(&folder)).await.unwrap_or(Who { others: true, ..Who::default() })
+}
+
+/// Whether anybody but Nova itself runs something from this folder.
+async fn busy(folder: &Path) -> bool {
+    who(folder).await != Who::default()
+}
+
+/// The one before is there again. What was tried of the new one is gone first: Windows moves none that runs.
+async fn back(put: &Put, name: &str, keep: &Path) -> bool {
+    runs::gone().await;
+    put.back(name, keep).await.is_ok()
+>>>>>>> as-it-was
 }
 
 impl Host {
@@ -361,6 +398,7 @@ impl Host {
 
     fn how_newer(self: &Arc<Self>, agent: &str, known: Known, version: &str) -> Renewal {
         // Where nobody wants updates none is in the way of anything.
+<<<<<<< the-base
         let says = known.pressed || self.may_renew();
         let (stuck, renew) = if says { (known.stuck, known.renew) } else { Default::default() };
         Renewal {
@@ -427,6 +465,70 @@ impl Host {
             self.knows(agent, |it| (it.stuck, it.renew) = (words, String::new()));
             self.tells_renewal(agent);
         }
+||||||| 993d694b1b
+        let (stuck, renew) = if self.may_renew() { (known.stuck, known.renew) } else { Default::default() };
+        AgentInfo { renewed: known.since, stuck, renew, ..info }
+=======
+        let says = known.pressed || self.may_renew();
+        let (stuck, renew) = if says { (known.stuck, known.renew) } else { Default::default() };
+        Renewal {
+            agent: agent.into(),
+            version: version.into(),
+            models: vec![],
+            newer: if later(&known.newer, version) { known.newer } else { String::new() },
+            renewing: crate::lock(&self.renewing).contains(agent),
+            renewed: known.since,
+            stuck,
+            renew,
+        }
+    }
+
+    /// The windows hear how it is with the program of this agent, and which models it names now.
+    pub(crate) fn tells_renewal(self: &Arc<Self>, agent: &str) {
+        let version = crate::lock(&self.versions).get(agent).cloned().unwrap_or_default();
+        if version.is_empty() {
+            return;
+        }
+        let it = self.how_newer(agent, self.renewed(agent), &version);
+        let models = crate::lock(&self.models).get(agent).cloned().unwrap_or_default();
+        self.core().send(&Down::Renewal(Renewal { models, ..it }), |w| w.watches && w.guest.is_none());
+    }
+
+    /// The person wants the newer one.
+    pub(crate) async fn wants_newer(self: &Arc<Self>, agent: &str) {
+        let Some(agent) = self.agents.iter().find(|it| it.name() == agent).cloned() else { return };
+        self.knows(agent.name(), |it| (it.next, it.asks, it.wanted, it.pressed) = (0, 0, true, true));
+        self.renews_soon(&*agent).await;
+    }
+
+    /// Brings the one that somebody pressed for as soon as nothing works with the one that is there.
+    async fn renews_soon(self: &Arc<Self>, agent: &dyn Agent) {
+        let gate = self.gate(agent.name());
+        let _one = gate.waits.lock().await;
+        let again = self.limits.renews.map_or(AGAIN, |it| it.pause.min(AGAIN));
+        let mut first = true;
+        while self.renew(agent, false).await == Came::Busy && self.renewed(agent.name()).wanted {
+            // Then somebody began in the very moment that the newer one was to take its place.
+            if !std::mem::take(&mut first) {
+                sleep(again).await;
+            }
+            // A session that only rests has let go of it when this comes back. The person hears of all others.
+            while self.in_the_way(agent).await.is_some() {
+                self.says_it_waits(agent.name());
+                sleep(again).await;
+            }
+        }
+    }
+
+    /// Once, however often it is looked again.
+    fn says_it_waits(self: &Arc<Self>, agent: &str) {
+        let known = self.renewed(agent);
+        let words = format!("Version {} comes as soon as nothing works with this one.", known.newer);
+        if !known.newer.is_empty() && known.stuck != words {
+            self.knows(agent, |it| (it.stuck, it.renew) = (words, String::new()));
+            self.tells_renewal(agent);
+        }
+>>>>>>> as-it-was
     }
 
     /// Finish an interrupted exchange even if new updates are off. A busy folder can wait for the next look.
@@ -436,6 +538,7 @@ impl Host {
             if self.renewed(key).open.is_some() {
                 whole(self.mends_one(key, program)).await;
             }
+<<<<<<< the-base
         }
     }
 
@@ -523,6 +626,45 @@ impl Host {
                 }
             }
         });
+||||||| 993d694b1b
+            // An exchange still at work may have finished while we waited.
+            let _alone = self.swaps.write().await;
+            let Some(_work) = self.core().working() else { return };
+            let Some(file) = self.renewed(key).open else { continue };
+            if !says(program, "").await {
+                let Some(put) = Put::of(&file) else { continue };
+                if busy(&put.folder).await
+                    || put.back(&name_of(program), &self.keeps(key)).await.is_err()
+                    || !says(program, "").await
+                {
+                    continue;
+                }
+            }
+            self.knows(key, |it| it.open = None);
+        }
+=======
+        }
+>>>>>>> as-it-was
+    }
+
+    async fn mends_one(self: &Arc<Self>, key: &str, program: &Path) {
+        let gate = self.gate(key);
+        let _one = gate.renews.lock().await;
+        // An exchange still at work may have finished while we waited.
+        let _alone = (gate.quiet().await, gate.starts.write().await);
+        let Some(_work) = self.core().working() else { return };
+        let Some(file) = self.renewed(key).open else { return };
+        if !says(program, "").await {
+            let Some(put) = Put::again(key, &file, &self.keeps(key)) else { return };
+            if busy(&put.folder).await
+                || !back(&put, &name_of(program), &self.keeps(key)).await
+                || !says(program, "").await
+            {
+                return;
+            }
+        }
+        let _ = std::fs::remove_dir_all(self.keeps(key));
+        self.knows(key, |it| it.open = None);
     }
 
     /// The program of this agent could be brought up to date with one press, where nobody wants that by itself.
@@ -659,6 +801,7 @@ impl Host {
         }
         let want = self.wants(&put, known.bad.as_deref(), needed, false).await;
         let took = match &want {
+<<<<<<< the-base
             Ok(Some(want)) => {
                 let _on_its_way = OnItsWay::new(self, key);
                 self.knows(key, |it| it.newer.clone_from(want));
@@ -670,6 +813,21 @@ impl Host {
                 }
                 took
             }
+||||||| 993d694b1b
+            Ok(Some(want)) => self.brings((key, program, agent), &put, want, needed).await,
+=======
+            Ok(Some(want)) => {
+                let _on_its_way = OnItsWay::new(self, key);
+                self.knows(key, |it| it.newer.clone_from(want));
+                self.tells_renewal(key);
+                let took = self.brings((key, program, agent), &put, want).await;
+                // What is known of it is what the bad one said, or did not say.
+                if let (Took::Bad(_), Some(agent)) = (&took, agent) {
+                    self.asks_now(agent).await;
+                }
+                took
+            }
+>>>>>>> as-it-was
             Ok(None) => Took::New,
             Err(why) => Took::Failed(why.clone()),
         };
@@ -683,6 +841,7 @@ impl Host {
         let (stuck, renew) = match &took {
             Took::NoRights => (format!("Version {want} needs an administrator."), put.command(&want)),
             Took::NoRoom => (format!("There is no room on the disk for version {want}."), String::new()),
+<<<<<<< the-base
             Took::Bad(_) if known.pressed => {
                 let how = if self.renewed(key).open.is_some() { COMES_BACK } else { IS_BACK };
                 (not_here(&want, &put.has, how), String::new())
@@ -691,6 +850,13 @@ impl Host {
                 (format!("Version {want} is there. Nova tries it once its maker can be reached."), String::new())
             }
             Took::Failed(_) if known.pressed => (NOT_COME.into(), String::new()),
+||||||| 993d694b1b
+=======
+            Took::Bad(_) if known.pressed => {
+                (format!("Version {want} did not work here. {} is there again.", put.has), String::new())
+            }
+            Took::Failed(_) if known.pressed => (NOT_COME.into(), String::new()),
+>>>>>>> as-it-was
             _ => Default::default(),
         };
         self.knows(key, |it| {
@@ -765,6 +931,7 @@ impl Host {
         if took == Took::New && !says(program, want).await {
             took = Took::Bad("It does not start in its place.".into());
         }
+<<<<<<< the-base
         if let (Took::New, Some(agent), Some(was)) = (&took, agent, &was) {
             took = match self.weighs(agent, program, was, true).await {
                 Some(Ok(version)) => {
@@ -775,6 +942,26 @@ impl Host {
                 // `keep` decides later, and until then the way back stays.
                 None => return Took::Failed(NOT_JUDGED.into()),
             };
+||||||| 993d694b1b
+        if let (Took::New, Some(agent)) = (&took, agent) {
+            // It says its version. Whether it still speaks as this agent does is another thing.
+            let info = self.asks_itself(agent, crate::By::Update).await;
+            let speaks = info.signed_in.is_some() || before.signed_in.is_none();
+            let offers = !info.models.is_empty() || before.models.is_empty();
+            match info.version.filter(|it| !it.is_empty() && speaks && offers) {
+                Some(version) => self.knows(key, |it| (it.version, it.since) = (version, Some(now()))),
+                None => took = Took::Bad("It does not answer as this agent does.".into()),
+            }
+=======
+        if let (Took::New, Some(agent)) = (&took, agent) {
+            took = match self.proves(agent, &before).await {
+                Ok(version) => {
+                    self.knows(key, |it| (it.version, it.since) = (version, Some(now())));
+                    took
+                }
+                Err(why) => why,
+            };
+>>>>>>> as-it-was
         }
         let stands = match took {
             Took::New | Took::Busy => true,
@@ -792,6 +979,7 @@ impl Host {
         took
     }
 
+<<<<<<< the-base
     /// What it says of itself now. One that breaks whoever reads it has said nothing.
     async fn asks_now(self: &Arc<Self>, agent: &dyn Agent) -> AgentInfo {
         whole(self.asks_itself(agent, crate::By::Update)).await.unwrap_or_default()
@@ -883,6 +1071,73 @@ impl Host {
 
     /// `only`: nothing is taken now.
     async fn wants(&self, put: &Put, bad: Option<&str>, needed: bool, only: bool) -> Result<Option<String>, String> {
+||||||| 993d694b1b
+    async fn wants(&self, put: &Put, bad: Option<&str>, needed: bool) -> Result<Option<String>, String> {
+=======
+    /// What it says of itself now. One that breaks whoever reads it has said nothing.
+    async fn asks_now(self: &Arc<Self>, agent: &dyn Agent) -> AgentInfo {
+        whole(self.asks_itself(agent, crate::By::Update)).await.unwrap_or_default()
+    }
+
+    /// It says its version. Whether it still speaks as this agent does is another thing.
+    async fn proves(self: &Arc<Self>, agent: &dyn Agent, before: &AgentInfo) -> Result<String, Took> {
+        let info = self.asks_now(agent).await;
+        let speaks = info.signed_in.is_some() || before.signed_in.is_none();
+        let offers = !info.models.is_empty() || before.models.is_empty();
+        let version = info.version.filter(|it| !it.is_empty() && speaks && offers);
+        version.ok_or_else(|| Took::Bad("It does not answer as this agent does.".into()))
+    }
+
+    /// The program changes itself, which takes as long as its download. Whoever starts it meanwhile gets the one or the
+    /// other, as with its maker's own updates, and nobody waits.
+    async fn brings_itself(
+        self: &Arc<Self>,
+        (key, program, agent): (&str, &Path, &dyn Agent),
+        put: &Put,
+        want: &str,
+    ) -> Took {
+        let (keep, gate) = (self.keeps(key), self.gate(key));
+        let before = self.asks_now(agent).await;
+        {
+            let _asks = gate.quiet().await;
+            let Ok(_starts) = gate.starts.try_write() else { return Took::Busy };
+            if busy(&put.folder).await {
+                return Took::Busy;
+            }
+            if let Err(why) = put.notes(&keep).await {
+                return Took::Failed(why);
+            }
+            self.knows(key, |known| known.open = Some(put.file.clone()));
+        }
+        let mut took = put.fetches(&name_of(program), want).await;
+        let _alone = (gate.quiet().await, gate.starts.write().await);
+        let Some(_work) = self.core().working() else { return Took::Busy };
+        if took == Took::New {
+            took = match self.proves(agent, &before).await {
+                // It can say that all is well and do nothing.
+                Ok(version) if version == put.has => Took::Failed("It brought nothing.".into()),
+                Ok(version) => {
+                    self.knows(key, |it| (it.version, it.since) = (version, Some(now())));
+                    took
+                }
+                Err(why) => why,
+            };
+        }
+        let stands = match took {
+            Took::New => true,
+            Took::Bad(_) => false,
+            _ => says(program, "").await,
+        };
+        if stands || back(put, &name_of(program), &keep).await {
+            let _ = std::fs::remove_dir_all(keep);
+            self.knows(key, |known| known.open = None);
+        }
+        took
+    }
+
+    /// `only`: nothing is taken now.
+    async fn wants(&self, put: &Put, bad: Option<&str>, needed: bool, only: bool) -> Result<Option<String>, String> {
+>>>>>>> as-it-was
         let Some(source) = put.says() else { return Ok(None) };
         self.newest(source, put.offers(only).await?, &put.has, bad, needed).await
     }

@@ -732,8 +732,15 @@ fn nova_of(store: &mut Store, first: bool) -> nova_store::Result<ThingId> {
             health::let_agents(w, nova_model::Rights::Auto)?;
         }
         // A project that is not there: it is in no list.
+<<<<<<< the-base
         let nova = Thing::new(id, WorkspaceId(id.0), Kind::Thread { pick: None }, "Nova".into(), w.now);
         w.put_thing(Thing { renews: true, asks_may: first, ..nova })
+||||||| 993d694b1b
+        w.put_thing(Thing::new(id, WorkspaceId(id.0), Kind::Thread { pick: None }, "Nova".into(), w.now))
+=======
+        let nova = Thing::new(id, WorkspaceId(id.0), Kind::Thread { pick: None }, "Nova".into(), w.now);
+        w.put_thing(Thing { renews: true, ..nova })
+>>>>>>> as-it-was
     })?;
     Ok(id)
 }
@@ -1982,6 +1989,7 @@ impl Host {
             }
             turn::pick_up(w)?;
             tools::pick_up(w)?;
+            accounts::pick_up(w)?;
             self.swarm.lines_up(w, &busy)?;
             let mut orders = plans::pick_up(w, self)?;
             crate::commands::restart(w, &mut orders)?;

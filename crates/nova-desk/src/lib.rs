@@ -617,9 +617,18 @@ pub struct Desk {
     /// The main agent's talk lies over the window, whatever is in front.
     reached: Option<ThingId>,
     folds: folds::Folds,
+<<<<<<< the-base
     eight: eight::Eight,
     /// Of each session whom of its helpers the person looks at below the list of them.
     looks: HashMap<ThingId, ThingId>,
+||||||| 993d694b1b
+=======
+    eight: eight::Eight,
+    /// Of each session whom of its helpers the person looks at below the list of them.
+    looks: HashMap<ThingId, ThingId>,
+    /// And whose talk the window draws there. A pane can be too low for it, and then nobody has seen it.
+    draws: HashMap<ThingId, ThingId>,
+>>>>>>> as-it-was
     /// When somebody last looked at Nova's talk, and from when to when nobody did before they came back.
     looked: Ms,
     back: Option<(Ms, Ms)>,
@@ -1427,9 +1436,18 @@ impl Desk {
                     self.show(Show::Box(thing));
                     self.chats.iter_mut().filter(|it| it.thing == thing).for_each(Chat::touch_names);
                 }
+<<<<<<< the-base
                 if a.again != b.again {
                     self.show(Show::Box(thing));
                 }
+||||||| 993d694b1b
+=======
+                if (&a.own_accounts, &a.account) != (&b.own_accounts, &b.account) {
+                    // Whether one can go on at a limit hangs on it.
+                    self.stale |= b.limit.is_some();
+                    self.answers_as(thing);
+                }
+>>>>>>> as-it-was
                 if a.nick != b.nick {
                     // It stands on every session of that computer, and where computers are listed.
                     [Show::List, Show::Computers, Show::Control].into_iter().for_each(|it| self.show(it));
@@ -1449,6 +1467,11 @@ impl Desk {
                     self.show(Show::Control);
                 } else if a.rev != b.rev && self.skills.contains_key(&b.id) {
                     self.refresh_skills(b.id);
+                }
+                if a.own_accounts != b.own_accounts {
+                    // A new tab there begins with it.
+                    self.models_came();
+                    [Show::Models, Show::Computers].into_iter().for_each(|it| self.show(it));
                 }
                 if (&a.name, a.closed) != (&b.name, b.closed) {
                     // It stands on every thread in it, and where one chooses.
@@ -1562,6 +1585,7 @@ impl Desk {
         }
     }
 
+<<<<<<< the-base
     /// The program of an agent changed there, or is about to. Its models are those of the new one at once.
     fn heard_renewal(&mut self, h: usize, it: nova_model::Renewal) {
         let mut agents = self.hosts[h].agents.clone();
@@ -1586,6 +1610,32 @@ impl Desk {
         self.show(Show::Control);
     }
 
+||||||| 993d694b1b
+=======
+    /// The program of an agent changed there, or is about to. Its models are those of the new one at once.
+    fn heard_renewal(&mut self, h: usize, it: nova_model::Renewal) {
+        let mut agents = self.hosts[h].agents.clone();
+        let Some(agent) = agents.iter_mut().find(|agent| agent.name == it.agent) else { return };
+        if !it.models.is_empty() {
+            agent.models = it.models;
+        }
+        let other = agent.version.as_ref() != Some(&it.version);
+        agent.version = Some(it.version);
+        (agent.newer, agent.renewing, agent.renewed) = (it.newer, it.renewing, it.renewed);
+        (agent.stuck, agent.renew) = (it.stuck, it.renew);
+        if other {
+            // That check was of the one before.
+            self.hosts[h].health.remove(&nova_model::health::Part::Agent(it.agent));
+        }
+        self.agents_came(h, u64::MAX, agents);
+        self.agents_in(h);
+        self.models_came();
+        self.show(Show::Models);
+        self.show_boxes();
+        self.show(Show::Control);
+    }
+
+>>>>>>> as-it-was
     /// Another agent, or what is left of a plan, can be a way past a limit.
     fn ways_out(&mut self) {
         let any = self.things().any(|it| it.limit.is_some());
@@ -1870,9 +1920,16 @@ impl Desk {
     /// Everything that is in front of the person.
     fn in_sight(&self) -> Vec<View> {
         let mut all = self.places.in_front();
+<<<<<<< the-base
         let more: Vec<_> =
             self.reached.map(View::Thing).into_iter().chain(self.helpers_in_front().map(View::Thing)).collect();
         all.extend(more.into_iter().filter(|it| !self.places.in_front().contains(it)));
+||||||| 993d694b1b
+        all.extend(self.reached.map(View::Thing).filter(|it| !all.contains(it)));
+=======
+        let more: Vec<_> = self.reached.map(View::Thing).into_iter().chain(self.helpers_drawn()).collect();
+        all.extend(more.into_iter().filter(|it| !self.places.in_front().contains(it)));
+>>>>>>> as-it-was
         all
     }
 
@@ -3335,6 +3392,9 @@ impl Desk {
     /// The same with anything that can stand there.
     pub fn view_beside(&mut self, from: ThingId, view: View) {
         self.stale = true;
+        if view == View::Helpers(from) && self.places.tab_of(view).is_none() {
+            self.begins_to_look(from);
+        }
         if self.apart.is_none() && self.places.tab_of(view).is_none() {
             self.stand_beside(from, view, true);
         }
@@ -3895,7 +3955,20 @@ impl Desk {
     fn look_at(&mut self) {
         let mut near: Vec<ThingId> = self.in_sight().into_iter().filter_map(View::thing).collect();
         let front = near.len();
+<<<<<<< the-base
         near.extend(self.list.asks().filter(|t| !near.contains(t)).collect::<Vec<_>>());
+||||||| 993d694b1b
+        near.extend(self.list.asks().chain(self.peeked).filter(|t| !near.contains(t)).collect::<Vec<_>>());
+=======
+        near.extend(
+            self.list
+                .asks()
+                .chain(self.peeked)
+                .chain(self.helpers_looked_at())
+                .filter(|t| !near.contains(t))
+                .collect::<Vec<_>>(),
+        );
+>>>>>>> as-it-was
         // Removing each question from the front and appending it moves the whole list once per question.
         let mut order: HashMap<_, _> = near.iter().enumerate().map(|(i, &id)| (id, (i, None))).collect();
         for at in 0..self.chats.len() {
@@ -3961,6 +4034,7 @@ impl Desk {
         }
     }
 
+<<<<<<< the-base
     /// When a talk that nobody looks at lets go of its beginning. Not while its computer is away: nobody could bring it again.
     fn lets_go_of(&self, chat: &Chat) -> Option<Ms> {
         let there = self.host_of(chat.thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here);
@@ -3972,6 +4046,20 @@ impl Desk {
         self.chats.iter().filter_map(|it| self.lets_go_of(it)).min()
     }
 
+||||||| 993d694b1b
+=======
+    /// When a talk that nobody looks at lets go of its beginning. Not while its computer is away: nobody could bring it again.
+    fn lets_go_of(&self, chat: &Chat) -> Option<Ms> {
+        let there = self.host_of(chat.thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here);
+        chat.left.filter(|_| there && !chat.open && chat.is_long(PAGE as usize))?.checked_add(LEFT)
+    }
+
+    /// When the first of them does.
+    pub(crate) fn lets_go_next(&self) -> Option<Ms> {
+        self.chats.iter().filter_map(|it| self.lets_go_of(it)).min()
+    }
+
+>>>>>>> as-it-was
     /// After a break the link asks again by itself, and has the answer when the list is there. What the person did in it
     /// is heard in there before it is said to be done: closed by then, a question they answered would be asked again.
     fn may_close(&self, chat: &Chat) -> bool {

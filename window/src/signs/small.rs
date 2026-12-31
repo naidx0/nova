@@ -37,9 +37,16 @@ impl Painted for Dots {
         if lent::is(cx, &mut self.ink) {
             return;
         }
+<<<<<<< the-base
         let held = under::holds(cx);
         let breath = if still { breathes(cx, held) } else { 1.0 };
         for ([x, y], half, light) in dots(if still { STILL } else { held.unwrap_or(cx.now) / 1000.0 }, SIZE) {
+||||||| 993d694b1b
+        for ([x, y], half, light) in dots(if still { STILL } else { cx.now / 1000.0 }, SIZE) {
+=======
+        let held = under::holds(cx);
+        for ([x, y], half, light) in dots(if still { STILL } else { held.unwrap_or(cx.now) / 1000.0 }, SIZE) {
+>>>>>>> as-it-was
             let [x, y] = [rect.x + (x - half) as f32, rect.y + (y - half) as f32];
             let wide = 2.0 * half as f32;
             cx.scene.fill(

@@ -16,6 +16,14 @@ use crate::press::{opens, press};
 use crate::start::Icon;
 use crate::{clock, signs};
 
+<<<<<<< the-base
+||||||| 993d694b1b
+const NOW: &str = "Right now";
+/// More than so many are looked through with words.
+const FINDS: usize = 8;
+=======
+const NOW: &str = "Right now";
+>>>>>>> as-it-was
 /// What one asks an agent that has said nothing for long.
 const HOW_FAR: &str = "How far are you, and what are you waiting for? Say it in one sentence, then go on.";
 

@@ -350,7 +350,12 @@ impl Host {
                 "A program of that name is there, but it does not answer as this agent does.".into()
             }
             Is::Wrong => "Its program answers, but does not say whether somebody is signed in.".into(),
+<<<<<<< the-base
             _ if info.signed_in == Some(true) && agent.help().no_model => nova_model::works_with(&info.models),
+||||||| 993d694b1b
+            Is::Old => format!("It works. Nova was tried with {}, and an older one may lack something.", info.tried),
+=======
+>>>>>>> as-it-was
             _ if info.signed_in == Some(true) => "Its program answers, and says that you are signed in.".into(),
             _ => "Its program answers.".into(),
         };
@@ -549,8 +554,14 @@ impl Host {
 
     async fn ask_plan(self: Arc<Self>, key: String) {
         let Some(agent) = self.agent_of(&key) else { return };
+<<<<<<< the-base
         let programs = self.core().programs;
         if let Some(mut said) = self.asking(&*agent, agent.plan()).await {
+||||||| 993d694b1b
+        if let Some(mut said) = agent.plan().await {
+=======
+        if let Some(mut said) = self.asking(&*agent, agent.plan()).await {
+>>>>>>> as-it-was
             for it in &mut said.others {
                 it.whose = self.whose(it).await;
             }
@@ -570,7 +581,13 @@ impl Host {
         let mut another = None;
         for key in self.sign_ins().into_iter().filter(|key| of_account(key).0 == name) {
             let Some(agent) = self.agent_of(&key) else { continue };
+<<<<<<< the-base
             match self.asking(&*agent, agent.who(nova_agents::Key::passing())).await.and_then(|it| it.same(who)) {
+||||||| 993d694b1b
+            match agent.who().await.and_then(|it| it.same(who)) {
+=======
+            match self.asking(&*agent, agent.who()).await.and_then(|it| it.same(who)) {
+>>>>>>> as-it-was
                 Some(true) => return Whose::Same(key),
                 Some(false) => another = another.or(Some(true)),
                 None => another = Some(false),
@@ -581,6 +598,7 @@ impl Host {
 
     /// A turn of this one ended, so it has used some of its plan. One that tells it in its talk is not asked.
     pub(crate) fn plan_after(self: &Arc<Self>, key: &str) {
+<<<<<<< the-base
         if self.agent_of(key).is_some_and(|it| it.plan_after())
             && let Some(wait) = self.next_ask(key, true)
         {
@@ -589,7 +607,35 @@ impl Host {
                 tokio::time::sleep(wait).await;
                 host.ask_plan(key).await;
             });
+||||||| 993d694b1b
+        if self.agent_of(key).is_some_and(|it| it.plan_after())
+            && let Some(wait) = self.next_ask(key)
+        {
+            let (host, key) = (self.clone(), key.to_owned());
+            self.spawn(async move {
+                tokio::time::sleep(wait).await;
+                host.ask_plan(key).await;
+            });
+=======
+        if self.agent_of(key).is_some_and(|it| it.plan_after()) {
+            self.ask_plan_soon(key);
+>>>>>>> as-it-was
         }
+    }
+
+    /// A session came to its limit with this one. Its card says what is left of the others of that agent.
+    pub(crate) fn plans_beside(self: &Arc<Self>, key: &str) {
+        let others = self.sign_ins().into_iter().filter(|it| it != key && of_account(it).0 == of_account(key).0);
+        others.for_each(|it| self.ask_plan_soon(&it));
+    }
+
+    fn ask_plan_soon(self: &Arc<Self>, key: &str) {
+        let Some(wait) = self.next_ask(key) else { return };
+        let (host, key) = (self.clone(), key.to_owned());
+        self.spawn(async move {
+            tokio::time::sleep(wait).await;
+            host.ask_plan(key).await;
+        });
     }
 }
 

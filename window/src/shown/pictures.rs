@@ -19,11 +19,24 @@ pub const ROW: &str = "pictures";
 
 /// So many points a picture is read for, and the most that one of two and one in a row has.
 const LARGE: [f32; 2] = [760.0, 520.0];
+<<<<<<< the-base
 const OF_TWO: [f32; 2] = [800.0, 520.0];
 const IN_A_ROW: [f32; 2] = [360.0, 150.0];
 /// So many are kept, and so many bytes of them: two that lie on each other.
+||||||| 993d694b1b
+/// So many are kept.
+=======
+const OF_TWO: [f32; 2] = [800.0, 520.0];
+const IN_A_ROW: [f32; 2] = [360.0, 150.0];
+/// So many are kept, and so many bytes of them.
+>>>>>>> as-it-was
 const KEPT: usize = 32;
+<<<<<<< the-base
 const WEIGH: usize = 16 << 20;
+||||||| 993d694b1b
+=======
+const WEIGH: usize = 24 << 20;
+>>>>>>> as-it-was
 
 /// `shots/before.png | Before`.
 #[derive(Debug, PartialEq)]

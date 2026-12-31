@@ -149,7 +149,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         // Nobody sends the message for which this one gets ready.
         LinkSoon => {
             let pick = fine();
-            return send(Up::Soon(Some(Soon { thing: ThingId::new(), workspace: work.project, pick })), None);
+            return send(
+                Up::Soon(Some(Soon { thing: ThingId::new(), workspace: work.project, pick, account: None })),
+                None,
+            );
         }
         LinkYours => return send(Up::Yours(vec![Yours { page: work.page, by: work.thread, turn: None }]), None),
         LinkPaged => {
@@ -395,6 +398,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         RightsHere => {
             return send(act(Act::RightsHere { thing: work.thread, rights: Some(nova_model::Rights::All) }), None);
         }
+        AccountHere => {
+            let it = Act::AccountHere { thing: work.thread, agent: "pretend".into(), account: String::new() };
+            return send(act(it), None);
+        }
         DropLasting => {
             let (agent, tool) = ("pretend".into(), nova_model::Tool::Other("Chrome".into()));
             let it = nova_model::Lasting { agent, tool, target: String::new() };
@@ -448,9 +455,14 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     alone: false,
                     copy: false,
                     part: None,
+<<<<<<< the-base
                     follows: None,
                     computer: None,
                     bring: false,
+||||||| 993d694b1b
+=======
+                    account: None,
+>>>>>>> as-it-was
                 }),
                 ended,
             );

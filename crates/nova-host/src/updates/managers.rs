@@ -2,7 +2,13 @@
 //! own maker. npm makes the new one beside the one that is there. The others change it themselves, so there Nova only says
 //! when, and keeps the one before for as long as nobody knows whether the new one works.
 
+<<<<<<< the-base
 use super::{answers, before};
+||||||| 993d694b1b
+use super::answers;
+=======
+use super::{answers, makers};
+>>>>>>> as-it-was
 use nova_agents::{
     makers,
     process::{self, Program},
@@ -64,6 +70,7 @@ pub struct Put {
 }
 
 impl Put {
+<<<<<<< the-base
     /// The program that Nova starts under this name. `key`: whose it is.
     pub fn here(key: &str, name: &Path) -> Option<Self> {
         Self::of(&process::find(name)?.file()?).or_else(|| Self::by_its_maker(key, process::way(name)?))
@@ -93,6 +100,38 @@ impl Put {
         done.map_err(|e| e.to_string())
     }
 
+||||||| 993d694b1b
+=======
+    /// The program that Nova starts under this name. `key`: whose it is.
+    pub fn here(key: &str, name: &Path) -> Option<Self> {
+        Self::of(&process::find(name)?.file()?).or_else(|| Self::by_its_maker(key, process::way(name)?))
+    }
+
+    /// One whose change did not come to its end. Nothing may lead to it any more. `keep`: what `notes` was told.
+    pub fn again(key: &str, file: &Path, keep: &Path) -> Option<Self> {
+        let theirs =
+            || Self { file: file.into(), folder: file.into(), name: key.into(), has: String::new(), by: By::Maker };
+        Self::of(file).or_else(|| makers::has_kept(keep).then(theirs))
+    }
+
+    fn by_its_maker(key: &str, way: PathBuf) -> Option<Self> {
+        let folder = files::real(&way).ok().filter(|it| makers::put_it(key, it))?;
+        Some(Self { file: way, folder, name: key.into(), has: String::new(), by: By::Maker })
+    }
+
+    /// It becomes the new one while it is fetched, and nobody can say when.
+    pub fn at_once(&self) -> bool {
+        matches!(self.by, By::Maker)
+    }
+
+    /// Before `fetches` of such a one.
+    pub async fn notes(&self, keep: &Path) -> Result<(), String> {
+        let (way, file, keep) = (self.file.clone(), self.folder.clone(), keep.to_owned());
+        let done = spawn_blocking(move || makers::keeps(&way, &file, &keep)).await.map_err(|e| e.to_string())?;
+        done.map_err(|e| e.to_string())
+    }
+
+>>>>>>> as-it-was
     pub fn of(file: &Path) -> Option<Self> {
         let file = shim(file).unwrap_or_else(|| file.into());
         let parts: Vec<&str> = file.iter().map(|it| it.to_str()).collect::<Option<_>>()?;
@@ -229,11 +268,20 @@ impl Put {
                 does("ln", &["-sf", &self.file.to_string_lossy(), &to.to_string_lossy()]).await
             }
             By::Scoop => does("scoop", &["reset", &format!("{}@{}", self.name, self.has)]).await,
+<<<<<<< the-base
             By::Maker => {
                 let keep = keep.to_owned();
                 let done = spawn_blocking(move || before::back(&keep)).await.map_err(|e| e.to_string())?;
                 done.map_err(|e| e.to_string())
             }
+||||||| 993d694b1b
+=======
+            By::Maker => {
+                let keep = keep.to_owned();
+                let done = spawn_blocking(move || makers::back(&keep)).await.map_err(|e| e.to_string())?;
+                done.map_err(|e| e.to_string())
+            }
+>>>>>>> as-it-was
         }
     }
 

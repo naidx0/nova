@@ -1,9 +1,16 @@
-//! Several sign-ins at one agent, as the window has them: seen only when there are several, changed by a press and by nothing else.
+//! Several sign-ins at one agent, as the window has them: seen only when there are several, changed by a press and by nothing
+//! else, and each session with its own.
 #![allow(clippy::unwrap_used)]
 
 use crate::world;
 
+<<<<<<< the-base
 use nova_desk::{Fact as Says, Out};
+||||||| 993d694b1b
+use nova_desk::Fact as Says;
+=======
+use nova_desk::{Card, Fact as Says, InList, Left, Need, Show, Strip, View, through::Through};
+>>>>>>> as-it-was
 use nova_model::{
     health::{Span, Used},
     *,
@@ -39,6 +46,7 @@ fn info(all: Vec<Account>, uses: &str) -> AgentInfo {
         accounts: (!all.is_empty()).then(|| Accounts {
             all,
             uses: uses.into(),
+            each: true,
             next: account("9", "Account 9", false),
         }),
         ..AgentInfo::default()
@@ -65,6 +73,67 @@ impl World {
 
     fn rows(&self) -> Vec<(String, bool, String)> {
         self.app.desk.account_rows(0, "claude").into_iter().map(|it| (it.is.name, it.uses, it.about)).collect()
+    }
+
+    /// A session of this agent, the last account that it ran with, and whether it stands at the limit of that.
+    fn session(&mut self, name: &str, account: &str, limit: bool) -> ThingId {
+        let space = self.all[0].spaces().first().copied().unwrap_or_else(|| self.all[0].space("shop"));
+        let id = self.all[0].thread(space, name);
+        self.all[0].change(id, |it| {
+            let pick = Some(Pick { agent: "claude".into(), model: None, effort: None });
+            it.kind = Kind::Thread { pick: pick.clone() };
+            it.account = Some(account.into());
+            if limit {
+                (it.mark, it.limit, it.at_it) = (Mark::Stopped, Some(AtLimit { until: None }), pick);
+            }
+        });
+        self.rest();
+        id
+    }
+
+    /// What the person asked a computer to do since the last time.
+    fn asked(&mut self) -> Vec<Act> {
+        self.app.act(&mut self.all);
+        let all = std::mem::take(&mut self.app.ups).into_iter();
+        all.filter_map(|up| if let Up::Do(it) = up { Some(it.act) } else { None }).collect()
+    }
+
+    /// The card at which all of these stand, with this way out.
+    fn stand(&mut self, all: &[ThingId], way: Way) -> Need {
+        let id = DecisionId(self.all[0].id());
+        let mut it = Decision::new(id, "trouble", "They stand still", "", self.all[0].now);
+        it.from = format!("{} sessions", all.len());
+        it.about = Some((all[0], None));
+        it.also = all[1..].to_vec();
+        it.holds = true;
+        it.choices = vec![way, Way::new("Leave it", Does::Back)];
+        self.all[0].write(vec![Row::Decision(it)], vec![]);
+        self.rest();
+        Need::Decision(id)
+    }
+
+    fn card(&self, need: Need) -> Card {
+        self.app.desk.card(need, None).unwrap()
+    }
+
+    /// The person chose this one in this project, in whatever window.
+    fn remembers(&mut self, project: WorkspaceId, account: &str) {
+        let Row::Workspace(it) = self.all[0].file.rows[&project.0].1.clone() else { panic!("no project") };
+        let own_accounts = [("claude".to_owned(), account.to_owned())].into();
+        self.all[0].write(vec![Row::Workspace(Workspace { own_accounts, ..it })], vec![]);
+        self.rest();
+    }
+
+    /// Whether the numbers at the foot and the list of models were drawn anew since the last time.
+    fn draws(&mut self) -> bool {
+        let all = std::mem::take(&mut self.app.shows);
+        [Show::Models, Show::Computers].iter().all(|it| all.contains(it))
+    }
+
+    /// The ones that are ticked in the list of a session.
+    fn ticked(&self, thing: ThingId) -> Vec<String> {
+        let all = self.app.desk.accounts_here(thing, "claude").into_iter();
+        all.filter(|it| it.uses).map(|it| it.is.name).collect()
     }
 
     /// The names that stand at the foot, with what they say.
@@ -168,6 +237,7 @@ fn a_name_shows_at_once_and_one_that_is_removed_is_gone() {
     w.app.desk.do_account(0, DoAccount::Remove { agent: agent(), account: "2".into() });
     assert_eq!(w.rows().into_iter().map(|it| it.0).collect::<Vec<_>>(), ["Mine", "Account 9"]);
 }
+<<<<<<< the-base
 
 /// Of the third reader. The other sign-in is in use from the press on, and the list is still that of the one before.
 #[test]
@@ -323,3 +393,291 @@ fn what_a_check_heard_in_a_talk_comes_into_the_list_before_the_next_check() {
     d.check(0, part());
     assert_eq!(gets(d).len(), 1);
 }
+||||||| 993d694b1b
+=======
+
+fn here(thing: ThingId, id: &str) -> Act {
+    Act::AccountHere { thing, agent: "claude".into(), account: id.into() }
+}
+
+/// Both at work beside each other. The numbers at the foot are those of the session in front.
+#[test]
+fn one_session_gets_another_account_and_the_others_keep_theirs() {
+    let mut w = World::new(info(vec![account("", "Home", true), account("2", "Work", true)], ""));
+    let now = w.app.desk.now();
+    w.app.desk.hear(&road(0), Down::Plans(vec![used("claude", 91, now), used("claude@2", 4, now)]));
+    let (one, other) = (w.session("Pay", "claude", false), w.session("Tax", "claude", false));
+    w.asked();
+    w.app.desk.choose_account(one, "claude", "2");
+    // At once, before its computer said anything.
+    assert_eq!((w.ticked(one), w.ticked(other)), (vec!["Work".to_owned()], vec!["Home".to_owned()]));
+    assert_eq!(w.asked(), [here(one, "2")]);
+    w.rest();
+    assert_eq!((w.ticked(one), w.ticked(other)), (vec!["Work".to_owned()], vec!["Home".to_owned()]));
+    assert_eq!(w.app.desk.account_in_use(0, "claude"), Some("Home"), "nobody changed the one in use");
+    for (thing, name, foot) in [(one, "Work", "4%"), (other, "Home", "91%")] {
+        w.app.desk.go(View::Thing(thing));
+        w.rest();
+        assert_eq!(w.foot(), [format!("Claude Code, {foot} of 5 hours used")]);
+        w.app.desk.choose_model(thing);
+        let list = w.app.desk.choosing().unwrap();
+        let heads =
+            list.rows().into_iter().filter_map(|it| if let InList::Head(at) = it { Some(list.head(at)) } else { None });
+        assert_eq!(heads.collect::<Vec<_>>(), [format!("Claude Code, {name}")], "it says whose models these are");
+        assert_eq!(list.providers[0].whose, name);
+    }
+    // Another one in use is for those that none was chosen for.
+    w.app.desk.do_account(0, DoAccount::Use { agent: "claude".into(), account: "2".into() });
+    w.app.desk.choose_account(one, "claude", "");
+    assert_eq!((w.ticked(one), w.ticked(other)), (vec!["Home".to_owned()], vec!["Work".to_owned()]));
+}
+
+/// Chosen in another window, for a session or for what begins in its project. Here the numbers at the foot change with it.
+#[test]
+fn what_was_chosen_in_another_window_shows_here_at_once() {
+    let mut w = World::new(info(vec![account("", "Home", true), account("2", "Work", true)], ""));
+    let thing = w.session("Pay", "claude", false);
+    let project = w.app.desk.thing(thing).unwrap().workspace;
+    w.draws();
+    w.rest();
+    assert!(!w.draws(), "nobody chose anything");
+    w.all[0].change(thing, |it| it.own_accounts = [("claude".to_owned(), "2".to_owned())].into());
+    w.rest();
+    assert_eq!((w.ticked(thing), w.draws()), (vec!["Work".to_owned()], true));
+    w.remembers(project, "2");
+    assert!(w.draws(), "a new tab begins with it");
+}
+
+/// Nobody is signed in to the one in use. That is nothing to a session with another one.
+#[test]
+fn a_model_can_answer_when_somebody_is_signed_in_to_the_account_of_its_session() {
+    let mut w = World::new(info(vec![account("", "Home", false), account("2", "Work", true)], ""));
+    w.all[0].agents[0].signed_in = Some(false);
+    w.app.desk.look_again();
+    w.rest();
+    let (one, other) = (w.session("Pay", "claude", false), w.session("Tax", "claude", false));
+    w.app.desk.choose_account(one, "claude", "2");
+    for (thing, can) in [(one, true), (other, false)] {
+        w.app.desk.choose_model(thing);
+        assert_eq!(w.app.desk.choosing().unwrap().all[0].signed_in, can);
+    }
+    w.app.desk.choose_account(other, "claude", "2");
+    let list = w.app.desk.choosing().unwrap();
+    assert_eq!((list.all[0].signed_in, &*list.providers[0].whose), (true, "Work"), "the open list follows");
+}
+
+/// A new tab says before the first word which account it will have, and the first word goes to that one.
+#[test]
+fn a_new_tab_has_the_account_of_its_project_or_the_one_that_is_chosen_in_it() {
+    let mut w = World::new(info(vec![account("", "Home", true), account("2", "Work", true)], ""));
+    let space = w.all[0].space("shop");
+    w.rest();
+    w.remembers(space, "2");
+    let soon = |w: &World| {
+        let said = |up: &Up| if let Up::Soon(Some(soon)) = up { soon.account.clone() } else { None };
+        w.app.ups.iter().rev().find_map(said)
+    };
+    let new = w.app.desk.new_tab(Strip::Agent);
+    assert_eq!(w.ticked(new), ["Work"]);
+    w.app.desk.typed(new, "Look");
+    w.app.desk.send(new, None);
+    assert_eq!(w.ticked(new), ["Work"], "also while its computer has not said it yet");
+    assert!(w.asked().iter().all(|it| !matches!(it, Act::AccountHere { .. })), "its project says it");
+    w.rest();
+    assert_eq!(w.ticked(new), ["Work"]);
+
+    let new = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.typed(new, "Look");
+    w.app.act(&mut w.all);
+    w.draws();
+    w.app.desk.choose_account(new, "claude", "");
+    w.app.act(&mut w.all);
+    assert_eq!((w.ticked(new), soon(&w), w.draws()), (vec!["Home".to_owned()], Some(String::new()), true));
+    w.app.desk.send(new, None);
+    assert_eq!(w.ticked(new), ["Home"]);
+    let first = w.asked();
+    assert!(first.contains(&here(new, "")), "{first:?}");
+    // An older engine says no to that, and the words are not for another account.
+    assert!(!first.iter().any(|it| matches!(it, Act::Say { .. })), "it waits for the answer: {first:?}");
+    w.rest();
+    assert!(w.asked().iter().any(|it| matches!(it, Act::Say { .. })));
+    assert_eq!(w.ticked(new), ["Home"]);
+}
+
+/// In the Inbox the press is for all that stand there, as every other one of that card. Who stands elsewhere stays there.
+#[test]
+fn the_card_of_a_limit_names_the_other_accounts_with_what_is_left_of_each() {
+    let all = ["Home", "Work", "Old", "Studio"].iter().zip(["", "2", "3", "4"]);
+    let all = all.map(|(name, id)| account(id, name, *name != "Old")).collect();
+    let mut w = World::new(info(all, ""));
+    let now = w.app.desk.now();
+    let plans = vec![used("claude", 100, now), used("claude@2", 18, now), used("claude@4", 100, now)];
+    w.app.desk.hear(&road(0), Down::Plans(plans));
+    let [one, other, away] = ["Pay", "Tax", "Map"].map(|name| w.session(name, "claude", true));
+    let need = w.stand(&[one, other], Way::new("Try again", Does::Back));
+    let words: Vec<_> = w.card(need).answers.into_iter().map(|it| it.words).collect();
+    assert_eq!(words, ["Try again", "Work, 82% left", "Studio, new in 2 h 00"], "nobody is signed in to the third");
+    w.asked();
+    let does = w.card(need).answers[1].does.clone();
+    Through::default().press(&mut w.app.desk, &does);
+    w.rest();
+    assert_eq!([one, other, away].map(|it| w.ticked(it)), [["Work"], ["Work"], ["Home"]]);
+    let asked = w.asked();
+    assert_eq!(asked.len(), 4, "{asked:?}");
+    for thing in [one, other] {
+        let place = |is: &dyn Fn(&Act) -> bool| asked.iter().position(is).unwrap();
+        let goes = place(&|it| matches!(it, Act::Switch { thing: of, .. } if *of == thing));
+        assert!(place(&|it| *it == here(thing, "2")) < goes, "its account first: {asked:?}");
+    }
+}
+
+/// Another account that has something left is a way out, so the session is over those that only work.
+#[test]
+fn a_limit_is_on_top_when_another_account_has_something_left() {
+    let mut w = World::new(info(vec![account("", "Home", true), account("2", "Work", true)], ""));
+    let full = w.session("Pay", "claude", true);
+    let works = w.session("Tax", "claude", false);
+    w.all[0].change(works, |it| it.mark = Mark::Working { work: Work::Run });
+    w.stand(&[full], Way::new("Try again", Does::Back));
+    for (percent, first) in [(100, works), (18, full)] {
+        let now = w.app.desk.now();
+        w.app.desk.hear(&road(0), Down::Plans(vec![used("claude", 100, now), used("claude@2", percent, now)]));
+        w.app.act(&mut w.all);
+        let rows = w.app.desk.left();
+        let place = |id| rows.iter().position(|it| matches!(it, Left::One(at) | Left::In(at) if *at == id)).unwrap();
+        assert_eq!(if place(full) < place(works) { full } else { works }, first, "{percent}: {rows:?}");
+    }
+}
+
+/// The limit names the others with what is left of each. Nothing goes on by itself, and one press takes only this session.
+#[test]
+fn at_a_limit_one_press_goes_on_with_another_account_in_this_session_alone() {
+    let all = || vec![account("", "Home", true), account("2", "Work", true), account("3", "Old", false)];
+    let pick = || Pick { agent: "claude".into(), model: None, effort: None };
+    for each in [true, false] {
+        let mut info = info(all(), "");
+        info.accounts.as_mut().unwrap().each = each;
+        let mut w = World::new(info);
+        let now = w.app.desk.now();
+        w.app.desk.hear(&road(0), Down::Plans(vec![used("claude", 100, now), used("claude@2", 18, now)]));
+        let (one, other) = (w.session("Pay", "claude", true), w.session("Tax", "claude", true));
+        let left = |w: &World, thing| {
+            let all = w.app.desk.others_at(thing).into_iter();
+            all.map(|it| format!("{}, {}", it.is.name, it.left.unwrap_or_default())).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            (left(&w, one), left(&w, other)),
+            (vec!["Work, 82% left".to_owned()], vec!["Work, 82% left".to_owned()])
+        );
+        assert_eq!(w.asked(), [], "nobody pressed");
+        w.app.desk.goes_on_as(one, "2");
+        w.rest();
+        let first = if each {
+            here(one, "2")
+        } else {
+            Act::Account(DoAccount::Use { agent: "claude".into(), account: "2".into() })
+        };
+        assert_eq!(w.asked(), [first, Act::Switch { thing: one, pick: pick() }]);
+        // One from before has one account for all of them.
+        assert_eq!(
+            (w.ticked(one), w.ticked(other)),
+            (vec!["Work".to_owned()], vec![if each { "Home" } else { "Work" }.to_owned()])
+        );
+        assert_eq!(left(&w, other), if each { vec!["Work, 82% left"] } else { vec!["Home, new in 2 h 00"] });
+    }
+}
+
+/// While one works the box says which account comes next, and one can keep the one at work: for this session alone.
+#[test]
+fn the_account_at_work_can_be_kept_in_this_session() {
+    let mut w = World::new(info(vec![account("", "Home", true), account("2", "Work", true)], ""));
+    let thing = w.session("Pay", "claude", false);
+    w.all[0].change(thing, |it| {
+        it.at_it = Some(Pick { agent: "claude".into(), model: None, effort: None });
+        it.mark = Mark::Working { work: Work::Think };
+    });
+    w.rest();
+    let accounts = |w: &World| w.app.desk.swap(thing).and_then(|it| it.accounts);
+    assert_eq!(accounts(&w), None);
+    w.app.desk.do_account(0, DoAccount::Use { agent: "claude".into(), account: "2".into() });
+    assert_eq!(accounts(&w), Some(("Home".into(), "Work".into())));
+    w.asked();
+    w.app.desk.stay(thing);
+    assert_eq!((accounts(&w), w.asked()), (None, vec![here(thing, "")]));
+    assert_eq!(
+        w.app.desk.account_in_use(0, "claude"),
+        Some("Work"),
+        "the others have the one that was chosen for them"
+    );
+    w.app.desk.choose_account(thing, "claude", "2");
+    let swap = w.app.desk.swap(thing).unwrap();
+    assert_eq!((swap.now.name, swap.next.name), ("Claude Code, Home".into(), "Claude Code, Work".into()));
+}
+
+/// Whose account a helper has only its computer decides. The window says the same before it runs.
+#[test]
+fn a_helper_shows_the_account_that_it_will_have() {
+    let all = vec![account("", "Home", true), account("2", "Work", true), account("3", "Studio", true)];
+    let mut w = World::new(info(all, ""));
+    let (thing, helper) = (w.session("Pay", "claude@2", false), w.session("Look", "claude@2", false));
+    w.all[0].change(helper, |it| it.from = Some(thing));
+    w.rest();
+    assert_eq!(w.ticked(helper), ["Work"], "what its session had last");
+    w.app.desk.choose_account(thing, "claude", "3");
+    assert_eq!(w.ticked(helper), ["Studio"], "what was chosen for its session");
+    w.all[0].change(thing, |it| {
+        it.at_it = Some(Pick { agent: "claude".into(), model: None, effort: None });
+        it.mark = Mark::Working { work: Work::Help };
+    });
+    w.rest();
+    assert_eq!(w.ticked(helper), ["Work"], "that of the turn at work");
+    w.app.desk.choose_account(helper, "claude", "");
+    assert_eq!((w.ticked(helper), w.ticked(thing)), (vec!["Home".to_owned()], vec!["Studio".to_owned()]));
+}
+
+/// Its session asks, and nothing takes its place. The card has the others by their names, and one press is enough.
+#[test]
+fn a_session_whose_account_was_removed_has_the_others_on_its_card() {
+    let mut w = World::new(info(vec![account("", "Home", true), account("2", "Work", true)], ""));
+    let thing = w.session("Pay", "claude@2", false);
+    w.app.desk.choose_account(thing, "claude", "2");
+    w.rest();
+    w.all[0].agents = vec![info(vec![account("", "Home", true), account("3", "Old", false)], "")];
+    w.app.desk.look_again();
+    let need = w.stand(&[thing], Way::new("Choose another account", Does::Model));
+    w.app.desk.choose_model(thing);
+    assert_eq!((w.ticked(thing), &*w.app.desk.choosing().unwrap().providers[0].whose), (vec![], ""));
+    assert_eq!(w.app.desk.account_for(thing, "claude"), "2");
+    let answers = w.card(need).answers;
+    assert_eq!(
+        answers.iter().map(|it| &*it.words).collect::<Vec<_>>(),
+        ["Home"],
+        "nobody is signed in to the other one"
+    );
+    w.asked();
+    Through::default().press(&mut w.app.desk, &answers[0].does);
+    w.rest();
+    // Once it has one its computer goes on by itself.
+    assert_eq!((w.asked(), w.ticked(thing)), (vec![here(thing, "")], vec!["Home".to_owned()]));
+}
+
+/// One that has no plan of its own works with keys. It says whose they are, and not that somebody is signed in.
+#[test]
+fn an_agent_that_goes_to_several_makers_names_them() {
+    use nova_desk::connected::{Connected, Row as Of};
+    let few = [
+        ("OpenAI", "OpenAI"),
+        ("OpenAI xAI", "OpenAI and xAI"),
+        ("OpenAI xAI Groq", "OpenAI, xAI and Groq"),
+        ("OpenAI xAI Groq Ollama", "OpenAI, xAI and 2 more"),
+    ];
+    for (makers, says) in few {
+        let makers = makers.split(' ').map(Into::into).collect();
+        let mut w = World::new(AgentInfo { name: "omp".into(), label: "OMP".into(), makers, ..info(vec![], "") });
+        w.app = App::here(1, 1);
+        w.rest();
+        let it = Connected::default().stands(&w.app.desk, Of::Agent(0));
+        assert_eq!((&*it.about, it.bad, it.idle), (says, false, false));
+    }
+}
+>>>>>>> as-it-was

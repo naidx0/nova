@@ -390,6 +390,7 @@ pub(crate) struct Chat {
     items: VecDeque<Item>,
     /// Items below a place that is not loaded, kept up to date until the person gets there.
     below: BTreeMap<u64, Item>,
+<<<<<<< the-base
     /// The person reads further up, and not at the end.
     reads: bool,
     /// The newest items while there is a hole between them and those that the person reads. They come in as it is filled.
@@ -400,6 +401,13 @@ pub(crate) struct Chat {
     wrote: BTreeMap<u64, Vec<File>>,
     /// It let go of its very first turn, too, so with those it is all that the talk wrote.
     whole: bool,
+||||||| 993d694b1b
+=======
+    /// What each turn wrote, by the place of its end, of those that it let go of.
+    wrote: BTreeMap<u64, Vec<File>>,
+    /// It let go of its very first turn, too, so with those it is all that the talk wrote.
+    whole: bool,
+>>>>>>> as-it-was
     slots: Vec<Slot>,
     /// Messages that came while it worked: behind which end each stands, and its place. `u64::MAX`: behind everything.
     late: Vec<(u64, u64)>,
@@ -716,6 +724,69 @@ impl Chat {
         self.made.retain(|id, _| !gone.contains(&id.item));
         self.kept.lets_go(&gone);
         self.wrong.retain(|id| !gone.contains(id));
+        self.sure = 0;
+        self.refresh(0, u64::MAX, &[], &[]);
+        self.slots.shrink_to_fit();
+        self.made.shrink_to_fit();
+    }
+
+    /// What it let go of was not all that lies before its first item.
+    fn forgets(&mut self) {
+        self.wrote.clear();
+        self.whole = false;
+    }
+
+    /// It holds more than so many items.
+    pub fn is_long(&self, keeps: usize) -> bool {
+        self.items.len() > keeps
+    }
+
+    /// Nobody has looked at it for a while, so what is far above its end goes, and only the last `keeps` items stay. Who comes
+    /// back reads it from its end, and the rest comes when they go up to it, as in any talk.
+    ///
+    /// It goes up to the end of a turn, for what is said of a turn is counted from all of it. And nothing goes from where on
+    /// something waits or goes on, also a helper that `works` or a message that has begun no work yet, or that the list and the
+    /// box still speak of: the last wish of the person, the last answer, list and plan, and how full the memory was.
+    pub fn lets_go(&mut self, keeps: usize, works: impl Fn(ThingId) -> bool) {
+        let sure = self.sure.saturating_sub(self.from()) as usize;
+        let most = self.items.len().saturating_sub(keeps).min(sure);
+        let waits = |i: &Item| {
+            let helper = match &i.body {
+                Body::Call(call) => call.helper,
+                Body::Did(did) if starts(i) => did.thing,
+                _ => None,
+            };
+            is_unread(i)
+                || is_live(i)
+                || matches!(&i.body, Body::Ask(ask) if ask.state == AskState::Open)
+                || helper.is_some_and(&works)
+        };
+        let most = self.items.iter().take(most).position(waits).unwrap_or(most);
+        let last = |is: fn(&Item) -> bool| self.items.iter().rposition(is);
+        let spoken_of = [
+            self.wish().and_then(|it| self.place(it.id)),
+            last(|i| matches!(&i.body, Body::Said(it) if it.by == Who::Me)),
+            last(|i| matches!(i.body, Body::Words { done: true, .. })),
+            last(|i| matches!(i.body, Body::Plan(_))),
+            last(is_plan),
+            last(is_end),
+            last(|i| matches!(&i.body, Body::Ended(it) if it.spent.is_some_and(|it| it.memory.is_some()))),
+        ];
+        let most = spoken_of.into_iter().flatten().min().unwrap_or(0).min(most);
+        let Some(goes) = (1..=most).rev().find(|at| is_end(&self.items[at - 1])) else { return };
+
+        self.whole |= !self.older();
+        let gone: HashSet<ItemId> = self.items.iter().take(goes).map(|i| i.id).collect();
+        let files = |i: &Item| match self.made.get(&RowId { item: i.id, part: Part::Files }) {
+            Some(Made::Files(files)) => Some((i.n, files.clone())),
+            _ => None,
+        };
+        let wrote: Vec<_> = self.items.iter().take(goes).filter_map(files).collect();
+        self.wrote.extend(wrote);
+        self.items.drain(..goes);
+        self.items.shrink_to_fit();
+        self.below.retain(|_, i| waits(i));
+        self.made.retain(|id, _| !gone.contains(&id.item));
         self.sure = 0;
         self.refresh(0, u64::MAX, &[], &[]);
         self.slots.shrink_to_fit();
@@ -1113,8 +1184,13 @@ impl Chat {
     pub fn begin(&mut self, items: Vec<Item>) {
         let old: HashMap<u64, Item> = self.items.drain(..).map(|i| (i.n, i)).collect();
         self.below.clear();
+<<<<<<< the-base
         self.above.clear();
         self.forgets();
+||||||| 993d694b1b
+=======
+        self.forgets();
+>>>>>>> as-it-was
         self.sure = 0;
         // Where one read is void too.
         let reads = std::mem::take(&mut self.reads);
@@ -3169,6 +3245,7 @@ mod tests {
         }
     }
 
+<<<<<<< the-base
     /// What can come of an item, by its kind: a step ends, words grow and a message is taken.
     #[derive(Clone, Debug)]
     enum Comes {
@@ -3708,6 +3785,106 @@ mod tests {
         assert!(whole > 100 && parts > 100, "{whole} and {parts} let go of something, {held} did not");
     }
 
+||||||| 993d694b1b
+=======
+    /// Talks by chance, whole or with only their last pages. One that let go of its beginning says the same of itself as before,
+    /// also when something comes behind it, shows the same from there on, and is as it was once the rest is there again.
+    #[test]
+    fn a_talk_that_let_go_of_its_beginning_says_the_same_of_itself() {
+        let says = |it: &Chat| {
+            let words = |i: &&Item| matches!(i.body, Body::Words { done: true, .. });
+            let last = it.items.iter().rev().find(words).map(|i| i.id);
+            let lines = it.wrote().map(|all| {
+                let all: Vec<_> = all.collect();
+                let sum = |of: fn(&File) -> u32| all.iter().map(|it| of(it)).sum::<u32>();
+                (all.len(), sum(|it| it.added), sum(|it| it.removed))
+            });
+            let now = (it.now(), it.commands(), it.prints(), it.thinks(), it.asked_now(true), it.asked_now(false));
+            let turn = (it.began(), it.wished(), it.last_end(), it.plan_now(), it.goes_on(), it.handed_on());
+            let rest = (it.memory(None), it.unread(), it.said_last(true), it.said_last(false), it.only_asks(), last);
+            format!("{now:?} {turn:?} {rest:?} {lines:?} {:?}", it.wrote_last())
+        };
+        let shows = |it: &Chat| {
+            let row = |s: &Slot| (s.id, s.inside, s.thoughts, it.made.get(&s.id).cloned());
+            it.slots.iter().map(row).collect::<Vec<_>>()
+        };
+        let (mut whole, mut parts, mut held) = (0, 0, 0);
+        for seed in 1..=800_u64 {
+            let mut now = seed;
+            let mut to = |n: u64| {
+                now = now.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (now >> 33) % n
+            };
+            let first = [1, 40][to(2) as usize];
+            let mut all: Vec<Item> = vec![];
+            for turn in 0..3 + to(6) {
+                let mut add = |body| {
+                    let n = first + all.len() as u64;
+                    all.push(Item { at: n as Ms * 1_000, ..item(n, 1, Some(turn), body) });
+                };
+                if to(5) > 0 {
+                    add(said(Sent::Taken));
+                }
+                for _ in 0..to(9) {
+                    let call =
+                        |tool, state| Call { tool, target: "a".into(), state, took: Some(900), ..Call::default() };
+                    let changes = Some(Changes { files: 1, added: to(9) as u32, removed: to(9) as u32 });
+                    let written =
+                        Call { target: format!("{}.ts", to(4)), changes, ..call(Tool::Write, CallState::Done) };
+                    let helper = Some(ThingId(id(to(3) + 900)));
+                    add(match to(40) {
+                        0..8 => Body::Thought { text: "It could be the till".into(), took: Some(900) },
+                        8..18 => Body::Words { text: "Good".into(), done: true },
+                        18..24 => Body::Call(call(Tool::Read, CallState::Done)),
+                        24..32 => Body::Call(written),
+                        32..35 => Body::Plan(Plan::default()),
+                        35..38 => Body::Call(Call { helper, ..call(Tool::Agent, CallState::Done) }),
+                        38 => Body::Call(Call { behind: true, ..call(Tool::Run, CallState::Running) }),
+                        _ => said(Sent::Waiting),
+                    });
+                }
+                if to(6) > 0 {
+                    let spent = Spent { memory: Some((to(90), 200)).filter(|_| to(3) == 0), ..Spent::default() };
+                    add(Body::Ended(Ended { spent: Some(spent), ..Ended::default() }));
+                }
+            }
+            let mut chat = Chat::new(ThingId(id(0)), false);
+            (chat.since, chat.stands) = (Some(Since { start: StartId(id(1)), rev: 1, half: None }), u64::MAX);
+            chat.begin(all.clone());
+            let (said_before, shown_before) = (says(&chat), shows(&chat));
+            let works = |it: ThingId| it == ThingId(id(900));
+            chat.lets_go(4, works);
+            assert_eq!(says(&chat), said_before, "seed {seed}, without {} of {}", chat.from() - first, all.len());
+            let goes = (chat.from() - first) as usize;
+            if goes == 0 {
+                held += 1;
+                assert_eq!(shows(&chat), shown_before, "seed {seed}");
+                continue;
+            }
+            *(if first == 1 { &mut whole } else { &mut parts }) += 1;
+            assert!(chat.items.len() >= 4 && is_end(&all[goes - 1]), "seed {seed}");
+            let mut alone = Chat::new(ThingId(id(0)), false);
+            alone.begin(all[goes..].to_vec());
+            assert_eq!(shows(&chat), shows(&alone), "seed {seed}");
+
+            // It goes on, here and in one that kept everything.
+            let mut kept = Chat::new(ThingId(id(0)), false);
+            kept.since = chat.since;
+            kept.begin(all.clone());
+            let end = first + all.len() as u64;
+            for (n, body) in (end..).zip([said(Sent::Taken), Body::Ended(Ended::default())]) {
+                let more = Item { at: n as Ms * 1_000, ..item(n, 2, Some(90), body) };
+                chat.take(vec![more.clone()]);
+                kept.take(vec![more]);
+                assert_eq!(says(&chat), says(&kept), "seed {seed}, and one more");
+            }
+            chat.take_older(all[..goes].iter().rev().cloned().collect());
+            assert_eq!((says(&chat), shows(&chat)), (says(&kept), shows(&kept)), "seed {seed}, all of it again");
+        }
+        assert!(whole > 100 && parts > 100, "{whole} and {parts} let go of something, {held} did not");
+    }
+
+>>>>>>> as-it-was
     #[test]
     fn a_step_in_a_long_talk_looks_only_at_the_turn_that_goes_on() {
         let mut chat = Chat::new(ThingId(id(0)), false);

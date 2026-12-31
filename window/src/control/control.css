@@ -262,9 +262,18 @@
 .plug-glass .plug-most { margin: 6px 0 0; }
 .plug-glass .plug-one { height: 36px; }
 .plug-glass .plug-one:hover, .plug-glass .plug-one.on { background: var(--soft); }
+<<<<<<< the-base
 .plug-glass .plug-says { padding: 10px 12px 6px 40px; }
 .plug-more { padding-left: 28px; }
 .plug-asks { padding-bottom: 12px; }
+||||||| 993d694b1b
+.plug-glass .plug-says { padding: 10px 12px 6px 44px; }
+.plug-more { padding-left: 32px; }
+=======
+.plug-glass .plug-says { padding: 10px 12px 6px 44px; }
+.plug-more { padding-left: 32px; }
+.plug-asks { padding-bottom: 12px; }
+>>>>>>> as-it-was
 .plug-row.comes { animation: plug-comes var(--comes) var(--lands); }
 @keyframes plug-comes { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .plug-what .skill-note { color: var(--words2); white-space: normal; }

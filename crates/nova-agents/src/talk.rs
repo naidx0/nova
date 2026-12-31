@@ -945,10 +945,20 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
         };
         match begin(&args) {
             Ok(process) => {
+<<<<<<< the-base
                 let desk = Desk::new(Folder::new(&start.folder));
                 let tree = speak_with(process, (args, begin), speak, desk, tells, into.clone()).await;
                 // As long as this holds `into`, whoever waits for its end does.
                 tree.gone().await;
+||||||| 993d694b1b
+                let desk = Desk::new(Folder::new(&start.folder));
+                speak_with(process, speak, desk, tells, into).await;
+=======
+                let (desk, tree) = (Desk::new(Folder::new(&start.folder)), process.tree.clone());
+                speak_with(process, speak, desk, tells, into.clone()).await;
+                // As long as this holds `into`, whoever waits for its end does.
+                tree.gone().await;
+>>>>>>> as-it-was
             }
             Err(words) => _ = into.send(Event::Gone(Why::Failed(words))).await,
         }

@@ -140,6 +140,7 @@ pub enum Want {
         /// Which part of the work it does, when many do one work.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<String>,
+<<<<<<< the-base
         /// It only watches work somewhere else: the name of that computer or service.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         follows: Option<String>,
@@ -149,6 +150,12 @@ pub enum Want {
         /// The branch of the project goes along when that computer has no such repository.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         bring: bool,
+||||||| 993d694b1b
+=======
+        /// Another account than that of whoever starts it: as the person calls it, or its number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+>>>>>>> as-it-was
     },
     Open {
         /// An address, a file of the project or a command.

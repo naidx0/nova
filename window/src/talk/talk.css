@@ -569,8 +569,34 @@
 
 /* The box floats over the end of its talk. Its 16 and the 12 before its words are the 28 of a row of the talk. */
 .dock { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--fades) 16px 16px; pointer-events: none; }
+<<<<<<< the-base
 /* Stop behind the box. Allow 36px for the footer and 4px where pictures meet the round corners. */
 .talk:has(.talk-footer) .talk-scroll { clip-path: inset(0 0 40px); }
+||||||| 993d694b1b
+/* The fade begins behind the box. Where the context line stands it must hold back even a white picture. */
+.dock::before { content: ""; position: absolute; inset: auto 0 0; height: 84px; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 30%, color-mix(in srgb, var(--page) 80%, transparent) 50%, var(--page-near) 62%, var(--page)); }
+/* What has no ground of its own over the box, the line of what goes on and what Nova asks, stands on that, too. */
+.dock:is(:has(.talk-now:not(.only-signs)):not(:has(.over-view.open)), :has(.looks-now))::before, .messenger .dock:has(.question)::before { inset: 0; height: auto; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 10px, color-mix(in srgb, var(--page) 80%, transparent) 20px, var(--page-near) 28px, var(--page-near) calc(100% - 32px), var(--page)); }
+.dock:has(.talk-now)::before { transition: height var(--unrolls) var(--lands); }
+/* Shade only the 28px activity line, then let the same talk through the box as at rest.
+   The lower stops are the idle 84px fade, anchored to the bottom at every composer height. */
+.dock:has(.talk-now:not(.only-signs)):not(:has(.over-view.open)):not(:has(.question, .looks-now))::before {
+  top: auto; height: var(--line-high, 84px);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 10px,
+    color-mix(in srgb, var(--page) 80%, transparent) 20px, var(--page-near) 28px, var(--page-near) 49px,
+    transparent 68px, transparent calc(100% - 84px), color-mix(in srgb, var(--page) 36%, transparent) calc(100% - 59px),
+    color-mix(in srgb, var(--page) 80%, transparent) calc(100% - 42px), var(--page-near) calc(100% - 32px), var(--page));
+}
+=======
+/* It fades beside the box and is gone where the box ends, 36 above the foot. The box has a ground of its own: words that one
+   reads never stand over other words. */
+.dock::before { content: ""; position: absolute; inset: auto 0 0; height: 84px; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 18px, color-mix(in srgb, var(--page) 80%, transparent) 34px, var(--page) 48px); }
+/* What has no ground of its own over the box, the line of what goes on and what Nova asks, stands on that, too. */
+.dock:is(:has(.talk-now:not(.only-signs)):not(:has(.over-view.open)), :has(.looks-now))::before, .messenger .dock:has(.question)::before { inset: 0; height: auto; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 10px, color-mix(in srgb, var(--page) 80%, transparent) 18px, var(--page) 24px); }
+.dock:has(.talk-now)::before { transition: height var(--unrolls) var(--lands); }
+/* Without the glass that rolls up over the line. */
+.dock:has(.talk-now:not(.only-signs)):not(:has(.over-view.open)):not(:has(.question, .looks-now))::before { top: auto; height: var(--line-high, 84px); }
+>>>>>>> as-it-was
 /* A page sign needs contrast only where it stands. The words beside it still belong to the talk. */
 .dock-in:has(.only-signs):not(:has(.over-view.open)) .box-above { pointer-events: none; }
 .over-view:not(.open) + .only-signs .over-signs { pointer-events: auto; position: relative; }
@@ -885,6 +911,7 @@
 .looks-when { flex: none; font: var(--second); color: var(--words3); }
 .looks-tell { flex: 0 1 auto; min-width: 0; }
 /* The faintest ink in the box must hold over a white picture. */
+<<<<<<< the-base
 /* No outline or shadow. Systems without clear glass keep the solid tone. */
 .box { position: relative; border-radius: var(--r-box); box-shadow: none; --words2: var(--on-glass); }
 :where(:root:not(.clear)) .box { background: var(--box-ground); backdrop-filter: none; --words3: var(--gauge); }
@@ -892,6 +919,11 @@
 .looks-now, .looks-waits, .question-place:not(.glass) { background: var(--page); }
 .talk-now { background: var(--page); --calm: var(--on-glass); --words2: var(--on-glass); border-radius: var(--r-row); box-shadow: none; }
 .talk-now.only-signs, .over-view.open + .talk-now { background: none; }
+||||||| 993d694b1b
+.box { --words3: var(--gauge); position: relative; border-radius: var(--r-box); background: var(--box-glass); box-shadow: var(--pop-shadow); }
+=======
+.box { --words3: var(--gauge); position: relative; border-radius: var(--r-box); background: var(--box-ground); box-shadow: var(--pop-shadow); }
+>>>>>>> as-it-was
 .field { --least: var(--lines, 52px); display: block; width: 100%; min-height: var(--least); max-height: 232px; padding: 12px 12px 4px; field-sizing: content; font: var(--typed); color: var(--words); caret-color: var(--words); overflow-y: auto; }
 .field::placeholder { color: var(--words3); }
 /* What Tab would write. It lies over the field, so that nothing makes room for it, and stands still: one types too often. */
@@ -1337,9 +1369,14 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass { --most: 88%; }
 .talk-on-glass .messenger .row-answer .bubble { background: rgb(255 255 255 / 6%); }
 .talk-on-glass .messenger .row-mine .bubble { background: rgb(255 255 255 / 14%); }
+<<<<<<< the-base
 .talk-on-glass .talk { --fades: 0px; }
 /* The talk ends before these here, so no words come behind them: they need no ground and would be a dark slab in the glass. */
 .talk-on-glass :is(.question-place, .talk-now, .looks-now) { background: none; }
+||||||| 993d694b1b
+=======
+.talk-on-glass .talk { --fades: 0px; }
+>>>>>>> as-it-was
 .talk-on-glass .dock { padding: 0 8px 8px; }
 .talk-on-glass .dock::before { display: none; }
 .talk-on-glass .box { border-radius: 14px; }

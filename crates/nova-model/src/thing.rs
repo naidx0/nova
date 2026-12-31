@@ -4,6 +4,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Where a piece of work lives: its threads, pages, terminals, rooms and drawings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -19,12 +20,16 @@ pub struct Workspace {
     /// All available skills are on unless switched off in this project.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills_off: Vec<crate::SkillId>,
+    /// The account that a new session here begins with at each agent, by its id, once the person chose one in this project.
+    /// Its computer knows it for itself too: an older version loses it here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub own_accounts: BTreeMap<String, String>,
 }
 
 impl Workspace {
     /// A new one, in which nothing is yet.
     pub fn new(id: WorkspaceId, name: String, folder: Option<String>, made: Ms) -> Self {
-        Self { id, rev: 0, name, folder, closed: false, made, skills_off: vec![] }
+        Self { id, rev: 0, name, folder, closed: false, made, skills_off: vec![], own_accounts: BTreeMap::new() }
     }
 }
 
@@ -187,6 +192,10 @@ pub struct Thing {
     /// The sign-in that its last turn ran with, as `account_key` writes it. Nothing while its agent has only one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// The account that its next turn has at each agent, by its id, where that was chosen for this session. Else it has that
+    /// of whoever started it, or the one in use. Its computer knows it for itself too: an older version loses it here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub own_accounts: BTreeMap<String, String>,
     /// Who has the turn that runs now, or stands at the limit of its plan, as the person chose it. Who comes next is in
     /// `kind`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -436,6 +445,7 @@ impl Thing {
             fill: None,
             answers: None,
             account: None,
+            own_accounts: BTreeMap::new(),
             at_it: None,
             ran: vec![],
             spoke: None,

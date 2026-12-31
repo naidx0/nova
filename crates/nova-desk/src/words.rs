@@ -1176,6 +1176,7 @@ pub struct Ends {
 impl Ends {
     /// Each with whether it works no more.
     pub fn of(all: impl Iterator<Item = (Fares, bool)>) -> Self {
+<<<<<<< the-base
         all.fold(Self::default(), |sum, (it, over)| sum.with(it, over))
     }
 
@@ -1187,6 +1188,25 @@ impl Ends {
             stopped: self.stopped + usize::from(over && it == Fares::Stopped { failed: false }),
             aside: self.aside + usize::from(over && it == Fares::Aside),
         }
+||||||| 993d694b1b
+        all.fold(Self::default(), |sum, (it, over)| Self {
+            all: sum.all + 1,
+            over: sum.over + usize::from(over),
+            failed: sum.failed + usize::from(over && it == Fares::Stopped { failed: true }),
+            stopped: sum.stopped + usize::from(over && it == Fares::Stopped { failed: false }),
+        })
+=======
+        all.fold(Self::default(), |sum, (it, over)| sum.with(it, over))
+    }
+
+    fn with(self, it: Fares, over: bool) -> Self {
+        Self {
+            all: self.all + 1,
+            over: self.over + usize::from(over),
+            failed: self.failed + usize::from(over && it == Fares::Stopped { failed: true }),
+            stopped: self.stopped + usize::from(over && it == Fares::Stopped { failed: false }),
+        }
+>>>>>>> as-it-was
     }
 
     pub fn helpers(all: &[Helper]) -> Self {
@@ -1281,6 +1301,61 @@ impl Stand {
         let took = took_them(took).filter(|_| self.over());
         let over = self.ends.halted().into_iter().chain(self.ends.put_aside());
         self.ends.broke().into_iter().chain(goes).chain(over).chain(took).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// How those who help stand, each counted once. Every head over them has its words from here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stand {
+    pub needs: usize,
+    works: usize,
+    /// They wait for a place, so nobody is at work on theirs.
+    waits: usize,
+    done: usize,
+    pub ends: Ends,
+}
+
+impl Stand {
+    /// Each with whether it works no more.
+    pub fn of(all: impl Iterator<Item = (Fares, bool)>) -> Self {
+        all.fold(Self::default(), |mut sum, (it, over)| {
+            match it {
+                Fares::Needs => sum.needs += 1,
+                Fares::Works | Fares::Quiet => sum.works += 1,
+                Fares::Waits => sum.waits += 1,
+                Fares::Done => sum.done += 1,
+                Fares::Stopped { .. } => {}
+            }
+            sum.ends = sum.ends.with(it, over);
+            sum
+        })
+    }
+
+    pub fn helpers(all: &[Helper], now: Ms) -> Self {
+        Self::of(all.iter().map(|it| (it.fares(now), it.took.is_some())))
+    }
+
+    /// Nobody works any more.
+    pub fn over(self) -> bool {
+        self.ends.over == self.ends.all
+    }
+
+    /// "1 needs you"
+    pub fn asks(self) -> Option<String> {
+        (self.needs > 0).then(|| format!("{} {}", self.needs, if self.needs == 1 { "needs you" } else { "need you" }))
+    }
+
+    /// And the others: "1 failed, 2 at work, 2 wait", and when it is over "1 failed, 14 min".
+    pub fn rest(self, took: Ms) -> String {
+        let count = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}"));
+        let goes = [
+            count(self.works, "at work"),
+            count(self.waits, if self.waits == 1 { "waits" } else { "wait" }),
+            count(self.done, "done"),
+        ];
+        let goes = goes.into_iter().flatten().filter(|_| !self.over());
+        let took = took_them(took).filter(|_| self.over());
+        self.ends.broke().into_iter().chain(goes).chain(self.ends.halted()).chain(took).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -2341,6 +2416,7 @@ pub fn drives(text: &str) -> Cow<'_, str> {
 mod tests {
     use super::*;
 
+<<<<<<< the-base
     // How many letters were read to know whether a link stands in an example.
     thread_local! { pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
@@ -2395,6 +2471,25 @@ mod tests {
         assert_eq!(says(&[&waits, &waits]), same("2 wait"));
     }
 
+||||||| 993d694b1b
+=======
+    /// Who waits for a place is at work in none of the words over a talk.
+    #[test]
+    fn who_waits_for_a_place_is_not_at_work() {
+        let is = |fares| Helper { stands: Some((fares, None)), ..Helper::default() };
+        let (works, waits) = (is(Fares::Works), is(Fares::Waits));
+        let says = |all: &[&Helper]| {
+            let all: Vec<_> = all.iter().map(|it| (*it).clone()).collect();
+            (in_short(&all), Stand::helpers(&all, 0).rest(0))
+        };
+        let same = |it: &str| (it.to_owned(), it.to_owned());
+        assert_eq!(says(&[&works, &works]), same("2 at work"));
+        assert_eq!(says(&[&works, &waits, &waits]), ("1 at work".into(), "1 at work, 2 wait".into()));
+        assert_eq!(says(&[&waits]), same("1 waits"));
+        assert_eq!(says(&[&waits, &waits]), same("2 wait"));
+    }
+
+>>>>>>> as-it-was
     #[test]
     fn an_hour_is_written_as_the_system_of_the_person_writes_it() {
         let at = |h: Ms, m: Ms| h * HOUR + m * 60_000;

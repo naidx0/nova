@@ -15,7 +15,14 @@ use objc2_quartz_core::{
     CAMediaTimingFunction, CATransaction, kCAAnimationDiscrete, kCAGravityResize,
 };
 
+<<<<<<< the-base
 use crate::{Room, Still};
+||||||| 993d694b1b
+use super::show::glides;
+use crate::Room;
+=======
+use crate::Room;
+>>>>>>> as-it-was
 
 const PLAYS: &str = "plays";
 
@@ -95,6 +102,7 @@ impl Plays {
         true
     }
 
+<<<<<<< the-base
     /// Words in the colour `calm`, with a light that goes over them again and again. `covers`: how much of each dot their letters
     /// cover, by its alpha. `lights`: one row of dots that goes over them. It begins `from` dots beside them and goes `way`
     /// dots to the right in each round.
@@ -142,6 +150,56 @@ impl Plays {
     /// Nothing of it is seen, for it cannot be played.
     fn hide(&self) -> bool {
         at_once(|| {
+||||||| 993d694b1b
+    pub fn hide(&self) {
+        glides(None, || {
+=======
+    /// Words in the colour `calm`, with a light that goes over them again and again. `covers`: how much of each dot their letters
+    /// cover, by its alpha. `lights`: one row of dots that goes over them. It begins `from` dots beside them and goes `way`
+    /// dots to the right in each round.
+    #[allow(clippy::too_many_arguments)]
+    pub fn shines(
+        &self,
+        covers: &Still,
+        calm: [f64; 4],
+        lights: &Still,
+        at: Room,
+        [from, way]: [f64; 2],
+        began: f64,
+        takes: f64,
+    ) {
+        let (Some(covers), Some(light)) = (image(covers), image(lights)) else { return self.hide() };
+        let dots = self.into.backingScaleFactor();
+        let (wide, high) = (lights.wide as f64, f64::from(at.high()));
+        let goes = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("position.x")));
+        let [from_x, to_x] = [from, from + way].map(|it| NSNumber::new_f64((it + wide / 2.0) / dots));
+        // SAFETY: numbers for a number.
+        unsafe {
+            goes.setFromValue(Some(&from_x));
+            goes.setToValue(Some(&to_x));
+        }
+        goes.setDuration(takes);
+        goes.setRepeatCount(f32::INFINITY);
+        self.goes(&goes, began, 60.0);
+        at_once(|| {
+            self.lies(at, [from, 0.0, wide, high], 1.0, Some(&light), Some(&goes));
+            let letters = CALayer::new();
+            letters.setFrame(self.clip.bounds());
+            letters.setContentsScale(dots);
+            // SAFETY: a word of the system, a picture, and a layer that nothing else has.
+            unsafe {
+                letters.setContentsGravity(kCAGravityResize);
+                letters.setContents(Some(&covers));
+                self.clip.setMask(Some(&letters));
+            }
+            let [r, g, b, a] = calm;
+            self.clip.setBackgroundColor(Some(&CGColor::new_srgb(r, g, b, a)));
+        });
+    }
+
+    pub fn hide(&self) {
+        at_once(|| {
+>>>>>>> as-it-was
             self.clip.setHidden(true);
             self.sign.removeAllAnimations();
         });

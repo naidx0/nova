@@ -5,6 +5,7 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
+<<<<<<< the-base
     Core, Host, acts, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
     library, memory, opened, own, picks, plans, rooms, routines,
@@ -14,6 +15,13 @@ use crate::{
     whereabouts::{self, Around},
     windows::WindowCall,
     words,
+||||||| 993d694b1b
+    Core, Host, acts, can, copies, decisions, errands, foreign, goals, health, history::History, library, memory,
+    opened, own, plans, rooms, routines, show::show, turn::Order, visits, windows::WindowCall, words,
+=======
+    Core, Host, accounts, acts, can, copies, decisions, errands, foreign, goals, health, history::History, library,
+    memory, opened, own, plans, rooms, routines, show::show, turn::Order, visits, windows::WindowCall, words,
+>>>>>>> as-it-was
 };
 use nova_agents::Tools;
 use nova_model::{
@@ -600,12 +608,14 @@ impl Host {
         let (room, alone) = (rooms::table(w, thing)?.is_some(), routines::alone(w, thing)?);
         let program = door::behind(w, thing)?.is_some();
         let reads = health::rights_of(w, thing)? == Rights::Reads;
+        let several = self.agents.iter().map(|it| accounts::several(w, it.name())).collect::<Result<Vec<_>>>()?;
         let has = [
             (self.is_nova(thing), nova_mcp::NOVA),
             (room, nova_mcp::ROOM),
             (alone, nova_mcp::ALONE),
             (program, nova_mcp::PROGRAM),
             (reads, nova_mcp::READS),
+            (several.contains(&true), nova_mcp::SEVERAL),
         ];
         Ok(has.into_iter().filter(|it| it.0).map(|it| it.1).collect())
     }
@@ -2617,6 +2627,7 @@ impl Host {
     }
 
     fn start_other(self: &Arc<Self>, who: WindowCall<'_>, want: Want) -> Result<String> {
+<<<<<<< the-base
         let Want::Start {
             words: text,
             name,
@@ -2633,6 +2644,11 @@ impl Host {
             bring: _,
         } = want
         else {
+||||||| 993d694b1b
+        let Want::Start { words: text, name, agent, model, effort, project, alone, copy, part } = want else {
+=======
+        let Want::Start { words: text, name, agent, model, effort, project, alone, copy, part, account } = want else {
+>>>>>>> as-it-was
             return refuse(NoCode::Invalid, "This is not a start.");
         };
         let new = ThingId(who.call);
@@ -2710,6 +2726,10 @@ impl Host {
             }
             w.put_thing(there.clone())?;
             health::like(w, me.thing.id, new)?;
+            accounts::born(w, new, Some(me.thing.id))?;
+            if let (Some(said), Kind::Thread { pick: Some(pick) }) = (given(account), &there.kind) {
+                accounts::named(w, new, &pick.agent, &said)?;
+            }
             crate::rooms::placed(w, new, Some(workspace))?;
             let item = ItemId::new();
             did_say(w, &me, if alone { What::Started } else { What::Helper }, Some(new), &there.name, sending(item, &text, !alone), None)?;

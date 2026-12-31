@@ -3615,6 +3615,9 @@ async fn a_look_says_what_is_there() {
                 Retires { model: "gone".into(), label: "Gone".into(), at: 1_798_000_000_000, then: "big".into() };
             assert_eq!(info.retires, [gone], "and it says when one goes, and what comes then");
         }
+        // Neither the plans of others nor one that nobody knows.
+        let makers: &[&str] = if name == "omp" { &["Ollama", "OpenRouter", "DeepSeek"] } else { &[] };
+        assert_eq!(info.makers, makers, "{name}");
         if name == "claude" {
             // Its own choice comes first, once and by its real name.
             let ids: Vec<_> = info.models.iter().map(|model| model.id.as_str()).collect();

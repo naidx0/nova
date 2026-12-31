@@ -1,7 +1,13 @@
 //! Somebody else is chosen while one is at work: who that is, who comes next, and the press that does not wait.
 
 use crate::{Desk, Show, words};
+<<<<<<< the-base
 use nova_model::{Act, Body, CallState, DoAccount, Pick, Sent, Thing, ThingId, of_account};
+||||||| 993d694b1b
+use nova_model::{Act, Body, DoAccount, Pick, Sent, Thing, ThingId, of_account};
+=======
+use nova_model::{Act, Body, Pick, Sent, Thing, ThingId, account_key, of_account};
+>>>>>>> as-it-was
 
 /// One of the two, as a person calls it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,29 +54,35 @@ impl Desk {
         Speaker { agent: agent.into(), name, effort }
     }
 
-    /// The account that the one at work or at its limit has and the one that the next turn gets, when it is the same agent with another one.
+    /// The id of the account that the one at work or at its limit has.
+    fn account_at_it<'a>(&'a self, it: &'a Thing) -> Option<&'a str> {
+        let agent = &it.at_it.as_ref()?.agent;
+        Some(it.account.as_deref().map(of_account).filter(|(of, _)| of == agent).map_or("", |it| it.1))
+    }
+
+    /// That one and the one that the next turn gets, when it is the same agent with another one.
     fn accounts_of(&self, thing: ThingId) -> Option<(String, String)> {
         let it = self.thing(thing).filter(|it| it.busy() || it.limit.is_some())?;
-        let at_it = it.at_it.as_ref()?;
-        // A helper has that of whoever started it.
-        if it.from.is_some() || self.pick_of(thing)?.agent != at_it.agent {
+        let (now, agent) = (self.account_at_it(it)?, &it.at_it.as_ref()?.agent);
+        let next = self.account_for(thing, agent);
+        if self.pick_of(thing)?.agent != *agent || now == next {
             return None;
         }
-        let now =
-            it.account.as_deref().map(of_account).filter(|(agent, _)| *agent == at_it.agent).map_or("", |it| it.1);
-        let all = self.accounts(self.host_of(thing.0)?, &at_it.agent)?;
-        (now != all.uses).then(|| Some((all.get(now)?.name.clone(), all.get(&all.uses)?.name.clone()))).flatten()
+        let all = self.accounts(self.host_of(thing.0)?, agent)?;
+        Some((all.get(now)?.name.clone(), all.get(&next)?.name.clone()))
     }
 
     /// Nothing while the one at work is also the one that is chosen.
     pub fn swap(&self, thing: ThingId) -> Option<Swap> {
-        let at_it = self.thing(thing).filter(|it| it.busy() || it.limit.is_some())?.at_it.as_ref()?;
+        let it = self.thing(thing).filter(|it| it.busy() || it.limit.is_some())?;
+        let at_it = it.at_it.as_ref()?;
         let accounts = self.accounts_of(thing);
         let next = self.pick_of(thing).filter(|next| next != at_it || accounts.is_some())?;
         let same = (&at_it.agent, &at_it.model) == (&next.agent, &next.model);
+        let now = Pick { agent: account_key(&at_it.agent, self.account_at_it(it)?), ..at_it.clone() };
         Some(Swap {
-            now: self.speaker(thing, at_it),
-            next: self.speaker(thing, &next),
+            now: self.speaker(thing, &now),
+            next: self.speaker(thing, &self.pick_with_account(thing, &next)),
             same,
             accounts,
             goes: self.hands_over(thing),
@@ -107,6 +119,7 @@ impl Desk {
         }
     }
 
+<<<<<<< the-base
     /// The person chose another account at the limit of this session, or because that one has no plan: its task goes on.
     pub fn goes_on_with_account(&mut self, thing: ThingId) {
         if let Some(pick) = self
@@ -118,14 +131,23 @@ impl Desk {
         }
     }
 
+||||||| 993d694b1b
+    /// The person chose another account at the limit of this session: its task goes on with that.
+    pub fn goes_on_with_account(&mut self, thing: ThingId) {
+        if let Some(pick) = self.pick_of(thing).filter(|_| self.thing(thing).is_some_and(|it| it.limit.is_some())) {
+            self.act(thing.0, Act::Switch { thing, pick });
+            self.show(Show::Box(thing));
+        }
+    }
+
+=======
+>>>>>>> as-it-was
     /// The one at work is to stay: all that was for another one is for this one again.
     pub fn stay(&mut self, thing: ThingId) {
-        if self.accounts_of(thing).is_some()
-            && let (Some(h), Some(it)) = (self.host_of(thing.0), self.thing(thing))
-            && let Some(agent) = it.at_it.as_ref().map(|it| it.agent.clone())
-        {
-            let account = it.account.as_deref().map_or("", |it| of_account(it).1).to_owned();
-            self.do_account(h, DoAccount::Use { agent, account });
+        let now = self.thing(thing).filter(|_| self.accounts_of(thing).is_some());
+        let now = now.and_then(|it| Some((it.at_it.as_ref()?.agent.clone(), self.account_at_it(it)?.to_owned())));
+        if let Some((agent, account)) = now {
+            self.choose_account(thing, &agent, &account);
         }
         if let Some(pick) = self.thing(thing).and_then(|it| it.at_it.clone()) {
             self.pick(thing, pick);
@@ -145,7 +167,7 @@ impl Desk {
     /// Who answers a message that waits, when that is not the one at work.
     pub(crate) fn answers_next(&self, thing: ThingId, pick: &Pick) -> Option<String> {
         let at_it = self.thing(thing)?.at_it.as_ref().filter(|it| *it != pick)?;
-        let it = self.speaker(thing, pick);
+        let it = self.speaker(thing, &self.pick_with_account(thing, pick));
         // Of the same model one has to hear what is other.
         let same = (&at_it.agent, &at_it.model) == (&pick.agent, &pick.model);
         Some(words::answers_next(&if same { it.whole() } else { it.name }))

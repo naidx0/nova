@@ -56,7 +56,13 @@
 //! taking the first away. With a file `models` it has those, one in a line. With a file `cannot-steer` it hears nothing while it works, and with a file `leaves-out` it gives no words back. With a file `keeps` it keeps for good what it was told at its start, as an ACP agent does.
 //!
 //! A file `agents.json` beside it lists more agents that are not real, as they look now: `[{"name", "label", "version",
+<<<<<<< the-base
 //! "signed_in", "sign_in", "newer", "program", "others", "says_who", "hangs", "talks", "status", "plan", "waits_unseen", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
+||||||| 993d694b1b
+//! "signed_in", "sign_in", "tried", "says_who", "hangs", "talks", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
+=======
+//! "signed_in", "sign_in", "newer", "program", "others", "says_who", "hangs", "talks", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
+>>>>>>> as-it-was
 //! one, by the names in `Can`, and with `"holds": false` it cannot be told to ask or only to read. Without a version it is not there. One that hangs answers once
 //! the file no longer says so, and the log says `hangs` when somebody began to wait for it. One that talks says who is signed in and its models only in a talk, and the log says
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
@@ -86,7 +92,7 @@ use crate::{
     words::FOR_NOW,
 };
 use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
-use nova_model::health::Span;
+use nova_model::health::{Span, Used};
 use nova_model::{
     AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Fill, ModelInfo, Parts, Phase, Plan, Rights,
     Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
@@ -196,6 +202,7 @@ impl Agent for Another {
         Box::pin(async { Some(self.is_in()) })
     }
 
+<<<<<<< the-base
     fn plan(&self) -> Later<'_, Option<nova_model::health::Used>> {
         self.first.plan()
     }
@@ -204,6 +211,18 @@ impl Agent for Another {
         self.first.holds(rights)
     }
 
+||||||| 993d694b1b
+=======
+    /// A file in its folder says how much of it is used.
+    fn plan(&self) -> Later<'_, Option<Used>> {
+        Box::pin(async {
+            let percent = fs::read_to_string(self.home.join("used")).ok()?.trim().parse().ok()?;
+            let span = Span { minutes: Some(300), model: String::new(), percent, until: None };
+            Some(Used { spans: vec![span], ..Used::default() })
+        })
+    }
+
+>>>>>>> as-it-was
     fn hears_anew(&self) -> bool {
         self.first.hears_anew()
     }
@@ -334,6 +353,7 @@ impl Agent for MadeUp {
                 renewed: it["renewed"].as_i64(),
                 stuck: text("stuck").unwrap_or_default(),
                 renew: text("renew").unwrap_or_default(),
+<<<<<<< the-base
                 newer: text("newer").unwrap_or_default(),
                 program: text("program").unwrap_or_default(),
                 others: it["others"]
@@ -343,6 +363,19 @@ impl Agent for MadeUp {
                     .filter_map(Value::as_str)
                     .map(Into::into)
                     .collect(),
+||||||| 993d694b1b
+=======
+                newer: text("newer").unwrap_or_default(),
+                program: text("program").unwrap_or_default(),
+                others: it["others"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(Into::into)
+                    .collect(),
+                makers: serde_json::from_value(it["makers"].clone()).unwrap_or_default(),
+>>>>>>> as-it-was
                 retires: serde_json::from_value(it["retires"].clone()).unwrap_or_default(),
                 ..is
             };

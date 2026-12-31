@@ -503,7 +503,13 @@ fn a_line_goes_over_another_on_a_ground_of_its_own() {
 }
 
 /// What slides by `glide.rs`, or by an animation of its own: so many calls in this file, and what they are for.
+<<<<<<< the-base
 const SLIDES: [(&str, usize, &str); 19] = [
+||||||| 993d694b1b
+const SLIDES: [(&str, usize, &str); 13] = [
+=======
+const SLIDES: [(&str, usize, &str); 15] = [
+>>>>>>> as-it-was
     ("calls.rs", 1, "a card of a call: transform"),
     ("canvas/bar.rs", 1, "the bar of the canvas goes to the side with the least under it: goes"),
     ("chart/mod.rs", 1, "the line of the chart: transform"),
@@ -512,14 +518,28 @@ const SLIDES: [(&str, usize, &str); 19] = [
     ("foot/ground.rs", 1, "the cards over the foot: the measure of all this"),
     ("gives.rs", 1, "what was let go over a box is a chip in it: goes"),
     ("glide.rs", 6, "the pieces themselves"),
+<<<<<<< the-base
     ("helpers/mod.rs", 1, "a line of the list takes another place: goes"),
+||||||| 993d694b1b
+=======
+    (
+        "helpers/mod.rs",
+        2,
+        "a line of the list takes another place, and the ground goes to the one that is looked at: goes",
+    ),
+>>>>>>> as-it-was
     ("left/mod.rs", 1, "a line comes, goes or takes another place: slide"),
     ("moving.rs", 1, "what nobody took goes back to its line: goes"),
     ("pages/view.rs", 1, "a page is told its size once"),
     ("panes/mod.rs", 5, "a half opens and closes, the list gets slim, whole or goes: shapes, covered, goes"),
     ("rove.rs", 1, "the plate under one of several: transform"),
+<<<<<<< the-base
     ("talk/activity.rs", 1, "the bubble with what Nova does now is as wide as its words: ends"),
     ("talk/crew.rs", 1, "a line of a block of helpers comes in the place of another one: goes, closes"),
+||||||| 993d694b1b
+=======
+    ("talk/crew.rs", 1, "a line of a block of helpers comes in the place of another one: goes, closes"),
+>>>>>>> as-it-was
     (
         "talk/mod.rs",
         7,

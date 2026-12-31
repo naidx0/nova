@@ -783,9 +783,17 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         Some(Key::Enter) if focused.is_some() && focused != set => {
             return false;
         }
+<<<<<<< the-base
         // One step back at a time, and from its lines it closes. The way back of what was cleared there is no step.
         Some(Key::Escape) if small && !here(".small :is([data-does=none], .mail-reads)") => return false,
         Some(Key::Escape) if !here(".centre-picked, .inbox.goes-back, .mail-reads") => {
+||||||| 993d694b1b
+        Some(Key::Escape)
+            if !here(".centre-picked, .inbox-one.on, .helpers-one.on, .part-only.on, .mail-one.on, .mail-reads") =>
+        {
+=======
+        Some(Key::Escape) if !here(".centre-picked, .inbox-one.on, .mail-one.on, .mail-reads") => {
+>>>>>>> as-it-was
             return false;
         }
         Some(it @ (Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Left | Key::Right)) => it,
@@ -848,6 +856,7 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
                     return d.make_table(|it| it.sift = kept);
                 }
                 if page.picked.is_empty() && page.through.marks().is_empty() {
+<<<<<<< the-base
                     page.only = None;
                     if page.mail {
                         // Out of a source one comes to what is important, as with a second press on it.
@@ -856,6 +865,11 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
                             it.which = Which::Open;
                         });
                     }
+||||||| 993d694b1b
+                    (page.only, page.stands, page.part) = (None, None, None);
+=======
+                    page.only = None;
+>>>>>>> as-it-was
                 }
                 page.picked.clear();
                 page.through.key(d, Go::Unmark);
@@ -911,7 +925,18 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
     nova.later(|doc, nova| {
         match settings_in(doc, doc.root()) {
             Some(set) => doc.focus(set),
+<<<<<<< the-base
             None if !is_seen(nova) => return,
+||||||| 993d694b1b
+            None if let View::Helpers(of) = nova.desk.front() => {
+                if let Some(it) = doc.get_element_by_id(&helpers_id(of)) {
+                    doc.focus(it)
+                }
+            }
+            None if nova.desk.front() != View::Control => return,
+=======
+            None if nova.desk.front() != View::Control => return,
+>>>>>>> as-it-was
             None => inbox(doc),
         }
         if let Some(row) = drawn(doc, ".centre .here") {
@@ -1263,11 +1288,19 @@ impl Control {
         Self { at, is: Is::Nova { over }, due: None, due_wall: None, lines: None, said: None }
     }
 
+<<<<<<< the-base
     /// The Inbox beside a session. It comes and goes between two places, so nothing of the page is left behind here.
     pub fn small(at: NodeId) -> Self {
         Self { at, is: Is::Small, due: None, due_wall: None, lines: None, said: None }
     }
 
+||||||| 993d694b1b
+    pub fn helpers(at: NodeId, of: ThingId) -> Self {
+        Self { at, is: Is::Helpers(of), due: None, due_wall: None, lines: None, said: None }
+    }
+
+=======
+>>>>>>> as-it-was
     /// The Inbox.
     pub fn new(doc: &mut Document, at: NodeId, nova: &Nova) -> Self {
         {
@@ -1323,10 +1356,17 @@ impl Area for Control {
                 return;
             }
         }
+<<<<<<< the-base
         // They lie over it, and what is open is theirs.
         if self.is == Is::Small && nova.desk.over() == Over::Settings {
             return;
         }
+||||||| 993d694b1b
+        if matches!(self.is, Is::Helpers(_)) && nova.desk.over() == Over::Settings {
+            return;
+        }
+=======
+>>>>>>> as-it-was
         let page = &mut *nova.see::<Mine>().0.borrow_mut();
         self.due = page.turn(&nova.desk, nova.clock);
         self.due_wall = self.due.map(|at| nova.desk.now() + ((at - nova.clock).max(0.0) * 1000.0) as Ms);
@@ -1341,7 +1381,19 @@ impl Area for Control {
                 return;
             }
             Is::Nova { over: false } => return itself::beside(doc, self.at, nova, Some(page)),
+<<<<<<< the-base
             Is::Inbox | Is::Small => {}
+||||||| 993d694b1b
+            Is::Helpers(of) => {
+                if page.list == List::Helpers(of) {
+                    agents::all_help(doc, self.at, nova, page, of);
+                }
+                return;
+            }
+            Is::Inbox => {}
+=======
+            Is::Inbox => {}
+>>>>>>> as-it-was
         }
         let small = self.is == Is::Small;
         // The pane at the side says already what it is, and one who listens hears one Inbox.

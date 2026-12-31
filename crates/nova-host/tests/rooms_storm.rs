@@ -105,15 +105,26 @@ fn act_kind(act: &Act) -> usize {
         Act::SendAgainWith { .. } => 60,
         Act::RightsHere { .. } => 61,
         Act::DropLasting(_) => 62,
+<<<<<<< the-base
         Act::Browses { .. } => 63,
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
         Act::Door(_) => 66,
         Act::RemoveSkill { .. } => 67,
         Act::BringSkill { .. } => 68,
+||||||| 993d694b1b
+=======
+        Act::AccountHere { .. } => 63,
+>>>>>>> as-it-was
     }
 }
+<<<<<<< the-base
 const ACTS: usize = 69;
+||||||| 993d694b1b
+const ACTS: usize = 63;
+=======
+const ACTS: usize = 64;
+>>>>>>> as-it-was
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -239,6 +250,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
+        63 => Act::AccountHere { thing, agent: "pretend".into(), account: String::new() },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
         29 => Act::StopCall { thing, call: ItemId(id) },
         45 => Act::Disallow { thing },
@@ -316,11 +328,22 @@ fn get_kind(get: &Get) -> usize {
         Get::Inbox(_) => 26,
         Get::Logged { .. } => 27,
         Get::Runs { .. } => 28,
+<<<<<<< the-base
         Get::Seen { .. } => 29,
         Get::Renew(_) => 30,
+||||||| 993d694b1b
+=======
+        Get::Renew(_) => 29,
+>>>>>>> as-it-was
     }
 }
+<<<<<<< the-base
 const GETS: usize = 32;
+||||||| 993d694b1b
+const GETS: usize = 29;
+=======
+const GETS: usize = 30;
+>>>>>>> as-it-was
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -358,6 +381,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             Get::Inbox(brain::AskBrain::Look(brain::Look { words: SECRET.into(), count: 9, ..brain::Look::default() }))
         }
         27 => Get::Logged { since: 0 },
+        29 => Get::Renew("pretend".into()),
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         30 => Get::Renew("pretend".into()),
@@ -461,6 +485,7 @@ async fn furnish(owner: &mut Seat, house: &House) -> Lies {
     // Nor what the owner has pinned: the word alone would say it, it is only sent when it is so.
     hidden.push("\"pinned\"".into());
     // The agent of that thread says how full its memory is. The talk is theirs to read, the row says nothing of it.
+    owner.does(Act::AccountHere { thing, agent: "pretend".into(), account: String::new() }).await;
     owner.does(say(thing, "full 62", How::Next)).await;
     let full = |r: &Row| matches!(r, Row::Thing(t) if t.fill.is_some()) && at_work(r);
     let rows = |s: &Seat| s.heard.iter().any(|d| matches!(d, Down::Rows { rows, .. } if rows.iter().any(full)));
@@ -492,6 +517,7 @@ impl Lies {
             assert!(!matches!(row, Row::Plan(_) | Row::Draft(_)), "{row:?}");
             let Row::Thing(thing) = row else { continue };
             assert_eq!(thing.fill, None, "a guest hears it at the end of a turn, if they see that, and not here");
+            assert!(thing.account.is_none() && thing.own_accounts.is_empty(), "how many the owner has is theirs");
         }
     }
 }

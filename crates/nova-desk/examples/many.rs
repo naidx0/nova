@@ -53,7 +53,7 @@ fn main() {
         let spaces = (0..50).map(|at| {
             let (name, folder) = (format!("Project {at}"), Some(format!("/work/project-{at}")));
             let id = WorkspaceId(id(2_000_000 + at));
-            Row::Workspace(Workspace { id, rev: 1, name, folder, closed: false, made: T, skills_off: vec![] })
+            Row::Workspace(Workspace { rev: 1, ..Workspace::new(id, name, folder, T) })
         });
         let all = spaces.chain((0..=HELPERS + sessions).map(|at| thing(at, 1, 0))).collect();
         desk.hear(ROAD, Down::Rows { rev: 1, rows: all, anew: true });

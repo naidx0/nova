@@ -87,11 +87,17 @@ pub enum Order {
     NotSoon,
     /// The session is put away: its program ends, and nobody has to be told.
     Settles(tokio::sync::oneshot::Sender<()>),
+<<<<<<< the-base
     /// A newer program is to take the place of its own. When nothing works in that it lets go of it, and then says so.
     Goes(tokio::sync::oneshot::Sender<bool>),
     /// Another account takes the place of the only one of this agent. No program of it has the next message, whatever runs on
     /// in it.
     SignedOut(String),
+||||||| 993d694b1b
+=======
+    /// A newer program is to take the place of its own. When nothing works in that it lets go of it, and then says so.
+    Goes(tokio::sync::oneshot::Sender<bool>),
+>>>>>>> as-it-was
     /// The thread is gone.
     Leave,
 }
@@ -1144,8 +1150,15 @@ impl Worker {
                         self.leaves();
                         return Ok(());
                     }
+<<<<<<< the-base
                     Some(Order::SignedOut(agent)) => self.signed_out(&agent),
                     Some(Order::Goes(done)) => _ = done.send(false),
+||||||| 993d694b1b
+                    Some(Order::Disallow) => self.live.iter_mut().for_each(|live| live.outdated = true),
+=======
+                    Some(Order::Disallow) => self.live.iter_mut().for_each(|live| live.outdated = true),
+                    Some(Order::Goes(done)) => _ = done.send(false),
+>>>>>>> as-it-was
                     Some(_) if !self.host.goal_is_due(thing) => return Ok(()),
                     Some(_) => {}
                 },
@@ -1161,6 +1174,7 @@ impl Worker {
 
     /// Ends the program, and with it all that it started.
     fn let_go(&mut self) {
+<<<<<<< the-base
         drop(self.lets_go());
     }
 
@@ -1193,6 +1207,16 @@ impl Worker {
     /// The same for somebody who waits until it is gone: see `Session::ends`.
     fn lets_go(&mut self) -> Option<Session> {
         let gone = self.live.take()?;
+||||||| 993d694b1b
+        let Some(gone) = self.live.take() else { return };
+=======
+        drop(self.lets_go());
+    }
+
+    /// The same for somebody who waits until it is gone: see `Session::ends`.
+    fn lets_go(&mut self) -> Option<Session> {
+        let gone = self.live.take()?;
+>>>>>>> as-it-was
         if self.aside.is_empty() {
             let _ = self.host.write(Keep::Soon, |w| {
                 gone.inside.forget_unknown(w)?;
@@ -1202,12 +1226,17 @@ impl Worker {
         } else {
             self.lost(&gone);
         }
+<<<<<<< the-base
         Some(gone.session)
     }
 
     fn signed_out(&mut self, agent: &str) {
         let all = self.live.iter_mut().chain(&mut self.aside);
         all.filter(|live| live.agent == agent).for_each(|live| live.signed_out = true);
+||||||| 993d694b1b
+=======
+        Some(gone.session)
+>>>>>>> as-it-was
     }
 
     /// The thread is gone, and so is all that anybody started in it.
@@ -1362,7 +1391,8 @@ impl Worker {
         if self.live.as_ref().and_then(|l| l.early.as_ref()).is_some_and(|it| it.soon != soon) {
             self.let_go();
         }
-        if !matches!(self.ready(&self.resolved(&soon.pick), folder, Some(&soon)).await, Started::Yes) {
+        let pick = host.write(Keep::Soon, |w| accounts::ahead(w, &soon)).unwrap_or_else(|_| soon.pick.clone());
+        if !matches!(self.ready(&pick, folder, Some(&soon)).await, Started::Yes) {
             self.let_go();
         }
         true
@@ -1648,6 +1678,7 @@ impl Worker {
                         }
                     }
                     Some(Order::NotSoon) if live.early.is_some() => self.let_go(),
+<<<<<<< the-base
                     Some(Order::Goes(done)) => {
                         let goes = last.is_none() && self.aside.is_empty() && match live.left {
                             Some(left) => left == 0,
@@ -1670,6 +1701,24 @@ impl Worker {
                             session.ends().await;
                         }
                     }
+||||||| 993d694b1b
+                    // What it left running goes on.
+                    Some(Order::Disallow) if live.left != Some(0) => live.outdated = true,
+=======
+                    Some(Order::Goes(done)) => {
+                        let goes = last.is_none() && self.aside.is_empty() && match live.left {
+                            Some(left) => left == 0,
+                            // Its program does not say what it left. The system knows it.
+                            None => !host.goes_on(thing).await,
+                        };
+                        if goes && let Some(session) = self.lets_go() {
+                            session.ends().await;
+                        }
+                        let _ = done.send(goes);
+                    }
+                    // What it left running goes on.
+                    Some(Order::Disallow) if live.left != Some(0) => live.outdated = true,
+>>>>>>> as-it-was
                     Some(Order::Settles(done)) => {
                         self.live = None;
                         self.aside.clear();
@@ -1879,6 +1928,7 @@ impl Worker {
         let Some(agent) = host.agent_of(&pick.agent) else {
             return no(match nova_model::gone(&pick.agent) {
                 Some(label) => nova_model::no_longer(label),
+                None if host.has(of_account(&pick.agent).0) => accounts::REMOVED.into(),
                 None => format!("{name} is not on this computer any more."),
             });
         };
@@ -1888,8 +1938,15 @@ impl Worker {
         let Ok((table, (skill_revision, off), chosen, alone, taken_back)) = host.write(Keep::Soon, |w| {
             let (table, skills) = (rooms::table(w, self.thing)?, skills::settings(w, self.thing)?);
             health::shows_here(w, self.thing)?;
+<<<<<<< the-base
             let rights = health::rights_with(w, self.thing, Some(&pick.agent))?;
             Ok((table, skills, rights, routines::alone(w, self.thing)?, taken_back(w, self.thing)?))
+||||||| 993d694b1b
+            Ok((table, skills, health::rights_of(w, self.thing)?, routines::alone(w, self.thing)?))
+=======
+            accounts::shows(w, self.thing)?;
+            Ok((table, skills, health::rights_of(w, self.thing)?, routines::alone(w, self.thing)?))
+>>>>>>> as-it-was
         }) else {
             return no("Nova could not read its file.".into());
         };
@@ -2022,8 +2079,15 @@ impl Worker {
         } else {
             String::new()
         };
+<<<<<<< the-base
         let gate = host.gate(agent.name());
         let (mut until, mut told_anew) = (None, false);
+||||||| 993d694b1b
+        let until = Instant::now() + host.limits.start;
+=======
+        let gate = host.gate(agent.name());
+        let mut until = None;
+>>>>>>> as-it-was
         loop {
             // Without its own memory of the talk the agent gets all of it. Else it hears with its next message what it missed:
             // Claude Code keeps to what it was told at the beginning of the talk, the protocol of others has no place for
@@ -2057,12 +2121,35 @@ impl Worker {
                 // Neither is the fault of this one, so its time begins here.
                 let until = *until.get_or_insert_with(|| Instant::now() + host.limits.start);
                 host.look_ahead(start.folder.clone());
+<<<<<<< the-base
                 let begins = async {
                     // It may have waited for long, and what it is told goes to whoever is signed in now.
                     if anew && let Some((why, now)) = host.withholds(thing, &pick.agent, &*agent).await {
                         _ = held.set(now);
                         return Err(Why::Failed(why.into()));
+||||||| 993d694b1b
+                let mut session = agent.start(start).await;
+                loop {
+                    match session.events.recv().await {
+                        Some(Event::Ready { resume, model }) => return Ok((session, resume, model)),
+                        Some(Event::Gone(why)) => return Err(why),
+                        Some(Event::Who { signed_in, models }) => host.hears_who(agent.name(), signed_in, models),
+                        None => return Err(Why::CutOff),
+                        Some(_) => {}
+=======
+                let begins = async {
+                    let mut session = agent.start(start).await;
+                    loop {
+                        match session.events.recv().await {
+                            Some(Event::Ready { resume, model }) => return Ok((session, resume, model)),
+                            Some(Event::Gone(why)) => return Err(why),
+                            Some(Event::Who { signed_in, models }) => host.hears_who(agent.name(), signed_in, models),
+                            None => return Err(Why::CutOff),
+                            Some(_) => {}
+                        }
+>>>>>>> as-it-was
                     }
+<<<<<<< the-base
                     let mut session = agent.start(start).await;
                     loop {
                         match session.events.recv().await {
@@ -2077,6 +2164,12 @@ impl Worker {
                     }
                 };
                 timeout_at(until, begins).await.ok()
+||||||| 993d694b1b
+                }
+=======
+                };
+                timeout_at(until, begins).await.ok()
+>>>>>>> as-it-was
             };
             tokio::pin!(first);
             // Perhaps it has read the old sign-in already.
@@ -2102,6 +2195,7 @@ impl Worker {
                             self.wants.soon = Some(it);
                             return Started::Leave;
                         }
+<<<<<<< the-base
                         Some(Order::NotSoon | Order::Goes(_)) if soon.is_some() => return Started::Leave,
                         Some(Order::Goes(done)) => _ = done.send(false),
                         Some(Order::SignedOut(agent)) => {
@@ -2118,6 +2212,14 @@ impl Worker {
                             }
                         }
                         Some(Order::Look) if self.superseded() => return Started::Leave,
+||||||| 993d694b1b
+                        Some(Order::NotSoon) if soon.is_some() => return Started::Leave,
+                        Some(Order::Look | Order::Now(_)) if self.superseded() => return Started::Leave,
+=======
+                        Some(Order::NotSoon | Order::Goes(_)) if soon.is_some() => return Started::Leave,
+                        Some(Order::Goes(done)) => _ = done.send(false),
+                        Some(Order::Look | Order::Now(_)) if self.superseded() => return Started::Leave,
+>>>>>>> as-it-was
                         // It has heard of nothing yet.
                         Some(Order::Ends(all)) => self.ends(all),
                         Some(Order::Look | Order::TakeBack(_) | Order::StopCall(_) | Order::Disallow | Order::Answer(..) | Order::Instead(..) | Order::Soon(_) | Order::NotSoon | Order::Settles(_)) => {}
@@ -2601,6 +2703,9 @@ impl Worker {
                         Ok(None) => {}
                         Ok(Some(why)) => {
                             host.plan_after(&t.agent);
+                            if matches!(why, Why::Limit { .. }) {
+                                host.plans_beside(&t.agent);
+                            }
                             break why;
                         }
                         Err(e) => {
@@ -2693,10 +2798,17 @@ impl Worker {
                 Next::Order(Order::Name) => self.wants.name = true,
                 // Something began there meanwhile, so it is not put away yet.
                 Next::Order(Order::Soon(_) | Order::NotSoon | Order::Settles(_)) => {}
+<<<<<<< the-base
                 // It is a new one that gets the next message, see `TAKEN_BACK`.
                 Next::Order(Order::Disallow) => {}
                 Next::Order(Order::Goes(done)) => _ = done.send(false),
                 Next::Order(Order::SignedOut(agent)) => self.signed_out(&agent),
+||||||| 993d694b1b
+                Next::Order(Order::Disallow) => self.live.iter_mut().for_each(|live| live.outdated = true),
+=======
+                Next::Order(Order::Disallow) => self.live.iter_mut().for_each(|live| live.outdated = true),
+                Next::Order(Order::Goes(done)) => _ = done.send(false),
+>>>>>>> as-it-was
                 Next::Order(Order::End) => {
                     t.stopped.get_or_insert_with(now);
                     self.let_go();

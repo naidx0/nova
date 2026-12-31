@@ -25,6 +25,7 @@ use nova_model::{
     tools::{HELPER, NAMED, ROUTINE, helpers_in, is_for},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use nova_model::waiting::Held;
@@ -78,6 +79,8 @@ pub(crate) struct Slip {
     pub group: Option<String>,
     /// What its agent may do from its first word on, when that is not as on its computer.
     pub rights: Option<Rights>,
+    /// The account that was chosen in a new tab, by its id, for each agent.
+    pub accounts: BTreeMap<String, String>,
     pub known: Known,
     pub acts: Vec<Sending>,
     /// Only on the disk: what is typed in a message that waits while its computer does not hear of it.
@@ -131,6 +134,7 @@ impl Sending {
                     | Act::Group { .. }
                     | Act::Pin { .. }
                     | Act::RightsHere { .. }
+                    | Act::AccountHere { .. }
                     | Act::DropLasting(_)
                     | Act::Settle { .. }
                     | Act::Goal { .. }
@@ -206,6 +210,11 @@ impl Slip {
 /// An act about a computer itself rather than a row on it.
 pub(crate) fn for_host(act: &Act) -> bool {
     matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear | Act::Door(_))
+}
+
+/// What a session is, before it hears anything more: an older engine says no to that.
+fn settles(act: &Act) -> bool {
+    matches!(act, Act::RightsHere { .. } | Act::AccountHere { .. })
 }
 
 /// Worth nothing later, so it is never written down: it goes out now or not at all.
@@ -291,11 +300,18 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::RightsHere { rights, .. }, Row::Thing(thing)) => {
             thing.rights = rights.map(|rights| JustHere { rights, over: Rights::Reads });
         }
+<<<<<<< the-base
         (Act::AgentMay { agent, rights, .. }, Row::Thing(thing)) => {
             thing.differs.retain(|it| it.agent != *agent);
             let may = |rights| AgentMay { agent: agent.clone(), may: JustHere { rights, over: Rights::Reads } };
             thing.differs.extend(rights.map(may));
         }
+||||||| 993d694b1b
+=======
+        (Act::AccountHere { agent, account, .. }, Row::Thing(thing)) => {
+            thing.own_accounts.insert(agent.clone(), account.clone());
+        }
+>>>>>>> as-it-was
         (Act::DropLasting(it), Row::Thing(thing)) => thing.lasting.retain(|one| one != it),
         (Act::Pin { pinned, .. }, Row::Thing(thing)) => thing.pinned = *pinned,
         (Act::Pick { pick, .. }, Row::Thing(Thing { kind: Kind::Thread { pick: usual }, .. })) => {
@@ -449,7 +465,7 @@ impl Desk {
 
     /// Somebody writes in a tab without a thread: the agent that would answer there starts now, so that it is ready for the
     /// first message. The computer hears it again as long as they write, and ends the program when it hears nothing more.
-    fn soon(&mut self, thing: ThingId) {
+    pub(crate) fn soon(&mut self, thing: ThingId) {
         if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty()) {
             return;
         }
@@ -483,7 +499,9 @@ impl Desk {
         }
         let workspace = self.project_of(thing).or_else(|| self.usual_space(self.host_for(thing)))?;
         let h = self.host_of(workspace.0).filter(|h| self.hosts[*h].reach == Reach::Here)?;
-        Some((h, Soon { thing, workspace, pick: self.pick_of(thing)? }))
+        let pick = self.pick_of(thing)?;
+        let account = self.slips.get(&thing.0).and_then(|it| it.accounts.get(&pick.agent).cloned());
+        Some((h, Soon { thing, workspace, pick, account }))
     }
 
     /// Another window may have changed the thread since its row arrived here.
@@ -620,6 +638,9 @@ impl Desk {
         if let Some(rights) = self.slip(thing).rights.take().filter(|_| !tool) {
             self.note(h, thing.0, Act::RightsHere { thing, rights: Some(rights) });
         }
+        for (agent, account) in std::mem::take(&mut self.slip(thing).accounts).into_iter().filter(|_| !tool) {
+            self.note(h, thing.0, Act::AccountHere { thing, agent, account });
+        }
         self.places.begun(thing, Some(strip));
         if let Some(to) = self.beside_whom(thing).filter(|_| tool) {
             self.note(h, thing.0, Act::With { id: thing, to: Some(to) });
@@ -717,6 +738,8 @@ impl Desk {
         slip.project = Some(project);
         if let Some(h) = h {
             slip.h = h;
+            // They are those of the other computer.
+            slip.accounts.clear();
             if !carry {
                 slip.pick = None;
                 slip.picked = false;
@@ -1659,11 +1682,10 @@ impl Desk {
             let early = |s: &Sending| !known && s.needs_pick();
             let elsewhere = |id: &WorkspaceId| self.rows.get(&id.0).is_none_or(|r| r.h != h);
             let homeless = |s: &Sending| matches!(&s.act, Act::Make { workspace, .. } if elsewhere(workspace));
-            // What its agent may do is settled before it hears anything more: an older engine says no to that.
             let mut asked = false;
             let mut settled = |s: &Sending| {
                 let before = asked;
-                asked |= !s.done && matches!(s.act, Act::RightsHere { .. });
+                asked |= !s.done && settles(&s.act);
                 !before
             };
             let due_now = slip.acts.iter_mut().take_while(|s| !early(s) && !homeless(s)).take_while(|s| settled(s));
@@ -1757,7 +1779,7 @@ impl Desk {
         let item = item_of(&slip.acts[at].act);
         let held = self.chats.iter().find(|c| c.thing == thing).zip(item).and_then(|(c, i)| c.item(i));
         let makes = matches!(slip.acts[at].act, Act::Make { .. } | Act::MakeWorkspace { .. });
-        let lets = matches!(slip.acts[at].act, Act::RightsHere { .. });
+        let lets = settles(&slip.acts[at].act);
         // One that came too late says nothing: what was chosen after it counts.
         let strict = lets && matches!(&outcome, Outcome::No(no) if no.code != NoCode::Late);
         let late = matches!(&outcome, Outcome::No(no) if no.code == NoCode::Late);
@@ -1777,7 +1799,7 @@ impl Desk {
         };
         let mut back = None;
         if let Some(why) = no.as_ref().filter(|_| strict) {
-            // They were meant for an agent that may less or more than it would now.
+            // They were meant for an agent that may less or more than it would now, or for another account.
             let waits = slip.acts[at..].iter_mut().filter(|s| !s.said && matches!(s.act, Act::Say { .. }));
             waits.for_each(|s| s.no = Some(why.clone()));
         }

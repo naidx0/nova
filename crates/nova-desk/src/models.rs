@@ -12,7 +12,13 @@ use crate::{
     words,
 };
 use nova_model::health::{self, First, Is};
+<<<<<<< the-base
 use nova_model::{Act, AgentInfo, Does, Kind, ModelInfo, Ms, Pick, Retires, Thing, ThingId};
+||||||| 993d694b1b
+use nova_model::{Act, AgentInfo, Does, Kind, Ms, Pick, Retires, Thing, ThingId};
+=======
+use nova_model::{Accounts, Act, AgentInfo, Does, Kind, Ms, Pick, Retires, Thing, ThingId};
+>>>>>>> as-it-was
 
 /// The favourites are kept under this name.
 pub(crate) const STARS: &str = "stars.json";
@@ -59,12 +65,19 @@ pub struct Provider {
     pub at: usize,
     pub agent: String,
     pub label: String,
-    /// The account in use, when it has several.
+    /// The account of this session, when it has several.
     pub whose: String,
     /// One can choose what it offers.
     pub usable: bool,
+<<<<<<< the-base
     /// What is in the way: it is signed out, or does not say. And the one thing to do about that, where it can be done from
     /// here. Of OMP it is always one more plan.
+||||||| 993d694b1b
+    /// What is in the way: it is signed out, or old. And the one thing to do about that, where it can be done from here.
+=======
+    /// What is in the way: it is signed out, or does not say. And the one thing to do about that, where it can be done from
+    /// here.
+>>>>>>> as-it-was
     pub says: String,
     pub does: Option<(&'static str, Way)>,
 }
@@ -104,7 +117,6 @@ pub struct Choosing {
     used: Vec<Option<usize>>,
     /// Those that stand on top: the one that was chosen when the list opened, and those that were used last.
     last: Vec<usize>,
-    /// The account in use, of each program that has several.
     pub providers: Vec<Provider>,
     /// The one that is open, where each is a line.
     open: Option<usize>,
@@ -612,27 +624,37 @@ impl Desk {
         std::iter::once(h).chain(own.into_iter().filter(|it| more && *it != h)).collect()
     }
 
+    /// An agent as this session has it: whether somebody is signed in its own account says, and not the one in use.
+    fn agent_there(&self, thing: ThingId, h: usize, it: &AgentInfo) -> AgentInfo {
+        let own = self.account_there(thing, h, it);
+        AgentInfo { signed_in: own.map_or(it.signed_in, |own| own.signed_in), ..it.clone() }
+    }
+
     fn offered_in(&self, thing: ThingId) -> Vec<Model> {
         let of = |h: usize| {
             let agents = self.hosts.get(h).map_or(&[][..], |it| &it.agents);
-            models(agents).into_iter().map(move |m| {
+            let agents: Vec<_> = agents.iter().map(|it| self.agent_there(thing, h, it)).collect();
+            let as_it_is = |m: Model| {
                 let agent = agents.iter().find(|it| it.name == m.agent);
                 let goes = agent.and_then(|it| it.retires.iter().find(|it| Some(&it.model) == m.id.as_ref()));
                 let retires = goes.zip(agent).map(|(it, agent)| self.retiring(agent, it)).unwrap_or_default();
                 Model { computer: h, retires, ..m }
-            })
+            };
+            models(&agents).into_iter().map(as_it_is).collect::<Vec<_>>()
         };
         self.offering(thing).into_iter().flat_map(of).collect()
     }
 
     fn providers_in(&self, thing: ThingId) -> Vec<Provider> {
         let one = |h: usize, at: usize, it: &AgentInfo| {
+            let (own, there) = (self.account_there(thing, h, it), self.agent_there(thing, h, it));
             // Whether it could be newer is nothing for here, as long as it works.
-            let says = match it.is() {
+            let says = match there.is() {
                 Is::SignedOut => "not signed in".into(),
                 Is::Wrong => "has not answered yet".into(),
                 _ => String::new(),
             };
+<<<<<<< the-base
             let does = match says.is_empty() {
                 _ if h != self.home() => None,
                 true => known::takes_others(&it.name).then_some(("Add a plan", Way::Uses(at))),
@@ -641,6 +663,41 @@ impl Desk {
             let whose = self.account_in_use(h, &it.name).unwrap_or_default().to_owned();
             let usable = it.signed_in != Some(false);
             Provider { computer: h, at, agent: it.name.clone(), label: it.label.clone(), whose, usable, says, does }
+||||||| 993d694b1b
+            let does =
+                (h == self.home() && !says.is_empty()).then(|| connected::of_agent(self, at, Row::Agent(at)).does);
+            let whose = self.account_in_use(h, &it.name).unwrap_or_default().to_owned();
+            let usable = it.signed_in != Some(false);
+            Provider {
+                computer: h,
+                at,
+                agent: it.name.clone(),
+                label: it.label.clone(),
+                whose,
+                usable,
+                says,
+                does: does.flatten(),
+            }
+=======
+            let does = (h == self.home() && !says.is_empty()).then(|| match own {
+                // What stands in Connections is about the one in use.
+                Some(own) if there.signed_in != it.signed_in => Some(("Sign in", Way::Run(own.sign_in.clone()))),
+                _ => connected::of_agent(self, at, Row::Agent(at)).does,
+            });
+            let whose = own.filter(|_| it.accounts.as_ref().is_some_and(Accounts::several));
+            let whose = whose.map_or_else(String::new, |own| own.name.clone());
+            let usable = there.signed_in != Some(false);
+            Provider {
+                computer: h,
+                at,
+                agent: it.name.clone(),
+                label: it.label.clone(),
+                whose,
+                usable,
+                says,
+                does: does.flatten(),
+            }
+>>>>>>> as-it-was
         };
         let of = |h: usize| {
             let all = self.hosts.get(h).map_or(&[][..], |it| &it.agents).iter().enumerate();

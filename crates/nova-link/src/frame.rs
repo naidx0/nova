@@ -21,10 +21,16 @@ const BEHIND: usize = 8 << 20;
 const LAST: Duration = Duration::from_secs(2);
 /// A frame is its length (four bytes, low first) and that many bytes of JSON.
 const HEAD: usize = 4;
+<<<<<<< the-base
 /// So much room a line keeps for what comes next.
 const ROOM: usize = 64 << 10;
 /// After so many bytes that went past a list, one part of it has its turn.
 const TURN: usize = 512 << 10;
+||||||| 993d694b1b
+=======
+/// So much room a line keeps for what comes next.
+const ROOM: usize = 64 << 10;
+>>>>>>> as-it-was
 
 /// A frame ready to go. Cheap to give to many lines.
 #[derive(Clone)]
@@ -264,6 +270,7 @@ impl Line {
         self.0.wake.notify_one();
     }
 }
+<<<<<<< the-base
 
 #[cfg(test)]
 mod tests {
@@ -338,3 +345,29 @@ mod tests {
         Ok(())
     }
 }
+||||||| 993d694b1b
+=======
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An agent looked at one picture, and its program of ours had room for the next one until it ended.
+    #[tokio::test]
+    async fn a_line_gives_the_room_of_a_large_frame_back() -> io::Result<()> {
+        let (here, there) = tokio::io::duplex(ROOM);
+        let (mut ear, ..) = open(Box::new(here));
+        let (_, line, send) = open(Box::new(there));
+        tokio::spawn(send);
+        let all = ["x".repeat(3 << 20), "small".into(), "y".repeat(5 << 20), "last".into()];
+        for words in &all {
+            line.send(Out::words(words)?);
+        }
+        for words in &all {
+            assert!(ear.next::<String>().await? == *words, "another one came");
+            assert!(ear.got.capacity() <= 2 * ROOM, "{} bytes behind {}", ear.got.capacity(), words.len());
+        }
+        Ok(())
+    }
+}
+>>>>>>> as-it-was

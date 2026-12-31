@@ -89,6 +89,9 @@ pub struct Soon {
     pub thing: ThingId,
     pub workspace: WorkspaceId,
     pub pick: Pick,
+    /// The id of the account that was chosen in that tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// Said instead of `Hello`, on a line of its own, by a window that belongs to another version than the engine may be. It
@@ -873,6 +876,9 @@ pub struct AgentInfo {
     /// What they run in a terminal to do it. Empty: it is tried again by itself.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub renew: String,
+    /// Whose models it can use here, of one that has none of its own: with a key of the person, or on this computer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub makers: Vec<String>,
     /// Those that their maker retires on a day, also where they are no longer among `models`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retires: Vec<Retires>,
@@ -904,6 +910,21 @@ impl Listed {
     pub fn is_unknown(&self) -> bool {
         *self == Self::Unknown
     }
+}
+
+/// What is known of the updates of one agent, as in its `AgentInfo`. An older window does not know this and asks later.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Renewal {
+    pub agent: String,
+    pub version: String,
+    /// Empty: as before.
+    pub models: Vec<ModelInfo>,
+    pub newer: String,
+    pub renewing: bool,
+    pub renewed: Option<Ms>,
+    pub stuck: String,
+    pub renew: String,
 }
 
 /// What is known of the updates of one agent, as in its `AgentInfo`. An older window does not know this and asks later.

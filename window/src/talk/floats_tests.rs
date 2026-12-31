@@ -131,24 +131,53 @@ fn at_the_end_the_last_words_stand_free_above_the_box() {
     }
 }
 
+<<<<<<< the-base
 /// The full and floating composers share one material.
+||||||| 993d694b1b
+/// The darker tint keeps the same amount of the conversation visible through both boxes.
+=======
+/// Over an empty page it is what the glass was, 96% of 46 over 17.
+>>>>>>> as-it-was
 #[test]
+<<<<<<< the-base
 fn a_session_and_nova_share_the_same_ground_of_the_box() {
     // letters.rs says why Windows never has all of it.
     let full = if cfg!(windows) { 0.997 } else { 1.0 };
+||||||| 993d694b1b
+fn a_session_and_nova_share_the_same_box_glass() {
+=======
+fn a_session_and_nova_share_the_same_ground_of_the_box() {
+>>>>>>> as-it-was
     // Nova can float over a new tab that has a composer of its own.
     for (s, selector) in [(middle(""), ".box"), (novas(false), ".messenger .box")] {
+<<<<<<< the-base
         let ground = s.window.ui.node(s.one(selector)).style().computed.color(Property::BackgroundColor);
         if cfg!(target_os = "macos") {
             assert!(crate::glass_tests::glass(&s, s.one(selector)).1 && ground.a() <= 0.04);
         } else {
             assert_eq!((ground.to_rgba8().rgb().0, ground.a()), ([45; 3], full));
         }
+||||||| 993d694b1b
+        let glass = s.window.ui.node(s.one(selector)).style().computed.color(Property::BackgroundColor);
+        assert_eq!(glass.to_rgba8().rgb().0, [46; 3]);
+        assert!((glass.a() - 0.96).abs() < 0.005, "{glass:?}");
+=======
+        let ground = s.window.ui.node(s.one(selector)).style().computed.color(Property::BackgroundColor);
+        assert_eq!((ground.to_rgba8().rgb().0, ground.a()), ([45; 3], 1.0));
+>>>>>>> as-it-was
     }
 }
 
+<<<<<<< the-base
 /// The blurred lines can show through. A letter must not leave a sharp edge in the glass.
+||||||| 993d694b1b
+/// The status line needs its own shade. It must leave the glass below it alone.
+=======
+/// "The five routes" could be read under "Say something" (28 December): the box was glass of 96%, and the fade at the foot
+/// closed to 93%. It floats, and what stands on it and at it stands over no other words, at rest and at work, in both looks.
+>>>>>>> as-it-was
 #[test]
+<<<<<<< the-base
 fn no_letter_of_the_talk_comes_through_what_stands_at_the_box() {
     let mut said = String::new();
     for (name, then) in [("rests", ""), ("works", "\nhold"), ("nova", "")] {
@@ -196,6 +225,66 @@ fn the_way_back_to_the_end_stands_right_over_the_box() {
         let [_, y, _, h] = s.rect(s.one(&format!("{talk} .to-end")));
         let [_, top, ..] = s.rect(s.one(&format!("{talk} .box")));
         assert!((4.0..12.0).contains(&(top - y - h)), "{talk}: {y} and {h} over {top}");
+||||||| 993d694b1b
+fn the_box_shows_the_same_talk_at_rest_and_at_work() {
+    let mut samples = vec![];
+    for then in ["", "\nhold"] {
+        let mut s = middle(then);
+        s.run(500.0);
+        assert_eq!(s.all(".talk-now").is_empty(), then.is_empty());
+        s.shot(if then.is_empty() { "glass-rest" } else { "glass-busy" });
+        white(&mut s);
+        let [x, y, w, h] = s.rect(s.one(".box"));
+        let places = [20.0, h / 2.0, h - 12.0].map(|offset| (x + 0.58 * w, y + offset));
+        samples.push(grounds(&mut s, ".talk-row", &places).iter().map(|it| it.0[0]).collect::<Vec<_>>());
+=======
+fn no_letter_of_the_talk_comes_through_what_stands_at_the_box() {
+    let mut said = String::new();
+    for (name, then) in [("rests", ""), ("works", "\nhold"), ("nova", "")] {
+        let nova = name == "nova";
+        let mut s = if nova { novas(false) } else { middle(then) };
+        let (wide, high) = (s.window.ui.viewport.w, s.window.ui.viewport.h);
+        s.window.ui.set_viewport(wide, high, 2.0);
+        for look in ["gray", "black"] {
+            s.window.ui.add_sheet("bare", "");
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.run(600.0);
+            s.shot(&format!("box-{name}-{look}"));
+            let [paper, rows] =
+                if nova { [".messenger .box", ".messenger .talk-rows"] } else { [".box", ".talk-rows"] };
+            let [x, y, w, h] = s.rect(s.one(paper));
+            let from = s.all(".talk-now").first().map_or(y, |it| s.rect(*it)[1]).ceil();
+            let to = if nova { y + h } else { s.rect(s.one(".foot-under-box"))[1..].iter().step_by(2).sum() };
+            // What is written there moves, and only the ground of it is asked for.
+            let bare = ".box > *, .talk-now > *, .foot-under-box > * { visibility: hidden; }";
+            s.window.ui.add_sheet("bare", bare);
+            s.run(100.0);
+            // Beside its round corners one sees the talk that it floats over.
+            let place = [x + 22.0, from, w - 44.0, to.floor() - from];
+            let with = crate::tests::dots(&s.image(), place);
+            let words = s.one(rows);
+            s.window.ui.set_style(words, "visibility: hidden");
+            s.run(100.0);
+            let without = crate::tests::dots(&s.image(), place);
+            s.window.ui.set_style(words, "");
+            let off = with.iter().zip(&without).map(|(a, b)| a.0[0].abs_diff(b.0[0]));
+            let (many, most) = (off.clone().filter(|it| *it > 1).count(), off.max().unwrap());
+            let all = with.len();
+            said.push_str(&format!("{name}, {look}: {many} of {all} dots show a letter, by {most} of 255 at most\n"));
+        }
+    }
+    crate::tests::notes("box-letters", &said);
+    assert!(said.lines().all(|it| it.contains(": 0 of ")), "{said}");
+}
+
+/// At Nova's own box, where nothing fades before it, it lay half on the box.
+#[test]
+fn the_way_back_to_the_end_stands_right_over_the_box() {
+    for (mut s, talk) in [(middle(""), ".talk"), (novas(false), ".messenger")] {
+        let [_, y, _, h] = s.rect(s.one(&format!("{talk} .to-end")));
+        let [_, top, ..] = s.rect(s.one(&format!("{talk} .box")));
+        assert!((4.0..12.0).contains(&(top - y - h)), "{talk}: {y} and {h} over {top}");
+>>>>>>> as-it-was
     }
 }
 

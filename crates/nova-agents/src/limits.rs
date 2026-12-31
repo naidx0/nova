@@ -243,6 +243,7 @@ fn span(limit: &Value) -> Option<Span> {
 
 /// What a person calls it, and the agent that spends such a plan by itself.
 fn maker(id: &str) -> (String, Option<&'static str>) {
+<<<<<<< the-base
     let agent = match id {
         "anthropic" => "claude",
         "openai-codex" => "codex",
@@ -251,8 +252,72 @@ fn maker(id: &str) -> (String, Option<&'static str>) {
         "github-copilot" => "copilot",
         "xai-oauth" => "grok",
         _ => return (nova_model::service(id), None),
+||||||| 993d694b1b
+    let known = match id {
+        "anthropic" => ("Claude", "claude"),
+        "openai-codex" => ("ChatGPT", "codex"),
+        "google-antigravity" | "google-ai-ultra" => ("Antigravity", "antigravity"),
+        "google-gemini-cli" => ("Gemini", "gemini"),
+        "github-copilot" => ("GitHub Copilot", "copilot"),
+        "xai-oauth" => ("Grok", "grok"),
+        _ => ("", ""),
+=======
+    let known = match id {
+        "anthropic" => ("Claude", "claude"),
+        "openai-codex" => ("ChatGPT", "codex"),
+        "google-antigravity" | "google-ai-ultra" => ("Antigravity", "antigravity"),
+        "google-gemini-cli" => ("Gemini", "gemini"),
+        "github-copilot" => ("GitHub Copilot", "copilot"),
+        "xai-oauth" => ("Grok", "grok"),
+        _ => return (called(id), None),
+>>>>>>> as-it-was
     };
+<<<<<<< the-base
     (nova_model::service(id), Some(agent))
+||||||| 993d694b1b
+    if !known.0.is_empty() {
+        return (known.0.into(), Some(known.1));
+    }
+    let capital = |it: &str| it[..1].to_uppercase() + &it[1..];
+    let words: Vec<_> = id.split('-').filter(|it| it.is_ascii() && !it.is_empty()).map(capital).collect();
+    (words.join(" "), None)
+=======
+    (known.0.into(), Some(known.1))
+}
+
+/// A maker as it writes itself, by the id that OMP has for it.
+pub(crate) fn called(id: &str) -> String {
+    let known = match id {
+        "aimlapi" => "AI/ML API",
+        "cloudflare-ai-gateway" => "Cloudflare",
+        "coreweave" => "CoreWeave",
+        "deepinfra" => "DeepInfra",
+        "deepseek" => "DeepSeek",
+        "google-vertex" => "Google Vertex AI",
+        "huggingface" => "Hugging Face",
+        "litellm" => "LiteLLM",
+        "llama.cpp" => "llama.cpp",
+        "lm-studio" => "LM Studio",
+        "minimax" | "minimax-cn" | "minimax-code" | "minimax-code-cn" => "MiniMax",
+        "nanogpt" => "NanoGPT",
+        "nvidia" => "NVIDIA",
+        "openai" => "OpenAI",
+        "openrouter" => "OpenRouter",
+        "sambanova" => "SambaNova",
+        "siliconflow" | "siliconflow-cn" => "SiliconFlow",
+        "together" => "Together AI",
+        "vercel-ai-gateway" => "Vercel",
+        "vllm" => "vLLM",
+        "xai" => "xAI",
+        _ => "",
+    };
+    if !known.is_empty() {
+        return known.into();
+    }
+    let capital = |it: &str| it[..1].to_uppercase() + &it[1..];
+    let words: Vec<_> = id.split('-').filter(|it| it.is_ascii() && !it.is_empty()).map(capital).collect();
+    words.join(" ")
+>>>>>>> as-it-was
 }
 
 #[cfg(test)]

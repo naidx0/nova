@@ -57,8 +57,13 @@ const SHEETS: &[Sheet] = &[
     foot::SHEET,
     chart::SHEET,
     control::SHEET,
+<<<<<<< the-base
     control::bar::SHEET,
     helpers::SHEET,
+||||||| 993d694b1b
+=======
+    helpers::SHEET,
+>>>>>>> as-it-was
     float::SHEET,
     calls::SHEET,
     find::SHEET,
