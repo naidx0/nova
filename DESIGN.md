@@ -122,6 +122,18 @@ A chart says only what is true. A bar is as high as the number on it, whether th
 
 Look at a change with the twelve pages in `crates/nova-pages/tests/pages/kit`: `NOVA_PICTURES=<folder>` and the tests `the_twelve_pages` write each in all four looks at 400, 860 and 1440. New parts belong into one of them, and into `crates/nova-host/src/page-kit.md`, which an agent reads when it asks `show` for a page.
 
+## Where an answer comes from
+
+**An answer that was looked up says so, and work on code does not.** What was done in the turn decides that, never its words: something was looked up on the web, by the agent, its helpers or Nova, and no more was written than new documents: a text, a table, a page, a picture. A file that was there before, or one of code, is work on code. The engine asks this once, at the end of the turn ([sources.rs](crates/nova-host/src/sources.rs)), and writes it down with that end. So a turn that is over never gets or loses its line. A page that was used with a sign-in is an errand and does not count.
+
+In the line that every answer ends with (copy, how long ago, how long it took) stands one small thing more: the signs of up to three sites, one a little over the other, and `4 pages`. Where only searches are known: `2 searches`. As quiet as the rest of that line.
+
+**One press lists them under the line**: sign, title, site, a line each. A long list scrolls by itself. What could not be read, and what was searched for, is one quiet line at the end, and one press says which. On the phone it is the same, with a tap.
+
+**No agent hears a word about this.** Who names its pages by itself, `[1](https://...)`, or whose program does, keeps its numbers in the text: small, raised, quiet, in a line as high as any other, and a press opens that page. An answer is copied as it was written.
+
+An address is shown without what could be a key in it, and neither an address nor a word of a page goes into a log or an error. The pictures: `pictures_of_where_an_answer_comes_from` in `window/src/talk/sources_tests.rs`.
+
 ## Questions in an answer
 
 What an agent asks at once is one card in its answer: a fence `ask`, a question a line, with what it guessed filled in. One question is open. It lies on a lighter tone and has its control. The others are a line of 36 each, with what is filled in now at the end. The card is as high as its highest question asks for, whichever is open, so nothing else in the talk moves while one answers. "Send" is there from the first moment on, "Skip" at each question and "Not now" at the card. Only the card that the person is asked now has a white button.

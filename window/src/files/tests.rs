@@ -735,7 +735,7 @@ fn under_a_thing_stands_what_this_turn_changed_in_it() {
     let (mut s, work) = talk("I made [plan.md](plan.md).", &[("plan.md", REPORT.as_bytes())]);
     let made = vec![files::file_url(&work.join("plan.md").to_string_lossy())];
     let ended = |added, removed| {
-        let wrote = vec![nova_model::Wrote { path: "plan.md".into(), added, removed }];
+        let wrote = vec![nova_model::Wrote { path: "plan.md".into(), added, removed, new: false }];
         nova_model::Body::Ended(nova_model::Ended { made: made.clone(), wrote, ..Default::default() })
     };
     for ((more, less), says) in [((12, 3), "+12 \u{2212}3"), ((4, 0), "+4"), ((0, 5), "\u{2212}5")] {
