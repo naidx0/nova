@@ -101,7 +101,7 @@ pub struct Window {
     /// Something went on since the last picture that nobody was to see.
     unseen: bool,
     /// When the last picture was.
-    shown: Option<Instant>,
+    pub shown: Option<Instant>,
     /// The kit has the graphics card, so nothing of ours holds it any more.
     #[cfg(windows)]
     has_card: bool,
