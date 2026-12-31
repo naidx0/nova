@@ -56,9 +56,10 @@ fn here(s: &mut Screen, full: u32) -> ThingId {
         let project = d.make_project(0, "shop", Some(place.to_string_lossy().into_owned()));
         d.choose_project(thing, project);
     });
-    s.say(&format!("full {full}\nused 300 34 108\nsay The receipt rounds once now, like the till."));
+    s.say(&format!("full {full}\nsay The receipt rounds once now, like the till."));
     s.until("an answer", |s| s.says(".answer").contains("once now") && !s.window.nova.desk.paper(thing).works);
     s.until("its context", |s| !s.all(".says-context").is_empty());
+    plans(s, [[34, 61], [12, 71]]);
     thing
 }
 
@@ -72,8 +73,10 @@ fn each(name: &str, walks: impl Fn(&mut Screen, &dyn Fn(&mut Screen, &str))) {
             let shot = |s: &mut Screen, moment: &str| {
                 s.run(700.0);
                 if let Some(load) = LOAD.get() {
-                    s.window.nova.my::<crate::foot::Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
-                    s.run(32.0);
+                    for _ in 0..10 {
+                        s.window.nova.my::<crate::foot::Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
+                        s.run(50.0);
+                    }
                 }
                 s.shot(&format!("{name}-{moment}-{look}-{wide}"));
             };
@@ -155,7 +158,6 @@ fn the_foot() {
     };
     each("foot", |s, shot| {
         here(s, 16);
-        plans(s, [[34, 61], [12, 71]]);
         load(0.12, 9.3, 212.0);
         s.over_nothing();
         shot(s, "1-a-calm-day");
