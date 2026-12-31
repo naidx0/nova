@@ -1048,7 +1048,7 @@ fn what_is_in_the_cards_comes_a_few_at_a_time() {
 /// and how many cards are made at the most.
 fn scrolls(many: usize) -> (f64, f64, usize, f64) {
     let (mut s, _) = talk();
-    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let few = things(&mut s, 99);
     let same = |n: usize| Piece {
         id: PieceId::new(),
