@@ -265,6 +265,41 @@ fn a_helper_on_another_computer_never_shows_the_models_of_this_one() {
     assert!(w.app.desk.wrong(t).is_none());
 }
 
+/// This window knows both computers. What is wrong with a helper there is said of that one, nothing of this one is offered for
+/// it, and what somebody takes in its list is no beginning for the sessions of this one.
+#[test]
+fn a_helper_on_another_computer_speaks_of_that_one() {
+    let mut w = World::new(2);
+    w.app = App::here(2, 1);
+    w.all.iter_mut().for_each(|it| it.agents = seven());
+    w.rest();
+    let t = w.thread(0, "a");
+    let there = Pick { agent: "codex".into(), model: Some("gpt-6.2-sol".into()), effort: None };
+    let host = w.all[1].me.clone();
+    w.all[0].change(t, |it| {
+        it.kind = Kind::Thread { pick: Some(there) };
+        it.on = Some(Box::new(afar::On { host, nick: None, away: None, lost: false }));
+    });
+    w.rest();
+    let mut wrong = |here: bool, there: bool| {
+        for (at, signed) in [here, there].into_iter().enumerate() {
+            w.all[at].agents[1].signed_in = Some(signed);
+        }
+        w.app.desk.look_again();
+        w.rest();
+        w.app.desk.wrong(t).map(|it| (it.says, it.press, it.next.is_some()))
+    };
+    assert_eq!(wrong(true, true), None);
+    assert_eq!(wrong(true, false), Some(("Codex is not signed in on PC 1".into(), "Choose another", false)));
+    assert_eq!(wrong(false, true), None, "nobody asks this one for it");
+    let begins = w.app.desk.new_sessions_begin_with();
+    takes(&mut w.app.desk, t, "claude", "haiku", 0);
+    w.app.desk.choose_model(t);
+    assert_eq!(w.app.desk.for_new(), None);
+    w.app.desk.use_for_new();
+    assert_eq!(w.app.desk.new_sessions_begin_with(), begins);
+}
+
 #[test]
 fn what_is_gone_is_the_first_of_those_used_last_and_says_why() {
     let mut all = seven();

@@ -361,11 +361,10 @@ impl Desk {
         looks && self.pick_of(thing).is_none() && self.who_should(thing).is_none()
     }
 
-    /// A command runs on this computer only.
+    /// A command runs on this computer only, and helps nobody who answers on another one.
     fn at_hand(&self, thing: ThingId) -> bool {
-        self.hosts
-            .get(self.host_for(thing))
-            .is_some_and(|h| h.reach == Reach::Here && h.road.as_deref() == Some(crate::HERE))
+        let on = self.models_on(thing).and_then(|h| self.hosts.get(h));
+        on.is_some_and(|h| h.reach == Reach::Here && h.road.as_deref() == Some(crate::HERE))
     }
 
     /// What is wrong with the agent that would answer here.
@@ -374,7 +373,7 @@ impl Desk {
         let agent = self.agents(thing)?.iter().find(|it| it.name == pick.agent);
         let here = self.at_hand(thing);
         let place =
-            if here { "this computer" } else { self.computer_of(self.host_for(thing)).unwrap_or("that computer") };
+            if here { "this computer" } else { self.computer_of(self.models_on(thing)?).unwrap_or("that computer") };
         let Some(agent) = agent.filter(|it| !answers(it)) else {
             // A session that is there says these itself.
             if self.thing(thing).is_some() {

@@ -621,10 +621,11 @@ impl Desk {
         as_listed(agent, pick)
     }
 
-    /// The model in the open list, when new sessions begin with another one or with another effort.
+    /// The model in the open list, when new sessions begin with another one or with another effort. The list of one that works
+    /// on another computer is of that one, and says nothing of the sessions that begin here.
     pub fn for_new(&self) -> Option<Pick> {
         let c = self.choosing.as_ref().filter(|c| !c.waits)?;
-        let h = self.host_for(c.thing);
+        let h = self.models_on(c.thing).filter(|h| *h == self.host_for(c.thing))?;
         let mut own = self.pick_for_new(h).map(|it| self.as_listed(h, &it));
         // Without an effort it has the one that its program takes.
         if let (Some(own), Some(m)) = (&mut own, c.chosen.map(|i| &c.all[i]))
