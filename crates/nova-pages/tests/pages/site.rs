@@ -594,12 +594,13 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         // It keeps its pass for as long as the tab lives, and gives it back when somebody signs out.
         "/pass" => page("<p id=out></p><button onclick=\"sessionStorage.pass='4711';location.reload()\">Sign in</button><button onclick='sessionStorage.clear();location.reload()'>Sign out</button><script>out.textContent=sessionStorage.pass??'nobody'</script>"),
         // It lays its words out by its width, stands in the middle of them at first, and says which one is on top.
-        "/lines" => page("<style>body{margin:0;font:16px/20px monospace}p{margin:0 0 10px;min-width:900px;width:calc(100vw + 400px)}</style><script>for(let n=0;n<200;n++)document.write('<p id=p'+n+'>'+('word'+n+' ').repeat(60)+'</p>');const says=()=>{const it=[...document.querySelectorAll('p')].findIndex(p=>p.getBoundingClientRect().bottom>1);fetch('/top-'+it+'-'+Math.round(scrollX))};onscroll=says;if(!sessionStorage.seen){sessionStorage.seen=1;onload=()=>scrollTo(120,document.getElementById('p100').offsetTop)}</script>"),
+        "/lines" => page("<style>body{margin:0;font:16px/20px monospace}p{margin:0 0 10px;width:calc(100vw + 400px)}</style><script>for(let n=0;n<200;n++)document.write('<p id=p'+n+'>'+('word'+n+' ').repeat(60)+'</p>');let said;setInterval(()=>{const it='/top-'+[...document.querySelectorAll('p')].findIndex(p=>p.getBoundingClientRect().bottom>1)+'-'+Math.round(scrollX);if(it!==said)fetch(said=it)},100);if(!sessionStorage.seen){sessionStorage.seen=1;onload=()=>scrollTo(120,document.getElementById('p100').offsetTop)}</script>"),
         // One finger-wide target as large as the page, and a picture that comes late.
         "/under" => page("<body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
         // What cannot be loaded again as it stands there.
-        "/asks" => page("<form method=post action=/answered><button>Send</button></form>"),
+        "/orders" => page("<form method=post action=/answered><button>Send</button></form>"),
         "/answered" => page("<h1>Number 4711</h1>"),
+        "/brings-on" => page("<a href=/answered>On</a>"),
         "/makes" => page("<button onclick=\"location=URL.createObjectURL(new Blob(['<title>made</title><h1>Made here</h1>'],{type:'text/html'}))\">Make</button>"),
         "/paper.pdf" => ("Content-Type: application/pdf\r\n".into(), PAPER.into()),
         "/uploads" => page("<label>Your file <input type=file id=it></label><button onclick=\"const f=document.createElement('input');f.type='file';const d=new DataTransfer();d.items.add(new File(['x'],'a.txt'));f.files=d.files;window.kept=f.files[0]\">Take</button><button onclick=\"const d=new DataTransfer();d.items.add(new File(['x'],'a.txt'));it.files=d.files\">Put</button>"),

@@ -242,6 +242,12 @@ fn what_nobody_could_get_back_stays() {
         ("one that asks before one leaves it", left(&w, "/draws", r#"press("Draw")"#)),
         ("one that thinks about it for longer than a second", left(&w, "/ponders", r#"press("Think")"#)),
         ("one that plays", left(&w, "/sounds", r#"press("Play")"#)),
+        ("the answer to a form", left(&w, "/orders", r#"press("Send"); return read("css=h1")"#)),
+        ("one that a page made", left(&w, "/makes", r#"press("Make"); return read("css=h1")"#)),
+        ("a paper", left(&w, "/paper.pdf", "")),
+        ("one with a file from a field that stands nowhere", left(&w, "/uploads", r#"press("Take")"#)),
+        ("one with words in a part that is closed", left(&w, "/closed", r#"press("Write"); key("a")"#)),
+        ("one with a picture in its editor", left(&w, "/pictures", r#"press("Picture")"#)),
         ("one that loads a file", left(&w, "/brings", r#"press("Get it")"#)),
         ("one that an agent has", {
             let page = w.open_as(Profile::Mine, "/count");
@@ -315,6 +321,35 @@ fn a_page_that_comes_back_takes_only_what_belongs_to_it() {
     for page in [away, asleep] {
         assert_eq!(w.does(page, who), "nobody");
     }
+}
+
+/// Seats that somebody chose, a day in a calendar, a film in the middle: nothing of that stands in a field.
+#[cfg_attr(windows, test)]
+fn where_somebody_did_something_it_stays_four_times_as_long() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let read = left(&w, "/count", "");
+    let did = left(&w, "/count", r#"press("Add")"#);
+    // That press led to another page, and there nobody did anything.
+    let went = left(&w, "/brings-on", r#"press("On"); return read("css=h1")"#);
+    three(&w);
+    goes(&w, read, "one that was only read");
+    goes(&w, went, "one behind a link");
+    assert!(!w.pages.is_away(did), "it went with the others");
+    goes(&w, did, "one with a press, after a while");
+}
+
+/// On a flight one reads what one opened before.
+#[cfg(windows)]
+#[test]
+fn without_a_connection_none_goes() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let pages = [left(&w, "/me", ""), left(&w, "/me", "")];
+    pages.iter().for_each(|page| w.pages.goes_offline(*page, true));
+    three(&w);
+    w.wait(Duration::from_secs(50));
+    assert!(pages.iter().all(|page| !w.pages.is_away(*page)), "it went, and nobody can load it");
 }
 
 /// The microphone is made up by the engine. On a Mac this bare program has none.
@@ -419,6 +454,10 @@ pub const ALL: &[(&str, fn())] = &[
     ),
     ("what_a_page_kept_comes_back_once", what_a_page_kept_comes_back_once),
     ("a_page_that_comes_back_takes_only_what_belongs_to_it", a_page_that_comes_back_takes_only_what_belongs_to_it),
+    (
+        "where_somebody_did_something_it_stays_four_times_as_long",
+        where_somebody_did_something_it_stays_four_times_as_long,
+    ),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
     (

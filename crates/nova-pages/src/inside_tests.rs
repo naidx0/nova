@@ -75,6 +75,39 @@ fn nova_knows_whether_words_of_a_hand_stand_there() {
     }
 }
 
+/// What cannot be seen from outside is taken for written, and a picture is no word.
+#[test]
+fn what_nobody_can_look_into_counts_as_written() {
+    let host = r#"const host = element({ localName: "x-field" }); delete host.value;"#;
+    for (how, does, told) in [
+        ("a part that is closed", format!(r#"{host} happens("input", host);"#), "typed here"),
+        ("a picture alone", r#"paper.querySelector = () => ({}); happens("input", paper);"#.into(), "typed here"),
+        ("an editor that is empty", r#"paper.querySelector = () => null; happens("input", paper);"#.into(), ""),
+    ] {
+        assert_eq!(order("", &format!("tells(); {does}")).join("|"), told, "{how}");
+    }
+}
+
+/// A page that was only read goes after half an hour. Nova hears once of each document that somebody did something in it.
+#[test]
+fn nova_knows_whether_a_hand_did_something_there() {
+    let press = r#"happens("pointerdown", element({ localName: "p" }));"#;
+    for (how, does, told) in [
+        ("a press", press.to_owned(), "did"),
+        ("another one", format!("{press}{press}"), "did"),
+        ("a key", r#"key(element({ localName: "p" }), "j");"#.into(), "did"),
+        ("a film that is stopped", r#"happens("pause", element({ localName: "video", muted: false }));"#.into(), "did"),
+        ("one without sound that begins by itself", r#"happens("play", element({ muted: true }));"#.into(), ""),
+        ("the wheel", r#"happens("wheel", element({}));"#.into(), ""),
+        ("on the way out of the tab", r#"key(paper, "Control"); key(paper, "Tab", { ctrlKey: true });"#.into(), ""),
+        ("by a script", r#"happens("pointerdown", paper, { isTrusted: false });"#.into(), ""),
+    ] {
+        let said = order("", &format!("tells(); {does}"));
+        let did: Vec<_> = said.iter().filter_map(|it| it.strip_prefix("typed ")).filter(|it| *it == "did").collect();
+        assert_eq!(did.join("|"), told, "{how}");
+    }
+}
+
 /// Many an editor takes the key for itself and writes the letter by script. The engine says nothing of an input then.
 #[test]
 fn a_letter_that_the_site_writes_itself_counts_as_typed() {

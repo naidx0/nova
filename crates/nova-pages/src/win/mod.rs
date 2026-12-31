@@ -363,6 +363,13 @@ impl Pages {
         self.0.pointer_over(id);
     }
 
+    /// For this page the computer has no connection, for the tests.
+    #[cfg(debug_assertions)]
+    pub fn goes_offline(&self, id: PageId, on: bool) {
+        let how = serde_json::json!({ "offline": on, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 });
+        self.0.page(id).iter().for_each(|page| page.fire("", "Network.emulateNetworkConditions", &how));
+    }
+
     /// Whether the engine takes from this page what it can do without, for the tests.
     #[cfg(debug_assertions)]
     pub fn has_less(&self, id: PageId) -> Option<bool> {
