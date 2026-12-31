@@ -94,6 +94,8 @@ mod press;
 mod reach;
 #[cfg(feature = "harness")]
 mod replay;
+#[cfg(all(test, not(windows)))]
+mod rest_tests;
 mod ribbon;
 mod rooms;
 mod rove;
@@ -119,6 +121,7 @@ mod tests;
 mod top;
 mod unroll;
 mod usage;
+mod weighs;
 mod windows;
 
 use std::process::ExitCode;

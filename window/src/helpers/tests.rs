@@ -349,6 +349,42 @@ fn after_a_switch_both_models_stand_there_in_order() {
     );
 }
 
+/// In a narrow window the computer stands there too where it fits: beside names as long as these and a model.
+#[test]
+fn in_a_narrow_window_the_computer_has_its_name_where_it_fits() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(480.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    let names = ["Mends the rounding", "Watches the release", "Writes the letter"];
+    for ((n, id), name) in who.iter().enumerate().zip(names) {
+        turns(&mut s, &[*id], 700 + n as u64, |it| {
+            done(it);
+            (it.name, it.ran) = (name.into(), vec![ran("Office PC", "claude-sonnet-5-6")]);
+            // By the name that it was given, which is a little longer than what it is.
+            it.follows = (n == 1).then(|| "Office PC".into());
+            (it.answers, it.cloud) = (Some(it.ran[0].pick.clone()), n == 2);
+        });
+    }
+    away(&mut s);
+    s.run(600.0);
+    s.still("narrow-computers");
+    assert_eq!(s.each(".helpers-on"), ["Desktop", "Office PC", "Cloud"]);
+    for line in s.all(".helpers-line") {
+        let part = |s: &Screen, what: &str| s.window.ui.query_all_in(line, what).unwrap()[0];
+        let [name, cell, model, on, called, end] =
+            [".helpers-name", ".helpers-model", ".model-words", ".helpers-on", ".computer-name", ".helpers-end"]
+                .map(|it| part(&s, it));
+        assert!(!cut(&mut s, name), "{}", s.window.ui.text_content(name));
+        let [cell, model, on, called, end] = [cell, model, on, called, end].map(|it| s.rect(it));
+        assert!(model[1] < cell[1] + cell[3] && model[0] + model[2] <= on[0], "the model is whole: {model:?} {on:?}");
+        assert!(
+            on[2] > 0.0 && called[0] + called[2] <= on[0] + on[2] + 0.6,
+            "its computer is whole: {called:?} in {on:?}"
+        );
+        assert!(on[0] + on[2] <= end[0], "{on:?} before {end:?}");
+    }
+}
+
 /// The name comes first. Each is whole while anything beside it can still give way: first the names of the computers go, all of
 /// them at once, then the words of the models.
 #[test]
@@ -456,8 +492,9 @@ fn a_run_is_one_quiet_line_in_the_talk_where_it_began() {
     // Its own computer tells its talk once more when somebody opens it.
     chooses(&mut s, "Part 1");
     says(&mut s, who[0], bodies);
-    assert_eq!(s.each(".helpers-talk .speaks"), ["Sonnet 5.6 on DESKTOP, on fix/rounding"]);
-    let line = s.one(".helpers-talk .speaks");
+    let all = ["Opus 5.6 on DESKTOP, in shop", "Sonnet 5.6 on DESKTOP, on fix/rounding"];
+    assert_eq!(s.each(".helpers-talk .speaks"), all);
+    let line = s.all(".helpers-talk .speaks")[1];
     let over = title(&s, line);
     assert!(
         ["Claude Code, Sonnet 5.6", "DESKTOP, Windows", "Its own copy"].iter().all(|it| over.contains(it)),
@@ -466,6 +503,55 @@ fn a_run_is_one_quiet_line_in_the_talk_where_it_began() {
     let (at, answers) = (s.rect(line), s.all(".helpers-talk .row-answer"));
     let (before, after) = (s.rect(answers[0]), s.rect(answers[1]));
     assert!(before[1] + before[3] <= at[1] + 0.6 && at[1] + at[3] <= after[1] + 0.6, "{before:?} {at:?} {after:?}");
+}
+
+/// Each run has its line, also the first one, and one that went on at another computer with the same model. Then nobody else
+/// speaks, so nothing else in the talk says it.
+#[test]
+fn also_the_first_run_and_one_at_another_computer_have_their_line() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 2);
+    let now = s.window.nova.desk.now();
+    let (first, then) = (now - 30 * 60_000, now - 10 * 60_000);
+    turns(&mut s, &who[..1], 700, |it| {
+        done(it);
+        it.ran = ["Office PC", "Mac mini"].map(|it| ran(it, "claude-opus-5-6")).to_vec();
+        (it.ran[0].at, it.ran[1].at) = (first, then);
+    });
+    let me = |text: &str| {
+        let (by, sent) = (nova_model::Who::Me, nova_model::Sent::Taken);
+        let (pick, files, answers, chosen) = (None, vec![], vec![], vec![]);
+        Body::Said(nova_model::Said { by, text: text.into(), files, pick, sent, answers, left_out: false, chosen })
+    };
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let bodies = [
+        (first - 1_000, me("Mend it")),
+        (first + 1_000, words("Both ask the same place now.")),
+        (first + 2_000, words("The test is green.")),
+        (then - 1_000, me("And the receipt?")),
+        (then + 1_000, words("It does, too.")),
+    ];
+    away(&mut s);
+    s.run(600.0);
+    chooses(&mut s, "Part 1");
+    says(&mut s, who[0], bodies);
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("each-run-{wide}"));
+        let lines = s.all(".helpers-talk .speaks");
+        let all: Vec<_> = lines.iter().map(|it| s.window.ui.text_content(*it)).collect();
+        assert_eq!(all, ["Opus 5.6 on Office PC, in shop", "Opus 5.6 on Mac mini, in shop"], "{wide}");
+        assert!(title(&s, lines[0]).contains("Claude Code, Opus 5.6"), "{}", title(&s, lines[0]));
+        // Behind what was said to it, and before the first that it said then.
+        let y = |s: &mut Screen, it| s.rect(it)[1];
+        let (mine, answers) = (s.all(".helpers-talk .row-mine"), s.all(".helpers-talk .row-answer .md"));
+        for (line, before, after) in [(lines[0], mine[0], answers[0]), (lines[1], mine[1], answers[2])] {
+            let [before, line, after] = [before, line, after].map(|it| y(&mut s, it));
+            assert!(before < line && line < after, "{wide}: {before} {line} {after}");
+        }
+    }
 }
 
 /// The name, one short line for each run, and when it ended. Who hears it is told all of it.

@@ -5,7 +5,7 @@ use crate::{
     No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Running, Sent,
     Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
-    health::{Device, Health, Load, Logged, Pace, Part, Spending, Takes, Used},
+    health::{Device, Health, Held, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
     servers::{AskServer, DirectTool, Visit},
     tools::{DoHere, SetHere, Shape},
@@ -18,6 +18,8 @@ use uuid::Uuid;
 pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
+/// For whoever comes to a room with a key that opens nothing any more, or never did.
+pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
 
 /// So many of what was made a window gets at once. It asks for the next ones as soon as they are here:
 /// the menus say how much there is of each.
@@ -500,6 +502,8 @@ pub enum Get {
         #[serde(default)]
         disk: bool,
     },
+    /// What this engine holds in memory, by owner. It goes through all of it. Only for the owner.
+    Held,
     /// What agents made for the person. Only for the owner.
     Library,
     /// Of that what holds these words, the newest first. Only for the owner.
@@ -713,6 +717,7 @@ pub enum Got {
     Spent(Vec<Spending>),
     Logged(Logged),
     Takes(Vec<Takes>),
+    Held(Held),
     /// The newest first.
     Library(Vec<Piece>),
     Given(crate::Given),

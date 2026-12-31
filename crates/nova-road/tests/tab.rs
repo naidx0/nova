@@ -1244,6 +1244,34 @@ async fn a_message_that_a_command_holds_up_is_sent_now_from_the_phone() {
     assert!(!win.takes(&now), "once is enough");
 }
 
+/// A phone shows what an agent asks in a card as words, and has no fields for it. So an answer that was given at the computer
+/// and is taken back on the phone comes into its box, as all other words do: it was in no card and in no box.
+#[tokio::test]
+async fn an_answer_from_a_card_that_is_taken_back_on_the_phone_comes_into_its_box() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    std::fs::write(dir.path().join("cannot-steer"), "").unwrap();
+    let mut phone = Window::new(dir.path(), Saved::new(), 44);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    let asks = "say ```ask\\nWhich one? | Rye, Wheat\\n```\\n\nhold";
+    phone.press(json!({"action":"edit","thread":thread,"text":asks}));
+    phone.press(json!({"action":"send","thread":thread}));
+    let asks = |v: &Value| {
+        let mut all = v["rows"].as_array().unwrap().iter().filter_map(|it| it["text"].as_str());
+        all.any(|it| it.starts_with("```ask"))
+    };
+    phone.until("it asks and works", |v| asks(v) && v["running"] == true).await;
+    let given = "Which one? | Wheat | changed";
+    phone.desk.say_back(serde_json::from_value(thread.clone()).unwrap(), given, vec![]);
+    let of = |v: &Value| v["rows"].as_array().unwrap().iter().find(|it| it["text"] == given).cloned();
+    let page = phone.until("it waits", |v| of(v).is_some_and(|it| it["back"] == true && it["now"] == true)).await;
+    let id = of(&page).unwrap()["id"].as_str().unwrap().rsplit_once('-').unwrap().0.to_owned();
+    phone.press(json!({"action":"take_back","thread":thread,"item":id}));
+    phone.until("it is back in the box", |v| of(v).is_none() && v["draft"] == given).await;
+}
+
 #[tokio::test]
 async fn an_answer_says_what_was_chosen_in_its_place_and_can_be_taken_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -2592,4 +2620,21 @@ async fn what_the_person_sent_is_there_on_the_phone_too() {
     let page = include_str!("../web/index.html");
     let places = page.split_once("id=\"counts\"").unwrap().1.split_once("</div>").unwrap().0;
     assert!(places.contains("<button>Sent<"), "{places}");
+}
+
+/// What runs stands there without its key, in the turn and behind it.
+#[tokio::test]
+async fn a_command_that_runs_shows_no_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 72);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    let says = "behind serve --token made-up-9f8e7d => Ready\nrun deploy --token made-up-9f8e7d\nhold";
+    phone.press(json!({"action":"edit","thread":id,"text":says}));
+    phone.press(json!({"action":"send","thread":id}));
+    let of = |v: &Value, what: &str| v["runs"][what][0]["is"].as_str().unwrap_or_default().to_owned();
+    let screen = phone.until("both", |v| !of(v, "front").is_empty() && !of(v, "behind").is_empty()).await;
+    assert_eq!([of(&screen, "front"), of(&screen, "behind")], ["deploy --token ***", "serve --token ***"]);
 }

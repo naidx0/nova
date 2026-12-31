@@ -238,6 +238,36 @@ fn a_changed_project_overtakes_a_skill_list_that_has_not_arrived_yet() {
     assert_eq!(d.skills(id), Some(Ok(std::slice::from_ref(&new))));
 }
 
+/// Nova has just begun, or the computer woke up, and the page is opened before the line to the other one stands. The page asks
+/// once, so what it wanted to know has to be asked when the line is there.
+#[test]
+fn skills_wanted_while_the_line_is_being_made_are_asked_for_once_it_stands() {
+    let mut d = Desk::open([], 1_750_000_000_000, [6; 16]);
+    let host = Host {
+        id: HostId::new(),
+        name: "one".into(),
+        system: "test".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
+    let welcome =
+        || Down::Welcome { protocol: PROTOCOL, host: host.clone(), start: StartId::new(), nova: ThingId::new() };
+    d.link("one");
+    d.hear("one", welcome());
+    let project = d.make_project(0, "Work", None);
+    d.hear("one", Down::Bye { words: AWAY.into() });
+    d.link("one");
+    let asked = |d: &mut Desk| {
+        let is = |out: &Out| matches!(out, Out::Say { up: Up::Get { get: Get::Skills(it), .. }, .. } if *it == project);
+        d.take().iter().filter(|it| is(it)).count()
+    };
+    d.ask_skills(project);
+    assert_eq!(asked(&mut d), 0, "nobody hears it yet");
+    d.hear("one", welcome());
+    assert_eq!(asked(&mut d), 1);
+}
+
 #[test]
 fn one_preview_lets_me_add_several_skills_without_sending_a_pending_choice_twice() {
     let mut d = Desk::open([], 1_750_000_000_000, [5; 16]);

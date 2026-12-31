@@ -8,6 +8,7 @@ use crate::{
     logs::{self, Are, Logs},
     process::{LOOK, Process, Program, find, place_of, types},
     runs,
+    straight::{self, Reads},
     talk::{self, Desk, Form, Speak, begun, key, text},
     words::{self, list},
 };
@@ -675,6 +676,10 @@ struct Speaks {
 impl Speak for Speaks {
     fn label(&self) -> &str {
         &self.label
+    }
+
+    fn pieces(&self) -> Option<Reads> {
+        Some(straight::acp)
     }
 
     fn open(&mut self, desk: &mut Desk) {
@@ -1628,7 +1633,7 @@ impl Speaks {
             }
             desk.runs_on(&self.background);
         }
-        self.calls.clear();
+        self.calls = HashMap::new();
         // Grok never tells it by itself. What stands in `usage` is the sum of all its questions in this turn.
         if let Some(used) = result["_meta"]["totalTokens"].as_u64()
             && let Some(size) = self.choices.size(text(&result["_meta"]["modelId"]))

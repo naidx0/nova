@@ -30,8 +30,8 @@ fn shop() -> (Screen, PathBuf) {
     let work = s.folder().join("shop");
     std::fs::create_dir_all(&work).unwrap();
     let work = nova_model::files::real(work).unwrap();
-    // As if the turn that names them wrote them, however long one types before it begins.
-    let soon = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    // As if the turn that names them wrote them, however long one types before it begins on a computer that is full.
+    let soon = std::time::SystemTime::now() + std::time::Duration::from_secs(60 * 60);
     MADE.iter().for_each(|(name, bytes)| {
         std::fs::write(work.join(name), bytes).unwrap();
         std::fs::File::options().write(true).open(work.join(name)).unwrap().set_modified(soon).unwrap();

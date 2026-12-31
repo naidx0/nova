@@ -41,6 +41,11 @@ pub struct History {
 }
 
 impl History {
+    /// So many bytes its rows have in memory.
+    pub fn holds(&self) -> usize {
+        self.blocks.iter().map(|it| size_of::<Block>() + it.bytes.capacity()).sum()
+    }
+
     /// The number of the row after the newest: the first one on the screen.
     pub fn end(&self) -> u64 {
         self.end

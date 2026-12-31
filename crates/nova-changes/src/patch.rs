@@ -36,6 +36,17 @@ pub struct Patch {
     moved: HashMap<usize, usize>,
 }
 
+impl Patch {
+    /// So many bytes it has in memory, about.
+    pub fn holds(&self) -> usize {
+        let moved = self.moved.capacity() * size_of::<(usize, usize)>();
+        self.text.capacity()
+            + self.rows.capacity() * size_of::<Row>()
+            + self.files.capacity() * size_of::<File>()
+            + moved
+    }
+}
+
 pub struct Row {
     /// Where its words are, without the end of the line.
     at: Range<u32>,

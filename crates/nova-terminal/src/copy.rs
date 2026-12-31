@@ -204,8 +204,15 @@ impl Copy {
         TerminalUp::Past { from, count: PAGE / 2 }
     }
 
-    /// Forgets rows that are far from here.
-    fn trim(&mut self, near: u64) {
+    /// Nobody looks at it, and `at` is the first row that they come back to. The host has all the others.
+    pub fn rests(&mut self, at: u64) {
+        let Some(now) = &self.now else { return };
+        let end = at + u64::from(now.size.rows);
+        self.rows.retain(|n, _| *n >= now.top || (at..=end).contains(n));
+    }
+
+    /// Forgets rows that are far from here, where the person reads.
+    pub fn trim(&mut self, near: u64) {
         let Some(top) = self.now.as_ref().map(|now| now.top) else { return };
         while self.rows.len() > ROWS {
             let (Some(first), Some(last)) = (self.rows.keys().next(), self.rows.range(..top).next_back()) else {

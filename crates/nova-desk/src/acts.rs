@@ -32,7 +32,7 @@ use nova_model::waiting::Held;
 
 /// A thread was sent before anyone knew which workspaces there are.
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
-/// So often a computer hears that somebody still writes in a new tab.
+/// So often a computer hears that somebody still writes.
 const SOON: Ms = 30_000;
 /// So long a Stop waits until it can leave. It names no turn, so later it could end something that the person never saw.
 const STOP_WAITS: Ms = 30_000;
@@ -86,12 +86,30 @@ pub(crate) struct Slip {
     pub rights: Option<Rights>,
     pub known: Known,
     pub acts: Vec<Sending>,
+    /// What is filled into the cards of its answers and not sent: in which answer, which card of that, and what the window
+    /// wrote down of it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<(ItemId, usize, String)>,
     /// Only on the disk: what is typed in a message that waits while its computer does not hear of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<crate::waits::Edit>,
     /// Which computer it is for. Written down as its id, or as its road when it was never there yet.
     #[serde(skip)]
     pub h: usize,
+}
+
+/// What was given to a card and came back, as it was sent. The window reads it among what is filled into that card, and puts
+/// it into the fields as soon as it draws them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CameBack {
+    pub words: String,
+    pub files: Vec<String>,
+}
+
+impl CameBack {
+    fn in_card(&self) -> String {
+        serde_json::json!({ "came": self }).to_string()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -403,6 +421,28 @@ impl Desk {
         self.typed_at(thing, text, None);
     }
 
+    /// The window of this desk shows what an agent asks in a card, so what was given to one comes back into it. On a phone it
+    /// comes into the box, as all words do.
+    pub fn draws_cards(&mut self) {
+        self.draws_cards = true;
+    }
+
+    /// What is filled into the cards of this answer and not sent: which card, and what the window wrote down of it.
+    pub fn in_cards(&self, thing: ThingId, item: ItemId) -> impl Iterator<Item = (usize, &str)> {
+        let all = self.slips.get(&thing.0).into_iter().flat_map(|it| &it.cards);
+        all.filter(move |it| it.0 == item).map(|it| (it.1, it.2.as_str()))
+    }
+
+    /// It is kept as the words in the box are, and is none of them. None: it went out.
+    pub fn fills_card(&mut self, thing: ThingId, item: ItemId, nth: usize, is: Option<String>) {
+        if self.in_cards(thing, item).find(|it| it.0 == nth).map(|it| it.1) == is.as_deref() {
+            return;
+        }
+        let cards = &mut self.slip(thing).cards;
+        cards.retain(|it| (it.0, it.1) != (item, nth));
+        cards.extend(is.map(|is| (item, nth, is)));
+    }
+
     /// The same from a box, which knows where the caret stood after it.
     pub fn typed_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
         self.begins_to_type(thing);
@@ -434,11 +474,15 @@ impl Desk {
         // The plate says which time it understood.
         let plate = slip.files.iter().any(|it| it == ROUTINE);
         nova_model::rooms::moves(&mut slip.chosen, &slip.text, text, caret);
+        // A draft that a box shows again is nobody's writing.
+        let writes = slip.text != text;
         slip.text = text.into();
         if link || ways || gives || sends || plate {
             self.show(Show::Box(thing));
         }
-        self.soon(thing);
+        if writes {
+            self.soon(thing);
+        }
         self.ask_names(thing);
     }
 
@@ -446,7 +490,10 @@ impl Desk {
     pub fn attach(&mut self, thing: ThingId, files: Vec<String>) {
         let slip = self.slip(thing);
         slip.there.retain(|it| files.contains(it));
-        slip.files = files;
+        let was = std::mem::replace(&mut slip.files, files);
+        if slip.files.iter().any(|it| !was.contains(it)) {
+            self.soon(thing);
+        }
         self.show(Show::Box(thing));
     }
 
@@ -470,15 +517,19 @@ impl Desk {
         let slip = self.slip(thing);
         slip.pick = Some(pick);
         slip.picked = true;
-        self.soon(thing);
+        // In a session a draft can lie there from before.
+        if self.thing(thing).is_none() || self.soon.as_ref().is_some_and(|(_, it, _)| it.thing == thing) {
+            self.soon(thing);
+        }
         // The box says who answers, and so do the tabs and the list.
         [Show::Box(thing), Show::Tabs].into_iter().for_each(|it| self.show(it));
     }
 
-    /// Somebody writes in a tab without a thread: the agent that would answer there starts now, so that it is ready for the
-    /// first message. The computer hears it again as long as they write, and ends the program when it hears nothing more.
+    /// Somebody writes in a tab without a thread, or in a session: the agent that would answer there starts now, so that it
+    /// is ready for the message. The computer hears it again as long as they write, and ends the program when it hears
+    /// nothing more. Whether the one of a session has gone at all only the computer knows.
     fn soon(&mut self, thing: ThingId) {
-        if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty()) {
+        if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty() && s.files.is_empty()) {
             return;
         }
         let Some((h, next)) = self.becomes(thing) else {
@@ -502,9 +553,14 @@ impl Desk {
         }
     }
 
-    /// The thread that this tab becomes when somebody presses Enter now, and on which computer.
+    /// The thread that this tab is, or becomes when somebody presses Enter now, and on which computer.
     fn becomes(&self, thing: ThingId) -> Option<(usize, Soon)> {
         let text = &self.slips.get(&thing.0)?.text;
+        if let Some(it) = self.thing(thing).filter(|_| self.follows_thread(thing)) {
+            let free = matches!(it.kind, Kind::Thread { .. }) && !matches!(it.mark, Mark::Working { .. });
+            let h = self.host_of(thing.0).filter(|h| free && self.hosts[*h].reach == Reach::Here)?;
+            return Some((h, Soon { thing, workspace: it.workspace, pick: self.pick_of(thing)? }));
+        }
         let new = self.places.tab_of(View::New(thing)).is_some() && !self.rows.contains_key(&thing.0);
         if !new || self.is_for_page(thing) || words::address(text).is_some() {
             return None;
@@ -549,13 +605,14 @@ impl Desk {
             if !self.begin(thing, Kind::Thread { pick: pick.clone() }, None) {
                 return;
             }
-            // It is that thread's own now.
-            self.soon.take_if(|(_, it, _)| it.thing == thing);
         }
+        // It is that thread's own now.
+        self.soon.take_if(|(_, it, _)| it.thing == thing);
         let Some((h, _)) = self.thing_or_made(thing) else { return };
         if self.is_nova(thing) {
             self.back_read();
         }
+        self.reads_no_more(thing);
         let item = ItemId(self.luck.id(self.now));
         let named = self.slips.get(&thing.0).map(|slip| self.named(thing, &slip.text)).unwrap_or_default();
         self.draft_sent(thing);
@@ -623,6 +680,7 @@ impl Desk {
     /// `waits`: also while a turn runs that would take it.
     fn generated(&mut self, thing: ThingId, words: &str, files: Vec<String>, waits: bool) {
         let Some((h, busy)) = self.thing_or_made(thing) else { return };
+        self.reads_no_more(thing);
         let item = ItemId(self.luck.id(self.now));
         let pick = self.message_pick(thing);
         let how = if busy && !waits { How::KeepDraftNow } else { How::KeepDraftNext };
@@ -951,11 +1009,18 @@ impl Desk {
         self.named_in(text, files.iter()).into_iter().map(|it| it.1).collect()
     }
 
-    /// Words that were taken back go where they were written: the box of the session, that of the helper they are for, or
-    /// where one tells several.
+    /// Words that were taken back go where they were written: the card of an answer, the box of the session, that of the
+    /// helper they are for, or where one tells several.
     fn back_to(&mut self, (thing, item): (ThingId, ItemId), said: &str, files: &[String], chosen: &[Chosen]) {
-        // What was given to a card is there, and no words that anybody typed.
-        if Back::read(said).is_some_and(|it| self.form_of(thing, item, &it).is_some()) {
+        if self.draws_cards
+            && let Some(back) = Back::read(said)
+            && let Some((row, nth, _)) = self.form_of(thing, item, &back)
+        {
+            // It is written down here, because the card can stand where nobody drew it. "Not now" gave nothing to it.
+            if !back.not_now {
+                let came = CameBack { words: said.into(), files: files.to_vec() };
+                self.fills_card(thing, row.item, nth, Some(came.in_card()));
+            }
             return;
         }
         let Some((names, _)) = nova_model::to_helpers(said) else {
@@ -1891,7 +1956,7 @@ impl Desk {
         }
         if for_host(&slip.acts[at].act) {
             let act = slip.acts.remove(at).act;
-            let empty = slip.acts.is_empty() && slip.is_empty();
+            let empty = slip.acts.is_empty() && slip.is_empty() && slip.cards.is_empty();
             self.acts.remove(&id);
             if empty {
                 self.slips.remove(&about);
@@ -1911,6 +1976,12 @@ impl Desk {
                 {
                     self.ask_takes(&road, true);
                 }
+            }
+            // It is as it was.
+            if let (Act::Program { agent, .. }, Outcome::No(_)) = (&act, &outcome)
+                && let Some(it) = self.hosts[h].health.get_mut(&nova_model::health::Part::Agent(agent.clone()))
+            {
+                it.out = None;
             }
             if matches!(act, Act::Account(_)) && matches!(outcome, Outcome::No(_)) {
                 self.ask(h, crate::Asked::Agents, nova_model::Get::Agents);

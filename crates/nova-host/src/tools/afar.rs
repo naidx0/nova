@@ -44,6 +44,9 @@ const LOOKS_FOR: &str = "afar step";
 /// The same for one that is to go on with the work of another there, under its id. Until then no order for it goes out.
 const GOES_TO: &str = "afar goes on";
 
+/// With which words one began there, under its id, until its talk is here.
+const FIRST: &str = "afar first";
+
 /// Of a project that another computer brought here, under its id.
 const BROUGHT: &str = "afar brought";
 
@@ -692,7 +695,15 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
     };
     wants(w, it.on.host.id, to.id, ToDo::Say(Box::new(says)))?;
     keeps(w, to.id, &it)?;
+    if first_words(w, to.id)?.is_none() && w.oldest(to.id, 1)?.is_empty() {
+        w.keep(FIRST, to.id.0, Some(&text))?;
+    }
     Ok(true)
+}
+
+/// What it was told to do, while nothing of its talk is here.
+pub fn first_words(w: &Write, thing: ThingId) -> Result<Option<String>> {
+    w.kept(FIRST, thing.0)
 }
 
 /// Somebody here waits for what comes of these words. That computer hears of it with them.
@@ -1017,6 +1028,9 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
                 && let Some(read) = &mut end.read
             {
                 crate::sources::comes(w, item.thing, read, &called(&it.on))?;
+            }
+            if matches!(item.body, Body::Said(_)) {
+                w.keep::<String>(FIRST, item.thing.0, None)?;
             }
             w.put_item(item)?;
         }
@@ -1497,12 +1511,18 @@ fn lost(w: &mut Write, host: HostId) -> Result<((), Vec<(ThingId, Order)>)> {
     Ok(((), took.orders))
 }
 
+/// So many helpers of helpers belong to one that is stopped.
+const DEEP: u32 = 8;
+
 /// The computers for which something works here now, each with the device from which it comes in.
 fn serves(w: &mut Write) -> Result<Vec<(HostId, String)>> {
     let mut all = vec![];
-    for (id, who) in w.all_kept::<String>(COMES)? {
+    let known = w.all_kept::<String>(COMES)?;
+    let under = if known.is_empty() { vec![] } else { runs_for(w)? };
+    for (id, who) in known {
         let mut works = false;
-        for thing in owned(w, HostId(id))? {
+        let under = under.iter().filter(|it| it.0 == HostId(id)).map(|it| it.1);
+        for thing in owned(w, HostId(id))?.into_iter().chain(under) {
             works |= w.thing(thing)?.is_some_and(|it| it.busy() || !it.commands.is_empty());
         }
         if works {
@@ -1512,12 +1532,43 @@ fn serves(w: &mut Write) -> Result<Vec<(HostId, String)>> {
     Ok(all)
 }
 
+/// Who has something open here for another computer, and for which: also whoever was started by one that works for it.
+fn runs_for(w: &Write) -> Result<Vec<(HostId, ThingId)>> {
+    let mut open: Vec<_> = w.busy()?.into_iter().chain(crate::commands::owners(w)?).collect();
+    open.sort();
+    open.dedup();
+    let mut all = vec![];
+    for thing in open {
+        let mut up = Some(thing);
+        for _ in 0..=DEEP {
+            let Some(it) = up else { break };
+            if let Some(owner) = owner(w, it)? {
+                all.push((owner.host, thing));
+                break;
+            }
+            up = w.thing(it)?.and_then(|it| it.from);
+        }
+    }
+    Ok(all)
+}
+
 /// The pairing with that computer was taken back. What works here for it stops, with all that it started, and nothing of it
 /// goes there any more. When they are paired again each of them stands here as it does now.
 fn taken_back(w: &mut Write, me: &Host, host: HostId) -> Result<((), Vec<(ThingId, Order)>)> {
+    // Stop is about a turn, and forgets what that left running. Here it ends too, and wakes nobody any more.
+    let mut left = vec![];
+    for (_, thing) in runs_for(w)?.into_iter().filter(|it| it.0 == host) {
+        if !is_far(w, thing)? {
+            left.push((thing, crate::commands::left(w, thing)?));
+        }
+    }
     let mut orders = vec![];
     for thing in owned(w, host)? {
-        orders.extend(crate::door::stops(w, me, thing, 8)?);
+        orders.extend(crate::door::stops(w, me, thing, DEEP)?);
+    }
+    for (thing, left) in left.into_iter().filter(|it| !it.1.is_empty()) {
+        left.iter().try_for_each(|id| crate::commands::stop(w, *id, true))?;
+        orders.push((thing, Order::Ends(left)));
     }
     for (id, _) in w.all_kept::<(HostId, Goes)>(OUT)?.into_iter().filter(|(_, it)| it.0 == host) {
         w.keep::<(HostId, Goes)>(OUT, id, None)?;
@@ -1911,7 +1962,7 @@ impl Host {
                 })?;
                 if all || turn && runs {
                     // Only turns: what one left running stays.
-                    let deep = if all { 8 } else { 0 };
+                    let deep = if all { DEEP } else { 0 };
                     self.change(|w| {
                         let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
                         let orders = if mine { crate::door::stops(w, self, thing, deep)? } else { vec![] };
