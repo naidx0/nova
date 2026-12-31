@@ -1318,6 +1318,74 @@ fn escape_keeps_what_was_typed() {
     assert_eq!((open(&s), &*lines(&s)[0]), ("Order until".into(), "Which boxes?: Skipped"));
 }
 
+const TWO: &str = "```ask\ntitle Two things\nA greeting? | words\nHow many? | 1 to 20, *8\n```\n";
+
+/// Skipped means that it is not sent. What was typed there was thrown away with it, and who opened that line again had to type
+/// it once more.
+#[test]
+fn what_was_typed_is_there_for_who_opens_a_skipped_one_again() {
+    let mut s = asked(TWO);
+    let (words, number) = (".ask-body.is-open .ask-words", ".ask-body.is-open .ask-number");
+    s.press(words);
+    s.types("Happy Easter");
+    hit(&mut s, SKIP, 0);
+    assert_eq!((open(&s), lines(&s)), ("How many?".into(), vec!["A greeting?: Skipped".into()]));
+    hit(&mut s, ".ask-line", 0);
+    assert_eq!(s.typed(words), "Happy Easter");
+    hit(&mut s, SKIP, 0);
+    assert_eq!(
+        (open(&s), lines(&s)),
+        ("How many?".into(), vec!["A greeting?: Skipped".into()]),
+        "as often as one likes"
+    );
+    // Behind the last one no other opens. It stays as it is, only quiet, until one goes into it again.
+    s.press(number);
+    s.instead("12");
+    let quiet = |s: &Screen| !s.all(".ask-body.is-open.is-skipped").is_empty();
+    assert!(!quiet(&s));
+    hit(&mut s, SKIP, 0);
+    assert_eq!((s.typed(number), quiet(&s)), ("12", true));
+    s.press(number);
+    assert_eq!((s.typed(number), quiet(&s)), ("12", false), "it counts again");
+    hit(&mut s, SKIP, 0);
+    let says = "Two things\nA greeting? | | left open\nHow many? | | left open";
+    assert_eq!(said(&mut s, SEND), says, "and nothing of it is sent");
+}
+
+/// Nova closes, or takes an update: the words in the box are there again, and those in a card were gone.
+#[test]
+fn what_was_typed_in_it_is_there_when_nova_starts_again() {
+    let mut s = asked(TWO);
+    let words = ".ask-body.is-open .ask-words";
+    s.press(".ask-line");
+    s.press(".ask-body.is-open .ask-number");
+    s.instead("12");
+    hit(&mut s, SKIP, 0);
+    hit(&mut s, ".ask-line", 0);
+    s.press(words);
+    s.types("Happy Easter");
+    let again = |s: Screen| {
+        let mut s = s.again();
+        s.until("the talk is there", |s| !s.all(".ask-card").is_empty());
+        s.run(300.0);
+        s
+    };
+    let mut s = again(s);
+    assert_eq!(s.typed(words), "Happy Easter");
+    assert_eq!(lines(&s), ["How many?: Skipped"]);
+    hit(&mut s, ".ask-line", 0);
+    assert_eq!(s.typed(".ask-body.is-open .ask-number"), "12", "also what was skipped");
+    assert_eq!(said(&mut s, SEND), "Two things\nA greeting? | Happy Easter | answered\nHow many? | 12 | changed");
+    s.until("its agent has read it", |s| s.window.nova.desk.running().is_empty());
+    s.run(300.0);
+    let (thing, mut s) = (thing(&s), again(s));
+    assert_eq!(s.all(".ask-card.is-over").len(), 1);
+    // What is kept is written within a second, and a window that is only let go of does not wait for that.
+    let slip = s.folder().join(format!("window/slip-{thing}"));
+    let kept = || std::fs::read_to_string(&slip).unwrap_or_default();
+    s.until("answered, nothing of it stays beside the talk", |_| !kept().contains("Happy Easter"));
+}
+
 /// Two quick clicks are one answer. The question that opened with the first one came under the pointer, and the second one
 /// answered that as well.
 #[test]

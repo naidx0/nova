@@ -472,6 +472,13 @@ impl Host {
         self.since.is_some() && !self.half
     }
 
+    /// The session of one of the person's helpers can still be in what it has not said. Not in a room of somebody else, and
+    /// nobody waits for one that lets this window in no more.
+    fn may_say(&self) -> bool {
+        let closed = self.reach != Reach::Here && self.trouble == nova_model::CLOSED;
+        self.road.is_some() && !self.over && !self.room() && !self.refused() && !closed
+    }
+
     /// The same, also while the news since then come in.
     fn said_all(&self) -> bool {
         self.since.is_some() && self.named.is_none()
@@ -2059,7 +2066,7 @@ impl Desk {
     }
 
     /// Everything that is in front of the person.
-    fn in_sight(&self) -> Vec<View> {
+    pub(crate) fn in_sight(&self) -> Vec<View> {
         let mut all = self.places.in_front();
         let more: Vec<_> =
             self.reached.map(View::Thing).into_iter().chain(self.helpers_in_front().map(View::Thing)).collect();
@@ -3830,6 +3837,9 @@ impl Desk {
     /// The person went up in a talk to read there, or is at its end again. After a long break only the newest page of it
     /// comes. At the end that is what one sees, and who reads further up keeps the place until all between is there.
     pub fn reads_above(&mut self, thing: ThingId, above: bool) {
+        if above {
+            self.reads_no_more(thing);
+        }
         let chat = self.chats.iter_mut().find(|c| c.thing == thing);
         if chat.is_some_and(|c| c.reads(above)) {
             self.retype(thing);
@@ -3982,6 +3992,8 @@ impl Desk {
         match paper {
             Paper { stopping: true, .. } => Round::Stopping,
             _ if !empty => Round::Send,
+            // Nobody looks at what was said last before its plan opens, and that can be days.
+            Paper { stops: true, .. } if self.waits_for_plan(thing).is_some() => Round::Stop,
             _ if self.chat(thing).is_some_and(|chat| chat.said_last(paper.works)) => Round::Waits,
             Paper { stops: true, .. } => Round::Stop,
             _ => Round::Rests,

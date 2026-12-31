@@ -492,6 +492,48 @@ async fn a_step_that_goes_on_beside_another_one_brings_what_it_changed() {
     assert!(plan(&near).unwrap().steps[1].at_work(), "{:?}", plan(&near));
 }
 
+/// It got its copy here, and then it goes on at the other computer again. There is no copy, so it can be begun again there.
+#[tokio::test]
+async fn a_step_that_had_a_copy_here_and_goes_back_can_be_begun_again() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    let steps = json!([
+        {"words": "say One is green\nplan +One, Two\nhold", "helper": true, "needs": [], "computer": "Desk"},
+        {"words": "edit till.txt two\nsay Two is in it\nwait", "helper": true, "needs": []},
+    ]);
+    asks(&mut near, it.boss, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+    until(&mut near, "the plan", |s| plan(s).is_some_and(|it| it.steps.len() == 2)).await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
+    near.does(Act::Plan(plan(&near).unwrap().start())).await;
+    until(&mut near, "both work", |s| plan(s).unwrap().steps.iter().all(|it| it.thing.is_some())).await;
+    let [old, other] = [0, 1].map(|n| plan(&near).unwrap().steps[n].thing.unwrap());
+    until_row(&mut far, old, "it is there", |it| it.busy()).await;
+    let mut look = it.seat(0).await;
+    look.open(other);
+    look.until_said("Two is in it").await;
+    let desk = place(&places(&mut near, old).await, "Desk");
+    it.wire.cut();
+    until_row(&mut near, old, "it is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    does(&it, "say Three is here\nwait");
+    let here = ThingId::new();
+    near.does(Act::GoOn { thing: old, new: here, on: None }).await;
+    until_row(&mut near, here, "it works here", |it| it.busy() && it.copy.is_some()).await;
+    assert!(plan(&near).unwrap().steps[0].copy, "{:?}", plan(&near));
+
+    it.wire.mend();
+    until_row(&mut near, old, "it is back", |it| it.on.as_ref().unwrap().away.is_none()).await;
+    let there = ThingId::new();
+    near.does(Act::GoOn { thing: here, new: there, on: Some(desk) }).await;
+    until_row(&mut far, there, "it is there", |it| !it.name.is_empty()).await;
+    let step = plan(&near).unwrap().steps[0].clone();
+    assert!(step.on.is_some() && !step.copy, "{step:?}");
+    near.does(Act::Plan(plans::DoPlan::Stop { thing: it.boss, step: Some(step.id) })).await;
+    until(&mut near, "it is over", |s| !plan(s).unwrap().steps[0].at_work()).await;
+    let (step, times) = plan(&near).map(|it| (it.steps[0].id, it.steps[0].before.len() as u32)).unwrap();
+    near.does(Act::Plan(plans::DoPlan::Again { thing: it.boss, step, times })).await;
+    until(&mut near, "it is begun again", |s| plan(s).unwrap().steps[0].thing.is_some_and(|it| it != there)).await;
+}
+
 /// Its session waits in a call for the answer. The call ends at once with who goes on.
 #[tokio::test]
 async fn a_call_that_waits_is_told_who_goes_on() {

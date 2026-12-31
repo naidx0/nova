@@ -108,10 +108,10 @@ use uuid::Uuid;
 
 pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
-pub use guest::CLOSED;
 #[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
 pub use nova_first::Turn;
+pub use nova_model::CLOSED;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
 pub use program::{CHECK, program, program_with_door};
@@ -983,7 +983,7 @@ async fn listen(
         None => None,
         Some((person, shut)) => {
             let Some(guest) = guest::enter(host, person, shut) else {
-                line.end(Out::words(&Down::Bye { words: guest::CLOSED.into() }).ok());
+                line.end(Out::words(&Down::Bye { words: CLOSED.into() }).ok());
                 return std::future::pending().await;
             };
             Some(guest)

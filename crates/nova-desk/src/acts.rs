@@ -86,6 +86,10 @@ pub(crate) struct Slip {
     pub rights: Option<Rights>,
     pub known: Known,
     pub acts: Vec<Sending>,
+    /// What is filled into the cards of its answers and not sent: in which answer, which card of that, and what the window
+    /// wrote down of it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<(ItemId, usize, String)>,
     /// Only on the disk: what is typed in a message that waits while its computer does not hear of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<crate::waits::Edit>,
@@ -403,6 +407,22 @@ impl Desk {
         self.typed_at(thing, text, None);
     }
 
+    /// What is filled into the cards of this answer and not sent: which card, and what the window wrote down of it.
+    pub fn in_cards(&self, thing: ThingId, item: ItemId) -> impl Iterator<Item = (usize, &str)> {
+        let all = self.slips.get(&thing.0).into_iter().flat_map(|it| &it.cards);
+        all.filter(move |it| it.0 == item).map(|it| (it.1, it.2.as_str()))
+    }
+
+    /// It is kept as the words in the box are, and is none of them. None: it went out.
+    pub fn fills_card(&mut self, thing: ThingId, item: ItemId, nth: usize, is: Option<String>) {
+        if self.in_cards(thing, item).find(|it| it.0 == nth).map(|it| it.1) == is.as_deref() {
+            return;
+        }
+        let cards = &mut self.slip(thing).cards;
+        cards.retain(|it| (it.0, it.1) != (item, nth));
+        cards.extend(is.map(|is| (item, nth, is)));
+    }
+
     /// The same from a box, which knows where the caret stood after it.
     pub fn typed_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
         self.begins_to_type(thing);
@@ -556,6 +576,7 @@ impl Desk {
         if self.is_nova(thing) {
             self.back_read();
         }
+        self.reads_no_more(thing);
         let item = ItemId(self.luck.id(self.now));
         let named = self.slips.get(&thing.0).map(|slip| self.named(thing, &slip.text)).unwrap_or_default();
         self.draft_sent(thing);
@@ -623,6 +644,7 @@ impl Desk {
     /// `waits`: also while a turn runs that would take it.
     fn generated(&mut self, thing: ThingId, words: &str, files: Vec<String>, waits: bool) {
         let Some((h, busy)) = self.thing_or_made(thing) else { return };
+        self.reads_no_more(thing);
         let item = ItemId(self.luck.id(self.now));
         let pick = self.message_pick(thing);
         let how = if busy && !waits { How::KeepDraftNow } else { How::KeepDraftNext };
@@ -1891,7 +1913,7 @@ impl Desk {
         }
         if for_host(&slip.acts[at].act) {
             let act = slip.acts.remove(at).act;
-            let empty = slip.acts.is_empty() && slip.is_empty();
+            let empty = slip.acts.is_empty() && slip.is_empty() && slip.cards.is_empty();
             self.acts.remove(&id);
             if empty {
                 self.slips.remove(&about);

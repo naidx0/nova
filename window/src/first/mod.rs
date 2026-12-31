@@ -171,10 +171,13 @@ pub fn github(nova: &mut Nova, command: &str) {
         nova.act(|d| d.under_all(|d| d.settle(id, true)));
     }
     let shown = command == known::GITHUB_SIGNS_IN || nova.desk.over() != nova_desk::Over::Settings;
-    // Whoever went somewhere else meanwhile stays there until it needs them.
-    let shown = shown && !round::is_alone(nova);
+    // Whoever went somewhere else meanwhile stays there, and the line leads to it.
+    let alone = round::is_alone(nova);
+    let shown = shown && !alone;
     let terminal = if shown {
         terminal::beside(nova, command.into(), Some(NAME))
+    } else if alone {
+        round::behind(nova, command.into(), NAME)
     } else {
         terminal::under(nova, command.into(), NAME)
     };
@@ -188,6 +191,11 @@ fn gets(nova: &mut Nova, it: Gets) {
     if control::gets(nova) != it {
         control::set_gets(nova, it);
     }
+}
+
+/// Its terminal runs and nobody has seen it.
+fn github_is_behind(nova: &Nova) -> bool {
+    nova.see::<Minute>().github.as_ref().is_some_and(|it| !it.shown)
 }
 
 pub fn shows_github(nova: &mut Nova) {
@@ -214,7 +222,7 @@ fn github_goes_on(nova: &mut Nova) {
     let over = terminal::rests(nova, id).then(|| it.over.unwrap_or(clock));
     let asks = terminal::asks(nova, id).then(|| it.asks.unwrap_or(clock));
     let needs = is == Some(Is::SignedOut) || asks.is_some_and(|at| clock >= at + ASKS);
-    let shows = needs && !it.shown && over.is_none() && clock >= round::rests_at(nova);
+    let shows = needs && !it.shown && over.is_none() && clock >= round::rests_at(nova) && !round::is_alone(nova);
     let closed = nova.desk.thing(id).is_some_and(|it| it.settled);
     let said = terminal::said(nova, id);
     // It was looked at again since, and it is as it was.
