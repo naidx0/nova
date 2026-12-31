@@ -496,7 +496,8 @@ fn what_nobody_answered_is_left_open() {
     }
 }
 
-/// Words in the box are the answer to the one that is open. What was chosen before goes with them, and the rest is left open.
+/// Words in the box are the answer to the one that is open, and the next one that nobody touched opens. Only the last one sends:
+/// a no to what one did not come to yet would be made up (#747).
 #[test]
 fn words_in_the_box_answer_the_open_one() {
     let mut s = asks_three();
@@ -506,7 +507,12 @@ fn words_in_the_box_answer_the_open_one() {
     s.types("Only the two of us");
     assert_eq!(s.says(".is-answer"), "Your answer to \"Who may change a day?\"");
     s.key(Key::Enter, PLAIN);
-    assert_eq!(all_heard(&mut s), ["Picked([2])", "Words(\"Only the two of us\")", "Deny"]);
+    s.run(400.0);
+    assert_eq!((open(&s), s.window.nova.desk.questions(thing(&s)).len()), ("From when on?".into(), 3));
+    assert_eq!(lines(&s), ["Which library?: none", "Who may change a day?: Only the two of us"]);
+    s.types("After Easter");
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Picked([2])", "Words(\"Only the two of us\")", "Words(\"After Easter\")"]);
 }
 
 /// Before Enter one reads which of them the words are for, in the empty box and beside what one types, and it is always the one that
