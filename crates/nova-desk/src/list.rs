@@ -849,7 +849,7 @@ impl Desk {
             Some(_) => Some(Fares::Stopped { failed: true }),
             None => (is_awake(it) && goes_on(it, self.now)).then_some(Fares::Works),
         };
-        let its = self.rows.kin(thing).filter(|it| it.from == Some(thing));
+        let its = self.rows.kin(thing).filter(|it| it.from == Some(thing) && it.is_thread());
         let mut all: Vec<_> = its.filter_map(|it| Some((fares(it)?, it.made, it.id))).collect();
         all.sort_unstable();
         all.into_iter().map(|(fares, _, id)| (id, fares)).collect()
@@ -933,6 +933,7 @@ impl Desk {
         let troubled = std::mem::replace(&mut self.list.trouble, trouble);
         for it in self.rows.awake() {
             if let Some(from) = it.from
+                && it.is_thread()
                 && goes_on(it, self.now)
             {
                 *self.list.helpers.entry(from).or_default() += 1;
@@ -986,7 +987,8 @@ impl Desk {
     /// Who needs the person is 0, who failed is 1. One that failed counts until the person decided about it or began something
     /// new there.
     fn troubles(&self, it: &Thing, from: ThingId) -> Option<usize> {
-        if self.is_nova(it.id) || self.is_nova(from) {
+        // What else a session began, a page or a terminal, is nobody who helps.
+        if !it.is_thread() || self.is_nova(it.id) || self.is_nova(from) {
             return None;
         }
         let new = || {

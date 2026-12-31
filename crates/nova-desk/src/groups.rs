@@ -207,6 +207,8 @@ impl Desk {
                 self.places.open.insert(name);
             }
             None if self.is_default(id) => return,
+            // It has a place there, so nobody has to see all the others for it.
+            None if self.groups.shown.contains(&id) => (self.places.shut, self.groups.pressed) = (false, true),
             None => (self.places.more, self.places.shut, self.groups.pressed) = (true, false, true),
         }
         self.groups.put.insert(id);

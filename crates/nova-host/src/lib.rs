@@ -1047,7 +1047,6 @@ async fn listen(
     };
     let own = Down::Welcome { protocol: PROTOCOL, host: host.me.clone(), start: host.start, nova: host.nova };
     say(line, &guest.as_ref().map_or(own, |g| g.welcome(host)));
-    say(line, &Down::Clock(nova_store::now()));
     let person = guest.as_ref().map(|g| g.id);
     let mut window = Window {
         guest,
@@ -1423,6 +1422,7 @@ impl Host {
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
                     say(line, &Down::Freely(core.freely.clone()));
                     say(line, &Down::Door(core.the_door()?));
+                    say(line, &Down::Clock(nova_store::now()));
                     core.says_unheard();
                 }
             }

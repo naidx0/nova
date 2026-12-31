@@ -47,6 +47,8 @@ pub struct Mine {
     came: bool,
     /// With two lines: how high each row stood when the pointer came into the list. It stays like that until it leaves.
     highs: HashMap<ThingId, u32>,
+    /// How far to the right the list goes while it lies over the window.
+    ends: Option<f32>,
     /// How high the rows with a question were laid out last.
     asks: HashMap<ThingId, u32>,
     /// The head of a group leads to this one: it comes into sight and has the keyboard, as soon as it is drawn.
@@ -431,11 +433,30 @@ impl Area for Left {
         }
         let asks: Vec<_> = crate::press::made_in::<AsHigh>(doc, self.at)
             .into_iter()
-            .filter_map(|row| Some((doc.state::<AsHigh>(row)?.0, doc.box_size(row).h.round() as u32)))
-            .filter(|(id, high)| nova.see::<Mine>().asks.get(id) != Some(high))
+            // As its style has it: that is multiplied by how large everything is.
+            .filter_map(|row| {
+                Some((doc.state::<AsHigh>(row)?.0, (doc.box_size(row).h / doc.current_zoom(row)).round() as u32))
+            })
             .collect();
-        if !asks.is_empty() {
-            soon(doc, move |n| n.quiet::<Mine>().asks.extend(asks));
+        let mine = nova.see::<Mine>();
+        let (held, knows) = (!mine.highs.is_empty(), asks.iter().all(|(id, high)| mine.asks.get(id) == Some(high)));
+        if held || !knows {
+            soon(doc, move |n| {
+                let mine = n.quiet::<Mine>();
+                if held {
+                    // One that came under the pointer keeps from now on what it has.
+                    asks.iter().for_each(|(id, high)| _ = mine.highs.entry(*id).or_insert(*high));
+                }
+                mine.asks.extend(asks);
+            });
+        }
+        // Where a sheet or a list from the edge ends: its card stands beside that, and no reckoning knows where it begins.
+        if self.over || edge::is_out(nova, Edge::List) {
+            let list = doc.closest(self.at, ".sheet").or_else(|| crate::press::drawn_in(doc, self.at, ".left"));
+            let ends = list.map(|it| doc.rect(it).raw()).map(|it| (it.x + it.w) / nova.larger());
+            if ends.is_some() && nova.see::<Mine>().ends != ends {
+                soon(doc, move |n| n.quiet::<Mine>().ends = ends);
+            }
         }
         if let Some(was) = self.stood.take() {
             doc.rect(self.at);
@@ -553,6 +574,12 @@ fn draw_line(doc: &mut Document, at: NodeId, nova: &Nova, line: Line) -> NodeId 
             match own.filter(|it| *it != tall(nova).0) {
                 Some(own) => _ = doc.style(at).var("--tall", &own.to_string()),
                 None => _ = doc.style(at).clear_var("--tall"),
+            }
+            // The pointer is in the list, and this one came after it.
+            if let Some(own) =
+                own.filter(|_| !nova.see::<Mine>().highs.is_empty() && !nova.see::<Mine>().highs.contains_key(&id))
+            {
+                soon(doc, move |n| _ = n.quiet::<Mine>().highs.entry(id).or_insert(own));
             }
             doc.toggle_class(at, "as-high", own.is_none());
             let row = one(doc, at, nova, id, if let Line::One(_) = line { Place::Default } else { Place::Group });
@@ -784,17 +811,16 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, it: &Group) -> NodeId {
     let naming = nova.see::<Mine>().naming.as_ref() == Some(&named);
     let of = name.clone();
     ui!(retain doc, at =>
-        <div class="group-head" class:has-stuck={says}>
+        <div class="group-head" class:has-stuck={says} on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
+            let name = of.clone();
+            float::asks(doc, ev, move |n, at| change::group(n, &name, at));
+        }}>
         <button id={format!("group-{name}")} class="head group" class:empty={empty} aria-label={heard} title={if slim(nova) { it.name.clone() } else { folder.unwrap_or_default() }} aria-expanded={it.open.to_string()}
             // With nothing in it there is nothing to open: a press begins there.
             on:click={press(move |n| match project.filter(|_| empty) {
                 Some(project) => begin_in(n, project),
                 None => n.act(|d| d.fold_group(&name)),
-            })}
-            on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
-                let name = of.clone();
-                float::asks(doc, ev, move |n, at| change::group(n, &name, at));
-            }}>
+            })}>
             if naming { {|doc: &mut Document, at| change::field(doc, at, named, &it.name)} }
             else if slim(nova) { <span class="letters">{short(&it.name)}</span> }
             else { <span class="fades">{&it.name}</span> {|doc: &mut Document, at| arrow(doc, at, it.open)} <span class="grows"></span> }
@@ -810,6 +836,10 @@ const LINES: &str = ".what, .head.group, #default, .opened-go, .rest-more .head"
 
 /// Up and down go from line to line, right to what can be done with one, and left back to it. Shift+F10 opens its menu.
 fn keys(doc: &mut Document, ev: &mut Event) {
+    // A name is written there, and its keys are its own.
+    if doc.closest(ev.target, "#naming").is_some() {
+        return;
+    }
     if ev.key == Some(Key::Escape) && doc.get_element_by_id("about").is_some() {
         taken(ev);
         return soon(doc, card::hush);

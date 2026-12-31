@@ -4058,7 +4058,9 @@ fn no_row_changes_its_height_under_the_pointer_at_any_size() {
         });
         s.run(400.0);
         turns_to(&mut s, "Receipt one cent off", nova_model::Mark::Asks, LONG);
-        let rows = |s: &mut Screen| s.all(".list .session").into_iter().map(|it| s.rect(it).map(f32::round)).collect::<Vec<_>>();
+        let rows = |s: &mut Screen| {
+            s.all(".list .session").into_iter().map(|it| s.rect(it).map(f32::round)).collect::<Vec<_>>()
+        };
         let before = rows(&mut s);
         s.over(row(&s, "Plan for the spring market"));
         turns_to(&mut s, "Labels for the honey jars", nova_model::Mark::Fresh, "All eight are ready.");
