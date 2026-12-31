@@ -101,3 +101,50 @@
 @container shop (max-width: 430px) {
   .shop-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* The skills as a table. Their names begin where the head above them does, and the box to choose stands before them. */
+.shop-open.skilled { max-width: none; padding-bottom: 80px; }
+.skill-find { flex: 0 1 280px; min-width: 0; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 12px; border-radius: 12px; background: var(--raised); color: var(--words3); }
+.skill-find input { flex: 1; min-width: 0; }
+.skill-find .ico { flex: none; width: 14px; height: 14px; }
+.skill-top { position: sticky; top: 0; z-index: 2; margin-top: -6px; padding-top: 6px; background: var(--page); }
+.skill-heads { height: 34px; margin-top: 8px; font: var(--second); color: var(--words3); }
+.skill-heads .act.table-sort { width: max-content; justify-content: flex-start; font: inherit; }
+.skill-heads, .skill-opens { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 12px; padding: 0 10px 0 36px; }
+.skill-rows, .skill-heads { margin-left: -10px; }
+.skill { position: relative; height: 50px; }
+.skill-opens { width: 100%; height: 50px; border-radius: var(--r-row); text-align: left; font: var(--second); color: var(--words3); }
+.skill:hover > .skill-opens { background: var(--raised); }
+.skill.here > .skill-opens { background: var(--kind); }
+.skill.ticked > .skill-opens { background: var(--chosen); }
+.skill-opens > span { min-width: 0; white-space: nowrap; }
+.skill-title { display: flex; align-items: baseline; gap: 8px; }
+.skill-name { font: var(--interface); color: var(--words); }
+.skill-odd { flex: none; }
+.skill-what { display: block; }
+.skill > .icon.mail-box { left: 5px; top: 12px; z-index: 1; }
+:is(.skill:hover, .skill.ticked) > .mail-box, .skill > .mail-box:focus-visible { opacity: 1; }
+.skilled:has(.skill.ticked) .mail-box { opacity: 1; }
+.skill.ticked .mail-box { color: var(--on-white); }
+.skill.ticked .mail-box::before { background: var(--words); box-shadow: none; }
+.shop-all { position: relative; }
+.shop-bar { position: absolute; left: 350px; right: 0; bottom: 16px; display: flex; justify-content: center; pointer-events: none; }
+.shop-bar > * { pointer-events: auto; }
+@container shop (max-width: 980px) { .shop-bar { left: 316px; } }
+@container shop (max-width: 600px) { .shop-bar { left: 0; } }
+
+.shop-more h3 { margin: 18px 0 4px; font: var(--name); }
+.skill-line { display: flex; align-items: center; gap: 12px; min-height: 32px; }
+.skill-line > span:first-child { flex: 1; min-width: 0; }
+.skill-says { flex: none; color: var(--words3); }
+.skill-line h3 { flex: 1; margin: 0; }
+.skill-has { margin-top: 18px; }
+.skill-facts { margin-top: 18px; }
+.skill-lies { margin-top: 18px; }
+.skill-lies .skill-on > .act:only-child { margin-left: -10px; }
+/* What was put away keeps the height of its row and the place of its name. */
+.skill-rows .skill-went { height: 50px; }
+.skill-rows .need-just { height: 50px; padding: 0 10px 0 36px; }
+.shop-of #shop-shut { margin-right: -8px; }
+.skilled .skills-gone .need-just { margin: 0; padding: 0 0 0 26px; }
+.skilled .skills-gone > p, .skilled .centre-ways:has(#skills-gone) { margin-left: 26px; }

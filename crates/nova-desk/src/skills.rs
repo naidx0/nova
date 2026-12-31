@@ -204,8 +204,13 @@ impl Desk {
 
     /// What its computer knows of it beside that. Nothing: nobody said so yet, or that Nova is older.
     pub fn skill_facts(&self, project: WorkspaceId, id: &SkillId) -> Option<&nova_model::SkillFacts> {
-        self.with_skills(project)?;
-        self.skill_ways.get(&project)?.facts.iter().find(|it| it.0 == *id).map(|it| &it.1)
+        self.skills_facts(project).iter().find(|it| it.0 == *id).map(|it| &it.1)
+    }
+
+    /// The same of all that are there.
+    pub fn skills_facts(&self, project: WorkspaceId) -> &[(SkillId, nova_model::SkillFacts)] {
+        let ways = self.with_skills(project).and_then(|_| self.skill_ways.get(&project));
+        ways.map_or(&[], |it| &it.facts)
     }
 
     /// Since when uses are counted there.

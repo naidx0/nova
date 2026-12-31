@@ -293,9 +293,7 @@ fn a_plugin_and_a_skill_of_the_other_computer_are_there_with_its_name_and_withou
     connected(&mut b);
     joins(&mut b, &mut a);
     no(&mut b);
-    b.until("the plugin and the skill", |s| {
-        under(s, THERE).contains(&"tea".into()) && s.says("#skills").contains('1')
-    });
+    b.until("the plugin and the skill", |s| under(s, THERE).contains(&"tea".into()) && s.says("#skills").contains('1'));
     assert!(b.window.nova.desk.plugins.is_empty(), "nothing was installed here");
     assert!(b.all(".skill").is_empty(), "one line, and no row for each");
     b.press("#skills");

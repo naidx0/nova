@@ -15,7 +15,6 @@ use crate::devices::tests::screen_with;
 use crate::terminal::tests::{SH, SHELL};
 use crate::tests::Screen;
 
-
 const ALL: &str = "#sign-in-all";
 const SKIP: &str = "#round-skip";
 const STOP: &str = "#round-stop";
@@ -180,7 +179,7 @@ fn one_press_signs_in_behind_the_list_and_the_row_goes_up_by_itself() {
             let (mut a, mut b, makers) = two(there, &[(name, label, Is::Out)], None);
             let id = row(&b, label);
             b.acts(&format!("#{id}"));
-    b.run(64.0);
+            b.run(64.0);
             waits(&mut b, "its program", |_| makers.has(&format!("{name}.began")));
             b.run(300.0);
             assert!(!b.all(".shop").is_empty() && b.all(".term").is_empty(), "{name}: the list stays in front");

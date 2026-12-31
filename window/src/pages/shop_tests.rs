@@ -125,7 +125,10 @@ fn the_plug_opens_the_connections_in_a_tab_and_not_over_the_window() {
     // The settings keep the word, and it leads to the page.
     s.press("#settings");
     s.run(400.0);
-    assert_eq!((s.window.nova.desk.over(), s.all("#settings.on").len(), s.all("#connections.on").len()), (Over::Settings, 1, 0));
+    assert_eq!(
+        (s.window.nova.desk.over(), s.all("#settings.on").len(), s.all("#connections.on").len()),
+        (Over::Settings, 1, 0)
+    );
     s.press("#to-connections");
     s.run(600.0);
     assert_eq!(stands(&s), (View::Connections, Over::Nothing, 0));

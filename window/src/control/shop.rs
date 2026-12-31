@@ -9,7 +9,8 @@ use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, Sheet, sheet, ui};
 
 use super::connected::{self, Line, Mark};
-use super::{At, Page, What, came, connect, links, row, skills, whole};
+use super::{At, Page, What, came, connect, links, row, skill_table, skills, whole};
+use crate::clock;
 use crate::devices;
 use crate::first::round;
 use crate::float::Under;
@@ -20,7 +21,6 @@ use crate::press::{Press, drawn, hand, item, press, soon};
 use crate::signs;
 use crate::signs::boxed::sign_of;
 use crate::start::Icon;
-use crate::clock;
 
 pub const SHEET: Sheet = sheet!("shop.css");
 
@@ -61,8 +61,9 @@ fn opens(at: At) -> Press {
     press(move |n| shows(n, at))
 }
 
-fn shows(nova: &mut Nova, at: At) {
-    links(nova, |page, _| (page.at, page.open, page.side) = (Some(at), Some(at), Side::Shop));
+pub fn shows(nova: &mut Nova, at: At) {
+    let side = if matches!(at, At::Skill(_)) { Side::Skills } else { Side::Shop };
+    links(nova, |page, _| (page.at, page.open, page.side) = (Some(at), Some(at), side));
     // Whoever looks at a computer that is away wants it there.
     if matches!(at, At::Connected(Row::Computer(_))) {
         nova.retry_connections();
@@ -134,6 +135,10 @@ fn has(d: &Desk, page: &Page, group: usize) -> Vec<At> {
 
 /// Everything the keys can go to, from top to bottom.
 pub fn places(d: &Desk, page: &Page) -> Vec<At> {
+    // Beside what one has, or in the table of the skills.
+    if page.side == Side::Skills {
+        return page.skills.keys().map(At::Skill).collect();
+    }
     page.needs.iter().copied().chain((0..GROUPS.len()).flat_map(|group| has(d, page, group))).collect()
 }
 
@@ -142,7 +147,7 @@ pub fn is_there(d: &Desk, page: &Page, at: At) -> bool {
     match at {
         At::Connected(row) => page.connected.rows().contains(&row) && !page.removing(at),
         At::Plugin(id) => works::plugins(d).iter().any(|it| it.id == id),
-        At::Skill(key) => page.skills.keys().any(|it| it == key),
+        At::Skill(key) => page.skills.has(key),
         _ => false,
     }
 }
@@ -207,7 +212,14 @@ fn line(doc: &mut Document, at: NodeId, page: &Page, it: &Line) -> NodeId {
 }
 
 /// What is told in numbers and opens at the right: the skills, the websites.
-fn many(doc: &mut Document, at: NodeId, page: &Page, side: Side, (id, name): (&'static str, &'static str), n: usize) -> NodeId {
+fn many(
+    doc: &mut Document,
+    at: NodeId,
+    page: &Page,
+    side: Side,
+    (id, name): (&'static str, &'static str),
+    n: usize,
+) -> NodeId {
     let on = page.open.is_none() && page.side == side;
     ui!(retain doc, at =>
         <button id={id} class="shop-line" class:shop-skills={side == Side::Skills} class:on={on} aria-pressed={on.to_string()} on:click={goes(side.clone())}>
@@ -386,7 +398,17 @@ fn opened(
 
 /// Back to where it was opened from.
 pub fn shuts(nova: &mut Nova) {
-    links(nova, |page, _| if page.open.take().is_none() { page.side = Side::Shop });
+    links(nova, |page, _| {
+        if page.open.take().is_none() {
+            page.side = Side::Shop;
+        }
+    });
+    skill_table::sees(nova);
+}
+
+/// The table of the skills is what one looks at.
+fn in_table(page: &Page) -> bool {
+    page.open.is_none() && page.side == Side::Skills
 }
 
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Line) -> NodeId {
@@ -411,6 +433,19 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Line) -> N
             },
             _ => at,
         },
+    )
+}
+
+fn of_skill(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &skills::One) -> NodeId {
+    let skill = it.skill();
+    let id = skills::id_of(it.key());
+    opened(
+        doc,
+        at,
+        |_, at| at,
+        (&id, &skill.name, &skill.description),
+        None,
+        |doc, at| skill_table::opened(doc, at, &nova.desk, page, it),
     )
 }
 
@@ -454,11 +489,17 @@ fn side(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let icon = |icon: Icon| move |doc: &mut Document, at: NodeId| ui!(retain doc, at => <i:{icon}/>);
     match &page.side {
         Side::Shop => shop(doc, at, nova, page),
-        Side::Skills => opened(doc, at, |_, at| at, ("skills", "Skills", ""), None, |doc, at| skills::draw(doc, at, &nova.desk, page)),
-        Side::Sites => opened(doc, at, icon(Icon::Globe), ("websites", "Websites", ""), None, |doc, at| signed::rows(doc, at, nova)),
-        Side::Agents => opened(doc, at, icon(Icon::Cell), ("agents", "Add an agent", ""), None, |doc, at| agents(doc, at, nova, page)),
+        Side::Skills => skill_table::draw(doc, at, nova, page),
+        Side::Sites => opened(doc, at, icon(Icon::Globe), ("websites", "Websites", ""), None, |doc, at| {
+            signed::rows(doc, at, nova)
+        }),
+        Side::Agents => opened(doc, at, icon(Icon::Cell), ("agents", "Add an agent", ""), None, |doc, at| {
+            agents(doc, at, nova, page)
+        }),
         Side::Computers => {
-            opened(doc, at, icon(Icon::Macbook), ("computers", "Add a computer", ""), None, |doc, at| computers(doc, at, nova, page))
+            opened(doc, at, icon(Icon::Macbook), ("computers", "Add a computer", ""), None, |doc, at| {
+                computers(doc, at, nova, page)
+            })
         }
         Side::Extension(key) => match extensions::all(nova).iter().find(|it| it.key == *key) {
             Some(it) => opened(
@@ -493,7 +534,7 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         Some(Key::Enter) if focused.is_some_and(|it| it != page) => return false,
         Some(it @ (Key::Enter | Key::Up | Key::Down)) => it,
         Some(Key::Escape) if doc.query_all(".shop-open").is_ok_and(|all| !all.is_empty()) => Key::Escape,
-        Some(Key::Char(c)) if "jkzu/".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
+        Some(Key::Char(c)) if "jkxzu/".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         _ => return false,
     };
     ev.prevent();
@@ -504,6 +545,10 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
 }
 
 fn pressed(nova: &mut Nova, key: Key) {
+    let (table, chooses) = {
+        let page = nova.see::<super::Links>().0.borrow();
+        (in_table(&page), in_table(&page) && !page.skills.taken.is_empty())
+    };
     let by = match key {
         Key::Down | Key::Char('j') => 1,
         Key::Up | Key::Char('k') => -1,
@@ -511,8 +556,18 @@ fn pressed(nova: &mut Nova, key: Key) {
             let at = nova.see::<super::Links>().0.borrow().at;
             return at.into_iter().for_each(|at| shows(nova, at));
         }
+        // What is chosen goes first.
+        Key::Escape if chooses => return links(nova, |page, _| page.skills.taken.clear()),
         Key::Escape => return shuts(nova),
+        Key::Char('/') if table => return nova.focus_on(skill_table::FIND, None),
         Key::Char('/') => return connect::begin(nova),
+        Key::Char('x') => {
+            return links(nova, |page, _| {
+                if let Some(At::Skill(key)) = page.at.filter(|_| table) {
+                    page.skills.takes(key);
+                }
+            });
+        }
         _ => {
             return links(nova, |page, d| match page.gone.last().map(|it| it.id) {
                 Some(id) => page.undo(d, id),
@@ -520,6 +575,9 @@ fn pressed(nova: &mut Nova, key: Key) {
             });
         }
     };
+    if table {
+        return skill_table::goes(nova, by);
+    }
     links(nova, |page, d| {
         let all = places(d, page);
         let now = page.at.and_then(|at| all.iter().position(|it| *it == at));
@@ -538,7 +596,11 @@ fn more(nova: &mut Nova) {
     let (could, found, lacks) = {
         let page = nova.see::<super::Links>().0.borrow();
         let found = page.connected.found() && !checking(&nova.desk);
-        (connected::could_check(&nova.desk, &page), found, page.needs.is_empty() && !page.connected.lacks(&nova.desk).is_empty())
+        (
+            connected::could_check(&nova.desk, &page),
+            found,
+            page.needs.is_empty() && !page.connected.lacks(&nova.desk).is_empty(),
+        )
     };
     let mut all = vec![];
     // Nothing needs the person, as all of it works through another computer.
@@ -555,10 +617,12 @@ fn more(nova: &mut Nova) {
 }
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
-    let open = page.open.filter(|at| !matches!(at, At::Skill(_))).and_then(|at| line_of(nova, page, at));
+    let skill = if let Some(At::Skill(key)) = page.open { page.skills.one(key) } else { None };
+    let open = page.open.and_then(|at| line_of(nova, page, at));
     let shops = open.is_none() && page.side == Side::Shop;
     let adds = page.plugs.adds || !shops;
     let key = open.as_ref().map_or_else(|| format!("{:?}", page.side), |it| row::id_of(it.at));
+    let key = skill.map_or(key, |it| skills::id_of(it.key()));
     let in_skills = page.side == Side::Skills && open.is_none();
     let halves: [(&str, &str, bool, fn(&mut Nova)); 3] = [
         ("half-yours", "Yours", !adds, |n| {
@@ -568,6 +632,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
         ("half-add", "Add", adds && shops, |n| to(n, Side::Shop)),
     ];
     let dots = connected::could_check(&nova.desk, page) || page.connected.found();
+    let chooses = in_table(page) && !page.skills.taken.is_empty();
     ui!(retain doc, at =>
         <div class="shop" class:adds={adds} tabindex="-1" role="region" aria-label="Connections">
             <div class="shop-all">
@@ -586,9 +651,14 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
                 </div>
                 <div class="shop-side scrolls soft-end">
                     for one_of in [&open], key = key.clone() {
-                        <div>{|doc: &mut Document, at| match one_of { Some(it) => one(doc, at, nova, page, it), None => side(doc, at, nova, page) }}</div>
+                        <div>{|doc: &mut Document, at| match (one_of, skill) {
+                            (Some(it), _) => one(doc, at, nova, page, it),
+                            (None, Some(it)) => of_skill(doc, at, nova, page, it),
+                            _ => side(doc, at, nova, page),
+                        }}</div>
                     }
                 </div>
+                <div class="shop-bar">if chooses { <div>{|doc: &mut Document, at| skill_table::taken(doc, at, page)}</div> }</div>
             </div>
         </div>
     );

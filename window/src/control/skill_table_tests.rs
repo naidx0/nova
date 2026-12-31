@@ -123,7 +123,11 @@ fn a_head_sorts_the_skills_and_typing_finds_them() {
     s.types("sums table");
     assert_eq!(names(&s), ["tables"], "every word counts, wherever it stands");
     s.instead("nothing like it");
-    assert!(names(&s).is_empty() && s.says(".shop-side").contains("Nothing is called that"), "{}", s.says(".shop-side"));
+    assert!(
+        names(&s).is_empty() && s.says(".shop-side").contains("Nothing is called that"),
+        "{}",
+        s.says(".shop-side")
+    );
     s.key(Key::Escape, Modifiers::default());
     assert_eq!((names(&s).len(), s.typed("#find-skills")), (3, ""));
 }
@@ -145,10 +149,12 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     assert!(bar.contains("2 chosen") && bar.contains("17 words in each session"), "{bar}");
     s.press("[data-does=\"skills-in\"]");
     s.choose("In Shop");
-    s.until("they are off there", |s| cell(s, "letters", ".of-in") == "Not in Shop" && cell(s, "tables", ".of-in") == "Not in Shop");
+    s.until("they are off there", |s| {
+        cell(s, "letters", ".of-in") == "Not in Shop" && cell(s, "tables", ".of-in") == "Not in Shop"
+    });
     assert_eq!(cell(&s, "deploy", ".of-in"), "All projects");
     s.press("[data-does=\"skills-away\"]");
-    s.until("they are away", |s| names(s) == ["deploy"] && s.all(".skill-went").len() == 2);
+    s.until("they are away", |s| names(s) == ["deploy"] && s.each(".need-chose") == ["Put away", "Put away"]);
     assert!(s.all(".shop-bar .centre-picked").is_empty(), "none is chosen any more");
     assert_eq!(s.says("#skills .shop-end"), "1");
     for _ in 0..2 {
@@ -178,7 +184,10 @@ fn pictures_of_the_table_of_skills() {
         ("tests-first", "Write a test that fails, then mend it"),
         ("weekly", "What happened this week, in ten lines"),
         ("stock-count", "Count what is left and say what to order"),
-        ("accessibility", "Can everybody use this page, also with the keys alone and with a reader that says what stands there"),
+        (
+            "accessibility",
+            "Can everybody use this page, also with the keys alone and with a reader that says what stands there",
+        ),
         ("empty-states", "What stands there when nothing is there"),
         ("labels", "Print labels for the jars, twelve on a page"),
         ("small-commits", "Cut a change into pieces one can read"),
@@ -252,7 +261,17 @@ fn an_open_skill_says_what_is_in_it_what_it_costs_and_since_when() {
     assert!(s.all(".skill-heads").is_empty() && s.all(".skill").is_empty(), "in the place of the table");
     let says = s.says(".shop-open");
     assert_eq!(s.says(".shop-open h2"), "letters");
-    for it in [THREE[0].1, "example.md", "scripts", "3 files", "Each session reads", "9 words", "When it is used", "Added", "Today"] {
+    for it in [
+        THREE[0].1,
+        "example.md",
+        "scripts",
+        "3 files",
+        "Each session reads",
+        "9 words",
+        "When it is used",
+        "Added",
+        "Today",
+    ] {
         assert!(says.contains(it), "{it} in {says}");
     }
     assert!(!s.all(".shop-open [role=\"switch\"]").is_empty(), "where it works is switched here");

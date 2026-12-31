@@ -389,9 +389,19 @@ impl Line {
 
     /// The same, with these words for how it stands.
     fn heard_with(&self, told: &str) -> String {
-        let needs = if self.asked { "being checked" } else if self.bad { "needs you" } else { "" };
+        let needs = if self.asked {
+            "being checked"
+        } else if self.bad {
+            "needs you"
+        } else {
+            ""
+        };
         // Through which computer it works is in the sentence, too.
-        let ends = self.ends.iter().map(|it| &**it).filter(|it| !self.told.contains(*it) && *it != self.about && !it.starts_with("Through "));
+        let ends = self
+            .ends
+            .iter()
+            .map(|it| &**it)
+            .filter(|it| !self.told.contains(*it) && *it != self.about && !it.starts_with("Through "));
         listed(&[&*self.name, told].into_iter().chain(ends).chain([needs]).collect::<Vec<_>>())
     }
 
@@ -426,7 +436,9 @@ pub(super) fn line_of_plugin(nova: &Nova, page: &Page, it: &Plugged) -> Line {
         name: it.name.clone(),
         mark: if waits { Mark::Waits } else { Mark::Is(Some(Of::Agents), Icon::Puzzle) },
         about: issue.clone().or_else(|| bad.map(|(_, stands)| seen(&stands.about))).unwrap_or_default(),
-        told: issue.or_else(|| servers.first().map(|(_, stands)| bad.map_or(stands, |it| &it.1).about.clone())).unwrap_or_default(),
+        told: issue
+            .or_else(|| servers.first().map(|(_, stands)| bad.map_or(stands, |it| &it.1).about.clone()))
+            .unwrap_or_default(),
         ends: place.into_iter().collect(),
         silent: None,
         bad: wrong,

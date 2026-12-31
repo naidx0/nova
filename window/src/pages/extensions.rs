@@ -79,7 +79,8 @@ pub(super) fn tells(nova: &Nova) {
 /// Beside the window, for they lie in files.
 pub(super) fn reads_signs(nova: &Nova) {
     let it = &seen(nova).extensions;
-    let new: Vec<_> = it.all.iter().filter(|own| it.there && !it.signs.contains_key(&own.key)).map(|it| it.key.clone()).collect();
+    let new: Vec<_> =
+        it.all.iter().filter(|own| it.there && !it.signs.contains_key(&own.key)).map(|it| it.key.clone()).collect();
     if new.is_empty() {
         return;
     }

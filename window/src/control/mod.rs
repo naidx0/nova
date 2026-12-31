@@ -35,9 +35,10 @@ pub mod plus;
 mod programs;
 #[cfg(test)]
 mod programs_tests;
+pub(crate) mod row;
+pub mod skill_table;
 #[cfg(test)]
 mod skill_table_tests;
-pub(crate) mod row;
 pub mod whole;
 pub use row::{Entry, can, switch, switch_line};
 #[cfg(test)]
@@ -1418,7 +1419,11 @@ fn settings_in(doc: &Document, at: NodeId) -> Option<NodeId> {
 
 /// Something of these pages changed, like how far a service is that one connects.
 pub fn changed(news: &News) -> bool {
-    news.own::<Mine>() || news.own::<Links>() || news.own::<itself::Opened>() || news.own::<beside::Small>() || news.own::<whole::Whole>()
+    news.own::<Mine>()
+        || news.own::<Links>()
+        || news.own::<itself::Opened>()
+        || news.own::<beside::Small>()
+        || news.own::<whole::Whole>()
 }
 
 /// Something in the list Connected waits for a sign-in or a program.
@@ -1681,6 +1686,9 @@ impl Area for Control {
                 self.chosen = Some((on, wide));
                 doc.scroll_into_view(on, ScrollBlock::Nearest);
             }
+        }
+        if self.is == Is::Connections {
+            skill_table::fit(doc, self.at, nova);
         }
         if matches!(self.is, Is::Inbox | Is::Small)
             && let Some(list) = self.lines.filter(|list| doc.is_attached(*list) && doc.items_pending(*list))
