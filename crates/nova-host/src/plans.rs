@@ -629,7 +629,8 @@ fn follow(
                     behind.again += 1;
                     behind.item = ItemId::new();
                     w.keep(BEHIND, step.id.0, Some(&behind))?;
-                    orders.extend(acts::generated(w, thing, behind.item, GO_ON, How::Next, |_| true)?);
+                    let goes = |w: &mut Write| acts::generated(w, thing, behind.item, GO_ON, How::Next, |_| true);
+                    orders.extend(acts::by_itself(w, thing, goes)?);
                     State::Works
                 }
                 (Why::Stopped, _) => stopped(BY_YOU),
