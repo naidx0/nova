@@ -489,8 +489,14 @@ struct Aim {
 
 struct Aimed(Option<Aim>);
 
+/// What stands on it, without the key that says the same. That comes and goes with the line that the keys are for.
+fn words_on(doc: &Document, button: NodeId) -> String {
+    let is_key = |it: &NodeId| doc.matches(*it, "kbd");
+    doc.children(button).iter().filter(|it| !is_key(it)).map(|it| doc.text_content(*it)).collect()
+}
+
 fn same_button(doc: &Document, button: NodeId) -> Option<(String, String)> {
-    let words = doc.text_content(button);
+    let words = words_on(doc, button);
     let safe = |node, name| {
         let s = doc.attr(node, name)?.text()?;
         (!s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
@@ -505,8 +511,12 @@ fn same_button(doc: &Document, button: NodeId) -> Option<(String, String)> {
         return Some((there.join(", "), leads(doc, button)));
     }
     let does = safe(button, "data-does")?;
-    let host = doc.inclusive_ancestors(button).skip(1).find_map(|it| safe(it, "id"))?;
-    Some((format!("#{host} [data-does=\"{does}\"]"), words))
+    // A line without a name of its own has it from what stands in it.
+    let host = doc.inclusive_ancestors(button).skip(1).find_map(|it| {
+        let beside = || doc.children(it).iter().find_map(|it| safe(*it, "id")).map(|id| format!(":has(> #{id})"));
+        safe(it, "id").map(|id| format!("#{id}")).or_else(beside)
+    })?;
+    Some((format!("{host} [data-does=\"{does}\"]"), words))
 }
 
 /// What a link says, and where it leads.
@@ -537,7 +547,7 @@ impl Aim {
             return all.into_iter().find(|it| leads(doc, *it) == *words);
         }
         let [now] = all.as_slice() else { return None };
-        (doc.attr(*now, "disabled").is_none() && doc.text_content(*now) == *words).then_some(*now)
+        (doc.attr(*now, "disabled").is_none() && words_on(doc, *now) == *words).then_some(*now)
     }
 }
 
