@@ -110,6 +110,8 @@ pub struct Puppet {
     /// What is used of its plan, which it says only when it is asked.
     pub plan: Mutex<Option<health::Used>>,
     pub who: Mutex<Option<health::Who>>,
+    /// What it says when it is there that the copy of a session is called. Nothing: it knows that later, as some do.
+    pub copies: Mutex<Option<String>>,
     started: mpsc::UnboundedSender<Program>,
 }
 
@@ -139,7 +141,7 @@ impl Puppet {
     pub fn with(name: &'static str, look: Duration, says_left: bool) -> (Arc<Self>, Programs) {
         let (started, programs) = mpsc::unbounded_channel();
         let (broken, slow, starts, most, leaves_a_trace) = Default::default();
-        let (thinks, says, plan, who) = Default::default();
+        let (thinks, says, plan, who, copies) = Default::default();
         let new = Self {
             name,
             broken,
@@ -153,6 +155,7 @@ impl Puppet {
             says,
             plan,
             who,
+            copies,
             started,
         };
         (Arc::new(new), Programs(programs))
@@ -255,7 +258,10 @@ impl Agent for Puppet {
             if self.broken.load(SeqCst) {
                 let _ = events.send(Event::Gone(Why::Failed("Not signed in.".into()))).await;
             } else {
-                let _ = events.send(Event::Ready { resume: Some(format!("{}-talk", self.name)), model: None }).await;
+                let copies = start.resume.clone().filter(|it| nova_agents::original(it).is_some());
+                let copies = copies.map(|it| self.copies.lock().unwrap().clone().unwrap_or(it));
+                let talk = copies.unwrap_or_else(|| format!("{}-talk", self.name));
+                let _ = events.send(Event::Ready { resume: Some(talk), model: None }).await;
                 let who = start.tools.as_ref().map(|it| it.args.iter().skip(1).cloned().collect()).unwrap_or_default();
                 let proof =
                     start.tools.and_then(|it| it.env.into_iter().next()).map(|(_, proof)| proof).unwrap_or_default();
