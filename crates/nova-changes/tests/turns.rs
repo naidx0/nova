@@ -150,7 +150,7 @@ fn a_file_that_git_cannot_open_holds_none_of_the_others_up() {
     fs::create_dir(w.root.join("folder")).unwrap();
     let paths =
         ["1.txt", "gone.txt", "2.txt", "folder", "3.txt", "nowhere", "4.txt", "shut.txt", "5.txt", "empty", "6.txt"];
-    let mut held = std::cell::RefCell::new(None);
+    let mut held = std::cell::RefCell::new(None::<fs::File>);
     same("odd files", &w, &paths, |path| match path {
         "gone.txt" => {
             w.write(path, "gone");
@@ -170,7 +170,7 @@ fn a_file_that_git_cannot_open_holds_none_of_the_others_up() {
         "shut.txt" => {
             w.write(path, "shut");
             let shut = std::os::unix::fs::PermissionsExt::from_mode(0o0);
-            *held.borrow_mut() = Some(fs::set_permissions(w.root.join(path), shut).unwrap());
+            fs::set_permissions(w.root.join(path), shut).unwrap();
         }
         "empty" => w.write(path, ""),
         _ => w.write(path, path),

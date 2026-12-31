@@ -8,6 +8,7 @@ mod clears;
 mod clears_storm;
 mod copies;
 mod folder;
+mod goes;
 mod index;
 mod odd;
 mod out;
