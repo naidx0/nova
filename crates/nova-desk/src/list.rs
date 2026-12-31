@@ -727,6 +727,7 @@ impl Desk {
             .chain(asks)
             .chain(self.groups.opens)
             .chain(self.list.changing)
+            .chain(self.rooms_due())
             .min()
     }
 

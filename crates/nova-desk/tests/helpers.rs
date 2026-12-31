@@ -431,17 +431,17 @@ fn one_that_waits_for_room_starts_now_or_where_there_is_room() {
     }
     let (id, desk, studio) = (all[0], HostId::new(), HostId::new());
     let place = |host, name: &str, why: Option<&str>| Place { host, name: name.into(), why: why.map(Into::into) };
-    let (mut app, mut hosts, mut rng) = (App::new(1, 1), [host], Rng(1));
+    let (mut app, mut hosts, mut rng) = (App::new(2, 1), [host, Engine::new("Desk", 8)], Rng(1));
     app.settle(&mut hosts, &mut rng);
     app.desk.go(View::Thing(boss));
     app.settle(&mut hosts, &mut rng);
     let one = |app: &App| app.desk.helper(id).map(|it| (it.starts, it.elsewhere)).unwrap();
-    assert_eq!(one(&app), (Some("Other programs may get slow"), None), "it has no other computer");
+    assert_eq!(one(&app), (Some("Other programs may get slow"), None), "nobody said yet where there is room");
     assert_eq!(app.desk.stands_at(id), None, "its own line says all");
     assert_eq!(hosts[0].asked_places, 1, "it is the same answer for all thirty");
 
     // The other one has room a while later, and nothing here tells of that.
-    let later = |app: &mut App, hosts: &mut [Engine; 1], places: Vec<Place>| {
+    let later = |app: &mut App, hosts: &mut [Engine; 2], places: Vec<Place>| {
         hosts[0].places = places;
         app.now += 16_000;
         app.settle(hosts, &mut Rng(2));
