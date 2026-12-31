@@ -575,6 +575,41 @@ fn while_one_writes_nothing_moves_and_its_head_says_what_is_new() {
     assert_eq!(s.all(".small .mail-one").len(), 5);
 }
 
+/// "Clear all" is for what one sees, and not for what waits behind "1 new".
+#[test]
+fn clear_all_leaves_what_is_only_said_to_be_new() {
+    let mut folder = None;
+    let (mut s, of) = session_of(|data| {
+        letters(data, &FOUR);
+        folder = Some(data.join("brain.db"));
+    });
+    asks(&mut s);
+    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
+    s.press_with(field(&s, of), PointerButton::Primary);
+    s.types("I am");
+    s.run(400.0);
+    let now = crate::nova::now();
+    let one = nova_brain::Came {
+        ext: "new".into(),
+        talk: "new".into(),
+        title: "Plums".into(),
+        handle: "bo@example.com".into(),
+        name: "Bo".into(),
+        at: now,
+        text: "It was so.".into(),
+        important: Some(true),
+        ..Default::default()
+    };
+    nova_brain::Brain::open(&folder.unwrap()).unwrap().put("ada", &[one], None, now).unwrap();
+    s.window.nova.act(|d| d.look_at_came());
+    s.until("one is new", |s| s.each("#came-new") == ["1 new"]);
+    s.press(".small #clear-all");
+    // The press takes the caret out of the box, so it comes in by itself.
+    s.until("what one saw is cleared", |s| s.each(".small .mail-title") == ["Plums"]);
+    s.run(1_000.0);
+    assert_eq!(s.each(".small .mail-title"), ["Plums"]);
+}
+
 /// What waited while one wrote is there in the whole Inbox.
 #[test]
 fn the_whole_inbox_holds_nothing_back() {

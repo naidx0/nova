@@ -4044,3 +4044,34 @@ fn z_takes_back_what_was_cleared_last() {
     plain(&mut s, Key::Char('z'));
     s.until("then the letter", |s| s.each(".mail-one .mail-title").iter().any(|it| it == "Plums"));
 }
+
+/// One more letter comes in, while the window is open.
+fn one_comes(s: &mut Screen, post: &Path, title: &str) {
+    let at = post.join("mail.json");
+    let mut all: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+    all.push(serde_json::json!({"id": title, "from": "Bo <bo@example.com>", "subject": title, "text": "It was so."}));
+    let part = post.join("mail.part");
+    std::fs::write(&part, serde_json::Value::from(all).to_string()).unwrap();
+    std::fs::rename(part, at).unwrap();
+    s.window.nova.act(|d| d.look_at_came());
+}
+
+/// Nobody can have read what came in this very moment.
+#[test]
+fn clear_all_leaves_what_came_in_that_moment() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    letters_come(&mut s, post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2 && !s.all("#clear-all").is_empty());
+    s.run(400.0);
+    one_comes(&mut s, post.path(), "Plums");
+    s.until("it stands there", |s| s.each(".mail-one .mail-title").iter().any(|it| it == "Plums"));
+    let all = s.one("#clear-all");
+    s.press_with(all, PointerButton::Primary);
+    s.run(1_000.0);
+    assert_eq!(s.each(".mail-one .mail-title"), ["Plums"]);
+    // Now it was seen.
+    s.press("#clear-all");
+    s.until("it is cleared too", |s| s.all(".mail-one").is_empty());
+}
