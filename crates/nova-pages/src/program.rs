@@ -25,6 +25,7 @@ pub fn start(shared: Arc<Shared>, run: u64, ask: Ask, fresh: bool) -> bool {
             line: Line::new(shared.clone(), run, until, folder),
             fresh: fresh.into(),
             told: Default::default(),
+            held: Default::default(),
         });
         let (end, words) = work(&hand, &ask.want);
         if !words.is_empty() {
@@ -87,6 +88,10 @@ pub fn answer(shared: &Shared, end: End) -> Answer {
             }
             text.push_str(why);
         }
+        let left = board.left.take();
+        if let Some(it) = &left {
+            text.push_str(&format!(" It was: {}.", nova_model::left(it)));
+        }
         let so_far = board.so_far().filter(|_| end != End::Done);
         if let Some(dialog) = &board.dialog {
             let asks = format!("The page asks: \"{}\"", board.clean(&dialog.words));
@@ -103,7 +108,7 @@ pub fn answer(shared: &Shared, end: End) -> Answer {
             now: board.now.take(),
             pictures: std::mem::take(&mut board.pictures),
             seen: board.shot.take(),
-            left: None,
+            left,
             sign_in: board.sign_in.take(),
             read: std::mem::take(&mut board.read).into_iter().map(|it| it.1).collect(),
         }
@@ -122,7 +127,10 @@ fn why(end: End) -> Option<&'static str> {
             "Stopped here: the person was asked to go on. End your turn: you hear when they give the page back. Then look again."
         }
         End::Signed => "Stopped here: the person is signed in at this site, and is asked whether you may use that.",
-        End::Left => "Stopped here.",
+        End::Left => {
+            "Stopped before a step that goes further than reading and filling in: nobody sits here. It was not done, and Nova \
+             tells the person so by itself. Look for no other way to it, and go on with the rest."
+        }
         End::Maker => crate::signs::MAKER_IS_THEIRS,
         End::Cut => "Stopped here.",
         End::Gone => "Stopped here: the page is gone. If it comes back, look again.",

@@ -458,6 +458,26 @@
     const name = el.getAttribute?.("aria-label") || words(el).slice(0, 40);
     return name ? `"${name}"` : `a ${el.localName}`;
   };
+  const MEANT = `a, button, input, select, textarea, summary, label, [contenteditable=""], [contenteditable=true], [role=button], [role=link],
+    [role=checkbox], [role=radio], [role=switch], [role=tab], [role=option], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem],
+    [role=combobox], [role=textbox], [role=slider]`;
+  const ROW = "li, tr, [role=row], [role=listitem], [role=article]";
+  const OPENS = "summary, [aria-expanded], [aria-haspopup]:not([aria-haspopup=false])";
+  const deepest = (x, y) => {
+    let el = document.elementFromPoint(x, y);
+    for (let next; (next = el?.shadowRoot?.elementFromPoint(x, y)) && next !== el;) el = next;
+    return el ?? document.documentElement;
+  };
+  const isSend = (el) => /^(button|input)$/.test(el.localName) && /^(submit|image)$/.test(el.type);
+  const isSearch = (el) => {
+    const called = `${el.getAttribute("aria-label") ?? ""} ${el.placeholder ?? ""}`;
+    return el.type === "search" || !!el.closest("[role=searchbox], [role=search]") || /^(q|query|search)$/i.test(el.name ?? "") || /^\s*search\b/i.test(called);
+  };
+  // A form that only looks for something: one field for that, and nothing goes along that a site would keep.
+  const onlyLooks = (form) => {
+    const fields = [...form.elements].filter((el) => nova.what(el).field);
+    return form.method === "get" && fields.length === 1 && isSearch(fields[0]);
+  };
   const hits = (el, x, y) => {
     for (let root = el.getRootNode(), want = el; ; want = root.host, root = want.getRootNode()) {
       const hit = root.elementFromPoint?.(x, y);
@@ -756,6 +776,34 @@
       return { kind, field, set: /^(date|time|month|week|datetime-local|color|range)$/.test(kind), many: !!el.multiple };
     },
     focused: (el) => owns(el, active()),
+    // What a press at this place of the page meets.
+    under(x, y) {
+      const el = deepest(x, y), own = el.closest(MEANT) ?? el.closest(ROW) ?? el;
+      return (own.localName === "label" && own.control) || own;
+    },
+    // What such a press does, as far as that can be seen without one.
+    does(el, x, y) {
+      const form = el.form ?? el.closest("form"), on = (address) => address.split("#")[0];
+      const asks = [...el.attributes].some((it) => /^(data-(turbo-)?(method|confirm|remote)|(data-)?hx-(post|put|patch|delete))$/.test(it.name));
+      const leads = el.matches("a[href]") && /^https?:$/.test(el.protocol) && on(el.href) !== on(location.href) && !asks;
+      return {
+        to: leads ? el.href : null,
+        words: /^(input|select|textarea)$/.test(el.localName) ? "" : words(el),
+        // A small thing in it can have a press of its own.
+        part: x < 0 ? "" : words(deepest(x, y)),
+        opens: el.matches(OPENS),
+        row: el.matches(ROW),
+        sends: asks || (isSend(el) && !!form && !onlyLooks(form)),
+        held: !!form && ([...form.elements].some(isSend) || !!form.querySelector("[role=button]")),
+      };
+    },
+    // Where a key goes. Nothing: a frame around the one with the keyboard cannot say it.
+    keys() {
+      const el = active();
+      if (!el || el === document.body || /^i?frame$/.test(el.localName)) return "";
+      if (nova.what(el).field) return isSearch(el) && (!el.form || onlyLooks(el.form)) ? "search" : "field";
+      return el.matches("select, input[type=range], input[type=radio], [role=slider], [role=spinbutton], [role=radio], [role=listbox], [role=switch]") ? "sets" : "other";
+    },
     value(el) {
       if (isSecret(el)) return el.value ? "(hidden)" : "";
       if (el.localName === "select") return [...el.selectedOptions].map((o) => o.label).join(", ");

@@ -209,7 +209,11 @@ impl Inner {
             state.run += 1;
             state.asked = Some((state.run, done));
             let run = state.run;
-            let fresh = self.shared.note(|board| board.begin(run, Holder::Agent(by)));
+            let fresh = self.shared.note(|board| {
+                let fresh = board.begin(run, Holder::Agent(by));
+                board.nobody.clone_from(&ask.alone);
+                fresh
+            });
             (run, fresh.then(|| state.changed()))
         };
         if let Some(change) = change {

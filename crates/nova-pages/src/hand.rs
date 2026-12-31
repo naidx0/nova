@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use nova_model::files;
+use nova_model::harmless::{At, Sees, has_key, is_free_key, only_opens};
 use serde_json::{Value, json};
 
 use crate::line::{Extensions, Job, Line, No, Session, Step, asks};
@@ -16,7 +17,7 @@ use crate::look::{
 };
 use crate::reads::{did_not_come, reads};
 use crate::signs::is_door;
-use crate::{Holder, News, Turn};
+use crate::{Alone, End, Holder, News, Turn, Undone, site_of};
 
 /// How long a step waits for a thing to be there and ready.
 const READY: Duration = Duration::from_secs(5);
@@ -43,6 +44,8 @@ pub struct Hand {
     /// The page was with somebody else before. What a person wrote there for a password goes first.
     pub fresh: std::cell::Cell<bool>,
     pub told: std::cell::RefCell<Told>,
+    /// The list that it chooses in belongs to a form, wherever the page draws what is in it.
+    pub held: std::cell::Cell<bool>,
 }
 
 /// What whoever watches was told: the word for a step whose thing is not found yet, when the next picture may come, and
@@ -96,7 +99,12 @@ impl Hand {
         let changes =
             matches!(name, "goto" | "back" | "press" | "drag" | "type" | "key" | "choose" | "upload" | "answer");
         if changes {
-            self.line.record(|board| board.did.begins(name, args));
+            // A program that catches the end goes on for a moment, and nothing of that begins.
+            self.line.record(|board| {
+                if board.cut.is_none() {
+                    board.did.begins(name, args);
+                }
+            });
         }
         match name {
             "press" => self.told.borrow_mut().verb = Some("Presses"),
@@ -221,6 +229,7 @@ impl Hand {
             "picture" => self.picture(arg(0)),
             "log" => self.log(arg(0) == "all"),
             "answer" => self.answer(arg(0) != &json!(false), arg(1).as_str().map(Into::into)),
+            "yourTurn" if self.nobody().is_some() => Err(NOBODY.into()),
             "yourTurn" => {
                 let words = if text(0).is_empty() { "The agent needs you on this page.".into() } else { text(0) };
                 self.your_turn(Turn::Other, words)
@@ -809,6 +818,9 @@ impl Hand {
 
     fn press_held(&self, held: &Held, button: &str, times: u64, settles: bool) -> Step<()> {
         if held.frame().parent.is_some() && is_captcha(&held.frame().url) {
+            if self.nobody().is_some() {
+                return Err(NOBODY.into());
+            }
             self.your_turn(Turn::Captcha, "The site wants to know whether you are a person.".into())?;
         }
         let spot = self.before(held, self.ready(held, true))?;
@@ -819,6 +831,8 @@ impl Hand {
             Ok(now) if (now.x - spot.x).abs() < 1.0 && (now.y - spot.y).abs() < 1.0 => {}
             _ => return Err(moved()),
         }
+        let (_, x, y) = spot.chain[0];
+        self.before(held, self.may_press(held, x, y))?;
         // The names in a vault are the person's to press.
         let mut asked = HashMap::new();
         for (at, x, y) in &spot.chain {
@@ -853,6 +867,104 @@ impl Hand {
             Landed::Unfelt => return Err(No::Why(format!("{NOTHING}: {} {UNFELT}. Look again.", held.words))),
         }
         if settles && self.line.shared.board().dialog.is_none() { self.settle(begun).map(drop) } else { Ok(()) }
+    }
+
+    /// How it works while nobody sits at its agent.
+    fn nobody(&self) -> Option<Alone> {
+        self.line.shared.board().nobody.clone()
+    }
+
+    /// Nobody sits at this agent, so it ends here, before this was done.
+    fn leaves<T>(&self, does: &str, what: &str, at: &str) -> Step<T> {
+        let mut board = self.line.owned()?;
+        // One that has no site, a file or what a page made itself, is one of its own.
+        let left = Undone { does: does.into(), what: board.clean(what), site: site_of(at).unwrap_or_default() };
+        board.did.ends(false);
+        (board.left, board.cut) = (Some(left), Some(End::Left));
+        Err(No::Over)
+    }
+
+    fn name_of(&self, held: &Held) -> Step<String> {
+        let name = self.sees(&held.frame().session, &held.object, (-1.0, -1.0))?.name;
+        Ok(if name.is_empty() { split_role(&held.words).1.trim_matches('"').into() } else { name })
+    }
+
+    /// Where a thing stands: a part of the page can be from another site.
+    fn site_at(&self, held: &Held) -> String {
+        let own = held.frame().url.clone();
+        if site_of(&own).is_some() { own } else { self.line.shared.board().address.clone() }
+    }
+
+    /// What it makes up itself goes only to some sites, once somebody from outside can have told it what to write.
+    fn may_write(&self, held: &Held) -> Step<()> {
+        let at = self.site_at(held);
+        match self.nobody() {
+            Some(alone) if !alone.reaches(&at) => self.leaves("Write into", &self.name_of(held)?, &at),
+            _ => Ok(()),
+        }
+    }
+
+    /// Right before a press: what lies there now, whatever the press was meant for.
+    fn may_press(&self, held: &Held, x: f64, y: f64) -> Step<()> {
+        let Some(alone) = self.nobody() else { return Ok(()) };
+        let session = &held.frame().session;
+        let params = json!({
+            "objectId": held.object, "functionDeclaration": "function(x, y) { return nova.under(x, y) }",
+            "arguments": [{ "value": x }, { "value": y }], "objectGroup": "nova",
+        });
+        let under = self.line.call(session, "Runtime.callFunctionOn", params)?;
+        let under = under["result"]["objectId"].as_str().ok_or(IS_GONE)?;
+        if self.on(session, under, "function() { return nova.what(this) }", json!([]))?["field"] == true {
+            return Ok(());
+        }
+        let mut sees = self.sees(session, under, (x, y))?;
+        let at = self.site_at(held);
+        sees.away = sees.to.as_ref().is_some_and(|to| self.leads_away(to, &at));
+        if !sees.is_harmless() || sees.sets() && !alone.reaches(&at) {
+            let does = if sees.name.trim().is_empty() { "Press a button without a name" } else { "Press" };
+            return self.leaves(does, &sees.name, &at);
+        }
+        Ok(())
+    }
+
+    /// Out of a page where it is the person to another site. A letter there can stand in a frame of its own.
+    fn leads_away(&self, to: &str, from: &str) -> bool {
+        let board = self.line.shared.board();
+        board.paced && [from, &board.address].iter().any(|at| site_of(at) != site_of(to))
+    }
+
+    fn sees(&self, session: &Session, object: &str, (x, y): (f64, f64)) -> Step<Sees> {
+        let does = self.on(session, object, "function(x, y) { return nova.does(this, x, y) }", json!([x, y]))?;
+        let params = json!({ "objectId": object, "fetchRelatives": false });
+        let tree = self.line.call(session, "Accessibility.getPartialAXTree", params)?;
+        let of = |what: &str| tree["nodes"][0][what]["value"].as_str().unwrap_or_default().trim().to_owned();
+        let says = |what: &str| does[what].as_str().unwrap_or_default().to_owned();
+        let name = Some(of("name")).filter(|it| !it.is_empty()).unwrap_or_else(|| says("words"));
+        Ok(Sees {
+            role: thing(&of("role")).unwrap_or("pressable").into(),
+            name: one_line(&name),
+            words: says("words"),
+            part: says("part"),
+            to: does["to"].as_str().map(Into::into),
+            opens: does["opens"] == true,
+            row: does["row"] == true,
+            sends: does["sends"] == true,
+            held: does["held"] == true || self.held.get(),
+            away: false,
+        })
+    }
+
+    /// Before something is set without a press. `false`: a site can take that at once.
+    fn may_set(&self, held: &Held) -> Step<()> {
+        if self.nobody().is_none() {
+            return Ok(());
+        }
+        self.may_write(held)?;
+        let sees = self.sees(&held.frame().session, &held.object, (-1.0, -1.0))?;
+        if sees.held && sees.is_harmless() {
+            return Ok(());
+        }
+        self.leaves("Choose in", &sees.name, &self.site_at(held))
     }
 
     /// From here on everything on the way of a press watches where it lands.
@@ -915,6 +1027,9 @@ impl Hand {
             _ => self.find(it),
         };
         let (held, to) = (find(what)?, find(to)?);
+        if self.nobody().is_some() {
+            return self.leaves("Move", &self.name_of(&held)?, &self.site_at(&held));
+        }
         self.pace()?;
         let begun = self.line.shared.board().begun;
         if held.frame().loader == to.frame().loader {
@@ -986,6 +1101,13 @@ impl Hand {
         let held = self.find(what)?;
         let kind = self.ask(&held, "function() { return nova.what(this) }", json!([]))?;
         if kind["set"] == true {
+            // A colour or a slider counts as soon as it is moved, a date is written.
+            let written = !matches!(kind["kind"].as_str(), Some("color" | "range"));
+            if written {
+                self.may_write(&held)?
+            } else {
+                self.may_set(&held)?
+            }
             self.ready(&held, true)?;
             let now = self.ask(&held, "function(v) { return nova.set(this, v) }", json!([words]))?;
             if now != words {
@@ -1000,6 +1122,7 @@ impl Hand {
         if kind["field"] != true {
             return Err(No::Why(format!("Nothing can be typed into {}.", held.words)));
         }
+        self.may_write(&held)?;
         let begun = self.line.shared.board().begun;
         let held = self.touch(what, held, "left", 1, false)?;
         let others: Vec<_> = (0..held.frames.len()).filter(|at| *at != held.at).collect();
@@ -1027,6 +1150,8 @@ impl Hand {
         } else {
             self.keys(&[("Ctrl+End", None)])?;
         }
+        // The one that a key for Enter gives, and that sends a form.
+        let words = &*if self.nobody().is_some() { words.replace('\r', "") } else { words.into() };
         let all: Vec<_> = (0..held.frames.len()).collect();
         let mut looked = Instant::now();
         // Letter by letter as a person does it; a long text at once, as pasted.
@@ -1095,9 +1220,33 @@ impl Hand {
                 return Err("No key was pressed: the keyboard is in what an extension of the person shows.".into());
             }
         }
+        if let Some(alone) = self.nobody() {
+            let (at, site) = self.keys_at()?;
+            // Letter by letter is written too.
+            let at = if alone.reaches(&site) { at } else { At::Elsewhere };
+            if !is_free_key(name, at) {
+                return self.leaves("Press the key", name, &site);
+            }
+        }
         let begun = self.line.shared.board().begun;
         self.keys(&[(name, None)])?;
         self.settle(begun)
+    }
+
+    /// What has the keyboard, and on which site.
+    fn keys_at(&self) -> Step<(At, String)> {
+        let page = self.line.shared.board().address.clone();
+        for frame in frames(&self.line)? {
+            let at = match evaluate(&self.line, &frame.session, frame.context, "nova.keys()")?.as_str() {
+                Some("search") => At::Search,
+                Some("field") => At::Field,
+                Some("sets") => At::Sets,
+                Some("other") => At::Elsewhere,
+                _ => continue,
+            };
+            return Ok((at, if site_of(&frame.url).is_some() { frame.url } else { page }));
+        }
+        Ok((At::Elsewhere, page))
     }
 
     fn keys(&self, names: &[(&str, Option<&str>)]) -> Step<()> {
@@ -1132,6 +1281,7 @@ impl Hand {
         let kind = self.ask(&held, "function() { return nova.what(this) }", json!([]))?;
         let begun = self.line.shared.board().begun;
         if kind["kind"] == "select" {
+            self.may_set(&held)?;
             // The list the system opens is a window of its own, which no DevTools press can reach.
             self.ready(&held, false)?;
             let done = self.ask(&held, "function(w) { return nova.choose(this, w) }", json!([wanted]))?;
@@ -1141,6 +1291,17 @@ impl Hand {
             return self.settle(begun);
         }
         let held = self.touch(what, held, "left", 1, true)?;
+        if self.nobody().is_some() {
+            self.may_write(&held)?;
+            self.held.set(self.sees(&held.frame().session, &held.object, (-1.0, -1.0))?.held);
+        }
+        let done = self.takes(&held, &kind, wanted);
+        self.held.set(false);
+        done
+    }
+
+    /// Of a list that the page draws itself and that stands open.
+    fn takes(&self, held: &Held, kind: &Value, wanted: Vec<String>) -> Step<Value> {
         for one in wanted {
             let option = or(self.find(&json!(format!("option \"{one}\""))), |_| self.by_words(&one));
             let writes = format!(" To write into {}, use type.", held.words);
@@ -1154,7 +1315,16 @@ impl Hand {
     // Waiting and reading.
 
     fn goto(&self, address: &str) -> Step<Value> {
-        self.load(Some(address_of(address)?))
+        let address = address_of(address)?;
+        if let Some(alone) = self.nobody() {
+            let from = self.line.shared.board().address.clone();
+            // It can have the address from a letter that it read there, or before.
+            let read = alone.only.is_some() && site_of(&from) != site_of(&address) || self.leads_away(&address, &from);
+            if !only_opens(&address) || !alone.reaches(&address) || read && has_key(&address) {
+                return self.leaves("Open", &address, "");
+            }
+        }
+        self.load(Some(address))
     }
 
     fn load(&self, address: Option<String>) -> Step<Value> {
@@ -1363,6 +1533,9 @@ impl Hand {
         if paths.len() > 1 && kind["many"] != true {
             return Err(No::Why(format!("{} takes only one file.", capital(&held.words))));
         }
+        if self.nobody().is_some() {
+            return self.leaves("Hand over", &names.join(", "), &self.site_at(&held));
+        }
         let begun = self.line.shared.board().begun;
         let params = json!({ "files": paths, "objectId": held.object });
         self.line.call(&held.frame().session, "DOM.setFileInputFiles", params)?;
@@ -1468,6 +1641,11 @@ impl Hand {
     }
 
     fn answer(&self, yes: bool, text: Option<String>) -> Step<Value> {
+        let asks = self.line.shared.board().dialog.as_ref().filter(|it| it.choice).map(|it| it.words.clone());
+        if let Some(words) = asks.filter(|_| yes && self.nobody().is_some()) {
+            let at = self.line.shared.board().address.clone();
+            return self.leaves("Say yes to", &words, &at);
+        }
         let begun = {
             let board = self.line.shared.board();
             if board.dialog.is_none() {
@@ -1486,6 +1664,7 @@ const SAY_WHAT_FOR: &str =
     "Say what to wait for: words, a number, \"css=...\", { gone: \"words\" } or { address: \"part\" }.";
 const IS_GONE: &str = "It is gone.";
 const NOTHING: &str = "Nothing was pressed";
+const NOBODY: &str = "Nobody sits here. Go on without it, and say at the end what they have to do on this page.";
 /// Said before anything was pressed.
 const GONE: &str = "is gone. Look again.";
 const ELSEWHERE: &str = "The page changed before the press on";

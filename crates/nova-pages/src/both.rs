@@ -698,7 +698,7 @@ impl Inner {
         }
     }
 
-    pub fn ask(self: &Rc<Self>, id: PageId, ask: Ask, done: Done, accepted: &mut Option<u64>) {
+    pub fn ask(self: &Rc<Self>, id: PageId, mut ask: Ask, done: Done, accepted: &mut Option<u64>) {
         let refuse = |end, words: &str| Answer {
             end,
             text: words.into(),
@@ -732,7 +732,14 @@ impl Inner {
         let run = self.runs.get();
         self.runs.set(run + 1);
         page.only_read.set(Some(looks && page.only_read.get() != Some(false)));
-        let fresh = page.shared.note(|board| board.begin(run, Holder::Agent(ask.by)));
+        if let Some(only) = ask.alone.as_mut().and_then(|it| it.only.as_mut()) {
+            only.extend(self.sites.borrow().open_to(page.who()));
+        }
+        let fresh = page.shared.note(|board| {
+            let fresh = board.begin(run, Holder::Agent(ask.by));
+            board.nobody.clone_from(&ask.alone);
+            fresh
+        });
         *page.asked.borrow_mut() = Some((run, done));
         *accepted = Some(run);
         // Of no site: nobody can say what of the person stands there, so its agent begins as itself.

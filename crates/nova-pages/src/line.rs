@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::log::Log;
 use crate::look::Numbers;
-use crate::{Dialog, End, Holder, News, PageId, Turn};
+use crate::{Alone, Dialog, End, Holder, News, PageId, Turn, Undone};
 
 /// A DevTools conversation with one program that draws a part of the page. Empty is the page itself, the others are
 /// frames from other sites.
@@ -152,6 +152,10 @@ pub struct Board {
     pub whose: Option<String>,
     /// It works here as the person, so no faster than one.
     pub paced: bool,
+    /// Nobody sits at the agent whose program runs now.
+    pub nobody: Option<Alone>,
+    /// Before this it ended.
+    pub left: Option<Undone>,
     /// When it last did something there, or something loaded.
     pub acted: Option<Instant>,
     /// What the agent saw last, and of which document.
@@ -205,6 +209,7 @@ impl Board {
         self.pictures.clear();
         self.read.clear();
         self.sign_in = None;
+        (self.nobody, self.left) = (None, None);
         fresh
     }
 
