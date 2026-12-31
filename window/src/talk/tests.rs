@@ -3608,14 +3608,14 @@ fn a_finished_helper_ticks_once_and_leaves_the_stack() {
 }
 
 /// Whether the session works on or only waits for them, their signs lie over each other in the same way, and there are never
-/// more than three.
+/// more than three: of more than three there are two and how many more (decided 118).
 #[test]
 fn who_helps_lies_in_one_stack_wherever_it_is_said() {
     for then in ["wait", "run npm test\nwait"] {
         let mut s = talk(&format!("{}{then}", many(12).1));
-        s.until("their signs", |s| s.each(".stack-more") == ["+9"]);
+        s.until("their signs", |s| s.each(".stack-more") == ["+10"]);
         s.run(500.0);
-        assert_eq!((s.all(".talk-now .waits-one").len(), s.each(".stack-more")), (3, vec!["+9".to_owned()]), "{then}");
+        assert_eq!((s.all(".talk-now .waits-one").len(), s.each(".stack-more")), (2, vec!["+10".to_owned()]), "{then}");
         let at: Vec<_> = s.all(".talk-now .waits-one").into_iter().map(|it| s.rect(it)).collect();
         assert!(at.windows(2).all(|it| it[1][0] - it[0][0] == 11.0 && it[0][2] == 16.0), "{at:?}");
     }
@@ -3676,10 +3676,11 @@ fn background_helpers_have_live_faces_while_the_parent_runs_a_command() {
                 let badge = s.rect(*face);
                 assert_eq!(&badge[2..], &working[2..]);
             }
-            assert_eq!(faces.len(), count.min(3));
+            // Three at most, and of more than three two (decided 118).
+            assert_eq!(faces.len(), if count > 3 { 2 } else { count });
             assert_eq!(
                 s.each(".helper-stack .stack-more"),
-                if count > 3 { vec![format!("+{}", count - 3)] } else { vec![] }
+                if count > 3 { vec![format!("+{}", count - 2)] } else { vec![] }
             );
             if count > 1 {
                 let (first, second) = (s.rect(faces[0]), s.rect(faces[1]));
