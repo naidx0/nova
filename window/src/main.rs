@@ -96,6 +96,7 @@ mod reach;
 mod replay;
 #[cfg(test)]
 mod rest_tests;
+mod ribbon;
 mod rooms;
 mod rove;
 #[cfg(feature = "harness")]
