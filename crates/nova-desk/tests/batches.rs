@@ -2,7 +2,7 @@
 
 use crate::{
     sees::World,
-    world::{App, Engine, Rng},
+    world::{App, Engine},
 };
 use nova_desk::{Batch, Desk, Show};
 use nova_model::{
@@ -414,34 +414,37 @@ fn one_press_is_one_act_for_exactly_those_in_sight() {
     assert_eq!((settled(works), settled(done), w.app.desk.batches(boss)[0].away), (false, true, false));
 }
 
-/// What one asks for the page looks at the helpers of that session and at nobody else, once each.
+/// What one asks for the page looks at the helpers of that session and at nobody else, a few times each. Half of them are on
+/// another computer, which is away.
 #[test]
-fn a_session_with_five_hundred_helpers_is_looked_at_once_for_each() {
+fn a_page_with_five_hundred_helpers_looks_only_at_them() {
     for count in [3, 50, 500] {
-        let mut host = Engine::new("PC", 7);
-        host.calm = true;
-        let space = host.space("Shop");
-        let boss = host.thread(space, "Boss");
-        let batches = [0, 1, 2].map(|n| opens(&mut host, boss, &format!("Part {n}")));
+        let mut w = World::new(2);
+        let boss = w.thread(0, "Boss");
+        let batches = [0, 1, 2].map(|n| opens(&mut w.all[0], boss, &format!("Part {n}")));
         for n in 0..count {
+            let host = &mut w.all[n % 2];
+            let space = host.spaces()[0];
             let id = host.thread(space, &format!("Helper {n}"));
             host.change(id, |it| {
                 (it.from, it.batch) = (Some(boss), Some(batches[n % 3]));
-                ended(it, Mark::Seen, n as i64 + 1, 5_000);
+                ended(it, if n % 7 == 0 { WORKS } else { Mark::Seen }, n as i64 + 1, 5_000);
             });
         }
+        let space = w.all[0].spaces()[0];
         for _ in 0..1_000 {
-            host.thread(space, "Somebody else");
+            w.all[0].thread(space, "Somebody else");
         }
-        let mut app = App::new(1, 1);
-        app.settle(&mut [host], &mut Rng(1));
-        let desk: &Desk = &app.desk;
+        w.rest();
+        w.away(1);
+        let desk: &Desk = &w.app.desk;
         let (seen, start) = (desk.rows_seen(), Instant::now());
-        let all = desk.batches(boss);
+        let page = desk.helpers_by_batch(boss);
         let (seen, took) = (desk.rows_seen() - seen, start.elapsed());
         println!("{count} helpers: {seen} rows, {took:?}");
-        assert_eq!((all.len(), all.iter().map(|it| it.all.len()).sum::<usize>()), (3, count));
-        assert!(seen <= 3 * count as u64 + 10, "{count} helpers, {seen} rows");
+        let all = page.front.iter().chain(page.older.iter().flat_map(|it| &it.1));
+        assert_eq!(all.map(|it| it.all.len()).sum::<usize>(), count);
+        assert!(seen <= 3 * count as u64 + 20, "{count} helpers, {seen} rows");
     }
 }
 
@@ -499,4 +502,67 @@ fn the_page_hears_of_a_press_and_a_stop_that_came_too_late_leaves_nobody_stoppin
     w.all[0].write(vec![Fact::Batch(row)], vec![]);
     w.rest();
     assert!(w.app.shows.contains(&Show::Thing(boss)), "{:?}", w.app.shows);
+}
+
+/// Each state that the page can show, and where it stands there.
+#[test]
+fn every_state_of_a_helper_has_its_place() {
+    let mut w = World::new(2);
+    let boss = w.thread(0, "Boss");
+    let space = w.all[0].spaces()[0];
+    let host = &mut w.all[0];
+    let batch = opens(host, boss, "Build the page");
+    let now = host.now.max(w.app.now) + 60 * MINUTE;
+    (host.now, w.app.now) = (now, now);
+    let mut at = 0;
+    let mut helper = |change: &dyn Fn(&mut Thing)| {
+        at += 1;
+        let id = host.thread(space, &format!("Helper {at}"));
+        host.change(id, |it| {
+            (it.from, it.batch, it.mark) = (Some(boss), Some(batch), Mark::Seen);
+            ended(it, Mark::Seen, now - 30 * MINUTE + at, now - 20 * MINUTE + at);
+            change(it);
+        });
+        id
+    };
+    let on = |away| {
+        let (id, name, system) = (nova_model::HostId::new(), "Office PC".into(), "windows".into());
+        let host = nova_model::Host { id, name, system, laptop: false, made: None, version: String::new() };
+        Some(Box::new(nova_model::afar::On { host, nick: None, away, lost: false }))
+    };
+    let copy = |stuck: Option<&str>| nova_model::Copied {
+        is: nova_model::Copying::There,
+        changed: 2,
+        stuck: stuck.map(Into::into),
+        ..Default::default()
+    };
+    let asks = helper(&|it| it.mark = Mark::Asks);
+    let failed = helper(&|it| it.mark = Mark::Stopped);
+    let copies = helper(&|it| it.copy = Some(Box::new(copy(None))));
+    let quiet = helper(&|it| (it.mark, it.did) = (WORKS, Some(now - 50 * MINUTE)));
+    let away = helper(&|it| (it.mark, it.on) = (WORKS, on(Some(now - 5 * MINUTE))));
+    let cloud = helper(&|it| (it.mark, it.cloud, it.did) = (WORKS, true, Some(now)));
+    let follows = helper(&|it| (it.mark, it.follows, it.did) = (WORKS, Some("The build".into()), Some(now)));
+    let room = helper(&|it| (it.mark, it.waits) = (WORKS, true));
+    let command = helper(&|it| it.commands = vec!["npm test".into()]);
+    let limit = helper(&|it| (it.mark, it.limit) = (Mark::Stopped, Some(nova_model::AtLimit { until: Some(now) })));
+    let stopped = helper(&|it| it.line = STOPPED.into());
+    let aside = helper(&|it| (it.mark, it.settled, it.without) = (Mark::Stopped, true, true));
+    let unknown = helper(&|_| {});
+    w.rest();
+    let desk = &w.app.desk;
+    let page = desk.helpers_by_batch(boss);
+    let set = |all: &[ThingId]| all.iter().copied().collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(set(&page.needs), set(&[asks, failed, copies]));
+    assert_eq!(page.needs[2], failed);
+    let [it] = &page.front[..] else { panic!("{:?}", page.front) };
+    assert_eq!(set(&it.works), set(&[quiet, away, cloud, follows]));
+    assert_eq!(set(&it.waits), set(&[room, command]));
+    assert_eq!(set(&it.over), set(&[limit, stopped, aside, unknown]));
+    let word = |id| desk.word_of(&desk.helper(id).unwrap());
+    let words = [quiet, away, room, command, limit, stopped, aside, unknown].map(word);
+    assert_eq!(words, ["Quiet", "Away", "Waiting", "Waiting", "Stopped", "Stopped", "Set aside", "Done"]);
+    assert_eq!(desk.helper(away).unwrap().away.unwrap().seen, now - 5 * MINUTE);
+    let ran = |id| desk.where_it_ran(id).unwrap().says;
+    assert_eq!([cloud, follows, unknown, away].map(ran), ["Cloud", "Follows The build", "Not known", "Office PC"]);
 }

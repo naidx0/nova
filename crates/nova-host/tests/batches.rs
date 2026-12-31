@@ -304,8 +304,8 @@ async fn helpers_from_before_are_put_into_their_batches_once_from_what_stands_in
     assert_eq!(rows(&w)[3], was[3], "it is done once");
 }
 
-/// One session with so many helpers in one batch, all of them done.
-fn fill(folder: &Path, count: usize) -> (ThingId, BatchId, Vec<ThingId>) {
+/// One session with so many helpers in one batch, all of them done. `before`: as they lie there from before batches.
+fn fill(folder: &Path, count: usize, before: bool) -> (ThingId, BatchId, Vec<ThingId>) {
     let mut store = Store::open(&folder.join("nova.db")).unwrap();
     let (workspace, boss) = (WorkspaceId::new(), ThingId::new());
     let item = ItemId::new();
@@ -317,10 +317,19 @@ fn fill(folder: &Path, count: usize) -> (ThingId, BatchId, Vec<ThingId>) {
         .write(Keep::Soon, |w| {
             w.put_workspace(Workspace::new(workspace, "Work".into(), None, 1))?;
             w.put_thing(Thing::new(boss, workspace, kind(), "Boss".into(), 1))?;
-            w.put_batch(Batch { id: batch, rev: 0, of: boss, by, made: 1, away: vec![] })?;
+            if !before {
+                w.put_batch(Batch { id: batch, rev: 0, of: boss, by, made: 1, away: vec![] })?;
+            }
+            let run = Some(RunId(uuid::Uuid::now_v7()));
+            let (text, sent) = ("Look at every part".into(), Sent::Taken);
+            let (files, answers, chosen) = (vec![], vec![], vec![]);
+            let said = Said { by: Who::Me, text, files, pick: None, sent, answers, left_out: false, chosen };
+            w.add(boss, item, run, Body::Said(said))?;
             for (n, id) in all.iter().enumerate() {
                 let new = Thing::new(*id, workspace, kind(), format!("Part {n}"), 1);
-                w.put_thing(Thing { from: Some(boss), batch: Some(batch), ..new })?;
+                w.put_thing(Thing { from: Some(boss), batch: (!before).then_some(batch), ..new })?;
+                let did = json!({"did": {"what": "helper", "thing": id, "name": format!("Part {n}"), "no": null}});
+                w.add(boss, ItemId::new(), run, serde_json::from_value(did).unwrap())?;
             }
             Ok(())
         })
@@ -335,7 +344,7 @@ async fn only_what_is_new_goes_over_the_line_with_three_and_with_five_hundred_he
     let mut one_change = vec![];
     for count in [3, 50, 500] {
         let folder = tempfile::tempdir().unwrap();
-        let (_, batch, all) = fill(folder.path(), count);
+        let (_, batch, all) = fill(folder.path(), count, false);
         let _engine = Engine::start(folder.path());
         let mut w = Window::open(folder.path());
         w.received = Some(0);
@@ -395,7 +404,7 @@ async fn several_rounds_for_one_message_are_one_batch_and_a_message_in_between_i
 #[tokio::test]
 async fn only_those_of_the_press_come_back() {
     let folder = tempfile::tempdir().unwrap();
-    let (_, batch, all) = fill(folder.path(), 3);
+    let (_, batch, all) = fill(folder.path(), 3, false);
     let _engine = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
     w.until("all of them", |w| all.iter().all(|id| w.things.contains_key(id))).await;
@@ -406,4 +415,28 @@ async fn only_those_of_the_press_come_back() {
     assert!(all[1..].iter().all(|id| w.thing(*id).settled));
     w.ok(act(&[], DoBatch::BringBack)).await;
     w.until("and the others", |w| all.iter().all(|id| !w.thing(*id).settled)).await;
+}
+
+/// Five hundred of before the update, once behind the start and in parts: the window has its list as soon as with a file that
+/// has them all in their batches.
+#[tokio::test]
+async fn five_hundred_helpers_from_before_do_not_hold_up_the_start() {
+    let mut lists = vec![];
+    for before in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, batch, all) = fill(folder.path(), 500, before);
+        let start = Instant::now();
+        let _engine = Engine::start(folder.path());
+        let mut w = Window::open(folder.path());
+        w.until("the list", |w| all.iter().all(|id| w.things.contains_key(id))).await;
+        lists.push(start.elapsed());
+        w.until("all in it", |w| all.iter().all(|id| w.thing(*id).batch == Some(batch))).await;
+        println!(
+            "| from before: {before} | list {:?} | all in their batch {:?} |",
+            lists.last().unwrap(),
+            start.elapsed()
+        );
+        assert_eq!((w.batches.len(), &w.batches[&batch].by.is_some()), (1, &true));
+    }
+    assert!(lists[1] < lists[0] * 3 + std::time::Duration::from_secs(1), "{lists:?}");
 }
