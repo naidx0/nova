@@ -287,6 +287,47 @@ fn drop_says_in_which_branch_it_is() {
     assert_eq!((w.read("own.txt"), exists(&w, "fresh.txt")), (TEN.as_bytes().to_vec(), false));
 }
 
+/// The turn moved the file, and somebody committed other lines at its old place: nobody has them at the new one.
+#[test]
+fn what_moved_takes_along_no_line_that_the_folder_does_not_have() {
+    let w = apart();
+    turn(&w, |w| {
+        w.git(&["mv", "own.txt", "moved.txt"]);
+        w.write("moved.txt", nine());
+    });
+    w.git(&["reset", "-q"]);
+    w.write("own.txt", TEN.replace("2\n", "theirs\n"));
+    w.git(&["commit", "-qm", "Theirs", "own.txt"]);
+    std::fs::remove_file(w.root.join("own.txt")).unwrap();
+    let (look, before) = (w.look(Span::Last), w.git(&["rev-parse", "HEAD"]));
+    assert_eq!(look.files.iter().map(|it| it.became).collect::<Vec<_>>(), [Became::Moved]);
+    let no = w.book.commit_all(w.thing, Span::Last, "All", &look.id).unwrap_err();
+    assert_eq!(no.code, NoCode::Invalid);
+    assert!(no.words.contains("own.txt has lines in the last commit that moved.txt does not have"), "{no:?}");
+    assert_eq!(w.git(&["rev-parse", "HEAD"]), before);
+    // There both can be seen, and one press takes the folder as it is.
+    let look = w.look(Span::Folder);
+    w.book.commit_all(w.thing, Span::Folder, "All", &look.id).unwrap();
+    assert_eq!(w.git(&["show", "HEAD:moved.txt"]), nine());
+    assert!(w.git(&["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn what_moved_keeps_the_lines_that_the_turn_committed_before() {
+    let w = apart();
+    let both = nine().replace("2\n", "two\n");
+    turn(&w, |w| {
+        w.write("own.txt", TEN.replace("2\n", "two\n"));
+        commits(w, "Mine");
+        std::fs::rename(w.root.join("own.txt"), w.root.join("moved.txt")).unwrap();
+        w.write("moved.txt", &both);
+    });
+    let look = w.look(Span::Last);
+    w.book.commit_all(w.thing, Span::Last, "All", &look.id).unwrap();
+    assert_eq!((w.git(&["show", "HEAD:moved.txt"]), exists(&w, "own.txt")), (both, false));
+    assert!(w.git(&["status", "--porcelain"]).is_empty());
+}
+
 /// Whatever a turn and the person did with branches: one press brings no file and no line that the folder does not have, and
 /// takes none away that it has.
 #[test]
@@ -331,8 +372,7 @@ fn one_press_commits_only_what_the_folder_has_wherever_it_went() {
         let before = w.git(&["rev-parse", "HEAD"]);
         let done = w.book.commit_all(w.thing, Span::Last, "All", &look.id);
         assert_eq!(done.is_ok(), before != w.git(&["rev-parse", "HEAD"]), "{seed}: {done:?}");
-        // What moved takes along what was committed at its old place.
-        if done.is_ok() && look.files.iter().all(|it| it.became != Became::Moved) {
+        if done.is_ok() {
             let took = w.git(&["show", "--no-renames", "--name-only", "--format=", "HEAD"]);
             for path in took.lines() {
                 let lies = std::fs::read_to_string(w.root.join(path)).ok();
