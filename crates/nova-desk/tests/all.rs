@@ -5,6 +5,7 @@ mod world;
 mod accounts;
 mod addresses;
 mod ahead;
+mod batches;
 mod beside;
 mod bundles;
 mod came;

@@ -120,6 +120,8 @@ pub struct Engine {
     pub given: HashMap<Uuid, Vec<u8>>,
     /// Its disk is, so it takes no file.
     pub full: bool,
+    /// Each press for a whole batch, as it came.
+    pub batched: Vec<Act>,
     /// What each part answers when it is asked how it stands. One that is not here says nothing at all.
     pub parts: HashMap<health::Part, Result<health::Health, No>>,
 }
@@ -199,6 +201,7 @@ impl Engine {
             parts: HashMap::new(),
             given: HashMap::new(),
             full: false,
+            batched: vec![],
             paces: vec![],
             spent: vec![],
             logged: nova_model::health::Logged { read: 100, ..Default::default() },
@@ -977,6 +980,24 @@ impl Engine {
                 self.with(id, |t| t.kind = Kind::Thread { pick: Some(pick) })
             }
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
+            Act::Batch { batch, ref things, does, at } => {
+                self.batched.push(it.act.clone());
+                let Some(Fact::Batch(mut its)) = row(&self.file, batch.0) else { return no(NoCode::Missing) };
+                let at = Thing::pressed_at(at, now);
+                use nova_model::DoBatch::*;
+                let things = if does == BringBack { std::mem::take(&mut its.away) } else { things.clone() };
+                for id in &things {
+                    self.change(*id, |t| match does {
+                        Stop => (t.mark, t.line) = (Mark::Seen, nova_model::STOPPED.into()),
+                        does => t.pressed(does == PutAway, at),
+                    });
+                }
+                if does == PutAway {
+                    its.away.extend(things);
+                }
+                self.write(vec![Fact::Batch(its)], vec![]);
+                Outcome::Ok
+            }
             Act::Settle { id, settled, at } => {
                 let now = self.now;
                 self.with(id, |t| t.pressed(settled, Thing::pressed_at(at, now)))
