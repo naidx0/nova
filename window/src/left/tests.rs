@@ -2474,7 +2474,7 @@ fn rows_of_two_heights_stand_one_under_the_other_down_to_the_last() {
         s.window.nova.my::<super::Mine>().highs = highs.clone();
         s.run(300.0);
         let rows = s.window.nova.desk.left().iter().filter(|it| matches!(it, super::Line::One(_))).count();
-        assert!(rows >= count && s.all(".left-lines").is_empty() == (count == 12), "{rows} of {count}");
+        assert_eq!((rows > super::MOST, s.all(".left-lines").is_empty()), (count == 60, count == 12), "{rows}");
         let list = s.one(".list");
         let end = s.window.ui.max_scroll(list).y;
         let mut seen = std::collections::HashSet::new();
@@ -2496,6 +2496,11 @@ fn rows_of_two_heights_stand_one_under_the_other_down_to_the_last() {
         let last = s.all(".list .line.holds").last().copied().unwrap();
         let ([_, y, _, h], [_, top, _, room]) = (s.rect(last), s.rect(list));
         assert!(y + h <= top + room + 0.6, "the last one is whole: {y} and {h} in {top} and {room}");
+        // And back to what the list says.
+        s.window.nova.my::<super::Mine>().highs.clear();
+        s.run(300.0);
+        let all: Vec<_> = s.all(".list .line.holds .session").into_iter().map(|it| s.rect(it)[3]).collect();
+        assert!(!all.is_empty() && all.iter().all(|it| *it == 56.0), "{all:?}");
     }
 }
 

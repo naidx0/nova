@@ -197,6 +197,13 @@ fn wide_row(nova: &Nova) -> u32 {
     [36, 56, 76][nova.desk.lines() as usize]
 }
 
+/// How high the row of this one is, and the air to the next. In the slim list all are tiles.
+fn high(nova: &Nova, id: ThingId) -> (u32, f32) {
+    let (tall, gap) = tall(nova);
+    let own = nova.see::<Mine>().highs.get(&id).copied().filter(|_| !slim(nova));
+    (own.unwrap_or(tall), gap)
+}
+
 /// A press in it leads somewhere: that is in front now, so it goes.
 fn leads(nova: &mut Nova, does: impl FnOnce(&mut Desk)) {
     nova.act_then_type(does);
@@ -448,8 +455,14 @@ impl Area for Away {
 fn draw_line(doc: &mut Document, at: NodeId, nova: &Nova, line: Line) -> NodeId {
     match line {
         Line::Default { asks, open, .. } => first(doc, at, nova, asks, nova.desk.in_default(), open),
-        Line::One(id) => one(doc, at, nova, id, Place::Default),
-        Line::In(id) => one(doc, at, nova, id, Place::Group),
+        Line::One(id) | Line::In(id) => {
+            // Most are as high as the list says, and a row that says so itself costs a look at its rules for each picture.
+            match high(nova, id).0 {
+                own if own != tall(nova).0 => _ = doc.style(at).var("--tall", &own.to_string()),
+                _ => _ = doc.style(at).clear_var("--tall"),
+            }
+            one(doc, at, nova, id, if let Line::One(_) = line { Place::Default } else { Place::Group })
+        }
         Line::Group(g) => nova.desk.group(g).map_or(at, |g| group(doc, at, nova, g)),
         Line::More(more) => rest(doc, at, nova, "more-default", more, Desk::more_default),
         Line::MoreFolders(more) => rest(doc, at, nova, "more-folders", more, Desk::more_folders),
@@ -458,17 +471,25 @@ fn draw_line(doc: &mut Document, at: NodeId, nova: &Nova, line: Line) -> NodeId 
 
 fn visible(doc: &mut Document, host: NodeId, nova: &Nova, lines: &[Line]) -> NodeId {
     let list = ui!(retain doc, host => <div class="left-lines"></div>);
-    let (height, gap) = tall(nova);
     let keys = lines.iter().map(|line| {
         let mut hash = DefaultHasher::new();
-        match line {
-            Line::One(_) | Line::In(_) => line.hash(&mut hash),
-            _ => key(nova, *line).hash(&mut hash),
-        }
+        let height = match line {
+            Line::One(id) | Line::In(id) => {
+                line.hash(&mut hash);
+                high(nova, *id).0
+            }
+            _ => {
+                key(nova, *line).hash(&mut hash);
+                0
+            }
+        };
         (hash.finish(), u64::from(height))
     });
     doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| match lines[i] {
-        Line::One(_) | Line::In(_) => height as f32 + gap,
+        Line::One(id) | Line::In(id) => {
+            let (height, gap) = high(nova, id);
+            height as f32 + gap
+        }
         _ => 40.0,
     });
     doc.set_item_overscan(list, 2);
