@@ -76,6 +76,13 @@ async fn of_work_that_is_over_nothing_is_left_in_memory() {
 fn counted() -> usize {
     // Nova has no page about programs there.
     if cfg!(target_os = "linux") {
+        // The tests are built with glibc there, which keeps what it was given back, now more and now less. Nova is built with
+        // musl, which does not. So it is told to give back what is free, and what is counted is held by somebody.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        // SAFETY: it only gives free memory back.
+        unsafe {
+            libc::malloc_trim(0);
+        }
         let status = std::fs::read_to_string("/proc/self/status").unwrap();
         let line = status.lines().find_map(|it| it.strip_prefix("RssAnon:")).unwrap();
         return line.split_whitespace().next().unwrap().parse::<usize>().unwrap() << 10;
