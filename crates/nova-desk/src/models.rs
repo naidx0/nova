@@ -811,7 +811,16 @@ impl Desk {
         let here = self.models_on(thing).is_some_and(|h| connected::here(self) == Some(h));
         let one = |(at, it): (usize, &AgentInfo)| {
             let stands = connected::of_agent(self, at, Row::Agent(at));
-            let (says, does) = if here { (stands.about, stands.does) } else { ("sign in there".into(), None) };
+            // What the press says is said once.
+            let says = match (it.is(), &stands.does) {
+                (Is::SignedOut, Some((_, Way::Run(_)))) => String::new(),
+                (Is::Missing, Some(_)) => {
+                    let about = stands.about.strip_prefix("not on this computer").unwrap_or(&stands.about);
+                    about.trim_start_matches(", ").to_owned()
+                }
+                _ => stands.about,
+            };
+            let (says, does) = if here { (says, stands.does) } else { ("sign in there".into(), None) };
             Provider { at, agent: it.name.clone(), label: it.label.clone(), whose: String::new(), says, does }
         };
         // One that Nova does not know how to get is none that one can add.

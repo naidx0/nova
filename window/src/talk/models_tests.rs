@@ -514,7 +514,10 @@ fn film_of_the_models() {
     // No picture is lost between the press and the first one.
     s.tap(".model");
     rolls(&mut s, 30);
-    s.tap(".models-part:last-child .models-opens");
+    // It opens the last agent, which it scrolls to first.
+    let devin = scrolled_to(&mut s, ".models-provider", "Devin").unwrap();
+    let devin = s.part(devin, ".models-opens");
+    s.press_with(devin, PointerButton::Primary);
     rolls(&mut s, 30);
     s.tap(".models-more");
     rolls(&mut s, 30);
@@ -865,12 +868,12 @@ fn the_list_begins_with_last_used_and_ends_right_above_the_effort() {
                 s.tap(".models-provider.open .models-opens");
                 s.run(500.0);
             }
-            let end = *s.all(".models-all > .models-part").last().unwrap();
+            let end = *s.all(".models-all > .models-part, .models-adds").last().unwrap();
             s.window.ui.scroll_into_view(end, stencil_ui::ScrollBlock::Nearest);
             s.run(48.0);
             let ([_, y, _, h], [_, effort, ..]) = (s.rect(end), s.rect(s.one(".hard")));
             assert!(
-                (0.0..30.0).contains(&(effort - y - h)),
+                (0.0..18.0).contains(&(effort - y - h)),
                 "{wide}: {} dots of nothing, closed: {closed}",
                 effort - y - h
             );
@@ -1002,18 +1005,34 @@ fn add_has_the_agents_that_one_cannot_use_yet_each_with_one_press() {
         assert_eq!(s.each(".models-provider").len(), 4, "{wide}: only what one can use");
         assert!(s.all(".models-other").is_empty() && !s.says(".models").contains("Grok"), "{wide}");
         let field = s.rect(s.one(".models-field"));
-        let add = scrolled_to(&mut s, ".models-add", "Add").unwrap();
-        s.press_with(add, PointerButton::Primary);
+        // It is there as the list opens, right over the effort, and stays there however far one scrolls.
+        let add = s.rect(s.one(".models-add"));
+        let effort = s.rect(s.one(".hard"));
+        assert!((0.0..16.0).contains(&(effort[1] - add[1] - add[3])), "{wide}: {add:?} over {effort:?}");
+        let list = s.rect(s.one(".models-all"));
+        assert!(add[1] >= list[1] + list[3] - 0.5, "{wide}: {add:?} under {list:?}");
+        for _ in 0..12 {
+            s.wheel(".models-all", 100.0);
+        }
+        s.run(300.0);
+        assert_eq!(s.rect(s.one(".models-add")), add, "{wide}: it scrolls away");
+        // No button lies under the bar of the list, which has its last 10.
+        let plan = in_sight(&mut s, ".models-provider", "OMP").unwrap();
+        let plan = s.rect(s.part(plan, ".models-does"));
+        assert!(plan[0] + plan[2] <= list[0] + list[2] - 10.0, "{wide}: {plan:?} in {list:?}");
+        s.press(".models-add");
         s.run(500.0);
         let all = s.each(".models-other");
         assert!(all.len() == 2, "{wide}: {all:?}");
-        assert!(all[0].starts_with("Grok Build") && all[0].ends_with("Sign in"), "{wide}: {all:?}");
-        assert!(all[1].starts_with("Devin") && all[1].ends_with("Install"), "{wide}: {all:?}");
+        assert!(all[0] == "Grok BuildSign in", "{wide}: {all:?}");
+        assert!(all[1] == "Devingoes with a Devin planInstall", "{wide}: {all:?}");
         for name in ["Grok Build", "Devin"] {
-            let it = in_sight(&mut s, ".models-other", name);
-            let it = it.unwrap_or_else(|| panic!("{wide}: {name} came out of sight"));
-            let ([x, _, w, _], [px, _, pw, _]) = (s.rect(it), s.rect(s.part(it, ".models-does")));
-            assert!(px + pw <= x + w + 0.5, "{wide}: its press is cut");
+            let it = s.all(".models-other").into_iter().find(|it| s.window.ui.text_content(*it).starts_with(name));
+            let it = it.unwrap();
+            let ([x, y, w, h], [px, _, pw, _]) = (s.rect(it), s.rect(s.part(it, ".models-does")));
+            let ([_, top, _, _], [_, end, ..]) = (s.rect(s.one(".models-add")), s.rect(s.one(".hard")));
+            assert!(h > 0.0 && y > top && y + h <= end + 0.5, "{wide}: {name} is out of sight");
+            assert!(px + pw <= x + w - 10.0, "{wide}: its press is under the bar");
         }
         assert_eq!(s.rect(s.one(".models-field")), field, "{wide}: the field moves");
         // The keys go to it, and Enter is its press. The other way is a press itself.
@@ -1032,6 +1051,53 @@ fn add_has_the_agents_that_one_cannot_use_yet_each_with_one_press() {
             |s: &Screen| s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
         s.until("the terminal in which one signs in", terminal);
         s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+        s.run(400.0);
+    }
+}
+
+/// With four agents of which one is open there is room for all of them at 1440 by 900: the list is as high as they are.
+#[test]
+fn the_list_is_as_high_as_what_stands_in_it() {
+    let mut s = screen(lacking);
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+    s.press(".model");
+    s.run(500.0);
+    let list = s.one(".models-all");
+    let (has, needs) = (s.window.ui.box_size(list).h, s.window.ui.scroll_size(list).h);
+    assert!((has - needs).abs() < 1.0, "nothing scrolls: {has} for {needs}");
+    let (last, list) = (*s.all(".models-all > .models-part").last().unwrap(), s.rect(list));
+    let last = s.rect(last);
+    assert!((list[1] + list[3] - last[1] - last[3]).abs() < 1.0, "{last:?} is the end of {list:?}");
+}
+
+/// Seven that one cannot use yet have a place of their own that scrolls, and the keys bring each of them in sight.
+#[test]
+fn many_under_add_scroll_and_leave_the_list_its_room() {
+    let mut s = screen(|it| {
+        if it["name"] != "claude" {
+            it["signed_in"] = json!(false);
+        }
+    });
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(500.0);
+        s.press(".models-add");
+        s.run(500.0);
+        let sheet = s.rect(s.one(".models"));
+        assert!(sheet[1] + sheet[3] <= high, "{wide}: {sheet:?}");
+        assert!(s.rect(s.one(".models-all"))[3] > 90.0, "{wide}: nothing is left of the list");
+        for n in 0..s.all(".models-other").len() {
+            s.key(Key::Down, Modifiers::default());
+            s.run(100.0);
+            let it = s.all(".models-other")[n];
+            assert!(s.window.ui.has_class(it, "on"), "{wide}: number {n}");
+            let ([_, y, _, h], [_, top, _, room]) = (s.rect(it), s.rect(s.one(".models-others")));
+            assert!(y >= top - 0.5 && y + h <= top + room + 0.5, "{wide}: number {n} at {y} is hidden in {top} {room}");
+        }
+        s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
     }
 }
@@ -1088,8 +1154,7 @@ fn pictures_of_add() {
             s.run(400.0);
             s.press(".model");
             s.run(500.0);
-            scrolled_to(&mut s, ".models-add", "Add").unwrap();
-            s.shot(&format!("02-models-{}-{wide}-closed", look.key()));
+            s.shot(&format!("02-models-{}-{wide}-opens", look.key()));
             s.press(".models-add");
             s.over_nothing();
             s.run(500.0);
