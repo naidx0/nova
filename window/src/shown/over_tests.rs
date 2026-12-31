@@ -604,9 +604,8 @@ fn what_was_given_stays_when_one_is_answered_elsewhere_and_nova_starts_again() {
     );
 }
 
-/// Only one is left, and something was filled in for it already. So it stays on its card with that, and becomes no other question.
-#[test]
-fn the_last_one_of_several_keeps_what_was_given_to_it() {
+/// Two questions, and somebody types an answer of their own to the second one.
+fn types_to_the_second() -> Screen {
     let two = "also Which library? temporal, date-fns\nalso Who may change a day? Everybody, Only me\nsay Good.\nhold";
     let mut s = agent(two, &[]);
     s.until("two questions", |s| s.window.nova.desk.questions(thing(s)).len() == 2);
@@ -614,9 +613,34 @@ fn the_last_one_of_several_keeps_what_was_given_to_it() {
     hit(&mut s, ".ask-line", 0);
     s.press(".ask-body.is-open .ask-own");
     s.types("The two of us");
-    let talk = thing(&s);
+    s
+}
+
+/// The first one is answered on another of their computers.
+fn first_is_answered(s: &mut Screen) {
+    let talk = thing(s);
     let first = s.window.nova.desk.questions(talk)[0].id;
     s.window.nova.act(|d| d.answer(talk, first, Answer::Picked(vec![0])));
+}
+
+/// The card is drawn anew for that, once. If nothing else draws it again, who types goes on typing all the same.
+#[test]
+fn who_types_an_answer_keeps_the_keyboard_when_another_question_goes() {
+    let mut s = types_to_the_second();
+    s.window.nova.by_itself();
+    first_is_answered(&mut s);
+    s.run(600.0);
+    assert_eq!((open(&s), lines(&s).len()), ("Who may change a day?".into(), 0));
+    s.types(" and Bo");
+    assert_eq!(s.typed(".ask-body.is-open .ask-own"), "The two of us and Bo");
+}
+
+/// Only one is left, and something was filled in for it already. So it stays on its card with that, and becomes no other question.
+#[test]
+fn the_last_one_of_several_keeps_what_was_given_to_it() {
+    let mut s = types_to_the_second();
+    let talk = thing(&s);
+    first_is_answered(&mut s);
     s.until("one is left", |s| s.window.nova.desk.questions(talk).len() == 1);
     s.run(600.0);
     let is = |s: &Screen| (open(s), s.each(".over-card .ask-own").len(), s.all(".question").len());
