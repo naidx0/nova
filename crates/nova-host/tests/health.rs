@@ -552,7 +552,9 @@ async fn looks_at_plans(w: &mut crate::desk::Window, sees: Option<u8>) {
 
 /// Its talk says what is used until that has the mark of its account. By then Nova has found who is signed in there.
 async fn says_whose_it_is(w: &mut crate::desk::Window, program: &crate::desk::puppet::Program, mark: u16) {
+    let end = std::time::Instant::now() + crate::desk::LONG_ENOUGH;
     for new in (20..90).cycle() {
+        assert!(std::time::Instant::now() < end, "it never had the mark {mark}: {:?}", w.used);
         program.tell(nova_agents::Event::Used(week(new).unwrap().spans, String::new())).await;
         w.until("what its talk says", |w| percent(w) == Some(new)).await;
         if w.used[0].of == Some(mark) {
@@ -884,6 +886,34 @@ async fn what_a_talk_with_a_name_says_is_not_said_of_a_team_that_has_none() {
         w.ended(old, 2).await;
         assert_eq!((percent(&w), w.used[0].of), (Some(92), None), "looks: {looks}");
     }
+}
+
+/// The person signed in anew and goes on with an old session. That is the talk of two accounts now, and still its program works
+/// with the new sign-in. So what it says of the plan counts at once, and is not asked for minute by minute.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_talk_that_goes_on_with_a_new_sign_in_says_what_is_used_of_that_one() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, mark: Some(mail as u16), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    *a.who.lock().unwrap() = who(71);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut before = programs.next().await;
+    before.answer("Done").await;
+    w.ended(thing, 1).await;
+    says_whose_it_is(&mut w, &before, 71).await;
+    before.leaves().await;
+    *a.who.lock().unwrap() = who(72);
+    w.say(thing, "go on").await;
+    let mut now = programs.next().await;
+    assert!(now.resume.is_some(), "it goes on with the old talk");
+    now.answer("Done").await;
+    w.ended(thing, 2).await;
+    says_whose_it_is(&mut w, &now, 72).await;
 }
 
 /// Grok Build and Antigravity say it when a talk begins. What was used stood at the foot until somebody looked at that agent by
