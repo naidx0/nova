@@ -1632,7 +1632,7 @@ impl Host {
         (who, active): (&str, &(dyn Fn() -> bool + Send + Sync)),
     ) {
         let answer = match what {
-            Helps::Look { repo, stands } => Looked::Is(Box::new(self.offers(repo, stands).await)),
+            Helps::Look { repo, stands, .. } => Looked::Is(Box::new(self.offers(repo, stands).await)),
             Helps::Bring { repo, size } => {
                 self.gets(repo, size, ear, active).await.unwrap_or_else(|e| Looked::No(no_of(e)))
             }
@@ -2226,7 +2226,7 @@ impl Host {
         let (branch, commit) = place.map(|it| (it.branch, it.commit)).unzip();
         let nick = self.write(Keep::Soon, |w| self.nick(w)).ok().flatten();
         let says = if stands { self.how_it_is().await } else { String::new() };
-        There { host: self.me.clone(), nick, says, branch, commit: commit.flatten() }
+        There { host: self.me.clone(), nick, says, branch, commit: commit.flatten(), room: None }
     }
 
     /// How this computer stands, on one line: its agents with what is used of their plans, its memory, and what goes on.
@@ -2328,7 +2328,7 @@ const OLDER: &str = "there, with an older Nova that takes no helpers yet";
 async fn looks(peer: &Computer, repo: Option<Repo>, stands: bool) -> std::result::Result<There, &'static str> {
     let stream = peer.road.dial().await.map_err(|_| AWAY)?;
     let (mut ear, line, send) = nova_link::open(stream);
-    line.send(Out::words(&Between::Helpers(Helps::Look { repo, stands })).map_err(|_| AWAY)?);
+    line.send(Out::words(&Between::Helpers(Helps::Look { repo, stands, room_for: None })).map_err(|_| AWAY)?);
     let reply = async {
         match ear.next::<Looked>().await {
             Ok(Looked::Is(it)) => Ok(*it),

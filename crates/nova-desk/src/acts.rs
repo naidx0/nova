@@ -224,6 +224,7 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Know(_)
             | Act::GoOn { .. }
+            | Act::StartNow { .. }
     )
 }
 

@@ -100,7 +100,7 @@ async fn the_next_one_does_what_is_missing_and_a_late_answer_changes_nothing() {
 }
 
 /// Where the work of this one can go on, as the window hears it.
-async fn places(near: &mut Seat, of: ThingId) -> Vec<Place> {
+pub async fn places(near: &mut Seat, of: ThingId) -> Vec<Place> {
     let id = near.heard.len() as u64 + 1_000;
     near.up(&Up::Get { id, get: Get::Places(of) });
     loop {
@@ -112,7 +112,7 @@ async fn places(near: &mut Seat, of: ThingId) -> Vec<Place> {
     }
 }
 
-fn place(all: &[Place], name: &str) -> HostId {
+pub fn place(all: &[Place], name: &str) -> HostId {
     all.iter().find(|it| it.name == name).unwrap_or_else(|| panic!("{name} is not in {all:?}")).host
 }
 

@@ -263,6 +263,8 @@ impl Guest {
                     t.relay = nova_model::Relay::default();
                     // On which computer it ran, in which folder and as whom before.
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
+                    // How full it is.
+                    t.lacks = None;
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
                     // Which computers the owner has, too.
@@ -504,7 +506,7 @@ mod tests {
         let Thing {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
-            pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
+            pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting, relay,
             settled_at, caller, commands, ran, cloud, follows,
         } = got;
@@ -517,7 +519,7 @@ mod tests {
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
-        assert_eq!((cloud, follows), (false, None));
+        assert_eq!((cloud, follows, lacks), (false, None, None));
         assert_eq!(on, None, "which computers the owner has is theirs");
         assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());

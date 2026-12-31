@@ -246,6 +246,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Stop => desk.stop(thread()),
         // No session sent it, so nobody goes on with its work.
         GoOn => return send(act(Act::GoOn { thing: work.thread, new: ThingId::new(), on: None }), invalid),
+        // It waits for no room.
+        StartNow => return send(act(Act::StartNow { thing: work.thread, at: None }), late),
         StopCall => desk.stop_call(thread(), item()),
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),

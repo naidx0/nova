@@ -101,6 +101,13 @@ impl Room {
         self.seen.as_ref().map(|load| more(load, beside, self.new.len()))
     }
 
+    /// The same on a computer that is this full.
+    pub fn fits_in(&mut self, load: Load, beside: usize) -> usize {
+        self.seen = Some(load);
+        self.new.retain(|at| at.elapsed() < NEW);
+        more(&load, beside, self.new.len())
+    }
+
     /// Another one begins.
     pub fn takes(&mut self) {
         self.new.push(Instant::now());
