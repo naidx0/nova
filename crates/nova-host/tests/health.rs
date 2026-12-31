@@ -842,6 +842,45 @@ async fn a_limit_of_the_account_before_holds_up_nobody_who_works_with_the_one_th
     assert!(programs.none());
 }
 
+/// The same the other way round: first the limit, of which the numbers of the plan said nothing, and then somebody else signs in.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_waits_at_a_limit_goes_on_when_somebody_else_is_found_to_be_in() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), mark: Some(mail as u16), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let old = w.thread_with(pick_of("a")).await;
+    w.say(old, "go").await;
+    let mut before = programs.next().await;
+    before.answer("Done").await;
+    says_whose_it_is(&mut w, &before, 71).await;
+    let until = nova_store::now() + 3 * 86_400_000;
+    let item = w.say(old, "go on").await;
+    let key = before.begin().await;
+    before.end(key, Why::Limit { until: Some(until) }).await;
+    let limit = Some(AtLimit { until: Some(until) });
+    w.until("it waits", |w| w.thing(old).waits && w.thing(old).limit == limit).await;
+
+    // Another model has a limit of its own, so this one begins, and with it Nova finds who is in.
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(3));
+    let new = w.thread_with(Pick { model: Some("other".into()), ..pick_of("a") }).await;
+    w.say(new, "go").await;
+    let mut now = programs.next().await;
+    now.answer("Done").await;
+    // The old program still works with the sign-in of before and says the same once more. Then a new one has the message.
+    let key = before.begin().await;
+    before.end(key, Why::Limit { until: Some(until) }).await;
+    let mut after = programs.next().await;
+    after.answer("Here.").await;
+    w.until("the answer", |w| w.words(old).last() == Some(&"Here.") && !w.busy(old)).await;
+    let row = w.thing(old);
+    assert!(w.sent(item) == Some(Sent::Taken) && !row.waits && row.limit.is_none(), "{row:?}");
+}
+
 /// What a program that goes on with a talk says of the plan before anything else, as Claude Code does. It is known a moment later
 /// whose that is, so it waits for that. Until 31 December the plan was asked once more for each such start, with a program of its
 /// own.
