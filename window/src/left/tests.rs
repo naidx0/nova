@@ -859,7 +859,7 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
     assert_eq!(turned, 0, "nothing moves when the program begins");
 }
 
-/// "Every state has its word, in the row, in the list and for a screen reader" (#730). What works has the Comb, which turns, and
+/// "Every state has its word, in the row, in the list and for a screen reader" (#730). What works has a light that goes round, and
 /// what rests has its dot, and neither has a word.
 #[test]
 fn every_state_that_one_waits_for_has_its_word_in_the_list_and_for_a_reader() {

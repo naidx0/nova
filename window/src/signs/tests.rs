@@ -288,31 +288,83 @@ fn a_light_that_is_drawn_just_before_a_beat_runs_with_the_others() {
 
 /// The arithmetic is that of the drawing the owner chose from, and after a week it is still at the same place.
 #[test]
-fn the_comb_is_that_of_the_drawing() {
-    use super::cells::{comb, next_of_comb};
-    let near = |t: f64, i: usize, is: [f64; 5]| {
-        let (([x, y], half, light), turn) = comb(t)[i];
-        let far = [x, y, half, light, turn].iter().zip(is).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
-        assert!(far < 1e-3, "cell {i} at {t}: {x} {y} {half} {light} {turn}, not {is:?}");
+fn the_light_and_the_line_are_those_of_the_drawing() {
+    use super::cells::{arc, line, next, points};
+    let near = |t: f64, i: usize, is: [f64; 4]| {
+        let ([x, y], half, light) = arc(t)[i];
+        let far = [x, y, half, light].iter().zip(is).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        assert!(far < 1e-3, "cell {i} at {t}: {x} {y} {half} {light}, not {is:?}");
     };
-    // At rest, in the middle of a step, and after it.
-    near(0.0, 0, [0.6675, 0.2099, 0.158, 0.5, 0.0]);
-    near(0.0, 6, [0.5, 0.5, 0.158, 1.0, 0.0]);
-    near(0.315, 0, [0.7511, 0.355, 0.158, 0.5, 0.5236]);
-    near(0.315, 6, [0.5, 0.5, 0.1027, 1.0, -0.5236]);
-    near(1.0, 0, [0.835, 0.5, 0.158, 0.5, 1.0472]);
-    near(1.0, 5, [0.6675, 0.2099, 0.158, 1.0, 1.0472]);
-    for t in [0.0, 0.2, 0.7] {
-        for ((a, _), (b, _)) in comb(t).into_iter().zip(comb(t + 9.0 * 67_200.0)) {
-            assert!((a.0[0] - b.0[0]).hypot(a.0[1] - b.0[1]) < 1e-6, "{a:?} {b:?}");
+    near(0.0, 0, [0.6725, 0.2012, 0.148, 1.0]);
+    near(0.0, 3, [0.3275, 0.7988, 0.148, 0.2835]);
+    near(0.0, 6, [0.5, 0.5, 0.148, 0.5]);
+    near(0.3, 0, [0.6725, 0.2012, 0.148, 0.6015]);
+    near(0.3, 3, [0.3275, 0.7988, 0.148, 0.22]);
+    near(0.3, 6, [0.5, 0.5, 0.148, 0.5]);
+    near(1.0, 0, [0.6725, 0.2012, 0.148, 0.3011]);
+    near(1.0, 3, [0.3275, 0.7988, 0.148, 0.5156]);
+    near(1.0, 6, [0.5, 0.5, 0.148, 0.5]);
+    near(2.1, 0, [0.6725, 0.2012, 0.148, 0.22]);
+    near(2.1, 3, [0.3275, 0.7988, 0.148, 0.6934]);
+    near(2.1, 6, [0.5, 0.5, 0.148, 0.5]);
+    let near = |t: f64, is: [f64; 2]| {
+        let [from, long, _] = line(t).1[1];
+        assert!((from - is[0]).abs() + (long - is[1]).abs() < 1e-3, "the line at {t}: {from} {long}, not {is:?}");
+    };
+    near(0.0, [-0.4, 0.4]);
+    near(0.3, [-0.2421, 0.4821]);
+    near(1.0, [0.3295, 0.4705]);
+    near(2.1, [1.3813, 0.2987]);
+    for (run, is) in [
+        ([0.0, 0.02, 1.0], [0.4637, 0.1189]),
+        ([0.0, 0.1, 1.0], [0.639, 0.1703]),
+        ([0.0, 0.27, 1.0], [0.8551, 0.4634]),
+        ([0.0, 0.5, 1.0], [0.58, 0.8638]),
+        ([0.0, 0.83, 1.0], [0.1449, 0.3952]),
+    ] {
+        let [x, y] = points(run)[60];
+        assert!((x - is[0]).hypot(y - is[1]) < 1e-3, "after {run:?}: {x} {y}, not {is:?}");
+    }
+    const WEEK: f64 = 604_800.0;
+    for t in [0.0, 0.2, 0.7, 2.4] {
+        for (a, b) in arc(t).into_iter().zip(arc(t + WEEK)) {
+            assert!(a.0 == b.0 && (a.2 - b.2).abs() < 1e-6, "{a:?} {b:?}");
+        }
+        let [a, b] = [t, t + WEEK].map(|t| points(line(t).1[1]));
+        assert!(a.iter().zip(b).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6), "after a week");
+    }
+    // On a screen of 60 and on one of 144 no picture is made twice.
+    for apart in [1.0 / 12.0, 1.0 / 30.0, 1.0 / 36.0] {
+        let all: Vec<_> = std::iter::successors(Some(0.0), |at| Some(next(*at, apart))).take(200).collect();
+        for two in all.windows(2) {
+            let same = arc(two[0]) == arc(two[1]) || line(two[0]) == line(two[1]);
+            assert!(!same, "{} and {} are the same picture", two[0], two[1]);
         }
     }
-    // On a screen of 60 and on one of 144 it has begun to move in the first picture of a step, and rests in the last.
-    for apart in [1.0 / 30.0, 1.0 / 36.0] {
-        let all: Vec<_> = std::iter::successors(Some(0.0), |at| Some(next_of_comb(*at, apart))).take(200).collect();
-        for two in all.windows(2) {
-            let same = comb(two[0]) == comb(two[1]);
-            assert!(!same, "{} and {} are the same picture", two[0], two[1]);
+}
+
+/// "The rotation on the little hexagon spinner is okay but it's a little bit iffy" (31 December). A fifth of a dot was left between
+/// two cells, so the six ran into one ring. At 14 points and one dot for each, as on a screen of 1920 x 1080, a whole one stays.
+#[test]
+fn the_parts_of_a_sign_never_run_together() {
+    use super::cells::{WIDE, arc, line, points};
+    let cells = arc(0.0);
+    for (i, ([ax, ay], a, _)) in cells.iter().enumerate() {
+        for ([bx, by], b, _) in &cells[i + 1..] {
+            // All of them stand upright, so the widest of their three sides says how far they are from each other.
+            let sides = [0.0, 1.0, 2.0].map(|it: f64| (it * std::f64::consts::PI / 3.0).sin_cos());
+            let far = sides.map(|(sin, cos)| ((ax - bx) * cos + (ay - by) * sin).abs()).into_iter().fold(0.0, f64::max);
+            let between = (far - (a + b) * 0.75_f64.sqrt()) * 14.0;
+            assert!(between >= 1.0, "{between:.2} of a dot between cell {i} and another");
+        }
+        assert!([ax, ay].iter().all(|it| (*it - 0.5).abs() + a <= 0.5), "cell {i} is cut off");
+    }
+    for n in 0..=75 {
+        let ((middle, half, _), [_, run]) = line(f64::from(n) / 30.0);
+        for [x, y] in points(run) {
+            let between = ((x - middle[0]).hypot(y - middle[1]) - half - WIDE / 2.0) * 14.0;
+            assert!(between >= 1.0, "{between:.2} of a dot between the line and the cell, picture {n}");
+            assert!([x, y].iter().all(|it| (it - 0.5).abs() + WIDE / 2.0 <= 0.5), "it is cut off, picture {n}");
         }
     }
 }
@@ -516,6 +568,7 @@ fn what_the_system_plays_looks_as_what_we_paint() {
         (Plays::Cells(Shape::Write), 16.0),
         (Plays::Cells(Shape::Run), 15.0),
         (Plays::Ring, 14.0),
+        (Plays::Line, 16.0),
         (Plays::Dots, 15.0),
     ];
     let gpu = crate::tests::gpu();
@@ -535,13 +588,14 @@ fn what_the_system_plays_looks_as_what_we_paint() {
             let node = match plays {
                 Plays::Cells(does) => super::cells(&mut doc, place, does, size as u32),
                 Plays::Ring => super::ring(&mut doc, place, false),
+                Plays::Line => super::line(&mut doc, place),
                 Plays::Dots => super::writes(&mut doc, place),
             };
             doc.set_style(node, format!("display: block; width: {size}px; height: {size}px; color: rgb(90% 80% 70%)"));
             let times = plays.times();
             let (many, round) = (times.len() - 1, times[times.len() - 1]);
-            // The Comb is painted for a moment a little later than its picture.
-            let early = if plays == Plays::Ring { super::cells::EARLY } else { 0.0 };
+            // Both are painted for a moment a little later than their picture.
+            let early = if matches!(plays, Plays::Ring | Plays::Line) { super::cells::EARLY } else { 0.0 };
             for &t in times[..many].iter().step_by((many / 7).max(1)) {
                 // The second round, after they have come into it.
                 doc.update((t + round) * 1000.0 + 0.01 - early);
@@ -1499,8 +1553,9 @@ fn the_light_over_twenty_helpers_is_one_wave_and_then_they_rest() {
 fn with_less_motion_what_works_gets_brighter_and_darker_in_its_place() {
     type Sign = fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId;
     let face = |mood| move |doc: &mut Document, at| super::face(doc, at, mood, ("", Form::Soft), 24);
-    let signs: [(&str, bool, Box<dyn Fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId>); 6] = [
+    let signs: [(&str, bool, Box<dyn Fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId>); 7] = [
         ("dots", true, Box::new(super::writes as Sign)),
+        ("line", true, Box::new(super::line as Sign)),
         ("cells", true, Box::new(|doc, at| super::cells(doc, at, Shape::Run, 16))),
         ("works", true, Box::new(face(Mood::Works))),
         ("thinks", true, Box::new(face(Mood::Thinks))),
@@ -1547,6 +1602,7 @@ fn film_of_what_works_with_less_motion() {
         doc.set_style(all, "position: fixed; inset: 0; z-index: 999; display: flex; align-items: center; justify-content: space-around; background: var(--page); color: var(--words)");
         doc.append(body, all);
         super::ring(doc, all, false);
+        super::line(doc, all);
         super::now(doc, all, Shape::Run);
         super::now(doc, all, Shape::Think);
         super::writes(doc, all);
@@ -1561,11 +1617,11 @@ fn film_of_what_works_with_less_motion() {
     }
 }
 
-/// `NOVA_PICTURES=<folder>`: one step of the Comb in ten pictures, in each look: as it stands in the list of the window at a
-/// scale of 1 and of 2, and large beside one that waits and the cells of the talk, which stay as they were.
+/// `NOVA_PICTURES=<folder>`: a round of the light and of the line in ten pictures, in each look: as they stand in the window at
+/// 100, 125, 150 and 200 %, and large beside one that waits and the cells of the talk.
 #[test]
 #[ignore = "pictures to look at"]
-fn pictures_of_the_comb() {
+fn pictures_of_the_light_and_the_line() {
     let mut s = Screen::new();
     s.say("wait");
     s.until("it works", |s| !s.all(".session.busy .glyph").is_empty() && !s.all(".talk-does .glyph").is_empty());
@@ -1573,9 +1629,13 @@ fn pictures_of_the_comb() {
     for look in ["night", "dusk", "ultra", "black"] {
         assert!(s.window.nova.act(|d| d.set("frame", look)) || look == "night");
         s.run(600.0);
-        for (name, wide, high, scale) in
-            [("list-1", 1200.0, 600.0, 1.0), ("list-2", 1200.0, 600.0, 2.0), ("large", 300.0, 60.0, 8.0)]
-        {
+        for (name, wide, high, scale) in [
+            ("list-100", 1200.0, 600.0, 1.0),
+            ("list-125", 1200.0, 600.0, 1.25),
+            ("list-150", 1200.0, 600.0, 1.5),
+            ("list-200", 1200.0, 600.0, 2.0),
+            ("large", 340.0, 60.0, 8.0),
+        ] {
             s.window.ui.set_viewport(wide, high, scale);
             if name == "large" {
                 let doc = &mut s.window.ui;
@@ -1588,20 +1648,21 @@ fn pictures_of_the_comb() {
                     doc.append(all, it);
                     it
                 };
-                let places: [_; 6] = std::array::from_fn(|_| place());
+                let places: [_; 7] = std::array::from_fn(|_| place());
                 super::ring(doc, places[0], false);
                 super::ring(doc, places[1], true);
                 for (at, does) in [Shape::Think, Shape::Read, Shape::Write, Shape::Run].into_iter().enumerate() {
                     super::now(doc, places[at + 2], does);
                 }
+                super::line(doc, places[6]);
                 large = Some(all);
             }
             s.run(400.0);
-            // From the beginning of the next step.
-            let from = (s.now / 1500.0).ceil() * 1500.0;
-            for ms in [0.0, 100.0, 167.0, 233.0, 300.0, 367.0, 433.0, 500.0, 600.0, 1000.0] {
+            // From where the line is shortest, over both of its rounds.
+            let from = (s.now / 2500.0).ceil() * 2500.0;
+            for ms in (0..10).map(|n| f64::from(n) * 250.0) {
                 s.frame_at(from + ms);
-                s.shot(&format!("comb-{look}-{name}-{ms:04}"));
+                s.shot(&format!("light-{look}-{name}-{ms:04}"));
             }
             if let Some(all) = large.take() {
                 s.window.ui.remove(all);

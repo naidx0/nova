@@ -343,7 +343,7 @@ fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeI
                         <li>
                             if let Some((name, count)) = part(it, i) { <p class="plan-part"><span class="fades">{name}</span><span class="digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &count)}</span></p> }
                             <div class="plan-of-list" class:past={*far == Far::Done} class:now={i == it.at}>
-                                <span class="plan-tick">if *far == Far::Done { <i:check/> } else if i == it.at && limit { {|doc: &mut Document, at| crate::marks::draw(doc, at, Sign::Limit, Icon::Limit)} } else if i == it.at { {|doc: &mut Document, at| crate::signs::work(doc, at, crate::signs::does(nova, thing))} } else { <i class="pl-nth digits">{(i + 1).to_string()}</i> }</span>
+                                <span class="plan-tick">if *far == Far::Done { <i:check/> } else if i == it.at && limit { {|doc: &mut Document, at| crate::marks::draw(doc, at, Sign::Limit, Icon::Limit)} } else if i == it.at { {|doc: &mut Document, at| crate::signs::ring(doc, at, false)} } else { <i class="pl-nth digits">{(i + 1).to_string()}</i> }</span>
                                 <span>{words}</span>
                             </div>
                         </li>

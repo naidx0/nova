@@ -15,7 +15,7 @@ use stencil_ui::gfx::Rect;
 use stencil_ui::{Document, NativeHole, NativeLayer, NativeView, NodeId, PaintCx};
 use stencil_window::{Extension, Host};
 
-use super::cells::{Cells, EARLY, Ring};
+use super::cells::{COMES, Cells, EARLY, Line, Ring};
 use super::gleam::{self, Gleam};
 use super::letters::{self, Letters};
 use super::players::Players;
@@ -45,6 +45,8 @@ pub fn is(cx: &mut PaintCx<'_>, ink: &mut Rgba) -> bool {
 
 /// Nothing about them changes for so long before the system has them.
 const CALM: f64 = 250.0;
+/// So one that still comes out of its dot is ours.
+const _: () = assert!(COMES <= CALM);
 /// More than these at once are drawn as before: each one costs the system something, too. That is a list of all that work
 /// over the whole height of a large screen, with their tabs.
 const FEW: usize = 64;
@@ -253,6 +255,8 @@ fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[Na
     let now = doc.now;
     let (what, since) = if let Some(it) = doc.painted::<Ring>(node) {
         (What::Sign(Plays::Ring, it.ink), -EARLY)
+    } else if let Some(it) = doc.painted::<Line>(node) {
+        (What::Sign(Plays::Line, it.ink), -EARLY)
     } else if let Some(it) = doc.painted::<Dots>(node) {
         (What::Sign(Plays::Dots, it.ink), 0.0)
     } else if let Some(it) = doc.painted::<Cells>(node) {
