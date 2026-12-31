@@ -413,6 +413,21 @@ fn the_first_page_after_pairing_has_it_as_a_card_until_it_is_closed() {
     a.run(16.0);
 }
 
+/// Nobody opened the list since this window was, so nobody asked for GitHub there.
+#[test]
+fn the_card_knows_of_github_also_before_the_list_was_opened() {
+    let (mut a, mut b, makers) = two(&[("github", "GitHub")], &[("grok", "Grok Build", Is::Out)], None);
+    b.press("#settings-close");
+    b.run(1_000.0);
+    let mut b = b.again();
+    waits(&mut b, "both", |s| s.says("#whole-card").contains("Sign in here: 2"));
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("grok.began"));
+    makers.yes("grok");
+    waits(&mut b, "GitHub", |s| makers.has("github.came") && !s.says("#whole-card").contains("Sign in here"));
+    a.run(16.0);
+}
+
 /// What one sees of it, for a look: the list, the card and the line, before and while it goes. Each look has a test, as the
 /// made-up installer is one for a whole program.
 fn pictures(look: &str) {

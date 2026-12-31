@@ -851,6 +851,25 @@ fn what_one_signed_in_to_goes_up_also_under_the_pointer() {
 }
 
 /// An agent that came here has another row than it had, and is the same one.
+/// Its program says there that one is signed in. Nobody hears of that unless it is asked, also while the list is open.
+#[test]
+fn the_github_of_a_computer_that_comes_while_the_list_is_open_is_known() {
+    let mut two = Two::new(&["Laptop", "Desk"]);
+    two.set(DESK, Kind::GitHub, Good);
+    two.never = true;
+    two.rest();
+    two.never = false;
+    two.arrives();
+    let row = nova_desk::connected::Row::GitHub;
+    let clock = [102.0, 103.0, 104.0];
+    let asks = clock.map(|clock| two.list.turn(&two.app.desk, None, clock).asks.iter().filter(|it| **it == row).count());
+    assert_eq!(asks, [1, 0, 0], "it is asked once");
+    nova_desk::connected::ask(&mut two.app.desk, row);
+    two.arrives();
+    two.list.turn(&two.app.desk, None, 105.0);
+    assert!(two.list.rows().contains(&row));
+}
+
 #[test]
 fn one_that_is_wanted_is_found_again_after_it_came() {
     let mut two = Two::new(&["Mac", "Desk"]);
