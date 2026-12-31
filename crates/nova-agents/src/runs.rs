@@ -241,11 +241,15 @@ pub struct Look {
     #[cfg(target_os = "macos")]
     asked: Instant,
     procs: Vec<Proc>,
+    /// What tells each from a later one with its number.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    nodes: HashMap<u32, u64>,
     /// Asked for once somebody runs whose ports count. Windows has one list of all.
     doors: OnceLock<Doors>,
 }
 
 impl Look {
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn now() -> Self {
         Self {
             #[cfg(target_os = "macos")]
@@ -253,6 +257,12 @@ impl Look {
             procs: system::procs(),
             doors: OnceLock::new(),
         }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn now() -> Self {
+        let nodes = system::nodes();
+        Self { procs: system::strangers::with(&nodes), nodes, doors: OnceLock::new() }
     }
 
     fn doors(&self) -> &Doors {
@@ -356,6 +366,12 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
         if let Some(mark) = up(it).or_else(|| if cfg!(unix) { near() } else { None }) {
             marks.insert(it.id, mark);
         }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let below: HashSet<u32> = below(procs, |id| id == me).iter().map(|it| it.id).collect();
+        let strange = |it: &&Proc| !marks.contains_key(&it.id) && !ours(it) && !below.contains(&it.id);
+        system::strangers::are(procs.iter().filter(strange), &look.nodes);
     }
     let mine: HashMap<u32, &Proc> =
         procs.iter().filter(|it| marks.contains_key(&it.id) && !ours(it)).map(|it| (it.id, it)).collect();
@@ -890,7 +906,7 @@ mod system {
     // The one above has this name too.
     pub use super::unix::is_over;
     use super::*;
-    use std::fs;
+    use std::{fs, os::unix::fs::DirEntryExt};
 
     #[cfg(test)]
     thread_local! {
@@ -925,8 +941,53 @@ mod system {
     }
 
     pub fn procs() -> Vec<Proc> {
+        nodes().into_keys().filter_map(proc()).collect()
+    }
+
+    /// The number of each program, and that of its folder. The system never gives that one to another program.
+    pub fn nodes() -> HashMap<u32, u64> {
         let all = fs::read_dir("/proc").into_iter().flatten().flatten();
-        all.filter_map(|it| it.file_name().to_str()?.parse().ok()).filter(|id| *id > 1).filter_map(proc()).collect()
+        let one = |it: fs::DirEntry| Some((it.file_name().to_str()?.parse().ok()?, it.ino()));
+        all.filter_map(one).filter(|it| it.0 > 1).collect()
+    }
+
+    /// Those with which no session has anything to do: hundreds, of which each would be asked again every other second who
+    /// it is. That is known until it ends or somebody else becomes its parent.
+    pub mod strangers {
+        use super::*;
+
+        /// Beyond that all are asked again: one may move into another group.
+        const KNOWN: Duration = Duration::from_secs(60);
+
+        type Strangers = Option<(Instant, HashMap<u32, (u64, Proc)>)>;
+        static STRANGERS: Mutex<Strangers> = Mutex::new(None);
+
+        /// All programs. Only those that are no known strangers are asked.
+        pub fn with(nodes: &HashMap<u32, u64>) -> Vec<Proc> {
+            let mut known = STRANGERS.lock().unwrap_or_else(PoisonError::into_inner);
+            known.take_if(|it| it.0.elapsed() > KNOWN);
+            let Some((_, known)) = &mut *known else { return nodes.keys().copied().filter_map(proc()).collect() };
+            known.retain(|id, it| nodes.get(id) == Some(&it.0));
+            // Whose parent has ended has another one now, and its number may already be that of a program of ours.
+            loop {
+                let there: HashSet<u32> = known.keys().copied().collect();
+                known.retain(|_, it| it.1.parent <= 1 || there.contains(&it.1.parent));
+                if known.len() == there.len() {
+                    break;
+                }
+            }
+            let asked = nodes.keys().copied().filter(|id| !known.contains_key(id)).filter_map(proc());
+            asked.chain(known.values().map(|it| it.1)).collect()
+        }
+
+        /// One that has just begun may still become another.
+        pub fn are<'a>(all: impl Iterator<Item = &'a Proc>, nodes: &HashMap<u32, u64>) {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            let old = now.map_or(0, |it| it.as_millis() as i64) - 2_000;
+            let all = all.filter(|it| it.born < old).filter_map(|it| Some((it.id, (*nodes.get(&it.id)?, *it))));
+            let mut known = STRANGERS.lock().unwrap_or_else(PoisonError::into_inner);
+            known.get_or_insert_with(|| (Instant::now(), HashMap::new())).1 = all.collect();
+        }
     }
 
     pub fn mark(it: &Proc) -> Option<Uuid> {
