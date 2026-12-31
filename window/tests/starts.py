@@ -23,6 +23,7 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
 `--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
+`--day`: a whole day (`whole_day.py`), what the window holds in each part of it by owner, and red when more than 30 MB of it stay.
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
@@ -410,6 +411,8 @@ def says(name, win, line):
 
 
 FENCE = "```"
+# So many MB more than after its start may a window hold after a whole day and five minutes of rest.
+MORE = 30
 
 
 def holds(program, kind, rounds=3, many=10):
@@ -449,6 +452,26 @@ def holds(program, kind, rounds=3, many=10):
         time.sleep(60)
         says("a minute later", win, line)
     finally: ends(win.at)
+
+
+def day(program, rest):
+    """The day of `whole_day.py` in the real window, and what is left of it. In MB, by the system's count of what is its own."""
+    import whole_day
+    win = program.start("day")
+    whole_day.begun(whole_day.Line(win.port), win.at / "data", lambda: (win.end(), ends(win.at)))
+    win = program.start("day")
+    run, line = psutil.Process(win.pid), whole_day.Line(win.port)
+
+    def tells(when):
+        own, it, tabs = run.memory_info().private / 1e6, line("stats"), len(line.tabs())
+        by = whole_day.owners(line, win.at / "data")
+        print(f"DAY {program.name}, {when}: {own:.0f} MB; {it.get('nodes')} nodes, {it.get('images')} pictures, {tabs} tabs")
+        print("".join(f"      {mb:8.2f} MB  {name}\n" for name, mb in by.items() if mb >= 0.05), end="", flush=True)
+        return own
+    try: first, last = whole_day.lives(line, win.at / "data", tells, rest)
+    finally: ends(win.at)
+    print(f"THE DAY LEFT {last - first:.0f} MB in {program.name}, of at most {MORE}", flush=True)
+    return last - first
 
 
 def turns(programs, kinds, rounds, held={}):
@@ -504,6 +527,7 @@ def main():
     ask.add_argument("--tools", action="store_true")
     ask.add_argument("--holds", action="store_true")
     ask.add_argument("--parts", action="store_true")
+    ask.add_argument("--day", action="store_true")
     ask.add_argument("--grows", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
@@ -534,6 +558,10 @@ def main():
         if ask.parts:
             import parts_hold
             return parts_hold.main(programs, min(ask.rounds, 3))
+        if ask.day:
+            left = [day(it, 300) for it in programs]
+            if left[0] > MORE: raise SystemExit(f"THE DAY LEFT {left[0]:.0f} MB, and {MORE} are the most")
+            return
         if ask.holds:
             for it in programs:
                 print(f"\n== {it.name}")
