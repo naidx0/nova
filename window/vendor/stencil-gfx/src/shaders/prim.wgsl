@@ -730,7 +730,7 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 	} else if kind == 12u {
 		let local = (pixel_center(p) - pr.quad.xy) / pr.quad.zw * pr.r0.zw;
 		let at = vec2i(pr.r0.xy + clamp(floor(local), vec2f(0.0), pr.r0.zw - vec2f(1.0)));
-		s = shaded_fill(textureLoad(mono_atlas, at, i32(pr.r1.x), 0).r);
+		s = shaded_fill(whole_samples(textureLoad(mono_atlas, at, i32(pr.r1.x), 0).r));
 	}
 	var out = s.color;
 	// Never branch around the paint on something that differs between the
@@ -952,6 +952,13 @@ fn fs_shadow_simple(in: ShadowSimpleOut) -> @location(0) vec4f {
 	return in.color * (shape * (1.0 - box_cov) * clip);
 }
 
+// Nova: the coverage of a path counts sixteen samples, and the atlas has the
+// nearest of 255 steps to that. As sixteenths it is again what drawing the path
+// gives, and no dot changes when it comes into the atlas.
+fn whole_samples(texel: f32) -> f32 {
+	return round(texel * 16.0) / 16.0;
+}
+
 // Rasterized small solid paths stored in `mono_atlas` with a 1-texel border.
 struct PathAtlasOut {
 	@builtin(position) pos: vec4f,
@@ -989,7 +996,7 @@ fn fs_path_atlas(in: PathAtlasOut) -> @location(0) vec4f {
 		}
 	}
 	let at = vec2i(in.uv.xy + clamp(floor(in.local), vec2f(0.0), in.uv.zw - vec2f(1.0)));
-	let cov = textureLoad(mono_atlas, at, in.layer, 0).r;
+	let cov = whole_samples(textureLoad(mono_atlas, at, in.layer, 0).r);
 	return in.color * (cov * clip);
 }
 
