@@ -315,14 +315,14 @@
 /* What stands open over a chapter has air under it. That of its own would move the line that one presses. */
 .in-story:not(.row-chapter) + .row-chapter { padding-top: 12px; }
 /* What it thinks streams whole. Over, a long one goes to its first six lines, and "more" stands at the end of the last one. */
-.told-thought { position: relative; padding: 3px 0 9px; color: var(--words3); cursor: default; --place: 250ms; }
+.told-thought { position: relative; padding: 3px 0 4px; color: var(--words3); cursor: default; --place: 250ms; }
 .told-thought.no-words { display: none; }
 .told-thinks { overflow: hidden; }
 .told-thought:not(.live, .open) .told-thinks { max-height: 132px; }
 .told-thought:is(.long, .told-rolls):not(.live) .told-thinks { height: var(--high, auto); max-height: none; }
 .told-thought.told-rolls .told-thinks { transition: height var(--place) var(--lands); }
 .told-thought.long:not(.live, .open) .told-thinks { mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent calc(100% - 22px)), linear-gradient(to right, #000 calc(100% - 96px), transparent calc(100% - 48px)); }
-.told-rest { position: absolute; right: 0; bottom: 9px; font: var(--work); line-height: 22px; opacity: 0; transition: opacity var(--comes) var(--lands); pointer-events: none; }
+.told-rest { position: absolute; right: 0; bottom: 4px; font: var(--work); line-height: 22px; opacity: 0; transition: opacity var(--comes) var(--lands); pointer-events: none; }
 .told-thought.long:not(.live, .open) .told-rest { opacity: 1; }
 .told-thought.long:hover .told-rest { color: var(--words); }
 .told-service { gap: 9px; height: 30px; font: var(--work); }
@@ -340,6 +340,7 @@
 .told-does .ico { flex: none; width: 16px; height: 16px; color: var(--words3); }
 .told-does .told-cross .ico { color: var(--bad); }
 .told-does .told-what { color: inherit; }
+.told-command { font: var(--output-type); }
 .told-does:hover, .told-now.told-open .told-does { color: var(--words); }
 .told-does .arrow { flex: none; display: grid; place-items: center; width: 9px; height: 9px; margin-left: -2px; opacity: 0; transition: opacity var(--comes) var(--lands), transform var(--unrolls) var(--lands); }
 .told-does .arrow .ico { width: 9px; height: 9px; }

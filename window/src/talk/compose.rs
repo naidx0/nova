@@ -514,7 +514,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 on:click={press(move |n| prints::open(n, thing, None))}>
                                 {|doc: &mut Document, at| signs::now(doc, at, does)}
                                 <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
-                                <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)}>
+                                <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)} class:told-command={nova.desk.is_command(thing, &says)}>
                                     if let Some(until) = until {
                                         {|doc: &mut Document, at| { let says = says.clone(); clock::until(doc, at, until, move |ms| words::tries_in(&says, ms)) }}
                                     } else { {says} }

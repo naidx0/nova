@@ -3399,6 +3399,11 @@ impl Desk {
         self.chat(thing).map(Chat::commands).unwrap_or_default()
     }
 
+    /// Whether these words over the box are a command of the turn as it is.
+    pub fn is_command(&self, thing: ThingId, says: &str) -> bool {
+        self.chat(thing).is_some_and(|it| it.is_command(says))
+    }
+
     /// How a command of this session ended, and nothing while it runs.
     pub fn ended_command(&self, thing: ThingId, id: ItemId) -> Option<String> {
         self.chat(thing)?.ended_command(id)

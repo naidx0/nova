@@ -976,7 +976,9 @@ impl Area for Talk {
         if high < self.air && self.at_once != f64::INFINITY {
             // What is read never comes down by itself: what is new goes up into the air that the box left.
             let new = doc.max_scroll(self.scroll).y - covers * self.eye.room.get() - doc.node(self.scroll).scroll.y;
-            high = high.max(self.air - new.max(0.0) / part);
+            // The end lies on whole dots. What is less than one is nothing new, and taken away it would shake the talk.
+            let new = if new < 1.0 { 0.0 } else { new };
+            high = high.max(self.air - new / part);
         }
         if (high - self.air).abs() > 0.01 || (room - self.eye.room.get()).abs() > 0.5 {
             self.air = high;

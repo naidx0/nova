@@ -570,6 +570,137 @@ fn program(words: &[String]) -> Option<(&str, &[String])> {
     Some((name, rest))
 }
 
+/// The command as a person reads it in one line: its first line, without the way into its folder and into a log, and without
+/// what could be a key. "A command without words of its own shows itself" (#730).
+pub fn itself(command: &str) -> String {
+    let command = nova_model::command(command);
+    // One line of a page shows no more of it, and somebody writes a whole file in one line.
+    let end = command.char_indices().nth(LONGEST).map_or(command.len(), |it| it.0);
+    without_keys(&command[..end])
+}
+
+/// So many letters of a command are shown in its line.
+const LONGEST: usize = 400;
+
+/// What stands in the place of a key.
+const HIDDEN: &str = "***";
+
+/// Better too careful: who opens the step sees all of it.
+fn without_keys(command: &str) -> String {
+    // What follows such a word is one.
+    const NEAR: [&str; 13] = [
+        "password",
+        "passwort",
+        "passwd",
+        "passphrase",
+        "_pass",
+        "-pass",
+        "secret",
+        "token",
+        "apikey",
+        "api_key",
+        "api-key",
+        "credential",
+        "_pwd",
+    ];
+    let names = |it: &str| {
+        let it = it.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_').to_lowercase();
+        // A file is called like one and holds it: its name says nothing.
+        !it.contains(['/', '.'])
+            && (NEAR.iter().any(|near| it.contains(near))
+                || ["_key", "-key", "bearer", "basic"].iter().any(|end| it.ends_with(end)))
+    };
+    let mysql = command.split_whitespace().any(|it| ["mysql", "mysqldump", "mariadb", "sshpass"].contains(&it));
+    let (mut follows, mut quote, mut hides) = (false, None, false);
+    let mut said: Vec<String> = vec![];
+    for word in command.split(' ') {
+        for c in word.chars() {
+            match quote {
+                Some(open) if c == open => quote = None,
+                None if c == '"' || c == '\'' => quote = Some(c),
+                _ => {}
+            }
+        }
+        // The rest of a key with a space in it, up to the end of its quotes.
+        if hides {
+            hides = quote.is_some();
+            continue;
+        }
+        let core = word.trim_matches(['"', '\'', '`', ',', ';', '(', ')']);
+        let (before, after) = word.split_once(core).unwrap_or(("", ""));
+        let value = std::mem::take(&mut follows);
+        let shown = match core.split_once('=') {
+            _ if core.is_empty() => {
+                follows = value;
+                core.into()
+            }
+            // "$TOKEN" is where it stands and not what it is.
+            _ if value && !core.starts_with(['-', '$', '|', '&', '>', '<']) && !names(core) => HIDDEN.into(),
+            Some((name, it))
+                if names(name) && !it.trim_start_matches(['"', '\'']).starts_with('$') && !it.is_empty() =>
+            {
+                format!("{name}={HIDDEN}")
+            }
+            _ if let Some((name, it)) = core.split_once(':').filter(|it| names(it.0)) => {
+                follows = it.is_empty();
+                if follows { core.into() } else { format!("{name}:{HIDDEN}") }
+            }
+            _ if names(core) => {
+                follows = true;
+                core.into()
+            }
+            _ if mysql && core.len() > 2 && core.starts_with("-p") => format!("-p{HIDDEN}"),
+            _ if let Some((scheme, rest)) = core.split_once("://")
+                && let Some((who, place)) = rest.split_once('@')
+                && who.contains(':') =>
+            {
+                format!("{scheme}://{HIDDEN}@{place}")
+            }
+            _ if core.split(['=', ':', ',', '"', '\'', '@']).any(looks_like_a_key) => HIDDEN.into(),
+            _ => core.into(),
+        };
+        // `curl -u name:password`.
+        follows |= ["-u", "--user"].contains(&core) && command.contains("curl") || core == "-p" && mysql;
+        hides = quote.is_some() && shown.ends_with(HIDDEN);
+        let before = if hides && shown == HIDDEN { "" } else { before };
+        said.push(format!("{before}{shown}{after}"));
+    }
+    said.join(" ")
+}
+
+/// Letters and digits in no order, as nobody names a file.
+fn looks_like_a_key(word: &str) -> bool {
+    const BEGIN: [&str; 14] = [
+        "sk-",
+        "sk_",
+        "pk_",
+        "rk_",
+        "ghp_",
+        "gho_",
+        "ghs_",
+        "github_pat_",
+        "glpat-",
+        "xox",
+        "akia",
+        "aiza",
+        "eyj",
+        "npm_",
+    ];
+    let small = word.to_lowercase();
+    if word.len() >= 12 && BEGIN.iter().any(|it| small.starts_with(it)) {
+        return true;
+    }
+    let count = |is: fn(&char) -> bool| word.chars().filter(is).count();
+    let (digits, low, high) =
+        (count(char::is_ascii_digit), count(char::is_ascii_lowercase), count(char::is_ascii_uppercase));
+    // A path has its folders, and what stands in none of them is as long as a commit at most.
+    word.len() >= 16
+        && !word.contains(['/', '\\', '.'])
+        && digits >= 3
+        && low + high >= 3
+        && (low > 0 && high > 0 || word.len() > 40)
+}
+
 /// What it does, what it takes for that, and which of its words come behind those that say so.
 struct Knows {
     what: For,
@@ -950,6 +1081,40 @@ pub(crate) fn only_searches(command: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Nothing that looks like a key stands in it" (LEAD, 31 December, #730).
+    #[test]
+    fn a_command_shows_itself_without_what_could_be_a_key() {
+        for (command, says) in [
+            ("cd /home/shop && npx prettier --check src/prices 2>&1", "npx prettier --check src/prices"),
+            ("\n  sort a.txt | uniq -c > /tmp/a.log\nrm b", "sort a.txt | uniq -c"),
+            ("git show 4f0c1d2e8a9b7c6d5e4f3a2b1c0d9e8f7a6b5c4d", "git show 4f0c1d2e8a9b7c6d5e4f3a2b1c0d9e8f7a6b5c4d"),
+            ("cat src/token.rs secrets/a.pem", "cat src/token.rs secrets/a.pem"),
+            (
+                "curl -H \"Authorization: Bearer abc\" https://a.example/x",
+                "curl -H \"Authorization: Bearer ***\" https://a.example/x",
+            ),
+            ("curl -H 'X-Api-Key: abc' a.example", "curl -H 'X-Api-Key: ***' a.example"),
+            ("curl -H 'X-Api-Key:abc' a.example", "curl -H 'X-Api-Key:***' a.example"),
+            ("curl -u me:abc a.example", "curl -u *** a.example"),
+            ("API_KEY=abc node a.mjs", "API_KEY=*** node a.mjs"),
+            ("DB_PASSWORD=\"a b\" ./run", "DB_PASSWORD=*** ./run"),
+            ("./run --password 'a b c' --all", "./run --password *** --all"),
+            ("./run --token abc --all", "./run --token *** --all"),
+            ("./run --password=abc", "./run --password=***"),
+            ("./run --token $TOKEN", "./run --token $TOKEN"),
+            ("psql postgres://me:abc@db.example/shop", "psql postgres://***@db.example/shop"),
+            ("mysql -uroot -pabc shop", "mysql -uroot -p*** shop"),
+            ("mkdir -p a/b", "mkdir -p a/b"),
+            ("aws configure set aws_secret_access_key abc", "aws configure set aws_secret_access_key ***"),
+            ("echo sk-ant-abcdefghijkl", "echo ***"),
+            ("echo aB3dE5fG7hI9jK1l", "echo ***"),
+        ] {
+            assert_eq!(itself(command), says, "{command}");
+        }
+        let long = format!("printf '{}' > a.txt", "\u{e4} ".repeat(100_000));
+        assert_eq!(itself(&long).chars().count(), LONGEST);
+    }
 
     /// Of each program what is known, and beside it what looks nearly the same and is something else.
     #[test]

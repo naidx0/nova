@@ -259,3 +259,26 @@ fn a_command_without_words_stands_in_the_letters_of_code() {
     t.does(ran("npm test", "46 passed"));
     assert!(!mono(&t, ".told-what"), "what is known by name has its words");
 }
+
+/// Beside each other: one that runs, a long one, one with a key in it, one that ran twice and a bunch. `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_commands() {
+    for look in ["night", "dusk", "black", "ultra"] {
+        let mut t = Told::new();
+        t.s.window.nova.act(|d| _ = d.set("frame", look));
+        t.does(ran("npx prettier --check src/prices", ""));
+        t.does(ran("npx prettier --check src/prices", "2 files"));
+        t.puts(words("I ask the shop."), 0);
+        let keys = "curl -H \"Authorization: Bearer abc\" https://shop.example/orders?from=2026-12-01&to=2026-12-31&with=receipts";
+        t.does(ran(keys, "200"));
+        t.puts(words("Now all of them."), 0);
+        for part in ["till", "prices", "letters", "receipts", "baskets", "export"] {
+            t.does(ran(&format!("node scripts/check.mjs src/{part} --all --with-names --in-order"), ""));
+        }
+        t.puts(words("And once more by hand."), 0);
+        t.does(call(Tool::Run, "python3 tools/import.py orders.csv", CallState::Failed, "exit 2"));
+        t.does(runs("node scripts/letters.mjs --all --with-names --to every-customer --since 2026-01-01 --dry-run"));
+        t.s.shots(&format!("commands-{look}"), &[(480.0, 900.0), (860.0, 900.0), (1440.0, 900.0)], 700.0);
+    }
+}

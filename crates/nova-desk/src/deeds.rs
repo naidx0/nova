@@ -35,6 +35,8 @@ pub struct Now {
     pub says: String,
     /// Once it is over.
     pub did: String,
+    /// The part of these words that is the command itself, for the letters of code. Empty where a person has a word for it.
+    pub code: String,
     pub runs: bool,
     /// It went wrong, and what it said of that: "2 failed". Empty for one that did not.
     pub wrong: String,
@@ -197,8 +199,13 @@ fn says_of(call: &Call, what: For) -> Option<[String; 2]> {
             For::Packages => ["Installing packages", "Installed packages"],
             For::Git => ["Using Git", "Used Git"],
             For::Search => ["Searching the project", "Searched the project"],
-            For::Script => ["Running a script", "Ran a script"],
-            For::Other => ["Working in the terminal", "Worked in the terminal"],
+            For::Script | For::Other => {
+                let itself = command::itself(&call.target);
+                if !itself.is_empty() {
+                    return Some([itself.clone(), itself]);
+                }
+                ["Working in the terminal", "Worked in the terminal"]
+            }
         }
         .map(Into::into),
         _ => [line(CallState::Running), line(CallState::Done)],
@@ -234,6 +241,10 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
     let changes = changes.filter(|it| it.added + it.removed > 0);
     // Whoever was stopped did not do it.
     let cut = matches!(&item.body, Body::Call(call) if call.state == CallState::CutOff);
+    let code = match &item.body {
+        Body::Call(call) if call.tool == Tool::Run && did == command::itself(&call.target) => did.clone(),
+        _ => String::new(),
+    };
     let (did, came) = if cut { (says.clone(), words::HALTED.into()) } else { (did, came(item)) };
     let (wrong, last) = (String::new(), vec![]);
     let (broken, under, more, open) = (false, OpenPlace::No, 0, None);
@@ -244,6 +255,7 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
         who,
         says,
         did,
+        code,
         runs,
         wrong,
         broken,
@@ -406,6 +418,12 @@ pub(crate) fn bunch(items: &[&Item], newest: Now, shows: bool) -> Now {
     let short = |call: &Call| words::short(&call.tool, &call.target);
     let same = calls().all(|it| it.target == last.target);
     let n = items.len();
+    // Of several commands the last one is named by itself, and one that ran again and again as its own line has it.
+    let code = match last.tool {
+        Tool::Run if same => newest.code.clone(),
+        Tool::Run => command::itself(&last.target),
+        _ => String::new(),
+    };
     let did = match last.tool {
         Tool::Read => format!("Read {}", names(calls().map(short))),
         Tool::Search if same => format!("{}, {n} times", newest.did),
@@ -423,11 +441,11 @@ pub(crate) fn bunch(items: &[&Item], newest: Now, shows: bool) -> Now {
         Tool::Web if same => format!("{}, {n} times", newest.did),
         Tool::Web => format!("{} {}", words::verb(&last.tool, CallState::Done), names(calls().map(short))),
         Tool::Write => newest.did.clone(),
+        // Its end fades when it is long, so how often stands before it.
+        _ if same && !code.is_empty() => format!("{n} times {code}"),
         _ if same => format!("{}, {n} times", words_of(last, &newest)),
-        _ => match words::purpose(last).map(Into::into).or_else(|| Some(short(last)).filter(|it| is_a_name(it))) {
-            Some(named) => format!("Ran {n} commands, last {named}"),
-            None => format!("Ran {n} commands"),
-        },
+        _ if code.is_empty() => format!("Ran {n} commands"),
+        _ => format!("Ran {n} commands, last {code}"),
     };
     let changes = crate::story::changes(items.iter().copied()).filter(|it| it.added + it.removed > 0);
     let came = if matches!(last.tool, Tool::Run) { came(items[n - 1]) } else { String::new() };
@@ -437,6 +455,7 @@ pub(crate) fn bunch(items: &[&Item], newest: Now, shows: bool) -> Now {
         id: first.id,
         says: did.clone(),
         did,
+        code,
         came,
         changes,
         since,

@@ -217,6 +217,11 @@ fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now)) -> NodeId {
     let changes = it.changes.filter(|_| !it.runs && it.wrong.is_empty());
     let came = if it.wrong.is_empty() && changes.is_none() { &*it.came } else { "" };
     let mut lit = None;
+    // The command stands among these words in the letters of code.
+    let (before, after) = match it.words().split_once(&*it.code) {
+        Some(parts) if !it.code.is_empty() => parts,
+        _ => (it.words(), ""),
+    };
     let (leads, opens) = (it.leads.clone(), it.leads.is_none());
     let node = ui!(retain doc, at =>
         <button class="told-does" aria-expanded={opens.then(|| open.to_string())} on:click={move |doc: &mut Document, ev: &mut Event| match leads.clone() {
@@ -225,7 +230,9 @@ fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now)) -> NodeId {
         }}>
             if it.wrong.is_empty() { <i:{icon(it)}/> } else { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }
             if !it.who.is_empty() { <span class="told-who">{&it.who}</span> }
-            if it.runs { <span ref={&mut lit} class="fades told-what step-lit told-lit">{it.words()}</span> } else { <span class="fades told-what">{it.words()}</span> }
+            // What runs is one step, and so all of its words are the command or none.
+            if it.runs { <span ref={&mut lit} class="fades told-what step-lit told-lit" class:told-command={!it.code.is_empty()}>{it.words()}</span> }
+            else { <span class="fades told-what">{before}if !it.code.is_empty() { <span class="told-command">{&it.code}</span> }{after}</span> }
             if opens { <span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span> }
             <span class="told-figure digits">
                 if it.runs { <span class="told-long">{|doc: &mut Document, at| clock::short(doc, at, it.since)}</span> }
