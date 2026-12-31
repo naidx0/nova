@@ -302,6 +302,74 @@ async fn a_letter_is_here_when_it_comes_and_one_that_was_answered_elsewhere_is_o
     assert_eq!(post.changes(), [""; 0]);
 }
 
+const PLANS: &str = "From: Ada <ada@example.com>\nTo: me@example.com, Bo <bo@example.com>\nSubject: The plans\n\
+Message-ID: <plans@example.com>\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"x\"\n\n--x\n\
+Content-Type: text/plain\n\nWhich of them?\n--x\nContent-Type: application/pdf; name=\"../a plan.pdf\"\n\
+Content-Disposition: attachment; filename=\"../a plan.pdf\"\nContent-Transfer-Encoding: base64\n\nJVBERi0xLjQK\n--x--\n";
+
+impl Post {
+    /// The letters of this talk.
+    async fn letters(&mut self, title: &str) -> Vec<brain::Entry> {
+        let all = self.stream(Which::Open).await.talks;
+        let id = all.iter().find(|it| it.title == title).unwrap_or_else(|| panic!("{all:?}")).id;
+        let GotBrain::Talk { entries, .. } = self.asked(AskBrain::Talk(id)).await else { panic!("no talk") };
+        entries
+    }
+
+    async fn no(&mut self, ask: AskBrain) -> String {
+        self.asks += 1;
+        let (id, had) = (self.asks, self.w.no.len());
+        self.w.send(Up::Get { id, get: Get::Inbox(ask) });
+        self.w.until("a no", |w| w.no.len() > had).await;
+        self.w.no.last().unwrap().words.clone()
+    }
+}
+
+/// #743, 80: what came with a letter was only to be had in the mailbox itself.
+#[tokio::test]
+async fn a_file_of_a_letter_is_named_and_brought_when_the_person_asks_and_leads_nowhere_else() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[PLANS, LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    // Its card can be read before the first round brought the letter itself.
+    let plans = |w: &Window| w.decisions.iter().find(|it| it.source == MAIL && it.title == "The plans").map(|it| it.id);
+    s.w.until("its card", |w| plans(w).is_some()).await;
+    let card = plans(&s.w).unwrap();
+    let first = s.asked(AskBrain::CardFiles(card)).await;
+    let letter = s.letters("The plans").await[0].id;
+    let GotBrain::Files { files, .. } = s.asked(AskBrain::Files(letter)).await else { panic!("no files") };
+    assert_eq!(files.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["../a plan.pdf"]);
+    assert_eq!(first, GotBrain::Files { letter, files: files.clone() });
+    let other = s.no(AskBrain::CardFiles(nova_model::DecisionId::new())).await;
+    assert_eq!(other, "This letter is not here any more.");
+    assert!(!at.join("letters").exists(), "nothing is brought before somebody asks");
+    let file = files[0].clone();
+    let ask = AskBrain::Attached { letter, file };
+    let GotBrain::Attached(path) = s.asked(ask.clone()).await else { panic!("no file") };
+    assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.4\n");
+    assert!(Path::new(&path).starts_with(at.join("letters")) && path.ends_with("a plan.pdf"), "{path}");
+    assert_eq!(std::fs::read_dir(Path::new(&path).parent().unwrap()).unwrap().count(), 1, "nothing half lies there");
+    #[cfg(windows)]
+    assert!(std::fs::read_to_string(format!("{path}:Zone.Identifier")).unwrap().contains("ZoneId=3"));
+    #[cfg(target_os = "macos")]
+    {
+        let mark = std::process::Command::new("/usr/bin/xattr").arg(&path).output().unwrap();
+        assert!(String::from_utf8_lossy(&mark.stdout).contains("com.apple.quarantine"));
+    }
+    // It lies there already, so it is the same one, and one that was put away is brought again.
+    assert_eq!(s.asked(ask.clone()).await, GotBrain::Attached(path.clone()));
+    std::fs::remove_dir_all(at.join("letters")).unwrap();
+    assert_eq!(s.asked(ask).await, GotBrain::Attached(path));
+    let gone = brain::Attached { part: "../../9".into(), ..files[0].clone() };
+    assert_eq!(s.no(AskBrain::Attached { letter, file: gone }).await, "This file is not there any more.");
+    assert_eq!(s.no(AskBrain::Files(i64::MAX)).await, "This letter is not here any more.");
+    assert!(post.changes().is_empty() && post.sent().is_empty());
+}
+
 fn sources(it: &Stream) -> Vec<(&str, &str)> {
     it.feeds.iter().filter(|it| it.kind == brain::Kind::Mail).map(|it| (&*it.key, &*it.name)).collect()
 }

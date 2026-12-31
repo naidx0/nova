@@ -9,6 +9,7 @@ mod absent;
 pub mod accounts;
 mod acts;
 pub mod adds;
+pub mod attached;
 mod away;
 mod behind;
 pub mod brings;
@@ -574,6 +575,7 @@ pub struct Desk {
     luck: Luck,
     outs: Vec<Out>,
     came: came::Came,
+    files: attached::Files,
     to_agents: went::Given,
     /// Files on their way to another computer, and where those that arrived lie here.
     gifts: HashMap<Uuid, given::Gift>,

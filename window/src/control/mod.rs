@@ -7,6 +7,7 @@
 
 pub mod accounts;
 mod agents;
+mod attached;
 pub mod bar;
 pub mod beside;
 #[cfg(test)]
@@ -404,7 +405,7 @@ impl Page {
             (self.through.hides, self.hidden) = Default::default();
             return;
         }
-        let of = (d.came_stands(), came::open_card(d, self), self.points);
+        let of = (d.came_stands(), came::open_card(d, self).or(self.card_read()), self.points);
         if self.hidden.as_ref().is_none_or(|(was, until)| *was != of || d.now() >= *until) {
             let until = d.came().stream().into_iter().flat_map(|it| &it.letters);
             let until = until.filter_map(|id| d.decision(*id)?.later).filter(|at| *at > d.now()).min();
@@ -471,6 +472,12 @@ impl Page {
     /// Back in the list, where one was.
     fn closes(&mut self) {
         (self.open, self.reads) = (None, false);
+    }
+
+    /// The decision that is read as a question.
+    fn card_read(&self) -> Option<DecisionId> {
+        let read = self.through.open().filter(|_| self.mail && self.reads && !matches!(self.open, Some(At::Talk(_))));
+        if let Some(nova_desk::through::At::Need(nova_desk::Need::Decision(id))) = read { Some(id) } else { None }
     }
 
     /// One thing of the Inbox has the page.
@@ -1266,6 +1273,7 @@ pub fn front(nova: &mut Nova) {
 /// Before each picture. When the settings closed, nothing is open or half written there any longer.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
     beside::turn(nova);
+    attached::turn(nova);
     let now = crate::nova::now();
     let (list, only, flush) = {
         let page = nova.see::<Mine>().0.borrow();

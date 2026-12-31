@@ -28,6 +28,8 @@ use std::{
 };
 use uuid::Uuid;
 
+mod parts;
+
 /// The word before the address, in place of a folder.
 pub const MAILBOX: &str = "mailbox";
 pub use nova_model::servers::{MAIL_ADDRESS as ADDRESS, MAIL_PASSWORD as PASSWORD, is_address};
@@ -56,6 +58,9 @@ pub const WHOLE_TALK: &str = "bring_talk";
 /// Nova itself asks with this to be told when something comes or changes, and then hears `CHANGED` by itself.
 pub const HEARS: &str = "hear_mail";
 pub const CHANGED: &str = "notifications/mail";
+/// Nova itself asks with these what is attached to a letter, and takes one file of it.
+pub const NAMES_FILES: &str = "name_files";
+pub const TAKES_FILE: &str = "take_file";
 /// After so many times `PATIENCE` without a word it looks itself: not every server says what was read elsewhere.
 const LOOKS: usize = 3;
 /// So long it leaves a server alone that it could not reach.
@@ -1250,6 +1255,16 @@ pub fn program(args: &[String]) -> ExitCode {
                         mailbox.brings(params["arguments"]["sent"] == true, told("era"), after)
                     }
                     HEARS => mailbox.hears(params["arguments"]["on"] == true),
+                    NAMES_FILES | TAKES_FILE => {
+                        let ids = params["arguments"]["ids"].as_array().into_iter().flatten();
+                        let ids: Vec<_> = ids.filter_map(Value::as_str).map(flat).filter(|it| !it.is_empty()).collect();
+                        let takes = params["name"] == TAKES_FILE;
+                        if takes {
+                            mailbox.takes_file(&ids, told("part"), told("to"))
+                        } else {
+                            mailbox.names_files(&ids)
+                        }
+                    }
                     PLACE | WHOLE_TALK => {
                         let ids = params["arguments"]["ids"].as_array().into_iter().flatten();
                         let ids: Vec<_> = ids.filter_map(Value::as_str).map(flat).filter(|it| !it.is_empty()).collect();

@@ -363,6 +363,13 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             };
             return send(get(Get::Inbox(ask)), None);
         }
+        // There is no such letter, and that is said.
+        MailFiles => return send(get(Get::Inbox(AskBrain::Files(i64::MAX))), missing),
+        MailCardFiles => return send(get(Get::Inbox(AskBrain::CardFiles(DecisionId::new()))), missing),
+        MailAttached => {
+            let ask = AskBrain::Attached { letter: i64::MAX, file: brain::Attached::default() };
+            return send(get(Get::Inbox(ask)), missing);
+        }
         MailPull => return send(get(Get::Inbox(AskBrain::Pull(DecisionId::new()))), Some(NoCode::Failed)),
         MailFromMeetings => {
             let does = DoFeed::Meetings(String::new());

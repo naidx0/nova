@@ -54,6 +54,11 @@ pub(crate) enum Of {
     Copy,
     Tells,
     Moved,
+    /// What is attached to this letter, and one of it.
+    Files(i64),
+    /// The same of the letter that this card is about.
+    CardFiles(DecisionId),
+    Attached(Id, String),
 }
 
 /// A talk, or something that was learned: its number counts only on the computer that gave it.
@@ -796,7 +801,7 @@ impl Desk {
     }
 
     /// The computers whose Inbox is that of the person, the one that this window is at first.
-    fn own_came(&self) -> Vec<(usize, HostId)> {
+    pub(crate) fn own_came(&self) -> Vec<(usize, HostId)> {
         let own = (0..self.hosts.len()).filter(|h| self.counts(*h));
         let mut own: Vec<_> = own.filter_map(|h| Some((h, self.hosts[h].id?))).collect();
         own.sort_by_key(|(h, _)| self.hosts[*h].road.as_deref() != Some(HERE));
@@ -1133,6 +1138,7 @@ impl Desk {
     pub(crate) fn came_lost(&mut self, h: usize) {
         self.sends_lost(h);
         let Some(on) = self.hosts[h].id else { return };
+        self.attached_lost(on);
         if let Some(part) = self.came.part(on) {
             if part.waits {
                 part.asks_anew();
@@ -1947,7 +1953,9 @@ impl Desk {
             (Of::Talk | Of::Whole, Ok(GotBrain::Talk { id, entries, facts })) => {
                 let id = Id { on, n: id };
                 if self.came.talk.as_ref().is_some_and(|it| it.0 == id) {
+                    let newest = entries.last().map(|it| it.id);
                     self.came.talk = Some((id, entries, facts));
+                    newest.into_iter().for_each(|it| self.asks_attached(id, it));
                     self.show(Show::Control);
                 }
             }
@@ -1994,6 +2002,21 @@ impl Desk {
             (Of::Tells, Ok(GotBrain::Tells(who))) => {
                 let here = self.hosts.iter().find(|it| it.road.as_deref() == Some(HERE)).and_then(|it| it.id);
                 self.told_who(here == Some(who), u64::MAX);
+            }
+            (Of::Files(letter), got) => {
+                self.attached_came(
+                    on,
+                    letter,
+                    if let Ok(GotBrain::Files { files, .. }) = got { Some(files) } else { None },
+                );
+            }
+            (Of::CardFiles(card), Ok(GotBrain::Files { letter, files })) => {
+                self.files_of_card(card, Id { on, n: letter }, files);
+            }
+            (Of::CardFiles(_), _) => {}
+            (Of::Attached(id, part), got) => {
+                let got = got.map(|it| if let GotBrain::Attached(path) = it { path } else { String::new() });
+                self.wanted_came((id, part), got);
             }
             // An older engine does not know it, and gave what it has already.
             (Of::Whole, _) => {}

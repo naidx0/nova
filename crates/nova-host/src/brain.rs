@@ -10,11 +10,13 @@ use crate::{
     words,
 };
 use nova_brain::{Brain, Came, ask, page, read};
-use nova_mcp::mailbox::{BRINGS, HEARS as HEARS_MAIL, MARKS as MARKS_MAIL, PLACE, WHOLE_TALK, looked_for};
+use nova_mcp::mailbox::{
+    BRINGS, HEARS as HEARS_MAIL, MARKS as MARKS_MAIL, NAMES_FILES, PLACE, TAKES_FILE, WHOLE_TALK, looked_for,
+};
 use nova_model::{
     Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, MAIL, Ms, No, NoCode, Pick, Row, Sent, Server,
     ThingId, What, Who,
-    brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MailWay, Talk, Which},
+    brain::{AskBrain, Attached, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MailWay, Talk, Which},
     health::{QUARTER, Spending, Tokens, Used},
     servers::{Login, Works},
     tools::{Did, Sorted},
@@ -44,6 +46,9 @@ const MESSAGES: &str = "messages";
 /// The keys of mailboxes begin with this, and the server follows.
 const MAILS: &str = "mail:";
 const SLACK: &str = "slack";
+/// Files that came with letters lie here, each for so long.
+pub(crate) const LETTERS_AT: &str = "letters";
+const KEPT: Duration = Duration::from_secs(30 * 86_400);
 /// So many packs of letters in one go. The next look goes on from there.
 const PACKS: usize = 40;
 /// So much of a session, so many bytes of an answer, and so many messages at once.
@@ -1152,6 +1157,79 @@ impl Host {
         Ok(of.filter(|it| !it.site.is_empty()).and_then(|it| looked_for(&it.name, &ids)))
     }
 
+    /// What the mailbox that brought this letter says of it.
+    async fn asks_of_letter(self: &Arc<Self>, letter: i64, what: &str, mut given: Value) -> Result<Value, No> {
+        let failed = |why: String| no(NoCode::Failed, why);
+        let gone = || no(NoCode::Missing, "This letter is not here any more.");
+        let (feed, ext) = self.files(move |b| b.letter(letter)).await?.ok_or_else(gone)?;
+        let all =
+            self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some()).map_err(|e| failed(e.to_string()))?;
+        let it = all.into_iter().find(|it| feed.strip_prefix(MAILS) == Some(&*it.id.to_string()));
+        let it = it.filter(|it| it.works == Works::Yes);
+        let it = it.ok_or_else(|| failed("This mailbox cannot be reached now.".into()))?;
+        given["ids"] = json!([ext]);
+        let client = self.inbox.calls.client(self, &it).await.map_err(failed)?;
+        let came = self.inbox.calls.call(&it, &client, what, &given).await;
+        came.map(|it| crate::decisions::calls::body(&it)).map_err(|it| failed(it.words()))
+    }
+
+    async fn files_of(self: &Arc<Self>, letter: i64) -> Result<GotBrain, No> {
+        let came = self.asks_of_letter(letter, NAMES_FILES, json!({})).await?;
+        Ok(GotBrain::Files { letter, files: serde_json::from_value(came).unwrap_or_default() })
+    }
+
+    /// A card can stand before the first round brought its letter here. Then that is fetched now.
+    async fn files_of_card(self: &Arc<Self>, card: DecisionId) -> Result<GotBrain, No> {
+        let missing = || no(NoCode::Missing, "This letter is not here any more.");
+        let mut fetched = false;
+        let talk = loop {
+            let host = self.clone();
+            let found = spawn_blocking(move || {
+                let talk = host.letters_of()?.into_iter().find(|it| it.1 == card).map(|it| it.0);
+                Ok((talk, host.letter_cards().iter().any(|it| it.1 == card)))
+            });
+            let found: Result<_, No> = found.await.unwrap_or_else(|_| Err(missing()));
+            match found? {
+                (Some(talk), _) => break talk,
+                (None, true) if !fetched => {
+                    let _one = self.inbox.looks.lock().await;
+                    self.from_mail().await;
+                    fetched = true;
+                }
+                _ => return Err(missing()),
+            }
+        };
+        let (all, _) = self.files(move |b| b.talk(talk)).await?;
+        self.files_of(all.last().ok_or_else(missing)?.id).await
+    }
+
+    /// It lies beside the other files of Nova for some weeks, and is brought again when somebody wants it after that.
+    async fn takes_file(self: &Arc<Self>, letter: i64, file: Attached) -> Result<GotBrain, No> {
+        let all = self.folder.join(LETTERS_AT);
+        let part: String = file.part.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+        let place = all.join(format!("{letter}-{part}"));
+        let to = place.join(crate::given::plain(&file.name));
+        if !to.is_file() {
+            let failed = |e: std::io::Error| no(NoCode::Failed, format!("The file could not be kept: {e}"));
+            for old in fs::read_dir(&all).into_iter().flatten().flatten() {
+                let age = old.metadata().and_then(|it| it.modified()).ok().and_then(|it| it.elapsed().ok());
+                if age.is_some_and(|it| it > KEPT) {
+                    _ = fs::remove_dir_all(old.path());
+                }
+            }
+            fs::create_dir_all(&place).map_err(failed)?;
+            // What was cut off in the middle never looks like the whole of it, and two who ask do not write into one.
+            let half = place.join(format!("{}.half", Uuid::now_v7()));
+            let came = self.asks_of_letter(letter, TAKES_FILE, json!({"part": part, "to": half})).await;
+            let came = came.and_then(|_| from_outside(&half).and_then(|()| fs::rename(&half, &to)).map_err(failed));
+            if let Err(why) = came {
+                _ = fs::remove_file(&half);
+                return Err(why);
+            }
+        }
+        Ok(GotBrain::Attached(to.to_string_lossy().into_owned()))
+    }
+
     /// Once a day, in the night or with the first look after it.
     async fn dreams(self: &Arc<Self>) {
         let Ok(last) = self.inbox.with(|b| b.last_dream()) else { return };
@@ -1218,6 +1296,12 @@ impl Host {
         }
         if let AskBrain::Place(id) = it {
             return self.place_of(id).await.map(GotBrain::Place);
+        }
+        match it {
+            AskBrain::Files(letter) => return self.files_of(letter).await,
+            AskBrain::CardFiles(card) => return self.files_of_card(card).await,
+            AskBrain::Attached { letter, file } => return self.takes_file(letter, file).await,
+            _ => {}
         }
         if let AskBrain::Whole(id) = it {
             // What takes longer comes with the next look, and what is here already is there now.
@@ -1313,6 +1397,7 @@ impl Host {
                     .ok_or_else(|| no(NoCode::Failed, "GitHub did not show it just now."))
             }
             AskBrain::Now | AskBrain::Reads(_) | AskBrain::Tells { .. } | AskBrain::Place(_) => Ok(GotBrain::Well),
+            AskBrain::Files(_) | AskBrain::CardFiles(_) | AskBrain::Attached { .. } => Ok(GotBrain::Well),
         });
         let done = done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not look into its inbox.")));
         if marks && done.is_ok() {
@@ -1692,4 +1777,25 @@ mod tests {
         assert!(!full(vec![span("", 100, 100)], "claude@2"), "it began anew");
         assert!(!full(vec![span("", 99, 200), span("Opus", 100, 200)], "claude@2"));
     }
+}
+
+/// The system knows from now on that this came from somebody else, and asks before it starts it, as after a download.
+#[cfg(windows)]
+fn from_outside(file: &std::path::Path) -> std::io::Result<()> {
+    let mut mark = file.as_os_str().to_owned();
+    mark.push(":Zone.Identifier");
+    fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n")
+}
+
+#[cfg(target_os = "macos")]
+fn from_outside(file: &std::path::Path) -> std::io::Result<()> {
+    let mut mark = std::process::Command::new("/usr/bin/xattr");
+    let done = mark.args(["-w", "com.apple.quarantine", "0081;00000000;Nova;"]).arg(file).status()?;
+    if done.success() { Ok(()) } else { Err(std::io::Error::other("it could not be marked as from outside")) }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+#[allow(clippy::unnecessary_wraps, reason = "the others can fail")]
+fn from_outside(_: &std::path::Path) -> std::io::Result<()> {
+    Ok(())
 }
