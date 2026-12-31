@@ -253,6 +253,29 @@ fn a_card_that_is_taken_back_can_be_taken_again() {
     }
 }
 
+/// While it is written what will be a card is one from its first line, and no rule is seen.
+#[test]
+fn while_it_is_written_a_card_is_a_card() {
+    let mut s = answer("Good");
+    let row = s.one(".row-answer");
+    let at = s.window.ui.create(stencil_ui::Tag::Div);
+    s.window.ui.append(row, at);
+    let mut stood: Option<[f32; 2]> = None;
+    for end in (1..MONEY.len()).filter(|end| MONEY.is_char_boundary(*end)) {
+        crate::talk::rows::say(&mut s.window.ui, at, &MONEY[..end], Some(""));
+        let text = s.says(".answer");
+        assert!(!text.contains("title ") && !text.contains(['|', '*', '{']), "{text}");
+        assert!(s.all(".part-pick").is_empty(), "it was a list first: {}", &MONEY[..end]);
+        if MONEY[..end].ends_with('\n') {
+            s.run(16.0);
+            let now = s.all(".pick-card").first().map(|it| s.rect(*it)).map(|it| [it[0], it[1]]);
+            assert!(stood.is_none() || stood == now, "{stood:?} {now:?}");
+            stood = now;
+        }
+    }
+    assert!(stood.is_some());
+}
+
 /// While more of the answer comes nothing in it is taken: it may ask something else too.
 #[test]
 fn a_card_waits_until_its_answer_is_whole() {
