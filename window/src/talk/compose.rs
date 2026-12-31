@@ -569,7 +569,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 if stays { {|doc: &mut Document, at| prints::stays(doc, at, thing)} }
                             }
                             // It goes by itself, and at once with another account or another agent.
-                            if let Some(past) = past { {|doc: &mut Document, at| past.draw(doc, at, nova, thing, "act bare goes-over", Under::Node)} }
+                            if let Some(past) = past { {|doc: &mut Document, at| past.draw(doc, at, thing, "act bare goes-over", Under::Node)} }
                         </div>
                     }
                     <span class="with-grows"></span>

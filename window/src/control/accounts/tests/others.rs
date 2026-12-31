@@ -58,7 +58,9 @@ fn used(s: &mut Screen, model: &str, does: &str) {
     });
     s.say(does);
     s.until("it is done", |s| {
-        s.window.nova.here().is_some_and(|it| s.window.nova.desk.thing(it).is_some_and(|it| !it.busy()))
+        // Before it has begun it is not busy either.
+        let rests = |it| s.window.nova.desk.thing(it).is_some_and(|it| !it.busy());
+        !s.all(".pane.on .answer").is_empty() && s.window.nova.here().is_some_and(rests)
     });
 }
 

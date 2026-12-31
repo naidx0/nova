@@ -1231,7 +1231,7 @@ pub fn goes_on_alone(
     }
     hands_over(w, thing, &to)?;
     if let Some(mut stood) = w.kept::<Stood>(STOOD, thing.0)? {
-        stood.alone = format!("{} is used up. Went on with {}", name(&from), name(&to.agent));
+        stood.alone = format!("The plan of {} is used up. {} goes on.", name(&from), name(&to.agent));
         w.keep(STOOD, thing.0, Some(&stood))?;
     }
     Ok(true)

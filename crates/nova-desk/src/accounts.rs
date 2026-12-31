@@ -13,7 +13,7 @@ pub struct Row {
     pub is: Account,
     /// Every run begins with it.
     pub uses: bool,
-    /// What it is called and what is used of it, or that nobody is signed in.
+    /// What its plan is called and how much of that is left, or that nobody is signed in.
     pub about: String,
 }
 
@@ -37,12 +37,13 @@ impl Desk {
         let used = self.plans_at(h);
         let one = |it: &Account| {
             let used = used.iter().find(|used| used.agent == account_key(agent, &it.id));
+            // Of the stretch that is the nearest to its end, as for the other agents below them.
             let limits = used.iter().flat_map(|it| &it.spans).filter(|it| it.model.is_empty()).map(|it| self.limit(it));
-            let limits = limits.map(|it| format!("{} {}%", it.short, it.percent));
+            let left = limits.map(|it| 100 - it.percent.min(100)).min().map(|it| format!("{it}% left"));
             let plan = used.map(|it| words::paid_plan(&it.plan)).filter(|it| !it.is_empty());
             let about = match it.signed_in {
                 Some(false) => "not signed in".into(),
-                _ => plan.into_iter().chain(limits).collect::<Vec<_>>().join(", "),
+                _ => plan.into_iter().chain(left).collect::<Vec<_>>().join(", "),
             };
             Row { is: it.clone(), uses: it.id == all.uses, about }
         };

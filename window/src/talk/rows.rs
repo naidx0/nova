@@ -2110,7 +2110,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 let does = way.does.clone();
                 press(move |n| control::inbox::pressed(n, &does))
             }}>{&way.words}</button> }
-            if let Some(past) = past { {|doc: &mut Document, at| past.draw(doc, at, nova, thing, "act", crate::float::Under::Below)} }
+            if let Some(past) = past { {|doc: &mut Document, at| past.draw(doc, at, thing, "act", crate::float::Under::Below)} }
         </div> }
         if !nova.desk.thing(thing).is_some_and(|it| it.inside) {
             {|doc: &mut Document, at| super::waits::draw(doc, at, nova, thing)}

@@ -29,7 +29,9 @@ pub const ANOTHER: &str = "Sign in with another account";
 /// Where another agent goes on, and what stands over several of them.
 pub const GO_ON: &str = "Go on with";
 /// Who goes on then, behind the dots of a plan.
-pub const USED_UP: &str = "When it is used up";
+pub const USED_UP: &str = "When this plan is used up";
+/// The line to tick.
+const EACH_TIME: &str = "Each time this plan is used up";
 /// Of an agent whose program keeps one sign-in, everywhere.
 pub const CHANGE: &str = "Change account";
 /// As `.accounts` in control.css.
@@ -116,7 +118,6 @@ impl Past {
         self,
         doc: &mut Document,
         node: NodeId,
-        nova: &Nova,
         thing: ThingId,
         class: &'static str,
         under: fn(String) -> Under,
@@ -125,24 +126,18 @@ impl Past {
         let (says, only) = (self.says(), self.only().is_some());
         // For the pointer: what the press does not say.
         let about = self.only().and_then(left);
-        let each = self.stands.as_ref().map(|(at, agent)| each_time(nova, *at, agent)).unwrap_or_default();
         let (it, at) = (Rc::new(self), id.clone());
         let its = Rc::clone(&it);
         ui!(retain doc, node =>
             <span class="past-limit">
                 <button id={id} class={class} title={about} on:click={press(move |n| it.pressed(n, thing, under(at.clone())))}>{says}</button>
-                if only { <button id={each_id.clone()} class="icon small past-more" title={each.clone()} aria-label={each} aria-haspopup="dialog" on:click={{
+                if only { <button id={each_id.clone()} class="icon small past-more" title={EACH_TIME} aria-label={EACH_TIME} aria-haspopup="dialog" on:click={{
                     let (its, each_id) = (Rc::clone(&its), each_id.clone());
                     press(move |n| its.opens(n, thing, under(each_id.clone())))
                 }}><i:{Icon::ChevronDown12} class="small"/></button> }
             </span>
         )
     }
-}
-
-fn each_time(nova: &Nova, at: usize, agent: &str) -> String {
-    let info = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent));
-    format!("Each time {} is used up", info.map_or(agent, |it| &it.label))
 }
 
 /// "62% left". Nothing where nobody said it.
@@ -206,7 +201,7 @@ impl Whose {
                         Some(pick) if !each => whose.chooses(n, pick, true),
                         _ => n.my::<Each>().0 = !each,
                     })
-                }}><i class="yes-box">if each { <i:check/> }</i><span class="fades">{each_time(nova, self.at, &self.agent)}</span></button>
+                }}><i class="yes-box">if each { <i:check/> }</i><span class="fades">{EACH_TIME}</span></button>
             </div>
         )
     }
