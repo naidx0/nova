@@ -4161,7 +4161,9 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
         model: Some("Sonnet 5.6".into()),
         newest: true,
         folded: false,
-        end: Some(Close { is: End::Done, says: "Done in 42 s".into(), tests: String::new() }),
+        // "The green 'Done in 1 s' does not stand under a plain answer: that keeps the grey line" (the owner, 30 December).
+        end: None,
+        plain: true,
     };
     assert_eq!([0, 1].map(|at| w.app.desk.told(t, at)), [None, Some(told)]);
     // What it changed stands right under its words, and this under that.
@@ -4171,6 +4173,9 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
     let last = w.rows(t).len() - 1;
     assert!(matches!(w.rows(t)[last], Is::Files(_)));
     assert_eq!([last - 1, last].map(|at| w.app.desk.told(t, at).map(|it| it.took)), [None, Some(7_000)]);
+    let worked = w.app.desk.told(t, last).unwrap();
+    let done = Close { is: End::Done, says: "Done in 7 s".into(), tests: String::new() };
+    assert_eq!((worked.end, worked.plain), (Some(done), false), "it stands at the end of work with steps");
     assert_eq!(
         [1, last].map(|at| w.app.desk.told(t, at).map(|it| (it.newest, it.folded))),
         [Some((false, false)), Some((true, true))],
@@ -4180,6 +4185,7 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
     put(&mut w, Body::Ended(Ended { why: Why::Stopped, took: 1_000, ..Ended::default() }));
     let bare = w.app.desk.told(t, last + 1).unwrap();
     assert_eq!((bare.wrote, bare.read, bare.model), (None, None, None), "nobody makes one up");
+    assert_eq!((bare.end, bare.plain), (None, false), "that it was stopped says a row of its own");
 }
 
 /// Whoever goes on sees the turn go into its line, and that line has the time. What stands under the answer is drawn

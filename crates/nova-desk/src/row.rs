@@ -365,8 +365,10 @@ pub struct Told {
     pub newest: bool,
     /// Its steps are put away, and the line over them says what it did.
     pub folded: bool,
-    /// How it ended. Nothing where a row of its own says that.
+    /// How it ended. Nothing where a row of its own says that, and nothing under a plain answer.
     pub end: Option<Close>,
+    /// It took no step for that, so nothing says more than when it came and how long it took.
+    pub plain: bool,
 }
 
 fn wants<'a>(tool: &'a Tool, target: &'a str) -> Line<'a> {

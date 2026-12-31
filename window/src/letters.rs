@@ -81,24 +81,11 @@ mod tests {
             } else {
                 picture(&mut s.window.ui)
             };
-            // The sign of a session that is done is green, so only the pane is looked at. "Done in 2 s" has one there too, "with the
-            // check" (#730): that one is left out, and its words are not.
+            // The sign of a session that is done is green, so only the pane is looked at.
             let pane = s.one(".pane.on");
             let from = (s.rect(pane)[0] * scale) as usize;
-            let signs: Vec<_> =
-                s.all(".pane.on .told-end .ico").iter().map(|it| s.rect(*it).map(|it| it * scale)).collect();
-            assert!(signs.len() == 1 && signs[0][2] <= 20.0 * scale, "one sign and no more: {signs:?}");
-            let of_a_sign = |x: usize, y: usize| {
-                let within =
-                    |at: usize, from: f32, long: f32| at as f32 >= from - 1.0 && at as f32 <= from + long + 1.0;
-                signs.iter().any(|it| within(x, it[0], it[2]) && within(y, it[1], it[3]))
-            };
-            let rows = image.pixels.chunks(image.width as usize).enumerate();
-            let pane: Vec<[u8; 4]> = rows
-                .flat_map(|(y, row)| row.iter().enumerate().skip(from).map(move |(x, it)| (x, y, it.0)))
-                .filter(|(x, y, _)| !of_a_sign(*x, *y))
-                .map(|it| it.2)
-                .collect();
+            let pane: Vec<[u8; 4]> =
+                image.pixels.chunks(image.width as usize).flat_map(|row| &row[from..]).map(|it| it.0).collect();
             assert!(pane.iter().any(|it| it[0] > 200), "there are words");
             let coloured = pane.iter().filter(|[r, g, b, _]| r.max(g).max(b) - r.min(g).min(b) > 12).count();
             assert_eq!(coloured, 0, "at {scale}");

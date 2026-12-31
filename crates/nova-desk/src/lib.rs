@@ -3375,6 +3375,7 @@ impl Desk {
             newest: chat.last_end() == Some(end.id),
             folded: chat.folded(end.n),
             end: Some(chat.outcome(end)).filter(|_| it.why == nova_model::Why::Done).flatten(),
+            plain: false,
         })
     }
 
