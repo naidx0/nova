@@ -2107,3 +2107,23 @@ fn film_of_tabs_that_nobody_used() {
     film.ends();
     WALL.set(None);
 }
+
+/// 745: the head of the settings, in all four looks and three widths.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_head_of_the_settings() {
+    for look in ["night", "ultra", "dusk", "black"] {
+        for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)] {
+            let mut s = starts(|_| ());
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.over_nothing();
+            s.run(600.0);
+            let mut it = Look { s, entry: "745-ribbon", look, wide };
+            it.opens(List::General);
+            it.shot("1-settings");
+            it.to(&["#show-work"]);
+            it.shot("2-settings-end");
+        }
+    }
+}

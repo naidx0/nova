@@ -1,4 +1,5 @@
 use stencil_ui::color::{Rgb8, Rgba, Rgba8};
+use stencil_ui::css::Property;
 use stencil_ui::gfx::{FrameTimings, Gpu, Image, Radii, Rect, Renderer, Scene};
 use stencil_ui::{Document, NodeId, Plugin, Tag};
 
@@ -421,4 +422,63 @@ fn what_a_ribbon_takes() {
             }
         }
     }
+}
+
+/// The head of the settings, as it stands in the window: in all four looks, narrow and wide, its words and its cross.
+#[test]
+fn the_head_of_the_settings_can_be_read_in_every_look() {
+    let mut s = crate::tests::Screen::new();
+    let mut wrong = vec![];
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| d.set("frame", look.key()));
+        for (wide, high) in [(480.0, 660.0), (860.0, 900.0), (1440.0, 900.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.press("#settings");
+            s.run(600.0);
+            let ribbon = s.one(".set-head > .ribbon");
+            let [_, _, across, tall] = s.rect(ribbon);
+            assert!(across > 400.0 && tall == 148.0, "{across} by {tall} at {wide}");
+            s.shot(&format!("settings-head-{}-{wide}", look.key()));
+            let ink = |s: &crate::tests::Screen, what: &str| {
+                let style = &s.window.ui.node(s.one(what)).style().computed;
+                style.color(Property::Color).to_rgba8().rgb().0
+            };
+            let (words, sign) = (ink(&s, ".set-head h2"), ink(&s, "#settings-close"));
+            let places = [(".set-head h2", words, 4.5), ("#settings-close", sign, 3.0)];
+            let boxes = places.map(|(what, ..)| s.rect(s.one(what)).map(|it| f64::from(it) * 2.0));
+            let hidden = places.map(|(what, ..)| s.one(what));
+            hidden.iter().for_each(|it| s.window.ui.set_style(*it, "visibility: hidden"));
+            s.run(100.0);
+            let image = s.image();
+            for ((what, ink, least), at) in places.into_iter().zip(boxes) {
+                let is = worst(&image, ink, at);
+                println!("{} at {wide}: {what} has {is:.2}", look.name());
+                if is < least {
+                    wrong.push(format!("{} at {wide}: {what} has {is:.2}", look.name()));
+                }
+            }
+            s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
+            s.run(400.0);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Only what the drawing gave one has a ribbon, and a window too low for it and the page has a head as before.
+#[test]
+fn a_low_window_and_the_other_pages_keep_their_plain_head() {
+    let mut s = crate::tests::Screen::new();
+    s.window.ui.set_viewport(860.0, 900.0, 2.0);
+    s.press("#settings");
+    s.run(600.0);
+    let tall = |s: &mut crate::tests::Screen| s.rect(s.one(".set-head"))[3];
+    assert_eq!(tall(&mut s), 148.0);
+    s.window.ui.set_viewport(860.0, 440.0, 2.0);
+    s.run(600.0);
+    assert!(tall(&mut s) < 64.0, "{}", tall(&mut s));
+    assert!(s.all(".set-head > .ribbon").iter().all(|it| s.rect(*it)[3] == 0.0));
+    s.window.ui.set_viewport(860.0, 900.0, 2.0);
+    crate::control::open(&mut s.window.nova, crate::control::List::Connected);
+    s.run(600.0);
+    assert!(s.all(".set-head > .ribbon").is_empty() && tall(&mut s) < 64.0);
 }
