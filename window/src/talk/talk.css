@@ -879,6 +879,9 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .over-view.open:has(.plan-list) + .talk-now .step-now .fades { display: none; }
 .talk-since { flex: none; color: var(--words3); }
 .talk-quiet { flex: none; color: var(--words3); }
+/* What runs now has the room (`compose::fits`). How far the plan is stays. */
+.talk-now.no-step .step-now { min-width: 0; flex-shrink: 0; }
+.talk-now.no-step .step-now .fades, .talk-now.no-keys .key-leads .tab-key { display: none; }
 .talk-quiet:has(:empty) { display: none; }
 @container pane (max-width: 560px) { .talk-quiet { display: none; } }
 .step-now { display: flex; align-items: center; gap: 10px; flex: 0 100 auto; min-width: 96px; height: 28px; color: var(--words3); }

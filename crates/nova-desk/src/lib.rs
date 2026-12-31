@@ -3869,10 +3869,9 @@ impl Desk {
         self.chat(thing).map(Chat::tally)
     }
 
-    /// What it set out to do, in its own words, and since when its turn goes on.
-    pub fn chapter(&self, thing: ThingId) -> Option<(Option<String>, Ms)> {
-        let chat = self.chat(thing)?;
-        Some((chat.sets_out(), chat.began()?))
+    /// Since when its turn goes on.
+    pub fn began(&self, thing: ThingId) -> Option<Ms> {
+        self.chat(thing)?.began()
     }
 
     /// What the agent does this moment, and since when. The talk has what it did.

@@ -3250,16 +3250,6 @@ impl Chat {
         crate::story::tally(self.turn())
     }
 
-    /// What the agent said before it began with what it does now, without its full stop.
-    pub fn sets_out(&self) -> Option<String> {
-        self.slots.iter().rev().find_map(|it| match self.made.get(&it.id) {
-            Some(Made::Head { says, works: true, .. }) => {
-                Some(nova_model::plain_line(says).trim_end_matches(['.', ':', '\u{2026}']).to_owned())
-            }
-            _ => None,
-        })
-    }
-
     pub fn began(&self) -> Option<Ms> {
         self.turn().last().map(|i| i.at)
     }
