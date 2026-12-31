@@ -3966,6 +3966,8 @@ impl Desk {
         match paper {
             Paper { stopping: true, .. } => Round::Stopping,
             _ if !empty => Round::Send,
+            // Nobody looks at what was said last before its plan opens, and that can be days.
+            Paper { stops: true, .. } if self.waits_for_plan(thing).is_some() => Round::Stop,
             _ if self.chat(thing).is_some_and(|chat| chat.said_last(paper.works)) => Round::Waits,
             Paper { stops: true, .. } => Round::Stop,
             _ => Round::Rests,
