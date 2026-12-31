@@ -49,7 +49,14 @@ fn each(entry: &'static str, makes: impl Fn() -> Screen, walks: impl Fn(&mut Loo
             s.window.ui.set_viewport(wide, high, 2.0);
             s.over_nothing();
             s.run(600.0);
+            let clock = s.folder().join("clock");
             walks(&mut Look { s, entry, look, wide });
+            // Its engine reads this file until all rounds are over, and the engines of all share one clock. On Windows its
+            // folder stays as well, so the next round would have the clock of this one again and again.
+            while clock.exists() {
+                _ = std::fs::remove_file(&clock);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
         }
     }
 }
@@ -544,6 +551,15 @@ fn ahead(s: &Screen, by: Ms) {
     WALL.set((by > 0).then_some(now + by));
 }
 
+/// So long after its beginning whoever waits has looked, which is every five seconds. The clock of the window stands still
+/// meanwhile, so it is set once more.
+fn later(s: &mut Screen, by: Ms) {
+    ahead(s, by);
+    s.live(8_000.0, |_, _| ());
+    ahead(s, by);
+    s.run(300.0);
+}
+
 /// Three sessions that are done, and the last one in front.
 fn shop() -> Screen {
     shop_with(|_| ())
@@ -572,6 +588,8 @@ fn shop_with(before: impl FnOnce(&Path)) -> Screen {
             here.is_some_and(|it| matches!(it.mark, Mark::Fresh | Mark::Seen))
         });
         let thing = s.window.nova.here().unwrap();
+        let at = s.window.nova.desk.thing(thing).unwrap().touched;
+        assert!((at - crate::nova::now()).abs() < MINUTE, "its engine has the clock of another round");
         s.window.nova.act(|d| d.rename(thing, name));
         s.until("its name", |s| s.window.nova.desk.thing(thing).is_some_and(|it| it.name == name));
     }
@@ -627,6 +645,10 @@ fn at_its_limit(entry: &'static str, makes: fn() -> Screen) {
             it.shot("2-one-more-switch");
             it.escape();
         }
+        // Its maker opens late, and refuses once more.
+        plays(it.s.folder(), &[(HONEY, "limit 0"), (JAR, "limit 0")]);
+        later(&mut it.s, 91 * MINUTE);
+        it.shot("3-late");
         plays(
             it.s.folder(),
             &[
@@ -634,11 +656,30 @@ fn at_its_limit(entry: &'static str, makes: fn() -> Screen) {
                 (JAR, "say The photo of the jar stands beside it, small enough for a phone."),
             ],
         );
-        ahead(&it.s, 91 * MINUTE);
-        // Whoever waits looks every five seconds.
-        it.s.live(8_000.0, |_, _| ());
+        later(&mut it.s, 93 * MINUTE);
         it.shot("3-over");
         it.list("3-over-list");
+    });
+}
+
+/// 24: it was to be open for three hours and refuses still, so the person decides.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_plan_that_does_not_open() {
+    each("24-limit-closed", shop, |it| {
+        plays(it.s.folder(), &[(HONEY, "limit 5"), (JAR, "limit 4")]);
+        it.s.say(HONEY);
+        let of = it.s.window.nova.here().unwrap();
+        let at_limit = |s: &Screen| s.window.nova.desk.thing(of).is_some_and(|it| it.limit.is_some());
+        it.s.until("at its limit", at_limit);
+        it.s.say(JAR);
+        it.s.live(1500.0, |_, _| ());
+        plays(it.s.folder(), &[(HONEY, "limit 0"), (JAR, "limit 0")]);
+        for minutes in [6, 6 + 3 * 60] {
+            later(&mut it.s, minutes * MINUTE);
+        }
+        it.shot("1-given-up");
+        it.list("1-given-up-list");
     });
 }
 
