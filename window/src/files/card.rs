@@ -261,13 +261,14 @@ pub fn picture_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id:
         doc.state::<Whose>(room).is_some_and(|it| it.0 == id && it.1.is_some() == there)
             && !doc.children(room).is_empty()
     };
-    if got.is_none() && stands(doc, true) {
+    let whole = |it: &Whose| it.0 == id && it.1.as_ref().is_some_and(|it| !it.is_tiny());
+    if got.is_none_or(Got::is_tiny) && doc.state::<Whose>(room).is_some_and(whole) && stands(doc, true) {
         return;
     }
     if !stands(doc, got.is_some()) {
         fill(doc, room, &id, got);
     }
-    if got.is_none() && here && mine.asked.borrow_mut().insert(id.clone(), url.into()).is_none() {
+    if !mine.small.contains_key(&id) && here && mine.asked.borrow_mut().insert(id.clone(), url.into()).is_none() {
         asks(nova, id, url.into(), points, 2);
     }
 }

@@ -24,7 +24,7 @@ use stencil_ui::{Document, NodeId, ui};
 
 use super::agent::Letters;
 use super::{around, frames, in_sight, luck, out, read, sight};
-use crate::files::{Drawn, Seen, Stage};
+use crate::files::{Drawn, Seen, Stage, Tiny};
 use crate::nova::Nova;
 use crate::press::{hand, item};
 use crate::start::Icon;
@@ -154,7 +154,7 @@ fn shot(doc: &mut Document, at: NodeId, it: &Shown) {
         let set = sight::whole(&Doc::new(set.clone()), false, &mut Letters(&mut doc.fonts));
         let svg = export::svg(&set, None, true, &options, &mut doc.fonts).ok()?;
         let svg = Svg::parse(svg.as_bytes(), None).ok()?;
-        Some(Seen { size: svg.size(), is: Drawn::Lines(svg), on_light: false, says: None })
+        Some(Seen { size: svg.size(), is: Drawn::Lines(svg), on_light: false, says: None, tiny: Tiny::No })
     });
     let at = ui!(retain doc, at => <span class="pop-shot"></span>);
     if let Some(seen) = seen {
