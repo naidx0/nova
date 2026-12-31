@@ -151,8 +151,9 @@ pub fn two_beside() -> Screen {
 /// A session, and beside it the page of who helps it. That one asks several things at once.
 pub fn helper_beside() -> Screen {
     let starts = r#"tool start {"words": "Cut the labels", "name": "Labels"}"#;
+    let builds = "Labels cuts them. I build the page meanwhile. This is what comes on it:\n\n1. The boxes with their prices, and what is in each\n2. The day until which one can order\n3. How many are left\n4. A field for the address, or for the hour at which one fetches it\n5. What we did last year, with two pictures\n\nWhat I leave as it was:\n\n- The colors and the letters of the shop\n- How one pays\n- The letter that goes out after an order\n- The page for those who sell our boxes\n- The sizes of the jars\n\nWhat I look up while I am at it: how many of each box went out last year, and on which days most of them were ordered.\n\nThe page of last year stays where it is until this one is ready. Nobody sees the new one before you say so.";
     let mut s = played(&serde_json::json!({
-        ASKS: format!("say {}\n{starts}\nsay Labels cuts them. I build the page meanwhile.\nran ls shop => 4 files\nhold", line(&format!("{WORDS}\n\n{EASTER}"))),
+        ASKS: format!("say {}\n{starts}\nsay {}\nran ls shop => 4 files\nhold", line(&format!("{WORDS}\n\n{EASTER}")), line(builds)),
         "Cut the labels": "say I looked at the four sizes.\nalso Which paper? White, Cream\nalso Who cuts them? The printer, We do\nsay The rest is ready.\nhold",
     }));
     s.say(ASKS);
