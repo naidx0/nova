@@ -209,7 +209,7 @@
    only the ground of an open row goes on. */
 .plugs { --side: 12px; padding: 8px 10px 0; }
 /* What unrolls there is cut at its edge, and that edge lies outside of the signs that hang left of the words. */
-.plugs .rolls:has(> .rolled > #whole-skills) { margin-left: calc(0px - var(--sign) - var(--hang)); padding-left: calc(var(--sign) + var(--hang)); }
+.plugs .rolls:has(> .rolled > :is(#whole-skills, .skills-gone)) { margin-left: calc(0px - var(--sign) - var(--hang)); padding-left: calc(var(--sign) + var(--hang)); }
 .plug-field { display: flex; align-items: center; gap: 10px; height: 48px; margin: 0 -10px 0 calc(0px - var(--sign) - var(--hang)); padding: 0 10px 0 var(--hang); border-radius: var(--r-sheet); background: var(--surface); color: var(--words3); }
 .plug-field > .ico { width: 18px; height: 18px; margin-right: calc(var(--sign) - 28px); }
 .plug-field input { flex: 1; min-width: 0; height: 100%; padding-top: 1px; font: var(--typed); color: var(--words); caret-color: var(--words); }
@@ -283,6 +283,9 @@
 #skills-all { margin-left: 24px; }
 /* As high as the row that stood there, so nothing under it moves. */
 .plugs .need-just { min-height: 52px; }
+/* Its sign stays where it was, and pales. */
+.skill-went { position: relative; }
+.skill-went > .plug-mark { position: absolute; left: calc(0px - var(--sign)); top: 12px; opacity: 0.4; }
 /* One computer that has it. What one can do there stands at the end, in one place for all of them. */
 .skill-on { display: flex; align-items: center; gap: 10px; min-height: 32px; }
 .skill-on > .ico, .skill-on > .gone-is { flex: none; color: var(--words3); }

@@ -767,7 +767,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     // Nobody pressed that, and the day stands behind it for the eye.
     let by_itself = nova.desk.settled_by_itself(id).filter(|_| settled);
     let its = if by_itself.is_some() { "settled by itself" } else { "" };
-    let before = marks::listed(&[entry.name, calls.unwrap_or(state), waits.map_or("", |it| it.short), does]);
+    let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
     let lies = unsent::of(nova, id).filter(|_| !tile);
     let unsent = lies.as_ref().map_or("", |it| &it.says);
     let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with, its, unsent]);

@@ -468,9 +468,12 @@ fn row_of(
                         <i:{marks::agent(&it.agent)} class="models-mark"/>
                         <b>{&it.label}</b>
                         <span class="fades models-whose">{if says.is_empty() { &it.whose } else { &says }}</span>
-                        <span class="models-many digits">{many.to_string()}</span><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
                     </button>
                     {|doc: &mut Document, at| does(doc, at, c.thing, it)}
+                    // Behind the press for more plans, so that all numbers and arrows stand in their columns. It opens as well.
+                    <button class="models-ends" tabindex="-1" aria-hidden="true" on:click={press(move |n_| n_.act(|d| d.open_provider(n)))}>
+                        <span class="models-many digits">{many.to_string()}</span><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
+                    </button>
                 </div>
             )
         }

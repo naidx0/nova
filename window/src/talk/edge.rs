@@ -24,7 +24,8 @@ pub fn draw(doc: &mut Document, place: NodeId, nova: &Nova, thing: ThingId) {
     let quiet = it.is_none() && before.is_some_and(|part| part > 0.0);
     let part = it.map(|it| it.part()).or(before).unwrap_or(0.0);
     let says = it.map(|it| words::context_is(&it));
-    let works = nova.desk.paper(thing).works;
+    // A message that waits for its plan can do so for hours, and nothing works then.
+    let works = nova.desk.paper(thing).works && nova.desk.waits_for_plan(thing).is_none();
     // Before the first reading there are no marks, only the running light.
     let hidden = part > 0.0 && part < LITTLE;
     let mut light = None;

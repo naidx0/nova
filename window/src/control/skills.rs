@@ -17,7 +17,10 @@ use crate::float::Under;
 use crate::marks::{self, listed};
 use crate::nova::Nova;
 use crate::press::{choice, press};
-use crate::signs::{self, boxed::Of};
+use crate::signs::{
+    self,
+    boxed::{Of, boxed},
+};
 use crate::start::Icon;
 use crate::unroll::rolls;
 
@@ -428,7 +431,8 @@ fn went(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &Went) -> Nod
     let key = page.skills.last(d, page.open).is_some_and(|last| last.id == it.id);
     let back = (it.is == Is::Gone && away.is_none()).then(|| Back { words: "Bring back", key, does: does() });
     ui!(retain doc, at =>
-        <div>
+        <div class="skill-went">
+            <i class="plug-mark">{|doc: &mut Document, at| boxed(doc, at, Of::Agents, Icon::Zap)}</i>
             {|doc: &mut Document, at| was(doc, at, &it.name, (&says, it.is == Is::Gone), back)}
             if let Some(it) = &away { {|doc: &mut Document, at| is_away(doc, at, it)} }
         </div>
