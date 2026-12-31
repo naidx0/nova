@@ -346,3 +346,227 @@ async fn what_was_read_is_there_after_a_new_start_and_goes_with_its_session() {
     p.w.ok(Act::Delete { id: talk.thing }).await;
     assert_eq!(kept(), 0);
 }
+
+const ALL: [&str; 7] = ["claude", "codex", "antigravity", "grok", "omp", "devin", "opencode"];
+
+/// Whether the answer says under itself where it comes from.
+fn stands(read: Option<&Read>) -> bool {
+    read.is_some_and(|it| it.stands)
+}
+
+impl Place {
+    async fn step(&self, talk: &Talk, tool: Tool, target: &str, state: CallState) {
+        let changes = (tool == Tool::Write && state == CallState::Done).then(Changes::default);
+        let call = Call { tool, target: target.into(), state, changes, ..Call::default() };
+        talk.p.tell(Event::Call { part: uuid::Uuid::now_v7().to_string(), call }).await;
+    }
+
+    /// It wrote this file. `out` is what the step shows of it: the lines it gave, and those it took.
+    async fn writes(&self, talk: &Talk, target: &str, out: &str) {
+        let changes = Some(Changes { files: 1, ..Changes::default() });
+        let (target, out) = (target.into(), out.into());
+        let call = Call { tool: Tool::Write, target, out, changes, state: CallState::Done, ..Call::default() };
+        talk.p.tell(Event::Call { part: uuid::Uuid::now_v7().to_string(), call }).await;
+    }
+
+    /// The person says something more, and this is what comes of it.
+    async fn asks(&mut self, talk: &mut Talk, words: &str) {
+        self.w.say(talk.thing, words).await;
+        talk.begins().await;
+    }
+}
+
+/// What was done decides, and never the words: nobody told the agent to name a page, and no answer here does.
+#[tokio::test]
+async fn an_answer_says_where_it_comes_from_after_a_look_at_the_web_and_never_after_work_on_code() {
+    use CallState::{Done, Failed};
+    for agent in ALL {
+        let mut p = Place::of(agent).await;
+        let [ferry, copy, other, gone, _] = site();
+        let mut talk = p.says("How long is an hour?").await;
+        assert!(!stands(p.answers(&talk, "Sixty minutes.").await.as_ref()), "{agent}: from what it knows");
+
+        p.asks(&mut talk, "What does the ferry cost?").await;
+        p.reads(&talk, &ferry, FERRY).await;
+        assert!(stands(p.answers(&talk, "4 euros.").await.as_ref()), "{agent}: a page that Nova read");
+
+        p.asks(&mut talk, "And the bus?").await;
+        p.step(&talk, Tool::Web, "bus harbour price", Done).await;
+        p.step(&talk, Tool::Web, "https://bus.example/prices", Done).await;
+        assert!(stands(p.answers(&talk, "2 euros.").await.as_ref()), "{agent}: looked up with its own tool");
+
+        p.asks(&mut talk, "Compare all lines.").await;
+        for seen in [&ferry, &copy, &other, &gone] {
+            p.reads(&talk, seen, FERRY).await;
+        }
+        p.step(&talk, Tool::Write, "lines.md", Failed).await;
+        assert!(stands(p.answers(&talk, "There are two.").await.as_ref()), "{agent}: a change that failed is none");
+
+        p.asks(&mut talk, "Build the page of the shop.").await;
+        p.step(&talk, Tool::Write, "index.html", Done).await;
+        p.step(&talk, Tool::Web, "http://localhost:3000/", Done).await;
+        p.step(&talk, Tool::Web, "http://192.168.1.4/", Done).await;
+        assert!(!stands(p.answers(&talk, "It stands.").await.as_ref()), "{agent}: its own page");
+
+        p.asks(&mut talk, "Look at it once more.").await;
+        p.step(&talk, Tool::Web, "http://localhost:3000/", Done).await;
+        p.step(&talk, Tool::Web, "http://192.168.1.4/", Done).await;
+        assert!(!stands(p.answers(&talk, "All is well.").await.as_ref()), "{agent}: its own page, and no change");
+
+        p.asks(&mut talk, "Use the newest way to pay.").await;
+        p.reads(&talk, &ferry, FERRY).await;
+        p.step(&talk, Tool::Web, "https://pay.example/docs", Done).await;
+        p.step(&talk, Tool::Write, "src/pay.rs", Done).await;
+        p.reads(&talk, &other, OTHER).await;
+        assert!(!stands(p.answers(&talk, "It pays [s1].").await.as_ref()), "{agent}: work on code that read much");
+
+        p.asks(&mut talk, "Is my order on its way?").await;
+        p.reads(&talk, &Seen { signed: true, ..other.clone() }, "Your orders").await;
+        assert!(!stands(p.answers(&talk, "It comes on Friday.").await.as_ref()), "{agent}: an errand of the person");
+
+        p.asks(&mut talk, "Is the old page still there?").await;
+        p.reads(&talk, &Seen { address: "https://town.example/older".into(), ..gone.clone() }, GONE).await;
+        assert!(!stands(p.answers(&talk, "No.").await.as_ref()), "{agent}: there was no page");
+    }
+}
+
+/// Thorough research often ends with a file, and there the line is worth most. A new document is no work on code. A file that
+/// was there before and one of code are, whoever wrote it and however the program tells of it.
+#[tokio::test]
+async fn a_new_document_is_no_work_on_code_and_a_changed_file_is() {
+    for agent in ALL {
+        let mut p = Place::of(agent).await;
+        let shop = p.folder.path().join("shop");
+        std::fs::write(shop.join("old.md"), "Old").unwrap();
+        let mut talk = p.says("Is this known?").await;
+        p.answers(&talk, "I do not know.").await;
+        let long = "+A line of the report\n".repeat(150) + "@@ And more";
+        let cases: [(&[[&str; 2]], bool); 13] = [
+            (&[["report.md", "+One\n+Two"]], true),
+            (&[["ferries.docx", "+One"], ["ferries.pdf", "+One"], ["Notes of May.txt", &long]], true),
+            (&[["page.html", "+<p>One</p>"]], true),
+            (&[["first.md", "+One"], ["first.md", "@@ Line 1\n-One\n+Two"]], true),
+            (&[["2 files", "@@ a.md\n+One\n@@ b.md\n+Two"]], true),
+            (&[["report.md", "@@ Line 1\n One\n+Three"]], false),
+            (&[["third.md", "@@ Line 1\n-One\n+Two"], ["third.md", "+One"]], false),
+            (&[["old.md", "+New"]], false),
+            (&[["page2.html", "+<p>One</p>"], ["page.js", "+go()"]], false),
+            (&[["src/pay.rs", "+fn pay() {}"]], false),
+            (&[["requirements.txt", "+pay"]], false),
+            (&[["Makefile", "+all:"]], false),
+            (&[["2 files", "@@ c.md\n+One\n@@ src/pay.rs\n+Two"]], false),
+        ];
+        for (files, stood) in cases {
+            p.asks(&mut talk, "Look it up and write it down.").await;
+            p.step(&talk, Tool::Web, "https://sea.example/a", CallState::Done).await;
+            for [target, out] in files {
+                p.writes(&talk, target, out).await;
+            }
+            let read = p.answers(&talk, "It lies there.").await;
+            assert!(read.is_some() && stands(read.as_ref()) == stood, "{agent}: {files:?} {read:?}");
+        }
+    }
+}
+
+/// A change stays one however much was done after it, and one by a command is one too.
+#[tokio::test]
+async fn a_change_long_ago_in_the_turn_and_one_by_a_command_are_work_on_code() {
+    let mut p = Place::of("claude").await;
+    let shop = p.folder.path().join("shop");
+    let git = |all: &[&str]| {
+        assert!(std::process::Command::new("git").args(all).current_dir(&shop).status().unwrap().success())
+    };
+    git(&["init", "-q"]);
+    let talk = p.says("Is this known?").await;
+    p.step(&talk, Tool::Web, "https://docs.example/a", CallState::Done).await;
+    p.step(&talk, Tool::Run, "cargo test", CallState::Done).await;
+    assert!(stands(p.answers(&talk, "It is.").await.as_ref()), "nothing changed");
+
+    let talk = p.says("Mend it.").await;
+    p.step(&talk, Tool::Write, "a.rs", CallState::Done).await;
+    for n in 0..520 {
+        talk.p.words(&format!("w{n}"), "I look further.").await;
+    }
+    p.step(&talk, Tool::Web, "https://docs.example/a", CallState::Done).await;
+    let read = p.answers(&talk, "Done.").await;
+    assert!(read.is_some() && !stands(read.as_ref()), "{read:?}");
+
+    // As for a step that says what it wrote: a new document is none, a longer one is, and so is a program.
+    for (file, text, stood) in [("list.txt", "one\n", true), ("list.txt", "one\ntwo\n", false), ("a.sh", "ls\n", false)]
+    {
+        let mut talk = p.says("Make a list of the harbours.").await;
+        p.reads(&talk, &site()[0], FERRY).await;
+        p.step(&talk, Tool::Run, "harbours", CallState::Running).await;
+        std::fs::write(shop.join(file), text).unwrap();
+        p.step(&talk, Tool::Run, "harbours", CallState::Done).await;
+        let read = p.answers(&talk, "It lies there.").await;
+        assert!(read.is_some() && stands(read.as_ref()) == stood, "{file} {text}: {read:?}");
+        // The next answer looks at its own turn alone.
+        p.asks(&mut talk, "And how many are there?").await;
+        p.step(&talk, Tool::Web, "https://sea.example/a", CallState::Done).await;
+        assert!(stands(p.answers(&talk, "Two.").await.as_ref()), "{file}");
+    }
+}
+
+/// What helpers did for the answer counts as if its own agent had done it, also when they are of its own program.
+#[tokio::test]
+async fn what_helpers_looked_up_and_changed_counts_for_the_answer() {
+    for changes in [false, true] {
+        let mut p = Place::of("claude").await;
+        let mut boss = p.says("What does the ferry cost?").await;
+        p.does(&boss, json!({"start": {"words": "Look at the harbour.", "name": "Harbour"}})).await;
+        let from = |w: &Window| w.things.values().find(|it| it.from == Some(boss.thing)).map(|it| it.id);
+        p.w.until("the helper", |w| from(w).is_some()).await;
+        let helper = from(&p.w).unwrap();
+        let helper = p.talk(helper).await;
+        p.reads(&helper, &site()[0], FERRY).await;
+        p.step(&helper, Tool::Web, "https://sea.example/a", CallState::Done).await;
+        if changes {
+            p.step(&helper, Tool::Write, "a.rs", CallState::Done).await;
+        }
+        assert!(!stands(p.answers(&boss, "I have it looked up.").await.as_ref()), "nothing came yet");
+        p.answers(&helper, "It costs 4 euros.").await;
+        boss.begins().await;
+        let read = p.answers(&boss, "4 euros.").await.unwrap();
+        assert_eq!(
+            (read.stands, read.counts(), &*read.own.what),
+            (!changes, [1, 0], &["https://sea.example/a".into()][..])
+        );
+
+        p.asks(&mut boss, "Thanks. How long is an hour?").await;
+        assert_eq!(p.answers(&boss, "Sixty minutes.").await, None, "that was for the question before");
+    }
+
+    let mut p = Place::of("claude").await;
+    let talk = p.says("What does the ferry cost?").await;
+    let call = |tool, target: &str, state| Call { tool, target: target.into(), state, ..Call::default() };
+    let order = |state| Event::Call { part: "h".into(), call: call(Tool::Agent, "Harbour: look there", state) };
+    talk.p.tell(order(CallState::Running)).await;
+    for state in [CallState::Running, CallState::Done] {
+        let step = Event::Call { part: "w".into(), call: call(Tool::Web, "https://sea.example/a", state) };
+        talk.p.tell(Event::Helper { part: "h".into(), event: Box::new(step) }).await;
+    }
+    talk.p.tell(order(CallState::Done)).await;
+    let read = p.answers(&talk, "4 euros.").await.unwrap();
+    assert_eq!((read.stands, &*read.own.what), (true, &["https://sea.example/a".into()][..]));
+}
+
+/// It costs an agent no word: neither what it is told at its start nor what it hears with a page speaks of it.
+#[test]
+fn no_agent_is_told_to_name_what_it_read() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut all: Vec<_> = ["nova-host/src", "nova-mcp/src"]
+        .iter()
+        .flat_map(|it| std::fs::read_dir(folder.join(it)).unwrap().flatten())
+        .map(|it| it.path())
+        .filter(|it| it.extension().is_some_and(|it| it == "md" || it == "json"))
+        .collect();
+    all.push(folder.join("nova-host/src/routines/routine.md"));
+    assert!(all.len() > 8, "{all:?}");
+    for file in all {
+        let text = std::fs::read_to_string(&file).unwrap().to_lowercase();
+        for word in ["[s1", "your source", "its source", "cite", "where you read", "where you have it from"] {
+            assert!(!text.contains(word), "{word} in {}", file.display());
+        }
+    }
+}

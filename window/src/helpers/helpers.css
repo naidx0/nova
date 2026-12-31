@@ -25,6 +25,13 @@
 .helpers-end { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
 .helpers-word { flex: 1 0 72px; }
 .helpers-end > :last-child { flex: 1 0 auto; text-align: right; }
+/* Of one that waits: what is missing, in the place of its model, its computer and its word. */
+.helpers-line .helpers-waits { grid-column: 3 / -2; flex-wrap: nowrap; }
+/* What one can do for it comes with the pointer, over the end of the line. */
+.helpers-starts { position: absolute; display: flex; align-items: center; top: 0; right: 0; height: 38px; padding: 0 10px 0 24px; border-radius: 10px; background: linear-gradient(var(--soft), var(--soft)), var(--page); opacity: 0; pointer-events: none; }
+.helpers-row:hover > .helpers-starts, .helpers-starts:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+.helpers-row:has(.helpers-starts):hover .helpers-line { background: var(--soft); }
+@container pane (max-width: 640px) { .helpers-row:has(.helpers-starts):hover .helpers-waits { visibility: hidden; } }
 .helpers-where { margin: 0; padding: 0 10px 6px 36px; font: var(--second); color: var(--words3); }
 .helpers-line:hover { background: var(--soft); }
 .helpers-name { min-width: 0; font: var(--name); color: var(--words); }

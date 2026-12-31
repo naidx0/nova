@@ -1,6 +1,7 @@
 //! The one file that holds a person's work. One writer. Every write is one transaction and gives what it touched the
 //! next `rev`; everything a window needs to catch up is a plain read by `rev`.
 
+mod batches;
 mod decisions;
 mod drafts;
 mod find;
