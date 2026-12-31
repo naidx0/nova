@@ -387,7 +387,8 @@ fn names_are_whole_and_what_gives_way_goes_as_a_whole() {
             let (on, called) = (s.rect(part(&s, ".helpers-on")), s.rect(part(&s, ".helpers-on .computer-name")));
             assert!(on[2] < 0.6 || called[0] + called[2] <= on[0] + on[2] + 0.6, "{wide}: {called:?} in {on:?}");
             assert!(there || on[2] < 0.6, "{wide}: the computer gives way first");
-            assert!(on[2] > 0.6 || wide < 1200.0, "{wide}: there is room for it: {on:?}");
+            // At 1200 the pane is 417 wide, and 35 are left beside a whole name and the model.
+            assert!(on[2] > 0.6 || wide < 1440.0, "{wide}: there is room for it: {on:?}");
             seen.push((on[0], on[2] > 0.6));
         }
         assert!(seen.len() == 3 && seen.iter().all(|it| *it == seen[0]), "{wide}: one column: {seen:?}");

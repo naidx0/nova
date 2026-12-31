@@ -190,6 +190,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
 fn a_question_that_is_open_leaves_it_to_the_foot() {
     let (mut s, _, rests) = studio(5 * 60_000);
     s.window.nova.act(|d| d.go(View::Thing(rests)));
+    s.run(100.0);
     let options = ["Small", "Large"].map(|it| nova_model::Choice { label: it.into(), note: String::new() }).to_vec();
     let ask = nova_model::Ask {
         id: nova_model::AskId::new(),
@@ -216,12 +217,17 @@ fn a_question_that_is_open_leaves_it_to_the_foot() {
     let mut it = s.window.nova.desk.thing(rests).unwrap().clone();
     (it.mark, it.rev) = (Mark::Asks, 11);
     let id = s.window.nova.desk.host_on(ROAD).unwrap();
+    // Its talk is asked for once the computer is there.
     s.window.nova.act(|d| {
         d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host: mac(id), start: StartId::new(), nova: ThingId::new() });
         d.hear(ROAD, Down::Rows { rev: 11, rows: vec![Row::Thing(it)], anew: false });
-        d.hear(ROAD, Down::Items { thing: rests, rev: 11, items: vec![item], older: Some(false), anew: true });
-        d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() });
     });
+    s.run(100.0);
+    s.window.nova.act(|d| {
+        d.hear(ROAD, Down::Items { thing: rests, rev: 11, items: vec![item], older: Some(false), anew: true });
+    });
+    s.run(100.0);
+    s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() }));
     s.run(400.0);
     assert!(s.text().contains("Which jars?") && s.all(".talk-relay").is_empty(), "{}", s.text());
     assert_eq!(s.each(".foot-away"), ["Mac Studio is away. Your words wait here"]);

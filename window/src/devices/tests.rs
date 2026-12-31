@@ -939,6 +939,8 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
     looks(&mut b, "works");
     b.window.nova.act(|d| d.stop(first));
     b.until("it is stopped", |s| s.text().contains("Stopped after"));
+    // The window hears the Desk by itself, and the engine here a moment later. It knows then what is missing.
+    b.until("how far it came", |s| s.says(".talk-relay").contains("4 of 6 done, next: Five"));
     b.run(1_000.0);
     looks(&mut b, "stopped");
     off.send(()).unwrap();
