@@ -1944,6 +1944,68 @@ fn letters_are_as_large_as_their_size_at_every_scale() {
     assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
 }
 
+/// How many letters the window knows on Windows, and how many names in exact colours lead to them, over a day in short. A name
+/// takes some thirty bytes. Every second picture is drawn, as a window does it.
+#[test]
+#[ignore = "a measure"]
+fn what_the_names_of_letters_come_to() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let says = |s: &mut Screen, what: &str| {
+        s.image();
+        let holds = s.draws.as_ref().unwrap().1.memory(0);
+        println!(
+            "NAMES {what:32} {:6} names of {:5} letters, {:5} KB of pages",
+            holds.names,
+            holds.letters,
+            holds.glyphs >> 10
+        );
+    };
+    let draws = |s: &mut Screen, many: usize| {
+        for _ in 0..many {
+            s.frame();
+            s.frame();
+            s.image();
+        }
+    };
+    draws(&mut s, 10);
+    says(&mut s, "after the start");
+    for turn in 1..=4 {
+        s.say("stream 6");
+        s.until("it writes", |s| !s.window.nova.desk.running().is_empty());
+        while !s.window.nova.desk.running().is_empty() {
+            draws(&mut s, 1);
+        }
+        draws(&mut s, 20);
+        says(&mut s, &format!("after answer {turn} that streamed"));
+    }
+    for (turn, lang) in ["rust", "python", "typescript"].into_iter().enumerate() {
+        let code: String = (0..20).map(|n| format!("fn pays_{n}(it: u32) {{ return \"{n}\"; }} // {n}\\n")).collect();
+        s.say(&format!("say ```{lang}\\n{code}```"));
+        s.until("the code", |s| s.all(".answer pre").len() > turn);
+        draws(&mut s, 20);
+        says(&mut s, &format!("after code in {lang}"));
+    }
+    for round in 1..=3 {
+        for name in ["#new-tab", "#control", "#settings", ".model", ".session", ".tab"] {
+            for node in s.all(name).into_iter().take(3) {
+                let [x, y, w, h] = s.rect(node);
+                let (pointer, mods) = (Pointer::default(), Modifiers::default());
+                s.does(InputEvent::PointerMove { x: x + w / 2.0, y: y + h / 2.0, pointer, mods });
+                draws(&mut s, 12);
+            }
+        }
+        s.over_nothing();
+        draws(&mut s, 12);
+        says(&mut s, &format!("after round {round} of the pointer"));
+    }
+    for look in ["dusk", "night", "ultra", "black", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        draws(&mut s, 20);
+        says(&mut s, &format!("in {look}"));
+    }
+}
+
 /// Dragged to a screen of another scale, or with everything larger, and back: nothing cut for the one is drawn on the other.
 /// The document and the renderer stay the same, as in a window.
 #[test]

@@ -495,6 +495,15 @@ impl Atlas {
 		self.mono.texture.bytes() + self.color.texture.bytes()
 	}
 
+	/// Nova: how many letters it knows, and how many names of `ClearType`
+	/// ones lead to them.
+	pub fn counts(&self) -> [usize; 2] {
+		[self.glyphs.len(), cfg_select! {
+			any(windows, test) => self.subpixel.len(),
+			_ => 0,
+		}]
+	}
+
 	/// Forgets every glyph and releases both arrays' pages under memory
 	/// pressure. Later frames allocate pages again on demand. Between frames.
 	pub fn shrink(&mut self, gpu: &Gpu) {
@@ -940,10 +949,10 @@ mod tests {
 				}
 			}
 			if word + 1 == 500 || word + 1 == 10_000 {
-				after.push((atlas.subpixel.len(), atlas.glyphs.len(), atlas.bytes()));
+				after.push((atlas.counts(), atlas.bytes()));
 			}
 		}
-		assert_eq!(after[0], after[1], "names, letters and bytes after 500 words and after 10,000");
+		assert_eq!(after[0], after[1], "letters, names and bytes after 500 words and after 10,000");
 	}
 
 	// These two are the kit's own, of 94792a0ae.
