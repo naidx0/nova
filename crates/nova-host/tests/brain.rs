@@ -911,7 +911,8 @@ async fn an_agent_that_asks_finds_the_code_that_came_a_moment_ago() {
 
     s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
     let agent = s.session().await;
-    s.w.wait(3_200).await;
+    // Somebody has only just looked, and the letter comes right after that.
+    s.asked(AskBrain::Now).await;
     // Without a day the pretend mailbox says that it came at the beginning of the year.
     let day = chrono::DateTime::from_timestamp(nova_store::now() / 1_000, 0).unwrap().to_rfc2822();
     let head = format!("From: The orchard <no-reply@orchard.example>\nDate: {day}\nSubject: Your code");
@@ -927,6 +928,46 @@ async fn an_agent_that_asks_finds_the_code_that_came_a_moment_ago() {
     // What came in and what was sent are a place each.
     let most = 3 * (1 + began.elapsed().as_secs() as usize / 3);
     assert!(looks() - had <= most, "{} looks, {most} at most", looks() - had);
+}
+
+/// Two mailboxes, and agents may read one of them. Nobody looks into the other one for an agent, nor waits for it.
+#[tokio::test]
+async fn what_an_agent_asks_leads_only_to_where_agents_may_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let (open, closed) = (PostOffice::open("abcd", &[LETTER]).unwrap(), PostOffice::open("abcd", &[LETTER]).unwrap());
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &open).await else { return };
+    let Some(_) = mailbox_of(&mut s.w, &closed, "work@example.com").await else { return };
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    s.asked(AskBrain::Now).await;
+    let agent = s.session().await;
+    let mut had = usize::MAX;
+    while std::mem::replace(&mut had, closed.heard().len()) != had {
+        s.w.wait(400).await;
+    }
+    open.comes("From: The orchard <no-reply@orchard.example>\nSubject: Plums\n\nThey are ripe.\n");
+    let said = s.tool(agent, "inbox", json!({"words": "ripe"})).await;
+    assert!(said.contains("Plums") && said.contains("work@example.com"), "{said}");
+    assert_eq!(closed.heard().len(), had, "{:?}", closed.heard().last());
+}
+
+/// Nova has not looked there yet, and the letter that somebody wants is in it.
+#[tokio::test]
+async fn the_first_question_finds_what_lies_in_a_mailbox_that_was_only_just_connected() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let agent = s.session().await;
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    let said = s.tool(agent, "inbox", json!({"words": "paper"})).await;
+    assert!(said.contains("Paper"), "{said}");
 }
 
 /// Who says a wrong password again and again is shut out of the mailbox in the end.

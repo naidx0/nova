@@ -1406,7 +1406,9 @@ fn a_captcha_is_for_the_person() {
 #[cfg_attr(windows, test)]
 fn a_code_that_was_sent_is_looked_for_in_the_inbox() {
     let (_data, w) = world();
-    for (path, asks) in [("/kode", true), ("/makes-step", true), ("/login", false), ("/plans", false)] {
+    for (path, asks) in
+        [("/kode", true), ("/makes-step", true), ("/masks-code", true), ("/login", false), ("/plans", false)]
+    {
         let page = w.open(path);
         let look = w.look(page, false);
         assert_eq!(look.contains("It asks for a code.") && look.contains("inbox"), asks, "{path}: {look}");
