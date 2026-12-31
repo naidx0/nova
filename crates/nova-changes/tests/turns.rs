@@ -1,0 +1,240 @@
+//! One git for all files of a turn: it says of each what one git for each said, and it is over with the turn.
+#![allow(clippy::unwrap_used)]
+
+use crate::world;
+
+use nova_model::{RunId, ThingId, changes::*};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+use world::*;
+
+/// How it was asked before: one git for what was there, and one for what is there now.
+struct Asks {
+    root: PathBuf,
+    tree: String,
+    index: PathBuf,
+}
+
+impl Asks {
+    fn git(&self, args: &[&str]) -> Option<String> {
+        let mut git = std::process::Command::new(nova_changes::find("git").unwrap());
+        let own = self.index.parent().unwrap();
+        git.current_dir(&self.root).args(args).env("GIT_OBJECT_DIRECTORY", own.join("objects"));
+        if own.join("git").is_dir() {
+            git.env("GIT_DIR", own.join("git")).env("GIT_WORK_TREE", &self.root);
+        }
+        let said = git.env("GIT_INDEX_FILE", &self.index).output().unwrap();
+        said.status
+            .success()
+            .then(|| String::from_utf8(said.stdout).unwrap().trim().to_owned())
+            .filter(|it| !it.is_empty())
+    }
+
+    fn was(&self, path: &str) -> Option<String> {
+        self.git(&["rev-parse", "--verify", "--quiet", &format!("{}:{path}", self.tree)])
+    }
+
+    fn is(&self, path: &str) -> Option<String> {
+        let there = self.root.join(path);
+        let is_file = fs::symlink_metadata(&there).is_ok_and(|it| it.is_file()) && fs::read(&there).is_ok();
+        is_file.then(|| self.git(&["hash-object", &format!("--path={path}"), &there.to_string_lossy()])).flatten()
+    }
+}
+
+/// What Nova noted of this folder last: the tree before the turn, and its steps. First in the whole, then in lines after it.
+fn noted(room: &Path) -> (PathBuf, String, Vec<serde_json::Value>) {
+    let own = fs::read_dir(room.join("nova")).unwrap().map(|it| it.unwrap().path());
+    let own = own.filter(|it| it.join("state.json").exists()).last().unwrap();
+    let whole: serde_json::Value = serde_json::from_slice(&fs::read(own.join("state.json")).unwrap()).unwrap();
+    let mut job = whole["jobs"].as_array().unwrap().last().cloned().unwrap_or_default();
+    let mut steps = job["steps"].as_array().cloned().unwrap_or_default();
+    for line in fs::read_to_string(own.join("steps.jsonl")).unwrap_or_default().lines() {
+        let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
+        let note = &mut line["note"];
+        if note["begins"].is_array() {
+            (job, steps) = (note["begins"][0].take(), vec![]);
+        } else if note["step"].is_array() {
+            steps.push(note["step"][1].take());
+        }
+    }
+    (own, job["before"]["tree"].as_str().unwrap().to_owned(), steps)
+}
+
+/// Every file is written by `writes`, and of each it is noted what git says of it, the way it was asked before.
+fn same(name: &str, w: &World, paths: &[&str], writes: impl Fn(&str)) {
+    let run = RunId::new();
+    w.book.begins(w.thing, run).unwrap();
+    let (own, tree, _) = noted(w.room.path());
+    let index = own.join(format!("index-{}", std::process::id()));
+    let asks = Asks { root: w.root.clone(), tree, index };
+    let mut first = BTreeMap::new();
+    let mut said = vec![];
+    for (n, path) in paths.iter().enumerate() {
+        writes(path);
+        w.book.step(run, None, Some(&w.root.join(path)), "Because").unwrap();
+        let was = if first.insert(*path, ()).is_none() { asks.was(path) } else { None };
+        said.push((path.to_string(), was, asks.is(path)));
+        // Somebody looks while the agent works.
+        if n == paths.len() / 2 {
+            w.look(Span::Folder);
+        }
+    }
+    let (_, _, steps) = noted(w.room.path());
+    let word = |it: &serde_json::Value| it.as_str().map(str::to_owned);
+    let steps: Vec<_> =
+        steps.iter().map(|it| (word(&it["path"]).unwrap(), word(&it["was"]), word(&it["is"]))).collect();
+    assert_eq!(steps, said, "{name}");
+    // What is there now can be shown later, so it is kept.
+    for id in steps.iter().filter_map(|it| it.2.as_ref()) {
+        assert!(asks.git(&["cat-file", "-t", id]).is_some(), "{name}: {id} is not kept");
+    }
+    w.book.ends(run).unwrap();
+}
+
+fn names() -> Vec<&'static str> {
+    let mut names =
+        vec!["a.txt", "with space.txt", "f\u{fc}r \u{65e5}\u{672c}.txt", "deep/er/x.txt", "-dash", " y", "a.txt"];
+    if cfg!(not(windows)) {
+        names.extend([
+            "two\nlines.txt",
+            "ends\r",
+            "\"quoted\"",
+            "\"begins",
+            "back\\slash",
+            "tab\t",
+            ":(top)x",
+            "a.txt",
+        ]);
+    }
+    names
+}
+
+#[test]
+fn one_git_for_a_turn_says_of_every_file_what_one_for_each_said() {
+    type Kind = (&'static str, fn() -> World);
+    let kinds: [Kind; 9] = [
+        ("a repository", World::new),
+        ("no commit yet", || World::empty(&[])),
+        ("no repository", World::plain),
+        ("version 4", || World::with(&[("index.version", "4")])),
+        ("split", || World::with(&[("core.splitIndex", "true")])),
+        ("without a sum", || World::with(&[("index.skipHash", "true")])),
+        ("autocrlf", || World::with(&[("core.autocrlf", "true")])),
+        ("text=auto", || {
+            let w = World::new();
+            w.write(".gitattributes", "* text=auto\n*.txt eol=crlf\n");
+            w
+        }),
+        ("a filter that says no", || {
+            let w = World::new();
+            w.write(".gitattributes", "deep/** filter=no\n");
+            w.git(&["config", "--global", "filter.no.clean", "false"]);
+            w
+        }),
+    ];
+    for (name, make) in kinds {
+        let w = make();
+        for text in ["one\n", "two\r\n"] {
+            same(name, &w, &names(), |path| w.write(path, [text.as_bytes(), path.as_bytes()].concat()));
+        }
+    }
+}
+
+/// It dies at the first file that it cannot open. The next one is noted all the same.
+#[test]
+fn a_file_that_git_cannot_open_holds_none_of_the_others_up() {
+    let w = World::new();
+    fs::create_dir(w.root.join("folder")).unwrap();
+    let paths =
+        ["1.txt", "gone.txt", "2.txt", "folder", "3.txt", "nowhere", "4.txt", "shut.txt", "5.txt", "empty", "6.txt"];
+    let mut held = std::cell::RefCell::new(None);
+    same("odd files", &w, &paths, |path| match path {
+        "gone.txt" => {
+            w.write(path, "gone");
+            fs::remove_file(w.root.join(path)).unwrap();
+        }
+        "folder" => {}
+        #[cfg(unix)]
+        "nowhere" => std::os::unix::fs::symlink("is not", w.root.join(path)).unwrap(),
+        // Another program has it, and lets nobody read.
+        #[cfg(windows)]
+        "shut.txt" => {
+            use std::os::windows::fs::OpenOptionsExt;
+            w.write(path, "shut");
+            *held.borrow_mut() = Some(fs::File::options().read(true).share_mode(0).open(w.root.join(path)).unwrap());
+        }
+        #[cfg(unix)]
+        "shut.txt" => {
+            w.write(path, "shut");
+            let shut = std::os::unix::fs::PermissionsExt::from_mode(0o0);
+            *held.borrow_mut() = Some(fs::set_permissions(w.root.join(path), shut).unwrap());
+        }
+        "empty" => w.write(path, ""),
+        _ => w.write(path, path),
+    });
+    held.get_mut().take();
+    let look = w.look(Span::Last);
+    for path in ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt", "6.txt", "empty"] {
+        assert!(look.files.iter().any(|it| it.path == path), "{path} is not in {look:#?}");
+    }
+}
+
+/// On Windows nobody can take a folder away in which a program runs.
+#[test]
+fn the_folder_can_go_as_soon_as_the_turn_is_over() {
+    for round in 0..5 {
+        let w = World::new();
+        w.job(w.thing, &[("a.txt", "1\n", "One"), ("b.txt", "2\n", "Two")]);
+        let away = w.room.path().join("away");
+        fs::rename(&w.root, &away).unwrap_or_else(|e| panic!("round {round}: {e}"));
+        fs::remove_dir_all(&away).unwrap_or_else(|e| panic!("round {round}: {e}"));
+
+        let w = World::new();
+        let (shelf, at) = (shelf(w.room.path(), None), w.room.path().join("copy"));
+        shelf.copy(&w.root, &at).unwrap();
+        let book = shelf.book(&at).unwrap();
+        let (thing, run) = (ThingId::new(), RunId::new());
+        book.begins(thing, run).unwrap();
+        fs::write(at.join("a.txt"), "helper\n").unwrap();
+        book.step(run, None, Some(&at.join("a.txt")), "").unwrap();
+        // With its turn, or in the middle of it.
+        if round % 2 == 0 {
+            book.ends(run).unwrap();
+        }
+        shelf.throw(&at).unwrap();
+        assert!(!at.exists(), "round {round}");
+    }
+}
+
+/// Several are written within one thousandth of a second now, and a person reads them in the order in which that was done.
+#[test]
+fn files_of_one_moment_stand_in_the_order_in_which_they_were_written() {
+    let w = World::new();
+    let names: Vec<String> = (0..30).map(|n| format!("{}.txt", (n * 7) % 30)).collect();
+    let edits: Vec<_> = names.iter().map(|it| (&**it, "x\n", &**it)).collect();
+    w.job(w.thing, &edits);
+    let look = w.look(Span::Last);
+    let steps: Vec<_> = look.steps.iter().map(|it| it.words.clone()).filter(|it| !it.is_empty()).collect();
+    assert_eq!(steps, names);
+}
+
+/// How a file is kept can change in the middle of a turn, by another file or by the settings.
+#[test]
+fn a_git_that_stays_knows_when_files_are_kept_in_another_way() {
+    let w = World::new();
+    let ways = ["* text\n", "* -text\n", "*.txt text\n"];
+    let paths = ["a.txt", "ways", "a.txt", "deep/b.txt", "deep/ways", "deep/b.txt", "set", "a.txt", "info", "a.txt"];
+    same("ways", &w, &paths, |path| match path {
+        "ways" => w.write(".gitattributes", ways[0]),
+        "deep/ways" => w.write("deep/.gitattributes", ways[1]),
+        "set" => {
+            fs::remove_file(w.root.join(".gitattributes")).unwrap();
+            w.git(&["config", "core.autocrlf", "input"]);
+        }
+        "info" => w.write(".git/info/attributes", ways[1]),
+        _ => w.write(path, "1\r\n2\r\n"),
+    });
+}

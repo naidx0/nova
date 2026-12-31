@@ -30,6 +30,7 @@ struct Here {
     shelf: Shelf,
     runs: Cell<u128>,
     last: Cell<Option<RunId>>,
+    settled: Cell<u64>,
     said: RefCell<String>,
 }
 
@@ -48,7 +49,8 @@ impl Here {
         let room = tempfile::tempdir().unwrap();
         let root = make(room.path());
         let shelf = shelf(room.path());
-        let it = Self { room, root, shelf, runs: 1.into(), last: None.into(), said: Default::default() };
+        let it =
+            Self { room, root, shelf, runs: 1.into(), last: None.into(), settled: 0.into(), said: Default::default() };
         it.says("=====", &name);
         it
     }
@@ -100,8 +102,28 @@ impl Here {
         write(&self.root, path, bytes);
     }
 
+    /// Git looks again at a file that is as young as its index, and not at others. When a file of attributes is another by then, it
+    /// is chance what it says. So all of them are old, each time a little less.
+    fn settles(&self) {
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + self.settled.get());
+        self.settled.set(self.settled.get() + 1);
+        let mut left = vec![self.root.clone()];
+        while let Some(next) = left.pop() {
+            for it in fs::read_dir(next).into_iter().flatten().map(|it| it.unwrap().path()) {
+                match it.is_dir() && !it.is_symlink() {
+                    true if it.ends_with(".git") => {}
+                    true => left.push(it),
+                    // Larger than what Nova copies: that is known by its time.
+                    false if it.ends_with("large.bin") => {}
+                    false => drop(fs::File::options().write(true).open(it).and_then(|it| it.set_modified(old))),
+                }
+            }
+        }
+    }
+
     /// A turn that says of each of these that it wrote it. `f` does what it does.
     fn turn(&self, paths: &[&str], f: impl Fn(&str)) {
+        self.settles();
         let Some(book) = self.book() else { return };
         let run = RunId(Uuid::from_u128(self.runs.replace(self.runs.get() + 1)));
         self.last.set(Some(run));
@@ -139,6 +161,7 @@ impl Here {
 
     /// Everything that a person can look at.
     fn looks(&self) {
+        self.settles();
         for span in
             [Span::Folder, Span::Last, Span::Branch, Span::Folder].into_iter().chain(self.last.get().map(Span::Job))
         {
@@ -173,6 +196,7 @@ impl Here {
                 for line in fs::read_to_string(own.join(name)).unwrap_or_default().lines() {
                     let mut it: serde_json::Value = serde_json::from_str(line).unwrap();
                     ["after", "whole", "stage"].iter().for_each(|name| _ = it.as_object_mut().unwrap().remove(*name));
+                    without_raw(&mut it);
                     all.push(serde_json::to_string_pretty(&it).unwrap());
                 }
             }
@@ -204,6 +228,21 @@ impl Here {
         }
         all.sort();
         self.says(what, &all);
+    }
+}
+
+/// How files lay there in another form than git's is told by what comes back, and a version may note more of them.
+fn without_raw(it: &mut serde_json::Value) {
+    if let Some(begins) = it.pointer_mut("/note/begins/1") {
+        *begins = serde_json::Value::Null;
+    }
+    match it {
+        serde_json::Value::Object(all) => {
+            all.remove("raw");
+            all.values_mut().for_each(without_raw);
+        }
+        serde_json::Value::Array(all) => all.iter_mut().for_each(without_raw),
+        _ => {}
     }
 }
 
@@ -517,7 +556,7 @@ fn come_and_go(it: &Here) {
                 "there" => symlink("src/deep/b.txt", at).unwrap(),
                 "shut" => {
                     it.write(path, "shut\n");
-                    fs::set_permissions(at, fs::Permissions::from_mode(0)).unwrap();
+                    fs::set_permissions(at, fs::Permissions::from_mode(0o0)).unwrap();
                 }
                 "src/deep/b.txt" => fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap(),
                 _ => it.write(path, "after\n"),
@@ -728,6 +767,7 @@ fn storm(seed: u64) -> Here {
                 });
             }
         }
+        it.settles();
         for span in [Span::Folder, Span::Last, Span::Branch] {
             it.look(span);
         }
