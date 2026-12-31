@@ -8914,6 +8914,22 @@ fn whatever_opens_over_the_box_folds_at_its_head() {
     folds_at_its_head(&mut s, "a list");
 }
 
+/// "See all" opens the page with all of them beside the talk. The card that has the same ones over the box goes (#747).
+#[test]
+fn to_see_all_who_help_takes_their_card_along() {
+    let mut s = talk(&format!("{}run npm test\nwait", many(3).1));
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.until("all who help", |s| s.all(".crew-switch .who").len() == 3);
+    s.press(".crew-switch");
+    s.until("the glass", |s| !s.all(".crew-glass").is_empty());
+    s.run(400.0);
+    s.press("#crew-see");
+    s.over_nothing();
+    s.until("all of them beside the talk", |s| s.all(".helpers-line").len() == 3);
+    s.run(400.0);
+    assert!(s.all(".crew-glass").is_empty(), "the same three stand there twice");
+}
+
 /// Who opens one of them with the mouse has the keyboard in the box still. The next Escape closes what they opened, and a second
 /// one by habit asks before it stops anything (#747).
 #[test]
