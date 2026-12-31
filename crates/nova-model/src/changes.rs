@@ -239,6 +239,8 @@ pub struct Look {
     pub branch: Option<String>,
     /// What the person has to know about all of it, each in a sentence.
     pub notes: Vec<String>,
+    /// So many files are different only because another branch was chosen. They are not shown.
+    pub came: u32,
     pub count: u32,
     /// Lines that came and went. Those that only moved are no change and are counted by themselves.
     pub added: u32,

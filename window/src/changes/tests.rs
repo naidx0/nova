@@ -390,6 +390,37 @@ fn one_press_commits_all_that_is_shown() {
     assert_eq!((commits(&s, thing), s.says(".ch-undo")), (String::new(), String::new()));
 }
 
+/// The agent goes to a branch that is far behind: what is not there was not deleted by it.
+#[test]
+fn what_came_with_another_branch_is_one_line_and_no_work_of_the_agent() {
+    let mut s = Screen::new();
+    let work = shop(s.folder());
+    git(&work, &["branch", "behind"]);
+    fs::create_dir(work.join("later")).unwrap();
+    (0..60).for_each(|n| fs::write(work.join(format!("later/{n}.ts")), format!("export const n = {n}\n")).unwrap());
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "Later"]);
+    let thing = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| {
+        let project = d.make_project(0, "Shop", Some(work.to_string_lossy().into_owned()));
+        d.choose_project(thing, project);
+    });
+    s.run(48.0);
+    s.say("say I look at the older branch.\nhold\nedit src/pay.ts cart.count() => cart.count() ?? 0\nsay Done there.");
+    s.until("it waits", |s| {
+        s.all(".row-answer").iter().any(|it| s.window.ui.text_content(*it).contains("I look at the older branch."))
+    });
+    git(&work, &["checkout", "-q", "behind"]);
+    fs::write(s.folder().join("go"), "").unwrap();
+    s.until("the end of the job", |s| !s.all(".changed").is_empty() && !s.window.nova.desk.running().contains(&thing));
+    s.run(400.0);
+    s.press(".changed");
+    s.until("the change", |s| quiet(s, thing) && !s.all(".ch-head").is_empty());
+    assert_eq!(s.all(".ch-head").len(), 1, "{}", s.says(".changes"));
+    assert_eq!(s.says(".ch-came"), "60 files came with another branch");
+    s.in_all_looks("came-with-another-branch");
+}
+
 /// An agent that still writes: what nobody has seen is not committed, and one press later it is.
 #[test]
 fn what_was_written_since_i_looked_is_not_committed_unseen() {
