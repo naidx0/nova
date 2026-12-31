@@ -68,6 +68,17 @@ async fn ways(w: &mut Window, project: WorkspaceId) -> SkillWays {
     ways
 }
 
+/// Which there are in this project, and which are on.
+async fn on(w: &mut Window, project: WorkspaceId) -> Vec<(SkillId, bool)> {
+    let (before, errors) = (w.got.len(), w.no.len());
+    w.send(Up::Get { id: 45, get: Get::Skills(project) });
+    w.until("the skills", |w| w.got.len() > before || w.no.len() > errors).await;
+    assert_eq!(w.no.len(), errors, "{:?}", w.no);
+    let Got::Skills(all) = w.got.pop().unwrap() else { panic!("not a skill list") };
+    w.until("the project", |w| w.spaces.contains_key(&project)).await;
+    all.into_iter().map(|it| (it.id.clone(), !w.spaces[&project].skills_off.contains(&it.id))).collect()
+}
+
 fn home(key: &str) -> SkillId {
     SkillId::Home(key.into())
 }
@@ -337,6 +348,36 @@ async fn it_comes_back_whole_after_a_restart_and_overwrites_nothing() {
     assert_eq!(w.no(back(two, space)).await, NoCode::Missing);
     let left = fs::read_dir(at.home().join("removed")).unwrap().count();
     assert_eq!(left, 0, "nothing of it stays behind");
+}
+
+/// Bringing it back is no way to switch it on: in each project it stands as it stood, also after a restart.
+#[tokio::test]
+async fn where_it_was_switched_off_it_is_off_when_it_comes_back() {
+    let at = Place::new();
+    skill(at.home(), "notes");
+    skill(at.work.path(), "till");
+    let mut engine = Engine::start(at.home());
+    let mut w = Window::open(at.home());
+    let (space, other) = (project(&mut w, at.work.path()).await, w.workspace().await);
+    for skill in [home("notes"), local("till")] {
+        w.ok(Act::SwitchSkill { workspace: space, skill, on: false }).await;
+    }
+    let before = [on(&mut w, space).await, on(&mut w, other).await];
+    assert_eq!(before, [vec![(home("notes"), false), (local("till"), false)], vec![(home("notes"), true)]]);
+    let mut gone = vec![];
+    for skill in [home("notes"), local("till")] {
+        let (id, act) = away(space, skill);
+        w.ok(act).await;
+        gone.push(id);
+    }
+    assert!(on(&mut w, space).await.is_empty() && on(&mut w, other).await.is_empty());
+    drop(w);
+    engine.kill_and_start();
+    let mut w = Window::open(at.home());
+    for id in gone {
+        w.ok(Act::BringSkill { id, workspace: space }).await;
+    }
+    assert_eq!([on(&mut w, space).await, on(&mut w, other).await], before);
 }
 
 /// The home of a person and their project are often on two disks. What cannot be taken over there as it is stays.

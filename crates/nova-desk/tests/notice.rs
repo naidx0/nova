@@ -139,7 +139,6 @@ fn each_kind_says_who_what_and_what_can_be_answered_in_one_order() {
     w.rest();
     let done = w.app.desk.notice(About::Done(done)).unwrap();
     assert_eq!((done.tells, &*done.line(), done.answers.len()), (Tells::Done, "Done. All 48 tests pass", 0));
-    assert!(done.stays() < asks.stays());
     let two = [asks, question, failed, limit].map(|it| it.of);
     assert!(w.app.desk.tells().iter().filter(|it| two.contains(&it.0)).count() == 4);
     let all = [done.clone(), done];

@@ -23,7 +23,7 @@ use crate::signs::Signing;
 use crate::starts::{self, How};
 use crate::{
     Answer, Ask, Download, End, Holder, Lacks, News, OUT_OF_SIGHT, PageId, Part, Place, Profile, SMALL_OUT_OF_SIGHT,
-    Stands, Start, Told, Turn, Uuid, program,
+    Stands, Start, Told, Turn, Uuid, Want, program,
 };
 
 pub type Done = Box<dyn FnOnce(Answer)>;
@@ -109,6 +109,9 @@ pub enum Timer {
     Seen,
     #[cfg(windows)]
     Ends,
+    /// Whether it is loaded, and the engine did not say so.
+    #[cfg(windows)]
+    There,
     /// Whether it is still to be put away.
     Away,
 }
@@ -543,6 +546,20 @@ impl Pages {
         self.0.page(id).is_some_and(|page| page.typed.get().0 || page.brings() || page.sends().is_some())
     }
 
+    /// It sleeps, or was put away, and would load again as it is.
+    pub fn loses_nothing(&self, id: PageId) -> bool {
+        self.0.page(id).is_some_and(|page| page.loses_nothing())
+    }
+
+    /// Its tab went by itself. Its program ends when nothing would be lost, and with its way back it loads again when it is
+    /// wanted.
+    pub fn put_away(&self, id: PageId) {
+        if let Some(page) = self.0.page(id).filter(|page| page.may_be_put_away()) {
+            page.left.set(true);
+            puts_away(&page);
+        }
+    }
+
     /// The person takes the page without touching it.
     pub fn take(&self, id: PageId) {
         self.with(id, |page| self.0.hold(page, Holder::Person));
@@ -708,6 +725,7 @@ impl Inner {
             return done(refuse(End::Failed, "A program is still running on this page."));
         }
         page.by.set(Some(ask.by));
+        let looks = matches!(ask.want, Want::Look { .. });
         if self.makes(&page.at()) {
             return done(refuse(End::Maker, crate::signs::MAKER_IS_THEIRS));
         }
@@ -716,6 +734,7 @@ impl Inner {
         }
         let run = self.runs.get();
         self.runs.set(run + 1);
+        page.only_read.set(Some(looks && page.only_read.get() != Some(false)));
         let fresh = page.shared.note(|board| board.begin(run, Holder::Agent(ask.by)));
         *page.asked.borrow_mut() = Some((run, done));
         *accepted = Some(run);
@@ -894,9 +913,11 @@ impl Inner {
     pub fn slept(&self) {
         self.one_goes();
         let its = |page: &&Rc<Page>| !page.is_persons() && page.may_be_put_away();
-        let mut light: Vec<_> = self.pages.borrow().iter().filter(its).cloned().collect();
+        let of_agents: Vec<_> = self.pages.borrow().iter().filter(its).cloned().collect();
+        // Its agent has the words, and comes back to few of them: waiting for one is a second, and keeping one is 50 to 200 MB.
+        let (read, mut light): (Vec<_>, Vec<_>) = of_agents.into_iter().partition(|page| page.was_only_read());
+        read.iter().for_each(puts_away);
         let memory = (self.memory.get())();
-        // Those of agents.
         light.sort_by_key(|p| p.asleep.get());
         let room = memory.free == Free::Enough;
         let (most, heavy) = if room { (LIGHT_WITH_ROOM, WEIGH_WITH_ROOM) } else { (LIGHT, WEIGH) };
@@ -968,7 +989,9 @@ impl Inner {
             Timer::Seen => page.rang(),
             #[cfg(windows)]
             Timer::Ends => page.ends(),
-            Timer::Away if page.is_persons() => self.goes_if_next(&page),
+            #[cfg(windows)]
+            Timer::There => page.asks_whether_there(),
+            Timer::Away if page.is_persons() && !page.left.take() => self.goes_if_next(&page),
             Timer::Away => page.put_away(),
         }
     }
@@ -992,6 +1015,8 @@ pub struct Page {
     pub person: Cell<bool>,
     /// When an agent began or ended something there last.
     worked: Cell<Option<Instant>>,
+    /// Its agent looked at it and did nothing there. None: it did not even look.
+    only_read: Cell<Option<bool>>,
     /// It was told to go on with the other sign-ins, so what loads now does not count.
     pub moving: Cell<bool>,
     /// It goes back, and where it was is not to be gone back to.
@@ -1009,6 +1034,8 @@ pub struct Page {
     pub asleep: Cell<Option<Instant>>,
     /// When the person had it in front of them last, or it was opened, and whether they ever had.
     used_by_hand: Cell<(Instant, bool)>,
+    /// Its tab went by itself: its program ends, however much memory there is.
+    left: Cell<bool>,
     pinned: Cell<bool>,
     /// The tab of its window in which it stands.
     tab: Cell<Option<u64>>,
@@ -1058,6 +1085,7 @@ impl Page {
             by: Default::default(),
             person: Default::default(),
             worked: Default::default(),
+            only_read: Default::default(),
             moving: Default::default(),
             steps_back: Default::default(),
             signing: Default::default(),
@@ -1069,6 +1097,7 @@ impl Page {
             closed: Default::default(),
             asleep: Default::default(),
             used_by_hand: Cell::new((Instant::now(), false)),
+            left: Cell::new(false),
             pinned: Default::default(),
             tab: Default::default(),
             aside: Default::default(),
@@ -1126,10 +1155,16 @@ impl Page {
     pub fn at_hand(&self) -> bool {
         self.busy()
             || self.lent()
+                && !self.was_only_read()
                 && self
                     .up
                     .upgrade()
                     .is_some_and(|inner| inner.of_one(self).iter().take(AT_HAND).any(|it| it.id == self.id))
+    }
+
+    /// All that its agent wanted of it are its words, and those it has. It is let go as soon as it sleeps.
+    fn was_only_read(&self) -> bool {
+        self.only_read.get() == Some(true) && !self.used_by_hand.get().1
     }
 
     /// Its view goes. The page itself stays and can start again.
@@ -1370,6 +1405,7 @@ impl Page {
         inner.stop_timer(self.id, Timer::Rest);
         inner.stop_timer(self.id, Timer::LongRest);
         inner.stop_timer(self.id, Timer::Away);
+        self.left.set(false);
         let (slept, away) = (self.asleep.take().is_some(), self.away.replace(false));
         if slept || away {
             self.tell(News::Asleep(false));
@@ -1437,12 +1473,13 @@ impl Page {
         self.address.borrow().as_deref().is_some_and(|it| !crate::shut::is_shut(it))
     }
 
+    fn loses_nothing(&self) -> bool {
+        self.loads_again() && self.asleep.get().is_some() && self.typed.get() == (false, false) && !self.awake()
+    }
+
     pub fn may_be_put_away(&self) -> bool {
-        self.loads_again()
-            && self.asleep.get().is_some()
+        self.loses_nothing()
             && !self.away.get()
-            && self.typed.get() == (false, false)
-            && !self.awake()
             // Whoever comes back to the window finds the one in front as it was, as long as there is memory for that.
             && (self.is_persons() || !(self.placed() && self.up.upgrade().is_some_and(|inner| inner.has_room())))
     }

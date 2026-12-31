@@ -6,6 +6,7 @@ use crate::{
     logs::{self, Are, Logs},
     process::{Home, LOOK, Process, Program, find, home_of, place_of, signing},
     reads::{self, Read},
+    straight::{self, Reads},
     talk::{self, Desk, Form, Speak, begun, key, text},
     words::{self, list},
 };
@@ -671,6 +672,10 @@ impl Speak for Speaks {
         LABEL
     }
 
+    fn pieces(&self) -> Option<Reads> {
+        Some(straight::codex)
+    }
+
     fn open(&mut self, desk: &mut Desk) {
         self.request("initialize", hello(), Sent::Hello, desk);
     }
@@ -1298,7 +1303,7 @@ impl Speaks {
                     if said.len() > KEPT {
                         said.drain(..said.ceil_char_boundary(said.len() - KEPT / 2));
                     }
-                    call.out = words::said(said);
+                    (call.out, call.inked) = (words::said(said), words::inked(said));
                     desk.call(part, call.clone());
                 }
             }
@@ -1494,6 +1499,9 @@ impl Speaks {
                         Tool::Read if call.state == CallState::Done => String::new(),
                         _ => words::said(said),
                     };
+                    if call.tool == Tool::Run {
+                        call.inked = words::inked(said);
+                    }
                     if let Some(pid) = item["processId"].as_str().filter(|_| of.is_none())
                         && state == CallState::Done
                         && exit.is_none()

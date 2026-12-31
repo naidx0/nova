@@ -20,6 +20,9 @@ pub(crate) struct Looked {
     found: Vec<Found>,
 }
 
+/// Of so many talks it is remembered where the person read. Then the oldest is forgotten.
+const READ: usize = 200;
+
 /// What the person wants to see of a talk, which may not have been read so far back yet.
 #[derive(Clone, Copy)]
 pub(crate) enum Seek {
@@ -30,14 +33,17 @@ pub(crate) enum Seek {
     Said(ItemId),
     /// The same item as `Item`, and seen whole.
     Open(ItemId),
+    /// What stood on top when the person left the talk, and its place. If it is gone nobody looks further up than that.
+    Read(ItemId, u64),
 }
+
+/// In which talk, and how many items are asked for next on the way there.
+pub(crate) type Sought = (ThingId, Seek, u32);
 
 pub(crate) struct Place {
     thing: ThingId,
     item: Option<ItemId>,
     around: Option<String>,
-    /// It was settled when it was found.
-    settled: bool,
 }
 
 /// A thread, page or terminal that has the words.
@@ -64,7 +70,7 @@ impl Desk {
     }
 
     /// Best first: what has the words in its name, then in that of its project, then in its last line, then anywhere in it. What is
-    /// settled comes behind all of these, in the same order.
+    /// settled or closed stands among them as all others do.
     pub fn hits(&self) -> impl Iterator<Item = Hit<'_>> {
         self.hits.iter().filter_map(|place| {
             let (it, h) = (self.thing(place.thing)?, self.host_of(place.thing.0)?);
@@ -111,8 +117,8 @@ impl Desk {
         };
         let mut known: Vec<_> = self.things().filter(|_| !parts.is_empty()).collect();
         // For the same words each stays where it stands: somebody reads the list, or aims at a line of it.
-        let stood: HashMap<_, _> = self.hits.iter().enumerate().map(|(at, it)| (it.thing, (at, it.settled))).collect();
-        known.sort_unstable_by_key(|t| (stood.get(&t.id).map_or(MOST, |it| it.0), Reverse(t.touched), t.id));
+        let stood: HashMap<_, _> = self.hits.iter().enumerate().map(|(at, it)| (it.thing, at)).collect();
+        known.sort_unstable_by_key(|t| (stood.get(&t.id).copied().unwrap_or(MOST), Reverse(t.touched), t.id));
         let (named, rest): (Vec<_>, Vec<_>) = known.into_iter().partition(|t| has(&t.name));
         let (inside, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|t| has(self.folder_of(t)));
         let said = rest.into_iter().filter(|t| has(&t.line));
@@ -133,12 +139,10 @@ impl Desk {
         let all = known.chain(found.into_iter().map(|(_, f)| place(f)));
         let mut all: Vec<_> = all
             .filter_map(|(thing, item, around)| {
-                let it = self.thing(thing).filter(|_| seen.insert(thing))?;
-                let now = || it.settled || self.settled_with(it).is_some();
-                Some(Place { thing, item, around, settled: stood.get(&thing).map_or_else(now, |it| it.1) })
+                self.thing(thing).filter(|_| seen.insert(thing))?;
+                Some(Place { thing, item, around })
             })
             .collect();
-        all.sort_by_key(|it| it.settled);
         all.truncate(MOST);
         self.hits = all;
         self.show(Show::Found);
@@ -155,33 +159,81 @@ impl Desk {
         all.into_iter().map(|t| t.id).collect()
     }
 
+    /// The person wants to see one place at a time. Where they read in what stands beside it stays.
+    fn seeks(&mut self, thing: ThingId, seek: Option<Seek>) {
+        self.visit(View::Thing(thing));
+        self.seek.retain(|it| it.0 != thing && matches!(it.1, Seek::Read(..)));
+        self.seek.extend(seek.map(|it| (thing, it, PAGE)));
+    }
+
     /// Opens a thread at this item. When the row is there, `Show::At` says which one it is.
     pub fn go_to(&mut self, thing: ThingId, item: Option<ItemId>) {
-        self.visit(View::Thing(thing));
-        self.seek = item.map(|item| (thing, Seek::Item(item), PAGE));
+        self.seeks(thing, item.map(Seek::Item));
     }
 
     /// The same for a message between sessions, by the name that it has on both sides. It is not looked for further up.
     pub(crate) fn go_to_said(&mut self, thing: ThingId, said: Option<ItemId>) {
-        self.visit(View::Thing(thing));
-        self.seek = said.map(|said| (thing, Seek::Said(said), PAGE));
+        self.seeks(thing, said.map(Seek::Said));
     }
 
     /// There it is seen whole, also when another row says it.
     pub(crate) fn go_to_open(&mut self, thing: ThingId, item: Option<ItemId>) {
-        self.visit(View::Thing(thing));
-        self.seek = item.map(|item| (thing, Seek::Open(item), PAGE));
+        self.seeks(thing, item.map(Seek::Open));
     }
 
     /// To the person's own message that this line of Nova's talk quotes.
     pub fn go_to_wish(&mut self, thing: ThingId, quote: ItemId) {
-        self.visit(View::Thing(thing));
-        self.seek = Some((thing, Seek::Wish(quote), PAGE));
+        self.seeks(thing, Some(Seek::Wish(quote)));
     }
 
-    /// One step nearer to the item the person wants to see.
+    /// Where one reads in a talk is written down when it goes out of sight, for nobody draws it there. It is there again when
+    /// one comes back to its tab, when it opens again and after the next start (decided 81). `leaves`: the window goes.
+    pub(crate) fn keeps_where_one_reads(&mut self, leaves: bool) {
+        let sight: Vec<_> = self.places.in_front().into_iter().filter_map(View::thing).collect();
+        for chat in &self.chats {
+            let thing = chat.thing;
+            let left = self.seen_since.contains(&thing) && (leaves || !sight.contains(&thing));
+            // One that is still on its way there was not read since.
+            if !left || !chat.loaded() || self.seek.iter().any(|it| it.0 == thing) {
+                continue;
+            }
+            match chat.reads_where() {
+                Some(Some(place)) => _ = self.places.read.insert(thing, place),
+                // Nothing was drawn since it opened there.
+                Some(None) => {}
+                None => _ = self.places.read.remove(&thing),
+            }
+        }
+        while self.places.read.len() > READ {
+            self.places.read.pop_first();
+        }
+        self.seen_since.retain(|it| sight.contains(it));
+        for thing in sight {
+            if self.seen_since.insert(thing)
+                && !leaves
+                && self.seek.iter().all(|it| it.0 != thing)
+                && let Some((item, n)) = self.places.read.get(&thing)
+            {
+                self.seek.push((thing, Seek::Read(*item, *n), PAGE));
+            }
+        }
+    }
+
+    /// The person scrolled in it or sent something there. They are not led back to where they read before any more.
+    pub(crate) fn reads_no_more(&mut self, thing: ThingId) {
+        self.seek.retain(|it| it.0 != thing || !matches!(it.1, Seek::Read(..)));
+    }
+
+    /// One step nearer to the item the person wants to see, and to where they read in what came into sight.
     pub(crate) fn step_to(&mut self) {
-        let Some((thing, seek, count)) = self.seek else { return };
+        for it in std::mem::take(&mut self.seek) {
+            let still = self.steps(it);
+            self.seek.extend(still);
+        }
+    }
+
+    /// Gives what is still to be done.
+    fn steps(&mut self, (thing, seek, count): Sought) -> Option<Sought> {
         // Its row can be a new one then, and is told before anybody goes there.
         if let Seek::Open(item) = seek
             && let Some(chat) = self.chats.iter_mut().find(|it| it.thing == thing && it.loaded() && !it.coming())
@@ -191,33 +243,30 @@ impl Desk {
             let splices = chat.splices();
             self.outs.extend(splices.into_iter().map(|splice| Out::Show(Show::Rows { thing, splice })));
         }
-        let gone = self.front() != View::Thing(thing);
-        let Some(chat) = self.chat(thing).filter(|c| !gone && c.loaded() && !c.lacks()) else {
-            self.seek = self.seek.filter(|_| !gone);
-            return;
+        let there = match seek {
+            Seek::Read(..) => self.places.in_front().contains(&View::Thing(thing)),
+            _ => self.front() == View::Thing(thing),
+        };
+        let Some(chat) = self.chat(thing).filter(|c| there && c.loaded() && !c.lacks()) else {
+            return there.then_some((thing, seek, count));
         };
         let (item, session) = match seek {
-            Seek::Item(item) | Seek::Open(item) => (Some(item), None),
+            Seek::Item(item) | Seek::Open(item) | Seek::Read(item, _) => (Some(item), None),
             Seek::Said(said) => (chat.said_as(said), None),
             Seek::Wish(quote) => chat.quoted(quote).unwrap_or_default(),
         };
         match item.and_then(|item| chat.row_of(item)) {
-            None if matches!(seek, Seek::Said(_)) => {}
-            None if chat.older() => {
-                // Most are near. One that is not in the first page is far, and each page costs the way there and back.
-                if self.ask_older(thing, count) {
-                    self.seek = Some((thing, seek, FAR));
-                }
-                return;
-            }
+            None if matches!(seek, Seek::Said(_)) || matches!(seek, Seek::Read(_, n) if chat.from() <= n) => {}
+            // Most are near. One that is not in the first page is far, and each page costs the way there and back.
+            None if chat.older() => return Some((thing, seek, if self.ask_older(thing, count) { FAR } else { count })),
             Some(row) => {
                 self.reads_above(thing, true);
-                self.show(Show::At { thing, row });
+                self.show(if let Seek::Read(..) = seek { Show::On { thing, row } } else { Show::At { thing, row } });
             }
             // It quotes no message, only what the work was called.
             None => session.into_iter().for_each(|it| self.go(View::Thing(it))),
         }
-        self.seek = None;
+        None
     }
 
     /// What `nova:9f3ab2` names. Of two with the same end the one on the computer of `from` counts, then the newest.
@@ -260,7 +309,9 @@ impl Desk {
             && apart.is_none()
             && let Some(tab) = self.tab().filter(|it| Some(it.id) == source)
         {
-            if self.talk_in(View::Thing(from)).is_none() || self.talk_of(tab.at).is_none_or(|talk| talk == from) {
+            // A link in a file belongs to the talk beside which that file stands. Who reads something else there keeps it.
+            let talk = self.talk_in(View::Thing(from)).or_else(|| self.carrier(from));
+            if talk.is_some() && self.talk_of(tab.at) == talk && tab.tooled(tab.at) {
                 return false;
             }
             refocus = Some((tab.id, tab.at, tab.full));
@@ -298,7 +349,7 @@ impl Desk {
         all.into_iter().find(|v| {
             let Some(t) = v.thing().and_then(|id| self.thing(id)) else { return false };
             // A URL can show a different account. A file belongs to one computer.
-            matches!(&t.kind, Kind::Page { url, profile: p } if p == profile && (!file || self.host_of(t.id.0) == self.host_of(from.0)) && end(url) == address)
+            matches!(&t.kind, Kind::Page { url, profile: p } if p == profile && (!file || self.host_of(t.id.0) == self.lies_on(from)) && end(url) == address)
         })
     }
 

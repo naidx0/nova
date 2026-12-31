@@ -157,6 +157,11 @@ impl Desk {
         self.slips.get(&thing.0).is_some_and(|s| !s.text.trim().is_empty()) || self.others(thing).next().is_some()
     }
 
+    /// Its computer did not take what is typed there.
+    pub(crate) fn is_draft_refused(&self, thing: ThingId) -> bool {
+        self.boxes.get(&thing).is_some_and(|it| it.rejected.is_some())
+    }
+
     fn pause(&self, about: Uuid) -> Ms {
         let long = self.slips.get(&about).map_or(0, |s| s.text.len() / MORE);
         PAUSE * (1 + long as Ms)

@@ -10,10 +10,10 @@ use stencil_ui::{Key, Modifiers};
 use super::{seen, web};
 use crate::tests::Screen;
 
-struct Luck(u64);
+pub struct Luck(pub u64);
 
 impl Luck {
-    fn to(&mut self, n: usize) -> usize {
+    pub fn to(&mut self, n: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;

@@ -1,6 +1,6 @@
 //! The tabs beside a session, and several of them closed and back again with one press.
 
-use nova_model::{Act, JobId, JobState, ThingId};
+use nova_model::{Act, JobId, JobState, Mark, ThingId};
 
 use crate::places::{Tab, View};
 use crate::{Desk, command_name, short_name};
@@ -19,6 +19,8 @@ pub enum GoesOn {
     Job { talk: ThingId, job: JobId, name: String },
     /// This agent has it in its hand.
     Agent { talk: ThingId, name: String },
+    /// These sessions of the person were closed while they worked. `name`: of the first.
+    Own { talks: Vec<ThingId>, name: String },
 }
 
 impl GoesOn {
@@ -26,6 +28,8 @@ impl GoesOn {
         match self {
             Self::Job { name, .. } => format!("{name} still runs."),
             Self::Agent { name, .. } => format!("An agent still works on {name}."),
+            Self::Own { talks, name } if talks.len() == 1 => format!("{name} works on"),
+            Self::Own { talks, .. } => format!("{} sessions work on", talks.len()),
         }
     }
 }
@@ -97,6 +101,10 @@ impl Desk {
     pub fn runs_in(&self, view: View) -> Option<GoesOn> {
         let View::Thing(id) = view else { return None };
         let it = self.thing(id)?;
+        if it.is_thread() {
+            let works = matches!(it.mark, Mark::Working { .. }) && !self.is_nova(id);
+            return works.then(|| GoesOn::Own { talks: vec![id], name: short_name(&it.name) });
+        }
         let runs = |job: &&nova_model::Job| job.terminal == Some(id) && job.state == JobState::Runs;
         if let Some(job) = self.hosts.iter().flat_map(|it| &it.jobs).find(runs) {
             return Some(GoesOn::Job { talk: job.thing, job: job.id, name: command_name(&job.words) });
@@ -105,15 +113,25 @@ impl Desk {
         Some(GoesOn::Agent { talk, name: short_name(&it.name) })
     }
 
+    /// All sessions that are closed with one press are told in one line.
+    pub(crate) fn tells_going_on(&mut self, new: Option<GoesOn>) {
+        match (&mut self.going_on, new) {
+            (Some(GoesOn::Own { talks, .. }), Some(GoesOn::Own { talks: more, .. })) => talks.extend(more),
+            (Some(GoesOn::Own { .. }), None) => {}
+            (now, new) => *now = new,
+        }
+    }
+
     /// What goes on although its tab was closed just now, once.
     pub fn take_going_on(&mut self) -> Option<GoesOn> {
         self.going_on.take()
     }
 
     pub fn end_going_on(&mut self, it: &GoesOn) {
-        match *it {
-            GoesOn::Job { talk, job, .. } => self.turn_job(talk, job, false),
-            GoesOn::Agent { talk, .. } => self.stop(talk),
+        match it {
+            GoesOn::Job { talk, job, .. } => self.turn_job(*talk, *job, false),
+            GoesOn::Agent { talk, .. } => self.stop(*talk),
+            GoesOn::Own { talks, .. } => talks.iter().for_each(|it| self.stop(*it)),
         }
     }
 }

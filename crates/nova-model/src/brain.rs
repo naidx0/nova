@@ -597,10 +597,13 @@ pub enum AskBrain {
         had: u64,
     },
     /// Somebody waits for the person, and the window at this computer could say so. Nobody has touched the computer for so
-    /// long. All that ask in the same moment hear which one it is: the one that the person is at.
+    /// long. All that ask in the same moment hear which one it is: the one that the person is at. `front`: they have Nova
+    /// in front of them there, and then no other one says it.
     Tells {
         on: HostId,
         idle: Ms,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        front: bool,
     },
     /// What agents did after this number, and what of theirs was taken back after that one.
     Moved {

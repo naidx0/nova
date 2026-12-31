@@ -6,6 +6,7 @@ use crate::{
     logs::{self, Are, Logs},
     process::{LOOK, Process, Program, find, home_of, place_of, types},
     reads::{self, Read},
+    straight::{self, Reads},
     talk::{self, Desk, Speak, begun, key, text},
     words::{self, list},
 };
@@ -568,6 +569,10 @@ impl Speak for Speaks {
         LABEL
     }
 
+    fn pieces(&self) -> Option<Reads> {
+        Some(straight::omp)
+    }
+
     fn open(&mut self, desk: &mut Desk) {
         desk.send(json!({"id": "protocol", "type": "negotiate_protocol", "protocolVersion": 2}));
         desk.send(json!({"id": "events", "type": "set_event_filter", "events": EVENTS, "messageUpdates": "delta"}));
@@ -994,7 +999,10 @@ impl Speaks {
         let Some(last) = preview.lines().rev().find(|s| !s.trim().is_empty()) else { return };
         let result = words::one_line(&words::plain(last), 160);
         if !result.is_empty() {
-            desk.call(id, Call { out: words::said(preview), result, ..begins(name, input, desk) });
+            desk.call(
+                id,
+                Call { out: words::said(preview), inked: words::inked(preview), result, ..begins(name, input, desk) },
+            );
         }
     }
 
@@ -1192,8 +1200,8 @@ impl Speaks {
 
     /// The turn is over, and nothing in it is open any more.
     fn forget(&mut self) {
-        self.calls.clear();
-        self.streamed.clear();
+        // Not only emptied: they had room for every step of the longest turn.
+        (self.calls, self.streamed) = Default::default();
         self.helpers.retain(|_, helper| helper.call.state == CallState::Running || helper.asked);
     }
 
@@ -1349,7 +1357,9 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
         _ => CallState::Done,
     };
     let changes = (tool == Tool::Write && !failed).then(|| changes(name, input, details)).flatten();
-    Call { out, tool, target, why: why(input), result, state, changes, saw, ..Call::default() }
+    let inked = if tool == Tool::Run { words::inked(printed) } else { vec![] };
+    let holds = holds(name, input);
+    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, holds, ..Call::default() }
 }
 
 /// Where its model writes what a step is for. It takes that out of what the tool gets.
@@ -1368,8 +1378,13 @@ fn why(input: &Value) -> String {
     words::one_line(&words::plain(all.split_once(": ").map_or(all, |it| it.0)), 120)
 }
 
+/// Its own browser is open until it closes it.
+fn holds(name: &str, input: &Value) -> Option<bool> {
+    (name == ITS).then(|| input["action"] != "close")
+}
+
 fn begins(name: &str, input: &Value, desk: &Desk) -> Call {
-    Call { why: why(input), ..begun(what(name, input, desk)) }
+    Call { why: why(input), holds: holds(name, input), ..begun(what(name, input, desk)) }
 }
 
 impl Used {
@@ -1559,6 +1574,16 @@ mod tests {
         assert_eq!(came("read", &input, &result, true, &desk).saw, "", "a read that failed saw nothing");
         let given = came("mcp__cupshop_draw", &json!({}), &result, false, &desk);
         assert_eq!(&*given.saw, "iVBORw0KGgo=", "a tool of a server gave it");
+    }
+
+    /// Nova hears of it as of a page, and it ends with OMP. A search is no such thing.
+    #[test]
+    fn a_browser_of_omp_stays_open_until_it_is_closed() {
+        let desk = Desk::new(words::Folder::new(std::path::Path::new("/work")));
+        let holds = |name, input| came(name, &input, &json!({}), false, &desk).holds;
+        assert_eq!(holds("browser", json!({"action": "open", "url": "https://example.com"})), Some(true));
+        assert_eq!(holds("browser", json!({"action": "close"})), Some(false));
+        assert_eq!(holds("web_search", json!({"query": "tea"})), None);
     }
 
     /// It marks that in the details, so words that a command printed are not taken for it.

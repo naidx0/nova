@@ -10,6 +10,7 @@ use crate::areas::Area;
 use crate::control::Control;
 use crate::float::Under;
 use crate::grip::grip;
+use crate::left::unsent;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{hand, opens, press, soon, taken};
@@ -158,6 +159,7 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let time = it.as_ref().filter(|_| says.is_some());
     let says = says.unwrap_or_else(|| "Say what to do".into());
     let gone = who_is_gone(nova).filter(|_| !matches!(sign, Sign::NeedsYou | Sign::Works(_)));
+    let lies = nova.desk.nova().and_then(|id| unsent::of(nova, id));
     let node = ui!(retain doc, at =>
         <button id="nova-tile" class="nova-tile" class:on={nova.desk.at_nova()} class:unread={sign == Sign::New} on:click={press(page)}>
             <span class="nova-face">
@@ -170,11 +172,15 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                         if let Some(since) = it.since { {|doc: &mut Document, at| clock::short(doc, at, since)} } else { {|doc: &mut Document, at| clock::brief(doc, at, it.touched)} }
                     </span> }
                 </span>
-                <span class="nova-says fades">if let Some(who) = &gone { {|doc: &mut Document, at| signs::gone(doc, at, who, true)} } else { {&says} }</span>
+                <span class="nova-second">
+                    <span class="nova-says fades">if let Some(who) = &gone { {|doc: &mut Document, at| signs::gone(doc, at, who, true)} } else { {&says} }</span>
+                    if let Some(it) = &lies { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
+                </span>
             </span>
         </button>
     );
-    let before = marks::listed(&["Nova", words::sign(sign), if gone.is_some() { "" } else { &says }]);
+    let not_sent = lies.as_ref().map_or("", |it| &it.says);
+    let before = marks::listed(&["Nova", words::sign(sign), if gone.is_some() { "" } else { &says }, not_sent]);
     signs::hears_gone(doc, node, before, gone.as_ref());
     node
 }

@@ -3,12 +3,12 @@
 
 use nova_model::brain::{Feed, Kind, Which};
 use stencil_kit::MenuItem;
-use stencil_ui::{Document, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, NodeId, ui};
 
 use super::{Mine, Only, Page, came, change, itself, table};
 use crate::count;
 use crate::nova::Nova;
-use crate::press::{drawn, press};
+use crate::press::press;
 use crate::start::Icon;
 
 /// So many places stand there by themselves.
@@ -91,12 +91,6 @@ fn goes(nova: &mut Nova, to: To) {
         }
         To::Kept(only) => itself::inbox(nova, only),
     }
-    // Where they stand beside each other the chosen one is in sight.
-    nova.later(|doc, _| {
-        if let Some(it) = drawn(doc, ".rail-one.on") {
-            doc.scroll_into_view(it, ScrollBlock::Nearest);
-        }
-    });
 }
 
 /// Its key.

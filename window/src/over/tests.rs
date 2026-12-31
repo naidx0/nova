@@ -425,6 +425,29 @@ fn its_keys_are_changed_in_settings_and_it_is_switched_off_there() {
     assert!(!kept(&s).on && s.all("#over-keys").is_empty());
 }
 
+/// The box has a step to its ground in each look, whatever lies below: over a black program it is lighter, over a white one the
+/// ground comes up to it.
+#[test]
+fn the_box_is_seen_over_a_black_and_over_a_white_program() {
+    let mut s = small(&Screen::new());
+    let mut wrong = vec![];
+    for (below, least) in [("#000", 1.15), ("#fff", 1.08)] {
+        s.window.ui.replace_sheet("below", &format!("html, body:has(> .over) {{ background: {below}; }}"));
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.run(400.0);
+            let [x, y, w, h] = s.rect(s.one(".box"));
+            let (image, scale) = (s.image(), s.window.ui.scale);
+            let at = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb();
+            let (paper, ground) = (at(x + w / 2.0, y + 5.0), at(x - 4.0, y + h / 2.0));
+            if paper.contrast(ground) < least {
+                wrong.push(format!("{look:?} over {below}: {paper:?} on {ground:?}, {:.3}", paper.contrast(ground)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_small_window() {
@@ -1371,6 +1394,11 @@ fn beside_each_other() -> [Screen; 2] {
         }
     });
     fronts(&mut all, 0);
+    // It is read now, and in the list of the other one it goes down for that.
+    let read = all[0].window.nova.desk.front().thing().unwrap();
+    both_until(&mut all, "it is read", |all| {
+        all.iter().all(|s| s.window.nova.desk.thing(read).unwrap().mark == nova_model::Mark::Seen)
+    });
     all
 }
 
@@ -1385,6 +1413,18 @@ fn both_run(all: &mut [Screen; 2]) {
         all.iter_mut().for_each(|it| it.run(32.0));
         std::thread::sleep(std::time::Duration::from_millis(15));
     }
+}
+
+/// Until it is so: a disk under load takes as long as it takes.
+fn both_until(all: &mut [Screen; 2], what: &str, mut is: impl FnMut(&mut [Screen; 2]) -> bool) {
+    for _ in 0..600 {
+        if is(all) {
+            return;
+        }
+        all.iter_mut().for_each(|it| it.run(32.0));
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    panic!("never: {what}");
 }
 
 #[test]
@@ -1441,6 +1481,8 @@ fn a_tab_that_is_let_go_over_another_window_is_in_its_row() {
     let (x, y) = there(before_all);
     all[0].carries(from, (x, y));
     all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    let there_too = all[0].folder().join(format!("window-2/slip-{thing}"));
+    both_until(&mut all, "its words are on the disk of the other", |_| there_too.exists());
     both_run(&mut all);
     assert_eq!([names(&all[0]), names(&all[1])], [vec!["Bread"], vec!["Garden", "Week", "Song"]]);
     assert_eq!(
@@ -1459,10 +1501,163 @@ fn a_tab_that_is_let_go_over_another_window_is_in_its_row() {
     let (x, y) = there(behind);
     all[0].carries(from, (x, y));
     all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    // It closes when the last one is on the disk of the other, and asks for that once.
+    let mut asked = 0;
+    both_until(&mut all, "it closes", |all| {
+        asked += all[0].window.nova.take_asks().len();
+        asked > 0
+    });
     both_run(&mut all);
     assert_eq!(names(&all[1]), ["Garden", "Week", "Song", "Bread"]);
-    assert_eq!(all[0].window.nova.take_asks().len(), 1, "it closes");
+    assert_eq!(asked + all[0].window.nova.take_asks().len(), 1, "it closes");
     assert_eq!(both(|b| b.larges.len()), 2, "and no third one opened");
+}
+
+/// What is given goes into the other window by the same table: that one shows it under the hand, and takes it there.
+#[test]
+fn what_is_given_goes_to_a_session_in_the_list_of_another_window_too() {
+    use stencil_ui::PointerButton;
+    let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    let mut all = beside_each_other();
+    let shows = |s: &Screen| (s.all(".carried").len(), s.all(".lands").len());
+    // A session of the list: into the row it is a tab there, and on the row of another one that one gets it.
+    let bread = all[0].window.nova.desk.tabs()[0].main.thing().unwrap();
+    let song = all[1].window.nova.desk.tabs()[1].main.thing().unwrap();
+    let from = {
+        let row = crate::table::tests::row_of(&all[0], bread);
+        all[0].middle(row)
+    };
+    let onto = {
+        let row = crate::table::tests::row_of(&all[1], song);
+        all[1].middle(row)
+    };
+    let there = |(x, y): (f32, f32)| (x + 1500.0, y);
+    let (x, y) = there(onto);
+    all[0].carries(from, (x, y));
+    both_run(&mut all);
+    assert_eq!((shows(&all[0]).1, shows(&all[1]).0), (0, 1), "that window shows it");
+    assert!(all[1].says(".gives-to").starts_with("Give to "), "{}", all[1].says(".gives-to"));
+    all[0].key(Key::Escape, Modifiers::default());
+    all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    both_run(&mut all);
+    all.iter_mut().for_each(|it| it.run(400.0));
+    assert_eq!((shows(&all[0]), shows(&all[1])), ((0, 0), (0, 0)), "Escape");
+    assert_eq!(all[1].window.nova.desk.paper(song).files.len(), 0);
+    all[0].carries(from, (x, y));
+    all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    both_until(&mut all, "it lies there", |all| !all[1].window.nova.desk.paper(song).files.is_empty());
+    both_run(&mut all);
+    assert_eq!(all[1].window.nova.desk.paper(song).files.len(), 1, "and nothing is sent");
+    all.iter_mut().for_each(|it| it.run(400.0));
+    assert_eq!((shows(&all[0]), shows(&all[1])), ((0, 0), (0, 0)));
+
+    // Over its row of tabs that one goes there itself.
+    let (x, y) = there((700.0, 18.0));
+    all[0].carries(from, (x, y));
+    both_run(&mut all);
+    all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    both_until(&mut all, "it is in the other one", |all| names(&all[0]).len() == 1 && names(&all[1]).len() == 3);
+    assert_eq!([names(&all[0]), names(&all[1])], [vec!["Garden"], vec!["Week", "Song", "Bread"]]);
+}
+
+/// A file of an answer, and letters. Between the two windows it is let go nowhere, and goes back.
+#[test]
+fn a_file_goes_from_an_answer_into_another_window() {
+    use stencil_ui::PointerButton;
+    let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    let mut one = Screen::new();
+    let (other, _, folder) = crate::gives::files_tests::made(&mut one);
+    let two = one.second();
+    let mut all = [one, two];
+    both(|b| b.larges = all.iter().map(|it| Large { holds: vec![], ..Large::of(&it.window.nova) }).collect());
+    both(|b| {
+        for it in &mut b.larges {
+            it.stands = Some(stencil_window::Rect::new(1500.0 * (it.no - 1) as f32, 0.0, 1440.0, 900.0));
+        }
+    });
+    all[1].until("the list", |s| s.window.nova.desk.thing(other).is_some());
+    fronts(&mut all, 0);
+    let from = {
+        let card = all[0].one(".made-go");
+        all[0].middle(card)
+    };
+    let (x, y) = {
+        let row = crate::table::tests::row_of(&all[1], other);
+        let (x, y) = all[1].middle(row);
+        (x + 1500.0, y)
+    };
+    all[0].carries(from, (x, y));
+    both_run(&mut all);
+    assert_eq!((all[0].all(".carried").len(), all[1].all(".carried").len()), (0, 1), "it is seen where the hand is");
+    assert_eq!(all[1].says(".gives-to"), "Give to Till on one page");
+    all[0].does(InputEvent::PointerMove { x: 1460.0, y, pointer, mods });
+    both_run(&mut all);
+    assert_eq!((all[0].all(".carried").len(), all[1].all(".carried").len()), (1, 0), "between the two");
+    all[0].does(InputEvent::PointerUp { x: 1460.0, y, button, pointer, mods });
+    both_run(&mut all);
+    all.iter_mut().for_each(|it| it.run(400.0));
+    assert_eq!((all[0].all(".carried").len(), all[1].all(".carried").len()), (0, 0));
+    all[0].carries(from, (x, y));
+    all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    both_run(&mut all);
+    assert_eq!(all[1].window.nova.desk.paper(other).files, [folder.join("notes.md").display().to_string()]);
+    // Where nobody takes it there, it goes back to its card here.
+    let nowhere = (1500.0 + 700.0, 899.0);
+    all[0].carries(from, nowhere);
+    both_run(&mut all);
+    all[0].does(InputEvent::PointerUp { x: nowhere.0, y: nowhere.1, button, pointer, mods });
+    both_run(&mut all);
+    all.iter_mut().for_each(|it| it.run(400.0));
+    assert_eq!((all[0].all(".carried").len(), all[1].all(".carried").len()), (0, 0));
+}
+
+/// A letter too, marked as what came from outside. When its window closes in the middle of it, nothing is left in the other.
+#[test]
+fn a_letter_goes_to_a_session_in_another_window() {
+    use stencil_ui::PointerButton;
+    let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    let one = crate::control::came::tests::beside_a_session();
+    let two = one.second();
+    let mut all = [one, two];
+    both(|b| b.larges = all.iter().map(|it| Large { holds: vec![], ..Large::of(&it.window.nova) }).collect());
+    both(|b| {
+        for it in &mut b.larges {
+            it.stands = Some(stencil_window::Rect::new(1500.0 * (it.no - 1) as f32, 0.0, 1440.0, 900.0));
+        }
+    });
+    // Its Inbox was never open, so it does not know the letter.
+    all[1].until("the list", |s| !s.all(".session .what").is_empty());
+    fronts(&mut all, 0);
+    let from = {
+        let row = crate::control::came::tests::row_of(&all[0], "The boat");
+        all[0].middle(row)
+    };
+    let (x, y) = {
+        let row = all[1].one(".session .what");
+        let (x, y) = all[1].middle(row);
+        (x + 1500.0, y)
+    };
+    let thing = all[1].window.nova.desk.awake().find(|it| all[1].window.nova.desk.nova() != Some(it.id)).unwrap().id;
+    all[0].carries(from, (x, y));
+    both_run(&mut all);
+    assert_eq!(all[1].all(".carried").len(), 1);
+    // With the sign of its source, which that window does not know either.
+    assert_eq!(all[1].all("#in-hand .gmail-a").len(), 1);
+    all[0].shot("two-letter-from");
+    all[1].shot("two-letter-to");
+    larges::closes(&mut all[0].window.nova);
+    both_run(&mut all);
+    assert_eq!((all[1].all(".carried").len(), all[1].all(".lands").len()), (0, 0), "its window closes");
+    all[0].key(Key::Escape, Modifiers::default());
+    all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    all[0].run(400.0);
+    all[0].carries(from, (x, y));
+    all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    both_run(&mut all);
+    let lies = all[1].window.nova.desk.paper(thing).files.clone();
+    assert_eq!(lies.len(), 1);
+    assert!(nova_model::Letter::of(&lies[0]).is_some(), "as a letter and not as its words: {lies:?}");
+    assert_eq!(all[0].window.nova.desk.paper(thing).files.len(), 0, "in the box of the window where it was let go");
 }
 
 #[test]
@@ -1551,26 +1746,38 @@ fn film_of_a_tab_that_goes_into_its_own_window() {
     assert_eq!(two.window.nova.desk.paper(thing).text, "half a thought, and more");
 }
 
-/// `NOVA_PICTURES=<folder>`: a tab is pulled out of the row, along the one of another window, and let go there.
+/// `NOVA_PICTURES=<folder>`, Ultra black: a tab is pulled out of the row, along the one of another window, let go there, and
+/// comes back in the same way.
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_a_tab_that_is_pulled_into_another_window() {
+    pulled_and_back(960.0);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_tab_that_is_pulled_into_another_window_at_480() {
+    pulled_and_back(480.0);
+}
+
+fn pulled_and_back(wide: f32) {
     use stencil_ui::PointerButton;
     let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
-    let folder = folder.join("pulled");
+    let next = wide + 40.0;
     std::fs::create_dir_all(&folder).unwrap();
     let mut all = beside_each_other();
     // 40 points lie between the two, as in the film.
     both(|b| {
         for it in &mut b.larges {
-            it.stands = Some(stencil_window::Rect::new(1000.0 * (it.no - 1) as f32, 0.0, 960.0, 640.0));
+            it.stands = Some(stencil_window::Rect::new(next * (it.no - 1) as f32, 0.0, wide, 640.0));
         }
     });
     for s in &mut all {
         let root = s.window.ui.root();
         s.window.ui.toggle_class(root, "by-key", false);
-        s.window.ui.set_viewport(960.0, 640.0, 2.0);
+        s.window.ui.set_viewport(wide, 640.0, 2.0);
         s.window.rate.screen = 120.0;
+        s.window.nova.act(|d| _ = d.set("frame", "black"));
         s.run(900.0);
         s.pictures.invalidate();
     }
@@ -1578,40 +1785,57 @@ fn film_of_a_tab_that_is_pulled_into_another_window() {
     let mut n = 0;
     let mut films = |all: &mut [Screen; 2], hand: (f32, f32), many: usize| {
         for _ in 0..many {
+            n += 1;
             for (name, s) in ["one", "two"].iter().zip(&mut *all) {
                 // What the other one said wakes a real window.
                 s.pictures.invalidate();
                 s.moment();
-                s.picture(&folder.join(format!("{name}-{n:04}.png")));
+                if n % 2 == 0 {
+                    s.picture(&folder.join(format!("27-drag-window-{wide}-{name}-{:04}.png", n / 2)));
+                }
             }
-            std::fs::write(folder.join(format!("hand-{n:04}")), format!("{} {}", hand.0, hand.1)).unwrap();
-            n += 1;
+            if n % 2 == 0 {
+                let at = format!("{} {}", hand.0, hand.1);
+                std::fs::write(folder.join(format!("27-drag-window-{wide}-hand-{:04}", n / 2)), at).unwrap();
+            }
         }
     };
-    let tab = all[0].all(".tab")[1];
-    let from = all[0].middle(tab);
-    let row = {
-        let tab = all[1].all(".tab")[1];
-        let [x, y, _, h] = all[1].rect(tab);
-        (1000.0 + x + 30.0, y + h / 2.0)
-    };
-    films(&mut all, from, 10);
-    all[0].does(InputEvent::PointerMove { x: from.0, y: from.1, pointer, mods });
-    all[0].does(InputEvent::PointerDown { x: from.0, y: from.1, button, clicks: 1, pointer, mods });
-    // Down over the first one, over to the middle of the other, up into its row.
-    let mut hand = from;
-    for (to, many) in [((760.0, 260.0), 40), ((1500.0, 330.0), 60), (row, 50)] {
-        let was = hand;
-        for step in 1..=many {
-            let part = step as f32 / many as f32;
-            let part = part * part * (3.0 - 2.0 * part);
-            hand = (was.0 + (to.0 - was.0) * part, was.1 + (to.1 - was.1) * part);
-            all[0].does(InputEvent::PointerMove { x: hand.0, y: hand.1, pointer, mods });
-            films(&mut all, hand, 1);
+    // From the first one into the second, and back. Each window knows only where the hand is in itself.
+    let mut hand = (wide / 2.0, 500.0);
+    for (from, to) in [(0, 1), (1, 0)] {
+        let left = |of: usize| next * of as f32;
+        let tab = *all[from].all(".tab").last().unwrap();
+        let start = all[from].middle(tab);
+        let start = (start.0 + left(from), start.1);
+        let last = {
+            let tab = *all[to].all(".tab").last().unwrap();
+            let [x, y, w, h] = all[to].rect(tab);
+            (left(to) + x + w * 0.8, y + h / 2.0)
+        };
+        let mut goes = |all: &mut [Screen; 2], hand: &mut (f32, f32), at: (f32, f32), many: usize| {
+            let was = *hand;
+            for step in 1..=many {
+                let part = step as f32 / many as f32;
+                let part = part * part * (3.0 - 2.0 * part);
+                *hand = (was.0 + (at.0 - was.0) * part, was.1 + (at.1 - was.1) * part);
+                all[from].does(InputEvent::PointerMove { x: hand.0 - left(from), y: hand.1, pointer, mods });
+                films(all, *hand, 1);
+            }
+        };
+        fronts(&mut all, from);
+        goes(&mut all, &mut hand, start, 40);
+        let (x, y) = (hand.0 - left(from), hand.1);
+        all[from].does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+        // Down over its own window, over to the middle of the other, up into its row.
+        for (at, many) in
+            [((left(from) + wide * 0.6, 260.0), 50), ((left(to) + wide / 2.0, 330.0), 60), (last, 50), (last, 16)]
+        {
+            goes(&mut all, &mut hand, at, many);
         }
-        films(&mut all, hand, 12);
+        let (x, y) = (hand.0 - left(from), hand.1);
+        all[from].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        goes(&mut all, &mut hand, last, 70);
+        let many = if to == 1 { [1, 3] } else { [2, 2] };
+        assert_eq!([names(&all[0]).len(), names(&all[1]).len()], many);
     }
-    all[0].does(InputEvent::PointerUp { x: hand.0, y: hand.1, button, pointer, mods });
-    films(&mut all, hand, 50);
-    assert_eq!([names(&all[0]).len(), names(&all[1]).len()], [1, 3]);
 }

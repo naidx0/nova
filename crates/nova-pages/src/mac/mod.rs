@@ -8,7 +8,7 @@ mod both;
 mod brings;
 mod cookies;
 mod extensions;
-mod files;
+pub(crate) mod files;
 mod hello;
 mod icon;
 mod keys;
@@ -17,6 +17,7 @@ mod loading;
 mod log;
 mod page;
 mod pane;
+pub mod programs;
 mod rest;
 #[path = "../signing.rs"]
 mod signs;

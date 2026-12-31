@@ -168,7 +168,7 @@ fn walk_from_nothing_to_a_service_that_signs_in() {
 }
 
 /// It lets in whoever has the key, and has no page to sign in at.
-fn wants_a_key() -> String {
+pub fn wants_a_key() -> String {
     wants_a_key_after(|| ())
 }
 

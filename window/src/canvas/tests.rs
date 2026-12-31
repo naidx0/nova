@@ -764,6 +764,7 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
     assert_eq!(lit(&s), 0);
     // The step leads there. It stands above a long answer, and is put away behind how long that took while nobody sees it: so
     // one turns the wheel until either is in sight, and presses it.
+    let mut said = String::new();
     for _ in 0..60 {
         if lit(&s) > 0 {
             break;
@@ -779,6 +780,7 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
         });
         match there {
             Some(line) => {
+                said = s.window.ui.text_content(line).to_string();
                 s.press_with(line, stencil_ui::PointerButton::Primary);
                 s.run(400.0);
             }
@@ -786,9 +788,8 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
         }
     }
     s.until("they are lit", |s| lit(s) == 4);
-    // Only now: before one goes there it can be put away already.
-    let said = s.says("button");
-    assert!(said.contains("drew 4 shapes on Launch"), "{said}");
+    // The step that was pressed: beside the drawing the talk is narrower, and its line can be out of sight (#730).
+    assert!(said.contains("Drew 4 shapes on Launch"), "{said}");
     assert!(!said.contains(".stx") && !said.contains("\u{2212}"), "{said}");
 }
 
@@ -2038,7 +2039,7 @@ fn an_agent_points_at_what_it_talks_about() {
     s.say(&steps("Drawing", serde_json::json!([{"show": "Checkout"}])));
     s.until("its hand", |s| !s.all(".canvas-agent").is_empty());
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
-    s.until("its line", |s| !s.all(".took").is_empty());
+    crate::talk::tests::later(&mut s);
     crate::talk::tests::opens_work(&mut s);
     s.until("it says so", |s| s.text().contains("Showed Checkout on Checkout"));
     assert_eq!(view_of(&s, thing).editor().doc().snapshot(), was);

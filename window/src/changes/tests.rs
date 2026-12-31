@@ -146,6 +146,7 @@ fn commits(s: &Screen, thing: ThingId) -> String {
 
 fn menu(s: &mut Screen, thing: ThingId, which: &str) -> Vec<String> {
     presses(s, which, thing);
+    s.until("its menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     s.all(".pop:not(.closing) .mi").into_iter().map(|it| s.window.ui.text_content(it)).collect()
 }
 
@@ -1684,6 +1685,50 @@ fn a_long_change_is_scrolled_in_time() {
     assert!(all[396] < 8.0);
 }
 
+/// Of a long one only what one comes back to stays with the window. The engine has the rest.
+#[test]
+fn a_comparison_that_nobody_looks_at_keeps_the_lines_that_one_comes_back_to() {
+    use crate::lately::STAYS;
+    let long: String = (0..4_000).map(|n| format!("export const price{n} = total({n})\n")).collect();
+    let (mut s, thing, _) = begin(|work| fs::write(work.join("prices.ts"), long).unwrap());
+    s.press(".changed");
+    did(&mut s, thing, ALL);
+    menu(&mut s, thing, "span");
+    s.choose("Not committed");
+    s.until("all that is not committed", |s| {
+        quiet(s, thing) && pane(s, thing).files().iter().any(|f| f.path == "prices.ts")
+    });
+    let has = |s: &Screen| pane(s, thing).lines.values().flatten().flatten().count();
+    for _ in 0..12 {
+        s.wheel(".ch-page", 1_500.0);
+        s.until("its lines", |s| quiet(s, thing));
+    }
+    let all = has(&s);
+    assert!(all > 900, "{all}");
+    let tab = s.window.nova.desk.tab().unwrap().id;
+    let comes_back = |s: &mut Screen| {
+        s.window.nova.act(|d| d.go_tab(tab));
+        s.frame();
+        let there: Vec<_> = s.all(".ch-code").into_iter().map(|it| s.window.ui.text_content(it)).collect();
+        (s.window.ui.node(s.one(".ch-page")).scroll.y, there)
+    };
+    s.press("#new-tab");
+    s.run(300.0);
+    let was = comes_back(&mut s);
+    assert!(was.1.len() > 10 && was.1.iter().all(|it| !it.is_empty()), "{was:?}");
+    s.press("#new-tab");
+    s.run(300.0);
+    s.jump(STAYS - 5.0);
+    assert_eq!(has(&s), all, "one was there a moment ago");
+    s.jump(10.0);
+    assert!(has(&s) <= 100, "{} of {all}", has(&s));
+    let places: usize = pane(&s, thing).lines.values().map(Vec::capacity).sum();
+    assert!(places + pane(&s, thing).rows.all.len() < 200, "{places}");
+    assert_eq!(comes_back(&mut s), was, "the first picture");
+    s.until("what stands below it", |s| quiet(s, thing) && has(s) > 200);
+    assert_eq!(comes_back(&mut s), was, "and a moment later");
+}
+
 /// A comparison is kept as long as a tab has it, in sight or not. After that only what the person did there is.
 #[test]
 fn a_comparison_in_no_tab_is_let_go_and_comes_again_as_it_was_left() {
@@ -2506,4 +2551,47 @@ mod alone {
         let does = it.does().map(|it| it.1);
         assert!(matches!(&does, Some(DoChanges::Push { head, .. }) if head == "abc"), "{does:?}");
     }
+}
+
+/// Its head takes it along: another session gets the file, and the change stays as it is.
+#[test]
+fn a_changed_file_is_given_to_another_session() {
+    let (mut s, thing, folder) = begin(|_| ());
+    let other = crate::table::tests::begins(&mut s, "Till");
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
+    s.run(400.0);
+    s.press(".changed");
+    s.until("the changed file", |s| !s.all(".ch-title").is_empty());
+    s.run(300.0);
+    let (head, row) = (s.all(".ch-title")[0], crate::table::tests::row_of(&s, other));
+    let path = s.window.ui.attr(head, "title").unwrap().text().unwrap().into_owned();
+    let (from, to) = (s.middle(head), s.middle(row));
+    s.pulls(from, to);
+    s.run(200.0);
+    let given: Vec<_> = s.window.nova.desk.paper(other).files.iter().map(PathBuf::from).collect();
+    assert_eq!(given, [folder.join(path)]);
+}
+
+/// Without a hand too, by the right button and by the keys.
+#[test]
+fn a_changed_file_is_given_by_its_menu() {
+    let (mut s, thing, folder) = begin(|_| ());
+    let other = crate::table::tests::begins(&mut s, "Till");
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
+    s.run(400.0);
+    s.press(".changed");
+    s.until("the changed file", |s| !s.all(".ch-title").is_empty());
+    s.run(300.0);
+    let head = s.all(".ch-title")[0];
+    let path = s.window.ui.attr(head, "title").unwrap().text().unwrap().into_owned();
+    s.window.ui.focus(head);
+    s.key(Key::F(10), Modifiers { shift: true, ..Modifiers::default() });
+    s.run(300.0);
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open as a tab", "Give to\u{2026}"]);
+    s.choose("Give to\u{2026}");
+    s.run(300.0);
+    s.choose("Till");
+    s.run(300.0);
+    let given: Vec<_> = s.window.nova.desk.paper(other).files.iter().map(PathBuf::from).collect();
+    assert_eq!(given, [folder.join(path)]);
 }

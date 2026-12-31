@@ -5,7 +5,9 @@
 //! `hang-call`, `die-call` (or only one tool, `hang-buy`), `refuses-calls`, `slow-call` (says that it is still at it),
 //! `leak` (complains with its key), `more` (one more tool), `bare-list` (its tools are not where they belong), `events` (an
 //! address answers with a stream).
-//! `<folder>/log` has a line for each start, tool and end.
+//! `modern` as it starts: it speaks MCP 2026-07-28 and nothing else. Each call stands alone, and many go on at once.
+//! `strict`: it is as old as most, and ends when its first word is another than hello. `slow-buy`: only that tool is slow.
+//! `<folder>/log` has a line for each start, tool and end, and for each call that nobody waits for any more.
 //! `<folder>/tools.json` can give it a longer list, and `<folder>/answers.json` what those say: by the name of the tool, or
 //! by that and what it is asked about (`list_comments PAY-12`). `{"refuses": "Not today"}` is no answer, but a no.
 //!
@@ -32,6 +34,8 @@ use std::{
     time::Duration,
 };
 
+const NEWEST: &str = "2026-07-28";
+
 pub struct PretendServer {
     folder: PathBuf,
     mail: bool,
@@ -50,8 +54,16 @@ pub fn run(args: &[String]) {
         return;
     }
     me.fails("start");
+    if me.is("modern") {
+        return me.modern();
+    }
+    let (strict, mut first) = (me.is("strict"), true);
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let Ok(line) = serde_json::from_str::<Value>(&line) else { continue };
+        if std::mem::take(&mut first) && strict && line["method"] != "initialize" {
+            eprintln!("What is this?");
+            exit(4);
+        }
         let still = |line: &Value| {
             let mut out = std::io::stdout().lock();
             _ = writeln!(out, "{line}").and_then(|()| out.flush());
@@ -200,6 +212,48 @@ impl PretendServer {
         }
     }
 
+    /// Nothing of a call stays for the next one: each has a shop of its own.
+    fn modern(&self) {
+        let says = |line: &Value| {
+            let mut out = std::io::stdout().lock();
+            _ = writeln!(out, "{line}").and_then(|()| out.flush());
+        };
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            let Ok(line) = serde_json::from_str::<Value>(&line) else { continue };
+            let Some(id) = line.get("id").cloned() else {
+                self.log(&format!("{} {}", line["method"].as_str().unwrap_or_default(), line["params"]["requestId"]));
+                continue;
+            };
+            let about = &line["params"]["_meta"];
+            let no = |code: i64, message: &str| {
+                let data = json!({"supported": [NEWEST]});
+                json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message, "data": data}})
+            };
+            if line["method"] == "initialize" {
+                says(&no(-32022, "Unsupported protocol version"));
+            } else if about["io.modelcontextprotocol/protocolVersion"] != NEWEST
+                || !about["io.modelcontextprotocol/clientCapabilities"].is_object()
+            {
+                says(&no(-32602, "Who are you?"));
+            } else if line["method"] == "server/discover" {
+                let result = json!({"resultType": "complete", "supportedVersions": [NEWEST], "capabilities": {"tools": {}},
+                    "ttlMs": 0, "cacheScope": "private"});
+                says(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
+            } else {
+                let (folder, mail) = (self.folder.clone(), self.mail);
+                std::thread::spawn(move || {
+                    let me = Self { folder, mail, basket: Default::default(), cut: Default::default() };
+                    let key = std::env::var("TOKEN").unwrap_or_default();
+                    if let Some(mut answer) = me.answer(&line, &key, says) {
+                        answer["result"]["resultType"] = "complete".into();
+                        says(&answer);
+                    }
+                });
+            }
+        }
+        self.log("end");
+    }
+
     fn answer(&self, line: &Value, key: &str, still: impl Fn(&Value)) -> Option<Value> {
         let id = line.get("id")?;
         let params = &line["params"];
@@ -213,7 +267,7 @@ impl PretendServer {
                 self.log(&format!("call {name} {given}"));
                 self.fails("call");
                 self.fails(name);
-                if self.is("slow-call") {
+                if self.is("slow-call") || self.is(&format!("slow-{name}")) {
                     for n in 0..12 {
                         sleep(Duration::from_millis(250));
                         let params = json!({"progressToken": params["_meta"]["progressToken"], "progress": n});

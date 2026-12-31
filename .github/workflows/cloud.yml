@@ -6,7 +6,20 @@ concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0", RUST_BACKTRACE: "1" }
 jobs:
+  # What a push would have known by itself, in a minute and before the dear machines begin. Off until the variable
+  # CHECK_FIRST of this repository is `on`: then nobody gets around it.
+  checks:
+    if: ${{ vars.CHECK_FIRST == 'on' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # All branches and no files of old commits: it asks what is new here.
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0, filter: "blob:none" }
+      - run: git update-ref -d "refs/remotes/origin/$GITHUB_REF_NAME"; .claude/skills/verify/tools/before-push.py --quick
   asks:
+    needs: checks
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     outputs: { jobs: "${{ steps.it.outputs.jobs }}", issue: "${{ steps.it.outputs.issue }}" }
     steps:
@@ -15,7 +28,7 @@ jobs:
         run: git log -1 --format=%B | python3 tools/cloud/asks.py >> "$GITHUB_OUTPUT"
   t:
     needs: asks
-    if: ${{ needs.asks.outputs.jobs != '[]' }}
+    if: ${{ !failure() && !cancelled() && needs.asks.outputs.jobs != '[]' }}
     strategy: { fail-fast: false, matrix: { include: "${{ fromJSON(needs.asks.outputs.jobs) }}" } }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
@@ -64,6 +77,8 @@ jobs:
             python -m pip install -q pillow psutil
             # What is wrong with the tool itself is said before the long build.
             python window/tests/starts.py --help > /dev/null
+            # Only git is started then, and no window is built: `Test: windows:start:--git <a commit before>`.
+            if [[ "$ONLY" == --git\ * ]]; then python window/tests/starts_git.py ${ONLY#--git }; exit; fi
             build() { (cd window; cargo build --release --locked --features measure); cp window/target/release/nova-window.exe "$RUNNER_TEMP/$1.exe"; }
             read -r first more <<< "$ONLY" || true
             exes=(window/target/release/nova-window.exe)

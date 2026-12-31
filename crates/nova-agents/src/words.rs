@@ -1,9 +1,10 @@
 //! What an agent did, in few words. And what keeps odd text from doing harm.
 
 use base64::Engine;
-use nova_model::{Changes, Rights, Step, StepState, Tool, files};
+use nova_model::{Changes, INKED, Ink, Rights, Step, StepState, Tool, files};
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     fmt::Write,
     fs,
     io::{Read, Seek, SeekFrom},
@@ -180,7 +181,7 @@ pub(crate) fn whole(content: &Value) -> String {
 
 /// A step of a plan, and where it stands in the words that all programs have for it.
 pub(crate) fn step(text: &Value, state: &Value) -> Step {
-    Step { text: text.as_str().unwrap_or_default().into(), state: stands(state) }
+    Step { text: text.as_str().unwrap_or_default().into(), state: stands(state), at: None }
 }
 
 pub(crate) fn stands(state: &Value) -> StepState {
@@ -283,6 +284,105 @@ pub(crate) fn said(text: &str) -> String {
     }
     let end = &text[text.ceil_char_boundary(text.len() - OUT)..];
     format!("…\n{}", end.split_once('\n').map_or(end, |(_, whole)| whole))
+}
+
+/// The last lines of what a command said in the colours that its program gave them, for `Call::inked`. Nothing where it gave none.
+pub(crate) fn inked(text: &str) -> Vec<String> {
+    /// So many letters of a line.
+    const WIDE: usize = 300;
+    let mut lines = VecDeque::new();
+    if !text.contains("\u{1b}[") {
+        return vec![];
+    }
+    let mut keep = |line: &str| {
+        let line = line.trim_end();
+        if nova_model::inks(line).iter().any(|it| !it.1.trim().is_empty()) {
+            lines.push_back(line.to_owned());
+            if lines.len() > INKED {
+                lines.pop_front();
+            }
+        }
+    };
+    // `wrote`: the colour of the last letter of the line.
+    let (mut line, mut letters, mut wrote, mut ink) = (String::new(), 0, 0, 0);
+    let mut chars = text.chars().peekable();
+    while let Some(char) = chars.next() {
+        match char {
+            '\n' => {
+                keep(&line);
+                (line, letters, wrote) = (String::new(), 0, 0);
+            }
+            '\u{1b}' if chars.next() == Some('[') => {
+                let mut says = String::new();
+                let end = chars.find(|it| {
+                    let ends = ('@'..='~').contains(it);
+                    if !ends {
+                        says.push(*it);
+                    }
+                    ends
+                });
+                if end == Some('m') {
+                    ink = takes(&says, ink);
+                }
+            }
+            '\u{1b}' => {}
+            '\r' if chars.peek().is_none_or(|next| *next == '\n') => {}
+            '\r' => (line, letters, wrote) = (String::new(), 0, 0),
+            _ if letters < WIDE => {
+                if wrote != ink {
+                    line.push_str(&format!("\u{1b}{ink}"));
+                    wrote = ink;
+                }
+                line.push(char);
+                letters += 1;
+            }
+            _ => {}
+        }
+    }
+    keep(&line);
+    let any = lines.iter().any(|line| nova_model::inks(line).iter().any(|it| it.0 != 0));
+    if any { lines.into() } else { vec![] }
+}
+
+/// The colour after these numbers. What lies behind the letters and how thick they are is left out: there is one ground.
+fn takes(numbers: &str, mut ink: Ink) -> Ink {
+    /// More quietly than the others.
+    const QUIET: Ink = 8;
+    // Which of the three are strong in it.
+    let of = |rgb: [u16; 3]| {
+        let (most, least) = (rgb.into_iter().max().unwrap_or(0), rgb.into_iter().min().unwrap_or(0));
+        if most - least < 40 {
+            return if most < 170 { QUIET } else { 0 };
+        }
+        rgb.iter().enumerate().filter(|it| *it.1 > (most + least) / 2).fold(0, |ink, it| ink | 1 << it.0)
+    };
+    let mut all = numbers.split([';', ':']).map(|it| it.parse::<u16>().unwrap_or(0));
+    while let Some(n) = all.next() {
+        ink = match n {
+            0 | 39 | 30 | 37 | 97 => 0,
+            31..=36 => (n - 30) as Ink,
+            91..=96 => (n - 90) as Ink,
+            2 | 90 => QUIET,
+            22 if ink == QUIET => 0,
+            38 | 48 | 58 => {
+                let new = match (all.next(), all.next()) {
+                    (Some(5), Some(it @ 0..=15)) if it % 8 == 7 || it == 0 => 0,
+                    (Some(5), Some(8)) => QUIET,
+                    (Some(5), Some(it @ 1..=15)) => (it % 8) as Ink,
+                    (Some(5), Some(it @ 16..=231)) => of([(it - 16) / 36, (it - 16) / 6 % 6, (it - 16) % 6]
+                        .map(|it| if it == 0 { 0 } else { 55 + it * 40 })),
+                    (Some(5), Some(it)) => of([it.saturating_sub(232) * 10 + 8; 3]),
+                    (Some(2), Some(red)) => {
+                        of([red.min(255), all.next().unwrap_or(0).min(255), all.next().unwrap_or(0).min(255)])
+                    }
+                    _ => ink,
+                };
+                if n == 38 { new } else { ink }
+            }
+            _ => ink,
+        };
+    }
+    ink
 }
 
 /// The end of what a command behind the turn wrote into its file.
@@ -726,6 +826,16 @@ pub(crate) fn parse(line: &[u8]) -> Option<Value> {
 pub(crate) struct Halves(Option<(String, u16)>);
 
 impl Halves {
+    /// The first half of a character is there, and not yet the second.
+    pub fn waits(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Whether one may stand in it: all of them begin with this byte.
+    pub fn may_be_in(more: &str) -> bool {
+        more.as_bytes().contains(&0xF3)
+    }
+
     pub fn join(&mut self, part: &str, more: &str) -> String {
         let half =
             |char: char| (HALF..HALF + 0x800).contains(&(char as u32)).then(|| (char as u32 - HALF + 0xD800) as u16);
@@ -908,6 +1018,32 @@ mod tests {
         assert!(end.len() < 4_200 && end.starts_with("…\nline ") && end.ends_with("line 1999"), "{end}");
         assert!(start.len() < 4_200 && start.starts_with("line 0\n") && start.ends_with("\n…"), "{start}");
         assert_eq!([part(Some(20), Some(41), Some(300)), part(Some(1), Some(9), Some(9))], ["Lines 20 to 60", ""]);
+    }
+
+    /// "The live place shows the output as it comes, in the colours that the program gives it" (LEAD, 30 December, 23:01, #730).
+    #[test]
+    fn the_last_lines_keep_the_colours_of_their_program() {
+        let of = |text: &str| inked(text).join("|").replace('\u{1b}', "^");
+        assert_eq!(of("ok\ndone"), "", "it gave none");
+        assert_eq!(of("\u{1b}[1mthick\u{1b}[0m\u{1b}[2K\n"), "", "no colour");
+        assert_eq!(of("\u{1b}[32m✓\u{1b}[39m adds up\n\u{1b}[90m  3 ms\u{1b}[0m\n"), "^2✓^0 adds up|^8  3 ms");
+        assert_eq!(
+            of("\u{1b}[31mone\n\ntwo\u{1b}[m three"),
+            "^1one|^1two^0 three",
+            "a colour goes on in the next line"
+        );
+        assert_eq!(of("\u{1b}[31m10%\r\u{1b}[32m90%\r\n"), "^290%", "the last state of a line");
+        assert_eq!(of("\u{1b}[1;91;41mFAIL\u{1b}[0m a"), "^1FAIL^0 a");
+        assert_eq!(of("\u{1b}[38;5;208ma\u{1b}[38;2;90;200;90mb\u{1b}[48;5;1mc\u{1b}[38;5;244md"), "^3a^2bc^8d");
+        assert_eq!(of("\u{1b}[38;5m\u{1b}[38;2mx\u{1b}[31my\u{1b}["), "x^1y", "half of one");
+        let long: String = (0..100).map(|n| format!("\u{1b}[33mline {n}\u{1b}[0m\n")).collect();
+        assert_eq!(of(&long), "^3line 95|^3line 96|^3line 97|^3line 98|^3line 99");
+        // What is there without them is what `said` keeps.
+        let text = "\u{1b}[32mPASS\u{1b}[0m a.ts  \r\n\n 10%\r\u{1b}[31m 2 failed\u{1b}[0m\n";
+        let bare =
+            |line: &String| nova_model::inks(line).iter().map(|it| it.1).collect::<String>().trim_end().to_owned();
+        let plain: Vec<_> = said(text).lines().map(|it| it.trim_end().to_owned()).filter(|it| !it.is_empty()).collect();
+        assert_eq!(inked(text).iter().map(bare).collect::<Vec<_>>(), plain);
     }
 
     #[test]
