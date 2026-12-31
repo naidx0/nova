@@ -72,6 +72,18 @@ pub(crate) fn hello() -> Value {
     json!({"protocolVersion": PROTOCOL, "capabilities": {"roots": {}}, "clientInfo": me()})
 }
 
+/// Whether this tool works in something that stays open between two calls: a page, or a sign-in. The newest version of MCP has no
+/// word for that, so its name says it, and what it is for.
+fn remembers(tool: &Value) -> bool {
+    const OPEN: [&str; 7] = ["browser", "navigate", "tab", "tabs", "click", "session", "sessions"];
+    let has = |words: &str, all: &[&str]| {
+        let words = words.to_lowercase();
+        words.split(|c: char| !c.is_alphanumeric()).any(|word| all.contains(&word))
+    };
+    let [name, about] = ["name", "description"].map(|it| tool[it].as_str().unwrap_or_default());
+    has(name, &OPEN) || has(about, &["browser", "session"])
+}
+
 /// A tool that says nothing about changing things must wait for the person.
 pub fn allowed(tool: &Value, reads: bool) -> bool {
     !reads || tool["annotations"]["readOnlyHint"] == true
@@ -85,7 +97,7 @@ pub struct Client {
     // Hide every setting in complaints. In successful answers hide only private ones.
     values: Vec<(String, bool)>,
     ended: watch::Sender<bool>,
-    /// It speaks the newest version, so it keeps nothing from one call to the next.
+    /// It speaks the newest version, in which nothing said holds from one call to the next.
     newest: bool,
     /// Whole, as it told them.
     pub tools: Vec<Value>,
@@ -140,14 +152,15 @@ impl Client {
     /// `alone`: what `alone` said of this server before, if it ever spoke.
     pub async fn opening(
         ready: &Ready,
-        alone: Option<bool>,
+        old: Option<bool>,
         renew: Option<Renew>,
         on_loading: Option<Arc<dyn Fn(Duration) + Send + Sync>>,
     ) -> Result<Self, Fault> {
-        let both = matches!(ready.reach, Reach::Program { .. }) && alone != Some(true);
+        let both = matches!(ready.reach, Reach::Program { .. }) && old != Some(true);
         match Self::begin(ready, renew.clone(), on_loading.clone(), both).await {
-            // Some old ones end when their first word is another than hello. That one gets the hello alone.
-            Err(Fault::Lost(_)) if both && alone.is_none() => Self::begin(ready, renew, on_loading, false).await,
+            // Some old ones end when their first word is another than hello. That one gets the hello alone, also where a newer
+            // one was before.
+            Err(Fault::Lost(_)) if both => Self::begin(ready, renew, on_loading, false).await,
             came => came,
         }
     }
@@ -343,9 +356,14 @@ impl Client {
         Ok(answer)
     }
 
+    /// It knows only the versions before the newest one.
+    pub fn old(&self) -> bool {
+        !self.newest
+    }
+
     /// Whether it may keep something from one call to the next, so that no other session may use it.
     pub fn alone(&self) -> bool {
-        !self.newest
+        self.old() || self.tools.iter().any(remembers)
     }
 
     /// For good, also for those who wait for an answer.

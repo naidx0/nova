@@ -990,13 +990,16 @@ fn come_through(s: &mut Screen, what: &str, rows: &str) -> (usize, usize) {
 }
 
 fn through(s: &mut Screen, place: [f32; 4], rows: &str) -> (usize, usize) {
+    // How long a helper is at work follows the clock at the wall, which goes on between the two pictures.
+    let times = s.all(".clock");
+    times.iter().for_each(|it| s.window.ui.set_style(*it, "visibility: hidden"));
+    s.stands();
     let with = crate::tests::dots(&s.image(), place);
     let rows = s.one(rows);
     s.window.ui.set_style(rows, "visibility: hidden");
-    // No time goes by between the two, or the seconds that a helper is at work differ as well.
     s.stands();
     let without = crate::tests::dots(&s.image(), place);
-    s.window.ui.set_style(rows, "");
+    times.into_iter().chain([rows]).for_each(|it| s.window.ui.set_style(it, ""));
     s.stands();
     let off = with.iter().zip(&without).filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 40).count();
     (off, with.len())

@@ -7,11 +7,13 @@ The person lent you one window of a program on their computer and sees what you 
 `what` is a number, or a name: `"Save"`, or `'button "Save"'` when other things are called so too.
 
 - `press(what)`
-- `press({ x, y })` a place in the last picture, for what has no name: then take a `picture()` again and see whether it was heard
+- `press({ x, y })` a place in the last picture, for what has no name: then `picture()` again to see if it was heard
 - `type(what, "words")` replaces what stands there; `type(what, "words", { add: true })` adds to it
 - `choose(what, "option")` for a list or a field with a list
 - `menu("File > Save as")` the program has it when this comes back, also when nothing looks different: never a second time to make sure
-- `key("Enter")`, `key("Enter", what)`: Enter, Tab, Escape, ArrowDown, PageDown, F2 or one letter, nothing with Ctrl or Alt. In a list of files F2 on the chosen one opens a field for its new name: type into that, then `key("Enter", field)`
+- `key("Enter")`, `key("Enter", what)`: Enter, Tab, Escape, ArrowDown, PageDown, F2 or one letter. In a list of files F2 on the chosen one opens a field for its new name: type into that, then `key("Enter", field)`
+- `key("Ctrl+Shift+Z")`, the same as Cmd: not to close, quit or use the clipboard
+- `drag("Card", { x, y })`, two things or places, on Windows only. After both look if it was heard
 - `scroll("down")`, `scroll("up", what)`; false at the end. `scroll(what)` brings it into sight
 - `waitFor("words")`, `waitFor({ gone: "Loading" })`, a second argument is the most seconds
 - `look()` gives what read gives, as it is now; `look({ all: true })` also what is scrolled away

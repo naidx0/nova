@@ -53,9 +53,10 @@ fn letter(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, i: usize,
 
 pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> Places {
     let paper = nova.desk.paper(thing);
-    let own_words = asked.own_words();
-    let answers = own_words.map(|it| it.0);
-    let hint = own_words.map_or(paper.hint, |it| it.1);
+    let own_words = asked.own_words(doc);
+    let answers = own_words.as_ref().map(|it| it.0);
+    let answers_to = asked.says(doc, nova, thing);
+    let hint = own_words.as_ref().map_or(paper.hint, |it| &*it.1);
     let new = nova.desk.thing(thing).is_none();
     let seen = doc.state::<StepSeen>(dock).is_some_and(|it| it.0);
     let over = rooms::shut(nova, thing);
@@ -123,8 +124,9 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
+            {|doc: &mut Document, at| asked.card(doc, at)}
         </div>
-        <div id={format!("paper-{thing}")} class="box glass" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
+        <div id={format!("paper-{thing}")} class="box glass" class:box-asks={(asked.is_one() || !asked.open() && plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
             // Enter on a button in it is no press on the paper: a menu that closes gives the keyboard back to that button.
             let root = doc.root();
             if !doc.has_class(root, "by-key") { focus(doc, &box_id(thing)); }
@@ -301,7 +303,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 }
                 {|doc: &mut Document, at| reach::along(doc, at, nova, thing)}
                 // At the left, where it moves nothing as it comes.
-                if let Some(says) = asked.says(nova, thing) { <span class="agents-come is-answer fades" role="status">{says}</span> }
+                if let Some(says) = answers_to { <span class="agents-come is-answer fades" role="status">{says}</span> }
                 <span class="with-grows"></span>
                 if own && nova.desk.looks_for_agents(thing) {
                     <span class="agents-come fades" role="status">{words::LOOKS_FOR_AGENTS}</span>
@@ -324,7 +326,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 if paper.works && button == Round::Send {
                     <button class="icon mid with-tool" title={words::SEND} aria-label={words::SEND} on:click={press(move |n| send(n, thing, answers))}><i:arrow-up/></button>
                 }
-                {|doc: &mut Document, at| round(doc, at, thing, if paper.works && button == Round::Send { Round::Stop } else { button }, answers, button == Round::Rests && shown::picks::open(nova, thing))}
+                {|doc: &mut Document, at| round(doc, at, thing, if paper.works && button == Round::Send { Round::Stop } else { button }, answers, asked.card_is_next().unwrap_or(button == Round::Rests && shown::picks::open(nova, thing)) && button != Round::Send)}
             </div>}
         </div>
         if footer { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
@@ -443,8 +445,10 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     // Of a goal that goes on the list of its agent is only a part.
     let doing = nova.desk.doing(thing).filter(|_| goal.is_none());
     let offer = nova.desk.plan(thing).filter(|it| it.waits());
+    // Its page says it all, and only the person starts it.
     let doing =
-        doing.filter(|it| !it.page || offer.is_none_or(|p| plans::offered(nova, p) && !nova.desk.is_guest(thing)));
+        doing.filter(|it| !it.page || offer.is_none() || !plans::beside(nova, thing) && !nova.desk.is_guest(thing));
+    let off = offer.filter(|it| plans::put_off(nova, it) && !plans::beside(nova, thing) && !nova.desk.is_guest(thing));
     let (crew, going) = (Crew::of(nova, thing), Going::of(doc, nova, thing));
     let page = doing.as_ref().is_some_and(|it| it.page);
     let waits = page && offer.is_some();
@@ -580,7 +584,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                         </span>
                     }
                     if let Some(it) = goal { {|doc: &mut Document, at| goal::line(doc, at, thing, it)} }
-                    if let Some(it) = &doing {
+                    if let Some(it) = off {
+                        {|doc: &mut Document, at| plans::way(doc, at, it, line.clone())}
+                    } else if let Some(it) = &doing {
                         <button id={line.clone()} class="step-now" aria-label={it.heard()} on:click={press({
                             let line = line.clone();
                             move |n| if page { plans::open(n, thing) } else { plans::list(n, thing, line.clone()) }
@@ -647,7 +653,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let within = helpers::within(doc, dock);
     // Nothing else on its page says what one can do: over the box of its session it stands no more.
     let next = nova.desk.next_of(thing);
-    let own = asked.own_words().map(|it| it.0);
+    let own = asked.own_words(doc).map(|it| it.0);
     let mut place = NodeId::default();
     let called = if works { format!("Tell {}", it.does) } else { format!("Ask about {}", it.does) };
     ui!(retain doc, dock =>
@@ -659,8 +665,8 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     <button class="act bare" on:click={press({ let item = *item; move |n| n.act_then_type(|d| if let Some(from) = from { d.take_back(from, item) }) })}>{words::TAKE_BACK}</button></div>
             }
         </div>
-        <div class="over-box">{|doc: &mut Document, at| { place = asked.draw(doc, at, nova, thing); place }}</div>
-        <div id={format!("paper-{thing}")} class="box glass looks-on" class:box-asks={asked.open()}>
+        <div ref={&mut place} class="over-box">{|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}{|doc: &mut Document, at| asked.card(doc, at)}</div>
+        <div id={format!("paper-{thing}")} class="box glass looks-on" class:box-asks={asked.is_one()}>
             <div ref={&mut places.edge} class="edge-place"></div>
             <div class="writes">
                 <textarea ref={&mut places.field} id={box_id(thing)} class="field" rows="1" placeholder={format!(" {}", words::ADD_TO_IT)} aria-label={called} disabled={from.is_none()}
@@ -831,7 +837,7 @@ fn along(nova: &Nova, thing: ThingId) -> Vec<Along> {
     if other || paper.text.trim_start().starts_with('/') { vec![] } else { plugs::along(nova, thing) }
 }
 
-pub(super) fn sent(nova: &mut Nova, thing: ThingId) {
+pub fn sent(nova: &mut Nova, thing: ThingId) {
     super::looks(nova, thing, None);
     nova.focus_box();
     over::sent(nova);

@@ -9,6 +9,7 @@ use nova_model::{
 };
 use serde_json::{Value, json};
 use stencil_ui::a11y::audit::audit;
+use stencil_ui::css::Property;
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
 
 use super::{Field, Plans, field_id};
@@ -816,7 +817,7 @@ fn a_plan_comes_at_the_box_and_is_said_once() {
         ([false, true, false], "4 stepsOpen the shop on Sundays too".into())
     );
     shop.press(&format!("#dismiss-{home}"));
-    assert_eq!(there(&shop), [false; 3]);
+    assert_eq!((there(&shop), shop.s.says(".step-now")), ([false, true, false], "Plan".into()));
     assert_eq!(shop.s.window.ui.focused(), Some(shop.s.one(&format!("#{}", box_id(home)))));
 }
 
@@ -905,8 +906,30 @@ fn offer() -> Shop {
     Shop::unopened(json!({"title":"Do you want a PR?", "steps":[{"words":"say A pull request"}]}))
 }
 
+/// It was dark on dark. 4.5 to 1 is for what is read (WCAG 2, 1.4.3), and here as it is drawn: the ground can be glass.
 #[test]
-fn dismiss_keeps_the_plan_and_draft_but_loses_the_reminder_even_after_reopening() {
+fn start_on_a_new_plan_can_be_read_in_every_look() {
+    let mut shop = offer();
+    shop.s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    let start = shop.s.one(&format!("#start-{}", shop.home));
+    let mut wrong = vec![];
+    for look in nova_desk::Ground::ALL {
+        shop.s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        shop.s.over_nothing();
+        shop.s.run(400.0);
+        let [x, y, _, h] = shop.s.rect(start);
+        let ground = shop.s.image().pixel(x as u32 + 10, (y + h / 2.0) as u32).rgb();
+        let ink = shop.s.window.ui.node(start).style().computed.color(Property::Color).to_rgba8().rgb();
+        let is = ink.contrast(ground);
+        if is < 4.5 {
+            wrong.push(format!("{}: {ink:?} on {ground:?} has {is:.2}", look.name()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn dismiss_keeps_the_plan_and_draft_and_leaves_only_the_way_to_it_also_after_reopening() {
     let mut shop = offer();
     let home = shop.home;
     let field = format!("#{}", box_id(home));
@@ -914,7 +937,9 @@ fn dismiss_keeps_the_plan_and_draft_but_loses_the_reminder_even_after_reopening(
     shop.types("Keep this draft");
     let plan = shop.plan().clone();
     shop.press(&format!("#dismiss-{home}"));
-    assert!(!shop.there(".plan-comes, .step-now, .talk-now"));
+    // Nothing was left there once, and nobody found the plan again.
+    let left = |shop: &Shop| !shop.there(".plan-comes, .plan-starts") && shop.s.says(".talk-now") == "Plan";
+    assert!(left(&shop), "{}", shop.s.says(".talk-now"));
     assert_eq!(shop.plan(), &plan);
     assert_eq!(shop.s.window.ui.focused(), Some(shop.s.one(&field)));
     assert_eq!(shop.s.window.ui.input_value(shop.s.one(&field)), "Keep this draft");
@@ -922,7 +947,8 @@ fn dismiss_keeps_the_plan_and_draft_but_loses_the_reminder_even_after_reopening(
     shop.s = shop.s.again();
     shop.s.until("the same plan", |s| s.window.nova.desk.plan_comes(home) == Some(&plan));
     shop.s.run(300.0);
-    assert!(!shop.there(".plan-comes, .step-now, .talk-now"));
+    assert!(left(&shop), "{}", shop.s.says(".talk-now"));
+    nameless(&mut shop.s);
     shop.press(&format!("#plus-{home}"));
     shop.s.choose("Open the plan");
     shop.s.run(300.0);
@@ -944,7 +970,7 @@ fn dismiss_by_key_leaves_a_new_offer_alone() {
     assert_eq!(focused(&shop.s), "Dismiss");
     shop.key(Key::Enter);
     shop.s.run(300.0);
-    assert!(!shop.there(".plan-comes, .step-now"));
+    assert!(!shop.there(".plan-comes, .plan-starts"));
     assert!(shop.plan().waits());
     shop.s.say(&format!("tool plan {}", sundays()));
     shop.s.until("the new offer", |s| s.says(".plan-comes").contains("Open the shop on Sundays too"));
@@ -996,7 +1022,9 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     let says = shop.s.one(".talk-says");
     assert!(shop.s.rect(says)[2] >= 52.0, "the offer obscures what is running: {:?}", shop.s.rect(says));
     shop.press(&dismiss);
-    assert!(!shop.there(".step-now, .plan-starts") && shop.plan().waits());
+    assert!(!shop.there(".plan-starts") && shop.plan().waits());
+    let [x, _, w, _] = shop.s.rect(shop.s.one(".plan-off"));
+    assert!(w >= 16.0 && x >= left && x + w <= left + width + 1.0, "the way to it is in sight: {x} + {w}");
     assert!(shop.s.says(".told-now:not(.bye)").contains("Building it"), "dismissing should never stop a turn");
 }
 

@@ -2,10 +2,11 @@
 
 use crate::{Desk, words};
 use nova_model::{
-    Act, Body, ItemId, Kind, Ms, Pick, PlanId, Row, StepId, StepState, Thing, ThingId, Who, called, plain,
+    Act, Body, ItemId, Kind, Ms, Pick, PlanId, Rev, Row, StepId, StepState, Thing, ThingId, Who, called, plain,
     plans::{By, DoPlan, Holds, Plan, Set, State, Step, Then, What, Wish},
 };
 use std::collections::HashSet;
+use uuid::Uuid;
 
 /// How far a step is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -381,6 +382,40 @@ impl Desk {
             self.stale = true;
             self.places.forget(crate::View::Plan(thing));
         }
+    }
+
+    /// The person put this offer away, here or on another of their computers. A plan that is written anew is offered again.
+    pub fn is_put_off(&self, it: &Plan) -> bool {
+        let slip = self.slips.get(&PlanId::of(it.thing).0);
+        let pressed = slip.into_iter().flat_map(|slip| slip.waits()).filter_map(|sending| match sending.act {
+            Act::Plan(DoPlan::PutOff { version, away, .. }) => Some((version, away)),
+            _ => None,
+        });
+        match pressed.last() {
+            Some((version, away)) if version == it.version() => away,
+            _ => self.thing(it.thing).is_some_and(|home| it.is_put_off(home)),
+        }
+    }
+
+    /// Puts the offer that stands there away for every window and computer of the person. That version, for `plan_back`.
+    pub fn put_plan_off(&mut self, thing: ThingId) -> Option<Uuid> {
+        let version = self.plan(thing).filter(|it| it.waits() && !self.is_guest(thing))?.version();
+        self.do_plan(DoPlan::PutOff { thing, version, away: true });
+        Some(version)
+    }
+
+    pub fn plan_back(&mut self, thing: ThingId, version: Uuid) {
+        self.off_only_here.retain(|it| it.0 != thing);
+        self.do_plan(DoPlan::PutOff { thing, version, away: false });
+    }
+
+    /// Offers that were put away and whose computer has a Nova that cannot keep that. Whoever asks keeps it for itself.
+    pub fn take_off_only_here(&mut self) -> Vec<(ThingId, Rev)> {
+        let all = std::mem::take(&mut self.off_only_here);
+        let now = |(thing, version): (ThingId, Uuid)| {
+            self.plan(thing).filter(|it| it.version() == version).map(|it| (thing, it.rev))
+        };
+        all.into_iter().filter_map(now).collect()
     }
 
     pub fn start_plan(&mut self, thing: ThingId) {

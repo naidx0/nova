@@ -2036,6 +2036,15 @@ impl Desk {
                 self.hosts[h].no_tidy = true;
                 self.show(Show::Control);
             }
+            // It is too old to know this, so it counts here alone, as it did before.
+            (Some(_), &Act::Plan(DoPlan::PutOff { thing, version, away })) => {
+                // Not when that was taken back meanwhile.
+                let last = slip.acts.iter().rev().find(|it| matches!(it.act, Act::Plan(DoPlan::PutOff { .. })));
+                let counts = away && last.is_some_and(|it| it.id == id);
+                self.off_only_here.extend(counts.then_some((thing, version)));
+                slip.acts.remove(at);
+                self.acts.remove(&id);
+            }
             (Some(why), act) => {
                 if let Act::Stop { thing } = act {
                     self.stopped.remove(thing);

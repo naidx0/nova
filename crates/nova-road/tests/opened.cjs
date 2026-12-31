@@ -114,6 +114,42 @@ test("each who helps says where it ran, or one line says it for all", async t =>
     }
 })
 
+/** An answer that was looked up, as `talk.rs` writes it, with the small numbers that its agent wrote, and the line under it. */
+const looked_up = open => [
+    {id:"1", html:['<p>It leaves every 20 minutes from the old pier <a class="cites" href="https://harbour.example/ferry">1</a><a class="cites" href="https://town.example/prices">[2]</a>, and on Sundays the last one goes at eight.</p>']},
+    {id:"2", pages:"3 pages", open, ...open ? {all:[
+        {name:"The ferry to the island", site:"harbour.example", url:"https://harbour.example/ferry"},
+        {name:"town.example/prices", site:null, url:"https://town.example/prices"},
+        {name:"A name that is far too long for the line of a phone and goes on and on", site:"boats.example", url:"https://boats.example/sunday"}
+    ], rest:"2 could not be read", not:["town.example/old/ferry: Not there", "club.example/ferry: Needs a sign-in"]} : {}}
+]
+const texts = (page, of) => page.evaluate(of => [...document.querySelectorAll(of)].map(it => it.textContent), of)
+
+test("an answer from the web says how many pages it comes from", async t => {
+    const page = await talks(t, looked_up(false))
+    assert.deepEqual(await texts(page, ".reads"), ["3 pages"])
+    assert.equal(await page.evaluate(() => document.querySelector(".reads button").ariaExpanded), "false")
+    const [small, line, raised] = await page.evaluate(() => {
+        const [one, p] = [".cites", ".answer p"].map(it => document.querySelector(it)), at = document.createRange()
+        at.selectNode(p.firstChild)
+        const [words, number] = [at.getClientRects()[0], one.getClientRects()[0]]
+        return [parseFloat(getComputedStyle(one).fontSize) < parseFloat(getComputedStyle(p).fontSize), parseFloat(getComputedStyle(p).lineHeight), number.bottom < words.bottom - 3]
+    })
+    assert.ok(small && raised, "the number is small and stands higher")
+    assert.equal(await page.evaluate(() => document.querySelector(".answer p").getBoundingClientRect().height) % line, 0, "and its line is as high as any other")
+})
+
+test("one tap shows which pages an answer comes from", async t => {
+    const page = await talks(t, looked_up(true))
+    const all = await page.evaluate(() => [...document.querySelectorAll(".reads a")].map(it => [it.href, it.rel, it.getBoundingClientRect().height]))
+    assert.deepEqual(all.map(it => it[0]), ["https://harbour.example/ferry", "https://town.example/prices", "https://boats.example/sunday"])
+    assert.ok(all.every(it => it[1] === "noreferrer" && it[2] >= 40 && it[2] <= 60), "a line each that a finger finds: " + JSON.stringify(all))
+    assert.deepEqual(await texts(page, ".reads a small"), ["harbour.example", "boats.example"], "an address says its site by itself")
+    assert.equal(await page.evaluate(() => document.querySelector(".reads details").open), false)
+    await page.tap(".reads summary")
+    assert.equal(await page.evaluate(() => document.querySelector(".reads details").innerText), "2 could not be read\ntown.example/old/ferry: Not there\nclub.example/ferry: Needs a sign-in")
+})
+
 test("a message that waits for its plan has the still sign of a limit and no clock", async t => {
     const until = "Plan opens at 14:29", page = await talks(t, [{id:"1", by:"you", text:"Look."}], {running:true, now:[Date.now() - 65_000, until, "limit"]})
     const at = () => page.evaluate(() => [document.querySelector("#now").textContent,

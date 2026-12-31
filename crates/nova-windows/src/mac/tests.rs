@@ -152,6 +152,14 @@ fn an_errand_is_done_in_the_background_and_the_program_hears_of_it() {
 
 #[test]
 #[ignore = "by hand: looks at a window through the real system"]
+fn a_key_with_cmd_does_what_its_line_in_the_menu_does() {
+    let shop = Shop::new();
+    shop.done("key('Cmd+S')");
+    shop.did(&["menu save"]);
+}
+
+#[test]
+#[ignore = "by hand: looks at a window through the real system"]
 fn a_line_of_a_list_is_chosen_also_when_it_is_out_of_sight() {
     let shop = Shop::new();
     shop.done("choose('Fruits', 'Fruit 3')");
@@ -287,6 +295,12 @@ fn a_focused_window_of_a_background_program_cannot_take_page_down() {
     let why = act::key_code("PageDown", focused, false).unwrap_err();
     assert!(String::from(why).contains("in the background"));
     assert_eq!(act::key_code("PageDown", focused, true).unwrap(), 121);
+}
+
+#[test]
+fn a_line_of_a_menu_is_known_by_its_sign_or_by_the_number_of_its_key() {
+    assert!(act::has_key("S", "", "s") && act::has_key("1", "", "1") && act::has_key("", "36", "Enter"));
+    assert!(!act::has_key("", "", "s") && !act::has_key("", "", "Enter") && !act::has_key("S", "1", "d"));
 }
 
 #[test]

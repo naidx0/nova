@@ -688,7 +688,8 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     b.window.nova.act(|d| d.go(nova_desk::View::Thing(boss)));
     // The list at the side has its last words before the talk does.
     let last = |s: &Screen| s.each(".row-answer").pop().unwrap_or_default();
-    b.until("what came of it", |s| last(s).contains("Now there is all: Five, Six"));
+    // The talk of the helper, in front until now, ends with these words too. Only its session says that it heard them.
+    b.until("what came of it", |s| last(s).starts_with("Got: ") && last(s).contains("Now there is all: Five, Six"));
     b.run(1_000.0);
     b.shots("relay-session", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
     // Before that it heard of the stop, with what was said last.
