@@ -778,7 +778,7 @@ unsafe extern "system" fn on_window(
         if message == WM_KILLFOCUS && inner.keyboard.get().is_some() && GetForegroundWindow() == window {
             return LRESULT(0);
         }
-        if inner.wheel_is_a_pages(message) {
+        if inner.is_a_pages(message, w) {
             inner.mouse_message(message, w, l);
             return LRESULT(0);
         }
