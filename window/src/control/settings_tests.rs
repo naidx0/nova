@@ -165,12 +165,9 @@ fn a_rare_setting_that_was_changed_stands_at_once_the_next_time() {
 fn more_says_what_lies_in_it() {
     let mut s = opened();
     for (name, has) in [
-        (
-            "appearance",
-            "names, old tabs and sessions, help while you write, the line under the box, the line at the bottom",
-        ),
-        ("agents", "other programs"),
-        ("browser", "your history, where agents work, what they open"),
+        ("appearance", "the line under the box, the line at the bottom"),
+        ("agents", "names, old tabs and sessions, help while you write, other programs"),
+        ("browser", "where agents work, what they open, your history"),
         ("computers", "no telemetry, tell us what broke"),
     ] {
         page(&mut s, name);

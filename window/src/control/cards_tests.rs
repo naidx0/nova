@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use stencil_ui::{EditCommand, InputEvent};
 use stencil_window::Doc;
 
 use crate::pages::set_up_tests::{at_home, browser};
@@ -129,7 +130,7 @@ fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
     s.types("plums");
     s.run(400.0);
     assert!(s.all(".start-card").is_empty());
-    s.instead("");
+    "plums".chars().for_each(|_| s.does(InputEvent::Command(EditCommand::DeleteBackward)));
     s.run(400.0);
     s.press(".start-later");
     s.run(400.0);
@@ -781,4 +782,44 @@ fn pictures_of_the_cards() {
     shows(&mut s, "gear-calls");
     gear(&mut s);
     shows(&mut s, "cards-signed-out");
+}
+
+/// 135 and 136, `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "makes pictures"]
+fn pictures_of_the_set_up_that_stays() {
+    let sizes = [(480.0, 800.0), (1440.0, 900.0)];
+    for (look, says) in [("night", "night"), ("black", "ultra-black")] {
+        let shows = |s: &mut Screen, name: &str| {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.run(3_000.0);
+            if !s.all(".ribbon > .pull").is_empty() {
+                crate::ribbon::knows();
+                for _ in 0..60 {
+                    s.frame();
+                    s.image();
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                }
+            }
+            s.shots(&format!("135-{name}-{says}"), &sizes, 500.0);
+        };
+        let mut s = with(&json!([]));
+        shows(&mut s, "1-first");
+        let mut s = knows(Screen::new());
+        shows(&mut s, "2-tab");
+        s.press(".start-later");
+        shows(&mut s, "3-later");
+        gear(&mut s);
+        shows(&mut s, "4-set-up");
+        s.press("#list-general");
+        shows(&mut s, "5-general");
+        s.press("#list-general");
+        s.press("#list-set-up");
+        s.run(400.0);
+        for _ in 0..3 {
+            s.press("#card-later");
+            s.run(400.0);
+        }
+        shows(&mut s, "6-all-done");
+    }
 }

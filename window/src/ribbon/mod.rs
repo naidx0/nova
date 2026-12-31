@@ -28,6 +28,8 @@ pub mod tests;
 pub const GROUND: u32 = 0x0b0b0c;
 /// A head that is narrower has its words below, so many px above the lower edge.
 const NARROW: (f64, f64) = (520.0, 64.0);
+/// So wide is one of which nothing is there yet, beside a whole one.
+const THIN: f64 = 0.25;
 /// A window that is pulled larger draws it anew for each size. So long after the last one it is drawn finely, in ms.
 const RESTS: f64 = 200.0;
 
@@ -91,8 +93,18 @@ struct Drawn {
 /// Lays the ribbon of a member into `at`, a place that has its ground and is as large as it is to be.
 #[allow(dead_code, reason = "what writes the finished shaders has no page")]
 pub fn lies(doc: &mut Document, at: NodeId, member: &str) -> NodeId {
+    put(doc, at, &head(member))
+}
+
+/// The same as wide as so many of all are there: a strand comes with each, until it is whole. It is drawn once for each.
+pub fn grows(doc: &mut Document, at: NodeId, member: &str, (some, all): (usize, usize)) -> NodeId {
+    let share = some as f32 / all.max(1) as f32;
+    put(doc, at, &format!("background: #{GROUND:06x} paint(ribbon, \"{member}\", \"beside\", {share:.3})"))
+}
+
+fn put(doc: &mut Document, at: NodeId, ground: &str) -> NodeId {
     let it = stencil_ui::ui!(retain doc, at => <div class="pull"></div>);
-    let style = format!("position: absolute; inset: 0; transform-origin: 0 0; {}", head(member));
+    let style = format!("position: absolute; inset: 0; transform-origin: 0 0; {ground}");
     if doc.state::<String>(it) == Some(&style) {
         return it;
     }
@@ -168,7 +180,10 @@ fn encode(it: &mut gfx::PaintRecord<'_>) -> gfx::PaintFill {
 
 fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
     let Some(Value::Str(name)) = args.first() else { return };
-    let Some(member) = member(name) else { return };
+    let Some(mut member) = member(name) else { return };
+    if let Some(Value::Number(share)) = args.get(2) {
+        member.width *= THIN + (1.0 - THIN) * f64::from(*share).clamp(0.0, 1.0);
+    }
     let at = cx.content.raw();
     if at.is_empty() {
         return;

@@ -117,6 +117,9 @@ const SETTINGS: &[(List, &str, &str)] = &[
     (List::Computers, "computers", "Computers"),
 ];
 
+/// They stand under "General", which folds out.
+const GENERAL: [List; 5] = [List::Appearance, List::Agents, List::Browser, List::Notifications, List::Computers];
+
 /// One of the five that go before what came in, and what it shows alone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Only {
@@ -1194,8 +1197,20 @@ fn enter(nova: &mut Nova) {
     }
 }
 
-/// The settings with this list, over whatever is open.
+/// The settings with this list, over whatever is open. Where it lies in "General", that opens too.
 pub fn open(nova: &mut Nova, list: List) {
+    if GENERAL.contains(&list) {
+        nova.act(|d| d.opens_general(true));
+    }
+    opens(nova, list);
+}
+
+/// Its first part shows. Folded again the page stays.
+fn general(nova: &mut Nova) {
+    if nova.desk.general_is_open() { nova.act(|d| d.opens_general(false)) } else { open(nova, List::Appearance) }
+}
+
+fn opens(nova: &mut Nova, list: List) {
     if nova.desk.over() != Over::Settings {
         nova.act(|d| d.run(nova_desk::Command::Settings));
     }
@@ -1293,7 +1308,7 @@ pub fn shows(nova: &mut Nova, on: Option<HostId>, it: &DoHere) {
 pub fn come(nova: &mut Nova, plug: bool) {
     let there = nova.desk.over() == Over::Settings && connected::in_front(nova) == plug;
     let first = if cards::first(nova) { List::SetUp } else { List::Appearance };
-    if there { nova.shut() } else { open(nova, if plug { List::Connected } else { first }) }
+    if there { nova.shut() } else { opens(nova, if plug { List::Connected } else { first }) }
 }
 
 /// Memory or Library, when one of them is in front.
@@ -1679,22 +1694,36 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
     let left = cards::steps(nova).open();
     let seeks = !page.seeks.trim().is_empty();
     let shows = |list: List| now == list && !seeks;
-    let ribbon = shows(List::Appearance);
+    let ribbon = !seeks && matches!(now, List::Appearance | List::SetUp);
+    let far = cards::steps(nova).far();
+    let parts = nova.desk.general_is_open();
+    // What is left to set up stands on top, and when nothing is it can still be changed there.
+    let of = |list: List| SETTINGS.iter().copied().filter(move |it| it.0 == list).map(Some);
+    let set_up = |is: bool| of(List::SetUp).filter(move |_| is);
+    let inside = GENERAL.into_iter().flat_map(of).filter(|_| parts);
+    let lists: Vec<_> = set_up(left > 0)
+        .chain([None])
+        .chain(inside)
+        .chain([List::Connected, List::Keys].into_iter().flat_map(of))
+        .chain(set_up(left == 0))
+        .collect();
     let checking = now == List::Connected && nova_desk::connected::checking(&nova.desk);
     let node = ui!(retain doc, at =>
         <div class="centre set" tabindex="-1">
             <div class="set-side">
             {|doc: &mut Document, at| settings::finds(doc, at, page)}
             <div class="set-lists" role="tablist" aria-label="Settings" aria-orientation="vertical">
-                for (list, key, name) in SETTINGS.iter().copied(), key = key {
-                    <button id={format!("list-{key}")} class="row set-list" class:on={shows(list)} role="tab"
+                for it in lists, key = it.map_or("general", |it| it.1) { <div class="set-place">if let Some((list, key, name)) = it {
+                    <button id={format!("list-{key}")} class="row set-list" class:set-inside={GENERAL.contains(&list)} class:on={shows(list)} role="tab"
                         aria-selected={shows(list).to_string()} on:click={press(move |n| open(n, list))}><span class="set-list-name">{name}</span>
                         if list == List::SetUp && left > 0 { <span class="set-count digits">{left.to_string()}</span> }</button>
-                }
+                } else {
+                    <button id="list-general" class="row set-list set-general" class:on={!parts && !seeks && GENERAL.contains(&now)} aria-expanded={parts.to_string()} on:click={press(general)}><span class="set-list-name">"General"</span><i:{Icon::ChevronDown12} class="caret"/></button>
+                }</div> }
             </div>
             </div>
             <div class="set-page">
-                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| crate::ribbon::lies(doc, at, "looks")}</div> }<h2>{if seeks { "Found" } else if now == List::SetUp && left == 0 { "All set" } else { name }}</h2>
+                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| if now == List::SetUp { crate::ribbon::grows(doc, at, "start", far) } else { crate::ribbon::lies(doc, at, "looks") }}</div> }<h2>{if seeks { "Found" } else if now == List::SetUp && left == 0 { "All set" } else { name }}</h2>
                     if now == List::Connected && !seeks {
                         if page.connected.found() && !checking {
                             <button id="copy-found" class="act bare need-quiet" on:click={press(connected::copies)}>"Copy results"</button>

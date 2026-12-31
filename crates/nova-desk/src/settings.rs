@@ -91,6 +91,8 @@ pub(crate) fn tidy_name(hours: u32) -> String {
 }
 const MARKS: &str = "bookmarks-bar";
 pub const LEARNS: &str = "help-learns";
+const NAMES: &str = "names";
+const WRITES: &str = "While you write";
 const UNDER_BOX: &str = "The line under the box shows";
 const AT_FOOT: &str = "The line at the bottom shows";
 const ON: &str = "on";
@@ -118,6 +120,36 @@ pub struct Setting {
     pub now: String,
 }
 
+/// What one changes often is on top, then what belongs together, and what gives something away is last. What is not named
+/// here comes behind these as it is.
+const ORDER: [&str; 25] = [
+    "frame",
+    "size",
+    "lines",
+    "slim",
+    MAY,
+    BEGINS,
+    "renews",
+    NAMES,
+    TABS,
+    SESSIONS,
+    "help-words",
+    "help-slips",
+    "help-next",
+    LEARNS,
+    SEARCH,
+    MARKS,
+    BROWSER,
+    SIGN_INS,
+    PAGES,
+    OPENS,
+    VISITS,
+    "brings",
+    CALLS,
+    CALLS_ALL,
+    "number",
+];
+
 /// The page of the settings on which it stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sheet {
@@ -131,17 +163,23 @@ impl Setting {
     pub fn sheet(&self) -> Sheet {
         match self.head {
             _ if self.key == "number" => Sheet::Notifications,
-            "Agents" | AGENTS_MAY => Sheet::Agents,
+            "Agents" | AGENTS_MAY | WRITES => Sheet::Agents,
+            _ if matches!(self.key, NAMES | TABS | SESSIONS) => Sheet::Agents,
             "Pages" => Sheet::Browser,
             "Notifications" => Sheet::Notifications,
             _ => Sheet::Look,
         }
     }
 
+    /// The how manyth on its page.
+    pub fn place(&self) -> usize {
+        ORDER.iter().position(|it| *it == self.key).unwrap_or(ORDER.len())
+    }
+
     /// One sets it once, or never. It lies behind a line of its page.
     pub fn is_rare(&self) -> bool {
-        matches!(self.key, "names" | TABS | SESSIONS | VISITS | PAGES | OPENS | "brings")
-            || self.head == "While you write"
+        matches!(self.key, NAMES | TABS | SESSIONS | VISITS | PAGES | OPENS | "brings")
+            || self.head == WRITES
             || self.head.ends_with(" shows")
     }
 
@@ -164,7 +202,7 @@ impl Setting {
     /// In a few words, for the line behind which it lies.
     pub fn part(&self) -> &'static str {
         match self.key {
-            "names" => "names",
+            NAMES => "names",
             TABS | SESSIONS => "old tabs and sessions",
             VISITS => "your history",
             PAGES => "where agents work",
@@ -225,6 +263,19 @@ impl Desk {
         match open {
             Some(open) => _ = self.taste.signed.insert(site.into(), open),
             None => _ = self.taste.signed.remove(site),
+        }
+    }
+
+    /// The parts of "General" stand under it in the settings.
+    pub fn general_is_open(&self) -> bool {
+        self.taste.general
+    }
+
+    pub fn opens_general(&mut self, open: bool) {
+        if self.taste.general != open {
+            self.taste.general = open;
+            self.stale = true;
+            self.show(Show::Control);
         }
     }
 
@@ -362,7 +413,7 @@ impl Desk {
         all.push(switch(CALLS_ALL, "Notifications", "Also when something is done", about, self.calls_for_all()));
         let whose: Vec<_> = self.say_next().into_iter().map(Into::into).collect();
         let costs = if whose.is_empty() { String::new() } else { words::costs(whose) };
-        let mut writes = |key, name, about: &str, is| all.push(switch(key, "While you write", name, about, is));
+        let mut writes = |key, name, about: &str, is| all.push(switch(key, WRITES, name, about, is));
         HELPS.iter().for_each(|it| writes(it.1, it.2, if it.0 == Help::Next { &costs } else { "" }, self.helps(it.0)));
         writes(LEARNS, "Learn from what you write", "Only on this computer", self.learns());
         for (head, facts) in [(UNDER_BOX, Fact::UNDER.as_slice()), (AT_FOOT, Fact::FOOT.as_slice())] {

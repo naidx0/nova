@@ -70,6 +70,9 @@ pub enum Mark {
 /// The first questions of a new tab, as one of what is put off. Whoever left them has them in the settings.
 const START: &str = "start";
 
+/// The card of a new tab, in the same way. A line stands in its place.
+const CARD: &str = "card";
+
 /// What the person does not want now, in all their windows. What a newer Nova wrote stays in it.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -99,6 +102,16 @@ impl Desk {
     /// The person left the first questions, or does not want an agent now.
     pub fn left_start(&self) -> bool {
         self.taste.put_off.0.contains(START) || self.taste.put_off.has(Agent)
+    }
+
+    /// "Later" on the card of a new tab. What is left is said in a line from then on.
+    pub fn folds_set_up(&mut self) {
+        self.taste.put_off.0.insert(CARD.into());
+        self.stale = true;
+    }
+
+    pub fn set_up_is_folded(&self) -> bool {
+        self.taste.put_off.0.contains(CARD)
     }
 
     pub fn leaves_start(&mut self) {
@@ -141,6 +154,12 @@ impl Steps {
 
     pub fn open(&self) -> usize {
         ALL.into_iter().filter(|it| self.is_open(*it)).count()
+    }
+
+    /// How many there are, and how many of them are answered: done, on their way, or not wanted.
+    pub fn far(&self) -> (usize, usize) {
+        let all = self.how.iter().filter(|it| **it != How::Not).count();
+        (all - self.open(), all)
     }
 
     /// The one that stands large: what the person pressed, else the first that is open.

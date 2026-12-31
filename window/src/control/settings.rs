@@ -66,6 +66,7 @@ const OTHERS: [(&str, &str, List, bool, &str); 12] = [
     (PROGRAMS, "scripts ask door start sessions cli", List::Agents, true, "#programs-open"),
     (super::came::SORTS, "inbox letters mail rules model", List::Notifications, true, "#came-reader"),
 ];
+const OTHER_COMPUTERS: &str = "Your other computers";
 const KEPT_IN: &str = "Your work is kept in";
 
 /// The field over the pages.
@@ -124,43 +125,46 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
 
 /// One page: what one changes now and then, and behind one line what one sets once.
 pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: List) -> NodeId {
-    let all = nova.desk.settings().into_iter().filter(|it| super::of(it.sheet()) == list && list != List::Computers);
+    let mine = |it: &Setting| list != List::Computers && super::of(it.sheet()) == list;
+    let mut all: Vec<_> = nova.desk.settings().into_iter().filter(mine).collect();
+    all.sort_by_key(Setting::place);
     let stays = |it: &Setting| page.changed.as_ref().is_some_and(|all| all.contains(&it.key));
-    let (rare, few): (Vec<_>, Vec<_>) = all.partition(|it| it.is_rare() && !stays(it));
+    let (rare, few): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| it.is_rare() && !stays(it));
+    let doors = if list == List::Agents { nova.desk.doors() } else { vec![] };
     // Somebody waits for a yes there.
-    let asked = list == List::Agents && nova.desk.doors().iter().any(|it| !it.door.asks.is_empty());
-    let more = page.more;
-    let has_more = match list {
-        List::Agents => !asked && !nova.desk.doors().is_empty(),
-        List::Notifications => super::came::has_reader(&nova.desk),
-        List::Computers => true,
-        _ => !rare.is_empty(),
-    };
-    let mut parts: Vec<_> = match list {
-        List::Agents => vec!["other programs"],
-        List::Notifications => vec!["who sorts letters"],
-        List::Computers if crate::setup::can_go() => vec!["no telemetry", "tell us what broke", "take Nova off"],
-        List::Computers => vec!["no telemetry", "tell us what broke"],
-        _ => rare.iter().map(Setting::part).collect(),
-    };
+    let asked = doors.iter().any(|it| !it.door.asks.is_empty());
+    let programs = !asked && !doors.is_empty();
+    let sorts = list == List::Notifications && super::came::has_reader(&nova.desk);
+    let mut parts: Vec<_> = rare.iter().map(Setting::part).collect();
     parts.dedup();
+    let others = [
+        (programs, "other programs"),
+        (sorts, "who sorts letters"),
+        (list == List::Computers, "no telemetry"),
+        (list == List::Computers, "tell us what broke"),
+        (list == List::Computers && crate::setup::can_go(), "take Nova off"),
+    ];
+    parts.extend(others.iter().filter(|it| it.0).map(|it| it.1));
+    let more = page.more;
     ui!(retain doc, at =>
         <div class="settings-page">
             for it in few.iter(), key = it.key { <div>{|doc: &mut Document, at| if it.key == MAY { may::draw(doc, at, nova) } else { own_line(doc, at, nova, page, it) }}</div> }
-            if list == List::Browser { {|doc: &mut Document, at| crate::pages::imported(doc, at, nova)} }
             if list == List::Computers { {|doc: &mut Document, at| this(doc, at, nova)} }
-            if list == List::Computers && cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
             if asked { {|doc: &mut Document, at| programs::draw(doc, at, nova)} }
-            if has_more {
+            if !parts.is_empty() {
                 <button id="settings-more" class="row settings-more" aria-expanded={more.to_string()} on:click={press(|n| super::change(n, |page, _| page.more = !page.more))}>
                     <span>{if more { "Less" } else { "More" }}if !more { <span class="settings-has">{format!(": {}", parts.join(", "))}</span> }</span><i:{Icon::ChevronDown12} class="caret"/></button>
-                {|doc: &mut Document, at| crate::unroll::rolls(doc, at, more, |doc, at| match list {
-                    List::Agents => programs::draw(doc, at, nova),
-                    List::Notifications => super::came::reader(doc, at, nova),
-                    List::Computers => this_too(doc, at, nova),
-                    _ => under_heads(doc, at, nova, page, &rare),
-                })}
+                {|doc: &mut Document, at| crate::unroll::rolls(doc, at, more, |doc, at| ui!(retain doc, at =>
+                    <div>
+                        {|doc: &mut Document, at| under_heads(doc, at, nova, page, &rare)}
+                        if programs { {|doc: &mut Document, at| programs::draw(doc, at, nova)} }
+                        if sorts { {|doc: &mut Document, at| super::came::reader(doc, at, nova)} }
+                        if list == List::Computers { {|doc: &mut Document, at| this_too(doc, at, nova)} }
+                    </div>
+                ))}
             }
+            // It takes something away.
+            if list == List::Browser { {|doc: &mut Document, at| crate::pages::imported(doc, at, nova)} }
         </div>
     )
 }
@@ -197,11 +201,23 @@ fn own_line(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Setti
 }
 
 fn this(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    let d = &nova.desk;
+    let here = nova_desk::connected::here(d);
+    let name = here.map_or_else(|| "This computer".into(), |at| d.nick(at));
+    let others: Vec<_> = d.own_computers().iter().filter(|it| Some(it.0) != here).map(|it| d.nick(it.0)).collect();
+    let (says, does) =
+        if others.is_empty() { ("None yet".into(), "Add") } else { (nova_desk::words::and(others), "Show") };
     ui!(retain doc, at =>
         <div>
+            <h3 class="head centre-head">{name}</h3>
             {|doc: &mut Document, at| crate::setup::update(doc, at, nova)}
             <div class="settings-line settings-told"><span>{KEPT_IN}<span class="settings-about">{nova.data.display().to_string()}</span></span>
                 <button id="show-work" class="act" on:click={press(|n| { let data = n.data.clone(); n.system(move |host| _ = host.reveal_path(&data)); })}>{SHOW}</button>
+            </div>
+            if cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
+            <h3 class="head centre-head">{OTHER_COMPUTERS}</h3>
+            <div class="settings-line"><span>{says}</span>
+                <button id="other-computers" class="act" on:click={press(|n| super::open(n, List::Connected))}>{does}</button>
             </div>
         </div>
     )
