@@ -145,6 +145,8 @@ struct Line {
     ran: Option<String>,
     /// How it ran: for the pointer, and all of it for who hears it.
     how: [String; 2],
+    /// What it waits for before it begins.
+    waits: Option<String>,
 }
 
 pub struct Page {
@@ -209,9 +211,13 @@ impl Page {
                 let (agent, model) = nova.desk.agent_and_model(to).unwrap_or_default();
                 let on = nova.desk.where_it_ran(to).filter(|_| place.is_none());
                 let (fares, ran) = (it.fares(nova.desk.now()), nova.desk.ran_as(to));
+                // What is missing says more than that it waits. It has not begun, so nobody asks for its model.
+                let row = nova.desk.thing(to).filter(|it| it.waits && (it.lacks.is_some() || it.limit.is_some()));
+                let waits = row.map(|it| it.line.clone()).filter(|_| fares == Fares::Waits);
                 let how = [how::briefly(&nova.desk, to), how::whole(&nova.desk, to)];
-                let word = if fares == Fares::Done { "" } else { nova.desk.word_of(&it) };
-                Some(Line { to, fares, word, it, agent, model: model.unwrap_or_default(), on, ran, how })
+                let word = if fares == Fares::Done || waits.is_some() { "" } else { nova.desk.word_of(&it) };
+                let model = model.unwrap_or_default();
+                Some(Line { to, fares, word, it, agent, model, on, ran, how, waits })
             })
             .collect();
         let (each, words) = (all.iter().any(|it| it.on.is_some()), all.iter().any(|it| !it.word.is_empty()));
@@ -240,7 +246,7 @@ impl Page {
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| state(n, of).held = None)}>
                         if all.is_empty() { <p class="helpers-none">"Nobody helps here yet"</p> }
                         if let Some(place) = &place { <p class="helpers-where fades">{place}</p> }
-                        for one in all.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={one.clone()}>{|doc: &mut Document, at| line(doc, at, of, one)}</div> }
+                        for one in all.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={one.clone()}>{|doc: &mut Document, at| line(doc, at, of, one)}if one.it.starts.is_some() { <div class="helpers-starts">{|doc: &mut Document, at| crew::starts(doc, at, one.to, &one.it, "page")}</div> }</div> }
                         if stops.len() > 1 { <button id="helpers-stop" class="act bare" on:click={press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))}>"Stop all"</button> }
                     </div>
                 </div>
@@ -302,7 +308,7 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
     // One that is away is its sign, and no word beside it. While one line over the list names the computer of all of them, that
     // stands where the word is.
     let gone = it.away.as_ref().filter(|it| !it.engine && one.word == words::AWAY);
-    let named = one.on.is_some();
+    let (named, waits) = (one.on.is_some(), one.waits.as_deref());
     let word = if gone.is_some() { "" } else { one.word };
     let on = one.on.as_ref().filter(|_| gone.is_none()).map_or("", |it| &it.says);
     let mut title = if it.whole.is_empty() { it.does.clone() } else { it.whole.clone() };
@@ -319,8 +325,12 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
             on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
-            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="model-words">{&one.model}</span></span>
-            if let Some(on) = &one.on { {|doc: &mut Document, at| how::on(doc, at, on, gone)} }
+            if let Some(waits) = waits {
+                <span class="helpers-model helpers-waits"><i:{marks::agent(&one.agent)}/><span class="fades">{waits}</span></span>
+            } else {
+                <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="model-words">{&one.model}</span></span>
+                if let Some(on) = &one.on { {|doc: &mut Document, at| how::on(doc, at, on, gone)} }
+            }
             <span class="helpers-end">
                 if let Some(it) = gone.filter(|_| !named) { <span class="helpers-word">{|doc: &mut Document, at| signs::gone(doc, at, it, true)}</span> }
                 else if !word.is_empty() { <span class="helpers-word">{word}</span> }
@@ -331,7 +341,7 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
             </span>
         </button>
     );
-    signs::hears_gone(doc, node, marks::listed(&[&it.does, ran, on, word, whole]), gone);
+    signs::hears_gone(doc, node, marks::listed(&[&it.does, ran, on, waits.unwrap_or(word), whole]), gone);
     node
 }
 

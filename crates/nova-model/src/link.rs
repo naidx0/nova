@@ -1,9 +1,10 @@
 use crate::rooms::Room;
 use crate::terminal::{Does, TerminalDown, TerminalUp};
 use crate::{
-    ActId, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory, MemoryId, Ms,
-    No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Running, Sent,
-    Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
+    ActId, Another, Batch, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, HowNew, Item, ItemId, Job,
+    Lent, Memory, MemoryId, Ms, No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule,
+    RuleId, Running, Sent, Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, Weight, WindowAsk, Workspace,
+    WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
     health::{Device, Health, Held, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
@@ -20,6 +21,9 @@ pub const AWAY: &str = "Nova's engine is not answering. What you send waits here
 pub const BROKE: &str = "The line broke. Nobody knows whether it went.";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
+/// It answers, and speaks another `PROTOCOL`. Every version says it with these words, so that a window knows what it is.
+pub const STRANGE: &str = "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If \
+                           it does not, close Nova everywhere and open it again.";
 /// For whoever comes to a room with a key that opens nothing any more, or never did.
 pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
 
@@ -90,6 +94,8 @@ pub enum Up {
     Uses(Uses),
     /// The pages of `Pages` that sleep here, and nothing would be lost if they closed. Each time all of them.
     Rests(Vec<ThingId>),
+    /// How far this computer is on its way to the newest Nova, from the window that heard `ComesNewest`.
+    Newest(HowNew),
 }
 
 /// So that nothing goes away by itself that somebody used a moment ago.
@@ -210,6 +216,8 @@ impl Since {
 
 /// How the small window over other programs calls itself in `Up::Hello`. It has no pages, and what is set there is set nowhere else.
 pub const SMALL: &str = "over";
+/// So does the page of Nova on a phone.
+pub const TAB: &str = "tab";
 /// So do the commands that are typed in a terminal, and are no window.
 pub const COMMANDS: [&str; 2] = ["nova status", "nova door"];
 
@@ -224,6 +232,9 @@ pub enum Down {
         /// The one main agent of this host: a thread like others, but in no list, and it always stays.
         nova: ThingId,
     },
+    /// The person wants the newest Nova on this computer, and said so at another one of theirs. The window that is open here
+    /// gets it and changes over, and says how far it is with `Up::Newest`. An older window passes over this.
+    ComesNewest,
     /// `rev` covers everything up to it: ask from there after a break. An answer in several parts has it only in the last;
     /// the others repeat the one that was asked from. `anew`: this is the beginning of all that there
     /// is, and rows that the window had before are void.
@@ -284,6 +295,7 @@ pub enum Down {
     Page(PageAsk),
     /// The same for a window that is lent here.
     Window(WindowAsk),
+    Another(Another),
     /// Nova does something in this window for the person.
     Here(DoHere),
     SetHere(SetHere),
@@ -291,6 +303,8 @@ pub enum Down {
     Again {
         page: ThingId,
     },
+    /// Another computer of the person wants the passwords that are saved here. Only to the windows of this computer.
+    Passwords(crate::passwords::PasswordsAsk),
     /// The person wants to see this window, which is lent here. Only that: nobody works in it. Answered with `Up::Paged`.
     ShowLent {
         id: Uuid,
@@ -350,6 +364,7 @@ pub enum Row {
     Server(Server),
     Plan(Plan),
     Draft(Draft),
+    Batch(Batch),
     Gone(Gone),
     /// Made by a later version. It is shown as one line that says so, and kept as it is.
     #[serde(untagged)]
@@ -390,7 +405,7 @@ macro_rules! in_row {
 
 in_row! {
     Workspace "workspace" Thing "thing" Decision "decision" Memory "memory" Rule "rule" Room "room" Routine "routine"
-    Errand "errand" Server "server" Plan "plan" Draft "draft"
+    Errand "errand" Server "server" Plan "plan" Draft "draft" Batch "batch"
 }
 
 impl Row {
@@ -497,6 +512,8 @@ pub enum Get {
     Paces,
     /// What runs on this computer and is no job of a session, looked for now. Only for the owner.
     Running,
+    /// How much each job of a session holds now. Only for the owner.
+    Holds,
     /// What the turns since then used. Only for the owner.
     Spent {
         since: Ms,
@@ -602,6 +619,9 @@ pub enum Get {
         id: Uuid,
         command: String,
     },
+    /// Saved passwords of another computer of the person, and the answer to who asks for those of this one. Only for a
+    /// window of this computer.
+    Passwords(crate::passwords::AskPasswords),
     /// Where the work of this helper can go on, this computer first. The others are asked for it, and that takes a moment.
     /// Only for the owner.
     Places(ThingId),
@@ -611,6 +631,8 @@ pub enum Get {
         thing: ThingId,
         what: InFront,
     },
+    /// What another computer of the person has and this one lacks. Only for a window of this computer.
+    Carry(crate::carry::AskCarry),
     /// Of a later version. It is refused, and says that this host needs an update.
     #[serde(untagged)]
     Unknown(Value),
@@ -712,6 +734,8 @@ pub enum Got {
     /// In the order they stood in.
     Added(Vec<ServerId>),
     Plugins(Vec<crate::servers::Plugin>),
+    Carry(crate::carry::GotCarry),
+    Passwords(crate::passwords::GotPasswords),
     ServerUses(crate::ServerUses),
     Visit(Visit),
     Shared(String),
@@ -724,6 +748,7 @@ pub enum Got {
     Plans(Vec<Used>),
     Paces(Vec<Pace>),
     Running(Vec<Running>),
+    Holds(Vec<Weight>),
     Spent(Vec<Spending>),
     Logged(Logged),
     Takes(Vec<Takes>),
@@ -951,6 +976,9 @@ pub struct AgentInfo {
     /// All else here is of the one that is in use. Nothing: it can have only one sign-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<crate::Accounts>,
+    /// Who goes on by itself each time its plan is used up, as the person chose it. Nothing: nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<Pick>,
     /// Since when it has the version that it has, where Nova saw it change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renewed: Option<Ms>,

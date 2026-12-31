@@ -303,7 +303,7 @@ fn the_parts_of_a_menu_are_apart_by_air_and_by_no_line() {
     let mut s = Screen::new();
     let menus: [&dyn Fn(&mut Screen); 2] = [
         &|s| {
-            s.press("#settings");
+            s.general();
             // It stands further down than the window reaches.
             let row = s.one("#search-with");
             s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
@@ -739,7 +739,7 @@ fn a_menu_and_a_sheet_move_as_the_cards_over_the_foot() {
 #[test]
 fn a_sheet_on_its_way_out_takes_no_press() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     let line = s.one("#list-connected");
     s.window.nova.shut();
@@ -757,12 +757,12 @@ fn a_sheet_on_its_way_out_takes_no_press() {
 #[test]
 fn a_sheet_opened_again_at_once_has_its_names_for_itself() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     let before = s.one("#list-connected");
     s.window.nova.shut();
     s.frame();
-    s.press("#settings");
+    s.general();
     assert!(s.window.ui.contains(before) && s.all(".sheet").len() == 2, "the one before is still drawn");
     let new = s.one("#list-connected");
     assert_ne!(new, before);

@@ -9,8 +9,10 @@ use crate::house;
 use house::*;
 use nova_model::servers::{AskServer, DoServer};
 use nova_model::{
+    carry::AskCarry,
     changes::{AskChanges, DoChanges, Span},
     health::Part,
+    passwords::{AskPasswords, Gives, Wish},
     plans::{By, DoPlan, Set},
     rooms::{DoRoom, May, See, Share},
     routines::DoRoutine,
@@ -115,9 +117,13 @@ fn act_kind(act: &Act) -> usize {
         Act::GoOn { .. } => 70,
         Act::Panels { .. } => 71,
         Act::TakeBackMoment { .. } => 72,
+        Act::Batch { .. } => 73,
+        Act::Board { .. } => 74,
+        Act::StartNow { .. } => 75,
+        Act::KeepJob { .. } => 76,
     }
 }
-const ACTS: usize = 73;
+const ACTS: usize = 77;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -243,6 +249,10 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         70 => Act::GoOn { thing, new: ThingId::new(), on: None },
+        75 => {
+            let at = StartAt { new: ThingId::new(), on: HostId(id) };
+            Act::StartNow { thing, at: (luck.to(2) == 0).then_some(at) }
+        }
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
         29 => Act::StopCall { thing, call: ItemId(id) },
@@ -261,6 +271,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
         55 => Act::Job { thing, job: JobId(id), on: luck.to(2) == 0 },
+        76 => Act::KeepJob { thing, job: JobId(id) },
         59 => {
             let (agent, account) = ("pretend".into(), if luck.to(2) == 0 { "2".into() } else { String::new() });
             Act::Account(match luck.to(4) {
@@ -274,6 +285,8 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
             let skill = nova_model::SkillId::Home("notes".into());
             Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill }
         }
+        74 => Act::Board { id: thing, board: nova_model::Board { on: true, at: 1 } },
+        73 => Act::Batch { batch: BatchId(id), things: vec![thing], does: DoBatch::Stop, at: None },
         68 => Act::BringSkill { id: nova_model::SkillGoneId(id), workspace },
         42 => Act::SwitchSkill { workspace, skill: nova_model::SkillId::Home("notes".into()), on: false },
         43 => Act::AddSkill {
@@ -334,9 +347,12 @@ fn get_kind(get: &Get) -> usize {
         Get::Show { .. } => 37,
         Get::Moments(_) => 38,
         Get::Held => 39,
+        Get::Carry(_) => 40,
+        Get::Holds => 41,
+        Get::Passwords(_) => 42,
     }
 }
-const GETS: usize = 40;
+const GETS: usize = 43;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -356,6 +372,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         10 => Get::Skills(WorkspaceId(id)),
         34 => Get::SkillWays(WorkspaceId(id)),
         39 => Get::Held,
+        41 => Get::Holds,
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,
@@ -385,6 +402,17 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         36 => Get::Places(own),
         37 => Get::Show { thing: own, what: InFront::Page(own) },
         38 => Get::Moments(AskMoments { count: 9, ..AskMoments::default() }),
+        40 => Get::Carry(match luck.to(3) {
+            0 => AskCarry::Has(vec![]),
+            1 => AskCarry::From { road: "the second".into() },
+            _ => AskCarry::Bring { road: "the second".into(), all: vec![] },
+        }),
+        42 => Get::Passwords(match luck.to(4) {
+            0 => AskPasswords::Count { road: "the second".into() },
+            1 => AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new() } },
+            2 => AskPasswords::Leave(id),
+            _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
+        }),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

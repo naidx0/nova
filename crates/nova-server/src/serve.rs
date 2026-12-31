@@ -93,10 +93,11 @@ fn engine(nova: &Nova, under: bool) -> Said<ExitCode> {
     log::says(&format!("Nova {} begins.", nova.version));
     lasts::begins(nova);
     let args = [vec![nova.data().display().to_string()], pretends()].concat();
-    let done = nova_host::program_with_door(args.into_iter(), |folder, _| {
+    let door = |folder: &Path, _| {
         update::watches(nova);
         Some(nova_road::host_relayed(folder, relays()))
-    });
+    };
+    let done = nova_host::program_with(args.into_iter(), door, Some(update::brings));
     if done == ExitCode::SUCCESS {
         lasts::ends_well(nova);
     }

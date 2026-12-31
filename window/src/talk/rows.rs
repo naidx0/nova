@@ -806,6 +806,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "before-files", shown.before_files);
     doc.toggle_class(node, "row-told", shown.told.is_some());
     doc.toggle_class(node, "row-whole", whole);
+    doc.toggle_class(node, "row-proves", kind(&row.is) == "row-files" && nova.desk.proof(thing, i).is_some());
     doc.toggle_class(node, "row-newest", shown.told == Some(true));
     doc.toggle_class(node, "row-lists", shown.lists);
     draw(doc, node, nova, thing, row, shown, told.map(|it| (it, below, pages)));
@@ -916,6 +917,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             all.iter().map(|it| it.address.to_owned()).chain(sources::rest(read)).collect::<Vec<_>>().join("\n")
         }
         Is::Made(it) => it.made.iter().map(|it| plugs::called(it)).collect::<Vec<_>>().join("\n"),
+        Is::Files(_) if let Some(it) = nova.desk.proof_at(thing, row.id) => super::proof::says(it),
         Is::Files(all) => {
             all.iter().map(|it| some(&[plugs::called(&it.path), &changed_lines(it)])).collect::<Vec<_>>().join("\n")
         }
@@ -1109,6 +1111,12 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             });
             return;
         }
+        Is::Files(_) if let Some(it) = nova.desk.proof_at(thing, id) => {
+            _ = super::proof::draw(doc, node, nova, (thing, id), it, |doc, at| match told {
+                Some(told) => under(doc, at, nova, (thing, id), told, shown.worked, true),
+                None => at,
+            })
+        }
         Is::Files(all) => {
             _ = with(doc, node, nova, (thing, id), told, shown.worked, |doc, at| {
                 files(doc, at, nova, thing, id.item, all, &nova.desk.made_files(thing, id.item))
@@ -1167,23 +1175,36 @@ fn with(
     ui!(retain doc, node =>
         <div>
             {|doc: &mut Document, at| row(doc, at)}
-            if let Some((it, below, pages)) = told {
-                <div class="told digits">
-                    if let Some(end) = it.end.as_ref().filter(|_| below.is_none()) {
-                        <div class="ended-how">{|doc: &mut Document, at| outcome(doc, at, end)}</div>
-                        if !end.tests.is_empty() { <span class="told-tests">{&end.tests}</span> }
-                    }
-                    <button class="icon small told-copy" title="Copy the answer" aria-label="Copy the answer" on:click={move |doc: &mut Document, ev: &mut Event| copies(doc, ev.current, thing, id)}>
-                        <i:{Icon::Copy14}/><i:{Icon::Check12}/>
-                    </button>
-                    <span title={clock_time(it.at)}>{|doc: &mut Document, at| clock::ago(doc, at, it.at)}</span>
-                    if let Some(it) = below { <div>{|doc: &mut Document, at| fold(doc, at, thing, it.id, &it.says, it.about, it.open)}</div> }
-                    if worked.is_none() { <span>{|doc: &mut Document, at| crate::count::draw(doc, at, &words::counts(it.took.max(1_000)))}</span> }
-                    if let Some(it) = pages { <span class="read-in">{|doc: &mut Document, at| super::sources::pages(doc, at, nova, thing, it)}</span> }
-                    if let Some(words) = words::used(it.wrote, it.read) { <span class="told-by">{words}</span> }
-                    if let Some(model) = it.model { <span class="told-by">{model}</span> }
-                </div>
+            if let Some(told) = told { {|doc: &mut Document, at| under(doc, at, nova, (thing, id), told, worked, false)} }
+        </div>
+    )
+}
+
+/// What is told of an answer. `beside`: at the right edge of the line that proves its work, and not in one of its own.
+fn under(
+    doc: &mut Document,
+    at: NodeId,
+    nova: &Nova,
+    (thing, id): (ThingId, RowId),
+    (it, below, pages): Under,
+    worked: Option<bool>,
+    beside: bool,
+) -> NodeId {
+    ui!(retain doc, at =>
+        <div class="told digits" class:beside={beside}>
+            if let Some(end) = it.end.as_ref().filter(|_| below.is_none()) {
+                <div class="ended-how">{|doc: &mut Document, at| outcome(doc, at, end)}</div>
+                if !end.tests.is_empty() { <span class="told-tests">{&end.tests}</span> }
             }
+            <button class="icon small told-copy" title="Copy the answer" aria-label="Copy the answer" on:click={move |doc: &mut Document, ev: &mut Event| copies(doc, ev.current, thing, id)}>
+                <i:{Icon::Copy14}/><i:{Icon::Check12}/>
+            </button>
+            <span class="told-ago" title={clock_time(it.at)}>{|doc: &mut Document, at| clock::ago(doc, at, it.at)}</span>
+            if let Some(it) = below { <div>{|doc: &mut Document, at| fold(doc, at, thing, it.id, &it.says, it.about, it.open)}</div> }
+            if worked.is_none() { <span class="told-took">{|doc: &mut Document, at| crate::count::draw(doc, at, &words::counts(it.took.max(1_000)))}</span> }
+            if let Some(it) = pages { <span class="read-in">{|doc: &mut Document, at| super::sources::pages(doc, at, nova, thing, it)}</span> }
+            if let Some(words) = words::used(it.wrote, it.read) { <span class="told-by">{words}</span> }
+            if let Some(model) = it.model { <span class="told-by">{model}</span> }
         </div>
     )
 }
@@ -2054,11 +2075,8 @@ fn steps(doc: &mut Document, node: NodeId, plan: &Plan, count: &str, above: bool
             <p class="card-name">{words::OWN_LIST}<span class="digits">{count}</span></p>
             for (i, step) in all.enumerate(), key = i {
                 <p class="todo" class:done={step.state == StepState::Done} class:now={step.state == StepState::Now}>
-                    <span class="sign">match step.state {
-                        StepState::Done => <i:check/>,
-                        StepState::Now => <i:arrow-right/>,
-                        StepState::Todo => <i></i>,
-                    }</span>
+                    // While it works this list stands over the box, with the Comb at its step. Here nobody is at one.
+                    <span class="sign">if step.state == StepState::Done { <i:check/> } else { {|doc: &mut Document, at| crate::signs::helper(doc, at, None, nova_desk::Far::ToCome)} }</span>
                     <span>{&step.text}</span>
                 </p>
             }
@@ -2107,7 +2125,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     let ways = helps.and_then(|it| nova.desk.card(it, None)).map_or_else(Vec::new, |it| it.answers);
     // The message itself has that button.
     let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
-    let switches = nova.desk.switches_at(thing).filter(|_| helps.is_some());
+    let past = helps.and_then(|_| control::accounts::Past::of(nova, thing));
     // What signs in is typed at this computer.
     let no_plan = nova.desk.no_plan_at(thing).filter(|it| nova_desk::connected::here(&nova.desk) == Some(it.0));
     ui!(retain doc, at =>
@@ -2131,9 +2149,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 let does = way.does.clone();
                 press(move |n| control::inbox::pressed(n, &does))
             }}>{&way.words}</button> }
-            if let Some((at, agent)) = switches { <button id={format!("other-account-{thing}")} class="act" on:click={press(move |n| {
-                control::accounts::open(n, at, agent.clone(), crate::float::Under::Below(format!("other-account-{thing}")), Some(thing));
-            })}>{control::accounts::SWITCH}</button> }
+            if let Some(past) = past { {|doc: &mut Document, at| past.draw(doc, at, thing, "act", crate::float::Under::Below)} }
         </div> }
         if !nova.desk.thing(thing).is_some_and(|it| it.inside) {
             {|doc: &mut Document, at| super::waits::draw(doc, at, nova, thing)}

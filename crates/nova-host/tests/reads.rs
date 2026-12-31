@@ -65,6 +65,27 @@ async fn a_file_is_read_from_another_computer_piece_by_piece_and_nothing_else_is
     }
 }
 
+/// A page shows nothing that a link leads out to. The computer that shows it decides that, by this.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_behind_a_link_says_where_it_really_lies() {
+    let (house, _owner) = House::new().await;
+    let (site, else_where) = (house.work.path().join("site"), house.work.path().join("private"));
+    fs::create_dir(&site).unwrap();
+    fs::create_dir(&else_where).unwrap();
+    fs::write(else_where.join("notes.txt"), "mine").unwrap();
+    std::os::unix::fs::symlink(else_where.join("notes.txt"), site.join("one.txt")).unwrap();
+    std::os::unix::fs::symlink(&else_where, site.join("all")).unwrap();
+    let mut far = elsewhere(&house).await;
+    for name in ["site/one.txt", "site/all/notes.txt", "site/../private/notes.txt"] {
+        let whole = house.work.path().join(name).to_string_lossy().into_owned();
+        let it = far.reads(house.thread, &whole, 0).await.unwrap();
+        assert!(it.path.ends_with("/private/notes.txt"), "{name}: {}", it.path);
+        let folder = files::real(&site).unwrap();
+        assert_eq!(far_page::below(&folder.to_string_lossy(), &it.path), None, "{name}");
+    }
+}
+
 #[tokio::test]
 async fn a_guest_reads_no_file_not_even_in_the_folder_of_their_room() {
     let (house, mut owner) = House::new().await;

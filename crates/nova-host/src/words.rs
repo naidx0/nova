@@ -2,8 +2,8 @@
 
 use crate::turn::{LEFT_LONG, LEFT_NOW, WITH_IT};
 use nova_model::{
-    AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, Sent, TRIES, Thing, ThingId, Tool, Who,
-    Why, Work, by_name, first_line, first_name, given_name, own_name, plain_line,
+    Answer, AskKind, AskState, AtLimit, Body, Call, CallState, Ended, HELPER, Item, Lacks, Mark, RunId, Said, Sent,
+    TRIES, Thing, ThingId, Tool, Who, Why, Work, by_name, first_line, first_name, given_name, own_name, plain_line,
     tools::{What, short},
 };
 pub use nova_model::{NEW, clip};
@@ -14,6 +14,15 @@ pub const GO_ON: &str = "Go on where you stopped.";
 const LINE: usize = 160;
 /// How much of the talk so far an agent gets that has not seen it.
 const BEFORE: usize = 24 << 10;
+/// Of that so much for how it began, when all of it is more. Claude Code and OMP get it on their command line, and that of
+/// Windows ends at 32,767 letters.
+const BEGAN: usize = 4 << 10;
+/// And so much for what the person said and chose after that, of each so much, and so many of them are looked at.
+const WANTED: usize = 6 << 10;
+const WANTED_EACH: usize = 600;
+const WANTED_MOST: u32 = 100;
+/// So many of its newest items are looked at.
+const ITEMS: u32 = 300;
 /// Of what a tool said, for who goes on behind it.
 const CAME: usize = 2_000;
 
@@ -72,8 +81,17 @@ pub fn again(why: &str, nth: Option<(u32, u32)>) -> String {
 
 /// A message waits and its program is about to begin.
 pub const STARTING: &str = "Starting";
-/// A helper for which there is no room yet, and one whose plan is used up.
-pub const WAITS_ROOM: &str = "Waits, its computer is busy";
+/// A helper for which there is no room yet: what is missing, and how many begin before it.
+pub fn waits_for(lacks: Lacks, before: usize) -> String {
+    let what = match lacks {
+        Lacks::Memory => "Waits for memory",
+        Lacks::Processor => "Waits for the processor",
+        Lacks::Room => "Waits for room",
+    };
+    if before == 0 { what.into() } else { format!("{what}, {before} before it") }
+}
+
+/// One whose plan is used up.
 pub const WAITS_LIMIT: &str = "Waits for the limit of its plan";
 
 /// It says of this moment neither what it thinks nor what it does.
@@ -157,14 +175,77 @@ pub fn plan(plan: &nova_model::Plan) -> String {
     format!("Plan: {}", steps.map(|s| format!("{} {}", sign(s), s.text)).collect::<Vec<_>>().join("  "))
 }
 
-/// The talk after place `after`, for an agent that comes into it.
+/// The talk after place `after`, for an agent that comes into it: all of it, or its end.
 pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
-    let (talk, _) = talk(thing, w.newest(thing, after, 300)?);
-    Ok(if talk.is_empty() {
-        talk
+    let it = talk(thing, w.newest(thing, after, ITEMS)?, BEFORE);
+    Ok(if it.says.is_empty() { it.says } else { format!("{CAME_IN}\n\n{}", it.says) })
+}
+
+const CAME_IN: &str = "This is what was said in this session before you came in.";
+
+/// The same for one that has our tools. Of a talk that is too long it hears its first message, for that is what all of it is
+/// about, then a word of all that the person said and chose since, then its end, and how it reads what is between them.
+pub fn before_with_tools(w: &Write, thing: ThingId, after: u64) -> Result<String> {
+    let all = w.newest(thing, after, ITEMS)?;
+    let is_first =
+        |it: &Item| it.n > after && matches!(&it.body, Body::Said(said) if said.sent == Sent::Taken && !said.left_out);
+    let first = w.oldest(thing, 64)?.into_iter().find(is_first);
+    let whole = talk(thing, all.clone(), BEFORE);
+    // What it is about can stand at the end of a long first message, and there it is with all behind it.
+    let Some(mut first) = first.filter(|it| whole.from > it.n) else { return before(w, thing, after) };
+    if let Body::Said(Said { text, .. }) = &mut first.body {
+        both_ends(text, BEGAN);
+    }
+    let (n, next) = (first.n, all.first().map_or(0, |it| it.n + 1));
+    let began = talk(thing, [first], usize::MAX).says;
+    let room = BEFORE.saturating_sub(began.len());
+    let since = |room| talk(thing, all.iter().filter(|it| it.n > n).cloned(), room);
+    // What the one does not need the other has.
+    let needs = wanted(w, thing, (n, since(room.saturating_sub(WANTED)).from))?.len();
+    let end = since(room.saturating_sub(needs));
+    let wanted = wanted(w, thing, (n, end.from))?;
+    let rest = format!("read {} from {}", short(thing.0), (end.from.saturating_add(end.cut.into())).min(next));
+    let (also, wanted) = if wanted.is_empty() {
+        ("", wanted)
     } else {
-        format!("This is what was said in this session before you came in.\n\n{talk}")
-    })
+        (", what the person said and chose since,", format!("\n\n[…]\n\n{wanted}"))
+    };
+    Ok(format!(
+        "{CAME_IN} Here are its first message{also} and its end. What is between them: {rest}.\n\n{began}{wanted}\n\n[…]\n\n{}",
+        end.says
+    ))
+}
+
+/// Its beginning and its end, for what it is about can stand at either.
+fn both_ends(text: &mut String, most: usize) {
+    if text.len() > most {
+        let (head, tail) = (text.floor_char_boundary(most / 2), text.ceil_char_boundary(text.len() - most / 2));
+        *text = format!("{} … {}", &text[..head], &text[tail..]);
+    }
+}
+
+/// What the people said between these places, and what they chose where they were asked. That a command was allowed says
+/// nothing about the work.
+fn wanted(w: &Write, thing: ThingId, between: (u64, u64)) -> Result<String> {
+    let mut all = w.newest_of(thing, between, "said", WANTED_MOST)?;
+    all.extend(w.newest_of(thing, between, "ask", WANTED_MOST)?);
+    all.retain_mut(|it| match &mut it.body {
+        Body::Said(Said { by: Who::Me | Who::Person(_), text, .. }) => {
+            both_ends(text, WANTED_EACH);
+            true
+        }
+        Body::Ask(ask) => {
+            both_ends(&mut ask.text, WANTED_EACH);
+            let AskState::Answered(answer) = &mut ask.state else { return false };
+            if let Answer::Words(words) = answer {
+                both_ends(words, WANTED_EACH);
+            }
+            matches!(ask.kind, AskKind::Choice { .. })
+        }
+        _ => false,
+    });
+    all.sort_unstable_by_key(|it| std::cmp::Reverse(it.n));
+    Ok(talk(thing, all, WANTED).says)
 }
 
 /// Stands between what an agent missed and its message. The pretend agent knows it by these words.
@@ -178,21 +259,29 @@ pub const BEGAN_AGAIN: &str = "Its program ended in the middle, so Nova started 
 /// goes with that message already. What Nova noted there for the person, say that its program was started anew, is no news by
 /// itself.
 pub fn meanwhile(w: &Write, thing: ThingId, after: u64, nova: bool) -> Result<String> {
-    let since = w.newest(thing, after, 300)?.into_iter();
-    let (talk, news) = talk(thing, since.skip_while(|it| nova && !matches!(it.body, Body::Ended(_))));
-    Ok(if news {
-        format!("This is what was said in this session while you were away.\n\n{talk}{FOR_NOW}")
+    let since = w.newest(thing, after, ITEMS)?.into_iter();
+    let it = talk(thing, since.skip_while(|it| nova && !matches!(it.body, Body::Ended(_))), BEFORE);
+    Ok(if it.news {
+        format!("This is what was said in this session while you were away.\n\n{}{FOR_NOW}", it.says)
     } else {
         String::new()
     })
 }
 
-/// These, the newest first, as an agent reads them. Also whether they say more than what Nova noted for the person: what an
-/// agent left running and what became of that is its work.
-fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>) -> (String, bool) {
-    let mut news = false;
+/// Some of a talk, as an agent reads it.
+struct Talk {
+    says: String,
+    /// It says more than what Nova noted for the person: what an agent left running and what became of that is its work.
+    news: bool,
+    /// Its first item, and whether that is only the end of it.
+    from: u64,
+    cut: bool,
+}
+
+/// These, the newest first, in so much room.
+fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>, mut room: usize) -> Talk {
+    let (mut news, mut from, mut cut) = (false, u64::MAX, false);
     let mut parts = vec![];
-    let mut room = BEFORE;
     let mut planned = false;
     // What came of its last tools nobody took up yet.
     let mut last = true;
@@ -238,7 +327,9 @@ fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>) -> (String, bool)
             _ => continue,
         };
         news |= !noted;
+        from = item.n;
         if part.len() > room {
+            cut = true;
             // Its end says more than its beginning.
             parts.push(format!("…{}", &part[part.ceil_char_boundary(part.len() - room)..]));
             break;
@@ -247,7 +338,7 @@ fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>) -> (String, bool)
         parts.push(part);
     }
     parts.reverse();
-    (parts.join("\n\n"), news)
+    Talk { says: parts.join("\n\n"), news, from, cut }
 }
 
 /// About how many bytes an item takes in a frame.

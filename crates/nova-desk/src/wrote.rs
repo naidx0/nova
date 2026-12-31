@@ -339,7 +339,7 @@ impl Desk {
         let Some(it) = self.letter_mut(id) else { return };
         if let Some(data) = data {
             let Some(h) = self.letter(id).and_then(|it| self.came_at(it.on)) else { return };
-            self.gives_to(h, Whose::Letter(id), path, data);
+            self.brings_to(h, Whose::Letter(id), path, data);
         } else if it.begins {
             it.waits.push(path);
         } else {

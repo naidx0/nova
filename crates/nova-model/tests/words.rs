@@ -582,5 +582,12 @@ fn a_helper_that_waits_reads_in_both_directions() {
     let waits = Thing { waits: true, part: Some("Read the pages".into()), did: Some(7), ..new };
     let said = serde_json::to_value(&waits).unwrap();
     assert_eq!((&said["waits"], &said["part"], &said["did"]), (&true.into(), &"Read the pages".into(), &7.into()));
-    assert_eq!(serde_json::from_value::<Thing>(said).unwrap(), waits);
+    assert_eq!(serde_json::from_value::<Thing>(said.clone()).unwrap(), waits);
+    let lacks = |word: &str| {
+        let mut said = said.clone();
+        said["lacks"] = word.into();
+        serde_json::from_value::<Thing>(said).unwrap().lacks
+    };
+    assert_eq!([lacks("memory"), lacks("processor")], [Some(Lacks::Memory), Some(Lacks::Processor)]);
+    assert_eq!(lacks("something newer"), Some(Lacks::Room));
 }

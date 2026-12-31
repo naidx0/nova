@@ -14,6 +14,8 @@ use tokio::time::{Instant, sleep};
 /// What is over sooner than this is not worth a word.
 const WORTH: Duration = Duration::from_secs(2);
 const AGAIN: Duration = Duration::from_millis(500);
+/// Nobody runs here meanwhile, so it is short.
+const SOON: Duration = Duration::from_millis(20);
 /// How often it looks what runs in the terminals.
 const LOOK: Duration = Duration::from_secs(1);
 
@@ -82,6 +84,34 @@ pub fn change(folder: &Path, program: &Path, now: &Notify, show: impl Fn(Option<
         }
         show(None);
     });
+}
+
+/// Until the engine that runs in this folder has made room for `program`, however long its work takes. Nobody sits here, so
+/// nobody is shown anything. False once a window is `open`: that one starts its own engine again, and changes it itself.
+pub fn leaves(folder: &Path, program: &Path, open: impl Fn() -> bool) -> bool {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return false };
+    runtime.block_on(async {
+        let Ok(road) = Local::of(folder) else { return false };
+        let nobody = Notify::new();
+        loop {
+            if open() {
+                return false;
+            }
+            if road.dial().await.is_err() {
+                return true;
+            }
+            let opens = async {
+                while !open() {
+                    sleep(AGAIN).await;
+                }
+            };
+            tokio::select! {
+                same = talk(folder, program, &nobody, &|_| ()) => if same { return true },
+                () = opens => return false,
+            }
+            sleep(SOON).await;
+        }
+    })
 }
 
 /// One line to the engine. True when nothing has to change any more.

@@ -7,9 +7,13 @@ use crate::desk;
 use crate::terminal::pane::Pane;
 use desk::*;
 use nova_host::{LOOKED, Limits, Options};
-use nova_model::{Act, JobState, Kind, ThingId, Up, WorkspaceId, terminal as term};
+use nova_model::{Act, Get, Got, JobState, Kind, ThingId, Up, WorkspaceId, terminal as term};
 use serde_json::json;
-use std::{path::Path, sync::atomic::Ordering::SeqCst, time::Duration};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicUsize, Ordering::SeqCst},
+    time::Duration,
+};
 use tokio::time::{pause, resume, sleep};
 
 /// The engine with the clocks that people have, and a window.
@@ -20,13 +24,22 @@ struct Rest {
     folder: tempfile::TempDir,
 }
 
+/// How often the system was asked what all programs hold.
+static WEIGHED: AtomicUsize = AtomicUsize::new(0);
+
 impl Rest {
     async fn new() -> Self {
+        Self::with(|_| {}).await
+    }
+
+    async fn with(also: impl FnOnce(&mut Options)) -> Self {
         let folder = tempfile::tempdir().unwrap();
         for name in ["at-rest", "gh.asked"] {
             std::fs::write(folder.path().join(name), "").unwrap();
         }
-        tokio::spawn(nova_host::run(options(folder.path())));
+        let mut options = options(folder.path());
+        also(&mut options);
+        tokio::spawn(nova_host::run(options));
         while !folder.path().join("host.lock").exists() {
             sleep(Duration::from_millis(5)).await;
         }
@@ -64,6 +77,35 @@ impl Rest {
         self.w.jobs[0].ports[0].port
     }
 
+    /// The same with so many of them, in one turn.
+    async fn servers(&mut self, many: usize) {
+        let nova = env!("CARGO_BIN_EXE_nova-host");
+        let line = |n: usize| {
+            let site = self.folder.path().join(format!("site-{n}"));
+            std::fs::create_dir(&site).unwrap();
+            format!("serve {nova} pretend-server {} http\n", site.display())
+        };
+        let all: String = (0..many).map(line).collect();
+        self.w.say(self.session, &format!("{all}say They run")).await;
+        let runs = |w: &Window| w.jobs.iter().filter(|it| it.state == JobState::Runs && !it.ports.is_empty()).count();
+        self.w.until("the servers", |w| runs(w) == many && !w.busy(self.session)).await;
+    }
+
+    /// How long the answers to these take together, on average of ten.
+    async fn asks(&mut self, all: &[Get]) -> Duration {
+        let mut took = Duration::ZERO;
+        for _ in 0..10 {
+            // Two that ask within a second or so have the same look.
+            sleep(Duration::from_millis(2_100)).await;
+            self.w.got.clear();
+            let since = std::time::Instant::now();
+            all.iter().enumerate().for_each(|(n, get)| self.w.send(Up::Get { id: n as u64, get: get.clone() }));
+            self.w.until("the answers", |w| w.got.len() == all.len()).await;
+            took += since.elapsed() / 10;
+        }
+        took
+    }
+
     /// Nobody does anything for an hour. How often all programs were looked through in it.
     async fn hour(&mut self) -> usize {
         // What was only just begun is over.
@@ -82,8 +124,10 @@ impl Rest {
 impl Drop for Rest {
     fn drop(&mut self) {
         let site = self.folder.path().join("site");
+        let more = (0..40).map(|n| self.folder.path().join(format!("site-{n}")));
         #[cfg(unix)]
-        if let Ok(id) = std::fs::read_to_string(site.join("runs")) {
+        for site in more.chain([site]) {
+            let Ok(id) = std::fs::read_to_string(site.join("runs")) else { continue };
             // The number can be somebody else's by now.
             let said = std::process::Command::new("/bin/ps")
                 .args(["-o", "command=", "-p", id.trim()])
@@ -95,7 +139,7 @@ impl Drop for Rest {
             }
         }
         #[cfg(windows)]
-        let _ = site;
+        drop((site, more));
     }
 }
 
@@ -128,6 +172,53 @@ async fn an_hour_beside_a_server_that_runs_has_few_looks_at_the_programs() {
     it.server().await;
     let looks = it.hour().await;
     assert!(looks <= 150, "{looks} looks in an hour in which nothing happened");
+}
+
+/// What each of 40 servers holds is asked of the real system. "Before" is what a window could ask until now: what runs there,
+/// and what each takes, for which the engine looks twice. It did not say who was asked for something.
+/// `cargo nextest run -p nova-host --run-ignored all -E 'test(what_it_costs_to_weigh)' --no-capture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, of a minute"]
+async fn what_it_costs_to_weigh_forty_servers() {
+    let mut it = Rest::with(|it| it.limits.programs = Limits::default().programs).await;
+    println!("| servers | before, one answer | now, one answer |");
+    println!("|---|---|---|");
+    it.servers(40).await;
+    let before = it.asks(&[Get::Running, Get::Takes { disk: false }]).await;
+    let now = it.asks(&[Get::Holds]).await;
+    let Some(Got::Holds(all)) = it.w.got.first() else { panic!("{:?}", it.w.got) };
+    println!("| {} | {} ms | {} ms |", all.len(), before.as_millis(), now.as_millis());
+    assert!(all.len() == 40 && all.iter().all(|it| it.mega > 0), "{all:?}");
+    assert!(now < before, "{now:?} {before:?}");
+}
+
+/// Nobody looks at a list of what runs. Then the system is asked what that holds once in ten minutes, and not at all while
+/// nothing runs.
+#[tokio::test]
+async fn in_an_hour_of_rest_what_runs_is_weighed_six_times() {
+    let counted = |it: &mut Options| {
+        it.limits.programs = || {
+            WEIGHED.fetch_add(1, SeqCst);
+            vec![]
+        }
+    };
+    let mut it = Rest::with(counted).await;
+    for (server, most) in [(false, 0..=0), (true, 5..=7)] {
+        if server {
+            it.server().await;
+        }
+        it.w.wait(1_500).await;
+        let was = WEIGHED.load(SeqCst);
+        pause();
+        for _ in 0..60 {
+            nova_store::AHEAD.fetch_add(60_000, SeqCst);
+            sleep(Duration::from_secs(60)).await;
+        }
+        resume();
+        let times = WEIGHED.load(SeqCst) - was;
+        println!("{times} times in an hour, with a server: {server}");
+        assert!(most.contains(&times), "{times} times in an hour, with a server: {server}");
+    }
 }
 
 /// After some minutes of rest the next look by itself may be a minute away. Whoever waits for a server hears of its end as before.

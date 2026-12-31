@@ -51,11 +51,11 @@ impl Desk {
     /// Sends a file to the computer of this talk. It belongs to the next message when it is there.
     pub fn give(&mut self, thing: ThingId, from: String, data: Vec<u8>) {
         let h = self.host_for(thing);
-        self.gives_to(h, Whose::Talk(thing), from, data);
+        self.brings_to(h, Whose::Talk(thing), from, data);
         self.show(Show::Box(thing));
     }
 
-    pub(crate) fn gives_to(&mut self, h: usize, whose: Whose, from: String, data: Vec<u8>) {
+    pub(crate) fn brings_to(&mut self, h: usize, whose: Whose, from: String, data: Vec<u8>) {
         let id = self.luck.id(self.now);
         let name = nova_model::files::names(&from).next().unwrap_or("file").to_owned();
         self.gifts.insert(id, Gift { whose, h, name, from, data, at: 0, over: false });

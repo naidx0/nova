@@ -6,12 +6,16 @@ mod client;
 mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 mod local;
+#[cfg(not(target_arch = "wasm32"))]
+mod newest;
 
 pub use brief::{Greeting, Told};
 pub use client::{Refusal, WindowSender, connect, connect_to, connect_waking, connect_window};
 pub use frame::{Ear, Line, MAX, Out, open};
 #[cfg(not(target_arch = "wasm32"))]
 pub use local::{Local, LocalDoor};
+#[cfg(not(target_arch = "wasm32"))]
+pub use newest::{Follows, Stands, follow};
 pub use nova_model::AWAY;
 
 use std::{future::Future, io, pin::Pin};

@@ -3,6 +3,7 @@
 mod ahead;
 #[path = "../both.rs"]
 mod both;
+mod brings;
 #[cfg(any(feature = "door", debug_assertions))]
 mod by_hand;
 mod ear;
@@ -157,6 +158,8 @@ struct Inner {
     /// The sites that the person signed out of while there was no page to do it with.
     leaves: RefCell<Vec<String>>,
     memory: Cell<fn() -> crate::Memory>,
+    /// So long out of sight a tab of the person stays loaded.
+    alone: Cell<std::time::Duration>,
     /// The place of the pages that are shut in was made ready for the engine.
     shut_began: Cell<bool>,
     /// Where names and passwords of the person lie.
@@ -221,7 +224,7 @@ fn runs_out() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 10] = [
+const TIMERS: [Timer; 13] = [
     Timer::Rest,
     Timer::LongRest,
     Timer::Limit,
@@ -230,7 +233,10 @@ const TIMERS: [Timer; 10] = [
     Timer::Whole,
     Timer::Seen,
     Timer::Ends,
+    Timer::Left,
+    Timer::Gone,
     Timer::There,
+    Timer::Drawn,
     Timer::Away,
 ];
 const _: () = {
@@ -324,6 +330,7 @@ impl Pages {
             before_screen: screen::Before::default(),
             spare: Cell::new(None),
             memory: Cell::new(memory),
+            alone: Cell::new(crate::rests::alone()),
             shut_began: Cell::new(false),
             logins: RefCell::default(),
             allowed: RefCell::default(),
@@ -356,6 +363,13 @@ impl Pages {
     /// it, and a button that was pressed there stays its until it is let go.
     pub fn under_pointer(&self, id: Option<PageId>) {
         self.0.pointer_over(id);
+    }
+
+    /// For this page the computer has no connection, for the tests.
+    #[cfg(debug_assertions)]
+    pub fn goes_offline(&self, id: PageId, on: bool) {
+        let how = serde_json::json!({ "offline": on, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 });
+        self.0.page(id).iter().for_each(|page| page.fire("", "Network.emulateNetworkConditions", &how));
     }
 
     /// Whether the engine takes from this page what it can do without, for the tests.
@@ -647,6 +661,9 @@ impl Inner {
 
     fn mouse(self: &Rc<Self>, id: PageId, mouse: Mouse) {
         let Some(page) = self.page(id) else { return };
+        if matches!(mouse.does, Does::Down(_) | Does::Double(_) | Does::Up(_)) && page.is_behind_its_picture() {
+            return;
+        }
         if page.lent() {
             match mouse.does {
                 // Only a touch takes the page; the agent's own pointer is somewhere else.

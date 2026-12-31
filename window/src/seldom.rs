@@ -271,7 +271,7 @@ fn words_typed_on_a_disk_without_room_are_there_at_the_next_start() {
 fn the_line_of_files_names_as_many_as_it_has_room_for() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    let edits = (0..9).map(|n| format!("edit f{n}.ts one")).collect::<Vec<_>>().join("\n");
+    let edits = (0..9).map(|n| format!("edit f{n}.md one")).collect::<Vec<_>>().join("\n");
     new(&mut s, &format!("{edits}\nsay Done"), "Done");
     s.until("its line", |s| !s.all(".changed").is_empty());
     let seen = |s: &mut Screen, wide: f32| {

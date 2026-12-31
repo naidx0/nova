@@ -99,6 +99,8 @@ pub(super) fn inbox(nova: &mut Nova, only: Only) {
         change(n, |page, d| {
             page.only = Some(only);
             page.shuts();
+            // It begins with all that is known.
+            (page.panel, page.stood) = (None, 0.0);
             if only == Only::Memory {
                 d.look_at_facts();
             }
@@ -178,8 +180,9 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
         .filter_map(|(at, it)| Some((at, it.name.to_owned(), d.rights_at(at).filter(|_| it.reach == Reach::Here)?)));
     ui!(retain doc, at =>
         <div class="nova-about">
+            <section aria-label={KNOWS}>{|doc: &mut Document, at| memory::draw(doc, at, nova, page)}</section>
+            <div class="nova-ways">
             <div>{|doc: &mut Document, at| super::came::knows(doc, at, nova)}</div>
-            <section aria-label={KNOWS}><h3 class="head centre-head">{KNOWS}</h3><div>{|doc: &mut Document, at| memory::draw(doc, at, nova, page)}</div></section>
             <section aria-label={RULES}>
                 <h3 class="head centre-head">{RULES}</h3>
                 for it in d.rules(), key = it.id.to_string() { <div>{|doc: &mut Document, at| rule(doc, at, nova, page, it)}</div> }
@@ -204,6 +207,7 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
                     })}</div>
                 }
             </section>
+            </div>
         </div>
     )
 }
@@ -420,11 +424,12 @@ fn stuck(it: &Routine) -> bool {
 }
 
 const NAME: &str = "routine-name";
+pub const WHEN: &str = "routine-when";
 const WHAT: &str = "routine-what";
 
 /// What stands in the three fields is the routine from now on.
 fn saves(doc: &mut Document, id: RoutineId) {
-    let all = [NAME, row::WORDS, WHAT];
+    let all = [NAME, WHEN, WHAT];
     let all = all.map(|it| doc.get_element_by_id(it).map(|it| doc.input_value(it).to_owned()).unwrap_or_default());
     hand(doc, move |n| {
         let [name, when, what] = &all;
@@ -438,45 +443,67 @@ fn saves(doc: &mut Document, id: RoutineId) {
     });
 }
 
-/// Its name, when, and what it does, each in a field of its own.
-fn form(doc: &mut Document, at: NodeId, it: &Routine) -> NodeId {
+/// All that can be changed, in one: what it does, who does it, when, and its name. Only words that one began to change wait
+/// for "Save"; until then the fields say what the routine is.
+fn form(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) -> NodeId {
     let id = it.id;
-    let enter: Rc<dyn Fn(&mut Nova, &str)> = Rc::new(move |n, _| n.later(move |doc, _| saves(doc, id)));
+    let writes = page.field == Some(Field::Routine(id));
+    let begins = move |n: &mut Nova| change(n, |page, _| page.field = Some(Field::Routine(id)));
     let leave = |n: &mut Nova| change(n, |page, _| page.unwrite());
+    let enter: Rc<dyn Fn(&mut Nova, &str)> = Rc::new(move |n, _| n.later(move |doc, _| saves(doc, id)));
+    let types: Rc<dyn Fn(&mut Nova, &str)> = Rc::new(move |n, _| begins(n));
     let line = |id, name, begins| Entry {
         id,
         name,
         begins,
         secret: false,
-        types: None,
+        types: Some(types.clone()),
         enter: enter.clone(),
-        leave: Some(leave),
+        leave: writes.then_some(leave),
     };
     let (called, due) = (it.called(), words::due(&it.when));
-    let fresh = doc.get_element_by_id(WHAT).is_none();
+    // Which one Nova takes by itself nobody needs to know.
+    let by = nova.desk.routine_by(it).filter(|_| it.chosen).unwrap_or_else(|| SMALLEST.into());
+    let under = format!("who-{id}");
+    let fresh = row::stands(doc, at, WHAT).is_none();
     let node = ui!(retain doc, at =>
         <div class="does-form">
-            <div>{|doc: &mut Document, at| line(NAME, "Name", &called).draw(doc, at)}</div>
-            <div>{|doc: &mut Document, at| line(row::WORDS, "When, like: every day at 9:00 and 17:00", &due).draw(doc, at)}</div>
-            <textarea id={WHAT} class="types own-field" rows="3" placeholder="What to do" aria-label="What to do"
-                on:input={|doc: &mut Document, ev: &mut Event| typing(doc, ev, |_, _| ())}
+            <textarea id={WHAT} class="types own-field" rows="1" placeholder="What to do" aria-label="What to do"
+                on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, _| begins(n))}
                 on:keydown={move |doc: &mut Document, ev: &mut Event| match ev.key {
-                    Some(Key::Escape) => { taken(ev); hand(doc, leave); }
+                    Some(Key::Escape) if writes => { taken(ev); hand(doc, leave); }
                     Some(Key::Enter) if ev.mods.primary => { taken(ev); saves(doc, id); }
                     _ => {}
                 }}></textarea>
-            <div class="centre-ways">
-                <button class="act pill" data-does="save" on:click={move |doc: &mut Document, _: &mut Event| saves(doc, id)}>"Save"</button>
-                <button class="act bare" data-does="leave" on:click={press(leave)}>"Cancel"</button>
-            </div>
+            <div class="does-line"><span>"Model"</span><button id={under.clone()} class="act bare does-who" data-does="who" title="Choose who does it" aria-label={format!("Model: {by}")} aria-haspopup="menu" on:click={{
+                let under = under.clone();
+                press(move |n| who(n, id, under.clone()))
+            }}><span class="fades">{&by}</span><i:{Icon::ChevronRight12} class="small"/></button></div>
+            <div class="does-line"><span>"Time"</span>{|doc: &mut Document, at| line(WHEN, "When, like: every day at 9:00 and 17:00", &due).draw(doc, at)}</div>
+            <div class="does-line"><span>"Name"</span>{|doc: &mut Document, at| line(NAME, "Name", &called).draw(doc, at)}</div>
+            if writes {
+                <div class="centre-ways">
+                    <button class="act pill" data-does="save" on:click={move |doc: &mut Document, _: &mut Event| saves(doc, id)}>"Save"</button>
+                    <button class="act bare" data-does="leave" on:click={press(leave)}>"Cancel"</button>
+                </div>
+            }
         </div>
     );
-    if fresh && let Some(what) = doc.get_element_by_id(WHAT) {
-        doc.set_input_value(what, &it.what);
-        // Also when it comes back with a wider window.
-        if let Some(when) = doc.get_element_by_id(row::WORDS) {
-            doc.focus(when);
+    if fresh || !writes {
+        for (field, is) in [(WHAT, &it.what), (WHEN, &due), (NAME, &called)] {
+            if let Some(field) = row::stands(doc, node, field)
+                && doc.input_value(field) != is
+            {
+                doc.set_input_value(field, is);
+            }
         }
+    }
+    // Also when it comes back with a wider window.
+    if fresh
+        && writes
+        && let Some(when) = row::stands(doc, node, WHEN)
+    {
+        doc.focus(when);
     }
     node
 }
@@ -497,12 +524,9 @@ fn who(nova: &mut Nova, id: RoutineId, under: String) {
     nova.menu(Under::Node(under), "Who does it", all);
 }
 
-/// What it does, how it went the last times, and what can be done with it.
+/// All that it is, open to be changed, how it went the last times, and what can be done with it.
 fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) -> NodeId {
     let id = it.id;
-    if page.field == Some(Field::Routine(id)) {
-        return form(doc, at, it);
-    }
     let why = if let Some(Paused::WentWrong(why)) = &it.paused { Some(first_line(why)) } else { None };
     // What came again and again is one line, with the last time.
     let last: Vec<_> = it
@@ -517,17 +541,10 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) 
             (came(&run.came), before + &took, run.at, run.thing, matches!(run.came, Came::Wrong(_)))
         })
         .collect();
-    let by = match nova.desk.routine_by(it) {
-        Some(by) if it.chosen => format!("Done by {by}"),
-        Some(by) if it.pick.is_some() => format!("Done by {by}, the smallest that can"),
-        Some(by) => format!("Done by {by}"),
-        None => "Done by the smallest model that can".into(),
-    };
-    let under = format!("who-{id}");
     let limits = format!("At most {} runs a day, {} min each", it.a_day, it.minutes);
     // Do not repeat the same error directly above run rows that already say it.
     let why = why.filter(|why| !last.first().is_some_and(|(words, ..)| words.contains(why)));
-    let list = [try_now(it), way("change", "Change", move |n| write(n, Field::Routine(id)))];
+    let list = [try_now(it)];
     let without = nova.desk.routine_lacks(it).map(|service| {
         let says = format!("It works without {}", service.name);
         (Icon::X, way("without", says, move |n| n.act(|d| d.routine_without(id, service))))
@@ -537,15 +554,9 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) 
         (Icon::Trash, way("remove", "Remove", move |n| change(n, |page, d| page.remove_routine(d, id)))),
     ];
     let more: Vec<_> = without.into_iter().chain(always).collect();
-    let when = words::due(&it.when);
     ui!(retain doc, at =>
         <div class="centre-says">
-            <p class="does-what">{&it.what}</p>
-            <p class="does-when">{when}</p>
-            <button id={under.clone()} class="act bare does-who" data-does="who" title="Choose who does it" aria-haspopup="menu" on:click={{
-                let under = under.clone();
-                press(move |n| who(n, id, under.clone()))
-            }}><span class="fades">{by}</span><i:{Icon::ChevronRight12} class="small"/></button>
+            {|doc: &mut Document, at| form(doc, at, nova, page, it)}
             if let Some(why) = why { <p>{why}</p> }
             if !last.is_empty() {
                 <div class="centre-runs">
@@ -559,7 +570,7 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) 
             }
             if page.field == Some(Field::Limits(id)) {
                 <div>{|doc: &mut Document, at| field(Field::Limits(id), "At most 20 runs a day, 30 min each", &limits)(doc, at)}</div>
-            } else {
+            } else if page.field != Some(Field::Routine(id)) {
                 <div>{|doc: &mut Document, at| ways_more(doc, at, format!("more-{id}"), &list, &more)}</div>
             }
         </div>

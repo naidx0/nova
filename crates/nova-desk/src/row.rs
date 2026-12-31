@@ -710,7 +710,7 @@ impl Chat {
             }
             Some(Made::Live(it)) => Is::Live { it, reads: shot(item).into_iter().collect() },
             Some(Made::Saw(all)) => Is::Saw(all.iter().filter_map(|n| seen(self.at(*n)?)).collect()),
-            Some(Made::Files(files)) => Is::Files(files),
+            Some(Made::Files(files, _)) => Is::Files(files),
             Some(Made::Chapter { name, wrong, services, figure, changes, open }) => {
                 Is::Chapter { name, wrong: *wrong, services, figure, changes: *changes, open: *open }
             }

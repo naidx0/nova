@@ -2498,6 +2498,12 @@ impl Scene {
 		}
 	}
 
+	/// Nova: whether it draws letters itself. Those of the fragments that it shows are theirs.
+	#[cfg(windows)]
+	pub(crate) fn has_letters(&self) -> bool {
+		self.has_repeats || !self.glyph_runs.is_empty()
+	}
+
 	/// Each physically indexed glyph run in logical order.
 	pub(crate) fn glyph_runs(&self) -> impl Iterator<Item = RunGlyphs<'_>> {
 		self.segments(0..self.command_count()).flat_map(|(s, r)| {

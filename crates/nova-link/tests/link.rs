@@ -275,6 +275,7 @@ async fn a_replacement_gets_no_old_questions_pages_or_work_queued_during_hello()
             name: "One".into(),
             program: "Office".into(),
             tab: false,
+            whole: false,
             needs: None,
         }]),
     ] {
@@ -654,6 +655,7 @@ async fn what_is_lent_is_said_again_before_the_acts() {
         name: "Till".into(),
         program: "Till".into(),
         tab: false,
+        whole: false,
         needs: None,
     }]);
     let act = Up::Do(Do { id: ActId::new(), act: Act::Stop { thing: to } });
@@ -677,6 +679,7 @@ fn waiting_tab() -> Lent {
         name: "Till".into(),
         program: "Chrome".into(),
         tab: true,
+        whole: false,
         needs: Some(needs),
     }
 }

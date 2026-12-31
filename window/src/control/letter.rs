@@ -133,20 +133,20 @@ fn shows(page: &mut Page, d: &Desk, id: Uuid) {
         Some(of) => table::reads(page, d, of),
         None => (page.open, page.reads, page.field) = (Some(At::Letter(id)), false, None),
     }
-    page.writing = Writing { at: Some(id), all: page.writing.all, ..Writing::default() };
+    page.letter = Writing { at: Some(id), all: page.letter.all, ..Writing::default() };
 }
 
 /// The box that stands under this letter: the one that one is in, or the answer that one began once.
 pub fn under<'a>(d: &'a Desk, page: &Page, of: Id) -> Option<&'a Letter> {
-    let here = page.writing.at.and_then(|id| d.letter(id)).filter(|it| it.is_draft());
+    let here = page.letter.at.and_then(|id| d.letter(id)).filter(|it| it.is_draft());
     here.filter(|it| it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n)).or_else(|| d.letter_to(of))
 }
 
 fn leaves(nova: &mut Nova, id: Uuid) {
     change(nova, |page, d| {
         d.leave_letter(id);
-        page.writing.at = None;
-        page.writing.names = None;
+        page.letter.at = None;
+        page.letter.names = None;
         if page.open == Some(At::Letter(id)) {
             page.closes();
         }
@@ -157,7 +157,7 @@ fn leaves(nova: &mut Nova, id: Uuid) {
 fn throws(nova: &mut Nova, id: Uuid) {
     change(nova, |page, d| {
         d.drop_letter(id);
-        page.writing.at = None;
+        page.letter.at = None;
         if page.open == Some(At::Letter(id)) {
             page.closes();
         }
@@ -270,8 +270,8 @@ fn names(nova: &mut Nova, id: Uuid, field: &'static str, text: &str) {
         d.look_for_names(if last.contains('>') { "" } else { &last });
     });
     let names = Some((field, None)).filter(|_| !last.is_empty());
-    if nova.see::<Mine>().0.borrow().writing.names != names {
-        change(nova, |page, _| page.writing.names = names);
+    if nova.see::<Mine>().0.borrow().letter.names != names {
+        change(nova, |page, _| page.letter.names = names);
     }
 }
 
@@ -288,8 +288,8 @@ fn found<'a>(d: &'a Desk, it: &Letter, field: &str) -> Vec<&'a String> {
 
 /// The names stand only under the field that one is in.
 fn no_names(nova: &mut Nova, field: &'static str) {
-    if nova.see::<Mine>().0.borrow().writing.names.is_some_and(|it| it.0 != field) {
-        change(nova, |page, _| page.writing.names = None);
+    if nova.see::<Mine>().0.borrow().letter.names.is_some_and(|it| it.0 != field) {
+        change(nova, |page, _| page.letter.names = None);
     }
 }
 
@@ -350,9 +350,9 @@ fn key(
                 (_, Some(nth @ 1..)) => nth - 1,
                 _ => last,
             };
-            hand(doc, move |n| change(n, |page, _| page.writing.names = Some((field, Some(to)))));
+            hand(doc, move |n| change(n, |page, _| page.letter.names = Some((field, Some(to)))));
         }
-        Some(Key::Escape) if !found.is_empty() => hand(doc, |n| change(n, |page, _| page.writing.names = None)),
+        Some(Key::Escape) if !found.is_empty() => hand(doc, |n| change(n, |page, _| page.letter.names = None)),
         Some(Key::Escape) => hand(doc, move |n| leaves(n, id)),
         // Enter in the field for the words is a line of them. What stands beside a field is reached on the way back.
         Some(Key::Enter | Key::Tab) if field != TEXT && ev.mods == stencil_ui::Modifiers::default() => {
@@ -386,7 +386,7 @@ fn line(
     (field, next, name): (&'static str, &'static str, &'static str),
 ) -> NodeId {
     let id = it.it.id;
-    let (known, nth) = match page.writing.names {
+    let (known, nth) = match page.letter.names {
         Some((of, nth)) if of == field => (found(&nova.desk, it, field).into_iter().cloned().collect(), nth),
         _ => (vec![], None),
     };
@@ -439,7 +439,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
         });
     let mailbox = mailbox.map(|it| it.name.clone()).unwrap_or_default();
     let choice = it.it.begins == Begins::New && nova.desk.mailboxes().len() > 1;
-    let along = page.writing.more || !says.cc.is_empty() || !says.bcc.is_empty();
+    let along = page.letter.more || !says.cc.is_empty() || !says.bcc.is_empty();
     let gifts: Vec<_> = nova.desk.letter_gifts(id).map(|(name, size)| (name.to_owned(), size)).collect();
     let files = !it.it.files.is_empty() || !gifts.is_empty() || it.it.comes;
     let wrong = [&it.wrong, &it.it.wrong].into_iter().find(|it| !it.is_empty());
@@ -463,7 +463,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
             if choice { <div class="letter-line"><span class="letter-name-of">"From"</span><button id="letter-from" class="act bare" aria-haspopup="menu" on:click={press(move |n| from(n, id))}><span class="fades">{mailbox}</span><i:chevron-down12/></button></div> }
             <div class="letter-to">
                 <div class="letter-grows">{|doc: &mut Document, at| line(doc, at, nova, page, it, (TO, if along { CC } else { ABOUT }, "To"))}</div>
-                if !along { <button class="act bare" data-does="copies" title="Who else gets it" on:click={press(|n| { change(n, |page, _| page.writing.more = true); n.focus_on(CC, None); })}>"Copies"</button> }
+                if !along { <button class="act bare" data-does="copies" title="Who else gets it" on:click={press(|n| { change(n, |page, _| page.letter.more = true); n.focus_on(CC, None); })}>"Copies"</button> }
             </div>
             if !it.it.elsewhere.is_empty() { <p class="letter-elsewhere" role="note">{format!("The letter came from {}. Its answers go to another address, the one above.", it.it.elsewhere)}</p> }
             if along {
@@ -525,12 +525,12 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let place = matches!(page.only, None | Some(Only::All | Only::Sent)) && !looks;
     let all: Vec<_> = nova.desk.writing().filter(|it| place && it.is_draft() && it.is_kept()).collect();
     let more = all.len().saturating_sub(FEW);
-    let some = if page.writing.all { all.len() } else { all.len().min(FEW) };
+    let some = if page.letter.all { all.len() } else { all.len().min(FEW) };
     ui!(retain doc, at => <div class="letter-rows">
         for it in all[..some].iter(), key = it.it.id {
             <div>{|doc: &mut Document, at| one(doc, at, page, it)}</div>
         }
-        if more > 0 { <button class="act bare letter-more" on:click={press(|n| change(n, |page, _| page.writing.all = !page.writing.all))}>{if page.writing.all { "Show fewer".to_owned() } else { format!("{more} more drafts") }}</button> }
+        if more > 0 { <button class="act bare letter-more" on:click={press(|n| change(n, |page, _| page.letter.all = !page.letter.all))}>{if page.letter.all { "Show fewer".to_owned() } else { format!("{more} more drafts") }}</button> }
     </div>)
 }
 
@@ -543,7 +543,7 @@ fn one(doc: &mut Document, at: NodeId, page: &Page, it: &Letter) -> NodeId {
     };
     let title = if says.subject.trim().is_empty() { "No title yet" } else { &says.subject };
     let begins = says.text.trim().lines().next().unwrap_or_default().to_owned();
-    let on = page.open == Some(At::Letter(id)) || page.writing.at == Some(id);
+    let on = page.open == Some(At::Letter(id)) || page.letter.at == Some(id);
     ui!(retain doc, at => <button class="row letter-row" class:on={on} aria-label={format!("{state} to {}: {title}", whom(says))} on:click={press(move |n| { change(n, |page, d| shows(page, d, id)); n.focus_on(TEXT, None); })}>
         <span class="mail-sign"><i:{Icon::Pencil}/></span>
         <span class="mail-by-whom"><span class="mail-who fades">{whom(says)}</span></span>

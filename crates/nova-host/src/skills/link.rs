@@ -315,7 +315,7 @@ impl Host {
                 }
                 files.push((path.to_owned(), bytes, file.mode == "100755"));
             }
-            Ok(Package { name: offer.name.clone(), files })
+            Ok(Package { name: offer.name.clone(), files, at: None })
         })
         .await
         .map_err(|_| failed())?
