@@ -361,6 +361,14 @@ impl Place {
         talk.p.tell(Event::Call { part: uuid::Uuid::now_v7().to_string(), call }).await;
     }
 
+    /// It wrote this file. `out` is what the step shows of it: the lines it gave, and those it took.
+    async fn writes(&self, talk: &Talk, target: &str, out: &str) {
+        let changes = Some(Changes { files: 1, ..Changes::default() });
+        let (target, out) = (target.into(), out.into());
+        let call = Call { tool: Tool::Write, target, out, changes, state: CallState::Done, ..Call::default() };
+        talk.p.tell(Event::Call { part: uuid::Uuid::now_v7().to_string(), call }).await;
+    }
+
     /// The person says something more, and this is what comes of it.
     async fn asks(&mut self, talk: &mut Talk, words: &str) {
         self.w.say(talk.thing, words).await;
@@ -422,7 +430,45 @@ async fn an_answer_says_where_it_comes_from_after_a_look_at_the_web_and_never_af
     }
 }
 
-/// A change stays one however much was done after it, and what a command writes is one too.
+/// Thorough research often ends with a file, and there the line is worth most. A new document is no work on code. A file that
+/// was there before and one of code are, whoever wrote it and however the program tells of it.
+#[tokio::test]
+async fn a_new_document_is_no_work_on_code_and_a_changed_file_is() {
+    for agent in ALL {
+        let mut p = Place::of(agent).await;
+        let shop = p.folder.path().join("shop");
+        std::fs::write(shop.join("old.md"), "Old").unwrap();
+        let mut talk = p.says("Is this known?").await;
+        p.answers(&talk, "I do not know.").await;
+        let long = "+A line of the report\n".repeat(150) + "@@ And more";
+        let cases: [(&[[&str; 2]], bool); 13] = [
+            (&[["report.md", "+One\n+Two"]], true),
+            (&[["ferries.docx", "+One"], ["ferries.pdf", "+One"], ["Notes of May.txt", &long]], true),
+            (&[["page.html", "+<p>One</p>"]], true),
+            (&[["first.md", "+One"], ["first.md", "@@ Line 1\n-One\n+Two"]], true),
+            (&[["2 files", "@@ a.md\n+One\n@@ b.md\n+Two"]], true),
+            (&[["report.md", "@@ Line 1\n One\n+Three"]], false),
+            (&[["third.md", "@@ Line 1\n-One\n+Two"], ["third.md", "+One"]], false),
+            (&[["old.md", "+New"]], false),
+            (&[["page2.html", "+<p>One</p>"], ["page.js", "+go()"]], false),
+            (&[["src/pay.rs", "+fn pay() {}"]], false),
+            (&[["requirements.txt", "+pay"]], false),
+            (&[["Makefile", "+all:"]], false),
+            (&[["2 files", "@@ c.md\n+One\n@@ src/pay.rs\n+Two"]], false),
+        ];
+        for (files, stood) in cases {
+            p.asks(&mut talk, "Look it up and write it down.").await;
+            p.step(&talk, Tool::Web, "https://sea.example/a", CallState::Done).await;
+            for [target, out] in files {
+                p.writes(&talk, target, out).await;
+            }
+            let read = p.answers(&talk, "It lies there.").await;
+            assert!(read.is_some() && stands(read.as_ref()) == stood, "{agent}: {files:?} {read:?}");
+        }
+    }
+}
+
+/// A change stays one however much was done after it, and one by a command is one too.
 #[tokio::test]
 async fn a_change_long_ago_in_the_turn_and_one_by_a_command_are_work_on_code() {
     let mut p = Place::of("claude").await;
@@ -445,13 +491,20 @@ async fn a_change_long_ago_in_the_turn_and_one_by_a_command_are_work_on_code() {
     let read = p.answers(&talk, "Done.").await;
     assert!(read.is_some() && !stands(read.as_ref()), "{read:?}");
 
-    let talk = p.says("Make a list of the harbours.").await;
-    p.reads(&talk, &site()[0], FERRY).await;
-    p.step(&talk, Tool::Run, "harbours > list.txt", CallState::Running).await;
-    std::fs::write(shop.join("list.txt"), "one\ntwo\n").unwrap();
-    p.step(&talk, Tool::Run, "harbours > list.txt", CallState::Done).await;
-    let read = p.answers(&talk, "It lies there.").await;
-    assert!(read.is_some() && !stands(read.as_ref()), "{read:?}");
+    // As for a step that says what it wrote: a new document is none, a longer one is, and so is a program.
+    for (file, text, stood) in [("list.txt", "one\n", true), ("list.txt", "one\ntwo\n", false), ("a.sh", "ls\n", false)] {
+        let mut talk = p.says("Make a list of the harbours.").await;
+        p.reads(&talk, &site()[0], FERRY).await;
+        p.step(&talk, Tool::Run, "harbours", CallState::Running).await;
+        std::fs::write(shop.join(file), text).unwrap();
+        p.step(&talk, Tool::Run, "harbours", CallState::Done).await;
+        let read = p.answers(&talk, "It lies there.").await;
+        assert!(read.is_some() && stands(read.as_ref()) == stood, "{file} {text}: {read:?}");
+        // The next answer looks at its own turn alone.
+        p.asks(&mut talk, "And how many are there?").await;
+        p.step(&talk, Tool::Web, "https://sea.example/a", CallState::Done).await;
+        assert!(stands(p.answers(&talk, "Two.").await.as_ref()), "{file}");
+    }
 }
 
 /// What helpers did for the answer counts as if its own agent had done it, also when they are of its own program.
