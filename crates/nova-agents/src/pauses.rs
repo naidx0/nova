@@ -221,10 +221,14 @@ fn waiting(look: &Look, folder: &impl Fn(u32) -> Option<PathBuf>) -> Vec<Option<
 /// The folder that the environment of a cargo names for what it makes. Nothing at all: its words name one, and nobody reads
 /// those as it does.
 fn names(line: &[String], with: &[u8]) -> Option<Option<String>> {
-    if line.iter().any(|it| it.contains("target-dir") || it.contains("--config")) {
+    let elsewhere =
+        |it: &String| it == "-C" || ["target-dir", "--config", "--manifest-path"].iter().any(|word| it.contains(word));
+    let with = || with.split(|c| *c == 0).filter(|it| it.starts_with(b"CARGO_"));
+    // The newest ones have a folder of its own for what is not yet done.
+    if line.iter().any(elsewhere) || with().any(|it| it.starts_with(b"CARGO_BUILD_BUILD_DIR=")) {
         return None;
     }
-    Some(with.split(|c| *c == 0).filter(|it| it.starts_with(b"CARGO_")).find_map(|it| {
+    Some(with().find_map(|it| {
         let it = String::from_utf8_lossy(it);
         Some(it.split_once("TARGET_DIR=")?.1.to_owned())
     }))
