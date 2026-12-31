@@ -35,6 +35,7 @@ pub fn prepare(desk: &mut Desk, thing: ThingId, verb: Verb) -> Option<DoPlan> {
             desk.do_plan(DoPlan::Remove { thing });
             DoPlan::Keep { thing }
         }
+        PlanPutOff => DoPlan::PutOff { thing, version: desk.plan(thing)?.version(), away: true },
         PlanAgain => {
             desk.do_plan(change(Set::Done));
             DoPlan::Again { thing, step, times: 0 }
@@ -98,6 +99,9 @@ pub fn check(press: &DoPlan, book: &Book) -> Result<()> {
         DoPlan::Stop { .. } => plan.starts == 1 && !plan.at_work() && plan.steps.iter().all(|s| !s.due),
         DoPlan::Remove { .. } => plan.gone && plan.blank(),
         DoPlan::Keep { .. } => !plan.blank() && plan.steps.len() == 1,
+        DoPlan::PutOff { .. } => {
+            matches!(book.rows.get(&thing.0), Some(Row::Thing(home)) if plan.is_put_off(home)) && plan.waits()
+        }
         DoPlan::Again { step, .. } => plan.step(*step).is_some_and(|s| s.before.len() == 1 && s.state == State::Done),
         DoPlan::Tell { step, .. } => {
             plan.step(*step).is_some_and(|s| s.words == CLOSED && s.old.is_none())

@@ -6,6 +6,7 @@ use std::{collections::BTreeSet, path::Path};
 use stencil_ui::{Modifiers, PointerButton};
 
 mod feel;
+mod met;
 pub mod pulled;
 mod put;
 

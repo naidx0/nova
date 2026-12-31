@@ -235,7 +235,7 @@ fn of_kind(which: u64, l: &mut Luck, nova: bool) -> Body {
                 it.made = vec![format!("p{}.html", l.to(2))]
             }
             if l.to(5) == 0 {
-                it.wrote = vec![File { path: "w.ts".into(), added: 1, removed: 0 }]
+                it.wrote = vec![File { path: "w.ts".into(), added: 1, removed: 0, new: false }]
             }
             Body::Ended(it)
         }
@@ -292,7 +292,7 @@ fn goes_on(it: &Item, l: &mut Luck, end: u64, run: u64) -> Item {
             _ => did.name.push('x'),
         },
         Body::Ended(ended) => match l.to(3) {
-            0 => ended.wrote.push(File { path: format!("l{}.ts", l.to(2)), added: 1, removed: 1 }),
+            0 => ended.wrote.push(File { path: format!("l{}.ts", l.to(2)), added: 1, removed: 1, new: false }),
             1 => ended.made = vec![format!("p{}.html", l.to(2))],
             _ => ended.took += 1,
         },
