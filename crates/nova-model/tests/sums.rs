@@ -948,3 +948,20 @@ fn it_is_quick() {
     // A machine that has much to do gets its time, but nothing that grows with the square of it.
     assert!(read.as_millis() < 1_500 && from.elapsed().as_millis() < 200, "{read:?} {:?}", from.elapsed());
 }
+
+/// A unit behind a name in a sentence is said there, also when that name was reckoned without one. What one may change stays
+/// that number, with its unit beside it.
+#[test]
+fn a_name_in_a_sentence_can_get_its_unit_there() {
+    let (sums, all) = read(&[
+        (Kind::Numbers, "a | 1 to 9, *5\nseat | €35 to €60, *€45"),
+        (Kind::Chart, "Used | a * 2\nLeft | max(0, 24 - 9 - a * 2)"),
+        (Kind::Numbers, "It is {Left | GB}, or {Left + 1 | GB}, or {a | km}, or {a | €} for {seat | €}, {Left}."),
+    ]);
+    let sheet = all[2].as_ref().unwrap();
+    assert_eq!(says(&sums, sheet, &[]), ["It is 5 GB, or 6 GB, or 5 km, or €5 for €45, 5."]);
+    assert_eq!(says(&sums, sheet, &[("a", 6.0)]), ["It is 3 GB, or 4 GB, or 6 km, or €6 for €45, 3."]);
+    let Line::Says(line) = &sheet.lines[0] else { panic!() };
+    let free = line.iter().filter(|it| matches!(it, Piece::Number(id) if sums.is_free(*id)));
+    assert_eq!(free.count(), 3);
+}
