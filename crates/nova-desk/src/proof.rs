@@ -5,11 +5,11 @@
 use crate::{
     File,
     chat::{Chat, Made, Part, RowId},
-    command::For,
+    command::{self, For},
     deeds, words,
 };
 use nova_model::{
-    Body, Call, CallState, Ended, Item, Ms, Tool, plugs,
+    Body, Call, CallState, Ended, Item, Ms, NO_TESTS, Tool, plugs,
     proof::{self, Measured, each_file, is_code, is_several},
 };
 
@@ -44,6 +44,19 @@ pub enum Stand {
     Unsaid,
     /// Code changed, and none ran.
     Never,
+}
+
+/// How one run of tests ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum How {
+    Bad,
+    Good,
+    /// It is over, and nobody knows how it went.
+    Unsaid,
+    /// It was cut off, or runs on.
+    Unended,
+    /// There was no test in it.
+    Empty,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -197,20 +210,59 @@ impl Chat {
         })
     }
 
-    /// How the tests stand, and the run that says so. Nothing where nobody can know whether any ran.
+    /// How this run of tests ended. Nothing for all else, and for one that was not allowed.
+    fn how(&self, item: &Item) -> Option<How> {
+        let known = self.kept.get(item);
+        let call = call(item).filter(|it| known.what == For::Tests && it.state != CallState::Refused)?;
+        let empty = call.result == NO_TESTS || call.state == CallState::Done && call.result == "0 passed";
+        Some(match call.state {
+            CallState::Running | CallState::CutOff => How::Unended,
+            _ if empty => {
+                if known.hides {
+                    How::Unsaid
+                } else {
+                    How::Empty
+                }
+            }
+            _ if crate::story::failed(item) => How::Bad,
+            _ if known.proves => How::Good,
+            _ => How::Unsaid,
+        })
+    }
+
+    /// Whether this one, which went well, tried in the same place all that the other one tried.
+    fn covers(&self, good: &Item, other: &Item) -> bool {
+        let (Some(a), Some(b)) = (call(good), call(other)) else { return false };
+        let between = good.n.min(other.n)..good.n.max(other.n);
+        a.at == b.at
+            && self.kept.is_same_place(good, other, between.filter_map(|n| self.at(n)))
+            && command::tries_all(&command::read(&a.target), &command::read(&b.target))
+    }
+
+    /// Whether one after it that went well put this step right.
+    fn put_right(&self, end: &Item, step: &Item) -> bool {
+        let well = |i: &Item| self.kept.get(i).proves && self.how(i) != Some(How::Empty);
+        self.steps_of(end).take_while(|i| i.n > step.n).any(|i| well(i) && self.covers(i, step))
+    }
+
+    /// How the tests stand, and the run that says so. Nothing where nobody can know whether any ran, or how they ended.
     fn tests_of<'a>(&'a self, end: &'a Item, ended: &Ended) -> Option<(Tests, Option<&'a Item>)> {
         let quiet = |is, says: &str| Tests { is, says: says.into() };
-        let [last, bad] = self.last_tests(end);
-        if let Some(run) = bad.as_ref().or(last.as_ref().filter(|it| it.1.0)).map(|it| it.0) {
+        let runs: Vec<_> = self.steps_of(end).filter_map(|i| Some((i, self.how(i)?))).collect();
+        let of = |how: How| runs.iter().filter(move |it| it.1 == how).map(|it| it.0);
+        if let Some(run) = of(How::Bad).find(|i| !self.put_right(end, i)) {
             let says = match call(run).and_then(|it| many(it, words::FAILED)).filter(|n| *n > 0) {
                 Some(n) => words::many(n, "test failed", "tests failed"),
                 None => "The tests failed".into(),
             };
             return Some((Tests { is: Stand::Failed, says }, Some(run)));
         }
-        let Some((run, (_, says))) = last else {
-            let mut some = self.steps_of(end).filter(|i| self.kept.get(i).what == For::Tests);
-            if let Some(run) = some.find(|i| call(i).is_some_and(|it| it.state != CallState::Refused)) {
+        // Tests can be in it, and nobody knows whether they went well.
+        if self.steps_of(end).any(|i| self.speaks_of_tests(i) && !self.kept.get(i).proves && !self.put_right(end, i)) {
+            return None;
+        }
+        let Some(run) = runs.iter().find(|it| matches!(it.1, How::Good | How::Unsaid)).map(|it| it.0) else {
+            if let Some(run) = of(How::Unended).next() {
                 return Some((quiet(Stand::Unended, "The tests did not end"), Some(run)));
             }
             return (!self.steps_of(end).any(|i| self.may_test(i)))
@@ -233,30 +285,48 @@ impl Chat {
         {
             return None;
         }
-        if !self.kept.get(run).went_well() {
+        // One that does not say how it ended counts, unless one that says it tried the same.
+        if let Some(run) = of(How::Unsaid).find(|i| !self.put_right(end, i)) {
             return Some((quiet(Stand::Unsaid, "The tests ran"), Some(run)));
         }
+        if let Some(cut) = of(How::Unended).find(|i| !self.covers(run, i)) {
+            return Some((quiet(Stand::Unended, "The tests did not end"), Some(cut)));
+        }
+        if ended.seen == Some(false) {
+            return Some((quiet(Stand::Unsaid, "The tests ran"), Some(run)));
+        }
+        let says = call(run).and_then(|it| many(it, "passed"));
+        let says = says.map_or_else(|| "The tests passed".into(), |n| words::many(n, "test passed", "tests passed"));
         Some((Tests { is: Stand::Passed, says }, Some(run)))
     }
 
-    /// Tests can have run in this step, though nobody can be sure: somebody else worked, or the words of the command or what came of
-    /// it speak of some.
+    /// Its words or what came of it speak of tests, and it is not known as a run of some.
+    fn speaks_of_tests(&self, item: &Item) -> bool {
+        let Some(call) = call(item).filter(|it| it.state != CallState::Refused) else { return false };
+        let known = self.kept.get(item);
+        let counts = || many(call, "passed").is_some() || many(call, words::FAILED).is_some();
+        match known.tests {
+            command::Tests::Named => true,
+            command::Tests::Unknown => counts(),
+            command::Tests::None | command::Tests::Sure => false,
+        }
+    }
+
+    /// Tests can have run in this step, though nobody can be sure: somebody else worked, or a program did that nobody knows.
     fn may_test(&self, item: &Item) -> bool {
         let Some(call) = call(item).filter(|it| it.state != CallState::Refused) else {
             return matches!(&item.body, Body::Did(did) if did.what == nova_model::tools::What::Helper);
         };
-        let speaks = || {
-            let mut words = call.target.split(|c: char| !c.is_alphanumeric());
-            words.any(|it| ["test", "spec", "check"].iter().any(|word| it.to_lowercase().starts_with(word)))
-        };
-        let counts = || many(call, "passed").is_some() || many(call, words::FAILED).is_some();
-        call.tool == Tool::Agent
-            || call.tool == Tool::Run
-                && matches!(self.kept.get(item).what, For::Script | For::Other)
-                && (speaks() || counts())
+        match &call.tool {
+            Tool::Agent => true,
+            Tool::Run => matches!(self.kept.get(item).tests, command::Tests::Named | command::Tests::Unknown),
+            Tool::Other(name) => command::names_tests(std::slice::from_ref(name)),
+            _ => false,
+        }
     }
 
-    /// What was measured in one and the same place.
+    /// What was measured in one and the same place, by something that does not test or build itself: ends that were kept before
+    /// can have such.
     fn numbers(&self, ended: &Ended) -> Vec<Measured> {
         let there = |it: &&Measured| {
             let [from, to] = it.runs;
@@ -264,7 +334,7 @@ impl Chat {
                 .zip(self.at(to))
                 .is_none_or(|(a, b)| self.kept.is_same_place(a, b, (from..to).filter_map(|n| self.at(n))))
         };
-        ended.numbers.iter().filter(there).cloned().collect()
+        ended.numbers.iter().filter(|it| !proof::makes(&it.command)).filter(there).cloned().collect()
     }
 
     /// The runs of the same tests before this one that failed, the newest first.
@@ -289,11 +359,19 @@ impl Chat {
                 let rest = more.into_iter().chain(passed.filter(|n| *n > 0).map(|n| format!("{n} passed")));
                 Ran { failed, rest: rest.collect::<Vec<_>>().join(", "), ..of }
             }
+            Stand::Changed if !self.kept.get(run).proves => {
+                Ran { rest: "They ran before the last change".into(), ..of }
+            }
             Stand::Changed => {
                 let says = passed.map_or_else(|| "The tests passed".into(), all);
                 Ran { rest: format!("{says} before the last change"), ..of }
             }
             Stand::Unended => Ran { rest: "They did not come to their end".into(), ..of },
+            // How it went is known, and not what is there now.
+            Stand::Unsaid if self.kept.get(run).proves => {
+                let says = passed.map_or_else(|| "They passed".into(), |n| format!("{n} passed"));
+                Ran { rest: format!("{says}. Nova could not see whether something changed after them"), ..of }
+            }
             Stand::Unsaid | Stand::Never => Ran { rest: "The command does not say how they ended".into(), ..of },
             Stand::Passed => {
                 let before: Vec<_> = self.failed_before(end, run).filter_map(call).collect();

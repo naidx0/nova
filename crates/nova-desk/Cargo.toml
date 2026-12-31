@@ -29,6 +29,8 @@ uuid = { workspace = true, features = ["js"] }
 # The desk as the window of the real host.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nova-link = { path = "../nova-link" }
+# Reads what the programs print, for `tests/proof_storm.rs`.
+nova-agents.workspace = true
 # Only `examples/numbers.rs`.
 peak_alloc = "0.3"
 tempfile = "3"

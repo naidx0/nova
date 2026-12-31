@@ -49,7 +49,7 @@ const LOOKS: usize = 6;
 /// So many bytes of them stay in memory beside the last one, of all folders together. One of a new lock file has millions.
 const HOLDS: usize = 8 << 20;
 /// So many files that a command wrote are told at the end of a turn. More than that nobody reads there.
-const WROTE: usize = 500;
+pub const WROTE: usize = 500;
 
 /// As on a busy computer: it stays at this place as long as a file beside `home` names it.
 #[cfg(feature = "pretend")]
@@ -426,33 +426,41 @@ impl Book {
 
     /// The turn is over. Gives what is different though no step says so: a command wrote it.
     pub fn ends(&self, run: RunId) -> Result<Vec<Wrote>> {
+        let mut all = self.over(run)?.unwrap_or_default();
+        all.truncate(WROTE);
+        Ok(all)
+    }
+
+    /// The same, all of them, and nothing at all where nobody knows it: how the folder was is not noted, or another turn was at work in it.
+    pub fn over(&self, run: RunId) -> Result<Option<Vec<Wrote>>> {
         let mut it = self.inner();
         it.going.remove(&run);
         // Whoever hears that the turn is over may take the folder away.
         it.repo.hushes();
         let there = |it: &Inner| it.state.jobs.iter().rposition(|j| j.run == run);
         if there(&it).is_none() {
-            return Ok(vec![]);
+            return Ok(None);
         }
         let after = it.repo.moment()?;
         it.note(vec![State::ends(run, after)], true)?;
         // One that changed nothing is not remembered.
-        let wrote = there(&it).map_or(Ok(vec![]), |job| it.wrote(&it.state.jobs[job]));
+        let wrote = there(&it).map_or(Ok(Some(vec![])), |job| it.wrote(&it.state.jobs[job]));
         let Inner { repo, state, going, .. } = &mut *it;
         repo.goes_on(|tree| state.jobs.iter().any(|it| it.before.tree == *tree && going.contains(&it.run)));
         wrote
     }
 
     /// When a file of code that this turn changed, by a step or with one of these, was last another one: its folder knows, also of
-    /// what a command wrote. In a turn that changed no code each file counts. Nothing: there is none, or none of them is there
-    /// any more.
+    /// what a command wrote. In a turn that changed no code each file counts. For what is gone the folder says it in which it
+    /// was, or the nearest one that is there. Nothing: there is none.
     pub fn changed_at(&self, run: RunId, wrote: &[Wrote]) -> Option<Ms> {
         let it = self.inner();
         let job = it.state.jobs.iter().rfind(|j| j.run == run);
         let steps = job.into_iter().flat_map(|j| &j.steps).map(|s| &s.path);
         let at = |path: &String| {
-            let at = std::fs::symlink_metadata(it.repo.place(path)).ok()?.modified().ok()?;
-            at.duration_since(std::time::UNIX_EPOCH).ok().map(|it| it.as_millis() as Ms)
+            let place = it.repo.place(path);
+            let there = place.ancestors().find_map(|it| std::fs::symlink_metadata(it).ok())?;
+            changed(&there)
         };
         let all: Vec<_> = steps.chain(wrote.iter().map(|it| &it.path)).collect();
         let code = |it: &&&String| nova_model::proof::is_code(it);
@@ -461,31 +469,40 @@ impl Book {
     }
 }
 
+/// When this was last another one, or came there: what is given another name keeps the time of its words.
+fn changed(it: &std::fs::Metadata) -> Option<Ms> {
+    let at = it.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as Ms;
+    #[cfg(unix)]
+    let at = at.max(
+        std::os::unix::fs::MetadataExt::ctime(it) * 1_000 + std::os::unix::fs::MetadataExt::ctime_nsec(it) / 1_000_000,
+    );
+    Some(at)
+}
+
 impl Inner {
-    /// What is different after this job and in none of its steps, in reading order. Nothing when another one was at work
+    /// What is different after this job and in none of its steps, in reading order. Nothing at all when another one was at work
     /// here meanwhile: nobody knows whose it is then.
-    fn wrote(&self, job: &Job) -> Result<Vec<Wrote>> {
-        let Some(after) = &job.after else { return Ok(vec![]) };
+    fn wrote(&self, job: &Job) -> Result<Option<Vec<Wrote>>> {
+        let Some(after) = &job.after else { return Ok(None) };
         let meanwhile = |other: &Job| {
             other.run != job.run
                 && other.before.at < after.at
                 && other.after.as_ref().map_or(self.going.contains(&other.run), |its| its.at > job.before.at)
         };
         if self.state.jobs.iter().any(meanwhile) {
-            return Ok(vec![]);
+            return Ok(None);
         }
         let told = |path: &str| job.steps.iter().any(|step| step.path == path);
         if self.repo.changed_since(&job.before.tree).is_some_and(|mut all| all.all(told)) {
-            return Ok(vec![]);
+            return Ok(Some(vec![]));
         }
         let mut all = see::counts(&self.repo, &job.before.tree, &after.tree)?;
         all.retain(|file| !told(&file.path));
         all.sort_by_key(|file| see::rank(&file.path));
-        all.truncate(WROTE);
-        for file in &mut all {
+        for file in all.iter_mut().take(WROTE) {
             file.new = self.repo.was(&job.before.tree, &file.path).is_none();
         }
-        Ok(all)
+        Ok(Some(all))
     }
 
     /// A path that an agent named, as git names it.

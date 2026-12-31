@@ -11,17 +11,27 @@ use nova_model::{
 
 use crate::sees::World;
 
-struct Turn {
+pub struct Turn {
     w: World,
     t: ThingId,
     run: Option<RunId>,
-    ended: Ended,
+    pub ended: Ended,
 }
 
 const BAD: &str = "✕ a basket of three breads adds up like the till (4 ms)\n✕ a whole week adds up like the till (9 ms)\n\nTests: 2 failed, 46 passed, 48 total";
 
 impl Turn {
-    fn new() -> Self {
+    /// Another turn in the same session.
+    pub fn again(&mut self) {
+        self.run = Some(RunId(self.w.all[0].id()));
+        self.ended = Ended { why: Why::Done, took: 27_000, ..Ended::default() };
+    }
+
+    pub fn now(&self) -> Ms {
+        self.w.all[0].now
+    }
+
+    pub fn new() -> Self {
         let mut w = World::new(1);
         let t = w.thread(0, "Till");
         let run = Some(RunId(w.all[0].id()));
@@ -35,7 +45,7 @@ impl Turn {
         self
     }
 
-    fn call(&mut self, tool: Tool, target: &str, state: CallState, result: &str, out: &str) -> &mut Self {
+    pub fn call(&mut self, tool: Tool, target: &str, state: CallState, result: &str, out: &str) -> &mut Self {
         let (target, result, out) = (target.into(), result.into(), out.into());
         self.put(Body::Call(Call { tool, target, state, result, out, took: Some(1_200), ..Call::default() }))
     }
@@ -48,18 +58,21 @@ impl Turn {
 
     /// Such a command, of which only this says that it went well.
     fn shown(&mut self, proven: Proven, target: &str, result: &str) -> &mut Self {
-        let (target, result, state) = (target.into(), result.into(), CallState::Done);
-        let tool = Tool::Run;
-        self.put(Body::Call(Call { tool, target, state, result, proven, took: Some(1_200), ..Call::default() }))
+        self.shows(proven, target, CallState::Done, result, "")
     }
 
-    fn wrote(&mut self, target: &str, added: u32, removed: u32, out: &str) -> &mut Self {
+    pub fn shows(&mut self, proven: Proven, target: &str, state: CallState, result: &str, out: &str) -> &mut Self {
+        let (tool, target, result, out) = (Tool::Run, target.into(), result.into(), out.into());
+        self.put(Body::Call(Call { tool, target, state, result, out, proven, took: Some(1_200), ..Call::default() }))
+    }
+
+    pub fn wrote(&mut self, target: &str, added: u32, removed: u32, out: &str) -> &mut Self {
         let changes = Some(Changes { files: 1, added, removed });
         let (tool, target, out, state) = (Tool::Write, target.into(), out.into(), CallState::Done);
         self.put(Body::Call(Call { tool, target, out, state, changes, took: Some(40), ..Call::default() }))
     }
 
-    fn ends(&mut self) -> &mut Self {
+    pub fn ends(&mut self) -> &mut Self {
         self.put(Body::Words { text: "Both round in one place now.".into(), done: true });
         let ended = self.ended.clone();
         self.put(Body::Ended(ended));
@@ -71,7 +84,7 @@ impl Turn {
         self.w.rows(self.t).len() - 1
     }
 
-    fn proof(&self) -> Option<Proof> {
+    pub fn proof(&self) -> Option<Proof> {
         self.w.app.desk.proof(self.t, self.row()).cloned()
     }
 
@@ -354,6 +367,7 @@ fn a_failure_is_put_right_only_by_the_same_tests_or_by_more_of_them() {
         ("go test ./...", "go test"),
         ("cd web && npm test", "cd shop && npm test"),
         ("npm test -- a", "npm test -- ab"),
+        ("npm test -- a; cargo test", "npm test"),
     ] {
         assert_eq!(of(bad, good), is(Stand::Failed, "1 test failed"), "{bad}, then {good}");
     }

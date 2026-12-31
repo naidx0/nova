@@ -1747,7 +1747,7 @@ fn a_comparison_whose_computer_is_away_keeps_its_lines_and_says_which_come_later
     for rests in [false, true] {
         let (s, engine) = apart();
         let (mut s, thing, _) = begin_on(s, |work| fs::write(work.join("prices.ts"), &long).unwrap());
-        s.press(".changed");
+        s.to_changes("pay.ts");
         did(&mut s, thing, ALL);
         menu(&mut s, thing, "span");
         s.choose("Not committed");

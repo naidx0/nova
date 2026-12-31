@@ -3,12 +3,12 @@
 
 use crate::{
     chat,
-    command::{self, For, is_whole},
+    command::{self, For, Tests, is_whole},
     deeds::{self, Now},
     story::{counted, failed},
     weighs, words,
 };
-use nova_model::{Body, Call, CallState, Item, ItemId, Ms, Tool};
+use nova_model::{Body, Call, CallState, Item, ItemId, Ms, Proven, Tool};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
@@ -43,6 +43,12 @@ enum Goes {
 pub(crate) struct Known {
     /// What a command is for.
     pub what: For,
+    /// Whether tests run in a command.
+    pub tests: Tests,
+    /// How a command ended is hidden by what stands after it.
+    pub hides: bool,
+    /// It is over and went well, and that is sure.
+    pub proves: bool,
     /// The place in which it only looked.
     pub looks: Option<String>,
     /// Two with the same say the same, as `chat::says` has it.
@@ -70,11 +76,6 @@ fn hash(it: impl Hash) -> u64 {
 }
 
 impl Known {
-    /// It says so itself, and nothing after it hides it.
-    pub(crate) fn went_well(&self) -> bool {
-        self.went == Went::Well
-    }
-
     pub(crate) fn of(item: &Item) -> Self {
         #[cfg(test)]
         tests::READ.set(tests::READ.get() + u64::from(matches!(item.body, Body::Call(_) | Body::Did(_))));
@@ -105,6 +106,13 @@ impl Known {
             },
             Body::Did(_) if !chat::is_looking(item) => Went::Well,
             _ => Went::Nobody,
+        };
+        let proves = match &item.body {
+            Body::Call(call) if call.state != CallState::Done || failed(item) => false,
+            // What stands after it hides how it ended. Then only a count of all of them says it.
+            Body::Call(call) if read.hides => call.proven == Proven::Count && !read.blind,
+            Body::Call(call) => call.proven != Proven::Nothing,
+            _ => false,
         };
         // "46 passed" of "46 passed, 2 failed" would say that all is well.
         let figure = |result: &str| {
@@ -137,6 +145,9 @@ impl Known {
                 _ => None,
             },
             what: read.what,
+            tests: read.tests,
+            hides: read.hides,
+            proves,
             looks: deeds::looked(item),
             says: chat::says(item).map(hash),
             aim,

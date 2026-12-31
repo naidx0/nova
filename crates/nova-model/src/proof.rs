@@ -123,6 +123,77 @@ pub fn is_last(run: &Item, last: Option<u64>, ended: &Ended) -> bool {
     last.is_none_or(|last| last < run.n) && ended.changed_at.is_none_or(|at| at <= end + CLOCKS)
 }
 
+/// These test, build, install or look through the code, by the names of the programs and of what a project calls such a script.
+const MAKES: [&str; 45] = [
+    "build",
+    "install",
+    "compile",
+    "compileall",
+    "check",
+    "clippy",
+    "lint",
+    "ci",
+    "add",
+    "e2e",
+    "tsc",
+    "webpack",
+    "vite",
+    "rollup",
+    "esbuild",
+    "gradle",
+    "gradlew",
+    "mvn",
+    "mvnw",
+    "ninja",
+    "cmake",
+    "ctest",
+    "xcodebuild",
+    "jest",
+    "mocha",
+    "playwright",
+    "cypress",
+    "phpunit",
+    "tox",
+    "nox",
+    "nextest",
+    "karma",
+    "ava",
+    "verify",
+    "package",
+    "assemble",
+    "sync",
+    "restore",
+    "publish",
+    "pack",
+    "eslint",
+    "prettier",
+    "ruff",
+    "mypy",
+    "turbo",
+];
+
+/// Whether something in this command tests, builds or brings in packages. The times and the sizes that it prints are its own
+/// then, and no number of the work.
+pub fn makes(command: &str) -> bool {
+    command.split([';', '|', '&', '(', ')', '\n']).any(|part| {
+        // Without the folders in a path, for one of them can be called "build".
+        let words = part.split_whitespace().take(6).filter(|it| !it.starts_with('-') && !it.contains('='));
+        let words: Vec<_> = words.map(|it| it.rsplit(['/', '\\']).next().unwrap_or(it).to_lowercase()).collect();
+        let begins = |all: &[&str]| {
+            let pieces = |it: &String| {
+                it.split(|c: char| !c.is_alphanumeric()).any(|it| all.iter().any(|word| it.starts_with(word)))
+            };
+            words.iter().any(pieces)
+        };
+        let named = |it: &String| it.split(|c: char| !c.is_alphanumeric()).any(|it| MAKES.contains(&it));
+        !begins(&["bench"])
+            && (begins(&["test", "spec", "pytest", "vitest", "rspec", "unittest"])
+                || part.contains("--test")
+                || words.iter().any(named)
+                || words.first().is_some_and(|it| it == "make"))
+    })
+}
+
 /// What the same command measured before the first change of this turn and after its last one. `items`: all of the turn that
 /// `ended` ends, in any order.
 pub fn measured<'a>(items: impl Iterator<Item = &'a Item>, ended: &Ended) -> Vec<Measured> {
@@ -145,7 +216,9 @@ pub fn measured<'a>(items: impl Iterator<Item = &'a Item>, ended: &Ended) -> Vec
     for run in runs {
         let Body::Call(call) = &run.body else { continue };
         let key = (call.target.trim(), &*call.at);
-        if call.state != CallState::Done || call.behind || key.0.is_empty() {
+        // What came of it can say that it ran tests, whatever it is called.
+        let tested = call.result == crate::NO_TESTS || ["passed", "failed"].iter().any(|it| call.result.ends_with(it));
+        if call.state != CallState::Done || call.behind || key.0.is_empty() || tested || makes(key.0) {
             continue;
         }
         if run.n < first {

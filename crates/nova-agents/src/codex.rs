@@ -1500,7 +1500,7 @@ impl Speaks {
                         _ => words::said(said),
                     };
                     if call.tool == Tool::Run {
-                        call.inked = words::inked(said);
+                        (call.inked, call.proven) = (words::inked(said), words::proven(said, true));
                     }
                     if let Some(pid) = item["processId"].as_str().filter(|_| of.is_none())
                         && state == CallState::Done
