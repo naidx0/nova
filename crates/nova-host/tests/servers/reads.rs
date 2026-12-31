@@ -251,6 +251,17 @@ async fn an_agent_of_another_computer_does_not_turn_the_switch_either() {
     owner.does(Act::Server(DoServer::Agents { id, on: true })).await;
     owner.until("the last row", |s| s.heard.iter().rev().any(|d| matches!(d, Down::Rows { rows, .. } if rows.iter().any(|r| matches!(r, Row::Server(it) if it.agents))))).await;
     assert_eq!(is(&owner), Some((Works::Yes, false)));
+
+    // Both calls count here, where the service is. Whose agent it was the line does not say, and a window there may ask.
+    far.up(&Up::Get { id: 48, get: Get::Server(AskServer::Uses) });
+    let said = |down: &Down| match down {
+        Down::Got { id: 48, got: Ok(Got::ServerUses(it)) } => Some(it.uses.clone()),
+        _ => None,
+    };
+    far.until("what was used", |s| s.heard.iter().any(|it| said(it).is_some())).await;
+    let uses = far.heard.iter().find_map(said).unwrap();
+    let [(server, one)] = &uses[..] else { panic!("one service, not {uses:?}") };
+    assert_eq!((*server, one.times, &*one.agent), (id, 2, ""));
 }
 
 /// Each agent there has a line of its own, and all lead to one program. It goes on when one of the lines ends.

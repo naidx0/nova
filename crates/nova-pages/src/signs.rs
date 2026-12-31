@@ -3,7 +3,7 @@
 //! into the store, and from there back into a page of the same site when the person presses.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -98,6 +98,16 @@ struct Both {
     keys: Rc<dyn Keys>,
     /// Since Hello was asked, until Nova closes.
     key: RefCell<Option<Key>>,
+}
+
+thread_local! {
+    /// Where and for whom one came out of another browser, until the person keeps or forgets it themself. Every window has
+    /// its own `Logins` for the same key store, and all windows run here.
+    static CAME: RefCell<BTreeSet<(String, String)>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+fn is_theirs(origin: &str, name: &str) {
+    CAME.with_borrow_mut(|all| all.remove(&(origin.to_owned(), name.to_owned())));
 }
 
 /// Beside the sites lies the half that seals. No site has such a name.
@@ -265,7 +275,9 @@ impl Logins {
         let mut all = self.all(origin)?;
         all.retain(|(other, _)| other != name);
         all.insert(0, (name.into(), kept));
-        self.put(origin, &all)
+        self.put(origin, &all)?;
+        is_theirs(origin, name);
+        Ok(())
     }
 
     fn kept(lock: Option<Lock>, origin: &str, name: &str, secret: Secret) -> Result<Kept, String> {
@@ -276,10 +288,10 @@ impl Logins {
     }
 
     /// Those of another browser, in one go: all of them are kept, or none. What is kept here already is newer than a file
-    /// that somebody saved once, so it stays. Gives the origins that have a new one, and how many are new.
-    pub fn keep_all(&self, new: Vec<Login>) -> Result<(Vec<String>, usize), String> {
+    /// that somebody saved once, so it stays. Gives where and for whom one is new.
+    pub fn keep_all(&self, new: Vec<Login>) -> Result<Vec<(String, String)>, String> {
         let lock = self.lock()?;
-        let (mut each, mut many) = (std::collections::BTreeMap::<String, (All, bool)>::new(), 0);
+        let (mut each, mut came) = (std::collections::BTreeMap::<String, (All, bool)>::new(), vec![]);
         for Login { origin, name, secret } in new {
             let all = match each.entry(origin.clone()) {
                 std::collections::btree_map::Entry::Occupied(it) => it.into_mut(),
@@ -287,8 +299,9 @@ impl Logins {
             };
             if !all.0.iter().any(|(other, _)| *other == name) {
                 let kept = Self::kept(lock, &origin, &name, secret)?;
-                all.0.push((name, kept));
-                (all.1, many) = (true, many + 1);
+                all.0.push((name.clone(), kept));
+                all.1 = true;
+                came.push((origin, name));
             }
         }
         each.retain(|_, all| all.1);
@@ -297,13 +310,31 @@ impl Logins {
         if !bytes.is_empty() {
             self.0.keys.write_all(&bytes)?;
         }
-        Ok((each.into_keys().collect(), many))
+        Ok(came)
     }
 
     pub fn forget(&self, origin: &str, name: &str) -> Result<(), String> {
         let mut all = self.all(origin)?;
         all.retain(|(other, _)| other != name);
-        self.put(origin, &all)
+        self.put(origin, &all)?;
+        is_theirs(origin, name);
+        Ok(())
+    }
+
+    /// These can be taken back.
+    pub fn came(new: Vec<(String, String)>) {
+        CAME.with_borrow_mut(|all| all.extend(new));
+    }
+
+    /// Where one lies that can be taken back.
+    pub fn came_at() -> Vec<String> {
+        CAME.with_borrow(|all| all.iter().map(|it| it.0.clone()).collect())
+    }
+
+    /// All that came, but for what the person kept or forgot since then. What does not go now is there for the next try.
+    pub fn takes_back(&self) -> Result<(), String> {
+        let all = CAME.with_borrow(Clone::clone);
+        all.iter().fold(Ok(()), |so_far, (origin, name)| so_far.and(self.forget(origin, name)))
     }
 
     /// What is written into the page for this name. The error says to the person why nothing is.

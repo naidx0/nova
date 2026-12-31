@@ -27,6 +27,8 @@ pub mod programs;
 mod reads;
 mod rests;
 mod shut;
+#[cfg(target_os = "macos")]
+pub mod signins;
 mod signs;
 mod starts;
 mod times;
