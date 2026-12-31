@@ -251,6 +251,7 @@ fn a_question_stays_open_when_whoever_asked_adds_a_line() {
     assert!(waits(&asked(&[])));
     assert!(waits(&asked(&[later.clone()])), "nobody answered it");
     assert!(waits(&asked(&[later.clone(), adds("3", 4, "Oder um eins.")])), "in every language");
+    assert!(waits(&asked(&[later.clone(), adds("3", 4, "")])), "a picture without words answers nothing");
     assert!(!waits(&asked(&[later.clone(), adds("3", 4, "Never mind, I eat here.")])), "they say that it is over");
     assert!(
         !waits(&asked(&[mine("2", "lunch", 6 * HOUR, "Yes."), adds("3", 5, "I bring the bread.")])),
@@ -2468,6 +2469,32 @@ fn holds(it: &Brain, now: i64, seed: u64) {
     assert!(yet.talks.iter().all(|it| open(&it.stand) && it.answer_at.is_some_and(|at| at <= now)), "{seed}");
     let there = came.talks.len() + sent.talks.iter().filter(|it| open(&it.stand)).count();
     assert_eq!(came.open as usize, there, "{seed}: the number is what one can see");
+}
+
+/// Two that turn out to be one talk: its question is open as long as nobody cleared it or said that it is over.
+#[test]
+fn a_question_in_a_talk_that_was_joined_is_open_until_it_is_over() {
+    let whether = |cleared: bool, last: &str| {
+        let (_folder, mut it) = brain();
+        let ada = Came { to: vec!["ada@example.com".into()], ..mine("0", "before", 9 * HOUR, "Gladly.") };
+        it.put("mail", &[ada], None, NOW).unwrap();
+        it.put("mail", &[came("1", "asks", "ada@example.com", 3 * HOUR, "At noon by the river?")], None, NOW).unwrap();
+        let old = all(&it).talks.iter().find(|it| it.waits).unwrap().id;
+        if cleared {
+            it.does(&[old], &DoTalk::Done, "you", NOW).unwrap();
+        }
+        let end = came("2", "adds", "ada@example.com", HOUR, last);
+        it.put("mail", std::slice::from_ref(&end), None, NOW).unwrap();
+        let new = all(&it).talks.iter().find(|it| it.title == "About adds").unwrap().id;
+        let first = came("1", "adds", "ada@example.com", 3 * HOUR, "At noon by the river?");
+        it.joins(new, &[first, end], NOW).unwrap();
+        let seen = all(&it);
+        let one = seen.talks.iter().find(|it| it.id == new).unwrap();
+        (one.many, one.waits)
+    };
+    assert_eq!(whether(false, "Or tomorrow, if today is too early."), (2, true), "nobody answered it");
+    assert_eq!(whether(true, "Or tomorrow, if today is too early."), (2, false), "it was cleared");
+    assert_eq!(whether(false, "Never mind, I found it."), (2, false), "they said that it is over");
 }
 
 /// Two halves of a conversation come as two and are joined. It stands where its last letter says, once.
