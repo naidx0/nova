@@ -121,14 +121,8 @@ def app(program, out):
     (it / "Contents/Resources/licenses").mkdir()
     for text in [HERE / "THIRD-PARTY.md", *(HERE / "licenses").glob("*.txt"), *(HERE / "assets/fonts").glob("*-OFL.txt")]:
         shutil.copy(text, it / "Contents/Resources/licenses")
-    icons = out / "Nova.iconset"
-    icons.mkdir(exist_ok=True)
-    for size in (16, 32, 128, 256, 512):
-        for scale, end in ((1, ""), (2, "@2x")):
-            run("sips", "-z", str(size * scale), str(size * scale), str(HERE / "assets/nova.png"),
-                "--out", str(icons / f"icon_{size}x{size}{end}.png"), stdout=subprocess.DEVNULL)
-    run("iconutil", "-c", "icns", str(icons), "-o", str(it / "Contents/Resources/Nova.icns"))
-    shutil.rmtree(icons)
+    # Drawn with the margin of Apple's grid. One without it gets a pale plate from the system where it is small.
+    shutil.copy(HERE / "assets/Nova.icns", it / "Contents/Resources/Nova.icns")
     with open(it / "Contents/Info.plist", "wb") as file:
         plistlib.dump({
             "CFBundleName": "Nova",
