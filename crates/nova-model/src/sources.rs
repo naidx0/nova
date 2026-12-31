@@ -196,7 +196,8 @@ impl Read {
         self.pages.is_empty() && self.own.many == 0
     }
 
-    fn now(&self) -> impl Iterator<Item = &Page> {
+    /// Those that were read for this answer.
+    pub fn now(&self) -> impl Iterator<Item = &Page> {
         self.pages.iter().filter(|it| it.n == 0 || !self.before.contains(&it.n))
     }
 
@@ -632,7 +633,7 @@ fn parts(address: &str) -> Option<[&str; 5]> {
 }
 
 /// `harbour.example` of `https://www.harbour.example/a`.
-fn host(address: &str) -> &str {
+pub fn host(address: &str) -> &str {
     let host = parts(address).map_or(address, |it| it[1]);
     let host = host.rsplit('@').next().unwrap_or_default();
     host.strip_prefix("www.").unwrap_or(host)

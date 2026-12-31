@@ -6,18 +6,19 @@ use crate::{Host, tools, words};
 use nova_model::{
     Body, CallState, Ended, Item, Ms, RunId, Thing, ThingId, Tool, Who,
     sources::{Against, Kept, Mark, Page, Read, Seen, changed, is_far, marks, shown},
+    tools::What,
 };
 use nova_store::{Keep, Result, Turn, Write};
 use std::{
     borrow::Cow,
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
 /// Under this name the store keeps it.
 const SOURCES: &str = "sources";
 /// Of what an agent looked up by itself so much is named.
-const OWN: usize = 20;
+const OWN: usize = 200;
 /// So far back the end of a turn looks for what was in it.
 pub const BACK: u32 = 500;
 
@@ -115,32 +116,118 @@ pub fn bare(text: &mut String) {
 /// What the end of a turn needs from its rows, which are read once for all that asks.
 pub struct Rows {
     marks: Vec<Mark>,
-    /// What its program looked up with a tool of its own, the first one first.
+    did: Did,
+    /// When each message was said, for which turn and by whom, the first one first.
+    said: Vec<(Ms, RunId, Who)>,
+    /// When the turn before it ended.
+    before: Option<Ms>,
+    /// It has helpers, or had some.
+    helped: bool,
+    /// The first of these rows. Nothing: there is none before it.
+    first: Option<(u64, Ms)>,
+}
+
+/// What an agent did that says whether its answer comes from the web.
+#[derive(Clone, Default)]
+struct Did {
+    /// What its program looked up with a tool of its own.
     looked: Vec<(Ms, String)>,
+    /// When a file was changed last.
+    changed: Option<Ms>,
+}
+
+impl Did {
+    fn takes(&mut self, item: &Item) {
+        let changed = match &item.body {
+            Body::Call(call) => {
+                let target = call.target.trim();
+                let is_site = target.contains("://") || nova_model::files::local(target).is_some();
+                if call.tool == Tool::Web
+                    && !matches!(call.state, CallState::Refused | CallState::Failed)
+                    && (!is_site || is_far(target))
+                {
+                    let what = if is_site { shown(target) } else { words::clip(&words::line(target), 120) };
+                    self.looked.push((item.at, what));
+                }
+                call.changes.is_some() || call.tool == Tool::Write && call.state == CallState::Done
+            }
+            Body::Did(did) => did.what == What::TookOver && did.no.is_none(),
+            Body::Ended(it) => !it.wrote.is_empty(),
+            _ => false,
+        };
+        if changed {
+            self.changed = self.changed.max(Some(item.at));
+        }
+    }
+
+    /// All that was done in a session since then, in the rows before this one.
+    fn since(&mut self, w: &Write, thing: ThingId, mut before: u64, since: Ms) -> Result<()> {
+        loop {
+            let items = w.newest_before(thing, 0, before, BACK)?;
+            items.iter().filter(|it| it.at >= since).for_each(|it| self.takes(it));
+            match items.last().filter(|it| it.at >= since && items.len() == BACK as usize) {
+                Some(it) => before = it.n,
+                None => return Ok(()),
+            }
+        }
+    }
 }
 
 /// `items`: the last ones of its session, the newest first.
 pub fn rows(items: &[Item], run: RunId) -> Rows {
-    let mut rows = Rows { marks: vec![], looked: vec![] };
+    let mut rows = Rows {
+        marks: vec![],
+        did: Did::default(),
+        said: vec![],
+        before: None,
+        helped: false,
+        first: items.last().filter(|_| items.len() == BACK as usize).map(|it| (it.n, it.at)),
+    };
     for item in items.iter().rev() {
+        rows.did.takes(item);
         match &item.body {
             Body::Words { text, .. } if item.run == Some(run) => rows.marks.extend(marks(text)),
-            Body::Call(call)
-                if call.tool == Tool::Web
-                    && call.state != CallState::Refused
-                    && nova_model::files::local(&call.target).is_none() =>
-            {
-                let target = call.target.trim();
-                let what = if target.contains("://") { shown(target) } else { words::clip(&words::line(target), 120) };
-                rows.looked.push((item.at, what));
+            Body::Said(said) => {
+                rows.said.extend(item.run.map(|run| (item.at, run, said.by.clone())));
+                rows.helped |= matches!(said.by, Who::Agent(_));
             }
+            Body::Ended(_) => rows.before = Some(item.at),
+            Body::Call(call) => rows.helped |= call.helper.is_some(),
             _ => {}
         }
     }
     rows
 }
 
-/// The turn is over. It says what was read for it since the person last spoke, and what its words name.
+impl Rows {
+    /// From when on what was done is for this answer. With the words of a helper a turn goes on with the question for which
+    /// that one worked, and one that begins by itself with what came since the turn before it.
+    fn since(&self, w: &Write, thing: ThingId, turn: &Turn) -> Result<Ms> {
+        let helps = |by: &Who| -> Result<bool> {
+            let Who::Agent(id) = by else { return Ok(false) };
+            // What helpers found comes in the name of the session itself.
+            Ok(*id == thing || w.thing(*id)?.is_some_and(|it| it.from == Some(thing)))
+        };
+        let since = match self.said.iter().find(|it| it.1 == turn.run) {
+            Some(it) if helps(&it.2)? => {
+                let mut asked = None;
+                for (at, _, by) in self.said.iter().rev() {
+                    if !helps(by)? {
+                        asked = Some(*at);
+                        break;
+                    }
+                }
+                asked
+            }
+            Some(_) => None,
+            None => self.before,
+        };
+        Ok(since.map_or(turn.at, |it| it.min(turn.at)))
+    }
+}
+
+/// The turn is over. It says what was read for its answer, what its words name, and whether the answer says where it comes from:
+/// what was looked up on the web does, work on code does not.
 pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, rows: &Rows, ended: &mut Ended) -> Result<()> {
     let mut all = kept(w, thing.id)?;
     let named = |mark: &Mark| mark.all().filter(|n| all.page(*n).is_some()).collect::<Vec<_>>();
@@ -153,16 +240,32 @@ pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, rows: &Rows, ended: &mut 
             all.clone()
         })?;
     }
-    // Its helpers read for the same question over more than one turn. What nobody named is only of this one.
-    let since = if cited.is_empty() { turn.at } else { thing.spoke.map_or(turn.at, |it| it.min(turn.at)) };
+    let since = rows.since(w, thing.id, turn)?;
+    let mut did = rows.did.clone();
+    if let Some((n, _)) = rows.first.filter(|it| it.1 >= since) {
+        did.since(w, thing.id, n, since)?;
+    }
+    let (mut next, mut known) = (if rows.helped { vec![thing.id] } else { vec![] }, HashSet::from([thing.id]));
+    while let Some(id) = next.pop() {
+        for helper in w.started_by(id)?.into_iter().filter(|it| it.touched >= since) {
+            if known.insert(helper.id) {
+                did.since(w, helper.id, u64::MAX, since)?;
+                next.push(helper.id);
+            }
+        }
+    }
     let mut read = all.since(since, &cited);
-    for (_, what) in rows.looked.iter().filter(|it| it.0 >= since) {
+    did.looked.sort_by_key(|it| it.0);
+    for (_, what) in did.looked.iter().filter(|it| it.0 >= since) {
         read.own.many += 1;
         if !what.is_empty() && read.own.what.len() < OWN && !read.own.what.contains(what) {
             read.own.what.push(what.clone());
         }
     }
     if !read.is_empty() {
+        // Where it was signed in as the person it did something for them, and nobody else could look there.
+        let looked = read.own.many > 0 || read.now().any(|it| it.no.is_none() && !it.signed);
+        read.stands = looked && ended.wrote.is_empty() && did.changed.is_none_or(|at| at < since);
         ended.read = Some(read.into());
     }
     Ok(())

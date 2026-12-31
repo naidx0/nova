@@ -431,20 +431,21 @@ async fn a_change_long_ago_in_the_turn_and_one_by_a_command_are_work_on_code() {
         assert!(std::process::Command::new("git").args(all).current_dir(&shop).status().unwrap().success())
     };
     git(&["init", "-q"]);
-    let mut talk = p.says("Is this known?").await;
+    let talk = p.says("Is this known?").await;
     p.step(&talk, Tool::Web, "https://docs.example/a", CallState::Done).await;
     p.step(&talk, Tool::Run, "cargo test", CallState::Done).await;
     assert!(stands(p.answers(&talk, "It is.").await.as_ref()), "nothing changed");
-    p.asks(&mut talk, "Mend it.").await;
+
+    let talk = p.says("Mend it.").await;
     p.step(&talk, Tool::Write, "a.rs", CallState::Done).await;
     for n in 0..520 {
-        p.step(&talk, Tool::Read, &format!("{n}.rs"), CallState::Done).await;
+        talk.p.words(&format!("w{n}"), "I look further.").await;
     }
     p.step(&talk, Tool::Web, "https://docs.example/a", CallState::Done).await;
     let read = p.answers(&talk, "Done.").await;
     assert!(read.is_some() && !stands(read.as_ref()), "{read:?}");
 
-    p.asks(&mut talk, "Make a list of the harbours.").await;
+    let talk = p.says("Make a list of the harbours.").await;
     p.reads(&talk, &site()[0], FERRY).await;
     p.step(&talk, Tool::Run, "harbours > list.txt", CallState::Running).await;
     std::fs::write(shop.join("list.txt"), "one\ntwo\n").unwrap();
