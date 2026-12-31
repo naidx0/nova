@@ -1,5 +1,5 @@
 //! What was read for the window and can be read again, pictures above all. What stands in the window is with the graphics, and
-//! this is a second copy for who goes to and fro. Ten minutes after somebody asked for one last it goes. Each kind has the
+//! this is a second copy for who goes to and fro. Four minutes after somebody asked for one last it goes. Each kind has the
 //! room that one tab needs, so that going there and back reads nothing again: older ones are read anew, which takes 20 ms.
 
 use std::borrow::Borrow;
@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 /// In seconds.
-pub const STAYS: f64 = 600.0;
+pub const STAYS: f64 = 240.0;
 
 /// At most `MANY`, and at most so many `BYTES` together.
 pub struct Lately<K, V, const MANY: usize, const BYTES: usize> {
@@ -100,7 +100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_was_read_goes_ten_minutes_after_somebody_asked_for_it() {
+    fn what_was_read_goes_four_minutes_after_somebody_asked_for_it() {
         let mut all = Lately::<&str, u8, 3, 100>::default();
         assert_eq!(all.put("a", 1, 40, 0.0), [""; 0]);
         assert_eq!(all.put("b", 2, 40, 1.0), [""; 0]);
@@ -114,10 +114,10 @@ mod tests {
         assert_eq!(all.put("d", 5, 0, 32.0), [""; 0]);
         assert_eq!(all.put("e", 6, 0, 33.0), ["a"], "there are too many");
         assert_eq!(all.put("large", 7, 1_000, 34.0), ["c", "d", "e"], "the last one stays, however large");
-        assert_eq!(all.rests(634.0, |_| false), [""; 0]);
-        assert_eq!(all.rests(634.1, |it| *it == 7), [""; 0], "it stands in the window");
-        assert_eq!(all.rests(1_234.1, |_| false), [""; 0], "it stood there until then");
-        assert_eq!(all.rests(1_234.2, |_| false), ["large"]);
-        assert_eq!((all.get("large", 1_235.0), all.contains_key("large"), all.len()), (None, false, 0));
+        assert_eq!(all.rests(274.0, |_| false), [""; 0]);
+        assert_eq!(all.rests(274.5, |it| *it == 7), [""; 0], "it stands in the window");
+        assert_eq!(all.rests(514.5, |_| false), [""; 0], "it stood there until then");
+        assert_eq!(all.rests(515.0, |_| false), ["large"]);
+        assert_eq!((all.get("large", 516.0), all.contains_key("large"), all.len()), (None, false, 0));
     }
 }
