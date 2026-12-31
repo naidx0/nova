@@ -395,4 +395,59 @@ mod tests {
         assert_eq!((numbers, there.last), ((1..=300).collect(), 300), "in the order in which they were read");
         assert!(there.pages.iter().all(|it| !it.print.is_empty()));
     }
+
+    /// Everybody waits for the one write that ends a turn. What sixteen helpers did in a thousand steps each is read before it.
+    #[test]
+    fn the_end_of_a_turn_holds_nobody_up_however_much_its_helpers_did() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+        let (boss, run) = (ThingId::new(), RunId::new());
+        let row = |id, from| {
+            let kind = nova_model::Kind::Thread { pick: None };
+            Thing { from, ..Thing::new(id, nova_model::WorkspaceId::new(), kind, "One".into(), 1) }
+        };
+        store.write(Keep::Soon, |w| w.put_thing(row(boss, None))).unwrap();
+        for _ in 0..400 {
+            store.write(Keep::Soon, |w| w.put_thing(row(ThingId::new(), None))).unwrap();
+        }
+        store
+            .write(Keep::Soon, |w| {
+                for n in 0..16 {
+                    let id = ThingId::new();
+                    w.put_thing(row(id, Some(boss)))?;
+                    for step in 0..1_000 {
+                        let (tool, target) = match (n, step) {
+                            (3, 5) => (Tool::Web, "https://sea.example/a".to_owned()),
+                            _ => (Tool::Read, format!("src/{step}.rs")),
+                        };
+                        let out = "One line of what it read there. ".repeat(40);
+                        let call = Call { tool, target, out, state: CallState::Done, ..Call::default() };
+                        w.add(id, nova_model::ItemId::new(), Some(run), Body::Call(call))?;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        let mut took = vec![];
+        for _ in 0..5 {
+            let began = std::time::Instant::now();
+            let read = store
+                .write(Keep::Soon, |w| {
+                    let turn = Turn { run, agent: "a".into(), at: 1 };
+                    let mut rows = rows(&w.newest(boss, 0, BACK)?, run);
+                    rows.helped = true;
+                    let mut ended = Ended::default();
+                    let boss = w.thing(boss)?.unwrap();
+                    ends(w, &boss, &turn, &rows, &mut ended)?;
+                    Ok(ended.read)
+                })
+                .unwrap()
+                .0;
+            took.push(began.elapsed());
+            assert_eq!(read.unwrap().own.many, 1);
+        }
+        let least = took.iter().min().unwrap();
+        println!("held for {took:?}");
+        assert!(least.as_millis() < 40, "everybody waited {least:?}");
+    }
 }
