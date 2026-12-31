@@ -347,11 +347,11 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **Decided**, 31 December 2026. 0.0.11 on both computers
 
-> The desktop icon is what I was talking about for that logo, making it a little bit refined. […] I like Rise. I still like Today. The Today one can get a little bit bigger though. […] You can see how small inside that little square it is. It's too small. / Keep those two […] I wouldn't work with the word Nova itself, more about what the app really does and the shape the app takes.
+> The desktop icon is what I was talking about for that logo, making it a little bit refined. […] I like Rise. I still like Today. The Today one can get a little bit bigger though. […] I wouldn't work with the word Nova itself, more about what the app really does and the shape the app takes. / 80%, a little better. […] maybe 70% is a good part because it looks a little bit too big. It's almost bordering every corner. […] This little shiny metallic gradient I see on it is a little bit iffy. […] I'd say just save it at 70% as the main one for now and keep drafting me these copies
 
-**So:** Today's sign stays and is larger. Rise is the one beside it. New ideas come from what the program does, not from its name.
+**So:** Today's star at 70 % of its tile is the main icon for now, plain white, without the metal shine that macOS lays over a flat shape. Rise is the cleanest of the others. The next drafts: Rise clean, Rise with Nova's own face or the orbit coming up, the cells with Nova's face. They have to be good at the size of a normal screen.
 
-**Where it stands:** The larger one is built for 0.0.12. Rise and three from what Nova does (Panes, Relay, Cells) were shown on 31 December, the choice is open.
+**Where it stands:** The star at 70 % is built for 0.0.12. The drafts are not urgent.
 
 ![Nova's own icon: that of the desktop, a little refined](pictures/106-icon.png)
 
