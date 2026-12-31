@@ -575,6 +575,40 @@ fn a_session_says_where_it_is_whichever_is_in_front() {
     assert_eq!(says(&w, one), ["PC", "main", "16%"]);
 }
 
+/// Told by a person, 31 December, at their second computer: "not the right plan". What was known of its own account was over
+/// since the morning, and what is used of the account of the other computer stood there instead.
+#[test]
+fn the_foot_never_has_the_plan_of_another_computer_as_if_it_was_that_of_the_session_in_front() {
+    let mut all = vec![Engine::new("Mac", 7), Engine::new("Desktop", 8)];
+    all.iter_mut().zip(1..).for_each(|(it, n)| it.me.id = HostId(uuid::Uuid::from_u128(n)));
+    // Somebody is signed in to this one there, and to no other one.
+    all[1].agents = vec![AgentInfo { name: "claude".into(), ..info(true) }];
+    let mut w = World { app: App::new(2, 1), all, rng: Rng(1) };
+    w.rest();
+    let (shop, site) = (w.all[0].space("Shop"), w.all[1].space("Site"));
+    let (one, other) = (w.all[0].thread(shop, "Pay twice"), w.all[1].thread(site, "New page"));
+    w.rest();
+    let (now, day) = (w.app.desk.now(), 86_400_000);
+    let week = |agent: &str, percent, until| used(agent, now, &[(10_080, percent, until)]);
+    let foot = |w: &World| {
+        let all = w.app.desk.numbers(None).into_iter().filter(|it| it.fact == Fact::Plans);
+        all.map(|it| (it.agent, it.parts[0].1.clone())).collect::<Vec<_>>()
+    };
+    let says = |agent: &str, percent: &str| (agent.to_owned(), percent.to_owned());
+    let codex = says("codex", "48%");
+    let mac = vec![week("claude", 33, now + 6 * day), week("codex", 48, now + 2 * day)];
+    w.app.desk.hear(&road(0), Down::Plans(mac));
+    w.app.desk.go(View::Thing(other));
+    // Whose account that is there nobody said. Of the other maker there is only this one.
+    assert_eq!(foot(&w), [codex.clone()]);
+    w.app.desk.hear(&road(1), Down::Plans(vec![used("claude", now - day, &[(10_080, 92, now - 1)])]));
+    assert_eq!(foot(&w), [codex.clone()], "nobody knows what is used of it now");
+    w.app.desk.hear(&road(1), Down::Plans(vec![week("claude", 17, now + 7 * day)]));
+    assert_eq!(foot(&w), [says("claude", "17%"), codex.clone()]);
+    w.app.desk.go(View::Thing(one));
+    assert_eq!(foot(&w), [says("claude", "33%"), codex]);
+}
+
 /// Limits were thirty hours old until somebody pressed Refresh.
 #[test]
 fn whoever_looks_at_limits_that_are_older_than_five_minutes_has_them_asked_once() {

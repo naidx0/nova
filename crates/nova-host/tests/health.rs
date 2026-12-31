@@ -499,6 +499,38 @@ async fn whose_plan_another_program_spends_is_said_and_who_that_is_goes_nowhere(
     assert!(said.iter().all(|it| it.who.is_none()));
 }
 
+/// Told by a person, 31 December: they had signed in with another account in the program itself, and what was used of the one
+/// before stood there as if it was of the new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_used_of_another_account_is_not_said_of_the_one_that_is_signed_in_now() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::{Span, Used, Who};
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    let who = |mail| Some(Who { mail, org: Some(1), plan: None });
+    let week = Span { minutes: Some(10_080), model: String::new(), percent: 92, until: None };
+    let is = |w: &Window| w.used.iter().any(|it| it.agent == "a" && it.spans[0].percent == 92);
+    *a.who.lock().unwrap() = who(71);
+    *a.plan.lock().unwrap() = Some(Used { spans: vec![week], ..Used::default() });
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let mut turn = async |w: &mut Window| {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go").await;
+        programs.next().await.answer("Done").await;
+        w.ended(thing, 1).await;
+    };
+    turn(&mut w).await;
+    w.until("its plan", is).await;
+    // From now on it says nothing of it any more, as one does whose maker does not answer.
+    *a.plan.lock().unwrap() = None;
+    turn(&mut w).await;
+    assert!(is(&w), "the same account, so it is still true");
+    *a.who.lock().unwrap() = who(72);
+    turn(&mut w).await;
+    w.until("nothing of the one before", |w| !is(w)).await;
+}
+
 /// OMP prints them beside its limits. The answer that nobody can read is that of a program that was ended in the middle, and
 /// in the last one it stands in what it complains of.
 #[cfg(unix)]
