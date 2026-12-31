@@ -681,6 +681,13 @@ mod tests {
         holds(Stays::Runs, |w, _| w.programs = None);
     }
 
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "the next one starts it"]
+    fn waits_for_a_line() {
+        _ = std::io::stdin().read_line(&mut String::new());
+    }
+
     /// The real look, at real programs.
     #[cfg(unix)]
     #[test]
@@ -708,9 +715,14 @@ mod tests {
         let [idle, at_work, unknown] = std::array::from_fn(|_| ThingId::new());
         let of = |thing, id| Shell { thing, program: (id, runs::born(id).unwrap_or(0)), plain: true };
         let session = ThingId::new();
-        let mut marked = Command::new("sleep");
-        marked.arg("30").env(runs::SESSION, session.to_string()).process_group(0);
-        let _marked = Ends(marked.spawn().unwrap());
+        // One that somebody built, as an agent or a server is: of the programs of a Mac itself, `sleep` among them, the system
+        // does not say what is around them.
+        let mut marked = Command::new(std::env::current_exe().unwrap());
+        marked
+            .args(["--ignored", "--exact", "stays::tests::waits_for_a_line"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null());
+        let _marked = Ends(marked.env(runs::SESSION, session.to_string()).process_group(0).spawn().unwrap());
         let shells = [
             of(idle, rests.0.id()),
             of(at_work, runs.0.id()),
