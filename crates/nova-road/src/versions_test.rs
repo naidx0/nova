@@ -53,12 +53,13 @@ async fn only_a_paired_host_can_wake_a_waiting_window() {
     let book = MemoryLookup::new();
     let (host, window) = tokio::join!(device(&book), device(&book));
     let (_host, _window) = (host.door(), window.door());
-    let mut awake = window.awake.subscribe();
+    let mut awake = window.access.anew.subscribe();
     host.tells(window.id(), crate::wire::AWAKE).await.expect("unpaired knock");
-    assert!(matches!(awake.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
+    assert!(awake.is_empty());
     let offer = host.invite().await.expect("offer");
     let _road = window.pair(offer.link(), offer.digits()).await.expect("pair");
     assert_eq!(host.access.own_windows().expect("paired"), [window.id()]);
+    assert!(awake.is_empty(), "to pair says nothing of being there anew");
     host.tells(window.id(), crate::wire::AWAKE).await.expect("paired knock");
     assert_eq!(awake.try_recv().expect("ready"), host.id());
     tokio::join!(host.close(), window.close());
