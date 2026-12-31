@@ -8914,6 +8914,36 @@ fn whatever_opens_over_the_box_folds_at_its_head() {
     folds_at_its_head(&mut s, "a list");
 }
 
+/// One thing gets the room of the line over the box, and that is what runs now (#747). What does not fit beside it whole goes in
+/// one order: the numbers, the words of the plan, the keys beside who waits. How far the plan is stays.
+#[test]
+fn what_runs_now_has_the_room_of_the_line_over_the_box() {
+    let plan = "Read how the photos of the shop are loaded, Mend the form of the checkout, Run the tests";
+    let mut s = talk(&format!(
+        "plan {plan}\nsay I look at how the photos load.\nedit src/photos.ts one\\ntwo\nran npm test => 12 passed\nrun npm run measure:checkout -- --phone\nhold"
+    ));
+    s.until("it measures", |s| s.says(".talk-says").contains("measure"));
+    let mut last = 0;
+    for wide in [1440.0, 1100.0, 900.0, 800.0, 700.0, 640.0, 560.0] {
+        s.window.ui.set_viewport(wide, 800.0, 1.0);
+        s.run(400.0);
+        let sees = |s: &Screen, what: &str| s.all(what).iter().any(|it| s.rect(*it)[2] > 0.0);
+        let (numbers, words) = (sees(&s, ".talk-came > span"), sees(&s, ".step-now .fades"));
+        let says = s.one(".talk-says");
+        let cut = s.window.ui.max_scroll(says).x > 0.5;
+        assert!(sees(&s, ".step-now .digits"), "at {wide} nobody sees how far the plan is");
+        assert!(
+            !cut || !numbers && !words,
+            "at {wide} the words of what runs are cut beside others: {numbers} {words}"
+        );
+        assert!(words || !numbers, "at {wide} the numbers stand there still and the words of the plan went");
+        let gone = usize::from(!numbers) + usize::from(!words);
+        assert!(gone >= last, "at {wide}, with less room, more stands there");
+        last = gone;
+    }
+    assert!(last > 0, "there was room for all of it at every size, so this says nothing");
+}
+
 /// "See all" opens the page with all of them beside the talk. The card that has the same ones over the box goes (#747).
 #[test]
 fn to_see_all_who_help_takes_their_card_along() {
