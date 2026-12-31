@@ -164,11 +164,18 @@ async fn a_program_that_waits_holds_little_of_its_long_turn() {
 /// system counts.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_work_took_goes_back_when_it_is_over() {
+    // The glibc of the tests keeps a heap for each thread, and each keeps the gaps in it: that was up to 6 MB, by chance. The
+    // musl that Nova is built with has one for all, so here it is one as well.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: it only sets a number.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 1);
+    }
     let mut it = straight::with("claude", nova_host::Limits::default()).await;
     it.w.say(it.thing, "hello").await;
     it.w.ended(it.thing, 1).await;
     tokio::time::sleep(Duration::from_secs(8)).await;
-    let (first, before) = (counted(), pages());
+    let (first, before, own) = (counted(), pages(), HELD.current_usage());
     it.w.items.clear();
     for _ in 0..6 {
         it.w.say(it.thing, "steps 300").await;
@@ -184,7 +191,10 @@ async fn what_work_took_goes_back_when_it_is_over() {
             break now;
         }
     };
+    let more = HELD.current_usage().saturating_sub(own);
     println!("the system: {first}, at most {most}, at rest {}; SQLite: {before}, {read}, {}", rest.0, rest.1);
+    println!("of its own: {own}, and {more} more at rest");
+    assert!(more < 500_000, "it holds {more} bytes more of its own, after {own}");
     assert!(rest.1 < before + 300_000, "SQLite still holds {} bytes, after {before} and {read}", rest.1);
     assert!(rest.0 < first + 5_000_000, "the system still counts {} bytes, after {first} and {most}", rest.0);
 }
