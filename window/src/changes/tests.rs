@@ -421,6 +421,56 @@ fn what_came_with_another_branch_is_one_line_and_no_work_of_the_agent() {
     s.in_all_looks("came-with-another-branch");
 }
 
+/// The agent worked in a branch of its own and came back: that work is shown with the name of its branch, nothing can be
+/// pressed on it here, and one press commits the rest alone.
+#[test]
+fn what_is_in_another_branch_says_so_and_only_the_rest_is_committed() {
+    let mut s = Screen::new();
+    let work = shop(s.folder());
+    let thing = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| {
+        let project = d.make_project(0, "Shop", Some(work.to_string_lossy().into_owned()));
+        d.choose_project(thing, project);
+    });
+    s.run(48.0);
+    s.say("say I make a branch for it.\nhold\nedit src/pay.ts cart.count() => cart.count() ?? 0\nsay Done there.");
+    s.until("it waits", |s| {
+        s.all(".row-answer").iter().any(|it| s.window.ui.text_content(*it).contains("I make a branch for it."))
+    });
+    let home = git(&work, &["branch", "--show-current"]);
+    git(&work, &["checkout", "-q", "-b", "feature"]);
+    fs::write(work.join("src/fresh.ts"), "export const fresh = 1\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "Fresh"]);
+    git(&work, &["checkout", "-q", home.trim()]);
+    fs::write(s.folder().join("go"), "").unwrap();
+    s.until("the end of the job", |s| !s.all(".changed").is_empty() && !s.window.nova.desk.running().contains(&thing));
+    s.run(400.0);
+    s.press(".changed");
+    s.until("the change", |s| quiet(s, thing) && s.all(".ch-head").len() == 2 && s.all(".ch-row").len() > 1);
+    assert_eq!((s.all(".ch-away").len(), &*s.says(".ch-away")), (1, "In feature"));
+    assert!(
+        s.says(".changes").contains("This is in the branch feature and not in this folder."),
+        "{}",
+        s.says(".changes")
+    );
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(48.0);
+    let (here, there) = (line(&s, "cart.count() ?? 0"), line(&s, "export const fresh"));
+    s.over(here);
+    s.run(48.0);
+    assert_eq!(s.all(".ch-undo-at .ch-undo").len(), 1);
+    s.over(there);
+    s.run(48.0);
+    assert!(s.all(".ch-undo-at .ch-undo").is_empty(), "nothing can be taken back here");
+    s.in_all_looks("in-another-branch");
+    presses(&mut s, "commit", thing);
+    s.until("the commit", |s| quiet(s, thing) && git(&work, &["log", "--format=%s"]).lines().count() == 2);
+    assert_eq!(git(&work, &["show", "--name-only", "--format=", "HEAD"]), "src/pay.ts\n");
+    s.run(400.0);
+    s.in_all_looks("in-another-branch-committed");
+}
+
 /// An agent that still writes: what nobody has seen is not committed, and one press later it is.
 #[test]
 fn what_was_written_since_i_looked_is_not_committed_unseen() {
