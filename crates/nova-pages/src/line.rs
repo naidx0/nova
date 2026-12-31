@@ -316,7 +316,7 @@ impl Shared {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Nothing panics while it holds one of these, and if it did the plain values in there would still be whole.
     mutex.lock().unwrap_or_else(|broken| broken.into_inner())
 }

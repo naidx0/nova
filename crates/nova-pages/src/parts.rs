@@ -1,20 +1,46 @@
-//! The names under which files come down until they are whole.
+//! The names under which files come down until they are whole, so that what an ended program left is deleted at a later start.
+//! Each program that runs has a list of its own and holds it locked: one that nobody holds is of a program that is gone. No
+//! folder is looked through.
 
+use std::fs::{self, File};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 use uuid::Uuid;
 
-pub struct Parts;
+use crate::line::lock;
+
+/// Not locked yet. Under any other name nobody but its writer or one who clears has it.
+const NEW: &str = "new";
+
+/// A page can go to another window with its download, so all windows of this program have the same one.
+static OURS: Mutex<Vec<Weak<Parts>>> = Mutex::new(vec![]);
+
+pub struct Parts {
+    folder: PathBuf,
+    /// Made with the first file that comes.
+    list: Mutex<Option<File>>,
+}
 
 impl Parts {
-    /// The one of this program for this folder.
+    /// The one of this program for this folder. The first deletes what programs before it left, beside the work: a folder can
+    /// lie on a slow disk.
     pub fn of(data: &Path) -> Arc<Self> {
-        Arc::new(Self::new(data))
+        let mut all = lock(&OURS);
+        all.retain(|it| it.strong_count() > 0);
+        if let Some(it) = all.iter().filter_map(Weak::upgrade).find(|it| it.folder == data.join("parts")) {
+            return it;
+        }
+        let it = Arc::new(Self::new(data));
+        all.push(Arc::downgrade(&it));
+        let its = it.folder.clone();
+        std::thread::spawn(move || clears(&its));
+        it
     }
 
-    fn new(_: &Path) -> Self {
-        Self
+    fn new(data: &Path) -> Self {
+        Self { folder: data.join("parts"), list: Mutex::default() }
     }
 
     /// A name for the parts of this file, beside it.
@@ -23,23 +49,79 @@ impl Parts {
         if let Some(kind) = kind {
             part.set_extension(kind);
         }
+        self.writes('-', &part);
         part
     }
 
     /// The whole file has only this name, so it is no part any more.
-    pub fn keeps(&self, _: &Path) {}
+    pub fn keeps(&self, part: &Path) {
+        if self.writes('+', part) {
+            return;
+        }
+        // Rather all of them stay for ever than that a whole one goes.
+        if let Some(mut list) = lock(&self.list).as_ref() {
+            _ = list.set_len(0).and_then(|()| list.rewind());
+        }
+    }
 
-    #[cfg(test)]
-    fn writes(&self, _: char, _: &Path) -> bool {
-        false
+    /// False when it could not be written down. What has no words is never in the list.
+    fn writes(&self, how: char, part: &Path) -> bool {
+        let Ok(part) = serde_json::to_string(part) else { return true };
+        let mut list = lock(&self.list);
+        if list.is_none() {
+            *list = self.begins().ok();
+        }
+        // What was whole and goes at a later start would be lost, also when the power went.
+        let safe = |list: &mut File| if how == '+' { list.sync_data() } else { Ok(()) };
+        list.as_mut()
+            .is_some_and(|list| list.write_all(format!("{how}{part}\n").as_bytes()).and_then(|()| safe(list)).is_ok())
+    }
+
+    fn begins(&self) -> std::io::Result<File> {
+        fs::create_dir_all(&self.folder)?;
+        let name = self.folder.join(Uuid::now_v7().to_string());
+        let new = name.with_extension(NEW);
+        let list = File::options().read(true).write(true).create_new(true).open(&new)?;
+        list.try_lock()?;
+        fs::rename(new, name)?;
+        Ok(list)
     }
 }
 
-#[cfg(test)]
-fn clears(_: &Path) {}
+fn clears(folder: &Path) {
+    for name in fs::read_dir(folder).into_iter().flatten().flatten().map(|it| it.path()) {
+        if name.extension().is_some_and(|it| it == NEW) {
+            continue;
+        }
+        let Ok(mut list) = File::options().read(true).write(true).open(&name) else { continue };
+        let mut lines = String::new();
+        if list.try_lock().is_err() || list.read_to_string(&mut lines).is_err() {
+            continue;
+        }
+        let of =
+            |how: char| lines.lines().filter_map(move |it| serde_json::from_str::<PathBuf>(it.strip_prefix(how)?).ok());
+        let kept: Vec<_> = of('+').collect();
+        // On a disk that is away it waits for a later start.
+        let all = of('-').filter(|it| !kept.contains(it) && ours(it)).fold(true, |all, it| gone(&it) && all);
+        if all {
+            _ = fs::remove_file(name);
+        }
+    }
+}
 
+fn ours(part: &Path) -> bool {
+    let name = part.file_name().unwrap_or_default().to_string_lossy();
+    let id = name.strip_prefix(".nova-").and_then(|it| it.split('.').next());
+    part.is_absolute() && id.is_some_and(|it| Uuid::parse_str(it).is_ok())
+}
+
+fn gone(part: &Path) -> bool {
+    fs::remove_file(part).is_ok() || is_gone(part)
+}
+
+/// That it is not there says something only while its folder is.
 pub fn is_gone(part: &Path) -> bool {
-    matches!(part.try_exists(), Ok(false))
+    matches!(part.try_exists(), Ok(false)) && part.parent().is_some_and(Path::is_dir)
 }
 
 #[cfg(test)]
