@@ -1,10 +1,17 @@
 //! What stands in the window already, taken to the list: a tab, a session and a terminal. A row takes, and a head sorts.
 
-use nova_desk::{Desk, View};
-use nova_model::ThingId;
-use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
+use std::rc::Rc;
 
+use nova_desk::View;
+use nova_model::ThingId;
+use stencil_math::Vec2;
+use stencil_ui::{Document, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ui};
+
+use super::Taken;
 use crate::control::came::tests::pulled::Film;
+use crate::gives::{Below, Over, To};
+use crate::nova::Nova;
+use crate::start::Icon;
 use crate::terminal::tests::shell;
 use crate::tests::Screen;
 
@@ -270,7 +277,10 @@ fn the_row_shows_what_lies_unsent_in_the_box() {
     assert_eq!(unsent(&s, all[1]).as_deref(), Some("Words are not sent yet"));
     s.window.nova.act(|d| d.go(View::Thing(all[1])));
     s.run(200.0);
+    s.window.nova.focus_box();
+    s.run(48.0);
     s.key(Key::Enter, Modifiers::default());
+    s.run(48.0);
     s.window.nova.act(|d| d.go(View::Thing(all[0])));
     s.run(200.0);
     assert_eq!(unsent(&s, all[1]), None, "it went");
@@ -291,6 +301,69 @@ fn rows_of_every_height_show_what_is_unsent() {
     }
 }
 
+/// What somebody else could build with it: a card that goes into another one's place, and says so.
+struct Panel(&'static str);
+
+/// Which one went where.
+#[derive(Default)]
+struct Went(Vec<(&'static str, String)>);
+
+impl Taken for Panel {
+    fn sign(&self, doc: &mut Document, at: NodeId, _: &Nova) -> NodeId {
+        ui!(retain doc, at => <i:{Icon::Works}/>)
+    }
+
+    fn name(&self) -> String {
+        self.0.into()
+    }
+
+    fn over(&self, nova: &Nova, at: &Below, was: Option<&Over>) -> Option<Over> {
+        let Below::Place(id, (x, _), r) = at else { return None };
+        let says = if *x < 0.5 { "Before it" } else { "Behind it" };
+        Some(Over::new(nova, To::Place(id.clone()), says, *r, was))
+    }
+
+    fn lands(self: Rc<Self>, nova: &mut Nova, to: To, _: Vec2) -> bool {
+        let To::Place(id) = to else { return false };
+        nova.my::<Went>().0.push((self.0, id));
+        nova.tell_back("Moved", |n| _ = n.my::<Went>().0.pop());
+        true
+    }
+}
+
+/// It says what it is and which places it knows, and gets the hand, the light, Escape and "Bring back" with that.
+#[test]
+fn whatever_says_what_it_is_gets_the_hand_the_light_and_its_way_back() {
+    let (mut s, _) = sessions(&["Till"]);
+    let body = s.window.ui.body();
+    for (id, x) in [("plums", 400), ("pears", 700)] {
+        let it = s.window.ui.create(stencil_ui::Tag::Div);
+        s.window
+            .ui
+            .set_style(it, format!("position: fixed; z-index: 9; left: {x}px; top: 300px; width: 200px; height: 80px"));
+        s.window.ui.set_attr(it, "id", id);
+        s.window.ui.add_class(it, "takes");
+        s.window.ui.append(body, it);
+        s.window.ui.on(it, stencil_ui::EventKind::PointerDown, |doc, ev| {
+            crate::moving::taken(doc, ev, |_| Some(Rc::new(Panel("Plums"))));
+        });
+    }
+    s.run(48.0);
+    let (from, to) = ((450.0, 340.0), (720.0, 340.0));
+    s.carries(from, to);
+    assert_eq!((s.says(".carried .fades:not(.gives-to)"), s.says(".gives-to")), ("Plums".into(), "Before it".into()));
+    let light = s.one(".lands");
+    assert_eq!(s.rect(light), [700.0, 300.0, 200.0, 80.0]);
+    s.key(Key::Escape, Modifiers::default());
+    lets_go(&mut s, to);
+    assert!(s.window.nova.see::<Went>().0.is_empty() && s.all(".lands").is_empty());
+    s.pulls(from, to);
+    assert_eq!(s.window.nova.see::<Went>().0, [("Plums", "pears".to_string())]);
+    assert_eq!(way(&s), Some("Bring back"));
+    s.press("#note-undo");
+    assert!(s.window.nova.see::<Went>().0.is_empty());
+}
+
 /// `NOVA_PICTURES=<folder>`, Ultra black, 60 pictures for each second: a tab onto a session. At 480 the list comes at the
 /// left edge first.
 #[test]
@@ -303,6 +376,35 @@ fn film_of_a_tab_onto_a_session() {
 #[ignore = "pictures to look at"]
 fn film_of_a_tab_onto_a_session_at_480() {
     film((480.0, 900.0));
+}
+
+/// And beside the talk that was in front: two panes.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_tab_onto_a_side() {
+    beside((1440.0, 900.0));
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_tab_onto_a_side_at_480() {
+    beside((480.0, 900.0));
+}
+
+fn beside(size: (f32, f32)) {
+    let Some(mut film) = Film::new(&format!("27-drag-beside-{}-", size.0), size, 2) else { return };
+    let (mut s, all) = sessions(&["Receipt one cent off", "Berth in May", "Till on one page"]);
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    film.begins(&mut s, "A tab beside another one");
+    let held = if size.0 < 640.0 { all[2] } else { all[1] };
+    let (tab, pane) = (tab_of(&s, held), s.one(".pane.on"));
+    let [x, y, w, h] = s.rect(pane);
+    film.takes(&mut s, tab);
+    film.moves(&mut s, (x + w * 0.88, y + h * 0.45), 90);
+    film.runs(&mut s, 44);
+    film.lets_go(&mut s, 120);
+    let panes = s.window.nova.desk.tab().unwrap().panes().len();
+    assert_eq!(panes, 2, "two in one tab");
 }
 
 fn film(size: (f32, f32)) {

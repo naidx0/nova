@@ -18,7 +18,7 @@ mod floats_tests;
 pub mod folders;
 #[cfg(test)]
 mod folds_tests;
-mod given;
+pub mod given;
 #[cfg(test)]
 mod given_tests;
 mod goal;

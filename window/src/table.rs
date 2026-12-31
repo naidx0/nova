@@ -2,6 +2,36 @@
 //! holds for all of it: a row takes, and a head sorts. What is not in it goes back to where it was. Nothing in it sends, opens
 //! or runs what came from outside.
 
+use std::rc::Rc;
+
+use nova_desk::notice::About;
+use stencil_math::Vec2;
+use stencil_ui::{Document, NodeId};
+
+use crate::gives::{Below, Over, To};
+use crate::nova::Nova;
+
+/// Whatever is given by hand. To build the next one: say what it is (`sign`, `name`), where it may go and what one reads there
+/// (`over`), and put it there (`lands`, with `Nova::tell_back` for its way back), then hand it to `moving::taken` where it is
+/// pressed: the hand, the light, Escape, the list at the edge and the way home come with that. A place of one's own is any
+/// element with the class `takes` and an id: it comes as `Below::Place`.
+pub trait Taken {
+    fn sign(&self, doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId;
+    fn name(&self) -> String;
+    /// More than one lie in the hand as a pile.
+    fn many(&self) -> usize {
+        1
+    }
+    /// What would happen over this. Nothing: nobody takes it there. `was`: what it was over until now.
+    fn over(&self, nova: &Nova, at: &Below, was: Option<&Over>) -> Option<Over>;
+    /// It was let go there, with its plate here. False when nobody takes it any more: it goes home.
+    fn lands(self: Rc<Self>, nova: &mut Nova, to: To, plate: Vec2) -> bool;
+    /// This line of the Inbox is it, or in it.
+    fn is(&self, _: About) -> bool {
+        false
+    }
+}
+
 /// What is in the hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {

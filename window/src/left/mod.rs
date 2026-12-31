@@ -29,6 +29,7 @@ pub mod edge;
 mod sides_tests;
 #[cfg(test)]
 mod tests;
+mod unsent;
 use change::Named;
 use edge::Edge;
 
@@ -156,8 +157,12 @@ fn go(nova: &mut Nova, id: ThingId) {
 impl Area for Left {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let turned = std::mem::replace(&mut self.slim, slim(nova)) != slim(nova);
-        let about =
-            |show: &Show| matches!(show, Show::List | Show::Tabs | Show::Thing(_) | Show::Computers | Show::Control);
+        let about = |show: &Show| match show {
+            Show::List | Show::Tabs | Show::Thing(_) | Show::Computers | Show::Control => true,
+            // Something was laid into the box of one that is not before the eyes.
+            Show::Box(id) => !unsent::is_seen(nova, *id),
+            _ => false,
+        };
         let own = news.own::<Mine>() || news.own::<pages::Web>() || news.own::<edge::Edges>() || turned;
         let changed = news.any(about) || own;
         // The card is about somebody by itself.
@@ -679,7 +684,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let alone = wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
     let before = marks::listed(&[entry.name, calls.unwrap_or(state), waits.map_or("", |it| it.short), does]);
-    let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with]);
+    let lies = unsent::of(nova, id).filter(|_| !tile);
+    let behind =
+        marks::listed(&[&helpers, entry.project, entry.on, stays, &with, lies.as_ref().map_or("", |it| &it.says)]);
     // Among the settled when it was put away, or their order would look like none.
     let away_since = nova.desk.thing(id).filter(|_| settled).map(|it| it.put_away());
     let rests = away_since.unwrap_or(entry.touched);
@@ -763,6 +770,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     else {
                         <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name grows fades" class:from-right={marks::from_right(entry.name)} class:parted={!ends.is_empty()}>if ends.is_empty() { {entry.name} } else { <span ref={&mut part} class="name-begins">{begins}</span><span class="name-ends">{ends}</span> }</span>
                         if !with.is_empty() { <i:{Icon::Users} class="shared-with"/> }
+                        if let Some(it) = lies.as_ref().filter(|_| lines == Lines::One) { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                         if lines != Lines::Three { {|doc: &mut Document, at| end(doc, at)} }
                     }
                 </span>
@@ -774,12 +782,14 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                             if counts { <span class="how-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &helpers)}</span> }
                         </span> }
                         <span class="far" class:alone={alone}><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
+                        if let Some(it) = &lies { if alone { <span class="grows"></span> } {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                     </span>
                 }
                 if lines == Lines::Three {
                     <span class="works-in at-foot">
                         <span class="far alone"><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
                         <span class="grows"></span>
+                        if let Some(it) = &lies { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                         {|doc: &mut Document, at| end(doc, at)}
                     </span>
                 }

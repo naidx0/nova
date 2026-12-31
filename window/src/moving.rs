@@ -22,6 +22,7 @@ use crate::nova::Nova;
 use crate::over::{hand as under, larges};
 use crate::press::{drawn_in, hand, soon};
 use crate::start::Icon;
+use crate::table::Taken;
 use crate::top::{self, GAP, HAND, LINE, Slots};
 
 pub const SHEET: Sheet = sheet!("moving.css");
@@ -47,8 +48,8 @@ const FAR_RIGHT: f32 = 100_000.0;
 /// x, y, how wide, how high, on the screen.
 pub type Box4 = [f32; 4];
 
-/// What a line is about, asked only when it is really pulled.
-type Gets = Rc<dyn Fn(&Nova) -> Vec<About>>;
+/// What it is, asked only when it is really pulled.
+type Gets = Rc<dyn Fn(&Nova) -> Option<Rc<dyn Taken>>>;
 
 #[derive(Clone)]
 enum Holds {
@@ -147,7 +148,7 @@ struct Mine(Option<Held>);
 
 /// What is given, while it is in the hand.
 struct Offers {
-    given: Rc<Given>,
+    given: Rc<dyn Taken>,
     /// Where its plate is: beside the hand, and always in the window.
     plate: Vec2,
     over: Option<gives::Over>,
@@ -197,7 +198,12 @@ pub fn grip(doc: &mut Document, ev: &Event, hold: Hold, name: &str) {
 
 /// The same on something that is only given: it stays where it is, whatever happens.
 pub fn gives(doc: &mut Document, ev: &Event, of: impl Fn(&Nova) -> Vec<About> + 'static) {
-    takes(doc, ev, Holds::Gives(Rc::new(of)), "");
+    taken(doc, ev, move |nova| Some(Rc::new(Given::new(nova, of(nova))?)));
+}
+
+/// And whatever else is given: `table::Taken` says how.
+pub fn taken(doc: &mut Document, ev: &Event, what: impl Fn(&Nova) -> Option<Rc<dyn Taken>> + 'static) {
+    takes(doc, ev, Holds::Gives(Rc::new(what)), "");
 }
 
 /// Whether anything is.
@@ -207,7 +213,7 @@ pub fn is_held(nova: &Nova) -> bool {
 
 /// Whether this is in the hand.
 pub fn has_in_hand(nova: &Nova, of: About) -> bool {
-    nova.see::<Offered>().0.as_ref().is_some_and(|it| it.given.of.contains(&of))
+    nova.see::<Offered>().0.as_ref().is_some_and(|it| it.given.is(of))
 }
 
 fn takes(doc: &mut Document, ev: &Event, hold: Holds, name: &str) {
@@ -244,7 +250,7 @@ pub fn listen(doc: &mut Document) {
             soon(doc, move |n| match hold {
                 Holds::Place(hold) => begin(n, hold, name),
                 Holds::Gives(of) => {
-                    let given = Given::new(n, of(n)).map(Rc::new);
+                    let given = of(n);
                     // Nothing changes its place under the hand.
                     n.act(|d| d.hold(true));
                     n.my::<Offered>().0 =
@@ -286,7 +292,7 @@ fn ends(doc: &mut Document, lands: bool) {
                 left::hides(n);
             }
             let to = it.over.take().filter(|_| lands).map(|it| it.to);
-            if to.is_none_or(|to| !gives::lets_go(n, &it.given, to, it.plate)) {
+            if to.is_none_or(|to| !Rc::clone(&it.given).lands(n, to, it.plate)) {
                 goes_back(n, it, line);
             }
         });
@@ -422,11 +428,7 @@ fn over(doc: &mut Document, drawn: bool) {
         let below = gives::under(doc, at);
         let plate = plate(doc, at);
         return soon(doc, move |n| {
-            let over = n
-                .see::<Offered>()
-                .0
-                .as_ref()
-                .and_then(|it| gives::over(n, &it.given, below.as_ref()?, it.over.as_ref()));
+            let over = n.see::<Offered>().0.as_ref().and_then(|it| it.given.over(n, below.as_ref()?, it.over.as_ref()));
             let Some(it) = n.my::<Offered>().0.as_mut() else { return };
             let says = |over: &Option<gives::Over>| over.as_ref().map(|it| it.says.clone());
             let wider = says(&it.over) != says(&over);
@@ -878,9 +880,9 @@ impl Area for Moving {
                 if let Some(it) = into { <div class={it.like} style={place(it.light)}>{&it.says}</div> }
                 if let Some(it) = over.or(onto).filter(|it| it.to != gives::To::No) { <div class={it.like} style={place(it.light)}></div> }
                 if let Some(it) = offers {
-                    <div id="in-hand" class="carried gives glass" class:returns={it.back.is_some()} style={format!("transform: translate({}px, {}px)", it.plate.x / part, it.plate.y / part)}>
-                        <span class="sign">{|doc: &mut Document, at| gives::sign(doc, at, nova, it.given.letters.first().map_or("", |it| &it.feed))}</span>
-                        <span class="gives-what"><span class="fades">{&it.given.name}</span><span class="gives-to fades">{over.map_or("", |it| &it.says)}</span></span>
+                    <div id="in-hand" class="carried gives glass" class:pile={it.given.many() > 1} class:returns={it.back.is_some()} style={format!("transform: translate({}px, {}px)", it.plate.x / part, it.plate.y / part)}>
+                        <span class="sign">{|doc: &mut Document, at| it.given.sign(doc, at, nova)}</span>
+                        <span class="gives-what"><span class="fades">{it.given.name()}</span><span class="gives-to fades">{over.map_or("", |it| &it.says)}</span></span>
                     </div>
                 }
                 if let Some(it) = held {

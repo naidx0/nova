@@ -491,30 +491,45 @@ const POST: [(&str, &str, bool); 7] = [
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_a_letter_onto_a_session() {
-    films((1440.0, 900.0), false);
+    films((1440.0, 900.0), false, 1);
 }
 
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_a_letter_onto_an_empty_place() {
-    films((1440.0, 900.0), true);
+    films((1440.0, 900.0), true, 1);
 }
 
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_a_letter_onto_a_session_at_480() {
-    films((480.0, 900.0), false);
+    films((480.0, 900.0), false, 1);
 }
 
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_a_letter_onto_an_empty_place_at_480() {
-    films((480.0, 900.0), true);
+    films((480.0, 900.0), true, 1);
 }
 
-fn films(size: (f32, f32), empty: bool) {
-    let (name, title) =
-        if empty { ("empty", "A letter onto an empty place") } else { ("session", "A letter onto a session") };
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_three_letters_onto_a_session() {
+    films((1440.0, 900.0), false, 3);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_three_letters_onto_a_session_at_480() {
+    films((480.0, 900.0), false, 3);
+}
+
+fn films(size: (f32, f32), empty: bool, many: usize) {
+    let (name, title) = match (empty, many) {
+        (true, _) => ("empty", "A letter onto an empty place"),
+        (_, 1) => ("session", "A letter onto a session"),
+        _ => ("three", "Three letters onto a session"),
+    };
     let Some(mut film) = super::pulled::Film::new(&format!("27-drag-{name}-{}-", size.0), size, 2) else { return };
     let mut s = Screen::with(|data| letters(data, &POST));
     for (name, says) in [("Receipt one cent off", "The till rounds twice."), ("Till on one page", "It is on one page.")]
@@ -528,6 +543,9 @@ fn films(size: (f32, f32), empty: bool) {
     s.window.nova.act(|d| _ = d.set("frame", "black"));
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() == POST.len());
+    if many > 1 {
+        ticks(&mut s, &["My receipt says", "Keys for the shed", "Who opens on Monday"]);
+    }
     film.begins(&mut s, title);
     let row = row_of(&s, "one cent less");
     film.takes(&mut s, row);

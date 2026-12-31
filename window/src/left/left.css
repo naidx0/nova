@@ -157,6 +157,8 @@
 .where-it-works { display: flex; gap: 6px; min-width: 0; }
 /* It has faded away before what stands behind it. */
 .where-it-works > .fades { margin-right: 0; }
+.unsent { flex: none; display: grid; }
+.unsent .ico { width: 14px; height: 14px; color: var(--row-works); }
 .how-many { flex: none; }
 .wants { color: var(--words); }
 .asks .wants { color: var(--ask); }
