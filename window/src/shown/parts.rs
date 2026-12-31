@@ -168,7 +168,7 @@ pub fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -
             {|doc: &mut Document, at| match &part {
                 Part::Steps(all) => steps(doc, at, all),
                 Part::Colours(all) => colours(doc, at, all),
-                Part::Picks(all, many) => picks::draw(doc, at, &title, all, *many),
+                Part::Picks(all, many) => picks::draw(doc, at, &title, all, (*many, !fence.partial)),
                 Part::Slider(all) => slide::draw(doc, at, &title, all),
                 Part::Day(all) => day::draw(doc, at, &title, all),
                 Part::Two(all) => pictures::two(doc, at, &title, all),
@@ -192,7 +192,7 @@ pub fn height(fence: &EmbedFence<'_>) -> Option<f32> {
     let high = match &part {
         Part::Steps(all) => rows(all.len(), 1, 34.0),
         Part::Colours(all) => rows(all.len(), 5, 146.0),
-        Part::Picks(all, many) if picks::are_cards(all, *many) => 236.0,
+        Part::Picks(all, many) if picks::are_cards(all, *many, !fence.partial) => 236.0,
         Part::Picks(all, _) => rows(all.len(), 1, 58.0) + 50.0,
         Part::Slider(all) => 156.0 + rows(all.sums(), 1, 34.0),
         Part::Two(_) => pictures::height(true),

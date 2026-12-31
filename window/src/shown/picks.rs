@@ -84,9 +84,10 @@ impl Pick {
 }
 
 /// Two or three that say what each costs and what comes of it stand beside each other, each with its button. The others are a
-/// line below them.
-pub fn are_cards(all: &[Pick], many: bool) -> bool {
-    !many && (2..=3).contains(&all.iter().filter(|it| it.is_card()).count())
+/// line below them. `whole`: nothing more of it comes.
+pub fn are_cards(all: &[Pick], many: bool, whole: bool) -> bool {
+    // The second one is still to come.
+    !many && (if whole { 2 } else { 1 }..=3).contains(&all.iter().filter(|it| it.is_card()).count())
 }
 
 /// Whose talk it stands in, for the press that answers, and which answer it is.
@@ -152,8 +153,8 @@ fn takes(doc: &mut Document, pick: NodeId) {
     }
 }
 
-pub fn draw(doc: &mut Document, at: NodeId, title: &str, all: &[Pick], many: bool) -> NodeId {
-    if are_cards(all, many) {
+pub fn draw(doc: &mut Document, at: NodeId, title: &str, all: &[Pick], (many, whole): (bool, bool)) -> NodeId {
+    if are_cards(all, many, whole) {
         return cards(doc, at, title, all);
     }
     let role = if many { "checkbox" } else { "radio" };
