@@ -52,6 +52,8 @@ def tell():
         for name, times in sorted(reds(text).items())[:40]:
             print(f"  - `{name}`" + (f": {times} times" if times > 1 else ""))
         why = re.findall(r"^(?:error(?:\[E\d+\])?: .*|.*panicked at .*\n.*)$", text.rsplit("Summary [", 1)[0], re.M)[:8]
+        # What broke off before anything was built says why at its end, also in lines that name no error.
+        if not total and "error: could not compile" not in text: why = text.strip().splitlines()[-12:]
         if why:
             print("\n```\n" + "\n".join(it.strip()[:400] for it in why).replace("```", "'''") + "\n```")
 

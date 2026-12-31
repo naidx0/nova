@@ -53,8 +53,9 @@ jobs:
         working-directory: ${{ matrix.at }}
         # The kit has no lock file of its own and takes the window's.
         run: |
-          locked=--locked; if [ ! -f Cargo.lock ]; then cp ../../Cargo.lock .; locked=; fi
-          for n in 1 2 3 4; do cargo fetch $locked 2>&1 | tee "$RUNNER_TEMP/why.txt" && exit; sleep $((n * 10)); done; cp "$RUNNER_TEMP/why.txt" "$RUNNER_TEMP/log.txt"; exit 1
+          said() { cp "$RUNNER_TEMP/why.txt" "$RUNNER_TEMP/log.txt"; exit 1; }
+          locked=--locked; if [ ! -f Cargo.lock ]; then cp ../../Cargo.lock . 2>&1 | tee "$RUNNER_TEMP/why.txt" || said; locked=; fi
+          for n in 1 2 3 4; do cargo fetch $locked 2>&1 | tee "$RUNNER_TEMP/why.txt" && exit; sleep $((n * 10)); done; said
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
       - if: matrix.what == 'start'

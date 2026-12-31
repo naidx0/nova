@@ -310,6 +310,8 @@ class Land(unittest.TestCase):
         """GitHub calls both cancelled. A red that left a program behind stands in the log all the same."""
         self.up(("a", {"a.txt": "x\n"})); run = self.ran("naid/land-1", "cancelled", {"linux engine 1": "cancelled"}, {"linux engine 1": self.RED})
         for j in run[next(k for k in run if k.endswith("/jobs"))]["jobs"]: j["started_at"], j["completed_at"] = "2026-12-31T23:10:00Z", "2027-01-01T00:40:09Z" if j["name"] == "linux engine 1" else "2026-12-31T23:20:00Z"
+        self.pretend(run); self.assertIn("is stopped", self.land("look", "1")[1], "it waited so long for a machine and never began")
+        for j in run[next(k for k in run if k.endswith("/jobs"))]["jobs"]: j["steps"] = [{"name": "build and test", "conclusion": j["conclusion"]}]
         self.pretend(run); said = self.land("look", "1")[1]; self.assertNotIn("stopped", said); self.assertIn("linux:engine talk::real_red", said); self.assertRegex(said.splitlines()[-1], "^NEXT: .*look 1 --push")
 
     def test_a_run_that_somebody_stopped_is_not_begun_again_unasked(self):
