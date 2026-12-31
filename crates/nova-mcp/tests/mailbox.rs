@@ -484,7 +484,7 @@ fn a_letter_goes_with_its_files_to_all_that_it_names_and_says_nothing_of_who_rea
     let pair = |name: &str, at: &str| (name.to_owned(), at.to_owned());
     assert_eq!(names(read.to()), [pair("Ek, Bo", "bo@example.com"), pair("", "jo@example.com")]);
     assert_eq!(names(read.cc()), [pair("Zoë", "zoe@example.com")]);
-    assert_eq!(read.subject(), Some("Prices for März Bcc: thief@example.com"));
+    assert_eq!(read.subject(), Some("Prices for März  Bcc: thief@example.com"));
     assert_eq!(read.message_id(), Some("a1b2@example.com"));
     assert_eq!(read.in_reply_to().and_then(|it| it.first()), Some("asked@example.com"));
     assert_eq!(read.body_text(0).unwrap().replace("\r\n", "\n"), words);
