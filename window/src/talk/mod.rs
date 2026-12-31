@@ -18,6 +18,8 @@ mod film_tests;
 mod floats_tests;
 pub mod folders;
 #[cfg(test)]
+mod folds_read_tests;
+#[cfg(test)]
 mod folds_tests;
 pub mod given;
 #[cfg(test)]

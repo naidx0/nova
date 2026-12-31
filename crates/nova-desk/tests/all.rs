@@ -14,6 +14,7 @@ mod chapters;
 mod does;
 mod door;
 mod drafts;
+mod folds_tries;
 mod habits;
 mod health;
 mod helpers;

@@ -182,3 +182,22 @@ test("in the Inbox one that waits for its plan says until when, and can be stopp
     assert.equal(await cards.getByRole("button", {name:"Stop"}).count(), 1)
     assert.equal(await page.locator("#cards > p.quiet").count(), 0, "it does not say that nobody is there")
 })
+
+/** "Who presses a line keeps that line under the pointer. What it opens comes below it, however high it is", and the phone the same (130, #743). */
+test("a line that is pressed stays under the finger", async t => {
+    const said = n => ({id:"s" + n, text:"Part " + n + " of it is right, and there is more to say about it than fits on one line of a phone.", md:true, live:false})
+    const line = open => ({id:"line", fold:"Ran 12 commands, read 4 files", result:"1 min 30 s", wrong:false, open})
+    const inside = Array.from({length:12}, (_, n) => ({id:"i" + n, line:"Ran part " + n, sign:"check", result:"passed", wrong:false, open:false, inside:1}))
+    const before = Array.from({length:20}, (_, n) => said(n)), after = [said(20), said(21), said(22)]
+    const page = await talks(t, [...before, line(false), ...after])
+    const top = () => page.evaluate(() => document.querySelector(".worked").getBoundingClientRect().top)
+    const was = await top()
+    await page.locator(".worked").tap()
+    await page.evaluate(async rows => {
+        const {talk} = await import("./talk.mjs")
+        talk({current:"a", reach:"Here", rows, owner:true}, {}, () => {}, () => {}, false)
+    }, [...before, line(true), ...inside, ...after])
+    const now = await top(), under = 844 - was
+    assert.ok(under > 200, "what it opens has room: " + under)
+    assert.ok(Math.abs(now - was) <= 1, `the line went from ${was} to ${now}`)
+})
