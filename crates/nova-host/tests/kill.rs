@@ -442,3 +442,52 @@ async fn nothing_goes_on_before_the_programs_of_the_engine_before_are_gone() {
     assert!(watch.try_wait().unwrap().is_some(), "two at once");
     assert_eq!(times_told(folder.path(), GOES_ON), 1);
 }
+
+/// Whoever said stop finds nothing at work again: not when the engine ends before the program has stopped, not when the stop
+/// comes to the next engine, and not at a question that stands there again.
+#[tokio::test]
+async fn after_a_stop_nothing_goes_on_whichever_engine_heard_it() {
+    for wait in 0..8 {
+        let (folder, mut host, mut w, thing) = desk().await;
+        w.say(thing, "say Begun\nwait").await;
+        w.until("it works", |w| w.words(thing) == ["Begun"]).await;
+        w.ok(Act::Stop { thing }).await;
+        sleep(Duration::from_millis(wait)).await;
+        kill(&mut host, &mut w).await;
+        w.until("its end", |w| !w.ends(thing).is_empty() && !w.busy(thing)).await;
+        w.wait(200).await;
+        assert_eq!((w.ends(thing), times_told(folder.path(), GOES_ON)), (vec![Why::Stopped], 0), "after {wait} ms");
+    }
+
+    let (folder, mut host, mut w, thing) = desk().await;
+    std::fs::write(folder.path().join("goes-on"), "say I look\nwait").unwrap();
+    w.say(thing, "say Begun\nwait").await;
+    w.until("it works", |w| w.words(thing) == ["Begun"]).await;
+    let waits = w.say(thing, "say and then the roof").await;
+    kill(&mut host, &mut w).await;
+    w.ok(Act::Stop { thing }).await;
+    w.until("its end", |w| w.ends(thing).len() == 2 && !w.busy(thing)).await;
+    kill(&mut host, &mut w).await;
+    w.wait(500).await;
+    assert_eq!(w.ends(thing), [Why::CutOff, Why::Stopped]);
+    assert_eq!((w.sent(waits), times_told(folder.path(), "say and then")), (Some(Sent::NotSent), 0));
+    assert!(times_told(folder.path(), GOES_ON) <= 1 && !w.busy(thing));
+
+    let (folder, mut host, mut w, thing) = desk().await;
+    w.ok(Act::Rights(Rights::Asks)).await;
+    w.say(thing, "ask npm publish\nsay Published").await;
+    w.until("a question", |w| w.asks(thing).len() == 1).await;
+    let waits = w.say(thing, "say and then the roof").await;
+    kill(&mut host, &mut w).await;
+    w.until("its end", |w| w.ends(thing) == [Why::CutOff]).await;
+    w.ok(Act::Stop { thing }).await;
+    w.until("no question", |w| w.asks(thing)[0].state != AskState::Open && !w.busy(thing)).await;
+    kill(&mut host, &mut w).await;
+    w.wait(500).await;
+    assert_eq!((w.ends(thing), w.sent(waits)), (vec![Why::CutOff], Some(Sent::NotSent)));
+    assert_eq!(told(folder.path()).iter().filter(|it| it.starts_with("say ")).count(), 1);
+    // What the person writes next is no answer to that question, and is told what was cut off.
+    w.say(thing, "say hello").await;
+    w.ended(thing, 2).await;
+    assert_eq!(times_told(folder.path(), "say hello"), 1);
+}

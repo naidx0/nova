@@ -544,7 +544,8 @@ fn watched(program: &tokio::process::Child, session: Option<uuid::Uuid>) -> io::
     let id = program.id().ok_or_else(gone)?;
     let to = program.stdin.as_ref().ok_or_else(gone)?.as_fd().try_clone_to_owned()?;
     let from = program.stdout.as_ref().ok_or_else(gone)?.as_fd().try_clone_to_owned()?;
-    let mut it = Command::new("/bin/sh");
+    // `sh` is `bash` on a Mac, and holds 1.5 MB.
+    let mut it = if cfg!(target_os = "macos") { Command::new("/bin/dash") } else { Command::new("/bin/sh") };
     it.args(["-c", WATCH, WATCHES, &id.to_string(), &session.map_or_else(String::new, |it| it.to_string())]);
     it.env_clear().env("PATH", "/usr/bin:/bin").current_dir("/").process_group(id as i32).stdout(to).stderr(from);
     let (mut watch, here) = nova_first::alone(|| {
