@@ -12,6 +12,8 @@ use crate::tests::{Screen, worked};
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 
 pub const PARTY: &str = "Twenty-four come to €2,082, and the food is half of it.\n\n```numbers\ntitle Your summer party\nGuests | 10 to 60 by 2, *24\nFood, a head | €25 to €70 by 5, *45\n*Together | Guests * Food, a head + Guests * 18 + 570\n```\n\n```chart\ntitle Where the money goes\nFood | Guests * Food, a head\nDrinks | Guests * €18\nRoom | €320\nMusic | €250\n```\n\n```numbers\nWith {Guests} guests it is {Together}, so {round(Together / Guests)} a head.\n```\n";
+/// How many agents at once, what they need of the memory, and when they are done.
+const AGENTS: &str = "Six at once is a good number. They need 3.6 GB of your 24, and all 48 are done in under three hours.\n\n```numbers\ntitle Tonight\nAgents at once | 1 to 16, *6\nMemory of each | 0.4 GB to 1.2 GB by 0.1, *0.6 GB\n*Done in | 48 * 20 / Agents at once | min\n```\n\n```chart\ntitle Where your 24 GB go\nAgents | Agents at once * Memory of each\nAll else | 9\n*Free | max(0, 24 - 9 - Agents at once * Memory of each)\n```\n\n```numbers\nWith {Agents at once} at once it takes {Done in}, and {Free} GB stay free.\n```\n";
 /// What goes to its agent with 30 guests.
 const THIRTY: &str =
     "Your summer party\nGuests | 30 | changed\nFood, a head | €45 | as you guessed\nTogether | €2,460 | follows";
@@ -553,6 +555,19 @@ fn a_press_that_changes_the_number_shows_it_first() {
     s.until("it was said", |s| told(s).len() == 3);
 }
 
+/// All that hangs on how many agents work at once, with units that are words.
+#[test]
+fn an_evening_with_many_agents_is_reckoned_too() {
+    let mut s = asked(AGENTS);
+    assert_eq!(stands(&s), "6 0.6 / 160 min / 3.6 9 11.4 / 6 / 160 min 11.4");
+    field(&mut s, 0);
+    s.instead("16");
+    field(&mut s, 1);
+    s.instead("1.2");
+    s.frame();
+    assert_eq!(stands(&s), "16 1.2 / 60 min / 19.2 9 0 / 16 / 60 min 0");
+}
+
 /// What is typed has no more digits than what is shown, so each sum is one that a person can add up.
 #[test]
 fn what_is_typed_is_reckoned_as_it_is_shown() {
@@ -820,14 +835,9 @@ fn fifty_answers_with_numbers_stand_quickly_and_cost_nothing() {
     assert!(middle[1] < middle[0] * 2, "{middle:?}");
 }
 
-/// One asks what a party costs, and the answer comes. `looks`: how the window looks.
-fn party(look: &str, wide: f32, high: f32) -> Screen {
-    let wants = "What does our summer party cost? About 24 of us.";
-    let sent = "Your summer party\nGuests | 36 | changed\nFood, a head | €40 | changed\nTogether | €2,658 | follows";
-    let plays = serde_json::json!({
-        wants: written(PARTY),
-        sent: "sleep 900\nsay Then I ask for a table for 36 at €40 a head. The room holds 50, so nobody has to stand.",
-    });
+/// One asks something, and the answer comes. `sent`: what goes back, and what is said to that. `looks`: how the window looks.
+fn asks_for(wants: &str, text: &str, sent: (&str, &str), look: &str, (wide, high): (f32, f32)) -> Screen {
+    let plays = serde_json::json!({ wants: written(text), sent.0: format!("sleep 900\nsay {}", sent.1) });
     let mut s = Screen::with(|it| {
         std::fs::write(it.join("plays.json"), plays.to_string()).unwrap();
         std::fs::write(it.join("models"), "Standard").unwrap();
@@ -836,6 +846,13 @@ fn party(look: &str, wide: f32, high: f32) -> Screen {
     s.window.ui.set_viewport(wide, high, 2.0);
     s.say(wants);
     s
+}
+
+fn party(look: &str, wide: f32, high: f32) -> Screen {
+    let wants = "What does our summer party cost? About 24 of us.";
+    let sent = "Your summer party\nGuests | 36 | changed\nFood, a head | €40 | changed\nTogether | €2,658 | follows";
+    let then = "Then I ask for a table for 36 at €40 a head. The room holds 50, so nobody has to stand.";
+    asks_for(wants, PARTY, (sent, then), look, (wide, high))
 }
 
 /// `NOVA_PICTURES=<folder>`: as it comes, changed by hand, and sent, wide and narrow.
@@ -866,15 +883,11 @@ fn pictures_of_the_party() {
     }
 }
 
-/// `NOVA_PICTURES=<folder>`: the answer comes, one pulls the guests, steps the food by key, pulls the number in the sentence,
-/// takes it back and sends it. All of it with the real engine.
-#[test]
-#[ignore = "pictures to look at"]
-fn film_of_the_party() {
-    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
-    let mut s = party("night", 1440.0, 900.0);
+/// The answer comes, picture by picture, and one looks at it. Nothing when no pictures are asked for.
+fn films(name: &str, of: impl FnOnce() -> Screen) -> Option<Film> {
+    let folder = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from)?.join(format!("film-{name}"));
+    let mut s = of();
     s.until("it answers", |s| !s.all(".answer").is_empty());
-    let folder = folder.join("film-party");
     std::fs::create_dir_all(&folder).unwrap();
     let mut it = Film { s, folder, hand: (1000.0, 780.0), down: false, key: "", out: String::new() };
     while it.s.all(".sum-foot").is_empty() || !it.s.window.nova.desk.running().is_empty() {
@@ -882,19 +895,30 @@ fn film_of_the_party() {
         assert!(it.out.lines().count() < 900, "it comes to its end: {}", it.s.text());
     }
     it.runs(40);
-    let pulled = |it: &mut Film, what: &str, by: &[f32]| {
-        let node = it.s.all(what)[0];
-        let (x, y) = it.s.middle(node);
-        it.moves((x, y), 30);
-        it.runs(6);
-        it.hold(true);
-        for by in by {
-            it.moves((x + by, y + 2.0), 50);
-            it.runs(12);
-        }
-        it.hold(false);
-        it.runs(24);
-    };
+    Some(it)
+}
+
+/// The hand takes this and goes so far, one after the other.
+fn pulled(it: &mut Film, what: &str, by: &[f32]) {
+    let node = it.s.all(what)[0];
+    let (x, y) = it.s.middle(node);
+    it.moves((x, y), 30);
+    it.runs(6);
+    it.hold(true);
+    for by in by {
+        it.moves((x + by, y + 2.0), 50);
+        it.runs(12);
+    }
+    it.hold(false);
+    it.runs(24);
+}
+
+/// `NOVA_PICTURES=<folder>`: the answer comes, one pulls the guests, steps the food by key, pulls the number in the sentence,
+/// takes it back and sends it. All of it with the real engine.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_party() {
+    let Some(mut it) = films("party", || party("night", 1440.0, 900.0)) else { return };
     let run = it.s.all(".part-number .ask-run")[0];
     let way = it.s.rect(run)[2];
     pulled(&mut it, ".part-number .ask-knob", &[way * 0.62, way * 0.12, way * 0.24]);
@@ -905,6 +929,32 @@ fn film_of_the_party() {
     pulled(&mut it, ".sum-chip", &[70.0]);
     it.keys(Key::Escape, "Esc", 30);
     assert_eq!(stands(&it.s), "36 40 / €2,658 / €1,440 €648 €320 €250 / 36 / €2,658 €74");
+    it.presses(SEND, 0, 170);
+    std::fs::write(it.folder.join("hand.tsv"), &it.out).unwrap();
+}
+
+/// `NOVA_PICTURES=<folder>`: an evening with 48 tasks. One pulls the agents up until hardly any memory is free, tries what it
+/// is when each needs more, takes that back, goes down to ten in the sentence and sends it.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_evening() {
+    let wants = "I have 48 small tasks for tonight. How many agents at once?";
+    let sent =
+        "Tonight\nAgents at once | 10 | changed\nMemory of each | 0.6 GB | as you guessed\nDone in | 96 min | follows";
+    let then = "Then ten begin now. In about an hour and a half all 48 are done, and 9 GB stay free for you.";
+    let of = || asks_for(wants, AGENTS, (sent, then), "night", (1440.0, 900.0));
+    let Some(mut it) = films("evening", of) else { return };
+    let run = it.s.all(".part-number .ask-run")[0];
+    let way = it.s.rect(run)[2];
+    pulled(&mut it, ".part-number .ask-knob", &[way * 0.4, way * 0.667]);
+    it.presses(FIELD, 1, 14);
+    for _ in 0..3 {
+        it.keys(Key::Up, "\u{2191}", 10);
+    }
+    it.runs(20);
+    it.keys(Key::Escape, "Esc", 30);
+    pulled(&mut it, ".sum-chip", &[-96.0]);
+    assert_eq!(stands(&it.s), "10 0.6 / 96 min / 6 9 9 / 10 / 96 min 9");
     it.presses(SEND, 0, 170);
     std::fs::write(it.folder.join("hand.tsv"), &it.out).unwrap();
 }
