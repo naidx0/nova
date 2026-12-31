@@ -161,7 +161,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
     ui!(retain doc, at =>
         <div class="abouts" aria-hidden="true" style={format!("left: {left}px; width: {wide}px")}>
             if let Some(it) = entry {
-                <div id="about" class="glass about">
+                <div id="about" class="glass deep about">
                     {|doc: &mut Document, at| {
                         let waits = nova.desk.waits_for(it.id);
                         let gone = it.absent.as_ref().filter(|it| !it.engine);

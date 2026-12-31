@@ -341,7 +341,7 @@ impl Area for Left {
         let web = pages.iter().flat_map(|tab| tab.inside.iter().chain([&tab.main])).filter_map(|it| it.thing());
         self.shown = stands.chain(web).chain(settled[..shown].iter().copied()).chain(nova.desk.nova()).collect();
         ui!(retain doc, self.at =>
-            <nav retain="fragment" class="left" class:over={self.over} class:slim={!self.over && nova.slim()} class:glass={out}
+            <nav retain="fragment" class="left" class:over={self.over} class:slim={!self.over && nova.slim()} class:glass={out} class:deep={out}
                 on:pointerenter={|doc: &mut Document, _: &mut Event| edge::at(doc, Edge::List, true)}
                 on:pointerleave={|doc: &mut Document, _: &mut Event| edge::at(doc, Edge::List, false)} style:--tall={tall(nova).0} aria-label="Sessions"
                 on:pointerdown={|doc: &mut Document, ev: &mut Event| {

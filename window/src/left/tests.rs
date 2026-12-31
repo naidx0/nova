@@ -3976,6 +3976,7 @@ fn the_sign_of_a_computer_that_is_away_stays_under_the_pointer() {
 /// "Too transparent to read anything", said the owner of the card and of the list over a narrow window (decided 88). Behind them
 /// lies a page full of white words, and the same page without them. In the picture, at two dots for each point, in each look: an
 /// empty part of the ground is one colour, and no dot of it says that there are words.
+/// What opens over something is clear since 98. These two are read, so they have the deep glass that Settings kept.
 #[test]
 fn nothing_can_be_read_through_the_card_or_the_list_in_a_narrow_window() {
     let mut wrong = vec![];
@@ -4026,7 +4027,8 @@ fn nothing_can_be_read_through_the_card_or_the_list_in_a_narrow_window() {
                 if blurs && (ground > 6 || apart > 8) {
                     wrong.push(format!("{what}, {look:?}: the ground {ground}, with words and without {apart}"));
                 }
-                if !blurs && apart < 40 {
+                // So it is the blur that hides them. Deep glass lets less through by itself, and still far more than 8.
+                if !blurs && apart < 20 {
                     wrong.push(format!("{what}, {look:?}: without a blur one reads nothing either: {apart}"));
                 }
             }
