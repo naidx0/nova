@@ -147,7 +147,7 @@ def scrolls(programs, rounds, room, out):
 
     def edge(kind):
         folder = pathlib.Path(tempfile.mkdtemp(dir=room))
-        win = Window([EDGE, f"--user-data-dir={folder}", "--no-first-run", "--no-default-browser-check", "--password-store=basic",
+        win = Window([EDGE, f"--user-data-dir={folder}", "--no-first-run", "--no-default-browser-check", "--password-store=basic", "--use-mock-keychain",
                       "--disable-features=CalculateNativeWinOcclusion", f"--app={at}/?{kind}&run={Site.run}"], folder / "log.txt").find()
         try:
             user.SetWindowPos(win.hwnd, None, 0, 0, 1440, 900, 0x14)
