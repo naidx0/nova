@@ -49,9 +49,8 @@ use uuid::Uuid;
 
 pub mod afar;
 mod repo;
+mod rounds;
 
-/// Ten rounds there and back without a person.
-const HOPS: u32 = 20;
 const DEPTH: u32 = 2;
 /// At work or in line. How many of them run at once is a question of room: see `swarm`.
 const HELPERS: usize = 100;
@@ -2380,7 +2379,7 @@ impl Host {
         // What to answer, and to whom the call holds the line.
         let (said, holds) = self.change(|w| {
             let me = self.sender(w, who)?;
-            if let Some(said) = afar::says_home(w, &me, item, (to, text), (when, wait))? {
+            if let Some(said) = afar::says_home(w, &me, item, (to, text), (when, wait), self.limits.way)? {
                 return Ok(((said, None), vec![]));
             }
             let to = match self.called(w, &me, to)?.filter(|_| when != Hurry::Instead) {
@@ -2442,22 +2441,23 @@ impl Host {
                 let came = if works { "is told to stop." } else { "was not at work." };
                 return Ok(((format!("{name} {came}"), None), orders));
             }
-            let hops = w.chain(me.thing.id)?.hops + 1;
+            let next = rounds::next(w, me.thing.id, to.id)?;
+            let stops = next.circle(self.limits.way);
             let circle = waits_for(w, to.id, me.thing.id)?;
-            let errand = hops <= HOPS && self.is_nova(me.thing.id) && errands::told_on(w, to.id, text)?;
-            let said = sending(item, text, hops <= HOPS && !circle && (wait || errand));
+            let errand = stops.is_none() && self.is_nova(me.thing.id) && errands::told_on(w, to.id, text)?;
+            let said = sending(item, text, stops.is_none() && !circle && (wait || errand));
             did_say(w, &me, if wait { What::Asked } else { What::Told }, Some(to.id), &to.name, said, None)?;
-            if hops > HOPS {
+            if let Some(stops) = stops {
                 // Its words do not go, and its new model stands.
                 let orders = if model.is_some() { orders } else { vec![] };
-                return Ok(((too_often(w, &me, &to, item, text)? + &with, None), orders));
+                return Ok(((too_often(w, &me, &to, item, text, stops)? + &with, None), orders));
             }
             // Behind a switch at once they go into what the new one goes on with.
             let how = if when == Hurry::Now || model.is_some() { How::Now } else { How::Next };
             orders.extend(acts::say(w, to.id, item, text, &[], None, Who::Agent(me.thing.id), how, |name| {
                 self.has(name)
             })?);
-            w.set_chain(to.id, Chain { hops, ..w.chain(to.id)? })?;
+            rounds::went(w, me.thing.id, to.id, next)?;
             if !wait {
                 if errand && !circle {
                     // One result, once it is through with all that it was told.
@@ -2610,9 +2610,6 @@ impl Host {
         if w.at_work_for(me.thing.id)? >= HELPERS {
             return refuse(NoCode::Forbidden, if self.is_nova(me.thing.id) { LATER } else { MANY });
         }
-        if chain.hops + 1 > HOPS {
-            return refuse(NoCode::Forbidden, OFTEN);
-        }
         Ok(())
     }
 
@@ -2714,7 +2711,9 @@ impl Host {
             let item = ItemId::new();
             did_say(w, &me, if alone { What::Started } else { What::Helper }, Some(new), &there.name, sending(item, &text, !alone), None)?;
             let order = acts::say(w, new, item, &text, &[], None, Who::Agent(me.thing.id), How::Next, |name| self.has(name))?;
-            w.set_chain(new, Chain { by: Some(me.thing.id), depth: chain.depth + 1, hops: chain.hops + 1 })?;
+            // Only how deep it goes counts. That it is above nothing says that an agent began it.
+            w.set_chain(new, Chain { by: Some(me.thing.id), depth: chain.depth + 1, hops: chain.hops.max(1) })?;
+            rounds::brought(w, me.thing.id, new)?;
             if !alone {
                 w.put_wait(&Wait { id: item, thing: me.thing.id, upon: Some(new), held: false, answer: None })?;
                 if self.is_nova(me.thing.id) {
@@ -3444,9 +3443,6 @@ impl Held {
 }
 
 const OUTSIDE: &str = "This is not your project. Only Nova, the main agent, reaches others.";
-const OFTEN: &str = "Agents have answered each other ten times without a person. This was not done, and the person sees why. \
-    End your turn with what you have.";
-
 /// What a call is about, for the line in the talk that says it was refused.
 fn tried(want: &Want) -> (What, String) {
     let (what, name) = match want {
@@ -3870,11 +3866,12 @@ const MOST_SEEN: u64 = 15 << 20;
 const ALL_SEEN: u64 = 200 << 20;
 
 /// The words stay with the other thread, not sent, and the person decides whether they go on.
-fn too_often(w: &mut Write, me: &Me, to: &Thing, item: ItemId, text: &str) -> Result<String> {
+fn too_often(w: &mut Write, me: &Me, to: &Thing, item: ItemId, text: &str, circle: rounds::Circle) -> Result<String> {
+    let says = rounds::refused(circle, &plain(&to.name), true);
     let open =
         w.open_decisions()?.into_iter().any(|d| d.source == AGENTS && d.about.is_some_and(|(thing, _)| thing == to.id));
     if !open {
-        let Kind::Thread { pick } = &to.kind else { return Ok(OFTEN.into()) };
+        let Kind::Thread { pick } = &to.kind else { return Ok(says) };
         let said = Said {
             by: Who::Agent(me.thing.id),
             text: words::clip(text, RESULT),
@@ -3887,14 +3884,14 @@ fn too_often(w: &mut Write, me: &Me, to: &Thing, item: ItemId, text: &str) -> Re
         };
         foreign::hears(w, to.id, &said.by, "")?;
         w.add(to.id, item, None, Body::Said(said))?;
-        let title = format!("{} and {} have answered each other ten times", plain(&me.thing.name), plain(&to.name));
+        let title = rounds::title(w, circle, &me.thing, to)?;
         let why = "No person said anything in between, so Nova stopped them. The last words are kept and not sent.";
         let mut it = Decision::new(DecisionId::new(), AGENTS, title, why, w.now);
         it.choices = vec![Way::new("Let them go on", Does::Final), Way::new("Leave it", Does::Back)];
         (it.from, it.about) = (to.name.clone(), Some((to.id, Some(item))));
         w.put_decision(it)?;
     }
-    Ok(OFTEN.into())
+    Ok(says)
 }
 
 const AGENTS: &str = "agents";
@@ -3906,6 +3903,7 @@ pub fn go_on(decision: &Decision, choice: u32) -> Option<ItemId> {
 
 /// A person spoke here, so agents may talk to each other again.
 pub fn person(w: &mut Write, thing: ThingId) -> Result<()> {
+    rounds::over(w, thing)?;
     let chain = w.chain(thing)?;
     if chain.hops > 0 { w.set_chain(thing, Chain { hops: 0, ..chain }) } else { Ok(()) }
 }
@@ -4684,6 +4682,7 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
             let there = w.thing(upon)?.filter(|it| it.from == Some(thing));
             copies |= there.and_then(|it| it.copy).is_some_and(|it| it.is == Copying::There);
             hops = hops.max(w.chain(upon)?.hops + 1);
+            rounds::brought(w, upon, thing)?;
         }
         answers.extend(answer);
         let text = wait.answer.as_deref().unwrap_or_default();

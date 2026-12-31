@@ -804,6 +804,7 @@ pub fn fill(all: &mut Options, quick: bool) {
             page: ms(1_500),
             servers: Patience { start: 2_000, silent: 2_500 },
             check: ms(1_000),
+            way: 60,
             place: ms(1_000),
             ..all.limits
         };

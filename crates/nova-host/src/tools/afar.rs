@@ -639,6 +639,7 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
         None
     };
     let by_name = w.thing(by)?.map(|it| it.name).unwrap_or_default();
+    let next = rounds::next(w, by, to.id)?;
     let says = Says {
         thing: to.id,
         item,
@@ -650,7 +651,10 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
         mine,
         waits: false,
         sums: false,
-        hops: w.chain(by)?.hops + 1,
+        // One from before reads there how many messages it may still answer. For those two that is enough, and what others
+        // said here is not its own. The words of the person are no answer.
+        hops: if mine { 1 } else { next.answers },
+        way: Some(next.way),
         outside: foreign::first(w, by)?,
     };
     wants(w, it.on.host.id, to.id, ToDo::Say(Box::new(says)))?;
@@ -748,6 +752,7 @@ pub(super) fn says_home(
     item: ItemId,
     (to, text): (&str, &str),
     (when, wait): (Hurry, bool),
+    way: u32,
 ) -> Result<Option<String>> {
     let Some(it) = owner(w, me.thing.id)? else { return Ok(None) };
     let name = it.names.get(&it.by).cloned().unwrap_or_default();
@@ -765,9 +770,9 @@ pub(super) fn says_home(
     if w.item(step_of(item))?.is_some() {
         return Ok(Some(format!("Told {there}.")));
     }
-    let hops = w.chain(me.thing.id)?.hops + 1;
-    if hops > HOPS {
-        return refuse(NoCode::Forbidden, OFTEN);
+    let next = rounds::next(w, me.thing.id, it.by)?;
+    if let Some(circle) = next.circle(way) {
+        return refuse(NoCode::Forbidden, rounds::refused(circle, &plain(&name), false));
     }
     did_say(w, me, What::Told, Some(it.by), &name, sending(item, text, false), None)?;
     let says = Says {
@@ -781,9 +786,11 @@ pub(super) fn says_home(
         mine: false,
         waits: false,
         sums: false,
-        hops,
+        hops: next.answers,
+        way: Some(next.way),
         outside: foreign::first(w, me.thing.id)?,
     };
+    rounds::went(w, me.thing.id, it.by, next)?;
     w.keep(OUT, item.0, Some(&(it.host, Goes::Says(says))))?;
     let more = if wait { " It waits for you itself, so do not wait for it: finish what it asked for." } else { "" };
     Ok(Some(format!("Told {there}.{more}")))
@@ -937,7 +944,7 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
         }
         took.orders
             .extend(acts::say(w, to, says.item, &says.text, &[], None, Who::Agent(says.by), says.how, |_| true)?);
-        w.set_chain(to, Chain { hops: says.hops, ..w.chain(to)? })?;
+        rounds::came(w, says.by, to, &says)?;
     }
     for mut item in news.items {
         let own = w.item(item.id)?.is_none_or(|old| old.thing == item.thing);
@@ -1958,7 +1965,11 @@ impl Host {
         } else {
             acts::say(w, it.thing, it.item, &it.text, &[], None, Who::Agent(it.by), it.how, has)?
         };
-        w.set_chain(it.thing, Chain { hops: it.hops, ..w.chain(it.thing)? })?;
+        if it.mine {
+            w.set_chain(it.thing, Chain { hops: it.way.unwrap_or(it.hops), ..w.chain(it.thing)? })?;
+        } else {
+            rounds::came(w, it.by, it.thing, it)?;
+        }
         if it.waits {
             w.put_wait(&Wait { id: it.item, thing: it.by, upon: Some(it.thing), held: false, answer: None })?;
         }
@@ -2849,7 +2860,8 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
     };
     w.keep(FAR, it.new.0, Some(&far))?;
     w.put_thing(there)?;
-    w.set_chain(it.new, Chain { by: Some(by), depth, hops: w.chain(by)?.hops + 1 })?;
+    w.set_chain(it.new, Chain { by: Some(by), depth, hops: w.chain(by)?.hops.max(1) })?;
+    rounds::brought(w, by, it.new)?;
     let start = Start {
         thing: it.new,
         name: it.name,

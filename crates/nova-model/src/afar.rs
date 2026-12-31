@@ -198,8 +198,12 @@ pub struct Says {
     /// Then all that it did since counts, and not this turn alone.
     #[serde(default)]
     pub sums: bool,
+    /// How often these two have answered each other. For 0.0.10 it is the number that it stops at twenty.
     #[serde(default)]
     pub hops: u32,
+    /// How many messages went before it in a row, whoever said them. 0.0.10 does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<u32>,
     /// What from outside was in the talk of whoever says it.
     #[serde(default)]
     pub outside: Option<String>,

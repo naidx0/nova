@@ -905,7 +905,7 @@ async fn a_lead_with_twelve_helpers_is_no_circle() {
 /// Three that only hand it on to each other are found, too, and the card names them and says how often.
 #[tokio::test]
 async fn three_in_a_circle_are_stopped_and_named() {
-    let mut p = Place::new();
+    let mut p = Place::by(Engine::quick);
     let space = p.project("shop").await;
     let names = ["Ping", "Pong", "Pang"];
     let mut all = vec![];
@@ -919,14 +919,14 @@ async fn three_in_a_circle_are_stopped_and_named() {
         let said = all.iter().flat_map(|it| p.said(*it));
         said.filter(|it| matches!(it.0, Who::Agent(_)) && it.2 == Sent::Taken).count()
     };
-    assert_eq!((count(&p), p.w.decisions.len()), (300, 1));
+    assert_eq!((count(&p), p.w.decisions.len()), (60, 1));
     let card = p.w.decisions[0].clone();
-    assert!(card.title.starts_with("300 messages") && names.iter().all(|it| card.title.contains(it)), "{card:?}");
+    assert!(card.title.starts_with("60 messages") && names.iter().all(|it| card.title.contains(it)), "{card:?}");
     // The person lets them go on, and that is a new beginning.
     p.w.ok(card.press(0).unwrap()).await;
-    p.w.until("they go on", |_| true).await;
     p.w.until("the next decision", |w| w.decisions.len() == 2).await;
-    assert_eq!(count(&p), 601);
+    p.w.until("rest", |w| all.iter().all(|it| !w.busy(*it))).await;
+    assert_eq!(count(&p), 121);
 }
 
 /// A word of the person to one of two begins anew for these two, and not for others.
