@@ -176,6 +176,7 @@ async fn what_was_pressed_here_is_not_undone_for_a_moment_as_the_other_computer_
         (Act::Settle { id, settled: true, at: None }, |it| it.settled),
         (Act::Settle { id, settled: false, at: None }, |it| !it.settled),
     ];
+    let mut undone = vec![];
     for (n, (act, is)) in all.into_iter().enumerate() {
         let (had, name) = (near.heard.len(), format!("Count {n}"));
         near.does(act.clone()).await;
@@ -186,6 +187,8 @@ async fn what_was_pressed_here_is_not_undone_for_a_moment_as_the_other_computer_
             near.heard[had..].iter().filter_map(|it| if let Down::Rows { rows, .. } = it { Some(rows) } else { None });
         let said = rows.flatten().filter_map(|it| if let Row::Thing(it) = it { Some(it) } else { None });
         let said: Vec<_> = said.filter(|it| it.id == id).map(is).skip_while(|it| !it).collect();
-        assert!(!said.is_empty() && said.iter().all(|it| *it), "{act:?}: {said:?}");
+        assert!(!said.is_empty(), "{act:?} is not so here");
+        undone.extend(said.contains(&false).then(|| format!("{act:?}: {said:?}")));
     }
+    assert_eq!(undone, Vec::<String>::new());
 }
