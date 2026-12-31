@@ -625,7 +625,7 @@ fn tell_lent(nova: &mut Nova) {
         let Some(road) = nova.road_for(one.to) else { continue };
         let (name, program) = (one.name.clone(), one.program.clone());
         let (id, tab, needs) = (nova_model::LentId(one.id.0), one.tab().is_some(), one.needs.clone());
-        let lent = Lent { id, to: one.to, name, program, tab, needs };
+        let lent = Lent { id, to: one.to, name, program, tab, whole: false, needs };
         now.entry(road.to_owned()).or_default().push(lent);
     }
     let all: Vec<Lent> = now.values().flatten().cloned().collect();
