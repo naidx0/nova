@@ -212,10 +212,11 @@ async fn it_waits() {}
         self.write("crates/nova-a/src/more.rs", "pub fn b() {}\n")
         self.commit("feat: b")
         self.assertEqual(self.agent("git push origin other"), 0)
-        self.git("checkout", "-q", "other")
-        self.git("commit", "-q", "--amend", "-m", "feat: a\n\nTest: linux:engine:test(no_such_test)")
-        self.git("checkout", "-q", "work")
-        self.assertEqual(self.agent("git push origin other"), 2)
+        for line in ("linux:engine:test(no_such_test)", "lunix:engine:test(it_adds)"):
+            self.git("checkout", "-q", "other")
+            self.git("commit", "-q", "--amend", "-m", f"feat: a\n\nTest: {line}")
+            self.git("checkout", "-q", "work")
+            self.assertEqual(self.agent("git push origin other"), 2, line)
 
     def test_a_message_on_the_way(self):
         self.commit("docs: a\n\nSeen in /home/" + "jdoe/dev")

@@ -423,7 +423,7 @@ def for_hook(commit):
         print(f"before-push: {change.commit[:10]} goes UNCHECKED: {why}", file=sys.stderr)
         return
     quick(change)
-    if not change.builds() or not asks.jobs(change.message): return
+    if not change.builds() or not re.search("^(Test|Look):", change.message, re.M): return
     if not was_green(change):
         raise Red(f"no green check for {change.commit[:10]} yet. Run .claude/skills/verify/tools/before-push.py, then push. Only to keep it at the server: a last commit without `Test:` lines.")
 
