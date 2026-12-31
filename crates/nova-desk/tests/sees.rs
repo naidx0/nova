@@ -7522,8 +7522,9 @@ fn what_was_looked_for_is_known_as_that_on_every_way_to_search() {
     }
 }
 
+/// It stays where its new tab stood, and that is before the first page (decided 116).
 #[test]
-fn a_new_page_stands_behind_the_pages_that_are_there() {
+fn a_new_page_stands_before_the_pages_that_are_there() {
     let mut w = World::new(1);
     for site in ["one", "two", "three"] {
         w.press("Ctrl+t");
@@ -7532,7 +7533,7 @@ fn a_new_page_stands_behind_the_pages_that_are_there() {
         w.app.desk.send(new, None);
         w.rest();
     }
-    assert_eq!(w.tabs()[1], ["one.example", "two.example", "three.example"]);
+    assert_eq!(w.tabs()[1], ["three.example", "two.example", "one.example"]);
 }
 
 #[test]
