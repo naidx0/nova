@@ -388,9 +388,7 @@ impl There {
                 }
                 let (status, said) = match at {
                     _ if doc.is_null() => (500, String::new()),
-                    at if at.starts_with("/makers/") => {
-                        (200, doc["makers"].as_str().unwrap_or_default().to_owned())
-                    }
+                    at if at.starts_with("/makers/") => (200, doc["makers"].as_str().unwrap_or_default().to_owned()),
                     "/-/package/@made%2fup/dist-tags" | "/-/package/shop-mcp/dist-tags" => {
                         (200, doc["dist-tags"].to_string())
                     }
