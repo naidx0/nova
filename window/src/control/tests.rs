@@ -1368,7 +1368,8 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     memory(&mut s);
     // Both answers stand there at once, and so does what it had read: "An address in a source is only its place, and the whole
     // address under the pointer and behind a press", as the lead said in #731.
-    assert!(s.says(".panel-asks").contains("after it had read evil.test"), "{}", s.says(".centre"));
+    let says = s.says(".panel-asks");
+    assert!(says.contains("after it had read evil.test") && !says.contains("/a"), "{says}");
     s.press(".knows-place");
     assert!(s.says(".panel-asks").contains(&format!("after it had read {read}")), "{}", s.says(".centre"));
     s.press("[data-does=\"keep\"]");

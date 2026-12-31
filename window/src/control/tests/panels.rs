@@ -299,6 +299,59 @@ fn the_keys_go_through_the_panels_open_one_and_put_it_elsewhere() {
     assert_eq!(here(&s), order[3], "the keys go with it");
 }
 
+/// The lead, after the film: "Please let both glide there too, with the time that they have under the hand, and at once with
+/// less motion. Three quick presses are three places."
+#[test]
+fn with_alt_and_an_arrow_both_glide_to_their_places() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    (0..7).for_each(|n| _ = of(&mut studio, &format!("Project {n}"), &format!("Something of {n}")));
+    studio.comes(&mut s);
+    memory(&mut s);
+    s.until("all", |s| s.each(NAMES).len() == 7);
+    s.run(400.0);
+    let names = s.each(NAMES);
+    // No time goes by with it.
+    let press = |s: &mut Screen, key: Key| {
+        let (mods, physical) = (Modifiers { alt: true, ..Modifiers::default() }, Default::default());
+        s.does(InputEvent::KeyDown { key, mods, repeat: false, physical });
+        s.does(InputEvent::KeyUp { key, mods, physical });
+    };
+    let x = |s: &mut Screen, name: &str| s.rect(place(s, name))[0];
+    let (one, two) = (names[0].clone(), names[1].clone());
+    let (from, to) = (x(&mut s, &one), x(&mut s, &two));
+    key(&mut s, Key::Down);
+    press(&mut s, Key::Right);
+    s.frame();
+    assert_eq!(s.each(NAMES)[..2], [two.clone(), one.clone()], "it is there at once");
+    assert!(
+        x(&mut s, &one) < to - 20.0 && x(&mut s, &two) > from + 20.0,
+        "and one sees both on their way: {} {}, {from} {to}",
+        x(&mut s, &one),
+        x(&mut s, &two)
+    );
+    s.run(32.0);
+    let half = x(&mut s, &one);
+    assert!(half > from + 20.0, "{half}");
+    // Pressed again on the way, it goes on from where one sees it.
+    press(&mut s, Key::Right);
+    s.frame();
+    assert!((x(&mut s, &one) - half).abs() < (to - from) / 2.0, "{half} and then {}", x(&mut s, &one));
+    s.run(600.0);
+    assert_eq!(s.each(NAMES)[2], one);
+    press(&mut s, Key::Left);
+    press(&mut s, Key::Left);
+    press(&mut s, Key::Right);
+    s.run(600.0);
+    assert_eq!(s.each(NAMES)[..3], [two.clone(), one.clone(), names[2].clone()]);
+    assert_eq!((x(&mut s, &two), x(&mut s, &one)), (from, to), "each at rest in its place");
+    assert!(s.all(".in-the-hand").is_empty());
+    s.window.ui.set_reduced_motion(true);
+    press(&mut s, Key::Left);
+    s.frame();
+    assert_eq!((x(&mut s, &one), x(&mut s, &two)), (from, to), "at once");
+}
+
 /// Whoever put one down by hand goes on by key from there.
 #[test]
 fn after_the_hand_the_keys_go_on_from_the_panel_that_was_put_down() {
