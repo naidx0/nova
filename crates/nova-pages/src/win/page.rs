@@ -604,7 +604,7 @@ impl Page {
             return;
         }
         let Some(control) = self.control().filter(|_| self.is_persons()) else { return self.ends() };
-        self.asks_to_go.set(Some(Instant::now()));
+        self.asks_to_go();
         // SAFETY: a live view on its own thread.
         unsafe {
             // Asleep it answers nothing.

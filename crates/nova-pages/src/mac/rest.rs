@@ -218,7 +218,7 @@ impl Page {
             return;
         }
         if self.is_persons() && self.resumed().is_some() {
-            self.asks_to_go.set(Some(Instant::now()));
+            self.asks_to_go();
             if self.view().is_some_and(|view| view.asks_its_site()) {
                 return;
             }

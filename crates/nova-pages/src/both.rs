@@ -44,8 +44,8 @@ const LONG_REST: Duration = Duration::from_secs(300);
 const LONG_REST_WITH_ROOM: Duration = Duration::from_secs(1_800);
 /// A page that was given a file may send it for this long.
 const SENDS: Duration = Duration::from_secs(3_600);
-/// A page that hangs does not say whether it lets go of its document. After this another one may be asked, and later it again.
-const ANSWERS: Duration = Duration::from_secs(10);
+/// So long a page has to say whether it lets go of its document. One that says nothing until then stays.
+const ANSWERS: Duration = Duration::from_secs(1);
 /// So many may sleep lightly, with everything still in memory. The rest are put away, the longest asleep first.
 const LIGHT: usize = 5;
 /// The same while the computer has memory to spare.
@@ -990,7 +990,7 @@ impl Inner {
             Timer::Ends => page.ends(),
             #[cfg(windows)]
             Timer::Idle => self.idles(&page),
-            Timer::Gone => page.gone(),
+            Timer::Gone => page.has_answered(),
             Timer::Away if page.is_persons() => self.goes_if_next(&page),
             Timer::Away => page.put_away(),
         }
@@ -1040,10 +1040,10 @@ pub struct Page {
     /// Something was typed into this document, or into the one that sent it. Loading it again would lose that, or
     /// send it twice.
     pub typed: Cell<(bool, bool)>,
-    /// Since when its engine is asked whether it lets go of its document. A site can ask back, for something that nobody typed: a
+    /// Its engine is asked whether it lets go of its document, and has not answered yet. A site can ask back, for something that nobody typed: a
     /// drawing that is not saved.
-    pub asks_to_go: Cell<Option<Instant>>,
-    /// It asked back, so it stays until somebody was there again.
+    pub asks_to_go: Cell<bool>,
+    /// It asked back or said nothing, so it stays until somebody was there again.
     pub holds_on: Cell<bool>,
     /// Something was typed into a frame of it.
     pub typed_inside: Cell<bool>,
@@ -1496,11 +1496,24 @@ impl Page {
         self.address.borrow().as_deref().is_some_and(|it| !crate::shut::is_shut(it))
     }
 
-    /// Its engine was asked, and this is the answer, however late it comes. What follows waits until the engine is done with it.
-    /// `yes`: the site lets go of its document. False: nobody asked.
+    pub fn asks_to_go(&self) {
+        self.asks_to_go.set(true);
+        self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Gone, ANSWERS));
+    }
+
+    /// Its time to answer is over, or what it answered is done with.
+    fn has_answered(self: &Rc<Self>) {
+        if self.asks_to_go.get() {
+            self.holds_on.set(true);
+        }
+        self.gone();
+    }
+
+    /// Its engine was asked, and this is the answer. One that comes too late changes nothing any more. What follows waits until
+    /// the engine is done with it. `yes`: the site lets go of its document. False: nobody asked.
     pub fn answers_to_go(&self, yes: bool) -> bool {
-        let asked = self.asks_to_go.take().is_some();
-        if asked {
+        let asked = self.asks_to_go.take();
+        if asked && !self.holds_on.get() {
             self.holds_on.set(!yes);
             self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Gone, Duration::ZERO));
         }
@@ -1513,7 +1526,7 @@ impl Page {
             && !self.away.get()
             && self.typed.get() == (false, false)
             && !self.holds_on.get()
-            && !self.asks_to_go.get().is_some_and(|at| at.elapsed() < ANSWERS)
+            && !self.asks_to_go.get()
             && !self.awake()
             // Whoever comes back to the window finds the one in front as it was, as long as there is memory for that.
             && (self.is_persons() || !(self.placed() && self.up.upgrade().is_some_and(|inner| inner.has_room())))
