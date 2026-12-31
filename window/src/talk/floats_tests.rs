@@ -369,6 +369,30 @@ fn the_head_of_a_long_table_stands_below_where_the_talk_goes_out() {
     assert!(whole.abs_diff(seen) * 100 < whole, "it is as bright as without a fade: {seen} of {whole}");
 }
 
+/// What leads to a table, words or a heading, stands whole over its head. What covers the rows that go under the head cut the
+/// feet of the line before it.
+#[test]
+fn the_line_before_a_table_is_whole() {
+    for before in ["Every jug, query by query:", "### Every jug, query by query"] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(900.0, 700.0, 2.0);
+        send(&mut s, format!("say {before}\\n\\n| Day | Orders |\\n|---|---|\\n| Monday | 214 |"));
+        s.until("all of it", |s| s.all(".answer td").len() == 2 && s.window.nova.desk.running().is_empty());
+        s.over_nothing();
+        s.run(600.0);
+        let line = s.one(".answer :is(p, h3)");
+        assert!(s.rect(line)[1] < s.rect(s.one(".answer thead"))[1]);
+        let place = s.rect(line);
+        let seen = crate::tests::dots(&s.image(), place);
+        let head = ".reads:not(.messenger) .talk-scroll .md .even:not(.broad) thead";
+        s.window.ui.add_sheet("bare", &format!("{head} {{ box-shadow: none; }}"));
+        s.stands();
+        let whole = crate::tests::dots(&s.image(), place);
+        let cut = seen.iter().zip(&whole).filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 2).count();
+        assert!(cut == 0, "{before}: {cut} dots of it are cut off");
+    }
+}
+
 /// In a narrow pane the groups stand close to each other, and no scrap of a word is left between or beside them.
 #[test]
 fn in_a_narrow_pane_no_scrap_of_a_word_stands_in_the_row_over_the_box() {
