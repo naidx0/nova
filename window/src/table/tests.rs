@@ -179,10 +179,39 @@ fn a_tab_that_nobody_gets_leaves_all_as_it_was() {
         }
         moves_to(&mut s, to);
         lets_go(&mut s, to);
+        // It is on its way home, and in no hand.
+        assert_eq!(s.all(".carried").len(), s.all(".carried.returns").len(), "{how}");
+        s.run(400.0);
         assert!(s.all(".carried").is_empty() && s.all(".lands").is_empty(), "{how}");
         assert_eq!((files(&s, all[0]), way(&s)), (0, None), "{how}");
         assert_eq!(s.window.nova.desk.front(), View::Thing(all[2]), "{how}");
         assert_eq!(s.window.nova.desk.tabs().len(), 3, "{how}");
+    }
+}
+
+/// A tab and a session go back to where the hand took them in one movement, as a letter does. With less movement they fade.
+#[test]
+fn what_nobody_takes_goes_back_to_where_it_was() {
+    for (what, less) in [("tab", false), ("session", false), ("tab", true)] {
+        let (mut s, all) = sessions(&["Till", "Receipt"]);
+        s.window.ui.set_reduced_motion(less);
+        let from = if what == "tab" { tab_of(&s, all[1]) } else { row_of(&s, all[1]) };
+        let start = s.middle(from);
+        let nova = s.middle(s.one("#settings"));
+        s.carries(start, nova);
+        let [x, y, ..] = s.rect(s.one(".carried"));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(60.0);
+        let to = s.rect(s.one(".carried.returns"));
+        let far = |[x, y]: [f32; 2]| (x - start.0).hypot(y - start.1);
+        let nearer = far([to[0], to[1]]) < far([x, y]) - 1.0;
+        assert_eq!(nearer, !less, "{what}: {to:?} from {:?} to {start:?}", (x, y));
+        s.run(400.0);
+        assert_eq!(s.all(".carried").len(), 0, "{what}");
+        s.carries(start, nova);
+        lets_go(&mut s, nova);
+        s.run(400.0);
+        assert_eq!((s.all(".carried").len(), s.window.nova.desk.tabs().len()), (0, 2));
     }
 }
 
@@ -301,6 +330,23 @@ fn rows_of_every_height_show_what_is_unsent() {
     }
 }
 
+/// Words are forgotten most in a session that was put away. Emptied by hand the sign goes at once.
+#[test]
+fn the_sign_stands_for_a_settled_session_and_goes_when_the_box_is_emptied() {
+    let (mut s, all) = sessions(&["Till", "Receipt"]);
+    s.window.nova.act(|d| {
+        d.typed(all[0], "Is Friday right?");
+        d.settle(all[0], true);
+    });
+    s.until("it is settled", |s| s.all("#settled").len() == 1);
+    s.press("#settled");
+    s.run(400.0);
+    assert_eq!(unsent(&s, all[0]).as_deref(), Some("Words are not sent yet"));
+    s.window.nova.act(|d| d.typed(all[0], ""));
+    s.run(32.0);
+    assert_eq!(unsent(&s, all[0]), None);
+}
+
 /// What somebody else could build with it: a card that goes into another one's place, and says so.
 struct Panel(&'static str);
 
@@ -395,11 +441,20 @@ fn beside(size: (f32, f32)) {
     let Some(mut film) = Film::new(&format!("27-drag-beside-{}-", size.0), size, 2) else { return };
     let (mut s, all) = sessions(&["Receipt one cent off", "Berth in May", "Till on one page"]);
     s.window.nova.act(|d| _ = d.set("frame", "black"));
-    film.begins(&mut s, "A tab beside another one");
-    let held = if size.0 < 640.0 { all[2] } else { all[1] };
-    let (tab, pane) = (tab_of(&s, held), s.one(".pane.on"));
-    let [x, y, w, h] = s.rect(pane);
-    film.takes(&mut s, tab);
+    let narrow = size.0 < 640.0;
+    film.begins(&mut s, if narrow { "A session beside another one" } else { "A tab beside another one" });
+    let [x, y, w, h] = s.rect(s.one(".pane.on"));
+    // Only the tab in front has room in a narrow row, so there another one comes out of the list.
+    let held = if narrow {
+        let to = s.middle(s.one("#fold"));
+        film.moves(&mut s, to, 40);
+        s.press("#fold");
+        film.runs(&mut s, 60);
+        row_of(&s, all[1])
+    } else {
+        tab_of(&s, all[1])
+    };
+    film.takes(&mut s, held);
     film.moves(&mut s, (x + w * 0.88, y + h * 0.45), 90);
     film.runs(&mut s, 44);
     film.lets_go(&mut s, 120);
@@ -423,6 +478,8 @@ fn film(size: (f32, f32)) {
     let to = s.middle(line);
     film.moves(&mut s, to, 90);
     film.runs(&mut s, 44);
-    film.lets_go(&mut s, 150);
+    film.lets_go(&mut s, 70);
+    film.moves(&mut s, (size.0 * 0.6, size.1 * 0.7), 50);
+    film.runs(&mut s, 70);
     assert_eq!((files(&s, all[0]), way(&s)), (1, Some("Bring back")));
 }

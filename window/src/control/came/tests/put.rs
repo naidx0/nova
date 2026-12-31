@@ -565,6 +565,9 @@ fn films(size: (f32, f32), empty: bool, many: usize) {
     film.moves(&mut s, to, 80);
     // As long as one reads what will happen, and shorter than it takes to open the session.
     film.runs(&mut s, 44);
-    film.lets_go(&mut s, 150);
+    film.lets_go(&mut s, 70);
+    // Away from the row, or one sees what one can press there and not what lies in its box.
+    film.moves(&mut s, (size.0 * 0.6, size.1 * 0.7), 50);
+    film.runs(&mut s, 70);
     assert_eq!(way(&s), Some("Bring back"));
 }
