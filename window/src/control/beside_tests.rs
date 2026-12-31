@@ -1186,12 +1186,20 @@ fn own_words_to_a_question_that_is_answered_elsewhere_stay_where_they_are() {
         assert_eq!((&*s.typed(".small #own-words"), &*s.typed(&talk)), ("Neither one of them", ""));
         s.press("#inbox-place");
         s.run(600.0);
-        assert_eq!((s.typed(".small #own-words"), s.says(".small .need-over")), ("Neither one of them".into(), ELSEWHERE.into()));
+        assert_eq!(
+            (s.typed(".small #own-words"), s.says(".small .need-over")),
+            ("Neither one of them".into(), ELSEWHERE.into())
+        );
         plain(&mut s, Key::Escape);
         s.run(300.0);
         // It is over, and a field that stands there now is that of its next question.
-        let fields: Vec<_> = s.all(".small #own-words").iter().map(|at| s.window.ui.input_value(*at).to_owned()).collect();
-        assert_eq!((fields, s.all(".small .need-over").len()), (vec![String::new(); usize::from(more)], 0), "side {side}");
+        let fields: Vec<_> =
+            s.all(".small #own-words").iter().map(|at| s.window.ui.input_value(*at).to_owned()).collect();
+        assert_eq!(
+            (fields, s.all(".small .need-over").len()),
+            (vec![String::new(); usize::from(more)], 0),
+            "side {side}"
+        );
         assert!(has_keys(&s, ".small"), "side {side}: the keys are for the lines, and not for the box");
     }
 }
