@@ -1,30 +1,397 @@
-//! Sessions that other programs began come over: `docs/bring.md`.
+//! Sessions that other programs began come over: `docs/bring.md`. The logs are only ever read, only after a press, and only by
+//! the name that a list gave. What stands in them is of others: anybody can have written such a file.
 
-use crate::{Host, tools::refuse};
-use nova_model::{Act, NoCode, Sessions, ThingId};
+use crate::{Host, foreign, lock, rooms, tools::refuse, words};
+use nova_agents::transcript::{self, Transcript};
+use nova_model::{
+    Act, Body, ItemId, Kind, Ms, NoCode, Pick, SessionRow, Sessions, Thing, ThingId, Workspace, WorkspaceId, files,
+};
 use nova_store::{Result, Write};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
+    path::{Component, Path, PathBuf},
+    time::SystemTime,
+};
+use uuid::Uuid;
 
 pub const ELSEWHERE: &str = "Open Nova on that computer to bring its sessions over.";
+const CHANGED: &str = "It has changed since this list. Look again.";
+const GONE: &str = "It is not there any more.";
+/// Of a thread whose agent cannot go on with it: why not.
+const ONLY_READS: &str = "only-reads";
 
+/// No line of a log is held whole beyond this.
+const LINE: u64 = 4 << 20;
+/// So much of the begin and of the end of a log is read for the list.
+const HEAD: u64 = 64 << 10;
+const TAIL: u64 = 16 << 10;
+
+/// Of a log: where it is, and how it was when it was read.
+#[derive(Clone)]
+struct Log {
+    path: PathBuf,
+    changed: SystemTime,
+    /// What it says itself.
+    says: SessionRow,
+}
+
+/// What was found when the person last looked.
 #[derive(Default)]
-pub struct Found {}
+pub struct Found {
+    logs: HashMap<PathBuf, Log>,
+    /// What the list showed, by the agent and its name for the session.
+    shown: HashMap<(String, String), (SessionRow, Log)>,
+}
 
-pub enum Old {}
+/// One whole session, read before the store is held.
+pub enum Old {
+    Here,
+    Read { row: SessionRow, items: Vec<(Ms, Body)>, unknown: u64 },
+}
 
-pub fn only_reads(_: &Write, _: ThingId) -> Result<Option<String>> {
-    Ok(None)
+/// What a session is called here. One that was deleted never comes back under its old name, so the next one gets another.
+fn id(agent: &str, session: &str, is: impl Fn(Uuid) -> Result<Option<bool>>) -> Result<(ThingId, bool)> {
+    for n in 0u64.. {
+        let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("nova:bring:{agent}:{session}:{n}").as_bytes());
+        match is(id)? {
+            Some(false) => {}
+            is => return Ok((ThingId(id), is.is_some())),
+        }
+    }
+    unreachable!("nobody deletes that often")
+}
+
+fn is_zipped(path: &Path) -> bool {
+    path.extension().is_some_and(|it| it == "zst")
+}
+
+/// The first `size` bytes of it, as they were written.
+fn opens(file: &mut File, size: u64, zipped: bool) -> io::Result<Box<dyn Read + '_>> {
+    file.rewind()?;
+    let bytes = file.take(size);
+    if !zipped {
+        return Ok(Box::new(bytes));
+    }
+    Ok(Box::new(ruzstd::decoding::StreamingDecoder::new(BufReader::new(bytes)).map_err(io::Error::other)?))
+}
+
+/// What the list needs of it. Who it is stands at the begin, when it was at the end.
+fn glance(mut file: File, path: &Path, agent: &str, size: u64) -> Result<SessionRow> {
+    let mut talk = Transcript::new(agent, path);
+    let mut nothing = |_: Ms, _: Body| Ok::<_, nova_store::Error>(());
+    let zipped = is_zipped(path);
+    let mut head = vec![];
+    // What a zipped one holds behind that may be cut off.
+    let read = opens(&mut file, size, zipped)?.take(HEAD).read_to_end(&mut head);
+    if head.is_empty() {
+        read?;
+    }
+    let mut sees = |bytes: &[u8]| {
+        for line in bytes.split(|it| *it == b'\n').filter_map(|line| serde_json::from_slice(line).ok()) {
+            _ = talk.line(Some(&line), &mut nothing);
+        }
+    };
+    sees(&head);
+    if !zipped && size > HEAD {
+        // From the begin of a line on. One that began in the head was not whole there.
+        let rest = head.iter().rposition(|it| *it == b'\n').map_or(0, |at| at as u64 + 1);
+        let from = (size - TAIL.min(size)).max(rest);
+        file.seek(SeekFrom::Start(from.saturating_sub(1)))?;
+        let mut tail = vec![];
+        file.take(size - from + 1).read_to_end(&mut tail)?;
+        let first = tail.iter().position(|it| *it == b'\n').map_or(tail.len(), |at| at + 1);
+        sees(&tail[first..]);
+    }
+    talk.end(&mut nothing)?;
+    whole(talk.row, size)
+}
+
+fn lines(input: impl Read, mut each: impl FnMut(Option<&serde_json::Value>) -> bool) -> io::Result<()> {
+    let mut input = BufReader::with_capacity(1 << 16, input);
+    let mut line = vec![];
+    loop {
+        line.clear();
+        let n = input.by_ref().take(LINE).read_until(b'\n', &mut line)? as u64;
+        if n == 0 {
+            return Ok(());
+        }
+        let cut = n == LINE && !line.ends_with(b"\n");
+        if cut {
+            input.skip_until(b'\n')?;
+        }
+        if line.trim_ascii().is_empty() {
+            continue;
+        }
+        let value = if cut { None } else { serde_json::from_slice(&line).ok() };
+        if !each(value.as_ref()) {
+            return Ok(());
+        }
+    }
+}
+
+/// All of a log, as long as it is still the one that the list showed.
+fn all(log: &Log) -> Result<Old> {
+    let changed = || refuse(NoCode::Late, CHANGED);
+    let Ok(mut file) = File::open(&log.path) else { return refuse(NoCode::Missing, GONE) };
+    let is = file.metadata()?;
+    let size = log.says.size;
+    if is.len() != size || is.modified().is_ok_and(|it| it != log.changed) {
+        return changed();
+    }
+    let zipped = is_zipped(&log.path);
+    let mut talk = Transcript::new(&log.says.agent, &log.path);
+    // The events may begin long after what they say again.
+    if talk.needs_events() {
+        lines(opens(&mut file, size, zipped)?, |line| {
+            line.into_iter().for_each(|it| talk.event(it));
+            talk.needs_events()
+        })?;
+    }
+    let mut items = vec![];
+    let mut keep = |at, body| -> std::result::Result<(), std::convert::Infallible> {
+        items.push((at, body));
+        Ok(())
+    };
+    lines(opens(&mut file, size, zipped)?, |line| {
+        let Ok(()) = talk.line(line, &mut keep);
+        true
+    })?;
+    let Ok(()) = talk.end(&mut keep);
+    let unknown = talk.unknown;
+    let row = whole(talk.row, size)?;
+    if (&row.session, &row.folder) != (&log.says.session, &log.says.folder) {
+        return changed();
+    }
+    Ok(Old::Read { row, items, unknown })
+}
+
+/// Its name goes to its program as an argument, so it is one and nothing else.
+fn whole(row: SessionRow, size: u64) -> Result<SessionRow> {
+    let plain = |it: u8| it.is_ascii_alphanumeric() || b"-_.".contains(&it);
+    if !(1..=160).contains(&row.session.len()) || row.session.starts_with('-') || !row.session.bytes().all(plain) {
+        return refuse(NoCode::Invalid, "This log does not say which session it is.");
+    }
+    let name = if row.name.is_empty() { row.session.clone() } else { row.name };
+    Ok(SessionRow { name, size, ..row })
+}
+
+/// A folder of this computer, by its whole path.
+fn is_local(folder: &str) -> bool {
+    let path = Path::new(folder);
+    path.is_absolute()
+        && !folder.starts_with("\\\\")
+        && !folder.starts_with("//")
+        && !path.components().any(|it| matches!(it, Component::ParentDir))
+}
+
+/// Why its agent does not go on with it here, in a few words and in a sentence.
+fn stays_old(row: &SessionRow) -> Option<(&'static str, String)> {
+    let label = transcript::label(&row.agent);
+    if !transcript::copies(&row.agent) {
+        Some(("Only to read", format!("Nova cannot go on with a session of {label} yet. You can read it here.")))
+    } else if !is_local(&row.folder) {
+        Some(("Only to read", "It ran on another computer. You can read it here.".into()))
+    } else {
+        None
+    }
+}
+
+/// Why nothing can be said there.
+pub fn only_reads(w: &Write, thing: ThingId) -> Result<Option<String>> {
+    w.kept(ONLY_READS, thing.0)
+}
+
+impl Found {
+    fn looks(&mut self, places: impl Iterator<Item = (&'static str, PathBuf, usize)>) -> u32 {
+        let (mut was, mut unread) = (std::mem::take(&mut self.logs), 0);
+        for (agent, root, deep) in places {
+            let mut todo = vec![(root, deep)];
+            while let Some((folder, deep)) = todo.pop() {
+                for it in fs::read_dir(&folder).into_iter().flatten().flatten() {
+                    let (path, name) = (it.path(), it.file_name());
+                    // A link says that it is one, and is not followed.
+                    let Ok(kind) = it.file_type() else { continue };
+                    if kind.is_dir() && deep > 0 {
+                        todo.push((path, deep - 1));
+                        continue;
+                    }
+                    if !kind.is_file() || !transcript::accepts(agent, &name.to_string_lossy()) {
+                        continue;
+                    }
+                    // Of the open file: Windows tells the size of one that is being written late in its folder.
+                    let Ok((file, is)) =
+                        File::open(&path).and_then(|file| Ok((file.metadata()?, file))).map(|(is, file)| (file, is))
+                    else {
+                        unread += 1;
+                        continue;
+                    };
+                    let changed = is.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                    if let Some(old) = was.remove(&path).filter(|it| (it.says.size, it.changed) == (is.len(), changed))
+                    {
+                        self.logs.insert(path, old);
+                    } else if let Ok(says) = glance(file, &path, agent, is.len()) {
+                        self.logs.insert(path.clone(), Log { path, changed, says });
+                    } else if is.len() > 0 {
+                        unread += 1;
+                    }
+                }
+            }
+        }
+        unread
+    }
 }
 
 impl Host {
+    /// Every session that another program began on this computer.
     pub fn old_sessions(&self) -> Sessions {
-        Sessions::default()
+        let sorry = |words: &str| Sessions { rows: vec![], issues: vec![words.into()] };
+        let Some(home) = self.home.as_deref() else { return sorry("There is no home folder here.") };
+        let finder = self.core().store.finder();
+        let Ok((finder, known)) = finder.and_then(|it| it.sessions().map(|known| (it, known))) else {
+            return sorry("Nova could not read its file.");
+        };
+        let mut found = lock(&self.old);
+        // Only what a person can have moved is looked for elsewhere: a Nova that pretends has all of its own in its folder.
+        let unread = found.looks(transcript::places(home, home != self.folder));
+        let mut issues = vec![];
+        if unread > 0 {
+            issues.push(format!("{unread} of them could not be read."));
+        }
+        let mut theirs = HashMap::new();
+        for (file, second) in [("state.sqlite", false), ("statev2.sqlite", true)] {
+            let file = home.join(".t3/userdata").join(file);
+            if !file.is_file() {
+                continue;
+            }
+            let read = nova_store::logs::t3(&file, second, &mut |[agent, session, title, folder]| {
+                if let Some(agent) = transcript::provider(&agent) {
+                    theirs.insert((agent.to_owned(), session), (title, folder));
+                }
+            });
+            if read.is_err() {
+                issues.push("The list of T3 Code could not be read.".into());
+            }
+        }
+        let mut shown: HashMap<_, (SessionRow, Log)> = HashMap::new();
+        for log in found.logs.values().filter(|it| !known.contains_key(&it.says.session)) {
+            let key = (log.says.agent.clone(), log.says.session.clone());
+            // A session can stand in several. The last one has all of it.
+            let newer = |other: &Log| (other.says.end, &other.path) >= (log.says.end, &log.path);
+            if shown.get(&key).is_some_and(|(_, other)| newer(other)) {
+                continue;
+            }
+            let mut row = log.says.clone();
+            let is_there = |folder: &str| is_local(folder) && Path::new(folder).is_dir();
+            if let Some((title, folder)) = theirs.get(&key) {
+                row.t3 = true;
+                if !title.trim().is_empty() {
+                    row.name = words::clip(&words::line(title), 120);
+                }
+                // It may have worked in a copy that is gone by now.
+                if !is_there(&row.folder) && is_there(folder) {
+                    row.folder.clone_from(folder);
+                }
+            }
+            row.reason = stays_old(&row).map(|it| it.0.into());
+            if row.reason.is_none() && !is_there(&row.folder) {
+                row.reason = Some("Its folder is gone".into());
+            }
+            let Ok((id, here)) = id(&row.agent, &row.session, |id| finder.is_there(id)) else { continue };
+            (row.id, row.here) = (id, here);
+            shown.insert(key, (row, log.clone()));
+        }
+        let mut rows: Vec<_> = shown.values().map(|it| it.0.clone()).collect();
+        rows.sort_by(|a, b| b.end.cmp(&a.end).then(a.id.cmp(&b.id)));
+        found.shown = shown;
+        issues.push("Nothing comes from Antigravity, Devin and OpenCode yet.".into());
+        Sessions { rows, issues }
     }
 
-    pub fn read_old(&self, _: &Act) -> Result<Old> {
-        refuse(NoCode::Missing, "It is not there any more.")
+    /// The whole of one that the person chose, before the store is held.
+    pub fn read_old(&self, act: &Act) -> Result<Old> {
+        let Act::Bring { id: wanted, agent, session, folder, size, .. } = act else {
+            return refuse(NoCode::Invalid, GONE);
+        };
+        if self.core().store.finder()?.is_there(wanted.0)? == Some(true) {
+            return Ok(Old::Here);
+        }
+        let key = (agent.clone(), session.clone());
+        let find = || lock(&self.old).shown.get(&key).cloned();
+        // This engine began after the list was made.
+        let Some((row, log)) = find().or_else(|| {
+            self.old_sessions();
+            find()
+        }) else {
+            return refuse(NoCode::Missing, GONE);
+        };
+        if (&row.folder, row.size) != (folder, *size) {
+            return refuse(NoCode::Late, CHANGED);
+        }
+        let Old::Read { items, unknown, .. } = all(&log)? else { return Ok(Old::Here) };
+        Ok(Old::Read { row, items, unknown })
     }
 }
 
-pub fn comes(_: &mut Write, _: &Act, old: Old) -> Result<()> {
-    match old {}
+/// All of it at once, or nothing.
+pub fn comes(w: &mut Write, act: &Act, old: Old) -> Result<()> {
+    let Act::Bring { id: wanted, agent, session, .. } = act else { return refuse(NoCode::Invalid, GONE) };
+    if let Some(mut it) = w.thing(*wanted)? {
+        if it.settled {
+            it.pressed(false, w.now);
+            w.put_thing(it)?;
+        }
+        return Ok(());
+    }
+    let Old::Read { row, items, unknown } = old else { return refuse(NoCode::Late, CHANGED) };
+    let is = |id| Ok(w.row(id)?.map(|it| !matches!(it, nova_model::Row::Gone(_))));
+    if id(agent, session, is)?.0 != *wanted {
+        return refuse(NoCode::Late, CHANGED);
+    }
+    let reason = stays_old(&row).map(|it| it.1);
+    let folder = Some(&row.folder).filter(|it| is_local(it));
+    let same = |it: &Workspace| folder.zip(it.folder.as_ref()).is_some_and(|(a, b)| files::same(a, b));
+    let project = match w.workspaces()?.into_iter().find(same) {
+        Some(it) if rooms::is_shared(w, it.id)? => {
+            return refuse(NoCode::Forbidden, "Its project is shared, and others would see it. Stop sharing it first.");
+        }
+        Some(it) => {
+            if it.closed {
+                w.put_workspace(Workspace { closed: false, ..it.clone() })?;
+            }
+            it.id
+        }
+        None => {
+            let project = WorkspaceId::new();
+            let name = files::names(&row.folder).next().filter(|_| folder.is_some()).unwrap_or("Old sessions");
+            w.put_workspace(Workspace::new(project, words::clip(name, 160), folder.cloned(), w.now))?;
+            project
+        }
+    };
+    let now = w.now;
+    let when = |at: Ms| if (1..=now).contains(&at) { at } else { now };
+    let pick = Pick { agent: agent.clone(), model: None, effort: None };
+    let mut thing = Thing::new(*wanted, project, Kind::Thread { pick: Some(pick) }, row.name.clone(), now);
+    (thing.made, thing.touched) = (when(row.start), when(row.end));
+    w.put_thing(thing)?;
+    w.set_renamed(*wanted)?;
+    foreign::comes(w, *wanted, &format!("a session of {}", transcript::label(agent)))?;
+    let (mut n, mut said) = (0, vec![]);
+    for (at, body) in items {
+        n += 1;
+        let theirs = matches!(body, Body::Said(_));
+        let id = w.put_old(*wanted, n, when(at), body)?;
+        said.extend(theirs.then_some(id));
+    }
+    foreign::came_over(w, *wanted, &said)?;
+    if unknown > 0 {
+        let lines = if unknown == 1 { "line" } else { "lines" };
+        let note = Body::Note(format!("Nova did not know {unknown} {lines} of its log."));
+        n = w.add(*wanted, ItemId::new(), None, note)?.n;
+    }
+    match reason {
+        Some(reason) => w.keep(ONLY_READS, wanted.0, Some(&reason)),
+        None => w.set_talk(*wanted, agent, Some(&nova_agents::copy_of(session)), n),
+    }
 }

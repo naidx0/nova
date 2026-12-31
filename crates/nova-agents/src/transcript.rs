@@ -171,8 +171,9 @@ impl Transcript {
 
     /// Grok Build writes a message down as it comes, some letters at a time.
     fn piece<E>(&mut self, person: bool, more: &str, emit: Emit<'_, E>) -> Result<bool, E> {
-        {
-            {
+        match &mut self.piece {
+            Some((same, _, said)) if *same == person => said.push_str(more),
+            _ => {
                 let at = self.at;
                 self.end(emit)?;
                 self.piece = Some((person, at, more.into()));
@@ -358,7 +359,10 @@ fn step(agent: &str, folder: &str, name: &str, part: &Value) -> Call {
         }
     };
     let target = match &tool {
-        _ => target,
+        Tool::Run => program(&target),
+        _ if target.contains("://") => site(&target),
+        Tool::Read | Tool::Write => target,
+        _ => String::new(),
     };
     let tool = match tool {
         Tool::Other(name) => Tool::Other(clip(&plain_line(&name), 60)),
@@ -367,8 +371,94 @@ fn step(agent: &str, folder: &str, name: &str, part: &Value) -> Call {
     Call { state: CallState::Done, ..begun((tool, clip(&plain_line(&target), 200))) }
 }
 
+/// Where the first word behind it says what it does, and is never a value.
+const DO_MANY: [&str; 24] = [
+    "git",
+    "gh",
+    "cargo",
+    "npm",
+    "pnpm",
+    "yarn",
+    "bun",
+    "deno",
+    "npx",
+    "go",
+    "docker",
+    "podman",
+    "kubectl",
+    "terraform",
+    "pip",
+    "uv",
+    "poetry",
+    "brew",
+    "apt",
+    "apt-get",
+    "dotnet",
+    "swift",
+    "gradle",
+    "rustup",
+];
+
+/// Of a command only its program, and what that is to do: "git commit". Everything behind it can be a key, and for another
+/// program its first word already. Whatever is not plainly a program is nothing.
 fn program(command: &str) -> String {
-    command.into()
+    let mut rest = command.trim_start();
+    // Values that are set only for it.
+    while let Some((name, value)) = rest
+        .split_once('=')
+        .filter(|(name, _)| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    {
+        _ = name;
+        let Some(end) = word(value) else { return String::new() };
+        rest = value[end..].trim_start();
+    }
+    let Some(end) = word(rest) else { return String::new() };
+    let (first, rest) = rest.split_at(end);
+    let first = first.trim_matches(['"', '\'']);
+    let name = first.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    let plain = |it: &str, more: &[u8]| it.bytes().all(|b| b.is_ascii_alphanumeric() || more.contains(&b));
+    if name.is_empty()
+        || name.len() > 20
+        || !plain(name, b"-_.+")
+        || !name.starts_with(|c: char| c.is_ascii_alphabetic())
+    {
+        return String::new();
+    }
+    let does = rest.split_whitespace().next().unwrap_or_default();
+    let known = DO_MANY.contains(&name) && (2..=14).contains(&does.len());
+    if known && does.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') && !does.starts_with('-') {
+        format!("{name} {does}")
+    } else {
+        name.into()
+    }
+}
+
+/// Where the first word of a shell ends. Nothing: more than letters and plain quotes is in it, so nobody can tell.
+fn word(text: &str) -> Option<usize> {
+    let mut quote = None;
+    for (at, c) in text.char_indices() {
+        match (quote, c) {
+            (Some(open), c) if c == open => quote = None,
+            (_, '`' | '$' | '\n') => return None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(' | ')' | '<' | '>') => return None,
+            (None, ';' | '|' | '&') => return Some(at),
+            (None, c) if c.is_whitespace() => return Some(at),
+            _ => {}
+        }
+    }
+    quote.is_none().then_some(text.len())
+}
+
+/// Of an address only whose it is. A name, a key or a search stands before and behind that.
+fn site(address: &str) -> String {
+    let rest = address.split_once("://").map_or("", |it| it.1);
+    let host = rest.split(['/', '?', '#', '\\', ' ']).next().unwrap_or_default();
+    let host = host.rsplit('@').next().unwrap_or_default();
+    let plain = host.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b));
+    if plain { host.into() } else { String::new() }
 }
 
 #[cfg(test)]
