@@ -13,6 +13,7 @@ mod does;
 mod door;
 mod drafts;
 mod habits;
+mod halts;
 mod health;
 mod helpers;
 mod hints;

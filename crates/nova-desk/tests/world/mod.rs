@@ -1154,6 +1154,13 @@ impl Engine {
                 self.write(vec![], vec![item]);
                 Outcome::Ok
             }
+            Act::Halt { thing: id, task, .. } => match thing(&self.file, id) {
+                Some(it) if it.busy() && it.task == task => {
+                    self.change(id, |it| it.mark = Mark::Idle);
+                    Outcome::Ok
+                }
+                _ => no(NoCode::Late),
+            },
             Act::StopCall { thing, call } => {
                 let mut all = self.file.items.get(&thing).into_iter().flatten();
                 let Some(mut item) = all.find(|i| i.id == call).cloned() else { return no(NoCode::Missing) };

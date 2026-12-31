@@ -1052,6 +1052,11 @@ pub fn no_change(away: &str) -> String {
     format!("{away}, so nothing there was changed.")
 }
 
+/// It left, and no answer came.
+pub fn nobody_knows(away: &str) -> String {
+    format!("{away}, so nobody knows whether that was done.")
+}
+
 pub fn lost(computer: &str) -> String {
     format!("{} is away. It goes on when that is back", or_computer(computer))
 }
