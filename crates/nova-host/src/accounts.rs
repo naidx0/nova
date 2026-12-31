@@ -152,6 +152,9 @@ fn at_work(w: &Write, agent: &str) -> Result<bool> {
 
 /// What the person does with one.
 pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
+    if let DoAccount::Then { .. } = it {
+        return Ok(None);
+    }
     let (DoAccount::New { agent, account }
     | DoAccount::Name { agent, account, .. }
     | DoAccount::Use { agent, account }
@@ -195,7 +198,7 @@ pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
             return refuse(NoCode::Late, "A turn still uses this account. Wait for it to finish, then try again.");
         }
         DoAccount::Remove { .. } => all.more.retain(|it| it.id != *account),
-        DoAccount::SignsOut { .. } => {}
+        DoAccount::Then { .. } | DoAccount::SignsOut { .. } => {}
     }
     w.keep(ACCOUNTS, id(agent), Some(&all))?;
     Ok(None)

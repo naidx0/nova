@@ -247,7 +247,7 @@ impl Desk {
                     info.listed = nova_model::Listed::Unknown;
                 }
                 DoAccount::Remove { account, .. } => all.all.retain(|it| it.id != *account),
-                DoAccount::SignsOut { .. } => {}
+                DoAccount::Then { .. } | DoAccount::SignsOut { .. } => {}
             }
         }
         self.tell_do(h, Act::Account(it));

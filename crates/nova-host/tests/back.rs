@@ -627,6 +627,128 @@ async fn what_another_one_has_begun_stays_with_it_when_the_first_plan_opens() {
     assert!(programs.none() && others.none());
 }
 
+fn each_time(from: &str, to: Option<&str>) -> Act {
+    Act::Account(DoAccount::Then { agent: from.into(), to: to.map(pick_of) })
+}
+
+/// The person chose it once. From then on what meets the limit goes on with the other one by itself, once, and the talk says
+/// so in one line. It stays there when the first plan opens, a new session begins with the usual agent then, and once it is
+/// taken back everything waits as before.
+#[tokio::test]
+async fn each_time_a_plan_is_used_up_the_chosen_one_goes_on_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = Here::with(folder.path(), &[&a, &b], Limits { tick: ms(300), ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    w.ok(each_time("a", Some("b"))).await;
+    let until = nova_store::now() + 3 * HOUR;
+    let one = w.say(thing, "I am back").await;
+    let key = p.begin().await;
+    p.end(key, Why::Limit { until: Some(until) }).await;
+    let mut q = others.next().await;
+    assert!(q.about.contains("Person: hello"), "the talk goes along: {}", q.about);
+    assert!(answers(&mut q).await.ends_with("I am back"));
+    w.until("it is through", |w| !w.busy(thing)).await;
+    assert_eq!((w.sent(one), w.thing(thing).limit), (Some(Sent::Taken), None));
+    assert_eq!(w.notes(thing), ["a is used up. Went on with b"]);
+    assert!(!w.all(thing).any(|it| matches!(it.body, Body::Speaks(_))), "one line says it");
+    // What is written while everybody knows that it is used up does not even try the first one.
+    let new = w.thread_with(pick_of("a")).await;
+    let two = w.say(new, "a new one").await;
+    let mut r = others.next().await;
+    assert!(answers(&mut r).await.ends_with("a new one"));
+    w.until("that is through", |w| !w.busy(new)).await;
+    assert_eq!((w.sent(two), w.notes(new)), (Some(Sent::Taken), vec!["a is used up. Went on with b"]));
+    // The first plan is open again.
+    nova_store::AHEAD.fetch_add(3 * HOUR + 1, Relaxed);
+    w.wait(700).await;
+    assert_eq!(w.thing(thing).kind, Kind::Thread { pick: Some(pick_of("b")) }, "nothing goes back by itself");
+    assert!(programs.none() && others.none() && [&mut p, &mut q, &mut r].into_iter().all(no_message));
+    let (usual, mut p) = talked(&mut w, &mut programs, "a").await;
+    w.ok(each_time("a", None)).await;
+    let until = nova_store::now() + 3 * HOUR;
+    refused(&mut w, &mut p, usual, "and now", until).await;
+    w.wait(500).await;
+    assert!(stands_until(&w, usual, until) && others.none() && w.notes(usual).is_empty());
+}
+
+/// Each of the two is the way out of the other. When both are used up, or the other one cannot begin, everything waits for its
+/// own plan as it does without that, and nobody is asked twice.
+#[tokio::test]
+async fn when_the_chosen_one_has_nothing_left_either_all_waits_and_nothing_goes_round() {
+    for starts in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+        b.broken.store(!starts, Relaxed);
+        let _host = Here::with(folder.path(), &[&a, &b], Limits { tick: ms(300), ..Limits::default() });
+        let mut w = Window::open(folder.path());
+        let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+        w.ok(each_time("a", Some("b"))).await;
+        w.ok(each_time("b", Some("a"))).await;
+        let until = nova_store::now() + 3 * HOUR;
+        let item = w.say(thing, "I am back").await;
+        let key = p.begin().await;
+        p.end(key, Why::Limit { until: Some(until) }).await;
+        let why = if starts {
+            let mut q = others.next().await;
+            let key = q.begin().await;
+            q.end(key, Why::Limit { until: Some(until + HOUR) }).await;
+            "The limit of b is reached, too."
+        } else {
+            "b could not begin. Not signed in."
+        };
+        w.until("why", |w| w.notes(thing) == [why]).await;
+        w.until("it waits", |w| stands_until(w, thing, until)).await;
+        w.wait(900).await;
+        assert!(stands_until(&w, thing, until) && w.notes(thing) == [why], "{:?}", w.notes(thing));
+        assert!(programs.none() && others.none() && no_message(&mut p), "it goes round");
+        assert_eq!(w.sent(item), Some(Sent::Waiting));
+        // A second session, now that both are known to be used up, has no line of its own for that.
+        if starts {
+            let new = w.thread_with(pick_of("a")).await;
+            w.say(new, "a new one").await;
+            w.until("that waits too", |w| stands_until(w, new, until)).await;
+            w.wait(500).await;
+            assert!(stands_until(&w, new, until) && w.notes(new).is_empty() && others.none());
+            w.ok(Act::Stop { thing: new }).await;
+        }
+        nova_store::AHEAD.fetch_add(3 * HOUR, Relaxed);
+        assert!(answers(&mut p).await.ends_with("I am back"));
+        w.until("it is through", |w| !w.busy(thing)).await;
+        assert_eq!(w.sent(item), Some(Sent::Taken));
+        assert!(others.none());
+    }
+}
+
+/// What waits already when the person chooses it goes too. Also when the engine ended in between.
+#[tokio::test]
+async fn what_waits_already_goes_on_with_the_one_that_is_chosen_then() {
+    for ended in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+        let mut host = Here::with(folder.path(), &[&a, &b], Limits { tick: ms(300), ..Limits::default() });
+        let mut w = Window::open(folder.path());
+        let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+        let until = nova_store::now() + 3 * HOUR;
+        let item = refused(&mut w, &mut p, thing, "I am back", until).await;
+        if ended {
+            drop(host);
+            host = Here::with(folder.path(), &[&a, &b], Limits { tick: ms(300), ..Limits::default() });
+            w = Window::open(folder.path());
+            w.look_at(thing).await;
+            w.until("it waits on", |w| stands_until(w, thing, until)).await;
+        }
+        w.ok(each_time("a", Some("b"))).await;
+        let mut q = others.next().await;
+        assert!(answers(&mut q).await.ends_with("I am back"));
+        w.until("it is through", |w| !w.busy(thing)).await;
+        assert_eq!((w.sent(item), w.notes(thing)), (Some(Sent::Taken), vec!["a is used up. Went on with b"]));
+        assert!(programs.none() && others.none());
+        drop(host);
+    }
+}
+
 /// Only the one that was pressed goes. When that comes through, there is room for the other as well.
 #[tokio::test]
 async fn of_two_that_wait_at_a_limit_the_one_that_was_pressed_goes_first() {

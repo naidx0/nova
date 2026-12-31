@@ -331,6 +331,32 @@ async fn a_helper_that_waits_for_its_plan_goes_on_with_another_agent_or_waits_ag
     }
 }
 
+/// Its plan is said to be used up before it begins, and the person chose who goes on then.
+#[tokio::test]
+async fn a_helper_goes_on_by_itself_with_the_one_that_was_chosen_for_that() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = here(folder.path(), &[&a, &b], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    w.ok(Act::Account(DoAccount::Then { agent: "a".into(), to: Some(pick_of("b")) })).await;
+    let until = w.things[&boss.thing].touched + 3_600_000;
+    let span = Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(until) };
+    boss.p.tell(Event::Used(vec![span], String::new())).await;
+    boss.p.words("w", "I start them").await;
+    w.until("its words", |w| w.words(boss.thing) == ["I start them"]).await;
+    let one = boss.starts(&mut w, "one", "a").await;
+    w.look_at(one).await;
+    let mut q = others.next().await;
+    let (name, key) = does(&mut q).await;
+    assert_eq!(name, "one");
+    q.words("w", "It is done.").await;
+    q.end(key, Why::Done).await;
+    w.until("it is over", |w| !w.busy(one)).await;
+    assert_eq!((w.notes(one), w.thing(one).limit), (vec!["a is used up. Went on with b"], None));
+    assert!(programs.none() && others.none());
+}
+
 #[tokio::test]
 async fn those_that_wait_are_still_in_line_after_the_engine_was_killed() {
     let folder = tempfile::tempdir().unwrap();

@@ -372,6 +372,54 @@ async fn at_its_limit_a_task_that_the_new_one_cannot_begin_stands_there_again() 
     }
 }
 
+/// The limit cuts a task off, and the person chose who goes on then. Nothing asks them, and when that one has nothing left
+/// either the task stands at its limit with its card, as without that.
+#[tokio::test]
+async fn a_task_that_the_limit_cuts_off_goes_on_by_itself_with_the_one_that_was_chosen() {
+    for goes in [true, false] {
+        let mut t = at_work().await;
+        let (w, thing, b) = (&mut t.w, t.thing, of("b", "sonnet"));
+        for (agent, to) in [("a", b.clone()), ("b", of("a", "opus"))] {
+            w.ok(Act::Account(DoAccount::Then { agent: agent.into(), to: Some(to) })).await;
+        }
+        let until = nova_store::now() + 3 * 3_600_000;
+        t.a.end(t.first, Why::Limit { until: Some(until) }).await;
+        let mut p = t.of_b.next().await;
+        let (key, text, pick) = prompt(&mut p).await;
+        assert_eq!((&*text, &pick), (TAKES_OVER, &b));
+        let open = |w: &Window| w.decisions.iter().filter(|it| it.state == Decided::Open).count();
+        if goes {
+            p.words("w", "Now the window.").await;
+            p.end(key, Why::Done).await;
+            w.until("rest", |w| !w.busy(thing)).await;
+            assert_eq!((w.thing(thing).limit, w.notes(thing)), (None, vec!["a is used up. Went on with b"]));
+            assert_eq!((chosen(w, thing), open(w)), (b, 0));
+        } else {
+            p.end(key, Why::Limit { until: Some(until) }).await;
+            w.until("it stands at its limit", |w| {
+                w.thing(thing).limit == Some(AtLimit { until: Some(until) }) && open(w) == 1
+            })
+            .await;
+            w.wait(400).await;
+            assert_eq!((chosen(w, thing), w.notes(thing)), (of("a", "opus"), vec!["The limit of b is reached, too."]));
+        }
+        assert!(t.of_a.none() && t.of_b.none() && speaks(w, thing).is_empty());
+    }
+}
+
+/// The person stopped it, and its program says its limit while it goes. Nobody goes on with that.
+#[tokio::test]
+async fn what_the_person_stopped_goes_on_with_nobody() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    w.ok(Act::Account(DoAccount::Then { agent: "a".into(), to: Some(of("b", "sonnet")) })).await;
+    w.ok(Act::Stop { thing }).await;
+    t.a.end(t.first, Why::Limit { until: None }).await;
+    w.until("rest", |w| !w.busy(thing)).await;
+    w.wait(400).await;
+    assert!(t.of_a.none() && t.of_b.none() && !w.busy(thing) && w.notes(thing).is_empty());
+}
+
 #[tokio::test]
 async fn a_failed_start_of_a_withdrawn_handover_cannot_discard_the_next_message() {
     use crate::said::start_stop::{delayed, no_more};
