@@ -8342,10 +8342,10 @@ fn a_computer_that_is_away_is_told_in_one_sentence() {
     let it = w.app.desk.absent_from(t).unwrap();
     assert_eq!(Some(&it), w.app.desk.absent_at(&road(1)).as_ref());
     assert_eq!((&*it.nick, it.seen), ("Desktop 2", w.app.desk.computer_at(&road(1)).unwrap().seen));
-    assert_eq!(it.tells(0), "Desktop 2 is away. What you send waits here until it is back");
+    assert_eq!(it.tells(0), "Desktop 2 is away. What you write goes out when it is back");
     assert_eq!(
         it.tells(5 * 60_000),
-        "Desktop 2 is away, last seen 5 min ago. What you send waits here until it is back"
+        "Desktop 2 is away, last seen 5 min ago. What you write goes out when it is back"
     );
     // One that answers and lets nobody in has said why.
     w.app.desk.hear(&road(1), Down::Bye { words: "It is not open to you.".into() });
