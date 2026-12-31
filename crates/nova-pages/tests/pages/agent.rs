@@ -281,6 +281,9 @@ fn a_frame_from_another_site_is_seen_pressed_and_typed_into() {
     let said = w.does(page, r#"type("Card number", "4242"); press("Pay"); return readAll("css=#out")"#);
     assert_eq!(said, r#"["Paid with 4242"]"#);
     assert!(w.look(page, false).contains("field \"Card number\" = \"(hidden)\""), "now it is in sight");
+    // Also with a press first, while the frame is still out of sight: the engine leaves some questions about such a one open.
+    let page = w.open("/around");
+    assert!(w.does(page, r#"press("Pay"); return readAll("css=#out")"#).contains("Paid with"));
 }
 
 #[cfg_attr(windows, test)]
