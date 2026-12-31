@@ -693,6 +693,12 @@
   content: ""; position: absolute; z-index: -1; left: -16px; right: var(--to-bar, -16px); top: -20px; height: 23px; pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--out-1) 4px, var(--out-2) 8px, var(--out-3) 13px, var(--out-4) 18px, var(--out-5) 22px, var(--page) 25px);
 }
+/* Beside signs alone the talk goes on, so it goes out at the box, which is 8 under them, and not over them: where it does with nothing
+   there. */
+.box-above:has(> .only-signs):not(:has(> .over-view.open))::before {
+  content: ""; position: absolute; z-index: -1; left: -16px; right: var(--to-bar, -16px); bottom: -11px; height: 23px; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--out-1) 4px, var(--out-2) 8px, var(--out-3) 13px, var(--out-4) 18px, var(--out-5) 22px, var(--page) 25px);
+}
 /* A solid box shows nothing of it. */
 @media (prefers-reduced-transparency: reduce) { .over-lines, .box-above { --goes-on: 0px; --softly: 0px; } }
 /* In a narrow pane the bar one scrolls with is within that. */
