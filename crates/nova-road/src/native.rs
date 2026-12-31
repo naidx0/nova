@@ -239,13 +239,10 @@ impl Device {
         self.relays.is_empty() || dial::seems(&self.endpoint)
     }
 
-    /// Whether it is, asked for real. Without any relay there is nobody to ask, and an address has to do. One that was given
-    /// other ways than sockets has none.
+    /// Whether it is, asked for real. Without any relay there is nobody to ask, and its own address stays when the way out is
+    /// gone, so then nobody knows. One that was given other ways than sockets takes those for good.
     async fn works(&self) -> bool {
-        if !self.relays.is_empty() {
-            return dial::any(&self.relays).await;
-        }
-        self.endpoint.bound_sockets().is_empty() || !self.endpoint.addr().addrs.is_empty()
+        if self.relays.is_empty() { self.endpoint.bound_sockets().is_empty() } else { dial::any(&self.relays).await }
     }
 
     // On startup, tell our own paired computers once. Guests never receive a presence signal.

@@ -98,3 +98,12 @@ async fn a_line_that_is_let_go_after_a_removal_carries_the_reason_itself() {
     }
     tokio::join!(host.close(), window.close());
 }
+
+/// Its own address stays while the way out is gone. Nobody can be asked without a relay, so nobody is away for being silent.
+#[tokio::test]
+async fn an_address_of_its_own_is_no_proof_that_the_net_works() {
+    let device = device(&MemoryLookup::new()).await;
+    assert!(!device.endpoint.bound_sockets().is_empty());
+    assert!(!device.works().await);
+    device.close().await;
+}
