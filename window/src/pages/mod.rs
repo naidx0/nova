@@ -7,6 +7,9 @@ pub mod allow;
 mod allow_tests;
 mod behind;
 mod brings;
+pub mod crossing;
+#[cfg(test)]
+mod crossing_tests;
 mod does;
 pub mod extensions;
 mod fills;
@@ -142,6 +145,12 @@ const AGENTS: nova_pages::Profile = nova_pages::Profile::Account(Uuid::from_u128
 /// A small picture, as the kit takes it.
 #[derive(Clone)]
 pub struct Pixels(Arc<ImageData>);
+
+/// What one saw last of the tabs that nobody looks at.
+pub fn weighs(nova: &Nova) -> nova_desk::Weight {
+    let (many, bytes) = seen(nova).pages.as_ref().map_or((0, 0), |pages| pages.lasts());
+    nova_desk::Weight { what: "last pictures of web pages", many, bytes }
+}
 
 fn pixels(png: &[u8]) -> Option<Pixels> {
     let dots = stencil_image::Limits::EMBEDDED.decode_premul(png)?;
@@ -632,6 +641,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     arrives(nova);
     tiny::rests(nova);
     brings::tells(nova);
+    crossing::turn(nova);
     seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
     let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
     if !seen(nova).warmed {
@@ -1151,6 +1161,15 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         small::hear(nova, id, &says);
         return loads::of_nobody(nova, says);
     };
+    // Of a page that was put away one sees what it looked like until it has drawn itself, or something needs to be seen.
+    if let Says::Drawn | Says::Died { .. } | Says::Asks(Some(_)) | Says::Wishes(Some(_)) | Says::Hangs(true) = &says {
+        nova.later(move |doc, nova| {
+            // With it goes the line that says what it is.
+            if glass::drawn(doc, thing) {
+                nova.post().send(|n| _ = web(n));
+            }
+        });
+    }
     if whole::hear(nova, thing, &says) {
         return;
     }

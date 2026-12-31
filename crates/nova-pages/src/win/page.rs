@@ -1,6 +1,7 @@
 //! One page: a WebView2 control without a window of its own, drawn into a visual that the window gives it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -20,7 +21,7 @@ use windows::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, As
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 
-use super::both::{Page, Timer, lies_in};
+use super::both::{DRAWS, IS_PAPER, Page, Timer, lies_in};
 use super::{Chord, Engine, wishes};
 use crate::line::Board;
 use crate::signs::list_of;
@@ -42,6 +43,13 @@ const ASKS_WHETHER_THERE: Duration = Duration::from_secs(5);
 /// What a site counts on when it says nothing about its background.
 const PAPER: COREWEBVIEW2_COLOR = COREWEBVIEW2_COLOR { A: 255, R: 255, G: 255, B: 255 };
 
+/// A field for a file need not stand anywhere in a document, or stands in a part that nobody sees into. Then only who reads
+/// what was chosen shows that something was. The two at the end hand files over without a field.
+const TAKES_A_FILE: &str = "(() => { const seen = new WeakSet(), tells = (it) => { if (it?.length && !seen.has(it)) { seen.add(it); globalThis.novaTakes?.(''); } return it; };
+  const field = globalThis.HTMLInputElement?.prototype, files = field && Object.getOwnPropertyDescriptor(field, 'files'); if (!files?.get) return;
+  Object.defineProperty(field, 'files', { ...files, get: new Proxy(files.get, { apply: (does, on, args) => tells(Reflect.apply(does, on, args)) }) });
+  for (const name of ['showOpenFilePicker', 'showDirectoryPicker']) if (globalThis[name]) globalThis[name] = new Proxy(globalThis[name], { apply(does, on, args) {
+    const all = Reflect.apply(does, on, args); all.then((it) => tells([it].flat()), () => {}); return all } }) })()";
 /// Says when a site wants a passkey or a security key. This one has to stand in the page's own world.
 const ASKS_FOR_A_KEY: &str = "(() => { const all = globalThis.CredentialsContainer?.prototype; if (!all) return;
   for (const name of ['get', 'create']) all[name] = new Proxy(all[name], { apply(does, on, args) {
@@ -60,6 +68,12 @@ pub struct Own {
     pub last: Cell<bool>,
     /// Where the file lies that it shows. A page that shows none has an empty one.
     folder: RefCell<String>,
+    /// What it goes to now is the answer to something that is sent.
+    posts: Cell<bool>,
+    /// The addresses where something was sent to.
+    answers: RefCell<HashSet<String>>,
+    /// The name that the engine gave to the script which brings back what the site kept.
+    gives: RefCell<Option<String>>,
     /// It asked for its control and has none yet.
     starting: Cell<bool>,
     control: RefCell<Option<Rc<Control>>>,
@@ -87,10 +101,17 @@ pub struct Own {
     /// The addresses it came by, the last one first to go back to. The engine knows them until the page is put away, then
     /// they are `older`.
     past: RefCell<Vec<String>>,
-    /// How far down it was when it was put away, once.
-    down: Cell<Option<f64>>,
+    /// The same for the way forward again, the last one first to go to, and `newer` once it was put away.
+    coming: RefCell<Vec<String>>,
+    pub newer: RefCell<Vec<String>>,
+    /// It goes to one of those now.
+    beyond: RefCell<Option<Beyond>>,
+    /// The engine is told that what it shows is the only one it knows: the others stand in the two lists.
+    forgets: Cell<bool>,
     /// What its program had in memory when it fell asleep.
     weight: Cell<u64>,
+    /// It was sent away to hear whether it would go, and stopped at the door.
+    stopped: Cell<bool>,
     /// The engine was told that it needs less now.
     less: Cell<bool>,
     pub far: super::brings::Waits,
@@ -250,8 +271,15 @@ impl Page {
             control.controller.SetZoomFactor(self.zoom.get())?;
         }
         self.attach("");
+        self.gives.take();
         if let Some(source) = self.storage_back() {
-            self.fire("", "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": source }));
+            let page = Rc::downgrade(self);
+            let made = move |made: std::result::Result<Value, String>| {
+                if let (Some(page), Ok(made)) = (page.upgrade(), made) {
+                    *page.gives.borrow_mut() = made["identifier"].as_str().map(str::to_owned);
+                }
+            };
+            self.call("", "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": source }), Box::new(made));
         }
         if self.lent() {
             self.lend(true);
@@ -271,6 +299,12 @@ impl Page {
             }),
         );
         Ok(())
+    }
+
+    pub fn gives_no_more(&self) {
+        if let Some(it) = self.gives.take() {
+            self.fire("", "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": it }));
+        }
     }
 
     pub fn begin(self: &Rc<Self>) {
@@ -322,6 +356,11 @@ impl Page {
             session,
             "Page.addScriptToEvaluateOnNewDocument",
             &json!({ "source": ASKS_FOR_A_KEY, "runImmediately": true }),
+        );
+        self.fire(
+            session,
+            "Page.addScriptToEvaluateOnNewDocument",
+            &json!({ "source": TAKES_A_FILE, "runImmediately": true }),
         );
     }
 
@@ -375,6 +414,7 @@ impl Page {
             json!({ "name": "novaSigns", "executionContextName": "nova" }),
             json!({ "name": "novaLogs", "executionContextName": "nova" }),
             json!({ "name": "novaKey" }),
+            json!({ "name": "novaTakes" }),
         ] {
             self.fire(session, "Runtime.addBinding", &signal);
         }
@@ -505,19 +545,38 @@ impl Page {
             return self.wake();
         }
         let Some(control) = self.control() else { return };
-        self.sit();
         if place.is_some() {
+            self.sit();
             self.wake();
         } else {
             // SAFETY: a live controller on its own thread.
-            let _ = unsafe { control.controller.SetIsVisible(self.awake()) };
-            if !self.awake() {
-                self.needs_less(true);
+            let drawn = ask(|it| unsafe { control.controller.IsVisible(it) }).as_bool();
+            let sat = was.is_some_and(|was| !was.small);
+            if let Some(inner) = self.up.upgrade().filter(|_| drawn && sat && self.has_last_look()) {
+                control.leaves(inner.own);
+                inner.timer(self.id, Timer::Left, DRAWS);
+                self.looks_once_more();
+            } else {
+                self.goes_out_of_sight();
             }
             self.rest();
         }
         if let Some(inner) = self.up.upgrade() {
             inner.listen();
+        }
+    }
+
+    /// Nobody has it in the window any more, and what they saw is kept or never comes.
+    pub fn goes_out_of_sight(&self) {
+        let (Some(control), Some(inner)) = (self.control().filter(|_| !self.placed()), self.up.upgrade()) else {
+            return;
+        };
+        inner.stop_timer(self.id, Timer::Left);
+        self.sit();
+        // SAFETY: a live controller on its own thread.
+        let _ = unsafe { control.controller.SetIsVisible(self.awake()) };
+        if !self.awake() {
+            self.needs_less(true);
         }
     }
 
@@ -562,7 +621,6 @@ impl Page {
         // SAFETY: a live controller on its own thread.
         unsafe {
             if slept {
-                self.down.take();
                 let _ = control.view.Resume();
             }
             self.needs_less(false);
@@ -620,9 +678,6 @@ impl Page {
             inner.stop_timer(self.id, Timer::There);
         }
         self.shared.note(|board| board.loading = false);
-        if let Some(down) = self.down.take().filter(|down| *down > 0.0) {
-            self.fire("", "Runtime.evaluate", &json!({ "expression": format!("scrollTo(0, {down})") }));
-        }
         self.stays();
         self.waits_for_site();
         self.tell(News::Loaded { ok });
@@ -713,15 +768,16 @@ impl Page {
             &json!({}),
             Box::new(move |history| {
                 let (Some(page), Ok(history)) = (page(), history) else { return };
-                let now = history["currentIndex"].as_u64().unwrap_or_default() as usize;
-                let entries = history["entries"].as_array().into_iter().flatten().take(now);
-                let past: Vec<_> = entries.filter_map(|e| e["url"].as_str().map(Into::into)).collect();
-                *page.past.borrow_mut() = past;
+                let (past, _, mut coming) = ways(&history);
+                coming.reverse();
+                (*page.past.borrow_mut(), *page.coming.borrow_mut()) = (past, coming);
             }),
         );
-        let page = self.same_profile();
-        let ask = "({ down: scrollY, origin: location.origin, all: { ...sessionStorage }, \
-                   small: !!document.pictureInPictureElement })";
+        let (page, kept) = (self.same_profile(), self.let_go.get());
+        let ask = format!(
+            "({{ origin: location.origin, all: {{ ...sessionStorage }}, small: !!document.pictureInPictureElement, \
+             paper: {IS_PAPER} }})"
+        );
         self.call(
             "",
             "Runtime.evaluate",
@@ -729,23 +785,74 @@ impl Page {
             Box::new(move |found| {
                 let found = found.map(|mut found| found["result"]["value"].take()).unwrap_or_default();
                 let small = found["small"] == true;
-                if let Some(page) = page() {
-                    page.down.set(found["down"].as_f64());
+                let Some(page) = page() else { return then(small) };
+                page.paper.set(page.paper.get() || found["paper"] == true);
+                if page.let_go.get() == kept {
                     page.keeps(found);
                 }
-                then(small);
+                let its = page.same_profile();
+                page.corner("nova.place()", move |place| {
+                    let its = its().filter(|page| page.let_go.get() == kept);
+                    its.iter().for_each(|page| page.sleeps_at(place.clone()));
+                    then(small);
+                });
             }),
         );
     }
 
     pub fn forget_position(&self) {
-        self.down.take();
         self.past.take();
+        self.coming.take();
     }
 
+    /// An agent that leaves means it. For the person the engine asks the site first.
     pub fn put_away(self: &Rc<Self>) {
+        if !self.may_be_put_away() {
+            return;
+        }
+        if self.is_persons() {
+            self.asks_to_go();
+        } else {
+            self.ends();
+        }
+    }
+
+    /// `done` when it runs again, for this and for nothing else, with whether the computer has a connection.
+    pub fn stirs(self: &Rc<Self>, done: impl FnOnce(bool) + 'static) {
+        let Some(control) = self.control() else { return };
+        // SAFETY: a live view on its own thread.
+        let _ = unsafe { control.view.cast::<ICoreWebView2_3>().and_then(|view| view.Resume()) };
+        let online = move |said: std::result::Result<Value, String>| {
+            done(said.unwrap_or_default()["result"]["value"] != json!(false));
+        };
+        self.call("", "Runtime.evaluate", &json!({ "expression": "navigator.onLine" }), Box::new(online));
+    }
+
+    /// It is sent away, and stopped at the door when its site lets it go.
+    pub fn asks_its_site(&self) -> bool {
+        // SAFETY: as above.
+        self.control().is_some_and(|control| unsafe { control.view.Navigate(w!("about:blank")) }.is_ok())
+    }
+
+    pub fn gone(self: &Rc<Self>) {
         if self.may_be_put_away() {
             self.ends();
+        } else {
+            self.sleeps_on();
+        }
+    }
+
+    /// It asked back or cannot go now, and sleeps on as it is.
+    pub fn sleeps_on(&self) {
+        if self.asleep.get().is_some()
+            && let Some(control) = self.control().filter(|_| !self.awake())
+        {
+            let ready = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+            // SAFETY: as above.
+            unsafe {
+                let _ = control.controller.SetIsVisible(false);
+                let _ = control.view.TrySuspend(&ready);
+            }
         }
     }
 
@@ -761,7 +868,9 @@ impl Page {
     /// Ends the program that draws it. It stays where it is and loads again when someone wants it, or now if someone does.
     pub fn ends(self: &Rc<Self>) {
         self.away.set(true);
+        self.takes_back();
         self.older.borrow_mut().extend(self.past.take());
+        self.newer.borrow_mut().extend(self.coming.take());
         self.shut();
         if self.awake() {
             self.wake();
@@ -855,6 +964,9 @@ impl Page {
     }
 
     pub fn focus(self: &Rc<Self>) {
+        if self.is_behind_its_picture() {
+            return;
+        }
         // SAFETY: a live controller on its own thread.
         self.with(|c| drop(unsafe { c.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) }));
     }
@@ -887,6 +999,7 @@ impl Page {
     }
 
     pub fn go(self: &Rc<Self>, address: &str) {
+        self.asks_to_go.take();
         *self.address.borrow_mut() = Some(address.into());
         self.with(|c| self.navigate(c, address));
     }
@@ -906,16 +1019,69 @@ impl Page {
     }
 
     pub fn step(self: &Rc<Self>, by: i32) {
+        let back = by < 0;
+        let Some(control) = self.control() else { return };
         // SAFETY: a live view on its own thread.
-        self.with(|c| unsafe {
-            if by > 0 {
-                let _ = c.view.GoForward();
-            } else if ask(|b| c.view.CanGoBack(b)).as_bool() {
-                let _ = c.view.GoBack();
-            } else if let Some(address) = self.goes_older() {
-                self.navigate(c, &address);
+        let went = unsafe {
+            if back && ask(|b| control.view.CanGoBack(b)).as_bool() {
+                control.view.GoBack().is_ok()
+            } else {
+                !back && ask(|b| control.view.CanGoForward(b)).as_bool() && control.view.GoForward().is_ok()
             }
-        });
+        };
+        let list = if back { &self.older } else { &self.newer };
+        let Some(to) = list.borrow().last().filter(|_| !went).cloned() else { return };
+        let page = self.same_profile();
+        let goes = move |history: std::result::Result<Value, String>| {
+            let Some(page) = page() else { return };
+            let (before, now, after) = ways(&history.unwrap_or_default());
+            let now = now.or_else(|| page.address.borrow().clone()).unwrap_or_default();
+            *page.beyond.borrow_mut() = Some(Beyond { back, to: to.clone(), before, now, after });
+            page.steps_back.set(true);
+            page.with(|c| page.navigate(c, &to));
+        };
+        self.call("", "Page.getNavigationHistory", &json!({}), Box::new(goes));
+    }
+
+    /// Where it went to one that the engine does not know any more, that one is here now.
+    fn went_beyond(self: &Rc<Self>) {
+        let Some(Beyond { back, before, now, mut after, .. }) = self.beyond.take() else { return };
+        let (mut older, mut newer) = (self.older.borrow_mut(), self.newer.borrow_mut());
+        if back {
+            older.pop();
+            after.reverse();
+            newer.extend(after);
+            newer.push(now);
+        } else {
+            newer.pop();
+            older.extend(before);
+            older.push(now);
+        }
+        drop((older, newer));
+        self.forgets.set(true);
+        let page = self.same_profile();
+        let done = move |_| {
+            if let Some(page) = page() {
+                page.forgets.set(false);
+                page.can_go();
+            }
+        };
+        self.call("", "Page.resetNavigationHistory", &json!({}), Box::new(done));
+    }
+
+    fn can_go(&self) {
+        let Some(control) = self.control().filter(|_| !self.forgets.get() && self.beyond.borrow().is_none()) else {
+            return;
+        };
+        // SAFETY: a live view on its own thread.
+        let (back, forward) =
+            unsafe { (ask(|b| control.view.CanGoBack(b)).as_bool(), ask(|b| control.view.CanGoForward(b)).as_bool()) };
+        if back {
+            // It went on from where it came back to, and what lay before it then does not any more.
+            self.newer.take();
+        }
+        let (back, forward) = (back || !self.older.borrow().is_empty(), forward || !self.newer.borrow().is_empty());
+        self.tell(News::CanGo { back, forward });
     }
 
     /// No file, or one that lies where the one lies that this page shows. Nothing else of this computer is a page's to see.
@@ -1109,6 +1275,48 @@ impl Page {
         });
     }
 
+    /// As large as it is in the window, and packed well: it is kept for a while.
+    pub fn last_look(self: &Rc<Self>, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
+        let mut room = RECT::default();
+        // SAFETY: a live controller on its own thread, and there is room for the answer.
+        self.with(|c| drop(unsafe { c.controller.Bounds(&raw mut room) }));
+        let by = crate::rests::fits(f64::from(room.right - room.left), f64::from(room.bottom - room.top));
+        if by == 1.0 {
+            return self.looks_like(&json!({ "format": "jpeg", "quality": 60 }), done);
+        }
+        let page = Rc::downgrade(self);
+        self.call(
+            "",
+            "Page.getLayoutMetrics",
+            &json!({}),
+            Box::new(move |is| {
+                let is = is.unwrap_or_default();
+                let n = |name: &str| is["cssVisualViewport"][name].as_f64().unwrap_or_default();
+                let Some(page) = page.upgrade().filter(|_| n("clientWidth") > 0.0) else { return done(None) };
+                let clip = json!({
+                    "x": n("pageX"), "y": n("pageY"), "width": n("clientWidth"), "height": n("clientHeight"), "scale": by,
+                });
+                page.looks_like(&json!({ "format": "jpeg", "quality": 60, "clip": clip }), done);
+            }),
+        );
+    }
+
+    fn looks_like(&self, how: &Value, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
+        self.call(
+            "",
+            "Page.captureScreenshot",
+            how,
+            Box::new(move |it| {
+                if cfg!(debug_assertions)
+                    && let Err(why) = &it
+                {
+                    eprintln!("the engine gives no picture: {why}");
+                }
+                done(it.ok().and_then(|it| it["data"].as_str().map(crate::bytes)));
+            }),
+        );
+    }
+
     pub fn glance(self: &Rc<Self>, wide: u32, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
         let page = Rc::downgrade(self);
         self.call(
@@ -1264,16 +1472,17 @@ impl Page {
                 page.up.upgrade().iter().for_each(|inner| inner.at_the_door(&page));
                 Ok(())
             });
-            on!(view, add_HistoryChanged, HistoryChangedEventHandler, |page, view, _| {
-                let back =
-                    view.as_ref().is_some_and(|v| ask(|b| v.CanGoBack(b)).as_bool()) || !page.older.borrow().is_empty();
-                let forward = view.is_some_and(|v| ask(|b| v.CanGoForward(b)).as_bool());
-                page.tell(News::CanGo { back, forward });
+            on!(view, add_HistoryChanged, HistoryChangedEventHandler, |page, _, _| {
+                page.can_go();
                 Ok(())
             });
             on!(view, add_NavigationStarting, NavigationStartingEventHandler, |page, _, args| {
                 if let Some(args) = args {
                     let address = read(|p| args.Uri(p));
+                    if address == "about:blank" && page.answers_to_go(true) {
+                        page.stopped.set(true);
+                        return args.SetCancel(true);
+                    }
                     let kind = ask(|k| args.cast::<ICoreWebView2NavigationStartingEventArgs3>()?.NavigationKind(k));
                     // Only what hands something over says of which kind that is.
                     let posts = ask(|p| args.RequestHeaders()?.Contains(w!("Content-Type"), p)).as_bool();
@@ -1282,12 +1491,20 @@ impl Page {
                         return args.SetCancel(true);
                     }
                     let was_there = kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
+                    // Who goes back to an answer sees it out of what the engine kept.
+                    if posts {
+                        page.answers.borrow_mut().insert(address.clone());
+                    }
+                    page.posts.set(posts || was_there && page.answers.borrow().contains(&address));
                     if !(was_there || page.beside(&address) && page.far_may(&address)) || !page.may_go(&address, posts)
                     {
                         return args.SetCancel(true);
                     }
                     page.far.goes_to(&address);
                     *page.folder.borrow_mut() = folder(&address);
+                    if !ask(|is| args.IsRedirected(is)).as_bool() {
+                        page.beyond.borrow_mut().take_if(|it| it.to != address);
+                    }
                 }
                 page.said_itself.set(false);
                 page.starts_to_load();
@@ -1319,8 +1536,15 @@ impl Page {
             });
             on!(view, add_ContentLoading, ContentLoadingEventHandler, |page, _, args| {
                 page.broken.set(args.is_some_and(|a| ask(|b| a.IsErrorPage(b)).as_bool()));
+                if !page.broken.get() {
+                    page.gave_back();
+                }
+                page.went_beyond();
                 page.typed.set((false, page.typed.get().0));
-                page.forgets_files();
+                page.begins_anew(page.posts.get());
+                if !page.broken.get() {
+                    page.has_document();
+                }
                 page.no_form();
                 page.forgets_wishes();
                 page.signals("");
@@ -1337,6 +1561,7 @@ impl Page {
                 // The engine's own page about a failure; what failed is said at the end.
                 if !page.broken.get() {
                     page.shared.note(|board| board.loading = false);
+                    page.has_first_words();
                 }
                 Ok(())
             });
@@ -1357,6 +1582,10 @@ impl Page {
                 }
                 let ok = args.as_ref().is_some_and(|a| ask(|v| a.IsSuccess(v)).as_bool());
                 let why = args.as_ref().map(|a| ask(|v| a.WebErrorStatus(v))).unwrap_or_default();
+                // It was only asked whether it would go.
+                if why == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED && page.stopped.take() {
+                    return Ok(());
+                }
                 // Something else that loads instead, a download, or a page with a bad code that is there all the same.
                 let code = args
                     .map_or(0, |a| ask(|c| a.cast::<ICoreWebView2NavigationCompletedEventArgs2>()?.HttpStatusCode(c)));
@@ -1443,6 +1672,10 @@ impl Page {
                 }
                 let kind = ask(|k| args.Kind(k));
                 let leave = kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD;
+                if leave && page.answers_to_go(false) {
+                    // Nobody accepts it, and that is a no.
+                    return Ok(());
+                }
                 if leave && page.lent() {
                     // An agent that leaves means it.
                     return args.Accept();
@@ -1638,8 +1871,10 @@ impl Page {
                 self.shared.note(|board| board.sessions.push(session));
             }
             "Target.detachedFromTarget" => self.shared.note(|board| board.sessions.retain(|s| *s != session)),
-            "Runtime.bindingCalled" if what["name"] == "novaTyped" && what["payload"] == "given" => self.given(),
-            "Runtime.bindingCalled" if what["name"] == "novaTyped" => self.typed.set((true, self.typed.get().1)),
+            "Runtime.bindingCalled" if what["name"] == "novaTyped" => {
+                self.hears_of_words(what["payload"].as_str().unwrap_or_default());
+            }
+            "Runtime.bindingCalled" if what["name"] == "novaTakes" => self.given(),
             // Only the page itself: what a frame in it asks for is another site's.
             "Runtime.bindingCalled" if what["name"] == "novaSigns" && session.is_empty() => {
                 self.signs(&serde_json::from_str(what["payload"].as_str().unwrap_or_default()).unwrap_or_default());
@@ -1774,6 +2009,13 @@ impl Control {
         }
     }
 
+    /// Out of its window, and still as large as it was there.
+    fn leaves(&self, own: HWND) {
+        self.stand_up();
+        // SAFETY: a live controller on its own thread.
+        let _ = unsafe { self.controller.SetParentWindow(own) };
+    }
+
     /// Out of every window, always as large.
     fn stay_out_of_sight(&self, own: HWND, (right, bottom): (i32, i32)) -> Result<()> {
         // SAFETY: live objects on their own thread.
@@ -1855,6 +2097,29 @@ fn plain(address: &str) -> Option<String> {
 fn on_disk(plain: &str) -> &Path {
     let path = plain.strip_prefix("file:").unwrap_or(plain);
     Path::new(path.strip_prefix("///").unwrap_or(path))
+}
+
+/// A step to a page that the engine forgot when this one was put away, with what stands before and after it in the engine.
+struct Beyond {
+    back: bool,
+    to: String,
+    before: Vec<String>,
+    now: String,
+    after: Vec<String>,
+}
+
+/// What the engine says of `Page.getNavigationHistory`: the addresses before the one that is there, that one, and those after.
+fn ways(history: &Value) -> (Vec<String>, Option<String>, Vec<String>) {
+    let at = history["currentIndex"].as_u64().unwrap_or_default() as usize;
+    let mut before: Vec<String> = history["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|it| it["url"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let after = before.split_off((at + 1).min(before.len()));
+    let now = before.pop();
+    (before, now, after)
 }
 
 /// With the stroke at its end, so that no folder with a longer name is taken for it.

@@ -364,3 +364,68 @@ fn what_comes_back_was_given_as_often_as_before() {
     assert_ne!(now.id, tea.id, "what is gone stays gone on every computer");
     assert_eq!(store.write(Keep::Soon, |w| w.given(now.id)).unwrap().0, [(20_000, "a".into(), 3)]);
 }
+
+/// The older one had a day of its own and one in common with the other.
+#[test]
+fn what_two_names_were_given_counts_together_under_the_one_that_stays() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let [one, two] = ["Tea is green", "Tea is green"].map(|text| note(&mut store, text, None, None).id);
+    let gave = |w: &mut nova_store::Write| {
+        w.gave(one, 20_000, "a")?;
+        w.gave(two, 20_000, "a")?;
+        w.gave(two, 20_001, "b")?;
+        w.renames_memory(two, one)
+    };
+    store.write(Keep::Soon, gave).unwrap();
+    let of = |store: &mut Store, id| store.write(Keep::Soon, |w| w.given(id)).unwrap().0;
+    assert_eq!(of(&mut store, one), [(20_000, "a".into(), 2), (20_001, "b".into(), 1)]);
+    assert_eq!(of(&mut store, two), []);
+}
+
+#[test]
+fn one_damaged_line_costs_only_itself() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    ["Tea is green", "Cups are blue", "Never on Sundays"].map(|text| note(&mut store, text, None, None));
+    drop(store);
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute("UPDATE moment_lines SET json = '{\"added\":' WHERE json LIKE '%blue%'", []).unwrap();
+    drop(db);
+    let mut store = Store::open(&file).unwrap();
+    assert_eq!(reads(&mut store, None), [["+ Tea is green", "+ Never on Sundays"]]);
+    let (id, first) = line(&mut store, 0);
+    store.write(Keep::Disk, |w| w.take_back_moment(id, first)).unwrap();
+    assert_eq!(reads(&mut store, None), [["(+ Tea is green)", "+ Never on Sundays"]]);
+}
+
+/// Back to a version without these cards, a sentence is forgotten there, and then this one again. What went by itself, for
+/// another one, by an agent or by "Remove", still says so.
+#[test]
+fn what_was_forgotten_by_an_older_version_takes_its_words_along() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let one = Some(ThingId::new());
+    let shop = Memory::new(MemoryId::new(), "Mint is out".into(), Some("/shop".into()), None, nova_store::now());
+    store.write(Keep::Soon, |w| w.put_memory(shop.clone())).unwrap();
+    let mine = note(&mut store, "Short answers", None, None);
+    let old = note(&mut store, "Tea is green", one, None);
+    note(&mut store, "Tea is black", one, Some(&old));
+    let agents = note(&mut store, "Never on Sundays", one, None);
+    store.write(Keep::Soon, |w| w.drops_memory(&agents, MomentBy::Session(one.unwrap()))).unwrap();
+    let removed = note(&mut store, "Cups are blue", None, None);
+    let mut all = store.write(Keep::Soon, |w| w.moments(None, None, 9)).unwrap().0;
+    let mut lines = all.iter_mut().flat_map(|it| it.did.iter().map(|line| (it.id, line.clone())));
+    let is = |it: &MomentLine| matches!(&it.change, MomentChange::Added { id, .. } if *id == removed.id);
+    let (moment, line) = lines.find(|it| is(&it.1)).unwrap();
+    store.write(Keep::Disk, |w| w.take_back_moment(moment, Some(line.n))).unwrap();
+    // That version knows of no cards.
+    store.write(Keep::Disk, |w| w.delete_memory(shop.id).and_then(|()| w.delete_memory(mine.id))).unwrap();
+    drop(store);
+    let mut store = Store::open(&file).unwrap();
+    assert_eq!(reads(&mut store, Some("/shop")), Vec::<Vec<String>>::new());
+    let mut all = reads(&mut store, None);
+    all.sort();
+    let kept = ["+ Tea is green", "Tea is green > Tea is black", "+ Never on Sundays", "- Never on Sundays"];
+    assert_eq!(all, [vec!["(+ Cups are blue)"], kept.to_vec()]);
+}

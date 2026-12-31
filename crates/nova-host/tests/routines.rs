@@ -1190,3 +1190,36 @@ async fn without_a_window_it_says_open_nova_and_runs_when_there_is_one() {
     answers(&mut w, 1, well("2 loaves")).await;
     w.until("it is over", |w| w.routines[&id].runs[0].came == Came::Done("Over".into())).await;
 }
+
+/// The person chose who goes on each time that plan is used up. That holds for a run too: it is one run with one answer, also
+/// when the limit cuts it off in the middle.
+#[tokio::test]
+async fn a_run_goes_on_by_itself_with_the_one_that_was_chosen_for_a_used_up_plan() {
+    use desk::puppet::{Here, Puppet, pick_of};
+
+    for in_the_middle in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut of_a), (b, mut of_b)) =
+            (Puppet::new("a", std::time::Duration::ZERO), Puppet::new("b", std::time::Duration::ZERO));
+        let _host = Here::start(folder.path(), &[&a, &b]);
+        let mut w = Window::open(folder.path());
+        w.ok(Act::Account(DoAccount::Then { agent: "a".into(), to: Some(pick_of("b")) })).await;
+        let id = routine(&mut w, "Every hour say All is well").await;
+        w.ok(Act::Routine(DoRoutine::Now { id })).await;
+        w.until("the run", |w| !begun(w, id).is_empty()).await;
+        let thing = begun(&w, id)[0].thing.unwrap();
+        w.look_at(thing).await;
+        let mut p = of_a.next().await;
+        let key = p.begin().await;
+        if in_the_middle {
+            p.words(&key, "I look.").await;
+        }
+        p.end(key, Why::Limit { until: Some(nova_store::now() + 3 * HOUR) }).await;
+        let mut q = of_b.next().await;
+        q.answer("All is well").await;
+        done(&mut w, id, 1).await;
+        assert_eq!(begun(&w, id)[0].came, Came::Done("All is well".into()), "in the middle: {in_the_middle}");
+        assert_eq!(w.notes(thing), ["The plan of a is used up. b goes on."]);
+        assert!(of_a.none() && of_b.none());
+    }
+}

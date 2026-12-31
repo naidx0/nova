@@ -5,6 +5,7 @@ mod agent;
 mod alone;
 mod alone_tries;
 mod asks;
+mod away;
 mod extends;
 mod far;
 mod files;
@@ -906,7 +907,7 @@ fn a_page_out_of_sight_sleeps_and_wakes_where_it_was() {
 }
 
 #[test]
-fn a_page_out_of_sight_needs_less_at_once_and_all_of_it_when_somebody_is_there() {
+fn a_page_out_of_sight_needs_less_before_it_sleeps_and_all_of_it_when_somebody_is_there() {
     let (_data, w) = world();
     let room = Room::new(w.window);
     let place = || room.place([0, 0, 700, 500], 1.0, false);
@@ -914,8 +915,9 @@ fn a_page_out_of_sight_needs_less_at_once_and_all_of_it_when_somebody_is_there()
     w.pages.place(page, place());
     assert_eq!(w.pages.has_less(page), Some(false));
     w.pages.place(page, None);
+    // Not in the same moment: it is drawn once more, so that one sees what it was when one comes back.
+    w.until("less for it", || w.pages.has_less(page) == Some(true));
     assert!(!w.heard(page, |n| *n == News::Asleep(true)), "long before it sleeps");
-    assert_eq!(w.pages.has_less(page), Some(true));
     w.pages.place(page, place());
     assert_eq!(w.pages.has_less(page), Some(false));
     // One that somebody watches from elsewhere is not out of sight.

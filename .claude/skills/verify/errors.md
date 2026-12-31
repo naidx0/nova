@@ -5,7 +5,7 @@ From about 150 findings of those who read each other's pieces for 0.0.10, sorted
 ## 1. It says something that is not so
 The most frequent one. A line stands on while the thing is over, or the other way round.
 **Try:** let it fail, stop it, let it end while nobody looks, restart Nova in between. Read each word on the screen again.
-**Was so:** a helper that failed after it was put away said "Set aside". "Read 97 files" when one of them could not be read. "Nova does not run" about one that was just beginning. A page went on showing the numbers of a file that was gone.
+**Was so:** a helper that failed after it was put away said "Set aside". "Read 97 files" when one of them could not be read. "Nova does not run" about one that was just beginning. A page went on showing the numbers of a file that was gone. Nova called a page asleep that ran on, because a picture of it was still awaited, and the engine draws none of what nobody sees: the test asked Nova, and only the site that the page called knew better.
 
 ## 2. What was stopped comes back
 Something that waits (a switch, held words, a wake) is not taken back with the stop and begins later.

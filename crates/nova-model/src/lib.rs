@@ -33,6 +33,7 @@ mod name;
 mod newest;
 mod page;
 pub mod parts;
+pub mod passwords;
 pub mod plans;
 pub mod plugs;
 pub mod prices;

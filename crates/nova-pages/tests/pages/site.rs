@@ -601,6 +601,46 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"huge.bin\"\r\n".into(),
             vec!["x".repeat(100_000); 7].join(DROP),
         ),
+        // Thirty, the last one after seven minutes.
+        "/endless" => (
+            "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"endless.bin\"\r\n".into(),
+            vec!["x".repeat(1_000); 30].join(DROP),
+        ),
+        // It says five times a second that it runs.
+        "/beats" => page("<h1>Here</h1><script>setInterval(()=>fetch('/beat'),200)</script>"),
+        "/picture-late" => page("<h1>Words</h1><img src=/late.svg width=200 height=100 onload=\"document.title='it came'\">"),
+        "/late.svg" => {
+            std::thread::sleep(Duration::from_millis(500));
+            ("Content-Type: image/svg+xml\r\nCache-Control: no-store\r\n".into(), "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='200' height='100'/></svg>".into())
+        }
+        // Whether it is seen and has the keyboard, each time that changes, as a messenger does to know what was read.
+        "/watches" => page("<h1>Here</h1><script>const says=()=>fetch('/is-'+document.visibilityState+'-'+document.hasFocus(),{keepalive:true});says();document.addEventListener('visibilitychange',says);onfocus=onblur=says</script>"),
+        // It keeps its pass for as long as the tab lives, and gives it back when somebody signs out.
+        "/pass" => page("<p id=out></p><button onclick=\"sessionStorage.pass='4711';location.reload()\">Sign in</button><button onclick='sessionStorage.clear();location.reload()'>Sign out</button><script>out.textContent=sessionStorage.pass??'nobody'</script>"),
+        // It lays its words out by its width, stands in the middle of them at first, and says which one is on top.
+        "/lines" => page("<style>body{margin:0;font:16px/20px monospace}p{margin:0 0 10px;width:calc(100vw + 400px)}</style><script>for(let n=0;n<200;n++)document.write('<p id=p'+n+'>'+('word'+n+' ').repeat(60)+'</p>');let said;setInterval(()=>{const it='/top-'+[...document.querySelectorAll('p')].findIndex(p=>p.getBoundingClientRect().bottom>1)+'-'+Math.round(scrollX);if(it!==said)fetch(said=it)},100);if(!sessionStorage.seen){sessionStorage.seen=1;onload=()=>scrollTo(120,document.getElementById('p100').offsetTop)}</script>"),
+        // One finger-wide target as large as the page, and a picture that comes late.
+        "/under-late" => page("<body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
+        "/under-renames" => page("<script>history.replaceState(0,'','/under-renames?'+Date.now())</script><body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
+        // It answers at once, and the next time after twelve seconds, with nothing to see.
+        "/silent" => {
+            static BEFORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if BEFORE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_secs(12));
+            }
+            page("<body><script>fetch('/it-came')</script>")
+        }
+        // What cannot be loaded again as it stands there.
+        "/orders" => page("<form method=post action=/answered><button>Send</button></form>"),
+        "/answered" => page("<h1>Number 4711</h1>"),
+        "/brings-on" => page("<a href=/answered>On</a>"),
+        "/makes" => page("<button onclick=\"location=window.URL.createObjectURL(new Blob(['<title>made</title><h1>Made here</h1>'],{type:'text/html'}))\">Make</button>"),
+        "/paper.pdf" => ("Content-Type: application/pdf\r\n".into(), PAPER.into()),
+        "/uploads" => page("<label>Your file <input type=file id=it></label><button onclick=\"const f=document.createElement('input');f.type='file';const d=new DataTransfer();d.items.add(new File(['x'],'a.txt'));f.files=d.files;window.kept=f.files[0]\">Take</button><button onclick=\"const d=new DataTransfer();d.items.add(new File(['x'],'a.txt'));it.files=d.files\">Put</button>"),
+        // A field in a part that nobody outside sees into, and an editor with a picture alone.
+        "/closed" => page("<x-field></x-field><button onclick='field.focus()'>Write</button><script>const root=document.querySelector('x-field').attachShadow({mode:'closed'});root.innerHTML='<input>';const field=root.firstChild</script>"),
+        "/pictures" => page("<div id=it contenteditable style='width:300px;height:60px'></div><button onclick=\"it.focus();document.execCommand('insertImage',false,'/late.svg')\">Picture</button>"),
+        "/brings" => page("<a href=/endless>Get it</a>"),
         "/loads" => page("<a href=/file>Get the numbers</a> <a href=/big>Get the large one</a>"),
         "/takes" => page("<label>Your file <input type=file onchange=\"this.files[0].text().then(t=>out.textContent=this.files[0].name+' says '+t)\"></label><p id=out></p>"),
         "/keys" => page("<input autofocus aria-label=Box><p id=out></p><script>onkeydown=e=>out.textContent+=e.key+(e.isTrusted?'+ ':'- ')</script>"),
@@ -663,6 +703,13 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/hcaptcha.com/box" => page("<button>I am a person</button>"),
         "/key" => page("<button onclick=\"navigator.credentials.get({publicKey:{challenge:new Uint8Array(32),timeout:60000}}).catch(e=>out.textContent=e.name)\">Use a key</button><p id=out></p>"),
         "/keeps" => page("<div style='height:3000px'>Top</div><p id=out></p><script>sessionStorage.who??='first '+Math.random();out.textContent=sessionStorage.who</script>"),
+        // Its words stand in a column of their own, and come a while after the page, as in many a program of the web.
+        "/late-column" => page("<style>html,body{height:100%;margin:0}</style><main></main><script>setTimeout(()=>{const it=document.querySelector('main');it.style.cssText='height:100%;overflow:auto';it.innerHTML='<div style=height:3000px>Top</div><p>The end of it</p>';setInterval(()=>document.title='at '+Math.round(it.scrollTop),50)},700)</script>"),
+        // One that asks before it lets somebody go, once a thing was drawn there. And one that writes each letter itself.
+        "/draws" => page("<h1 id=n>0</h1><button onclick='n.textContent=1;onbeforeunload=e=>e.preventDefault()'>Draw</button>"),
+        // Its answer takes three seconds, and then it lets one go.
+        "/ponders" => page("<h1 id=n>0</h1><button onclick='n.textContent=1;onbeforeunload=()=>{for(const end=Date.now()+3000;Date.now()<end;);}'>Think</button>"),
+        "/writes" => page("<div id=it contenteditable aria-label=Note style='width:300px;height:60px'></div><script>it.onkeydown=e=>{if(e.key.length===1){e.preventDefault();it.textContent+=e.key}}</script>"),
         "/windows" => page("<p id=out>-</p><button oncontextmenu=\"out.textContent='menu'\">Right</button><select aria-label=Pick><option>One<option>Two</select><input type=color aria-label=Paint><a href='mailto:a@example.org'>Write</a>"),
         "/paints" => page("<body style='background:#c00000'><script>let n=0;const t=setInterval(()=>{if(++n==40)clearInterval(t);document.body.style.background=n==40?'#008000':n%2?'#0000c0':'#c00000'},50)</script>"),
         "/picks" => page("<body style='margin:0'><select style='position:absolute;left:0;top:0;width:200px;height:40px' onchange='out.textContent=value'><option style='height:80px'>One<option style='height:80px'>Two</select><p id=out style='margin-top:300px'></p>"),
@@ -687,3 +734,6 @@ pub fn rows() -> String {
     }
     rows
 }
+
+/// One empty page.
+const PAPER: &str = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";

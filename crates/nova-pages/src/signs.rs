@@ -65,11 +65,26 @@ pub const HELLO: &str = hello!();
 pub enum Hello {
     /// The same each time, and nobody else can say it. What is kept opens with it.
     Signed(Zeroizing<Vec<u8>>),
+    /// The person did not set one up here.
     NotThere,
+    /// The system did not say whether there is one.
+    NoAnswer,
     /// It is there and signs in a way that nothing can be sealed with.
     Unfit,
     /// The person closed it, or it did not know them.
     Closed,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+impl Hello {
+    /// `there`: whether the system has one. None, when it did not say.
+    pub(crate) fn of(there: Option<bool>, asks: impl FnOnce() -> Option<Self>) -> Self {
+        match there {
+            Some(true) => asks().unwrap_or(Self::Closed),
+            Some(false) => Self::NotThere,
+            None => Self::NoAnswer,
+        }
+    }
 }
 
 /// What came out when it was asked.
@@ -181,7 +196,8 @@ impl Logins {
         matches!(self.lock(), Ok(Some(_)))
     }
 
-    /// With what Hello signed. What lies open at these sites is sealed now.
+    /// With what Hello signed. What lies open at these sites is sealed now. A site that cannot be read keeps no other from
+    /// opening: its turn comes with the next time.
     pub fn opens(&self, signed: &[u8], origins: &[String]) -> Result<Opened, String> {
         let key = Key::of(signed);
         let lock = key.lock();
@@ -213,7 +229,7 @@ impl Logins {
     }
 
     fn seals(&self, origin: &str, lock: Lock) -> Result<(), String> {
-        let mut all = self.all(origin)?;
+        let Ok(mut all) = self.all(origin) else { return Ok(()) };
         let mut new = false;
         for (name, kept) in &mut all {
             if let Kept::Open(secret) = kept {
@@ -287,9 +303,10 @@ impl Logins {
         })
     }
 
-    /// Those of another browser, in one go: all of them are kept, or none. What is kept here already is newer than a file
-    /// that somebody saved once, so it stays. Gives where and for whom one is new.
-    pub fn keep_all(&self, new: Vec<Login>) -> Result<Vec<(String, String)>, String> {
+    /// Those of another browser or another computer, in one go. What is kept here already is newer than a file that somebody
+    /// saved once, so it stays. Gives where and for whom one is new, and how many had no room: some key stores take only so
+    /// much for one site. An error: none of them is kept.
+    pub fn keep_all(&self, new: Vec<Login>) -> Result<(Vec<(String, String)>, usize), String> {
         let lock = self.lock()?;
         let (mut each, mut came) = (std::collections::BTreeMap::<String, (All, bool)>::new(), vec![]);
         for Login { origin, name, secret } in new {
@@ -307,10 +324,12 @@ impl Logins {
         each.retain(|_, all| all.1);
         let bytes = each.iter().map(|(origin, all)| Ok((origin.clone(), Self::bytes(&all.0)?)));
         let bytes = bytes.collect::<Result<Vec<_>, String>>()?;
-        if !bytes.is_empty() {
-            self.0.keys.write_all(&bytes)?;
-        }
-        Ok(came)
+        let lost = if bytes.is_empty() { vec![] } else { self.0.keys.write_all(&bytes)? };
+        let lost: Vec<_> = lost.into_iter().filter_map(|n| bytes.get(n)).map(|it| &it.0).collect();
+        let many = came.len();
+        came.retain(|(origin, _)| !lost.contains(&origin));
+        let left = many - came.len();
+        Ok((came, left))
     }
 
     pub fn forget(&self, origin: &str, name: &str) -> Result<(), String> {
@@ -346,7 +365,7 @@ impl Logins {
     }
 
     /// What is kept for this very origin.
-    fn own(&self, origin: &str, name: &str) -> Result<Option<Secret>, String> {
+    pub(crate) fn own(&self, origin: &str, name: &str) -> Result<Option<Secret>, String> {
         let Some((_, kept)) = self.all(origin)?.into_iter().find(|(other, _)| other == name) else { return Ok(None) };
         let sealed = match kept {
             Kept::Open(secret) => return Ok(Some(secret)),
@@ -1197,6 +1216,19 @@ mod tests {
         let there = tiny.0.borrow()[site].clone();
         tiny.0.borrow_mut().insert("https://evil.example".into(), there);
         assert_eq!(all.secret("https://evil.example", "ada"), Err(OTHER.into()));
+    }
+
+    /// The person showed that it is them. One entry that the key store does not give is no reason to open nothing.
+    #[test]
+    fn a_site_that_cannot_be_read_keeps_no_other_from_opening() {
+        let (shut, site) = ("https://a.example", "https://b.example");
+        let keys = Rc::new(Shut(Tiny::default(), shut));
+        let all = Logins::new(keys.clone());
+        all.keep(site, "ada", Secret::new("tiger-1".into())).unwrap();
+        assert_eq!(all.opens(b"signed by one", &[shut.into(), site.into()]), Ok(Opened::Fine));
+        assert!(!holds(&keys.0, "tiger-1"), "what stands behind it in the row is sealed too");
+        assert_eq!(all.secret(site, "ada"), Ok(Some(Secret::new("tiger-1".into()))));
+        assert!(all.names(shut).is_err(), "and nobody calls it empty");
     }
 
     #[test]
