@@ -155,7 +155,7 @@ fn only_what_has_its_tick_comes_over_and_one_yes_at_the_other_computer_gives_it(
     assert_eq!(a.says(".yes-title"), "Give your passwords to Laptop?");
     assert!(a.says(".yes-line").contains("also after you remove that computer"), "{}", a.says(".yes-line"));
     assert_eq!(a.says("#yes"), "Give 4");
-    assert_eq!(a.window.ui.focused(), Some(a.one("#yes-no")), "an Enter that was meant for something else is no yes");
+    assert_eq!(a.window.ui.focused(), Some(a.one(".yes-all")), "an Enter that was meant for something else is no yes");
     assert!(a.says("#yes-group-0").contains("Banks and mail"), "{}", a.says("#yes-picks"));
     assert_eq!(a.each("[id^=\"yes-pick-0-\"] .yes-pick-name"), ["bank.example", "mail.example"]);
     assert!(b.says(LINE).contains("Say yes on Desk") && nothing(&mut b), "{}", b.says(LINE));
