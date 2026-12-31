@@ -133,7 +133,9 @@ impl Host {
     /// All that is not written down yet. The turns that go on still know what counted in them.
     pub(crate) fn writes_uses(self: &Arc<Self>) {
         let mut new = vec![];
-        lock(&self.counts.0).retain(|at, turn| {
+        // Held until it is written down: whoever looks in between would miss it.
+        let mut all = lock(&self.counts.0);
+        all.retain(|at, turn| {
             turn.awaited = false;
             new.extend(turn.news());
             // Between turns nobody would clear it.
@@ -144,7 +146,8 @@ impl Host {
 
     /// A turn is over, and the next one counts anew.
     pub(crate) fn ends_uses(self: &Arc<Self>, thing: ThingId) {
-        let turn = lock(&self.counts.0).remove(&Some(thing));
+        let mut all = lock(&self.counts.0);
+        let turn = all.remove(&Some(thing));
         self.puts_uses(turn.into_iter().flat_map(|mut it| it.news()).collect());
     }
 

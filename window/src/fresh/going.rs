@@ -279,10 +279,15 @@ fn held(nova: &Nova, held: &Held) -> Vec<Row> {
 }
 
 fn rows(nova: &Nova, new: ThingId) -> Vec<Row> {
-    match nova.see::<Going>().held.as_ref().filter(|it| it.new == new) {
+    let mut all = match nova.see::<Going>().held.as_ref().filter(|it| it.new == new) {
         Some(it) => held(nova, it),
         None => stands(live(nova)),
-    }
+    };
+    // In the half of a split it stands among the open tabs already.
+    let offered = nova.desk.offered(new);
+    let there = |id: &ThingId| offered.iter().any(|it| it.main == View::Thing(*id));
+    all.retain(|it| !matches!(&it.is, One::Session(id) if there(id)));
+    all
 }
 
 /// The sessions among them, which stand nowhere else under this box.
@@ -402,13 +407,13 @@ fn from(what: &str, computer: Option<&str>) -> String {
 
 fn row(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, it: &Row) -> NodeId {
     match &it.is {
-        One::Session(id) => session(doc, at, nova, *id),
+        One::Session(id) => session(doc, at, nova, new, *id),
         One::Job(is) => job(doc, at, nova, new, is, it.there),
         One::Other(is) => other(doc, at, nova, new, is, it.there),
     }
 }
 
-fn session(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId) -> NodeId {
+fn session(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, id: ThingId) -> NodeId {
     let Some(it) = nova.desk.entry(id) else { return at };
     let project = if it.project == words::NO_PROJECT { "" } else { it.project };
     let far = it.computer.filter(|_| !nova.desk.is_here(id));
@@ -419,7 +424,7 @@ fn session(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId) -> NodeId {
         None => from(project, far),
     };
     let picture = |doc: &mut Document, at| ui!(retain doc, at => <span class="goes-picture"><span class="now-on-sign">{|doc: &mut Document, at| marks::small(doc, at, it.sign, marks::kind(it.kind))}</span></span>);
-    let goes = opens(move |n| n.act_then_type(|d| d.visit(View::Thing(id))));
+    let goes = opens(move |n| n.act_then_type(|d| d.finds_into(new, id)));
     pages::leads(doc, at, false, picture, [it.name, &second], End::of(&it), goes)
 }
 

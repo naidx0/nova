@@ -23,7 +23,7 @@ use crate::{clock, control, fresh, marks, pages, signs, talk, terminal};
 pub mod change;
 pub mod round;
 #[cfg(test)]
-mod round_tests;
+pub mod round_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -116,7 +116,7 @@ struct Brings {
 }
 
 pub fn changed(news: &News) -> bool {
-    news.own::<Minute>() || news.own::<round::Round>()
+    news.own::<Minute>() || news.own::<round::Round>() || news.own::<crate::pages::crossing::Crossing>()
 }
 
 /// From now on it is looked again and again whether what was begun has come about.

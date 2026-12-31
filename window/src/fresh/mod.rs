@@ -27,6 +27,9 @@ mod down_tests;
 pub mod going;
 #[cfg(test)]
 mod going_tests;
+pub mod half;
+#[cfg(test)]
+mod half_tests;
 pub mod ideas;
 #[cfg(test)]
 mod middle_tests;
@@ -99,6 +102,10 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
     }
     // One or two letters would mean nearly all of them.
     let talks = if typed.chars().count() > 2 { nova.desk.talks_named(typed) } else { vec![] };
+    // In the half of a split what is open comes there at once, so it is first.
+    let mut talks = talks;
+    let offered = nova.desk.offered(thing);
+    talks.sort_by_key(|id| !offered.iter().any(|it| it.main == View::Thing(*id)));
     let talks = talks.into_iter().take(TALKS).map(Way::Talk);
     let mut all: Vec<_> =
         first.into_iter().chain(two).chain(talks).chain(sure).chain(other.into_iter().map(Way::Page)).collect();
@@ -150,6 +157,7 @@ pub fn changed(news: &crate::news::News) -> bool {
     news.own::<Meant>()
         || news.own::<Down>()
         || news.own::<Fits>()
+        || news.own::<half::All>()
         || news.own::<runs::Still>()
         || news.own::<runs::Whole>()
         || news.own::<going::Going>()
@@ -233,7 +241,7 @@ pub fn goes(nova: &mut Nova, thing: ThingId) -> bool {
         Some(Way::Page(hit)) => pages::takes(nova, thing, hit),
         Some(Way::Talk(id)) => {
             nova.act(|d| d.typed(thing, ""));
-            nova.act_then_type(|d| d.visit(View::Thing(id)));
+            nova.act_then_type(|d| d.finds_into(thing, id));
         }
         Some(Way::Folder(path)) => {
             nova.act(|d| d.typed(thing, ""));
@@ -383,7 +391,7 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                         on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| going::holds(n, thing, true, true))}
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| going::holds(n, thing, true, false))}>
                         <h3 class="head">"Go on with"</h3>
-                        for id in lately.iter().copied(), key = id.0 { <div>{|doc: &mut Document, at| last(doc, at, nova, id, false, "")}</div> }
+                        for id in lately.iter().copied(), key = id.0 { <div>{|doc: &mut Document, at| last(doc, at, nova, thing, id, false, "")}</div> }
                     </div>
                 }
                 if more && !down {
@@ -447,15 +455,15 @@ fn all(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
         doc.set_item_overscan(list, 2);
         doc.set_state(list, All { of: of.map(<[_]>::to_vec), is });
     }
-    bind(doc, list, nova);
+    bind(doc, list, nova, thing);
     list
 }
 
-fn bind(doc: &mut Document, list: NodeId, nova: &Nova) {
+fn bind(doc: &mut Document, list: NodeId, nova: &Nova, thing: ThingId) {
     let Some(all) = doc.state::<All>(list).map(|it| Rc::clone(&it.is)) else { return };
     doc.bind_item_rows(list, |doc, i, _, old| {
         let at = old.unwrap_or_else(|| doc.create(Tag::Div));
-        last(doc, at, nova, all[i], false, "");
+        last(doc, at, nova, thing, all[i], false, "");
         at
     });
 }
@@ -538,7 +546,7 @@ pub fn fit(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, stands
         let has = doc.focused().and_then(|it| doc.item_index(list, it));
         doc.pin_item(list, has);
         if doc.items_pending(list) {
-            bind(doc, list, nova);
+            bind(doc, list, nova, thing);
         }
         if let Some(Wants(i)) = doc.state::<Wants>(list).copied() {
             to_row(doc, list, i);
@@ -679,7 +687,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, way: &Way, k
     let project = projects::chosen(&paper).unwrap_or("");
     let (icon, first, second) = match way {
         Way::Page(hit) => return pages::offer(doc, at, nova, thing, hit, meant, key),
-        Way::Talk(id) => return last(doc, at, nova, *id, meant, key),
+        Way::Talk(id) => return last(doc, at, nova, thing, *id, meant, key),
         Way::Ask if paper.model.is_empty() => (Icon::MessageSquare, "Ask an agent".into(), project.into()),
         Way::Ask => (Icon::MessageSquare, format!("Ask {}", paper.model), project.into()),
         Way::Run(command) => (Icon::Terminal, format!("Run {command}"), String::from("in a terminal")),
@@ -704,7 +712,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, way: &Way, k
 }
 
 /// A session: what it is called, what it waits for or where it is, and when it was last heard of, or the key that brings it.
-fn last(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, meant: bool, key: &str) -> NodeId {
+/// It comes into the new tab where it stands when that is the half of a split.
+fn last(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, id: ThingId, meant: bool, key: &str) -> NodeId {
     let Some(it) = nova.desk.entry(id) else { return at };
     let waits = nova.desk.waits_for(id);
     let project = if it.project == words::NO_PROJECT { "" } else { it.project };
@@ -718,7 +727,7 @@ fn last(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, meant: bool, k
         picture,
         [it.name, second],
         end,
-        opens(move |n| n.act_then_type(|d| d.visit(View::Thing(id)))),
+        opens(move |n| n.act_then_type(|d| d.finds_into(new, id))),
     )
 }
 

@@ -3,7 +3,10 @@
 
 use crate::{Asked, Desk, Sentence, table::day_of, whence::Known};
 use nova_model::{Act, Get, Given, Memory, MemoryId, Ms, Sorted, SortedBy, Thing};
-use std::{cmp::Reverse, collections::HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap},
+};
 
 /// So many sentences a computer has, when the last of them was used, and which day it was.
 pub(crate) type Stood = (usize, Ms, i64);
@@ -13,14 +16,17 @@ pub const DAYS: usize = 28;
 
 pub struct Panel {
     pub of: Known,
-    /// Among the projects this one came so late: that tells them apart, and stays when others come.
-    pub nth: usize,
-    /// What was given most first, and of what is new the newest.
-    pub rows: Vec<MemoryId>,
+    /// What was given most first, and how often. Of what waits the newest first.
+    pub rows: Vec<(MemoryId, u64)>,
     /// How often sessions were given any of it in these weeks.
     pub used: u64,
-    /// The same day by day. Of what is new nobody can say it yet.
+    /// The same day by day.
     pub days: [u64; DAYS],
+}
+
+/// What was given most stands first. Of what waits nobody was given any, so the newest does.
+fn most(it: &Sentence, times: u64) -> Reverse<(u64, Ms, Ms, MemoryId)> {
+    Reverse(if it.counts() { (times, it.used, it.made, it.id) } else { (0, it.made, it.made, it.id) })
 }
 
 impl Desk {
@@ -62,40 +68,63 @@ impl Desk {
         all
     }
 
-    /// What waits for the person first, then what is new, and all others in the order that the person wants.
-    /// What is new stands in its own place, too: there it is still when it is new no longer.
-    pub fn panels(&self) -> Vec<Panel> {
-        let times = self.times_given();
-        let mut all: Vec<Panel> = vec![];
-        for it in &self.memories() {
-            let own = match it.folder_words() {
-                _ if !it.counts() => Known::Waits,
-                Some(folder) => Known::Project(self.project_name(folder).to_owned()),
-                None => Known::You,
-            };
-            let new = (it.counts() && self.came_lately(it)).then_some(Known::New);
-            for of in [Some(own), new].into_iter().flatten() {
-                match all.iter_mut().find(|it| it.of == of) {
-                    Some(panel) => panel.rows.push(it.id),
-                    None => all.push(Panel { of, nth: 0, rows: vec![it.id], used: 0, days: [0; DAYS] }),
-                }
+    /// The agents that were given any of it in these weeks, by their name, and who was given most first.
+    pub fn given_agents(&self) -> Vec<(String, u64)> {
+        let mut all = BTreeMap::<&str, u64>::new();
+        for (agent, times) in self.counted().flat_map(|it| &it.agents) {
+            *all.entry(agent).or_default() += times;
+        }
+        let name = |id| crate::known::known(id).map_or(id, |it| it.label).to_owned();
+        let mut all: Vec<_> = all.into_iter().map(|(id, times)| (name(id), times)).collect();
+        all.sort_by_key(|it| Reverse(it.1));
+        all
+    }
+
+    /// The day from which all of these computers count: that of the one that began last. One that never answered is not
+    /// among them. Nothing when all of these weeks are counted.
+    pub fn counted_since(&self) -> Option<i64> {
+        let first = |it: &Given| it.since.or_else(|| it.days.iter().map(|it| it.day).min());
+        let since = self.counted().filter_map(first).max()?;
+        (since > day_of(self.now, self.ahead) + 1 - DAYS as i64).then_some(since)
+    }
+
+    /// What it is about. Each folder is asked for its name once.
+    fn known<'a>(&'a self, it: &Sentence<'a>, names: &mut HashMap<&'a str, &'a str>) -> Known {
+        match it.folder_words() {
+            _ if !it.counts() => Known::Waits,
+            Some(folder) => {
+                Known::Project((*names.entry(folder).or_insert_with(|| self.project_name(folder))).to_owned())
             }
+            None => Known::You,
         }
-        let began = |it: &Panel| it.rows.iter().filter_map(|id| self.sentence_of(*id)).map(|it| it.made).min();
-        all.sort_by_cached_key(began);
-        for (nth, it) in all.iter_mut().filter(|it| matches!(it.of, Known::Project(_))).enumerate() {
-            it.nth = nth;
-        }
-        let last = |id: &MemoryId| self.sentence_of(*id).map(|it| (it.used, it.made));
-        for panel in &mut all {
-            let given = |id: &MemoryId| times.get(id).copied().unwrap_or_default();
-            // Of what is new and of what waits the last word comes first: nobody had time to use it.
-            let fresh = matches!(panel.of, Known::New | Known::Waits);
-            panel.rows.sort_by_cached_key(|id| {
-                Reverse(if fresh { (0, last(id).map(|it| (it.1, it.0))) } else { (given(id), last(id)) })
+    }
+
+    /// What waits for the person first, and all others in the order that the person wants.
+    pub fn panels(&self) -> Vec<Panel> {
+        let (times, memories) = (self.times_given(), self.memories());
+        let mut names = HashMap::new();
+        let mut all: Vec<(Panel, Vec<&Sentence>)> = vec![];
+        let mut at = HashMap::new();
+        for it in &memories {
+            let of = self.known(it, &mut names);
+            let at = *at.entry(of.clone()).or_insert_with(|| {
+                all.push((Panel { of, rows: vec![], used: 0, days: [0; DAYS] }, vec![]));
+                all.len() - 1
             });
-            panel.used = panel.rows.iter().map(given).sum();
+            all[at].1.push(it);
         }
+        let given = |it: &Sentence| times.get(&it.id).copied().unwrap_or_default();
+        let mut newest = HashMap::new();
+        let mut all: Vec<_> = all
+            .into_iter()
+            .map(|(mut panel, mut its)| {
+                its.sort_by_key(|it| most(it, given(it)));
+                panel.rows = its.iter().map(|it| (it.id, given(it))).collect();
+                panel.used = its.iter().map(|it| given(it)).sum();
+                newest.insert(panel.of.clone(), its.iter().map(|it| it.made).max());
+                panel
+            })
+            .collect();
         let today = day_of(self.now, self.ahead);
         for it in self.counted().flat_map(|it| &it.days) {
             let of = it.folder.as_deref().map_or(Known::You, |it| Known::Project(self.project_name(it).to_owned()));
@@ -105,14 +134,12 @@ impl Desk {
             }
         }
         let sorted = self.sorted().cloned().unwrap_or_default();
-        // The two on top stay on top.
-        let top = |it: &Panel| [Known::Waits, Known::New].iter().position(|of| *of == it.of).unwrap_or(2);
+        // What waits stays on top.
+        let top = |it: &Panel| it.of != Known::Waits;
         all.sort_by_cached_key(|it| (top(it), Reverse(it.used), it.of != Known::You));
         match sorted.by {
             SortedBy::Used => {}
-            SortedBy::Newest => all.sort_by_cached_key(|it| {
-                (top(it), Reverse(it.rows.iter().filter_map(|id| self.sentence_of(*id)).map(|it| it.made).max()))
-            }),
+            SortedBy::Newest => all.sort_by_cached_key(|it| (top(it), Reverse(newest[&it.of]))),
             SortedBy::Name => all.sort_by_cached_key(|it| (top(it), it.of.name().to_lowercase())),
             // What came since the person put them stands behind them.
             SortedBy::Hand => all.sort_by_cached_key(|it| {
@@ -136,10 +163,10 @@ impl Desk {
         let day = at.next().filter(|_| at.next().is_none()).map(crate::words::weekday);
         match (all, day) {
             (0, _) => String::new(),
-            (1, Some(day)) => format!("Used once in four weeks, on {day}"),
-            (_, Some(day)) => format!("Used {all} times in four weeks, most on {day}"),
+            (1, Some(day)) => format!("Given once in four weeks, on {day}"),
+            (_, Some(day)) => format!("Given {all} times in four weeks, most on {day}"),
             // Two days have as much, so none has most.
-            (_, None) => format!("Used {all} times in four weeks"),
+            (_, None) => format!("Given {all} times in four weeks"),
         }
     }
 
@@ -170,7 +197,7 @@ impl Desk {
         let was: Vec<_> = self.panels().iter().filter_map(|it| Some(it.of.place()?.to_owned())).collect();
         let mut hand: Vec<_> = was.iter().filter(|it| **it != name).cloned().collect();
         let at = before.and_then(Known::place).and_then(|to| hand.iter().position(|it| it == to));
-        // Before one of those on top there is no place but the first.
+        // Before the one on top there is no place but the first.
         let first = before.is_some_and(|it| it.place().is_none());
         hand.insert(if first { 0 } else { at.unwrap_or(hand.len()) }, name.clone());
         if !was.contains(&name) || hand == was || before == Some(of) {
@@ -195,11 +222,11 @@ impl Desk {
         lacks.into_iter().for_each(|id| self.act(id.0, Act::Panels { id, panels: panels.clone() }));
     }
 
-    /// The sentences of one of them, the newest first.
+    /// The sentences of one of them, as they stand on it.
     pub fn on_panel(&self, of: &Known) -> Vec<Sentence<'_>> {
-        let rows = self.panels().into_iter().find(|it| it.of == *of).map(|it| it.rows).unwrap_or_default();
-        let mut all: Vec<_> = rows.into_iter().filter_map(|id| self.sentence_of(id)).collect();
-        all.sort_by_key(|it| Reverse((it.made, it.id)));
+        let (mut all, mut names, times) = (self.memories(), HashMap::new(), self.times_given());
+        all.retain(|it| self.known(it, &mut names) == *of);
+        all.sort_by_key(|it| most(it, times.get(&it.id).copied().unwrap_or_default()));
         all
     }
 }
