@@ -44,23 +44,35 @@ impl Asks {
     }
 }
 
-/// What Nova noted of this folder last: the tree before the turn, and its steps. First in the whole, then in lines after it.
-fn noted(room: &Path) -> (PathBuf, String, Vec<serde_json::Value>) {
+/// What Nova noted of this folder: of each turn its name, the tree before it, and its steps. First in the whole, then in lines
+/// after it.
+fn all_noted(room: &Path) -> (PathBuf, Vec<(String, String, Vec<serde_json::Value>)>) {
     let own = fs::read_dir(room.join("nova")).unwrap().map(|it| it.unwrap().path());
     let own = own.filter(|it| it.join("state.json").exists()).last().unwrap();
     let whole: serde_json::Value = serde_json::from_slice(&fs::read(own.join("state.json")).unwrap()).unwrap();
-    let mut job = whole["jobs"].as_array().unwrap().last().cloned().unwrap_or_default();
-    let mut steps = job["steps"].as_array().cloned().unwrap_or_default();
+    let word = |it: &serde_json::Value| it.as_str().unwrap().to_owned();
+    let job = |it: &serde_json::Value| {
+        (word(&it["run"]), word(&it["before"]["tree"]), it["steps"].as_array().cloned().unwrap_or_default())
+    };
+    let mut all: Vec<_> = whole["jobs"].as_array().unwrap().iter().map(job).collect();
     for line in fs::read_to_string(own.join("steps.jsonl")).unwrap_or_default().lines() {
-        let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
-        let note = &mut line["note"];
+        let line: serde_json::Value = serde_json::from_str(line).unwrap();
+        let note = &line["note"];
         if note["begins"].is_array() {
-            (job, steps) = (note["begins"][0].take(), vec![]);
+            all.push(job(&note["begins"][0]));
         } else if note["step"].is_array() {
-            steps.push(note["step"][1].take());
+            let run = word(&note["step"][0]);
+            all.iter_mut().find(|it| it.0 == run).unwrap().2.push(note["step"][1].clone());
         }
     }
-    (own, job["before"]["tree"].as_str().unwrap().to_owned(), steps)
+    (own, all)
+}
+
+/// The last one.
+fn noted(room: &Path) -> (PathBuf, String, Vec<serde_json::Value>) {
+    let (own, mut all) = all_noted(room);
+    let (_, tree, steps) = all.pop().unwrap();
+    (own, tree, steps)
 }
 
 /// Every file is written by `writes`, and of each it is noted what git says of it, the way it was asked before.
@@ -140,6 +152,68 @@ fn one_git_for_a_turn_says_of_every_file_what_one_for_each_said() {
         for text in ["one\n", "two\r\n"] {
             same(name, &w, &names(), |path| w.write(path, [text.as_bytes(), path.as_bytes()].concat()));
         }
+    }
+}
+
+/// Three agents in one project, a person who looks, writes and commits, in any order. Of each file each turn knows what was there
+/// when that turn began.
+#[test]
+fn turns_that_go_on_at_once_each_know_what_was_there_before_them() {
+    for seed in 1..=if cfg!(windows) { 2 } else { 12_u64 } {
+        let w = match seed % 3 {
+            0 => World::plain(),
+            1 => World::empty(&[]),
+            _ => World::new(),
+        };
+        let mut luck = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut below = |n: u64| {
+            luck ^= luck << 13;
+            luck ^= luck >> 7;
+            luck ^= luck << 17;
+            luck % n
+        };
+        let mut going: Vec<Option<RunId>> = vec![None; 3];
+        for n in 0..60 {
+            let path = ["a.txt", "b.txt", "deep/c.txt", "deep/er/d.txt", "e.txt"][below(5) as usize];
+            let which = below(3) as usize;
+            match (below(10), going[which]) {
+                (0, _) => drop(w.look(Span::Folder)),
+                (1, _) => w.write(path, format!("mine {n}\n")),
+                (2, _) => drop(fs::remove_file(w.root.join(path))),
+                (3, _) if seed % 3 > 0 => {
+                    w.git(&["add", "-A"]);
+                    w.git(&["commit", "-q", "--allow-empty", "-m", "By hand"]);
+                }
+                (4 | 5, Some(run)) => {
+                    w.book.ends(run).unwrap();
+                    going[which] = None;
+                }
+                (_, Some(run)) => {
+                    w.write(path, format!("agent {}\n", below(4)));
+                    w.book.step(run, None, Some(&w.root.join(path)), "").unwrap();
+                }
+                (_, None) => {
+                    let run = RunId::new();
+                    w.book.begins(ThingId::new(), run).unwrap();
+                    going[which] = Some(run);
+                }
+            }
+        }
+        let (own, all) = all_noted(w.room.path());
+        let index = own.join(format!("index-{}", std::process::id()));
+        let mut asks = Asks { root: w.root.clone(), tree: String::new(), index };
+        let mut count = 0;
+        for (run, tree, steps) in all {
+            asks.tree = tree;
+            let mut first = std::collections::BTreeSet::new();
+            for step in steps {
+                let path = step["path"].as_str().unwrap().to_owned();
+                let was = if first.insert(path.clone()) { asks.was(&path) } else { None };
+                assert_eq!(step["was"].as_str(), was.as_deref(), "seed {seed}, {run}, {path}");
+                count += 1;
+            }
+        }
+        assert!(count > 5, "seed {seed}: {count} steps");
     }
 }
 
