@@ -13552,12 +13552,13 @@ fn a_talk_out_of_sight_for_five_minutes_keeps_what_its_rows_say_and_has_the_rest
 fn what_is_known_of_the_steps_of_a_talk_goes_with_a_rest_too() {
     let (mut w, t, other) = talk_that_says_much();
     let known = |w: &World| w.app.desk.weighs().iter().find(|it| it.what == "rows of talks").unwrap().bytes;
-    let (all, much) = (format!("{:?}", w.rows(t)), known(&w));
+    let all = format!("{:?}", w.rows(t));
     w.app.desk.go(View::Thing(other));
     w.rest();
     w.app.now += 301_000;
     w.rest();
-    assert!(known(&w) * 5 < much * 3, "{} of {much} bytes", known(&w));
+    // It was 58,000 for these thirty steps.
+    assert!(known(&w) < 30_000, "{} bytes", known(&w));
     w.app.desk.go(View::Thing(t));
     w.rest();
     assert_eq!(format!("{:?}", w.rows(t)), all);
@@ -13698,7 +13699,8 @@ fn talk_that_changes(last: Call) -> (World, ThingId, ThingId) {
 #[test]
 fn the_lines_of_a_changed_file_that_a_turn_shows_by_itself_are_there_after_a_rest() {
     let shows = |w: &World, t| {
-        let of = |it: &Is| if let Is::Change { out, open, .. } = it { Some((out.lines().count(), *open)) } else { None };
+        let of =
+            |it: &Is| if let Is::Change { out, open, .. } = it { Some((out.lines().count(), *open)) } else { None };
         w.rows(t).iter().filter_map(of).collect::<Vec<_>>()
     };
     let opens = |w: &mut World, t: ThingId| {

@@ -320,7 +320,8 @@ pub(crate) fn places(steps: &[&Item]) -> Vec<(ItemId, OpenPlace)> {
 
 /// A line for this step, which stays where it is until its turn is put away. `broken`: it went wrong and nothing put it right.
 pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, under: OpenPlace, open: bool) -> Option<Now> {
-    let mut it = kept.get(item).into_owned().now?;
+    let known = kept.get(item);
+    let mut it = known.now.as_deref().cloned().or_else(|| now(item, known.what))?;
     if broken || crate::story::failed(item) {
         let why = if let Body::Did(did) = &item.body { words::why(did) } else { None };
         (it.wrong, it.came) = (why.map_or_else(|| came_wrong(item), Into::into), String::new());

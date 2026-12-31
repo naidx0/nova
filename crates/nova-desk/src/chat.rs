@@ -790,6 +790,8 @@ impl Chat {
         }
         self.is_cut |= !cut.is_empty();
         self.changed(&cut, false);
+        let over = self.items.iter().rev().find(|i| is_end(i)).map_or(0, |end| end.n).min(self.stands);
+        self.kept.rests(self.items.iter().take_while(|i| i.n < over));
     }
 
     /// What it let go of was not all that lies before its first item.

@@ -500,8 +500,8 @@ fn a_talk_that_nobody_looked_at_for_five_minutes_holds_next_to_nothing() {
         goes_by(&mut s, 301.0);
         [at_once, settled(&mut s)]
     };
-    // The first ones also fill what is there once for all, the room of the tiny pictures too.
-    let [_, was, is] = [(0, 4), (4, 8), (12, 8)].map(|(from, many)| rests(from, many));
+    // The first ones also fill what is there once for all.
+    let [_, was, is] = [(0, 4), (4, 4), (8, 8)].map(|(from, many)| rests(from, many));
     let [at_once, later] = [0, 1].map(|n| is[n].saturating_sub(was[n]) / 8);
     println!("each talk holds {at_once} bytes at once, and {later} after five minutes");
     assert!(later < MOST, "each talk holds {later} bytes after five minutes, and {at_once} before");
