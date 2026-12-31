@@ -5,11 +5,13 @@
    before-push.py --base X    against X, not against the newest that the server has of it
 A push without it is refused (`tools/cloud/hooks/pre-push`, `.claude/settings.json`). Red on purpose: a commit that begins with
 `test(` may push the red of tests that are new or changed in it. In a hurry: a line `Unchecked: <why>` in the last commit."""
-import glob, json, os, re, shutil, subprocess, sys, time
+import glob, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 START = time.time()
-ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, cwd=HERE).stdout.strip()
+ROOT = os.path.abspath(os.path.join(HERE, *[os.pardir] * 4))
+# To its hooks git names the folder it was called for, and then it takes any folder for the top.
+for it in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"): os.environ.pop(it, None)
 sys.path.insert(0, os.path.join(ROOT, "tools", "cloud"))
 import asks, there
 
@@ -53,11 +55,18 @@ class Change:
 
     def added(self):
         """Each new line as (file, number, words)."""
+        return self.lines(git("diff", "-U0", "--no-color", "--no-ext-diff", self.base, self.commit))
+
+    def on_the_way(self):
+        """The same for each commit that the server does not have, with its message: what is taken out again later goes up too."""
+        return self.lines(git("log", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=+++ b/the message of %h%n@@ +1 @@%n%w(0,1,1)%B%w(0,0,0)", self.commit, f"^{self.base}", "--not", "--remotes=origin"))
+
+    def lines(self, text):
         file, no = "", 0
-        for line in git("diff", "-U0", "--no-color", "--no-ext-diff", self.base, self.commit).splitlines():
+        for line in text.splitlines():
             if line.startswith("+++ "): file = line[6:]
             elif line.startswith("@@"): no = int(re.search(r"\+(\d+)", line)[1])
-            elif line.startswith("+"):
+            elif line.startswith(("+", " ")):
                 yield file, no, line[1:]
                 no += 1
 
@@ -106,15 +115,16 @@ ANYBODY = re.compile(r"(?i)^(me|you|user|username|name|someone|somebody|person|r
 
 def the_words(change):
     """What nobody may push: a key, a folder of a person, what git left of a clash, a long dash or a middle dot."""
+    for file, no, it in [*change.added(), *change.on_the_way()]:
+        if file.startswith("window/vendor/"): continue
+        who = file.startswith("the message") and HOME.search(it)
+        if who and not ANYBODY.match(who[1]): raise Red(f"{file}, line {no}, names the folder of a person: {who[0]}. This repository is public.")
+        if KEYS.search(it) and not re.search(r"(?i)pretend|fake|example|0{8}|x{8}|1234", it): raise Red(f"{file}:{no} looks like a key. Take it out of every commit that has it, and make a new one where it was real.")
     lines = [("the message", n + 1, it) for n, it in enumerate(change.message.splitlines())]
     for file, no, it in [*lines, *change.added()]:
         if file.startswith("window/vendor/"): continue
-        if KEYS.search(it) and not re.search(r"(?i)pretend|fake|example|0{8}|x{8}|1234", it): raise Red(f"{file}:{no} looks like a key. Take it out of every commit that has it, and make a new one where it was real.")
         if re.match(r"(<{7}|>{7}) \S", it): raise Red(f"{file}:{no} still has what git left of a clash.")
-        if file == "the message":
-            who = HOME.search(it)
-            if who and not ANYBODY.match(who[1]): raise Red(f"{file}, line {no}, names the folder of a person: {who[0]}. This repository is public.")
-            if re.search("[\u2014\u00b7]", it): raise Red(f"{file}, line {no}, has a long dash or a middle dot. Write a comma, a colon or two sentences.")
+        if file == "the message" and re.search("[\u2014\u00b7]", it): raise Red(f"{file}, line {no}, has a long dash or a middle dot. Write a comma, a colon or two sentences.")
 
 
 def the_clash(change):
@@ -142,15 +152,15 @@ def the_format(change):
 
 def cargo(words, at, limit=None, env=None):
     """(exit code, all it said). None as the code: the time was over."""
-    log = os.path.join(git("rev-parse", "--absolute-git-dir"), "before-push.log")
-    with open(log, "w", encoding="utf8") as out:
+    with tempfile.TemporaryFile() as out:
         run = subprocess.Popen(words, cwd=os.path.join(ROOT, at), stdout=out, stderr=subprocess.STDOUT, env={**os.environ, "CARGO_TERM_COLOR": "never", **(env or {})})
         try: done = run.wait(limit)
         except subprocess.TimeoutExpired:
             run.terminate()
             run.wait()
             done = None
-    with open(log, encoding="utf8", errors="replace") as said: return done, said.read()
+        out.seek(0)
+        return done, out.read().decode("utf8", "replace").replace("\r\n", "\n")
 
 
 def not_for_linux(file):
@@ -190,7 +200,7 @@ FN = re.compile(r"^( *)(?:pub(?:\([^)\n]*\))? )?(?:async |const |unsafe )*fn (\w
 READS = re.compile(r"CARGO_MANIFEST_DIR|include_str!\(")
 OWN_CALLS = re.compile(r"(?<![\w.:])(\w+)\(")
 CALLS = re.compile(r"\b(\w+)::(\w+)\(")
-OPENS = re.compile(r"Screen::|opened\(|World::|\.frame\(|set_viewport\(")
+OPENS = re.compile(r"Screen::|opened\(|World::|\.frame\(|set_viewport\(|Command::new\((?!\"git\"|\"\)|\\)|tempdir\(|Builder::new\(")
 
 
 def functions(text):
@@ -204,7 +214,7 @@ def functions(text):
 
 
 def guards(part, all_tests):
-    """The tests that read files of this repository and open neither a window nor an engine. Found by what they do, so a new one is in it."""
+    """The tests that read files of this repository and start nothing: no window, no engine, no program, no folder of their own. Found by what they do, so a new one is in it."""
     texts, readers = {}, {}
     for base in ("window/src", "crates"):
         for folder, _, names in os.walk(os.path.join(ROOT, base)):
@@ -288,21 +298,31 @@ def the_tests(change):
             if those: green(change, part, at, what, those, words, known, {it.name for it in new})
 
 
+# The last is what we end ourselves when the time is over.
+HUNG = ("TIMEOUT", "TMT", "SIGTERM")
+
+
+def how_they_ended(said):
+    """Each test that was not green: the last word of nextest on it, which is `TRY 2 FAIL` when it was tried again."""
+    ends = {it[1]: it[0] for it in re.findall(r"^\s+(?:TRY \d+ )?([A-Z]+)(?: \d+/\d+)?(?: \+ LEAK)? \[.*?\] +(?:\(.*?\) +)?(\S+ \S+)$", said, re.M)}
+    return {it: how for it, how in ends.items() if how not in ("PASS", "FLAKY", "LEAK", "SLOW", "TERMINATING")}
+
+
 def green(change, part, at, what, those, words, known, new):
     """Runs them, and says which red is a fault."""
     begun = time.time()
     crates = {}
     for it in those: crates.setdefault(it.package, []).append(it.name)
     only = " + ".join(f"(package({crate}) & test(/^({'|'.join(sorted(names))})$/))" for crate, names in crates.items())
-    how = [f"--tool-config-file=nova:{os.path.join(HERE, 'before-push.toml')}", "--profile=before-push"]
+    how = [f"--tool-config-file=nova:{os.path.join(HERE, 'before-push.toml')}", "--profile=before-push", *(["--retries=0"] if what == "guards" else [])]
     done, said = cargo([*words, *how, "-E", only], at, LIMIT, as_nobody())
-    ended = {it[1]: it[0] for it in re.findall(r"^\s+(FAIL|TIMEOUT|SIG\w+|ABORT)(?: \+ LEAK)? \[.*?\] +(?:\[.*?\] +)?(?:\(.*?\) +)?(\S+ .*?)\r?$", said, re.M)}
+    ended = how_they_ended(said)
     if done and not ended: raise Red(f"the {what} of the {part} did not run: {said.strip()[-400:]}")
     if done is None: left_out.append(f"some {what} of the {part}: they were not through after {LIMIT} s")
-    hung = [it for it, how in ended.items() if how == "TIMEOUT"]
+    hung = [it for it, how in ended.items() if how in HUNG]
     if hung: left_out.append(f"{len(hung)} that did not come to an end here, {hung[0]} is one")
     name = lambda it: it.split(" ", 1)[1]
-    mine = [it for it, how in ended.items() if how != "TIMEOUT" and not any(old in it for old in known)]
+    mine = [it for it, how in ended.items() if how not in HUNG and not any(old in it for old in known)]
     meant = [it for it in mine if change.on_purpose and name(it) in new]
     bad = [it for it in mine if it not in meant]
     if meant: left_out.append(f"red on purpose: {', '.join(map(name, meant))}")
@@ -335,7 +355,18 @@ def as_nobody():
 # What is kept, and who asks for it.
 
 def receipts():
-    return os.path.join(ROOT, git("rev-parse", "--git-common-dir"), "before-push.txt")
+    return os.path.abspath(os.path.join(ROOT, subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True, text=True, cwd=ROOT).stdout.strip(), "before-push.txt"))
+
+
+def keep(change, how, words):
+    with open(receipts(), "a", encoding="utf8") as file: file.write(f"{change.tree} {how} {change.base} {time.strftime('%Y-%m-%d %H:%M')} {change.commit[:10]} {words}\n")
+
+
+def was_green(change):
+    """For exactly these files, and since a commit that is not newer than what the push begins with."""
+    if not os.path.exists(receipts()): return False
+    with open(receipts(), encoding="utf8") as file: kept = re.findall(rf"^{change.tree} green (\w+)", file.read(), re.M)
+    return any(subprocess.run(["git", "merge-base", "--is-ancestor", base, change.base], capture_output=True).returncode == 0 for base in set(kept))
 
 
 def unchecked(change):
@@ -345,7 +376,8 @@ def unchecked(change):
 
 
 def quick(change):
-    the_message(change)
+    # The filters are looked up in the files that lie here.
+    if change.tree == git("rev-parse", "HEAD^{tree}"): the_message(change)
     the_words(change)
     the_clash(change)
     the_format(change)
@@ -357,28 +389,58 @@ def for_hook(commit):
     change = Change(commit)
     why = unchecked(change)
     if why:
-        with open(receipts(), "a", encoding="utf8") as file: file.write(f"{change.tree} unchecked {time.strftime('%Y-%m-%d %H:%M')} {change.commit[:10]} {why}\n")
+        keep(change, "unchecked", why)
         print(f"before-push: {change.commit[:10]} goes UNCHECKED: {why}", file=sys.stderr)
         return
     quick(change)
     if not change.builds(): return
-    kept = open(receipts(), encoding="utf8").read() if os.path.exists(receipts()) else ""
-    if f"{change.tree} green" not in kept:
+    if not was_green(change):
         raise Red(f"no green check for {change.commit[:10]} yet. Run .claude/skills/verify/tools/before-push.py, then push.")
+
+
+# `git push` where a command can begin, whatever stands before it and between the two words.
+PUSH = re.compile(r"(?:^|[\n;&|({]|\b(?:then|do|else)\s)\s*(?:(?:\w+=\S*|env|command|exec|time|nohup|nice(?:\s+-n\s*\d+)?|timeout\s+\S+)\s+)*git((?:\s+(?:-[cC]\s+\S+|--?[\w-]+(?:=\S+)?))*)\s+push\b([^\n;&|)}]*)")
+
+
+def pushed(words):
+    """What `git push <words>` sends: the names before the colon, or HEAD."""
+    try: words = shlex.split(words)
+    except ValueError: words = words.split()
+    names = [it for at, it in enumerate(words) if not it.startswith("-") and not re.match(r"\d?>", it) and words[at - 1:at] not in (["-o"], ["--push-option"], ["--repo"])][1:]
+    if any(it in ("--all", "--branches", "--mirror") for it in words): raise Red("push one branch by its name, so that each can be looked at.")
+    if not names: return [] if "--tags" in words else ["HEAD"]
+    return [it for it in (name.lstrip("+").split(":")[0] for name in names) if it]
 
 
 def for_claude():
     """The words that an agent wants to run come as JSON. Ends with 2 when they push what was not checked."""
-    asked = json.load(sys.stdin)
+    said = sys.stdin.read()
+    asked = json.loads(said)
     words = asked.get("tool_input", {}).get("command", "")
-    push = re.search(r"(?:^|[\n;&|(])\s*(?:\w+=\S+\s+)*git((?:\s+-[cC]\s+\S+)*)\s+push\b([^\n;&|]*)", words)
-    if not push or re.search(r"\s(--delete|-d|--dry-run|-n|--tags)\b", push[2]): return
-    if "--no-verify" in push[2]: raise Red("not with --no-verify. In a hurry: a line `Unchecked: <why>` in the last commit.")
-    if re.search(r"\bgit\b[^\n;&|]*\s(commit|merge|rebase|cherry-pick|am)\b", words[:push.start() + 1]): raise Red("commit first, then run .claude/skills/verify/tools/before-push.py, then push, each by itself.")
-    folder = re.search(r"-C\s+(\S+)", push[1])
-    os.chdir(os.path.join(asked.get("cwd") or ".", folder[1].strip("'\"") if folder else "."))
-    if os.path.realpath(git("rev-parse", "--show-toplevel", ok=False) or "/") != os.path.realpath(ROOT): return
-    for_hook("HEAD")
+    for push in PUSH.finditer(words):
+        if re.search(r"\s(--delete|-d|--dry-run|-n)\b", push[2]): continue
+        if "--no-verify" in push[2]: raise Red("not with --no-verify. In a hurry: a line `Unchecked: <why>` in the last commit.")
+        if re.search(r"\bgit\b[^\n;&|]*\s(commit|merge|rebase|cherry-pick|am)\b", words[:push.start() + 1]): raise Red("commit first, then run .claude/skills/verify/tools/before-push.py, then push, each by itself.")
+        folder = re.search(r"-C\s+(\S+)", push[1])
+        at = os.path.join(asked.get("cwd") or ".", folder[1].strip("'\"") if folder else ".")
+        if not os.path.isdir(at): continue
+        os.chdir(at)
+        top = os.path.realpath(git("rev-parse", "--show-toplevel", ok=False) or "/")
+        if top != os.path.realpath(ROOT):
+            # Another worktree has its own files and its own check.
+            its = os.path.join(top, os.path.relpath(os.path.abspath(__file__), ROOT))
+            if os.path.exists(its) and os.path.realpath(git("rev-parse", "--git-common-dir")) == os.path.dirname(os.path.realpath(receipts())):
+                done = subprocess.run([sys.executable, its, "--claude"], input=json.dumps({"cwd": top, "tool_input": {"command": "git push" + push[2]}}), text=True)
+                if done.returncode == 2: sys.exit(2)
+            continue
+        os.chdir(ROOT)
+        for name in pushed(push[2]):
+            full = git("rev-parse", "--symbolic-full-name", name, ok=False)
+            if not full.startswith("refs/tags/"): for_hook(name if git("rev-parse", "-q", "--verify", f"{name}^{{commit}}", ok=False) else "HEAD")
+
+
+def clean():
+    return not git("status", "--porcelain", "--", "crates", "window", "Cargo.toml", "Cargo.lock", "tools/cloud")
 
 
 def main():
@@ -394,7 +456,7 @@ def main():
     base = words[words.index("--base") + 1] if "--base" in words else None
     change = Change("HEAD", base)
     only_quick = "--quick" in words
-    if not only_quick and git("status", "--porcelain", "--", "crates", "window", "Cargo.toml", "Cargo.lock", "tools/cloud"):
+    if not only_quick and not clean():
         raise Red("there is something that is not in the commit. Commit it, or take it away: what is tested has to be what is pushed.")
     says(f"{change.commit[:10]} {change.subject[:60]}: {len(change.files) + len(change.gone)} files since {change.base[:10]}")
     why = unchecked(change)
@@ -402,12 +464,12 @@ def main():
     quick(change)
     says("the message, the words and the filters are right")
     if not only_quick and change.builds():
-        if not os.path.exists(CARGO): left_out.append("all that needs a build: there is no cargo here")
-        else:
-            the_types(change)
-            the_tests(change)
+        if not os.path.exists(CARGO): raise Red("there is no cargo here, so nothing was built. Where that stays so: a line `Unchecked: no cargo on this machine` in the last commit.")
+        the_types(change)
+        the_tests(change)
     if not only_quick:
-        with open(receipts(), "a", encoding="utf8") as file: file.write(f"{change.tree} green {time.strftime('%Y-%m-%d %H:%M')} {change.commit[:10]} {time.time() - START:.0f} s\n")
+        if git("rev-parse", "HEAD^{tree}") != change.tree or not clean(): raise Red("the files were changed while they were checked. Once more, please.")
+        keep(change, "green", f"{time.time() - START:.0f} s")
     for it in left_out: print(f"  NOT checked: {it}")
     if not only_quick: print(f"  NOT checked: what only {'Windows and a Mac do' if SYSTEM == 'linux' else 'the other systems do'}, all other tests, and whether it is what a person wants")
     says("green" if not only_quick else "green, as far as one sees without a build")

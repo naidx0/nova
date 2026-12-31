@@ -21,8 +21,15 @@ mod more;
 
 class Pushes(unittest.TestCase):
     def setUp(self):
-        self.at = os.path.realpath(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.at, True)
+        self.at, self.home = os.path.realpath(tempfile.mkdtemp()), os.path.realpath(tempfile.mkdtemp())
+        for it in (self.at, self.home): self.addCleanup(shutil.rmtree, it, True)
+        # What builds only pretends: it says what stands in `says`, and ends red when there is something.
+        os.makedirs(os.path.join(self.home, ".cargo/bin"))
+        for name in ("cargo", "rustc"):
+            with open(os.path.join(self.home, ".cargo/bin", name), "w") as file: file.write('#!/bin/sh\necho "host: x86_64-unknown-linux-gnu"\n[ "$2" = run ] || exit 0\ncase "$*" in *--no-run*) exit 0 ;; esac\n[ -f "$HOME/says" ] || exit 0\ncat "$HOME/says"; exit 100\n')
+            os.chmod(file.name, 0o755)
+        self.write(".claude/skills/verify/tools/window-types.sh", "exit 0\n")
+        self.write("window/Cargo.toml", '[package]\nname = "window"\n')
         for one in (TOOL, ".claude/skills/verify/tools/known-reds.txt", "tools/cloud/asks.py", "tools/cloud/there.py", "tools/cloud/hooks/claude.sh", "tools/cloud/hooks/pre-push"):
             os.makedirs(os.path.dirname(os.path.join(self.at, one)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, one), os.path.join(self.at, one))
@@ -45,10 +52,11 @@ class Pushes(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", message)
 
-    def run_it(self, *words, said=""):
-        # Without cargo, so that nothing is built.
-        env = {**os.environ, "HOME": self.at, "PATH": os.pathsep.join(it for it in os.environ["PATH"].split(os.pathsep) if not os.path.exists(os.path.join(it, "cargo")))}
-        done = subprocess.run([sys.executable, os.path.join(self.at, TOOL), *words], cwd=self.at, input=said, capture_output=True, text=True, env=env)
+    def env(self):
+        return {**os.environ, "HOME": self.home, "PATH": os.pathsep.join(it for it in os.environ["PATH"].split(os.pathsep) if not os.path.exists(os.path.join(it, "cargo")))}
+
+    def run_it(self, *words, said="", at=None):
+        done = subprocess.run([sys.executable, os.path.join(at or self.at, TOOL), *words], cwd=at or self.at, input=said, capture_output=True, text=True, env=self.env())
         return done.returncode, done.stdout + done.stderr
 
     def refused(self, message, word, **files):
@@ -143,14 +151,84 @@ async fn it_waits() {}
         self.assertEqual((code, "UNCHECKED" in said), (0, True), said)
         with open(os.path.join(self.at, ".git/before-push.txt"), encoding="utf8") as file: self.assertIn("no room for a build", file.read())
 
+    def code(self):
+        self.write("crates/nova-a/src/more.rs", "pub fn a() {}\n#[cfg(test)]\nmod new {\n    #[test]\n    fn it_is_new() {}\n}\n")
+        self.commit("feat: a")
+
+    def test_a_green_that_looked_at_less_is_none(self):
+        self.code()
+        self.assertEqual(self.run_it("--base", "HEAD")[0], 0)
+        self.assertEqual(self.push()[0], 1)
+
+    def test_without_cargo_there_is_no_green(self):
+        self.code()
+        os.remove(os.path.join(self.home, ".cargo/bin/cargo"))
+        code, said = self.run_it()
+        self.assertEqual((code, "no cargo here" in said, self.push()[0]), (1, True, 1), said)
+
+    def test_a_key_that_was_taken_out_again(self):
+        self.write("docs/a.md", "ghp_" + "aB3" * 12)
+        self.commit("docs: a")
+        self.refused("docs: b", "looks like a key", a="nothing")
+
+    def test_a_message_on_the_way(self):
+        self.commit("docs: a\n\nSeen in /home/" + "jdoe/dev")
+        self.refused("docs: b", "folder of a person", a="b")
+
+    def test_what_nextest_says_of_a_red_test(self):
+        self.code()
+        def says(state, name="more::new::it_is_new"):
+            with open(os.path.join(self.home, "says"), "w") as file: file.write(f"  TRY 2 {state} [   0.012s] (3/4) nova-a {name}\n    thread '{name}' (12) panicked at src/more.rs:5:9:\n    planted\n")
+            return self.run_it()
+        code, said = says("FAIL")
+        self.assertEqual((code, "are red" in said or "is red" in said, "planted" in said), (1, True, True), said)
+        self.assertEqual(says("ABRT")[0], 1)
+        code, said = says("TMT")
+        self.assertEqual((code, "did not come to an end" in said), (0, True), said)
+        self.git("commit", "-q", "--amend", "-m", "test(native): a")
+        code, said = says("FAIL")
+        self.assertEqual((code, "red on purpose" in said), (0, True), said)
+        self.assertEqual(says("FAIL", "tests::it_adds")[0], 1)
+
+    def test_a_push_from_another_worktree_through_the_hook_of_git(self):
+        server, other = os.path.join(self.home, "server"), os.path.join(self.home, "other")
+        subprocess.run(["git", "init", "-q", "--bare", server], check=True)
+        self.git("remote", "add", "origin", server)
+        self.git("config", "core.hooksPath", "tools/cloud/hooks")
+        self.git("worktree", "add", "-q", "-b", "other", other)
+        first, self.at = self.at, other
+        self.code()
+        push = lambda: subprocess.run(["git", "push", "-q", "origin", "other"], cwd=other, capture_output=True, text=True, env=self.env())
+        done = push()
+        self.assertEqual((done.returncode, "no green check" in done.stderr), (1, True), done.stderr)
+        # An agent whose session began in the first folder is asked too.
+        self.at = first
+        self.assertEqual(self.agent("git push", other), 2)
+        self.at = other
+        self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual((self.agent("git push", other), self.agent("git push", os.path.join(other, "crates"))), (0, 0))
+        self.assertEqual(push().returncode, 0)
+        self.at = first
+
+    def agent(self, words, at=None):
+        asked = json.dumps({"cwd": at or self.at, "tool_input": {"command": words}})
+        return subprocess.run(["sh", os.path.join(self.at, "tools/cloud/hooks/claude.sh"), "asks"], input=asked, capture_output=True, text=True, cwd=self.at, env=self.env()).returncode
+
+    def test_an_agent_that_pushes_another_branch(self):
+        self.git("branch", "good")
+        self.code()
+        self.git("branch", "bad")
+        self.git("checkout", "-q", "good")
+        for words, code in (("git push", 0), ("git push origin good", 0), ("git push origin bad", 2), ("git push -u origin +bad:refs/heads/x", 2), ("git push --all origin", 2), ("git push origin :bad", 0)):
+            self.assertEqual(self.agent(words), code, words)
+
     def test_what_an_agent_wants_to_run(self):
         self.write("crates/nova-a/src/more.rs", "pub fn a() {}\n")
         self.commit("feat: a")
         for words, code in (("ls", 0), ("git status", 0), ("git push", 2), ("cd . && git push -u origin HEAD", 2), ("git push --no-verify", 2), ("git commit -m a && git push", 2),
-                            ("git stash push", 0), ("grep -r 'git push' .", 0), ("git push origin --delete old", 0), ("git push --dry-run", 0)):
-            asked = json.dumps({"cwd": self.at, "tool_input": {"command": words}})
-            done = subprocess.run(["sh", os.path.join(self.at, "tools/cloud/hooks/claude.sh"), "asks"], input=asked, capture_output=True, text=True, cwd=self.at)
-            self.assertEqual(done.returncode, code, f"{words}: {done.stderr}")
+                            ("git --no-pager push", 2), ("timeout 100 git push", 2), ("if true; then git push; fi", 2), ("git push 2>&1 | tail -3", 2),
+                            ("git stash push", 0), ("grep -r 'git push' .", 0), ("git log --grep push", 0), ("git push origin --delete old", 0), ("git push --dry-run", 0)):
+            self.assertEqual(self.agent(words), code, words)
 
 
 if __name__ == "__main__":
