@@ -1,0 +1,48 @@
+/* What the new list adds to Nova's own sheets. Every colour, size of letters and time is a name of tokens.css; a check looks. */
+
+/* 1. For one, two and three lines: the helpers as small signs, and the sign of a computer that is away, which stays. */
+.list-box { position: relative; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.list { position: relative; isolation: isolate; overflow-anchor: none; scrollbar-width: none; }
+.crew { flex: none; display: flex; align-items: center; padding-left: 5px; } .crew small { margin-left: 5px; font: var(--second); }
+.crew .who { width: 14px; height: 14px; margin-left: -5px; } .crew .who .ico { width: 14px; height: 14px; }
+.crew .who > .under { position: absolute; inset: -1.5px; width: calc(100% + 3px); height: calc(100% + 3px); color: var(--ground, var(--window)); }
+.crew .who > .under.under { color: var(--ground, var(--window)); } .crew .who > .whole { color: var(--who); } .crew .who > .drawn { color: var(--on-white); }
+.session { --ground: var(--window); } .session:hover { --ground: var(--raised); } .session.on { --ground: var(--chosen); }
+.first > .crew { margin-right: -2px; }
+.moon { position: absolute; right: 14px; top: 0; bottom: 0; display: grid; place-items: center; pointer-events: none; color: var(--quiet); }
+.moon .gone-is { width: 14px; height: 14px; pointer-events: auto; }
+.has-1.sleeps .first, .as-high > .sleeps .first { padding-right: 26px; }
+/* The buttons stand on the line of the name, so only that one fades before them. What stands under and over it stays whole. */
+.session:is(.has-2, .has-3):is(:hover, :has(.can :focus-visible)):has(.can) .works-in.works-in { mask-image: none; }
+.session:is(.has-2, .has-3):is(:hover, :has(.can :focus-visible)):has(.can) .far.far { opacity: 1; }
+/* With one line the small signs go whole: half a sign says nothing, and the card has them. */
+.has-1:is(:hover, :has(.can :focus-visible)) .first > :is(.crew, .unsent) { opacity: 0; }
+.session.sleeps .can { right: 34px; }
+.session.sleeps:is(:hover, :has(.can :focus-visible)) .first.first { mask-image: linear-gradient(to right, #000 calc(100% - 100px), transparent calc(100% - 86px)); }
+.comb polygon { opacity: calc(0.5 + 0.1 * var(--n, 5)); animation: goes-round 1.2s linear infinite; animation-delay: calc(var(--n, 5) * 0.2s - 1.2s); } .comb .mid { animation: none; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .comb polygon, .busy .name.name { animation: none; } }
+@keyframes goes-round { from { opacity: 1; } to { opacity: 0.45; } }
+.heads .over { position: absolute; right: 6px; top: 14px; } .heads { position: relative; } .heads:first-child .over { top: 2px; }
+.settled { flex: none; position: relative; } .rest { padding-top: 2px; }
+
+/* What is on its way goes over what lies there, on the ground of the list. */
+.list > .moves { background: var(--lifts); } .list > .ghost { position: absolute; left: 0; right: 0; z-index: -1; padding-top: 0; pointer-events: none; }
+.flies { position: absolute; z-index: 3; left: 8px; right: 8px; top: 0; pointer-events: none; }
+
+/* 2. Rows that breathe: as high as what is in them, and the sign beside the name. */
+.line.as-high { height: auto; } .as-high > .session { height: auto; }
+.as-high .what { height: auto; min-height: 36px; padding-top: 9px; padding-bottom: 9px; justify-content: flex-start; }
+.as-high .stands { top: 11px; } .as-high .can { top: 4px; }
+.as-high .moon { top: 9px; bottom: auto; height: 18px; }
+.asks-whole { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font: var(--row-second); color: var(--ask-words); } .asks-whole.cut { -webkit-line-clamp: 1; }
+
+/* 3. The card. Nothing in it can be pressed, so the pointer goes through it. */
+.abouts { left: calc(100% + 4px); z-index: 20; height: 0; } .about { animation: none; padding: 0; overflow: hidden; }
+.about-in { padding: 11px 13px 12px; display: grid; gap: 8px; }
+.about-asked { margin-top: -6px; }
+.about-stands { display: flex; align-items: center; gap: 8px; height: 18px; color: var(--on-glass); } .about-mark { display: grid; width: 14px; height: 14px; } .about-mark:empty { display: none; } .about-mark .ico { width: 14px; height: 14px; } .about-mark .idle { width: 7px; height: 7px; margin: 3.5px; }
+.about-stands.asks { color: var(--ask); } .about-stands.wrong { color: var(--stopped); } .about-stands.ready { color: var(--good); } .about-stands .digits { font: var(--second); color: var(--on-glass); }
+.about-asks { font: var(--asked); color: var(--words); } .about-does { -webkit-line-clamp: 3; } .about-does.broke { color: var(--stopped); }
+.about-crew { display: grid; gap: 6px; padding: 2px 0; } .about-crew p { display: flex; align-items: center; gap: 8px; color: var(--on-glass); } .about-crew .fades { flex: 1; color: var(--words); }
+.about-crew .who { flex: none; } .about-crew .who .under { display: none; } .about-crew .who > .whole { color: var(--who); } .about-crew .who > .drawn { color: var(--on-white); }
+.about .about-facts { margin-top: 0; } .about-facts .ico { width: 14px; height: 14px; } .about-facts .gone-is { width: 14px; height: 14px; margin: 0; } .about-facts .gone-is .gone-mark { width: 7px; height: 7px; }

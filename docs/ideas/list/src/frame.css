@@ -1,0 +1,43 @@
+/* The drawing around the list: its switches, the sheet, and the window as far as one needs it. Nothing here is to be built. */
+html, body { margin: 0; min-width: 100%; width: max-content; min-height: 100%; background: #000; }
+body { --left-wide: 280px; }
+.bar { position: sticky; left: 0; top: 0; z-index: 60; width: 100vw; display: grid; gap: 10px; padding: 14px 24px 18px; background: #000; color: #a6a6a6; font: var(--interface); }
+.bar > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.bar em { font-style: normal; margin-right: 6px; }
+.bar .one-of { display: flex; align-items: center; gap: 2px; }
+.bar button { height: 28px; padding: 0 12px; border-radius: 999px; white-space: nowrap; }
+.bar button:hover { color: #f5f5f5; }
+.bar .on, .bar .does { background: #333; color: #f5f5f5; }
+.bar .acts-bar { gap: 6px; } .bar .acts-bar button:not(.does):not(.on) { background: #1b1b1b; }
+.stage { padding: 0 24px 28px; } .bar + .stage { padding-top: 6px; }
+.panel.window { position: relative; display: block; width: var(--left-wide); height: 100%; overflow: visible; background: none; }
+.panel > .left { position: absolute; inset: 0; }
+.sheet { display: flex; gap: 32px; width: max-content; padding: 12px 310px 0 0; }
+.sheet h2 { margin: 0 0 2px 12px; font: 500 17.5px/26px Geist; color: #f5f5f5; }
+.sheet .tells { margin: 0 12px 16px; height: 36px; width: calc(var(--left-wide) - 24px); font: 400 13.5px/18px Geist; color: #a6a6a6; }
+.sheet .panel { height: 860px; }
+.likely { background: var(--soft-on); } .answers { display: flex; flex-wrap: wrap; gap: 6px; }
+ .sheet .panel > .left { border-radius: 16px; padding-bottom: 6px; }
+.whole.window { position: relative; height: 900px; border-radius: 12px; background: var(--navigation); }
+.whole > .panel { grid-row: 2; grid-column: 1; width: auto; height: auto; z-index: 5; }
+.whole.narrow > .panel { position: absolute; z-index: 5; left: 8px; top: 54px; width: var(--left-wide); height: 752px; }
+.whole.narrow > .panel > .left.over { position: absolute; inset: 0; width: auto; height: auto; border-radius: 16px; }
+.whole.narrow .panes { grid-column: 2; }
+.whole > .top { padding-right: 12px; } .whole .tabs { gap: 0; } .whole .tab .fades { margin-right: 0; }
+.whole .pane { inset: 0; }
+.column { position: absolute; left: 50%; top: 0; width: min(704px, 100% - 32px); transform: translateX(-50%); }
+.mine { width: max-content; max-width: 88%; margin: 24px 12px 18px auto; padding: 9px 14px; border-radius: 18px; background: var(--raised); font: var(--talk); }
+.said { margin: 0 12px 12px; font: var(--talk); color: var(--answer); } .column .answers { padding: 0 12px; }
+.dock-place { position: absolute; left: 50%; bottom: 15px; width: min(704px, 100% - 32px); transform: translateX(-50%); }
+.now-does { display: flex; align-items: center; gap: 10px; height: 28px; margin: 0 24px 8px; font: var(--interface); color: var(--words3); white-space: nowrap; }
+.say { position: relative; height: 88px; border-radius: 22px; background: var(--box-ground); font: var(--typed); color: var(--words3); padding: 12px 16px; }
+.say .with { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; height: 36px; padding: 0 8px 8px; }
+.say .model { font: var(--interface); } .say .model b { font-weight: 400; color: var(--words); } .say .hears path { fill: none; }
+.send { flex: none; width: 28px; height: 28px; margin-left: 4px; display: grid; place-items: center; border-radius: 50%; background: var(--words); color: var(--on-white); } .send i { width: 9px; height: 9px; border-radius: 2px; background: currentColor; }
+.whole .foot-under-box { display: flex; gap: 6px; } .whole .foot-number { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; }
+.whole .foot-number .ico { width: 14px; height: 14px; }
+.whole .foot { padding-right: 12px; }
+.settled .rest { max-height: 340px; }
+/* A picture stands still. */
+.still *:not(.soft-end), .still *::before, .still *::after { animation: none !important; transition: none !important; }
+.still .busy .name { background: none !important; color: var(--row-works) !important; }
