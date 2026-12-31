@@ -655,6 +655,9 @@ fn code_is_not_in_it() {
 /// as it was chosen, also in the next window.
 #[test]
 fn it_is_narrowed_by_menus_and_the_order_is_kept() {
+    // The nine lie a minute apart, and at midnight they were of two days.
+    let noon = chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap();
+    crate::nova::WALL.set(Some(noon.and_local_timezone(chrono::Local).unwrap().timestamp_millis()));
     let (mut s, _) = talk();
     let all = things(&mut s, 9);
     library(&mut s, &all, 9);
