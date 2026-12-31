@@ -72,6 +72,7 @@ mod waiting;
 mod whereabouts;
 mod windows;
 mod words;
+mod wrote;
 
 use nova_agents::Agent;
 use nova_link::{Accepted, Door, Ear, Line, Local, Out};
@@ -404,6 +405,7 @@ struct Host {
     left: Notify,
     control: decisions::Control,
     pub(crate) inbox: brain::Inbox,
+    letters: wrote::Letters,
     /// A routine may be due, or one of its runs has ended.
     routine: Notify,
     unused: unused::Unused,
@@ -689,6 +691,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         left: Notify::new(),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
+        letters: wrote::Letters::default(),
         routine: Notify::new(),
         unused: Default::default(),
         routines_at: AtomicI64::new(0),
@@ -725,6 +728,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(loops::keeps(host.clone(), "meetings", brain::hears));
+    running.spawn(loops::keeps(host.clone(), "sending", wrote::sends));
     running.spawn(brain::sorts_old(host.clone()));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
     for which in decisions::SERVICES {

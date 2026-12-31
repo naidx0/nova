@@ -51,6 +51,9 @@ CREATE TRIGGER IF NOT EXISTS entries_gone AFTER DELETE ON entries BEGIN DELETE F
 CREATE TABLE IF NOT EXISTS facts (id INTEGER PRIMARY KEY, text TEXT NOT NULL, talk INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL,
     told INTEGER NOT NULL DEFAULT 0, UNIQUE (talk, text));
 
+-- The letters that the person writes, each a `Wrote` as JSON, until they are gone.
+CREATE TABLE IF NOT EXISTS wrote (id TEXT PRIMARY KEY, at INTEGER NOT NULL, it TEXT NOT NULL) WITHOUT ROWID;
+
 -- What a talk was before something was done with it, so that all that went together is taken back together. `set_stand` and
 -- `set_topic`: what it became, one of them. `says`: that in words.
 CREATE TABLE IF NOT EXISTS was (

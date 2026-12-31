@@ -182,8 +182,9 @@ impl Mailbox {
         let head = self.piece_of(id, "BODY.PEEK[HEADER]")?;
         let Some(it) = read(&head) else { return no("This letter cannot be read.") };
         // Some want their answers somewhere else.
-        let back = addresses(it.reply_to());
-        let from = if back.is_empty() { addresses(it.from()) } else { back };
+        let (back, wrote) = (addresses(it.reply_to()), addresses(it.from()));
+        let sender = wrote.first().cloned().unwrap_or_default();
+        let from = if back.is_empty() { wrote } else { back };
         let all = |all: Option<mail_parser::TextList<'_>>| -> Vec<String> {
             all.into_iter().flat_map(|all| all.iter().map(flat).collect::<Vec<_>>()).collect()
         };
@@ -193,8 +194,8 @@ impl Mailbox {
         }
         before.extend(it.message_id().map(flat));
         Ok(json!({
-            "from": from, "to": addresses(it.to()), "cc": addresses(it.cc()), "before": before,
-            "subject": flat(it.subject().unwrap_or_default()),
+            "from": from, "sender": sender, "to": addresses(it.to()), "cc": addresses(it.cc()), "before": before,
+            "subject": flat(it.subject().unwrap_or_default()), "date": it.date().map(|it| it.to_rfc822()).unwrap_or_default(),
         }))
     }
 

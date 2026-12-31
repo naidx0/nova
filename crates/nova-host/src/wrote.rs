@@ -1,0 +1,459 @@
+//! Letters that the person writes. They lie in the file of the Inbox and not in the work file, as those that came: no agent
+//! and no guest gets them. After Send one is held for a moment, in which the person can take it back, and then the program
+//! of its mailbox sends it. It never goes twice: what nobody knows about is said, and only the person sends it again.
+
+use crate::{Host, brain::MAILS, given, no};
+use nova_brain::Came;
+use nova_mcp::{
+    client::Fault,
+    mailbox::{FILES, HEADS, SENDS},
+};
+use nova_model::{
+    Decided, Ms, No, NoCode, Server,
+    brain::GotBrain,
+    servers::is_address,
+    wrote::{Begins, DoLetter, HEAVY, Heads, Paper, Says, Stage, Wrote, address_of, subject, whom},
+};
+use nova_store::{Keep, now};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
+use uuid::Uuid;
+
+/// What was to go so long ago does not go late: the person has done something else since.
+const LATE: Ms = 10 * 60 * 1000;
+/// One that went is said to every window for so long.
+const TOLD: Ms = 60_000;
+/// So long the box waits for its mailbox to say whom a letter names.
+const ASKS: Duration = Duration::from_secs(6);
+/// The longest letter, in bytes.
+const LONG: usize = 1 << 20;
+
+#[derive(Default)]
+pub struct Letters {
+    /// Begun, and nobody has written in them yet. Nothing of these outlives this engine.
+    begun: Mutex<HashMap<Uuid, Wrote>>,
+    /// Something is to go, or is not any more.
+    held: Notify,
+}
+
+fn late(words: &str) -> No {
+    no(NoCode::Late, words)
+}
+
+fn wrong(words: impl Into<String>) -> No {
+    no(NoCode::Invalid, words.into())
+}
+
+/// Why it cannot go as it is.
+fn check(it: &Wrote) -> Result<(), No> {
+    let Says { to, cc, bcc, text, .. } = &it.says;
+    let mut all = to.iter().chain(cc).chain(bcc).peekable();
+    if all.peek().is_none() {
+        return Err(wrong("Say to whom it goes."));
+    }
+    if let Some(who) = all.find(|who| !is_address(&address_of(who))) {
+        return Err(wrong(format!("{who} is no address.")));
+    }
+    if text.len() > LONG {
+        return Err(wrong("This is too long for a letter."));
+    }
+    if it.comes { Err(late("Its files are still on their way.")) } else { Ok(()) }
+}
+
+/// The words of the letter that goes on, under those of the person.
+fn quotes(heads: &Heads, who: &str, about: &str, text: &str) -> String {
+    let from = if heads.sender.is_empty() { who } else { &heads.sender };
+    let mut all = format!("\n\nFrom: {from}\n");
+    if !heads.date.is_empty() {
+        all += &format!("Date: {}\n", heads.date);
+    }
+    all + &format!("Subject: {about}\nTo: {}\n\n{}", heads.to.join(", "), text.trim_end())
+}
+
+/// Sends what was held for long enough.
+pub async fn sends(host: Arc<Host>) {
+    host.lost_letters();
+    loop {
+        let all = host.inbox.with(|b| b.wrote()).unwrap_or_default();
+        let held = all.iter().filter_map(|it| if let Stage::Holds(at) = it.stage { Some((at, it.id)) } else { None });
+        let Some((at, id)) = held.min() else {
+            host.letters.held.notified().await;
+            continue;
+        };
+        let wait = at - now();
+        if wait > 0 {
+            _ = timeout(Duration::from_millis(wait.unsigned_abs()), host.letters.held.notified()).await;
+            continue;
+        }
+        host.sends_letter(id).await;
+    }
+}
+
+impl Host {
+    /// What was in the middle of it when the engine ended.
+    fn lost_letters(self: &Arc<Self>) {
+        _ = self.inbox.with(|b| {
+            for mut it in b.wrote()? {
+                match it.stage {
+                    Stage::Goes => it.stage = Stage::Unknown,
+                    Stage::Holds(at) if at < now() - LATE => {
+                        it.stage = Stage::Draft;
+                        it.wrong = "It did not go: Nova was not running then.".into();
+                    }
+                    Stage::Sent(_) => {
+                        b.drops_letter(&it.id.to_string())?;
+                        continue;
+                    }
+                    _ => continue,
+                }
+                b.keeps_letter(&it)?;
+            }
+            Ok(())
+        });
+    }
+
+    /// Those that every window of the person shows.
+    pub fn wrote(&self) -> Result<Vec<Wrote>, No> {
+        let mut all = self.inbox.with(|b| b.wrote())?;
+        all.retain(|it| !matches!(it.stage, Stage::Sent(at) if at < now() - TOLD));
+        Ok(all)
+    }
+
+    fn letter_folder(&self, id: Uuid) -> PathBuf {
+        self.folder.join("letters").join(id.simple().to_string())
+    }
+
+    fn mailbox_of(self: &Arc<Self>, feed: &str) -> Result<Server, No> {
+        let all = self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some());
+        let all = all.map_err(|e| no(NoCode::Failed, e.to_string()))?;
+        let it = all.into_iter().find(|it| feed.strip_prefix(MAILS) == Some(&*it.id.to_string()));
+        it.ok_or_else(|| no(NoCode::Missing, "Its mailbox is not connected any more."))
+    }
+
+    async fn calls_mailbox(self: &Arc<Self>, it: &Server, what: &str, given: &Value) -> Result<Value, Fault> {
+        let client = self.inbox.calls.client(self, it).await.map_err(Fault::Says)?;
+        let came = self.inbox.calls.call(it, &client, what, given).await?;
+        Ok(crate::decisions::calls::body(&came))
+    }
+
+    /// Changes the one with this name, in one moment. Nothing: there is none.
+    fn changes_letter<T>(&self, id: Uuid, does: impl FnOnce(&mut Wrote) -> Result<T, No>) -> Result<T, No> {
+        let mut begun = crate::lock(&self.letters.begun);
+        self.inbox.with(|b| {
+            let had = match begun.get(&id) {
+                Some(it) => Some(it.clone()),
+                None => b.writes(&id.to_string())?,
+            };
+            let Some(mut it) = had else { return Ok(Err(no(NoCode::Missing, "This letter is not there any more."))) };
+            let was = it.clone();
+            let done = does(&mut it);
+            if done.is_ok() && it != was {
+                b.keeps_letter(&it)?;
+                begun.remove(&id);
+            }
+            Ok(done)
+        })?
+    }
+
+    pub async fn does_letter(self: &Arc<Self>, it: DoLetter) -> Result<GotBrain, No> {
+        if let DoLetter::Begin { id, feed, begins, talk } = it {
+            return self.begins_letter(id, feed, begins, talk).await.map(|it| GotBrain::Letter(Box::new(it)));
+        }
+        let (host, says) = (self.clone(), !matches!(it, DoLetter::Keep { .. }));
+        let done = spawn_blocking(move || host.writes_letter(it)).await;
+        done.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not keep this letter.")))?;
+        if says {
+            self.letters.held.notify_one();
+            self.waits_now();
+        }
+        Ok(GotBrain::Well)
+    }
+
+    fn writes_letter(self: &Arc<Self>, it: DoLetter) -> Result<(), No> {
+        let gone = || late("It has gone already.");
+        match it {
+            DoLetter::Begin { .. } => Ok(()),
+            DoLetter::Keep { id, says } => self.changes_letter(id, |it| match it.stage {
+                Stage::Draft | Stage::Unknown => {
+                    if it.says != says {
+                        (it.says, it.at) = (says, now());
+                    }
+                    Ok(())
+                }
+                _ => Err(gone()),
+            }),
+            DoLetter::Send { id, says } => {
+                let until = now() + self.limits.undo.as_millis() as Ms;
+                self.changes_letter(id, |it| match it.stage {
+                    Stage::Draft | Stage::Unknown => {
+                        it.says = says;
+                        check(it)?;
+                        (it.stage, it.at) = (Stage::Holds(until), now());
+                        it.wrong.clear();
+                        Ok(())
+                    }
+                    // The second press on it.
+                    _ => Ok(()),
+                })
+            }
+            DoLetter::Back(id) => self.changes_letter(id, |it| match it.stage {
+                Stage::Goes | Stage::Sent(_) => Err(gone()),
+                _ => {
+                    it.stage = Stage::Draft;
+                    Ok(())
+                }
+            }),
+            DoLetter::Drop(id) => {
+                crate::lock(&self.letters.begun).remove(&id);
+                self.inbox.with(|b| match b.writes(&id.to_string())?.map(|it| it.stage) {
+                    Some(Stage::Goes) => Ok(Err(gone())),
+                    _ => {
+                        b.drops_letter(&id.to_string())?;
+                        b.forgets().map(Ok)
+                    }
+                })??;
+                _ = fs::remove_dir_all(self.letter_folder(id));
+                Ok(())
+            }
+            DoLetter::File { id, path } => self.takes_file(id, &PathBuf::from(path)),
+            DoLetter::NoFile { id, name } => {
+                self.changes_letter(id, |it| match it.stage {
+                    Stage::Draft | Stage::Unknown => {
+                        it.files.retain(|it| it.name != name);
+                        it.at = now();
+                        Ok(())
+                    }
+                    _ => Err(gone()),
+                })?;
+                _ = fs::remove_file(self.letter_folder(id).join(given::plain(&name)));
+                Ok(())
+            }
+        }
+    }
+
+    /// Nova takes a copy: what the person does with theirs afterwards changes nothing of the letter.
+    fn takes_file(self: &Arc<Self>, id: Uuid, from: &PathBuf) -> Result<(), No> {
+        let called = from.file_name().map(|it| it.to_string_lossy().into_owned()).unwrap_or_default();
+        let cannot = |_| no(NoCode::Failed, format!("Nova cannot read {called}."));
+        let about = fs::metadata(from).map_err(cannot)?;
+        if !about.is_file() {
+            return Err(wrong(format!("{called} is a folder. Only files go with a letter.")));
+        }
+        let folder = self.letter_folder(id);
+        let done = self.changes_letter(id, |it| {
+            if !matches!(it.stage, Stage::Draft | Stage::Unknown) {
+                return Err(late("It has gone already."));
+            }
+            if it.files.iter().map(|it| it.size).sum::<u64>() + about.len() > HEAVY {
+                return Err(wrong(format!(
+                    "{called} makes it larger than 25 MB, and mail takes no more in one letter."
+                )));
+            }
+            let plain = given::plain(&called);
+            let (stem, end) = plain.rfind('.').filter(|at| *at > 0).map_or((&*plain, ""), |at| plain.split_at(at));
+            let name = std::iter::once(plain.clone())
+                .chain((2..).map(|n| format!("{stem} {n}{end}")))
+                .find(|name| it.files.iter().all(|had| !had.name.eq_ignore_ascii_case(name)))
+                .unwrap_or_default();
+            fs::create_dir_all(&folder).map_err(cannot)?;
+            let size = fs::copy(from, folder.join(&name)).map_err(cannot)?;
+            it.files.push(Paper { name, size });
+            it.at = now();
+            Ok(())
+        });
+        // It came from another computer for this letter alone.
+        if from.starts_with(self.folder.join("pasted")) {
+            _ = from.parent().map(fs::remove_dir_all);
+        }
+        done
+    }
+
+    async fn begins_letter(
+        self: &Arc<Self>,
+        id: Uuid,
+        feed: String,
+        begins: Begins,
+        talk: Option<i64>,
+    ) -> Result<Wrote, No> {
+        let had = crate::lock(&self.letters.begun).get(&id).cloned();
+        if let Some(it) = had.map_or_else(|| self.inbox.with(|b| b.writes(&id.to_string())), |it| Ok(Some(it)))? {
+            return Ok(it);
+        }
+        let mut it = Wrote { id, feed, begins, at: now(), ..Wrote::default() };
+        let talk = talk.filter(|_| begins != Begins::New);
+        let mut goes_on = None;
+        if let Some(talk) = talk {
+            let last = self.inbox.with(|b| b.last_letter(talk, begins != Begins::Forward))?;
+            let last = last.ok_or_else(|| no(NoCode::Missing, "This letter is not there any more."))?;
+            it.feed.clone_from(&last.feed);
+            let server = self.mailbox_of(&it.feed)?;
+            let own = server.reach.mailbox().unwrap_or_default().to_owned();
+            let asked = timeout(ASKS, self.calls_mailbox(&server, HEADS, &json!({"id": last.ext}))).await;
+            let heads = asked.ok().and_then(Result::ok).and_then(|it| serde_json::from_value::<Heads>(it).ok());
+            let heads = match heads {
+                Some(it) => it,
+                // Whom to answer is known here, too. Whom else it names only its mailbox knows.
+                None if begins == Begins::Answer && !last.mine => {
+                    Heads { from: vec![last.who.clone()], before: vec![last.ext.clone()], ..Heads::default() }
+                }
+                None => return Err(no(NoCode::Failed, "Its mailbox does not answer now. Try it again.")),
+            };
+            let about = if heads.subject.is_empty() { &last.title } else { &heads.subject };
+            (it.says.to, it.says.cc) = whom(begins, last.mine, &heads, &own);
+            let (sender, back) = (address_of(&heads.sender), heads.from.first().map(|it| address_of(it)));
+            if begins != Begins::Forward && !last.mine && !sender.is_empty() && back.is_some_and(|it| it != sender) {
+                it.elsewhere = sender;
+            }
+            it.says.subject = subject(begins, about);
+            if begins == Begins::Forward {
+                it.says.text = quotes(&heads, &last.who, about, &last.text);
+                it.comes = true;
+                goes_on = Some((server, last.ext));
+            } else {
+                it.talk = Some(talk);
+                it.says.text = self.drafted(talk);
+                it.before = heads.before;
+            }
+        } else {
+            self.mailbox_of(&it.feed)?;
+        }
+        if let Some((server, ext)) = goes_on {
+            self.inbox.with(|b| b.keeps_letter(&it))?;
+            let host = self.clone();
+            tokio::spawn(async move { host.brings_files(id, &server, &ext).await });
+        } else {
+            crate::lock(&self.letters.begun).insert(id, it.clone());
+        }
+        Ok(it)
+    }
+
+    /// The answer that Nova wrote to it before anybody asked. It lies in the box, and only the person sends it.
+    fn drafted(self: &Arc<Self>, talk: i64) -> String {
+        let card = self.letters_of().ok().and_then(|all| all.get(&talk).copied());
+        let card = card.and_then(|id| self.write(Keep::Soon, |w| w.decision(id)).ok().flatten());
+        card.filter(|it| it.state == Decided::Open).map(|it| it.draft).unwrap_or_default()
+    }
+
+    /// The files that lie in a letter which goes on to somebody else.
+    async fn brings_files(self: &Arc<Self>, id: Uuid, server: &Server, ext: &str) {
+        let folder = self.letter_folder(id);
+        let came = self.calls_mailbox(server, FILES, &json!({"id": ext, "folder": folder})).await;
+        let done = self.changes_letter(id, |it| {
+            it.comes = false;
+            match came {
+                Ok(came) => {
+                    it.files.extend(serde_json::from_value::<Vec<Paper>>(came["files"].clone()).unwrap_or_default());
+                }
+                Err(fault) => it.wrong = format!("The files of this letter are not here. {}", fault.words()),
+            }
+            Ok(())
+        });
+        if done.is_err() {
+            // Nobody wanted it any more meanwhile.
+            _ = fs::remove_dir_all(folder);
+        }
+        self.waits_now();
+    }
+
+    async fn sends_letter(self: &Arc<Self>, id: Uuid) {
+        let goes = self.changes_letter(id, |it| {
+            if !matches!(it.stage, Stage::Holds(at) if at <= now()) {
+                return Err(late("It was taken back."));
+            }
+            it.stage = Stage::Goes;
+            Ok(it.clone())
+        });
+        let Ok(it) = goes else { return };
+        self.waits_now();
+        let (went, server) = match self.mailbox_of(&it.feed) {
+            Ok(server) => {
+                let folder = self.letter_folder(id);
+                let files: Vec<_> =
+                    it.files.iter().map(|it| json!({"name": it.name, "path": folder.join(&it.name)})).collect();
+                let Says { to, cc, bcc, subject, text } = &it.says;
+                let given = json!({"id": ext_of(&it, &server), "to": to, "cc": cc, "bcc": bcc, "subject": subject,
+                    "text": text, "before": it.before, "files": files});
+                (self.calls_mailbox(&server, SENDS, &given).await, Some(server))
+            }
+            Err(no) => (Err(Fault::Says(no.words)), None),
+        };
+        let stage = match &went {
+            Ok(_) => Stage::Sent(now()),
+            Err(Fault::Lost(_)) => Stage::Unknown,
+            Err(_) => Stage::Draft,
+        };
+        // At once, and not with the next look: what one sent stands in its talk.
+        if let (Stage::Sent(at), Some(server)) = (stage, &server) {
+            self.is_sent(&it, server, at);
+        }
+        _ = self.changes_letter(id, |it| {
+            it.stage = stage;
+            if matches!(stage, Stage::Sent(_)) {
+                // They lie in its talk from now on, as with every letter that was sent.
+                it.says.text.clear();
+                it.files.clear();
+            }
+            if let Err(fault @ (Fault::Says(_) | Fault::SignIn)) = went {
+                it.wrong = fault.words();
+            }
+            Ok(())
+        });
+        if matches!(stage, Stage::Sent(_)) {
+            _ = fs::remove_dir_all(self.letter_folder(id));
+            _ = self.inbox.with(|b| b.forgets());
+        }
+        self.waits_now();
+    }
+
+    fn is_sent(self: &Arc<Self>, it: &Wrote, server: &Server, at: Ms) {
+        let ext = ext_of(it, server);
+        let to = it.says.to.iter().chain(&it.says.cc).chain(&it.says.bcc).map(|it| address_of(it)).collect();
+        _ = self.inbox.with(|b| {
+            let talk = it.talk.map(|id| b.named(id)).transpose()?.flatten();
+            let came = Came {
+                talk: talk.map_or_else(|| ext.clone(), |it| it.1),
+                ext,
+                title: it.says.subject.clone(),
+                mine: true,
+                to,
+                at,
+                text: it.says.text.clone(),
+                seen: true,
+                ..Came::default()
+            };
+            b.put(&it.feed, &[came], None, now())
+        });
+        // Nobody waits there any more.
+        self.closes(it.talk.as_slice());
+    }
+
+    /// One of which nobody knew whether it went lies among what was sent now.
+    pub fn found_letters(self: &Arc<Self>) {
+        let all = self.inbox.with(|b| b.wrote()).unwrap_or_default();
+        for it in all.iter().filter(|it| it.stage == Stage::Unknown) {
+            let Ok(server) = self.mailbox_of(&it.feed) else { continue };
+            if self.inbox.with(|b| b.has_sent(&it.feed, &ext_of(it, &server))).unwrap_or(false) {
+                _ = self.changes_letter(it.id, |it| {
+                    it.stage = Stage::Sent(now());
+                    it.says.text.clear();
+                    it.files.clear();
+                    Ok(())
+                });
+                _ = fs::remove_dir_all(self.letter_folder(it.id));
+            }
+        }
+    }
+}
+
+/// What it is called in every mailbox. With the same name it is the same letter there, also when it went twice.
+fn ext_of(it: &Wrote, server: &Server) -> String {
+    let own = server.reach.mailbox().unwrap_or_default();
+    format!("{}@{}", it.id, own.rsplit('@').next().unwrap_or_default())
+}

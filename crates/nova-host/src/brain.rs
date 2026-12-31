@@ -44,7 +44,7 @@ use uuid::Uuid;
 const AGENTS: &str = "agents";
 const MESSAGES: &str = "messages";
 /// The keys of mailboxes begin with this, and the server follows.
-const MAILS: &str = "mail:";
+pub const MAILS: &str = "mail:";
 const SLACK: &str = "slack";
 /// So many packs of letters in one go. The next look goes on from there.
 const PACKS: usize = 40;
@@ -98,7 +98,7 @@ struct Went {
 
 pub struct Inbox {
     brain: Mutex<Result<Brain, String>>,
-    calls: Calls,
+    pub calls: Calls,
     pub asked: Notify,
     /// The person named a folder with meetings, or came to look.
     pub named: Notify,
@@ -331,7 +331,7 @@ impl Inbox {
         crate::lock(&self.open).clone()
     }
 
-    fn with<T>(&self, does: impl FnOnce(&mut Brain) -> nova_brain::Result<T>) -> Result<T, No> {
+    pub fn with<T>(&self, does: impl FnOnce(&mut Brain) -> nova_brain::Result<T>) -> Result<T, No> {
         match &mut *crate::lock(&self.brain) {
             Ok(brain) => {
                 let mut gone = crate::lock(&self.gone);
@@ -559,7 +559,7 @@ impl Host {
     }
 
     /// Which talk has which open card of a letter.
-    fn letters_of(self: &Arc<Self>) -> Result<HashMap<i64, DecisionId>, No> {
+    pub fn letters_of(self: &Arc<Self>) -> Result<HashMap<i64, DecisionId>, No> {
         let letters = self.letter_cards();
         self.inbox.with(|b| {
             let mut of = HashMap::new();
@@ -574,7 +574,7 @@ impl Host {
 
     /// Something is another one now. Every window of the person hears what waits for them, whether it shows the Inbox or not,
     /// and also when that is the same: one on another computer that shows the list asks for it then, and not seconds later.
-    fn waits_now(self: &Arc<Self>) {
+    pub fn waits_now(self: &Arc<Self>) {
         self.says_waits(true);
     }
 
@@ -599,7 +599,15 @@ impl Host {
 
     /// Talks were done, and their cards are with them.
     fn close_cards(self: &Arc<Self>, talks: &[i64], batch: i64) {
-        let Ok(letters) = self.letters_of() else { return };
+        let closed = self.closes(talks);
+        if !closed.is_empty() {
+            crate::lock(&self.inbox.closed).entry(batch).or_default().extend(closed);
+        }
+    }
+
+    /// The cards of these talks are done. Gives which.
+    pub fn closes(self: &Arc<Self>, talks: &[i64]) -> Vec<DecisionId> {
+        let Ok(letters) = self.letters_of() else { return vec![] };
         let ids: Vec<_> = talks.iter().filter_map(|it| letters.get(it).copied()).collect();
         let closed = self.write(Keep::Soon, |w| {
             let mut closed = vec![];
@@ -614,11 +622,7 @@ impl Host {
             }
             Ok(closed)
         });
-        if let Ok(closed) = closed
-            && !closed.is_empty()
-        {
-            crate::lock(&self.inbox.closed).entry(batch).or_default().extend(closed);
-        }
+        closed.unwrap_or_default()
     }
 
     /// What was done under this number is taken back, the talks and their cards in one moment: whoever looked in between would
@@ -1086,6 +1090,7 @@ impl Host {
             let wrong = self.letters(it).await.err().unwrap_or_default();
             _ = self.inbox.with(|b| b.looked(&format!("{MAILS}{}", it.id), now(), &wrong));
         }
+        self.found_letters();
     }
 
     /// What the person cleared here is read in their mailbox, and unread again when they took that back. Nothing else is
@@ -1336,6 +1341,9 @@ impl Host {
             tokio::spawn(async move { host.judges().await });
             return Ok(GotBrain::Well);
         }
+        if let AskBrain::Letter(it) = it {
+            return self.does_letter(it).await;
+        }
         if let AskBrain::Place(id) = it {
             return self.place_of(id).await.map(GotBrain::Place);
         }
@@ -1367,6 +1375,7 @@ impl Host {
                     Ok((it, waits))
                 })?;
                 let mut it = it;
+                (it.wrote, it.writes) = (host.wrote()?, true);
                 it.reader = host.reader();
                 it.readers = host.agents.iter().filter_map(|it| Some((it.name().into(), it.reads()?.into()))).collect();
                 for one in host.write(Keep::Soon, |w| w.servers()).unwrap_or_default() {
@@ -1432,8 +1441,10 @@ impl Host {
                 pull.map(|it| GotBrain::Pull(Box::new(it)))
                     .ok_or_else(|| no(NoCode::Failed, "GitHub did not show it just now."))
             }
-            AskBrain::Letter(_) | AskBrain::Names(_) => Err(no(NoCode::Failed, "Nova cannot do this yet.")),
-            AskBrain::Now | AskBrain::Reads(_) | AskBrain::Tells { .. } | AskBrain::Place(_) => Ok(GotBrain::Well),
+            AskBrain::Names(words) => host.inbox.with(|b| b.names(&words).map(GotBrain::Names)),
+            AskBrain::Letter(_) | AskBrain::Now | AskBrain::Reads(_) | AskBrain::Tells { .. } | AskBrain::Place(_) => {
+                Ok(GotBrain::Well)
+            }
         });
         let done = done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not look into its inbox.")));
         if marks && done.is_ok() {
