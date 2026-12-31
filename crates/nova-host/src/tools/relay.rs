@@ -163,16 +163,29 @@ pub fn goes_on(
     let name = words::unlike(w, me.id, None, base_name(&old).into())?;
     let relay = says(&had.parts, Relay { from: Some(thing), ..Relay::default() });
 
+    let there = host.at_work_in(w, me.id, old.workspace)?;
     let mut orders = ends(w, host, &old, &name)?;
 
-    // Of two that write in one folder neither has a copy, unless the first one had.
     let apart = old.copy.is_some() || afar::copy_there(w, thing)?.is_some();
+    let mut only_reads = false;
     if let Some(to) = &to {
         let (part, follows) = (old.part.clone(), old.follows.clone());
         let begin = afar::Begin { new, name: name.clone(), pick, named: false, part, follows, copy: apart };
         afar::goes_on(w, &me, old.workspace, to, needs, begin)?;
     } else {
-        let copy = apart && host.no_copy(w, old.workspace)?.is_none();
+        // What the old one had here the next one has, too.
+        let (folder, reads) = if old.on.is_none() {
+            (w.kept::<String>(WORKTREE, thing.0)?, w.kept::<bool>(READS, thing.0)?)
+        } else {
+            (None, None)
+        };
+        // Two never write into one folder. Without a copy it only reads, unless it takes the place of one that wrote there.
+        let mut beside = false;
+        for id in there.iter().filter(|it| **it != thing && folder.is_none() && reads.is_none()) {
+            beside |= w.kept::<bool>(READS, id.0)?.is_none();
+        }
+        let copy = (apart || beside) && host.no_copy(w, old.workspace)?.is_none();
+        only_reads = beside && !copy && !there.contains(&thing);
         w.put_thing(Thing {
             from: Some(me.id),
             part: old.part.clone(),
@@ -180,11 +193,8 @@ pub fn goes_on(
             copy: copy.then(|| host.copied(w, new, old.workspace)).transpose()?,
             ..Thing::new(new, old.workspace, Kind::Thread { pick: Some(pick) }, name.clone(), w.now)
         })?;
-        if old.on.is_none() {
-            let (folder, reads) = (w.kept::<String>(WORKTREE, thing.0)?, w.kept::<bool>(READS, thing.0)?);
-            w.keep(WORKTREE, new.0, folder.as_ref())?;
-            w.keep(READS, new.0, reads.as_ref())?;
-        }
+        w.keep(WORKTREE, new.0, folder.as_ref())?;
+        w.keep(READS, new.0, reads.or(only_reads.then_some(true)).as_ref())?;
         health::like(w, me.id, new)?;
         crate::rooms::placed(w, new, Some(old.workspace))?;
         let chain = w.chain(me.id)?;
@@ -211,7 +221,8 @@ pub fn goes_on(
         errands::goes_to(w, thing, new)?;
     }
     let at = afar::place(to.as_ref()).unwrap_or_else(|| "this computer".into());
-    let note = format!("\"{}\" goes on with the work of \"{}\", on {at}.", plain(&name), plain(&old.name));
+    let reads = if only_reads { " It only reads: others work there." } else { "" };
+    let note = format!("\"{}\" goes on with the work of \"{}\", on {at}.{reads}", plain(&name), plain(&old.name));
     w.add(me.id, ItemId::new(), None, Body::Note(note))?;
     for id in crate::jobs::whom_it_helps(w, new)? {
         w.change_thing(id, |it| it.settled = false)?;

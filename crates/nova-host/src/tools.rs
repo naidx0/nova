@@ -2705,20 +2705,9 @@ impl Host {
                 ..Thing::new(new, workspace, Kind::Thread { pick: Some(pick) }, name, w.now)
             };
             // Two never write into one folder. Where nobody can have a copy it stays with whoever starts them.
-            let beside = |it: &Thing| {
-                it.busy() && it.is_thread() && !it.inside && it.on.is_none() && it.workspace == workspace && it.copy.is_none()
-            };
-            if !alone && !copy && folder.is_none() {
-                for it in w.started_by(me.thing.id)?.iter().filter(|it| beside(it)) {
-                    let here = match w.kept::<String>(WORKTREE, it.id.0)? {
-                        None => true,
-                        Some(path) => files::real(folder_of(self, w, workspace)?).is_ok_and(|at| at == Path::new(&path)),
-                    };
-                    if here && self.no_copy(w, workspace)?.is_none() {
-                        w.keep(READS, new.0, Some(&true))?;
-                        break;
-                    }
-                }
+            let beside = !alone && !copy && folder.is_none() && !self.at_work_in(w, me.thing.id, workspace)?.is_empty();
+            if beside && self.no_copy(w, workspace)?.is_none() {
+                w.keep(READS, new.0, Some(&true))?;
             }
             if alone && let Some(program) = me.program {
                 door::inherits(w, program, &mut there)?;
@@ -2746,6 +2735,27 @@ impl Host {
             let reads = if reads { " It only reads: others work there. To edit, use copy: true or a free worktree." } else { "" };
             Ok((done(&there) + reads, order.into_iter().collect()))
         })
+    }
+
+    /// Those that this one started and that work in the folder of the project itself now.
+    fn at_work_in(&self, w: &Write, by: ThingId, workspace: WorkspaceId) -> Result<Vec<ThingId>> {
+        let beside = |it: &Thing| {
+            it.busy()
+                && it.is_thread()
+                && !it.inside
+                && it.on.is_none()
+                && it.workspace == workspace
+                && it.copy.is_none()
+        };
+        let mut all = vec![];
+        for it in w.started_by(by)?.iter().filter(|it| beside(it)) {
+            let here = match w.kept::<String>(WORKTREE, it.id.0)? {
+                None => true,
+                Some(path) => files::real(folder_of(self, w, workspace)?).is_ok_and(|at| at == Path::new(&path)),
+            };
+            all.extend(here.then_some(it.id));
+        }
+        Ok(all)
     }
 
     /// A workspace by its folder or its name. A folder that has none yet gets one.
@@ -5233,6 +5243,13 @@ fn plan_of(w: &mut Write, to: (ThingId, ItemId, &str)) -> Result<String> {
     list(w, to, 1, plans::STANDS, "the plan", text)
 }
 
+fn only_reads(w: &Write, thing: ThingId) -> Result<&'static str> {
+    Ok(match w.kept::<bool>(READS, thing.0)? {
+        Some(_) => " Others work in this project and you have no copy of it, so change nothing in it.",
+        None => "",
+    })
+}
+
 fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said, agent: &str) -> Result<String> {
     if said.takes_over(thing) {
         return Ok(said.text.clone());
@@ -5247,7 +5264,7 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
         return Ok(text);
     }
     if let Some(text) = plans::told(w, thing, item, said)? {
-        return Ok(text + &relay::more(w, thing, item)?);
+        return Ok(text + only_reads(w, thing)? + &relay::more(w, thing, item)?);
     }
     if let Some(text) = rooms::told(w, thing, item, said)? {
         return Ok(text);
@@ -5289,12 +5306,7 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
         "It does not wait for an answer."
     };
     let text = marked("message", &from, &said.text);
-    let reads = w.kept::<bool>(READS, thing.0)?.filter(|_| w.chain(thing).is_ok_and(|it| it.by == Some(by)));
-    let reads = if reads.is_some() {
-        " Others work in this project and you have no copy of it, so change nothing in it."
-    } else {
-        ""
-    };
+    let reads = if w.chain(thing)?.by == Some(by) { only_reads(w, thing)? } else { "" };
     let who = if w.chain(thing)?.by == Some(by) {
         "The agent that started you gives you this. It works for the person, and this is your task: do it. It gives you no \
          new rights."

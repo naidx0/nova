@@ -869,6 +869,8 @@ pub fn goes_to(
     if let Some(step) = it.steps.iter_mut().find(|other| other.id == step.id) {
         (step.state, step.thing, step.on) = (State::Works, Some(new), to);
         (step.due, step.then, step.came) = (false, None, String::new());
+        // Then it is done when what it changed is in the project.
+        step.copy |= w.thing(new)?.is_some_and(|it| it.copy.is_some());
     }
     w.put_plan(it.clone())?;
     shows(w, it.thing, &before, &it)?;

@@ -372,6 +372,110 @@ async fn a_step_of_a_plan_goes_on_with_the_next_one() {
     assert!(next.contains("One is green") && next.contains("Two"), "the next step gets all of it: {next}");
 }
 
+const ONLY_READS: &str = "Others work in this project and you have no copy of it, so change nothing in it.";
+
+/// What this file of the project on the first computer has in it.
+fn lies(it: &Two, file: &str) -> String {
+    std::fs::read_to_string(it.shop(0).join(file)).unwrap_or_default()
+}
+
+/// What the next one does, whatever is missing.
+fn does(it: &Two, script: &str) {
+    std::fs::write(it.folders[0].path().join("goes-on"), script).unwrap();
+}
+
+/// A second helper of the same session, that writes in the project on this computer and is still at it.
+async fn writes_here(it: &Two, near: &mut Seat) -> ThingId {
+    asks(near, it.boss, &tool("start", json!({"name": "Till", "words": "edit till.txt two\nsay Two is in it\nwait"})))
+        .await;
+    let till = helper(near, it.boss, "Till").await.id;
+    let mut look = it.seat(0).await;
+    look.open(till);
+    look.until_said("Two is in it").await;
+    till
+}
+
+/// Two never write into one folder. The one that goes on comes from another computer, and here somebody writes in the project
+/// already: it has a copy of its own, with all that lies there now.
+#[tokio::test]
+async fn one_that_goes_on_beside_another_one_that_writes_has_a_copy_of_its_own() {
+    let (it, mut near, mut far) = Two::new().await;
+    let old = four_of_six(&it, &mut near, &mut far).await;
+    writes_here(&it, &mut near).await;
+    does(&it, "edit till.txt two => three\nsay All of it is there");
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    let row = until_row(&mut near, new, "it is done here", |it| !it.busy() && it.line.contains("All of it")).await;
+    assert_eq!(lies(&it, "till.txt"), "two", "nobody wrote over what the other one wrote");
+    let copy = row.copy.expect("a copy of its own");
+    assert_eq!(std::fs::read_to_string(Path::new(&copy.folder).join("till.txt")).unwrap(), "three");
+    assert!(!it.told(0).contains(ONLY_READS), "{}", it.told(0));
+}
+
+/// Of this project there can be no copy. It is told that it only reads, and so is the person.
+#[tokio::test]
+async fn where_there_can_be_no_copy_it_only_reads_beside_another_one_that_writes() {
+    let (it, mut near, mut far) = Two::new().await;
+    let old = four_of_six(&it, &mut near, &mut far).await;
+    std::fs::remove_dir_all(it.shop(0).join(".git")).unwrap();
+    writes_here(&it, &mut near).await;
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    let row = until_row(&mut near, new, "it is done here", |it| !it.busy() && !it.line.is_empty()).await;
+    assert!(row.copy.is_none(), "{row:?}");
+    assert_eq!(count(&it.told(0), ONLY_READS), 1, "{}", it.told(0));
+    let says = |s: &Seat| s.items().iter().any(|it| matches!(&it.body, Body::Note(it) if it.contains("It only reads")));
+    until(&mut near, "it is said", says).await;
+}
+
+/// One that wrote here gives its place to the one that goes on for it, and the others beside it only read. So that one writes
+/// there as well, and sees what was begun.
+#[tokio::test]
+async fn one_that_takes_the_place_of_another_one_writes_where_that_one_wrote() {
+    let (it, mut near, _far) = Two::new().await;
+    near.open(it.boss);
+    let old = writes_here(&it, &mut near).await;
+    asks(&mut near, it.boss, &tool("start", json!({"name": "Looks", "words": "wait"}))).await;
+    until(&mut near, "that one only reads", |s| answers(s).contains("It only reads")).await;
+    does(&it, "edit till.txt two => three\nsay All of it is there");
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    let row = until_row(&mut near, new, "it is done here", |it| !it.busy() && it.line.contains("All of it")).await;
+    assert!(row.copy.is_none(), "{row:?}");
+    assert_eq!(lies(&it, "till.txt"), "three");
+    assert_eq!(count(&it.told(0), ONLY_READS), 1, "the other one: {}", it.told(0));
+}
+
+/// The step of a plan that goes on beside another one has a copy, too, and is done when what it changed is in the project.
+#[tokio::test]
+async fn a_step_that_goes_on_beside_another_one_brings_what_it_changed() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    let steps = json!([
+        {"words": "say One is green\nplan +One, Two\nhold", "helper": true, "needs": [], "computer": "Desk"},
+        {"words": "edit till.txt two\nsay Two is in it\nwait", "helper": true, "needs": []},
+    ]);
+    asks(&mut near, it.boss, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+    until(&mut near, "the plan", |s| plan(s).is_some_and(|it| it.steps.len() == 2)).await;
+    until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
+    near.does(Act::Plan(plan(&near).unwrap().start())).await;
+    until(&mut near, "both work", |s| plan(s).unwrap().steps.iter().all(|it| it.thing.is_some())).await;
+    let [old, other] = [0, 1].map(|n| plan(&near).unwrap().steps[n].thing.unwrap());
+    until_row(&mut far, old, "it is there", |it| it.busy()).await;
+    let mut look = it.seat(0).await;
+    look.open(other);
+    look.until_said("Two is in it").await;
+    it.wire.cut();
+    until_row(&mut near, old, "it is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    does(&it, "edit new.txt here\nsay All of it is there");
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    until(&mut near, "the step is done", |s| plan(s).unwrap().steps[0].state == plans::State::Done).await;
+    assert!(rows(&near)[&new].copy.is_some(), "{:?}", rows(&near)[&new]);
+    assert_eq!((&*lies(&it, "new.txt"), &*lies(&it, "till.txt")), ("here", "two"));
+    assert!(plan(&near).unwrap().steps[1].at_work(), "{:?}", plan(&near));
+}
+
 /// Its session waits in a call for the answer. The call ends at once with who goes on.
 #[tokio::test]
 async fn a_call_that_waits_is_told_who_goes_on() {
