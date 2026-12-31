@@ -166,6 +166,9 @@ pub struct Skills {
     pub taken: BTreeSet<u64>,
     /// What each said last, also of one that went: it keeps its place.
     facts: HashMap<u64, Facts>,
+    /// What a picture says of them, by name.
+    #[cfg(test)]
+    pub pretends: HashMap<String, Facts>,
     /// What the list of the table was last given.
     pub drawn: RefCell<Option<(NodeId, u64)>>,
     /// The link that one looks into, and for which project. Another word is typed, and nobody looks there any more.
@@ -255,6 +258,12 @@ impl Skills {
                 }
             }
         }
+        #[cfg(test)]
+        for it in &mut rows {
+            if let Some(says) = self.pretends.get(&it.skill.name) {
+                it.facts = says.clone();
+            }
+        }
         let mut went: Vec<Went> = vec![];
         for it in d.skills_went().iter().filter(|it| self.now.contains(&it.id)) {
             let (host, key) = of(it);
@@ -313,8 +322,11 @@ impl Skills {
         match self.by {
             By::Name => {}
             By::In => all.sort_by_cached_key(|at| match &self.rows[*at] {
-                Row::Here(it) => state(it),
-                Row::Went(_) => String::new(),
+                // What does not work everywhere is what one looks for.
+                Row::Here(it) => {
+                    Some(state(it)).filter(|it| !it.is_empty()).map_or((true, String::new()), |it| (false, it))
+                }
+                Row::Went(_) => (true, String::new()),
             }),
             By::Added => all.sort_by_key(|at| most(of(at).here.unwrap_or(0))),
             By::Adds => all.sort_by_key(|at| most(of(at).adds.map_or(-1, i64::from))),
@@ -324,9 +336,18 @@ impl Skills {
                 (most(times), most(it.last.as_ref().map_or(0, |it| it.0)))
             }),
         }
+        // What nobody knows is neither the most nor the least, so it stands last both ways.
+        let known = |at: &usize| match self.by {
+            By::Name | By::In => true,
+            By::Added => of(at).here.is_some(),
+            By::Adds => of(at).adds.is_some(),
+            By::Used => of(at).last.is_some() || of(at).never,
+        };
+        let (mut all, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(known);
         if self.turned {
             all.reverse();
         }
+        all.extend(rest);
         all
     }
 
@@ -354,6 +375,11 @@ impl Skills {
     /// Whether one of them says that.
     pub fn says(&self, so: impl Fn(&Facts) -> bool) -> bool {
         self.rows.iter().any(|it| matches!(it, Row::Here(it) if so(&it.facts)))
+    }
+
+    /// Whether one of them does not work everywhere.
+    pub fn differ(&self, d: &Desk) -> bool {
+        self.rows.iter().any(|it| matches!(it, Row::Here(it) if !works_in(d, it).is_empty()))
     }
 
     /// Another order or other words: the list is new.
@@ -522,16 +548,16 @@ fn projects(nova: &mut Nova) {
     nova.menu(Under::Node("skills-project".into()), "Project", all);
 }
 
-/// What stands behind them: why some are not there, and those that were put away earlier.
+/// What stands behind them: why some are not there, and those that went earlier.
 pub fn ends(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
     let skills = &page.skills;
     ui!(retain doc, at =>
         <div class="skills-ends">
             if let Some(why) = &skills.trouble { <p class="skills-trouble">{why}</p> }
             if !skills.before.is_empty() {
-                <div class="centre-ways"><button id="skills-gone" class="act bare need-quiet" aria-expanded={skills.sees_before.to_string()} on:click={press(|n| links(n, |page, _| page.skills.sees_before ^= true))}>{format!("{} put away", skills.before.len())}</button></div>
+                <div class="centre-ways"><button id="skills-gone" class="act bare need-quiet" aria-expanded={skills.sees_before.to_string()} on:click={press(|n| links(n, |page, _| page.skills.sees_before ^= true))}>{format!("Removed, {}", skills.before.len())}</button></div>
                 {|doc: &mut Document, at| rolls(doc, at, skills.sees_before, |doc, at| ui!(retain doc, at =>
-                    <div class="skills-gone" role="group" aria-label="Skills that were put away">
+                    <div class="skills-gone" role="group" aria-label="Removed skills">
                         <p>"Kept for 30 days"</p>
                         for it in skills.before.iter(), key = it.id.to_string() {
                             <div>{|doc: &mut Document, at| went(doc, at, d, page, it)}</div>
@@ -569,8 +595,8 @@ pub fn went(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &Went) ->
     let (project, id) = (it.project, it.id);
     let does = || press(move |n| links(n, |_, d| d.bring_skill(project, id)));
     let says = match it.is {
-        Is::Going => "Putting it away".into(),
-        Is::Gone => format!("Put away{}", which(d, "on", it.host)),
+        Is::Going => "Removing".into(),
+        Is::Gone => format!("Removed{}", which(d, "from", it.host)),
         Is::Coming => "Coming back".into(),
     };
     let away = absent(d, it.host);
@@ -647,7 +673,7 @@ fn each<'a>(d: &Desk, it: &'a One, note: Option<&str>) -> Vec<On<'a>> {
             Some(it) if it.engine => it.says(),
             Some(_) if why.is_some() => lies.clone(),
             Some(it) => {
-                format!("Can be {} when {} is back", if went.is_some() { "brought back" } else { "put away" }, it.nick)
+                format!("Can be {} when {} is back", if went.is_some() { "brought back" } else { "removed" }, it.nick)
             }
             None => lies.clone(),
         };
@@ -661,7 +687,7 @@ fn each<'a>(d: &Desk, it: &'a One, note: Option<&str>) -> Vec<On<'a>> {
 }
 
 fn removes(doc: &mut Document, at: NodeId, d: &Desk, skill: &Skill, project: WorkspaceId, on: &On) -> NodeId {
-    let mut heard = format!("Put away {}{}", skill.name, which(d, "on", Some(on.host)));
+    let mut heard = format!("Remove {}{}", skill.name, which(d, "from", Some(on.host)));
     if on.name.is_none() {
         heard = listed(&[&heard, &on.heard]);
     }
@@ -669,7 +695,7 @@ fn removes(doc: &mut Document, at: NodeId, d: &Desk, skill: &Skill, project: Wor
         <button class="act bare" data-does="remove" aria-label={&heard} on:click={press({
             let skill = skill.clone();
             move |n| links(n, |_, d| d.remove_skill(project, &skill))
-        })}>"Put away"</button>
+        })}>"Remove"</button>
     )
 }
 
@@ -692,7 +718,7 @@ fn on(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, skill: &Skill, on: 
                 } else if shared { <span class="skill-git">{GIT}</span> }
                 if let Some(why) = &on.why { <span class="skill-why">{why}</span> }
                 if let Some(it) = on.went {
-                    <span class="need-chose">if it.is == Is::Gone { <i:check/> }<span class="fades">{match it.is { Is::Going => "Putting it away", Is::Gone => "Put away", Is::Coming => "Coming back" }}</span></span>
+                    <span class="need-chose">if it.is == Is::Gone { <i:check/> }<span class="fades">{match it.is { Is::Going => "Removing", Is::Gone => "Removed", Is::Coming => "Coming back" }}</span></span>
                     if it.is == Is::Gone && on.away.is_none() {
                         <button class="act bare need-undo" aria-label={&back} on:click={press({
                             let (project, id) = (it.project, it.id);
@@ -735,7 +761,7 @@ fn state(it: &One) -> String {
     match (&it.skill.id, &ons[..]) {
         _ if !it.skill.switchable() => String::new(),
         (SkillId::Project(_), [one]) => connected::only(&one.name),
-        (SkillId::Home(_), [_, ..]) if offs.is_empty() => "All projects".into(),
+        (SkillId::Home(_), [_, ..]) if offs.is_empty() => String::new(),
         _ => {
             let on: Vec<_> = ons.iter().map(|p| &*p.name).collect();
             let off: Vec<_> = offs.iter().map(|p| &*p.name).collect();
@@ -757,7 +783,7 @@ pub fn odd(d: &Desk, it: &One) -> String {
     place.needs.map(|at| format!("On {}", d.nick(at))).unwrap_or_default()
 }
 
-/// Where it works, and before that what is unusual about it.
+/// Where it works, and before that what is unusual about it. One that works everywhere says nothing.
 pub fn works_in(d: &Desk, it: &One) -> String {
     let odd = odd(d, it);
     if odd.is_empty() { state(it) } else { odd }

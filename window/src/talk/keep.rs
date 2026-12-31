@@ -10,7 +10,7 @@ use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
 use crate::areas::Area;
-use crate::control::{self, List};
+use crate::control;
 use crate::float::Under;
 use crate::news::News;
 use crate::nova::Nova;
@@ -160,7 +160,7 @@ fn done(doc: &mut Document, at: NodeId, keep: &Keep) -> NodeId {
             <h2 class="keep-head keep-kept"><i:check/>{format!("Kept as {name}")}</h2>
             <p class="keep-says">{format!("{}, agents can use it from their next message on.", words::in_project(&keep.place))}</p>
             <div class="keep-acts">
-                <button class="act bare plug-no" on:click={press(|n| { n.shut(); control::open(n, List::Connected); })}>"Show in Connections"</button>
+                <button class="act bare plug-no" on:click={press(|n| { n.shut(); control::shop::skills(n); })}>"Show in Connections"</button>
                 <button id="keep-close" class="act main" on:click={press(Nova::shut)}>"Done"</button>
             </div>
         </div>

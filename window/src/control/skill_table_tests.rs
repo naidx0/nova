@@ -168,7 +168,7 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     });
     assert_eq!(cell(&s, "deploy", ".of-in"), "", "only what does not work everywhere says where");
     s.press("[data-does=\"skills-away\"]");
-    s.until("they are away", |s| names(s) == ["deploy"] && s.each(".need-chose") == ["Put away", "Put away"]);
+    s.until("they are away", |s| names(s) == ["deploy"] && s.each(".need-chose") == ["Removed", "Removed"]);
     assert!(s.all(".shop-bar .centre-picked").is_empty(), "none is chosen any more");
     assert_eq!(s.says("#skills .shop-end"), "1");
     for _ in 0..2 {
@@ -292,4 +292,134 @@ fn an_open_skill_says_what_is_in_it_what_it_costs_and_since_when() {
     s.press("#shop-shut");
     assert_eq!(names(&s).len(), 3, "back in the table");
     assert_eq!(s.says(".skill.here .skill-name"), "letters", "where one was");
+}
+
+/// Name, what for, words in each session, days since it came, times used, hours since the last one, by whom.
+type Said = (&'static str, &'static str, u32, i64, u32, i64, &'static str);
+
+/// Forty of somebody who has worked with them for a while. Two are large, four came before anybody counted, three were
+/// never used.
+const FORTY: [Said; 40] = [
+    ("letters", "Answer a customer in a few friendly words", 24, 41, 118, 1, "claude"),
+    ("deploy", "Bring the site online and look at it", 38, 64, 96, 3, "codex"),
+    ("proofread", "Find mistakes and leave the tone as it is", 27, 120, 74, 20, "claude"),
+    ("tests-first", "Write a test that fails, then mend it", 31, 88, 71, 2, "codex"),
+    ("small-commits", "Cut a change into pieces one can read", 22, 88, 63, 5, "claude"),
+    ("weekly", "What happened this week, in ten lines", 19, 33, 27, 52, "claude"),
+    ("release-notes", "Say what is new so that a person wants to read it", 41, 57, 22, 76, "grok"),
+    ("brand-voice", "How the shop speaks, with forty examples and what never to say", 412, 101, 58, 6, "claude"),
+    ("house-style", "Every rule for pages, letters, prices and pictures of the shop", 386, 140, 49, 27, "antigravity"),
+    ("tables", "Clean up a table and check sums", 18, 26, 17, 98, "codex"),
+    ("stock-count", "Count what is left and say what to order", 33, 19, 14, 30, "claude"),
+    ("labels", "Print labels for the jars, twelve on a page", 21, 73, 11, 190, "opencode"),
+    ("accessibility", "Can everybody use this page, also with the keys alone", 44, 95, 31, 49, "claude"),
+    ("empty-states", "What stands there when nothing is there", 17, 62, 9, 240, "claude"),
+    ("plain-words", "Say it so that everybody understands it", 26, 110, 87, 4, "claude"),
+    ("code-review", "Look for what breaks, not for what one would write otherwise", 52, 130, 65, 8, "codex"),
+    ("bug-hunt", "Make it happen again first, then find out why", 47, 77, 36, 22, "codex"),
+    ("sql-care", "Look at a plan before a query runs on the real data", 58, 45, 12, 122, "grok"),
+    ("migrations", "Change a table without a minute of standstill", 63, 45, 7, 310, "codex"),
+    ("invoice", "Write an invoice from an order and check the tax", 36, 21, 19, 26, "claude"),
+    ("newsletter", "Four short pieces and one picture, on the first of the month", 48, 90, 6, 700, "claude"),
+    ("photo-names", "Name pictures by what is on them", 14, 12, 8, 73, "antigravity"),
+    ("interview", "Ask one thing at a time and write down the exact words", 29, 58, 5, 410, "claude"),
+    ("meeting-notes", "Who does what until when", 16, 35, 24, 28, "claude"),
+    ("translate", "German and English, with the words of the shop", 39, 66, 21, 47, "antigravity"),
+    ("slides", "One thought on each, large, with the numbers under it", 45, 40, 4, 520, "claude"),
+    ("budget", "What came in and what went out, by month", 28, 29, 3, 380, "codex"),
+    ("price-check", "Look at five other shops and make one table", 32, 15, 6, 96, "grok"),
+    ("recipes", "Scale a recipe and round so that one can weigh it", 25, 105, 10, 170, "opencode"),
+    ("allergens", "List what is in it, by the law", 34, 105, 13, 145, "claude"),
+    ("shop-window", "A page for one product with three pictures", 37, 52, 16, 60, "claude"),
+    ("speed", "Find what makes a page slow and prove it", 43, 71, 15, 101, "codex"),
+    ("log-reader", "Find the first thing that went wrong in a long log", 30, 38, 18, 53, "codex"),
+    ("handover", "Write down where one stopped so that another goes on", 23, 48, 0, 0, ""),
+    ("season-plan", "What to plant and sell in which week", 35, 9, 0, 0, ""),
+    ("thank-you", "Two lines by hand, never the same twice", 15, 4, 0, 0, ""),
+    ("old-prices", "How prices were rounded until 2024", 20, 400, 0, -1, ""),
+    ("fax-order", "Fill in the form of the mill", 26, 390, 0, -1, ""),
+    ("market-stall", "What to pack for Saturday", 18, 360, 0, -1, ""),
+    ("oven-times", "How long, how hot, on which rack", 22, 350, 0, -1, ""),
+];
+
+/// For the owner: what somebody has who works with all of it, large, in two looks.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_forty_skills() {
+    use nova_desk::HERE;
+    use nova_model::{Down, Row};
+    let mut s = Screen::with(|data| {
+        cookbook::open(data);
+        FORTY.iter().for_each(|it| cookbook::put(data, it.0, it.1));
+        let agents = [
+            ("claude", "Claude Code"),
+            ("codex", "Codex"),
+            ("antigravity", "Antigravity"),
+            ("grok", "Grok Build"),
+            ("opencode", "OpenCode"),
+        ];
+        let agents = agents.map(
+            |(name, label)| serde_json::json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true}),
+        );
+        std::fs::write(data.join("agents.json"), serde_json::Value::from(agents.to_vec()).to_string()).unwrap();
+        std::fs::write(data.join("absent"), "").unwrap();
+    });
+    for name in ["Shop", "Bakery"] {
+        let work = s.folder().join(name);
+        std::fs::create_dir_all(&work).unwrap();
+        s.window.nova.act(|d| d.make_project(0, name, Some(work.to_string_lossy().into_owned())));
+    }
+    let has = ["linear", "notion", "gmail", "figma", "stripe", "sentry"];
+    let all = nova_desk::services::all().filter(|it| has.contains(&it.key)).filter_map(crate::plenty::server);
+    let rows: Vec<_> = all.map(Row::Server).collect();
+    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 0, rows, anew: false }));
+    shows(&mut s);
+    let now = s.window.nova.desk.now();
+    let facts = |it: &Said| {
+        let facts = super::skills::Facts {
+            here: Some(now - it.3 * 86_400_000),
+            files: 1 + it.2 / 60,
+            adds: Some(it.2),
+            reads: it.2 * 14,
+            times: it.4,
+            last: (it.4 > 0).then(|| (now - it.5 * 3_600_000, it.6.to_owned())),
+            never: it.5 == 0,
+            ..Default::default()
+        };
+        (it.0.to_owned(), facts)
+    };
+    super::links(&mut s.window.nova, |page, _| page.skills.pretends = FORTY.iter().map(facts).collect());
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+    // One of them works in one project only.
+    for (name, off) in [("fax-order", "In Shop"), ("sql-care", "In Bakery"), ("stock-count", "In Bakery")] {
+        s.window.ui.focus(s.window.ui.query_all("#find-skills").unwrap()[0]);
+        s.instead(name);
+        s.run(200.0);
+        let it = s.part(row(&s, name), "[role=\"checkbox\"]");
+        s.press_with(it, PointerButton::Primary);
+        s.run(200.0);
+        s.press("[data-does=\"skills-in\"]");
+        s.choose(off);
+        s.run(200.0);
+        super::links(&mut s.window.nova, |page, _| page.skills.taken.clear());
+        s.run(200.0);
+    }
+    s.window.ui.focus(s.window.ui.query_all("#find-skills").unwrap()[0]);
+    s.key(Key::Escape, Modifiers::default());
+    s.window.ui.blur();
+    for look in ["night", "ultra"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for size in [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)] {
+            s.window.ui.set_viewport(size.0, size.1, 2.0);
+            s.run(300.0);
+            s.over_nothing();
+            s.shots(&format!("forty-{look}"), &[size], 500.0);
+        }
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(300.0);
+    let it = row(&s, "plain-words");
+    s.over(it);
+    s.shots("forty-over", &[(1440.0, 900.0)], 300.0);
 }

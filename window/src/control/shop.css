@@ -154,3 +154,14 @@
 .shop-more .centre-ways > .icon:first-child { margin-left: -6px; }
 /* The page is its ground, so a step in it has none of its own. */
 .shop-more .connect { margin: 0; padding: 0; background: none; }
+/* The sign stands where the box to choose comes: under the pointer, or once any is chosen. */
+.skill-sign { position: absolute; left: 10px; top: 17px; width: 16px; height: 16px; color: var(--words3); pointer-events: none; transition: opacity 120ms; }
+.skill-sign .ico { width: 16px; height: 16px; }
+.skill:hover > .skill-sign, .skill:has(> .mail-box:focus-visible) > .skill-sign, .skilled:has(.skill.ticked) .skill-sign { opacity: 0; }
+/* A number and its head end at one line. The head of the one that sorts has its arrow before it. */
+:is(.of-added, .of-used, .of-adds) { text-align: right; font-variant-numeric: tabular-nums; }
+.skill-heads :is(.of-added, .of-used, .of-adds) .act.table-sort { flex-direction: row-reverse; margin-left: auto; }
+/* The word over it says it already, and the field needs the room. */
+@container shop (max-width: 600px) { .skill-top h2 { display: none; } .skill-find { flex: 1; } }
+/* A head that is longer than its numbers goes on to the left. */
+.skill-heads > :is(.of-added, .of-used, .of-adds) { justify-self: end; white-space: nowrap; }

@@ -657,7 +657,7 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
         {
             "Default agent".into()
         }
-        (_, Row::This) => "This one".into(),
+        (_, Row::This) if good => "This one".into(),
         // A computer that is away is nothing to mend.
         _ if row.group() == 2 && !good && it.silent.is_none() => seen(&it.about),
         _ if it.idle => seen(&it.about),

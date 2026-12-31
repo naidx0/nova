@@ -53,6 +53,12 @@ pub fn to(nova: &mut Nova, side: Side) {
     });
 }
 
+/// The table of the skills, from wherever one is.
+pub fn skills(nova: &mut Nova) {
+    super::open(nova, super::List::Connected);
+    to(nova, Side::Skills);
+}
+
 fn goes(side: Side) -> Press {
     press(move |n| to(n, side.clone()))
 }
@@ -191,7 +197,7 @@ fn need(doc: &mut Document, at: NodeId, page: &Page, it: &Line) -> NodeId {
     ui!(retain doc, at =>
         <div id={&id} class="shop-need" class:here={page.at == Some(it.at)} class:on={on} role="group" aria-label={it.heard()}>
             <i class="shop-sign">{|doc: &mut Document, at| mark(doc, at, &it.mark)}</i>
-            <button class="shop-what" aria-pressed={on.to_string()} on:click={opens(it.at)}><b class="fades">{&it.name}</b>
+            <button class="shop-what" aria-pressed={on.to_string()} on:click={Press::clone(&opens(it.at))}><b class="fades">{&it.name}</b>
                 <span class="fades" class:asks={it.signs} class:good={!open}>{if open { &it.about } else { "Connected" }}</span></button>
             if let Some((words, press)) = it.act.as_ref().filter(|_| open) { <button id={does} class="act" data-does="does" on:click={Press::clone(press)}>{words}</button> }
         </div>
@@ -202,7 +208,7 @@ fn line(doc: &mut Document, at: NodeId, page: &Page, it: &Line) -> NodeId {
     let on = page.open == Some(it.at);
     let says_it = it.silent.is_some() || it.bad || !it.ends.is_empty();
     let node = ui!(retain doc, at =>
-        <button id={row::id_of(it.at)} class="shop-line" class:here={page.at == Some(it.at)} class:on={on} class:off={it.idle} class:comes={it.just} aria-pressed={on.to_string()} aria-label={it.heard()} on:click={opens(it.at)}>
+        <button id={row::id_of(it.at)} class="shop-line" class:here={page.at == Some(it.at)} class:on={on} class:off={it.idle} class:comes={it.just} aria-pressed={on.to_string()} aria-label={it.heard()} on:click={Press::clone(&opens(it.at))}>
             <i class="shop-sign">{|doc: &mut Document, at| mark(doc, at, &it.mark)}</i><b class="fades">{&it.name}</b>
             if it.just { <span class="shop-end good">"Connected"<i:check/></span> }
             else if says_it { <span class="shop-end fades" class:wrong={it.bad}>{|doc: &mut Document, at| says(doc, at, it)}</span> }
@@ -223,8 +229,8 @@ fn many(
 ) -> NodeId {
     let on = page.open.is_none() && page.side == side;
     ui!(retain doc, at =>
-        <button id={id} class="shop-line" class:shop-skills={side == Side::Skills} class:on={on} aria-pressed={on.to_string()} on:click={goes(side.clone())}>
-            if side != Side::Skills { <i class="shop-sign"><i:globe/></i> }
+        <button id={id} class="shop-line" class:shop-skills={side == Side::Skills} class:on={on} aria-pressed={on.to_string()} on:click={Press::clone(&goes(side.clone()))}>
+            <i class="shop-sign"><i:{if side == Side::Skills { Icon::Skill } else { Icon::Globe }}/></i>
             <b class="fades">{name}</b>if n > 0 { <span class="shop-end digits">{n.to_string()}</span> }
         </button>
     )
@@ -285,7 +291,7 @@ fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                         <div>{|doc: &mut Document, at| {
                             let side = Side::Extension(it.key.clone());
                             let on = page.open.is_none() && page.side == side;
-                            ui!(retain doc, at => <button id={format!("extension-{}", it.key)} class="shop-line" class:on={on} class:off={!it.on} aria-pressed={on.to_string()} on:click={goes(side.clone())}>
+                            ui!(retain doc, at => <button id={format!("extension-{}", it.key)} class="shop-line" class:on={on} class:off={!it.on} aria-pressed={on.to_string()} on:click={Press::clone(&goes(side.clone()))}>
                                 <i class="shop-sign">{|doc: &mut Document, at| extensions::mark(doc, at, nova, &it.key)}</i><b class="fades">{&it.name}</b>if !it.on { <span class="shop-end">"Off"</span> }
                             </button>)
                         }}</div>
@@ -300,7 +306,7 @@ fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
 fn offer(doc: &mut Document, at: NodeId, id: &str, sign: Icon, words: (&str, &str), does: Press) -> NodeId {
     let (name, what) = words;
     ui!(retain doc, at =>
-        <button id={id} class="shop-one" class:plain={what.is_empty()} on:click={does}>
+        <button id={id} class="shop-one" class:plain={what.is_empty()} on:click={Press::clone(&does)}>
             <i class="shop-sign"><i:{sign}/></i>
             <span class="shop-what"><b class="fades">{name}</b>if !what.is_empty() { <span class="fades">{what}</span> }</span>
         </button>
@@ -317,7 +323,7 @@ type Else = (&'static str, Icon, &'static str, fn(&mut Nova));
 /// What no list has.
 fn others(nova: &Nova, page: &Page) -> Vec<Else> {
     let mut all: Vec<Else> = vec![
-        ("add-skills", Icon::Folder, "Skills from a folder", connect::plugin_folder),
+        ("add-skills", Icon::Skill, "Skills from a folder", connect::plugin_folder),
         ("add-mailbox", Icon::Inbox, "A mailbox", |n| connected::show(n, Step::Mailbox)),
         ("add-agent", Icon::Cell, "An agent", |n| to(n, Side::Agents)),
         ("add-computer", marks::computer(Default::default()), "A computer", |n| to(n, Side::Computers)),
@@ -451,7 +457,7 @@ fn of_skill(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &skill
     opened(
         doc,
         at,
-        |_, at| at,
+        |doc, at| ui!(retain doc, at => <i:{Icon::Skill}/>),
         (&id, &skill.name, &skill.description),
         None,
         |doc, at| skill_table::opened(doc, at, &nova.desk, page, it),
@@ -664,7 +670,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
                 <div class="shop-yours">
                     <div class="shop-list scrolls soft-end">{|doc: &mut Document, at| yours(doc, at, nova, page)}</div>
                     <div class="shop-foot">
-                        if !shops { <button id="shop-add" class="act" on:click={goes(Side::Shop)}><i:plus/>"Add"</button> }
+                        if !shops { <button id="shop-add" class="act" on:click={Press::clone(&goes(Side::Shop))}><i:plus/>"Connect something"</button> }
                         <span class="foot-space"></span>
                         if dots { <button id="shop-dots" class="icon" aria-haspopup="menu" aria-busy={checking(&nova.desk).to_string()} title="More" aria-label="More" on:click={press(more)}><i:more-horizontal/></button> }
                     </div>

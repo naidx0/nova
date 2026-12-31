@@ -9,6 +9,7 @@ use stencil_ui::{Document, Event, ItemSelection, Key, NodeId, ScrollBlock, Tag, 
 
 use super::skills::{self, By, Facts, Fit, One, Row};
 use super::{At, Links, Page, connect, links, row, shop, wall};
+use crate::clock;
 use crate::float::Under;
 use crate::marks::listed;
 use crate::nova::Nova;
@@ -45,23 +46,26 @@ pub fn fit(doc: &mut Document, area: NodeId, nova: &Nova) {
     }
 }
 
-/// The columns beside the name. One of which nothing is known stays out.
-fn columns(page: &Page) -> Vec<(By, &'static str, &'static str, u16)> {
+/// Nobody knows how often one was used that came before that was counted.
+const BEFORE: &str = "Not counted before 0.0.12";
+
+/// The columns beside the name. One that would say nothing stays out.
+fn columns(d: &Desk, page: &Page) -> Vec<(By, &'static str, &'static str, u16)> {
     let skills = &page.skills;
     let known = skills.says(|it| it.adds.is_some());
     let wide = skills.fit == Fit::Wide;
     let mut all = vec![];
-    if wide {
-        all.push((By::In, "of-in", "Works in", 98));
+    if wide && skills.differ(d) {
+        all.push((By::In, "of-in", "Works in", 92));
     }
     if wide && skills.says(|it| it.here.is_some()) {
-        all.push((By::Added, "of-added", "Added", 74));
+        all.push((By::Added, "of-added", "Added", 90));
     }
     if wide && known {
-        all.push((By::Used, "of-used", "Used", 76));
+        all.push((By::Used, "of-used", "Used", 60));
     }
     if skills.fit != Fit::Small && known {
-        all.push((By::Adds, "of-adds", "Each session", 88));
+        all.push((By::Adds, "of-adds", "Words each session", if wide { 122 } else { 88 }));
     }
     if !wide && known {
         all.push((By::Used, "of-used", "Last used", 76));
@@ -69,17 +73,14 @@ fn columns(page: &Page) -> Vec<(By, &'static str, &'static str, u16)> {
     all
 }
 
-/// "9 h", "Yesterday", "Monday", "3 December".
-fn day(d: &Desk, at: Ms, hours: bool) -> String {
-    if hours && d.now() - at < 24 * 3_600_000 {
-        return words::ago(d.now() - at);
-    }
+/// "Yesterday", "Monday", "3 December".
+fn day(d: &Desk, at: Ms) -> String {
     words::capital(&words::day_alone(at, d.now(), wall()))
 }
 
 /// By nobody since it came, or nobody counted then.
 fn none(it: &Facts) -> &'static str {
-    if it.never { "Never" } else { "Not known" }
+    if it.never { "Never" } else { BEFORE }
 }
 
 fn times(it: &Facts) -> String {
@@ -100,14 +101,15 @@ fn cell(d: &Desk, fit: Fit, by: By, it: &One) -> (String, String) {
     let facts = &it.facts;
     let known = facts.adds.is_some();
     match by {
-        By::In => (skills::works_in(d, it), String::new()),
-        By::Added => (facts.here.map(|at| day(d, at, false)).unwrap_or_default(), String::new()),
-        By::Adds => (facts.adds.map(|n| words::many(n as usize, "word", "words")).unwrap_or_default(), String::new()),
+        By::In => (skills::works_in(d, it), skills::works_in(d, it)),
+        By::Added => (facts.here.map(|at| day(d, at)).unwrap_or_default(), String::new()),
+        By::Adds => (facts.adds.map(|n| n.to_string()).unwrap_or_default(), String::new()),
         By::Used if !known => Default::default(),
         By::Used => match (&facts.last, fit) {
-            (None, _) => (none(facts).into(), String::new()),
-            (Some(_), Fit::Wide) => (times(facts), used(d, facts).unwrap_or_default()),
-            (Some((at, _)), _) => (day(d, *at, true), used(d, facts).unwrap_or_default()),
+            (None, _) if facts.never => (none(facts).into(), String::new()),
+            (None, _) => (String::new(), BEFORE.into()),
+            (Some(_), Fit::Wide) => (facts.times.to_string(), used(d, facts).unwrap_or_default()),
+            (Some((at, _)), _) => (day(d, *at), used(d, facts).unwrap_or_default()),
         },
         By::Name => Default::default(),
     }
@@ -115,7 +117,7 @@ fn cell(d: &Desk, fit: Fit, by: By, it: &One) -> (String, String) {
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let skills = &page.skills;
-    let columns = columns(page);
+    let columns = columns(&nova.desk, page);
     let cols = columns.iter().map(|it| format!(" {}px", it.3)).collect::<String>();
     let heads = [(By::Name, "of-name", "Name")]
         .into_iter()
@@ -143,7 +145,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
                             ev.prevent();
                         }}/>
                 </div>
-                <button id="skills-add" class="act" aria-haspopup="menu" on:click={press(adds)}><i:plus/>"Add"</button>
+                <button id="skills-add" class="act" aria-haspopup="menu" on:click={press(adds)}><i:plus/>"Add a skill"</button>
             </div>
             if skills.many() > 0 {
                 <div class="skill-heads" role="row">
@@ -178,7 +180,7 @@ fn adds(nova: &mut Nova) {
         item(Icon::Search, "From a link", connect::begin),
         item(Icon::Folder, "From a folder", connect::plugin_folder),
     ];
-    nova.menu(Under::Node("skills-add".into()), "Add", all);
+    nova.menu(Under::Node("skills-add".into()), "Add a skill", all);
 }
 
 fn list(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeId {
@@ -217,14 +219,19 @@ pub fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Page) {
 fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeId {
     let (key, skill, skills) = (it.key(), it.skill(), &page.skills);
     let taken = skills.taken.contains(&key);
-    let cells: Vec<_> = columns(page).into_iter().map(|(by, class, ..)| (class, cell(d, skills.fit, by, it))).collect();
+    let cells: Vec<_> =
+        columns(d, page).into_iter().map(|(by, class, ..)| (class, cell(d, skills.fit, by, it))).collect();
+    // Of today it is said how long ago, and that goes on.
+    let lately = it.facts.last.as_ref().map(|it| it.0).filter(|at| d.now() - at < 24 * 3_600_000);
+    let lately = lately.filter(|_| skills.fit != Fit::Wide);
     // Where there is no column for it, what is unusual stands behind the name.
     let odd = skills::odd(d, it);
     let odd =
         if skills.fit == Fit::Wide && !odd.is_empty() && odd == skills::works_in(d, it) { String::new() } else { odd };
     let of = cells.iter().map(|(class, (says, more))| match *class {
         "of-added" => format!("added {says}"),
-        "of-adds" => format!("{says} in each session"),
+        "of-adds" => format!("{says} words in each session"),
+        "of-in" if says.is_empty() => "all projects".into(),
         "of-used" if !more.is_empty() => more.clone(),
         "of-used" => format!("used {}", says.to_lowercase()),
         _ => says.clone(),
@@ -234,9 +241,10 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
     ui!(retain doc, at =>
         <div id={skills::id_of(key)} class="skill" class:here={page.at == Some(At::Skill(key))} class:ticked={taken} role="row">
             <button class="icon mail-box" role="checkbox" aria-checked={taken.to_string()} aria-label={format!("Choose {}", skill.name)} on:click={press(move |n| links(n, |page, _| page.skills.takes(key)))}><i:{Icon::Check12}/></button>
+            <i class="skill-sign"><i:{Icon::Skill}/></i>
             <button class="skill-opens" aria-label={heard} on:click={press(move |n| shop::shows(n, At::Skill(key)))}>
                 <span class="skill-words"><span class="skill-title"><b class="skill-name fades">{&skill.name}</b>if !odd.is_empty() { <span class="skill-odd">{&odd}</span> }</span><span class="skill-what fades">{&skill.description}</span></span>
-                for (class, (says, more)) in cells.iter(), key = *class { <span class={*class} title={(!more.is_empty()).then(|| more.clone())}>{says}</span> }
+                for (class, (says, more)) in cells.iter(), key = *class { <span class={*class} class:fades={*class == "of-in"} title={(!more.is_empty()).then(|| more.clone())}>if let Some(then) = lately.filter(|_| *class == "of-used") { {|doc: &mut Document, at| clock::brief(doc, at, then)} } else { {says} }</span> }
             </button>
         </div>
     )
@@ -252,7 +260,7 @@ pub fn taken(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
         ui!(retain doc, at => <div class="centre-ways">
             if adds > 0 { <span class="need-note">{says.clone()}</span> }
             <button id={IN} class="act" data-does={IN} aria-haspopup="menu" on:click={press(switches)}>"Works in"<i:{Icon::ChevronDown12} class="caret"/></button>
-            <button class="act main" data-does="skills-away" on:click={press(puts_away)}>"Put away"</button>
+            <button class="act main" data-does="skills-away" on:click={press(puts_away)}>"Remove"</button>
         </div>)
     };
     row::chosen(doc, at, many, acts, press(|n| links(n, |page, _| page.skills.taken.clear())))
@@ -356,7 +364,7 @@ pub fn opened(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -
         lines.push(("Used", used_says));
     }
     if let Some(here) = facts.here {
-        lines.push(("Added", day(d, here, false)));
+        lines.push(("Added", day(d, here)));
     }
     ui!(retain doc, at =>
         <div>

@@ -64,7 +64,7 @@ fn is_in(s: &Screen, agent: &str, id: &str) -> Option<bool> {
     s.window.nova.desk.accounts(0, agent)?.get(id)?.signed_in
 }
 
-fn server(service: &services::Service) -> Option<Server> {
+pub fn server(service: &services::Service) -> Option<Server> {
     let Way::At(url) = service.way else { return None };
     Some(Server {
         id: ServerId::new(),

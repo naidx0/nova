@@ -1251,6 +1251,10 @@ fn enter(nova: &mut Nova) {
 /// The settings with this list, over whatever is open. The connections are a page of their own, in a tab.
 pub fn open(nova: &mut Nova, list: List) {
     if list == List::Connected {
+        // It is no sheet that lies over Nova's own talk, so that goes.
+        if nova.is_open(crate::reach::NAME) {
+            nova.shut();
+        }
         if !connected::in_front(nova) {
             nova.act(|d| d.go(View::Connections));
         }
