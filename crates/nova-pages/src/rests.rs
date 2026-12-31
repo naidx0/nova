@@ -1,7 +1,6 @@
-//! Which of the person's sleeping tabs are put away: their programs end, and they load again. Asleep one costs no processor,
-//! so what stands in the bar on top stays there. What stands beside a talk goes a while after the talk is out of sight. Those
-//! of the bar may hold a quarter of all memory asleep, also while enough is free: what is more than that goes on purpose, except
-//! for the three tabs used last.
+//! Which of the person's sleeping tabs are put away: their programs end, and they load again at the same place. What stands
+//! beside a talk goes a while after the talk is out of sight. Those of the bar go after half an hour, and before that when they
+//! hold more than a quarter of all memory asleep, also while enough is free. The three tabs used last stay.
 
 use std::time::{Duration, Instant};
 
@@ -51,8 +50,9 @@ pub struct Slept {
     pub aside: Option<Instant>,
 }
 
-/// The one that is put away now, by its place in the list. After it the memory is asked again.
-pub fn goes(tabs: &[Slept], memory: Memory, now: Instant) -> Option<usize> {
+/// The one that is put away now, by its place in the list. After it the memory is asked again. `alone`: so long out of sight
+/// one of the bar stays.
+pub fn goes(tabs: &[Slept], memory: Memory, alone: Duration, now: Instant) -> Option<usize> {
     let in_bar = |at: &usize| tabs[*at].aside.is_none();
     let one_tab = |a: usize, b: usize| a == b || tabs[a].tab.is_some() && tabs[a].tab == tabs[b].tab;
     let mut all: Vec<_> = (0..tabs.len()).collect();
@@ -60,6 +60,7 @@ pub fn goes(tabs: &[Slept], memory: Memory, now: Instant) -> Option<usize> {
     all.sort_by_key(|at| (in_bar(at), tabs[*at].used));
     if memory.free == Free::Critical {
         // With each of them the system may have enough again. The last one stays.
+        all.retain(|at| tabs[*at].asleep.is_some());
         all.pop();
         return all.first().copied();
     }
@@ -70,13 +71,17 @@ pub fn goes(tabs: &[Slept], memory: Memory, now: Instant) -> Option<usize> {
             last.push(at);
         }
     }
-    let weigh: u64 = tabs.iter().filter(|tab| tab.aside.is_none()).filter_map(|tab| tab.weighs).sum();
+    let asleep = tabs.iter().filter(|tab| tab.aside.is_none() && tab.asleep.is_some());
+    let weigh: u64 = asleep.filter_map(|tab| tab.weighs).sum();
     all.into_iter().find(|at| {
         let tab = &tabs[*at];
+        let Some(slept) = tab.asleep else { return false };
         if let Some(since) = tab.aside {
             return !tab.stays && now.saturating_duration_since(since) >= rests;
         }
-        !tab.stays && weigh > memory.all / 4 && !last.iter().any(|it| one_tab(*it, *at))
+        // What played out of sight until now, or was read by an agent, was not alone.
+        let long = now.saturating_duration_since(tab.used.max(slept)) >= alone;
+        !tab.stays && (long || weigh > memory.all / 4) && !last.iter().any(|it| one_tab(*it, *at))
     })
 }
 
@@ -104,7 +109,14 @@ mod tests {
     fn tabs(many: u64, now: Instant) -> Vec<Slept> {
         let used = |n| now - Duration::from_secs(60 * (many - n));
         (0..many)
-            .map(|n| Slept { used: used(n), asleep: Some(used(n)), tab: None, weighs: Some(300 << 20), stays: false, aside: None })
+            .map(|n| Slept {
+                used: used(n),
+                asleep: Some(used(n)),
+                tab: None,
+                weighs: Some(300 << 20),
+                stays: false,
+                aside: None,
+            })
             .collect()
     }
 
@@ -114,7 +126,7 @@ mod tests {
         let mut gone = vec![];
         loop {
             let there: Vec<_> = left.iter().map(|at| Slept { ..tabs[*at] }).collect();
-            let Some(at) = super::goes(&there, memory, now) else { return gone };
+            let Some(at) = super::goes(&there, memory, ALONE, now) else { return gone };
             gone.push(left.remove(at));
         }
     }
@@ -272,7 +284,7 @@ mod tests {
         all[0].stays = true;
         all[2].aside = Some(now);
         let mut gone = vec![];
-        while let Some(at) = super::goes(&all, of(24, Free::Critical), now) {
+        while let Some(at) = super::goes(&all, of(24, Free::Critical), ALONE, now) {
             let it = all.remove(at);
             gone.push((it.aside.is_some(), it.stays));
         }

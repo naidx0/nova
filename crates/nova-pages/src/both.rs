@@ -882,10 +882,12 @@ impl Inner {
         let all = all_pages();
         let programs: Vec<_> = all.iter().filter_map(|page| page.program()).collect();
         let mut tabs = all;
-        tabs.retain(|page| page.is_persons() && page.may_be_put_away());
+        // Also those that are awake: they are among the ones used last.
+        tabs.retain(|page| page.is_persons() && page.loads_again() && !page.closed.get() && !page.away.get());
         let (memory, now) = ((self.memory.get())(), Instant::now());
         let stand: Vec<_> = tabs.iter().map(|page| page.stands(&programs, now)).collect();
-        rests::goes(&stand, memory, now).map(|at| (tabs.swap_remove(at), rests::waits(memory, WENT.get())))
+        rests::goes(&stand, memory, self.alone.get(), now)
+            .map(|at| (tabs.swap_remove(at), rests::waits(memory, WENT.get())))
     }
 
     /// Nothing goes at once: this can come from the engine's own answer to that page.
