@@ -432,6 +432,13 @@ impl Question {
         }
     }
 
+    /// As an agent asked it with a tool of its own. A secret has no field here either.
+    pub fn of(asks: &str, all: Vec<One>, many: bool, why: &str) -> Self {
+        let words = Field::Words { hint: String::new(), guess: String::new() };
+        let field = if all.is_empty() { words.unless_secret(asks, why) } else { Field::List { all, many } };
+        Self { asks: asks.into(), field, why: why.into() }
+    }
+
     /// Beside what its list offers one can say something else, but not where any of it speaks of a secret.
     pub fn takes_words(&self) -> bool {
         let Field::List { all, .. } = &self.field else { return false };
