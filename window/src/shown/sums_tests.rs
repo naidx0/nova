@@ -323,6 +323,16 @@ fn a_bar_is_as_high_as_its_number_and_its_axis_stands_still() {
     holds(&mut s, at(0.28), &[at(0.4), at(0.2)], |s| seen.push(highs(s)));
     assert!(fits(&seen[0], [1350.0, 540.0, 320.0, 250.0]), "{seen:?}");
     assert!(fits(&seen[1], [900.0, 360.0, 320.0, 250.0]), "{seen:?}");
+    // Also when one goes to the end of one number, and then to that of another one.
+    for (n, food) in [(0, [1800.0, 2250.0, 2700.0]), (1, [3000.0, 3600.0, 4200.0])] {
+        let run = s.all(".part-number .ask-run")[n];
+        let [x, y, w, h] = s.rect(run);
+        let (at, mut seen) = (|far: f32| (x + w * far, y + h / 2.0), vec![]);
+        let to = if n == 0 { [0.6, 0.8, 1.0] } else { [0.555, 0.777, 1.0] };
+        holds(&mut s, at(to[0] - 0.1), &to.map(at), |s| seen.push(highs(s)[0]));
+        let scales: Vec<_> = seen.iter().zip(food).map(|(high, is)| high / is).collect();
+        assert!(scales.iter().all(|it| (it - scales[0]).abs() < 0.001), "{seen:?} {scales:?}");
+    }
     // Nothing of it goes there by a movement of its own.
     for it in s.all(".sum-bar, .sum-cap") {
         let is = |what| s.window.ui.node(it).style().computed.get(what).to_string();
