@@ -11067,6 +11067,122 @@ fn a_row_keeps_its_place_whatever_happens_to_it_and_a_new_one_is_on_top() {
     assert_eq!(places(&w), ["e", "d", "c", "b", "a"]);
 }
 
+/// Nine sessions in one project, and all of them have a place: as many as Default shows, and one that had one before.
+fn nine_with_a_place(w: &mut World) -> Vec<ThingId> {
+    let shop = w.all[0].spaces()[0];
+    let new = |w: &mut World, i: usize| {
+        w.all[0].now += 1000;
+        w.app.now = w.all[0].now;
+        w.all[0].thread(shop, &format!("s{i}"))
+    };
+    let all: Vec<_> = (0..9).map(|i| new(w, i)).collect();
+    // The first one needed the person, so it got its place. That it was read since takes it from nobody.
+    w.all[0].change(all[0], |t| t.mark = Mark::Asks);
+    w.rest();
+    anew(w);
+    w.all[0].change(all[0], |t| t.mark = Mark::Seen);
+    w.rest();
+    assert!(w.app.desk.is_default(all[0]), "{:?}", left(w));
+    all
+}
+
+/// Decided 88: only when another one is begun is it looked at anew who has a place. A session that was there before is none
+/// that was begun, also when it is the newest of all and comes out of its folder, or was put away and is back.
+#[test]
+fn work_in_the_newest_of_all_takes_no_place_from_another() {
+    for brought_back in [false, true] {
+        let mut w = World::new(1);
+        let shop = w.all[0].spaces()[0];
+        let all = nine_with_a_place(&mut w);
+        // Newer than all, and it was used before them: so it stands in its folder, or is put away.
+        w.all[0].now += 1000;
+        let newest = w.all[0].thread(shop, "newest");
+        w.all[0].change(newest, |t| {
+            t.touched = 1;
+            t.settle(brought_back);
+        });
+        w.rest();
+        anew(&mut w);
+        w.all[0].change(all[0], |t| t.mark = Mark::Asks);
+        w.rest();
+        assert!(!w.app.desk.is_default(newest), "{:?}", left(&w));
+        if brought_back {
+            w.app.desk.settle(newest, false);
+        }
+        w.app.desk.go(View::Thing(newest));
+        w.rest();
+        for (id, mark) in [(newest, WORKS), (all[0], Mark::Seen), (newest, Mark::Fresh), (newest, Mark::Seen)] {
+            w.all[0].now += 60_000;
+            let now = w.all[0].now;
+            w.all[0].change(id, |t| (t.mark, t.touched) = (mark, if id == newest { now } else { t.touched }));
+            w.rest();
+            assert!(w.app.desk.is_default(all[0]), "back {brought_back}, {mark:?}: {:?}", left(&w));
+        }
+        // One that is begun has it looked at anew.
+        w.all[0].now += 1000;
+        w.all[0].thread(shop, "begun");
+        w.rest();
+        assert!(!w.app.desk.is_default(all[0]), "{:?}", left(&w));
+    }
+}
+
+/// What the person takes back is as if it had not been: also a row that had its place only because it had it before.
+#[test]
+fn what_is_taken_back_stands_where_it_stood_also_with_more_than_eight() {
+    type Does = fn(&mut Desk, ThingId, bool);
+    let ways: [(&str, Does); 3] = [
+        ("settled and brought back", |d, id, on| d.settle(id, on)),
+        ("pinned and not", |d, id, on| d.pin(id, on)),
+        ("in a group and not", |d, id, on| d.put_in_group(id, on.then_some("Launch"))),
+    ];
+    for hold in [false, true] {
+        for (what, does) in ways {
+            let mut w = World::new(1);
+            let all = nine_with_a_place(&mut w);
+            let of = |w: &World| -> Vec<_> { all.iter().map(|id| w.app.desk.is_default(*id)).collect() };
+            let order = |w: &World| left(w).into_iter().filter(|it| it.starts_with("  s")).collect::<Vec<_>>();
+            let (had, stood) = (of(&w), order(&w));
+            w.app.desk.hold(hold);
+            does(&mut w.app.desk, all[0], true);
+            w.rest();
+            does(&mut w.app.desk, all[0], false);
+            w.rest();
+            w.app.desk.hold(false);
+            w.rest();
+            assert_eq!((of(&w), order(&w)), (had, stood), "{what}, the pointer is there: {hold}. {:?}", left(&w));
+        }
+    }
+}
+
+/// The clock of another computer goes ahead or is behind. A new session is on top all the same, whoever has it, and the list
+/// does not grow for that.
+#[test]
+fn a_new_session_is_on_top_whatever_the_clock_of_its_computer_says() {
+    const HOUR: i64 = 3_600_000;
+    for off in [2 * HOUR, -2 * HOUR] {
+        let mut w = World::new(2);
+        let spaces = [w.all[0].spaces()[0], w.all[1].spaces()[0]];
+        let new = |w: &mut World, on: usize, name: &str| {
+            w.all[0].now += 1000;
+            w.all[1].now = w.all[0].now + off;
+            w.app.now = w.all[0].now;
+            let id = w.all[on].thread(spaces[on], name);
+            w.rest();
+            id
+        };
+        w.all[1].now += off;
+        w.rest();
+        new(&mut w, 0, "first");
+        for n in 0..12 {
+            let id = new(&mut w, n % 2, &format!("s{n}"));
+            let one = w.app.desk.left().iter().find_map(|it| if let Left::One(id) = it { Some(*id) } else { None });
+            assert_eq!(one, Some(id), "off by {off}, s{n}: {:?}", left(&w));
+        }
+        let many = w.app.desk.left().iter().filter(|it| matches!(it, Left::One(_))).count();
+        assert_eq!(many, 8, "off by {off}: {:?}", left(&w));
+    }
+}
+
 /// Decided 88: "While the pointer is in the list no row changes its place." What comes from elsewhere waits for that. What the
 /// person does themselves is there at once.
 #[test]
@@ -14776,7 +14892,7 @@ fn one_more_stands_there_itself() {
     assert!(left(&w).len() == 10 && !left(&w).contains(&"1 more".into()), "{:?}", left(&w));
     w.thread(0, "s9");
     w.rest();
-    assert_eq!(left(&w)[9], "2 more");
+    assert_eq!(left(&w)[9], "2 more", "{:?}", left(&w));
 }
 
 #[test]
