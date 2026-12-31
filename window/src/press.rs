@@ -257,29 +257,88 @@ pub fn rests(doc: &mut Document) {
     }
 }
 
-/// What is to be done when these go away under the pointer.
-struct Pointed(Vec<(NodeId, Job)>);
+type Holds = Rc<dyn Fn(&mut Nova, bool)>;
 
-/// In `on:pointerenter`, beside `on:pointerleave`: the kit does not say to what goes away under the pointer that it left, and
-/// what is held for a pointer was held for good.
-pub fn if_it_goes(doc: &mut Document, ev: &Event, does: impl FnOnce(&mut Nova) + 'static) {
+/// What stands still because the pointer is over it. The kit does not say to what goes away under the pointer that it left,
+/// and over Remote Desktop the pointer goes elsewhere without a word: it lets go as well when nothing moved for a while.
+#[derive(Default)]
+struct Stands {
+    all: Vec<(NodeId, Holds)>,
+    /// When the pointer moved last over one of them, or was pressed there.
+    moved: f64,
+    held: bool,
+}
+
+/// At the root: there are some.
+struct Standing;
+
+/// Nobody means to press what the pointer has lain on for so long without a movement.
+const LIES: f64 = 2.0;
+
+/// In `on:pointerenter`: this stands still from now on, until the pointer leaves it or lies still for a while.
+pub fn stands(doc: &mut Document, ev: &Event, holds: impl Fn(&mut Nova, bool) + 'static) {
     let (root, at) = (doc.root(), ev.current);
-    let mut all = doc.take_state::<Pointed>(root).map_or(vec![], |it| it.0);
-    all.retain(|it| it.0 != at);
-    all.push((at, Box::new(does)));
-    doc.set_state(root, Pointed(all));
+    doc.set_state(root, Standing);
+    soon(doc, move |n| {
+        let holds: Holds = Rc::new(holds);
+        n.quiet::<Stands>().all.retain(|it| it.0 != at);
+        n.quiet::<Stands>().all.push((at, Rc::clone(&holds)));
+        holds(n, true);
+        moves(n);
+    });
+}
+
+/// In `on:pointerleave` of the same.
+pub fn leaves(doc: &mut Document, ev: &Event) {
+    let at = ev.current;
+    soon(doc, move |n| lets_go(n, |it| it != at));
+}
+
+fn lets_go(nova: &mut Nova, stay: impl Fn(NodeId) -> bool) {
+    let (stay, gone): (Vec<_>, Vec<_>) =
+        std::mem::take(&mut nova.quiet::<Stands>().all).into_iter().partition(|it| stay(it.0));
+    nova.quiet::<Stands>().all = stay;
+    gone.into_iter().for_each(|it| (it.1)(nova, false));
+}
+
+/// The pointer does something over one of them.
+fn moves(nova: &mut Nova) {
+    let clock = nova.clock;
+    let stands = nova.quiet::<Stands>();
+    stands.moved = clock;
+    if !stands.all.is_empty() && !std::mem::replace(&mut stands.held, true) {
+        let all = stands.all.clone();
+        all.into_iter().for_each(|it| (it.1)(nova, true));
+    }
 }
 
 /// After what changed is drawn.
-pub fn goes(doc: &mut Document) {
-    let root = doc.root();
-    let Some(Pointed(all)) = doc.take_state::<Pointed>(root) else { return };
-    let (stay, gone): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| doc.contains(it.0));
-    gone.into_iter().for_each(|it| wait(doc, it.1, false));
-    let stay: Vec<_> = stay.into_iter().filter(|it| doc.matches(it.0, ":hover")).collect();
-    if !stay.is_empty() {
-        doc.set_state(root, Pointed(stay));
+pub fn goes(doc: &mut Document, nova: &Nova) {
+    let gone: Vec<_> = nova.see::<Stands>().all.iter().map(|it| it.0).filter(|it| !doc.contains(*it)).collect();
+    if !gone.is_empty() {
+        soon(doc, move |n| lets_go(n, |it| !gone.contains(&it)));
     }
+    if nova.see::<Stands>().all.is_empty() {
+        doc.take_state::<Standing>(doc.root());
+    }
+}
+
+/// Before each picture. When the next one is due.
+pub fn turn(nova: &mut Nova) -> Option<f64> {
+    let clock = nova.clock;
+    let stands = nova.quiet::<Stands>();
+    let until = stands.moved + LIES;
+    if stands.all.is_empty() || !stands.held {
+        stands.held = false;
+        return None;
+    }
+    if clock < until {
+        return Some(until);
+    }
+    stands.held = false;
+    let all = stands.all.clone();
+    all.into_iter().for_each(|it| (it.1)(nova, false));
+    None
 }
 
 /// Everything that is pressed anywhere comes here.
@@ -310,7 +369,13 @@ pub fn listen(doc: &mut Document) {
         soon(doc, move |n| {
             (n.pressed, n.down, n.presses) = (n.clock, n.clock, presses);
             n.act(nova_desk::Desk::somebody_is_here);
+            moves(n);
         });
+    });
+    doc.on_capture_event(root, EventKind::PointerMove, |doc, _| {
+        if doc.state::<Standing>(doc.root()).is_some() {
+            soon(doc, moves);
+        }
     });
     doc.on_capture_event(root, EventKind::Click, |doc, ev| {
         let root = doc.root();
