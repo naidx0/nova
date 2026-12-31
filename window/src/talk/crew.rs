@@ -661,11 +661,9 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let stop = stops(nova, thing, it);
     let (copied, time) = (it.waits() || it.undoes(), |doc: &mut Document, at| time(doc, at, it));
     let sign = |doc: &mut Document, at| if gave_up { over(doc, at, true, false) } else { sign(doc, at, it) };
-    // Until a real step arrives the header already says that this group is working.
-    let role = glass && works(it) && does == words::AT_WORK && !it.role.is_empty();
     // Where its session is on that computer too, the line over the box says so for both (decided 67).
     let said = it.away.is_some() && it.away == nova.desk.absent_from(thing);
-    let step = |doc: &mut Document, at| step(doc, at, it, if role { &it.role } else { &does }, glass, said);
+    let step = |doc: &mut Document, at| step(doc, at, it, &does, glass, said);
     let end = |doc: &mut Document, at| {
         let Some(stop) = stop else { return at };
         ui!(retain doc, at => <button class="icon helper-stop" title={words::STOP} aria-label={format!("Stop {}", it.does)} on:click={press(move |n| n.act_then_type(|d| stop.does(d)))}><i:stop/></button>)
@@ -683,7 +681,7 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             })
         }
     };
-    let heard = marks::listed(&[&it.does, &it.role, &it.by, on, &does]);
+    let heard = marks::listed(&[&it.does, &it.by, on, &does]);
     let node = card(
         doc,
         at,
@@ -692,13 +690,8 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             sign: &sign,
             picture: None,
             name: &it.does,
-            kind: if !it.by.is_empty() && works(it) {
-                &it.by
-            } else if role {
-                ""
-            } else {
-                &it.role
-            },
+            // What its program calls the kind of it nobody else knows. That stands on its page.
+            kind: if works(it) { &it.by } else { "" },
             // The sign of one that is away names it already.
             on: it.on.as_ref().filter(|_| it.away.is_none()),
             step: &step,
@@ -719,7 +712,7 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
         },
     );
     if let Some(button) = doc.query_all_in(node, ".helper").into_iter().flatten().next() {
-        let heard = if it.away.is_some() { marks::listed(&[&it.does, &it.role, &it.by]) } else { heard };
+        let heard = if it.away.is_some() { marks::listed(&[&it.does, &it.by]) } else { heard };
         signs::hears_gone(doc, button, heard, it.away.as_ref());
     }
     node

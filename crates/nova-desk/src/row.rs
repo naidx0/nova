@@ -207,8 +207,6 @@ pub struct Line<'a> {
     pub thing: String,
     pub whole: &'a str,
     pub result: &'a str,
-    /// The kind of helper that it asked.
-    pub role: &'a str,
     /// What came out of it: what a command said, the lines of a change, or what it thought.
     pub out: Cow<'a, str>,
     /// The end of what a command said that failed, in a turn that is over.
@@ -483,7 +481,6 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
                 CallState::CutOff | CallState::Running | CallState::Done | CallState::Refused => None,
             },
             to: call.helper.map(View::Thing),
-            role: &call.kind,
             thing: words::purpose(call).map_or_else(|| words::short(&call.tool, &call.target), Into::into),
             ..wants(&call.tool, &call.target)
         }),
