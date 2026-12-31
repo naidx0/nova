@@ -182,6 +182,41 @@ fn a_file_that_git_cannot_open_holds_none_of_the_others_up() {
     }
 }
 
+/// A folder can come from anywhere. What says there how files are kept may have no end, or never say anything.
+#[cfg(unix)]
+#[test]
+fn a_folder_whose_attributes_have_no_end_holds_nothing_up() {
+    for at in [".gitattributes", "deep/.gitattributes", ".git/info/attributes"] {
+        let w = World::new();
+        w.write("deep/x.txt", "x\n");
+        // As much as nobody writes there. With `/dev/zero` this test would take all memory when it is red.
+        let large = w.room.path().join("large");
+        fs::File::create(&large).unwrap().set_len(1 << 30).unwrap();
+        fs::create_dir_all(w.root.join(at).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&large, w.root.join(at)).unwrap();
+        let began = std::time::Instant::now();
+        w.job(w.thing, &[("deep/x.txt", "1\n", "One"), ("deep/y.txt", "2\n", "Two")]);
+        assert_eq!(
+            w.look(Span::Last)
+                .files
+                .iter()
+                .filter(|it| it.path.starts_with("deep/") && it.path.ends_with("txt"))
+                .count(),
+            2
+        );
+        println!("{at}: {:?}, {} MB", began.elapsed(), held());
+        assert!(held() < 500, "{at}: Nova read all of it");
+    }
+}
+
+/// The most memory that this program ever had, in MB.
+#[cfg(unix)]
+fn held() -> i64 {
+    let of = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let line = of.lines().find_map(|it| it.strip_prefix("VmHWM:"));
+    line.and_then(|it| it.trim().trim_end_matches(" kB").parse::<i64>().ok()).unwrap_or(0) / 1024
+}
+
 /// On Windows nobody can take a folder away in which a program runs.
 #[test]
 fn the_folder_can_go_as_soon_as_the_turn_is_over() {
