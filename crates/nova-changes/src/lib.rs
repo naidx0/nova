@@ -12,6 +12,7 @@ mod copy;
 mod edit;
 mod git;
 mod goal;
+mod index;
 mod lines;
 mod noted;
 mod out;
@@ -372,6 +373,7 @@ impl Book {
             }
         };
         it.going.insert(run);
+        it.repo.begins(&before.tree);
         let begins = it.state.begins(thing, run, before);
         it.note(vec![begins], true)
     }
@@ -396,11 +398,14 @@ impl Book {
             }
         };
         let mut notes = vec![];
+        // Each has a time of its own, so that they are shown in their order. Two can come within one of these.
+        let mut last = it.state.jobs.iter().flat_map(|j| &j.steps).map(|s| s.at).max().unwrap_or_default();
         for path in paths {
             let first = !it.state.jobs[job].steps.iter().any(|s| s.path == path);
-            let was = if first { it.repo.in_tree(&before, &path) } else { None };
+            let was = if first { it.repo.was(&before, &path) } else { None };
             let (is, why) = (it.repo.version(&path), why.trim().to_owned());
-            notes.push(Note::Step(run, Step { item, at: now(), path, was, is, why }));
+            last = now().max(last + 1);
+            notes.push(Note::Step(run, Step { item, at: last, path, was, is, why }));
         }
         it.note(notes, false)
     }
@@ -414,6 +419,8 @@ impl Book {
     pub fn ends(&self, run: RunId) -> Result<Vec<Wrote>> {
         let mut it = self.inner();
         it.going.remove(&run);
+        // Whoever hears that the turn is over may take the folder away.
+        it.repo.hushes();
         let there = |it: &Inner| it.state.jobs.iter().rposition(|j| j.run == run);
         if there(&it).is_none() {
             return Ok(vec![]);
@@ -421,7 +428,10 @@ impl Book {
         let after = it.repo.moment()?;
         it.note(vec![State::ends(run, after)], true)?;
         // One that changed nothing is not remembered.
-        there(&it).map_or(Ok(vec![]), |job| it.wrote(&it.state.jobs[job]))
+        let wrote = there(&it).map_or(Ok(vec![]), |job| it.wrote(&it.state.jobs[job]));
+        let Inner { repo, state, going, .. } = &mut *it;
+        repo.goes_on(|tree| state.jobs.iter().any(|it| it.before.tree == *tree && going.contains(&it.run)));
+        wrote
     }
 }
 
@@ -438,8 +448,12 @@ impl Inner {
         if self.state.jobs.iter().any(meanwhile) {
             return Ok(vec![]);
         }
+        let told = |path: &str| job.steps.iter().any(|step| step.path == path);
+        if self.repo.changed_since(&job.before.tree).is_some_and(|mut all| all.all(told)) {
+            return Ok(vec![]);
+        }
         let mut all = see::counts(&self.repo, &job.before.tree, &after.tree)?;
-        all.retain(|file| !job.steps.iter().any(|step| step.path == file.path));
+        all.retain(|file| !told(&file.path));
         all.sort_by_key(|file| see::rank(&file.path));
         all.truncate(WROTE);
         Ok(all)

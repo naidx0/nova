@@ -4,8 +4,10 @@
 //! branches and objects are only read. So a moment costs what changed since the last one, not what is in the folder.
 
 use crate::{
-    git::{Program, Result, complaint, no},
+    git::{Program, Result, Talk, complaint, no},
+    index,
     patch::{KINDS, OF_FILES},
+    settings,
 };
 use nova_model::{Ms, NoCode, files};
 use serde::{Deserialize, Serialize};
@@ -14,7 +16,7 @@ use std::{
     fs::{self, File, Metadata},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
     time::{Duration, SystemTime},
 };
 use uuid::Uuid;
@@ -27,6 +29,11 @@ const ALL: u64 = 512 << 20;
 const FILES: usize = 20_000;
 /// Git is asked for the old names of so many new files one by one, and above that for its whole list.
 const NAMED: usize = 64;
+/// A tree in which nothing is, with names of 40 letters and of 64. Git knows both without having them.
+const EMPTY: [&str; 2] =
+    ["4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"];
+/// So long the git of a turn waits for the next file. On Windows nobody can rename or take away the folder meanwhile.
+const STAYS: Duration = Duration::from_secs(10);
 pub const LOOK: Duration = Duration::from_secs(60);
 /// A helper writes to the project's Nova store. Undo still needs those objects after the copy goes.
 pub const OF: &str = "of";
@@ -65,12 +72,27 @@ pub struct Repo {
     pub git: Program,
     /// Git with Nova's index and objects. It also sees all objects of the repository.
     pub mine: Program,
+    /// It is only asked what is set here, and in a folder without git not before something is written.
+    set: Program,
     index: Option<PathBuf>,
+    /// What this repository alone says of how files are kept.
+    info: PathBuf,
     /// Every file is stored in another form than it has in the folder, perhaps. Asked when it matters for the first time.
     converts: Option<bool>,
     known: Known,
+    /// Where turns began that still go on, by their trees: what Nova's index had there of each file that was put into it since.
+    since: BTreeMap<String, BTreeMap<String, Option<String>>>,
+    talk: Option<Talking>,
     /// In a copy: what lies there and git leaves out, and repositories in it. Not what tools built.
     pub apart: Option<Vec<String>>,
+}
+
+/// Git, as it writes one file after another.
+struct Talking {
+    git: Talk,
+    /// What it was started with, and what it read since: another git is asked when one of these is another.
+    set: Option<Arc<settings::Known>>,
+    ways: HashMap<PathBuf, Option<Vec<u8>>>,
 }
 
 /// What belongs to Nova's index as it is now.
@@ -129,6 +151,8 @@ impl Repo {
         // Beside the objects, also for a second checkout.
         let settings = objects.as_ref().and_then(|it| it.parent()).map(|it| it.join("config"));
         let own = Self::own(&root, home);
+        let info =
+            settings.as_ref().map_or_else(|| own.join("git"), |it| it.with_file_name("")).join("info/attributes");
         let project = fs::read_to_string(own.join(OF)).ok();
         let store = project.as_ref().map_or_else(|| own.join("objects"), PathBuf::from);
         let made = fs::create_dir_all(store.join("info")).and_then(|()| {
@@ -166,11 +190,13 @@ impl Repo {
         {
             mine.first.extend(["-c".to_owned(), setting.to_owned()]);
         }
+        let mut set = git.clone();
         if git_dir.is_none() {
             let dir = own.join("git");
             if !dir.join("HEAD").is_file() {
                 Program::new(mine.path.clone(), &own).run(&["init", "--quiet", "--bare", "git"], b"")?;
             }
+            set = mine.clone().closes(&dir, dir.join("config"));
             mine = mine.with("GIT_DIR", &dir).with("GIT_WORK_TREE", &root);
         }
         // What it knew died with the last host.
@@ -183,7 +209,8 @@ impl Repo {
             let _ = fs::remove_file(old.path());
         }
         let apart = project.map(|_| vec![]);
-        Ok(Self { root, git_dir, own, git, mine, index, converts: None, known: Known::default(), apart })
+        let (converts, known, since, talk) = (None, Known::default(), BTreeMap::new(), None);
+        Ok(Self { root, git_dir, own, git, mine, set, index, info, converts, known, since, talk, apart })
     }
 
     pub fn head(&self) -> Option<String> {
@@ -236,6 +263,8 @@ impl Repo {
         let mine = self.own.join(INDEX.as_path());
         let seen =
             self.index.as_ref().and_then(|i| fs::metadata(i).ok()).and_then(|m| Some((m.modified().ok()?, m.len())));
+        // One that was never there is as good as an empty one.
+        let mut lost = !mine.is_file() && !self.known.tree.as_deref().is_some_and(|it| EMPTY.contains(&it));
         if !mine.is_file() {
             self.known.tree = None;
         }
@@ -245,7 +274,12 @@ impl Repo {
             let _ = fs::remove_file(&mine);
             let from =
                 self.copy_index(&mine).or_else(|e| no(NoCode::Failed, format!("Git's index cannot be read: {e}")))?;
+            lost |= from.is_some() || self.known.from.is_some();
             self.known = Known { from, ..Known::default() };
+        }
+        if lost {
+            // Git knows what was there.
+            self.since.clear();
         }
         let (head, mut changed, apart) = self.status()?;
         let closed = self.closed(&changed)?;
@@ -276,6 +310,7 @@ impl Repo {
         }
         if !take.is_empty() {
             self.known.tree = None;
+            self.goes(&take);
             self.take(&mut take, &mut locked)?;
             self.keep_raw(&take)?;
         }
@@ -327,7 +362,7 @@ impl Repo {
     }
 
     /// The last commit, the files that are not as Nova's index has them or that it does not have, and what is `apart`.
-    fn status(&self) -> Result<(Option<String>, Vec<String>, Vec<String>)> {
+    fn status(&mut self) -> Result<(Option<String>, Vec<String>, Vec<String>)> {
         let ask = "status --porcelain=v2 --branch --no-ahead-behind -z --untracked-files=all --no-renames --ignore-submodules=dirty";
         let ask = ask.split(' ').chain(self.apart.is_some().then_some("--ignored=matching"));
         let said = self.mine.say(&ask.collect::<Vec<_>>(), b"", LOOK)?;
@@ -367,12 +402,7 @@ impl Repo {
             for new in &fresh {
                 names.entry(new.to_ascii_lowercase()).or_default().push(new);
             }
-            let mut ask = ["--no-literal-pathspecs", "ls-files", "-z", "--"].map(String::from).to_vec();
-            // Here git looks past capitals only in letters of ASCII. So does `names`: few and many get the same answer.
-            if fresh.len() <= NAMED {
-                ask.extend(fresh.iter().map(|p| format!(":(icase,literal){p}")));
-            }
-            let index = self.mine.run(&ask, b"")?;
+            let index = self.spelled(&fresh, |old| names.contains_key(&old.to_ascii_lowercase()))?;
             let gone = |old: &&str| {
                 names.get(&old.to_ascii_lowercase()).into_iter().flatten().any(|new| {
                     *new != *old
@@ -383,12 +413,71 @@ impl Repo {
             };
             let gone: BTreeSet<_> = records(&index).filter_map(words).filter(gone).collect();
             if !gone.is_empty() {
-                let paths: String = gone.iter().flat_map(|p| [*p, "\0"]).collect();
+                let gone: Vec<_> = gone.into_iter().map(str::to_owned).collect();
+                self.goes(&gone);
+                let paths: String = gone.iter().flat_map(|p| [p, "\0"]).collect();
                 self.mine.run(&["update-index", "--force-remove", "-z", "--stdin"], paths.as_bytes())?;
-                changed.retain(|p| !gone.contains(p.as_str()));
+                changed.retain(|p| !gone.contains(p));
             }
         }
         Ok((head, changed, apart))
+    }
+
+    /// The names in Nova's index that are one of these in other capitals, perhaps.
+    fn spelled(&self, fresh: &[String], is: impl Fn(&str) -> bool) -> Result<Vec<u8>> {
+        let mut found = vec![];
+        let read = self.each(|it| {
+            if words(it.path).is_some_and(&is) {
+                found.extend_from_slice(it.path);
+                found.push(0);
+            }
+        });
+        if read.is_some() {
+            return Ok(found);
+        }
+        let mut ask = ["--no-literal-pathspecs", "ls-files", "-z", "--"].map(String::from).to_vec();
+        // Here git looks past capitals only in letters of ASCII. So does `is`: few and many get the same answer.
+        if fresh.len() <= NAMED {
+            ask.extend(fresh.iter().map(|p| format!(":(icase,literal){p}")));
+        }
+        self.mine.run(&ask, b"")
+    }
+
+    /// Every file of Nova's index, read without git. None: git has to say it.
+    fn each(&self, one: impl FnMut(index::Entry)) -> Option<()> {
+        index::each(&self.own.join(INDEX.as_path()), one)
+    }
+
+    /// A turn begins, and all lies there as in this tree.
+    pub fn begins(&mut self, tree: &str) {
+        self.since.entry(tree.to_owned()).or_default();
+    }
+
+    /// No turn goes on that began with another tree than these.
+    pub fn goes_on(&mut self, any: impl Fn(&String) -> bool) {
+        self.since.retain(|tree, _| any(tree));
+    }
+
+    /// Every file that Nova's index got anew since a turn began with this tree. None: nobody noted it.
+    pub fn changed_since(&self, tree: &str) -> Option<impl Iterator<Item = &str>> {
+        Some(self.since.get(tree)?.keys().map(String::as_str))
+    }
+
+    /// These are about to become others in Nova's index. A turn that goes on may still ask what they were.
+    fn goes(&mut self, paths: &[String]) {
+        if self.since.is_empty() || paths.is_empty() {
+            return;
+        }
+        let mut was: HashMap<&[u8], Option<String>> = paths.iter().map(|it| (it.as_bytes(), None)).collect();
+        if self.each(|it| was.get_mut(it.path).into_iter().for_each(|id| *id = Some(it.id()))).is_none() {
+            self.since.clear();
+            return;
+        }
+        for noted in self.since.values_mut() {
+            for path in paths {
+                noted.entry(path.clone()).or_insert_with(|| was[path.as_bytes()].clone());
+            }
+        }
     }
 
     /// Something that a tool made for itself, in a file that is in no commit. Many tools leave a mark in the folder where
@@ -446,8 +535,9 @@ impl Repo {
         if let Some(known) = self.converts {
             return Ok(known);
         }
-        let said = self.mine.say(&["config", "core.autocrlf"], b"", LOOK)?;
-        Ok(*self.converts.insert(matches!(said.out.trim_ascii(), b"true" | b"input")))
+        let set = self.set.settings()?;
+        let word = set.as_ref().and_then(|it| it.get("core.autocrlf")).unwrap_or_default();
+        Ok(*self.converts.insert(matches!(word.trim(), "true" | "input")))
     }
 
     /// Keeps files as they lie there, when git's own copy of them is another.
@@ -458,7 +548,27 @@ impl Repo {
         if files.is_empty() {
             return Ok(());
         }
-        if !self.converts()? {
+        let converts = self.converts()?;
+        if !converts && !self.says_how(&files)? {
+            return Ok(());
+        }
+        // Most lie there just as git has them, and git need not write them again.
+        let mut ids: HashMap<&[u8], Option<String>> = files.iter().map(|it| (it.as_bytes(), None)).collect();
+        if self.each(|it| ids.get_mut(it.path).into_iter().for_each(|id| *id = Some(it.id()))).is_some() {
+            files.retain(|path| {
+                let id = ids.remove(path.as_bytes()).flatten();
+                let same = id.filter(|id| {
+                    fs::read(self.place(path)).is_ok_and(|bytes| index::name(&bytes, id.len() == 64) == *id)
+                });
+                let Some(id) = same else { return true };
+                self.known.raw.insert((*path).to_owned(), id);
+                false
+            });
+        }
+        if files.is_empty() {
+            return Ok(());
+        }
+        if !converts {
             let ask =
                 ["check-attr", "-z", "--stdin", "text", "eol", "crlf", "filter", "ident", "working-tree-encoding"];
             let out = self.mine.run(&ask, files.iter().flat_map(|p| [p, "\0"]).collect::<String>().as_bytes())?;
@@ -519,8 +629,27 @@ impl Repo {
         String::from_utf8_lossy(&out).lines().filter_map(one).collect()
     }
 
+    /// What was at a path when a turn began with this tree.
+    pub fn was(&self, tree: &str, path: &str) -> Option<String> {
+        let Some(noted) = self.since.get(tree) else { return self.in_tree(tree, path) };
+        if let Some(Some(id)) = noted.get(path) {
+            return Some(id.clone());
+        }
+        let (mut found, mut folder) = (None, false);
+        let below = format!("{path}/");
+        let read = self.each(|it| {
+            if it.path == path.as_bytes() {
+                found = Some(it.id());
+            }
+            folder |= it.path.starts_with(below.as_bytes());
+        });
+        folder |= noted.keys().any(|it| it.starts_with(&below));
+        // What a folder is called stands in no index.
+        if read.is_none() || folder { self.in_tree(tree, path) } else { found.filter(|_| !noted.contains_key(path)) }
+    }
+
     /// The object at a path of a tree.
-    pub fn in_tree(&self, tree: &str, path: &str) -> Option<String> {
+    fn in_tree(&self, tree: &str, path: &str) -> Option<String> {
         let ask = ["rev-parse", "--verify", "--quiet", &format!("{tree}:{path}")];
         self.mine.word(&ask).ok().filter(|id| !id.is_empty())
     }
@@ -565,13 +694,87 @@ impl Repo {
         self.mine.name(&["hash-object", &format!("--path={path}"), "--stdin"], bytes)
     }
 
+    /// Whether something here says of one of these how git keeps it.
+    fn says_how(&self, paths: &[&str]) -> Result<bool> {
+        let set = self.set.settings()?;
+        let mut all = BTreeSet::new();
+        for path in paths {
+            let Some(ways) = self.ways(path, set.as_deref()) else { return Ok(true) };
+            all.extend(ways);
+        }
+        // One that lies in no folder any more counts from Nova's index.
+        let mut only = false;
+        let read = self.each(|it| {
+            only |= it.path.ends_with(b".gitattributes") && words(it.path).is_none_or(|it| !self.place(it).exists());
+        });
+        Ok(only || read.is_none() || all.iter().any(|it| fs::read(it).is_ok_and(|it| says_how(&it))))
+    }
+
+    /// What `version` says, from one git for all files of a turn. None: it cannot say it.
+    fn talks(&mut self, path: &str) -> Option<String> {
+        if !in_line(path) {
+            return None;
+        }
+        let set = self.set.settings().ok()?;
+        let ways: Vec<_> = self.ways(path, set.as_deref())?.into_iter().map(|it| (fs::read(&it).ok(), it)).collect();
+        let same = |it: &Talking| {
+            !it.git.over()
+                && it.set.as_ref().map(Arc::as_ptr) == set.as_ref().map(Arc::as_ptr)
+                && ways.iter().all(|(is, at)| it.ways.get(at).is_none_or(|was| was == is))
+        };
+        if !self.talk.as_ref().is_some_and(same) {
+            self.talk = None;
+            let git = Talk::begins(&self.mine, &["hash-object", "-w", "--stdin-paths"], STAYS).ok()?;
+            self.talk = Some(Talking { git, set, ways: HashMap::new() });
+        }
+        let talk = self.talk.as_mut()?;
+        talk.ways.extend(ways.into_iter().map(|(is, at)| (at, is)));
+        let id = talk.git.ask(path);
+        if id.is_none() {
+            self.talk = None;
+        }
+        id
+    }
+
+    /// The git of a turn is over when this returns.
+    pub fn hushes(&mut self) {
+        self.talk = None;
+    }
+
+    /// Every file that can say how git keeps this one. None: only git knows them all.
+    fn ways(&self, path: &str, set: Option<&settings::Known>) -> Option<Vec<PathBuf>> {
+        let mut all = set?.attributes(&self.root)?;
+        all.push(self.info.clone());
+        let folders = path.match_indices('/').map(|(at, _)| &path[..at]).chain([""]);
+        all.extend(folders.map(|it| self.place(it).join(".gitattributes")));
+        Some(all)
+    }
+
     /// One file as it is now, in git's form. Nothing when it is not there or too large.
-    pub fn version(&self, path: &str) -> Option<String> {
+    pub fn version(&mut self, path: &str) -> Option<String> {
         let place = self.place(path);
         let about = fs::symlink_metadata(&place).ok().filter(|m| m.is_file() && m.len() <= LARGE)?;
+        // One that is just being written, or cannot be read, is looked at again below.
+        let nothing = [index::name(b"", false), index::name(b"", true)];
+        if File::open(&place).is_ok()
+            && let Some(id) = self.talks(path).filter(|id| about.len() == 0 || !nothing.contains(id))
+        {
+            return Some(id);
+        }
         let bytes = fs::read(&place).ok().filter(|b| b.len() as u64 >= about.len().min(1))?;
         self.mine.name(&["hash-object", "-w", &format!("--path={path}"), "--stdin"], &bytes).ok()
     }
+}
+
+/// Whether this file of attributes can make git keep another form of a file than the one that lies there.
+fn says_how(attributes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(attributes);
+    ["text", "eol", "crlf", "filter", "ident", "encoding"].iter().any(|it| text.contains(it))
+}
+
+/// Whether git takes this name as it stands in a line.
+fn in_line(path: &str) -> bool {
+    !path.contains(['\n', '\r']) && !path.starts_with('"')
 }
 
 fn small_enough(folder: &Path) -> Result<()> {
