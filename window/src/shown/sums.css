@@ -90,3 +90,25 @@
   .sum-lies-narrow .sum-name { flex: none; width: min(34%, 200px); padding: 0; color: var(--now); font: var(--interface); text-align: left; white-space: normal; overflow-wrap: anywhere; }
   .sum-lies-narrow .sum-grip { left: auto; right: 5px; top: 4px; bottom: 4px; width: 2px; height: auto; }
 }
+
+/* Lines from edge to edge of the field. Each has its name and its last number where it ends. */
+.sum-ground { position: relative; height: calc(var(--field-high) + 22px); margin-left: 40px; }
+.sum-ground::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: var(--field-high); border-radius: var(--line-corner); background: var(--kind); }
+.sum-tick { position: absolute; right: calc(100% + 10px); height: 16px; margin-top: -8px; color: var(--words3); font: var(--second); line-height: 16px; white-space: nowrap; }
+.sum-run { position: absolute; left: 14px; right: var(--room); top: 0; bottom: 0; }
+.sum-run svg { position: absolute; left: 0; right: 0; top: 12px; width: 100%; height: calc(var(--field-high) - 12px); overflow: visible; }
+.sum-line { fill: none; stroke: var(--gauge); stroke-width: 2px; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.sum-line.sum-past { stroke: var(--words3); }
+.sum-line.sum-star { stroke: var(--ask); stroke-width: 2.5px; }
+.sum-tint { fill: var(--ask); opacity: 0.14; }
+.sum-along { position: absolute; top: calc(var(--field-high) + 6px); transform: translateX(-50%); color: var(--words3); font: var(--second); white-space: nowrap; }
+.sum-dot { position: absolute; right: var(--room); width: 8px; height: 8px; margin: -4px -4px 0 0; border-radius: 50%; background: var(--gauge); }
+.sum-dot.sum-past { background: var(--words3); }
+.sum-dot.sum-star { background: var(--ask); }
+.sum-end { position: absolute; left: calc(100% - var(--room) + 12px); display: flex; flex-direction: column; color: var(--words2); font: var(--second); line-height: 18px; white-space: nowrap; }
+.sum-end b { font: var(--second); line-height: 18px; color: var(--words); }
+.sum-cross { position: absolute; width: 0; height: 0; color: var(--words2); font: var(--second); }
+.sum-cross i { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: var(--words); }
+.sum-cross span { position: absolute; left: 8px; top: 10px; line-height: 16px; white-space: nowrap; }
+.sum-cross.is-late span { left: auto; right: 10px; top: -26px; }
+.sum-cross.is-low span { top: -26px; }

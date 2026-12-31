@@ -19,6 +19,7 @@ use stencil_markdown_view::{Builder, EmbedFence};
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, Tag, ui};
 
 use super::amount::{self, bare};
+use super::lines;
 use super::parts::line;
 use super::picks::within;
 use crate::nova::Nova;
@@ -27,12 +28,13 @@ use crate::press::{drawn_in, hand, soon, taken};
 pub const LANGS: &[&str] = &["numbers", "chart"];
 
 const FIGURE: &str = ".sums";
+const TOLD: &str = ".part-told";
 const SLIDER: &str = "[role=slider]";
 /// The whole way of a number in a sentence, and how far a hand goes before that is no press.
 const WAY: f32 = 240.0;
 const BEGINS: f32 = 3.0;
 /// A letter as wide as it is on the average, what a talk of the usual width has room for, and what every one has.
-const LETTER: usize = 7;
+pub const LETTER: usize = 7;
 const WIDE: usize = 560;
 const NARROW: usize = 300;
 /// The largest number of a chart is never lower than this part of its field when it is drawn first.
@@ -56,6 +58,8 @@ struct Tries {
     may: bool,
     /// Nothing was said since.
     next: bool,
+    /// What its agent would take can be taken with one press in the same answer, and the numbers go with it.
+    asks: bool,
     /// Nothing more of it comes.
     over: bool,
     /// Somebody waits for that it can be sent again.
@@ -88,10 +92,10 @@ struct Grab {
 }
 
 /// One figure of it.
-struct Figure {
+pub struct Figure {
     n: usize,
     kind: Kind,
-    sheet: Rc<nova_model::sums::Sheet>,
+    pub sheet: Rc<nova_model::sums::Sheet>,
     /// Nothing more of it comes.
     whole: bool,
     live: bool,
@@ -233,15 +237,7 @@ fn id_of(doc: &Document, node: NodeId) -> Option<usize> {
 
 pub fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -> Option<NodeId> {
     let kind = Kind::of(fence.lang)?;
-    let figure = builder.next_figure();
-    let doc = builder.doc();
-    let view = doc.closest(parent, ".md").unwrap_or(parent);
-    let root = answer_of(doc, parent).unwrap_or(view);
-    let mut tries = doc.take_state::<Tries>(root).unwrap_or_default();
-    let pieces: Vec<_> = if root == view { vec![view] } else { doc.children(root).to_vec() };
-    let n = tries.stands(&pieces, (view, figure));
-    let sheet = tries.sums.read(n, kind, fence.source, !fence.partial);
-    doc.set_state(root, tries);
+    let (n, root, sheet) = reads(builder, parent, kind, fence);
     let has_numbers = |it: &Line| match it {
         Line::Row(_) => true,
         Line::Says(all) => all.iter().any(|it| matches!(it, Piece::Number(_))),
@@ -258,6 +254,44 @@ pub fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -
     doc.set_state(figure, Figure { n, kind, sheet: sheet.into(), whole: !fence.partial, live: false, foot: false });
     shows(doc, root, &[figure]);
     Some(figure)
+}
+
+/// A choice that tells what one takes in numbers of the same answer. Each `TOLD` in this figure shows one of them, in the order
+/// in which they are written, from now on.
+pub fn tells(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>, figure: NodeId) {
+    let (n, root, sheet) = reads(builder, parent, Kind::Choice, fence);
+    let Some(sheet) = sheet else { return };
+    let doc = builder.doc();
+    doc.add_class(figure, "sums");
+    let whole = !fence.partial;
+    doc.set_state(figure, Figure { n, kind: Kind::Choice, sheet: sheet.into(), whole, live: false, foot: false });
+    shows(doc, root, &[figure]);
+}
+
+/// So many lines has the last chart above it, when they are lines: what one takes has their colours then.
+pub fn lines_above(doc: &Document, node: NodeId) -> usize {
+    let all = answer_of(doc, node).map(|it| within(doc, it, ".sum-lines")).unwrap_or_default();
+    let figure = all.last().and_then(|it| doc.closest(*it, FIGURE)).and_then(|it| doc.state::<Figure>(it));
+    figure.map_or(0, |it| it.sheet.heads.len().saturating_sub(1))
+}
+
+/// This fence as one part of its answer: which one, where the numbers of all of them are, and what was read.
+fn reads(
+    builder: &mut Builder<'_>,
+    parent: NodeId,
+    kind: Kind,
+    fence: &EmbedFence<'_>,
+) -> (usize, NodeId, Option<nova_model::sums::Sheet>) {
+    let figure = builder.next_figure();
+    let doc = builder.doc();
+    let view = doc.closest(parent, ".md").unwrap_or(parent);
+    let root = answer_of(doc, parent).unwrap_or(view);
+    let mut tries = doc.take_state::<Tries>(root).unwrap_or_default();
+    let pieces: Vec<_> = if root == view { vec![view] } else { doc.children(root).to_vec() };
+    let n = tries.stands(&pieces, (view, figure));
+    let sheet = tries.sums.read(n, kind, fence.source, !fence.partial);
+    doc.set_state(root, tries);
+    (n, root, sheet)
 }
 
 /// So high it stands in for before it is drawn, in a talk of the usual width. Many are asked for that are never seen, so they
@@ -290,13 +324,17 @@ fn shows_all(doc: &mut Document, root: NodeId) {
 }
 
 /// What one draws with.
-struct Look<'a> {
+pub struct Look<'a> {
     tries: &'a Tries,
-    now: &'a [f64],
+    pub now: &'a [f64],
     live: bool,
 }
 
 impl Look<'_> {
+    pub fn number(&self, id: usize) -> String {
+        self.tries.sums.says(id, self.now)
+    }
+
     fn says(&self, cell: &Cell) -> String {
         match cell {
             Cell::Words(it) => it.clone(),
@@ -343,6 +381,18 @@ fn blocks(lines: &[Line]) -> Vec<Block<'_>> {
 
 fn one(doc: &mut Document, at: NodeId, tries: &mut Tries, figure: &Figure, now: &[f64]) {
     let sheet = &*figure.sheet;
+    if figure.kind == Kind::Choice {
+        let look = Look { tries, now, live: false };
+        for (node, line) in within(doc, at, TOLD).into_iter().zip(&sheet.lines) {
+            let Line::Says(all) = line else { continue };
+            let one = |it: &Piece| match it {
+                Piece::Words(it) => it.clone(),
+                Piece::Number(id) => look.number(*id),
+            };
+            doc.set_text(node, &all.iter().map(one).collect::<String>());
+        }
+        return;
+    }
     let rows: Vec<_> =
         sheet.lines.iter().filter_map(|it| if let Line::Row(it) = it { Some(it) } else { None }).collect();
     let is_chart = figure.kind == Kind::Chart;
@@ -370,6 +420,7 @@ fn one(doc: &mut Document, at: NodeId, tries: &mut Tries, figure: &Figure, now: 
             for (n, block) in blocks(&sheet.lines).iter().enumerate(), key = n {
                 <div class="sum-block">{|doc: &mut Document, at| match block {
                     Block::Says(all) => says(doc, at, &look, all),
+                    Block::Rows(all) if is_chart && figure.whole && all.len() == sheet.along.len() => lines::draw(doc, at, &look, figure, all, reach),
                     Block::Rows(all) if is_chart && figure.whole => bars(doc, at, &look, figure, all, reach),
                     Block::Rows(all) if is_chart => words(doc, at, &look, all),
                     Block::Rows(all) => tiles(doc, at, &look, all),
@@ -381,7 +432,7 @@ fn one(doc: &mut Document, at: NodeId, tries: &mut Tries, figure: &Figure, now: 
                     if changed {
                         <button class="act bare" data-does="as-it-was" on:click={|doc: &mut Document, ev: &mut Event| as_it_was(doc, ev.current)}>"As it was"</button>
                         if tries.may {
-                            <button class="act large" class:main={tries.next} data-does="send-numbers" on:click={|doc: &mut Document, ev: &mut Event| sends(doc, ev.current)}>"Send"</button>
+                            <button class="act large" class:main={tries.next && !tries.asks} data-does="send-numbers" on:click={|doc: &mut Document, ev: &mut Event| sends(doc, ev.current)}>"Send"</button>
                         } else { <span class="sum-only">"Only who may ask the agent here can send"</span> }
                     } else { <span>"Drag a number, the rest follows"</span> }
                 </div>
@@ -390,7 +441,7 @@ fn one(doc: &mut Document, at: NodeId, tries: &mut Tries, figure: &Figure, now: 
     );
 }
 
-fn number_in(cell: &Cell) -> Option<usize> {
+pub fn number_in(cell: &Cell) -> Option<usize> {
     if let Cell::Number(id) = cell { Some(*id) } else { None }
 }
 
@@ -774,6 +825,16 @@ fn as_it_was(doc: &mut Document, from: NodeId) {
     }
 }
 
+/// What is changed in this answer and not sent, for what is taken in it: both go with one press. From now on it is sent.
+pub fn goes_with(doc: &mut Document, row: NodeId) -> Option<Back> {
+    let root = within(doc, row, FIGURE).first().and_then(|it| root_of(doc, *it))?;
+    let tries = doc.state_mut::<Tries>(root).filter(|it| it.may && it.is_changed())?;
+    let back = tries.sums.back(&tries.reckoned());
+    (tries.was, tries.at, tries.asks) = (tries.now.clone(), None, false);
+    shows_all(doc, root);
+    Some(back)
+}
+
 /// What was changed goes to its agent, with what was left and what follows.
 fn sends(doc: &mut Document, from: NodeId) {
     let Some(root) = root_of(doc, from) else { return };
@@ -801,7 +862,9 @@ pub fn stands(doc: &mut Document, row: NodeId, place: Place, heard: Heard, over:
     }
     let Some(root) = all.first().and_then(|it| root_of(doc, *it)) else { return };
     let last = all.iter().filter_map(|it| doc.state::<Figure>(*it)).map(|it| it.n).max().unwrap_or(0);
+    let asks = doc.has_class(row, "picks-open") && drawn_in(doc, row, ".pick-card .act.main").is_some();
     let Some(tries) = doc.state_mut::<Tries>(root) else { return };
+    tries.asks = asks;
     tries.sums.keeps(last + 1);
     if tries.sums.free().next().is_none() {
         return;
@@ -839,9 +902,12 @@ pub fn stands(doc: &mut Document, row: NodeId, place: Place, heard: Heard, over:
             doc.state::<Tries>(root).is_some_and(|it| ids.iter().any(|id| it.sums.moves(*id)))
         })
         .collect();
+    // Under what one takes there is a button already.
+    let is_choice = |at: &NodeId| doc.state::<Figure>(*at).is_some_and(|it| it.kind == Kind::Choice);
+    let foot = moves.iter().copied().rfind(|it| !is_choice(it));
     for at in &moves {
         if let Some(figure) = doc.state_mut::<Figure>(*at) {
-            (figure.live, figure.foot) = (true, Some(at) == moves.last());
+            (figure.live, figure.foot) = (true, Some(*at) == foot);
         }
     }
     shows(doc, root, &moves);

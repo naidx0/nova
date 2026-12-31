@@ -180,3 +180,35 @@
 .part-open .part-shot { position: relative; display: block; width: calc(150px * var(--shape, 1.6)); height: 150px; border-radius: var(--r-row); overflow: hidden; background: var(--kind); }
 .part-open:hover .part-note { color: var(--words); }
 .part-open .part-note { width: 0; min-width: 100%; }
+
+
+/* What one can take, beside each other, each with what it costs and its own button. */
+.pick-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--part-gap); }
+.pick-card { display: flex; flex-direction: column; min-width: 0; padding: var(--part-pad); border-radius: var(--part-corner); background: var(--kind); }
+.pick-card.pick-star { background: var(--soft); }
+.pick-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pick-top b { min-width: 0; color: var(--words); overflow-wrap: anywhere; }
+.pick-colour { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--gauge); }
+.pick-past > .pick-top .pick-colour { background: var(--words3); }
+.pick-star > .pick-top .pick-colour { background: var(--ask); }
+.pick-advice { padding: 1px 8px; border-radius: var(--r-pill); background: var(--soft-on); color: var(--words); font: var(--second); }
+.pick-amount { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; margin: 6px 0 10px; color: var(--words2); }
+.pick-amount strong { color: var(--words); font: var(--hello); }
+.pick-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; color: var(--words2); font: var(--interface); }
+.pick-is { color: var(--words); text-align: right; overflow-wrap: anywhere; }
+.pick-row > .pick-is:only-child { color: var(--words2); text-align: left; }
+.pick-card .act { align-self: flex-start; margin-top: auto; }
+.pick-card .pick-row:last-of-type { margin-bottom: 12px; }
+.pick-taken { display: none; align-items: center; gap: 6px; }
+.pick-taken .ico { width: 14px; height: 14px; }
+.pick-line { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 6px; padding: 8px 16px; border-radius: var(--r-row); color: var(--words2); font: var(--interface); text-align: left; }
+.pick-line b { color: var(--words2); font: var(--interface); }
+.pick-line:hover:not([disabled]) { background: var(--under); }
+.pick-line.on b, .pick-line:hover:not([disabled]) b { color: var(--words); }
+.is-cards .part-takes.on .pick-take { display: none; }
+.is-cards .part-takes.on .pick-taken { display: flex; }
+.picks-rest .pick-card .act[disabled] { background: none; padding: 0; color: var(--words2); }
+.picks-rest .pick-card:not(.on) .act { visibility: hidden; }
+.picks-rest :is(.pick-card:not(.on), .pick-line:not(.on)) { opacity: 0.55; }
+/* One press sends. Where the answer asks something else too, it waits for the button below all of them. */
+.picks-open .is-cards.asks-alone .part-sends { display: none; }

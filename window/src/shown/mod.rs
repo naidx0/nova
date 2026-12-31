@@ -9,6 +9,7 @@ pub mod card_tests;
 pub mod chart;
 mod day;
 mod drawing;
+mod lines;
 #[cfg(test)]
 mod money_tests;
 pub mod parts;

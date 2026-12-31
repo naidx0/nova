@@ -161,6 +161,7 @@ pub fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -
     if !title.is_empty() {
         doc.set_attr(figure, "aria-label", title.clone());
     }
+    let tells = matches!(&part, Part::Picks(all, _) if all.iter().any(Pick::tells));
     ui!(retain doc, figure =>
         <div>
             if !title.is_empty() { <p class="part-title">{&title}</p> }
@@ -175,6 +176,9 @@ pub fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -
             }}
         </div>
     );
+    if tells {
+        super::sums::tells(builder, parent, fence, figure);
+    }
     Some(figure)
 }
 
@@ -188,6 +192,7 @@ pub fn height(fence: &EmbedFence<'_>) -> Option<f32> {
     let high = match &part {
         Part::Steps(all) => rows(all.len(), 1, 34.0),
         Part::Colours(all) => rows(all.len(), 5, 146.0),
+        Part::Picks(all, many) if picks::are_cards(all, *many) => 236.0,
         Part::Picks(all, _) => rows(all.len(), 1, 58.0) + 50.0,
         Part::Slider(all) => 156.0 + rows(all.sums(), 1, 34.0),
         Part::Two(_) => pictures::height(true),

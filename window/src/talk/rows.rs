@@ -700,6 +700,8 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let changes = blocks && nova_model::sums::may_change(words);
     let heard = (asks || changes).then(|| heard(nova, thing, i)).flatten();
     let sums = changes.then(|| shown::sums::Heard::of(nova, (thing, row.id), words, heard.is_some())).flatten();
+    // Numbers of this answer that were sent leave what it asks open, or say what was taken with them.
+    let answered = if asks && changes { replied(nova, thing, i, words) } else { heard.map(str::to_owned) };
     let cards = asks.then(|| shown::card::All::of(nova, thing, row.id, words, heard.is_some()));
     let runs = nova.desk.runs_at(thing, i);
     let shown = Shown {
@@ -807,7 +809,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     swap::begins(doc, node, &runs);
     if let Some(cards) = cards {
         let kept = nova.see::<shown::picks::Kept>().of(thing, shown.id);
-        shown::picks::stands(doc, node, (thing, shown.id), heard, kept, whole);
+        shown::picks::stands(doc, node, (thing, shown.id), answered.as_deref(), kept, whole);
         shown::card::stands(doc, node, (thing, shown.id), cards);
     }
     if let Some(sums) = sums {
@@ -822,6 +824,25 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-large", large);
     doc.set_state(node, shown);
     node
+}
+
+/// What the person said to what this answer asks: past the numbers that they only changed.
+fn replied(nova: &Nova, thing: ThingId, i: usize, words: &str) -> Option<String> {
+    let sums = nova_model::sums::Sums::of(words);
+    let mine = |i| match nova.desk.row(thing, i)?.is {
+        Is::Said(it) if *it.by == Who::Me => Some(it.text),
+        _ => None,
+    };
+    for text in (i + 1..nova.desk.rows(thing)).filter_map(mine) {
+        let Some(back) = nova_model::parts::Back::read(text).filter(|it| sums.hears(it).is_some()) else {
+            return Some(text.into());
+        };
+        let taken: Vec<_> = back.taken().collect();
+        if !taken.is_empty() {
+            return Some(shown::picks::lines(&taken));
+        }
+    }
+    None
 }
 
 /// What the person said next.
