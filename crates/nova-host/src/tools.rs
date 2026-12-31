@@ -54,7 +54,7 @@ mod repo;
 const HOPS: u32 = 20;
 const DEPTH: u32 = 2;
 /// At work or in line. How many of them run at once is a question of room: see `swarm`.
-const HELPERS: usize = 100;
+pub(super) const HELPERS: usize = 100;
 const MANY: &str = "A hundred sessions that you started are at work or wait their turn. Wait until one is done.";
 /// The same for Nova, whose list keeps what nobody is on yet.
 const LATER: &str = "A hundred sessions that you started are at work or wait their turn. Keep this as an errand: you hear when one is done, and start it then.";
@@ -606,6 +606,7 @@ impl Host {
             (alone, nova_mcp::ALONE),
             (program, nova_mcp::PROGRAM),
             (reads, nova_mcp::READS),
+            (crate::board::active(w, thing)?, nova_mcp::SWARM),
         ];
         Ok(has.into_iter().filter(|it| it.0).map(|it| it.1).collect())
     }
@@ -828,6 +829,7 @@ impl Host {
                     | Want::Borrow { .. }
                     | Want::Start { .. }
                     | Want::Say { take: false, .. } => run(w, thing)?,
+                    Want::UseTool { tool, .. } if tool == nova_mcp::BOARD => run(w, thing)?,
                     _ => None,
                 };
                 Ok((rooms::table(w, thing)?.is_some(), routines::alone(w, thing)?, reads, started))
@@ -932,6 +934,9 @@ impl Host {
             Want::Errand { .. } => self.errand(thing, it.id, it.want).map(only),
             Want::Find { words } => self.find(thing, words).await.map(only),
             Want::FindTool { words } => self.find_tool(thing, &words).await.map(only),
+            Want::UseTool { tool, arguments } if tool == nova_mcp::BOARD => {
+                self.board(active_call()?, arguments.into()).await.map(only)
+            }
             Want::UseTool { tool, arguments } => {
                 match self.use_tool(thing, &proof, it.id, &tool, arguments.into()).await {
                     Ok(answer) => return Ok(Got::ToolResult(nova_model::tools::ToolResult(answer))),
@@ -1353,6 +1358,12 @@ impl Host {
                 let me = self.me(w, thing)?;
                 let named = self.one(w, &me, &what).transpose().or_else(|| self.named(w, &me, &what).transpose());
                 if let Some(mut other) = named.transpose()? {
+                    if me.thing.lane.is_some()
+                        && other.id != thing
+                        && (me.thing.from == Some(other.id) || other.from == me.thing.from && other.lane.is_some())
+                    {
+                        return refuse(NoCode::Forbidden, "Use the board to see the work of your neighbours.");
+                    }
                     self.uses(w, &needed, thing, &mut other)?;
                     let name = other.name.clone();
                     let page = matches!(&other.kind, Kind::Page { .. })
@@ -2380,9 +2391,16 @@ impl Host {
         // What to answer, and to whom the call holds the line.
         let (said, holds) = self.change(|w| {
             let me = self.sender(w, who)?;
+<<<<<<< the-base
             if let Some(said) = afar::says_home(w, &me, item, (to, text), (when, wait))? {
                 return Ok(((said, None), vec![]));
             }
+||||||| a4e109f157
+=======
+            if me.thing.lane.is_some() {
+                return refuse(NoCode::Forbidden, "Use the board to share what you found.");
+            }
+>>>>>>> as-it-was
             let to = match self.called(w, &me, to)?.filter(|_| when != Hurry::Instead) {
                 Some(nova) => nova,
                 None => self.hears(w, &me, to, when == Hurry::Instead)?,
@@ -2638,6 +2656,9 @@ impl Host {
         let new = ThingId(who.call);
         self.change(|w| {
             let me = self.sender(w, who)?;
+            if me.thing.lane.is_some() {
+                return refuse(NoCode::Forbidden,"The person chose how many agents may work on this swarm.");
+            }
             // Nobody asked a routine for a session of its own in the list: what it starts stands under it.
             let alone = alone && !routines::alone(w, me.thing.id)?;
             let done = |thing: &Thing| {
@@ -3303,6 +3324,7 @@ impl Host {
         if news.rows.is_empty() && news.items.is_empty() {
             return;
         }
+<<<<<<< the-base
         #[cfg(feature = "pretend")]
         if let Some(record) = crate::WRITTEN.get() {
             for row in &news.rows {
@@ -3311,6 +3333,12 @@ impl Host {
                 }
             }
         }
+||||||| a4e109f157
+=======
+        if !core.boards.is_empty() {
+            crate::board::heard(core, &news);
+        }
+>>>>>>> as-it-was
         if self.inbox.hears(&news) {
             // Whoever looks takes it out first. When nobody does, it lies in the file no longer for that.
             let host = self.clone();
@@ -5214,12 +5242,22 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
     if said.takes_over(thing) {
         return Ok(said.text.clone());
     }
+<<<<<<< the-base
     if let Who::Caller(by) = &said.by {
         return Ok(crate::door::told(&by.name, &said.text));
     }
     if let Some(text) = afar::tells(w, thing, item)? {
         return Ok(text);
     }
+||||||| a4e109f157
+=======
+    if (said.text.starts_with(crate::board::SEAT) || said.text.starts_with(crate::board::UPDATE))
+        && matches!(said.by,Who::Agent(from)
+        if w.thing(thing)?.is_some_and(|it|it.lane.is_some() && it.from==Some(from)))
+    {
+        return Ok(said.text.clone());
+    }
+>>>>>>> as-it-was
     if let Some(text) = goals::told(w, thing, item, said)? {
         return Ok(text);
     }
@@ -5357,7 +5395,7 @@ pub fn is_ours(tool: &Tool) -> bool {
 /// Whether a tool of Nova has this name.
 pub fn is_own(name: &str) -> bool {
     let name = format!("\"name\": {name:?}");
-    nova_mcp::TOOLS.contains(&name) || nova_mcp::MORE.contains(&name)
+    nova_mcp::TOOLS.contains(&name) || nova_mcp::MORE.contains(&name) || nova_mcp::SWARM_TOOLS.contains(&name)
 }
 
 /// A thread, its end first. `news` says which pieces of it are new to who reads it.

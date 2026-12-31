@@ -33,7 +33,12 @@ mod service;
 pub mod signals;
 mod site;
 mod skills;
+<<<<<<< the-base
 pub mod sources;
+||||||| a4e109f157
+=======
+pub mod swarm;
+>>>>>>> as-it-was
 pub mod terminal;
 mod thing;
 pub mod times;

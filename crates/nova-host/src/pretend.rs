@@ -849,7 +849,11 @@ impl Log {
     }
 
     fn left(&self) -> String {
-        let file = self.0.with_file_name("left");
+        self.step("left")
+    }
+
+    fn step(&self, name: &str) -> String {
+        let file = self.0.with_file_name(name);
         let all = std::fs::read_to_string(&file).unwrap_or_default();
         let (first, rest) = all.split_once('\n').unwrap_or((&all, ""));
         let _ = std::fs::write(&file, rest);
@@ -1068,7 +1072,14 @@ impl Talk {
                 text.starts_with(DONE) || text.starts_with("What you waited for") || text.starts_with("You asked: ");
             let mut text = if text.starts_with(CLASH) {
                 fs::read_to_string(self.log.0.with_file_name("settles")).unwrap_or("say I left it".into())
-            } else if let Some(turn) = goal_turn(&text) {
+            } else if text.starts_with(crate::board::UPDATE) {
+                self.log.step("rounds")
+            } else if let Some(turn) = text
+                .strip_prefix(crate::board::SEAT)
+                .and_then(|tail| tail.split_whitespace().next()?.parse::<usize>().ok())
+                .map(|seat| seat.saturating_sub(1))
+                .or_else(|| goal_turn(&text))
+            {
                 let all = fs::read_to_string(self.log.0.with_file_name("goal")).unwrap_or_default();
                 let parts: Vec<_> = all.split("\n---\n").collect();
                 parts[turn.min(parts.len() - 1)].into()

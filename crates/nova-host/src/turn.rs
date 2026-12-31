@@ -38,8 +38,25 @@ use tokio::{
 
 /// The most words in one item. More goes on in a new one, so a flood never makes a frame or a save too big.
 pub const LONG: usize = 256 << 10;
+<<<<<<< the-base
 /// The command of a goal that ends at once has no time that one could read.
 const SHOWS: Duration = Duration::from_millis(1_500);
+||||||| a4e109f157
+/// The longest that the command of a goal may take.
+const CHECK: Duration = Duration::from_secs(30 * 60);
+=======
+pub(super) static CHECKS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(super) async fn measure(command: &str, folder: &Path) -> (String, Option<i32>) {
+    match timeout(CHECK, by_shell(command, folder)).await {
+        Ok(came) => came.unwrap_or_else(|e| (e.to_string(), None)),
+        Err(_) => ("It took longer than half an hour, so Nova ended it.".into(), None),
+    }
+}
+
+/// The longest that the command of a goal may take.
+const CHECK: Duration = Duration::from_secs(30 * 60);
+>>>>>>> as-it-was
 const RESULT: usize = 2_000;
 const OUT: usize = 6_000;
 /// So many programs stay ready without work. Each holds 40 to 150 MB, and one that starts anew costs a tenth of a second.
@@ -542,7 +559,12 @@ fn end_turn(
     if stopped {
         tools::stopped_summary(w, &thing)?;
     }
+    let member = thing.from.filter(|_| thing.lane.is_some() && why == Why::Done);
+    let busy = thing.busy();
     w.put_thing(thing)?;
+    if let Some(root) = member {
+        crate::board::again(w, root, id, &turn.agent, busy)?;
+    }
     rooms::begins(w, id)?;
     let prompt = prompt.filter(|(_, run, pick)| *run == turn.run && pick.agent == turn.agent);
     match why {
@@ -1115,12 +1137,20 @@ impl Worker {
         let (host, thing) = (self.host.clone(), self.thing);
         let looks = spawn_blocking(move || host.goal_looks(thing)).await.map_err(io::Error::other)??;
         let Some((command, folder)) = looks else { return Ok(()) };
+<<<<<<< the-base
         crate::loops::point(&self.host, "goals");
         // Two at once would measure each other. But one that takes long, or hangs, holds no other goal up.
         static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let host = self.host.clone();
         // Keep waiting interruptible, and charge only the command for its time.
+||||||| a4e109f157
+        // Keep waiting interruptible, and charge only the command for its time.
+        static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+=======
+        // Keep waiting interruptible, and charge only the command for its time.
+>>>>>>> as-it-was
         let mut run = pin!(async {
+<<<<<<< the-base
             let one = ONE.lock().await;
             let (began, since) = (Instant::now(), nova_store::now());
             let beside = async {
@@ -1135,6 +1165,15 @@ impl Worker {
                 never = beside => match never {},
             };
             (came, began.elapsed().as_millis() as Ms)
+||||||| a4e109f157
+            let _one = ONE.lock().await;
+            let began = Instant::now();
+            (timeout(CHECK, by_shell(&command, Path::new(&folder))).await, began.elapsed().as_millis() as Ms)
+=======
+            let _one = CHECKS.lock().await;
+            let began = Instant::now();
+            (measure(&command, Path::new(&folder)).await, began.elapsed().as_millis() as Ms)
+>>>>>>> as-it-was
         });
         let (came, took) = loop {
             tokio::select! {
@@ -1151,10 +1190,19 @@ impl Worker {
                 },
             }
         };
+<<<<<<< the-base
         let (said, code) = match came {
             Ok(came) => came.unwrap_or_else(|e| (e.to_string(), None)),
             Err(_) => ("It ran for 24 hours, so Nova ended it.".into(), None),
         };
+||||||| a4e109f157
+        let (said, code) = match came {
+            Ok(came) => came.unwrap_or_else(|e| (e.to_string(), None)),
+            Err(_) => ("It took longer than half an hour, so Nova ended it.".into(), None),
+        };
+=======
+        let (said, code) = came;
+>>>>>>> as-it-was
         let host = self.host.clone();
         spawn_blocking(move || host.goal_came(thing, said, code, took)).await.map_err(io::Error::other)?
     }
@@ -1478,15 +1526,29 @@ impl Worker {
     }
 
     /// Whether another session started this one to help it.
-    fn helps(&self) -> bool {
-        self.host.write(Keep::Soon, |w| w.thing(self.thing)).ok().flatten().is_some_and(|it| it.from.is_some())
+    fn helper(&self) -> Option<Thing> {
+        self.host.write(Keep::Soon, |w| w.thing(self.thing)).ok().flatten().filter(|it| it.from.is_some())
     }
 
     /// A helper that is to start, or that an agent wants more of, needs a place when it has no program. The person never
     /// waits for one that they talk with.
-    fn may_begin(&self, item: &Item, said: &Said) -> bool {
-        let Some(pick) = said.pick.as_ref().filter(|_| self.helps()) else { return true };
+    fn may_begin(&mut self, item: &Item, said: &Said) -> bool {
+        let Some(pick) = said.pick.as_ref() else { return true };
+        let Some(helper) = self.helper() else { return true };
         let pick = &self.resolved(pick);
+        // Offer the place to older helpers before reusing a live program for another swarm turn.
+        if self.live.is_some()
+            && helper.lane.is_some()
+            && said.text == crate::board::UPDATE
+            && matches!(said.by, Who::Agent(root) if helper.from == Some(root))
+        {
+            self.host.swarm.leaves(self.thing);
+            if self.host.takes_place(self.thing, item.id, pick) {
+                return true;
+            }
+            self.let_go();
+            return false;
+        }
         let knows = |w: &mut Write| w.talk(self.thing, &pick.agent);
         let new = || self.host.write(Keep::Soon, knows).is_ok_and(|(resume, _)| resume.is_none());
         if self.live.is_none() && (matches!(said.by, Who::Agent(_)) || new()) {
@@ -1538,6 +1600,7 @@ impl Worker {
         let tidies = self.would_tidy();
         let mut closed = false;
         let (mut wanted, mut ready, thing) = (host.wanted.subscribe(), host.ready.subscribe(), self.thing);
+<<<<<<< the-base
         let helps = self.helps();
         let mut wakes = Instant::now() + host.limits.wakes;
         // Nobody knows whether something that ran behind its turn has ended just now.
@@ -1549,6 +1612,13 @@ impl Worker {
         // Somebody may still write to one that was started early.
         let mut tight =
             Instant::now() + if early { host.limits.tight.max(host.limits.soon) } else { host.limits.tight };
+||||||| a4e109f157
+        let helps = self.helps();
+        let enough = |all: &Vec<ThingId>| all.iter().rev().skip(READY).any(|it| *it == thing);
+=======
+        let helps = self.helper().is_some();
+        let enough = |all: &Vec<ThingId>| all.iter().rev().skip(READY).any(|it| *it == thing);
+>>>>>>> as-it-was
         loop {
             // The one that worked here last is gone, and something runs on in one from before.
             if self.live.is_none() {
@@ -2314,15 +2384,32 @@ impl Worker {
         let turn = Turn { run: RunId::new(), agent: agent.clone(), at: now() };
         let shortens = matches!(what, What::Shorten).then_some(turn.run);
         let own = matches!(what, What::Own);
+<<<<<<< the-base
         let message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
         let folder = self.live.as_ref().map(|it| it.folder.display().to_string()).unwrap_or_default();
         let rights = self.live.as_ref().map(|it| it.rights);
+||||||| a4e109f157
+        let message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
+=======
+        let mut message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
+>>>>>>> as-it-was
         let claimed = host.write(Keep::Disk, |w| {
             if shortens.is_some() {
                 return Ok(true);
             }
-            if let Some((attempt, _, pick)) = &message {
-                let Some(item) = attempt.waiting(w, pick)? else { return Ok(false) };
+            if let Some((attempt, said, pick)) = &mut message {
+                let Some(mut item) = attempt.waiting(w, pick)? else { return Ok(false) };
+                if said.text == crate::board::UPDATE
+                    && let Who::Agent(root) = said.by
+                    && w.thing(self.thing)?.is_some_and(|it| it.lane.is_some() && it.from == Some(root))
+                {
+                    let Some(text) = crate::board::update(w, root, self.thing, &turn.agent)? else {
+                        not_sent(w, item, pick, &Why::Stopped)?;
+                        return Ok(false);
+                    };
+                    said.text = text;
+                    item.body = Body::Said(said.clone());
+                }
                 tools::helper_order(w, &item)?;
                 if !claim(w, item, turn.run, false)? {
                     return Ok(false);

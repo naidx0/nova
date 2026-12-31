@@ -229,6 +229,10 @@ pub enum Act {
         thing: ThingId,
         take: bool,
     },
+    Swarm {
+        thing: ThingId,
+        goal: Box<crate::swarm::SwarmGoal>,
+    },
     /// Begin, as the person changed what stood in that question.
     Goal {
         ask: AskId,

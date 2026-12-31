@@ -6,7 +6,12 @@
 mod accounts;
 mod acts;
 mod app;
+<<<<<<< the-base
 mod awake;
+||||||| a4e109f157
+=======
+mod board;
+>>>>>>> as-it-was
 mod brain;
 mod browser;
 mod can;
@@ -399,6 +404,7 @@ struct Core {
     prints: prints::Prints,
     entered: u64,
     workers: HashMap<ThingId, mpsc::UnboundedSender<Order>>,
+    boards: HashMap<ThingId, Arc<Notify>>,
     receipts: HashSet<(ItemId, nova_model::RunId)>,
     /// These work on another computer: no program of this one is theirs.
     far: HashSet<ThingId>,
@@ -574,6 +580,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             prints: prints::Prints::default(),
             entered: 0,
             workers: HashMap::new(),
+            boards: HashMap::new(),
             receipts: HashSet::new(),
             far,
             late: vec![],
@@ -1471,11 +1478,17 @@ impl Host {
         {
             return rooms::refused();
         }
+        let mut group = Vec::new();
         match core.store.act(it, |w| match guest {
             Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here),
             None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
+            None if let Act::Swarm { thing, goal } = &it.act => board::begin(self, w, *thing, *goal.clone()),
             None => {
                 if let Act::Say { thing, text, .. } = &it.act {
+                    if let Some(board) = w.thing(*thing)?.and_then(|it| it.swarm).filter(|b| b.active()) {
+                        group = board::tell(w, &it.act, &board, self.nova, there, agent_is_here)?;
+                        return Ok(None);
+                    }
                     goals::wished(self, w, *thing, text)?;
                 }
                 match it.act {
@@ -1493,6 +1506,14 @@ impl Host {
         }) {
             Ok((outcome, done)) => {
                 if let Some((order, news)) = done {
+                    for (member, order) in group {
+                        self.order(&mut core, member, order);
+                    }
+                    if let Act::Swarm { thing, .. } = it.act
+                        && outcome == Outcome::Ok
+                    {
+                        self.watch_board(thing);
+                    }
                     if let Act::Program { agent, .. } = &it.act {
                         self.program_chosen(&mut core, agent);
                         core.programs += 1;
@@ -1965,12 +1986,16 @@ impl Host {
 
     fn pick_up(self: &Arc<Self>) -> nova_store::Result<()> {
         let mut core = self.core();
-        let ((busy, orders), news) = core.store.write(Keep::Disk, |w| {
+        let ((busy, orders, boards), news) = core.store.write(Keep::Disk, |w| {
             let mut busy = w.busy()?;
             let far = tools::afar::all(w)?;
             busy.retain(|it| !far.contains(it));
             // Between two turns a goal has no open item or turn to wake its worker.
+            let mut boards = vec![];
             for it in w.copied()? {
+                if it.swarm.as_ref().is_some_and(|b| b.active()) {
+                    boards.push(it.id);
+                }
                 if it.goal.is_some_and(|goal| goal.is == nova_model::Stage::Works) && !busy.contains(&it.id) {
                     busy.push(it.id);
                 }
@@ -1983,11 +2008,20 @@ impl Host {
             turn::pick_up(w)?;
             tools::pick_up(w)?;
             self.swarm.lines_up(w, &busy)?;
+<<<<<<< the-base
             let mut orders = plans::pick_up(w, self)?;
             crate::commands::restart(w, &mut orders)?;
             Ok((busy, orders))
+||||||| a4e109f157
+            Ok((busy, plans::pick_up(w, self)?))
+=======
+            Ok((busy, plans::pick_up(w, self)?, boards))
+>>>>>>> as-it-was
         })?;
         self.after(&mut core, news);
+        for root in boards {
+            self.watch_board(root);
+        }
         for (thing, order) in busy.into_iter().map(|thing| (thing, Order::Look)).chain(orders) {
             self.order(&mut core, thing, order);
         }

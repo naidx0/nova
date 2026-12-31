@@ -276,7 +276,9 @@ pub fn perform(
             }
         }
         Act::Delete { id } => {
-            thing_of(w, *id)?;
+            if thing_of(w, *id)?.swarm.as_ref().is_some_and(|b| b.active()) {
+                return refuse(NoCode::Invalid, "Stop this swarm before deleting it.");
+            }
             decisions::helped(w, *id)?;
             rooms::deleted(w, *id)?;
             plans::deleted(w, *id)?;
@@ -427,6 +429,9 @@ pub fn perform(
         }
         Act::Stop { thing } => {
             let mut row = thing_of(w, *thing)?;
+            if row.swarm.as_ref().is_some_and(|b| b.active()) {
+                return crate::board::stop(w, row);
+            }
             if !row.busy() {
                 if row.waits() && matches!(by, Who::Person(_)) {
                     return refuse(NoCode::Forbidden, crate::rooms::NOT_THEIRS);
@@ -659,6 +664,7 @@ pub fn perform(
                 }
             }
         }
+<<<<<<< the-base
         // See `Host::act`, `Host::do_door` and `Host::do_changes`.
         Act::Unknown(_)
         | Act::Door(_)
@@ -666,6 +672,15 @@ pub fn perform(
         | Act::AddSkill { .. }
         | Act::RemoveSkill { .. }
         | Act::BringSkill { .. } => return refuse(NoCode::Invalid, OLD),
+||||||| a4e109f157
+        // See `Host::act`, and `Host::do_changes`.
+        Act::Unknown(_) | Act::Changes(_) | Act::AddSkill { .. } => return refuse(NoCode::Invalid, OLD),
+=======
+        // See `Host::act`, and `Host::do_changes`.
+        Act::Swarm { .. } | Act::Unknown(_) | Act::Changes(_) | Act::AddSkill { .. } => {
+            return refuse(NoCode::Invalid, OLD);
+        }
+>>>>>>> as-it-was
     }
     Ok(None)
 }
@@ -673,6 +688,9 @@ pub fn perform(
 /// Where the words go, when they can be said there.
 pub fn fits(w: &Write, thing: ThingId, item: ItemId, text: &str, files: &[String]) -> Result<Thing> {
     let to = thing_of(w, thing)?;
+    if to.swarm.as_ref().is_some_and(|b| b.active()) {
+        return refuse(NoCode::Invalid, "Tell the members of the swarm directly.");
+    }
     if to.inside {
         let words = "This helper works within another agent's program. Write to the one that asked it.";
         return refuse(NoCode::Invalid, words);

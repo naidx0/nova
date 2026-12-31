@@ -219,6 +219,8 @@ under Accessibility and under Screen Recording.";
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Call {
     pub tool: Tool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<Box<crate::swarm::Entry>>,
     /// A path below the workspace folder, a command, an address or what was searched for.
     pub target: String,
     /// What a command is for, in the words of its agent. Empty: it did not say.

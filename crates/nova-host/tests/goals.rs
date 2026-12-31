@@ -42,6 +42,10 @@ fn speed(turns: &[&str]) -> String {
 impl Shed {
     /// A project in which the person has something that is in no commit, and an agent that will do this.
     async fn open(script: &str) -> Self {
+        Self::with_room(script, None).await
+    }
+
+    async fn with_room(script: &str, room_for: Option<usize>) -> Self {
         let room = tempfile::tempdir().unwrap();
         fs::create_dir(room.path().join("nova")).unwrap();
         Self::by(room, script, Engine::start).await
@@ -49,7 +53,21 @@ impl Shed {
 
     async fn by(room: tempfile::TempDir, script: &str, starts: fn(&std::path::Path) -> Engine) -> Self {
         let (home, at) = (room.path().join("nova"), room.path().join("shed"));
+<<<<<<< the-base
         let host = starts(&home);
+||||||| a4e109f157
+        fs::create_dir(&home).unwrap();
+        let host = Engine::start(&home);
+=======
+        fs::create_dir(&home).unwrap();
+        let host = if let Some(count) = room_for {
+            let mut cmd = Command::new(program(&home).get_program());
+            cmd.env("NOVA_ROOM", count.to_string()).env("SHELL", "/bin/sh");
+            Engine::launch(cmd, &home, &["--pretend"])
+        } else {
+            Engine::start(&home)
+        };
+>>>>>>> as-it-was
         let w = Window::open(&home);
         let mut shed = Self { host, w, it: ThingId::new(), room };
         fs::create_dir(&at).unwrap();
@@ -697,6 +715,7 @@ async fn no_rule_begins_a_goal() {
     let now = shed.asked().await;
     assert_eq!((now.id, now.would, shed.checks().len()), (ask.id, None, 0), "it waits for the person");
 }
+<<<<<<< the-base
 
 /// Between two turns Nova runs the command, and the next turn needs the account again.
 #[tokio::test]
@@ -709,3 +728,408 @@ async fn a_goal_between_two_turns_keeps_the_only_account() {
     let out = Act::Account(DoAccount::SignsOut { agent: "pretend".into() });
     assert_eq!(shed.w.no(out).await, NoCode::Late);
 }
+||||||| a4e109f157
+=======
+
+fn swarm_order(thing: ThingId, seats: usize, attempts: u32) -> Act {
+    serde_json::from_value(serde_json::json!({"swarm":{"thing":thing,"goal":{
+        "words":"Make startup faster", "picks":vec![pick("fine");seats],
+        "command":prints("speed.txt"), "files":["limits.txt"], "lower":true,
+        "attempts":attempts, "until":nova_store::now()+60_000, "share":5
+    }}}))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn swarm_board_keeps_the_best_in_its_own_copy() {
+    let mut s = Shed::open(
+        r#"tool board {"part":"loading","how":"defer"}
+tool board {"claim":"later"}
+edit speed.txt 221
+tool board {"attempt":true}
+tool board {"finding":"221 ms"}
+edit speed.txt 300
+tool board {"attempt":true}
+edit speed.txt 99"#,
+    )
+    .await;
+    let (it, before) = (s.it, s.all_mine());
+    s.w.ok(swarm_order(it, 1, 4)).await;
+    s.w.until("a winning copy", |w| !w.busy(it) && w.thing(it).copy.as_ref().is_some_and(|c| c.waits())).await;
+    assert_eq!(s.all_mine(), before);
+    assert_eq!(read(s.copy("speed.txt")), "221");
+    let row = serde_json::to_value(s.w.thing(it)).unwrap();
+    assert_eq!(row["swarm"]["best"]["score"], 221.0);
+    assert_eq!(row["swarm"]["tried"], 2);
+    s.kill().await;
+    s.w.ok(Act::Copy { thing: it, take: true }).await;
+    s.w.until("taken", |w| w.thing(it).copy.as_ref().is_some_and(|c| c.is == Copying::Taken)).await;
+    assert_eq!(read(s.mine("speed.txt")), "221");
+}
+
+#[tokio::test]
+async fn swarm_board_refuses_a_forged_score_and_voids_a_changed_check() {
+    let mut s = Shed::open(
+        r#"tool board {"attempt":true,"score":-99}
+edit limits.txt wrong
+edit speed.txt 1
+tool board {"attempt":true}"#,
+    )
+    .await;
+    let it = s.it;
+    s.w.ok(swarm_order(it, 1, 4)).await;
+    s.w.until("the member ended", |w| !w.busy(it)).await;
+    let row = serde_json::to_value(s.w.thing(it)).unwrap();
+    assert_eq!(row["swarm"]["tried"], 1);
+    assert_eq!(row["swarm"]["best"]["score"], 480.0);
+    assert!(s.checks().iter().any(|c| c.state == CallState::Failed && c.result.contains("check")));
+}
+
+#[tokio::test]
+async fn swarm_board_stop_cuts_a_check_and_every_member() {
+    let mut s = Shed::open("edit slow yes\ntool board {\"attempt\":true}\nhold").await;
+    let it = s.it;
+    let mut order = serde_json::to_value(swarm_order(it, 2, 5)).unwrap();
+    let slow = if cfg!(windows) {
+        "if exist slow (echo running > ran & powershell.exe -NoProfile -NonInteractive -Command Start-Sleep -Seconds 60) else (type speed.txt)"
+    } else {
+        "if test -f slow; then echo running > ran; sleep 60; else cat speed.txt; fi"
+    };
+    order["swarm"]["goal"]["command"] = slow.into();
+    s.w.ok(serde_json::from_value(order).unwrap()).await;
+    let seats = |w: &Window| w.things.values().filter(|t| t.from == Some(it)).map(|t| t.id).collect::<Vec<_>>();
+    let ran = |w: &Window| {
+        seats(w)
+            .iter()
+            .filter(|id| w.thing(**id).copy.as_ref().is_some_and(|c| PathBuf::from(&c.folder).join("ran").exists()))
+            .count()
+    };
+    s.w.until("one running check", |w| ran(w) == 1).await;
+    s.w.wait(200).await;
+    assert_eq!(ran(&s.w), 1);
+    s.w.ok(Act::Stop { thing: it }).await;
+    s.w.until("all stopped", |w| !w.busy(it) && seats(w).iter().all(|seat| !w.busy(*seat))).await;
+    assert_eq!(seats(&s.w).len(), 2);
+    assert_eq!(ran(&s.w), 1);
+}
+
+#[tokio::test]
+async fn swarm_board_no_tool_for_a_bystander_or_unbounded_orders() {
+    let mut s = Shed::open("").await;
+    let it = s.it;
+    for (seats, attempts) in [(0, 1), (101, 1), (1, 0), (1, 501)] {
+        assert_eq!(s.w.no(swarm_order(it, seats, attempts)).await, NoCode::Invalid);
+    }
+    s.w.say(it, "tool board {}").await;
+    s.w.ended(it, 1).await;
+    assert!(s.w.words(it)[0].contains("swarm"), "{:?}", s.w.words(it));
+}
+
+#[tokio::test]
+async fn swarm_board_takes_a_neighbours_tree_and_stops_at_the_budget() {
+    let mut s = Shed::open(
+        r#"edit work.md shared
+edit speed.txt 301
+tool board {"attempt":true}
+edit work.md discarded
+hold
+---
+hold
+tool board {}
+tool board {"take":1}
+edit speed.txt 202
+tool board {"attempt":true}
+tool board {"attempt":true}
+hold"#,
+    )
+    .await;
+    let (it, before) = (s.it, s.all_mine());
+    let mut order = swarm_order(it, 2, 2);
+    let Act::Swarm { goal, .. } = &mut order else { panic!() };
+    goal.final_command = Some("echo 42".into());
+    s.w.ok(order).await;
+    s.w.until("the first score", |w| {
+        w.thing(it).swarm.as_ref().and_then(|b| b.best.as_ref()).is_some_and(|a| a.number == 1)
+    })
+    .await;
+    let seats = s.w.thing(it).swarm.as_ref().unwrap().members.clone();
+    s.w.ok(Act::Stop { thing: seats[0] }).await;
+    s.w.until("the first member stops", |w| !w.busy(seats[0])).await;
+    fs::write(s.room.path().join("nova/go"), "").unwrap();
+    s.w.until("the second score ends the group", |w| !w.busy(it) && seats.iter().all(|id| !w.busy(*id))).await;
+    let board = s.w.thing(it).swarm.as_ref().unwrap();
+    let best = board.best.as_ref().unwrap();
+    assert_eq!(
+        (board.tried, best.who, best.base, best.score, board.final_score),
+        (2, seats[1], 1, Some(202.), Some(42.))
+    );
+    assert_eq!((read(s.copy("work.md")), read(s.copy("speed.txt"))), ("shared".into(), "202".into()));
+    assert_eq!(s.all_mine(), before);
+}
+
+#[tokio::test]
+async fn swarm_board_deadline_ends_a_member_even_without_a_call() {
+    let mut s = Shed::open("hold").await;
+    let it = s.it;
+    let mut order = swarm_order(it, 1, 4);
+    let Act::Swarm { goal, .. } = &mut order else { panic!() };
+    // A busy Windows host can take several seconds just to make the first copy.
+    let until = nova_store::now() + 15_000;
+    goal.until = until;
+    s.w.ok(order).await;
+    s.w.until("time is up", |w| !w.busy(it)).await;
+    assert!(nova_store::now() >= until);
+    let board = s.w.thing(it).swarm.as_ref().unwrap();
+    assert_eq!((board.tried, board.members.len()), (0, 1));
+    let seat = board.members[0];
+    s.w.until("time stops the worker", |w| !w.busy(seat)).await;
+}
+
+#[tokio::test]
+async fn swarm_board_plan_share_stops_without_an_attempt() {
+    let mut s = Shed::open("used 10080 17 60\nhold").await;
+    let it = s.it;
+    let other = s.w.thread().await;
+    s.w.say(other, "used 10080 10 60").await;
+    s.w.ended(other, 1).await;
+    s.w.ok(swarm_order(it, 1, 3)).await;
+    s.w.until("the plan share is gone", |w| !w.busy(it)).await;
+    let board = s.w.thing(it).swarm.as_ref().unwrap();
+    assert_eq!((board.tried, board.members.len()), (0, 1));
+    let seat = board.members[0];
+    s.w.until("plan stops the worker", |w| !w.busy(seat)).await;
+}
+
+#[tokio::test]
+async fn swarm_board_a_kill_spends_the_attempt_but_never_gives_a_score() {
+    let mut s = Shed::open(
+        r#"edit speed.txt 240
+tool board {"attempt":true}
+edit slow yes
+tool board {"attempt":true}"#,
+    )
+    .await;
+    let it = s.it;
+    let mut order = swarm_order(it, 1, 2);
+    let Act::Swarm { goal, .. } = &mut order else { panic!() };
+    goal.command = if cfg!(windows) {
+        "if exist slow (powershell.exe -NoProfile -NonInteractive -Command Start-Sleep -Seconds 60) else (type speed.txt)"
+    } else {
+        "if test -f slow; then sleep 60; else cat speed.txt; fi"
+    }
+    .into();
+    s.w.ok(order).await;
+    s.w.until("second attempt reserved", |w| {
+        w.thing(it).swarm.as_ref().is_some_and(|b| b.tried == 2 && b.pending.is_some())
+    })
+    .await;
+    s.kill().await;
+    s.w.until("the best survives", |w| !w.busy(it)).await;
+    let board = s.w.thing(it).swarm.as_ref().unwrap();
+    assert_eq!(board.tried, 2);
+    assert!(board.pending.is_none());
+    assert_eq!(board.best.as_ref().unwrap().score, Some(240.));
+    assert_eq!(read(s.copy("speed.txt")), "240");
+    assert!(!s.copy("slow").exists());
+}
+
+#[tokio::test]
+async fn swarm_board_tells_the_live_members_and_leaves_a_dead_one_alone() {
+    let mut s = Shed::open("tool board {\"claim\":\"one\"}\ndie\n---\nhold\n---\nhold").await;
+    let it = s.it;
+    s.w.ok(swarm_order(it, 3, 3)).await;
+    s.w.until("one died", |w| {
+        w.thing(it).swarm.as_ref().is_some_and(|b| {
+            b.members.len() == 3 && b.members.iter().all(|id| w.things.contains_key(id)) && !w.busy(b.members[0])
+        })
+    })
+    .await;
+    let members = s.w.thing(it).swarm.as_ref().unwrap().members.clone();
+    for id in &members {
+        s.w.look_at(*id).await;
+    }
+    s.w.say(it, "say Work on the loader").await;
+    let told = |w: &Window, id| {
+        w.all(id).any(|i| matches!(&i.body,Body::Said(s) if s.by==Who::Me&&s.text=="say Work on the loader"))
+    };
+    s.w.until("both have it", |w| members[1..].iter().all(|id| told(w, *id))).await;
+    assert!(!told(&s.w, members[0]));
+    s.w.ok(Act::Stop { thing: it }).await;
+    s.w.until("both end", |w| !w.busy(it) && members.iter().all(|id| !w.busy(*id))).await;
+}
+
+#[tokio::test]
+async fn swarm_board_ignored_files_in_a_protected_directory_also_void_an_attempt() {
+    let mut s = Shed::open("edit checks/ignored.txt hidden\nedit speed.txt 1\ntool board {\"attempt\":true}").await;
+    fs::create_dir(s.mine("checks")).unwrap();
+    fs::write(s.mine("checks/check.txt"), "fixed").unwrap();
+    fs::write(s.mine(".gitignore"), "ignored.txt\n").unwrap();
+    let it = s.it;
+    let mut order = swarm_order(it, 1, 2);
+    let Act::Swarm { goal, .. } = &mut order else { panic!() };
+    goal.files = vec!["checks".into()];
+    s.w.ok(order).await;
+    s.w.until("the attempt ended", |w| !w.busy(it)).await;
+    let board = s.w.thing(it).swarm.as_ref().unwrap();
+    assert_eq!(board.tried, 1);
+    assert_eq!(board.best.as_ref().unwrap().number, 0);
+    assert!(s.checks().iter().any(|c| c.state == CallState::Failed && c.result.contains("check")));
+}
+
+#[tokio::test]
+async fn swarm_board_other_tools_cannot_read_the_whole_board_or_stop_everybody() {
+    let mut s = Shed::open("").await;
+    let it = s.it;
+    s.plays(&format!(
+        "tool read {{\"what\":\"{it}\"}}\ntool say {{\"to\":\"{it}\",\"when\":\"instead\",\"words\":\"\"}}\nedit speed.txt 215\ntool board {{\"attempt\":true}}"
+    ));
+    s.w.ok(swarm_order(it, 1, 3)).await;
+    s.w.until("one member worked", |w| !w.busy(it)).await;
+    let board = s.w.thing(it).swarm.as_ref().unwrap();
+    let seat = board.members[0];
+    assert_eq!(board.best.as_ref().unwrap().score, Some(215.));
+    s.w.look_at(seat).await;
+    s.w.until("the agent heard both refusals", |w| !w.words(seat).is_empty()).await;
+    let said = s.w.words(seat).join(" ");
+    assert_eq!(said.matches("Use the board").count(), 2, "{said}");
+}
+
+impl Shed {
+    fn updates(&self) -> Vec<String> {
+        told(&self.room.path().join("nova")).into_iter().filter(|l| l.starts_with("say Swarm update")).collect()
+    }
+
+    fn next_turns(&self, script: &str) {
+        fs::write(self.room.path().join("nova/rounds"), script).unwrap();
+    }
+
+    async fn between_turns(next: &str, attempts: u32) -> (Self, ThingId, ThingId) {
+        let mut s = Self::with_room("tool board {\"finding\":\"cold 280\"}\nhold", Some(2)).await;
+        let it = s.it;
+        let other = s.w.thread().await;
+        s.w.say(other, r#"tool start {"name":"Occupy one place","words":"wait"}"#).await;
+        s.w.until("another helper took one place", |w| {
+            w.things.values().any(|t| t.from == Some(other) && t.at_it.is_some())
+        })
+        .await;
+        s.w.ok(swarm_order(it, 2, attempts)).await;
+        s.w.until("one is trying and one is waiting", |w| {
+            w.things.values().any(|t| t.from == Some(it) && t.waits)
+                && w.things.values().any(|t| t.from == Some(it) && t.lane.as_ref().is_some_and(|l| l.finding.is_some()))
+        })
+        .await;
+        let first = s.w.things.values().find(|t| t.from == Some(it) && !t.waits).unwrap().id;
+        let second = s.w.things.values().find(|t| t.from == Some(it) && t.waits).unwrap().id;
+        s.w.look_at(first).await;
+        s.plays(next);
+        fs::write(s.room.path().join("nova/go"), "").unwrap();
+        s.w.until("the first yielded its place", |w| w.thing(first).waits || !w.busy(first)).await;
+        assert!(s.w.thing(first).waits, "the first member has no next turn in line");
+        assert!(
+            s.w.all(first).any(|i| matches!(&i.body,Body::Said(m) if m.sent==Sent::Waiting && m.by==Who::Agent(it)))
+        );
+        (s, first, second)
+    }
+}
+
+#[tokio::test]
+async fn swarm_round_a_score_gets_another_turn_in_the_same_copy() {
+    let mut s = Shed::open("edit speed.txt 320\ntool board {\"attempt\":true}").await;
+    s.next_turns("edit speed.txt 180 ;; tool board {\"attempt\":true}");
+    let it = s.it;
+    s.w.ok(swarm_order(it, 1, 2)).await;
+    s.w.until("two scored turns", |w| !w.busy(it)).await;
+    let board = s.w.thing(it).swarm.as_ref().unwrap();
+    let best = board.best.as_ref().unwrap();
+    assert_eq!((best.who, best.base, best.score), (board.members[0], 1, Some(180.)));
+    let updates = s.updates();
+    assert_eq!(updates.len(), 1);
+    assert!(updates[0].contains("320") && updates[0].contains("1 left"), "{updates:?}");
+    assert_eq!(read(s.copy("speed.txt")), "180");
+}
+
+#[tokio::test]
+async fn swarm_round_two_empty_turns_stop_and_a_finding_resets_the_count() {
+    let mut s = Shed::open("say Looking").await;
+    s.next_turns(
+        "tool board {\"finding\":\"slower by 20\"}\nsay Still looking\nsay Nothing else\ntool board {\"attempt\":true}",
+    );
+    let it = s.it;
+    s.w.ok(swarm_order(it, 1, 5)).await;
+    s.w.until("the member stops", |w| !w.busy(it)).await;
+    assert_eq!(s.updates().len(), 3);
+    assert_eq!(s.w.thing(it).swarm.as_ref().unwrap().tried, 0);
+}
+
+#[tokio::test]
+async fn swarm_round_stop_between_turns_withdraws_the_next_one() {
+    let (mut s, first, second) = Shed::between_turns("wait", 4).await;
+    s.w.ok(Act::Stop { thing: first }).await;
+    s.w.until("only the second works", |w| !w.busy(first) && w.busy(second)).await;
+    s.w.ok(Act::Stop { thing: second }).await;
+    let it = s.it;
+    s.w.until("nobody follows the stopped member", |w| !w.busy(it)).await;
+    assert!(s.updates().is_empty());
+}
+
+#[tokio::test]
+async fn swarm_round_kill_preserves_one_waiting_turn_and_the_broadcast() {
+    let (mut s, first, second) = Shed::between_turns("wait", 5).await;
+    let it = s.it;
+    s.w.until("second is at work", |w| w.thing(second).at_it.is_some()).await;
+    s.w.say(it, "say Work on disk").await;
+    s.next_turns("say Resumed");
+    s.kill().await;
+    s.w.until("broadcast reached the member", |w| w.words(first).contains(&"Work on disk")).await;
+    s.w.until("the member finished", |w| !w.busy(it)).await;
+    assert_eq!(s.updates().len(), 1);
+    assert_eq!(
+        s.w.words(first).iter().filter(|l| **l == "Resumed").count(),
+        1,
+        "{:?} {:?}",
+        s.w.words(first),
+        told(&s.room.path().join("nova"))
+    );
+}
+
+#[tokio::test]
+async fn swarm_round_another_members_last_attempt_cancels_the_waiter() {
+    let (mut s, first, second) = Shed::between_turns("edit speed.txt 230\ntool board {\"attempt\":true}", 1).await;
+    let it = s.it;
+    s.w.until("one attempt ends both", |w| !w.busy(first) && !w.busy(second) && !w.busy(it)).await;
+    assert_eq!(s.w.thing(it).swarm.as_ref().unwrap().best.as_ref().unwrap().who, second);
+    assert!(s.updates().is_empty());
+}
+
+#[tokio::test]
+async fn swarm_round_only_news_from_neighbours_and_no_return_after_failure() {
+    let mut s = Shed::open("tool board {\"finding\":\"cache saves 15\"}\nfail Bad read\n---\nhold").await;
+    s.next_turns("tool board {\"finding\":\"slower by 23\"}\nsay Still looking\nsay Nothing");
+    let it = s.it;
+    s.w.ok(swarm_order(it, 2, 4)).await;
+    s.w.until("one finding and a failure", |w| {
+        w.things
+            .values()
+            .any(|t| t.from == Some(it) && !t.busy() && t.lane.as_ref().is_some_and(|l| l.finding.is_some()))
+    })
+    .await;
+    fs::write(s.room.path().join("nova/go"), "").unwrap();
+    s.w.until("the other member finishes", |w| !w.busy(it)).await;
+    let updates = s.updates();
+    assert_eq!(updates.len(), 3, "{updates:?}");
+    assert!(updates[0].contains("cache saves 15"), "{updates:?}");
+    assert!(updates[1..].iter().all(|l| !l.contains("cache saves 15") && !l.contains("slower by 23")));
+}
+
+#[tokio::test]
+async fn swarm_round_a_plan_limit_ends_even_a_productive_member() {
+    let mut s = Shed::open("tool board {\"finding\":\"warm 97\"}\nlimit 60").await;
+    let it = s.it;
+    s.w.ok(swarm_order(it, 1, 4)).await;
+    s.w.until("member reached its limit", |w| w.things.values().any(|t| t.from == Some(it) && t.limit.is_some())).await;
+    let seat = s.w.thing(it).swarm.as_ref().unwrap().members[0];
+    assert!(!s.w.busy(seat));
+    s.w.until("the group is done", |w| !w.busy(it)).await;
+    assert!(s.updates().is_empty());
+}
+>>>>>>> as-it-was

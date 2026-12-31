@@ -63,6 +63,20 @@ impl Behind {
     }
 
     fn uses(&mut self, plan: Option<&Span>) {
+        let mut meter = Meter { used: self.used, seen: self.seen };
+        meter.uses(plan);
+        (self.used, self.seen) = (meter.used, meter.seen);
+    }
+}
+
+#[derive(Default, PartialEq, Copy, Clone, Serialize, Deserialize)]
+pub(super) struct Meter {
+    pub used: u32,
+    seen: Option<u32>,
+}
+
+impl Meter {
+    pub fn uses(&mut self, plan: Option<&Span>) {
         let Some(now) = plan.map(|it| u32::from(it.percent)) else { return };
         let before = self.seen.replace(now).unwrap_or(now);
         // Less than before: that stretch of the plan began anew.
@@ -111,7 +125,7 @@ pub fn begins(w: &mut Write, ask: AskId, command: &str, turns: u32, share: u32) 
     w.put_thing(it)
 }
 
-fn one_line(command: &str) -> Result<String> {
+pub(super) fn one_line(command: &str) -> Result<String> {
     let it = command.trim();
     if it.is_empty() || it.len() > LONG || it.contains(['\n', '\r']) {
         return refuse(NoCode::Invalid, "It needs one command in one line. Put more than that in a file and run it.");
@@ -231,6 +245,15 @@ fn some(files: &[String]) -> String {
     }
 }
 
+pub(super) fn number(out: &str, code: Option<i32>) -> Option<f64> {
+    let n = out.trim_end().lines().next_back()?.trim().parse::<f64>().ok()?;
+    (code == Some(0) && n.is_finite()).then_some(n)
+}
+
+pub(super) fn longest(used: &nova_model::health::Used) -> Option<&Span> {
+    used.spans.iter().filter(|it| it.model.is_empty()).max_by_key(|it| it.minutes)
+}
+
 fn stretch(plan: &Span) -> &'static str {
     if plan.minutes == Some(7 * 24 * 60) { "week" } else { "plan" }
 }
@@ -242,7 +265,7 @@ impl Host {
         let pick = self.write(Keep::Soon, |w| accounts::resolve(w, it.id, pick)).ok()?;
         let core = self.core();
         let used = core.plans.iter().find(|it| it.agent == pick.agent)?;
-        used.spans.iter().filter(|it| it.model.is_empty()).max_by_key(|it| it.minutes).cloned()
+        longest(used).cloned()
     }
 
     /// An agent says which command decides the goal. The person sees it once, to change or to begin.
@@ -370,9 +393,9 @@ impl Host {
         let plan = self.plan_of(&it);
         behind.uses(plan.as_ref());
         let ok = code == Some(0);
-        let number = out.trim_end().lines().next_back().and_then(|line| line.trim().parse::<f64>().ok());
+        let number = number(&out, code);
         let (aim, last) = (goal.aim, goal.numbers.last().copied());
-        let number = number.filter(|n| ok && aim.is_some() && n.is_finite());
+        let number = number.filter(|_| aim.is_some());
         let green = ok && aim.is_none_or(|aim| number.is_some_and(|it| aim.met(it)));
         let turns_over = goal.turn >= goal.turns;
         let over = !green && (turns_over || behind.used >= goal.share);

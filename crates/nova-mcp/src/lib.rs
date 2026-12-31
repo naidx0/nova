@@ -28,6 +28,10 @@ use std::{
 use tokio::{sync::mpsc, time::Instant};
 use uuid::Uuid;
 
+pub const SWARM: &str = "swarm";
+pub const BOARD: &str = "nova:board";
+pub const SWARM_TOOLS: &str = include_str!("board.json");
+
 /// Every tool as a model gets to see it.
 pub const TOOLS: &str = include_str!("tools.json");
 /// Those that only the main agent gets.
@@ -193,6 +197,9 @@ pub fn list(who: &[String]) -> Vec<Value> {
     let is = |word: &str| who.iter().any(|it| it == word);
     let read = |all: &str| serde_json::from_str::<Vec<Value>>(all).unwrap_or_default();
     let mut all = read(TOOLS);
+    if is(SWARM) && !is(ROOM) && !is(READS) && !is(ALONE) {
+        all.extend(read(SWARM_TOOLS));
+    }
     all.extend(if is(NOVA) { read(MORE) } else { vec![] });
     let words: Vec<_> = who.iter().map(String::as_str).collect();
     all.retain(|tool| !refused(&words, tool["name"].as_str().unwrap_or_default()));
@@ -260,6 +267,9 @@ fn heard(line: &[u8], direct: &[DirectTool]) -> Heard {
 /// What is needed so seldom that it has no line of its own in the list: the goal, which `/goal` explains, to forget, and
 /// to sort the inbox, which `find` explains. To ask the inbox in SQL is a way to find.
 fn seldom(name: &str, mut given: Value) -> (&str, Value) {
+    if name == "board" {
+        return ("use_tool", json!({"tool": BOARD, "arguments":given}));
+    }
     let blank = |it: &Value| it.as_str().unwrap_or_default().trim().is_empty();
     for its in ["goal", "change"] {
         if name == "use_tool" && given["tool"] == its {
@@ -366,6 +376,24 @@ mod tests {
                 .collect(),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn swarm_board_is_one_tool_only_for_members() {
+        let plain = list(&[]);
+        let mut tools = list(&["swarm".into()]);
+        assert_eq!(tools.last().unwrap()["name"], "board");
+        assert_eq!(json!(tools).to_string().len() - json!(plain).to_string().len(), 401);
+        tools.pop();
+        assert_eq!(tools, plain);
+        for who in [NOVA, ALONE, READS, ROOM] {
+            assert!(list(&[who.into()]).iter().all(|t| t["name"] != "board"));
+        }
+        let call = json!({"id":1,"method":"tools/call","params":{"name":"board","arguments":{"take":3}}});
+        let Heard::Call(_, Want::UseTool { tool, arguments }) = heard(call.to_string().as_bytes()) else {
+            panic!("no board call")
+        };
+        assert_eq!((tool.as_str(), json!(arguments)), ("nova:board", json!({"take":3})));
     }
 
     #[test]

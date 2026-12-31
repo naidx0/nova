@@ -251,6 +251,20 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Job => return send(act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false }), late),
         // It works in the project itself, so there is nothing to take over.
         Copy => return send(act(Act::Copy { thing: work.thread, take: true }), late),
+        Swarm => {
+            let goal = nova_model::swarm::SwarmGoal {
+                words: "Make startup faster".into(),
+                picks: vec![fine()],
+                command: "echo 1".into(),
+                files: vec![],
+                lower: true,
+                attempts: 1,
+                until: i64::MAX,
+                share: 1,
+                final_command: None,
+            };
+            return send(act(Act::Swarm { thing: work.thread, goal: Box::new(goal) }), invalid);
+        }
         // Nobody gave this thread a goal, so there is no question about its check.
         Goal => {
             let goal = Act::Goal { ask: AskId::new(), command: "true".into(), turns: 1, share: 1 };

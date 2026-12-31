@@ -219,6 +219,10 @@ pub struct Thing {
     /// What it works towards by itself, or did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<Goal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swarm: Option<Box<crate::swarm::Swarm>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane: Option<Box<crate::swarm::Lane>>,
     /// On Nova itself: what the person allowed on its computer for always and for every session. An older version loses it,
     /// and then it is asked again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -446,6 +450,8 @@ impl Thing {
             branch: None,
             copy: None,
             goal: None,
+            swarm: None,
+            lane: None,
             lasting: vec![],
             nick: None,
             face: None,

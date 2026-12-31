@@ -505,7 +505,7 @@ pub fn disk(folder: &Path) -> io::Result<[u64; 2]> {
 }
 
 /// What an agent said is used of its plan.
-const USED: &str = "used";
+pub(super) const USED: &str = "used";
 
 const PACE: &str = "pace";
 /// So much time of a model says how fast it is. What came before that weighs half.
@@ -651,6 +651,9 @@ impl Core {
         _ = self.store.write(Keep::Soon, |w| w.keep(USED, key("plan", &it.agent), Some(&it)));
         self.plans.retain(|old| !same(old));
         self.plans.push(it);
+        for board in self.boards.values() {
+            board.notify_one();
+        }
         self.plans.sort_by(|a, b| a.agent.cmp(&b.agent));
         let down = Down::Plans(self.plans.clone());
         self.send(&down, |w| w.watches && w.guest.is_none());

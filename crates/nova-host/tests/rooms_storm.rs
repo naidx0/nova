@@ -105,15 +105,26 @@ fn act_kind(act: &Act) -> usize {
         Act::SendAgainWith { .. } => 60,
         Act::RightsHere { .. } => 61,
         Act::DropLasting(_) => 62,
+<<<<<<< the-base
         Act::Browses { .. } => 63,
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
         Act::Door(_) => 66,
         Act::RemoveSkill { .. } => 67,
         Act::BringSkill { .. } => 68,
+||||||| a4e109f157
+=======
+        Act::Swarm { .. } => 63,
+>>>>>>> as-it-was
     }
 }
+<<<<<<< the-base
 const ACTS: usize = 69;
+||||||| a4e109f157
+const ACTS: usize = 63;
+=======
+const ACTS: usize = 64;
+>>>>>>> as-it-was
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -230,12 +241,30 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         41 => Act::Pin { id: thing, pinned: true },
         44 => Act::Rights(Rights::Reads),
         56 => Act::Clear,
+<<<<<<< the-base
         66 => Act::Door(match luck.to(4) {
             0 => DoDoor::Open(true),
             1 => DoDoor::Let { id: CallerId(id), may: Rights::All },
             2 => DoDoor::May { id: CallerId(id), may: Rights::All },
             _ => DoDoor::End { id: CallerId(id) },
         }),
+||||||| a4e109f157
+=======
+        63 => Act::Swarm {
+            thing,
+            goal: Box::new(nova_model::swarm::SwarmGoal {
+                words: text(),
+                picks: vec![Pick { agent: "pretend".into(), model: None, effort: None }],
+                command: "echo 1".into(),
+                files: vec![],
+                lower: true,
+                attempts: 1,
+                until: i64::MAX,
+                share: 1,
+                final_command: None,
+            }),
+        },
+>>>>>>> as-it-was
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
