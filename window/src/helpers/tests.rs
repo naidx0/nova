@@ -456,8 +456,9 @@ fn a_run_is_one_quiet_line_in_the_talk_where_it_began() {
     // Its own computer tells its talk once more when somebody opens it.
     chooses(&mut s, "Part 1");
     says(&mut s, who[0], bodies);
-    assert_eq!(s.each(".helpers-talk .speaks"), ["Sonnet 5.6 on DESKTOP, on fix/rounding"]);
-    let line = s.one(".helpers-talk .speaks");
+    let all = ["Opus 5.6 on DESKTOP, in shop", "Sonnet 5.6 on DESKTOP, on fix/rounding"];
+    assert_eq!(s.each(".helpers-talk .speaks"), all);
+    let line = s.all(".helpers-talk .speaks")[1];
     let over = title(&s, line);
     assert!(
         ["Claude Code, Sonnet 5.6", "DESKTOP, Windows", "Its own copy"].iter().all(|it| over.contains(it)),
