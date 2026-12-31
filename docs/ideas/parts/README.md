@@ -1,6 +1,6 @@
 # Answers one can use
 
-For #735.
+For #735. What is not built yet, and how I would build it: [LATER.md](LATER.md).
 
 ## The card in the app
 
