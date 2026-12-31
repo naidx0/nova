@@ -141,6 +141,23 @@ fn what_one_saw_stands_until_the_pictures_in_sight_are_there() {
     assert!(at(News::Title("it came".into())).is_some_and(|came| Some(came) < at(News::Drawn)), "{news:?}");
 }
 
+/// A messenger would count a message as read by that.
+#[cfg_attr(windows, test)]
+fn the_site_never_hears_that_somebody_looks_when_nobody_does() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let heard =
+        || w.site.asked().iter().filter_map(|it| it.split("/is-").nth(1).map(str::to_owned)).collect::<Vec<_>>();
+    let page = shown(&w, "/watches");
+    w.until("that it is hidden", || heard().last().is_some_and(|it| it.starts_with("hidden")));
+    let then = heard().len();
+    three(&w);
+    goes(&w, page, "one that watches who looks");
+    w.wait(Duration::from_secs(2));
+    let heard = heard().split_off(then);
+    assert!(heard.iter().all(|it| it.starts_with("hidden-false")), "{heard:?}");
+}
+
 /// Nova's word that it sleeps is one thing. The site hears whether that is so.
 #[cfg(windows)]
 #[test]
@@ -318,6 +335,10 @@ pub const ALL: &[(&str, fn())] = &[
     (
         "what_one_saw_stands_until_the_pictures_in_sight_are_there",
         what_one_saw_stands_until_the_pictures_in_sight_are_there,
+    ),
+    (
+        "the_site_never_hears_that_somebody_looks_when_nobody_does",
+        the_site_never_hears_that_somebody_looks_when_nobody_does,
     ),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
