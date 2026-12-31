@@ -899,10 +899,15 @@ impl Desk {
         self.came_at(id.on).filter(|h| self.away(*h)).map(|h| self.nick(h))
     }
 
+    /// The same for its sign.
+    pub fn absent_of(&self, id: Id) -> Option<crate::Absent> {
+        self.absent(self.came_at(id.on)?)
+    }
+
     /// Not all of its words are here, and that computer is away: this one.
-    pub fn is_rest_of(&self, id: Id) -> Option<String> {
+    pub fn is_rest_of(&self, id: Id) -> Option<crate::Absent> {
         let had = self.came.talk.as_ref().filter(|it| it.0 == id).map_or(0, |it| it.1.len());
-        self.is_of(id).filter(|_| self.came.of(id).is_some_and(|it| it.many as usize > had || had == 0))
+        self.absent_of(id).filter(|_| self.came.of(id).is_some_and(|it| it.many as usize > had || had == 0))
     }
 
     /// The main agent of the computer that has this talk: only that one finds it by its number.
