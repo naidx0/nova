@@ -285,7 +285,7 @@ fn omp_stands_over_the_five_and_none_of_these_is_larger() {
     }
     // Two had nothing under their name, and looked unfinished beside the others.
     assert_eq!(s.each(".minute-plan"), [&PLANS[1..], &["DevinCognition"]].concat());
-    let mut under = nova_desk::known::first_six().map(|it| (it.agent, it.label, nova_desk::known::under(it.agent)));
+    let mut under = nova_desk::known::first_seven().map(|it| (it.agent, it.label, nova_desk::known::under(it.agent)));
     assert!(
         under.all(|(agent, name, pays)| pays != name && pays.is_empty() == (agent == "omp")),
         "each says something else than its name"

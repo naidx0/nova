@@ -853,7 +853,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
     };
     let (is, about, does) = match is {
         Is::Unused => {
-            let own = known::first_six().any(|six| six.agent == it.name);
+            let own = known::first_seven().any(|one| one.agent == it.name);
             let about = if own { "taken out of Nova" } else { "on this computer, not added to Nova" };
             (IDLE, about.into(), Some(("Add", Does::Back(at))))
         }

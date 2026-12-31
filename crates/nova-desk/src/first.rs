@@ -4,7 +4,7 @@
 use nova_model::health::{Is, Span};
 use nova_model::{AgentInfo, DEFAULT, Listed, Ms, Pick, ThingId, of_account};
 
-use crate::known::{Known, Use, first_six, known, signs_in, signs_in_itself, takes_others, under};
+use crate::known::{Known, Use, first_seven, known, signs_in, signs_in_itself, takes_others, under};
 use crate::sorts::Named;
 use crate::usage::model_name;
 use crate::{Desk, Reach, models, words};
@@ -27,6 +27,8 @@ pub struct Could {
     pub plan: &'static str,
     /// It is on this computer, and nobody is signed in.
     pub here: bool,
+    /// All that it needs is to be asked for its models once more.
+    pub retry: bool,
     /// Its next step asks something in the terminal.
     pub talks: bool,
     /// What it is to use, once the person has said it (`takes_others`).
@@ -66,6 +68,7 @@ fn comes(it: &Known) -> Could {
         name: it.label.into(),
         plan: under(it.agent),
         here: false,
+        retry: false,
         talks: signs_in_itself(it.agent),
         uses: None,
         command: it.installs(),
@@ -81,6 +84,7 @@ fn could(it: &AgentInfo) -> Option<Could> {
             name: it.label.clone(),
             plan: under(&it.name),
             here: true,
+            retry: false,
             talks: signs_in_itself(&it.name),
             uses: None,
             command: signs_in(it),
@@ -266,10 +270,10 @@ mod tests {
         assert_eq!(did_not_install("Devin", &said), "Your account may not install it");
     }
 
-    /// How each of the six comes here on both systems, with what the programs in its command say when it goes wrong. curl has
-    /// the first word on a Mac and on Linux, PowerShell on Windows, and what they fetched the last.
+    /// How each of the seven comes here on both systems, with what the programs in its command say when it goes wrong. curl has
+    /// the first word on a Mac and on Linux, PowerShell or WinGet on Windows, and what they fetched the last.
     #[test]
-    fn each_known_failure_has_one_sentence_for_all_six_on_both_systems() {
+    fn each_known_failure_has_one_sentence_for_all_seven_on_both_systems() {
         let unix = [
             ("curl: (6) Could not resolve host: maker.example", Some(Fails::Offline)),
             (
@@ -298,6 +302,7 @@ mod tests {
             ("irm : The remote name could not be resolved: 'maker.example'", Some(Fails::Offline)),
             ("irm : Unable to connect to the remote server", Some(Fails::Offline)),
             ("irm : No such host is known. (maker.example:443)", Some(Fails::Offline)),
+            ("InternetOpenUrl() failed.", Some(Fails::Offline)),
             ("irm : The operation has timed out.", Some(Fails::Down)),
             ("irm : The remote server returned an error: (503) Server Unavailable.", Some(Fails::Down)),
             ("irm : Response status code does not indicate success: 502 (Bad Gateway).", Some(Fails::Down)),
@@ -318,7 +323,7 @@ mod tests {
             ("irm : The remote server returned an error: (404) Not Found.", None),
             ("Get-FileHash : the sums differ", None),
         ];
-        for known in first_six() {
+        for known in first_seven() {
             for (line, is) in unix.iter().chain(&windows) {
                 // What comes before and after it says nothing.
                 let said = ["Downloading 120 MB", line, "At line:1 char:1", "Cleaning up", "$"].map(str::to_owned);
@@ -459,12 +464,12 @@ impl Desk {
         let all = self.agents(thing).filter(|_| self.nobody(thing) && self.at_hand(thing))?;
         let out = |name: &str| all.iter().find(|it| it.name == name && it.is() == Is::SignedOut);
         // An engine without a driver for Devin could bring it and never start it.
-        let ours = first_six().filter(|it| it.agent != "devin" || all.iter().any(|one| one.name == it.agent));
+        let ours = first_seven().filter(|it| it.agent != "devin" || all.iter().any(|one| one.name == it.agent));
         let ours = ours.map(|it| out(it.agent).and_then(could).unwrap_or_else(|| comes(it)));
         // The question does not name them, but they are here.
         let others = all
             .iter()
-            .filter(|it| first_six().all(|one| one.agent != it.name) && it.is() == Is::SignedOut)
+            .filter(|it| first_seven().all(|one| one.agent != it.name) && it.is() == Is::SignedOut)
             .filter_map(could);
         Some(ours.chain(others).collect())
     }

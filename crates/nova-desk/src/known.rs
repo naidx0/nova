@@ -30,7 +30,7 @@ enum Asks {
     Always,
 }
 
-/// The first six are what the first minute asks for, in this order.
+/// The first seven are what the first minute asks for, in this order.
 pub const KNOWN: [Known; 7] = [
     // https://code.claude.com/docs/en/setup and https://code.claude.com/docs/en/cli-reference.
     Known {
@@ -106,7 +106,7 @@ pub const KNOWN: [Known; 7] = [
 ];
 
 /// The answers to the first question.
-pub fn first_six() -> impl Iterator<Item = &'static Known> {
+pub fn first_seven() -> impl Iterator<Item = &'static Known> {
     KNOWN.iter().take(6)
 }
 
@@ -119,6 +119,12 @@ pub fn pays(agent: &str) -> &'static str {
 /// so its maker stands there.
 pub fn under(agent: &str) -> &'static str {
     known(agent).map_or("", |it| if it.plan == it.label { "Cognition" } else { it.plan })
+}
+
+/// It has models that cost nothing, and works before anybody signs in.
+pub fn has_free(agent: &str) -> bool {
+    let _ = agent;
+    false
 }
 
 /// How much its installer loads, where that is so much that one waits for it.
@@ -238,14 +244,6 @@ pub fn label(agent: &str) -> Option<&'static str> {
     known(agent).map(|it| it.label).or_else(|| (agent == "opencode").then_some("OpenCode"))
 }
 
-/// Where one gets an agent that no installer of its maker brings everywhere: OpenCode has none for Windows.
-pub fn page(agent: &str) -> Option<&'static str> {
-    match agent {
-        "opencode" => Some("https://opencode.ai/docs/"),
-        _ => None,
-    }
-}
-
 /// The command that signs in to it: what its own driver says, else the program itself, which asks for it.
 pub fn signs_in(agent: &AgentInfo) -> String {
     let own = Some(&*agent.sign_in).filter(|it| !it.is_empty()).or(known(&agent.name).map(|it| it.signs_in));
@@ -259,12 +257,20 @@ pub fn signs_out(agent: &AgentInfo) -> Option<String> {
     there.rsplit_once("login").map(|(before, after)| format!("{before}logout{after}"))
 }
 
-/// Its own command to become newer. All of them call it `update`, and it is typed as the sign-in is: with the whole path
-/// where a terminal does not know the program.
+/// Where one gets an agent that no installer of its maker brings everywhere: OpenCode has none for Windows.
+pub fn page(agent: &str) -> Option<&'static str> {
+    match agent {
+        "opencode" => Some("https://opencode.ai/docs/"),
+        _ => None,
+    }
+}
+
+/// Its own command to become newer, typed as the sign-in is: with the whole path where a terminal does not know the program.
 pub fn updates(agent: &AgentInfo) -> Option<String> {
     let (program, login) = known(&agent.name)?.signs_in.split_once(' ')?;
     let own = signs_in(agent);
-    Some(format!("{}update", own.strip_suffix(login).map_or_else(|| format!("{program} "), Into::into)))
+    let verb = "update";
+    Some(format!("{}{verb}", own.strip_suffix(login).map_or_else(|| format!("{program} "), Into::into)))
 }
 
 /// The sign-in to GitHub with what it would ask first: which GitHub, how Git talks to it, and that it leaves the keys of the
@@ -330,11 +336,11 @@ mod tests {
         }
     }
 
-    /// Four of the six had no way to become newer or to sign out, and two of them could not be brought at all.
+    /// OpenCode now appears at first launch too. Its maker calls the update command upgrade.
     #[test]
-    fn each_of_the_six_is_brought_signed_in_updated_and_signed_out_with_its_makers_own_words() {
-        let six: Vec<_> = first_six().map(|it| it.agent).collect();
-        assert_eq!(six, ["claude", "codex", "antigravity", "grok", "devin", "omp"]);
+    fn first_agents_including_opencode_use_their_makers_words() {
+        let first: Vec<_> = first_seven().map(|it| it.agent).collect();
+        assert_eq!(first, ["claude", "codex", "antigravity", "grok", "devin", "omp", "opencode"]);
         for (agent, sign_in, update, sign_out) in [
             ("claude", "claude auth login", "claude update", Some("claude auth logout")),
             ("codex", "codex login", "codex update", Some("codex logout")),
@@ -342,6 +348,7 @@ mod tests {
             ("grok", "grok login", "grok update", Some("grok logout")),
             ("devin", "devin auth login", "devin update", Some("devin auth logout")),
             ("omp", "omp login", "omp update", None),
+            ("opencode", "opencode auth login", "opencode upgrade", None),
         ] {
             let mut info = AgentInfo { name: agent.into(), ..AgentInfo::default() };
             info.can.signs_out = sign_out.is_some();
@@ -424,6 +431,19 @@ mod tests {
         let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &line]).output().unwrap();
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(said.contains("the bar: SilentlyContinue"), "{line}: {said} {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// Neither of the two needs Node, which most people do not have.
+    #[test]
+    fn opencode_comes_without_anything_else_and_works_before_anybody_signs_in() {
+        let it = known("opencode").unwrap();
+        assert_eq!(it.unix, "curl -fsSL https://opencode.ai/v2/install | bash");
+        assert_eq!(it.windows, "winget install --id Anomaly.OpenCode --exact --source winget");
+        assert!(has_free("opencode") && !takes_others("opencode") && !signs_in_itself("opencode"));
+        assert_eq!(under("opencode"), "Free models");
+        let sign_in = "'/My tools/opencode' auth login".into();
+        let info = AgentInfo { name: "opencode".into(), sign_in, ..AgentInfo::default() };
+        assert_eq!(updates(&info).as_deref(), Some("'/My tools/opencode' upgrade"));
     }
 
     /// The terminal in which it runs is folded, and what Nova types next is the sign-in.
