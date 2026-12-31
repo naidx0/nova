@@ -94,6 +94,7 @@ pub enum Move {
 /// The list while it is open.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Choosing {
+    /// The chat that it is for. Nobody's: it is for new sessions.
     pub thing: ThingId,
     /// For the message that is being changed there, and not for what comes.
     pub waits: bool,
@@ -192,13 +193,19 @@ pub(crate) fn first_of(agent: &AgentInfo) -> Pick {
     starting_with(agent, agent.models.first())
 }
 
-pub(crate) fn starting_with(agent: &AgentInfo, model: Option<&ModelInfo>) -> Pick {
+fn starting_with(agent: &AgentInfo, model: Option<&ModelInfo>) -> Pick {
     let effort = model.and_then(|m| m.efforts.get(m.efforts.len() / 2)).cloned();
     Pick { agent: agent.name.clone(), model: model.map(|m| m.id.clone()), effort }
 }
 
-pub(crate) fn start_models(agent: &AgentInfo, now: Ms) -> impl Iterator<Item = &ModelInfo> + Clone {
+fn start_models(agent: &AgentInfo, now: Ms) -> impl Iterator<Item = &ModelInfo> {
     agent.models.iter().filter(move |m| !agent.retires.iter().any(|r| r.model == m.id && r.at <= now))
+}
+
+/// The one with this id, also with an older name of it, unless it is gone.
+fn starts<'a>(agent: &'a AgentInfo, id: &str, now: Ms) -> Option<&'a ModelInfo> {
+    let is = ModelInfo::listed(&agent.models, agent.can.own_first, id)?;
+    start_models(agent, now).find(|it| it.id == is.id)
 }
 
 /// With the id that its model has in the list of this agent.
@@ -220,6 +227,11 @@ impl InList {
 }
 
 impl Choosing {
+    /// What is taken here new sessions begin with.
+    pub fn is_for_new(&self) -> bool {
+        self.thing == ThingId::default()
+    }
+
     /// The models in the list, from the top down.
     pub fn shown(&self) -> Vec<usize> {
         self.rows().into_iter().filter_map(InList::model).collect()
@@ -555,6 +567,10 @@ impl Desk {
         self.taste.from_settings.extend(self.hosts.get(h).and_then(|host| host.id));
     }
 
+    fn is_from_settings(&self, h: usize) -> bool {
+        self.hosts[h].id.is_some_and(|it| self.taste.from_settings.contains(&it))
+    }
+
     /// The first one on a computer is the person's own, until they say another. True: it was the first.
     pub(crate) fn first_pick(&mut self, h: usize, pick: &Pick) -> bool {
         let first = self.last_pick(h).is_none();
@@ -574,16 +590,15 @@ impl Desk {
     /// Who answers in a new session on this computer.
     fn pick_for_new(&self, h: usize) -> Option<Pick> {
         if let Some(pick) = self.last_pick(h) {
-            if self.hosts[h].id.is_some_and(|it| self.taste.from_settings.contains(&it))
+            if self.is_from_settings(h)
                 && let Some(id) = &pick.model
             {
                 let agent = self.agents_at(h)?.iter().find(|it| it.name == pick.agent);
                 let Some(agent) = agent else {
                     return Some(Pick { agent: pick.agent.clone(), model: None, effort: None });
                 };
-                let mut available = start_models(agent, self.now);
-                let Some(model) = available.clone().find(|it| it.id == *id) else {
-                    return Some(starting_with(agent, available.next()));
+                let Some(model) = starts(agent, id, self.now) else {
+                    return Some(starting_with(agent, start_models(agent, self.now).next()));
                 };
                 let mut pick = pick.clone();
                 pick.effort = pick.effort.filter(|effort| model.efforts.contains(effort));
@@ -632,6 +647,20 @@ impl Desk {
         let Some(it) = self.agents_at(at).and_then(|all| all.iter().find(|a| a.name == agent)) else { return };
         self.remember_pick(at, &first_of(it));
         [Show::Control, Show::Tabs].into_iter().for_each(|it| self.show(it));
+    }
+
+    /// The model and its effort, as the settings say them.
+    pub fn new_sessions_begin_with(&self) -> Option<(String, String)> {
+        let at = connected::here(self)?;
+        let agent = self.agents_at(at)?.iter().find(|it| Some(&*it.name) == self.begins_with(at))?;
+        // One that went away comes back, and until then its agent takes another.
+        if let Some(id) = self.last_pick(at).and_then(|it| it.model.as_ref())
+            && self.is_from_settings(at)
+            && starts(agent, id, self.now).is_none()
+        {
+            return Some((format!("{} (unavailable)", model_name(id)), String::new()));
+        }
+        Some(self.pick_words(ThingId::default()))
     }
 
     /// The agent that new sessions begin with on this computer.
@@ -892,6 +921,11 @@ impl Desk {
         self.choose_model_of(thing, false);
     }
 
+    /// The same list for what new sessions begin with on the computer that one sits at.
+    pub fn choose_model_for_new(&mut self) {
+        self.choose_model(ThingId::default());
+    }
+
     /// `waits`: of the message that is being changed.
     pub fn choose_model_of(&mut self, thing: ThingId, waits: bool) {
         let (all, h) = (self.offered_in(thing), self.models_on(thing).unwrap_or(usize::MAX));
@@ -1099,7 +1133,8 @@ impl Desk {
             c.effort = step.unwrap_or(c.effort);
         });
         // Its session stands still because it has none that answers: with this one the engine goes on.
-        let Some((id, pick)) = self.choosing.as_ref().filter(|c| !c.waits).and_then(|c| Some((c.thing, c.pick()?)))
+        let Some((id, pick)) =
+            self.choosing.as_ref().filter(|c| !c.waits && !c.is_for_new()).and_then(|c| Some((c.thing, c.pick()?)))
         else {
             return;
         };
@@ -1125,6 +1160,10 @@ impl Desk {
         change(c);
         if let (true, thing, Some(pick)) = (c.waits, c.thing, c.pick()) {
             self.edited(thing, |it| it.pick = Some(pick));
+        } else if let (true, Some(pick)) = (c.is_for_new(), c.pick()) {
+            self.remember_startup(self.home(), &pick);
+            [Show::Control, Show::Tabs].into_iter().for_each(|it| self.show(it));
+            self.show_boxes();
         } else if let (thing, Some(pick)) = (c.thing, c.pick()) {
             self.pick(thing, pick);
             // A message may have waited for this press.

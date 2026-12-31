@@ -20,7 +20,7 @@ use crate::reach;
 use crate::start::Icon;
 use crate::unroll::rolls;
 
-const NAME: &str = "Models";
+pub const NAME: &str = "Models";
 /// As in the sheet of styles: the names alone, and with the chart.
 const WIDE: f32 = 560.0;
 const BOTH: f32 = 704.0;
@@ -40,17 +40,30 @@ pub fn open(nova: &mut Nova, thing: ThingId) {
     if reach::chooses(nova, thing) {
         return;
     }
-    nova.my::<chart::Over>().0 = None;
-    let charts = nova.roomy && nova.tall && nova.desk.has_chart();
-    let wide = if !charts {
-        WIDE
-    } else if nova.desk.uses_index() {
-        INDEX
-    } else {
-        BOTH
-    };
+    let (charts, wide) = room(nova);
     let under = Under::Above { place: format!("paper-{thing}"), pressed: format!("model-{thing}"), wide };
     nova.sheet(under, NAME, move |_, at, _| Box::new(Models { charts, short: false, ..Models::new(at) }));
+}
+
+/// The same list over the settings, from the line with this id: what new sessions begin with.
+pub fn open_for_new(nova: &mut Nova, id: &str) {
+    nova.act(Desk::choose_model_for_new);
+    nova.my::<From>().0 = id.into();
+    let (charts, wide) = room(nova);
+    let under = Under::Above { place: id.into(), pressed: id.into(), wide };
+    nova.sheet_over(under, NAME, move |_, at, _| Box::new(Models { charts, short: false, ..Models::new(at) }));
+}
+
+/// Whether the chart stands beside the names, and how wide both are.
+fn room(nova: &mut Nova) -> (bool, f32) {
+    nova.my::<chart::Over>().0 = None;
+    let charts = nova.roomy && nova.tall && nova.desk.has_chart();
+    let wide = match (charts, nova.desk.uses_index()) {
+        (false, _) => WIDE,
+        (true, true) => INDEX,
+        (true, false) => BOTH,
+    };
+    (charts, wide)
 }
 
 /// The same for the message that is being changed at the box.
@@ -64,6 +77,10 @@ pub fn open_waiting(nova: &mut Nova, thing: ThingId) {
 /// So much of what a provider offers is under its line.
 struct Covers(f32);
 
+/// The line that opened the list for new sessions: in the settings, or in a talk where an agent changed it.
+#[derive(Default)]
+struct From(String);
+
 /// The talk whose message waits for a press in the list.
 #[derive(Default)]
 struct Asks(Option<ThingId>);
@@ -71,6 +88,10 @@ struct Asks(Option<ThingId>);
 /// Before each picture. When the first agent does not answer, the list comes by itself, and goes once somebody has the
 /// message. Whoever closes it before that finds it in the box.
 pub fn turn(nova: &mut Nova) {
+    // The person chooses for new sessions just now.
+    if nova.is_open_over(NAME) {
+        return;
+    }
     let asks = nova.desk.asks_who();
     if nova.see::<Asks>().0 == asks {
         return;
@@ -590,10 +611,14 @@ fn does(doc: &mut Document, at: NodeId, thing: ThingId, it: &Provider) -> NodeId
 /// The press on it.
 fn goes_on(nova: &mut Nova, thing: ThingId, it: &Provider) {
     let Some((_, does)) = &it.does else { return };
-    nova.shut();
+    let for_new = thing == ThingId::default();
+    shuts(nova);
     match does {
         // This list has gone, so the next one hangs from where it did.
-        Does::Uses(_) => first::offers(nova, &it.agent, Under::Node(format!("model-{thing}"))),
+        Does::Uses(_) => {
+            let from = if for_new { nova.see::<From>().0.clone() } else { format!("model-{thing}") };
+            first::offers(nova, &it.agent, Under::Node(from))
+        }
         does => connected::act(nova, Row::Agent(it.at), does),
     }
 }
@@ -642,8 +667,13 @@ fn keys(doc: &mut Document, ev: &mut Event) {
 /// Nothing is chosen here any more, so the sheet goes, too.
 fn goes(nova: &mut Nova) {
     if nova.desk.choosing().is_none() && !reach::chose(nova) {
-        nova.shut();
+        shuts(nova);
     }
+}
+
+/// Over the settings it goes alone.
+fn shuts(nova: &mut Nova) {
+    if nova.is_open_over(NAME) { nova.shut_over() } else { nova.shut() }
 }
 
 fn takes_last(nova: &mut Nova, i: usize) {

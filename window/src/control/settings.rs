@@ -111,7 +111,7 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
             </div>
         );
     }
-    let says = if own(it) { nova.desk.searches().0 } else { it.says(menu_now(nova, it)).to_owned() };
+    let says = if own(it) { nova.desk.searches().0 } else { it.says(&it.now).to_owned() };
     ui!(retain doc, at =>
         <div class="settings-line"><span>{name}</span>
             if it.way == Way::Several {
@@ -129,6 +129,9 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
                         _ => several(doc, at, name, "several", all, now, does),
                     }
                 }}
+            } else if let Some((model, effort)) = nova.desk.new_sessions_begin_with().filter(|_| key == BEGINS) {
+                // The list of the box itself, and not a menu that looks like it.
+                <button id={&id} class="act" aria-haspopup="dialog" aria-label={format!("{name} {model} {effort}")} on:click={press({ let id = id.clone(); move |n| crate::talk::open_for_new(n, &id) })}>{&model}if !effort.is_empty() { <span class="settings-effort">{&effort}</span> }<i:{Icon::ChevronDown12} class="caret"/></button>
             } else {
                 <button id={&id} class="act" aria-haspopup="menu" aria-label={format!("{name} {says}")} on:click={press({ let (id, on_page) = (id.clone(), within.is_empty()); move |n| choose(n, key, &id, on_page) })}>{&says}<i:{Icon::ChevronDown12} class="caret"/></button>
             }
@@ -142,27 +145,12 @@ fn sample(doc: &mut Document, at: NodeId, look: usize) -> NodeId {
     ui!(retain doc, at => <span class={format!("look-of {look}")} aria-hidden="true"><i><i></i></i></span>)
 }
 
-fn menu_now<'a>(nova: &'a Nova, it: &'a Setting) -> &'a str {
-    if it.key == BEGINS
-        && let Some(at) = nova_desk::connected::here(&nova.desk)
-        && let Some(agent) = nova.desk.begins_with(at)
-        && let Some(program) = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent))
-    {
-        return &program.label;
-    }
-    &it.now
-}
-
 fn choose(nova: &mut Nova, key: &'static str, under: &str, on_page: bool) {
     let Some(it) = nova.desk.setting(key) else { return };
-    let now = menu_now(nova, &it);
+    let now = &it.now;
     let one = |(to, says): &(String, String)| {
         let (is, to) = (to == now, to.clone());
-        choice(says.as_str(), is, move |n| {
-            if !(key == BEGINS && is) {
-                n.act(|d| d.set(key, &to));
-            }
-        })
+        choice(says.as_str(), is, move |n| _ = n.act(|d| d.set(key, &to)))
     };
     let mut all: Vec<_> = it.all.iter().map(one).collect();
     if key == SEARCH && on_page {
