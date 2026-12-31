@@ -1,0 +1,202 @@
+//! Letters that the person writes, from two computers. The mailbox is on the laptop, and the window is at the studio.
+#![allow(clippy::unwrap_used)]
+
+use crate::world;
+
+use nova_desk::came::Id;
+use nova_model::brain::Talk;
+use nova_model::wrote::{Begins, DoLetter, Paper, Stage};
+use uuid::Uuid;
+use world::*;
+
+const LAPTOP: usize = 1;
+
+struct World {
+    app: App,
+    all: Vec<Engine>,
+    rng: Rng,
+}
+
+impl World {
+    fn new() -> Self {
+        let mut all = vec![Engine::new("Studio", 7), Engine::new("Laptop", 8)];
+        for it in &mut all {
+            it.calm = true;
+            it.wrote = Some(vec![]);
+        }
+        let talk = Talk { id: 4, title: "The proof".into(), who: "Ada".into(), at: 10, worth: true, ..Talk::default() };
+        all[LAPTOP].came = vec![Talk { feed: "mail:me".into(), ..talk }];
+        all[LAPTOP].feeds = vec!["mail:me".into()];
+        let mut w = Self { app: App::here(2, 1), all, rng: Rng(1) };
+        w.rest();
+        w.app.desk.look_at_came();
+        w.rest();
+        w
+    }
+
+    fn rest(&mut self) {
+        self.app.settle(&mut self.all, &mut self.rng);
+    }
+
+    /// So much time goes by, and what is due then is done.
+    fn after(&mut self, ms: i64) {
+        self.app.now += ms;
+        self.app.desk.time(self.app.now);
+        if self.app.desk.writing_due().is_some_and(|at| at <= self.app.now) {
+            self.app.desk.writing_turn();
+        }
+        self.rest();
+    }
+
+    fn begins(&mut self, how: Begins) -> Uuid {
+        let of = (how != Begins::New).then(|| Id { on: self.all[LAPTOP].me.id, n: 4 });
+        self.app.desk.begin_letter(how, of).unwrap()
+    }
+
+    fn types(&mut self, id: Uuid, words: &str) {
+        self.app.desk.type_letter(id, |it| it.text = words.into());
+    }
+
+    fn text(&self, id: Uuid) -> &str {
+        &self.app.desk.letter(id).unwrap().it.says.text
+    }
+
+    fn sent(&self) -> usize {
+        self.all[LAPTOP].wrote_did.iter().filter(|it| matches!(it, DoLetter::Send { .. })).count()
+    }
+}
+
+#[test]
+fn an_answer_goes_from_the_computer_that_has_the_mailbox_and_nothing_goes_without_a_press() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    // One writes at once, and whom it goes to comes a moment later.
+    w.types(id, "Page four is right.");
+    w.rest();
+    let it = w.app.desk.letter(id).unwrap();
+    assert_eq!((&*it.it.says.to[0], &*it.it.says.text), ("Ada <ada@example.com>", "Page four is right."));
+    w.after(1_000);
+    let there = w.all[LAPTOP].wrote.as_ref().unwrap();
+    assert_eq!(there[0].says.text, "Page four is right.", "it is kept there");
+    assert!(w.all[0].wrote.as_ref().unwrap().is_empty());
+    w.after(60_000);
+    assert_eq!(w.sent(), 0, "nothing goes by itself");
+    assert!(w.app.desk.send_letter(id));
+    w.rest();
+    let it = w.app.desk.letter(id).unwrap();
+    assert!(matches!(it.it.stage, Stage::Holds(_)) && !it.is_draft());
+    let left = it.until - w.app.now;
+    assert!((9_000..=10_000).contains(&left), "{left}");
+    // What the window keeps for when that one is away has none of it.
+    let kept = w.app.disk.values().chain(w.app.soon.values().flatten());
+    assert!(kept.into_iter().all(|it| !String::from_utf8_lossy(it).contains("Page four")));
+}
+
+#[test]
+fn a_file_goes_to_the_other_computer_with_its_size_and_one_for_a_letter_nobody_wants_does_not() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.rest();
+    assert!(w.app.desk.is_letter_far(id));
+    w.app.desk.give_letter(id, "/here/prices.csv".into(), Some(vec![b'p'; 700_000]));
+    let on_its_way: Vec<_> = w.app.desk.letter_gifts(id).collect();
+    assert_eq!(on_its_way, [("prices.csv", 700_000)], "it is said before it goes");
+    assert!(!w.app.desk.send_letter(id), "a letter does not go without its files");
+    w.rest();
+    assert_eq!(w.app.desk.letter_gifts(id).count(), 0);
+    assert_eq!(w.app.desk.letter(id).unwrap().it.files, [Paper { name: "prices.csv".into(), size: 700_000 }]);
+
+    let other = w.begins(Begins::Forward);
+    w.rest();
+    w.app.desk.give_letter(other, "/here/plan.pdf".into(), Some(vec![b'x'; 2_000_000]));
+    // The first piece is on its way.
+    w.app.act(&mut w.all);
+    w.app.desk.drop_letter(other);
+    w.rest();
+    let had: usize = w.all[LAPTOP].given.values().map(Vec::len).filter(|n| *n != 700_000).sum();
+    assert!(had < 2_000_000, "{had}: no more of it goes there");
+    let files = w.all[LAPTOP].wrote_did.iter().filter(|it| matches!(it, DoLetter::File { .. })).count();
+    assert_eq!((files, w.app.desk.letter(other).is_none()), (1, true));
+
+    let light = w.begins(Begins::Forward);
+    w.rest();
+    assert!(!w.app.desk.letter_holds(light, "film.mov", 30_000_000));
+    w.rest();
+    assert!(w.app.notes.iter().any(|it| it.contains("film.mov") && it.contains("25 MB")), "{:?}", w.app.notes);
+}
+
+#[test]
+fn words_that_were_typed_stay_when_the_line_breaks_and_an_older_look_does_not_take_them_back() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.types(id, "Page four");
+    w.after(1_000);
+    w.types(id, "Page four is right.");
+    // Another look at the mailbox still has what was there before.
+    w.app.desk.look_at_came();
+    w.rest();
+    assert_eq!(w.text(id), "Page four is right.");
+    w.app.cut(&mut w.all, LAPTOP);
+    w.app.desk.time(w.app.now + 1_000);
+    w.app.now += 1_000;
+    w.app.desk.writing_turn();
+    let it = w.app.desk.letter(id).unwrap();
+    assert_eq!((&*it.it.says.text, &*it.wrong), ("Page four is right.", "Laptop is away"));
+    w.rest();
+    w.after(6_000);
+    let it = w.app.desk.letter(id).unwrap();
+    assert_eq!((&*it.it.says.text, &*it.wrong), ("Page four is right.", ""));
+    assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text, "Page four is right.");
+}
+
+#[test]
+fn a_draft_is_there_after_the_window_begins_anew_and_at_the_other_window() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.rest();
+    w.types(id, "Page four is right.");
+    w.after(1_000);
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    w.app.desk.look_at_came();
+    w.rest();
+    assert_eq!(w.text(id), "Page four is right.");
+    // It was thrown away at another window.
+    w.all[LAPTOP].wrote.as_mut().unwrap().clear();
+    w.app.desk.look_at_came();
+    w.rest();
+    assert!(w.app.desk.letter(id).is_none());
+}
+
+#[test]
+fn a_letter_that_the_mailbox_does_not_take_is_a_draft_again_and_that_is_said() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.types(id, "Page four is right.");
+    w.rest();
+    assert!(w.app.desk.send_letter(id));
+    w.rest();
+    w.all[LAPTOP].wrote_wrong = "The mailbox does not know this address".into();
+    w.all[LAPTOP].letters_go();
+    w.app.desk.look_at_came();
+    w.rest();
+    let it = w.app.desk.letter(id).unwrap();
+    assert!(it.is_draft() && it.it.says.text == "Page four is right.");
+    // One reads something else by then.
+    let said = w.app.notes.iter().filter(|it| it.contains("The proof") && it.contains("does not know this address"));
+    assert_eq!(said.count(), 1, "{:?}", w.app.notes);
+}
+
+#[test]
+fn who_is_known_at_either_computer_is_found_once() {
+    let mut w = World::new();
+    w.all[0].known = vec!["Ada Byron <ada@example.com>".into(), "Adam Oduya <adam@example.com>".into()];
+    w.all[LAPTOP].known = vec!["Ada <Ada@example.com>".into(), "Nadia Marsh <nadia@example.com>".into()];
+    w.app.desk.look_for_names("ad");
+    w.rest();
+    let found = w.app.desk.names_found();
+    assert_eq!(found.iter().filter(|it| it.to_lowercase().contains("<ada@example.com>")).count(), 1, "{found:?}");
+    assert!(found.iter().any(|it| it.contains("Adam")) && found.len() <= 3, "{found:?}");
+    w.app.desk.look_for_names("");
+    assert!(w.app.desk.names_found().is_empty());
+}

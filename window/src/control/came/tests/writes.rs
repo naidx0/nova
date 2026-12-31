@@ -10,10 +10,12 @@ fn ctrl() -> Modifiers {
     Modifiers { primary: true, ..Modifiers::default() }
 }
 
-const PROOF: &str = "Message-ID: <proof@example.com>\r\nFrom: Ada Byron <ada@example.com>\r\nTo: me@example.com, Bo Ek <bo@example.com>\r\nCc: Cleo Marsh <cleo@example.com>\r\nSubject: The proof\r\n\r\nHello,\r\n\r\nhere is the proof of the spring list. The plums stand on page four now.\r\n\r\nAda\r\n";
-const LUNCH: &str = "Message-ID: <lunch@example.com>\r\nFrom: Dan Oduya <dan@example.com>\r\nTo: me@example.com\r\nSubject: Lunch on Friday\r\n\r\nAt noon by the river? I bring the bread.\r\n";
+const PROOF: &str = "Message-ID: <proof@example.com>\nFrom: Ada Byron <ada@example.com>\nTo: me@example.com, Bo Ek <bo@example.com>\nCc: Cleo Marsh <cleo@example.com>\nSubject: The proof\n\nHello,\n\nhere is the proof of the spring list. The plums stand on page four now.\n\nAda\n";
+const LUNCH: &str = "Message-ID: <lunch@example.com>\nFrom: Dan Oduya <dan@example.com>\nTo: me@example.com\nSubject: Lunch on Friday\n\nAt noon by the river? I bring the bread.\n";
+/// Its answers go to all who read along, and not to who wrote it.
+const LADDERS: &str = "Message-ID: <ladders@example.com>\nFrom: Ada Byron <ada@example.com>\nReply-To: The orchard <orchard@example.com>\nTo: me@example.com\nSubject: Who has ladders?\n\nWe need two more on Saturday. Who has one that is three metres high?\n";
 /// With a file in it.
-const LEASE: &str = "Message-ID: <lease@example.com>\r\nFrom: Bo Ek <bo@example.com>\r\nTo: me@example.com\r\nSubject: The lease\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"x\"\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nIt is signed. The barn is ours until autumn.\r\n--x\r\nContent-Type: text/plain; name=\"lease.txt\"\r\nContent-Disposition: attachment; filename=\"lease.txt\"\r\n\r\nThe barn, from May to October.\r\n--x--\r\n";
+const LEASE: &str = "Message-ID: <lease@example.com>\nFrom: Bo Ek <bo@example.com>\nTo: me@example.com\nSubject: The lease\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"x\"\n\n--x\nContent-Type: text/plain\n\nIt is signed. The barn is ours until autumn.\n--x\nContent-Type: text/plain; name=\"lease.txt\"\nContent-Disposition: attachment; filename=\"lease.txt\"\n\nThe barn, from May to October.\n--x--\n";
 
 /// A window with this mailbox, and a session.
 fn with(letters: &[&str]) -> (PostOffice, Screen) {
@@ -21,11 +23,16 @@ fn with(letters: &[&str]) -> (PostOffice, Screen) {
     let mut s = Screen::with(|data| fs::write(data.join("kept-keys"), "{}").unwrap());
     s.say("say The harbour is far");
     s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));
-    let Reach::Program { command, args } = Reach::to_mailbox("me@example.com", &post.imap, &post.smtp) else { panic!() };
+    let Reach::Program { command, args } = Reach::to_mailbox("me@example.com", &post.imap, &post.smtp) else {
+        panic!()
+    };
     let server = serde_json::json!({"command": command, "args": args, "env": {"PASSWORD": "abcd"}}).to_string();
     s.window.nova.act(|d| d.add_server(&server, true));
     opens(&mut s);
-    s.until("the letters", |s| s.all(".mail-one").len() == letters.len());
+    // The first look at a mailbox shows them as questions, until all of it was read.
+    s.until("the letters", |s| {
+        s.window.nova.desk.came().talks().count() == letters.len() && s.all(".mail-one").len() == letters.len()
+    });
     s.run(300.0);
     (post, s)
 }
@@ -38,6 +45,16 @@ fn value(s: &Screen, what: &str) -> String {
 fn head(letter: &str, name: &str) -> String {
     let line = letter.lines().find(|it| it.to_lowercase().starts_with(&format!("{}:", name.to_lowercase())));
     line.map(|it| it.split_once(':').unwrap().1.trim().to_owned()).unwrap_or_default()
+}
+
+/// What stands in it, past the way in which it is packed.
+fn words(letter: &str) -> String {
+    use base64::Engine as _;
+    let plain = |it: &str| !it.is_empty() && it.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b));
+    let lines: Vec<_> = letter.lines().collect();
+    let packed = lines.split(|it| !plain(it)).map(|it| it.concat());
+    let read = packed.filter_map(|it| base64::engine::general_purpose::STANDARD.decode(it).ok());
+    read.map(|it| String::from_utf8_lossy(&it).into_owned()).collect()
 }
 
 fn went(s: &mut Screen, post: &PostOffice) -> String {
@@ -53,6 +70,7 @@ fn a_letter_is_answered_from_the_keyboard_and_goes_after_a_moment() {
     let row = row_of(&s, "The proof");
     s.press_with(row, PointerButton::Primary);
     s.until("its words", |s| s.says(".mail-open").contains("page four"));
+    assert_eq!(s.each(".mail-one .mail-title").len(), 2, "one that is read stands there once");
     plain(&mut s, Key::Char('r'));
     s.until("to whom", |s| !s.all("#letter-to").is_empty() && value(s, "#letter-to").contains("ada@example.com"));
     assert_eq!(value(&s, "#letter-subject"), "Re: The proof");
@@ -72,8 +90,10 @@ fn a_letter_is_answered_from_the_keyboard_and_goes_after_a_moment() {
     s.press_with(row, PointerButton::Primary);
     s.until("the next one", |s| s.says(".mail-open").contains("by the river"));
     assert!(s.says(".letter-goes").contains("Undo"));
+    s.until("it says how long that is so", |s| s.says(".letter-goes").contains("Goes in 5 s"));
     let letter = went(&mut s, &post);
-    assert!(letter.contains("Page four is right.") && letter.contains("Thank you."), "{letter}");
+    let said = words(&letter);
+    assert!(said.contains("Page four is right.") && said.contains("Thank you."), "{said}");
     assert_eq!(head(&letter, "In-Reply-To"), "<proof@example.com>");
     s.until("nobody says it for ever", |s| s.all(".letter-goes").is_empty());
 }
@@ -121,8 +141,12 @@ fn a_letter_goes_on_with_its_file_and_one_that_is_dropped_goes_along() {
     s.types("dan@example.com");
     s.key(Key::Enter, ctrl());
     let letter = went(&mut s, &post);
-    for part in ["lease.txt", "prices.csv", "The barn is ours"] {
+    for part in ["lease.txt", "prices.csv"] {
         assert!(letter.contains(part), "{part}: {letter}");
+    }
+    let said = words(&letter);
+    for part in ["The barn is ours", "from May to October", "plums;2"] {
+        assert!(said.contains(part), "{part}: {said}");
     }
     assert!(letter.contains("dan@example.com"));
 }
@@ -144,10 +168,12 @@ fn a_new_letter_finds_whom_one_knows_and_is_still_there_after_a_restart() {
     s.press_with(all[0], PointerButton::Primary);
     s.run(100.0);
     assert_eq!(value(&s, "#letter-to"), "Ada Byron <ada@example.com>, Dan Oduya <dan@example.com>, ");
-    s.press("#letter-subject");
+    // From field to field without the pointer.
+    plain(&mut s, Key::Tab);
     s.types("The boxes");
-    s.press("#letter-text");
+    plain(&mut s, Key::Tab);
     s.types("Forty of them came today.");
+    assert_eq!(value(&s, "#letter-subject"), "The boxes");
     s.until("it is kept", |s| {
         let it = Brain::open(&s.folder().join("brain.db")).unwrap();
         it.wrote().unwrap().iter().any(|it| it.says.text.ends_with("today.") && it.says.to.len() == 2)
@@ -182,7 +208,134 @@ fn without_a_name_nothing_goes_and_a_refused_one_comes_back_with_the_reason() {
     s.key(Key::Enter, ctrl());
     s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
     s.until("it did not go", |s| s.says(".letter-goes, .letter-row").contains("Not sent"));
+    let said = s.window.nova.note().map(str::to_owned).unwrap_or_default();
+    assert!(said.contains("came back") && said.contains("nobody@example.com"), "{said}");
     assert_eq!(post.sent().len(), 0);
     s.press(".letter-row");
     s.until("why", |s| s.says(".letter-wrong").contains("nobody@example.com"));
+}
+
+#[test]
+fn an_answer_that_goes_to_another_address_says_so_before_one_writes() {
+    let (_post, mut s) = with(&[LADDERS]);
+    presses(&mut s, ".mail-one");
+    s.until("its words", |s| s.says(".mail-open").contains("three metres"));
+    plain(&mut s, Key::Char('r'));
+    s.until("to whom", |s| !s.all("#letter-to").is_empty() && value(s, "#letter-to").contains("orchard@example.com"));
+    let said = s.says(".letter-elsewhere");
+    assert!(said.contains("ada@example.com") && said.contains("another address"), "{said}");
+    assert!(!value(&s, "#letter-to").contains("ada@example.com"));
+}
+
+/// The box and what stands around it, wide and narrow, in all looks: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_letter_that_one_writes() {
+    let sizes = [(1440.0, 900.0), (860.0, 900.0), (480.0, 900.0)];
+    let wide = |s: &mut Screen| {
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.run(300.0);
+    };
+    let (post, mut s) = with(&[PROOF, LUNCH, LEASE, LADDERS]);
+    post.refuses("nobody@example.com");
+    let reads = |s: &mut Screen, title: &str, words: &str, key: char| {
+        let row = row_of(s, title);
+        s.press_with(row, PointerButton::Primary);
+        s.until("its words", |s| s.says(".mail-open").contains(words));
+        plain(s, Key::Char(key));
+        s.until("its box", |s| !s.all("#letter-to").is_empty() && !value(s, "#letter-subject").is_empty());
+    };
+    let row = row_of(&s, "The proof");
+    s.press_with(row, PointerButton::Primary);
+    s.until("its words", |s| s.says(".mail-open").contains("page four"));
+    both_looks(&mut s, "letter-ways", &sizes);
+    wide(&mut s);
+    reads(&mut s, "Who has ladders?", "three metres", 'r');
+    s.types("I have one. It stands behind the barn.");
+    both_looks(&mut s, "letter-answer", &sizes);
+    wide(&mut s);
+    plain(&mut s, Key::Escape);
+    reads(&mut s, "The proof", "page four", 'a');
+    s.types("Page four is right.");
+    both_looks(&mut s, "letter-all", &sizes);
+    wide(&mut s);
+    s.key(Key::Enter, ctrl());
+    s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
+    both_looks(&mut s, "letter-goes", &sizes[..1]);
+    wide(&mut s);
+    reads(&mut s, "The lease", "until autumn", 'f');
+    s.until("its file", |s| s.says(".letter-file").contains("lease.txt"));
+    let file = s.folder().join("prices.csv");
+    fs::write(&file, "plums;2\n").unwrap();
+    let on = s.one(".letter");
+    let at = s.middle(on);
+    comes(&mut s, at, 1);
+    both_looks(&mut s, "letter-takes", &sizes[..1]);
+    drops(&mut s, at, &[&file]);
+    s.until("both", |s| s.all(".letter-file").len() == 2);
+    both_looks(&mut s, "letter-forward", &sizes);
+    wide(&mut s);
+    s.press("#letter-to");
+    s.types("nobody@example.com");
+    s.key(Key::Enter, ctrl());
+    s.until("it did not go", |s| s.says(".letter-row").contains("Not sent"));
+    both_looks(&mut s, "letter-not-sent", &sizes[..1]);
+    wide(&mut s);
+    let row = s.all(".letter-row").into_iter().find(|it| s.window.ui.text_content(*it).contains("Not sent")).unwrap();
+    s.press_with(row, PointerButton::Primary);
+    s.until("why", |s| s.says(".letter-wrong").contains("nobody@example.com"));
+    both_looks(&mut s, "letter-why", &sizes);
+    wide(&mut s);
+    plain(&mut s, Key::Escape);
+    s.press("#new-letter");
+    s.until("a box", |s| s.window.ui.focused() == Some(s.one("#letter-to")));
+    s.types("by");
+    s.until("a name", |s| !s.all(".letter-name").is_empty());
+    plain(&mut s, Key::Enter);
+    s.types("b");
+    s.until("another one", |s| !s.all(".letter-name").is_empty());
+    both_looks(&mut s, "letter-new", &sizes);
+}
+
+/// A letter from the first key to "Sent": `NOVA_PICTURES=<folder>`, and
+/// `ffmpeg -framerate 60 -i letter-film-%04d.png -pix_fmt yuv420p letter-film.mp4`.
+#[test]
+#[ignore = "a film"]
+fn film_of_a_letter_from_the_first_key_to_sent() {
+    let Some(mut film) = pulled::Film::new("letter-film-", (1440.0, 900.0), 2) else { return };
+    let (_post, mut s) = with(&[PROOF, LUNCH, LEASE, LADDERS]);
+    s.window.nova.act(|d| _ = d.set("frame", "night"));
+    film.begins(&mut s, "A letter, from the first key to Sent");
+    film.runs(&mut s, 60);
+    let writes = |s: &mut Screen, film: &mut pulled::Film, words: &str| {
+        for letter in words.chars() {
+            s.types(&letter.to_string());
+            film.runs(s, 4);
+        }
+    };
+    s.key(Key::Char('c'), Modifiers::default());
+    film.runs(&mut s, 50);
+    writes(&mut s, &mut film, "da");
+    s.until("a name", |s| !s.all(".letter-name").is_empty());
+    film.runs(&mut s, 40);
+    s.key(Key::Enter, Modifiers::default());
+    film.runs(&mut s, 30);
+    s.key(Key::Tab, Modifiers::default());
+    film.runs(&mut s, 20);
+    writes(&mut s, &mut film, "Bread and plums");
+    assert_eq!(value(&s, "#letter-subject"), "Bread and plums");
+    s.key(Key::Tab, Modifiers::default());
+    film.runs(&mut s, 20);
+    writes(&mut s, &mut film, "Friday at noon is good. I bring the first plums.");
+    film.runs(&mut s, 40);
+    s.key(Key::Enter, ctrl());
+    // Pictures are made slower than time goes by, so the ten seconds are shorter in it.
+    for _ in 0..3_000 {
+        film.runs(&mut s, 1);
+        if s.says(".letter-goes").contains("Sent") {
+            break;
+        }
+    }
+    assert!(s.says(".letter-goes").contains("Sent"));
+    film.runs(&mut s, 90);
 }

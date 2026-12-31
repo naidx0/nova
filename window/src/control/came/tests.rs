@@ -7,9 +7,9 @@ use stencil_ui::{Modifiers, PointerButton};
 
 mod feel;
 mod met;
-mod writes;
 pub mod pulled;
 mod put;
+mod writes;
 
 /// Something came in from outside.
 fn is_there(d: &Desk) -> bool {
