@@ -12,6 +12,7 @@ use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
 
 use crate::float::Under;
+use crate::left::SIGNS;
 use crate::news::News;
 use crate::nova::{Nova, now};
 use crate::press::{Press, focus, hand, item, opens, press, soon, taken};
@@ -142,6 +143,8 @@ pub struct Crew {
     all: Vec<Helper>,
     /// How each stands, in the order they were started. Nothing for fewer than a swarm.
     field: Vec<Cell>,
+    /// Who is done has no line over the box (decided 118), but it goes from there only when the pointer is away.
+    gone: Vec<String>,
     /// The parts of the work that several do, when there is more than one, and which of them is open.
     parts: Vec<String>,
     opened: Option<String>,
@@ -188,7 +191,8 @@ impl Crew {
         let mut all = nova.desk.helping(thing);
         // What only runs on has a sign of its own.
         all.retain(|it| it.runs.is_none());
-        if !all.iter().any(|it| it.stays(thing) || it.failed) {
+        let here = |it: &Helper| it.stays(thing) || it.failed || undo_goes(it).is_some();
+        if !all.iter().any(here) {
             return None;
         }
         if nova.desk.entry(thing).is_some_and(|it| it.away) {
@@ -198,10 +202,13 @@ impl Crew {
         let field = if all.len() >= SWARM { all.iter().map(Cell::of).collect() } else { vec![] };
         Helper::in_order(&mut all, now());
         all.sort_by_key(|it| it.thing != Some(thing));
-        if let Some(held) = nova.see::<Peeks>().held.get(&thing) {
+        let held = nova.see::<Peeks>().held.get(&thing);
+        if let Some(held) = held {
             all.sort_by_cached_key(|it| held.get(&it.key()).copied().unwrap_or(usize::MAX));
         }
+        let over = all.iter().filter(|it| !here(it)).map(Helper::key);
         Some(Self {
+            gone: over.filter(|it| held.is_none_or(|held| !held.contains_key(it))).collect(),
             parts: parts(&all),
             all,
             field,
@@ -212,7 +219,7 @@ impl Crew {
 
     /// Those that helped with one work, in its block in the talk, as they were sent.
     pub fn of_job(all: Vec<Helper>, lines: Vec<ThingId>) -> Self {
-        Self { all, field: vec![], parts: vec![], opened: None, lines }
+        Self { all, field: vec![], gone: vec![], parts: vec![], opened: None, lines }
     }
 
     /// Those of a block that have a line.
@@ -222,15 +229,19 @@ impl Crew {
     }
 
     /// Several parts have a card each, and behind the open one stand those that do it. Whoever needs the person or failed
-    /// stands before them, whatever part it is of.
+    /// stands before them, whatever part it is of. Who is done is only in the numbers.
     fn stands(&self) -> Vec<Stand<'_>> {
         let calls = |it: &Helper| matches!(it.fares(now()), Fares::Needs | Fares::Stopped { failed: true });
-        let mut all: Vec<_> =
-            self.all.iter().filter(|it| calls(it) || !self.parts.contains(&it.part)).map(Stand::One).collect();
+        let here = |it: &&Helper| !self.gone.contains(&it.key());
+        let alone = |it: &&Helper| calls(it) || !self.parts.contains(&it.part);
+        let mut all: Vec<_> = self.all.iter().filter(here).filter(alone).map(Stand::One).collect();
         for part in &self.parts {
             let its: Vec<_> = self.all.iter().filter(|it| it.part == *part).collect();
+            if !its.iter().any(here) {
+                continue;
+            }
             let open = if self.opened.as_ref() == Some(part) {
-                its.iter().copied().filter(|it| !calls(it)).collect()
+                its.iter().copied().filter(here).filter(|it| !calls(it)).collect()
             } else {
                 vec![]
             };
@@ -256,6 +267,9 @@ impl Crew {
             _ if stack => String::new(),
             _ => (ends.all - ends.over).to_string(),
         };
+        if let Some(left) = self.all.iter().filter_map(undo_goes).min() {
+            doc.debounce(at, left as f64 + 20.0, move |doc| hand(doc, move |n| n.changed(nova_desk::Show::Box(thing))));
+        }
         let heard = format!(
             "{}: {}",
             self.called(nova, thing),
@@ -461,11 +475,19 @@ fn passes(doc: &mut Document, lines: NodeId, has: Vec<String>) {
     doc.set_state(lines, Had(has));
 }
 
-/// So many signs lie over each other. A number says how many more are at work.
-const VISIBLE: usize = 3;
 /// So long the tick of one that is done stands there, and the model of one that begins, in milliseconds.
 const TICKS: f64 = 1_200.0;
 const NAMED: i64 = 4_000;
+
+/// So long one can take back over the box what went into the project, in milliseconds. Then only in the talk of that helper.
+const UNDO: i64 = 60_000;
+
+/// How long "Undo" of this one still stands over the box.
+fn undo_goes(it: &Helper) -> Option<i64> {
+    let taken = it.copy.as_ref().filter(|_| it.undoes())?.taken?;
+    // The clock of its computer can go otherwise.
+    Some(UNDO - (now() - taken).abs()).filter(|left| *left > 0)
+}
 
 /// Who was seen at work here, and since when each of them is done. Not every program says how long one took.
 #[derive(Default)]
@@ -490,8 +512,11 @@ fn stack_of(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Helper], coun
     };
     let mut seen: Vec<_> = all.iter().filter(|it| it.took.is_none() || ticks(it).is_some()).collect();
     seen.sort_by_key(|it| (!it.asks, it.since, it.thing));
-    let more = seen.iter().skip(VISIBLE).filter(|it| it.took.is_none()).count();
-    seen.truncate(VISIBLE);
+    // A tick that goes in a moment makes no number.
+    let works = seen.iter().filter(|it| it.took.is_none()).count();
+    let signs = if works > SIGNS { SIGNS - 1 } else { SIGNS };
+    let more = seen.iter().skip(signs).filter(|it| it.took.is_none()).count();
+    seen.truncate(signs);
     // Whoever needs the person is what the line is about then.
     let calls = all.iter().any(|it| it.asks || it.failed);
     let by =

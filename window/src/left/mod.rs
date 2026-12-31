@@ -61,8 +61,9 @@ const MOST: usize = 40;
 const FEW: usize = 5;
 const MORE: usize = 10;
 
-/// So many of those who help have their sign in a row. With more of them it is one less, and how many more there are.
-const SIGNS: usize = 4;
+/// So many of those who help have their sign in a row and over the box. With more of them it is one less, and how many more
+/// there are (decided 118).
+pub const SIGNS: usize = 3;
 
 /// Narrower than this the list has the class `slender`.
 pub const SLENDER: f32 = 232.0;

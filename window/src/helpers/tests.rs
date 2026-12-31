@@ -1016,7 +1016,7 @@ fn over_the_box_the_light_goes_over_the_words_of_who_works() {
 }
 
 /// Decided 118: over the box stands nothing of what is over. One that is done goes from there, but not from under the pointer,
-/// and who failed stays. One whose changes went into the project does not hang there either: its "Undo" stands in the talk.
+/// and who failed stays. One whose changes went into the project has "Undo" there for a minute, and then only in its own talk.
 #[test]
 fn over_the_box_nobody_stands_who_is_done() {
     use nova_model::{Copied, Copying};
@@ -1043,18 +1043,20 @@ fn over_the_box_nobody_stands_who_is_done() {
     s.run(400.0);
     assert_eq!((lines(&s), s.all(".crew-glass .broke").len()), (3, 1), "who failed stays");
     // Then all are done, also the session itself, and what one of them changed went into the project.
+    let went = crate::nova::now();
     let taken = |it: &mut Thing| {
         done(it);
-        let taken = Some(it.touched);
-        it.copy = Some(Copied { is: Copying::Taken, changed: 2, taken, ..Copied::default() }.into());
+        it.copy = Some(Copied { is: Copying::Taken, changed: 2, taken: Some(went), ..Copied::default() }.into());
     };
     turns(&mut s, &who[..3], rev + 52, done);
     turns(&mut s, &who[3..], rev + 53, taken);
     turns(&mut s, &[of], rev + 54, |it| it.mark = Mark::Seen);
     s.run(1_600.0);
+    assert_eq!((lines(&s), s.each(".crew-glass .helper-acts")), (1, vec!["Undo".to_owned()]));
+    crate::nova::WALL.set(Some(went + 61_000));
+    s.run(61_000.0);
     assert!(s.all(".crew-glass, .crew-switch").is_empty(), "{}", s.says(".box-above"));
-    let undo = s.each(".job .helper-acts");
-    assert_eq!(undo, ["Undo"], "in the talk one can still take it back");
+    crate::nova::WALL.set(None);
 }
 
 /// Whatever one presses leads to the one place where their talks are, with the arrow back. Only with Cmd one gets a tab of its

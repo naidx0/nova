@@ -5912,7 +5912,7 @@ fn every_second_is_seen_once() {
     assert!(seen.windows(2).all(|two| two[0].iter().zip(&two[1]).all(|(a, b)| a + 1 == *b)), "{seen:?}");
 }
 
-/// Whoever watches has a line of each under the other, 42 high, with what it does now. One that is done goes to the end, and
+/// Whoever watches has a line of each under the other, 42 high, with what it does now. One that is done goes from there, and
 /// what came of it stands in the talk.
 #[test]
 fn all_who_help_stand_under_each_other_while_one_watches() {
@@ -5948,10 +5948,11 @@ fn all_who_help_stand_under_each_other_while_one_watches() {
         "{}",
         s.says(".helpers-done")
     );
-    s.until("one is done", |s| s.all(".helps.crew-over").len() == 1);
+    // Who is done has its line in the talk and not over the box (decided 118).
+    s.until("one is done", |s| s.all(".helps").len() == 2);
     s.run(300.0);
     let cards = s.each(".helps .helper");
-    assert!(cards.len() == 3 && cards[2].starts_with("Check the prices"), "{cards:?}");
+    assert!(cards.iter().all(|it| !it.starts_with("Check the prices")), "{cards:?}");
     s.press(".helpers-done");
     s.until("a line for each", |s| s.all(".helped").len() == 3);
     let done = s.each(".helped").swap_remove(0);
@@ -6111,7 +6112,7 @@ fn two_parts_of_the_work_are_a_line_each_and_open_alone() {
     assert!(s.says(".crew-glass").contains("0 of 2 done"));
     s.window.nova.act(|d| d.show_lines(nova_desk::Lines::Two));
     s.until("the list says how many", |s| {
-        s.all(".works-in .crew .who").len() == 3 && s.says(".works-in .crew") == "+2"
+        s.all(".works-in .crew .who").len() == 2 && s.says(".works-in .crew") == "+3"
     });
     s.press_with(s.all(".crew-glass .helper")[1], PointerButton::Primary);
     s.until("who writes", |s| s.all(".crew-glass .helps").len() == 4);
@@ -7448,7 +7449,8 @@ fn nobody_changes_place_under_the_pointer() {
     s.until("one is done", |s| s.all(".helps.crew-over").len() == 1);
     assert!(s.each(".helps")[0].starts_with("Look at h0.rs"), "{:?}", s.each(".helps"));
     s.over(s.one(".field"));
-    s.until("it goes", |s| s.each(".helps")[2].starts_with("Look at h0.rs"));
+    // It went behind the others until 31 December (decided 118).
+    s.until("it goes", |s| s.each(".helps").len() == 2 && s.each(".helps").iter().all(|it| !it.contains("h0.rs")));
 }
 
 /// The sign says in red that one failed, and its hint why and how long it took.
@@ -7456,7 +7458,7 @@ fn nobody_changes_place_under_the_pointer() {
 fn one_that_failed_says_why_and_how_long_it_took() {
     let mut s = talk(&format!("{}help h0 fail The shop is shut.\nhelp h1 done Fine.\nwait", many(3).1));
     s.watch();
-    s.until("two have ended", |s| s.all(".helps.broke").len() == 1 && s.all(".helps.crew-over").len() == 1);
+    s.until("two have ended", |s| s.all(".helps.broke").len() == 1 && s.all(".helps").len() == 2);
     s.run(300.0);
     assert_eq!(s.says(".over-sign.broke"), "1 failed");
     let hint =
@@ -7479,7 +7481,7 @@ fn a_swarm_has_one_field_and_scrolls_inside() {
     ));
     s.until("how many run", |s| s.says(".talk-says") == "Waits for 14 helpers");
     s.watch();
-    s.until("the comb", |s| s.all(".helps").len() == 15 && s.says(".crew-sum").starts_with("1 of 15helpers done"));
+    s.until("the comb", |s| s.all(".helps").len() == 14 && s.says(".crew-sum").starts_with("1 of 15helpers done"));
     s.run(300.0);
     let (glass, field, talk) = (s.rect(s.one(".crew-glass")), s.rect(s.one(".comb")), s.rect(s.one(".talk-scroll")));
     assert!(
