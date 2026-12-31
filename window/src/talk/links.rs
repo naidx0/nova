@@ -1,5 +1,7 @@
 //! A press on a link in a talk. The kit only knows how to open those that lead out.
 
+use std::rc::Rc;
+
 use nova_desk::{
     sources::{self, Named},
     words,
@@ -9,11 +11,12 @@ use nova_model::{Kind, Profile, ThingId, does};
 use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, ui};
 
 use crate::files::{self, kept};
-use crate::float::Under;
+use crate::float::{self, Under};
 use crate::gives;
 use crate::nova::Nova;
 use crate::press::{hand, item, open, soon, taken};
 use crate::start::Icon;
+use crate::table::Taken;
 
 const FAR: &str = "It opens only on its own computer";
 
@@ -245,6 +248,13 @@ pub fn listen(doc: &mut Document, scroll: NodeId, thing: ThingId) {
             gives::files::takes(doc, ev, card, thing, path);
         }
     });
+    doc.on(scroll, EventKind::KeyDown, move |doc, ev| {
+        if let Some(card) = doc.closest(ev.target, ".made-go, .made-last")
+            && let Some(link) = link(doc, card)
+        {
+            float::asks_by_keys(doc, ev, card, move |n, at| menu(n, thing, at, link, None));
+        }
+    });
     doc.on_capture_event(scroll, EventKind::PointerDown, move |doc, ev| {
         if ev.button == PointerButton::Secondary
             && let Some(link) =
@@ -320,6 +330,7 @@ fn alone_on_top(nova: &mut Nova, thing: ThingId, link: &str) {
 fn menu(nova: &mut Nova, thing: ThingId, at: Under, link: String, name: Option<String>) {
     let out = link.contains("://") && !link.starts_with("file:") || local(&link).is_some();
     let what = if out { link.clone() } else { words::file_link(&link).0 };
+    let file = (!out).then(|| link.clone());
     let copies = item(Icon::Copy, if out { "Copy the address" } else { "Copy the path" }, move |n| {
         n.tell(format!("Copied {}", words::short_path(&what)));
         n.copy(what.clone());
@@ -334,5 +345,7 @@ fn menu(nova: &mut Nova, thing: ThingId, at: Under, link: String, name: Option<S
         item(Icon::ExternalLink, "Open", move |n| follow(n, thing, &link)),
         item(Icon::Plus, "Open as a tab", move |n| alone_on_top(n, thing, &same)),
     ];
-    nova.menu(at, "Link", opens.into_iter().chain(keeps).chain([copies]).collect());
+    let given = file.and_then(|it| gives::files::Files::of(nova, thing, &it));
+    let gives = gives::offers(nova, given.map(|it| Rc::new(it) as Rc<dyn Taken>), at.clone());
+    nova.menu(at, "Link", opens.into_iter().chain(gives).chain(keeps).chain([copies]).collect());
 }

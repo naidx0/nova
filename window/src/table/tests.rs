@@ -556,3 +556,39 @@ fn film(size: (f32, f32)) {
     film.runs(&mut s, 70);
     assert_eq!((files(&s, all[0]), way(&s)), (1, Some("Bring back")));
 }
+
+/// The menu of the row of this one, and what stands behind "Give to".
+fn menu_of(s: &mut Screen, thing: ThingId) -> Vec<String> {
+    let row = row_of(s, thing);
+    s.press_with(row, PointerButton::Secondary);
+    s.run(300.0);
+    s.choose("Give to\u{2026}");
+    s.run(300.0);
+    s.each(".pop:not(.closing) .mi")
+}
+
+/// The same table without a hand: a session is given to another one, and nobody is offered who would not take it.
+#[test]
+fn a_session_is_given_by_the_menu_too() {
+    let (mut s, all) = sessions(&["Till", "Receipt", "Berth"]);
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    let lines = menu_of(&mut s, all[1]);
+    assert_eq!(
+        lines,
+        ["Berth", "Till", "Nova", "Search sessions"],
+        "not itself, and no new session: its place is in the list"
+    );
+    s.choose("Till");
+    s.run(300.0);
+    assert_eq!((files(&s, all[0]), s.window.nova.note()), (1, Some("Given to Till")));
+    assert_eq!(s.window.nova.desk.front(), View::Thing(all[2]), "one stays where one is");
+    // And any other by its name.
+    menu_of(&mut s, all[1]);
+    s.choose("Search sessions");
+    s.run(400.0);
+    s.types("ber");
+    s.until("one is found", |s| s.all(".hit").len() == 1);
+    s.key(Key::Enter, Modifiers::default());
+    s.run(300.0);
+    assert_eq!(files(&s, all[2]), 1);
+}

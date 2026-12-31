@@ -220,6 +220,23 @@ fn a_file_goes_from_an_answer_to_another_session() {
     s.until("the file", |s| s.all(".pane").len() == 2);
 }
 
+/// Without a hand too: the menu of its card has all who can have it.
+#[test]
+fn a_file_of_an_answer_is_given_by_its_menu() {
+    let mut s = Screen::new();
+    let (other, thing, folder) = made(&mut s);
+    let card = s.one(".made-go");
+    s.press_with(card, PointerButton::Secondary);
+    s.run(300.0);
+    s.choose("Give to\u{2026}");
+    s.run(300.0);
+    assert_eq!(s.each(".pop:not(.closing) .mi")[..2], ["New session", "Edit notes.md Mine"]);
+    s.choose("Till on one page");
+    s.run(300.0);
+    assert_eq!(files(&s, other), [folder.join("notes.md").display().to_string()]);
+    assert_eq!(s.window.nova.here(), Some(thing));
+}
+
 /// `NOVA_PICTURES=<folder>`: single pictures for a film.
 #[test]
 #[ignore = "pictures to look at"]

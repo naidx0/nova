@@ -33,7 +33,8 @@ impl Files {
     pub fn of(nova: &Nova, from: ThingId, link: &str) -> Option<Self> {
         let here = nova.desk.is_here(from);
         let path = if here {
-            files::find(nova, from, link).filter(|it| it.exists())?
+            // As the system writes it, or the same file by another way in would be a second one.
+            files::find(nova, from, link).filter(|it| it.exists())?.components().collect()
         } else {
             let path = words::file_link(link).0;
             // As that computer writes it: what is whole on a PC is not on a Mac.
@@ -150,10 +151,12 @@ impl Taken for Files {
             }
             To::Box(thing) => self.puts(nova, thing, all, true, None, plate),
             To::Line(thing) => self.puts(nova, thing, all, false, None, plate),
+            // As over the rest of the window: an empty tab in front works there from now on, whatever is written in it.
+            To::New(None) if matches!(&all[..], [one] if one.is_dir()) => projects::tossed(nova, all),
             To::New(group) => {
                 let Some((thing, began)) = begins(nova, group) else { return false };
                 match &all[..] {
-                    // A session with a folder works in it, as when one lets it go over the window.
+                    // A session with a folder works in it.
                     [one] if one.is_dir() => projects::begin(nova, thing, one),
                     _ => self.puts(nova, thing, all, true, began, plate),
                 }
@@ -197,7 +200,7 @@ impl Files {
             }
             return nova.tell(says(nova, thing).replacen("Give", "Given", 1));
         }
-        nova.my::<Plate>().0 = Some(plate);
+        nova.my::<Plate>().0 = Some(plate).filter(|it| *it != Vec2::ZERO);
         lies_there(nova, thing, had, goes, began);
         nova.my::<Plate>().0 = None;
     }

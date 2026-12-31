@@ -28,6 +28,7 @@ use crate::reach;
 use crate::rooms;
 use crate::start::Icon;
 use crate::table::{self, Does, Place, Taken, What};
+use crate::top;
 
 pub mod files;
 #[cfg(test)]
@@ -401,7 +402,7 @@ pub fn hold_lands(nova: &mut Nova, hold: Hold, to: &To, plate: Vec2) -> bool {
 fn chips(nova: &mut Nova, thing: ThingId, it: ThingId, goes: bool, began: Option<Began>, plate: Vec2) {
     let had = nova.desk.paper(thing).files.len();
     nova.act(|d| d.add_chip(thing, it));
-    nova.my::<Plate>().0 = Some(plate);
+    nova.my::<Plate>().0 = Some(plate).filter(|it| *it != Vec2::ZERO);
     lies_there(nova, thing, had, goes, began);
     nova.my::<Plate>().0 = None;
 }
@@ -543,7 +544,7 @@ pub fn lets_go(nova: &mut Nova, given: &Rc<Given>, to: To, plate: Vec2) -> bool 
         nova.tell(GONE);
         return false;
     }
-    nova.my::<Plate>().0 = Some(plate);
+    nova.my::<Plate>().0 = Some(plate).filter(|it| *it != Vec2::ZERO);
     lands(nova, given, to);
     nova.my::<Plate>().0 = None;
     true
@@ -768,27 +769,84 @@ impl Area for Asks {
 /// The menu with all who can have it.
 pub const GIVE: &str = "Give to";
 
-/// The same without a mouse: the last sessions, a new one, Nova, and every other by its name.
-pub fn chooses(nova: &mut Nova, of: Vec<About>, under: Under) {
-    let Some(given) = Given::new(nova, of).map(Rc::new) else { return };
+/// The same without a mouse: the last sessions, a new one, Nova, and every other by its name. The table is asked as by hand, so
+/// nobody stands there who would not take it.
+pub fn chooses(nova: &mut Nova, given: Rc<dyn Taken>, under: Under) {
     let mut all: Vec<(Ms, ThingId, String)> = nova
         .desk
         .awake()
-        .filter(|it| nova.desk.nova() != Some(it.id) && takes(nova, it.id))
+        .filter(|it| nova.desk.nova() != Some(it.id) && would(nova, &*given, it.id))
         .map(|it| (it.touched, it.id, it.name.clone()))
         .collect();
     all.sort_by_key(|it| std::cmp::Reverse(it.0));
-    let one = |icon: Icon, name: String, to: To| -> MenuItem {
+    let one = |name: String, to: To| -> MenuItem {
         let given = Rc::clone(&given);
-        item(icon, name, move |n: &mut Nova| lands(n, &given, to.clone()))
+        item(Icon::MessageSquare, name, move |n: &mut Nova| by_keys(n, &given, to.clone()))
     };
-    let mut lines = vec![one(Icon::MessageSquare, "New session".into(), To::New(None))];
-    lines.extend(all.into_iter().take(LATELY).map(|(_, id, name)| one(Icon::MessageSquare, name, To::Line(id))));
-    if let Some(own) = nova.desk.nova().filter(|it| takes(nova, *it)) {
-        lines.push(one(Icon::MessageSquare, "Nova".into(), To::Box(own)));
+    let begins = given.over(nova, &Below::Empty(NOWHERE), None).is_some_and(|it| matches!(it.to, To::New(_)));
+    let mut lines: Vec<_> = begins.then(|| one("New session".into(), To::New(None))).into_iter().collect();
+    lines.extend(all.into_iter().take(LATELY).map(|(_, id, name)| one(name, To::Line(id))));
+    if let Some(own) = nova.desk.nova().filter(|it| would(nova, &*given, *it)) {
+        lines.push(one("Nova".into(), To::Box(own)));
     }
     lines.push(item(Icon::Search, "Search sessions", move |n: &mut Nova| find::gives(n, Rc::clone(&given))));
     nova.menu(under, GIVE, lines);
+}
+
+/// The table is asked for somebody, and not for a place in the window.
+const NOWHERE: Box4 = [0.0; 4];
+
+/// Whether this one takes it when it is let go on their row.
+pub fn would(nova: &Nova, given: &dyn Taken, thing: ThingId) -> bool {
+    given.over(nova, &Below::Line(thing, NOWHERE), None).is_some_and(|it| matches!(it.to, To::Line(_)))
+}
+
+/// It is let go there, with no hand from which its chip could come.
+pub fn by_keys(nova: &mut Nova, given: &Rc<dyn Taken>, to: To) {
+    Rc::clone(given).lands(nova, to, Vec2::ZERO);
+}
+
+/// In the menu of what can be given: all who can have it. Nothing for what nobody takes.
+pub fn offers(nova: &Nova, given: Option<Rc<dyn Taken>>, under: Under) -> Option<MenuItem> {
+    let given = given?;
+    let someone = nova.desk.awake().any(|it| would(nova, &*given, it.id));
+    let own = || nova.desk.nova().is_some_and(|it| would(nova, &*given, it));
+    (someone || own()).then(|| {
+        item(Icon::MessageSquare, format!("{GIVE}\u{2026}"), move |n: &mut Nova| {
+            chooses(n, Rc::clone(&given), under.clone());
+        })
+    })
+}
+
+/// All that one can do with something that has no other menu.
+pub fn only(nova: &mut Nova, given: Option<Rc<dyn Taken>>, opens: MenuItem, under: Under) {
+    let gives = offers(nova, given, under.clone());
+    nova.menu(under, "What to do with it", [opens].into_iter().chain(gives).collect());
+}
+
+/// What stands in the window already, by the keys: a tab, a session, a page.
+struct Held(Hold, String);
+
+pub fn held(nova: &Nova, thing: ThingId) -> Option<Rc<dyn Taken>> {
+    Some(Rc::new(Held(Hold::Thing(thing), nova.desk.thing(thing)?.name.clone())))
+}
+
+impl Taken for Held {
+    fn sign(&self, doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+        top::sign(doc, at, nova, moving::view(nova, self.0).unwrap_or(View::Control), false)
+    }
+
+    fn name(&self) -> String {
+        self.1.clone()
+    }
+
+    fn over(&self, nova: &Nova, at: &Below, was: Option<&Over>) -> Option<Over> {
+        held_over(nova, self.0, at, was)
+    }
+
+    fn lands(self: Rc<Self>, nova: &mut Nova, to: To, plate: Vec2) -> bool {
+        hold_lands(nova, self.0, &to, plate)
+    }
 }
 
 /// The sign of its source, by its key.

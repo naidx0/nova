@@ -129,8 +129,6 @@ pub struct Table {
     pub reads: Option<u16>,
     /// The person read once what Clear does to a letter in its mailbox.
     pub knows_clear: bool,
-    /// Beside a session it stands at the side, where there is room, and not over the box.
-    pub at_side: bool,
 }
 
 impl Table {

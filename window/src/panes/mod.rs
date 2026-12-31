@@ -24,7 +24,7 @@ use crate::press::{hand, in_groups, item, press, soon};
 use crate::start::Icon;
 use crate::talk::keep;
 use crate::windows::{self, Lending};
-use crate::{float, glide, left, marks, moving, pages, reach, rooms, terminal, top};
+use crate::{float, gives, glide, left, marks, moving, pages, reach, rooms, terminal, top};
 
 mod holds;
 
@@ -772,6 +772,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
             .map(|it| item(Icon::Undo, words::DISALLOW, move |n| n.act(|d| d.disallow(it)))),
     ];
     let place = [
+        gives::offers(nova, thing.and_then(|it| gives::held(nova, it)), under.clone()),
         // A press here has already brought this pane to the front, so what could not begin does not stand there.
         nova.desk.has_room_beside().then(|| {
             item(Icon::Split, BESIDE_IT, move |n| n.act_then_type(|d| d.begin_beside(Some(id)))).keys(&here("Ctrl+D"))
