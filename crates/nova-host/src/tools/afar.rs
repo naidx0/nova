@@ -651,8 +651,8 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
         mine,
         waits: false,
         sums: false,
-        // One from before reads there how many messages it may still answer. For those two that is enough, and what others
-        // said here is not its own. The words of the person are no answer.
+        // 0.0.10 takes this for the number of all messages in a row and stops at twenty, so it hears only of these two. The
+        // words of the person are no answer.
         hops: if mine { 1 } else { next.answers },
         way: Some(next.way),
         outside: foreign::first(w, by)?,
