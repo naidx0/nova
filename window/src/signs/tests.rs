@@ -381,8 +381,10 @@ fn the_light_goes_round_and_the_cells_stand() {
         .map(|t| ring.still(*t, WIDE as f64, [0.0; 2], [WIDE; 2], Rgba::WHITE, &mut known))
         .map(|dots| dots.chunks(4).map(|it| it[3]).collect())
         .collect();
-    let shape = |n: usize| all[n].iter().map(|it| *it > 40).collect::<Vec<_>>();
-    assert!((1..all.len()).all(|n| shape(n) == shape(0)), "the cells stay where they are");
+    // The edge of a cell has little of its light, and so more or less by what the light is. But what lies in one is never empty.
+    // Of the Comb, which turned, 1574 dots were empty at times.
+    let empty = |at: usize| all.iter().any(|it| it[at] > 8) && all.iter().any(|it| it[at] == 0);
+    assert_eq!((0..WIDE * WIDE).filter(|at| empty(*at)).count(), 0, "the cells stay where they are");
     let six = |n: usize| -> [u8; 6] {
         std::array::from_fn(|i| {
             let (sin, cos) = ((i as f64 + 0.5) * std::f64::consts::TAU / 6.0).sin_cos();
