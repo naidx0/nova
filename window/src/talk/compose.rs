@@ -105,16 +105,20 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if let Some(it) = &first { if whole { <div class="minute-whole">{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }
             <div class="minute">{|doc: &mut Document, at| crate::first::draw(doc, at, nova, thing, it)}</div>
             <div class="minute-kinds">{|doc: &mut Document, at| fresh::kinds(doc, at, nova, thing)}</div> }
-        {|doc: &mut Document, at| windows::lines(doc, at, nova, thing)}
-        if !asked.open() { <div>{|doc: &mut Document, at| crate::drafts::line(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| plugs::line(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| super::lacks::draw(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| super::settled::draw(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| super::relay::draw(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| super::held::draw(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| super::retired::draw(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| crate::over::rights::line(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| crate::first::wrong(doc, at, nova, thing)}</div> }
+        <div class="over-lines">
+            {|doc: &mut Document, at| windows::lines(doc, at, nova, thing)}
+            if !asked.open() {
+                {|doc: &mut Document, at| crate::drafts::line(doc, at, nova, thing)}
+                {|doc: &mut Document, at| plugs::line(doc, at, nova, thing)}
+                {|doc: &mut Document, at| super::lacks::draw(doc, at, nova, thing)}
+                {|doc: &mut Document, at| super::settled::draw(doc, at, nova, thing)}
+                {|doc: &mut Document, at| super::relay::draw(doc, at, nova, thing)}
+                {|doc: &mut Document, at| super::held::draw(doc, at, nova, thing)}
+                {|doc: &mut Document, at| super::retired::draw(doc, at, nova, thing)}
+                {|doc: &mut Document, at| crate::over::rights::line(doc, at, nova, thing)}
+                {|doc: &mut Document, at| crate::first::wrong(doc, at, nova, thing)}
+            }
+        </div>
         {|doc: &mut Document, at| above(doc, at, nova, thing, asked, seen)}
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>

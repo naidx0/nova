@@ -103,15 +103,13 @@
   /* The box has the ground that it had when it was solid, and a little of what is behind it: it has no rim and stands out
      from the page by that ground alone. Its quiet words are read over a white picture and are no typed ones. */
   --writes: rgb(56 56 56); --writes-quiet: #b0b0b0; --writes-filter: blur(12px) saturate(1.6) brightness(0.35);
-  /* Around what is said over the box, without a rim: the page itself where nothing lies behind. */
-  --around-fill: color-mix(in srgb, var(--page) 70%, transparent); --around-filter: blur(12px);
   /* Over a page of the browser, which is no part of the picture that the kit blurs. */
   --over-web: color-mix(in srgb, var(--solid) 90%, transparent); --card-fill: var(--clear-fill);
 }
 /* WebKit draws below the window, so the system blurs that page and it needs its own tint. */
 :root.clear { --over-web: color-mix(in srgb, var(--solid) 70%, transparent); }
 @media (prefers-reduced-transparency: reduce) {
-  :root, :root.clear { --clear-fill: var(--solid); --frost-fill: var(--solid); --deep-fill: var(--solid); --over-web: var(--solid); --clear-filter: none; --frost-filter: none; --deep-filter: none; --around-fill: var(--page); --around-filter: none; }
+  :root, :root.clear { --clear-fill: var(--solid); --frost-fill: var(--solid); --deep-fill: var(--solid); --over-web: var(--solid); --clear-filter: none; --frost-filter: none; --deep-filter: none; }
 }
 
 /* The names under which the kit asks for the same things. */

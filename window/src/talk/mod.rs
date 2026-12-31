@@ -155,6 +155,8 @@ const FAR: f32 = 120.0;
 const SHOWS: f32 = 72.0;
 /// The air over the first thing in sight.
 const TOP: f32 = 12.0;
+/// Over so much of its upper edge the talk goes out of sight.
+const GONE: f32 = 24.0;
 
 /// So long is a row lit that one was led to: `--meant`.
 const MEANT: f64 = 1_600.0;
@@ -1000,7 +1002,9 @@ impl Area for Talk {
             self.sent_item = nova.desk.said_waiting(thing).last().map(|it| it.item);
         }
         if self.glass {
-            let line = first(doc, ".question, .talk-now:not(.only-signs), .looks-now").is_some();
+            let lines =
+                ".question, .talk-now:not(.only-signs), .looks-now, .over-lines :is(.lacks, .also, .tab-line, .cannot)";
+            let line = first(doc, lines).is_some();
             doc.toggle_class(self.at, "talk-ends", line);
         }
         self.helps.stale();
@@ -1214,7 +1218,7 @@ impl Area for Talk {
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
         }
         let y = doc.node(self.scroll).scroll.y;
-        let gone = (y / part).clamp(0.0, 6.0);
+        let gone = (y / part).clamp(0.0, GONE);
         if self.gone != gone {
             self.gone = gone;
             doc.style(if self.glass { self.at } else { self.fades }).var("--gone", &format!("{gone}px"));
