@@ -25,6 +25,8 @@ const WHOLE: u32 = u32::MAX;
 const JUST: f64 = 0.35;
 /// In place of the number of a program that is not open yet. No program has it.
 const CLOSED: u32 = 0;
+/// Before the yes to a program that is not open yet.
+const OPENS: &str = "Open and lend";
 /// Longer names of programs are cut in an answer.
 const PROGRAM: usize = 28;
 /// Seconds between two looks at which window a question means, while one can see it.
@@ -187,10 +189,16 @@ pub fn meant(nova: &Nova, q: &Question) -> Option<String> {
         return Some(format!("{} is opening.", it.name));
     }
     Some(match seen(nova).fits.get(&q.id)? {
-        None if let Some(it) = opening::fits(nova, q.id) => format!("{}. It opens when you lend it.", it.name),
+        None if let Some(it) = opening::fits(nova, q.id) => format!("{} is not open yet.", it.name),
         Some(it) => format!("{}, {}", it.name, it.program),
         None => "Which one is not clear. You choose it next.".into(),
     })
+}
+
+/// What the yes says where it opens the program first.
+pub fn opens_first(nova: &Nova, q: &Question) -> Option<&'static str> {
+    q.window?;
+    (seen(nova).fits.get(&q.id)?.is_none() && opening::fits(nova, q.id).is_some()).then_some(OPENS)
 }
 
 /// What lends every window of its program. Nothing where only single windows are lent.
@@ -200,7 +208,10 @@ pub fn whole(nova: &Nova, q: &Question) -> Option<(String, Answer)> {
         Some(it) => (&it.program, it.of?.process),
         None => (&opening::fits(nova, q.id).filter(|it| it.whole)?.name, CLOSED),
     };
-    let says = format!("Lend {} for this session", nova_model::clip(program, PROGRAM));
+    let name = nova_model::clip(program, PROGRAM);
+    // Short enough for all of them to stand in one row, as where the program is open.
+    let says =
+        if process == CLOSED { format!("{OPENS} all of {name}") } else { format!("Lend {name} for this session") };
     Some((says, Answer::Picked(vec![WHOLE, process])))
 }
 

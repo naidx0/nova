@@ -69,6 +69,13 @@ pub fn lies_open(s: &mut Screen, all: Vec<Open>) {
     s.window.nova.my::<Lending>().pretend = all;
 }
 
+/// What was lent is given back, as the system says it. A pretended window says nothing by itself.
+pub fn all_gone(s: &mut Screen) {
+    let all: Vec<_> = seen(&s.window.nova).lent.iter().map(|it| it.id).collect();
+    all.into_iter().for_each(|id| hears(&mut s.window.nova, id, News::Gone(String::new())));
+    s.run(48.0);
+}
+
 pub fn is_ended(s: &Screen) -> bool {
     seen(&s.window.nova).did.last() == Some(&"end")
 }
@@ -179,7 +186,7 @@ fn a_program_that_is_not_open_opens_once_after_the_question_and_its_window_is_le
     did(&mut s);
     borrows(&mut s, "Ledger");
     s.until("it is found", |s| s.says(".meant") == "Ledger is not open yet.");
-    assert_eq!(s.says(".question .pill"), "Open and lend\nOpen and lend Ledger for this session\nNot now");
+    assert_eq!(s.says(".question .pill"), "Open and lend\nOpen and lend all of Ledger\nNot now");
     assert!(!did(&mut s).contains(&"starts"), "nothing opens by asking");
     s.press(".question .pill:nth-child(2)");
     s.until("it opens", |s| s.says(".meant") == "Ledger is opening.");
@@ -1077,9 +1084,7 @@ fn the_tab_beside_the_talk_says_which_window_it_is() {
     assert_eq!(s.says(".tool-name"), "Order 17");
     lend(&mut s, thing);
     assert_eq!(s.says(".tool-name"), "2 windows");
-    let all: Vec<_> = seen(&s.window.nova).lent.iter().map(|it| it.id).collect();
-    all.into_iter().for_each(|id| hears(&mut s.window.nova, id, News::Gone(String::new())));
-    s.run(48.0);
+    all_gone(&mut s);
     assert_eq!(s.says(".tool-name"), "Window");
 }
 
