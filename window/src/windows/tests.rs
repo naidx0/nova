@@ -240,6 +240,8 @@ fn a_new_window_of_a_program_that_is_lent_comes_along_and_one_of_another_program
         program: "Paper".into(),
         ..window(5, "Letters", None)
     });
+    // One that is lent window by window, as a terminal is, also when the lent one started it.
+    all.push(Open { of: None, program: "Terminal".into(), ..window(9, "Prompt", None) });
     lies_open(&mut s, all.clone());
     did(&mut s);
     s.say("tool read {\"what\":\"Stock list\"}");

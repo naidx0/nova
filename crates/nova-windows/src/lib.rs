@@ -227,6 +227,8 @@ pub struct Program {
 /// Programs of which one window is lent and never all of them, by the file that runs or by what a Mac calls them: browsers,
 /// what keeps passwords, terminals, what looks after the system and Nova, and what has a whole other computer in its window.
 /// The folders are among them, because the old settings of Windows stand in the same program.
+/// Not checked at their makers, and lent whole if they are called otherwise: `termius`, `mobaxterm`, `vmconnect`, `parsecd`,
+/// `virtualboxvm`, `teamviewer`, `vmware` and `vmplayer` on Windows, `com.dashlane` and `com.markmcguill.strongbox` on a Mac.
 #[cfg(any(windows, target_os = "macos", test))]
 const ONE_BY_ONE: &str = if cfg!(target_os = "macos") {
     "\
