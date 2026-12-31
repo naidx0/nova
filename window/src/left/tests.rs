@@ -3,6 +3,7 @@ use nova_model::{Kind, Profile};
 use stencil_ui::css::{Image, Property, Value};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, PointerButton};
 
+use crate::calm_tests::{list_of_a_day, row};
 use crate::tests::Screen;
 
 fn attr(s: &Screen, node: stencil_ui::NodeId, name: &str) -> String {
@@ -326,7 +327,14 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
             let begins = s.rect(can)[0];
             let all = within(&s, ".first, .works-in");
             assert_eq!(all.len(), count, "each has as many lines as were chosen");
+            // They stand on the line of the name, and the signs in them reach no other one.
+            let [_, top, _, high] = s.rect(s.part(can, ".ico"));
             for line in all {
+                let [_, y, _, h] = s.rect(line);
+                if y >= top + high || y + h <= top {
+                    continue;
+                }
+                assert!(s.window.ui.has_class(line, "first"), "{count} lines: what one can do lies on another line");
                 let ends = ends(&mut s, line);
                 if ends > begins + 0.5 {
                     wrong.push(format!(
@@ -340,8 +348,8 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The computer that begins its line is read whole beside what one can do, or it goes whole: also the widest name in the
-/// narrowest list.
+/// What one can do stands on the line of the name, so the computer is read as before: also the widest name in the narrowest
+/// list.
 #[test]
 fn under_the_pointer_the_name_of_a_computer_is_never_cut() {
     let mut s = Screen::new();
@@ -349,7 +357,6 @@ fn under_the_pointer_the_name_of_a_computer_is_never_cut() {
     let name = "W".repeat(nova_model::NICK);
     s.window.nova.act(|d| d.call(0, &name));
     s.until("its name", |s| s.each(".session .far").iter().all(|it| *it == name));
-    let mut stays = vec![];
     for wide in [200.0, 240.0, 271.0, 272.0, 352.0] {
         s.over_nothing();
         let grip = s.one(".beside-list .divider");
@@ -364,29 +371,40 @@ fn under_the_pointer_the_name_of_a_computer_is_never_cut() {
         let (line, far) = (s.part(row, ".works-in"), s.part(row, ".far.alone"));
         let ([x, _, w, _], [from, _, long, _]) = (s.rect(line), s.rect(far));
         let seen = s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
-        // The line begins to fade 68 before its end.
-        let whole = from + long <= x + w - 68.0;
-        assert!(seen == 0.0 || whole, "{wide}: it ends at {}, the line fades from {}", from + long, x + w - 68.0);
-        stays.push(seen == 1.0);
+        assert!(seen == 1.0 && from + long <= x + w, "{wide}: it ends at {}, its line at {}", from + long, x + w);
+        assert!(!fades(&s, line), "{wide}: its line fades");
     }
-    assert_eq!(stays, [false, false, false, true, true], "it stays in a list as wide as it comes");
 }
 
-/// Beside a short project its sign stood alone, without the name of the computer.
+/// Whether something of it is faded away.
+fn fades(s: &Screen, it: NodeId) -> bool {
+    matches!(s.window.ui.node(it).style().computed.get(Property::MaskImage), Value::Images(all) if matches!(all.first(), Some(Image::Linear(_))))
+}
+
+/// Decided 88: "The time, the project and the computer do not fade under the pointer. Only the line with the name makes room."
 #[test]
-fn under_the_pointer_nothing_is_left_of_the_computer() {
+fn under_the_pointer_only_the_line_of_the_name_fades() {
     let mut s = Screen::new();
-    two(&mut s);
-    third_in_shop(&mut s);
-    s.over_nothing();
-    let row = s.all(".session").into_iter().find(|it| s.window.ui.text_content(*it).contains("Shop")).unwrap();
-    let far = s.part(row, ".far");
-    let seen =
-        |s: &Screen| s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
-    assert_eq!(seen(&s), 1.0);
-    s.over(row);
-    s.run(300.0);
-    assert_eq!(seen(&s), 0.0);
+    list_of_a_day(&mut s);
+    for lines in [Lines::Two, Lines::Three] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        s.over_nothing();
+        s.run(400.0);
+        for name in ["Receipt one cent off", "Order form on the phone", "Letter to all customers"] {
+            let it = row(&s, name);
+            s.over(it);
+            s.run(400.0);
+            assert!(fades(&s, s.part(it, ".first")), "{lines:?}, {name}: the name makes room");
+            for part in s.window.ui.query_all_in(it, ".works-in, .works-in *").unwrap() {
+                let seen = s.window.ui.node(part).style().computed.number(Property::Opacity).unwrap_or(1.0);
+                let its = s.window.ui.text_content(part);
+                assert!(seen == 1.0, "{lines:?}, {name}: {its:?} is seen at {seen}");
+            }
+            for line in s.window.ui.query_all_in(it, ".works-in").unwrap() {
+                assert!(!fades(&s, line), "{lines:?}, {name}: {:?} fades", s.window.ui.text_content(line));
+            }
+        }
+    }
 }
 
 #[test]
@@ -3289,3 +3307,61 @@ fn the_list_stands_still_for_the_pointer_after_a_hand_and_for_no_empty_hand() {
 /// What a pull takes from that place.
 #[derive(Default)]
 struct Has(Option<nova_model::ThingId>);
+
+/// The rule for less motion was weaker than the one that starts the light, so it went on over every name at work.
+#[test]
+fn with_less_motion_no_name_at_work_has_a_light() {
+    let lit = |s: &Screen| {
+        let light = |it: &NodeId| {
+            format!("{:?}", s.window.ui.node(*it).style().computed.get(Property::AnimationName)).contains("passes")
+        };
+        s.all(".busy .name, .busy .name-begins").iter().filter(|it| light(it)).count()
+    };
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    assert!(lit(&s) > 1, "else it has one");
+    s.window.ui.set_reduced_motion(true);
+    s.run(100.0);
+    assert_eq!(lit(&s), 0, "less motion");
+    s.window.ui.set_reduced_motion(false);
+    s.window.ui.toggle_class(s.window.ui.root(), "afar", true);
+    s.run(100.0);
+    assert_eq!(lit(&s), 0, "seen from another computer");
+}
+
+/// Decided 31 and 88: nothing pushes the sign of a computer that is away out, and what one can do stands beside it.
+#[test]
+fn the_sign_of_a_computer_that_is_away_stays_under_the_pointer() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    for lines in [Lines::One, Lines::Two, Lines::Three] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        // One was at work there, one rests, and the last has a long name.
+        for name in ["Names for the new teas", "Photos for the catalogue", "Opening hours for the spring"] {
+            s.over_nothing();
+            s.run(400.0);
+            let it = row(&s, name);
+            let sign = |s: &Screen| s.part(it, ".gone-is");
+            let there = s.rect(sign(&s));
+            s.over(it);
+            s.run(400.0);
+            assert_eq!(s.rect(sign(&s)), there, "{lines:?}, {name}: it does not move");
+            for up in s.window.ui.inclusive_ancestors(sign(&s)).take_while(|up| *up != it) {
+                let seen = s.window.ui.node(up).style().computed.number(Property::Opacity).unwrap_or(1.0);
+                assert!(seen == 1.0 && !fades(&s, up), "{lines:?}, {name}: it is not all there");
+            }
+            let [x, y, w, h] = there;
+            for button in s.window.ui.query_all_in(it, ".can button").unwrap() {
+                let [left, top, wide, high] = s.rect(button);
+                let over = left < x + w && x < left + wide && top < y + h && y < top + high;
+                assert!(!over, "{lines:?}, {name}: a button lies over it");
+            }
+            let line = s.rect(s.part(it, ".first"));
+            if lines != Lines::Three {
+                let [from, _, wide, _] = s.rect(it);
+                assert!((from + wide - 14.0 - x - w).abs() < 0.6, "{lines:?}: it ends 14 before the row: {there:?}");
+                assert!((line[1] + line[3] / 2.0 - y - h / 2.0).abs() < 1.1, "{lines:?}: beside the name");
+            }
+        }
+    }
+}
