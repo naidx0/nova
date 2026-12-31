@@ -1067,6 +1067,14 @@ pub fn no_change(away: &str) -> String {
     format!("{away}, so nothing there was changed.")
 }
 
+/// "Do it now" came too late for these.
+pub fn changed_meanwhile(did: &[String]) -> String {
+    match did {
+        [one] => format!("Changed meanwhile, so not done: {one}"),
+        all => format!("Changed meanwhile, so {} presses were not done", all.len()),
+    }
+}
+
 /// Presses that did not go. `left`: one of them did, and no answer came.
 pub fn presses_missed<'a>(did: impl Iterator<Item = &'a str>, left: bool) -> String {
     let did: Vec<_> = did.collect();

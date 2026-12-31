@@ -1,7 +1,7 @@
 //! Presses that count only at once and went away with the link that they were for. The person hears which, as soon as their
 //! computer is there again and it is known whether they can still be done.
 
-use nova_model::{Act, ActId, JobState, Ms, ThingId};
+use nova_model::{Act, ActId, JobState, Ms, ThingId, plans::DoPlan};
 use uuid::Uuid;
 
 use crate::{Desk, Reach, Show, words};
@@ -62,6 +62,7 @@ impl Desk {
 
     /// "Do it now": what `Show::Missed` told of last.
     pub fn do_missed(&mut self) {
+        let mut late = vec![];
         for it in std::mem::take(&mut self.not_done) {
             if !self.only_now(ThingId(it.about)) {
                 return;
@@ -69,7 +70,13 @@ impl Desk {
             if self.still_can(&it) {
                 self.note_as(it.h, it.about, it.id, it.act);
                 self.send_off(it.h, it.about);
+            } else {
+                late.push(it.says);
             }
+        }
+        // Somebody did it meanwhile, or it is about something else by now.
+        if !late.is_empty() {
+            self.say_note(&words::changed_meanwhile(&late));
         }
     }
 
@@ -100,19 +107,33 @@ impl Desk {
             Act::Shorten { .. } => format!("shortened the memory of {its}"),
             Act::Switch { .. } => format!("switched {its}"),
             Act::GoOn { thing, .. } => format!("went on with {}", name(*thing)),
-            Act::Job { thing, job, on, .. } => {
+            Act::Job { thing, job, .. } | Act::KeepJob { thing, job } => {
                 let job = self.jobs_of(*thing).into_iter().find(|it| it.id == *job).map(|it| {
                     // As it stands in the list.
                     let page = it.ports.first().and_then(|it| it.page.clone());
                     page.unwrap_or_else(|| it.words.clone())
                 });
-                let does = if *on { "started" } else { "stopped" };
+                let does = match act {
+                    Act::Job { on: true, .. } => "started",
+                    Act::Job { .. } => "stopped",
+                    _ => "kept",
+                };
                 job.map_or_else(|| format!("{does} a command in {its}"), |it| format!("{does} {it}"))
             }
             Act::StopCall { .. } => format!("stopped a command in {its}"),
             Act::SendNow { .. } => format!("sent now in {its}"),
+            Act::Plan(DoPlan::Stop { thing, step: Some(_), .. }) => {
+                format!("stopped a step of the plan of {}", name(*thing))
+            }
             Act::Plan(it) => format!("stopped the plan of {}", name(it.thing())),
-            _ => format!("stopped {its}"),
+            Act::StartNow { thing, .. } => format!("started {} now", name(*thing)),
+            Act::Batch { things, .. } => match &things[..] {
+                [one] => format!("stopped {}", name(*one)),
+                all => format!("stopped {} helpers", all.len()),
+            },
+            act => {
+                act.halts().map_or_else(|| format!("a press in {its}"), |(thing, _)| format!("stopped {}", name(thing)))
+            }
         }
     }
 }
