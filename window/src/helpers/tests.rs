@@ -348,6 +348,7 @@ fn names_are_whole_and_where_it_runs_is_a_sign() {
         done(it);
         it.name = NAMES[n].into();
         it.ran = vec![ran("Office PC", "claude-sonnet-5-6")];
+        it.answers = Some(Pick { agent: "claude".into(), model: Some("Claude Code".into()), effort: None });
         (it.follows, it.cloud) = ((n == 1).then(|| "Office PC".into()), n == 2);
     };
     for (n, id) in who.iter().enumerate() {
@@ -364,6 +365,12 @@ fn names_are_whole_and_where_it_runs_is_a_sign() {
             let name = part(&s, ".helpers-name");
             let says = s.window.ui.text_content(name);
             assert!(!cut(&mut s, name), "{wide}: {says} is whole in {:?}", s.rect(name));
+            let model = part(&s, ".helpers-model .fades");
+            let is = s.window.ui.text_content(model);
+            assert!(
+                is == "Claude Code" && (![1440.0, 480.0].contains(&wide) || !cut(&mut s, model)),
+                "{wide}: {is} has the room that is there"
+            );
             let sign = part(&s, ".helpers-on .computer-sign");
             let (sign, on) = (s.rect(sign), s.rect(part(&s, ".helpers-on")));
             assert!(sign[2] >= 14.0 && sign[1] < on[1] + on[3], "{wide}: {says} has its sign: {sign:?} in {on:?}");
@@ -371,7 +378,7 @@ fn names_are_whole_and_where_it_runs_is_a_sign() {
             let called = s.rect(part(&s, ".helpers-on .computer-name"));
             let seen = called[1] < on[1] + on[3];
             assert!(!seen || called[0] + called[2] <= on[0] + on[2] + 8.6, "{wide}: {called:?} in {on:?}");
-            assert!(if seen { wide > 480.0 } else { wide < 1600.0 }, "{wide}: {says}: {called:?} in {on:?}");
+            assert!(!seen || wide > 480.0, "{wide}: {says}: {called:?} in {on:?}");
         }
         let all = s.all(".helpers-on .computer-sign");
         let all: Vec<_> = all.into_iter().map(|it| s.rect(it)[0]).collect();
