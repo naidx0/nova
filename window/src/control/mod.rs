@@ -228,6 +228,8 @@ pub struct Page {
     /// The lines of the table, and those that its list was made of. They are the same until something in them changes.
     lines: RefCell<Option<Rc<table::Lines>>>,
     drawn: RefCell<Option<(NodeId, Rc<table::Lines>)>>,
+    /// What came into them a moment ago, and when.
+    late: RefCell<Vec<(f64, table::Held)>>,
     /// More places are there than the few that one sees at first, and the person wants all of them.
     every_source: bool,
     /// What `through.hides` was made of, and until when it holds.
