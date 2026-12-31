@@ -1212,6 +1212,19 @@ mod tests {
         assert_eq!(all.secret("https://evil.example", "ada"), Err(OTHER.into()));
     }
 
+    /// The person showed that it is them. One entry that the key store does not give is no reason to open nothing.
+    #[test]
+    fn a_site_that_cannot_be_read_keeps_no_other_from_opening() {
+        let (shut, site) = ("https://a.example", "https://b.example");
+        let keys = Rc::new(Shut(Tiny::default(), shut));
+        let all = Logins::new(keys.clone());
+        all.keep(site, "ada", Secret::new("tiger-1".into())).unwrap();
+        assert_eq!(all.opens(b"signed by one", &[shut.into(), site.into()]), Ok(Opened::Fine));
+        assert!(!holds(&keys.0, "tiger-1"), "what stands behind it in the row is sealed too");
+        assert_eq!(all.secret(site, "ada"), Ok(Some(Secret::new("tiger-1".into()))));
+        assert!(all.names(shut).is_err(), "and nobody calls it empty");
+    }
+
     #[test]
     fn another_hello_opens_nothing_and_takes_nothing_away() {
         let tiny = Rc::new(Tiny::default());

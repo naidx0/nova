@@ -758,6 +758,29 @@ fn pictures_of_passwords_from_another_computer() {
     b.shots("bring-6-came", &SIZES, 400.0);
 }
 
+/// What one sees when the key store there gives an error: for all, and for one site.
+#[test]
+#[ignore = "takes pictures"]
+fn pictures_of_passwords_that_could_not_be_read() {
+    const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
+    let mut keys = None;
+    let (mut a, mut b) = two_of(|a| keys = Some(shuts(a, &ALL, &[])));
+    let keys = keys.unwrap();
+    for s in [&mut a, &mut b] {
+        s.window.nova.act(|d| _ = d.set("frame", "night"));
+        s.run(600.0);
+    }
+    both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("could not be read"));
+    b.shots("unread-1-none-of-them", &SIZES, 400.0);
+    b.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    b.run(300.0);
+    *keys.1.borrow_mut() = Some(vec!["https://bank.example"]);
+    b.press(LINE);
+    both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("3 passwords"));
+    asks(&mut a, &mut b);
+    a.shots("unread-2-one-site", &SIZES, 600.0);
+}
+
 /// The three presses, each window in a film of its own with the same clock, to be laid side by side.
 #[test]
 #[ignore = "a film"]
