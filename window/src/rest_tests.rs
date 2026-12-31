@@ -9,7 +9,7 @@ use nova_model::ThingId;
 use stencil_ui::{InputEvent, Key, Modifiers};
 
 use crate::files::Stage;
-use crate::nova::{WALL, now};
+use crate::nova::{WALL, box_id, now};
 use crate::talk::tests::page_png;
 use crate::tests::{Screen, notes};
 
@@ -171,6 +171,65 @@ fn what_twenty_tabs_hold() {
     notes("what-twenty-tabs-hold", &says);
 }
 
+/// How long the first picture takes of each of twenty talks to which one comes back, a moment after one left it and after
+/// more than five minutes, and what the pictures of a talk that streams take while the twenty let go: its longest ones, and
+/// those of the second in which it happens. Without the graphics card. `NOVA_PICTURES=<folder>` writes the numbers there.
+#[test]
+#[ignore = "a measurement"]
+fn what_the_way_back_takes() {
+    let (mut s, _engine) = apart();
+    let all = tabs(&mut s, 0, 20, 8);
+    let took = |s: &mut Screen| {
+        let from = std::time::Instant::now();
+        s.frame();
+        s.scene();
+        from.elapsed().as_secs_f64() * 1_000.0
+    };
+    let mut says = String::new();
+    let mut note = |what: &str, mut all: Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        let at = |part: usize| all[(all.len() * part / 100).min(all.len() - 1)];
+        let line = format!("{what:40} middle {:6.2} ms, 95 of 100 {:6.2}, longest {:6.2}\n", at(50), at(95), at(100));
+        eprint!("{line}");
+        says += &line;
+    };
+    for (what, seconds) in [("back at once", 1.0), ("back after six minutes", 361.0), ("and once more", 361.0)] {
+        s.press("#new-tab");
+        s.run(300.0);
+        goes_by(&mut s, seconds);
+        let back = |talk: &ThingId| {
+            s.window.nova.act(|d| d.go(View::Thing(*talk)));
+            let first = took(&mut s);
+            s.run(200.0);
+            first
+        };
+        note(what, all.iter().map(back).collect());
+    }
+    // The twenty were left a moment ago.
+    s.press("#new-tab");
+    s.run(300.0);
+    goes_by(&mut s, 294.0);
+    s.say("stream 14");
+    s.until("it writes", |s| !s.all(".answer").is_empty());
+    let (mut others, mut then) = (vec![], vec![]);
+    let (left, from) = (now(), std::time::Instant::now());
+    while from.elapsed() < Duration::from_secs(12) {
+        let begins = std::time::Instant::now();
+        WALL.set(Some(left + from.elapsed().as_millis() as i64));
+        let one = took(&mut s);
+        let second = from.elapsed().as_secs_f64();
+        if (3.0..8.0).contains(&second) {
+            then.push(one)
+        } else {
+            others.push(one)
+        }
+        std::thread::sleep(Duration::from_micros(16_667).saturating_sub(begins.elapsed()));
+    }
+    note("a talk streams", others);
+    note("and twenty let go meanwhile", then);
+    notes("what-the-way-back-takes", &says);
+}
+
 /// All that one sees of the talk in front, but how long ago it was: what it says, where it stands and whether a picture is
 /// there, and how many of those are tiny.
 fn sees(s: &Screen) -> (Vec<String>, usize) {
@@ -223,6 +282,54 @@ fn a_talk_that_one_comes_back_to_is_all_there_in_the_first_picture() {
         assert_eq!(tiny, if all_tiny { pictures } else { 0 }, "after {after} s");
         s.until("they are whole again", |s| sees(s).1 == 0);
         assert_eq!(sees(&s).0, was, "after {after} s, and a moment later");
+    }
+}
+
+/// A step that was opened, a question that nobody answered yet, and half an answer to it. The caret stands where it does
+/// after every change of tabs.
+#[test]
+fn what_one_left_in_a_talk_is_there_an_hour_later() {
+    let (mut s, _engine) = apart();
+    let talk = tabs(&mut s, 0, 1, 1)[0];
+    let trip = |s: &mut Screen, seconds: f64| {
+        s.press("#new-tab");
+        s.run(300.0);
+        goes_by(s, seconds);
+        s.window.nova.act(|d| d.go(View::Thing(talk)));
+        s.frame();
+        let input = s.window.ui.node(s.one(&format!("#{}", box_id(talk)))).input();
+        (sees(s).0, input.value().to_owned(), input.caret(), input.anchor())
+    };
+    s.wheel(".talk-scroll", -50_000.0);
+    s.run(300.0);
+    for opens in [".took", ".told-quiet"] {
+        s.press(opens);
+        s.run(400.0);
+    }
+    let step = s.all(".told-line").into_iter().find(|it| s.window.ui.text_content(*it).contains("npm test"));
+    s.press_with(step.unwrap(), stencil_ui::PointerButton::Primary);
+    s.run(500.0);
+    let opened = |s: &mut Screen| {
+        s.wheel(".talk-scroll", -50_000.0);
+        s.run(300.0);
+        (s.says(".told-came"), s.all(".told-line").len())
+    };
+    let was = opened(&mut s);
+    assert!(was.0.contains("ok 0 till/0/0/0") && was.0.contains("ok 79 till/0/0/0"), "{}", was.0);
+    trip(&mut s, 3_600.0);
+    assert_eq!(opened(&mut s), was, "what was opened");
+
+    s.press(&format!("#{}", box_id(talk)));
+    s.say("free Cash, Card");
+    s.until("a question", |s| !s.all(".question").is_empty());
+    s.press(&format!("#{}", box_id(talk)));
+    s.run(300.0);
+    s.types("Both, but the card first");
+    s.run(300.0);
+    let was = trip(&mut s, 1.0);
+    assert_eq!((&*was.1, s.all(".question").len()), ("Both, but the card first", 1));
+    for seconds in [301.0, 3_600.0] {
+        assert_eq!(trip(&mut s, seconds), was, "after {seconds} s");
     }
 }
 
