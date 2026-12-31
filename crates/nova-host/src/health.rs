@@ -708,18 +708,19 @@ impl Core {
     }
 
     /// This one is signed in there now. What is known of the plan of anybody else is forgotten. The answer is whether it has to
-    /// be asked: also when nobody could say whose the numbers are, and until then these stay.
+    /// be asked: also when nobody could say whose the numbers are, and until then these stay. Where there are none nobody has
+    /// looked, and a question would only hold up a newer program.
     pub fn plan_is_of(&mut self, agent: &str, who: Who) -> bool {
         let was = self.plan_of(agent);
         if was != Some(who) {
             _ = self.store.write(Keep::Soon, |w| w.keep(PLAN_OF, key("plan", agent), Some(&who)));
         }
-        let of = self.plans.iter().find(|it| it.agent == agent).map(|it| it.of);
-        let other = !was.is_some_and(|it| it.is(who)) || of.flatten().is_some_and(|it| Some(it) != who.mark);
+        let Some(of) = self.plans.iter().find(|it| it.agent == agent).map(|it| it.of) else { return false };
+        let other = !was.is_some_and(|it| it.is(who)) || of.is_some_and(|it| Some(it) != who.mark);
         if other {
             self.forget_plan(agent);
         }
-        other || of.is_some_and(|it| it != who.mark)
+        other || of != who.mark
     }
 
     /// Nobody is signed in there any more.
