@@ -101,8 +101,32 @@ fn failed(words: impl Into<String>) -> No {
 }
 
 impl Host {
-    /// A window of this computer says it. Whoever calls this has looked that it is one.
-    pub(crate) async fn asked_for_passwords(self: &Arc<Self>, window: u64, ask: AskPasswords) -> Came<GotPasswords> {
+    /// A window of this computer says it. Whoever calls this has looked that it is one. What it wants and what it takes back
+    /// is noted before this gives anything back, in the order in which the window said it: the rest may run in any.
+    pub(crate) fn asked_for_passwords(
+        self: &Arc<Self>,
+        window: u64,
+        ask: AskPasswords,
+    ) -> impl Future<Output = Came<GotPasswords>> + Send + use<> {
+        let (ends, ended) = oneshot::channel();
+        match &ask {
+            AskPasswords::Bring { wish, .. } => _ = lock(&self.passwords.there).insert(wish.id, (window, ends)),
+            AskPasswords::Leave(id) => {
+                lock(&self.passwords.there).retain(|it, (of, _)| (*it, *of) != (*id, window));
+            }
+            AskPasswords::Count { .. } | AskPasswords::Says { .. } => {}
+        }
+        let host = self.clone();
+        async move { host.answers_for_passwords(window, ask, ended).await }
+    }
+
+    /// `ended`: a wish is over as soon as nobody has the other half of it any more.
+    async fn answers_for_passwords(
+        &self,
+        window: u64,
+        ask: AskPasswords,
+        ended: oneshot::Receiver<()>,
+    ) -> Came<GotPasswords> {
         match ask {
             AskPasswords::Count { road } => {
                 match self.passwords_there(&road, &Passwords::PasswordsCount, self.limits.counts + LATER).await? {
@@ -111,12 +135,13 @@ impl Host {
                 }
             }
             AskPasswords::Bring { road, wish } => {
-                let (id, (ends, ended)) = (wish.id, oneshot::channel());
-                lock(&self.passwords.there).insert(id, (window, ends));
+                let id = wish.id;
                 let there = Passwords::PasswordsWish { wish, name: self.me.name.clone() };
                 let came = tokio::select! {
-                    came = self.passwords_there(&road, &there, self.limits.gives + LATER) => came,
+                    biased;
+                    // Taken back before it began: nobody there hears of it.
                     _ = ended => Err(failed(OVER)),
+                    came = self.passwords_there(&road, &there, self.limits.gives + LATER) => came,
                 };
                 lock(&self.passwords.there).remove(&id);
                 match came? {
@@ -124,10 +149,7 @@ impl Host {
                     Gives::Count(_) => Err(failed(SILENT)),
                 }
             }
-            AskPasswords::Leave(id) => {
-                lock(&self.passwords.there).retain(|it, (of, _)| (*it, *of) != (id, window));
-                Ok(GotPasswords::Heard)
-            }
+            AskPasswords::Leave(_) => Ok(GotPasswords::Heard),
             AskPasswords::Says { id, gives } => self.passwords_said(window, id, gives),
         }
     }

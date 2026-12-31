@@ -1850,7 +1850,8 @@ impl Host {
                 if !self.core().windows.get(&window).is_some_and(Window::is_here) {
                     return give(Err(no(NoCode::Forbidden, "Open Nova on that computer itself.")));
                 }
-                self.spawn(async move { give(host.asked_for_passwords(window, ask).await.map(Got::Passwords)) });
+                let comes = self.asked_for_passwords(window, ask);
+                self.spawn(async move { give(comes.await.map(Got::Passwords)) });
             }
             Get::Check(part) => self.spawn(async move {
                 // Only a person asks here. What an agent asks for must not bring up a question of the system.
