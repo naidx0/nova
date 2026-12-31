@@ -4049,6 +4049,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stencil-canvas",
+ "stencil-diagram-view",
  "stencil-effects",
  "stencil-harness",
  "stencil-highlight",
@@ -6259,7 +6260,6 @@ dependencies = [
 [[package]]
 name = "stencil-diagram-view"
 version = "0.1.0"
-source = "git+https://github.com/stencil-hq/tern?rev=17a8e817a18b5f6e85438fd484e678fdceae648a#17a8e817a18b5f6e85438fd484e678fdceae648a"
 dependencies = [
  "flume",
  "parking_lot",
