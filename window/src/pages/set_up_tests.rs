@@ -272,12 +272,13 @@ fn nova_looks_into_downloads_only_while_the_line_is_open() {
 /// It gets higher, and what one points at stays where it is.
 #[test]
 fn it_stays_on_its_side_while_it_grows_and_nothing_moves_under_the_pointer() {
-    for (wide, high) in [(1440.0, 900.0), (480.0, 800.0), (860.0, 700.0)] {
+    for (wide, high, larger) in [(1440.0, 900.0, 100), (480.0, 800.0, 100), (860.0, 700.0, 100), (1440.0, 900.0, 150)] {
         let (mut s, _) = begins(|home| {
             browser(home, "Chrome", &["Default"], &["https://bread.example/"], &["https://news.example/"]);
             browser(home, "Edge", &["Default"], &["https://work.example/"], &[]);
         });
         s.window.ui.set_viewport(wide, high, 1.0);
+        s.window.nova.act(|d| d.show_size(larger));
         s.run(600.0);
         opened(&mut s);
         let at = |s: &mut Screen| {

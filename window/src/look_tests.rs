@@ -449,8 +449,9 @@ fn setting_up_this_computer() {
             std::fs::write(home.join(it).join("Default/Bookmarks"), "{}").unwrap();
         }
         std::fs::create_dir_all(home.join("programs")).unwrap();
-        for it in ["Chrome", "Edge"] {
-            std::fs::write(home.join("programs").join(it), "").unwrap();
+        // Their signs are made up: a square of one colour.
+        for (it, colour) in [("Chrome", [201, 128, 60, 255]), ("Edge", [63, 143, 158, 255])] {
+            std::fs::write(home.join("programs").join(it), colour.repeat(48 * 48)).unwrap();
         }
         super::web(&mut s.window.nova).brings.home = Some(home);
         s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));

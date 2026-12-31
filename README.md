@@ -40,9 +40,9 @@ You can also fetch `Nova.dmg` or `Nova.exe` from the [latest release](https://gi
 
 Open **Connections** and choose **Set up**. When you first start Nova, you can also choose **Set up this computer** on a new tab.
 
-- On your first computer, open **Connections** and choose **Add a device**. On the new one choose **Use another computer** and enter the link and six digits. Only pair computers you trust.
+- On your first computer, open **Connections** and choose **Add a device**. On the new one choose **Another computer** and enter the link and six digits. Only pair computers you trust.
 - Choose **New session on** the paired computer to use its agents and installed plugins there. Keep it online. For a separate connection, choose **Sign in here too** on a supported service and approve it on this computer.
-- **Plugin folder** shows what a local plugin contains. Choose what to install. Pairing does not copy programs or their sign-ins.
+- **A plugin** shows what a local plugin contains. Choose what to install. Pairing does not copy programs or their sign-ins.
 - **Chrome**, **Edge** or another browser that is here: the first press shows how many bookmarks and sites it has, the second brings them. **Bring over everything** does that for all of them. Cookies and active sign-ins stay in your browser, so sites ask you to sign in again. To use a website where you're already signed in, choose **Open in your browser** from the page menu.
 - **Passwords** copies the address of your browser's own export page. Paste it there and download the file. While that line is open Nova looks for the new file in Downloads and offers to bring it in. If Nova may not look there, press **Choose the file**. Anyone who can read the file can read its passwords, so Nova asks to throw it away until you do or press **Keep it**.
 
