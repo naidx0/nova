@@ -5,7 +5,8 @@ for, and keeps the folder with the run.
 `Test: windows:start:<commit> [words of window/tests/starts.py]` builds that commit and this one and measures how they start, by turns
 in one job. `<commit>..<commit>` measures the second one instead of this. Without a commit it is this one alone.
 `Test: windows:start:--git <commit>` counts and measures how often both start git, see window/tests/starts_git.py.
-`Test: windows:kit:test(name)` runs the tests of `window/vendor/stencil-gfx`."""
+`Test: windows:kit:test(name)` runs the tests of `window/vendor/stencil-gfx`. `Test: windows:kit:--own test(name)` runs them in the same
+job first in the maker's code as it is at the version that the window takes: is a red one ours or theirs?"""
 import json, re, sys
 
 ON = {"mac": "macos-15", "windows": "windows-2025", "linux": "ubuntu-24.04"}
@@ -33,6 +34,8 @@ def jobs(text):
                 sys.exit(f"not a start that can be measured: {line}")
             out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": "window", "what": "start", "only": only})
             continue
+        own = part == "kit" and only.startswith("--own ")
+        if own: only = only[6:].strip()
         if on not in ON or part not in ("engine", "window", "kit") or on == "linux" and part == "kit" or re.search(r"['\"`$\\\\]", only):
             sys.exit(f"not a test that can run: {line}")
         what = "--workspace" if part == "engine" else ""
@@ -44,7 +47,7 @@ def jobs(text):
         if times:
             what += f" --stress-count {times[0]}"
         at = {"engine": ".", "window": "window", "kit": "window/vendor/stencil-gfx"}[part]
-        out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": at, "what": what, "only": only or "all()", "look": look})
+        out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": at, "what": what, "only": only or "all()", "look": look, "own": own})
     return out
 
 

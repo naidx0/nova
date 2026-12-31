@@ -111,16 +111,18 @@ jobs:
       - if: matrix.what != 'start'
         name: build and test
         working-directory: ${{ matrix.at }}
-        env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}", LOOK: "${{ matrix.look }}" }
+        env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}", LOOK: "${{ matrix.look }}", OWN: "${{ matrix.own }}" }
         run: |
           set -o pipefail
           # The kit's own tests have no lock file of their own: they take the window's.
           locked=--locked; if [ ! -f Cargo.lock ]; then cp ../../Cargo.lock .; locked=; fi
+          # The maker's own code without our changes, in its own folder. What it says begins with "own |" and turns nothing red.
+          if [ "$OWN" = true ]; then ../../../tools/cloud/own.sh "$RUNNER_TEMP/own" $WHAT -E "$ONLY" 2>&1 | sed 's/^/own | /' | tee "$RUNNER_TEMP/own.txt" || true; fi
           also=; if [ "$LOOK" = true ]; then also="--run-ignored all"; export NOVA_PICTURES="$RUNNER_TEMP/pictures"; fi
           { cargo nextest run $locked --no-run $WHAT && cargo nextest run $locked --no-fail-fast --status-level fail --final-status-level fail $WHAT $also -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt\n${{ runner.temp }}/starts", if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt\n${{ runner.temp }}/own.txt\n${{ runner.temp }}/starts", if-no-files-found: ignore, retention-days: 7 }
       - if: always() && matrix.look
         uses: actions/upload-artifact@v4
         with: { name: "pictures-${{ strategy.job-index }}", path: "${{ runner.temp }}/pictures", if-no-files-found: warn, retention-days: 7, compression-level: 0 }
