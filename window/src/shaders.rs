@@ -122,10 +122,25 @@ fn holds(dir: &Path, kind: &str) -> bool {
     std::fs::read_dir(dir).into_iter().flatten().flatten().any(|it| it.path().extension().is_some_and(|e| e == kind))
 }
 
+#[cfg(all(windows, test))]
+#[path = "../examples/shaders.rs"]
+#[allow(dead_code, reason = "a test runs only what writes them")]
+mod anew;
+
 #[cfg(test)]
 mod tests {
     use super::keep;
     use stencil_ui::{Document, ui};
+
+    /// By hand, after each change of the kit: see `examples/shaders.rs`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "writes what this program brings along"]
+    fn the_finished_shaders_are_written_anew() {
+        let Some(folder) = std::env::var_os("NOVA_PICTURES") else { return };
+        std::fs::create_dir_all(&folder).unwrap();
+        super::anew::hears::writes(&std::path::Path::new(&folder).join("shaders.bin"));
+    }
 
     /// Where Windows has no card it draws with a made up one (WARP), and that one lost the lowest line of a pane when it stood
     /// on an odd row: the pixels over it said that they need no paint, and those on it went by that.

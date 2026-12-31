@@ -2,15 +2,19 @@
 //!
 //!   cargo run --example shaders -- src/shaders.bin
 //!
-//! Once after each change of the kit; tests in `shaders.rs` and `brought.rs` say when it is time. Takes a minute. The kit tells nobody what
-//! it compiles, so here, and only here, the first bytes of the system's `D3DCompile` in this process lead to `listens`.
+//! Once after each change of the kit; tests in `shaders.rs` and `brought.rs` say when it is time. Takes a minute. Without a
+//! Windows at hand GitHub's writes them: `Look: windows:window:test(the_finished_shaders_are_written_anew)`, and both files lie
+//! among the pictures. The kit tells nobody what it compiles, so here, and only here, the first bytes of the system's
+//! `D3DCompile` in this process lead to `listens`.
 
 #![allow(clippy::unwrap_used, reason = "by hand, and it says where it stopped")]
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 #[path = "../src/brought.rs"]
 #[allow(dead_code, reason = "only the window reads them")]
 mod brought;
+#[cfg(all(windows, test))]
+use crate::brought;
 
 #[cfg(not(windows))]
 fn main() {}
@@ -21,7 +25,7 @@ fn main() {
 }
 
 #[cfg(windows)]
-mod hears {
+pub mod hears {
     use std::ffi::{CStr, c_void};
     use std::sync::{Mutex, OnceLock};
 
@@ -88,7 +92,10 @@ mod hears {
     }
 
     pub fn main() {
-        let to = std::env::args().nth(1).expect("where to write it");
+        writes(std::env::args().nth(1).expect("where to write it").as_ref());
+    }
+
+    pub fn writes(to: &std::path::Path) {
         let room = std::env::temp_dir().join(format!("nova-shaders-{}", std::process::id()));
         std::fs::create_dir_all(&room).unwrap();
         let system = std::env::var("SystemRoot").unwrap() + r"\System32\d3dcompiler_47.dll";
@@ -119,9 +126,9 @@ mod hears {
         }
         let all = std::mem::take(&mut *SEEN.lock().unwrap());
         let bytes = packed(all);
-        std::fs::write(&to, &bytes).unwrap();
-        std::fs::write(std::path::Path::new(&to).with_extension("from"), kit()).unwrap();
-        println!("{to}: {} bytes", bytes.len());
+        std::fs::write(to, &bytes).unwrap();
+        std::fs::write(to.with_extension("from"), kit()).unwrap();
+        println!("{}: {} bytes", to.display(), bytes.len());
         let _ = std::fs::remove_dir_all(room);
     }
 }
