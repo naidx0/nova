@@ -463,3 +463,37 @@ async fn a_kill_while_an_agent_comes_back_loses_nothing() {
 fn remember(text: &str) -> Act {
     Act::Remember { id: MemoryId::new(), text: text.into(), folder: None, at: None }
 }
+
+/// The plan is used up: the message waits for the next stretch, and so does its program. Where memory is short each has only
+/// what it was asked for.
+#[tokio::test]
+async fn none_comes_back_when_its_plan_is_used_up_or_memory_is_short() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    static SHORT: AtomicBool = AtomicBool::new(false);
+    let _host = Here::with(folder.path(), &[&a], Limits { short: |_| SHORT.load(SeqCst), ..rests() });
+    let mut w = Window::open(folder.path());
+    let soon = rested(&mut w, &mut programs, "a").await;
+    SHORT.store(true, SeqCst);
+    // The engine looks for that every second or so.
+    w.wait(3_000).await;
+    writes(&w, &soon);
+    w.wait(400).await;
+    assert!(programs.none(), "memory is short");
+    SHORT.store(false, SeqCst);
+    w.wait(3_000).await;
+    writes(&w, &soon);
+    let mut p = programs.next().await;
+    let span = health::Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(i64::MAX) };
+    p.tell(nova_agents::Event::Used(vec![span], String::new())).await;
+    w.wait(200).await;
+    w.send(Up::Soon(None));
+    p.gone().await;
+    writes(&w, &soon);
+    w.wait(400).await;
+    assert!(programs.none(), "its plan is used up");
+    let new = tab(&mut w, pick_of("a")).await;
+    writes(&w, &new);
+    w.wait(400).await;
+    assert!(programs.none(), "also in a new tab");
+}

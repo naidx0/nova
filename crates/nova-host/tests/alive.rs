@@ -420,6 +420,97 @@ async fn a_timer_a_helper_and_a_browser_keep_their_agent_also_through_a_long_res
     assert_eq!(is, there.iter().map(|(is, _, stays)| (&**is, *stays)).collect::<Vec<_>>());
 }
 
+/// "Look again in an hour", and nobody looks: whatever ends such an agent, its talk says what ended with it.
+#[tokio::test]
+async fn what_ends_with_an_agent_after_four_hours_is_said_in_its_talk() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let ms = Duration::from_millis;
+    let limits =
+        Limits { unseen: ms(100), wakes: ms(100), again: ms(100), idle: ms(300), inside: ms(900), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let other = |name: &str| Tool::Other(name.into());
+    let (running, done) = (CallState::Running, CallState::Done);
+    let ended = |what: &str| {
+        vec![format!(
+            "After 4 hours without work the agent's program has ended, and with it {what}. Say something to go on."
+        )]
+    };
+    let all = [
+        (vec![(other("ScheduleWakeup"), done)], ended("a timer")),
+        (
+            vec![(other("schedule"), done), (other("Set a timer"), done), (other("Chrome"), done)],
+            ended("a browser and 2 timers"),
+        ),
+        (vec![(Tool::Agent, running)], ended("a helper")),
+        (vec![(other("watch"), running)], ended("something that still ran")),
+        (vec![(other("weather"), done)], vec![]),
+    ];
+    for (calls, says) in all {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go on").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        for (n, (tool, state)) in calls.into_iter().enumerate() {
+            p.tell(Event::Call { part: n.to_string(), call: Call { tool, state, ..Call::default() } }).await;
+        }
+        p.end(key, Why::Done).await;
+        w.ended(thing, 1).await;
+        timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays for ever");
+        w.wait(300).await;
+        assert_eq!(w.notes(thing), says);
+        assert_eq!(w.things[&thing].mark == Mark::Stopped, !says.is_empty(), "{:?}", w.things[&thing]);
+        // It goes on where it was.
+        w.say(thing, "go on").await;
+        let mut p = programs.next().await;
+        assert_eq!(p.resume.as_deref(), Some("a-talk"));
+        p.answer("yes").await;
+        w.ended(thing, 2).await;
+        w.send(Up::Close { thing });
+    }
+}
+
+/// To and fro between four sessions: after two minutes out of sight each of them would begin anew at every round. Whoever
+/// comes back to one within ten minutes finds it there from then on.
+#[tokio::test]
+async fn to_and_fro_between_four_sessions_starts_none_anew_each_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let ms = Duration::from_millis;
+    // A minute is 100 ms.
+    let limits = Limits { unseen: ms(200), idle: ms(1_000), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let mut all = vec![];
+    for _ in 0..4 {
+        all.push(w.thread_with(pick_of("a")).await);
+        w.send(Up::Close { thing: *all.last().unwrap() });
+    }
+    let mut there: Vec<Option<Program>> = all.iter().map(|_| None).collect();
+    let mut begun = vec![];
+    for round in 0..6 {
+        for (n, thing) in all.iter().enumerate() {
+            w.look_at(*thing).await;
+            w.say(*thing, "go on").await;
+            if there[n].as_ref().is_none_or(|p| p.events.is_closed()) {
+                there[n] = Some(programs.next().await);
+                begun.push((round, n));
+            }
+            there[n].as_mut().unwrap().answer("yes").await;
+            w.ended(*thing, round + 1).await;
+            w.wait(220).await;
+            w.send(Up::Close { thing: *thing });
+        }
+    }
+    assert!(begun.iter().all(|it| it.0 < 2), "{begun:?}");
+    assert!(programs.none());
+    // They are left alone, and none stays for that longer than ten minutes.
+    for p in there.iter_mut().flatten() {
+        timeout(ms(3_000), p.events.closed()).await.expect("it stays");
+    }
+}
+
 /// Two minutes out of sight, where it was ten. Windows lets nobody rename a folder in which a program works, so one there.
 #[test]
 fn out_of_sight_an_agent_rests_for_two_minutes() {
