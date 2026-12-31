@@ -42,7 +42,8 @@ impl Shot {
 
 #[derive(Clone)]
 enum Is {
-    Asked,
+    /// With the tiny one that stands there until then.
+    Asked(Option<Box<Seen>>),
     There(Box<Seen>),
     /// The file is not there, or no picture.
     Gone,
@@ -50,7 +51,11 @@ enum Is {
 
 impl Kept for Is {
     fn tiny(&self) -> Option<Self> {
-        if let Self::There(it) = self { it.tiny().map(|it| Self::There(Box::new(it))) } else { None }
+        match self {
+            Self::Asked(tiny) => tiny.clone().map(Self::There),
+            Self::There(it) => it.tiny().map(|it| Self::There(Box::new(it))),
+            Self::Gone => None,
+        }
     }
 }
 
@@ -158,7 +163,11 @@ fn asks(nova: &mut Nova, wants: Wants) {
         return;
     }
     let now = nova.clock;
-    nova.quiet::<Shots>().0.put(wants.clone(), Is::Asked, 0, now);
+    let tiny = match nova.see::<Shots>().0.get(&wants, now) {
+        Some(Is::There(it)) => Some(it.clone()),
+        _ => None,
+    };
+    nova.quiet::<Shots>().0.put(wants.clone(), Is::Asked(tiny), 0, now);
     let (post, data) = (nova.post(), nova.data.clone());
     std::thread::spawn(move || {
         let is = match sized(&wants.0, &data, LARGE) {
@@ -209,7 +218,7 @@ fn stands_whole(doc: &Document, shot: NodeId) -> bool {
 
 fn fills(doc: &mut Document, shot: NodeId, is: &Is) {
     doc.toggle_class(shot, "is-gone", matches!(is, Is::Gone));
-    let Is::There(seen) = is else {
+    let (Is::There(seen) | Is::Asked(Some(seen))) = is else {
         // The file went while nobody looked, and says so in its place.
         if matches!(is, Is::Gone) && !stands_whole(doc, shot) {
             doc.clear_painted(shot);

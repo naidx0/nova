@@ -88,6 +88,14 @@ impl Got {
         }
     }
 
+    /// Also of one that was kept on the disk or made by somebody else.
+    pub fn with_tiny(self) -> Self {
+        match self {
+            Got::Picture(it) if matches!(it.tiny, Tiny::No) => Got::Picture(it.with_tiny()),
+            it => it,
+        }
+    }
+
     /// It only stands there until the picture was read again.
     pub fn is_tiny(&self) -> bool {
         matches!(self, Got::Picture(Seen { tiny: Tiny::Is, .. }))

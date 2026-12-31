@@ -321,6 +321,7 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
             kept.iter().for_each(|at| small::write(at, &got));
             Some(got)
         });
+        let got = got.map(Got::with_tiny);
         let size = got
             .as_ref()
             .and_then(|it| if let Got::Picture(it) = it { Some(it.size) } else { None })
