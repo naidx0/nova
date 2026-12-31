@@ -4,7 +4,7 @@ use std::fmt::Write;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use nova_desk::View;
+use nova_desk::{HERE, Reach, View};
 use nova_model::ThingId;
 use stencil_ui::{InputEvent, Key, Modifiers};
 
@@ -224,6 +224,36 @@ fn a_talk_that_one_comes_back_to_is_all_there_in_the_first_picture() {
         s.until("they are whole again", |s| sees(s).1 == 0);
         assert_eq!(sees(&s).0, was, "after {after} s, and a moment later");
     }
+}
+
+/// The engine went while nobody looked: a step that one opens then says what is not here, and so does its copy. Nothing in
+/// it is empty.
+#[test]
+fn a_step_whose_beginning_cannot_come_says_so() {
+    let (mut s, engine) = apart();
+    let all = tabs(&mut s, 0, 1, 1);
+    s.press("#new-tab");
+    s.run(300.0);
+    goes_by(&mut s, 301.0);
+    drop(engine);
+    let away = |s: &Screen| s.window.nova.desk.computer_at(HERE).is_some_and(|it| it.reach == Reach::Away);
+    s.until("the engine is away", away);
+    s.window.nova.act(|d| d.go(View::Thing(all[0])));
+    s.run(300.0);
+    s.wheel(".talk", -50_000.0);
+    s.run(300.0);
+    for opens in [".took", ".told-quiet"] {
+        s.press(opens);
+        s.run(400.0);
+    }
+    let is = |it: &_| s.window.ui.text_content(*it).contains("npm test");
+    let step = s.all(".told-line").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
+    s.press_with(step, stencil_ui::PointerButton::Primary);
+    s.run(500.0);
+    let came = s.says(".told-came");
+    assert!(came.contains("more lines come when Nova's engine is back") && came.contains("ok 79 till/0/0/0"), "{came}");
+    let copied = s.copies_all();
+    assert!(copied.contains("79 more lines come when Nova's engine is back"), "{copied}");
 }
 
 /// So much one tab may hold that nobody looked at for five minutes.

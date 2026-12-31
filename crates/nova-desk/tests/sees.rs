@@ -13594,6 +13594,62 @@ fn what_a_step_far_up_said_comes_again_when_one_opens_it_after_a_rest() {
     }
 }
 
+/// The engine answers what one looks for, and whoever asks there for a step gets all of it.
+#[test]
+fn a_talk_that_rested_is_found_and_gone_to_before_the_rest_of_it_is_back() {
+    let (mut w, t, other) = talk_that_says_much();
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    w.app.desk.find("number 2 is changed");
+    w.rest();
+    let hits: Vec<_> = w.app.desk.hits().map(|it| (it.thing, it.item)).collect();
+    let far = w.all[0].file.items[&t][16].id;
+    assert_eq!(hits, [(t, Some(far))]);
+    w.app.desk.find("");
+    // And a step, whose row is there though nothing came yet.
+    let step = w.all[0].file.items[&t][13].clone();
+    for item in [far, step.id] {
+        w.app.shows.clear();
+        w.app.desk.go_to(t, Some(item));
+        w.rest();
+        assert!(w.app.shows.iter().any(|it| matches!(it, Show::At { thing, .. } if *thing == t)));
+        w.app.desk.go(View::Thing(other));
+        w.act();
+    }
+    let Body::Call(it) = step.body else { panic!("no step") };
+    assert_eq!((it.cut, it.out.lines().count()), (0, 200), "the engine has all of it for whoever asks");
+}
+
+/// Its computer went to sleep before somebody opened a step: what is here stands there, and says what is not.
+#[test]
+fn a_step_whose_rest_cannot_come_says_so_and_has_it_when_its_computer_is_back() {
+    let (mut w, t, other) = talk_that_says_much();
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    w.away(0);
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    let far = w.all[0].file.items[&t][1].id;
+    // Its turn, then the step in it.
+    for part in [Part::Fold, Part::Rest, Part::Item] {
+        w.app.desk.unfold(t, RowId { item: far, part });
+        w.act();
+    }
+    let row = RowId { item: far, part: Part::Item };
+    let is_open = |w: &World| w.rows(t).iter().any(|it| matches!(it, Is::Work(it) if it.open && !it.out.is_empty()));
+    let lacks = |w: &World| w.app.desk.lacks_lines(t, row);
+    assert!(is_open(&w) && w.app.desk.command(t, far).unwrap().1.contains("part 0.0 line 199"));
+    assert_eq!(lacks(&w), Some(("199 more lines come when PC 0 is back".into(), false)));
+    w.app.link_anew(&mut w.all, 0);
+    w.rest();
+    assert!(is_open(&w) && w.app.desk.command(t, far).unwrap().1.contains("part 0.0 line 100"));
+    assert_eq!(lacks(&w), None);
+}
+
 /// Nobody could bring it again.
 #[test]
 fn a_talk_keeps_what_its_steps_said_while_its_computer_is_away() {
