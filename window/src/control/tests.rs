@@ -10,6 +10,8 @@ use super::cookbook;
 use super::orchard::{Orchard, allow, deny};
 use crate::tests::Screen;
 
+mod library;
+mod routines;
 mod zero;
 
 fn letter(s: &mut Screen, letter: char) {
@@ -5126,7 +5128,10 @@ mod forty {
                     made: None,
                     version: "1".into(),
                 };
-                d.hear("studio", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+                d.hear(
+                    "studio",
+                    Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() },
+                );
                 d.hear("studio", Down::Rows { rev: 1, rows: self.rows, anew: true });
             });
             s.until("all of it is known", |s| s.window.nova.desk.memories().len() >= many);
@@ -5185,8 +5190,11 @@ mod forty {
         let now = studio.now;
         for n in 0..many {
             let (text, of) = MADE_UP[n % MADE_UP.len()];
-            let text =
-                if n < MADE_UP.len() { text.to_owned() } else { format!("{text}, as in part {}", n / MADE_UP.len() + 1) };
+            let text = if n < MADE_UP.len() {
+                text.to_owned()
+            } else {
+                format!("{text}, as in part {}", n / MADE_UP.len() + 1)
+            };
             // Closer together the newer they are.
             let ago = 1_800_000 + (n * n) as Ms * 300 * DAY / (many * many).max(1_000) as Ms;
             studio.knows(&text, ago, |it| {
