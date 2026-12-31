@@ -170,14 +170,23 @@ impl Desk {
         all
     }
 
-    /// Of two plans of one maker the one that the session in front uses.
+    /// Of two plans of one maker the one that the session in front uses. Where somebody is signed in on its computer, that of
+    /// another computer is not put in the place of what nobody knows.
     pub(crate) fn plans_shown(&self) -> Vec<Plan> {
         let front = self.front().thing().and_then(|it| self.rows.get(&it.0)).map(|row| row.h);
+        let others = |it: &Plan| front.is_some_and(|h| !it.hosts.contains(&h) && self.has_plan_of(h, &it.agent));
         let mut plans = self.plan_limits();
-        plans.retain(|it| self.plan_in_use(it));
+        plans.retain(|it| self.plan_in_use(it) && !others(it));
         plans.sort_by_key(|it| (it.agent.clone(), !front.is_some_and(|h| it.hosts.contains(&h))));
         plans.dedup_by(|a, b| a.agent == b.agent);
         plans
+    }
+
+    /// Whether the person spends a plan of that maker on this computer, also when nothing is known of it now.
+    fn has_plan_of(&self, h: usize, agent: &str) -> bool {
+        let it = &self.hosts[h];
+        it.plans.iter().any(|it| nova_model::of_account(&it.agent).0 == agent)
+            || it.agents.iter().any(|it| it.name == agent && it.signed_in == Some(true))
     }
 
     /// The numbers of the line at the bottom, from left to right. `load` is that of the computer the session in front

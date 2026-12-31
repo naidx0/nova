@@ -32,16 +32,22 @@ pub struct Claude {
     pub program: PathBuf,
     /// Not the first sign-in: its folder.
     home: Option<Home>,
-    /// When one of its talks last asked what is used of the plan. All of them spend the same one, and each question goes to
-    /// its maker: so one of them asks, and not more often than `OFTEN`.
-    plan_asked: PlanAsked,
+    /// All of its talks spend the same plan, and each question goes to its maker: so one of them asks, and not more often than
+    /// `OFTEN`.
+    plan_asked: Arc<Mutex<PlanAsked>>,
 }
 
-type PlanAsked = Arc<Mutex<Option<Instant>>>;
+#[derive(Default)]
+struct PlanAsked {
+    /// When one of them last asked what is used of it.
+    at: Option<Instant>,
+    /// One that is `quiet` ended a turn since, and cannot say what that used.
+    untold: bool,
+}
 
 impl Claude {
     pub fn new(program: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), home: None, plan_asked: PlanAsked::default() }
+        Self { program: program.into(), home: None, plan_asked: Arc::default() }
     }
 }
 
@@ -187,11 +193,21 @@ impl Agent for Claude {
         Box::pin(async {
             let program = self.asked()?;
             let all = [json!({"subtype": "initialize"}), usage()];
-            let it = timeout(LOOK, asks(&program, &env::temp_dir(), &all)).await.ok()??;
-            let (spans, plan) = plan(&it).unwrap_or_default();
+            let all = timeout(LOOK, asks(&program, &env::temp_dir(), not_quiet(), &all)).await.ok()??;
+            let (about, it) = (all.first()?, all.last()?);
+            let (spans, plan) = plan(it, called(about)).unwrap_or_default();
             let amounts: Vec<_> = extra(&it["rate_limits"]).into_iter().collect();
-            (!spans.is_empty() || !amounts.is_empty()).then(|| Used { spans, plan, amounts, ..Used::default() })
+            if spans.is_empty() && amounts.is_empty() {
+                // It has a plan, and its maker did not answer.
+                let no = format!("{LABEL} did not say how much is used.");
+                return (it["rate_limits_available"] == true).then(|| Used { no, ..Used::default() });
+            }
+            Some(Used { spans, plan, amounts, ..Used::default() })
         })
+    }
+
+    fn plan_after(&self) -> bool {
+        std::mem::take(&mut self.plan_asked.lock().unwrap_or_else(PoisonError::into_inner).untold)
     }
 
     fn who(&self, key: Key) -> Later<'_, Option<Who>> {
@@ -309,6 +325,8 @@ impl Agent for Claude {
             } else {
                 None
             };
+            let (home, folder) = (home_of(self.home.as_ref(), HOME, ".claude"), start.folder.clone());
+            let theirs = tokio::task::spawn_blocking(move || settings(home, &folder)).await.unwrap_or_default();
             let speak = Speaks {
                 _plugin: plugin,
                 model: start.pick.model.clone(),
@@ -318,11 +336,10 @@ impl Agent for Claude {
                 rights: start.rights,
                 free: mode == FREE,
                 guarded: start.guarded,
+                quiet: is_quiet(&theirs),
                 plan_asked: self.plan_asked.clone(),
                 ..Speaks::default()
             };
-            let (home, folder) = (home_of(self.home.as_ref(), HOME, ".claude"), start.folder.clone());
-            let theirs = tokio::task::spawn_blocking(move || settings(home, &folder)).await.unwrap_or_default();
             let set = |name: &str| {
                 let around = env::var(name).ok();
                 around.or_else(|| theirs.iter().find_map(|it| Some(it[name].as_str()?.to_owned())))
@@ -335,34 +352,43 @@ impl Agent for Claude {
 
 /// Its answer to the first message, without a turn. The person's hooks and servers have no part in it.
 async fn about(program: &Program, folder: &Path) -> Option<Value> {
-    asks(program, folder, &[json!({"subtype": "initialize"})]).await
+    asks(program, folder, json!({}), &[json!({"subtype": "initialize"})]).await?.pop()
 }
 
-/// Asks one after the other, and gives the last answer.
-async fn asks(program: &Program, folder: &Path, all: &[Value]) -> Option<Value> {
-    let args = args(&["--strict-mcp-config", "--settings", r#"{"disableAllHooks":true}"#]);
+/// Asks one after the other, with `env` around it, and gives every answer.
+async fn asks(program: &Program, folder: &Path, env: Value, all: &[Value]) -> Option<Vec<Value>> {
+    let settings = json!({"disableAllHooks": true, "env": env}).to_string();
+    let args = args(&["--strict-mcp-config", "--settings", &settings]);
     let mut process = Process::asks(program, &args, folder).ok()?;
-    let mut last = Value::Null;
+    let mut said = vec![];
     for request in all {
         process.write(&control(OPEN, request.clone()));
-        last = loop {
+        said.push(loop {
             let mut line = process.lines.recv().await?;
             if line["type"] == "control_response" {
                 break line["response"]["response"].take();
             }
-        };
+        });
     }
-    Some(last)
+    Some(said)
 }
 
 fn usage() -> Value {
     json!({"subtype": "get_usage", "skip_behaviors": true})
 }
 
-/// Its stretches and what it calls the plan. Nothing when it has none.
-fn plan(it: &Value) -> Option<(Vec<Span>, String)> {
+/// Its stretches and what the plan is called. Nothing when it has none.
+fn plan(it: &Value, called: &str) -> Option<(Vec<Span>, String)> {
     let spans = spans(&it["rate_limits"]);
-    (!spans.is_empty()).then(|| (spans, text(&it["subscription_type"]).to_owned()))
+    // Beside the numbers stands an older word: "max", also of "Claude Ultra".
+    let called = if called.is_empty() { text(&it["subscription_type"]) } else { called };
+    (!spans.is_empty()).then(|| (spans, called.to_owned()))
+}
+
+/// "Claude Ultra" is "Ultra". Its answer to the first message says it.
+fn called(about: &Value) -> &str {
+    let name = text(&about["account"]["subscriptionType"]);
+    name.strip_prefix("Claude ").unwrap_or(name)
 }
 
 /// What it takes by itself comes first and by its real name, not once more as "Default".
@@ -417,6 +443,23 @@ fn limits(set: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, String)> {
     ];
     let free = |(name, value, fits)| (fits && set(name).is_none()).then_some((name, value));
     all.into_iter().filter_map(free).collect()
+}
+
+/// With this word it asks nobody by itself, and says of the plan what it heard last: of another day, maybe of another account.
+/// https://code.claude.com/docs/en/env-vars
+const QUIET: &str = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
+
+/// For Nova's own question without that word: it is the person who looks at that number. All else it stands for stays off.
+fn not_quiet() -> Value {
+    let others = ["AUTOUPDATER", "TELEMETRY", "ERROR_REPORTING", "FEEDBACK_COMMAND"];
+    let others = others.iter().map(|it| (format!("DISABLE_{it}"), Value::from("1")));
+    others.chain([(QUIET.to_owned(), "".into())]).collect()
+}
+
+/// Any word behind it is a yes, "0" too.
+fn is_quiet(settings: &[Value]) -> bool {
+    env::var_os(QUIET).is_some_and(|it| !it.is_empty())
+        || settings.iter().any(|it| !it[QUIET].is_null() && it[QUIET] != "")
 }
 
 /// The environment that its settings give it, the person's own and both of the project. Only the names above are asked for.
@@ -543,7 +586,11 @@ struct Speaks {
     mute: bool,
     /// It has no plan, or does not know the question.
     no_plan: bool,
-    plan_asked: PlanAsked,
+    /// As the person set it, it asks nobody what is used of it.
+    quiet: bool,
+    /// What its maker calls it.
+    called: String,
+    plan_asked: Arc<Mutex<PlanAsked>>,
     /// Its memory is made shorter now because we asked, and whether it was.
     shortens: Option<bool>,
     /// What goes out once it has the model for it.
@@ -584,8 +631,9 @@ impl Speak for Speaks {
         // Not by its argument for this: a program that is older would not start with it.
         let hooks = json!({"PreToolUse": hook});
         desk.send(control(OPEN, json!({"subtype": "initialize", "hooks": hooks, "promptSuggestions": self.offers})));
-        if self.resume.is_some() {
-            self.unknown_before = true;
+        self.unknown_before = self.resume.is_some();
+        // One that is quiet says here at least whether there is a plan.
+        if self.unknown_before || self.quiet {
             desk.send(control(BEFORE, usage()));
         }
     }
@@ -929,7 +977,10 @@ impl Speaks {
         let id = text(&response["request_id"]);
         if id == OPEN {
             match text(&response["subtype"]) {
-                "success" => desk.ready(self.resume.clone(), None),
+                "success" => {
+                    self.called = called(&response["response"]).into();
+                    desk.ready(self.resume.clone(), None);
+                }
                 _ => desk.gone(Why::Failed(words::no_start(LABEL, text(&response["error"])))),
             }
         } else if let Some(n) = id.strip_prefix(MODEL) {
@@ -969,7 +1020,7 @@ impl Speaks {
                 (self.dollars, self.unknown_before) = (dollars, false);
             }
             self.no_plan = response["subtype"] != "success" || it["rate_limits_available"] != true;
-            if let Some((spans, plan)) = plan(it) {
+            if let Some((spans, plan)) = plan(it, &self.called).filter(|_| !self.quiet) {
                 desk.used(spans, &plan);
             }
         } else if let Some(id) = id.strip_prefix(TAKE_BACK) {
@@ -1000,9 +1051,14 @@ impl Speaks {
 
     /// Asks what is used of the plan, but not for what it would have to read in old talks.
     fn ask_plan(&mut self, desk: &mut Desk) {
+        if self.no_plan {
+            return;
+        }
         let mut asked = self.plan_asked.lock().unwrap_or_else(PoisonError::into_inner);
-        if !self.no_plan && asked.is_none_or(|at| at.elapsed() >= OFTEN) {
-            *asked = Some(Instant::now());
+        if self.quiet {
+            asked.untold = true;
+        } else if asked.at.is_none_or(|at| at.elapsed() >= OFTEN) {
+            asked.at = Some(Instant::now());
             drop(asked);
             desk.send(control(PLAN, usage()));
         }

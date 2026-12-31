@@ -547,7 +547,7 @@ impl Host {
         next_ask(&mut self.core().plans_asked, key, Instant::now(), later)
     }
 
-    async fn ask_plan(self: Arc<Self>, key: String) {
+    pub(crate) async fn ask_plan(self: Arc<Self>, key: String) {
         let Some(agent) = self.agent_of(&key) else { return };
         let programs = self.core().programs;
         if let Some(mut said) = self.asking(&*agent, agent.plan()).await {
