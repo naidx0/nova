@@ -463,7 +463,8 @@ fn stands(look: &Look, it: &Talk) -> (bool, bool, Ms) {
         return (false, false, if way == MailWay::NoAnswer { it.at } else { -it.at });
     }
     match look.which {
-        Which::Open if look.words.trim().is_empty() => (!it.waits, it.bulk, -it.at),
+        // Everything goes by time, also what went to many.
+        Which::Open if look.words.trim().is_empty() => (!it.waits, look.worth && it.bulk, -it.at),
         Which::Later if look.words.trim().is_empty() => (false, false, it.until.unwrap_or(Ms::MAX)),
         _ => (false, false, -it.at),
     }
@@ -1028,12 +1029,12 @@ impl Desk {
             && card.is_none_or(|it| it.state == Decided::Open && it.later.is_none_or(|until| until <= self.now))
     }
 
-    /// How many things need the person: what holds up work, and who waits for a word of theirs. It is the one number for
     /// An agent was given this talk and is not done with it. When it is, or was stopped, the person has the next word.
     fn is_with_agent(&self, id: Id) -> bool {
         matches!(self.stands_with(About::Talk(id)), Some(State::WithAgent | State::AgentAsks))
     }
 
+    /// How many things need the person: what holds up work, and who waits for a word of theirs. It is the one number for
     /// that, in the Inbox, at its tile and on the phone.
     pub fn needs_me(&self) -> usize {
         self.needs().len() + self.waiting().count()

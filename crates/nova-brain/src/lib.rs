@@ -1392,7 +1392,9 @@ impl Brain {
         let count = look.count.clamp(1, MOST) as usize;
         let (ways, given) = self.ways(look, now)?;
         let order = match look.which {
-            Which::Open => "t.waits DESC, t.bulk, t.at DESC",
+            Which::Open if look.worth => "t.waits DESC, t.bulk, t.at DESC",
+            // Everything goes by time, also what went to many.
+            Which::Open => "t.waits DESC, t.at DESC",
             Which::Later => "t.until",
             Which::Done => "t.at DESC",
         };
