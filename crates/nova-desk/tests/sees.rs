@@ -10748,6 +10748,32 @@ fn a_plan_at_its_limit_is_no_error_and_is_on_top_only_with_a_way_out() {
     assert!(place(&w, "Far") < place(&w, "Works"), "{:?}", left(&w));
 }
 
+/// Its message waits for the plan and goes by itself, so there is nothing to do about it. While another one that stopped there had
+/// its card open, it jumped over the results and all that work, and fell down again when that card was answered.
+#[test]
+fn one_that_waits_for_its_plan_by_itself_keeps_its_place_beside_one_that_stopped_there() {
+    let mut w = World::new(1);
+    // Another one is signed in.
+    w.all[0].agents = agents();
+    w.app.die();
+    let (shop, now) = (w.all[0].spaces()[0], w.all[0].now);
+    let [stopped, waits, works] = ["Stopped", "Goes", "Works"].map(|name| w.all[0].thread(shop, name));
+    let limit = Some(AtLimit { until: Some(now + 2 * 3_600_000) });
+    w.all[0].change(works, |t| t.mark = WORKS);
+    w.all[0].change(waits, |t| (t.mark, t.waits, t.limit) = (WORKS, true, limit));
+    w.all[0].change(stopped, |t| (t.mark, t.limit) = (Mark::Stopped, limit));
+    w.rest();
+    let place = |w: &World, name: &str| left(w).iter().position(|it| it.trim_start().starts_with(name)).unwrap();
+    assert!(place(&w, "Works") < place(&w, "Goes"), "{:?}", left(&w));
+    let id = DecisionId(w.all[0].id());
+    let mut it = Decision::new(id, "trouble", "The plan's limit is reached", "", now);
+    (it.about, it.holds) = (Some((stopped, None)), true);
+    w.all[0].write(vec![Fact::Decision(it)], vec![]);
+    w.rest();
+    assert!(place(&w, "Stopped") < place(&w, "Works"), "a second agent is a way out for it: {:?}", left(&w));
+    assert!(place(&w, "Works") < place(&w, "Goes"), "nothing can be done there: {:?}", left(&w));
+}
+
 /// Nothing else has to happen in the list for that.
 #[test]
 fn the_list_wakes_when_a_limit_is_over_and_a_day_before() {
