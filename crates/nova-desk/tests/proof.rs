@@ -507,6 +507,46 @@ fn under_work_on_code_nothing_says_where_an_answer_comes_from() {
     assert_eq!((t.proof(), lines(&t)), (None, 1));
 }
 
+/// Under an answer without files the tests stand in its quiet line, and there the same holds.
+#[test]
+fn the_quiet_line_says_nothing_of_tests_that_is_not_sure_either() {
+    let of = |runs: &[(&str, &str)]| {
+        let mut t = Turn::new();
+        for (target, result) in runs {
+            t.ran(target, result, "");
+        }
+        t.ends();
+        let told = t.w.app.desk.told(t.t, t.row()).unwrap();
+        told.end.unwrap().tests
+    };
+    assert_eq!(of(&[("npm test", "48 passed")]), "48 tests passed");
+    assert_eq!(of(&[("npm run test:e2e", "1 failed"), ("npm run test", "48 passed")]), "1 test fails");
+    assert_eq!(of(&[("npm test -- a", "1 failed"), ("npm test", "48 passed")]), "48 tests passed");
+    assert_eq!(of(&[("npx playwright test | tail -1", "9 passed")]), "");
+    assert_eq!(of(&[("cargo test nosuch", "0 passed")]), "");
+}
+
+/// A long turn, with three hundred runs that failed and each of them again when it went well. Many are held against many, so no
+/// command may be read anew for that.
+#[test]
+fn what_was_put_right_is_found_quickly_in_a_long_turn() {
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "");
+    for nth in 0..300 {
+        t.ran(&format!("cargo test one_{nth}"), "1 failed", "");
+    }
+    for nth in 0..300 {
+        t.ran(&format!("cargo test one_{nth}"), "1 passed", "");
+    }
+    t.ends();
+    let from = std::time::Instant::now();
+    let shown = t.opens_tests();
+    let took = from.elapsed();
+    assert_eq!((shown.failed.len(), t.tests()), (0, is(Stand::Passed, "1 test passed")));
+    println!("{took:?}");
+    assert!(took.as_millis() < 1_500, "{took:?}");
+}
+
 /// What stands in the one line stands in no other.
 #[test]
 fn how_it_ended_and_the_tests_are_said_once() {
