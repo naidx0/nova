@@ -334,8 +334,8 @@ fn the_light_and_the_line_are_those_of_the_drawing() {
         assert!(a.iter().zip(b).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6), "after a week");
     }
     // On a screen of 60 and on one of 144 no picture is made twice.
-    for apart in [1.0 / 12.0, 1.0 / 30.0, 1.0 / 36.0] {
-        let all: Vec<_> = std::iter::successors(Some(0.0), |at| Some(next(*at, apart))).take(200).collect();
+    for (apart, every) in [(1.0 / 30.0, 1.0), (1.0 / 30.0, 3.0), (1.0 / 36.0, 1.0), (1.0 / 36.0, 3.0)] {
+        let all: Vec<_> = std::iter::successors(Some(0.0), |at| Some(next(*at, apart, every))).take(200).collect();
         for two in all.windows(2) {
             let same = arc(two[0]) == arc(two[1]) || line(two[0]) == line(two[1]);
             assert!(!same, "{} and {} are the same picture", two[0], two[1]);

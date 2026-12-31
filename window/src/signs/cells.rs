@@ -168,8 +168,8 @@ impl Painted for Ring {
         if !calm && !cx.doc.occluded() && held.is_none() {
             // Every third of the pictures that the other signs have, or it wakes the window between them.
             let signs = crate::pace::signs(cx.doc);
-            let apart = signs * (ARCS / signs - 1e-3).ceil().max(1.0);
-            cx.request_frame_at(next(t, apart / 1000.0) * 1000.0 - EARLY);
+            let every = (ARCS / signs - 1e-3).ceil().max(1.0);
+            cx.request_frame_at(next(t, signs / 1000.0, every) * 1000.0 - EARLY);
         }
     }
 }
@@ -200,15 +200,16 @@ impl Painted for Line {
             }
         }
         if !calm && !cx.doc.occluded() && held.is_none() {
-            cx.request_frame_at(next(t, crate::pace::signs(cx.doc) / 1000.0) * 1000.0 - EARLY);
+            cx.request_frame_at(next(t, crate::pace::signs(cx.doc) / 1000.0, 1.0) * 1000.0 - EARLY);
         }
     }
 }
 
-/// When the next picture comes, with pictures that lie so far `apart`, all in seconds.
-pub fn next(t: f64, apart: f64) -> f64 {
+/// When the next picture comes, with pictures that lie so far `apart`, all in seconds, and of those only one in so many. All
+/// count the same ones, or two that mean one moment wake the window twice for it.
+pub fn next(t: f64, apart: f64, every: f64) -> f64 {
     // A hair more, so that one that lies on the very moment is not the one before it.
-    ((t / apart + 1e-6).floor() + 1.0) * apart
+    (((t / apart + 1e-6).floor() + 1.0) / every).ceil() * every * apart
 }
 
 /// Which one of them lies in the middle.
