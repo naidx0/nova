@@ -90,6 +90,10 @@ def the_message(change):
     known = {}
     for job in jobs:
         on, part = job["name"].split()[:2]
+        if part == "start":
+            for one in re.findall(r"(?:^|\.\.|--git )([0-9a-f]{7,40})\b", job["only"]):
+                if not git("rev-parse", "-q", "--verify", one + "^{commit}", ok=False).strip():
+                    raise Red(f"There is no commit {one} here, and GitHub would build it. Copy it from `git rev-parse`, or fetch it first.")
         if part not in ("engine", "window"): continue
         if (on, part) not in known: known[on, part] = there.tests(ROOT, part, on)
         said = re.sub(r"^\((.*)\) - test\(/\(.*\)\$/\)$", r"\1", job["only"])
