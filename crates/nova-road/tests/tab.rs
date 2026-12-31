@@ -1767,7 +1767,8 @@ async fn what_failed_is_red_on_the_phone_while_it_works() {
         let rows = phone.screen()["rows"].as_array().unwrap().clone();
         rows.into_iter().filter(|it| it["wrong"] == true).map(|it| it["result"].clone()).collect::<Vec<_>>()
     };
-    assert_eq!(red(&mut phone), ["exit 2"]);
+    // It is in the line that counts what is done, and that says so (99, #743).
+    assert_eq!(red(&mut phone), ["1 failed"]);
     let again = vec![item((7, ran("npm run deploy --silent", CallState::Done, "")))];
     phone.desk.hear("web", Down::Items { thing, rev: 907, items: again, older: Some(false), anew: false });
     assert_eq!(red(&mut phone), Vec::<Value>::new());
@@ -2168,9 +2169,9 @@ async fn on_the_phone_a_message_in_the_middle_of_steps_is_one_row_beside_them() 
     hears(&mut phone, 900, work);
     let rows = sees(&mut phone);
     let lines = rows.iter().filter(|it| it["line"].is_string()).count();
-    // What it read is one line, which opens into its steps (#730): "read this and this file". What it said before is there whole.
-    assert_eq!((lines, rows.iter().filter(|it| it["verb"].is_string()).count()), (2, 0), "{rows:?}");
-    let line = |it: &Value| it["line"] == "Read a.ts, b.ts and 3 more" && it["folds"] == true;
+    // What it read is one line, which opens into its steps, and the newest under it (99, #743). What it said before is there whole.
+    assert_eq!((lines, rows.iter().filter(|it| it["verb"].is_string()).count()), (2, 1), "{rows:?}");
+    let line = |it: &Value| it["line"] == "Read 4 files" && it["folds"] == true;
     // And it is the head of that, which folds as it does in the window (99, #743).
     let head = |it: &Value| it["line"] == "I look at the prices." && it["head"] == true && it["open"] == true;
     assert!(rows.iter().any(line) && rows.iter().any(head), "{rows:?}");

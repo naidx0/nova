@@ -271,25 +271,25 @@ fn a_command_that_was_cut_off_did_not_go_wrong() {
     let mut w = World::new(1);
     let t = w.thread(0, "Uploads");
     let run = Some(RunId(w.all[0].id()));
-    let states = [CallState::Failed, CallState::CutOff];
-    for state in states {
+    let mut of = |state| {
         let mut body = call(Tool::Run, "sleep 60", None);
         if let Body::Call(call) = &mut body {
             (call.state, call.result) = (state, "[Request interrupted]".into());
         }
-        // Words between them, so that they are no stretch of work.
+        // Words behind it, so that the next one is no stretch of work with it.
         let all = [body, Body::Words { text: "So.".into(), done: true }].map(|body| w.all[0].item(t, run, body));
         w.all[0].write(vec![], all.into());
-    }
-    w.rest();
-    let of = |at: usize| match w.app.desk.row(t, at * 2).unwrap().is {
-        Is::Live { it, .. } => [it.words(), &it.wrong, &it.came].map(str::to_owned),
-        _ => panic!("no work"),
+        w.rest();
+        // The one before is folded once the next one is there (99, #743).
+        let rows = w.rows(t);
+        let live = rows.iter().rev().find_map(|it| if let Is::Live { it, .. } = it { Some(it) } else { None });
+        let it = live.expect("its line");
+        [it.words(), &it.wrong, &it.came].map(str::to_owned)
     };
     // "A command without words of its own shows itself" (LEAD, 31 December, #730). It said that it worked in the terminal.
-    assert_eq!(of(0), ["sleep 60", "failed", ""]);
+    assert_eq!(of(CallState::Failed), ["sleep 60", "failed", ""]);
     // Perhaps it never ran, so nobody says that it did.
-    assert_eq!(of(1), ["sleep 60", "", "stopped"]);
+    assert_eq!(of(CallState::CutOff), ["sleep 60", "", "stopped"]);
 }
 
 /// It ran, nobody pressed stop, and nothing went wrong with it: a clock was over. That stands there in a story, too.
@@ -379,7 +379,11 @@ fn what_it_does_is_said_by_its_name() {
     put(&mut w, Some(1), calls(Tool::Write, "src/send.ts", done, "+a"));
     put(&mut w, Some(2), calls(Tool::Write, "src/pay.ts", done, "+a"));
     assert_eq!(says(&w), is(1_000, "Building it"), "it runs all the time");
-    assert_eq!(goes(&w, t), ["Building it", "Working in send.ts", "Working in pay.ts"]);
+    assert_eq!(
+        goes(&w, t),
+        ["Building it", "Working in pay.ts"],
+        "what runs stands, and of what is done the last (99, #743)"
+    );
     let Body::Call(built) = calls(Tool::Run, "npm run build", done, "built in 7 s") else { unreachable!() };
     put(&mut w, Some(0), Body::Call(Call { took: Some(7_000), ..built }));
     assert_eq!(says(&w), is(8_000, "Building it"), "between two steps it keeps the last words");
@@ -704,7 +708,11 @@ fn what_it_did_is_told_in_full_and_put_away_when_it_is_done() {
         let says = |is: Is| if let Is::Quiet { says, .. } = is { Some(says.to_owned()) } else { None };
         w.rows(t).into_iter().filter_map(says).collect::<Vec<_>>()
     };
-    assert_eq!((quiet(&w).len(), w.rows(t).len()), (0, 5), "the first part is folded, and the last stands");
+    assert_eq!(
+        (quiet(&w), w.rows(t).len()),
+        (vec!["Changed send.ts".into()], 5),
+        "of the last part one line counts (99, #743)"
+    );
     // The first and the last that stand together know that they are.
     let head = w.app.desk.row(t, 0).unwrap().id;
     w.app.desk.unfold(t, head);
@@ -836,38 +844,27 @@ fn runs(tool: Tool, target: &str) -> Body {
     Body::Call(Call { state: CallState::Running, ..call })
 }
 
-/// "Everything that happens streams" (the owner, #730): a line for each, in the order in which they came. Until 0.0.11 each stayed to
-/// the end of the turn. Now "after a step is done it should be folded" (99, #743): the last three stand, and all before is one line.
+/// "Everything that happens streams" (the owner, #730): each step has the line under the one that counts while it runs, and until the
+/// next one is there. Until 0.0.11 each stayed to the end of the turn. Now "after a step is done it should be folded" (99, #743).
 #[test]
-fn every_step_has_its_line_and_the_last_three_stand() {
+fn every_step_has_the_line_and_goes_into_the_one_that_counts() {
     let mut w = Works::new();
     w.says("I look.");
-    let mut all = vec!["\"I look.\"".to_owned()];
     for n in 0..15 {
         w.add(call(Tool::Write, &format!("{n}.ts"), changed(1, 0)));
-        all.push(format!("  Working in {n}.ts"));
-        if n > 3 {
-            all.drain(1..all.len() - 3);
-            all.insert(1, format!("  > {} steps before", n - 2));
-        }
-        assert_eq!(w.sees(), all);
+        // One alone says its name.
+        let before = if n == 1 { "  > Changed 0.ts".into() } else { format!("  > Changed {n} files") };
+        let now = format!("  Working in {n}.ts");
+        let all = [&["\"I look.\"".to_owned()][..], if n > 0 { std::slice::from_ref(&before) } else { &[] }, &[now]];
+        assert_eq!(w.sees(), all.concat());
     }
     let now = w.add(runs(Tool::Run, "npm test"));
-    all.push("  Running the tests".into());
-    assert_eq!(w.sees(), all, "what runs stands beside the three that are done");
-    w.ends(&now, CallState::Done);
-    all.remove(2);
-    all[1] = "  > 13 steps before".into();
-    assert_eq!(w.sees(), all, "with its end it is one of the three");
-    w.add(call(Tool::Run, "npm test", None));
-    // "The same command again: Ran npm test, 3 times" (LEAD, 30 December, #730).
-    *all.last_mut().unwrap() = "  Ran the tests, 2 times".into();
-    assert_eq!(w.sees(), all, "the same once more is said in its line");
-    w.add(call(Tool::Write, "pay.ts", changed(4, 1)));
-    all.push("  Working in pay.ts".into());
-    all.remove(2);
-    all[1] = "  > 14 steps before".into();
+    let all = ["\"I look.\"", "  > Changed 15 files", "  Running the tests"];
     assert_eq!(w.sees(), all);
+    w.ends(&now, CallState::Done);
+    assert_eq!(w.sees(), all, "nothing moves with its end");
+    w.add(call(Tool::Run, "npm test", None));
+    assert_eq!(w.sees(), [all[0], "  > Changed 15 files, ran 1 command", all[2]]);
 }
 
 /// One step has an open place under it with what it says, the newest that says something. It goes on to the next one that does,
@@ -877,7 +874,8 @@ fn one_place_is_open_and_goes_on_to_the_next_step() {
     let mut w = Works::new();
     let says = |w: &mut Works, tool, of: &str, out: &str, changes| {
         let Body::Call(call) = call(tool, of, changes) else { unreachable!() };
-        w.add(Body::Call(Call { out: out.into(), ..call }))
+        // "A step opens its card only when it runs longer than about a second" (99, #743).
+        w.add(Body::Call(Call { out: out.into(), took: Some(1_200), ..call }))
     };
     let open = |w: &Works| -> Vec<(String, bool, Vec<String>)> {
         let one = |it: &Is| match it {
@@ -893,10 +891,10 @@ fn one_place_is_open_and_goes_on_to_the_next_step() {
     let tests = ("Ran the tests".to_owned(), true, lines(&["3", "4", "5", "6", "7"]));
     assert_eq!(open(&w), [tests.clone()], "its last five lines");
     says(&mut w, Tool::Read, "a.ts", "All of a.ts", None);
-    assert_eq!(open(&w), [tests.clone()], "what was read is not shown, so nothing takes its place");
+    assert_eq!(open(&w), [], "it is in the line that counts, and what was read is not shown");
     says(&mut w, Tool::Write, "a.ts", "@@ 1\n one\n+two\n-three", changed(1, 1));
     let edit = ("Changed a.ts".to_owned(), true, lines(&["+two", "-three"]));
-    assert_eq!(open(&w), [(tests.0, false, tests.2), edit]);
+    assert_eq!(open(&w), [edit]);
     w.says("So it is.");
     assert_eq!(open(&w), []);
 }
@@ -913,13 +911,13 @@ fn a_press_on_a_step_shows_all_of_it_and_the_next_is_as_before() {
             |it: &Is| if let Is::Live { it, .. } = it { it.open.as_ref().map(|it| it.whole.clone()) } else { None };
         w.0.rows(w.1).iter().filter_map(one).collect()
     };
-    w.press(3);
-    assert_eq!((open(&w), w.sees().len()), (vec!["11.ts".to_owned()], 4));
+    w.press(1);
+    assert_eq!((open(&w), w.sees().len()), (vec!["11.ts".to_owned()], 2));
     for n in 0..3 {
         w.add(call(Tool::Write, &format!("more{n}.ts"), None));
     }
     // What one opened by hand stays (99, #743), and what came after it goes on.
-    assert_eq!((open(&w), w.sees().len()), (vec!["11.ts".to_owned()], 5), "{:?}", w.sees());
+    assert_eq!((open(&w), w.sees().len()), (vec!["11.ts".to_owned()], 3), "{:?}", w.sees());
     let at = w.0.rows(w.1).iter().position(|it| matches!(it, Is::Live { it, .. } if it.open.is_some())).unwrap();
     w.press(at);
     assert!(open(&w).is_empty());
@@ -933,12 +931,12 @@ fn what_it_did_stays_when_it_speaks_and_is_one_line_once_it_is_done() {
         w.add(call(Tool::Write, &format!("{n}.ts"), changed(1, 0)));
     }
     let steps = w.sees();
-    assert_eq!(steps.len(), 4);
+    assert_eq!(steps, ["  > Changed 7 files", "  Working in 7.ts"]);
     w.says("I see.");
     assert_eq!(w.sees(), [&steps[..], &["\"I see.\"".into()]].concat());
     w.add(call(Tool::Write, "a.ts", None));
     w.add(call(Tool::Read, "b.ts", None));
-    assert_eq!(w.sees(), ["  > 8 steps", "\"I see.\"", "  Working in a.ts", "  Reading b.ts"]);
+    assert_eq!(w.sees(), ["  > Changed 8 files", "\"I see.\"", "  > Changed a.ts", "  Reading b.ts"]);
     w.says("Mended.");
     w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
     assert!(
@@ -958,8 +956,9 @@ fn an_empty_thought_between_others_has_no_line() {
     }
     w.add(call(Tool::Read, "b.ts", None));
     w.says("So.");
+    opens_all(&mut w.0, w.1);
     let all = ["  Reading a.ts", "  thinks First this.", "  thinks Then that.", "  Reading b.ts", "\"So.\""];
-    assert_eq!(w.sees(), all);
+    assert_eq!(w.sees()[1..], all);
 }
 
 /// A helper that is done is a step like the others: the run goes on around it.
@@ -972,12 +971,13 @@ fn a_helper_that_ends_does_not_cut_a_run_in_two() {
     w.ends(&helper, CallState::Done);
     w.add(call(Tool::Read, "c.ts", None));
     w.add(call(Tool::Read, "d.ts", None));
-    let all = w.sees();
+    w.add(runs(Tool::Run, "npm test"));
+    opens_all(&mut w.0, w.1);
     let steps = ["  Read a.ts and b.ts", "  Asked Check the prices", "  Read c.ts and d.ts"];
-    assert_eq!(all, steps, "each where it was done");
+    assert_eq!(w.sees()[1..4], steps, "each where it was done");
 }
 
-/// Between two sentences each step has its line, the last three of them stand, and a press on one shows what it did.
+/// Between two sentences one line counts what is done, the last step stands under it, and a press on that shows what it did.
 #[test]
 fn work_that_stands_together_is_a_line_for_each_step() {
     let mut w = Works::new();
@@ -992,18 +992,18 @@ fn work_that_stands_together_is_a_line_for_each_step() {
     for n in 0..37 {
         let tool = [Tool::Read, Tool::Run, Tool::Search][n % 3].clone();
         let it = w.add(runs(tool, &format!("it {n}")));
-        assert_eq!(w.sees().len(), 5 + n.min(1));
+        assert_eq!(w.sees().len(), 3, "after {n}");
         w.ends(&it, CallState::Done);
     }
     w.add(call(Tool::Write, "pay.ts", changed(4, 1)));
     w.says("Now I mend it.");
     let all = w.sees();
-    assert_eq!(all.len(), 6);
-    assert_eq!(all[1..3], ["  > 38 steps before", "  Searching the project for it 35"]);
-    let open = |w: &Works| matches!(&w.0.rows(w.1)[3], Is::Live { it, .. } if it.open.is_some());
-    w.press(3);
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[1..3], ["  > Read 14 files, searched 13 times, ran 13 commands", "  Working in pay.ts"]);
+    let open = |w: &Works| matches!(&w.0.rows(w.1)[2], Is::Live { it, .. } if it.open.is_some());
+    w.press(2);
     assert!(open(&w));
-    w.press(3);
+    w.press(2);
     assert!(!open(&w));
     assert_eq!(w.sees(), all);
 }
@@ -1066,7 +1066,7 @@ fn what_one_opened_in_the_activity_stays_open_while_more_comes() {
     for n in 0..7 {
         w.add(call(Tool::Write, &format!("{n}.ts"), changed(1, 0)));
     }
-    w.press(2);
+    w.press(1);
     let open = |w: &Works| w.0.rows(w.1).iter().position(|it| matches!(it, Is::Live { it, .. } if it.open.is_some()));
     assert!(open(&w).is_some());
     w.add(call(Tool::Read, "7.ts", None));
@@ -1100,6 +1100,7 @@ fn what_failed_is_said_when_nothing_put_it_right() {
         };
         ran(&mut w, "npm test", CallState::Failed, "2 failed");
         ran(&mut w, "rg nothing", CallState::Failed, "exit 1");
+        opens_all(&mut w.0, w.1);
         assert_eq!(wrong(&w), ["Running the tests: 2 failed", "Searching the project: "]);
         if right {
             ran(&mut w, "npm test -- pay", CallState::Done, "3 passed");
@@ -1235,7 +1236,8 @@ fn a_turn_that_is_over_counts_its_work() {
         w.add(call(Tool::Read, &format!("{n}.ts"), None));
     }
     w.says("It is mended.");
-    assert_eq!(w.sees().len(), 6, "the last three stand, and one line for those before: {:?}", w.sees());
+    assert_eq!(w.sees()[1], "  > Ran 3 commands, read 2 files", "{:?}", w.sees());
+    assert_eq!(w.sees().len(), 4, "one line that counts, and the last one (99, #743): {:?}", w.sees());
     w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
     assert!(matches!(w.0.rows(w.1)[0], Is::Fold { about: "Read 3 files and 3 more steps", .. }), "{:?}", w.sees());
 }
@@ -1259,7 +1261,7 @@ fn three_hundred_steps_redraw_no_more_than_the_newest() {
         }
     }
     println!("ms for a step: {took:.3?}");
-    assert_eq!((most, w.sees().len()), ([2, 2], 4));
+    assert_eq!((most, w.sees().len()), ([2, 2], 2));
 }
 
 /// Of the second reader: a command that failed and that nothing put right, and then five that went well. Whether one still sees it
@@ -1340,22 +1342,22 @@ fn a_failure_moves_nothing_and_goes_only_when_the_same_goes_well() {
     ends(&mut w, "node scripts/deploy.mjs", failed, "exit 2");
     assert_eq!(reds(&w.0, w.1), ["node scripts/deploy.mjs: exit 2"]);
     ends(&mut w, "node scripts/list.mjs", done, "");
-    assert_eq!(reds(&w.0, w.1), ["node scripts/deploy.mjs: exit 2"], "another one puts nothing right");
+    assert_eq!(reds(&w.0, w.1), ["Ran 2 commands: 1 failed"], "another one puts nothing right");
     for of in ["npm test", "rg a", "git status"] {
         ends(&mut w, of, done, "");
     }
     w.add(call(Tool::Read, "a.ts", None));
     w.add(call(Tool::Read, "b.ts", None));
     // Until 0.0.11 it stood for itself. Now it is folded too, "with its red sign and "1 failed" in the line" (99, #743).
-    let first = "2 steps before: 1 failed";
+    let first = "Ran 6 commands, read 1 file: 1 failed";
     assert_eq!(reds(&w.0, w.1), [first]);
     w.says("I look why.");
     assert_eq!(reds(&w.0, w.1), [first], "it stays where it was, also when it speaks (#730)");
     ends(&mut w, "npm run build", failed, "exit 1");
     // How the last of them ended is not how the build did.
     ends(&mut w, "npm run build | tail -5", done, "");
-    let first = "8 steps: 1 failed";
-    assert_eq!(reds(&w.0, w.1), [first, "Building it: exit 1"]);
+    let first = "Ran 6 commands, read 2 files: 1 failed";
+    assert_eq!(reds(&w.0, w.1), [first, "Built it: 1 failed"]);
     ends(&mut w, "npm run build -- --mode test", done, "");
     ends(&mut w, "npm run build --silent", done, "");
     assert_eq!(reds(&w.0, w.1), [first]);
@@ -1388,9 +1390,8 @@ fn a_failure_is_red_however_the_turn_ends_and_after_a_restart() {
         }
         let before = (reds(&w.0, w.1), w.sees());
         assert_eq!(before.0.len(), 1, "{why:?}: {before:?}");
-        // While it goes on it is the first of three that stand, or in a line that says so.
-        let says = if why.is_some() { ": 1 failed" } else { ": exit 2" };
-        assert!(before.0[0].ends_with(says), "{before:?}");
+        // While it goes on it is in the line that counts, and that says so (99, #743).
+        assert!(before.0[0].ends_with(": 1 failed"), "{before:?}");
         w.0.app = App::new(1, 1);
         w.0.rest();
         w.0.app.desk.go(View::Thing(w.1));
@@ -1876,7 +1877,7 @@ fn a_message_before_the_first_step_is_none_of_the_steps() {
     for n in 0..3 {
         w.add(call(Tool::Read, &format!("{n}.ts"), None));
     }
-    let reads = ["> Till: Is it rounded? (1)", "  Read 0.ts, 1.ts and 1 more"];
+    let reads = ["> Till: Is it rounded? (1)", "  > Read 2 files", "  Reading 2.ts"];
     assert_eq!(w.sees(), reads);
     w.says("Done.");
     assert_eq!(w.sees(), [&reads[..], &["\"Done.\""]].concat());
@@ -2975,6 +2976,7 @@ fn what_runs_on_behind_is_said_once() {
     runs.body = dev(CallState::Done);
     w.all[0].write(vec![], vec![runs]);
     w.rest();
+    opens_all(&mut w, t);
     let did: Vec<_> = w.rows(t).iter().filter_map(did_of).collect();
     assert_eq!(did, ["Read a.ts", "npm run dev"], "nothing goes on any more");
 }
@@ -2989,7 +2991,7 @@ fn a_thought_says_what_it_is_about() {
     assert_eq!(w.sees().len(), 1, "it stays where it was thought (#730)");
     w.add(call(Tool::Read, "a.ts", None));
     w.add(call(Tool::Run, "npm test", None));
-    assert_eq!(w.sees()[1..], ["  Reading a.ts", "  Running the tests"]);
+    assert_eq!(w.sees(), ["  > Read a.ts", "  Running the tests"]);
     w.add(thought("**The test is faster**\n\nSo it has to be there at once."));
     w.add(call(Tool::Read, "b.ts", None));
     w.add(thought("No headline. Or is there?"));
@@ -3023,7 +3025,9 @@ fn each_thought_stands_in_its_moment() {
         "  Running the tests",
         "\"It is the till.\"",
     ];
-    assert_eq!(w.sees(), told);
+    assert_eq!(w.sees(), ["  > Read a.ts", told[3], told[4]]);
+    opens_all(&mut w.0, w.1);
+    assert_eq!(w.sees()[1..], told);
 }
 
 /// Also when all it did was one thing, or nothing, one can read what it thought once it has spoken.
@@ -3036,11 +3040,14 @@ fn a_thought_with_little_work_is_not_lost() {
             w.add(call(Tool::Read, "a.ts", None));
         }
         w.says("The list.");
-        let mut all = vec!["  thinks Who asks twice? I look.", "  Reading a.ts", "\"The list.\""];
-        if !step {
-            all.remove(1);
-        }
-        assert_eq!(w.sees(), all);
+        assert_eq!(
+            w.sees(),
+            [if step { "  Reading a.ts" } else { "  thinks Who asks twice? I look." }, "\"The list.\""]
+        );
+        w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+        w.press(0);
+        opens_all(&mut w.0, w.1);
+        assert!(w.sees().concat().contains("Who asks twice?"), "{:?}", w.sees());
     }
 }
 
@@ -3064,11 +3071,12 @@ fn a_helper_that_is_done_stands_between_the_steps_before_and_after_it() {
         };
         w.0.rows(w.1).into_iter().map(says).collect()
     };
-    let all = ["words", "Read till.ts and receipt.ts", "Who else rounds", "Read basket.ts", "words"];
-    assert_eq!(kinds(&w), all[..3]);
     w.add(call(Tool::Read, "basket.ts", None));
-    assert_eq!(kinds(&w), all[..4]);
     w.says("So it is.");
+    // The first two are its sentence and the line that counts, which a press opens (99, #743).
+    let all = ["words", "words", "Read till.ts and receipt.ts", "Who else rounds", "Read basket.ts", "words"];
+    assert_eq!(kinds(&w), [all[0], all[1], all[4], all[5]]);
+    opens_all(&mut w.0, w.1);
     assert_eq!(kinds(&w), all);
 }
 
@@ -3090,7 +3098,7 @@ fn another_helper_does_not_put_right_what_one_of_them_failed_at() {
     assert_eq!(lines, [("Till".into(), true), ("Prices".into(), false), ("Receipt".into(), true)]);
 }
 
-/// Forty thoughts between forty steps: the last three steps stand with the thoughts between them, and all before is one line (99, #743).
+/// Forty thoughts between forty steps: the last step stands, and all before it is one line (99, #743).
 /// A press shows all of it, in the order in which it came. Once the turn is over they are one.
 #[test]
 fn forty_steps_and_their_thoughts_are_a_few_lines() {
@@ -3107,10 +3115,10 @@ fn forty_steps_and_their_thoughts_are_a_few_lines() {
             [format!("  thinks Look at part {n}. It is long."), did]
         })
         .collect();
-    let shut = [&["  > 37 steps before".to_owned()][..], &all[all.len() - 5..]].concat();
+    let shut = [&["  > Read 20 files, ran 19 commands".to_owned()][..], &all[all.len() - 1..]].concat();
     assert_eq!(w.sees(), shut);
     w.press(0);
-    all.insert(0, "  v 37 steps before".into());
+    all.insert(0, "  v Read 20 files, ran 19 commands".into());
     assert_eq!(w.sees(), all);
     w.press(0);
     assert_eq!(w.sees(), shut);
@@ -3196,7 +3204,8 @@ fn a_thought_goes_on_only_while_it_comes_and_has_one_line() {
     w.0.all[0].write(vec![], vec![Item { body: thought("Who asks twice?", Some(2_000)), ..first }]);
     w.0.rest();
     assert_eq!((now(&w), &*w.sees()[0]), (None, "  thinks Who asks twice?"));
-    assert!(matches!(w.0.rows(w.1)[0], Is::Thinks { live: false, .. }), "{:?}", w.sees());
+    // It stands as it came until the next one takes its place, so it gets no lower for its end (99, #743).
+    assert!(matches!(w.0.rows(w.1)[0], Is::Thinks { live: true, .. }), "{:?}", w.sees());
     assert_eq!(w.0.app.desk.row_ids(w.1).next().map(|it| it.0), line);
     w.add(thought("The list does.", None));
     w.add(said("And the milk", Sent::Waiting));
@@ -3259,7 +3268,7 @@ fn every_thought_stands_where_it_was_thought() {
     assert!(matches!(w.0.rows(w.1)[0], Is::Fold { about: "Read s1", .. }), "{:?}", w.sees());
 }
 
-/// A thought changes nothing of the step beside it: each has its line, in the order in which they came.
+/// A thought changes nothing of the step beside it. "The thought has one place. The next one takes its turn there" (99, #743).
 #[test]
 fn a_single_step_stays_as_it_was_when_a_thought_joins_it() {
     let thought = |text: &str| Body::Thought { text: text.into(), took: Some(900) };
@@ -3272,10 +3281,7 @@ fn a_single_step_stays_as_it_was_when_a_thought_joins_it() {
         if !before {
             w.add(thought("t1."));
         }
-        let mut all = ["  thinks t1.", "  Searching the project"];
-        if !before {
-            all.reverse();
-        }
+        let all = if before { &["  Searching the project"][..] } else { &["  > Searched the project", "  thinks t1."] };
         assert_eq!(w.sees(), all);
         w.says("w1");
         assert_eq!(w.sees(), [&all[..], &["\"w1\""]].concat());
@@ -3320,10 +3326,10 @@ fn what_an_agent_looked_at_is_behind_it_once_it_goes_on() {
     assert_eq!(add(&mut w, look()), [true]);
     assert_eq!(
         add(&mut w, call(Tool::Run, "curl localhost", None)),
-        [true],
-        "a step on the way is not on to something else"
+        Vec::<bool>::new(),
+        "it is a step as the others are, and in the line that counts with the next (99, #743)"
     );
-    assert_eq!(add(&mut w, words("Now the report.")), [false]);
+    assert_eq!(add(&mut w, words("Now the report.")), Vec::<bool>::new());
     assert_eq!(add(&mut w, look()), [true], "what it saw before is folded with its part");
     add(&mut w, words("Sign in there, please."));
     w.asks(0, t, "Are you in?");
@@ -3591,7 +3597,7 @@ fn what_an_agent_opened_is_one_line_with_the_names_and_says_what_did_not_open() 
     assert_eq!(lines(&w), ["Opening Prices"], "it has its title since");
     let docs = page(&mut w, "docs.example");
     add(&mut w, Some(docs), "docs.example", None);
-    assert_eq!(lines(&w), ["Opening Prices", "Opening docs.example"], "each stays (#730)");
+    assert_eq!(lines(&w), ["Opened Prices", "Opening docs.example"], "each has its name, also in the line (99, #743)");
     for n in 1..=4 {
         let name = format!("more.example/{n}");
         let id = page(&mut w, &name);
@@ -3769,6 +3775,7 @@ fn a_line_of_pages_that_did_not_open_says_so() {
         w.rest();
     }
     speaks(&mut w, t, run);
+    opens_all(&mut w, t);
     let did: Vec<_> = w.rows(t).iter().filter_map(did_of).collect();
     assert_eq!(did, ["Could not open a.example: did not work", "Could not open b.example: did not work"]);
 }
@@ -3815,14 +3822,14 @@ fn what_is_done_again_and_again_is_said_once() {
     add(&mut w, calls(Tool::Run, "npm test", failed, "1 failed", None));
     let high = w.rows(t).len();
     add(&mut w, did("Nova"));
-    assert_eq!(w.rows(t).len(), high, "the last three stand, and one line is over them (99, #743)");
+    assert_eq!(w.rows(t).len(), high, "one line that counts, and the last one (99, #743)");
     add(&mut w, thought("There it is.", 8_000));
     add(&mut w, Body::Words { text: String::new(), done: true });
     add(&mut w, calls(Tool::Write, "src/pay.ts", done, "+two", changed(1, 2)));
     add(&mut w, calls(Tool::Run, "npm test", done, "12 passed", None));
     add(&mut w, did("Nova"));
     add(&mut w, Body::Words { text: "One more look.".into(), done: true });
-    assert_eq!(w.rows(t).len(), 5, "and words that say nothing have no row: {:?}", w.rows(t));
+    assert_eq!(w.rows(t).len(), 3, "and words that say nothing have no row: {:?}", w.rows(t));
     add(&mut w, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
     w.app.desk.unfold(t, w.app.desk.row(t, 0).unwrap().id);
     w.act();
@@ -5114,6 +5121,7 @@ fn what_is_said_while_it_works_stands_over_its_own_answer() {
             Is::Live { it, .. } => it.says.clone(),
             Is::Files(all) => format!("{} file", all.len()),
             Is::Fold { .. } => "fold".into(),
+            Is::Quiet { says: "Read pay.ts", .. } => "1 before".into(),
             other => said(other).0,
         };
         // What waits stands at the box, under the talk.
@@ -5148,7 +5156,7 @@ fn what_is_said_while_it_works_stands_over_its_own_answer() {
     says(&mut w, "Three");
     assert_eq!(looks(&w), "One, Reading pay.ts, Two, Three");
     does(&mut w, run, call(Tool::Read, "pay.ts", None));
-    assert_eq!(looks(&w), "One, Read pay.ts, Two, Three", "what repeats is one row (#730)");
+    assert_eq!(looks(&w), "One, 1 before, Reading pay.ts, Two, Three", "what is done is in the line that counts (99)");
     does(&mut w, run, call(Tool::Write, "a.ts", Some(Changes { files: 1, added: 1, removed: 0 })));
     does(&mut w, run, words("Good."));
     does(&mut w, run, ended());
@@ -18495,6 +18503,7 @@ fn what_was_stopped_or_still_runs_is_not_said_as_done() {
     went(&mut w, Tool::Run, "npm test", CallState::CutOff, nova_model::STOPPED);
     went(&mut w, Tool::Run, "npm run build", CallState::CutOff, "");
     w.says("That is all.");
+    opens_all(&mut w.0, w.1);
     assert_eq!(did(&w), ["Ran the tests", "Running the tests: stopped", "Building it: stopped"]);
     shut(&mut w, Why::Done);
     let all = w.sees().concat();

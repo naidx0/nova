@@ -598,7 +598,7 @@ fn what_is_done_is_one_line_that_counts_and_under_it_is_the_one_that_runs() {
         }
         let sees = w.sees();
         assert!(sees.last().unwrap().contains("word11"), "{sees:#?}");
-        assert!(sees[head].contains("ead 4 files") && !sees[head].contains("more"), "{sees:#?}");
+        assert!(sees[head].contains("ead 3 files") && !sees[head].contains("more"), "{sees:#?}");
         let line = sees[head].trim_start_matches(". ").to_owned();
         w.press(&line);
         assert_eq!(w.sees().len(), head + 13, "{:#?}", w.sees());
@@ -638,7 +638,7 @@ fn steps_without_a_head_are_one_line_once_the_next_begin() {
     w.does(changed("src/pay.rs", 1, 1));
     assert_eq!(
         w.sees(),
-        ["Edited b2.rs, read a0.rs, ran 1 command", "[works] Now I mend it. | +1 -1", ". Changed pay.rs | +1 -1"]
+        ["Read 1 file, ran 1 command, changed 1 file", "[works] Now I mend it. | +1 -1", ". Changed pay.rs | +1 -1"]
     );
 }
 
