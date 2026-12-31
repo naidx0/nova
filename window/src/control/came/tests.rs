@@ -4013,3 +4013,34 @@ fn pictures_of_what_an_agent_opened() {
         }
     }
 }
+
+/// Z takes back what was done last, a letter or a question. It took the letter back first, also when that was cleared
+/// before the question.
+#[test]
+fn z_takes_back_what_was_cleared_last() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    some(&mut s);
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 2 && s.says(".mail-list").contains("rm -r"));
+    s.run(400.0);
+    let (letter, asks) = (".mail-row:has(.mail-one):not(:has(.mail-waits)):has([data-does=settle])", |s: &Screen| {
+        s.window.nova.desk.needs().len()
+    });
+    let row = s.all(letter).into_iter().find(|it| s.window.ui.text_content(*it).contains("Plums")).unwrap();
+    s.over(row);
+    s.run(400.0);
+    s.press_with(s.part(row, "[data-does=settle]"), PointerButton::Primary);
+    s.until("the letter is cleared", |s| {
+        !s.says(".mail-lines").contains("PlumsHey") && s.says(".centre-picked").contains("lear")
+    });
+    while !s.says(".mail-row.here").contains("rm -r") {
+        plain(&mut s, Key::Char('k'));
+    }
+    plain(&mut s, Key::Char('e'));
+    s.until("the question is cleared", |s| asks(s) == 0);
+    plain(&mut s, Key::Char('z'));
+    s.until("the question is back", |s| asks(s) == 1);
+    assert!(!s.each(".mail-one .mail-title").iter().any(|it| it == "Plums"), "{}", s.says(".mail-list"));
+    plain(&mut s, Key::Char('z'));
+    s.until("then the letter", |s| s.each(".mail-one .mail-title").iter().any(|it| it == "Plums"));
+}

@@ -376,6 +376,32 @@ fn a_digit_answers_a_question_and_gives_no_right() {
     assert_eq!(told(&mut w), []);
 }
 
+/// "Clear all" takes letters from both of the lists that they stand in. As long as the page offers the way back it leads
+/// back to all of them. In the last second only one half came.
+#[test]
+fn what_one_press_cleared_comes_back_whole_as_long_as_that_is_offered() {
+    let mut w = World::new();
+    w.all[0].came = vec![brain::Talk { id: 1, title: "Plums".into(), at: 9, worth: true, ..brain::Talk::default() }];
+    w.put(MAIL, "Pears", "It was so.", |it| it.choices = vec![Way::new("Done", Does::Back)]);
+    let mut t = Through::default();
+    w.app.desk.look_at_came();
+    w.wait(&mut t, 0);
+    let talk = w.app.desk.came().talks().next().unwrap().id;
+    t.clear(&mut w.app.desk);
+    w.app.desk.do_talks(vec![talk], brain::DoTalk::Done, "1 thing");
+    w.wait(&mut t, 0);
+    let mut offered = 0;
+    while w.app.desk.came().just.is_some() {
+        assert_eq!(t.justs().count(), 1, "after {offered} ms");
+        w.wait(&mut t, 100);
+        w.app.desk.came_turn();
+        offered += 100;
+    }
+    assert!((5_000..8_000).contains(&offered), "{offered}");
+    assert_eq!(t.turn(&w.app.desk), None);
+    assert_eq!(t.justs().count(), 0);
+}
+
 /// Where only a yes or a no counts, own words are a no and then what to do instead. They answer every question.
 #[test]
 fn own_words_to_something_that_wants_a_yes_are_a_no_and_then_a_message() {
