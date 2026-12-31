@@ -661,36 +661,6 @@ impl Screen {
         self.all(what).into_iter().map(|it| self.window.ui.text_content(it)).collect()
     }
 
-    /// What is heard of the first of these: its label. Nothing while it is not there.
-    pub fn heard(&self, what: &str) -> String {
-        let label = self.all(what).first().and_then(|it| self.window.ui.attr(*it, "aria-label")?.text());
-        label.map(|it| it.into_owned()).unwrap_or_default()
-    }
-
-    /// How full the context is that this ring shows, as it is heard: "16%". Nothing while it is not there.
-    pub fn context(&self, ring: &str) -> String {
-        let label = self.heard(ring);
-        label.strip_prefix("Context ").and_then(|it| it.split(',').next()).unwrap_or_default().to_owned()
-    }
-
-    /// A second computer of the person, there and with one session on it.
-    pub fn other_computer(&mut self, name: &str, made: nova_model::computer::Kind) -> nova_model::ThingId {
-        use nova_model::{Down, Host, HostId, Kind, PROTOCOL, Row, StartId, Thing, ThingId, Workspace, WorkspaceId};
-        let (road, now) = (format!("ssh:{name}"), crate::nova::now());
-        let (system, laptop, version) = ("linux".into(), false, "1".into());
-        let host = Host { id: HostId::new(), name: name.into(), system, laptop, made: Some(made), version };
-        let space = Workspace::new(WorkspaceId::new(), "Shop".into(), None, now);
-        let it = Thing::new(ThingId::new(), space.id, Kind::Thread { pick: None }, format!("On {name}"), now);
-        let id = it.id;
-        self.window.nova.act(|d| {
-            d.link(&road);
-            d.hear(&road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
-            d.hear(&road, Down::Rows { rev: 1, rows: vec![Row::Workspace(space), Row::Thing(it)], anew: true });
-        });
-        self.run(200.0);
-        id
-    }
-
     /// The line of a menu that says this.
     pub fn choose(&mut self, says: &str) {
         // One that was chosen from is drawn a moment longer.

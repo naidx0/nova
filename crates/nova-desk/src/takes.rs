@@ -322,17 +322,7 @@ impl Desk {
             limit: Some(it.clone()),
             ..line(&*it.name, format!("{}%", it.percent))
         };
-        // A single model that is nearly used up is not in the ring at the foot when the plan has stretches for all, so where it
-        // is the fullest it comes first.
-        let parts = |plan: &Plan| {
-            let mut all: Vec<_> = plan.limits.iter().map(part).collect();
-            let fullest = plan.limits.iter().enumerate().rev().max_by_key(|it| it.1.percent);
-            if let Some((n, _)) = fullest.filter(|(_, it)| it.of_model && it.nearly) {
-                all[..=n].rotate_right(1);
-            }
-            all
-        };
-        let mut lines = parts(&first);
+        let mut lines: Vec<_> = first.limits.iter().map(part).collect();
         for plan in plans {
             // Of many each has one line: how full its fullest stretch is.
             if many && let Some(it) = plan.limits.iter().max_by_key(|it| it.percent) {
@@ -341,7 +331,7 @@ impl Desk {
                 continue;
             }
             lines.push(Meter { said: Some(plan.at), ..line(&*plan.name, &*plan.plan) });
-            lines.extend(parts(&plan));
+            lines.extend(plan.limits.iter().map(part));
         }
         Some((first, lines))
     }

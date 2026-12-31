@@ -16,7 +16,7 @@ thread_local! {
     static LOAD: Cell<Option<Load>> = const { Cell::new(None) };
 }
 
-const LOOKS: [&str; 2] = ["night", "ultra"];
+const LOOKS: [&str; 3] = ["night", "ultra", "black"];
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
 
 /// Two sessions on another computer of the person, which is there or went five minutes ago.
