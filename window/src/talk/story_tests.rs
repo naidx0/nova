@@ -47,9 +47,10 @@ fn high(s: &mut Screen, what: &str, says: &str) -> f32 {
 
 const PICTURES: usize = 48;
 
-/// "What failed is red in its line for good" (#730), and when the same goes well nothing that one reads moves.
+/// "What failed and nobody put right is folded too, with its red sign" (99, #743). When the same goes well it is put right, and
+/// nothing that one reads moves.
 #[test]
-fn what_failed_is_red_in_its_line_for_good() {
+fn what_failed_is_red_until_it_is_put_right() {
     let (mut s, mut n) = works(9);
     let ran = |target: &str, state, result: &str| {
         let (target, result) = (target.into(), result.into());
@@ -80,12 +81,13 @@ fn what_failed_is_red_in_its_line_for_good() {
         "{}",
         s.text()
     );
-    let high = high(&mut s, ".told-now", "part-25.ts");
+    let high = high(&mut s, ".told-quiet", "files");
     goes(&mut s, ran("npm run deploy --silent", CallState::Done, ""));
     s.run(1200.0);
-    assert_eq!(s.each(".told-quiet.wrong .told-result"), ["1 failed"], "{}", s.text());
-    let now = self::high(&mut s, ".told-now", "part-25.ts");
-    assert!((now - (high - 30.0)).abs() < 1.0, "it went up by the new line and by nothing else: {high} {now}");
+    // It is put right, and the line is calm again.
+    assert_eq!((s.all(".told-quiet.wrong").len(), s.all(".told-now .told-wrong").len()), (0, 0), "{}", s.text());
+    let now = self::high(&mut s, ".told-quiet", "files");
+    assert!((now - high).abs() < 1.0, "nothing over the step that runs moves: {high} {now}");
 }
 
 /// Who opened a step and reads it goes on when the turn ends, also with the hand off it and back in the box.

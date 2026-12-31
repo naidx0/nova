@@ -1138,7 +1138,8 @@ fn nothing_over_the_step_that_runs_moves_when_the_step_changes() {
         let list = s.one(".talk-rows");
         let mut stood: Vec<(nova_desk::RowId, f32, f32)> = vec![];
         let mut ids: Vec<nova_desk::RowId> = vec![];
-        let (mut folds, mut shut, mut steps) = (0.0, 0, 0);
+        let (mut folds, mut shut, mut steps, mut was) = (0.0, 0, 0, String::new());
+        let mut way = vec![];
         for n in 0..(ends * 0.06) as usize {
             let at = n as f64 * 1000.0 / 60.0;
             WALL.set(Some(reel.wall + at as Ms));
@@ -1185,6 +1186,7 @@ fn nothing_over_the_step_that_runs_moves_when_the_step_changes() {
                     s.text()
                 );
             }
+            way.extend(rows.last().map(|it| (at as u32, rows[0].2, it.0, it.2, it.3)));
             // What stands there goes up by as much as all over it, and never comes down.
             let ways: Vec<_> = rows
                 .iter()
@@ -1193,9 +1195,15 @@ fn nothing_over_the_step_that_runs_moves_when_the_step_changes() {
             // Only what stands over a part that folds comes down to what stands under it.
             let last = ways.last().map(|it| it.0);
             for (row, by) in ways.iter().filter(|it| at > folds || Some(it.0) == last) {
-                assert!(*by <= 0.6, "{wide}, {at:.0} ms: row {row} came down by {by}: {ways:?}");
+                assert!(
+                    *by <= 0.6,
+                    "{wide}, {at:.0} ms: row {row} came down by {by}: {ways:?}\n{:?}\nbefore: {was}\nnow: {}",
+                    &way[way.len().saturating_sub(12)..],
+                    s.text()
+                );
             }
             stood = rows.into_iter().map(|it| (it.1, it.2, it.3)).collect();
+            was = s.text();
         }
         WALL.set(None);
         assert!(reel.all.is_empty() && steps > 2, "{steps} steps went into the line that counts");

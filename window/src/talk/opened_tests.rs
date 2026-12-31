@@ -234,12 +234,8 @@ fn a_command_stands_there_as_it_was_typed_only_in_the_letters_of_code() {
         }
         s.run(900.0);
         // What is done is folded, and what one opened stays open (99, #743).
-        for it in s.all(":is(.told-chapter, .told-quiet)[aria-expanded=\"false\"]") {
-            s.window.ui.click(it);
-            s.run(300.0);
-        }
-        for it in s.all(".told-quiet[aria-expanded=\"false\"]") {
-            s.window.ui.click(it);
+        while let Some(it) = s.all(":is(.told-chapter, .told-head, .told-quiet)[aria-expanded=\"false\"]").first() {
+            s.window.ui.click(*it);
             s.run(300.0);
         }
         assert_eq!(raw(&s, &all), [""; 0], "after {n} steps");
@@ -248,7 +244,7 @@ fn a_command_stands_there_as_it_was_typed_only_in_the_letters_of_code() {
         let rows = s.window.nova.desk.talk(thing(&s));
         let said: usize =
             rows.filter_map(|it| if let nova_desk::Is::Live { it, .. } = it.is { Some(it.many) } else { None }).sum();
-        assert_eq!(said, calls, "after {n} steps: {:?}", s.each(".told-what"));
+        assert_eq!(said, calls, "after {n} steps: {:?} {}", s.each(".told-what"), s.text());
     }
     // Its steps stand in by the width of the sign before what it said.
     let left = |s: &mut Screen, what: &str| s.all(what).into_iter().map(|it| s.rect(it)[0]).collect::<Vec<_>>();

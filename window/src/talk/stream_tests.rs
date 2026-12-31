@@ -155,7 +155,7 @@ fn a_step_that_failed_is_red_at_its_end_for_good() {
     // Done is done: it is in the line that counts, also when it failed, and that is red for it (99, #743).
     assert_eq!(
         (t.s.each(".told-quiet.wrong .told-result"), t.s.all(".told-says").len()),
-        (vec!["1 failed".to_owned()], 0),
+        (vec!["2 failed".to_owned()], 0),
         "{}",
         t.s.text()
     );
@@ -222,12 +222,12 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
     assert_eq!(says(&t), ["ok 1", "ok 2", "ok 3"], "the same went well, and only what that said is there");
 }
 
-/// Steps that come faster than one can look would only flicker: only the last of them opens, and one place at the most is open.
+/// Steps that come faster than one can look would only flicker: none of them opens, and one place at the most is open.
 /// The clock at the wall goes with the pictures here. By its own a machine with too much to do was slow where these are quick.
 #[test]
-fn of_quick_steps_only_the_last_one_shows_what_it_said() {
+fn of_quick_steps_none_shows_what_it_said() {
     // One that took less than `nova_desk::CARD` passes through its line and shows nothing (99, #743).
-    for (long, shown) in [(200.0, vec![7]), (600.0, (0..8).collect())] {
+    for (long, shown) in [(200.0, vec![]), (600.0, vec![]), (1_400.0, (0..8).collect())] {
         let (mut t, mut seen) = (Told::new(), std::collections::BTreeSet::new());
         let (wall, begun) = (crate::nova::now(), t.s.now);
         let goes = |t: &mut Told| {
@@ -237,7 +237,12 @@ fn of_quick_steps_only_the_last_one_shows_what_it_said() {
         for step in 0..8 {
             t.n += 1;
             let out = format!("out of {step}\n");
-            t.hears(ItemId::new(), t.n, Body::Call(Call { out, ..ran(&format!("make {step}"), "") }), 0);
+            t.hears(
+                ItemId::new(),
+                t.n,
+                Body::Call(Call { out, took: Some(long as i64), ..ran(&format!("make {step}"), "") }),
+                0,
+            );
             let next = t.s.now + long;
             while t.s.now < next {
                 goes(&mut t);
@@ -423,8 +428,8 @@ fn every_step_stands_there_and_only_those_in_sight_are_built() {
     assert!(t.steps().len() < 90, "{} are built", t.steps().len());
 }
 
-/// "Thoughts stream whole, quiet and grey, in their place between the steps" (#730). One that is over stays to the dot, and a long
-/// one goes to six lines and "more", with nothing that stands above it coming down.
+/// "Thoughts stream whole, quiet and grey, in their place between the steps" (#730). One that is over stays to the dot until the next
+/// step takes its place (99, #743). In the line that counts a long one has six lines and "more".
 #[test]
 fn a_thought_streams_in_its_place_and_stays_there() {
     for long in [false, true] {
@@ -446,7 +451,7 @@ fn a_thought_streams_in_its_place_and_stays_there() {
         let node = t.s.one(".told-thought");
         let was = t.s.rect(node);
         assert!(!long || was[3] > 7.0 * 22.0, "all of it while it comes: {was:?}");
-        let step = t.step("till.ts");
+        let step = t.s.one(".told-quiet");
         let mut above = t.s.rect(step)[1];
         t.hears(id, n, Body::Thought { text: text.clone(), took: Some(4_000) }, 0);
         for _ in 0..80 {
@@ -454,11 +459,13 @@ fn a_thought_streams_in_its_place_and_stays_there() {
             let now = t.s.rect(step)[1];
             assert!(now <= above + 0.6, "long {long}: what stands above came down from {above} to {now}");
             above = now;
-            if !long {
-                let now = t.s.rect(t.s.one(".told-thought"));
-                assert!(was.iter().zip(now).all(|(a, b)| (a - b).abs() < 0.6), "{was:?} {now:?}");
-            }
+            let now = t.s.rect(t.s.one(".told-thought"));
+            assert!(was.iter().zip(now).all(|(a, b)| (a - b).abs() < 0.6), "{was:?} {now:?}");
         }
+        t.does(runs("npm test"));
+        t.s.run(600.0);
+        assert!(t.s.all(".told-thought:not(.bye)").is_empty(), "the step has its place: {}", t.s.text());
+        t.opens();
         let high = t.s.rect(t.s.one(".told-thinks"))[3];
         assert_eq!(t.s.all(".told-thought.long").len(), usize::from(long));
         if !long {
@@ -488,12 +495,15 @@ fn the_row_over_the_box_never_says_again_what_one_sees() {
     t.says(id, n, Body::Call(ran("npm test", "46 passed")), 5_000);
     assert_eq!(row(&t), "I look", "also between two steps");
     for n in 0..12 {
+        // Two of a kind would be one line.
         t.does(call(Tool::Write, &format!("src/part-{n}.ts"), CallState::Done, ""));
+        t.does(ran(&format!("make {n}"), ""));
     }
     t.does(call(Tool::Read, "src/till.ts", CallState::Running, ""));
     assert_eq!(row(&t), "I look");
-    t.s.press(".told-quiet");
-    t.s.run(900.0);
+    t.opens();
+    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+    t.s.over_nothing();
     t.s.wheel(".talk-scroll", 3_000.0);
     t.s.run(900.0);
     t.s.wheel(".talk-scroll", -300.0);
@@ -501,7 +511,9 @@ fn the_row_over_the_box_never_says_again_what_one_sees() {
     assert_eq!(row(&t), "Reading till.ts", "out of sight it is said there");
     t.s.wheel(".talk-scroll", 3_000.0);
     t.s.run(900.0);
-    assert_eq!(row(&t), "I look");
+    let scroll = t.s.one(".talk-scroll");
+    let at = (t.s.window.ui.node(scroll).scroll.y, t.s.window.ui.max_scroll(scroll).y);
+    assert_eq!(row(&t), "I look", "{at:?}");
     t.puts(Body::Thought { text: "Hm.".into(), took: None }, 0);
     assert_eq!(row(&t), "I look", "a thought stands there as well");
     t.puts(Body::Words { text: "They".into(), done: false }, 0);

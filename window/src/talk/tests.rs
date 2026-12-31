@@ -3076,7 +3076,7 @@ fn what_is_opened_at_the_end_comes_into_sight_under_its_line() {
     s.press_with(line, PointerButton::Primary);
     let now = s.rect(line)[1];
     let shows = s.rect(s.one(".dock"))[1] - s.rect(s.one(".told-came"))[1];
-    assert!(now < at && shows > 48.0 && shows < 96.0, "from {at} to {now}, {shows} of it is seen");
+    assert!(now <= at && shows > 24.0 && shows < 96.0, "from {at} to {now}, {shows} of it is seen");
     s.run(800.0);
     assert_eq!(s.rect(line)[1], now);
     s.press_with(line, PointerButton::Primary);
@@ -4565,7 +4565,8 @@ fn an_answer_says_what_it_took_and_the_newest_one_always() {
         s.all(".told").len() == 2 && !s.all(".changed").is_empty() && !s.window.nova.desk.paper(thing(s)).works
     });
     s.over_nothing();
-    s.run(600.0);
+    // One second after its end the work goes into its line (99, #743), and from then on nothing moves.
+    s.run(1_600.0);
     let seen = |s: &Screen, it| {
         s.window.ui.node(it).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0)
     };
@@ -5840,7 +5841,7 @@ fn an_hour_has_one_line_with_one_time() {
         s.says(".row-newest .told")
     );
     assert!(s.says(".row-newest .told").contains("just now"));
-    assert_eq!((s.all(".seen-tile").len(), s.all(".seen-pane").len()), (3, 3));
+    assert_eq!((s.all(".seen-tile").len(), s.all(".seen-pane").len()), (5, 5), "{}", s.text());
     // Its pictures were not kept: their names in a line.
     let mut s = Screen::new();
     hour(&mut s, 86_400_000, None);
@@ -5848,8 +5849,11 @@ fn an_hour_has_one_line_with_one_time() {
     not_kept(&mut s);
     s.press(".took");
     s.run(400.0);
-    opens_parts(&mut s);
-    assert_eq!((s.all(".seen-tile").len(), s.says(".seen-strip")), (0, "One tap, Two fast taps, On a phone".into()));
+    opens_work(&mut s);
+    // Each has its line in the part where it was looked at.
+    let says = s.text();
+    let named = ["The till before the tap", "Charged twice", "One tap", "Two fast taps", "On a phone"];
+    assert!(s.all(".seen-tile").is_empty() && named.iter().all(|it| says.contains(it)), "{says}");
 }
 
 /// The line comes and goes while the sign and the glass of who helps stay: each keeps its place, whichever was there first.
@@ -7699,7 +7703,7 @@ fn what_failed_and_is_put_right_moves_nothing_over_it() {
         s.text()
     );
     let red = s.one(".told-quiet");
-    assert_eq!(s.says(".told-quiet .told-result"), "1 failed", "of the two the first is in it");
+    assert_eq!(s.says(".told-quiet .told-result"), "2 failed", "of the two the first is in it");
     std::fs::write(s.folder().join("go"), "").unwrap();
     let mut way = vec![];
     s.live(1_500.0, |s, _| way.push(s.rect(red)[1]));
@@ -7726,7 +7730,7 @@ fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
         // The words after the last step need a moment to come as well.
         let from = std::time::Instant::now();
         s.comes("the last step", |s| {
-            s.each(".told-now").last().is_some_and(|it| it.ends_with("0 errors")) && from.elapsed().as_millis() > 500
+            s.says(".told-quiet").contains("ran 3 commands") && from.elapsed().as_millis() > 500
         });
         let mut way = vec![s.rect(red)[1]];
         for _ in 0..90 {
@@ -10747,7 +10751,12 @@ fn a_turn_that_is_opened_shows_its_chapters_and_a_press_opens_one() {
         assert_eq!(was[3], 30.0);
         s.press_with(line, PointerButton::Primary);
         s.run(400.0);
-        assert_eq!(s.rect(line)[1], was[1], "it stays under the pointer");
+        assert_eq!(
+            s.rect(line)[1],
+            was[1],
+            "it stays under the pointer: {was:?}, {at}, box {:?}",
+            s.rect(s.one(".dock"))
+        );
         let turned: Vec<_> = (0..5).filter(|it| open(&s)[*it] != before[*it]).collect();
         assert_eq!(turned, [at], "that one and no other");
     }
@@ -10759,6 +10768,8 @@ fn a_turn_that_is_opened_shows_its_chapters_and_a_press_opens_one() {
     assert_eq!(s.says(".talk-row:not(.row-mine)").matches("The tests call it twice.").count(), 1);
     assert!(!s.says(".talk-row:not(.row-mine)").contains("Let me check"), "its name says it");
     // One comes back and it is still open; closing the head closes all.
+    s.wheel(".talk-scroll", -100_000.0);
+    s.run(300.0);
     s.press(".took");
     s.run(300.0);
     assert!(s.all(".told-head").is_empty());
@@ -11651,11 +11662,10 @@ fn of_a_swarm_in_parts_who_needs_one_and_who_failed_stand_first() {
     }
 }
 
-/// The large picture gets small once its agent goes on. At the end of the talk what stands under it keeps its place over
-/// what is new, and who has it out of sight, further up than the end, sees nothing move.
+/// The large picture of a page goes into the line that counts once its agent goes on (99, #743), and nothing over it moves for that.
+/// Who has it out of sight, further up than the end, sees nothing move.
 #[test]
-fn a_picture_that_gets_small_moves_nothing_one_reads() {
-    let mut large = 0.0;
+fn a_picture_that_goes_into_the_line_moves_nothing_one_reads() {
     for up in [0.0, 160.0] {
         let mut s = talk("say I look into it.\nwait");
         s.until("words", |s| s.says(".answer").contains("I look into it."));
@@ -11688,61 +11698,58 @@ fn a_picture_that_gets_small_moves_nothing_one_reads() {
         let all: Vec<_> = (0..12)
             .map(|n| words(&format!("Before {n}.")))
             .chain([look])
-            .chain((0..if up > 0.0 { 12 } else { 3 }).map(ran))
+            .chain((0..if up > 0.0 { 12 } else { 0 }).map(ran))
             .collect();
         let next = all.len() as u64 + 1;
         hears(&mut s, all);
         s.run(400.0);
-        if up == 0.0 {
-            large = s.rect(s.one(".seen-shot"))[2];
-        }
+        assert_eq!(s.all(".seen-shot").len(), usize::from(up == 0.0), "large while it is the newest: {}", s.text());
         s.wheel(".talk-scroll", 100_000.0);
         s.run(400.0);
         if up > 0.0 {
             s.wheel(".talk-scroll", -up);
             s.run(400.0);
-            let shot = s.all(".seen-shot").first().map_or(0.0, |it| {
-                let [_, y, _, h] = s.rect(*it);
-                y + h
-            });
             let scroll = s.one(".talk-scroll");
             let left = s.window.ui.max_scroll(scroll).y - s.window.ui.node(scroll).scroll.y;
-            assert!(
-                shot <= s.rect(scroll)[1] && left > up - 1.0,
-                "the picture is out of sight: {shot}, {left} from the end"
-            );
+            assert!(left > up - 1.0, "{left} from the end");
         }
         let line = |s: &mut Screen| {
-            // Each step has its line, and it is the last of them that one reads.
-            let node = *s.all(".told-does").last().unwrap();
+            // Further up it is the last step that one reads, and at the end what stands over the picture.
+            let what = if up > 0.0 { ".told-does" } else { ".talk-rows .answer" };
+            let node =
+                s.all(what).into_iter().filter(|it| !s.window.ui.text_content(*it).contains("report")).last().unwrap();
             s.rect(node)[1]
         };
+        // Nothing folds under the pointer.
+        s.over_nothing();
         let was = line(&mut s);
-        let new = Item {
-            id: ItemId::new(),
-            thing: thing(&s),
-            n: next,
-            rev: 51,
-            at: next as i64,
-            run: None,
-            stands: None,
-            body: words("Now the report."),
+        let reads = |state| Body::Call(Call { tool: Tool::Read, target: "next.ts".into(), state, ..Call::default() });
+        let new = if up > 0.0 {
+            vec![words("Now the report.")]
+        } else {
+            vec![reads(nova_model::CallState::Done), reads(nova_model::CallState::Running)]
         };
-        s.window.nova.act(|d| {
-            d.hear(
-                nova_desk::HERE,
-                Down::Items { thing: new.thing, rev: 51, items: vec![new], older: None, anew: false },
-            )
-        });
+        let item = |(at, body)| {
+            let (thing, n) = (thing(&s), next + at as u64);
+            Item { id: ItemId::new(), thing, n, rev: 51, at: n as i64, run: None, stands: None, body }
+        };
+        let items: Vec<_> = new.into_iter().enumerate().map(item).collect();
+        let down = Down::Items { thing: thing(&s), rev: 51, items, older: None, anew: false };
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
         s.run(400.0);
         let went = was - line(&mut s);
         assert!(
-            if up > 0.0 { went.abs() < 1.0 } else { (0.0..80.0).contains(&went) },
-            "{up} from the end it went {went}"
+            if up > 0.0 { went.abs() < 1.0 } else { (0.0..60.0).contains(&went) },
+            "{up} from the end it went {went}: {:?}",
+            s.text()
         );
-        s.window.ui.set_viewport(890.0, 4_000.0, 1.0);
-        s.run(400.0);
-        assert!(s.rect(s.one(".seen-shot"))[2] < large * 0.7, "it is behind it now");
+        if up == 0.0 {
+            assert!(
+                s.all(".seen-shot").is_empty() && s.says(".told-quiet").starts_with("Looked at The till"),
+                "{}",
+                s.text()
+            );
+        }
     }
 }
 

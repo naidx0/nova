@@ -190,7 +190,7 @@ fn what_is_over_goes_to_six_lines_and_the_words_under_it_follow() {
         std::fs::write(s.folder().join("go"), "").unwrap();
         s.until("it is over", ends);
         s.run(300.0);
-        assert_eq!(s.all(".told-thought").len(), 1, "nothing folds at the end: {}", s.text());
+        assert!(s.all(".told-thought:not(.bye)").is_empty(), "the next step has its place (99): {}", s.text());
         later(&mut s);
         assert!(s.all(".told-thought").is_empty(), "{}", s.text());
         opens_work(&mut s);
@@ -210,24 +210,27 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
         s.until("it is open", |s| s.all(".told-thought").len() == 1);
         s.run(400.0);
         let looks = |s: &mut Screen| -> Vec<(String, [f32; 4], String)> {
-            let line = s.all(".told-now:not(.bye)")[0];
-            let parts: Vec<_> = s.window.ui.query_all_in(line, ".told-does > .ico, .told-what").unwrap();
-            let all = std::iter::once(line).chain(parts);
-            all.map(|it| {
-                let colour = s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
-                let [x, y, w, h] = s.rect(it);
-                (s.window.ui.text_content(it), [x, y, w, h], format!("{colour:?}"))
-            })
-            .collect()
+            // It is done, so it is the line that counts, in its own words (99, #743).
+            let line = s.one(".told-quiet");
+            std::iter::once(line)
+                .map(|it| {
+                    let colour = s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
+                    let [x, y, w, h] = s.rect(it);
+                    (s.window.ui.text_content(it), [x, y, w, h], format!("{colour:?}"))
+                })
+                .collect()
         };
         let was = looks(&mut s);
-        assert!(was.len() == 3 && !was[0].0.contains("exit 0"), "that it went well is not said: {was:?}");
+        assert!(
+            was[0].0.starts_with("Searched") && !was[0].0.contains("exit 0"),
+            "that it went well is not said: {was:?}"
+        );
         for _ in 0..40 {
             assert_eq!(looks(&mut s), was, "while it thinks, at {wide}");
             s.run(8.0);
         }
         std::fs::write(s.folder().join("go"), "").unwrap();
-        s.until("something newer", |s| s.all(".told-now:not(.bye)").len() == 2);
+        s.until("something newer", |s| s.all(".told-now:not(.bye)").len() == 1);
         // Only the newest is bright.
         let stands = |all: Vec<(String, [f32; 4], String)>| all.into_iter().map(|it| (it.0, it.1)).collect::<Vec<_>>();
         for _ in 0..40 {
@@ -261,7 +264,10 @@ fn a_thought_that_was_opened_stays_open() {
     let mut s = Screen::new();
     let long = "It asks once more, and then again. ".repeat(40);
     s.say(&format!("read 0.ts\nthink {long}The end.\nread a.ts\nhold\nedit b.ts one\nsleep 1500\nsay Good."));
-    s.until("it is over", |s| !s.all(".told-thought.long:not(.live)").is_empty() && s.all(".told-now").len() == 2);
+    // Both are done, so they are in the line that counts, and that is opened first (99, #743).
+    s.until("it is over", |s| s.says(".told-now:not(.bye)").contains("a.ts") && !s.all(".told-quiet").is_empty());
+    s.run(500.0);
+    s.press(".told-quiet");
     s.run(500.0);
     let high = |s: &mut Screen| s.rect(s.one(".told-thinks"))[3];
     assert!((high(&mut s) - 132.0).abs() < 1.0, "six lines: {}", high(&mut s));
@@ -270,7 +276,7 @@ fn a_thought_that_was_opened_stays_open() {
     let open = high(&mut s);
     assert!(open > 7.0 * 22.0, "all of it: {open}");
     std::fs::write(s.folder().join("go"), "").unwrap();
-    s.until("something newer", |s| s.all(".told-now").len() == 3);
+    s.until("something newer", |s| s.says(".talk-rows").contains("b.ts"));
     s.run(400.0);
     assert!((high(&mut s) - open).abs() < 0.6);
     s.until("its words", |s| s.says(".answer").contains("Good.") && ends(s));
