@@ -139,7 +139,7 @@ fn put_away(w: &mut Write, around: &Around, long: Ms, may: &[ThingId]) -> Result
             continue;
         }
         settles(w, around.nova, *id, true)?;
-        w.change_thing(*id, |it| it.tidied = true)?;
+        w.change_thing(*id, |it| (it.tidied, it.by_itself) = (true, true))?;
         gone.push(*id);
     }
     Ok(gone)
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(next, Some(at + 12 * HOUR));
         // The person brings it back.
         w.write(|w| w.change_thing(one, |it| it.pressed(false, 0)));
-        assert_eq!((w.row(one).settled, w.row(one).tidied), (false, false));
+        assert_eq!((w.row(one).settled, w.row(one).tidied, w.row(one).by_itself), (false, false, false));
     }
 
     #[test]
@@ -535,6 +535,7 @@ mod tests {
         let press = Act::Settle { id: one, settled: true, at: None };
         w.write(|w| perform(w, &press, Who::Me, nova, true, |_| true));
         assert_eq!((w.row(one).settled, w.row(one).tidied), (true, false));
+        assert!(w.row(one).by_itself, "it says so for as long as it is settled");
         w.tells(one, 3 * HOUR, true);
         assert!(w.row(one).settled);
     }

@@ -1026,6 +1026,17 @@ pub fn plan(done: usize, all: usize) -> String {
 
 pub use crate::usage::weekday;
 
+/// What Nova closed or settled and nobody pressed, and on which day. `ahead`: how far the clock at the wall is.
+pub fn by_itself(at: Ms, now: Ms, ahead: Ms) -> String {
+    let day = |at| crate::table::day_of(at, ahead);
+    match day(now) - day(at) {
+        ..=0 => "by itself, today".into(),
+        1 => "by itself, yesterday".into(),
+        2..=6 => format!("by itself, {}", weekday(day(at))),
+        _ => format!("by itself, {}", crate::usage::date(day(at))),
+    }
+}
+
 /// How long ago, as short as it can be said.
 pub fn ago(ms: Ms) -> String {
     if ms < 60_000 { "now".into() } else { span(ms) }

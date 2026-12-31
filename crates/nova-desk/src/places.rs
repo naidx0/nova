@@ -358,6 +358,9 @@ pub struct Tab {
     /// It went by itself with its session, and the person has not heard of that yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) tidied: bool,
+    /// The same, for as long as it is closed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) by_itself: bool,
 }
 
 impl Tab {
@@ -863,6 +866,7 @@ impl Places {
             group: None,
             closed: None,
             tidied: false,
+            by_itself: false,
         };
         self.tabs.insert(here.unwrap_or(self.tabs.len()), tab);
         self.go(id);
@@ -1033,6 +1037,7 @@ impl Places {
                     group: None,
                     closed: None,
                     tidied: false,
+            by_itself: false,
                 });
                 self.used.push(id);
                 self.reorder(id, if let Onto::Strip(before) = onto { before } else { None });
@@ -1155,7 +1160,7 @@ impl Places {
         let closed = Some(now);
         self.closes(
             0,
-            Tab { id, strip, tree, at, full: None, talk: None, project: None, group: None, closed, tidied: false },
+            Tab { id, strip, tree, at, full: None, talk: None, project: None, group: None, closed, tidied: false, by_itself: false },
         );
     }
 
@@ -1183,7 +1188,7 @@ impl Places {
         let new: BTreeMap<PaneId, PaneId> = tab.tree.ids().into_iter().map(|id| (id, self.id())).collect();
         tab.tree.numbered(&new);
         (tab.at, tab.full) = (new[&tab.at], tab.full.map(|id| new[&id]));
-        (tab.id, tab.closed, tab.tidied) = (self.id(), None, false);
+        (tab.id, tab.closed, tab.tidied, tab.by_itself) = (self.id(), None, false, false);
         let id = tab.id;
         self.tabs.push(tab);
         self.go(id);
@@ -1211,22 +1216,32 @@ impl Places {
     }
 
     /// The same for this one. Nothing: all that was in it is open by now.
-    fn reopen_this(&mut self, id: TabId) -> Option<Option<(ThingId, View)>> {
+    pub(crate) fn reopen_this(&mut self, id: TabId) -> Option<Option<(ThingId, View)>> {
         self.walk = None;
-        let (at, mut tab) = self.closed.remove(self.closed.iter().rposition(|it| it.1.id == id)?);
+        let (at, mut tab) = self.takes(self.closed.iter().rposition(|it| it.1.id == id)?);
         if !self.is_left(&mut tab) {
             return None;
         }
         if let Some((of, view)) = tab.was_beside() {
             return Some(of.thing().map(|of| (of, view)));
         }
-        (tab.closed, tab.tidied) = (None, false);
+        (tab.closed, tab.tidied, tab.by_itself) = (None, false, false);
         self.tabs.insert(at.min(self.tabs.len()), tab);
         self.go(id);
         Some(None)
     }
 
-    pub(crate) fn all_closed(&self) -> impl Iterator<Item = &Tab> {
+    /// Out of those that were closed, with the place where it stood.
+    fn takes(&mut self, which: usize) -> (usize, Tab) {
+        let (mut at, tab) = self.closed.remove(which);
+        // Those that went after it counted their places without it, whichever of them comes back first.
+        for (its, _) in &mut self.closed[which..] {
+            if *its < at { at -= 1 } else { *its += 1 }
+        }
+        (at, tab)
+    }
+
+    pub(crate) fn all_closed(&self) -> impl DoubleEndedIterator<Item = &Tab> {
         self.closed.iter().map(|it| &it.1)
     }
 
@@ -1239,13 +1254,9 @@ impl Places {
         let Some(last) = self.closed.iter().rposition(|(_, it)| it.tidied && it.pane_of(view).is_some()) else {
             return;
         };
-        let (mut at, mut tab) = self.closed.remove(last);
-        // Those that went after it counted their places without it, whichever of them comes back first.
-        for (its, _) in self.closed[last..].iter_mut().filter(|it| it.1.tidied) {
-            if *its < at { at -= 1 } else { *its += 1 }
-        }
+        let (at, mut tab) = self.takes(last);
         if self.is_left(&mut tab) {
-            (tab.closed, tab.tidied) = (None, false);
+            (tab.closed, tab.tidied, tab.by_itself) = (None, false, false);
             self.used.push(tab.id);
             self.tabs.insert(at.min(self.tabs.len()), tab);
         }
@@ -1267,7 +1278,7 @@ impl Places {
         if self.tab_of(parent).is_some() || !self.is_left(&mut tab) {
             return false;
         }
-        (tab.closed, tab.tidied) = (None, false);
+        (tab.closed, tab.tidied, tab.by_itself) = (None, false, false);
         let id = tab.id;
         self.tabs.push(tab);
         self.go(id);

@@ -41,8 +41,6 @@ pub(crate) struct Place {
     thing: ThingId,
     item: Option<ItemId>,
     around: Option<String>,
-    /// It was settled when it was found.
-    settled: bool,
 }
 
 /// A thread, page or terminal that has the words.
@@ -69,7 +67,7 @@ impl Desk {
     }
 
     /// Best first: what has the words in its name, then in that of its project, then in its last line, then anywhere in it. What is
-    /// settled comes behind all of these, in the same order.
+    /// settled or closed stands among them as all others do.
     pub fn hits(&self) -> impl Iterator<Item = Hit<'_>> {
         self.hits.iter().filter_map(|place| {
             let (it, h) = (self.thing(place.thing)?, self.host_of(place.thing.0)?);
@@ -116,8 +114,8 @@ impl Desk {
         };
         let mut known: Vec<_> = self.things().filter(|_| !parts.is_empty()).collect();
         // For the same words each stays where it stands: somebody reads the list, or aims at a line of it.
-        let stood: HashMap<_, _> = self.hits.iter().enumerate().map(|(at, it)| (it.thing, (at, it.settled))).collect();
-        known.sort_unstable_by_key(|t| (stood.get(&t.id).map_or(MOST, |it| it.0), Reverse(t.touched), t.id));
+        let stood: HashMap<_, _> = self.hits.iter().enumerate().map(|(at, it)| (it.thing, at)).collect();
+        known.sort_unstable_by_key(|t| (stood.get(&t.id).copied().unwrap_or(MOST), Reverse(t.touched), t.id));
         let (named, rest): (Vec<_>, Vec<_>) = known.into_iter().partition(|t| has(&t.name));
         let (inside, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|t| has(self.folder_of(t)));
         let said = rest.into_iter().filter(|t| has(&t.line));
@@ -138,12 +136,10 @@ impl Desk {
         let all = known.chain(found.into_iter().map(|(_, f)| place(f)));
         let mut all: Vec<_> = all
             .filter_map(|(thing, item, around)| {
-                let it = self.thing(thing).filter(|_| seen.insert(thing))?;
-                let now = || it.settled || self.settled_with(it).is_some();
-                Some(Place { thing, item, around, settled: stood.get(&thing).map_or_else(now, |it| it.1) })
+                self.thing(thing).filter(|_| seen.insert(thing))?;
+                Some(Place { thing, item, around })
             })
             .collect();
-        all.sort_by_key(|it| it.settled);
         all.truncate(MOST);
         self.hits = all;
         self.show(Show::Found);

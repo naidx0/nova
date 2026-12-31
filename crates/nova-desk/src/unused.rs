@@ -8,7 +8,7 @@ use crate::{
     words::many,
 };
 use nova_model::{Act, Job, JobState, Kind, Mark, Ms, Thing, ThingId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// For so long nobody typed, pressed, scrolled or dragged.
 const STILL: Ms = 3_000;
@@ -40,6 +40,18 @@ pub struct WentAway {
     pub says: String,
     /// It is the first one, so it explains itself, and "Never" stands beside it.
     pub never: bool,
+}
+
+/// A tab that was closed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Closed<'a> {
+    pub id: TabId,
+    /// What it is called after, of what comes back with it.
+    pub main: View,
+    pub name: &'a str,
+    /// Nothing: an older Nova closed it.
+    pub at: Option<Ms>,
+    pub by_itself: bool,
 }
 
 impl Desk {
@@ -262,6 +274,49 @@ impl Desk {
         }
     }
 
+    /// What was closed in this window and is open nowhere in it, the last one first.
+    pub fn closed_tabs(&self) -> Vec<Closed<'_>> {
+        let there = |it: &View| match it {
+            View::New(id) => self.slips.get(&id.0).is_some_and(crate::Slip::has_words),
+            _ => it.thing().is_none_or(|id| self.thing(id).is_some()),
+        };
+        let mut seen = HashSet::new();
+        let mut all = vec![];
+        for tab in self.places.all_closed().rev() {
+            let views = tab.views();
+            let mut can = views.iter().filter(|it| there(it) && !self.has_tab(**it) && !seen.contains(*it));
+            let Some(first) = can.next().copied() else { continue };
+            let main = Some(tab.parent()).filter(|it| *it == first || can.any(|other| other == it)).unwrap_or(first);
+            seen.extend(views);
+            all.push(Closed { id: tab.id, main, name: self.look(main).name, at: tab.closed, by_itself: tab.by_itself });
+        }
+        all
+    }
+
+    /// It is open again where it stood, and the person is in it.
+    pub fn open_closed(&mut self, id: TabId) {
+        self.stale = true;
+        if let Some(back) = self.places.reopen_this(id) {
+            self.is_back(back);
+        }
+    }
+
+    /// When this one settled by itself. Nothing: somebody settled it, or it is not settled.
+    pub fn settled_by_itself(&self, id: ThingId) -> Option<Ms> {
+        self.thing(id).filter(|it| it.settled && it.by_itself).map(Thing::put_away)
+    }
+
+    /// Those that settled by themselves on the day that it is at the wall.
+    pub fn settled_today(&self) -> Vec<ThingId> {
+        let day = |at| crate::table::day_of(at, self.ahead);
+        let today = |id: &ThingId| self.settled_by_itself(*id).is_some_and(|at| day(at) == day(self.now));
+        self.put_by().into_iter().filter(today).collect()
+    }
+
+    pub fn bring_back_today(&mut self) {
+        self.settled_today().into_iter().for_each(|id| self.press_settle(id, false));
+    }
+
     /// The person closes the line. What went stays where it is, with the time at which it went.
     pub fn heard_of_tidied(&mut self) {
         self.taste.knows_tidy = true;
@@ -281,7 +336,7 @@ impl crate::places::Places {
     fn puts_by(&mut self, id: TabId, now: Ms, tidied: bool) {
         self.close(id, Some(now));
         if let Some(tab) = self.closed_mut().find(|it| it.id == id) {
-            tab.tidied = tidied;
+            (tab.tidied, tab.by_itself) = (tidied, tidied);
         }
     }
 

@@ -229,6 +229,9 @@ pub struct Thing {
     /// Nova put it away because nobody used it, and the person has not heard of that or said nothing to it yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tidied: bool,
+    /// Nova put it away, and nobody pressed that. It says so for as long as it is settled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_itself: bool,
     /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
@@ -443,6 +446,7 @@ impl Thing {
             face: None,
             tidy: None,
             tidied: false,
+            by_itself: false,
             unnamed: false,
             renews: false,
             browser: Browser::Nova,
@@ -489,6 +493,7 @@ impl Thing {
         }
         // Whoever presses knows of it.
         self.tidied = false;
+        self.by_itself &= self.settled;
         // Only what has failed can be decided. Who still works may fail later, and nobody knows of that yet.
         self.without = settled && self.halted();
         if !self.settled {
@@ -512,6 +517,7 @@ impl Thing {
             None => self.settled_at,
         };
         self.tidied &= self.settled;
+        self.by_itself &= self.settled;
         // What it does now can fail anew, and one that is back is not left out any more.
         self.without &= !self.busy() && (self.inside || self.settled);
     }

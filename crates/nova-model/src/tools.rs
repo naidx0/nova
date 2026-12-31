@@ -911,8 +911,8 @@ pub fn links_in(text: &str) -> impl Iterator<Item = String> {
     })
 }
 
-/// The letters of an id that somebody wrote, if it is one.
+/// The letters of an id that somebody wrote, if it is one. As it is copied it has two strokes before them: `nova://9f3ab2`.
 pub fn end_of(written: &str) -> Option<String> {
-    let end = written.trim().trim_start_matches("nova:").replace('-', "").to_lowercase();
+    let end = written.trim().trim_start_matches("nova:").trim_matches('/').replace('-', "").to_lowercase();
     ((6..=32).contains(&end.len()) && end.bytes().all(|b| b.is_ascii_hexdigit())).then_some(end)
 }
