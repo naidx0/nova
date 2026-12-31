@@ -346,7 +346,7 @@ fn one_line_says_that_the_computer_of_a_session_is_away() {
     [0, 1].map(|at| goes(&mut app, at, nova_model::AWAY));
     let mini = Some(computer::Kind::Mini);
     // By the short name that it has in the list.
-    let away = Some(("Mini is away".into(), "Your words wait here".into(), mini, true));
+    let away = Some(("Mini is away".into(), "What you write goes out when it is back".into(), mini, true));
     assert_eq!((line(&app, here), line(&app, there)), (None, away));
     // One that answers and lets nobody in said why, and that counts more.
     goes(&mut app, 1, "It is not open to you.");

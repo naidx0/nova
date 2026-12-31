@@ -4957,7 +4957,7 @@ fn what_was_on_its_way_when_the_line_broke_says_so_and_nothing_works() {
     w.act();
     assert!(w.app.desk.at_work(t).is_some(), "it is on its way");
     w.away(1);
-    let lost = "PC 1 is away. It goes on when that is back".to_owned();
+    let lost = "PC 1 is away. This goes on when it is back".to_owned();
     assert_eq!(said(&w.rows(t)[0]), ("Make it faster".into(), Some(lost), false, false));
     assert_eq!(w.app.desk.at_work(t), None);
     w.rest();

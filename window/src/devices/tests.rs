@@ -377,7 +377,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
 
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
-    assert_eq!(b.says(".foot-away"), "Desk is away. Your words wait here");
+    assert_eq!(b.says(".foot-away"), "Desk is away. What you write goes out when it is back");
 }
 
 #[test]
