@@ -15608,6 +15608,34 @@ fn stopping_does_not_get_stuck_after_unlink_refusal_or_unloaded_next_turn() {
     assert!(!w.app.desk.stopping(behind), "new turn on unloaded session must clear stopping");
 }
 
+/// The line broke, and whether that computer is away is not known yet. Nobody says so, and what is written goes once.
+#[test]
+fn a_line_that_broke_is_connecting_until_somebody_knows_more() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+    w.act();
+    let reach = |w: &World| w.app.desk.computers()[0].reach;
+    assert_eq!((reach(&w), w.app.desk.absent_from(t)), (Reach::Coming, None));
+    w.app.desk.typed(t, "Also the refunds");
+    w.app.desk.send(t, None);
+    w.act();
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+    w.act();
+    assert_eq!(reach(&w), Reach::Away);
+    // Who is away already does not become unsure again.
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+    w.act();
+    assert_eq!(reach(&w), Reach::Away);
+    w.app.cut(&mut w.all, 0);
+    w.rest();
+    assert_eq!((reach(&w), w.app.notes.len()), (Reach::Here, 0));
+    let said = w.all[0].taken.len();
+    w.away(0);
+    w.rest();
+    assert_eq!((said, w.all[0].taken.len()), (1, 1), "it went once");
+}
+
 /// It stood under an answer that was fine, and nobody could do anything with it.
 #[test]
 fn the_note_of_a_program_that_rested_is_not_shown_and_what_ended_with_it_is() {
