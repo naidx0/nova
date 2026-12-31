@@ -134,12 +134,27 @@ fn the_page_keys_go_through_a_talk() {
         assert!(was - at(&s) < 2.2 * page, "one down again");
         press(&mut s, Key::Home, 1);
         assert_eq!(at(&s), 0.0, "to its beginning");
+        press(&mut s, Key::PageUp, 1);
+        assert_eq!(at(&s), 0.0, "and no further");
         press(&mut s, Key::End, 1);
         // What was not seen yet is taken for higher or lower than it is, and the end with it.
         let end = s.window.ui.max_scroll(talk).y;
         assert!(at(&s) >= end - 1.0, "and to its end: {} of {end}", at(&s));
         assert_eq!(s.window.ui.focused().is_some(), boxed, "who writes still writes");
     }
+    // Space is a letter in the box, and presses a button that has the keyboard.
+    let was = at(&s);
+    s.key(Key::Space, Modifiers { shift: true, ..Modifiers::default() });
+    s.run(600.0);
+    // An agent writes at its end, and one reads along.
+    assert!(at(&s) >= was, "with the keyboard in the box");
+    // What it presses may open something below.
+    let copies = s.all(".pane.on .talk-rows button").pop().expect("a button in the talk");
+    s.window.ui.focus(copies);
+    s.key(Key::Space, Modifiers { shift: true, ..Modifiers::default() });
+    s.run(600.0);
+    assert!(at(&s) >= was, "with the keyboard on a button");
+    s.press(".pane.on .field");
     // In words Home and End are the caret's, and with a page one still looks something up.
     s.does(InputEvent::Text("two\nlines".into()));
     s.run(500.0);
@@ -190,6 +205,9 @@ fn whatever_leads_through_a_talk_glides_there() {
         // From far away it begins one page before its end.
         let far = usize::from((to - from).abs() > high);
         let largest = steps.iter().skip(far).fold(0.0_f32, |most, it| most.max(it.abs()));
+        if way.iter().any(|it| *it < 0.0) {
+            faults.push(format!("{name} went over the first row: {way:?}"));
+        }
         if (to - from).abs() < 100.0 || steps.len() < 12 || largest > high / 6.0 {
             faults.push(format!("{name}: from {from} to {to} in {} steps, the largest {largest}", steps.len()));
         }
@@ -225,7 +243,7 @@ fn film_of_the_page_keys() {
     s.run(1000.0);
     let (mut n, talk) = (0, s.one(".pane.on .talk-scroll"));
     let mut told = String::new();
-    for key in [Key::PageUp, Key::PageUp, Key::PageDown, Key::End] {
+    for key in [Key::PageUp, Key::PageUp, Key::PageDown, Key::End, Key::Home, Key::Space] {
         s.key(key, Modifiers::default());
         for _ in 0..24 {
             s.picture(&folder.join(format!("{n:03}.png")));

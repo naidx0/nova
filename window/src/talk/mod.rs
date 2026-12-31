@@ -247,6 +247,9 @@ struct Eye {
     room: Cell<f32>,
     /// Where it stood last. Only who goes up from there leaves the end.
     y: Cell<f32>,
+    /// Where a glide goes that is under way.
+    heads: Cell<Option<by_page::Heads>>,
+    first: Cell<Option<RowId>>,
     /// What the desk heard of `follows`: who reads further up keeps the place when much was missed.
     told: Cell<Option<bool>>,
 }
@@ -965,7 +968,15 @@ impl Area for Talk {
                 // The desk knows it, for it led there. So it hears when this is at the end again.
                 self.eye.told.set(Some(false));
                 let place = if looked_for { ScrollBlock::Center } else { ScrollBlock::Start };
+                let from = doc.node(self.scroll).scroll.y;
                 doc.reveal_item(self.list, *row, place);
+                // One that opens there is there.
+                if looked_for && !nova.unseen && !nova.returns && self.at_once.is_finite() {
+                    let below = doc.node(self.scroll).scroll.y - doc.item_top(self.list, *row);
+                    by_page::comes(doc, self.scroll, from);
+                    let row = nova.desk.row_ids(thing).nth(*row);
+                    self.eye.heads.set(row.map(|it| by_page::Heads::Row(it.0, below)));
+                }
                 if let Some((id, _)) = nova.desk.row_ids(thing).nth(*row).filter(|_| looked_for) {
                     meant(doc, self.list, id);
                 }
@@ -1042,6 +1053,11 @@ impl Area for Talk {
             crate::fresh::fit(doc, self.dock, nova, self.thing, &mut self.new);
         }
         self.helps.fit(doc, self.field, self.quiet, nova, self.thing);
+        self.eye.first.set(self.first);
+        by_page::holds(doc, self.scroll, &self.eye, |doc, id| {
+            let row = id.map_or(Some(0), |id| nova.desk.row_ids(self.thing).position(|it| it.0 == id));
+            row.map(|row| doc.item_top(self.list, row))
+        });
         let part = nova.larger();
         let since = nova.clock - std::mem::replace(&mut self.clock, nova.clock);
         // A question may lie over the last words. What Nova asks is a bubble and stands under them.
