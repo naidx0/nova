@@ -1112,6 +1112,8 @@ fn an_agent_that_is_gone_goes_from_the_first_picture_without_a_jump() {
         s.shot(&format!("names-{wide}"));
         let stands = |s: &mut Screen| [".now-ready", ".box"].map(|it| s.rect(s.one(it)));
         let first = stands(&mut s);
+        // Whoever asks while the look of the opening goes on hears what that one brings, and that is how it was before.
+        s.until("all have said how they are", |s| !s.window.nova.desk.asks_agents(0));
         tells(s.folder(), &[]);
         s.window.nova.act(|d| d.look_again());
         s.until("the others are gone", |s| s.says(".now-ready") == "Pretend is ready");
