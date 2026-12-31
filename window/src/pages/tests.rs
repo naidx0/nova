@@ -4958,6 +4958,152 @@ fn the_sign_of_a_page_that_comes_steps_back_and_is_whole_when_it_is_there() {
     assert_eq!(comes(&s), (0, 0));
 }
 
+/// Read an hour with 25 tabs: Enter on the address of an open page made a second tab of it, and "Go to that tab" stood below.
+#[test]
+fn enter_in_a_new_tab_goes_to_the_tab_that_has_this_very_address() {
+    let mut s = Screen::new();
+    let one = page(&mut s);
+    came(&mut s, "Bread and salt");
+    s.until("its name", |s| s.window.nova.desk.thing(one).is_some_and(|t| t.name == "Bread and salt"));
+    let tabs = s.window.nova.desk.tabs().len();
+    let pages = |s: &Screen| s.window.nova.desk.open_pages().count();
+    for typed in ["example.test/start", "https://example.test/start#salt"] {
+        new_page(&mut s);
+        s.types(typed);
+        s.run(48.0);
+        let first = s.each(".goes.at").join("");
+        assert!(first.contains("Bread and salt") && first.contains("Open already, go there"), "{first}");
+        assert!(first.contains(&crate::keys::here("Ctrl Enter")), "{first}");
+        assert!(!s.each(".goes").iter().any(|it| it.contains("Go to that tab")), "once is enough");
+        s.key(Key::Enter, PLAIN);
+        s.run(200.0);
+        assert_eq!((front(&s), s.window.nova.desk.tabs().len()), (Some(one), tabs), "{typed}: the empty one is closed");
+    }
+    // Another page of the same site is another one.
+    new_page(&mut s);
+    s.types("example.test/start/more");
+    assert!(!s.says(".goes.at").contains("Open already"));
+    s.types("");
+    // Twice, because I say so.
+    s.types("example.test/start");
+    s.run(48.0);
+    s.key(Key::Enter, CTRL);
+    s.run(200.0);
+    assert_eq!((pages(&s), s.window.nova.desk.tabs().len()), (2, tabs + 1));
+    assert!(front(&s).is_some_and(|it| it != one), "and there I am");
+}
+
+/// In the line of a page Enter goes on in this tab, as before.
+#[test]
+fn in_the_line_of_a_page_enter_stays_in_this_tab() {
+    let mut s = Screen::new();
+    let one = page(&mut s);
+    came(&mut s, "Bread and salt");
+    new_page(&mut s);
+    s.say("other.test/a");
+    s.run(48.0);
+    let two = front(&s).unwrap();
+    assert_ne!(one, two);
+    awake(&mut s, two);
+    s.key(Key::Char('l'), CTRL);
+    s.types("example.test/start");
+    assert!(!s.says(".page-offers").contains("Open already"));
+    s.key(Key::Enter, PLAIN);
+    s.run(48.0);
+    assert_eq!(front(&s), Some(two));
+}
+
+/// Read an hour with 25 tabs: three files came, only the last one was told of, and none after the next page.
+#[test]
+fn files_that_came_are_counted_until_i_close_it() {
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Start");
+    let folder = tempfile::tempdir().unwrap();
+    let [one, two, three] = ["one.pdf", "two.pdf", "three.pdf"].map(|it| folder.path().join(it));
+    for file in [&one, &two, &three] {
+        std::fs::write(file, "words").unwrap();
+        loads(&mut s, file, Download::Started);
+        loads(&mut s, file, Download::Done);
+    }
+    let says_so = |s: &Screen| s.says(".page-load p");
+    assert!(says_so(&s).contains("three.pdf and 2 more are in "), "{}", says_so(&s));
+    // The same one again is no other one.
+    loads(&mut s, &three, Download::Done);
+    assert!(says_so(&s).contains("three.pdf and 2 more are in "), "{}", says_so(&s));
+    says(&mut s, News::Loading);
+    came(&mut s, "The next page");
+    assert!(says_so(&s).contains("three.pdf and 2 more are in "), "{}", says_so(&s));
+    // One that is stopped takes the others with it into no hole.
+    let four = folder.path().join("four.zip");
+    loads(&mut s, &four, Download::Started);
+    assert!(says_so(&s).contains("four.zip is being downloaded."));
+    s.press(".page-load [data-does=stop]");
+    assert!(says_so(&s).contains("three.pdf and 2 more are in "), "{}", says_so(&s));
+    assert_eq!(
+        (s.says(".page-load [data-does=show]"), s.all(".page-load [data-does=open]").len()),
+        ("Show them".into(), 0)
+    );
+    s.press(".page-load [data-does=show]");
+    assert_eq!(s.window.nova.went, [format!("show {}", three.display())]);
+    assert!(s.all(".page-load").is_empty());
+    loads(&mut s, &one, Download::Done);
+    loads(&mut s, &two, Download::Done);
+    assert!(says_so(&s).contains("two.pdf and 1 more are in "), "{}", says_so(&s));
+    s.press(".page-load [aria-label=Close]");
+    loads(&mut s, &one, Download::Done);
+    assert!(says_so(&s).contains("one.pdf is in "), "closed is closed: {}", says_so(&s));
+}
+
+/// Read an hour with 25 tabs: music out of a tab that has no room in the row had no sign anywhere.
+#[test]
+fn music_out_of_a_tab_that_has_no_room_is_silenced_beside_the_plus_and_in_the_list_of_all() {
+    let mut s = Screen::new();
+    page(&mut s);
+    let sites = |s: &mut Screen, of: std::ops::Range<usize>| {
+        for n in of {
+            new_page(s);
+            s.say(&format!("site-{n}.test"));
+            s.run(48.0);
+        }
+        front(s).unwrap()
+    };
+    // The first ones stand in the row, and the one in front.
+    let one = sites(&mut s, 0..6);
+    hears(&mut s, one, News::Title("Radio".into()));
+    says(&mut s, News::Loaded { ok: true });
+    s.until("its name", |s| s.window.nova.desk.thing(one).is_some_and(|t| t.name == "Radio"));
+    sites(&mut s, 6..12);
+    hears(&mut s, one, News::Sound { plays: true, silent: false });
+    assert!(s.all(".out-plays").is_empty(), "its own tab says it");
+    s.window.ui.set_viewport(860.0, 700.0, 1.0);
+    s.run(600.0);
+    let row = (s.each(".tab"), s.all("#more-tabs").len(), s.all(".tab .tab-sound").len());
+    assert_eq!((row.1, row.2), (1, 0), "it has no room: {row:?}");
+    assert_eq!(s.all(".out-plays .tab-sound[aria-label='Silence Radio']").len(), 1);
+    let (sound, more) = (s.rect(s.one(".out-plays .tab-sound")), s.rect(s.one("#more-tabs")));
+    let plus = s.rect(s.one("#new-tab"));
+    assert!(more[0] + more[2] <= sound[0] + 0.5 && sound[0] + sound[2] <= plus[0] + 0.5, "{more:?} {sound:?} {plus:?}");
+    let front_was = front(&s);
+    s.press(".out-plays .tab-sound");
+    assert_eq!(
+        (front(&s), did(&s, "silence ").pop()),
+        (front_was, Some((one, "true".into()))),
+        "one stays where one is"
+    );
+    says(&mut s, News::Sound { plays: true, silent: true });
+    assert_eq!(s.all(".out-plays .tab-sound.silent").len(), 1);
+    s.press("#more-tabs");
+    s.run(300.0);
+    let row = ".all-open .holds-one:has([title=Radio]) .tab-sound";
+    assert_eq!((s.all(".all-open .tab-sound").len(), s.all(row).len()), (1, 1));
+    s.press(row);
+    assert_eq!(did(&s, "silence ").pop(), Some((one, "false".into())));
+    assert_eq!(s.all(".all-tabs").len(), 1, "the list stays");
+    says(&mut s, News::Sound { plays: false, silent: false });
+    assert!(s.all(".out-plays, .all-open .tab-sound").is_empty());
+}
+
 /// Read an hour beside an agent: it waited for a sign-in, and its tab looked like all others.
 #[test]
 fn a_page_where_an_agent_needs_my_hand_says_so_on_its_tab_and_in_the_list() {
