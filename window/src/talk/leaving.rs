@@ -13,6 +13,7 @@ use crate::marks;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{item, press};
+use crate::start::Icon;
 
 /// The line in the menus of a session, where there is another computer.
 pub fn line(nova: &Nova, thing: ThingId, under: Under) -> Option<MenuItem> {
