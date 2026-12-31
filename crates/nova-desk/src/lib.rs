@@ -110,6 +110,7 @@ pub use hops::{Among, Arrived, Job, Passed, Talk, Trace};
 pub use keys::{Command, KEYS, Key, command};
 pub use line::{Meter, Number, is_full, load_meters, load_words, percent, size, speed};
 pub use list::{Computer, Entry, Look, Need, Open, Project, Sentence, WaitsFor};
+pub use looks::{RanAt, RanOn, Run};
 pub use machine::Machine;
 pub use made::Out as CameOut;
 pub use models::{Choosing, InList, Model, Move, Provider};

@@ -32,7 +32,7 @@ pub use fills::fills;
 #[cfg(test)]
 pub use gleam::Gleam;
 use gleam::Goes;
-use nova_desk::{Absent, Far, Machine, Shape, Sign, words};
+use nova_desk::{Absent, Far, Machine, RanAt, Shape, Sign, words};
 use small::Dots;
 
 /// While something moves. No screen is so slow that it would show fewer.
@@ -264,9 +264,27 @@ pub fn asleep(doc: &mut Document, at: NodeId, made: nova_model::computer::Kind) 
     ui!(retain doc, at => <span class="gone-is"><i:{marks::computer(made)}/><i:{Icon::Away} class="gone-mark"/></span>)
 }
 
-/// A computer that is away, the same wherever that is said: its own sign, dimmed, with one small mark, and beside it its
-/// name only where two look the same. Under the pointer stands who it is, since when and what it means, and that is what one hears. `tells`: not where the line around it
-/// says so already. The engine of the computer that one sits at has no sign, as that one is not away.
+/// Where something runs, as one sign: the kind of its computer, with an arrow when it only watches that one, or a cloud. `gone`:
+/// it is away. What nobody knows has its room and no sign.
+pub fn place(doc: &mut Document, at: NodeId, is: &RanAt, gone: bool) -> NodeId {
+    let made = match is {
+        RanAt::Unknown => return ui!(retain doc, at => <span class="computer-sign"></span>),
+        RanAt::Cloud => return ui!(retain doc, at => <span class="computer-sign in-cloud"><i:cloud/></span>),
+        RanAt::Computer(made) | RanAt::Follows(made, _) => *made,
+    };
+    let follows = matches!(is, RanAt::Follows(..));
+    ui!(retain doc, at =>
+        <span class="computer-sign" class:follows={follows}>
+            if gone { {|doc: &mut Document, at| asleep(doc, at, made)} } else { <i:{marks::computer(made)}/> }
+            if follows { <i:follows class="follows-mark"/> }
+        </span>
+    )
+}
+
+/// A computer that is away, the same wherever that is said: its own sign, dimmed, with one small mark, and beside it its name
+/// only where two look the same. Under the pointer stands who it is, since when and what it means, and that is what one hears.
+/// `tells`: not where the line around it says so already. The engine of the computer that one sits at has no sign, as that one
+/// is not away.
 pub fn gone(doc: &mut Document, at: NodeId, it: &Absent, tells: bool) -> NodeId {
     if it.engine {
         return ui!(retain doc, at => <span class="fades">{it.says()}</span>);
