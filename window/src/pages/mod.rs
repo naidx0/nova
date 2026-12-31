@@ -59,7 +59,7 @@ mod places;
 mod ports;
 mod set_up;
 #[cfg(test)]
-mod set_up_tests;
+pub mod set_up_tests;
 pub mod signed;
 pub mod slack;
 #[cfg(test)]

@@ -164,7 +164,7 @@ fn decided_everything_that_floats_is_glass() {
         s.key(Key::Escape, Modifiers::default());
         s.does(InputEvent::Command(EditCommand::DeleteBackward));
         s.run(400.0);
-        s.press("#settings");
+        s.general();
         s.run(400.0);
         let (fill, blur) = glass(&s, s.one(".sheet"));
         assert!((0.8..0.97).contains(&fill) && blur, "{look:?}, the settings: {fill}, {blur}");
@@ -724,7 +724,7 @@ fn pictures_of_the_kinds_of_glass() {
         shot(&mut s, "evening-models");
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
-        s.press("#settings");
+        s.general();
         s.run(600.0);
         shot(&mut s, "evening-settings");
         in_the_middle(&mut s, &format!("{look}-{size}-evening-settings-middle"));

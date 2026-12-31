@@ -11,6 +11,8 @@ pub mod bar;
 pub mod beside;
 #[cfg(test)]
 mod beside_tests;
+#[cfg(test)]
+mod cards_tests;
 pub mod came;
 pub mod connect;
 pub mod connected;

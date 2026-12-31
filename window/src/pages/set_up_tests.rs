@@ -25,7 +25,7 @@ fn folder_of(home: &Path, browser: &str) -> PathBuf {
 }
 
 /// What it knows lies in the home, and its program stands there too.
-fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]) {
+pub fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]) {
     for one in who {
         let its = folder_of(home, name).join(one);
         std::fs::create_dir_all(&its).unwrap();
@@ -50,26 +50,36 @@ fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]
     std::fs::write(home.join("programs").join(name), "").unwrap();
 }
 
-/// A new tab with "Set up this computer", in a home that `makes` fills.
-fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
-    let mut s = Screen::new();
+/// The home of whoever sits here, which `makes` fills.
+pub fn at_home(s: &mut Screen, makes: impl FnOnce(&Path)) -> PathBuf {
     let home = s.window.nova.data.join("home");
     std::fs::create_dir_all(home.join("Downloads")).unwrap();
     makes(&home);
     let its = &mut web(&mut s.window.nova).brings;
     (its.home, its.downloads) = (Some(home.clone()), Some(home.join("Downloads")));
-    s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
-    s.run(300.0);
+    home
+}
+
+/// The connections with "Set up this computer", in a home that `makes` fills.
+fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
+    let mut s = Screen::new();
+    let home = at_home(&mut s, makes);
+    s.press("#connections");
+    s.run(400.0);
     (s, home)
 }
 
 fn opened(s: &mut Screen) {
-    s.press("#bring-first");
+    if s.all("#setup-here").is_empty() {
+        s.press("#connections");
+        s.run(400.0);
+    }
+    s.press("#setup-here");
     s.run(400.0);
     assert!(!s.all(".set-up").is_empty(), "it opened: {}", s.text());
 }
 
-fn marked(s: &Screen, address: &str) -> bool {
+pub fn marked(s: &Screen, address: &str) -> bool {
     seen(&s.window.nova).known.is_marked(address)
 }
 
@@ -97,10 +107,6 @@ fn one_browser_brings_what_it_has_with_one_press_and_says_what_came() {
     assert!(s.says("#set-chrome").contains("sign in again"), "{}", s.says("#set-chrome"));
     assert!(marked(&s, "https://bread.example/") && marked(&s, "https://bread.example/loaf"));
     assert!(!s.all(".set-up").is_empty(), "it stays open, so that one sees it");
-    // The line under the box goes with what it hangs at.
-    s.key(Key::Escape, PLAIN);
-    s.run(600.0);
-    assert!(s.all(".set-up").is_empty() && s.all("#bring-first").is_empty());
 }
 
 /// Who pressed and went on has it all the same.
@@ -111,8 +117,6 @@ fn what_is_read_when_i_close_it_comes_too() {
     s.press("#set-chrome");
     s.key(Key::Escape, PLAIN);
     s.until("it came", |s| marked(s, "https://bread.example/"));
-    s.run(600.0);
-    assert!(s.all("#bring-first").is_empty());
 }
 
 #[test]
@@ -324,7 +328,7 @@ fn it_stays_on_its_side_while_it_grows_and_nothing_moves_under_the_pointer() {
             let (all, first) = (s.one(".set-up"), s.one("#set-all"));
             let all = s.rect(all);
             assert!(all[1] >= 0.0 && all[1] + all[3] <= high, "{wide}: {all:?}");
-            let under = s.one("#bring-first");
+            let under = s.one("#setup-here");
             let below = s.rect(under)[1] < all[1];
             // Over what was pressed it grows upwards, so there its last line stays.
             (below, if below { s.rect(first)[1] } else { all[1] + all[3] })
@@ -529,7 +533,7 @@ fn film_of_setting_up_this_computer() {
             film.taps(it);
         }
         film.rolls(700.0);
-        taps(&mut film, "#bring-first");
+        taps(&mut film, "#setup-here");
         film.rolls(1100.0);
         taps(&mut film, "#set-all");
         waits(&mut film, |s| s.all(".set-tick").len() == 3);
