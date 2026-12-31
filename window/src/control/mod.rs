@@ -41,6 +41,7 @@ pub use row::{Entry, can, switch, switch_line};
 #[cfg(test)]
 mod cookbook;
 pub mod settings;
+pub mod shop;
 mod sifts;
 mod skills;
 pub mod table;
@@ -277,7 +278,11 @@ pub struct Mine(RefCell<Page>);
 
 impl Page {
     fn rests(d: &Desk) -> List {
-        if d.at_nova() { List::Nova } else { List::Inbox }
+        match () {
+            () if d.front() == View::Connections => List::Connected,
+            () if d.at_nova() => List::Nova,
+            () => List::Inbox,
+        }
     }
 
     /// Before each view. Gives at which second of `clock` something here is over though nothing happens.
@@ -299,7 +304,7 @@ impl Page {
         self.through.needs_only = self.mail && self.only == Some(Only::Waits);
         let now = d.now();
         // Its row, with the way back, is in the settings. Who leaves them finds nothing of it in the Inbox.
-        if d.over() != Over::Settings {
+        if d.over() != Over::Settings && self.list != List::Connected {
             self.gone.iter_mut().filter(|it| matches!(it.what, What::Server(_))).for_each(|it| it.until = now);
         }
         self.drops.extend(self.gone.iter().filter(|it| it.until <= now && it.what.is_drop()).map(|it| it.what.clone()));
@@ -1306,7 +1311,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         came = nova.desk.came_due().into_iter().chain(nova.desk.came().just.as_ref().map(|it| it.until)).min();
     }
     // The rows of the services say how much of them is in the Inbox, and the settings who sorts it.
-    if matches!(list, List::Connected | List::General) && nova.desk.over() == Over::Settings {
+    if list == List::Connected || list == List::General && nova.desk.over() == Over::Settings {
         if nova.desk.came_due().is_some_and(|at| at <= now) {
             nova.act(Desk::look_at_came);
         }
@@ -1413,6 +1418,8 @@ enum Is {
     /// The same beside a session, in either of its places.
     Small,
     Settings,
+    /// The page Connections, in a tab.
+    Connections,
     /// Beside Nova's talk where there is room, or `over` it.
     Nova {
         over: bool,
@@ -1436,6 +1443,10 @@ pub struct Control {
 impl Control {
     pub fn settings(at: NodeId) -> Self {
         Self { at, is: Is::Settings, due: None, due_wall: None, lines: None, said: None, chosen: None }
+    }
+
+    pub fn connections(at: NodeId) -> Self {
+        Self { at, is: Is::Connections, due: None, due_wall: None, lines: None, said: None, chosen: None }
     }
 
     pub fn beside_nova(at: NodeId, over: bool) -> Self {
@@ -1504,7 +1515,7 @@ impl Area for Control {
             }
         }
         // They lie over it, and what is open is theirs.
-        if self.is == Is::Small && nova.desk.over() == Over::Settings {
+        if matches!(self.is, Is::Small | Is::Connections) && nova.desk.over() == Over::Settings {
             return;
         }
         let page = &mut *nova.see::<Mine>().0.borrow_mut();
@@ -1520,6 +1531,7 @@ impl Area for Control {
                 settings(doc, self.at, nova, page);
                 return places::rises(doc, &was);
             }
+            Is::Connections => return shop::draw(doc, self.at, nova, page),
             Is::Nova { over: true } => {
                 itself::draw(doc, self.at, nova, page, true);
                 return;

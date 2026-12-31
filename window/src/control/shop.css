@@ -1,0 +1,68 @@
+/* The page Connections: what one has at the left, what one could add beside it. */
+.shop { container: shop / inline-size; display: flex; height: 100%; }
+.shop:focus-visible { outline: 0; }
+.shop-yours { flex: 0 0 340px; min-width: 0; padding: 14px 0 24px 10px; }
+.shop-side { flex: 1; min-width: 0; padding: 60px 28px 40px 30px; }
+.shop-in { max-width: 860px; }
+.shop-top { display: none; }
+
+.shop-sign { flex: none; display: grid; place-items: center; width: 18px; color: var(--words); }
+.shop-sign .ico { width: 18px; height: 18px; }
+.shop-what { flex: 1; min-width: 0; text-align: left; }
+.shop-what b { display: block; font: var(--interface); color: var(--words); }
+.shop-what span { display: block; font: var(--second); color: var(--words3); }
+
+/* Only when something needs the person. */
+.shop-needs { margin-bottom: 14px; padding: 6px 10px 8px 12px; border-radius: var(--r-sheet); background: var(--raised); }
+.shop-needs-head { display: flex; align-items: center; min-height: 40px; }
+.shop-needs h3 { flex: 1; font: var(--name); }
+.shop-need { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.shop-need .shop-what span { color: var(--stopped); }
+.shop-need .shop-what span.asks { color: var(--ask-words); }
+
+.shop-skills { display: flex; align-items: center; height: 36px; padding: 0 12px; font: var(--name); }
+.shop-skills b { flex: 1; font: var(--name); }
+.shop-skills span { font: var(--second); color: var(--words3); }
+.shop-head { margin: 14px 12px 4px; font: var(--second); color: var(--words3); }
+.shop-line { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 12px; border-radius: var(--r-row); text-align: left; }
+.shop-line:hover { background: var(--kind); }
+.shop-line.on { background: var(--chosen); }
+.shop-line b { flex: 1; min-width: 0; font: var(--interface); color: var(--words); }
+.shop-line.off b { color: var(--words3); }
+.shop-end { flex: none; max-width: 150px; font: var(--second); color: var(--words3); }
+
+.shop-in h2 { font: var(--hello); letter-spacing: -0.01em; }
+.shop-in > h3 { margin: 30px 0 6px; font: var(--name); }
+/* The field begins where the words do, and is no wider than one types. */
+.shop-field { margin-top: 18px; }
+.shop-field .plug-field { max-width: 424px; height: 40px; margin: 0; padding: 0 6px 0 12px; border-radius: 14px; background: var(--raised); }
+.shop-field .plug-most, .shop-field .plug-looked { margin-left: 0; margin-right: 0; }
+.shop-field .plug-says { padding-left: 12px; }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); margin: 22px 0 0 -10px; }
+.shop-in > h3 + .shop-grid { margin-top: 0; }
+.shop-one { display: flex; align-items: center; gap: 14px; width: 100%; min-width: 0; height: 58px; padding: 0 10px; border-radius: var(--r-row); }
+.shop-one.plain { height: 48px; }
+.shop-one:hover { background: var(--raised); }
+.shop-one .shop-sign { width: 24px; }
+.shop-one .shop-sign .ico { width: 24px; height: 24px; }
+.shop-one.plain .shop-sign .ico { width: 20px; height: 20px; }
+.shop-in > .need-quiet { width: max-content; margin: 4px 0 0 -10px; }
+
+.shop-of { display: flex; align-items: center; gap: 14px; margin: 14px 0 22px; }
+.shop-of .shop-sign { width: 32px; }
+.shop-of .shop-sign .ico { width: 32px; height: 32px; }
+#shop-back { width: max-content; margin-left: -10px; }
+.shop-more { max-width: 560px; }
+
+/* Where both do not fit, what one has comes first, and the shop behind "Add". */
+@container shop (max-width: 860px) {
+  .shop-yours { flex: 1; padding-right: 10px; }
+  .shop-side { display: none; }
+  .shop-top { display: flex; align-items: center; min-height: 40px; margin-bottom: 8px; padding: 0 0 0 12px; }
+  .shop-top h2 { flex: 1; font: var(--title); }
+  .adds > .shop-yours { display: none; }
+  .adds > .shop-side { display: block; padding: 14px 22px 40px; }
+  .adds #shop-back { display: none; }
+  .shop-side > .shop-top { margin-left: -10px; padding: 0; }
+}
+:is(#shop-back, #shop-yours) .ico { width: 14px; height: 14px; transform: rotate(180deg); }

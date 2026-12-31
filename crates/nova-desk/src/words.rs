@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub const CONTROL: &str = "Inbox";
 pub const USAGE: &str = "Usage";
+pub const CONNECTIONS: &str = "Connections";
 pub const NEW: &str = "New tab";
 /// The host's own name for a thread before its first message.
 pub const NEW_THREAD: &str = nova_model::NEW;

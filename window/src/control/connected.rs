@@ -57,13 +57,14 @@ pub fn places(d: &Desk, page: &Page) -> Vec<At> {
 }
 
 /// A server that came with a plugin is a part of it, and has no row of its own.
-fn plugin_of(d: &Desk, row: Row) -> Option<uuid::Uuid> {
+pub(super) fn plugin_of(d: &Desk, row: Row) -> Option<uuid::Uuid> {
     if let Row::Server(id) = row { works::plugin_of(d, id) } else { None }
 }
 
 /// The list shows now.
 pub fn in_front(nova: &Nova) -> bool {
-    nova.desk.over() == nova_desk::Over::Settings && nova.see::<Mine>().0.borrow().list == List::Connected
+    let page = nova.desk.over() == nova_desk::Over::Nothing && nova.desk.front() == nova_desk::View::Connections;
+    page || nova.desk.over() == nova_desk::Over::Settings && nova.see::<Mine>().0.borrow().list == List::Connected
 }
 
 /// Another phone, or one less.
@@ -559,7 +560,7 @@ fn copy(nova: &mut Nova, text: String) {
 }
 
 /// What it is, in one picture: the mark of a service or of who makes an agent, or the kind of thing.
-fn picture(d: &Desk, row: Row, known: Option<&Service>) -> Mark {
+pub(super) fn picture(d: &Desk, row: Row, known: Option<&Service>) -> Mark {
     if let Some(it) = known {
         return Mark::Is(None, connect::mark(it));
     }
@@ -589,7 +590,7 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> Mark {
     Mark::Is(of, icon)
 }
 
-fn known(d: &Desk, row: Row) -> Option<&'static Service> {
+pub(super) fn known(d: &Desk, row: Row) -> Option<&'static Service> {
     match row {
         Row::Server(id) => {
             let it = d.server(id)?;
@@ -612,7 +613,7 @@ pub fn looked_for_github(d: &Desk) -> bool {
 }
 
 /// For which projects it is there. Nothing when it is there for all of them, as everything is at first.
-fn reach(d: &Desk, it: &Server) -> String {
+pub(super) fn reach(d: &Desk, it: &Server) -> String {
     let here = d.host_of(it.id.0);
     let all = d.projects().into_iter().filter(|project| d.host_of(project.id.0) == here);
     let (off, on): (Vec<_>, Vec<_>) = all.partition(|project| it.not_in.contains(&project.id));
@@ -636,7 +637,7 @@ pub fn only(name: &str) -> String {
 }
 
 /// What of it one reads. The tick says already that it works, and the button that it is not here.
-fn seen(about: &str) -> String {
+pub(super) fn seen(about: &str) -> String {
     let works = |says: &&str| about.strip_prefix(*says).is_some_and(|rest| rest.is_empty() || rest.starts_with(", "));
     let rest = match ["signed in", "on this computer", "awake"].into_iter().find(works) {
         Some(says) => about[says.len()..].trim_start_matches(", "),
@@ -860,7 +861,7 @@ pub fn end(doc: &mut Document, at: NodeId, says: &[&str], good: bool, just: bool
 }
 
 /// The second line: what was seen, when, and what else one can do.
-fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, it: &Stands) -> NodeId {
+pub(super) fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, it: &Stands) -> NodeId {
     let d = &nova.desk;
     let said = looked(d, row);
     let server = if let Row::Server(id) = row { d.server(id) } else { None };
@@ -904,7 +905,7 @@ fn agents(d: &Desk) -> &[AgentInfo] {
 }
 
 /// New sessions begin with this one.
-fn begins(d: &Desk, at: usize) -> bool {
+pub(super) fn begins(d: &Desk, at: usize) -> bool {
     agent(d, at).is_some_and(|it| here(d).and_then(|h| d.begins_with(h)) == Some(&*it.name))
 }
 

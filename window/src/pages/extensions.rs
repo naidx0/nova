@@ -14,7 +14,7 @@ use stencil_window::system::{OpenDialog, Pick};
 
 use super::{Pixels, icon, page, pixels, seen, start, web};
 use crate::control::{can, switch};
-use crate::float::{self, Under};
+use crate::float::{self, Ask, Under};
 use crate::nova::Nova;
 use crate::press::{Press, choice, drawn, item, press};
 use crate::signs::{
@@ -163,7 +163,7 @@ fn fetches(nova: &mut Nova, offer: &'static Offer) {
     });
 }
 
-fn chooses(nova: &mut Nova) {
+pub fn chooses(nova: &mut Nova) {
     nova.choose(OpenDialog { pick: Pick::Both, ..OpenDialog::default() }, |n, all| {
         if let Some(from) = all.into_iter().next() {
             reads(n, "", move |to| unpack(&from, to));
@@ -311,6 +311,35 @@ pub(super) fn whose<'a>(nova: &'a Nova, address: &str) -> Option<&'a str> {
 }
 
 // In Connections.
+
+/// Those that the person has, by name, and whether each is on.
+pub fn has(nova: &Nova) -> Vec<(String, bool)> {
+    let it = &seen(nova).extensions;
+    it.all.iter().filter(|_| it.there).map(|it| (it.name.clone(), it.on)).collect()
+}
+
+/// Those that one press brings and that are not here: the name, what it is for, and whether it is on its way.
+pub fn offered(nova: &Nova) -> Vec<(&'static str, &'static str, bool)> {
+    let it = &seen(nova).extensions;
+    let free = OFFERS.iter().filter(|offer| it.there && !it.all.iter().any(|own| own.name == offer.name));
+    free.map(|offer| (offer.name, offer.what.trim_end_matches('.'), it.comes == Some(offer.name))).collect()
+}
+
+/// What it may do is read before it comes.
+pub fn asks(nova: &mut Nova, name: &str) {
+    let Some(offer) = OFFERS.iter().find(|it| it.name == name) else { return };
+    nova.yes_or_no(Ask {
+        sign: Icon::Puzzle,
+        title: format!("Add {name}?"),
+        line: format!("{} {} {}", offer.what(), offer.may, offer.not()).trim().into(),
+        yes: "Add",
+        does: Box::new(move |n, yes| {
+            yes.leaves(n);
+            fetches(n, offer);
+        }),
+        ..Ask::default()
+    });
+}
 
 /// Whether its foot has a button for one more.
 pub fn more(nova: &Nova) -> bool {

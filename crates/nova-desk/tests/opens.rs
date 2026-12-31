@@ -71,6 +71,7 @@ impl Stage {
             View::Trace(_) => "trace".into(),
             View::Usage => "usage".into(),
             View::Allow(_) => "allow".into(),
+            View::Connections => "connections".into(),
             View::Control => "Inbox".into(),
         }
     }

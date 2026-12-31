@@ -27,9 +27,10 @@ use crate::control::{self, List};
 use crate::nova::WALL;
 use crate::tests::Screen;
 
-const LOOKS: [&str; 2] = ["night", "black"];
+pub(super) const LOOKS: [&str; 2] = ["night", "black"];
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
-const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+pub(super) const PLAIN: Modifiers =
+    Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 const CTRL: Modifiers = Modifiers { primary: true, ..PLAIN };
 const MINUTE: Ms = 60_000;
 
@@ -140,7 +141,7 @@ fn seen(s: &mut Screen, what: &str) -> Option<NodeId> {
 }
 
 /// Six agents are here, and the pretended one is not named.
-fn starts(before: impl FnOnce(&Path)) -> Screen {
+pub(super) fn starts(before: impl FnOnce(&Path)) -> Screen {
     let mut s = Screen::with(|data| {
         agents(data, &six());
         before(data);
@@ -311,7 +312,7 @@ fn the_inbox() {
     });
 }
 
-fn agents(data: &Path, all: &Value) {
+pub(super) fn agents(data: &Path, all: &Value) {
     std::fs::write(data.join("absent"), "").unwrap();
     std::fs::write(data.join("agents.json"), all.to_string()).unwrap();
 }
@@ -366,7 +367,7 @@ fn omp_and_its_plans() {
 }
 
 /// Who answers here, each with its models.
-fn six() -> Value {
+pub(super) fn six() -> Value {
     let all: [(&str, &str, &[&str]); 6] = [
         ("claude", "Claude Code", &["Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5"]),
         ("codex", "Codex", &["GPT-6.2 Sol", "GPT-6.1 Terra", "GPT-6 Luna"]),
@@ -601,7 +602,7 @@ fn setting_up_this_computer() {
     });
 }
 
-fn skill(base: &Path, name: &str, about: &str) {
+pub(super) fn skill(base: &Path, name: &str, about: &str) {
     std::fs::create_dir_all(base.join(name)).unwrap();
     std::fs::write(
         base.join(name).join("SKILL.md"),

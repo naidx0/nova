@@ -2155,9 +2155,11 @@ impl Desk {
         self.places.away.extend(away);
     }
 
-    /// An empty new tab goes when the person has left it. From the Inbox, from Nova and from Usage they come back to it.
+    /// An empty new tab goes when the person has left it. From the Inbox, from Nova, from Usage and from Connections they come back to it.
     fn leaves_blank(&mut self) {
-        let left = |it: &&Tab| it.front() != View::Usage && !self.is_novas(it) && !self.places.walks();
+        let left = |it: &&Tab| {
+            !matches!(it.front(), View::Usage | View::Connections) && !self.is_novas(it) && !self.places.walks()
+        };
         let Some(here) = self.places.here().filter(left) else { return };
         let here = here.id;
         let left = self.places.tabs.iter().filter(|it| it.id != here && self.is_blank(it)).map(|it| it.id);
@@ -2214,8 +2216,8 @@ impl Desk {
             // It comes only with its address: `opens_allow`.
             View::New(_) | View::Allow(_) => {}
             // Only looked at: an empty tab is still there when it is closed.
-            View::Usage if self.places.restore(view) => {}
-            View::Usage => self.places.open(view, Strip::Agent, None, false),
+            View::Usage | View::Connections if self.places.restore(view) => {}
+            View::Usage | View::Connections => self.places.open(view, Strip::Agent, None, false),
         }
     }
 

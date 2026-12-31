@@ -89,12 +89,16 @@ pub enum View {
     /// it, its address is only with the window, and it is neither kept nor opened again.
     #[serde(skip)]
     Allow(ServerId),
+    /// What the person has connected, and what they could. It belongs to no session. An older window does not know it, so it is
+    /// never kept.
+    #[serde(skip)]
+    Connections,
 }
 
 impl View {
     pub fn thing(self) -> Option<ThingId> {
         match self {
-            Self::Control | Self::Usage | Self::Allow(_) => None,
+            Self::Control | Self::Usage | Self::Connections | Self::Allow(_) => None,
             Self::New(t)
             | Self::Thing(t)
             | Self::Plan(t)

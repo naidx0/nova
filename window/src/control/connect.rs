@@ -46,6 +46,9 @@ pub struct Plugs {
     /// What stood there when it was sent off. Who types on meanwhile keeps that.
     sent: String,
     toggled: Vec<usize>,
+    /// On its page: all that one could add stands there, and in a narrow one the shop itself.
+    pub every: bool,
+    pub adds: bool,
     wants: Vec<(ServerId, Far)>,
     just: Vec<(ServerId, f64)>,
     /// The same of an agent, by its name.
@@ -163,7 +166,7 @@ fn is_setup(words: &str) -> bool {
 
 /// Those that fit and are not connected yet. Whether GitHub is only shows after a moment, so it is offered by its name and
 /// not among the first: nothing moves away under the pointer.
-fn free(d: &Desk, words: &str) -> Vec<&'static Service> {
+pub(super) fn free(d: &Desk, words: &str) -> Vec<&'static Service> {
     let free = |it: &&Service| match it.way {
         Way::GitHub => !words.is_empty() && !connected::github(d),
         _ => !d.servers().iter().any(|server| it.is(server)),
@@ -802,11 +805,13 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
     let line = says(d, page, offer.as_ref());
     let selected = |defaults: usize, i| (i < defaults) ^ plugs.toggled.contains(&i);
     let mut field = NodeId::default();
+    let on_page = over.is_none() && d.over() == nova_desk::Over::Nothing;
+    let hint = if on_page { "A name, a link or a command" } else { "Search, or paste a link" };
     let node = ui!(retain doc, at =>
         <div class="plug-top">
             <div class="plug-field">
                 <i:search/>
-                <input ref={&mut field} id={id} autocomplete="off" placeholder="Search, or paste a link" title="Or a skill link, or plugin and its name" aria-label="What to connect"
+                <input ref={&mut field} id={id} autocomplete="off" placeholder={hint} title="Or a skill link, or plugin and its name" aria-label="What to connect"
                     on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| typed(n, &text))}
                     on:keydown={move |doc: &mut Document, ev: &mut Event| {
                         match ev.key {
@@ -816,7 +821,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
                         }
                         taken(ev);
                     }}/>
-                if over.is_none() && words.is_empty() && !connected::asks_now(nova) {
+                if over.is_none() && !on_page && words.is_empty() && !connected::asks_now(nova) {
                     <button id="setup-here" class="act bare" aria-haspopup="menu" aria-label="Set up this computer" on:click={press(crate::pages::setup)}>"Set up"</button>
                 }
                 if page.skills.look.is_none() && let Some(says) = &press_it {
