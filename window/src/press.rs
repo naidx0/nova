@@ -257,6 +257,31 @@ pub fn rests(doc: &mut Document) {
     }
 }
 
+/// What is to be done when these go away under the pointer.
+struct Pointed(Vec<(NodeId, Job)>);
+
+/// In `on:pointerenter`, beside `on:pointerleave`: the kit does not say to what goes away under the pointer that it left, and
+/// what is held for a pointer was held for good.
+pub fn if_it_goes(doc: &mut Document, ev: &Event, does: impl FnOnce(&mut Nova) + 'static) {
+    let (root, at) = (doc.root(), ev.current);
+    let mut all = doc.take_state::<Pointed>(root).map_or(vec![], |it| it.0);
+    all.retain(|it| it.0 != at);
+    all.push((at, Box::new(does)));
+    doc.set_state(root, Pointed(all));
+}
+
+/// After what changed is drawn.
+pub fn goes(doc: &mut Document) {
+    let root = doc.root();
+    let Some(Pointed(all)) = doc.take_state::<Pointed>(root) else { return };
+    let (stay, gone): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| doc.contains(it.0));
+    gone.into_iter().for_each(|it| wait(doc, it.1, false));
+    let stay: Vec<_> = stay.into_iter().filter(|it| doc.matches(it.0, ":hover")).collect();
+    if !stay.is_empty() {
+        doc.set_state(root, Pointed(stay));
+    }
+}
+
 /// Everything that is pressed anywhere comes here.
 pub fn listen(doc: &mut Document) {
     let root = doc.root();

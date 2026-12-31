@@ -18,7 +18,7 @@ use crate::float::Under;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::once::once;
-use crate::press::{hand, open, press, soon, taken};
+use crate::press::{hand, if_it_goes, open, press, soon, taken};
 use crate::start::Icon;
 use crate::{clock, float, glide, marks, moving, pages, reach, rooms, rove, top};
 
@@ -194,7 +194,10 @@ impl Area for Left {
                 if here {
                 {|doc: &mut Document, at| reach::tile(doc, at, nova)}
                 <div class="list scrolls soft-end" on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}
-                    on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| n.act(|d| d.hold(true)))}
+                    on:pointerenter={|doc: &mut Document, ev: &mut Event| {
+                        if_it_goes(doc, ev, |n| n.act(|d| d.hold(false)));
+                        soon(doc, |n| n.act(|d| d.hold(true)));
+                    }}
                     on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| n.act(|d| d.hold(false)))}>
                     if matches!(lines.first(), Some(Line::One(_))) { <p class="head pins"><span>"Pinned"</span></p> }
                     if lines.len() > MOST {

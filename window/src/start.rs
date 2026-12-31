@@ -545,6 +545,7 @@ impl Window {
         if !news.is_empty() {
             crate::signs::knows(&mut self.ui, &self.nova.desk);
             self.areas.iter_mut().for_each(|area| area.draw(&mut self.ui, &self.nova, &news));
+            press::goes(&mut self.ui);
         }
         for does in self.nova.take_later() {
             does(&mut self.ui, &self.nova);
