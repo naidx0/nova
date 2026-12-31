@@ -49,9 +49,6 @@ body > .pop.closing .mi.chosen { animation: none; }
 .pop-shot { display: block; width: 56px; height: 40px; }
 .pop .mi:has(.pop-shot) { height: 48px; gap: 12px; }
 .pop .mi > .mi-lead:has(.pop-shot) { width: 56px; height: 40px; }
-/* A line with its sign in the small box of its kind. */
-.pop .mi:has(.boxed) { height: 36px; gap: 12px; padding-left: 8px; }
-.pop .mi > .mi-lead:has(.boxed) { width: 28px; height: 28px; margin-left: 0; }
 /* One that is longer than its place goes on under a soft end, until its last line is there. The glass itself keeps its edge. */
 .pop.scroll { scroll-timeline-name: --menu; }
 .pop.scroll::after { content: ""; position: sticky; z-index: 1; display: block; bottom: calc(-1 * var(--menu-pad)); height: 40px; margin: -34px calc(-1 * var(--menu-pad)) calc(-1 * var(--menu-pad)); border-radius: 0 0 12px 12px; pointer-events: none; backdrop-filter: blur(6px); mask-image: linear-gradient(to bottom, transparent, #000 70%); animation: menu-goes-on both; animation-timeline: --menu; }

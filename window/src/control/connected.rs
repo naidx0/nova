@@ -449,7 +449,7 @@ pub(super) fn with_plugin(doc: &mut Document, at: NodeId, nova: &Nova, page: &Pa
         At::Plugin(id),
         "row-of plug-row",
         false,
-        (!waits).then_some((Some(Of::Agents), Icon::Puzzle)),
+        (!waits).then_some((Some(Of::Agents), Icon::Plug)),
         gone.as_ref(),
         (&it.name, about, None, if bad.is_some() { "needs you" } else { "" }),
         None,
@@ -920,11 +920,11 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
         if let Some(home) = here(d).filter(|_| it.accounts.is_none()) {
             let (name, own) = (it.name.clone(), it.name.clone());
             let changes = move |n: &mut Nova| first::change::asks(n, home, &name, None);
-            ways.push((Icon::Person, way("change-account", accounts::CHANGE, changes)));
+            ways.push((Icon::Users, way("change-account", accounts::CHANGE, changes)));
             let leaves = move |n: &mut Nova| first::change::signs_out(n, home, &own, &out);
-            ways.push((Icon::SignOut, way("sign-out", "Sign out", leaves)));
+            ways.push((Icon::X, way("sign-out", "Sign out", leaves)));
         } else {
-            ways.push((Icon::SignOut, way("sign-out", "Sign out", move |n| first::go(n, &out))));
+            ways.push((Icon::X, way("sign-out", "Sign out", move |n| first::go(n, &out))));
         }
     }
     // Of the plans of others it is signed out of one at a time.
@@ -936,17 +936,17 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
                     first::change::signs_out_of(n, home, &own, one.id, &out);
                 }
             };
-            ways.push((Icon::SignOut, way(one.id, format!("Sign out of {name}"), leaves)));
+            ways.push((Icon::X, way(one.id, format!("Sign out of {name}"), leaves)));
         }
     }
     if !matches!(stands.does, Some((_, Does::Program(_) | Does::Back(_)))) {
         ways.push((
-            Icon::Terminal,
+            Icon::Folder,
             way("program", if there { "Another program" } else { "Choose the program" }, move |n| choose(n, at)),
         ));
     }
     for (key, other) in ["use-0", "use-1", "use-2"].into_iter().zip(it.others.iter().cloned()) {
-        ways.push((Icon::Terminal, way(key, format!("Use {other}"), move |n| uses(n, at, Some(&other)))));
+        ways.push((Icon::Folder, way(key, format!("Use {other}"), move |n| uses(n, at, Some(&other)))));
     }
     // Its own word looks whether there is one, where Nova knows of none.
     if let Some(looks) = programs::updates(it).filter(|_| there && it.newer.is_empty() && !it.renewing) {
@@ -1082,10 +1082,10 @@ pub(super) fn of_server(
         first.push(way("try", "Try it again", move |n| change(n, |_, d| ask(d, Row::Server(id)))));
     }
     if it.login == Some(Login::Saved) {
-        rest.push((Icon::SignOut, ("sign-out", "Sign out".into(), does(DoServer::SignOut { id }))));
+        rest.push((Icon::X, ("sign-out", "Sign out".into(), does(DoServer::SignOut { id }))));
     }
     if let Some(address) = mailbox.map(str::to_owned) {
-        rest.push((Icon::Key, way("password", "Another password", move |n| again(n, &address))));
+        rest.push((Icon::Pencil, way("password", "Another password", move |n| again(n, &address))));
     }
     if tools {
         first.push(way("tools", "What it can do", move |n| change(n, |page, _| page.tools = (!named).then_some(id))));

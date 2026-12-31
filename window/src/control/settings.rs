@@ -16,7 +16,7 @@ use crate::float::Under;
 use crate::nova::Nova;
 use crate::press::{choice, press};
 use crate::rove::{several, several_drawn};
-use crate::signs::boxed::{Of, boxed};
+use crate::signs::boxed::{AT_HEADS, Of, boxed};
 use crate::start::Icon;
 
 #[cfg(target_os = "macos")]
@@ -71,14 +71,14 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
     )
 }
 
-/// The name of a group, with the one box that it has. Its lines have none.
+/// The name of a group, and what kind of thing it is about.
 pub fn head(doc: &mut Document, at: NodeId, name: &str) -> NodeId {
     let (of, sign) = match name {
-        "Look" => (Of::Looks, Icon::Theme),
+        "Look" => (Of::Looks, Icon::Looks),
         "Pages" => (Of::Web, Icon::Globe),
         "Agents" => (Of::Agents, Icon::Cell),
         AGENTS_MAY => (Of::Agents, Icon::MayAsks),
-        "Notifications" => (Of::Letters, Icon::Bell),
+        "Notifications" => (Of::Letters, Icon::Asks),
         "Inbox" => (Of::Letters, Icon::Inbox),
         "While you write" => (Of::Memory, Icon::Memories),
         PROGRAMS => (Of::Computers, Icon::Terminal),
@@ -86,7 +86,7 @@ pub fn head(doc: &mut Document, at: NodeId, name: &str) -> NodeId {
         // The lines that the window shows.
         _ => (Of::Looks, Icon::List),
     };
-    ui!(retain doc, at => <h3 class="head centre-head">{|doc: &mut Document, at| boxed(doc, at, of, sign)}{name}</h3>)
+    ui!(retain doc, at => <h3 class="head centre-head">if AT_HEADS { {|doc: &mut Document, at| boxed(doc, at, of, sign)} }{name}</h3>)
 }
 
 /// The person's own way to search, which is no choice of the list.

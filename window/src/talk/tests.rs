@@ -217,28 +217,20 @@ fn before_the_press_the_box_says_that_it_reads_only_when_it_is_done() {
     }
 }
 
-/// Its lines are of many kinds, so each has the small box of its kind.
+/// Each of its lines has its plain sign, 16 wide, and is as high as that of any other menu.
 #[test]
-fn what_comes_into_a_talk_stands_there_in_boxes() {
+fn what_comes_into_a_talk_has_plain_signs_and_no_boxes() {
     let mut s = Screen::new();
     let id = s.window.nova.here().unwrap();
     s.press(&format!("#plus-{id}"));
+    s.over_nothing();
     s.run(600.0);
     let lines = s.all(".pop .mi");
     assert!(lines.len() > 5, "{}", s.text());
-    let mut kinds = std::collections::BTreeMap::new();
     for line in lines {
-        let sign = s.part(line, ".mi-lead > .boxed");
-        let ([_, y, w, h], row) = (s.rect(sign), s.rect(line));
-        assert_eq!([w, h], [28.0, 28.0]);
-        assert!((y + h / 2.0 - row[1] - row[3] / 2.0).abs() <= 0.5 && row[3] >= 36.0, "{row:?}");
-        let kind = s.window.ui.attr(sign, "data-of").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-        kinds.insert(s.window.ui.text_content(line), kind);
-    }
-    for (says, kind) in [("Add files", "files"), ("Write a plan", "agents"), ("Library", "files"), ("Memory", "memory")]
-    {
-        let is = kinds.iter().find(|it| it.0.starts_with(says)).map(|it| it.1.as_str());
-        assert_eq!(is, Some(kind), "{says}: {kinds:?}");
+        let ([_, y, w, h], row) = (s.bare_sign(line), s.rect(line));
+        assert_eq!(([w, h], row[3]), ([16.0, 16.0], 32.0), "{}", s.window.ui.text_content(line));
+        assert!((y + h / 2.0 - row[1] - row[3] / 2.0).abs() <= 0.5, "{row:?}");
     }
 }
 

@@ -898,7 +898,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                         </button>
                     }
                     <button class="icon mid tick" tabindex="-1" title={settle} aria-label={format!("{settle} {}", entry.name)} on:click={press(move |n| if closed { go(n, id) } else { n.act(|d| d.settle(id, !settled)) })}>
-                        <i:{if settled { Icon::Undo } else { Icon::Settle }}/>
+                        <i:{if settled { Icon::RefreshCw } else { Icon::Settle }}/>
                     </button>
                 </div>
             }

@@ -593,7 +593,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
         At::Skill(it.key),
         "row-of plug-row skill",
         false,
-        Some((Some(Of::Agents), Icon::Zap)),
+        Some((Some(Of::Agents), Icon::FileText)),
         gone.as_ref(),
         (name, description, note, &heard),
         None,
