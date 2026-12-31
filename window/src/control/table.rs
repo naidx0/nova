@@ -259,6 +259,12 @@ fn of_asks<T>(d: &Desk, page: &Page, is: T, at: Asked) -> Option<Line<'static, T
     Some(if let Asked::Need(need) = at { given(d, About::Need(need), line) } else { line })
 }
 
+/// What stands there besides the talks. A letter in which somebody asks something is a talk like any other.
+fn asked(d: &Desk, page: &Page) -> impl Iterator<Item = Asked> {
+    let letter = |at: &Asked| matches!(at, Asked::Need(Need::Decision(id)) if d.is_a_letter(*id));
+    page.through.each(d).into_iter().filter(move |it| !letter(it))
+}
+
 fn parts<'a>(d: &'a Desk, page: &Page, all: Vec<(usize, &'a One)>) -> Vec<Part<'a, Slot>> {
     let mut same = senders(d, &all);
     let mut under = HashMap::new();
@@ -282,7 +288,7 @@ fn parts<'a>(d: &'a Desk, page: &Page, all: Vec<(usize, &'a One)>) -> Vec<Part<'
     }
     if page.asks_here() {
         let held = |at: &Asked| page.held.as_ref().is_none_or(|it| it.asks.contains(at));
-        let asks = page.through.each(d).into_iter().filter(held);
+        let asks = asked(d, page).filter(held);
         let asks = asks.filter_map(|at| of_asks(d, page, Slot::Asks(at), at));
         lines.extend(asks.filter(|it| comes(d, page, it)));
     }
@@ -422,8 +428,8 @@ pub fn lines(d: &Desk, page: &Page) -> Rc<Lines> {
     if let Some(held) = &page.held {
         let every = all.len();
         all.retain(|it| held.talks.contains(&it.1.id));
-        let asks = if page.asks_here() { page.through.each(d) } else { vec![] };
-        new = every - all.len() + asks.into_iter().filter(|at| !held.asks.contains(at)).count();
+        let asks = page.asks_here().then(|| asked(d, page));
+        new = every - all.len() + asks.into_iter().flatten().filter(|at| !held.asks.contains(at)).count();
     }
     let mut lines = Lines {
         new,
@@ -486,7 +492,7 @@ fn made_of(d: &Desk, page: &Page) -> u64 {
     page.through.hides.len().hash(&mut of);
     page.held.as_ref().map(|it| (it.talks.len(), it.asks.len())).hash(&mut of);
     if page.asks_here() {
-        for at in page.through.each(d) {
+        for at in asked(d, page) {
             if let Some(it) = of_asks(d, page, at, at) {
                 (at, it.who, it.title, it.source, it.state, it.needs).hash(&mut of);
                 // One without a time is always from now.

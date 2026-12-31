@@ -25,6 +25,8 @@ use uuid::Uuid;
 /// So often it is asked for again while it shows, and after one that gave nothing.
 const AGAIN: Ms = 5_000;
 const LATER: Ms = 60_000;
+/// So long after its card a letter can take to stand in the list.
+const SOON: Ms = 10_000;
 /// How long it says what was done, with the way back.
 pub(crate) const JUST: Ms = 6_000;
 /// So often it is looked whether what is kept of another computer is still what that one has.
@@ -1027,15 +1029,19 @@ impl Desk {
         self.needs().len() + self.waiting().count()
     }
 
-    /// Cards of letters that a list of talks shows as talks. Not one that somebody waits with, and not one with an answer
-    /// that is ready or did not go out: these are a question to the person.
+    /// Cards of letters that a list of talks shows as talks, also when somebody asks something in them. Not one with an
+    /// answer that is ready or did not go out: that one is a question to the person.
     pub fn letters_as_talks(&self) -> Vec<DecisionId> {
-        let plain = |id: &DecisionId| {
-            self.is_news(Need::Decision(*id))
-                && self.decision(*id).is_some_and(|it| it.draft.is_empty() && it.came.is_empty() && !it.busy)
-        };
+        let plain = |id: &DecisionId| self.decision(*id).is_some_and(nova_model::Decision::is_plain);
         let all = self.came.stream().into_iter().flat_map(|it| &it.letters);
         all.copied().filter(plain).collect()
+    }
+
+    /// Whether this card is no line of its own in a list of talks: its letter stands there, or comes there in a moment.
+    pub fn is_a_letter(&self, card: DecisionId) -> bool {
+        let Some(it) = self.decision(card).filter(|it| it.is_plain()) else { return false };
+        let new = it.source == nova_model::MAIL && !it.same.is_empty() && self.now - it.made < SOON;
+        new || self.came.stream().is_some_and(|it| it.letters.contains(&card))
     }
 
     /// Who can read what the rules leave open: the agents that are signed in on one of the computers and can read without

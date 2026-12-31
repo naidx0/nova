@@ -91,7 +91,10 @@ fn a_letter_that_comes_to_the_one_that_is_open_stands_in_it() {
     for who in ["Dan", "Mira", "Bo"] {
         let (mut s, post) = inbox();
         reads(&mut s, who);
-        let (wide, head) = (s.rect(s.one(".mail-list")), s.rect(s.one(".mail-open .mail-head")));
+        // The number beside the head is another one after it, so its width is a hair more.
+        let places =
+            |s: &mut Screen| [".mail-list", ".mail-open .mail-head"].map(|it| s.rect(s.one(it)).map(f32::round));
+        let before = places(&mut s);
         let (title, n) = [("Dan", ("Lunch", 1)), ("Mira", ("Opening", 3)), ("Bo", ("The barn", 1))]
             .iter()
             .find(|it| it.0 == who)
@@ -99,21 +102,22 @@ fn a_letter_that_comes_to_the_one_that_is_open_stands_in_it() {
             .1;
         s.still(&format!("asks-2-{who}-before"));
         post.comes(&letter(who, title, n, 0, "Or tomorrow, if today is too early."));
-        s.until("the new letter, in the one that is open", |s| s.says(".mail-open").contains("Or tomorrow"));
-        // Its own card comes a moment after it.
+        // The letter, and its own card a moment after it.
         let cards = |s: &Screen| s.window.nova.desk.came_in().iter().filter(|it| it.from.starts_with(who)).count();
-        s.until("its card", |s| cards(s) >= 2);
+        let most = std::cell::Cell::new(0);
+        s.until("the new letter, in the one that is open, and its card", |s| {
+            most.set(most.get().max(rows(s, who).len()));
+            s.says(".mail-open").contains("Or tomorrow") && cards(s) >= 2
+        });
         for _ in 0..20 {
             s.run(100.0);
             std::thread::sleep(std::time::Duration::from_millis(50));
+            most.set(most.get().max(rows(&s, who).len()));
             assert!(s.says(".mail-open").contains("Or tomorrow"), "{who}: it stays open");
         }
+        assert_eq!(most.get(), 1, "{who} never stands there twice, not even for a moment");
         s.still(&format!("asks-2-{who}-after"));
-        assert_eq!(
-            (s.rect(s.one(".mail-list")), s.rect(s.one(".mail-open .mail-head"))),
-            (wide, head),
-            "nothing jumps"
-        );
+        assert_eq!(places(&mut s), before, "nothing jumps");
         let all = rows(&s, who);
         assert!(
             all.len() == 1 && all[0].contains("Or tomorrow"),

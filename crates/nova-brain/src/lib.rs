@@ -825,9 +825,11 @@ impl Brain {
             };
             let mut ruled = None;
             if new || latest || now_stands.is_some() {
-                let waits = latest && !it.mine && !agent && !it.over && !it.bulk && !robot;
+                let theirs = latest && !it.mine && !agent && !it.over;
                 let last = rules::Last { talk: id, person: who, handle: &it.handle, text };
-                let waits = waits && it.asks.map_or_else(|| rules::waits(&w, kind, &last), Ok)?;
+                let asks = theirs && !it.bulk && !robot;
+                let asks = asks && it.asks.map_or_else(|| rules::waits(&w, kind, &last), Ok)?;
+                let waits = asks || theirs && it.asks.is_none() && rules::still_waits(&w, id, text)?;
                 let mut worth = rules::worth(&w, kind, &last, it, robot, waits, &at_work)?;
                 ruled = worth.ruled.take().filter(|_| latest);
                 let waits = waits && worth.worth;
@@ -938,8 +940,9 @@ impl Brain {
         let how = |talk: i64| -> Result<(Ms, bool)> {
             w.query_row("SELECT at, waits FROM talks WHERE id = ?", [talk], |r| Ok((r.get(0)?, r.get(1)?)))
         };
-        // Whoever had the newest message says whether somebody waits.
+        // Whoever had the newest message says whether somebody waits, and a question that nobody answered since is still open.
         let (mut newest, mut from) = (how(id)?, std::collections::BTreeSet::new());
+        let mut asked = Some(newest).filter(|it| it.1);
         for it in &all {
             let had: Option<(i64, i64)> = w
                 .prepare_cached("SELECT id, talk FROM entries WHERE feed = ? AND ext = ? AND talk <> ?")?
@@ -947,7 +950,8 @@ impl Brain {
                 .optional()?;
             let Some((entry, talk)) = had else { continue };
             if from.insert(talk) {
-                newest = newest.max(how(talk)?);
+                let one = how(talk)?;
+                (newest, asked) = (newest.max(one), asked.max(Some(one).filter(|it| it.1)));
                 // What was open there is open here.
                 w.execute(
                     "UPDATE talks SET stand = min(stand, (SELECT stand FROM talks WHERE id = ?2)) WHERE id = ?1",
@@ -958,7 +962,11 @@ impl Brain {
         }
         if !from.is_empty() {
             from.iter().chain([&id]).try_for_each(|it| latest(&w, *it))?;
-            w.execute("UPDATE talks SET waits = ?2 AND NOT mine WHERE id = ?1", params![id, newest.1])?;
+            w.execute(
+                "UPDATE talks SET waits = NOT mine AND (?2 OR ?3 IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM entries WHERE talk = ?1 AND mine = 1 AND at >= ?3)) WHERE id = ?1",
+                params![id, newest.1, asked.map(|it| it.0)],
+            )?;
         }
         w.commit()
     }
