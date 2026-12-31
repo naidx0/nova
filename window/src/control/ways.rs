@@ -34,14 +34,14 @@ struct Way {
 
 const FIRST: [Way; 5] = [
     Way { id: "way-needs-you", to: To::Waits, name: "Needs you", icon: Icon::Asks },
-    Way { id: "came-inbox", to: To::Important, name: came::IMPORTANT, icon: Icon::Star },
+    Way { id: "came-inbox", to: To::Important, name: came::IMPORTANT, icon: Icon::Flag },
     Way { id: "way-everything", to: To::Everything, name: came::EVERYTHING, icon: Icon::Inbox },
     Way { id: "way-sent", to: To::Sent, name: "Sent", icon: Icon::Sent },
     Way { id: "way-later", to: To::Later, name: "Later", icon: Icon::Clock },
 ];
 const KEPT: [Way; 2] = [
     Way { id: "came-memory", to: To::Kept(Only::Memory), name: "Memory", icon: Icon::Memories },
-    Way { id: "came-library", to: To::Kept(Only::Library), name: "Library", icon: Icon::Folder },
+    Way { id: "came-library", to: To::Kept(Only::Library), name: "Library", icon: Icon::Library },
 ];
 
 /// Which of them shows now. Nothing: a part that one comes to by the filters.

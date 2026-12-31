@@ -17,7 +17,7 @@ use crate::float::Under;
 use crate::marks::{self, listed};
 use crate::nova::Nova;
 use crate::press::{choice, press};
-use crate::signs;
+use crate::signs::{self, boxed::Of};
 use crate::start::Icon;
 use crate::unroll::rolls;
 
@@ -589,7 +589,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
         At::Skill(it.key),
         "row-of plug-row skill",
         false,
-        Some((Icon::FileText, "")),
+        Some((Some(Of::Agents), Icon::Zap)),
         gone.as_ref(),
         (name, description, note, &heard),
         None,

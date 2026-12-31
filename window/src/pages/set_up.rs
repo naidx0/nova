@@ -631,14 +631,8 @@ fn everything(doc: &mut Document, at: NodeId, all: &SetUp) -> NodeId {
 
 fn sign(doc: &mut Document, at: NodeId, it: &Browser) -> NodeId {
     match &it.sign {
-        Some(None) => boxed(doc, at, Of::Web, Icon::Globe),
-        it => theirs(doc, at, |doc, at| {
-            let node = ui!(retain doc, at => <i class="site-mark"></i>);
-            if let Some(Some(sign)) = it {
-                icon::shows(doc, node, sign);
-            }
-            node
-        }),
+        Some(sign) => icon::boxes(doc, at, sign.as_ref()),
+        None => theirs(doc, at, |doc, at| ui!(retain doc, at => <i class="site-mark"></i>)),
     }
 }
 

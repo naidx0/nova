@@ -5,6 +5,7 @@ use nova_desk::{connected::here, words};
 use nova_model::{Lasting, Rights, Tool};
 use stencil_ui::{Document, NodeId, ui};
 
+use super::settings;
 use crate::nova::Nova;
 use crate::press::press;
 use crate::rove::{several, stop};
@@ -65,7 +66,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let late = d.as_begun();
     ui!(retain doc, at =>
         <div class="may-do">
-            <h3 class="head centre-head">{AGENTS_MAY}</h3>
+            {|doc: &mut Document, at| settings::head(doc, at, AGENTS_MAY)}
             {|doc: &mut Document, at| three(doc, at, nova)}
             if !late.is_empty() {
                 <div class="settings-line may-late"><span>{words::as_begun(late.len())}</span>

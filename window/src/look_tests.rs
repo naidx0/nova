@@ -763,6 +763,34 @@ fn a_skill_on_two_computers() {
     });
 }
 
+/// 8: the signs and their boxes where things of many kinds stand together.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_signs_where_they_stand() {
+    each(
+        "08-signs",
+        || starts(letters),
+        |it| {
+            let id = it.s.window.nova.here().unwrap();
+            assert!(it.press(&[&format!("#plus-{id}")]));
+            it.shot("1-plus");
+            it.escape();
+            it.opens(List::Connected);
+            it.shot("2-connections");
+            it.to(&[".plug-row:last-child"]);
+            it.shot("3-connections-on");
+            it.escape();
+            it.opens(List::General);
+            it.shot("4-settings");
+            it.to(&["#show-work"]);
+            it.shot("5-settings-end");
+            it.escape();
+            inbox(it);
+            it.shot("6-inbox");
+        },
+    );
+}
+
 /// 13: two sessions on another computer, one at work. Then it goes.
 #[test]
 #[ignore = "pictures to look at"]
@@ -1299,17 +1327,22 @@ fn what_nova_remembers() {
 
 /// Sixty pictures a second by a clock of its own, so a busy computer changes nothing. With `ffmpeg` it is a film, else the
 /// pictures lie there by their numbers, for `ffmpeg -framerate 60 -i <name>-%04d.png -pix_fmt yuv420p <name>.mp4`.
-struct Film {
-    s: Screen,
-    name: &'static str,
+pub(super) struct Film {
+    pub s: Screen,
+    name: String,
     n: usize,
     to: Option<std::process::Child>,
 }
 
 impl Film {
-    fn new(name: &'static str, mut s: Screen) -> Self {
-        s.window.nova.act(|d| _ = d.set("frame", "night"));
-        s.window.ui.set_viewport(1200.0, 760.0, 2.0);
+    fn new(name: &str, s: Screen) -> Self {
+        Self::of(name, s, "night", (1200, 760))
+    }
+
+    /// In this look, so wide and so high.
+    pub fn of(name: &str, mut s: Screen, look: &str, (wide, high): (u16, u16)) -> Self {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.window.ui.set_viewport(wide.into(), high.into(), 2.0);
         s.over_nothing();
         s.run(800.0);
         let mut makes = Command::new("ffmpeg");
@@ -1322,7 +1355,7 @@ impl Film {
             "-pix_fmt",
             "rgba",
             "-s",
-            "2400x1520",
+            &format!("{}x{}", wide * 2, high * 2),
             "-r",
             "60",
             "-i",
@@ -1334,10 +1367,10 @@ impl Film {
             std::fs::create_dir_all(&folder).unwrap();
             makes.arg(folder.join(format!("{name}.mp4"))).stdin(Stdio::piped()).spawn().ok()
         });
-        Self { s, name, n: 0, to }
+        Self { s, name: name.into(), n: 0, to }
     }
 
-    fn rolls(&mut self, ms: f64) {
+    pub fn rolls(&mut self, ms: f64) {
         for _ in 0..(ms * 0.06).round() as usize {
             self.s.pictures.invalidate();
             self.s.frame_at(self.s.now + 1000.0 / 60.0);
@@ -1354,7 +1387,7 @@ impl Film {
     }
 
     /// Of a press no picture is lost, as `Screen::press` would.
-    fn taps(&mut self, node: NodeId) {
+    pub fn taps(&mut self, node: NodeId) {
         let ((x, y), button, pointer, mods) = (self.s.middle(node), PointerButton::Primary, Pointer::default(), PLAIN);
         self.s.does(InputEvent::PointerMove { x, y, pointer, mods });
         self.rolls(150.0);
@@ -1370,6 +1403,10 @@ impl Film {
 
     fn ends(self) {
         assert!((180..=360).contains(&self.n), "3 to 6 seconds, and not {} pictures", self.n);
+        self.is_whole();
+    }
+
+    pub fn is_whole(self) {
         if let Some(mut to) = self.to {
             drop(to.stdin.take());
             assert!(to.wait().unwrap().success(), "ffmpeg");

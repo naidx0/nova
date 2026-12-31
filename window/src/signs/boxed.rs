@@ -1,9 +1,9 @@
 //! The small box behind a sign, one kind for all of Nova. Its colour says what kind of thing it is and nothing else, so a list
 //! of one kind has one colour.
 
+// `ui!` takes for a sign what is called `Icon` here: that of any set, for a line of a menu knows its own no more by name.
+use stencil_icons::{AnyIcon as Icon, IconSet};
 use stencil_ui::{Document, NodeId, ui};
-
-use crate::start::Icon;
 
 /// What kind of thing it is. `--of-…` in tokens.css has the colour of each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,8 +45,18 @@ impl Of {
 }
 
 /// A sign of Nova's own, white on the colour of its kind.
-pub fn boxed(doc: &mut Document, at: NodeId, of: Of, sign: Icon) -> NodeId {
-    ui!(retain doc, at => <i class="boxed" style={format!("--of: var(--of-{})", of.key())} aria-hidden="true"><i:{sign}/></i>)
+pub fn boxed(doc: &mut Document, at: NodeId, of: Of, sign: impl IconSet) -> NodeId {
+    let sign = sign.any();
+    ui!(retain doc, at => <i class="boxed" data-of={of.key()} style={format!("--of: var(--of-{})", of.key())} aria-hidden="true"><i:{sign}/></i>)
+}
+
+/// Nova's own sign on the colour of its kind. One without a kind is the sign of somebody else.
+pub fn sign_of(doc: &mut Document, at: NodeId, of: Option<Of>, sign: impl IconSet) -> NodeId {
+    let sign = sign.any();
+    match of {
+        Some(of) => boxed(doc, at, of, sign),
+        None => theirs(doc, at, |doc, at| ui!(retain doc, at => <i:{sign}/>)),
+    }
 }
 
 /// Room for what is somebody else's: its own sign on a quiet ground. What comes into it is 16 as well.
@@ -62,6 +72,7 @@ mod tests {
 
     use super::*;
     use crate::looks_tests::wears;
+    use crate::start::Icon;
     use crate::tests::Screen;
 
     const SIGNS: [Icon; 8] = [

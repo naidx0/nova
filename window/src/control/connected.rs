@@ -29,6 +29,7 @@ use crate::pages::{extensions, makes};
 use crate::press::{Press, press, soon};
 use crate::rove::several;
 use crate::signs;
+use crate::signs::boxed::{Of, sign_of};
 use crate::start::Icon;
 
 /// Under the pointer: why that is asked at all.
@@ -448,7 +449,7 @@ pub(super) fn with_plugin(doc: &mut Document, at: NodeId, nova: &Nova, page: &Pa
         At::Plugin(id),
         "row-of plug-row",
         false,
-        (!waits).then_some((Icon::Plug, "")),
+        (!waits).then_some((Some(Of::Agents), Icon::Puzzle)),
         gone.as_ref(),
         (&it.name, about, None, if bad.is_some() { "needs you" } else { "" }),
         None,
@@ -558,9 +559,9 @@ fn copy(nova: &mut Nova, text: String) {
 }
 
 /// What it is, in one picture: the mark of a service or of who makes an agent, or the kind of thing.
-fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Icon, &'static str) {
+fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Option<Of>, Icon) {
     if let Some(it) = known {
-        return (connect::mark(it), "");
+        return (None, connect::mark(it));
     }
     let icon = match row {
         Row::Agent(at) => agent(d, at).map_or(Icon::MessageSquare, |it| marks::agent(&it.name)),
@@ -579,7 +580,13 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Icon, &'static str) 
         Row::Server(id) if d.server(id).is_some_and(|it| it.reach.mailbox().is_some()) => Icon::Inbox,
         Row::Server(_) => Icon::Plug,
     };
-    (icon, "")
+    let of = match row {
+        Row::Agent(_) | Row::GitHub => None,
+        Row::This | Row::Computer(_) | Row::Way | Row::Phone(_) | Row::Offer => Some(Of::Computers),
+        Row::Server(_) if icon == Icon::Inbox => Some(Of::Letters),
+        Row::Server(_) => Some(Of::Web),
+    };
+    (of, icon)
 }
 
 fn known(d: &Desk, row: Row) -> Option<&'static Service> {
@@ -647,7 +654,7 @@ pub fn plug_row(
     row: At,
     class: &str,
     comes: bool,
-    icon: Option<(Icon, &str)>,
+    icon: Option<(Option<Of>, Icon)>,
     gone: Option<&Absent>,
     head: (&str, &str, Option<&str>, &str),
     silent: Option<Ms>,
@@ -675,8 +682,8 @@ pub fn plug_row(
                         // What one can do with it stands at its end.
                         n.later(move |doc, _| if let Some(it) = doc.get_element_by_id(&row::id_of(row)) { crate::unroll::keeps(doc, it) });
                     })}>
-                    if let Some(it) = gone.filter(|_| computer) { <i class="plug-mark plug-computer">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</i> }
-                    else if let Some((icon, colour)) = icon { <i class="plug-mark" class:plug-computer={computer} style={colour}><i:{icon}/></i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
+                    if let Some(it) = gone.filter(|_| computer) { <i class="plug-mark plug-computer">{|doc: &mut Document, at| theirs(doc, at, |doc, at| signs::asleep(doc, at, it.made))}</i> }
+                    else if let Some((of, icon)) = icon { <i class="plug-mark" class:plug-computer={computer}>{|doc: &mut Document, at| sign_of(doc, at, of, icon)}</i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
                     <span class="plug-what">
                         <b class:fades={!open}>{title}</b>
                         if let Some(then) = silent { <span class:fades={!open}>{|doc: &mut Document, at| clock::tells(doc, at, then, |ms| seen(&words::silent(ms)))}</span> }
@@ -913,11 +920,11 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
         if let Some(home) = here(d).filter(|_| it.accounts.is_none()) {
             let (name, own) = (it.name.clone(), it.name.clone());
             let changes = move |n: &mut Nova| first::change::asks(n, home, &name, None);
-            ways.push((Icon::Users, way("change-account", accounts::CHANGE, changes)));
+            ways.push((Icon::Person, way("change-account", accounts::CHANGE, changes)));
             let leaves = move |n: &mut Nova| first::change::signs_out(n, home, &own, &out);
-            ways.push((Icon::X, way("sign-out", "Sign out", leaves)));
+            ways.push((Icon::SignOut, way("sign-out", "Sign out", leaves)));
         } else {
-            ways.push((Icon::X, way("sign-out", "Sign out", move |n| first::go(n, &out))));
+            ways.push((Icon::SignOut, way("sign-out", "Sign out", move |n| first::go(n, &out))));
         }
     }
     // Of the plans of others it is signed out of one at a time.
@@ -929,17 +936,17 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
                     first::change::signs_out_of(n, home, &own, one.id, &out);
                 }
             };
-            ways.push((Icon::X, way(one.id, format!("Sign out of {name}"), leaves)));
+            ways.push((Icon::SignOut, way(one.id, format!("Sign out of {name}"), leaves)));
         }
     }
     if !matches!(stands.does, Some((_, Does::Program(_) | Does::Back(_)))) {
         ways.push((
-            Icon::Folder,
+            Icon::Terminal,
             way("program", if there { "Another program" } else { "Choose the program" }, move |n| choose(n, at)),
         ));
     }
     for (key, other) in ["use-0", "use-1", "use-2"].into_iter().zip(it.others.iter().cloned()) {
-        ways.push((Icon::Folder, way(key, format!("Use {other}"), move |n| uses(n, at, Some(&other)))));
+        ways.push((Icon::Terminal, way(key, format!("Use {other}"), move |n| uses(n, at, Some(&other)))));
     }
     // Its own word looks whether there is one, where Nova knows of none.
     if let Some(looks) = programs::updates(it).filter(|_| there && it.newer.is_empty() && !it.renewing) {
@@ -1075,10 +1082,10 @@ pub(super) fn of_server(
         first.push(way("try", "Try it again", move |n| change(n, |_, d| ask(d, Row::Server(id)))));
     }
     if it.login == Some(Login::Saved) {
-        rest.push((Icon::X, ("sign-out", "Sign out".into(), does(DoServer::SignOut { id }))));
+        rest.push((Icon::SignOut, ("sign-out", "Sign out".into(), does(DoServer::SignOut { id }))));
     }
     if let Some(address) = mailbox.map(str::to_owned) {
-        rest.push((Icon::Pencil, way("password", "Another password", move |n| again(n, &address))));
+        rest.push((Icon::Key, way("password", "Another password", move |n| again(n, &address))));
     }
     if tools {
         first.push(way("tools", "What it can do", move |n| change(n, |page, _| page.tools = (!named).then_some(id))));
@@ -1142,7 +1149,7 @@ mod tests {
             heard: 0,
         };
         desk.hear(HERE, nova_model::Down::Devices(vec![device(1, "iPhone"), device(2, "window")]));
-        let sign = |at: u8| picture(&desk, Row::Phone([at; 32]), None).0;
+        let sign = |at: u8| picture(&desk, Row::Phone([at; 32]), None).1;
         assert_eq!((sign(1), sign(2)), (Icon::Phone, marks::computer(Default::default())));
     }
 }

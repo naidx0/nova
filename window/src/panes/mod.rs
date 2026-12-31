@@ -765,7 +765,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
         }),
         thing
             .filter(|it| keep::can(nova, *it))
-            .map(|it| item(Icon::FileText, keep::NAME, move |n| keep::open(n, it, format!("more-{id}")))),
+            .map(|it| item(Icon::Zap, keep::NAME, move |n| keep::open(n, it, format!("more-{id}")))),
         thing.and_then(|it| crate::talk::may::line(nova, it, format!("more-{id}"))),
         thing
             .filter(|it| nova.desk.thing(*it).is_some_and(|it| it.allowed))

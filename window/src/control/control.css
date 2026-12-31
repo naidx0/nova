@@ -13,8 +13,8 @@
 .centre:focus-visible { outline: 0; }
 .set-lists { flex: none; width: 176px; display: flex; flex-direction: column; gap: 2px; padding: 12px 0 12px 12px; }
 /* Every word on a page begins `--side` after the edge of its column: title, heads, rows, and what opens under one. A sign hangs
-   before that, 28 with the air behind it, and what lights up a row begins `--hang` before the sign. */
-.set-page { --hang: 10px; flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 12px 0 40px; }
+   before that in its box, `--sign` with the air behind it, and what lights up a row begins `--hang` before the sign. */
+.set-page { --hang: 10px; --sign: 40px; flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 12px 0 50px; }
 .set-head { flex: none; display: flex; align-items: center; padding: 14px 0 0 10px; }
 .set-head h2 { flex: 1; font: var(--title); letter-spacing: -0.01em; }
 .set-list.on { font: var(--name); }
@@ -24,7 +24,7 @@
   .set-head { padding-top: 18px; }
 }
 /* What goes on fades, above as in a talk. The first row begins below that and the last one has as much air, so nothing fades that is all there. */
-.set .centre-scroll { width: auto; margin: 4px -12px 0 -40px; padding: 0 12px 0 40px; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, transparent, #000 6px, #000 calc(100% - 24px), transparent); scroll-timeline-name: --set; animation: goes-up both; animation-timeline: --set; }
+.set .centre-scroll { width: auto; margin: 4px -12px 0 -50px; padding: 0 12px 0 50px; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, transparent, #000 6px, #000 calc(100% - 24px), transparent); scroll-timeline-name: --set; animation: goes-up both; animation-timeline: --set; }
 /* The thumb has the air at the right for itself. Further down it fades above, too. */
 @keyframes goes-up {
   0% { mask-image: linear-gradient(to bottom, transparent, #000 6px, #000 calc(100% - 24px), transparent); }
@@ -209,29 +209,31 @@
    only the ground of an open row goes on. */
 .plugs { --side: 12px; padding: 8px 10px 0; }
 /* What unrolls there is cut at its edge, and that edge lies outside of the signs that hang left of the words. */
-.plugs .rolls:has(> .rolled > #whole-skills) { margin-left: calc(-28px - var(--hang)); padding-left: calc(28px + var(--hang)); }
-.plug-field { display: flex; align-items: center; gap: 10px; height: 48px; margin: 0 -10px 0 calc(-28px - var(--hang)); padding: 0 10px 0 var(--hang); border-radius: var(--r-sheet); background: var(--surface); color: var(--words3); }
-.plug-field > .ico { width: 18px; height: 18px; }
+.plugs .rolls:has(> .rolled > #whole-skills) { margin-left: calc(0px - var(--sign) - var(--hang)); padding-left: calc(var(--sign) + var(--hang)); }
+.plug-field { display: flex; align-items: center; gap: 10px; height: 48px; margin: 0 -10px 0 calc(0px - var(--sign) - var(--hang)); padding: 0 10px 0 var(--hang); border-radius: var(--r-sheet); background: var(--surface); color: var(--words3); }
+.plug-field > .ico { width: 18px; height: 18px; margin-right: calc(var(--sign) - 28px); }
 .plug-field input { flex: 1; min-width: 0; height: 100%; padding-top: 1px; font: var(--typed); color: var(--words); caret-color: var(--words); }
 .plug-field input::placeholder { color: var(--words3); }
 .plug-field > .act.bare { margin-right: -10px; }
 .plug-says { padding: 10px 0 0; font: var(--interface); color: var(--words3); overflow-wrap: anywhere; }
 .plug-says.wrong { color: var(--stopped); }
-.plug-most { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); margin: 12px -10px 0 calc(-28px - var(--hang)); }
+.plug-most { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); margin: 12px -10px 0 calc(0px - var(--sign) - var(--hang)); }
 .plug-one { display: flex; align-items: center; gap: 10px; min-width: 0; height: 40px; padding: 0 var(--hang); border-radius: var(--r-row); color: var(--words2); }
 .plug-one:hover, .plug-one.on { background: var(--raised); color: var(--words); }
-.plug-one .ico, .plug-mark .ico { width: 18px; height: 18px; }
-/* A computer and a phone are drawn for 16. */
-.plug-computer .ico { width: 16px; height: 16px; margin: 1px; }
+.plug-one .ico, .plug-mark > .ico { width: 18px; height: 18px; }
+/* One that is away, in its box. */
+.plug-computer .gone-is { margin: 0; }
+.plug-computer .gone-is > .ico { width: 16px; height: 16px; }
 .plug-what .gone, .plug-what .gone-in { display: inline-flex; }
 .plug-what .gone-is { display: grid; }
-.plug-looked { display: flex; flex-direction: column; gap: 12px; margin: 12px -10px 0 calc(-28px - var(--hang)); padding: 14px 10px 14px calc(28px + var(--hang)); border-radius: var(--r-sheet); background: var(--surface); font: var(--second); color: var(--words3); animation: appears var(--comes) var(--lands); }
+.plug-looked { display: flex; flex-direction: column; gap: 12px; margin: 12px -10px 0 calc(0px - var(--sign) - var(--hang)); padding: 14px 10px 14px calc(var(--sign) + var(--hang)); border-radius: var(--r-sheet); background: var(--surface); font: var(--second); color: var(--words3); animation: appears var(--comes) var(--lands); }
 .plug-looked b { display: block; font: var(--name); color: var(--words); }
 .plug-looked code, .plug-more code { display: block; font: var(--code); color: var(--words2); overflow-wrap: anywhere; user-select: text; }
 .plug-acts { display: flex; gap: 4px; }
 .plug-head { width: calc(100% + 24px); margin: 18px -12px 0; }
 /* The name of a group is a heading: larger than a row, and nearer to what is under it than to what is above. */
 .set :is(.centre-head, .plug-head) { height: 28px; margin-top: 30px; font: var(--nova); color: var(--words); }
+.centre-head > .boxed { margin: 0 calc(var(--sign) - 34px) 0 calc(0px - var(--sign)); }
 .set :is(.settings-page > :first-child > .centre-head:first-child, .settings-page > .centre-head:first-child) { margin-top: 2px; }
 .plug-kind .plug-head { flex: 1; width: auto; margin-right: 0; }
 .plug-kind { display: flex; align-items: flex-end; gap: 6px; }
@@ -243,14 +245,13 @@
 .plug-kind .act.bare, .plug-line > .act.bare { background: var(--under); }
 .plug-kind .act.bare:hover, .plug-kind .act.bare[aria-expanded="true"], .plug-line > .act.bare:hover { background: var(--soft-on); }
 .plug-line > .act.bare { color: var(--words); }
-.plug-row { margin: 0 -10px 0 calc(-28px - var(--hang)); padding: 0 10px 0 var(--hang); }
+.plug-row { margin: 0 -10px 0 calc(0px - var(--sign) - var(--hang)); padding: 0 10px 0 var(--hang); }
 .plug-line { display: flex; align-items: center; gap: 14px; min-height: 52px; }
 /* What one can add says more than two lines, so it stands from its name down, with air to the next. */
-.plug-offer { align-items: flex-start; padding: 10px 0; }
-.plug-offer .plug-mark { margin-top: 1px; }
+.plug-offer { align-items: flex-start; gap: calc(var(--sign) - 28px); padding: 10px 0; }
 .plug-offer .act.bare { margin-top: -4px; }
-.plug-entry { min-height: 52px; align-items: center; gap: 10px; padding: 8px 0; }
-.plug-entry > :first-child { flex: none; width: 18px; }
+.plug-entry { min-height: 52px; align-items: center; gap: calc(var(--sign) - 28px); padding: 8px 0; }
+.plug-entry > :first-child { flex: none; display: grid; place-items: center; width: 28px; }
 .plug-mark { flex: none; color: var(--words); }
 .plug-what { flex: 1; min-width: 0; }
 .plug-what b { display: block; font: var(--row-name); }
@@ -262,13 +263,13 @@
 .plug-end .ico { width: 14px; height: 14px; }
 .plug-state { flex: 0 1 auto; max-width: 160px; }
 /* The same from the plus of a box, as #plus. */
-.plug-glass { --hang: 12px; width: 584px; max-width: 90vw; padding: 8px; }
+.plug-glass { --hang: 12px; --sign: 28px; width: 584px; max-width: 90vw; padding: 8px; }
 .plug-glass .plug-field { height: 40px; margin: 0; border-radius: 14px; background: var(--under); }
 .plug-glass .plug-most { margin: 6px 0 0; }
 .plug-glass .plug-one { height: 36px; }
 .plug-glass .plug-one:hover, .plug-glass .plug-one.on { background: var(--soft); }
 .plug-glass .plug-says { padding: 10px 12px 6px 40px; }
-.plug-more { padding-left: 28px; }
+.plug-more { padding-left: var(--sign); }
 .plug-asks { padding-bottom: 12px; }
 .plug-row.comes { animation: plug-comes var(--comes) var(--lands); }
 @keyframes plug-comes { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
@@ -299,7 +300,7 @@
 /* Words that stand alone begin where the others do. */
 .connect .centre-ways > .act.bare:first-child { margin-left: -10px; }
 /* Under the field, as wide as that, with its words where all the others begin. */
-.plugs .connect { margin: 12px -10px 4px calc(-28px - var(--hang)); padding: 12px 10px 12px calc(28px + var(--hang)); }
+.plugs .connect { margin: 12px -10px 4px calc(0px - var(--sign) - var(--hang)); padding: 12px 10px 12px calc(var(--sign) + var(--hang)); }
 /* The ground of a field lies around the words, which stay on their line. */
 .set .connect .types, .plug-more .types { width: calc(100% + 20px); margin: 0 -10px; padding: 0 10px; }
 /* Their card has more room at the left than at the right. They keep the same from both. */
@@ -362,8 +363,8 @@
   .set-lists { align-self: flex-start; width: auto; max-width: calc(100% - 12px); margin: 10px 6px 0 14px; flex-direction: row; padding: 2px; border-radius: 16px; background: var(--soft); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .set-lists > .set-list { flex: none; width: auto; height: 28px; padding: 0 12px; border-radius: var(--r-pill); color: var(--words3); white-space: nowrap; }
   .set-lists > .set-list.on { background: var(--picked); color: var(--words); }
-  .set-page { --hang: 4px; min-height: 0; padding: 0 8px 0 26px; }
-  .set .centre-scroll { margin: 4px -8px 0 -26px; padding: 0 8px 0 26px; }
+  .set-page { --hang: 4px; --sign: 36px; min-height: 0; padding: 0 8px 0 34px; }
+  .set .centre-scroll { margin: 4px -8px 0 -34px; padding: 0 8px 0 34px; }
   /* Under its words, from one edge to the other. */
   .settings-size { flex: 1 1 100%; justify-content: space-between; }
 }

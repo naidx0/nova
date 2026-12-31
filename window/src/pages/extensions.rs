@@ -17,7 +17,10 @@ use crate::control::{can, switch};
 use crate::float::{self, Under};
 use crate::nova::Nova;
 use crate::press::{Press, choice, drawn, item, press};
-use crate::signs;
+use crate::signs::{
+    self,
+    boxed::{Of, boxed},
+};
 use crate::start::Icon;
 
 const PIECE: &str = "extensions";
@@ -365,7 +368,7 @@ fn new(
     ui!(retain doc, at =>
         <div class="plug-row" role="group" aria-label={name}>
             <div class="plug-line plug-offer">
-                <i class="plug-mark"><i:puzzle/></i>
+                <i class="plug-mark">{|doc: &mut Document, at| boxed(doc, at, Of::Agents, Icon::Puzzle)}</i>
                 <span class="plug-what"><b>{name}</b>for says in says.iter().filter(|it| !it.is_empty()), key = says.to_string() { <span>{*says}</span> }</span>
                 if comes { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
                 else { <button class="act bare plug-no" aria-label={format!("{words}, {name}")} on:click={Press::clone(&yes)}>{words}</button> }
@@ -383,7 +386,7 @@ fn one(doc: &mut Document, at: NodeId, it: &Extension, open: bool) -> NodeId {
             <div class="plug-line">
                 <button class="entry plug-entry" aria-expanded={open.to_string()} aria-label={format!("{name}, {says}")}
                     on:click={press({ let key = its(); move |n| mine(n).open = (!open).then(|| key.clone()) })}>
-                    <i class="plug-mark"><i:puzzle/></i>
+                    <i class="plug-mark">{|doc: &mut Document, at| boxed(doc, at, Of::Agents, Icon::Puzzle)}</i>
                     <span class="plug-what"><b class:fades={!open}>{name}</b><span class:fades={!open}>{says}</span></span>
                 </button>
             </div>

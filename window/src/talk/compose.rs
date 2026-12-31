@@ -16,8 +16,9 @@ use crate::float::Under;
 use crate::keys::here;
 use crate::left::change::guest;
 use crate::nova::{Nova, box_id};
-use crate::press::{drawn, focus, hand, item, open, opens, press};
+use crate::press::{drawn, focus, hand, in_box, item, open, opens, press};
 use crate::signs;
+use crate::signs::boxed::Of;
 use crate::start::Icon;
 use crate::{
     clock, control, float, foot, fresh, gives, helpers, marks, over, pages, plans, plugs, reach, rooms, shown, windows,
@@ -709,19 +710,25 @@ fn tells(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
 /// What can come into this talk.
 fn plus(nova: &mut Nova, thing: ThingId) {
     let mut all = vec![
-        item(Icon::Paperclip, "Add files", move |n| add(n, thing)),
-        item(Icon::Goal, if nova.desk.plan(thing).is_some() { "Open the plan" } else { "Write a plan" }, move |n| {
-            plans::open(n, thing)
-        }),
-        item(Icon::Plug, control::plus::NAME, move |n| control::plus::open(n, thing)),
+        in_box(Some(Of::Files), item(Icon::Paperclip, "Add files", move |n| add(n, thing))),
+        in_box(
+            Some(Of::Agents),
+            item(
+                Icon::Goal,
+                if nova.desk.plan(thing).is_some() { "Open the plan" } else { "Write a plan" },
+                move |n| plans::open(n, thing),
+            ),
+        ),
+        in_box(Some(Of::Web), item(Icon::Plug, control::plus::NAME, move |n| control::plus::open(n, thing))),
     ];
     // Nova's own talk stands on glass or in the small window, where nothing stands beside it.
     if !nova.small && nova.desk.nova() != Some(thing) && nova.desk.has_room_beside() {
         let begins = |n: &mut Nova| n.act_then_type(|d| d.begin_beside(None));
-        all.push(item(Icon::Split, crate::panes::BESIDE_IT, begins).keys(&here("Ctrl+D")));
+        all.push(in_box(Some(Of::Agents), item(Icon::Split, crate::panes::BESIDE_IT, begins).keys(&here("Ctrl+D"))));
     }
     if windows::offers(nova) {
-        all.insert(1, item(Icon::Monitor, windows::NAME, move |n| windows::choose(n, thing, None)));
+        let shows = item(Icon::Monitor, windows::NAME, move |n| windows::choose(n, thing, None));
+        all.insert(1, in_box(Some(Of::Computers), shows));
     }
     let able = names::lines(nova, thing);
     if !able.is_empty() {
