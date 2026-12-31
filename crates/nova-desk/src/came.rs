@@ -4,7 +4,7 @@
 
 use crate::models::models;
 use crate::notice::About;
-use crate::table::{Line, SPANS};
+use crate::table::{Line, SPANS, State};
 use crate::{Asked, Desk, HERE, Need, Reach, Show, weighs, words};
 use nova_model::{
     Decided, DecisionId, Get, Got, HostId, Ms, No, Pick, Server, ThingId,
@@ -813,7 +813,7 @@ impl Desk {
     pub fn came_stands(&self) -> u64 {
         let mut turn = DefaultHasher::new();
         let rows = self.rows.turns();
-        (self.came.turn, rows.decided, rows.works).hash(&mut turn);
+        (self.came.turn, rows.decided, rows.works, self.given_turn()).hash(&mut turn);
         (0..self.hosts.len()).for_each(|h| self.away(h).hash(&mut turn));
         turn.finish()
     }
@@ -1016,7 +1016,12 @@ impl Desk {
     }
 
     /// It waits for a word of the person, and they neither answered its card nor put it away a moment ago.
-    pub fn is_waiting(&self, it: &Talk) -> bool {
+    pub fn is_waiting(&self, it: &One) -> bool {
+        self.is_asking(it) && !self.is_with_agent(it.id)
+    }
+
+    /// Somebody asks something in it and has no answer yet, also when an agent is at it.
+    pub fn is_asking(&self, it: &Talk) -> bool {
         let card = it.card.and_then(|id| self.decision(id));
         it.waits
             && matches!(it.stand, Stand::New | Stand::Seen)
@@ -1024,6 +1029,11 @@ impl Desk {
     }
 
     /// How many things need the person: what holds up work, and who waits for a word of theirs. It is the one number for
+    /// An agent was given this talk and is not done with it. When it is, or was stopped, the person has the next word.
+    fn is_with_agent(&self, id: Id) -> bool {
+        matches!(self.stands_with(About::Talk(id)), Some(State::WithAgent | State::AgentAsks))
+    }
+
     /// that, in the Inbox, at its tile and on the phone.
     pub fn needs_me(&self) -> usize {
         self.needs().len() + self.waiting().count()

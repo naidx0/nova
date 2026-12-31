@@ -102,7 +102,7 @@ pub fn again(d: &Desk, all: &[(usize, &One)]) -> Ms {
 
 /// A letter goes under its sender, as long as it needs nothing.
 pub fn sender(d: &Desk, it: &Talk) -> Option<u64> {
-    let plain = it.kind == Kind::Mail && !it.who.is_empty() && it.stand != Stand::Later && !d.is_waiting(it);
+    let plain = it.kind == Kind::Mail && !it.who.is_empty() && it.stand != Stand::Later && !d.is_asking(it);
     plain.then(|| {
         let mut key = DefaultHasher::new();
         (&it.feed, &it.who).hash(&mut key);
@@ -117,7 +117,7 @@ pub fn clears(nova: &mut Nova) {
         let seen = table::seen(d, page, clock);
         let ids: Vec<_> = talks(d, page)
             .into_iter()
-            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_waiting(it.1))
+            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_asking(it.1))
             .map(|it| it.1.id)
             .collect();
         let asks = if page.asks_here() { page.through.clear_in(d, &seen.asks) } else { 0 };

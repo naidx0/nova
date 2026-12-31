@@ -200,6 +200,12 @@ impl Desk {
         if let Went::To(id) = it.1 { self.thing(id).map(|it| it.id) } else { None }
     }
 
+    /// Another number when something else is with agents.
+    pub(crate) fn given_turn(&self) -> (usize, usize) {
+        let to = self.to_agents.all.iter().filter(|it| matches!(it.1, Went::To(_))).count();
+        (to, self.to_agents.sends.len())
+    }
+
     /// How that session stands, for the line of what it has.
     pub fn stands_with(&self, of: About) -> Option<State> {
         if self.goes_to_new(of) {
