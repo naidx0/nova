@@ -4089,7 +4089,7 @@ fn says_of(s: &Screen, title: &str) -> Option<NodeId> {
 }
 
 /// A letter whose answer is ready is the same line. It was built anew under the pointer, and for a blink a press on Clear
-/// opened the letter.
+/// opened the letter. Its buttons are other ones then, so they come when the pointer has lain still for a while.
 #[test]
 fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
     let post = tempfile::tempdir().unwrap();
@@ -4105,8 +4105,33 @@ fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
     let title = "Is the paper 300 g?";
     let row = says_of(&s, title).unwrap();
     assert!(rests(&mut s, row));
+    let (x, y) = s.middle(s.part(row, "[data-does=settle]"));
+    let moves = |s: &mut Screen, x: f32| {
+        let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+        s.does(stencil_ui::InputEvent::PointerMove { x, y, pointer, mods });
+        s.frame();
+    };
     are_read(&mut s);
-    s.until("its answer", |s| s.window.ui.text_content(says_of(s, title).unwrap()).contains("as last time"));
+    let has = |s: &Screen| s.window.nova.desk.came().talks().any(|it| it.title == title && it.card.is_some());
+    for n in 0..4_000 {
+        if has(&s) {
+            break;
+        }
+        moves(&mut s, x + (n % 2) as f32);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(has(&s), "its answer is there");
+    for n in 0..30 {
+        moves(&mut s, x + (n % 2) as f32);
+        let at = s.window.ui.hit_test(x, y).unwrap();
+        assert!(s.window.ui.closest(at, "[data-does=settle]").is_some(), "Clear stays under the pointer");
+    }
+    s.until("it lay still", |s| s.window.ui.text_content(says_of(s, title).unwrap()).contains("as last time"));
+    // What came there now is another button, and in this moment nobody means it.
+    s.press_at(x, y, PointerButton::Primary);
+    s.run(100.0);
+    assert!(says_of(&s, title).is_some() && s.all(".mail-open, [role=menu]").is_empty(), "{}", s.says(".mail-list"));
+    s.run(400.0);
     let now = says_of(&s, title).unwrap();
     s.press_with(s.part(now, "[data-does=settle]"), PointerButton::Primary);
     s.run(600.0);
