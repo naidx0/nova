@@ -66,16 +66,20 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
         self.all.get(key).is_some_and(|one| !one.tiny)
     }
 
-    /// It was read. Those that nobody asked for the longest make room for it, and are given back.
+    /// It was read. Of the whole ones those that nobody asked for the longest make room for it, and are given back.
     pub fn put(&mut self, key: K, it: V, weighs: usize, now: f64) -> Vec<K> {
         let asked = Cell::new(self.asked(now));
         self.all.insert(key, One { it, weighs, asked, tiny: false });
+        let whole = |it: &(&K, &One<V>)| !it.1.tiny;
+        let mut many = self.all.iter().filter(whole).count();
         let mut weigh: usize = self.all.values().map(|one| one.weighs).sum();
         let mut gone = vec![];
-        while self.all.len() > MANY.max(1) || weigh > BYTES && self.all.len() > 1 {
-            let first = self.all.iter().min_by_key(|(_, one)| one.asked.get().0).map(|(key, _)| key.clone());
+        while many > MANY.max(1) || weigh > BYTES && many > 1 {
+            let first = self.all.iter().filter(whole).min_by_key(|(_, one)| one.asked.get().0);
+            let first = first.map(|(key, _)| key.clone());
             let Some(first) = first else { break };
             weigh -= self.all.remove(&first).map_or(0, |one| one.weighs);
+            many -= 1;
             gone.push(first);
         }
         gone
@@ -184,5 +188,25 @@ mod tests {
         all.rests(20_000.0, |_| false);
         assert_eq!(all.all.len(), TINY);
         assert_eq!((all.get(&199, 20_000.0), all.get(&120, 20_000.0)), (Some(&1), None));
+    }
+
+    /// Whoever comes back to a tab wants something in its place, and a tiny one costs next to nothing.
+    #[test]
+    fn whole_ones_make_room_and_no_tiny_one() {
+        let mut heavy = Lately::<u32, u8, 100, 1_000>::default();
+        let mut many = Lately::<u32, u8, 2, 1_000>::default();
+        for n in [1, 2] {
+            heavy.put(n, 101, 400, 0.0);
+            many.put(n, 101, 1, 0.0);
+        }
+        assert_eq!((heavy.rests(241.0, |_| false).len(), many.rests(241.0, |_| false).len()), (2, 2));
+        for n in [3, 4] {
+            assert_eq!((heavy.put(n, 102, 500, 242.0), many.put(n, 102, 1, 242.0)), (vec![], vec![]));
+        }
+        assert_eq!((heavy.put(5, 103, 400, 243.0), many.put(5, 103, 1, 243.0)), (vec![3], vec![3]));
+        for all in [heavy.all, many.all] {
+            let tiny = all.iter().filter(|it| it.1.tiny).count();
+            assert_eq!((all.len(), tiny), (4, 2));
+        }
     }
 }

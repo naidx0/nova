@@ -89,6 +89,35 @@ impl Desk {
         }
     }
 
+    /// How often agents used the services, of each own computer that is here. For each look at them once.
+    pub fn ask_server_uses(&mut self) {
+        for h in self.own_here() {
+            if !self.asked.values().any(|(at, ask)| *at == h && matches!(ask, Asked::ServerUses)) {
+                self.ask(h, Asked::ServerUses, Get::Server(AskServer::Uses));
+            }
+        }
+    }
+
+    /// One from before this has nothing to say.
+    pub(crate) fn server_uses_came(&mut self, h: usize, got: Result<Got, No>) {
+        self.hosts[h].server_uses = if let Ok(Got::ServerUses(it)) = got { Some(it) } else { None };
+        self.show(Show::Control);
+    }
+
+    fn counts_of(&self, id: ServerId) -> Option<&nova_model::ServerUses> {
+        self.hosts[self.host_of(id.0)?].server_uses.as_ref()
+    }
+
+    /// Nothing: not used since `server_counts`, or nobody counts it there.
+    pub fn server_uses(&self, id: ServerId) -> Option<&nova_model::TimesUsed> {
+        self.counts_of(id)?.uses.iter().find(|it| it.0 == id).map(|it| &it.1)
+    }
+
+    /// Since when the computer of this service counts.
+    pub fn server_counts(&self, id: ServerId) -> Option<nova_model::Ms> {
+        self.counts_of(id).map(|it| it.since)
+    }
+
     /// The link is another one now. Whether the engine still did it only the list can say.
     pub(crate) fn server_lost(&mut self, h: usize) {
         let waits = matches!(self.asked.get(&self.adding), Some((at, Asked::Server)) if *at == h);

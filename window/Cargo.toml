@@ -6,7 +6,7 @@ exclude = ["vendor"]
 [package]
 name = "nova-window"
 description = "Nova's window: it draws what `nova-desk` knows and hands presses over."
-version = "0.0.10"
+version = "0.0.11"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -41,6 +41,7 @@ serde_json = "1"
 stencil-harness = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685", optional = true, features = ["reduce-transparency"] }
 # Drawings: the whole canvas, its editor and its files.
 stencil-canvas = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-diagram-view = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 stencil-effects = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 stencil-highlight = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 stencil-icons = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
@@ -250,3 +251,5 @@ stencil-text = { path = "vendor/stencil-text" }
 stencil-gfx = { path = "vendor/stencil-gfx" }
 # What draws Markdown, for a change of ours: `vendor/stencil-markdown-view/README.md`.
 stencil-markdown-view = { path = "vendor/stencil-markdown-view" }
+# Drawings that nobody sees any more go: `vendor/stencil-diagram-view/README.md`.
+stencil-diagram-view = { path = "vendor/stencil-diagram-view" }

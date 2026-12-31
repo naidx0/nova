@@ -13,6 +13,7 @@ mod can;
 mod changes;
 mod commands;
 mod copies;
+mod counts;
 mod decisions;
 mod disks;
 mod door;
@@ -195,6 +196,8 @@ pub struct Limits {
     pub mail: Duration,
     /// With the servers that agents use.
     pub servers: Patience,
+    /// How long a use of a skill or a service is only in memory, at most.
+    pub uses: Duration,
     /// For one part to say how it stands.
     pub check: Duration,
     /// How long a window waits at most for an agent that does not say how it is, before it hears about the others.
@@ -273,6 +276,7 @@ impl Default for Limits {
             mail: Duration::from_secs(120),
             // The first start of one often fetches it from the network.
             servers: Patience { start: 60_000, silent: 300_000 },
+            uses: Duration::from_secs(60),
             check: health::PATIENCE,
             looks: Duration::from_secs(10),
             lately: Duration::from_secs(60 * 60),
@@ -336,6 +340,8 @@ struct Host {
     skill_site: Option<String>,
     /// Held while a skill is put aside or comes back.
     skills_move: Mutex<()>,
+    counts: counts::Counts,
+    skill_words: skills::facts::Read,
     agents: Vec<Arc<dyn Agent>>,
     limits: Limits,
     /// How many programs may start at the same time.
@@ -618,6 +624,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             Some("https://api.github.com".into())
         },
         skills_move: Mutex::default(),
+        counts: Default::default(),
+        skill_words: Default::default(),
         agents,
         limits,
         starts: Semaphore::new(STARTS),
@@ -702,6 +710,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     });
     host.clean_plugins();
     host.settle_skills();
+    host.write(Keep::Soon, counts::begins).map_err(|e| e.to_string())?;
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
@@ -1796,6 +1805,9 @@ impl Host {
                 let (own, device) =
                     self.core().windows.get(&window).map_or((false, true), |w| (w.guest.is_none(), w.device.is_some()));
                 if own && !device || matches!(it, AskServer::Add { .. }) {
+                    self.spawn(async move { give(host.asked_of_servers(it).await) });
+                } else if own && it == AskServer::Uses {
+                    // It names no address and no sign-in, so the owner may ask that from any of their computers.
                     self.spawn(async move { give(host.asked_of_servers(it).await) });
                 } else if own && it == AskServer::Plugins {
                     self.spawn(async move { give(host.plugins_there()) });
