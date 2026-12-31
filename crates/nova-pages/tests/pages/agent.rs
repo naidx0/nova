@@ -72,6 +72,10 @@ pub const ALL: &[(&str, fn())] = &[
         a_row_is_found_by_its_words_however_often_the_page_draws_it,
     ),
     (
+        "a_name_that_several_have_is_asked_back_and_one_alone_is_pressed",
+        a_name_that_several_have_is_asked_back_and_one_alone_is_pressed,
+    ),
+    (
         "a_look_shows_the_whole_list_however_often_the_page_draws_it",
         a_look_shows_the_whole_list_however_often_the_page_draws_it,
     ),
@@ -586,6 +590,47 @@ fn a_row_is_found_by_its_words_however_often_the_page_draws_it() {
     let why = w.fails(page, &format!("press({old})"));
     assert!(why.contains("gone") && why.contains(r#"{ name: "Archive", beside: "#), "{why}");
     assert_eq!(w.does(page, r#"return read("css=#out")"#), "archived 1");
+}
+
+/// The way to a name that needs no look at the whole page finds nothing else than that look does.
+#[cfg_attr(windows, test)]
+fn a_name_that_several_have_is_asked_back_and_one_alone_is_pressed() {
+    let (_data, w) = world();
+    let page = w.open("/alike");
+    for (name, says) in [("Add", "2 things are called \"Add\""), ("Save", "2 things are called \"Save\"")] {
+        let why = w.fails(page, &format!(r#"press("{name}")"#));
+        assert!(why.contains(says), "{why}");
+    }
+    let presses = |name: &str| w.does(page, &format!("press({name}); return read(\"css=#out\")"));
+    assert_eq!(presses(r#""Send""#), "sent");
+    assert_eq!(presses(r#""Only one""#), "only");
+    assert_eq!(presses(r#""send""#), "sent");
+    assert_eq!(presses(r#"'button "Only one"'"#), "only");
+    assert_eq!(presses(r#""pressable \"Add\"""#), "listens");
+    assert!(w.fails(page, r#"press('link "Only one"')"#).contains("There is nothing called"));
+    w.does(page, r#"press("the door")"#);
+}
+
+/// Ten thousand parts are read once after a press, so that the agent hears what changed, and not once more to find the name.
+#[cfg(windows)]
+#[test]
+fn a_press_by_name_does_not_read_the_whole_page_first() {
+    let (_data, w) = world();
+    let page = w.open("/many");
+    w.wait(std::time::Duration::from_secs(2));
+    let takes = |program: &str| {
+        let mut all: Vec<_> = (0..5)
+            .map(|_| {
+                let began = std::time::Instant::now();
+                w.does(page, program);
+                began.elapsed()
+            })
+            .collect();
+        all.sort_unstable();
+        all[2]
+    };
+    let (name, path, look) = (takes(r#"press("Add")"#), takes(r#"press("css=button")"#), takes("look({ all: true })"));
+    assert!(name < path + look / 2, "by name {name:?}, by path {path:?}, a look {look:?}");
 }
 
 #[cfg_attr(windows, test)]
