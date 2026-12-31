@@ -269,6 +269,8 @@ pub enum Down {
     Again {
         page: ThingId,
     },
+    /// Another computer of the person wants the passwords that are saved here. Only to the windows of this computer.
+    Passwords(crate::passwords::PasswordsAsk),
     /// Nobody waits for this any more: end it. No answer is needed.
     PageCut {
         id: Uuid,
@@ -554,6 +556,9 @@ pub enum Get {
     },
     /// What another computer of the person has and this one lacks. Only for a window of this computer.
     Carry(crate::carry::AskCarry),
+    /// Saved passwords of another computer of the person, and the answer to who asks for those of this one. Only for a
+    /// window of this computer.
+    Passwords(crate::passwords::AskPasswords),
     /// Of a later version. It is refused, and says that this host needs an update.
     #[serde(untagged)]
     Unknown(Value),
@@ -633,6 +638,7 @@ pub enum Got {
     Added(Vec<ServerId>),
     Plugins(Vec<crate::servers::Plugin>),
     Carry(crate::carry::GotCarry),
+    Passwords(crate::passwords::GotPasswords),
     Visit(Visit),
     Shared(String),
     /// Never more than 20,000.

@@ -1009,6 +1009,7 @@ impl Desk {
             | Down::Page(_)
             | Down::Window(_)
             | Down::PageCut { .. }
+            | Down::Passwords(_)
             | Down::Freely(_)
             | Down::PageMay { .. } => {}
             Down::Here(it) => {

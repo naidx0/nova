@@ -615,6 +615,7 @@ impl Kept {
             | Down::Again { .. }
             | Down::SetHere(_)
             | Down::PageCut { .. }
+            | Down::Passwords(_)
             | Down::PageMay { .. } => true,
             Down::Devices(_)
             | Down::Plans(_)

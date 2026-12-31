@@ -31,6 +31,7 @@ use tokio::{
 mod carries;
 mod folders;
 mod models;
+mod passwords;
 mod people;
 mod programs;
 mod ran;
@@ -44,6 +45,8 @@ struct Wire {
     up: AtomicBool,
     paired: AtomicBool,
     cuts: watch::Sender<u32>,
+    /// All that went over it, in both directions.
+    heard: Mutex<Vec<u8>>,
     dialed: AtomicUsize,
     /// The second one has a Nova that knows nothing of this: it hangs up.
     old: AtomicBool,
@@ -98,12 +101,20 @@ impl Road for Way2 {
             tokio::spawn(async move {
                 let (mut a, mut to_a) = tokio::io::split(near_end);
                 let (mut b, mut to_b) = tokio::io::split(far_end);
-                async fn pump(from: &mut (impl AsyncReadExt + Unpin), to: &mut (impl AsyncWriteExt + Unpin)) {
+                async fn pump(
+                    from: &mut (impl AsyncReadExt + Unpin),
+                    to: &mut (impl AsyncWriteExt + Unpin),
+                    heard: &Mutex<Vec<u8>>,
+                ) {
                     let mut some = [0; 4096];
                     while let Ok(n) = from.read(&mut some).await
                         && n > 0
-                        && to.write_all(&some[..n]).await.is_ok()
-                    {}
+                    {
+                        heard.lock().unwrap().extend_from_slice(&some[..n]);
+                        if to.write_all(&some[..n]).await.is_err() {
+                            return;
+                        }
+                    }
                 }
                 // Whole frames, each with its length before it.
                 let back = async {
@@ -113,6 +124,7 @@ impl Road for Way2 {
                         if b.read_exact(&mut body).await.is_err() {
                             break;
                         }
+                        wire.heard.lock().unwrap().extend_from_slice(&body);
                         if wire.no_done.load(SeqCst) && body.starts_with(b"{\"done\"") {
                             continue;
                         }
@@ -122,7 +134,7 @@ impl Road for Way2 {
                     }
                 };
                 tokio::select! {
-                    () = pump(&mut a, &mut to_b) => {}
+                    () = pump(&mut a, &mut to_b, &wire.heard) => {}
                     () = back => {}
                     _ = cuts.changed() => {}
                 }
@@ -301,6 +313,7 @@ impl Two {
             up: AtomicBool::new(true),
             paired: AtomicBool::new(true),
             cuts: watch::Sender::new(0),
+            heard: Mutex::default(),
             dialed: AtomicUsize::new(0),
             old: AtomicBool::new(false),
             no_done: AtomicBool::new(false),

@@ -24,6 +24,7 @@ mod link;
 pub mod marks;
 mod name;
 mod page;
+pub mod passwords;
 pub mod plans;
 pub mod plugs;
 pub mod prices;
