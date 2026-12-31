@@ -10,7 +10,7 @@ use crate::{
 };
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, Body, CallState, Changes, Choice, Ended, Item, Ms, Pick, Plan, Said, Sent,
-    StepState, ThingId, Tool, Wants, What, Who, Why, brain::BACK, clip, rooms::Shared,
+    StepState, ThingId, Tool, Wants, What, Who, brain::BACK, clip, rooms::Shared,
 };
 
 #[derive(Clone, Debug, PartialEq)]
