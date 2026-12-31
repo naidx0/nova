@@ -798,7 +798,8 @@ async fn a_computer_that_is_only_not_reached_is_not_called_away_and_what_is_want
 }
 
 /// Nova there becomes an older one, which hangs up on these words, while a helper works. Its row here is not called done and
-/// nothing more is started. When the newer one is back, what came of it is here, once.
+/// nothing more is started. When the newer one is back, what came of it is here, once. That computer takes each call, so it is
+/// awake and nobody calls it away. (This test wanted `away` here until a reader saw that each call was taken.)
 #[tokio::test]
 async fn an_older_nova_on_the_other_side_takes_no_helper_and_loses_none() {
     let (it, mut near, mut far) = Two::new().await;
@@ -810,13 +811,18 @@ async fn an_older_nova_on_the_other_side_takes_no_helper_and_loses_none() {
     it.wire.hiccup();
     until_row(&mut far, id, "it is done there", |it| !it.busy() && it.line.contains("Found")).await;
     let away = |it: &Thing| it.on.as_ref().is_some_and(|on| on.away.is_some());
-    assert!(until_row(&mut near, id, "it is away", away).await.busy(), "nobody here knows that it is done");
+    let mute = |it: &Thing| it.line == "Desk says nothing of it. Its Nova may be older";
+    let row = until_row(&mut near, id, "nothing is heard of it", |it| mute(it) || away(it)).await;
+    assert!(row.busy(), "nobody here knows that it is done");
+    // Longer than any three tries.
+    let _ = timeout(Duration::from_secs(6), async { while near.hear().await.is_ok() {} }).await;
+    assert!(mute(&rows(&near)[&id]) && !away(&rows(&near)[&id]), "it is awake: {:?}", rows(&near)[&id]);
     asks(&mut near, it.boss, &starts("Second", "say Second")).await;
     until(&mut near, "why not", |s| answers(s).contains("is older and takes no helpers yet")).await;
     assert!(came(&near, it.boss).is_empty());
     it.wire.old.store(false, SeqCst);
     until(&mut near, "what came of it", |s| came(s, it.boss).iter().any(|it| it.contains("Found"))).await;
-    until_row(&mut near, id, "it is done here", |it| !it.busy() && !away(it)).await;
+    until_row(&mut near, id, "it is done here", |it| !it.busy() && !away(it) && !mute(it)).await;
     assert_eq!((came(&near, it.boss).len(), helpers(&near, it.boss).len(), helpers(&far, it.boss).len()), (1, 1, 1));
 }
 
