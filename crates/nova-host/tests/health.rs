@@ -1029,7 +1029,7 @@ async fn a_talk_that_says_nobody_is_in_leaves_no_numbers_behind() {
     program.answer("Done").await;
     w.ended(thing, 1).await;
     assert_eq!(percent(&w), Some(92));
-    program.tell(nova_agents::Event::Who { signed_in: false, models: vec![] }).await;
+    program.tell(nova_agents::Event::Who { signed_in: Some(false), models: vec![], selected: None }).await;
     w.until("they are gone", |w| w.used.is_empty()).await;
 }
 

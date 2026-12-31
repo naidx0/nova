@@ -346,6 +346,7 @@ impl Host {
         let words = match is {
             Is::Missing => agent.program().map(looked).unwrap_or_default(),
             Is::SignedOut => "Its program answers, and says that nobody is signed in.".into(),
+            Is::Wrong if info.catalog_failed => "The program could not load its models. Try again.".into(),
             Is::Wrong if version.is_empty() => {
                 "A program of that name is there, but it does not answer as this agent does.".into()
             }
@@ -572,7 +573,7 @@ impl Host {
             }
             match who {
                 Some(who) => {
-                    self.finds(&mut core, &key, who);
+                    self.in_now(&mut core, &key, who);
                     if !before.is_some_and(|it| it.is(who)) {
                         continue;
                     }
@@ -615,13 +616,13 @@ impl Host {
 
     /// This one is signed in there now, so what is used of the plan of somebody else is not said any more, and it is asked.
     pub(crate) fn is_in(self: &Arc<Self>, key: &str, who: Option<Who>) {
-        if who.is_some_and(|who| self.finds(&mut self.core(), key, who)) {
+        if who.is_some_and(|who| self.in_now(&mut self.core(), key, who)) {
             self.plan_soon(key);
         }
     }
 
     /// The same, and whether its plan has to be asked. A limit that somebody else met there holds up nobody any more.
-    fn finds(&self, core: &mut Core, key: &str, who: Who) -> bool {
+    fn in_now(&self, core: &mut Core, key: &str, who: Who) -> bool {
         if core.plan_of(key).is_some_and(|was| was.same(who) == Some(false)) {
             self.swarm.another_account(key);
         }
