@@ -12,6 +12,7 @@ START = time.time()
 ROOT = os.path.abspath(os.path.join(HERE, *[os.pardir] * 4))
 # To its hooks git names the folder it was called for, and then it takes any folder for the top.
 for it in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"): os.environ.pop(it, None)
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(ROOT, "tools", "cloud"))
 import asks, there
 
