@@ -35,7 +35,7 @@ fn talk_in(mut s: Screen, says: &str, files: &[(&str, &[u8])]) -> (Screen, PathB
         let mut file = std::fs::File::create(work.join(name)).unwrap();
         std::io::Write::write_all(&mut file, bytes).unwrap();
         // The turn made them, however late it begins on a computer that is busy.
-        file.set_modified(std::time::SystemTime::now() + Duration::from_secs(60)).unwrap();
+        file.set_modified(std::time::SystemTime::now() + Duration::from_secs(60 * 60)).unwrap();
     }
     let folder = work.to_string_lossy().into_owned();
     let thing = s.window.nova.here().unwrap();
@@ -1772,13 +1772,24 @@ fn a_picture_in_a_tab_that_nobody_sees_goes_after_a_while() {
     s.until("all of it", |s| all(s));
     s.jump(STAYS + 1.0);
     assert!(all(&s), "one sees it");
+    let tab = s.window.nova.desk.tab().unwrap().id;
     s.press("#new-tab");
     s.run(400.0);
     s.jump(STAYS - 1.0);
     assert!(all(&s), "somebody may come back");
     s.jump(2.0);
-    assert_eq!(read_files(&s), 0);
-    s.press_with(s.all(".tab")[0], PointerButton::Primary);
+    assert!(!all(&s));
+    let weighs = |it: &super::Open| if let Some(Got::Picture(it)) = &it.got { it.weighs_here() } else { 0 };
+    let left: Vec<_> = s.window.nova.see::<Files>().open.values().map(weighs).collect();
+    assert_eq!(left, [96 * 60 * 4], "a tiny one stays in its place");
+    s.window.nova.act(|d| d.go_tab(tab));
+    s.frame();
+    let stage = s.one(".file-stage");
+    assert!(
+        s.window.ui.painted::<super::Stage>(stage).is_some_and(|it| it.is_tiny),
+        "it is there in the first picture"
+    );
+    assert_eq!(s.says(".file-size"), "1600 by 1000");
     s.until("all of it again", |s| all(s) && s.says(".file-size") == "1600 by 1000");
 }
 

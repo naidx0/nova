@@ -12,7 +12,7 @@ use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, Point
 use crate::start::Icon;
 use crate::tests::Screen;
 
-fn talk(words: &str) -> Screen {
+pub(super) fn talk(words: &str) -> Screen {
     let mut s = Screen::new();
     s.say(words);
     s
@@ -10916,7 +10916,8 @@ fn a_picture_that_an_agent_looked_at_stands_there_without_a_copy_of_it() {
     let all = looked_and_failed(&s, 5);
     opens_a_turn(&mut s, all);
     let drawn = |s: &Screen| {
-        s.all(".seen-stage").into_iter().filter(|it| super::sees::drawn(&s.window.ui, *it).is_some()).count()
+        let whole = |it: &_| super::sees::drawn(&s.window.ui, *it).is_some_and(|it| !it.starts_with("a tiny "));
+        s.all(".seen-stage").into_iter().filter(whole).count()
     };
     s.until("the last three", |s| drawn(s) == 3);
     assert_eq!(copies(&s.window.nova).len(), 3);

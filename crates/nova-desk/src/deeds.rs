@@ -152,7 +152,8 @@ fn came(item: &Item) -> String {
     let says_nothing = matches!(call.tool, Tool::Read | Tool::Write)
         || result.contains('\n')
         || result.chars().count() > FIGURE
-        || matches!(result, "no output" | "exit 0");
+        || matches!(result, "no output" | "exit 0")
+        || nova_model::shown_line(result) != result;
     passed.unwrap_or_else(|| if says_nothing { String::new() } else { result.to_owned() })
 }
 
@@ -487,10 +488,10 @@ fn words_of(last: &Call, newest: &Now) -> String {
 const LINES: usize = 5;
 
 /// Of a command the last lines, of a search its first hits, of a change the first lines that came or went, and how many more there
-/// are of those.
+/// are of those. They stand there without a press, so they hold no key.
 fn lines(item: &Item) -> (Vec<String>, usize) {
     let Body::Call(call) = &item.body else { return Default::default() };
-    let own = |all: Vec<&str>| all.into_iter().map(|it| it.trim_end().to_owned()).collect::<Vec<_>>();
+    let own = |all: Vec<&str>| nova_model::shown_lines(&call.out, all.into_iter().map(str::trim_end));
     let all = || call.out.lines().filter(|it| !it.trim().is_empty());
     match call.tool {
         Tool::Write if words::lines_of(call).is_some() => {
@@ -508,13 +509,19 @@ fn lines(item: &Item) -> (Vec<String>, usize) {
     }
 }
 
-/// The colours of these lines, when they are those that its program coloured.
+/// The colours of these lines, when they are those that its program coloured. One that is shown without its key has none.
 fn inked(item: &Item, last: &[String]) -> Vec<String> {
     let Body::Call(call) = &item.body else { return vec![] };
     let bare = |line: &String| nova_model::inks(line).iter().map(|it| it.1).collect::<String>();
-    let same = call.inked.len() == last.len()
-        && call.inked.iter().zip(last).all(|(ink, line)| line.starts_with(bare(ink).trim_end()));
-    if call.tool == Tool::Run && same { call.inked.clone() } else { vec![] }
+    let all: Vec<_> = call.out.lines().rev().filter(|it| !it.trim().is_empty()).take(last.len()).collect();
+    let same = call.inked.len() == all.len()
+        && call.inked.iter().zip(all.iter().rev()).all(|(ink, line)| line.starts_with(bare(ink).trim_end()));
+    if call.tool != Tool::Run || !same {
+        return vec![];
+    }
+    let plain = all.iter().rev().zip(last).map(|(line, shown)| line.trim_end() == shown);
+    let of = |((ink, plain), shown): ((&String, bool), &String)| if plain { ink.clone() } else { shown.clone() };
+    call.inked.iter().zip(plain).zip(last).map(of).collect()
 }
 
 fn many(says: &str, n: usize) -> String {

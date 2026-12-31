@@ -370,6 +370,7 @@ fn go(nova: &mut Nova, hit: Hit) {
             Doable::Set(key) => return control::to_setting(nova, key),
             Doable::Go(to) => return control::to(nova, to),
             Doable::Broke => return crate::broke::tell(nova),
+            Doable::Weighs => return crate::weighs::show(nova),
             Doable::Updates => return control::to_setting(nova, crate::setup::NEWS),
         },
         Hit::Connect(it) => return connect::go(nova, it),

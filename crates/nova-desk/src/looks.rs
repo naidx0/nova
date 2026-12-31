@@ -1,7 +1,9 @@
 //! Whose talk stands in the place of the list of all who help a session. The person chooses, and nobody else.
 
-use crate::{Absent, Desk, HERE, Helper, Show, View, words};
-use nova_model::{Fares, Host, ItemId, Kind, Lies, Mark, Ms, Pick, Ran, Rights, Thing, ThingId, Work, of_account};
+use crate::{Absent, Desk, HERE, Helper, Show, View, chat::Slot, words};
+use nova_model::{
+    Body, Fares, Host, Item, ItemId, Kind, Lies, Mark, Ms, Pick, Ran, Rights, Thing, ThingId, Work, of_account,
+};
 
 const CLOUD: &str = "Cloud";
 
@@ -19,6 +21,8 @@ pub struct RanOn {
 /// One time that a helper ran.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
+    pub agent: String,
+    pub began: Ms,
     /// Nothing while it goes on.
     pub took: Option<Ms>,
     /// As what and where, in a few words: "Opus 5.6 on Office PC, in shop".
@@ -206,6 +210,8 @@ impl Desk {
             let program = self.agent_called(id, &agent);
             let named = model.as_ref().map_or_else(|| program.clone(), |it| format!("{program}, {it}"));
             return vec![Run {
+                agent,
+                began: it.made,
                 took: over.map(|end| (end - it.made).max(0)),
                 brief: format!("{} in the cloud", model.unwrap_or(program)),
                 says: [named, CLOUD.into()].into_iter().chain(ends).collect(),
@@ -263,6 +269,8 @@ impl Desk {
             });
             let brief = [Some(format!("{} on {}", self.model_of(id, ran), on.says)), lies_in, may];
             Run {
+                agent: of_account(&ran.pick.agent).0.to_owned(),
+                began: ran.at,
                 took: until.or(over).map(|end| (end - ran.at).max(0)),
                 brief: brief.into_iter().flatten().collect::<Vec<_>>().join(", "),
                 says,
@@ -270,6 +278,27 @@ impl Desk {
             }
         };
         it.ran.iter().enumerate().map(line).collect()
+    }
+
+    /// The runs of a helper that began with this row of its talk: behind what was said to it, and before the first that it
+    /// said or did then. Not where somebody else speaks from there on, as that row says it itself.
+    pub fn runs_at(&self, id: ThingId, at: usize) -> Vec<Run> {
+        let helps = |it: &&Thing| it.from.is_some_and(|from| !self.is_nova(from));
+        let (Some(it), Some(chat)) = (self.thing(id).filter(helps), self.chat(id)) else { return vec![] };
+        let item = |slot: &Slot| chat.item(slot.id.item);
+        let when = |slot: &Slot| item(slot).map(|it| (it.at, matches!(it.body, Body::Said(_))));
+        let (rows, Some(slot)) = (chat.rows(), chat.rows().get(at)) else { return vec![] };
+        let Some((here, false)) = when(slot) else { return vec![] };
+        let before = rows[..at].iter().rev().filter_map(when).find(|it| !it.1).map(|it| it.0);
+        // While older ones are still on its computer, nobody can tell whether it began with the first of these.
+        let whole = at > 0 || !self.around(id).older;
+        let begins = |began: Ms| whole && began <= here && before.is_none_or(|was| was < began);
+        let any = if it.cloud { begins(it.made) } else { it.ran.iter().any(|it| begins(it.at)) };
+        let says = |it: &Item| matches!(&it.body, Body::Speaks(who) if self.run_from(id, it.id, who).is_some());
+        if !any || item(slot).is_some_and(says) {
+            return vec![];
+        }
+        self.each_run(id).into_iter().filter(|it| begins(it.began)).collect()
     }
 
     /// What began when somebody else spoke from there on in the talk of a helper: that is said where it was.

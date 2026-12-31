@@ -460,7 +460,8 @@ impl Desk {
         let asked = stuck.iter().any(at_limit);
         let out: HashSet<ThingId> = all
             .iter()
-            .filter(|(t, sign)| *sign == Sign::Limit && asked && self.past_limit(t))
+            // One whose message goes by itself then leaves nothing to do.
+            .filter(|(t, sign)| *sign == Sign::Limit && asked && !t.waits_for_plan() && self.past_limit(t))
             .map(|(t, _)| t.id)
             .collect();
         let opens = all

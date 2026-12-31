@@ -18,6 +18,8 @@ pub struct Checked {
     pub(crate) came: Option<(Ms, Health)>,
     /// The ask number of the latest check on this part, so an older answer never overwrites a newer one.
     pub(crate) id: u64,
+    /// The person took it out or back in, and no answer since. What came before is of before.
+    pub(crate) out: Option<bool>,
 }
 
 /// A press on what agents may do.
@@ -192,18 +194,18 @@ impl Desk {
         let agent = self.pick_of(thing)?.agent;
         let agent = of_account(&agent).0;
         let is = self.thing(thing)?.forbidden.as_deref() == Some(agent) && self.rights_of(thing) == Some(Rights::All);
-        let label = self.agents_at(self.host_for(thing))?.iter().find(|it| it.name == agent)?.label.clone();
+        let label = self.agents(thing)?.iter().find(|it| it.name == agent)?.label.clone();
         is.then(|| words::forbidden(&label))
     }
 
     /// An agent that would do nothing here, because its program cannot be told what the person lets agents do: it,
     /// that, and the next thing which it can be told, for a person who may change it.
     pub fn held_back(&self, thing: ThingId) -> Option<(&AgentInfo, Rights, Option<Rights>)> {
-        let (h, pick) = (self.host_for(thing), self.pick_of(thing)?);
+        let (h, on, pick) = (self.host_for(thing), self.models_on(thing)?, self.pick_of(thing)?);
         let rights = self.rights_of(thing)?;
-        let is = self.held_by(h, of_account(&pick.agent).0, rights)?;
-        // What was chosen for this session alone is not changed for all.
-        let own = self.rights_at(h) == Some(rights) && self.own_computers().iter().any(|it| it.0 == h);
+        let is = self.held_by(on, of_account(&pick.agent).0, rights)?;
+        // What was chosen for this session alone is not changed for all, nor this computer for one that works on another.
+        let own = h == on && self.rights_at(h) == Some(rights) && self.own_computers().iter().any(|it| it.0 == h);
         let next = if rights == Rights::Reads && is.can.holds_asks { Rights::Asks } else { Rights::All };
         Some((is, rights, own.then_some(next)))
     }
@@ -224,6 +226,19 @@ impl Desk {
         let all = self.agents_at(at)?;
         let told = all.iter().any(|it| it.can.holds_asks || it.can.holds_reads);
         all.iter().find(|it| it.name == agent).filter(|it| told && !can(it))
+    }
+
+    /// This agent would rest in this session, because it cannot be told that. What it may comes from here, and what it can be
+    /// told from the program on the computer that answers.
+    pub fn rests(&self, thing: ThingId, agent: &str) -> Option<Rights> {
+        let (on, agent) = (self.models_on(thing)?, of_account(agent).0);
+        self.agent_may(self.host_for(thing), agent).filter(|it| self.held_by(on, agent, *it).is_some())
+    }
+
+    /// What one can choose for this session alone: only what its program can be told.
+    pub fn ways_of(&self, thing: ThingId) -> Vec<Rights> {
+        let agent = self.models_on(thing).zip(self.pick_of(thing));
+        agent.map_or(vec![], |(on, it)| self.agent_ways(on, of_account(&it.agent).0))
     }
 
     pub fn let_agents(&mut self, at: usize, rights: Rights) {
@@ -345,7 +360,9 @@ impl Desk {
             self.taste.picks.remove(&id);
             self.taste.from_settings.remove(&id);
         }
-        self.check_now(at, Part::Agent(agent.into()));
+        let part = Part::Agent(agent.into());
+        self.check_now(at, part.clone());
+        self.hosts[at].health.entry(part).or_default().out = Some(file == Some(""));
     }
 
     /// The person does not want this one any more, on any computer of their own. One that is away hears of it when it is back.
@@ -370,7 +387,8 @@ impl Desk {
         self.own_computers().into_iter().map(|it| it.0).filter(knows).collect()
     }
 
-    /// Whether it was taken out of Nova there: by what is still on its way to that computer, else as that says.
+    /// Whether it was taken out of Nova there: by what is still on its way to that computer or not answered yet, else as that
+    /// says.
     pub(crate) fn is_out(&self, h: usize, agent: &str) -> bool {
         let on_its_way = self.slips.values().filter(|it| it.h == h).flat_map(|it| &it.acts);
         let on_its_way = on_its_way.filter(|it| !it.done && it.no.is_none()).filter_map(|it| match &it.act {
@@ -380,7 +398,11 @@ impl Desk {
         if let Some((_, out)) = on_its_way.max_by_key(|it| it.0) {
             return out;
         }
-        match self.health(h, &Part::Agent(agent.into())) {
+        let part = Part::Agent(agent.into());
+        if let Some(out) = self.hosts[h].health.get(&part).and_then(|it| it.out) {
+            return out;
+        }
+        match self.health(h, &part) {
             Some((_, it)) => it.is == Is::Unused,
             None => self.agents_at(h).is_some_and(|all| all.iter().any(|it| it.name == agent && it.out)),
         }
@@ -437,7 +459,7 @@ impl Desk {
                 self.keep_host(h);
             }
         }
-        self.hosts[h].health.insert(part.clone(), Checked { asked: None, came: Some((self.now, came)), id });
+        self.hosts[h].health.insert(part.clone(), Checked { came: Some((self.now, came)), id, ..Checked::default() });
         // What the boxes and the list of models go by is from before.
         // One that was taken out has none in the list, however often it is asked.
         let other = |it: &AgentInfo| !version.is_empty() && it.version.as_ref().is_some_and(|had| *had != version);
@@ -461,8 +483,9 @@ impl Desk {
         for it in agents.iter().filter(|it| !it.silent()) {
             if let Some(checked) = host.health.get_mut(&Part::Agent(it.name.clone()))
                 && checked.id < ask
-                && let Some((_, came)) = &mut checked.came
             {
+                checked.out = None;
+                let Some((_, came)) = &mut checked.came else { continue };
                 if agrees(came.is, it) {
                     it.version.iter().filter(|it| !it.is_empty()).for_each(|it| came.version.clone_from(it));
                 } else {

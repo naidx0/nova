@@ -5,7 +5,7 @@ use stencil_ui::{Key, Modifiers, NodeId, PointerButton, Tag};
 use super::chart::Chart;
 use crate::talk::rows::say;
 use crate::talk::tests::hears;
-use crate::tests::Screen;
+use crate::tests::{Screen, worked};
 
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 
@@ -760,8 +760,8 @@ fn a_choice_says_what_its_agent_would_take() {
     assert!(!all[1].contains("My advice") && !all[2].contains("My advice"), "{all:?}");
     s.press_with(s.all(".part-pick")[0], PointerButton::Primary);
     s.press("[data-does=send-picks]");
-    s.until("it was said", |s| s.all(".row-mine").len() == 1);
-    assert_eq!(s.says(".row-mine .bubble"), "Loft");
+    // The first message of the talk can be in sight as well.
+    s.until("it was said", |s| s.each(".row-mine .bubble").last().is_some_and(|it| it == "Loft"));
 }
 
 #[test]
@@ -879,12 +879,14 @@ fn nothing_that_an_answer_says_brings_the_window_down_or_holds_it_up() {
         ("nearly nothing", fence("mermaid", "xychart\ny-axis \"a\" 0 --> 1e-320\nbar [1e-320]")),
     ];
     for (what, text) in &wrong {
-        let began = std::time::Instant::now();
-        let mut s = answer(text);
+        let mut s = answer("Good");
+        let began = worked();
+        says(&mut s, text);
         s.run(100.0);
         assert!(s.all(".part, .graph").is_empty(), "{what} is drawn");
         assert!(!s.says(".answer").is_empty(), "{what} has no words");
-        assert!(began.elapsed().as_secs() < 8, "{what} takes {:?}", began.elapsed());
+        let took = worked() - began;
+        assert!(took < 5.0, "{what} takes {took} s of work");
     }
     for (what, text, is) in [
         ("the last four digits", fence("day", "9999-12-31\n0001-01-01"), ".part-day"),
@@ -894,13 +896,17 @@ fn nothing_that_an_answer_says_brings_the_window_down_or_holds_it_up() {
         ("a pie of nothing", fence("mermaid", "pie\n\"a\" : 0"), ".graph-pie"),
         ("a line of dots", fence("excalidraw", &dotted), ".drawing"),
     ] {
-        let began = std::time::Instant::now();
-        let mut s = answer(&text);
+        let mut s = answer("Good");
+        // The first picture makes what draws all of them.
+        s.image();
+        let began = worked();
+        says(&mut s, &text);
         s.run(200.0);
         s.image();
         assert!(!s.all(is).is_empty(), "{what} stands there");
         assert!(!s.text().contains("NaN"), "{what}");
-        assert!(began.elapsed().as_secs() < 8, "{what} takes {:?}", began.elapsed());
+        let took = worked() - began;
+        assert!(took < 5.0, "{what} takes {took} s of work");
     }
 }
 
@@ -1178,6 +1184,22 @@ fn a_picture_in_an_answer_stands_there_without_a_copy_of_it() {
     assert_eq!(there(&s), 0);
     s.press_with(s.all(".tab")[0], PointerButton::Primary);
     s.until("it was read again", |s| there(s) == 1 && copies(&s.window.nova).len() == 1);
+}
+
+/// After a day twenty of them, 11 MB, still lay in a window that nobody had touched for five minutes.
+#[test]
+fn the_copies_of_pictures_in_answers_are_gone_when_nobody_was_there_for_five_minutes() {
+    use super::pictures::copies;
+    let mut s = Screen::new();
+    let one = dots(&s, "one.png", 400, 200, [9, 90, 9]).replace('\\', "/");
+    s.say(&format!("say ```pictures\\n{one} | Night\\n```"));
+    s.until("it is there", |s| s.all(".part-open:not([disabled])").len() == 1);
+    s.press("#new-tab");
+    s.run(400.0);
+    s.jump(180.0);
+    assert_eq!(copies(&s.window.nova).len(), 1, "somebody may come back");
+    s.jump(120.0);
+    assert_eq!(copies(&s.window.nova).len(), 0);
 }
 
 /// The words of one that is named are others once the answer is whole, and what came behind it was cut where it stood before.

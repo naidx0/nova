@@ -1519,3 +1519,25 @@ async fn gate_a_guest_who_presses_stop_ends_a_turn_and_no_command_that_a_session
     owner.until("the turn is over", |s| rows(s, thing).last().is_some_and(|it| !it.busy())).await;
     assert!(!owner.talk().iter().any(|it| it.1 == "Never this"), "{:?}", owner.talk());
 }
+
+/// What a guest types starts no agent, neither in the session that they see nor in one that they only name.
+#[tokio::test]
+async fn the_letters_of_a_guest_start_no_agent() {
+    let (house, mut owner) = House::new().await;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    let pick = Pick { agent: "pretend".into(), model: None, effort: None };
+    let soon = |thing| Up::Soon(Some(Soon { thing, workspace: house.space, pick: pick.clone() }));
+    let starts = || house.log().lines().filter(|it| it.starts_with("start ")).count();
+    ada.up(&soon(house.thread));
+    ada.up(&soon(ThingId::new()));
+    // Its line is heard in order.
+    ada.says(house.thread, "I only write.").await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(starts(), 0);
+    owner.up(&soon(ThingId::new()));
+    let since = std::time::Instant::now();
+    while starts() == 0 {
+        assert!(since.elapsed() < LONG_ENOUGH, "{}", house.log());
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}

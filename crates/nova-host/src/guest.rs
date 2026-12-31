@@ -16,9 +16,6 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-/// Whoever comes with a key that opens nothing any more, or never did.
-pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
-
 pub fn forbidden() -> No {
     no(NoCode::Forbidden, "This is not in the room.")
 }
@@ -345,8 +342,13 @@ impl Guest {
                         }
                     };
                 }
-                // What a command printed can hold anything. That it ran is enough.
+                // What a command printed can hold anything. That it ran is enough, and its key stays with the owner.
                 Body::Call(call) => {
+                    if call.tool == nova_model::Tool::Run {
+                        call.target = nova_model::shown_command(&call.target);
+                        // Why it failed can say it once more.
+                        call.result = nova_model::shown_line(&call.result);
+                    }
                     call.out.clear();
                     call.inked.clear();
                     call.at.clear();
@@ -717,6 +719,25 @@ mod tests {
             assert!(
                 matches!(&items[0].body, Body::Call(call) if call.target == "build" && call.inked.is_empty() && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
             );
+        }
+    }
+
+    /// Its key does not leave the computer of the owner. What else has one is no command and comes as it is.
+    #[test]
+    fn gate_a_guest_never_reads_the_key_in_a_command() {
+        use nova_model::{Call, CallState, Tool};
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let typed = "curl -H 'Authorization: Bearer made-up-9f8e7d' https://shop.example/orders";
+        for (n, state) in [CallState::Running, CallState::Done, CallState::Failed].into_iter().enumerate() {
+            let result = "Command failed: deploy --token made-up-9f8e7d".into();
+            let call = Call { tool: Tool::Run, target: typed.into(), result, state, ..Call::default() };
+            let (n, body) = (n as u64 + 2, Body::Call(call));
+            let item = Item { id: ItemId::new(), thing, n, rev: n, at: 0, run: None, stands: None, body };
+            let (_, items) = guest.items(vec![item]);
+            let Body::Call(call) = &items[0].body else { panic!("a call") };
+            assert_eq!(call.target, nova_model::shown_command(typed));
+            assert!(!format!("{call:?}").contains("made-up"), "{call:?}");
         }
     }
 

@@ -12,7 +12,7 @@ use nova_model::{FilePiece, Get, Got as Answer, ItemId, Ms, No, NoCode, ThingId,
 
 use super::read::{self, Got, Reading, SIDE, Seen};
 use super::{Files, came, kind, path, shots};
-use crate::lately::Lately;
+use crate::lately::{Kept, Lately};
 use crate::nova::{Nova, Post};
 use crate::talk::sees;
 
@@ -41,8 +41,18 @@ pub struct Far {
     seen: Lately<String, Whole, { usize::MAX }, KEEPS>,
 }
 
+impl Far {
+    /// How many files of other computers are here, and how large they are together.
+    pub fn weighs(&self) -> (usize, usize) {
+        let ((many, bytes), open) = (self.seen.weighs(), self.all.values().filter(|it| !it.bytes.is_empty()));
+        (many + open.clone().count(), bytes + open.map(|it| it.bytes.len()).sum::<usize>())
+    }
+}
+
 /// When it was written and how large it is, and what is in it.
 type Whole = ((Ms, u64), Arc<Vec<u8>>);
+
+impl Kept for Whole {}
 
 struct Opening {
     road: String,
@@ -388,7 +398,8 @@ fn takes(nova: &mut Nova, thing: ThingId, piece: &FilePiece) {
 /// What was read of it is there, or will be in a moment.
 fn has(nova: &Nova, thing: ThingId) -> bool {
     let files = nova.see::<Files>();
-    files.far.all.get(&thing).is_some_and(|it| it.reads) || files.open.get(&thing).is_some_and(|it| it.got.is_some())
+    files.far.all.get(&thing).is_some_and(|it| it.reads)
+        || files.open.get(&thing).is_some_and(|it| it.got.as_ref().is_some_and(|it| !it.is_tiny()))
 }
 
 /// Once for each state of it, and again when it is to be shown as something else or was let go.

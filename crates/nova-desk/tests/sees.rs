@@ -4169,6 +4169,26 @@ fn only_work_has_a_sign_at_its_end() {
     assert_eq!(ends(vec![looks(), words()], Why::Done), (Some("Done in 9 s".into()), None));
     assert_eq!(ends(vec![words()], Why::Stopped), (None, Some((false, "Stopped after 9 s".into()))));
     assert_eq!(ends(vec![looks(), words()], Why::Stopped), (None, Some((true, "Stopped after 9 s".into()))));
+    // Whoever puts others to work did something, also when they are several and stand there as one block.
+    let helper = |n: u128| {
+        let said = nova_model::Sending { id: ItemId(uuid::Uuid::from_u128(n)), line: "Do it".into(), waits: true };
+        Body::Did(tools::Did {
+            sign_in: None,
+            what: tools::What::Helper,
+            thing: Some(ThingId(uuid::Uuid::from_u128(n + 900))),
+            name: format!("Helper {n}"),
+            no: None,
+            picture: None,
+            set: None,
+            drew: None,
+            said: Some(said),
+            sorted: None,
+            leads: None,
+            shown: false,
+        })
+    };
+    assert_eq!(ends(vec![helper(1), words()], Why::Done), (Some("Done in 9 s".into()), None), "one helper");
+    assert_eq!(ends(vec![helper(1), helper(2), words()], Why::Done), (Some("Done in 9 s".into()), None), "two");
     // What went wrong is never quiet.
     assert_eq!(ends(vec![words()], Why::Failed("No room.".into())).1, Some((true, "Failed after 9 s".into())));
 }
@@ -6840,6 +6860,79 @@ fn soon(w: &World) -> Vec<Option<(ThingId, String)>> {
     w.app.ups.iter().filter_map(said).map(|it| it.map(|it| (it.thing, it.pick.agent))).collect()
 }
 
+/// Its program went while nobody looked, and began only at Enter. Now it hears of it with the first letters, as in a new tab.
+#[test]
+fn the_agent_of_a_session_comes_back_with_the_first_letters() {
+    let mut w = World::new(1);
+    w.all[0].agents = agents();
+    w.app.die();
+    w.rest();
+    let old = w.thread(0, "a");
+    let its = Pick { agent: "codex".into(), model: None, effort: None };
+    w.all[0].change(old, |it| it.kind = Kind::Thread { pick: Some(its.clone()) });
+    w.rest();
+    assert_eq!(soon(&w), [], "one only looks at it");
+    for text in ["G", "Go", "Go on"] {
+        w.app.desk.typed(old, text);
+        w.app.now += 5_000;
+        w.act();
+    }
+    let it = Some((old, "codex".to_owned()));
+    assert_eq!(soon(&w), std::slice::from_ref(&it), "said once");
+    w.app.now += 30_000;
+    w.act();
+    w.app.desk.typed(old, "Go on with");
+    w.act();
+    assert_eq!(soon(&w), [it.clone(), it.clone()], "somebody still writes");
+    let said = w.app.ups.len();
+    w.app.desk.send(old, None);
+    w.rest();
+    assert!(w.app.ups[said..].iter().all(|up| !matches!(up, Up::Soon(_))), "its message says it all");
+    // Its tab is closed with words in the box.
+    w.app.now += 30_000;
+    w.app.desk.typed(old, "And");
+    w.act();
+    let count = soon(&w).len();
+    w.press("Ctrl+w");
+    w.act();
+    assert_eq!(soon(&w)[count..], [None]);
+}
+
+/// A file that is dropped into the box is a beginning, too. A draft from before is none, whatever is looked at or chosen.
+#[test]
+fn what_lies_in_the_box_from_before_brings_no_agent_back() {
+    let mut w = World::new(1);
+    w.all[0].agents = agents();
+    w.app.die();
+    w.rest();
+    let old = w.thread(0, "a");
+    let its = Pick { agent: "codex".into(), model: None, effort: None };
+    w.all[0].change(old, |it| it.kind = Kind::Thread { pick: Some(its.clone()) });
+    w.rest();
+    w.app.desk.typed(old, "Go on");
+    w.act();
+    w.press("Ctrl+w");
+    w.app.now += 60_000;
+    w.act();
+    let count = soon(&w).len();
+    w.app.desk.go(View::Thing(old));
+    w.app.desk.typed(old, "Go on");
+    w.act();
+    w.app.desk.pick(old, Pick { effort: Some("high".into()), ..its.clone() });
+    w.act();
+    assert_eq!(soon(&w)[count..], [], "nobody wrote anything");
+    w.app.desk.typed(old, "");
+    w.act();
+    assert_eq!(soon(&w)[count..], []);
+    w.app.desk.attach(old, vec!["/shop/plan.pdf".into()]);
+    w.act();
+    assert_eq!(soon(&w)[count..], [Some((old, "codex".to_owned()))]);
+    w.app.now += 60_000;
+    w.app.desk.attach(old, vec![]);
+    w.act();
+    assert_eq!(soon(&w).len(), count + 1, "one that is taken out is none");
+}
+
 /// The first word of a new talk took twice as long as that of one that goes on: its program had to start first.
 #[test]
 fn the_agent_of_a_new_tab_starts_with_the_first_letters() {
@@ -6847,8 +6940,7 @@ fn the_agent_of_a_new_tab_starts_with_the_first_letters() {
     w.all[0].agents = agents();
     w.app.die();
     w.rest();
-    let old = w.thread(0, "a");
-    w.app.desk.typed(old, "Go on");
+    w.thread(0, "a");
     let t = w.app.desk.new_tab(Strip::Agent);
     w.act();
     assert_eq!(soon(&w), [], "nobody writes in a new tab");
@@ -7188,6 +7280,14 @@ fn the_button_is_a_ring_from_send_until_the_agent_gives_a_sign() {
     w.all[0].change(thing, |t| t.mark = Mark::Working { work: Work::Think });
     w.rest();
     assert_eq!(w.app.desk.button(thing), Round::Waits, "it works and has said nothing");
+    // At the limit of its plan nobody looks at it, and that can be so for days.
+    let limit = nova_model::AtLimit { until: Some(w.app.now + 3_600_000) };
+    w.all[0].change(thing, |t| (t.waits, t.limit) = (true, Some(limit)));
+    w.rest();
+    assert_eq!(w.app.desk.button(thing), Round::Stop, "it takes the message back, and nothing turns");
+    w.all[0].change(thing, |t| (t.waits, t.limit) = (false, None));
+    w.rest();
+    assert_eq!(w.app.desk.button(thing), Round::Waits);
     w.app.desk.typed(thing, "and this");
     assert_eq!(w.app.desk.button(thing), Round::Send, "more can be said all the time");
     w.app.desk.typed(thing, "");
@@ -9634,6 +9734,35 @@ fn a_helper_stands_in_settled_by_itself_only_once_its_session_is_gone() {
     assert_eq!((all, many), (vec![helper, own], 2), "nobody could bring it back from anywhere else");
 }
 
+/// A room of somebody else has no session of this person's helpers, and one that lets nobody in never says what it has. Nobody
+/// waits for either: a settled helper whose session was deleted stood nowhere until then.
+#[test]
+fn a_helper_waits_for_no_room_and_for_no_computer_that_lets_nobody_in() {
+    let closed = "This room is not open to you. Ask its owner for a new invitation.";
+    for (room, bye) in [(true, None), (true, Some(closed)), (false, Some(nova_model::NO_ENTRY))] {
+        let (mut w, _) = two(room);
+        let helper = w.thread(0, "helper");
+        w.all[0].change(helper, |it| (it.from, it.settled) = (Some(ThingId::new()), true));
+        close_all(&mut w);
+        assert_eq!(w.app.desk.put_by(), [helper]);
+        begins_without_lists(&mut w);
+        hears_only(&mut w, 0);
+        assert_eq!(w.app.desk.put_by(), [], "nothing is known of the other one");
+        match bye {
+            Some(words) => w.app.desk.hear(&road(1), Down::Bye { words: words.into() }),
+            // It said who it is, and its list is still on the way.
+            None => {
+                while !w.app.desk.computers()[1].room {
+                    assert!(w.app.step(&mut w.all, 1, &mut w.rng));
+                    w.act();
+                }
+            }
+        }
+        w.act();
+        assert_eq!((w.app.desk.put_by(), w.app.desk.many_put_by()), (vec![helper], 1), "{room} {bye:?}");
+    }
+}
+
 /// As large as the list of somebody who has many at work: helpers of helpers, at both computers, half of them settled.
 #[test]
 fn of_hundreds_of_helpers_none_stands_in_settled_by_itself() {
@@ -10741,6 +10870,32 @@ fn a_plan_at_its_limit_is_no_error_and_has_a_place_only_with_a_way_out() {
     w.app.desk.look_again();
     w.rest();
     assert_eq!(shows(&mut w), [true, true], "{:?}", left(&w));
+}
+
+/// Its message waits for the plan and goes by itself, so there is nothing to do about it. While another one that stopped there had
+/// its card open, it jumped over the results and all that work, and fell down again when that card was answered.
+#[test]
+fn one_that_waits_for_its_plan_by_itself_keeps_its_place_beside_one_that_stopped_there() {
+    let mut w = World::new(1);
+    // Another one is signed in.
+    w.all[0].agents = agents();
+    w.app.die();
+    let (shop, now) = (w.all[0].spaces()[0], w.all[0].now);
+    let [stopped, waits, works] = ["Stopped", "Goes", "Works"].map(|name| w.all[0].thread(shop, name));
+    let limit = Some(AtLimit { until: Some(now + 2 * 3_600_000) });
+    w.all[0].change(works, |t| t.mark = WORKS);
+    w.all[0].change(waits, |t| (t.mark, t.waits, t.limit) = (WORKS, true, limit));
+    w.all[0].change(stopped, |t| (t.mark, t.limit) = (Mark::Stopped, limit));
+    w.rest();
+    let place = |w: &World, name: &str| left(w).iter().position(|it| it.trim_start().starts_with(name)).unwrap();
+    assert!(place(&w, "Works") < place(&w, "Goes"), "{:?}", left(&w));
+    let id = DecisionId(w.all[0].id());
+    let mut it = Decision::new(id, "trouble", "The plan's limit is reached", "", now);
+    (it.about, it.holds) = (Some((stopped, None)), true);
+    w.all[0].write(vec![Fact::Decision(it)], vec![]);
+    w.rest();
+    assert!(place(&w, "Stopped") < place(&w, "Works"), "a second agent is a way out for it: {:?}", left(&w));
+    assert!(place(&w, "Works") < place(&w, "Goes"), "nothing can be done there: {:?}", left(&w));
 }
 
 /// Nothing else has to happen in the list for that.
@@ -13515,7 +13670,7 @@ fn a_long_talk_lets_go_of_its_beginning_a_minute_after_one_left_it() {
     let end = shows(&w);
     assert!(end.len() < all.len() && all.ends_with(&end), "{} of {} rows", end.len(), all.len());
     assert_eq!(says(&w), said);
-    assert_eq!(w.app.desk.due(), None, "there is no more to let go of");
+    assert_eq!(w.app.desk.due().map(|it| it - w.app.now), Some(240_000), "of what its steps said it lets go later");
 
     // Something comes meanwhile, and only that is asked for when one is there again.
     w.all[0].add(t, i_say("And one more"));
@@ -13531,6 +13686,208 @@ fn a_long_talk_lets_go_of_its_beginning_a_minute_after_one_left_it() {
     let again = shows(&w);
     assert_eq!((&again[..all.len()], again.len()), (&all[..], all.len() + 1));
     assert_eq!(w.app.desk.wrote(t), Some((30, 60, 30)));
+}
+
+/// So many letters of what its steps said are here.
+fn said_in_steps(w: &World, t: ThingId) -> usize {
+    let all = w.all[0].file.items[&t].iter();
+    all.filter_map(|it| w.app.desk.command(t, it.id)).map(|(_, out)| out.len()).sum()
+}
+
+/// Ten turns whose steps say much. One failed, one is still at work behind all.
+fn talk_that_says_much() -> (World, ThingId, ThingId) {
+    let mut w = World::new(1);
+    let (other, t) = (w.thread(0, "Other"), w.thread(0, "Long"));
+    for turn in 0..10 {
+        let out = |n: usize| (0..200).map(|line| format!("part {turn}.{n} line {line}\n")).collect::<String>();
+        let ran = |n, state, result: &str| {
+            let (target, result) = (format!("npm test {turn} {n}"), result.into());
+            Body::Call(Call {
+                tool: Tool::Run,
+                target,
+                state,
+                result,
+                out: out(n),
+                behind: turn == 3 && n == 2,
+                ..Call::default()
+            })
+        };
+        let last = if turn == 3 { CallState::Running } else { CallState::Done };
+        let failed = if turn == 5 { (CallState::Failed, "exit 1") } else { (CallState::Done, "ok") };
+        let all = [
+            i_say(&format!("Change number {turn}")),
+            ran(0, CallState::Done, "ok"),
+            ran(1, failed.0, failed.1),
+            ran(2, last, ""),
+            Body::Words { text: format!("Number {turn} is changed."), done: true },
+            Body::Ended(Ended::default()),
+        ];
+        let run = Some(RunId(w.all[0].id()));
+        for body in all {
+            let item = w.all[0].item(t, run, body);
+            w.all[0].write(vec![], vec![item]);
+        }
+        w.rest();
+    }
+    (w, t, other)
+}
+
+/// Every row that can be opened, and then what came to light in it.
+fn opens_every_row(w: &mut World, t: ThingId) {
+    let mut opened = std::collections::HashSet::new();
+    let next = |w: &World| (0..w.app.desk.rows(t)).filter_map(|at| Some(w.app.desk.row(t, at)?.id)).collect::<Vec<_>>();
+    while let Some(id) = next(w).into_iter().find(|it| !opened.contains(it)) {
+        opened.insert(id);
+        w.app.desk.unfold(t, id);
+        w.rest();
+    }
+}
+
+/// Five minutes after one left it a talk keeps of its steps only what their shut rows say, for the engine has the rest. Who
+/// comes back sees every row as it was before anything came, and a moment later all of it is here again.
+#[test]
+fn a_talk_out_of_sight_for_five_minutes_keeps_what_its_rows_say_and_has_the_rest_again_when_one_is_back() {
+    let (mut w, t, other) = talk_that_says_much();
+    let shows = |w: &World| w.rows(t).iter().map(|it| format!("{it:?}")).collect::<Vec<_>>();
+    let (all, much) = (shows(&w), said_in_steps(&w, t));
+    assert!(much > 80_000, "{much}");
+    for _ in 0..2 {
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        assert_eq!(w.app.desk.due().map(|it| it - w.app.now), Some(300_000), "the window wakes up for it");
+        w.app.now += 299_000;
+        w.rest();
+        assert_eq!(said_in_steps(&w, t), much, "one was there a moment ago");
+        w.app.now += 1_000;
+        w.rest();
+        // The one that goes on is not cut, nor are the last lines of the others.
+        let left = said_in_steps(&w, t);
+        assert!(left < 6_000, "{left} of {much} letters");
+        assert_eq!(shows(&w), all);
+        assert_eq!(w.app.desk.due(), None, "there is no more to let go of");
+
+        w.app.desk.go(View::Thing(t));
+        w.act();
+        assert_eq!(shows(&w), all, "the first picture waits for nobody");
+        w.rest();
+        assert_eq!((said_in_steps(&w, t), shows(&w)), (much, all.clone()), "whole again, and no row is another one");
+    }
+}
+
+/// What somebody has open stands there whole in the first picture.
+#[test]
+fn what_is_open_in_a_talk_stays_whole_while_nobody_looks_at_it() {
+    let (mut w, t, other) = talk_that_says_much();
+    opens_every_row(&mut w, t);
+    let shows = |w: &World| w.rows(t).iter().map(|it| format!("{it:?}")).collect::<Vec<_>>();
+    let (all, much) = (shows(&w), said_in_steps(&w, t));
+    assert!(all.concat().contains("part 9.1 line 100"), "a step is open");
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    assert_eq!((shows(&w), said_in_steps(&w, t)), (all, much));
+}
+
+/// More of a talk can stay than comes with it when it opens. What a step up there said comes when somebody opens that, also in
+/// another window to which its tab was dragged from behind.
+#[test]
+fn what_a_step_far_up_said_comes_again_when_one_opens_it_after_a_rest() {
+    for moves in [false, true] {
+        let (mut w, t, other) = talk_that_says_much();
+        w.all[0].page = 10;
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        let (tab, much) = (w.app.desk.tab().unwrap().id, said_in_steps(&w, t));
+        w.app.desk.new_tab(nova_desk::Strip::Agent);
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        w.app.now += 301_000;
+        w.rest();
+        if moves {
+            let moved = w.app.desk.lift(tab).unwrap();
+            // The other window, which knows nothing yet.
+            w.app.close_and_open(&mut w.all);
+            w.app.desk.land(moved);
+        }
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        let here = said_in_steps(&w, t);
+        assert!(here < much / 2, "{here} of {much}");
+        opens_every_row(&mut w, t);
+        let far = w.all[0].file.items[&t][1].id;
+        let said = w.app.desk.command(t, far).unwrap().1;
+        assert!(said.contains("part 0.0 line 100"), "{said}, in another window: {moves}");
+    }
+}
+
+/// The engine answers what one looks for, and whoever asks there for a step gets all of it.
+#[test]
+fn a_talk_that_rested_is_found_and_gone_to_before_the_rest_of_it_is_back() {
+    let (mut w, t, other) = talk_that_says_much();
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    w.app.desk.find("number 2 is changed");
+    w.rest();
+    let hits: Vec<_> = w.app.desk.hits().map(|it| (it.thing, it.item)).collect();
+    let far = w.all[0].file.items[&t][16].id;
+    assert_eq!(hits, [(t, Some(far))]);
+    w.app.desk.find("");
+    // And a step, whose row is there though nothing came yet.
+    let step = w.all[0].file.items[&t][13].clone();
+    for item in [far, step.id] {
+        w.app.shows.clear();
+        w.app.desk.go_to(t, Some(item));
+        w.rest();
+        assert!(w.app.shows.iter().any(|it| matches!(it, Show::At { thing, .. } if *thing == t)));
+        w.app.desk.go(View::Thing(other));
+        w.act();
+    }
+    let Body::Call(it) = step.body else { panic!("no step") };
+    assert_eq!((it.cut, it.out.lines().count()), (0, 200), "the engine has all of it for whoever asks");
+}
+
+/// Its computer went to sleep before somebody opened a step: what is here stands there, and says what is not.
+#[test]
+fn a_step_whose_rest_cannot_come_says_so_and_has_it_when_its_computer_is_back() {
+    let (mut w, t, other) = talk_that_says_much();
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    w.away(0);
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    let far = w.all[0].file.items[&t][1].id;
+    // Its turn, then the step in it.
+    for part in [Part::Fold, Part::Rest, Part::Item] {
+        w.app.desk.unfold(t, RowId { item: far, part });
+        w.act();
+    }
+    let row = RowId { item: far, part: Part::Item };
+    let is_open = |w: &World| w.rows(t).iter().any(|it| matches!(it, Is::Work(it) if it.open && !it.out.is_empty()));
+    let lacks = |w: &World| w.app.desk.lacks_lines(t, row);
+    assert!(is_open(&w) && w.app.desk.command(t, far).unwrap().1.contains("part 0.0 line 199"));
+    assert_eq!(lacks(&w), Some(("199 more lines come when PC 0 is back".into(), false)));
+    w.app.link_anew(&mut w.all, 0);
+    w.rest();
+    assert!(is_open(&w) && w.app.desk.command(t, far).unwrap().1.contains("part 0.0 line 100"));
+    assert_eq!(lacks(&w), None);
+}
+
+/// Nobody could bring it again.
+#[test]
+fn a_talk_keeps_what_its_steps_said_while_its_computer_is_away() {
+    let (mut w, t, other) = talk_that_says_much();
+    let much = said_in_steps(&w, t);
+    w.away(0);
+    w.app.desk.go(View::Thing(other));
+    w.act();
+    w.app.now += 3_600_000;
+    w.act();
+    assert_eq!(said_in_steps(&w, t), much, "it is away");
 }
 
 /// While something of it goes on or waits for the person, all from there on stays. And from a computer that is away nobody
@@ -13983,6 +14340,11 @@ fn one_that_waits_for_its_plan_is_not_silent_and_does_not_go_on() {
         all.iter().map(|it| it.says(w.app.desk.now() - it.time.unwrap_or(0))).collect::<Vec<_>>().join(" ")
     };
     assert_eq!(goes(&w), "1 agent goes on without you.");
+    // The list says so too, and nothing turns there for days. Its talk has a line for it all the same.
+    let row = w.app.desk.entry(waits).unwrap();
+    assert_eq!((row.sign, row.limit.as_deref(), row.until.is_some()), (Sign::Limit, Some("Limit"), true));
+    assert_eq!(w.app.desk.running(), [works]);
+    assert!(w.app.desk.around(waits).now.is_some());
     w.app.now += 3 * HOUR;
     w.act();
     assert_eq!([waits, works].map(|id| w.app.desk.still(id).is_some()), [false, true]);
@@ -16457,6 +16819,32 @@ fn what_is_removed_goes_from_all_my_computers_and_one_undo_brings_it_back_everyw
     w.app.desk.take_in("claude");
     w.rest();
     assert_eq!(w.claude(), (2, false, vec![false, false]));
+}
+
+/// Each computer said that it did it, and is still being asked how its agent is. What it said before is of before, so a press
+/// on "Add" in that moment did nothing, and one on "Remove" after it neither.
+#[test]
+fn what_was_removed_is_out_also_while_a_computer_is_still_asked_how_it_is() {
+    let mut w = two_with_plans();
+    let done = |w: &mut World| {
+        let told = w.app.desk.take().into_iter().filter_map(|out| match out {
+            Out::Say { road, up: Up::Do(Do { id, act: Act::Program { file, .. } }) } => Some((road, id, file)),
+            _ => None,
+        });
+        let told: Vec<_> = told.collect();
+        for (road, id, _) in &told {
+            w.app.desk.hear(road, Down::Done { id: *id, outcome: Outcome::Ok });
+        }
+        told.into_iter().map(|it| it.2).collect::<Vec<_>>()
+    };
+    let shows = |w: &World| (w.claude().0, w.claude().1);
+    w.app.desk.take();
+    w.app.desk.take_out("claude");
+    assert_eq!(done(&mut w), [Some(String::new()), Some(String::new())]);
+    assert_eq!(shows(&w), (0, true), "both did it");
+    w.app.desk.take_in("claude");
+    assert_eq!(done(&mut w), [None, None], "the press counts");
+    assert_eq!(shows(&w), (2, false), "and it is there again");
 }
 
 #[test]

@@ -1,14 +1,15 @@
 //! Pictures of the project in an answer: two of the same thing with a line to pull between how it was and how it is, or
 //! several in one row, of which a press opens one large. They are read once and kept small.
 
+use nova_desk::Weight;
 use std::path::PathBuf;
 
 use nova_model::ThingId;
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ui};
 
 use super::picks::{named, within};
-use crate::files::{self, Got, Seen, Stage, sized};
-use crate::lately::Lately;
+use crate::files::{self, Got, Seen, Stage, Tiny, sized};
+use crate::lately::{Kept, Lately};
 use crate::nova::Nova;
 use crate::press::{hand, made, made_in, open, taken};
 use crate::start::Icon;
@@ -42,10 +43,21 @@ impl Shot {
 
 #[derive(Clone)]
 enum Is {
-    Asked,
+    /// With the tiny one that stands there until then.
+    Asked(Option<Box<Seen>>),
     There(Box<Seen>),
     /// The file is not there, or no picture.
     Gone,
+}
+
+impl Kept for Is {
+    fn tiny(&self) -> Option<Self> {
+        match self {
+            Self::Asked(tiny) => tiny.clone().map(Self::There),
+            Self::There(it) => it.tiny().map(|it| Self::There(Box::new(it))),
+            Self::Gone => None,
+        }
+    }
 }
 
 /// A file, and for how many dots there is room.
@@ -131,12 +143,13 @@ pub fn stands(doc: &mut Document, row: NodeId, nova: &Nova, thing: ThingId) {
         let wants = files::find(nova, thing, &name).map(|path| (path, dots));
         match wants.as_ref().map(|it| nova.see::<Shots>().0.get(it, nova.clock)) {
             None => fills(doc, shot, &Is::Gone),
-            Some(Some(is)) => fills(doc, shot, is),
-            // One that stands there needs no other copy of itself.
-            Some(None) if doc.painted::<Stage>(shot).is_some() => {}
-            Some(None) => {
+            Some(is) => {
+                is.into_iter().for_each(|is| fills(doc, shot, is));
+                // One that stands there whole needs no other copy of itself.
                 let wants = wants.clone().unwrap_or_default();
-                hand(doc, move |n| asks(n, wants));
+                if !stands_whole(doc, shot) && !nova.see::<Shots>().0.contains_key(&wants) {
+                    hand(doc, move |n| asks(n, wants));
+                }
             }
         }
         doc.set_state(shot, File(wants));
@@ -151,7 +164,11 @@ fn asks(nova: &mut Nova, wants: Wants) {
         return;
     }
     let now = nova.clock;
-    nova.quiet::<Shots>().0.put(wants.clone(), Is::Asked, 0, now);
+    let tiny = match nova.see::<Shots>().0.get(&wants, now) {
+        Some(Is::There(it)) => Some(it.clone()),
+        _ => None,
+    };
+    nova.quiet::<Shots>().0.put(wants.clone(), Is::Asked(tiny), 0, now);
     let (post, data) = (nova.post(), nova.data.clone());
     std::thread::spawn(move || {
         let is = match sized(&wants.0, &data, LARGE) {
@@ -178,6 +195,11 @@ pub fn copies(nova: &Nova) -> Vec<[u32; 2]> {
     nova.see::<Shots>().0.values().filter_map(dots).collect()
 }
 
+pub fn weighs(nova: &Nova) -> Weight {
+    let (many, bytes) = nova.see::<Shots>().0.weighs();
+    Weight { what: "pictures in answers", many, bytes }
+}
+
 /// Before each picture.
 pub fn rest(nova: &mut Nova) {
     let now = nova.clock;
@@ -196,10 +218,21 @@ fn came(nova: &mut Nova, wants: Wants, is: Is) {
     });
 }
 
+fn stands_whole(doc: &Document, shot: NodeId) -> bool {
+    doc.painted::<Stage>(shot).is_some_and(|it| !it.is_tiny)
+}
+
 fn fills(doc: &mut Document, shot: NodeId, is: &Is) {
     doc.toggle_class(shot, "is-gone", matches!(is, Is::Gone));
-    let Is::There(seen) = is else { return };
-    if doc.painted::<Stage>(shot).is_some() {
+    let (Is::There(seen) | Is::Asked(Some(seen))) = is else {
+        // The file went while nobody looked, and says so in its place.
+        if matches!(is, Is::Gone) && !stands_whole(doc, shot) {
+            doc.clear_painted(shot);
+        }
+        return;
+    };
+    let is_tiny = matches!(seen.tiny, Tiny::Is);
+    if stands_whole(doc, shot) || is_tiny && doc.painted::<Stage>(shot).is_some() {
         return;
     }
     let stage = Stage::new(doc, shot, seen, 1.0);

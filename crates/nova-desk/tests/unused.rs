@@ -425,6 +425,43 @@ fn a_long_talk_that_let_go_of_its_beginning_is_there_again_where_one_read() {
     assert_eq!(w.rows(talk)[at[0].1], Is::Words { text: "Line 30", live: false });
 }
 
+/// The way back to where one read can take a while: each older page is asked for by itself. Who scrolls or sends something in
+/// the meantime is not thrown up there when it comes.
+#[test]
+fn who_does_something_on_the_way_back_to_where_they_read_stays_where_they_are() {
+    for does in ["nothing", "scrolls", "sends"] {
+        let mut w = World::new(1);
+        let [other, talk] = ["Other", "Long"].map(|name| w.thread(0, name));
+        for turn in 0..120 {
+            let says = Body::Words { text: format!("Line {turn}"), done: true };
+            for body in [says, Body::Ended(Ended::default())] {
+                w.all[0].add(talk, body);
+            }
+        }
+        w.rest();
+        w.app.desk.go(View::Thing(talk));
+        w.rest();
+        reads(&mut w, talk, 30);
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        later(&mut w, MINUTE + 30 * SECOND);
+        w.app.shows.clear();
+        w.app.desk.go(View::Thing(talk));
+        w.act();
+        assert!(back(&w).is_empty() && !w.rows(talk).contains(&Is::Words { text: "Line 30", live: false }));
+        match does {
+            "scrolls" => w.app.desk.reads_above(talk, true),
+            "sends" => {
+                w.app.desk.typed(talk, "And the plums?");
+                w.app.desk.send(talk, None);
+            }
+            _ => {}
+        }
+        w.rest();
+        assert_eq!(back(&w).len(), usize::from(does == "nothing"), "{does}: {:?}", back(&w));
+    }
+}
+
 /// Of two that stand side by side each is where one read it, also the one that the keys are not at.
 #[test]
 fn two_side_by_side_are_both_where_one_read_them() {

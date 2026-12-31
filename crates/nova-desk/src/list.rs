@@ -272,6 +272,8 @@ impl Desk {
             // Nobody knows whether it still does.
             Mark::Working { .. } if away => Sign::None,
             Mark::Working { .. } if self.list.helpers.contains_key(&thing.id) => Sign::Works(Shape::Helpers),
+            // Nobody works there, and that can be so for days.
+            Mark::Working { .. } if thing.waits_for_plan() => Sign::Limit,
             Mark::Working { work, .. } => Sign::Works(match work {
                 Work::Think => Shape::Think,
                 Work::Read => Shape::Read,
@@ -536,9 +538,9 @@ impl Desk {
         own || self.is_nova(parent)
     }
 
-    /// Each computer that one can reach has said once what it has.
+    /// Each computer on which that session could be has said once what it has.
     fn each_said(&self) -> bool {
-        self.hosts.iter().all(|it| it.said_all() || it.road.is_none())
+        self.hosts.iter().all(|it| it.said_all() || !it.may_say())
     }
 
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {

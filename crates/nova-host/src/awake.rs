@@ -38,6 +38,8 @@ pub(crate) struct Works {
     changed: Arc<Notify>,
     /// Now somebody does, and before nobody did.
     pub began: Arc<Notify>,
+    /// The other way round, or something else is over that took room: see `holds`.
+    pub over: Arc<Notify>,
 }
 
 impl Works {
@@ -62,9 +64,7 @@ impl Works {
         }
         if self.all.is_empty() != none {
             self.changed.notify_one();
-            if none {
-                self.began.notify_one();
-            }
+            if none { self.began.notify_one() } else { self.over.notify_one() }
         }
     }
 }
