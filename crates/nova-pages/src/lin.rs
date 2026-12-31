@@ -39,8 +39,6 @@ macro_rules! never {
 
 never! {
     warm();
-    stays_ready(on: bool);
-    went_idle() -> bool;
     open(profile: Profile, address: &str) -> PageId;
     was(id: PageId) -> Option<Was>;
     open_again(profile: Profile, address: &str, was: Was) -> PageId;
