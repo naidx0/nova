@@ -139,7 +139,7 @@ fn runs(
     });
 }
 
-fn connected(s: &mut Screen) {
+pub fn connected(s: &mut Screen) {
     if s.all("#join").is_empty() {
         s.press("#settings");
         s.press("#list-connected");
@@ -537,6 +537,27 @@ fn words_that_are_no_link_are_sent_to_nobody() {
     s.key(Key::Escape, Modifiers::default());
     s.run(64.0);
     assert!(s.all("#join-link").is_empty() && s.all(".device-trouble").is_empty());
+}
+
+/// What is wrong stands there in words: other digits help with the one, and only a new link with the other.
+#[test]
+fn whoever_joins_reads_whether_it_was_the_digits_or_the_link() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    let first = if digits.starts_with('9') { "0" } else { "9" };
+    joins_with(&mut b, &link, &[first, &digits[1..]].concat());
+    b.until("why it was no", |s| !s.all(".device-trouble").is_empty());
+    assert_eq!(b.says(".device-trouble"), "These are not the right digits");
+    b.shots("devices-wrong-digits", &[(420.0, 800.0), (1440.0, 800.0)], 400.0);
+    // The one who showed them takes them back.
+    a.press("#device-cancel");
+    a.until("no digits", |s| s.all("#device-digits").is_empty());
+    a.run(400.0);
+    b.types(&digits);
+    b.until("why it was no this time", |s| s.says(".device-trouble").contains("link"));
+    assert_eq!(b.says(".device-trouble"), "This link works no more. Ask for a new one");
+    b.shots("devices-spent-link", &[(420.0, 800.0), (1440.0, 800.0)], 400.0);
 }
 
 #[test]

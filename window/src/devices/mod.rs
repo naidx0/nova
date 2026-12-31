@@ -24,6 +24,8 @@ use crate::rooms;
 use crate::start::Icon;
 
 #[cfg(test)]
+mod round;
+#[cfg(test)]
 pub mod tests;
 
 #[cfg(test)]

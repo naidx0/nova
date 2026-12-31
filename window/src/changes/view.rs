@@ -64,6 +64,7 @@ fn message_id(thing: ThingId) -> String {
 #[derive(Default)]
 struct Places {
     top: NodeId,
+    came: NodeId,
     scroll: NodeId,
     list: NodeId,
     undo: NodeId,
@@ -106,6 +107,7 @@ impl Page {
         let at = ui!(retain doc, host =>
             <div class="changes">
                 <div ref={&mut to.top} class="ch-top-place"></div>
+                <div ref={&mut to.came} class="ch-top-place"></div>
                 <div class="ch-read">
                     <div ref={&mut to.scroll} id={page_id(thing)} class="ch-page scrolls" role="document" aria-label="What changed" tabindex="0"
                         on:focus={|doc: &mut Document, ev: &mut Event| {
@@ -154,7 +156,7 @@ impl Page {
         };
         let (id, row) = match *pane.rows.all.get(row)? {
             Row::Line(f, p, _) | Row::Pair(f, p, ..) => {
-                let (_, part) = pane.part(f, p).filter(|(_, it)| it.kept != Kept::Committed)?;
+                let (_, part) = pane.part(f, p).filter(|(_, it)| it.kept != Kept::Committed && pane.is_here(&it.id))?;
                 let place = pane.rows.place(f, p)?;
                 // Its first line may have gone by, or stand under the name that stays.
                 let r = doc.rect(self.to.scroll).raw();
@@ -164,7 +166,8 @@ impl Page {
             }
             Row::About(f) => {
                 let file = &pane.files()[f as usize];
-                let could = file.parts.is_empty() && file.holds != Holds::Large && !file.committed;
+                let could =
+                    file.parts.is_empty() && file.holds != Holds::Large && !file.committed && file.away.is_none();
                 (could.then(|| file.id.clone())?, row)
             }
             _ => return None,
@@ -220,6 +223,10 @@ impl Area for Page {
         }
         let fresh = Pane::default();
         let pane = nova.see::<Changes>().panes.get(&thing).unwrap_or(&fresh);
+        let came = pane.look.as_ref().map_or(0, |it| it.came as usize);
+        ui!(retain doc, self.to.came =>
+            <div>if came > 0 { <p class="ch-came">{format!("{} came with another branch", words::many(came, "file", "files"))}</p> }</div>
+        );
         says(doc, self.to.says, nova, self.thing, pane);
         foot(doc, self.to.foot, pane, thing, may(nova, thing));
         if self.turn != Some(pane.turn) {
@@ -705,6 +712,7 @@ impl<'a> Stamps<'a> {
                     picked(it),
                     decided(it),
                     it.committed,
+                    &it.away,
                     is_done(pane, it),
                     it.added,
                     it.removed,
@@ -931,10 +939,13 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
         Became::Moved => it.was.as_ref().map(|was| format!("Was {was}")),
         Became::OtherKind => Some("Other kind".into()),
     };
-    let state = became.or_else(|| is_done(pane, it).then(|| "Committed".into()));
+    let done = is_done(pane, it) && it.away.is_none();
+    let state = became.or_else(|| done.then(|| "Committed".into()));
+    let away = it.away.as_ref().map(|it| if it.is_empty() { "Not here".into() } else { format!("In {it}") });
     // One part has an Undo of its own, and that says the same.
     let can = may
         && it.holds != Holds::Large
+        && it.away.is_none()
         && it.parts.len() > 1
         && !it.parts.iter().any(|p| p.kept == Kept::Committed)
         && !pane.goes(&it.id);
@@ -960,6 +971,7 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
                 <span class="ch-name fades">{name}</span>
                 if !folder.is_empty() { <span class="ch-folder fades">{folder}</span> }
                 if let Some(state) = &state { <span class="ch-folder fades">{state}</span> }
+                if let Some(away) = &away { <span class="ch-folder ch-elsewhere fades">{away}</span> }
             </button>
             if can {
                 <button class="act ch-undo ch-undo-file" aria-label={format!("Undo {name}")} on:click={press(move |n| { drop_it(n, thing, &id); n.focus_box(); })}>"Undo"</button>

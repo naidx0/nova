@@ -1,7 +1,7 @@
 //! Only the host that issued an invitation can grant access. One writer commits the whole list.
 use crate::{
     Identity, KeyStore, Peer,
-    exchange::{Binding, Handle, Reply, Verifier, refused},
+    exchange::{Binding, Handle, Reply, Unpaired, Verifier, refused},
     keys::Record,
     removal,
 };
@@ -387,14 +387,14 @@ impl Access {
             return Ok(false);
         }
         if !book.offer.as_ref().is_some_and(|o| o.valid(id) && o.left > 0) {
-            return Err(refused(()));
+            return Err(Unpaired::Spent.into());
         }
         Ok(true)
     }
 
     pub fn challenge(&self, id: Handle, request: &[u8], context: &Binding) -> io::Result<(Reply, Vec<u8>)> {
         let mut book = locked(&self.book)?;
-        let offer = book.offer.as_mut().filter(|o| o.valid(id) && o.left > 0).ok_or_else(|| refused(()))?;
+        let offer = book.offer.as_mut().filter(|o| o.valid(id) && o.left > 0).ok_or(Unpaired::Spent)?;
         offer.left -= 1;
         offer.verifier.respond(request, context)
     }
@@ -487,8 +487,11 @@ impl Access {
             }
             Change::Remove(_) => {} // Already forgotten, even if the write fails.
             Change::Allow(id, token) => {
-                if id == next.key.public() || !book.offer.as_ref().is_some_and(|o| o.valid(token)) {
+                if id == next.key.public() {
                     return Err(refused(()));
+                }
+                if !book.offer.as_ref().is_some_and(|o| o.valid(token)) {
+                    return Err(Unpaired::Spent.into());
                 }
                 let thread = book.offer.take().ok_or_else(|| refused(()))?.thread;
                 if next.incoming(id) {

@@ -1426,6 +1426,221 @@ fn letters_that_one_conversation_has_at_its_source_are_one_here() {
     assert_eq!(now.talks.len(), 2, "the other one is in it");
 }
 
+#[test]
+fn the_first_six_places_in_all_source_search_are_for_incoming_messages() {
+    let (_folder, mut b) = brain();
+    b.put("mail", &[came("first", "A", "ada@example.com", HOUR, "river water")], None, NOW).unwrap();
+    let replies: Vec<_> = (1..=2000).map(|n| reply_in(n, "lake", 0, "river stone")).collect();
+    b.put("agents", &replies, None, NOW).unwrap();
+    assert_eq!(b.incoming("river").unwrap().rows, 0);
+    b.lets_agents("mail", true).unwrap();
+    let first = b.incoming("river").unwrap();
+    assert_eq!(first.rows, 1);
+    assert!(first.text.contains("river water"));
+    let mail = || b.came("river", ["", "mail"], 0, Some("lake")).unwrap().ids;
+    assert_eq!(mail(), first.ids);
+    assert_eq!(b.came("river", ["ada", ""], 0, Some("lake")).unwrap().ids, first.ids);
+    b.lets_agents("mail", false).unwrap();
+    assert_eq!(b.came("river", ["", "mail"], 0, Some("lake")).unwrap().rows, 0);
+    assert_eq!(b.incoming("river").unwrap().rows, 0);
+}
+
+fn reply_in(n: usize, project: &str, ago: i64, text: &str) -> Came {
+    Came {
+        space: Some(project.into()),
+        thing: Some(project.into()),
+        ..came(&n.to_string(), project, "session local", ago, text)
+    }
+}
+
+#[test]
+fn the_limit_on_matches_counts_only_this_project() {
+    let (_folder, mut b) = brain();
+    b.put("agents", &[reply_in(0, "here", HOUR, "river water")], None, NOW).unwrap();
+    let newer: Vec<_> = (1..=2000).map(|n| reply_in(n, "away", 0, "river stone")).collect();
+    b.put("agents", &newer, None, NOW).unwrap();
+    let count = |words| b.ask("SELECT count(*) FROM found", words, Some("here")).unwrap().ids;
+    assert_eq!(count("river"), [1]);
+    assert_eq!(count("stone"), [0]);
+    assert_eq!(count("water"), [1]);
+    assert_eq!(b.ask("SELECT count(*) FROM found", "river", None).unwrap().ids, [2000]);
+}
+
+#[test]
+fn filling_an_old_gap_does_not_hide_the_newest_result_or_a_different_feed() {
+    let (_folder, mut b) = brain();
+    b.put("agents", &[reply_in(0, "here", HOUR, "river water")], None, NOW).unwrap();
+    b.put("mail", &[came("m", "letter", "ada@example.com", HOUR, "river water")], None, NOW).unwrap();
+    let old: Vec<_> = (1..=2000).map(|n| reply_in(n, "away", 2 * HOUR, "river stone")).collect();
+    b.put("agents", &old, None, NOW).unwrap();
+    let found = || {
+        b.ask("SELECT count(*) FROM found f JOIN entries e ON f.entry=e.id WHERE e.text='river water'", "river", None)
+            .unwrap()
+            .ids
+    };
+    assert_eq!(found(), [1]);
+    for (words, feed) in [("mail river", None), ("river", Some("mail".to_owned()))] {
+        let look = Look { words: words.into(), feed, count: 2, ..Look::default() };
+        let stream = b.stream(&look, NOW).unwrap();
+        assert_eq!(stream.talks.len(), 1);
+        assert_eq!(stream.talks[0].feed, "mail");
+    }
+    b.lets_agents("mail", true).unwrap();
+    assert_eq!(
+        b.ask("SELECT count(*) FROM found f JOIN entries e ON f.entry=e.id WHERE e.text='river water'", "river", None)
+            .unwrap()
+            .ids,
+        [2]
+    );
+}
+
+#[test]
+fn two_thousand_matching_messages_in_one_talk_still_leave_room_for_another() {
+    let (_folder, mut b) = brain();
+    let repeated = (0..2000).map(|i| came(&i.to_string(), "B", "bo@example.com", 2 * HOUR, "river stone"));
+    b.put("mail", &repeated.collect::<Vec<_>>(), None, NOW).unwrap();
+    let other = [
+        came("old", "A", "ada@example.com", 3 * HOUR, "river water"),
+        came("later", "A", "ada@example.com", HOUR, "evening"),
+    ];
+    b.put("mail", &other, None, NOW).unwrap();
+    let read = |count| b.stream(&Look { words: "river".into(), count, ..Look::default() }, NOW).unwrap();
+    let first = read(1);
+    assert!(first.more);
+    assert_eq!(first.talks.len(), 1);
+    assert_eq!(first.talks[0].title, "About A");
+    let both = read(2);
+    assert!(!both.more);
+    assert_eq!(both.talks.iter().map(|t| &*t.title).collect::<Vec<_>>(), ["About A", "About B"]);
+
+    let quiet: Vec<_> =
+        (0..256).map(|n| came(&format!("new{n}"), &format!("quiet{n}"), "ada@example.com", 0, "summer")).collect();
+    b.put("mail", &quiet, None, NOW).unwrap();
+    for count in [1, 2, 256] {
+        let matches = b.stream(&Look { words: "river".into(), count, ..Look::default() }, NOW).unwrap();
+        assert_eq!(matches.more, count == 1);
+        assert_eq!(matches.talks, both.talks[..(count as usize).min(2)]);
+    }
+}
+
+/// A session that went on for days says the same word more often than all others together.
+#[test]
+fn one_long_talk_does_not_fill_the_list() {
+    let (_folder, mut b) = brain();
+    let others = (0..300).map(|n| came(&format!("o{n}"), &format!("o{n}"), "ada@example.com", (9 + n) * HOUR, "river"));
+    b.put("mail", &others.collect::<Vec<_>>(), None, NOW).unwrap();
+    let mut sent = mine("sent", "o7", 8 * HOUR, "river");
+    sent.name = "You".into();
+    b.put("mail", &[sent], None, NOW).unwrap();
+    let long: Vec<_> =
+        (0..2500).map(|n| came(&format!("l{n}"), "long", "bo@example.com", HOUR, "river stone")).collect();
+    b.put("mail", &long, None, NOW).unwrap();
+    let look = |count| Look { words: "river".into(), count, ..Look::default() };
+    let titles = |it: &Look| b.stream(it, NOW).unwrap().talks.into_iter().map(|it| it.title).collect::<Vec<_>>();
+    assert_eq!(titles(&look(4)), ["About long", "About o7", "About o0", "About o1"]);
+    assert_eq!(titles(&look(500)).len(), 301);
+    // Whose message it was that has the words, and only what the person sent.
+    let all = b.stream(&look(3), NOW).unwrap().talks;
+    let whose: Vec<_> = all.iter().map(|it| it.hit_mine).collect();
+    assert_eq!(whose, [Some(false), Some(true), Some(false)]);
+    assert_eq!(titles(&Look { way: Some(MailWay::Sent), ..look(9) }), ["About o7"]);
+    assert_eq!(titles(&Look { way: Some(MailWay::Received), ..look(2) }), ["About long", "About o7"]);
+}
+
+/// A word that most messages have, in talks whose messages came by turns: the list, whose message it was and every number are
+/// those that one gets who reads all of it.
+#[test]
+fn a_common_word_is_found_and_counted_as_if_each_message_was_read() {
+    let (_folder, mut b) = brain();
+    let names = ["ada", "bo", "cy", "di", "eve", "fay", "gus"];
+    // The talk, who, whether the person wrote it, how many minutes ago, and whether it has the word.
+    let all: Vec<(usize, usize, bool, i64, bool)> = (0..6_000)
+        .map(|n| {
+            let dice = (n * 7_919 + n * n % 1_013) % 10_007;
+            let talk = if n % 3 == 0 { 7 } else { dice % 400 };
+            (talk, talk % 7, dice % 5 == 0, (6_000 - n) as i64, talk % 9 != 4 && dice % 3 > 0)
+        })
+        .collect();
+    for (from, some) in all.chunks(500).enumerate() {
+        let one = |(n, (talk, who, own, at, has)): (usize, &(usize, usize, bool, i64, bool))| {
+            let (ext, to, says) =
+                (format!("m{}", from * 500 + n), format!("t{talk}"), if *has { "river" } else { "sand" });
+            match own {
+                true => Came { name: "You".into(), ..mine(&ext, &to, at * 60_000, says) },
+                false => came(&ext, &to, &format!("{}@example.com", names[*who]), at * 60_000, says),
+            }
+        };
+        b.put("mail", &some.iter().enumerate().map(one).collect::<Vec<_>>(), None, NOW).unwrap();
+    }
+    let since = [1_000, 3_000, 5_000].map(|it| NOW - it * 60_000);
+    for way in [None, Some(MailWay::Received), Some(MailWay::Sent)] {
+        let fits = |own: bool| way.is_none_or(|it| (it == MailWay::Sent) == own);
+        let mut found: Vec<(i64, String, bool)> = vec![];
+        for talk in 0..400 {
+            let of = || all.iter().filter(move |it| it.0 == talk);
+            let Some(hit) = of().filter(|it| it.4 && fits(it.2)).min_by_key(|it| it.3) else { continue };
+            found.push((of().map(|it| it.3).min().unwrap(), format!("About t{talk}"), hit.2));
+        }
+        found.sort();
+        let look = Look { words: "river".into(), count: 100, days: since.to_vec(), way, ..Look::default() };
+        let got = b.stream(&look, NOW).unwrap();
+        let shown: Vec<_> = got.talks.iter().map(|it| (it.title.clone(), it.hit_mine.unwrap())).collect();
+        let is: Vec<_> = found.iter().take(100).map(|it| (it.1.clone(), it.2)).collect();
+        assert_eq!(shown, is, "{way:?}");
+        assert_eq!(got.more, found.len() > 100);
+        let sifts = got.sifts.unwrap();
+        let days = [1_000, 3_000, 5_000].map(|most| found.iter().filter(|it| it.0 <= most).count() as u32);
+        assert_eq!((sifts.all, &*sifts.days), (found.len() as u32, &days[..]), "{way:?}");
+        assert_eq!(sifts.who.iter().map(|it| it.1).sum::<u32>(), found.len() as u32, "{way:?}");
+    }
+}
+
+/// What comes, goes to another talk or is gone after the first such question is found where it is then.
+#[test]
+fn a_common_word_is_found_where_its_messages_are_now() {
+    let (_folder, mut b) = brain();
+    let one =
+        |n: i64, talk: &str, text: &str| came(&format!("m{n}"), talk, "ada@example.com", (5_000 - n) * 60_000, text);
+    b.put("mail", &(0..2_500).map(|n| one(n, "t1", "river")).collect::<Vec<_>>(), None, NOW).unwrap();
+    b.put("mail", &[one(2_500, "t2", "sand")], None, NOW).unwrap();
+    let look = Look { words: "river".into(), count: 9, days: vec![NOW - 5_000 * 60_000], ..Look::default() };
+    let shows = |b: &Brain| {
+        let got = b.stream(&look, NOW).unwrap();
+        let all = got.sifts.unwrap().all;
+        (got.talks.into_iter().map(|it| it.title).collect::<Vec<_>>(), all)
+    };
+    assert_eq!(shows(&b), (vec!["About t1".to_owned()], 1));
+    b.put("mail", &[one(2_501, "t3", "river")], None, NOW).unwrap();
+    assert_eq!(shows(&b), (vec!["About t3".to_owned(), "About t1".to_owned()], 2));
+    // The mailbox says that it belongs to the second one.
+    let second = b.stream(&Look { words: "sand".into(), count: 9, ..Look::default() }, NOW).unwrap().talks[0].id;
+    b.joins(second, &[one(2_501, "t3", "river")], NOW).unwrap();
+    assert_eq!(shows(&b).1, 2);
+    assert_eq!(b.stream(&look, NOW).unwrap().talks[0].id, second);
+}
+
+#[test]
+fn a_filtered_search_counts_all_talks_and_keeps_the_open_one() {
+    let (_folder, mut b) = brain();
+    b.put("mail", &[came("m", "A", "ada@example.com", HOUR, "river water")], None, NOW).unwrap();
+    let replies: Vec<_> = (0..2000).map(|n| reply_in(n, &format!("t{}", n % 256), 0, "river stone")).collect();
+    b.put("agents", &replies, None, NOW).unwrap();
+    let mut look = Look { words: "river".into(), count: 1, days: vec![NOW - 2 * HOUR], ..Look::default() };
+    let first = b.stream(&look, NOW).unwrap();
+    assert_eq!(first.sifts.unwrap().all, 257);
+    let keep = first.talks[0].id;
+    look.sift.feeds = vec!["mail".into()];
+    let filtered = b.stream(&look, NOW).unwrap();
+    assert_eq!(filtered.talks[0].feed, "mail");
+    assert!(!filtered.more);
+    assert_eq!(filtered.sifts.unwrap().all, 1);
+    look.keep = Some(keep);
+    let reading = b.stream(&look, NOW).unwrap();
+    assert_eq!(reading.talks[0].id, keep);
+    assert!(reading.more);
+    assert_eq!(reading.sifts.unwrap().all, 1);
+}
+
 /// `cargo test --release -p nova-brain -- --ignored --nocapture a_filter_among_ten_thousand_letters`.
 #[test]
 #[ignore = "a measurement"]

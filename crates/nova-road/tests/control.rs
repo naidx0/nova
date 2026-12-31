@@ -485,3 +485,42 @@ async fn six_digits_are_looked_at_before_anybody_is_called() {
         "these are good, so the engine is asked"
     );
 }
+
+#[tokio::test]
+async fn whoever_joins_hears_whether_it_was_the_digits_or_the_link() {
+    use nova_road::Unpaired;
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let book = MemoryLookup::new();
+    let (left, right) = tokio::join!(device(&book), device(&book));
+    let (host, run_a) = start(a.path(), &left).await;
+    let (window, run_b) = start(b.path(), &right).await;
+    let why = async |link: &str, digits: &str| {
+        let error = window.pair(link, digits).await.unwrap_err();
+        Unpaired::of(&error).unwrap_or_else(|| panic!("{error:?}"))
+    };
+    let offer = host.invite().await.unwrap();
+    let mut wrong = offer.digits().to_owned().into_bytes();
+    wrong[0] = b'0' + (wrong[0] - b'0' + 1) % 10;
+    let wrong = String::from_utf8(wrong).unwrap();
+    for _ in 0..3 {
+        assert_eq!(why(offer.link(), &wrong).await, Unpaired::Digits);
+    }
+    assert_eq!(why(offer.link(), offer.digits()).await, Unpaired::Spent, "three wrong ones were enough");
+    let offer = host.invite().await.unwrap();
+    host.cancel().await.unwrap();
+    assert_eq!(why(offer.link(), offer.digits()).await, Unpaired::Spent, "it was taken back");
+    // What was wrong before is not said of the next one, and one that works is used up.
+    let offer = host.invite().await.unwrap();
+    assert_eq!(window.pair(offer.link(), offer.digits()).await.unwrap(), left.id());
+    host.remove(right.id()).await.unwrap();
+    assert_eq!(why(offer.link(), offer.digits()).await, Unpaired::Spent);
+    // Whoever is a guest there gets no more with other digits. It answered, so nobody says that it does not.
+    let one = host.invite_thread(nova_model::ThingId::new()).await.unwrap();
+    window.pair(one.link(), one.digits()).await.unwrap();
+    let all = host.invite().await.unwrap();
+    let error = window.pair(all.link(), all.digits()).await.unwrap_err();
+    assert_eq!((Unpaired::of(&error), &*error.to_string()), (None, "Nova could not pair these devices."));
+    drop(run_a);
+    drop(run_b);
+    tokio::join!(left.close(), right.close());
+}

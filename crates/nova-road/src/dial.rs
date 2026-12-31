@@ -1,6 +1,6 @@
 //! Both kinds of window use the same offer, connection and retry rules.
 use crate::{
-    exchange::{Handle, refused},
+    exchange::{Handle, Unpaired, refused},
     wire::{self, ALPN, gone},
 };
 use iroh::{
@@ -503,10 +503,14 @@ pub(crate) async fn enter<F: Future<Output = io::Result<()>>>(
                 Err(error) => {
                     let retry = match peer.close_reason() {
                         Some(ConnectionError::TimedOut | ConnectionError::Reset) => true,
-                        // The door closes a spent offer before sending a challenge. Once the proof
-                        // may have gone out, keep the original error and the pending grant.
                         Some(ConnectionError::ApplicationClosed(close))
-                            if !prepared && close.error_code.into_inner() == 1 =>
+                            if offer.is_some() && close.reason == wire::SPENT =>
+                        {
+                            return Err(Unpaired::Spent.into());
+                        }
+                        // It says no, and not why. What is pending stays: the proof may have gone out.
+                        Some(ConnectionError::ApplicationClosed(close))
+                            if offer.is_some() && close.error_code.into_inner() == 1 =>
                         {
                             return Err(refused(()));
                         }

@@ -3813,6 +3813,25 @@ fn a_download_says_where_it_is() {
     assert_eq!(front(&s), Some(thing));
 }
 
+#[test]
+fn a_download_on_a_disk_that_is_away_keeps_the_way_there() {
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Start");
+    let disk = tempfile::tempdir().unwrap();
+    let (folder, away) = (disk.path().join("stick"), disk.path().join("away"));
+    let (file, shows) = (folder.join("report.pdf"), ".page-load [data-does=show]");
+    std::fs::create_dir(&away).unwrap();
+    std::fs::write(away.join("report.pdf"), "words").unwrap();
+    loads(&mut s, &file, Download::Done);
+    s.press(shows);
+    assert_eq!(s.window.nova.note(), Some("The folder stick cannot be found now."));
+    assert!(s.window.nova.went.is_empty() && s.all(shows).len() == 1);
+    std::fs::rename(&away, &folder).unwrap();
+    s.press(shows);
+    assert_eq!(s.window.nova.went, [format!("show {}", file.display())]);
+}
+
 /// A large one takes a while: how far it is, and the way to end it.
 #[test]
 fn a_large_download_says_how_far_it_is_and_can_be_stopped() {

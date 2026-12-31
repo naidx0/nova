@@ -7,6 +7,7 @@
 
 mod act;
 mod both;
+mod came;
 mod clear;
 mod copy;
 mod edit;
@@ -17,6 +18,7 @@ mod index;
 mod lines;
 mod noted;
 mod out;
+mod pairs;
 mod patch;
 pub mod pull;
 mod repo;
@@ -28,6 +30,7 @@ pub use git::{Gh, Heard, NO_GH, Own, Program, Result, Said, find};
 pub use patch::is_picture;
 pub use repo::LARGE;
 
+use came::Last;
 use git::no;
 use noted::{Jobs, Note, Pen};
 use nova_model::{ItemId, Ms, NO_GIT, NoCode, RunId, ThingId, Wrote, changes::Pull, files};
@@ -213,6 +216,8 @@ struct Inner {
     going: HashSet<RunId>,
     /// Git knows who commits. Asked until it does.
     named: std::sync::atomic::AtomicBool,
+    /// Of a turn that went to another branch: which of it is its own.
+    own: Last,
 }
 
 /// What was put aside because it could not be read.
@@ -340,6 +345,7 @@ impl Book {
                 pen: Pen::default(),
                 going: HashSet::new(),
                 named: Default::default(),
+                own: Last::default(),
             }),
             looks,
             pull: Mutex::default(),
@@ -388,7 +394,8 @@ impl Book {
     pub fn step(&self, run: RunId, item: Option<ItemId>, path: Option<&Path>, why: &str) -> Result<()> {
         let mut it = self.inner();
         let Some(job) = it.state.jobs.iter().rposition(|j| j.run == run) else { return Ok(()) };
-        let before = it.state.jobs[job].before.tree.clone();
+        let began = it.state.jobs[job].before.clone();
+        let before = began.tree.clone();
         let paths = match path.map(|p| it.below(p)) {
             Some(Some(path)) => vec![path],
             // Outside of this repository.
@@ -399,7 +406,9 @@ impl Book {
                     let last = it.state.jobs.iter().flat_map(|j| &j.steps).rfind(|s| s.path == path);
                     last.is_some_and(|s| s.is.as_deref() == Some(id))
                 };
-                let changed = see::names(&it.repo, &before, &now.tree)?;
+                let own = came::work(&it.repo, &began, &now, &mut Last::default())?
+                    .map_or_else(|| [before.clone(), now.tree], |own| [own.before.tree, own.now.tree]);
+                let changed = see::names(&it.repo, &own[0], &own[1])?;
                 changed.into_iter().filter(|(path, id)| !known(path, id)).map(|(path, _)| path).collect()
             }
         };
@@ -431,10 +440,13 @@ impl Book {
         // Whoever hears that the turn is over may take the folder away.
         it.repo.hushes();
         let there = |it: &Inner| it.state.jobs.iter().rposition(|j| j.run == run);
-        if there(&it).is_none() {
-            return Ok(vec![]);
+        let Some(before) = there(&it).map(|job| it.state.jobs[job].before.clone()) else { return Ok(vec![]) };
+        let mut after = it.repo.moment()?;
+        // All lies as it did, and git's log says that the folder was elsewhere meanwhile.
+        if before.tree == after.tree && (before.log.is_none() || before.log != after.log) {
+            let own = came::work(&it.repo, &before, &after, &mut Last::default())?;
+            after.made = own.is_some_and(|own| own.before.tree != own.now.tree);
         }
-        let after = it.repo.moment()?;
         it.note(vec![State::ends(run, after)], true)?;
         // One that changed nothing is not remembered.
         let wrote = there(&it).map_or(Ok(vec![]), |job| it.wrote(&it.state.jobs[job]));
@@ -478,7 +490,9 @@ impl Inner {
         if self.repo.changed_since(&job.before.tree).is_some_and(|mut all| all.all(told)) {
             return Ok(vec![]);
         }
-        let mut all = see::counts(&self.repo, &job.before.tree, &after.tree)?;
+        let own = came::work(&self.repo, &job.before, after, &mut Last::default())?;
+        let (before, after) = own.as_ref().map_or((&job.before, after), |own| (&own.before, &own.now));
+        let mut all = see::counts(&self.repo, &before.tree, &after.tree)?;
         all.retain(|file| !told(&file.path));
         all.sort_by_key(|file| see::rank(&file.path));
         all.truncate(WROTE);

@@ -2,7 +2,7 @@ use crate::{
     Identity, Invitation, Invited, Peer,
     access::{ACTIVE, Access, Change, Live},
     dial::{self, parse},
-    exchange::{Handle, Verifier, binding, refused},
+    exchange::{Handle, Unpaired, Verifier, binding, refused},
     wire::{self, ALPN, CONTINUE, OPEN, PAIR, READY, RESUME, SINGLE, gone},
 };
 use iroh::{
@@ -395,11 +395,15 @@ impl Device {
                                 Ok(())=back.changed(),if beside=>return None,
                             };
                             // To drop the line without a no lets the other side try again.
-                            let Ok(stream)=device.accept(peer.clone()).await? else {
-                                if peer.close_reason().is_none() {
-                                    peer.close(1u32.into(),b"");
+                            let stream=match device.accept(peer.clone()).await? {
+                                Ok(stream)=>stream,
+                                Err(error)=>{
+                                    if peer.close_reason().is_none() {
+                                        let spent=Unpaired::of(&error)==Some(Unpaired::Spent);
+                                        peer.close(1u32.into(),if spent {wire::SPENT} else {b""});
+                                    }
+                                    return None;
                                 }
-                                return None;
                             };
                             queue.send(stream).await.ok()?;
                             (peer.alpn()==ALPN).then_some(peer)

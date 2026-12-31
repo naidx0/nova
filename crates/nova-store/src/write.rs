@@ -90,7 +90,7 @@ impl Write<'_> {
             }
         }
         thing.rev = self.news.rev;
-        let (id, name) = (thing.id, thing.name.clone());
+        let (id, name, workspace) = (thing.id, thing.name.clone(), thing.workspace);
         let other = before.as_ref().is_some_and(|b| usual(b) != usual(&thing));
         self.put(id.0, Row::Thing(thing))?;
         // Who else is in it can call the one that answers now, and hears of it with the room.
@@ -99,6 +99,9 @@ impl Write<'_> {
             && !room.alone()
         {
             self.put_room(room)?;
+        }
+        if before.as_ref().is_some_and(|b| b.workspace != workspace) {
+            self.news.moved.push((id, workspace));
         }
         if before.is_none_or(|b| b.name != name) {
             let key = key(&self.db, id.0)?.unwrap_or_default() * PLACES;

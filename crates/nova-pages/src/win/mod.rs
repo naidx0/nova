@@ -47,6 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
 
 use crate::line::Jobs;
+use crate::parts::Parts;
 use crate::signs::Sites;
 use crate::{
     Button, Chord, Does, Download, End, Free, Hear, Holder, Logins, May, Memory, Mouse, News, Ours, PageId, Profile,
@@ -152,6 +153,7 @@ struct Inner {
     keyboard: Cell<Option<PageId>>,
     /// Where the person's downloads go instead of the folder of the system.
     downloads: RefCell<Option<PathBuf>>,
+    parts: Arc<Parts>,
     before_screen: screen::Before,
     /// The person's next page, made and without an address.
     spare: Cell<Option<PageId>>,
@@ -311,6 +313,7 @@ impl Pages {
         let inner = Rc::new(Inner {
             window,
             own,
+            parts: Parts::of(&data),
             data,
             hear,
             ours,
