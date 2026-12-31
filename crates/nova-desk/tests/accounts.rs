@@ -289,10 +289,12 @@ fn after_many_changes_of_accounts_the_agents_that_speak_later_are_still_asked_fo
             let get = |it| if let Out::Say { up: Up::Get { id, get: Get::Agents }, .. } = it { Some(id) } else { None };
             all.filter_map(get).last()
         };
+        // One that has not spoken yet does not say whether somebody is signed in.
         let codex = |version: &str| AgentInfo {
             name: "codex".into(),
             label: "Codex".into(),
             version: Some(version.into()),
+            signed_in: (!version.is_empty()).then_some(true),
             ..info(vec![], "")
         };
         let says = |d: &mut nova_desk::Desk, id, codex| {
