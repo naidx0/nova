@@ -513,9 +513,10 @@ async fn what_an_agent_pays() {
     // Where they were on 25 December 2026. Whoever needs more writes down why. 650 more since 27 December: how an agent
     // writes numbers, steps, colours, pictures and a small page in its answer, and asks for a choice, a number or a day.
     // 210 more for `tell_person`: before it an agent could say nothing in full until its turn was over.
-    holds("a list of tools", &lists, &[6_200, 6_200, 8_600]);
+    // 30 more, here and at a start, for numbers that the person may change: without a word of it no agent writes one.
+    holds("a list of tools", &lists, &[6_230, 6_230, 8_630]);
     // Since a session is told where it is (the person asked for that) a start has 360 letters more, 110 that of Nova, and each step reads them.
-    holds("a start", &starts, &[7_420, 7_420, 10_370]);
+    holds("a start", &starts, &[7_450, 7_450, 10_400]);
     holds("what a tool gives", &gives, &[2_100, 120, 15_100, 8_300, 110, 760, 180, 1_300, 1_130, 80, 220]);
     holds("behind a message", &behind, &[910, 110, 110, 110, 110, 110, 110, 110, 110, 110]);
 }

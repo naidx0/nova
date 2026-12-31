@@ -161,7 +161,7 @@
   },
   {
     "name": "show",
-    "description": "Show rows. Charts: given numbers only. * before your advice or guess. Form rows: question, field, why. Field: `*Staff, Guests`, `a day, *2027-06-19`, `10 to 80, *40`. {} for pages, pictures.",
+    "description": "Show rows. Charts: given numbers only. * before advice or guess. Form rows: question, field, why. Field, for numbers they change too: `*Staff, Guests`, `a day, *2027-06-19`, `10 to 80, *40`. {} for sums, pages, pictures.",
     "inputSchema": {
       "type": "object",
       "properties": {

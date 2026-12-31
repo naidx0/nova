@@ -16,6 +16,17 @@ What stands on it?
 ```numbers
 Orders | 1,240 | +12% | 31, 35, 48
 ```
+A sum they may change, and what follows from it by rule, all in one answer:
+```numbers
+Guests | 10 to 60 by 2, *24
+*Together | Guests * €45 + €320
+With {Guests} guests it is {Together}.
+```
+```chart
+title Where it goes
+Food | Guests * €45
+Room | €320
+```
 ```steps
 done Export
 now Check | 2 left

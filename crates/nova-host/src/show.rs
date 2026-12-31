@@ -9,6 +9,7 @@ use nova_mcp::words;
 use nova_model::{
     Body, ItemId, NoCode, ThingId, Want,
     parts::{self, Form},
+    sums,
     tools::{
         PartKind,
         Shape::{self, *},
@@ -107,6 +108,9 @@ fn line(kind: PartKind, columns: &[String], row: &[Value]) -> std::result::Resul
     let mut all: Vec<_> = row.iter().map(|it| if it.is_null() { String::new() } else { cell(it) }).collect();
     // One alone is a whole line, as it stands in an answer.
     if let [whole] = &all[..] {
+        if kind == PartKind::Numbers && sums::is_sentence(whole) {
+            return Ok(whole.replace("```", "'''"));
+        }
         all = parts::cells(whole);
     }
     let name = all.first().cloned().unwrap_or_default();

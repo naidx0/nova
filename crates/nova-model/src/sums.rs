@@ -453,6 +453,11 @@ fn is_row(line: &str) -> bool {
     pieces(line).iter().any(|it| !it.0 && it.1.contains('|'))
 }
 
+/// A sentence with numbers in it: `With {Guests} guests it is {Together}.`
+pub fn is_sentence(line: &str) -> bool {
+    !is_row(line) && pieces(line).iter().any(|it| it.0)
+}
+
 /// A sign or a very short word, and nothing else: `%`, `€`, `kr`, `km`.
 fn is_unit(words: &str) -> bool {
     (1..4).contains(&words.chars().count()) && !words.contains(|it: char| it.is_whitespace() || it.is_ascii_digit())
