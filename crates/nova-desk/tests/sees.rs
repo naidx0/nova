@@ -7,6 +7,7 @@ use nova_desk::*;
 use nova_model::{
     Row as Fact,
     health::{Span, Used},
+    plans::DoPlan,
     tools::{Deed, DoHere, Place},
     *,
 };
@@ -16104,6 +16105,89 @@ fn stopping_does_not_get_stuck_after_unlink_refusal_or_unloaded_next_turn() {
     });
     w.rest();
     assert!(!w.app.desk.stopping(behind), "new turn on unloaded session must clear stopping");
+}
+
+/// At the start and after a new line nobody has said yet that the computer is away. A talk that is not loaded said so at once.
+#[test]
+fn a_talk_that_is_not_loaded_calls_nobody_away_while_the_line_is_made() {
+    let mut w = World::new(1);
+    let t = w.thread_behind("Payments");
+    w.app.link_anew(&mut w.all, 0);
+    w.app.desk.go(View::Thing(t));
+    w.app.desk.take();
+    assert_eq!(w.app.desk.computers()[0].reach, Reach::Coming);
+    let around = w.app.desk.around(t);
+    assert_eq!((around.loaded, around.trouble), (false, None));
+    // It did not come about: now it is said, and why there is nothing to see.
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+    let says = w.app.desk.around(t).trouble.unwrap();
+    assert!(says.starts_with(words::COMPUTER_AWAY) && says.contains(words::SHOWS_LATER), "{says}");
+}
+
+/// Whoever pressed Stop in the first second was told that the computer is away, and the agent went on.
+#[test]
+fn stop_waits_for_a_line_that_is_being_made_and_goes_out_once() {
+    type Press = fn(&mut Desk, ThingId, ItemId);
+    let ways: [(&str, Press, fn(&Act) -> bool); 5] = [
+        ("the turn", |d, t, _| d.stop(t), |it| matches!(it, Act::Stop { .. })),
+        ("a command", |d, t, item| d.stop_call(t, item), |it| matches!(it, Act::StopCall { .. })),
+        ("send now", |d, t, item| d.send_now(t, item), |it| matches!(it, Act::SendNow { .. })),
+        ("a server", |d, t, _| d.turn_job(t, JobId(t.0), false), |it| matches!(it, Act::Job { .. })),
+        (
+            "a plan",
+            |d, t, _| d.do_plan(DoPlan::Stop { thing: t, step: None }),
+            |it| matches!(it, Act::Plan(DoPlan::Stop { .. })),
+        ),
+    ];
+    // The first try can fail, and the next one is there a moment later.
+    for (what, press, is) in ways {
+        for fails in [false, true] {
+            let mut w = World::new(1);
+            let t = w.thread(0, "Payments");
+            let item = w.all[0].add(t, Body::Words { text: "I begin.".into(), done: true });
+            w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+            w.rest();
+            w.app.link_anew(&mut w.all, 0);
+            w.act();
+            assert_eq!(w.app.desk.computers()[0].reach, Reach::Coming);
+            assert!(w.app.desk.can_stop(t), "{what}: its Stop is there");
+            w.app.notes.clear();
+            press(&mut w.app.desk, t, item);
+            w.act();
+            let sent = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if is(&it.act))).count();
+            assert_eq!((sent(&w), &w.app.notes), (0, &vec![]), "{what}: too early, and nobody is away");
+            if fails {
+                w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+                w.act();
+            }
+            w.rest();
+            assert_eq!(sent(&w), 1, "{what}, after a try that failed: {fails}");
+            w.away(0);
+            w.rest();
+            assert_eq!(sent(&w), 1, "{what}: once");
+        }
+    }
+}
+
+/// "It has not stopped yet" is said of an agent that heard it, so the time runs from when it went out.
+#[test]
+fn a_stop_that_waits_for_the_line_is_not_called_slow() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+    w.rest();
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    w.app.desk.stop(t);
+    assert_eq!((w.app.desk.button(t), w.app.desk.stops_in(t)), (Round::Stopping, None));
+    w.app.now += 60_000;
+    w.act();
+    assert_eq!(w.app.desk.stops_in(t), None);
+    let host = w.all[0].me.clone();
+    let nova = ThingId(host.id.0);
+    let start = StartId(w.all[0].id());
+    w.app.desk.hear(&road(0), Down::Welcome { protocol: PROTOCOL, host, start, nova });
+    assert_eq!((w.app.desk.button(t), w.app.desk.stops_in(t)), (Round::Stopping, Some(3_000)));
 }
 
 /// It stood under an answer that was fine, and nobody could do anything with it.
