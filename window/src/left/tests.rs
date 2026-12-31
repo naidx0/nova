@@ -4036,3 +4036,162 @@ fn nothing_can_be_read_through_the_card_or_the_list_in_a_narrow_window() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Its engine says that it is in this group.
+fn stands_in(s: &mut Screen, name: &str, group: &str) {
+    let mut it = s.window.nova.desk.things().find(|it| it.name == name).unwrap().clone();
+    (it.rev, it.group) = (it.rev + 1, Some(group.into()));
+    let changed = nova_model::Down::Rows { rev: it.rev, rows: vec![nova_model::Row::Thing(it)], anew: false };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, changed));
+    s.run(400.0);
+}
+
+/// With everything larger a row with a question keeps its height too while the pointer is in the list, and none below it moves.
+#[test]
+fn no_row_changes_its_height_under_the_pointer_at_any_size() {
+    for size in [80, 125, 150] {
+        let mut s = Screen::new();
+        list_of_a_day(&mut s);
+        s.window.nova.act(|d| {
+            d.show_lines(Lines::Two);
+            d.show_size(size);
+        });
+        s.run(400.0);
+        turns_to(&mut s, "Receipt one cent off", nova_model::Mark::Asks, LONG);
+        let rows = |s: &mut Screen| s.all(".list .session").into_iter().map(|it| s.rect(it).map(f32::round)).collect::<Vec<_>>();
+        let before = rows(&mut s);
+        s.over(row(&s, "Plan for the spring market"));
+        turns_to(&mut s, "Labels for the honey jars", nova_model::Mark::Fresh, "All eight are ready.");
+        assert_eq!(rows(&mut s), before, "at {size} %");
+    }
+}
+
+/// What comes into the list while the pointer is there, behind "more" or in a group, keeps the height that it had at first.
+#[test]
+fn rows_that_come_under_the_pointer_keep_their_height_too() {
+    use nova_model::Mark;
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    let (one, two) = ("Labels for the honey jars", "Receipt one cent off");
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    [one, two].into_iter().for_each(|it| stands_in(&mut s, it, "Launch"));
+    let count = s.all(".list .session").len();
+    s.press("#group-Launch");
+    s.run(400.0);
+    assert_eq!(s.all(".list .session").len(), count + 2, "they came with the pointer in the list");
+    let rows = |s: &mut Screen| s.all(".list .session").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
+    let before = rows(&mut s);
+    turns_to(&mut s, one, Mark::Asks, LONG);
+    turns_to(&mut s, two, Mark::Seen, "");
+    assert_eq!(rows(&mut s), before);
+}
+
+/// On a Mac its own three buttons stand before the one that brings the list, so that begins further right. The card stands
+/// beside it all the same, and where there is no room for it none comes.
+#[test]
+fn the_card_stands_beside_the_list_of_a_narrow_window_wherever_that_begins() {
+    for (wide, inset, comes) in [(860.0, 0.0, true), (860.0, 80.0, true), (440.0, 80.0, false)] {
+        let mut s = Screen::new();
+        list_of_a_day(&mut s);
+        let root = s.window.ui.root();
+        s.window.ui.set_style(root, format!("--tl-inset: {inset}px"));
+        s.window.ui.set_viewport(wide, 800.0, 1.0);
+        s.run(400.0);
+        super::come(&mut s.window.nova);
+        s.run(600.0);
+        s.over(row(&s, "Letter to all customers"));
+        s.run(800.0);
+        let [list, _, long, _] = s.rect(s.one(".left.over"));
+        assert_eq!(!s.all("#about").is_empty(), comes, "{wide} beside {inset}: {list} and {long}");
+        if comes {
+            let [card, _, its, _] = s.rect(s.one("#about"));
+            assert!(card >= list + long && card + its <= wide, "{inset}: {card} and {its} beside {list} and {long}");
+        }
+    }
+}
+
+/// The keys of a name that is written in a head are for that name, also where the head leads to who needs the person.
+#[test]
+fn a_name_is_written_to_its_end_in_a_head_that_says_who_asks() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    stands_in(&mut s, "Receipt one cent off", "Launch");
+    super::change::name(&mut s.window.nova, super::change::Named::Group("Launch".into()));
+    s.run(400.0);
+    let field = s.one("#naming");
+    assert_eq!(s.window.ui.focused(), Some(field));
+    for key in [Key::Right, Key::Left] {
+        s.key(key, Modifiers { primary: true, ..Default::default() });
+        s.run(100.0);
+        assert_eq!((s.all("#naming").len(), s.window.ui.focused()), (1, Some(field)), "{key:?}");
+    }
+}
+
+/// Over "1 needs you" one is over the head of that group: what one lets go there goes into it, and a right press opens its menu.
+#[test]
+fn what_a_head_says_of_who_asks_is_a_part_of_that_head() {
+    let mut s = Screen::new();
+    s.asks_first();
+    s.say("ask rm -r old");
+    s.until("it asks", |s| !s.all(".session.asks").is_empty());
+    let asks = s.window.nova.here().unwrap();
+    s.press("#new-tab");
+    s.say("say The second");
+    s.until("an answer", |s| s.says(".answer").contains("The second"));
+    let other = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| {
+        d.make_group("Launch");
+        d.put_in_group(asks, Some("Launch"));
+    });
+    s.until("it says so", |s| s.each(".group-head .stuck") == ["1 needs you"]);
+    s.run(400.0);
+    let says = s.one(".group-head .stuck");
+    s.press_with(says, PointerButton::Secondary);
+    s.run(400.0);
+    assert!(s.each(".mi").iter().any(|it| it.contains("Rename")), "{:?}", s.each(".mi"));
+    s.key(Key::Escape, Modifiers::default());
+    s.run(400.0);
+    let (it, to) = (s.one(&format!("#side-{other}")), s.middle(says));
+    let from = s.middle(it);
+    s.pulls(from, to);
+    s.until("it went there", |s| {
+        s.window.nova.desk.thing(other).is_some_and(|it| it.group.as_deref() == Some("Launch"))
+    });
+    // And for a file or words from elsewhere.
+    let says = s.one(".group-head .stuck");
+    let at = s.middle(says);
+    let below = crate::gives::under(&mut s.window.ui, at);
+    assert!(matches!(&below, Some(crate::gives::Below::Group(name, _)) if name == "Launch"), "{below:?}");
+}
+
+/// A terminal that somebody closed stands among what is settled too, and its card stands beside that sheet as every other.
+#[test]
+fn the_card_of_a_closed_terminal_stands_beside_the_sheet_of_the_slim_list() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    let rev = s.window.nova.desk.things().map(|it| it.rev).max().unwrap() + 1;
+    let kind = Kind::Terminal { shell: Some("sh".into()) };
+    let (id, space) = (nova_model::ThingId::new(), nova_model::WorkspaceId::new());
+    let mut it = nova_model::Thing::new(id, space, kind, "Numbers of the shop".into(), crate::nova::now());
+    (it.rev, it.mark) = (rev, nova_model::Mark::Seen);
+    let all = nova_model::Down::Rows { rev, rows: vec![nova_model::Row::Thing(it)], anew: false };
+    s.window.nova.act(|d| {
+        d.hear(nova_desk::HERE, all);
+        d.make_slim(true);
+    });
+    s.run(400.0);
+    s.window.nova.act(|d| d.visit(View::Thing(id)));
+    s.run(200.0);
+    s.window.nova.act(|d| {
+        let tab = d.tabs().into_iter().find(|it| it.main == View::Thing(id)).unwrap().id;
+        d.close_tab(tab);
+    });
+    s.run(400.0);
+    s.press("#settled");
+    s.run(600.0);
+    let line = s.window.ui.closest(s.one(&format!(".put-away #side-{id}")), ".session").unwrap();
+    s.over(line);
+    s.run(600.0);
+    let (sheet, about) = (s.rect(s.one(".put-away")), s.rect(s.one("#about")));
+    assert!(about[0] >= sheet[0] + sheet[2], "{about:?} beside {sheet:?}");
+}

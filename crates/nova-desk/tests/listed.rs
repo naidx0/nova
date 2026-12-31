@@ -304,6 +304,19 @@ fn those_who_help_come_one_by_one_and_who_needs_the_person_is_the_first() {
     assert!(one.seat.desk.crew(of(7)).is_empty());
 }
 
+/// A session also begins terminals and pages. What stands there with who helps is who helps: a terminal that ended with an error
+/// is none that failed.
+#[test]
+fn a_terminal_or_a_page_of_a_session_is_none_that_helps_it() {
+    let mut main = thing(1, "Make the upload page work", works(Work::Run));
+    main.times.note(&main.mark, T);
+    let its = |n: u128, kind, mark| Thing { from: Some(main.id), kind, ..thing(n, "Its own", mark) };
+    let terminal = || Kind::Terminal { shell: Some("sh".into()) };
+    let one = One::new(&[main.clone(), its(2, terminal(), Mark::Stopped), its(3, terminal(), works(Work::Run))]);
+    let desk = &one.seat.desk;
+    assert_eq!((desk.crew(main.id), desk.who_helps(main.id), desk.helpers(main.id)), (vec![], String::new(), 0));
+}
+
 /// It waited for its command, and somebody stopped it. Its command can still be told of, and how it stands is as before: only its
 /// line says that it ended. The session went on saying "1 helper".
 #[test]

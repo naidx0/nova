@@ -11171,6 +11171,30 @@ fn nine_with_a_place(w: &mut World) -> Vec<ThingId> {
     all
 }
 
+/// A press on "1 needs you" opens Default to show that one. All behind "more" stays where it is, unless it stands there itself.
+#[test]
+fn who_is_led_to_one_in_default_sees_the_rest_only_when_it_stands_there() {
+    let mut w = World::new(1);
+    let shop = w.all[0].spaces()[0];
+    let all: Vec<_> = (0..14)
+        .map(|i| {
+            w.all[0].now += 1000;
+            w.all[0].thread(shop, &format!("s{i:02}"))
+        })
+        .collect();
+    w.app.desk.close_project(shop, true);
+    w.rest();
+    for (id, opens) in [(all[12], false), (all[0], true)] {
+        w.app.desk.fold_default();
+        w.act();
+        assert_eq!(left(&w).len(), 1, "{:?}", left(&w));
+        w.app.desk.unfold_to(id);
+        w.act();
+        assert!(w.app.desk.left().contains(&Left::One(id)), "{:?}", left(&w));
+        assert_eq!(w.app.desk.has_more_default(), opens, "{:?}", left(&w));
+    }
+}
+
 /// Decided 88: only when another one is begun is it looked at anew who has a place. A session that was there before is none
 /// that was begun, also when it is the newest of all and comes out of its folder, or was put away and is back.
 #[test]
