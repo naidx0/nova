@@ -1213,10 +1213,7 @@ impl Page {
                 // The engine's own page about a failure; what failed is said at the end.
                 if !page.broken.get() {
                     page.shared.note(|board| board.loading = false);
-                    match page.stands_again() {
-                        Some(back) => page.corner(&back, |_| {}),
-                        None => page.has_drawn(),
-                    }
+                    page.has_first_words();
                 }
                 Ok(())
             });

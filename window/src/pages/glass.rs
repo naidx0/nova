@@ -224,6 +224,9 @@ fn a_page_that_comes_back_looks_as_it_did_until_it_has_drawn_itself() {
     for end in ends {
         was(&mut s.window.ui, node, &picture);
         s.run(32.0);
+        if end == News::Drawn {
+            s.still("page-comes-back");
+        }
         for not_yet in [News::Asleep(false), News::Loading, News::Loaded { ok: true }] {
             super::tests::hears(&mut s, thing, not_yet);
             assert_eq!(stands(&s), Some(0.5), "before {end:?}");

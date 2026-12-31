@@ -1434,6 +1434,20 @@ impl Page {
         true
     }
 
+    /// The first words of its document are there. It says itself when it stands where it stood.
+    pub fn has_first_words(self: &Rc<Self>) {
+        let Some(back) = self.stands_again() else { return self.has_drawn() };
+        let page = self.same_profile();
+        let hears = move |said: Value| {
+            // Nothing in it could be asked, so nothing in it will say so.
+            page().filter(|_| said.is_null()).iter().for_each(|page| page.has_drawn());
+        };
+        #[cfg(windows)]
+        self.corner(&back, hears);
+        #[cfg(target_os = "macos")]
+        self.evaluate(&back, hears);
+    }
+
     /// The window need not show any more what it looked like.
     pub fn has_drawn(&self) {
         if self.draws_again.take() {

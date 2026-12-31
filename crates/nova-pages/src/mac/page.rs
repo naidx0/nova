@@ -865,10 +865,7 @@ impl Page {
         if !self.awaited.get() {
             self.shared.note(|board| board.loading = false);
             // The engine brings the page itself back to its place, and no column of it.
-            match self.stands_again() {
-                Some(back) => self.evaluate(&back, |_| {}),
-                None => self.has_drawn(),
-            }
+            self.has_first_words();
         }
     }
 
