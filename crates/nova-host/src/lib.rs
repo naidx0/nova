@@ -25,6 +25,7 @@ mod goals;
 mod guest;
 mod health;
 mod history;
+mod holds;
 mod inside;
 mod jobs;
 mod leads;
@@ -133,6 +134,14 @@ thread_local! {
     pub static WRITTEN: std::cell::Cell<Option<fn(Written)>> = const { std::cell::Cell::new(None) };
 }
 
+/// So much that programs told came to the loops of the sessions.
+#[cfg(feature = "pretend")]
+pub static HEARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether words that go on may go right into the talk, for a test that compares both ways.
+#[cfg(feature = "pretend")]
+pub static STRAIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// How often the loops for helpers elsewhere went round: the one for all, and that of each line.
 #[cfg(feature = "pretend")]
 pub static ROUNDS: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
@@ -163,10 +172,14 @@ pub struct Limits {
     pub quiet: Duration,
     /// To say no word and begin nothing in a turn that nobody asked for, while a message waits.
     pub nobody: Duration,
-    /// To stay without work, ready for the next message.
+    /// So many programs stay without work, ready for the next message.
+    pub ready: usize,
+    /// For so long.
     pub idle: Duration,
     /// The same while no window shows it. Windows lets nobody rename or delete a folder that a program works in.
     pub unseen: Duration,
+    /// The same with a timer, a browser or a helper in it, which end with it. Whether they are over it may never say.
+    pub inside: Duration,
     /// How long Nova may be silent when something is said while it is at something else.
     pub word: Duration,
     /// How long Nova has nothing to do before it makes its own memory shorter.
@@ -231,6 +244,13 @@ pub struct Limits {
     pub paired: Duration,
 }
 
+impl Limits {
+    /// How long a server of agents stays when nobody asks it for anything.
+    fn unused(&self) -> Duration {
+        (self.idle / 2).min(Duration::from_secs(5 * 60))
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -238,8 +258,12 @@ impl Default for Limits {
             stop: Duration::from_secs(10),
             quiet: Duration::from_secs(15 * 60),
             nobody: Duration::from_secs(60),
+            // The made-up days in `tests/alive.rs` count it: the fewest that find nine of ten that five find.
+            ready: 4,
             idle: Duration::from_secs(10 * 60),
-            unseen: Duration::from_secs(if cfg!(windows) { 60 } else { 10 * 60 }),
+            // Whoever starts to write has it back before they send, see `Host::soon`.
+            unseen: Duration::from_secs(if cfg!(windows) { 60 } else { 2 * 60 }),
+            inside: Duration::from_secs(4 * 60 * 60),
             word: Duration::from_millis(1_500),
             // What the vendors keep ready for five minutes is still there, so this costs a tenth.
             tidy: Duration::from_secs(4 * 60),
@@ -444,6 +468,8 @@ struct Core {
     freely: Vec<(ThingId, String)>,
     /// Who is at the door for other programs.
     door: door::Lines,
+    /// The threads that a window showed a while ago or shows now.
+    sight: HashMap<ThingId, Sight>,
     /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
     leaves: bool,
     /// A window went that did not tell what was used there.
@@ -459,6 +485,14 @@ struct Steps {
     rev: Rev,
     told: Option<Instant>,
     more: Arc<Notify>,
+}
+
+struct Sight {
+    /// When it came into sight, or went out of it.
+    at: Instant,
+    shows: bool,
+    /// Somebody came back to it soon after they had left it.
+    back: bool,
 }
 
 struct Window {
@@ -625,6 +659,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             plans_asked: HashMap::new(),
             freely: vec![],
             door: door::Lines::default(),
+            sight: HashMap::new(),
             leaves: false,
             untold: false,
         }),
@@ -688,6 +723,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "background commands", jobs::keep));
     running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
     running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
+    running.spawn(loops::keeps(host.clone(), "memory", holds::keep));
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(brain::sorts_old(host.clone()));
@@ -912,6 +948,7 @@ async fn serve(host: Arc<Host>, Accepted { stream, thread, who, active }: Accept
     {
         let mut core = host.core();
         let was = core.windows.remove(&id);
+        was.iter().flat_map(|it| &it.open).for_each(|it| core.sees(*it, host.limits.idle));
         core.not_soon(id);
         // Nobody knows what the person used there.
         core.untold |= was.as_ref().is_some_and(|it| it.shows() && !it.tells_uses);
@@ -1407,13 +1444,15 @@ impl Host {
                     }
                 }
                 window.open.insert(thing);
+                core.sees(thing, self.limits.idle);
                 if !guest {
                     self.notes_branch(thing);
                 }
             }
             Up::Close { thing } => {
-                if let Some(window) = self.core().windows.get_mut(&id) {
-                    window.open.remove(&thing);
+                let core = &mut *self.core();
+                if core.windows.get_mut(&id).is_some_and(|it| it.open.remove(&thing)) {
+                    core.sees(thing, self.limits.idle);
                 }
                 self.ready.send_modify(|_| {});
             }
@@ -1491,16 +1530,22 @@ impl Host {
         Ok(())
     }
 
-    /// Somebody writes in a tab of this window that has no thread yet, or nobody does any more.
+    /// Somebody writes in a tab of this window that has no thread yet, or in a session whose agent has gone, or nobody does
+    /// any more.
     fn soon(self: &Arc<Self>, window: u64, soon: Option<Soon>) {
         let Some(soon) = soon else { return self.core().not_soon(window) };
-        // Between the old account and the new one a program would begin with neither.
-        let out = self.is_out(&soon.pick.agent);
+        // Between the old account and the new one a program would begin with neither. And with a plan that is used up the
+        // message waits, so its program would, too.
+        let out = self.is_out(&soon.pick.agent) || self.at_its_limit(&soon.pick);
         let core = &mut *self.core();
         let unseen = |a: &Arc<dyn Agent>| a.name() == soon.pick.agent && a.waits_unseen() && a.hears_anew();
         // Its message can have been quicker.
-        let new = matches!(core.store.write(Keep::Soon, |w| w.thing(soon.thing)), Ok((None, _)));
-        let begins = new && !out && self.agents.iter().any(unseen);
+        let begins = match core.store.write(Keep::Soon, |w| turn::comes_back(w, &soon)) {
+            Ok((None, _)) => self.agents.iter().any(unseen),
+            // Where memory is short a program is there for who sends, and not for who may.
+            Ok((Some(back), _)) => back && !self.is_short(),
+            Err(_) => false,
+        } && !out;
         let other = |(at, it): &&(u64, Soon)| if begins { it.thing != soon.thing } else { *at == window };
         if let Some(window) = core.soon.as_ref().filter(other).map(|(at, _)| *at) {
             core.not_soon(window);
@@ -1627,6 +1672,10 @@ impl Host {
     }
 
     fn get(self: &Arc<Self>, id: u64, get: Get, line: &Line, window: u64) {
+        // These are asked again and again while somebody looks at the page about it.
+        if !matches!(get, Get::Takes { .. } | Get::Agents | Get::Plans | Get::Paces) {
+            self.core().works.over.notify_one();
+        }
         let (host, to) = (self.clone(), line.clone());
         // What only reads and stands for itself. The rest changes rows, comes unasked as well, or is what a window goes on
         // from with the list: when it may send what was typed before, for example.
@@ -1651,6 +1700,7 @@ impl Host {
             | Get::Spent { .. }
             | Get::Logged { .. }
             | Get::Takes { .. }
+            | Get::Held
             | Get::Library
             | Get::Made(_) => true,
             _ => false,
@@ -1671,6 +1721,7 @@ impl Host {
                 | Get::Spent { .. }
                 | Get::Logged { .. }
                 | Get::Takes { .. }
+                | Get::Held
                 | Get::Library
                 | Get::Made(_)
                 | Get::MadeSince(_)
@@ -1822,6 +1873,9 @@ impl Host {
             }
             Get::Logged { since } => {
                 tokio::task::spawn_blocking(move || give(host.logged(since).map(Got::Logged).map_err(failed)));
+            }
+            Get::Held => {
+                tokio::task::spawn_blocking(move || give(Ok(Got::Held(host.held()))));
             }
             Get::Given => {
                 tokio::task::spawn_blocking(move || {
@@ -2152,7 +2206,9 @@ impl Host {
         let (orders, worker) = Worker::new(self.clone(), thing);
         let _ = orders.send(order);
         core.workers.insert(thing, orders);
-        self.spawn(self.clone().runs_worker(thing, worker));
+        let works = self.clone().runs_worker(thing, worker);
+        holds::WORKER.store(size_of_val(&works), std::sync::atomic::Ordering::Relaxed);
+        self.spawn(works);
         // Whoever gives the order may not have told yet what they kept before.
         if let Ok(((), news)) = over {
             core.late.push(news);
@@ -2234,6 +2290,18 @@ pub(crate) fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Core {
+    /// A window shows a thread now, or one shows it no more. What nobody comes back to within `soon` is forgotten.
+    fn sees(&mut self, thing: ThingId, soon: Duration) {
+        let shows = self.windows.values().any(|it| it.open.contains(&thing));
+        self.sight.retain(|_, it| it.shows || it.at.elapsed() < soon);
+        let was = self.sight.get(&thing).map(|it| (it.shows, it.back));
+        if was.is_none_or(|(was, _)| was != shows) {
+            // Shown again it is still there only when that was soon.
+            let back = was.is_some_and(|(_, back)| back || shows);
+            self.sight.insert(thing, Sight { at: Instant::now(), shows, back });
+        }
+    }
+
     /// Somebody has a window of Nova open on this computer. Pages live only there.
     fn has_window(&self) -> bool {
         self.windows.values().any(Window::is_here)

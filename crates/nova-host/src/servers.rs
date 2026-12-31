@@ -7,6 +7,7 @@
 //! an engine that dies in the middle leaves none behind.
 
 pub(crate) mod across;
+mod once;
 mod paste;
 mod plugin;
 mod search;
@@ -22,7 +23,7 @@ use crate::{
 };
 pub(crate) use nova_keys::NO_ROOM as NO_STORE;
 use nova_mcp::{
-    client::{self, Client, Fault},
+    client::{self, Client, Fault, Renew},
     mailbox::is_not_taken,
 };
 use nova_model::{
@@ -48,6 +49,8 @@ use uuid::Uuid;
 /// Under these names the store keeps a server's tools, whole, and the keys that nobody needs any more.
 const TOOLS: &str = "server-tools";
 const LEFT: &str = "server-left";
+/// Whether one kept something for a session when it spoke last. Nobody waits then for one of another session.
+const ALONE: &str = "server-alone";
 /// The number of the person's own app at Slack.
 const APP: &str = "server-app";
 /// Relays that find it changed do not make the engine look all the time.
@@ -61,7 +64,7 @@ const GONE: &str = "This is not there any more.";
 
 #[derive(Default)]
 pub(crate) struct Session {
-    local: tokio::sync::OnceCell<Client>,
+    local: tokio::sync::Mutex<Option<Arc<once::Line>>>,
     remote: tokio::sync::Mutex<Option<across::Pipe>>,
 }
 
@@ -166,6 +169,11 @@ pub struct Servers {
     adding: Mutex<HashSet<ServerId>>,
     /// Serializes adding servers so a replayed paste cannot create duplicates before the first commits.
     adds: tokio::sync::Mutex<()>,
+    lines: once::Lines,
+    /// Whether one keeps something for a session, of those that spoke since this engine runs.
+    alone: Mutex<HashMap<ServerId, bool>>,
+    /// Whether each knows only an older version, so nobody asks it for the newest first.
+    old: Mutex<HashMap<ServerId, bool>>,
 }
 
 impl Servers {
@@ -179,6 +187,9 @@ impl Servers {
             adding: Mutex::default(),
             adds: tokio::sync::Mutex::new(()),
             grants: Mutex::default(),
+            lines: once::Lines::default(),
+            alone: Mutex::default(),
+            old: Mutex::default(),
         }
     }
 
@@ -272,6 +283,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
         DoServer::Drop { .. } => {
             w.keep::<Vec<Value>>(TOOLS, id.0, None)?;
             w.keep::<String>(APP, id.0, None)?;
+            w.keep::<bool>(ALONE, id.0, None)?;
             sign_in::leave(w, id, &it.keys)?;
             if it.login == Some(Login::Saved) {
                 sign_in::forget(w, id)?
@@ -576,7 +588,7 @@ impl Host {
         _ = fs::create_dir_all(&folder);
         let ready = self.ready(it, folder, false, None).await?;
         let renew = ready.access.as_ref().map(|_| self.renewal(it.id));
-        Client::opening(&ready, renew).await
+        self.opens_server(it.id, &ready, renew, None).await
     }
 
     /// Starts it, asks what it can do, and ends it. Gives up by itself when its start patience runs out,
@@ -608,7 +620,7 @@ impl Host {
                         rev_loading.store(next_rev, Ordering::Relaxed);
                     }
                 });
-                Client::opening_with(&ready, renew, Some(on_loading)).await
+                self.opens_server(it.id, &ready, renew, Some(on_loading)).await
             }
             Ok(Err(why)) => Err(Fault::Says(why)),
             Err(_) => Err(Fault::Says(format!("It did not answer within {}.", span()))),

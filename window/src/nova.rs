@@ -94,6 +94,8 @@ pub struct Nova {
     pub rests: bool,
     /// Nothing is drawn: the next picture is one that somebody can see. Behind others at rest it is drawn all the same.
     pub undrawn: bool,
+    /// Some time ago there was a picture, and somebody looks whether another one came since: `Window::goes`.
+    pub was_long: bool,
     /// This picture is the first one that somebody sees again.
     pub returns: bool,
     /// Seconds since the window opened, as the pictures count them.
@@ -130,6 +132,8 @@ pub struct Nova {
     dialogs: Vec<(OpenDialog, Chosen)>,
     saves: Vec<(SaveDialog, Chosen)>,
     note: Option<(String, f64)>,
+    /// When what nobody looks at since the last change of tabs lets go of what can be had again. A picture is made for it.
+    lets_go: Option<f64>,
     /// Over whose pane it stands. Without one, or when that is not in sight, over the pane in front.
     note_at: Option<ThingId>,
     /// What can be done about what the note says, and its word.
@@ -262,6 +266,7 @@ impl Nova {
         let blocks = crate::talk::chosen_blocks(&kept);
         let mut desk = Desk::open(kept, now(), uuid::Uuid::new_v4().into_bytes());
         desk.knows_blocks(blocks);
+        desk.draws_cards();
         // Before anything is opened that asks for it: a limit says its hour in the first talk.
         desk.wall(crate::control::wall());
         if desk.tabs().is_empty() {
@@ -282,6 +287,7 @@ impl Nova {
             unseen: false,
             rests: false,
             undrawn: false,
+            was_long: false,
             returns: false,
             clock: 0.0,
             pressed: f64::NEG_INFINITY,
@@ -305,6 +311,7 @@ impl Nova {
             dialogs: vec![],
             saves: vec![],
             note: None,
+            lets_go: None,
             note_at: None,
             way: None,
             warning: None,
@@ -999,6 +1006,7 @@ impl Nova {
                             self.wants(road);
                         }
                         changes::lets_go(self);
+                        self.lets_go = Some(self.clock + crate::lately::STAYS + 1.0);
                         crate::over::holds(self);
                     }
                     self.news.add(show);
@@ -1033,8 +1041,10 @@ impl Nova {
         let note = self.note.as_ref().map(|(_, until)| *until);
         let write = drafts::turn(self);
         let stands = crate::press::turn(self);
+        self.lets_go = self.lets_go.filter(|at| self.clock < *at);
         let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters];
-        self.flow.wakes(crate::start::LATER).into_iter().chain(all.into_iter().flatten()).reduce(f64::min)
+        let all = all.into_iter().chain([self.lets_go]).flatten();
+        self.flow.wakes(crate::start::LATER).into_iter().chain(all).reduce(f64::min)
     }
 
     pub fn take_news(&mut self) -> News {

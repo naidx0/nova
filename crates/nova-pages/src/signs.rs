@@ -85,11 +85,11 @@ pub enum Opened {
 }
 
 const LOCKED: &str = concat!(hello!(), " sealed this password and did not open it. Write it yourself.");
-pub(crate) const OTHER: &str =
-    concat!("Another ", hello!(), " sealed this password. Write it yourself, and keep it again.");
+const OTHER: &str = concat!("Another ", hello!(), " sealed this password. Write it yourself, and keep it again.");
 
 /// One entry for each site, with everybody who signs in there. A site is an origin here: the scheme, the name and the
-/// port, so that nothing goes to one that only looks like it. Once Windows Hello was asked every password in it is sealed.
+/// port, so that nothing goes to one that only looks like it. Only what was kept before a site had a lock goes to the same one
+/// behind it. Once Windows Hello was asked every password in it is sealed.
 /// The names are not: they are shown before anybody asks for a password. Copies of this are the same one.
 #[derive(Clone)]
 pub struct Logins(Rc<Both>);
@@ -125,6 +125,13 @@ impl<'a> Line<'a> {
             Kept::Sealed(bytes) => Self::Sealed { sealed: BASE64.encode(bytes) },
         }
     }
+}
+
+/// The address that the same site had before it got a lock. What was kept there goes into its page with a lock, as other
+/// browsers do it, and never the other way. It only adds: where it opens for nobody, all is as if it were not there.
+fn before_its_lock(origin: &str) -> Option<String> {
+    let host = origin.strip_prefix("https://").filter(|host| !host.contains(':'))?;
+    Some(format!("http://{host}"))
 }
 
 /// What is sealed for one opens in no other place.
@@ -239,6 +246,19 @@ impl Logins {
         Ok(self.all(origin)?.into_iter().map(|(name, _)| name).collect())
     }
 
+    /// Who can be filled in at a page of this site: those that were kept there, and then those from before it had a lock.
+    pub fn offered(&self, origin: &str) -> Result<Vec<String>, String> {
+        let mut all = self.names(origin)?;
+        if let Some(before) = before_its_lock(origin) {
+            for name in self.names(&before).unwrap_or_default() {
+                if !all.contains(&name) {
+                    all.push(name);
+                }
+            }
+        }
+        Ok(all)
+    }
+
     /// A new one, or another password for one that is there.
     pub fn keep(&self, origin: &str, name: &str, secret: Secret) -> Result<(), String> {
         let kept = Self::kept(self.lock()?, origin, name, secret)?;
@@ -286,7 +306,16 @@ impl Logins {
         self.put(origin, &all)
     }
 
+    /// What is written into the page for this name. The error says to the person why nothing is.
     pub(crate) fn secret(&self, origin: &str, name: &str) -> Result<Option<Secret>, String> {
+        match (self.own(origin, name)?, before_its_lock(origin)) {
+            (None, Some(before)) => self.own(&before, name),
+            (own, _) => Ok(own),
+        }
+    }
+
+    /// What is kept for this very origin.
+    fn own(&self, origin: &str, name: &str) -> Result<Option<Secret>, String> {
         let Some((_, kept)) = self.all(origin)?.into_iter().find(|(other, _)| other == name) else { return Ok(None) };
         let sealed = match kept {
             Kept::Open(secret) => return Ok(Some(secret)),
@@ -296,6 +325,20 @@ impl Logins {
         let words = key.as_ref().ok_or(LOCKED)?.open(&sealed, &place(origin, name)).ok_or(OTHER)?;
         let words = std::str::from_utf8(&words).map_err(|_| OTHER)?;
         Ok(Some(Secret::new(words.into())))
+    }
+
+    /// Somebody signed in there with this, and the site took it. `None`: nothing is offered, as it is kept already. Neither is
+    /// what is sealed for this very origin until Hello opens it: it is kept, and nobody can say yet whether it is another. One
+    /// from before the lock that is still sealed is asked about all the same, or a new password would be lost. Else it can be
+    /// kept, and `true` where that name has another password until now.
+    pub(crate) fn can_keep(&self, origin: &str, name: &str, secret: &Secret) -> Option<bool> {
+        let kept = match self.own(origin, name) {
+            Ok(None) => before_its_lock(origin).and_then(|before| self.own(&before, name).ok()?),
+            Ok(own) => own,
+            // Nobody opens the one that is there any more.
+            Err(why) => return (why == OTHER).then_some(true),
+        };
+        if kept.as_ref() == Some(secret) { None } else { Some(kept.is_some()) }
     }
 }
 
@@ -834,6 +877,21 @@ mod tests {
         }
     }
 
+    /// One entry of it opens for nobody, as what an older Nova left in the keychain of a Mac.
+    struct Shut(Tiny, &'static str);
+
+    impl Keys for Shut {
+        fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+            if of == self.1 { Err("An older Nova keeps this.".into()) } else { self.0.read(of) }
+        }
+        fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+            self.0.write(of, bytes)
+        }
+        fn remove(&self, of: &str) -> Result<(), String> {
+            self.0.remove(of)
+        }
+    }
+
     #[test]
     fn a_site_has_one_entry_however_many_sign_in() {
         let tiny = Rc::new(Tiny::default());
@@ -851,6 +909,75 @@ mod tests {
         all.forget(site, "bob").unwrap();
         assert!(tiny.0.borrow().is_empty(), "nothing stays of a site without anybody");
         assert_eq!(format!("{:?}", new("three")), "(hidden)");
+    }
+
+    /// Another browser kept it when the site had no lock. Its page has one now, and that is where one signs in.
+    #[test]
+    fn what_was_kept_before_a_site_had_a_lock_is_offered_behind_it_and_never_the_other_way() {
+        let all = Logins::new(Rc::new(Tiny::default()));
+        let new = |words: &str| Secret::new(words.into());
+        let (old, now) = ("http://a.example", "https://a.example");
+        all.keep(old, "ada", new("one")).unwrap();
+        all.keep(old, "bob", new("two")).unwrap();
+        assert_eq!(all.offered(now).unwrap(), ["bob", "ada"]);
+        assert_eq!(all.secret(now, "ada").unwrap(), Some(new("one")));
+        // One that is kept there too comes first, and with the password that counts there.
+        all.keep(now, "ada", new("three")).unwrap();
+        assert_eq!(all.offered(now).unwrap(), ["ada", "bob"]);
+        assert_eq!(all.secret(now, "ada").unwrap(), Some(new("three")));
+        assert_eq!(all.secret(old, "ada").unwrap(), Some(new("one")));
+        // Nothing of a page with a lock goes into one without, and nothing to another port or another name.
+        all.keep("https://b.example", "eve", new("four")).unwrap();
+        assert!(all.offered("http://b.example").unwrap().is_empty());
+        assert_eq!(all.secret("http://b.example", "eve").unwrap(), None);
+        for other in ["https://a.example:8443", "https://www.a.example", "https://a.example.org", "https://a", ""] {
+            assert!(all.offered(other).unwrap().is_empty(), "{other}");
+            assert_eq!(all.secret(other, "ada").unwrap(), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn what_was_kept_before_a_site_had_a_lock_opens_there_also_when_it_is_sealed() {
+        let all = Logins::new(Rc::new(Tiny::default()));
+        let (old, now) = ("http://a.example", "https://a.example");
+        all.keep(old, "ada", Secret::new("one".into())).unwrap();
+        assert_eq!(all.opens(b"what Hello signed", &[old.into()]), Ok(Opened::Fine));
+        assert_eq!(all.secret(now, "ada").unwrap(), Some(Secret::new("one".into())));
+    }
+
+    /// It can add somebody, and never take away what is kept behind the lock.
+    #[test]
+    fn what_was_kept_before_a_site_had_a_lock_and_opens_for_nobody_takes_nothing_away() {
+        let new = |words: &str| Secret::new(words.into());
+        let (old, now) = ("http://a.example", "https://a.example");
+        let all = Logins::new(Rc::new(Shut(Tiny::default(), old)));
+        all.keep(now, "ada", new("one")).unwrap();
+        assert_eq!(all.offered(now), Ok(vec!["ada".to_owned()]));
+        assert_eq!(all.secret(now, "ada"), Ok(Some(new("one"))));
+        for (name, secret, offered) in [("ada", "one", None), ("ada", "two", Some(true)), ("bob", "two", Some(false))] {
+            assert_eq!(all.can_keep(now, name, &new(secret)), offered, "{name} {secret}");
+        }
+    }
+
+    #[test]
+    fn a_sign_in_is_offered_unless_it_is_kept_already_also_from_before_the_site_had_a_lock() {
+        let new = |words: &str| Secret::new(words.into());
+        let (old, now) = ("http://a.example", "https://a.example");
+        let tiny = Rc::new(Tiny::default());
+        let all = Logins::new(tiny.clone());
+        all.keep(old, "ada", new("one")).unwrap();
+        for (name, secret, offered) in [("ada", "one", None), ("ada", "two", Some(true)), ("bob", "two", Some(false))] {
+            assert_eq!(all.can_keep(now, name, &new(secret)), offered, "{name} {secret}");
+        }
+        // Hello sealed it, and was not asked since Nova began.
+        assert_eq!(all.opens(b"what Hello signed", &[old.into()]), Ok(Opened::Fine));
+        let all = Logins::new(tiny);
+        assert_eq!(
+            all.can_keep(old, "ada", &new("two")),
+            None,
+            "it is kept there, and nobody can say whether it is another"
+        );
+        assert_eq!(all.can_keep(now, "ada", &new("two")), Some(false), "nothing is kept here");
     }
 
     /// Names as these sites give them, to who is signed in and to who only looks.

@@ -137,7 +137,7 @@ impl Agent for Counted {
                 while told.recv().await.is_some() {}
                 drop(events);
             });
-            Session { tell, events: heard }
+            Session { tell, events: heard, straight: Default::default() }
         })
     }
 }

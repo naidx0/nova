@@ -265,6 +265,7 @@ fn short(event: Event) -> String {
     match event {
         Event::Ready { resume, .. } => format!("ready {}", resume.unwrap_or_default()),
         Event::Began(Some(_)) => "began".into(),
+        Event::Straight(_) => unreachable!("nobody asked for the short way"),
         Event::Began(None) => "own began".into(),
         Event::Words { more, .. } => format!("words {more}"),
         Event::Thought { more, .. } => format!("thought {more}"),

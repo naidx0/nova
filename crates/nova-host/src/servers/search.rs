@@ -1,6 +1,6 @@
 //! Bring back only the choices that match. A new connection needs no restart of the agent.
 use super::*;
-use nova_mcp::client::{Renew, allowed};
+use nova_mcp::client::allowed;
 use nova_model::{ItemId, What, servers::DirectTool};
 use serde_json::json;
 
@@ -313,7 +313,7 @@ impl Host {
         })?;
         let server = it.id;
         let name = old["name"].as_str().unwrap_or_default();
-        let open = || async {
+        let open = async || {
             let ready = self.ready_for(proof, server, None).await.map_err(Error::No)?;
             let host = Arc::downgrade(self);
             let pass = proof.to_owned();
@@ -328,19 +328,26 @@ impl Host {
                         .ok_or_else(|| Fault::SignIn.words())
                 })
             });
-            let client = Client::opening(&ready, Some(renew)).await.map_err(|why| {
+            self.one_for(&it, &ready, Some(renew)).await.map_err(|why| {
                 self.look_at_server(server);
                 Error::No(failed(why.words()))
-            })?;
-            if client.tools != ready.tools {
-                self.checked(&it, Ok(&client))?;
-            }
-            Ok::<_, Error>(client)
+            })
         };
         let call = async {
-            let client = slot.local.get_or_try_init(open).await?;
+            let client = {
+                let mut held = slot.local.lock().await;
+                match held.as_ref().and_then(once::Line::used) {
+                    Some(it) => it,
+                    None => {
+                        let new = open().await?;
+                        *held = Some(new.line());
+                        new
+                    }
+                }
+            };
             let mut now = client.tools.iter().filter(|t| t["name"] == name);
             if now.next() != Some(&old) || now.next().is_some() {
+                client.line().give_up();
                 self.passes.lost(proof, server, &slot);
                 self.look_at_server(server);
                 return tools::refuse(NoCode::Invalid, CHANGED);
@@ -360,8 +367,12 @@ impl Host {
             match client.call(name, &given).await {
                 Ok(answer) => Ok(answer),
                 Err(Fault::Lost(why)) => {
-                    self.passes.lost(proof, server, &slot);
-                    self.look_at_server(server);
+                    client.line().give_up();
+                    // To look at it ends it for all. Others may still wait for one that they have in common.
+                    if client.alone() {
+                        self.passes.lost(proof, server, &slot);
+                        self.look_at_server(server);
+                    }
                     tools::refuse(
                         NoCode::Failed,
                         format!(
