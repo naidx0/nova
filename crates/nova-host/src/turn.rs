@@ -1817,7 +1817,9 @@ impl Worker {
                     // What it started may end with it, and nobody wants to find their server or their long test gone. Nor
                     // the timer that they wait for, of which the system knows nothing.
                     let holds = live.holds_open();
-                    let stays = host.stays_for_who_comes_back(thing, rests).filter(|it| *it > Instant::now());
+                    // One that was started for a message that nobody sent has had its time.
+                    let stays =
+                        host.stays_for_who_comes_back(thing, rests).filter(|it| !early && *it > Instant::now());
                     until = if holds.is_some() && Instant::now() < inside {
                         inside
                     } else if let Some(stays) = stays {
