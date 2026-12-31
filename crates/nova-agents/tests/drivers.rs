@@ -82,7 +82,7 @@ impl Drop for Folder {
     fn drop(&mut self) {
         // A program that was just ended may hold it a moment longer. Who ends it may wait on this very thread.
         let remove = || {
-            (0..100).any(|_| {
+            (0..500).any(|_| {
                 std::thread::sleep(Duration::from_millis(20));
                 fs::remove_dir_all(&self.0).is_ok()
             })
