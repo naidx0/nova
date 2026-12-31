@@ -75,14 +75,8 @@ impl Page {
             if unsafe { frame.isMainFrame() } {
                 self.signs(&said);
             }
-        } else if words == "given" {
-            self.given();
         } else {
-            self.typed.set((true, self.typed.get().1));
-            // SAFETY: a live object.
-            if !unsafe { frame.isMainFrame() } {
-                self.typed_inside.set(true);
-            }
+            self.hears_of_words(&words);
         }
     }
 

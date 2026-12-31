@@ -1,7 +1,10 @@
 //! What came in is there once, says who waits, and an agent finds it without ever seeing more than it may.
 #![allow(clippy::unwrap_used)]
 
-use nova_brain::{Brain, Came, ask, read};
+use nova_brain::{
+    Brain, Came, ask,
+    read::{self, Words},
+};
 use nova_model::brain::{DoTalk, How, Kind, Look, MailWay, PARTS, Pile, Same, Sift, Stand, Stream, Which};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -595,6 +598,81 @@ fn what_was_said_in_a_meeting_is_read_with_who_said_it() {
     it.replace("meetings", "2026/ship_plan.vtt", &first[..1], NOW).unwrap();
     let look = Look { count: 9, ..Look::default() };
     assert_eq!(it.stream(&look, NOW).unwrap().talks[0].many, 1);
+}
+
+/// A computer that went off, a program that did, and files that only look like it.
+#[test]
+fn whether_a_meeting_was_cut_off_is_read_in_its_file() {
+    let whole = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v Ada>We ship on Friday.</v>\n\n00:01:00.000 --> 00:01:02.000\n<v Bo>Fine with me.</v>\n";
+    let bytes = |end: &str| [whole.as_bytes(), end.as_bytes()].concat();
+    let part = |end: &str| whole.as_bytes()[..whole.find(end).unwrap()].to_vec();
+    let said = ["We ship on Friday.", "Fine with me."];
+    for (name, file, broke, words) in [
+        ("a.vtt", bytes(""), false, &said[..]),
+        // The end of its last line is missing, and no word.
+        ("a.vtt", bytes("\n\n"), false, &said[..]),
+        ("a.vtt", part("me.</v>"), true, &["We ship on Friday.", "Fine with"][..]),
+        ("a.vtt", part("o>Fine"), true, &said[..1]),
+        ("a.vtt", part("1:00.000 -->"), true, &said[..1]),
+        ("a.vtt", part("\n<v Bo>"), true, &said[..1]),
+        // The disk had promised more than it got.
+        ("a.vtt", bytes(&"\0".repeat(40)), true, &said[..]),
+        ("a.srt", b"1\n00:00:01,000 --> 00:00:04,000\nAda: At 10:30\n".to_vec(), false, &["At 10:30"][..]),
+        ("a.txt", b"Ada: The plums go to J\xc3".to_vec(), true, &["The plums go to J"][..]),
+        // Nobody ends every line of a transcript with a point.
+        ("a.md", b"Ada: The plums go to Bo".to_vec(), false, &["The plums go to Bo"][..]),
+        ("a.txt", b"".to_vec(), false, &[][..]),
+    ] {
+        let file = (Path::new("/m").join(name), file);
+        let (text, is) = read::whole(&file.0, &file.1);
+        let all = read::meeting(Path::new("/m"), &file.0, NOW, &text);
+        let says: Vec<_> = all.iter().map(|it| &*it.text).collect();
+        assert_eq!((is, &*says), (broke, words), "{name}: {:?}", String::from_utf8_lossy(&file.1));
+    }
+}
+
+/// So long nothing is said of it, or the Inbox would call something over that goes on.
+#[test]
+fn a_file_that_grows_with_the_talk_is_told_from_one_that_is_written_when_all_is_said() {
+    let minute = 60_000;
+    let file = |made: Option<i64>| read::File {
+        path: "/m/a.vtt".into(),
+        written: NOW,
+        made: made.map(|it| NOW - it),
+        size: 1,
+    };
+    let words = |many: usize| Words::of(&[Came { text: "a".repeat(many), ..Came::default() }]);
+    for (made, long, many, goes_on, what) in [
+        (Some(0), Some(41 * minute), 20_000, false, "a whole meeting at once"),
+        (Some(4 * minute), Some(41 * minute), 20_000, false, "a program that takes its time to write it"),
+        (Some(41 * minute), Some(41 * minute), 20_000, true, "one that writes along"),
+        (Some(41 * minute), Some(40 * minute), 20_000, true, "and lags behind"),
+        (Some(1_000), Some(4_000), 30, true, "the first words of one that begins"),
+        (Some(0), None, 20_000, false, "words without times, all at once"),
+        (Some(41 * minute), None, 20_000, true, "words without times, one after another"),
+        (Some(1_000), None, 30, true, "the first of them"),
+        // A disk that does not know when: what is long cannot have been written just now.
+        (None, Some(41 * minute), 20_000, false, "a whole one, of no age"),
+        (None, Some(4_000), 30, true, "a short one, of no age"),
+        // Copied from another disk: the copy is younger than what was written.
+        (Some(-9 * minute), Some(41 * minute), 20_000, false, "a copy"),
+    ] {
+        assert_eq!(read::may_go_on(&file(made), long, words(many), 2 * minute), goes_on, "{what}");
+    }
+}
+
+#[test]
+fn a_meeting_is_known_by_its_words_and_not_by_who_is_said_to_have_said_them() {
+    let of = |text: &str| read::meeting(Path::new("/m"), Path::new("/m/a.txt"), NOW, text);
+    let first = of("Ada: We ship on Friday.\nBo: Fine with me.\n");
+    let words = Words::of(&first);
+    let named = of("Ada Lovelace: We ship on Friday.\nBo: fine, with me\n");
+    assert_eq!((Words::of(&named), words.go_on(&named)), (words, false));
+    let more = of("Ada: We ship on Friday.\nBo: Fine with me.\nAda: Then all is said.\n");
+    assert!(words.go_on(&more) && !words.go_on(&first) && !Words::of(&more).go_on(&first));
+    let other = of("Ada: We ship on Monday.\nBo: Fine with me.\nAda: Then all is said.\n");
+    assert!(!words.go_on(&other), "a word was put right");
+    assert_eq!(words.name(), "24-7fb180376f4a54b", "the same with every Nova, on every computer");
 }
 
 /// As the program Messages has it, as far as anybody knows.

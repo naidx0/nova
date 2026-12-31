@@ -101,6 +101,13 @@ pub fn tells(doc: &mut Document, at: NodeId, then: Ms, says: impl Fn(Ms) -> Stri
     node
 }
 
+/// Until when a plan is at its limit, and how far the hours of the person are ahead. These words change at midnight and in the last
+/// minute, so they are looked at on the hours of the person.
+pub fn plan_opens(doc: &mut Document, at: NodeId, (until, ahead): (Ms, Ms)) -> NodeId {
+    let hour = until - (until + ahead).rem_euclid(HOUR);
+    tells(doc, at, hour, move |ms| words::plan_opens(until, hour + ms, ahead))
+}
+
 /// The same for what is only heard or stands under the pointer: this attribute of a node that has it from here alone.
 pub fn names(
     doc: &mut Document,

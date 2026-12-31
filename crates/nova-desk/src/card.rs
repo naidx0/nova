@@ -573,9 +573,7 @@ impl Desk {
 
     /// What happens while the person does nothing: who works, who has gone silent, what comes next, and who is away.
     pub fn goes_on_without(&self) -> Vec<Goes> {
-        let mut running: Vec<_> = self.all_at_work().into_iter().map(|it| it.0).collect();
-        // One that waits for its plan does nothing for days.
-        running.retain(|id| self.thing(*id).is_none_or(|it| !it.waits_for_plan()));
+        let running = self.busy_now();
         let mut all = match running.len() {
             0 => vec![],
             1 => vec![Goes::plain("1 agent goes on without you.")],

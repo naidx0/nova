@@ -267,7 +267,11 @@ fn everything(nova: &Nova, words: &str) -> Vec<Hit> {
     let long = words.chars().count() >= LETTERS;
     if long {
         all.extend(pages::visited(nova, words, VISITED).into_iter().map(|(address, name)| Hit::Visited(address, name)));
-        let made = desk.library().into_iter().filter(|it| fits(&library::name(it.1).0));
+        // Programs after all the rest: many of them are called alike.
+        let mut made: Vec<_> = desk.library_with_code();
+        made.retain(|it| fits(&library::name(it.1).0));
+        made.sort_by_key(|it| nova_desk::is_code(it.1));
+        let made = made.into_iter();
         all.extend(made.take(MADE).map(|it| Hit::Made(it.1.id)));
         let mut called: Vec<_> = desk.projects().into_iter().filter(|it| !it.away && fits(it.name)).collect();
         // The one that is called just that, and the newest.
@@ -438,7 +442,7 @@ fn says<'a>(
             (Icon::Globe, Sign::None, name.as_str().into(), pages::bare(address).into(), End::says(""))
         }
         &Hit::Made(id) => {
-            let (_, it) = nova.desk.library().into_iter().find(|it| it.1.id == id)?;
+            let (_, it) = nova.desk.library_with_code().into_iter().find(|it| it.1.id == id)?;
             let (name, kind) = library::name(it);
             (Icon::FileText, Sign::None, name.into(), it.from.as_str().into(), End::says(kind))
         }

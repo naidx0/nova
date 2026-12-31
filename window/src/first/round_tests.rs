@@ -26,13 +26,13 @@ const ROUND: &str = "#round";
 
 /// What a program of a maker does here: `out` nobody is in, `in` somebody is, `none` it is not here.
 #[derive(Clone, Copy, PartialEq)]
-enum Is {
+pub enum Is {
     None,
     Out,
 }
 
 /// The agents of the new computer, and the commands that change how they are.
-struct Makers {
+pub struct Makers {
     at: PathBuf,
 }
 
@@ -77,7 +77,7 @@ impl Makers {
     }
 
     /// The person says yes in the browser.
-    fn yes(&self, agent: &str) {
+    pub fn yes(&self, agent: &str) {
         std::fs::write(self.at.join(format!("{agent}.yes")), "").unwrap();
     }
 
@@ -91,7 +91,7 @@ impl Makers {
 }
 
 /// Until that is so. The clock of the window goes on meanwhile, as it does while somebody is in their browser.
-fn waits(s: &mut Screen, what: &str, is: impl Fn(&Screen) -> bool) {
+pub fn waits(s: &mut Screen, what: &str, is: impl Fn(&Screen) -> bool) {
     waits_by(s, 100.0, what, is);
 }
 
@@ -110,6 +110,16 @@ fn waits_by(s: &mut Screen, ms: f64, what: &str, is: impl Fn(&Screen) -> bool) {
 
 /// The Desk where all of `there` are signed in, and beside it the new Laptop, with its list in front.
 fn two(there: &[(&str, &str)], here: &[(&str, &str, Is)], site: Option<&Orchard>) -> (Screen, Screen, Makers) {
+    two_with(there, here, site, |_| ())
+}
+
+/// The same, and this is so at the Desk before they are paired.
+pub fn two_with(
+    there: &[(&str, &str)],
+    here: &[(&str, &str, Is)],
+    site: Option<&Orchard>,
+    before: impl FnOnce(&mut Screen),
+) -> (Screen, Screen, Makers) {
     let book = MemoryLookup::new();
     let there: Vec<_> = there.iter().map(|it| (it.0, it.1, Some(true))).collect();
     let mut a = screen_with("Desk", &book, |data| {
@@ -119,6 +129,7 @@ fn two(there: &[(&str, &str)], here: &[(&str, &str, Is)], site: Option<&Orchard>
         }
         agents(data, &there[usize::from(github)..]);
     });
+    before(&mut a);
     let mut makers = None;
     let mut b = screen_with("Laptop", &book, |data| makers = Some(Makers::new(data, here)));
     connected(&mut b);
@@ -381,8 +392,8 @@ fn whoever_goes_somewhere_else_still_has_skip_and_stop() {
     a.run(16.0);
 }
 
-/// Nobody pressed for what it asks after its first press. The keyboard stands on Cancel, also beside a field, so an Enter that was
-/// meant for something else is no yes, and while somebody writes nothing comes up. It took the keyboard in the middle of a word.
+/// Nobody pressed for what it asks after its first press. The keyboard stands on no answer, also beside a field, so an Enter that was
+/// meant for something else is no yes and no no, and while somebody writes nothing comes up. It took the keyboard in the middle of a word.
 #[test]
 fn what_it_asks_by_itself_waits_while_somebody_writes_and_is_no_yes_by_accident() {
     let (mut a, mut b, makers) = two(&[], &[("codex", "Codex", Is::Out)], None);
@@ -405,8 +416,10 @@ fn what_it_asks_by_itself_waits_while_somebody_writes_and_is_no_yes_by_accident(
     }
     waits(&mut b, "its question", |s| !s.all("#yes-field").is_empty());
     b.run(300.0);
-    assert_eq!(b.window.ui.focused(), Some(b.one("#yes-no")));
     b.key(Key::Enter, Modifiers::default());
+    b.run(600.0);
+    assert_eq!(b.all("#yes-field").len(), 1, "it still waits for its answer");
+    b.press("#yes-no");
     b.run(600.0);
     assert!(b.all("#yes-field").is_empty());
     let here = b.window.nova.here().unwrap();

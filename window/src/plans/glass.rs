@@ -1,7 +1,7 @@
 //! The sheets of glass of a plan: what stands behind a step, how many are at work at the same time, and the list that an
 //! agent keeps for itself.
 
-use nova_desk::{Doing, Far, Show, words};
+use nova_desk::{Doing, Far, Show, Sign, words};
 use nova_model::{
     StepId, ThingId,
     plans::{By, DoPlan, MOST_AT_ONCE, Plan, Set, State, Step, Then},
@@ -333,6 +333,7 @@ fn part<'a>(it: &Doing<'a>, step: usize) -> Option<(&'a str, String)> {
 
 fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let it = nova.desk.doing(thing).filter(|it| !it.page);
+    let limit = nova.desk.waits_for_plan(thing).is_some();
     let guest = nova.desk.is_guest(thing);
     ui!(retain doc, at =>
         <div>
@@ -342,7 +343,7 @@ fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeI
                         <li>
                             if let Some((name, count)) = part(it, i) { <p class="plan-part"><span class="fades">{name}</span><span class="digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &count)}</span></p> }
                             <div class="plan-of-list" class:past={*far == Far::Done} class:now={i == it.at}>
-                                <span class="plan-tick">if *far == Far::Done { <i:check/> } else if i == it.at { {|doc: &mut Document, at| crate::signs::work(doc, at, crate::signs::does(nova, thing))} } else { <i class="pl-nth digits">{(i + 1).to_string()}</i> }</span>
+                                <span class="plan-tick">if *far == Far::Done { <i:check/> } else if i == it.at && limit { {|doc: &mut Document, at| crate::marks::draw(doc, at, Sign::Limit, Icon::Limit)} } else if i == it.at { {|doc: &mut Document, at| crate::signs::work(doc, at, crate::signs::does(nova, thing))} } else { <i class="pl-nth digits">{(i + 1).to_string()}</i> }</span>
                                 <span>{words}</span>
                             </div>
                         </li>

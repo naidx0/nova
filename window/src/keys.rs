@@ -11,7 +11,7 @@ use crate::left::change::{self, Named};
 use crate::nova::Nova;
 use crate::pages;
 use crate::press::{drawn, hand};
-use crate::{all, control};
+use crate::{all, control, first};
 use crate::{reach, rooms, rove, windows};
 
 #[cfg(test)]
@@ -32,7 +32,7 @@ pub fn is_held(doc: &Document) -> bool {
     doc.state::<Held>(doc.root()).is_some_and(|it| it.0)
 }
 
-/// From the box: once nothing is left that it closes, Escape is for the agent there.
+/// From the box: once nothing is left that it closes, Escape is for the agent there, or closes the empty half of a split.
 pub fn escapes(doc: &mut Document, thing: ThingId) {
     doc.set_state(doc.root(), Escapes(thing));
 }
@@ -58,7 +58,7 @@ pub fn listen(doc: &mut Document) {
             return;
         }
         let paged = pages::paged(doc);
-        if rove::choices(doc, ev) || control::key(doc, ev, held) || pages::key(doc, ev) || !paged && all::key(doc, ev) {
+        if rove::choices(doc, ev) || control::key(doc, ev, held) || pages::key(doc, ev) || first::key(doc, ev, held) || !paged && all::key(doc, ev) {
             return;
         }
         if !paged && crate::talk::by_page::key(doc, ev) {
@@ -107,7 +107,11 @@ pub fn listen(doc: &mut Document) {
                     control::front(n);
                 }
                 if let Some(Escapes(thing)) = stops {
-                    n.act(|d| d.escape_in_box(thing));
+                    if n.act(|d| d.leaves_half(thing)) {
+                        n.focus_box();
+                    } else {
+                        n.act(|d| d.escape_in_box(thing));
+                    }
                 }
             });
         }

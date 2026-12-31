@@ -86,6 +86,9 @@
 /* What opens is a word of its sentence in the pale blue, with the sign of what it is. No line ends between the two: what stands there is a space that does not break. */
 .answer .md .link-to { color: var(--link); font: inherit; cursor: pointer; }
 .answer .md .link-to.did-line { color: var(--words3); cursor: default; text-decoration: none; }
+.answer .md .link-to.cites { display: inline-block; position: relative; vertical-align: 5px; font: var(--count); font-variant-numeric: tabular-nums; color: var(--words3); }
+.answer .md .link-to.cites:hover { color: var(--words); text-decoration: none; }
+.answer .md .link-to.cites::after { content: ""; position: absolute; inset: -4px -3px -6px; }
 .answer .md .link-to.offered { padding: 3px 10px; border-radius: var(--r-pill); background: var(--soft); color: var(--words); }
 .answer .md .link-to.offered:hover { background: var(--soft-on); text-decoration: none; }
 .answer .md .link-to:hover { text-decoration: underline; text-decoration-color: currentColor; }
@@ -604,12 +607,93 @@
 /* Bright is only what is said to the person. */
 .thought .answer .md :is(h1, h2, h3, h4, .titled, .leads, strong, em, code:not(.link-to)) { color: inherit; }
 
+/* Where an answer comes from: how many pages in its last line, and under that which. Shut the list has no room. */
+.act.bare.read-pages { height: 22px; padding: 0; border-radius: 4px; font: inherit; color: inherit; }
+.act.bare.read-pages:is(:hover, [aria-expanded="true"]) { color: var(--words); background: none; }
+.read-pages:focus-visible { outline-offset: -1px; }
+.read-signs { display: flex; }
+.read-signs > * + * { margin-left: -4px; }
+.read-sign { flex: none; display: block; width: 14px; height: 14px; border-radius: 4px; }
+.read-signs .read-sign { box-shadow: 0 0 0 1px var(--page); background: var(--page); }
+.read-sign > :is(.ico, svg) { display: block; width: 14px; height: 14px; }
+.row-lists .told { pointer-events: auto; opacity: 1; }
+.row-told + .talk-row.row-read { padding-top: 0; }
+.row-read + .talk-row:not(.row-turns) { padding-top: 12px; }
+.read-all { max-height: 360px; margin: 0 -12px; padding: 2px 12px 10px; }
+.act.bare.read-line { display: flex; align-items: center; justify-content: flex-start; gap: 0; width: 100%; min-width: 0; height: 28px; padding: 0; font: var(--work); color: var(--words2); text-align: left; }
+.act.bare.read-line:is(:hover, [aria-expanded="true"]) { color: var(--words); background: none; }
+.read-one .read-sign { margin-right: 9px; color: var(--words3); }
+.act.bare > .read-name { flex: 0 1 auto; margin-right: 0; padding-right: 7px; mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent); }
+.read-site { flex: none; max-width: 38%; padding-left: 10px; color: var(--words3); font: var(--second); }
+.act.bare.read-rest, .act.bare.read-no, .read-own { color: var(--words3); }
+.read-own { height: 24px; margin: 0; font: var(--work); line-height: 24px; }
 .row-made { padding-top: 4px; }
 /* A file belongs to the answer directly above it. Keep one gap between them. */
 .row-answer.before-files { padding-bottom: 4px; }
 .row-made, .row-files { padding-bottom: 24px; }
 .changed { position: relative; top: -2px; display: flex; align-items: center; gap: 14px; width: max-content; max-width: 100%; height: 28px; font: var(--work); color: var(--words2); }
 .one-file { min-width: 0; display: flex; align-items: center; gap: 8px; }
+/* What proves work on code: the one line at its end. It breaks between two of the three and never inside one. What is told of the
+   answer has the room that is left, and of that only Copy and the time never go. */
+.row-files.row-proves { padding-bottom: 20px; }
+.proof-line { display: flex; align-items: flex-start; gap: 22px; font: var(--work); color: var(--words2); }
+.proof-three { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 22px; }
+.proof-one { position: relative; flex: none; max-width: 100%; display: flex; align-items: center; gap: 8px; height: 28px; white-space: nowrap; }
+button.proof-one:hover, .proof-one.open { color: var(--words); }
+.proof-one.quiet { color: var(--words3); }
+button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
+.proof-one.wrong, .proof-bad { color: var(--stopped); }
+.proof-one:focus-visible, .proof-file:focus-visible { outline-offset: 3px; border-radius: 4px; }
+.proof-one .lines { gap: 5px; }
+/* It comes into the air behind the words, so nothing goes aside for it. */
+.proof-one .arrow { position: absolute; left: 100%; top: 9px; margin-left: 6px; display: grid; place-items: center; width: 9px; height: 9px; color: var(--words3); opacity: 0; transition: transform var(--unrolls) var(--lands), opacity var(--goes) var(--lands); }
+.proof-one .arrow .ico { width: 9px; height: 9px; }
+.proof-one:is(:hover, :focus-visible, .open) .arrow { opacity: 1; }
+.proof-one.open .arrow { transform: rotate(90deg); }
+.proof-sign { flex: none; position: relative; width: 16px; height: 16px; display: grid; place-items: center; color: var(--words3); }
+.proof-sign .ico { width: 16px; height: 16px; }
+.proof-sign .proof-good { color: var(--good); }
+.proof-sign .proof-bad { color: var(--stopped); }
+.proof-dash { width: 8px; height: 1.6px; border-radius: 1px; background: currentColor; }
+.proof-two i { position: absolute; left: 2px; bottom: 2px; width: 5px; height: 12px; border-radius: 1px; background: var(--at-rest); }
+.proof-two i:last-child { left: 9px; height: 5px; background: var(--ask); }
+/* From the right edge on, and what does not fit goes to a line that nobody sees, each of them whole. */
+.told.beside { position: static; flex: 1 1 0; min-width: 118px; flex-flow: row-reverse wrap; align-content: flex-start; gap: 0 10px; height: 28px; padding: 0; overflow: hidden; }
+.told.beside > * { flex: none; order: 2; height: 28px; line-height: 28px; }
+.told.beside > .told-copy { order: 1; margin: 0; }
+.told.beside > .told-ago { order: 0; }
+.told.beside > .told-took { opacity: var(--points, 0); }
+.proof-box { margin-top: 8px; padding: 12px 16px; border-radius: 12px; background: var(--raised); font: var(--work); line-height: 20px; color: var(--words); user-select: text; }
+.proof-box p { margin: 0; }
+.proof-ran { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+.proof-ran code { min-width: 0; font: var(--output-type); color: var(--words3); overflow-wrap: anywhere; white-space: pre-wrap; }
+.proof-ran:last-child { margin-bottom: 0; }
+.proof-box .proof-was { flex: none; font: var(--second); line-height: 20px; color: var(--words3); }
+.proof-test { display: flex; align-items: flex-start; gap: 12px; padding: 4px 0; }
+.proof-test .proof-sign { margin-top: 2px; }
+.proof-name { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.proof-rest { padding: 4px 0; color: var(--words3); }
+.proof-rest.beside { padding-left: 28px; }
+.proof-by + .proof-by { margin-top: 12px; }
+.proof-number { display: flex; gap: 12px; padding: 7px 0; }
+.proof-number .proof-name { flex: 0 0 150px; padding-top: 2px; }
+.proof-bars { flex: 1 1 0; min-width: 0; }
+.proof-bar { display: flex; align-items: center; gap: 10px; height: 24px; font: var(--second); color: var(--words3); }
+.proof-bar > :first-child { flex: 0 0 44px; }
+.proof-room { flex: 1 1 0; min-width: 0; }
+.proof-room i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--at-rest); }
+.proof-bar.now i { background: var(--ask); }
+.proof-value { flex: none; min-width: 74px; text-align: right; }
+.proof-bar.now .proof-value { font-weight: 500; color: var(--words); }
+.proof-file { width: 100%; display: flex; align-items: center; gap: 12px; height: 30px; }
+.proof-file .fades { flex: 1 1 0; min-width: 0; text-decoration: underline; text-decoration-color: var(--words3); }
+.proof-file:hover .fades { color: var(--words); text-decoration-color: var(--words); }
+.proof-file .lines { gap: 5px; }
+.proof-code { margin: 2px 0 8px 28px; border-radius: 8px; overflow: hidden; }
+.proof-code pre { min-height: 20px; margin: 0; padding: 0 10px; font: var(--output-type); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--words3); }
+.proof-code .told-more { background: var(--ok-tint); color: var(--words); }
+.proof-code .told-less { background: var(--bad-tint); color: var(--words); }
+@container pane (max-width: 560px) { .proof-number { display: block; } .proof-number .proof-name { display: block; } .proof-code { margin-left: 0; } }
 .more-files { flex: none; color: var(--words3); }
 .changed .fades { margin-right: -14px; }
 /* As many files as the line has room for: some stand there only in a wide talk, and how many are left is said for both. */
@@ -618,7 +702,7 @@
 .goes-on { display: flex; flex-wrap: wrap; gap: 8px; }
 .changed .lines { gap: 6px; }
 .row-plan:has(.card:not(.away)) { padding-top: 6px; padding-bottom: 18px; }
-.card { padding: 14px; display: grid; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }
+.card { display: inline-grid; max-width: 100%; padding: 14px 18px 14px 14px; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }
 .card.away { display: none; }
 .card-name { display: flex; align-items: baseline; gap: 7px; font: var(--asked); }
 .card-name span { font: var(--interface); color: var(--words3); }
@@ -635,19 +719,32 @@
 
 /* The box floats over the end of its talk. Its 16 and the 12 before its words are the 28 of a row of the talk. */
 .dock { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; padding: var(--fades) 16px 16px; pointer-events: none; }
-/* The talk fades at its foot, beside the box and behind it. */
-.dock::before { content: ""; position: absolute; inset: auto 0 0; height: 84px; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 18px, color-mix(in srgb, var(--page) 80%, transparent) 34px, var(--page) 48px); }
-/* Stop behind the box. Allow 36px for the footer and 4px where pictures meet the round corners. */
-.talk:has(.talk-footer) .talk-scroll { clip-path: inset(0 0 40px); }
+/* One soft ground lies round the box (decided 134): the talk goes on there, blurred and dimmed, behind the line that is said over the
+   box and behind the computer and the numbers under it. It is no plate: it begins out of nothing, has no corner and no side, and is
+   over soon behind the box, whose own glass shows the colour of the talk. What is bright is held at a third of white first, so that
+   one reads both lines over a white page too, and the colour of the page itself stays as it is. */
+.dock {
+  --round-box: blur(12px) brightness(3) brightness(0.3334); --soft-sides: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+  --ground-1: color-mix(in srgb, var(--page) 20%, transparent); --ground-2: color-mix(in srgb, var(--page) 52%, transparent); --ground-3: color-mix(in srgb, var(--page) 30%, transparent); --ground-4: color-mix(in srgb, var(--page) 66%, transparent);
+}
+/* Under the box, which ends 36 above the foot, it goes out to the page, as the talk does at its upper edge. */
+.dock::before {
+  content: ""; position: absolute; inset: auto 0 0; height: 64px; pointer-events: none; backdrop-filter: var(--round-box);
+  background: linear-gradient(to bottom, var(--ground-3) 28px, var(--ground-4) 46px, var(--out-5)); mask-image: linear-gradient(to bottom, transparent, #000 24px);
+}
+/* It comes over `--fades-in` in the curve in which the talk goes out at the top, and ends over `--fades-out`. */
+.over-lines::before, .box-above::before, .dock::after {
+  --begins: linear-gradient(to bottom, transparent, rgb(0 0 0 / 4%) calc(var(--fades-in) * 0.18), rgb(0 0 0 / 18%) calc(var(--fades-in) * 0.38), rgb(0 0 0 / 42%) calc(var(--fades-in) * 0.58), rgb(0 0 0 / 70%) calc(var(--fades-in) * 0.76), rgb(0 0 0 / 90%) calc(var(--fades-in) * 0.9), #000 var(--fades-in), #000 calc(100% - var(--fades-out)), transparent);
+}
 /* A sign that stands there alone is on a small piece of glass, and the words beside it still belong to the talk. */
 .only-signs .over-signs { border-radius: var(--r-pill); box-shadow: none; }
 .over-view.open + .only-signs .over-signs { background: none; backdrop-filter: none; }
 .dock-in { position: relative; max-width: var(--measure); margin: 0 auto; pointer-events: auto; }
-/* A new tab hangs from its heading, so what comes below the box moves nothing. The head of the pane is 44. */
-.fresh .dock { --measure: 592px; --over: max(12px, 50% - var(--new-over, 230px)); top: 0; padding-top: 0; padding-bottom: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-padding: calc(var(--covers, 100px) + 28px) 0 28px; pointer-events: auto; }
+/* A new tab hangs from its heading, so what comes below the box moves nothing. In the half of a split the open tabs stand over the box and grow upwards. The head of the pane is 44. */
+.fresh .dock { --measure: 592px; --over: max(var(--over-least, 12px), 50% - var(--new-over, 230px) - var(--offers, 0px)); top: 0; padding-top: 0; padding-bottom: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-padding: calc(var(--covers, 100px) + 28px) 0 28px; pointer-events: auto; }
 /* The room for a second line of who can answer. The first minute has no such line, and needs all of the least window. */
-@container pane (max-width: 640px) { .fresh .dock:not(:has(> .no-agent)) { --over: max(48px, 50% - var(--new-over, 230px)); } }
-.fresh .dock::before { content: ""; position: static; display: block; height: var(--over); background: none; }
+@container pane (max-width: 640px) { .fresh .dock:not(:has(> .no-agent)) { --over: max(48px, 50% - var(--new-over, 230px) - var(--offers, 0px)); } }
+.fresh .dock::before { content: ""; position: static; display: block; height: var(--over); background: none; backdrop-filter: none; mask-image: none; }
 /* It goes as far as the box needs to come to the upper edge, where it stays. */
 .fresh .dock-in { min-height: calc(100% - var(--over) + var(--further, 0px)); }
 .fresh .box { position: sticky; z-index: 2; top: 12px; }
@@ -680,22 +777,39 @@
 /* In a narrow one the computer is its sign alone, with its name in the hint. */
 @container pane (max-width: 640px) { .word-computer .fades { display: none; } }
 .box-above { position: relative; }
-/* What is said over the box stands on the page: the talk goes out softly before the first of it, evenly over all of its width, and
-   no word has a piece of glass around it (decided 52). Behind the box it goes on, whose glass shows its colour. With nothing
-   there it goes on up to the box: a share of no height is none. A strip and no mask, which draws the whole talk into a picture. */
+/* Over the box the talk goes out softly before what is there, evenly over all of its width, and no word has a piece of glass around it
+   (decided 52): before the box itself, a question, or what is open over it. No line of words is cut in half there, and the last words
+   of the talk stand 24 above it. */
 .over-lines { position: relative; display: flex; flex-direction: column; }
-.over-lines::before, .box-above:has(> :is(.talk-now:not(.only-signs), .looks-now)):not(:has(> .over-view.open))::before {
-  content: ""; position: absolute; z-index: -1; left: -16px; right: var(--to-bar, -16px); top: max(-22px, -9999%); bottom: max(var(--goes-on, -30px), -9999%); pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--out-1) 5px, var(--out-2) 11px, var(--out-3) 16px, var(--out-4) 21px, var(--out-5) 25px, var(--page) 28px, var(--page) calc(100% - var(--softly, 22px)), transparent);
+.over-lines::before, .box-above::before {
+  --fades-in: 20px; --fades-out: 12px; content: ""; position: absolute; z-index: -1; left: var(--to-side, -16px); right: var(--to-bar, -16px); top: -20px; height: 50px; pointer-events: none; backdrop-filter: var(--round-box);
+  background: linear-gradient(to bottom, var(--ground-1), var(--ground-2) var(--fades-in)); mask-image: var(--begins), var(--soft-sides); mask-composite: intersect;
 }
-/* With no line there it goes out before what comes instead: the box itself, a question or what is open over it. No line of words is
-   cut in half there. It ends 3 within, where the round corner is over, and the last words of the talk stand 24 above it. */
-.box-above:not(:has(> :is(.talk-now, .looks-now)))::before, .box-above:has(> .over-view.open)::before {
-  content: ""; position: absolute; z-index: -1; left: -16px; right: var(--to-bar, -16px); top: -20px; height: 23px; pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--out-1) 4px, var(--out-2) 8px, var(--out-3) 13px, var(--out-4) 18px, var(--out-5) 22px, var(--page) 25px);
+/* And before a line that is said there, from the first of it to behind the box. A share of no height is none. */
+.over-lines::before, .box-above:has(> :is(.talk-now:not(.only-signs), .looks-now)):not(:has(> .over-view.open))::before { --fades-in: 32px; --fades-out: 22px; top: max(-26px, -9999%); bottom: max(-36px, -9999%); height: auto; }
+/* Beside signs alone the talk goes on, so it goes out at the box, which is 8 under them, and not over them: where it does with nothing
+   there. */
+.box-above:has(> .only-signs):not(:has(> .over-view.open))::before { top: auto; bottom: -38px; }
+/* A small page that is wider than the words goes out beside the box where they do over it. That begins behind the sides of the box,
+   within its round corners, and so far the strips over and under the box end. */
+@container pane (min-width: 1000px) {
+  .talk:has(.goes-wide) :is(.over-lines, .box-above) { --to-side: 22px; --to-bar: 22px; }
+  .talk:has(.goes-wide) .dock { --soft-sides: linear-gradient(#000, #000); --aside: calc(50% - var(--measure) / 2 + 22px); }
+  .talk:has(.goes-wide) .dock::before { left: var(--aside); right: var(--aside); }
+  .talk:has(.goes-wide) .dock::after {
+    --fades-in: 20px; --fades-out: 0px; content: ""; position: absolute; z-index: -1; inset: calc(var(--fades) - 20px) 0 0; pointer-events: none; backdrop-filter: var(--round-box);
+    background: linear-gradient(to bottom, var(--ground-1), var(--ground-2) var(--fades-in), var(--ground-2) calc(100% - 64px), var(--ground-3) calc(100% - 36px), var(--ground-4) calc(100% - 18px), var(--out-5));
+    mask-image: var(--begins), linear-gradient(to right, #000 var(--aside), transparent var(--aside), transparent calc(100% - var(--aside)), #000 calc(100% - var(--aside))); mask-composite: intersect;
+  }
+  /* As over a line that is said there. */
+  .talk:has(.goes-wide) .dock:has(.box-above > :is(.talk-now:not(.only-signs), .looks-now)):not(:has(.over-view.open))::after { --fades-in: 32px; top: calc(var(--fades) - 26px); }
 }
-/* A solid box shows nothing of it. */
-@media (prefers-reduced-transparency: reduce) { .over-lines, .box-above { --goes-on: 0px; --softly: 0px; } }
+/* With less of what one sees through there is no blur either: the page itself lies round a solid box, and the talk ends behind it, 36 for
+   the line under it and 4 where a picture meets the round corners. */
+@media (prefers-reduced-transparency: reduce) {
+  .talk:has(.talk-footer) .talk-scroll { clip-path: inset(0 0 40px); }
+  .dock { --round-box: none; --ground-1: transparent; --ground-2: var(--page); --ground-3: var(--page); --ground-4: var(--page); }
+}
 /* In a narrow pane the bar one scrolls with is within that. */
 @container pane (max-width: 740px) { .over-lines, .box-above { --to-bar: -4px; } }
 .fresh :is(.over-lines, .box-above)::before { display: none; }
@@ -707,7 +821,7 @@
   background: linear-gradient(to right, var(--page) 22px, transparent 22px, transparent calc(100% - 22px), var(--page) calc(100% - 22px));
   mask-image: linear-gradient(to bottom, transparent, #000 6px);
 }
-.talk-on-glass :is(.over-view, .over-lines, .box-above, .dock)::before { display: none; }
+.talk-on-glass :is(.over-view, .over-lines, .box-above, .dock)::before, .talk-on-glass .dock::after { display: none; }
 /* What is open over the line comes out of the box as a question does. Its glass goes on behind the line (28 and 8), which is
    its last one and stands still. It grows upwards, so what is in it hangs at its lower edge. */
 .box-above > .over-view { margin-bottom: -36px; padding-bottom: 36px; opacity: 0; pointer-events: none; transition: opacity var(--unrolls) var(--lands); }
@@ -740,6 +854,15 @@
 .over-slot > .over-sheet { border-radius: 0; background: none; backdrop-filter: none; box-shadow: none; }
 @starting-style { .over-crew, .over-slot > .over-sheet { opacity: 0; transform: none; } }
 :is(.over-crew, .over-slot > .over-sheet).bye { opacity: 0; transition-duration: var(--goes); }
+/* What was left behind: a quiet line of its own, with two words for it. Only its name gives room. */
+.left-behind { display: flex; align-items: center; gap: 4px; height: 28px; margin: 0 40px 8px 12px; font: var(--work); color: var(--words3); white-space: nowrap; pointer-events: auto; transition: opacity var(--comes) var(--lands); }
+.left-behind.bye { opacity: 0; transition-duration: var(--goes); }
+@starting-style { .left-behind { opacity: 0; } }
+.behind-in { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.behind-says { flex: 0 1 auto; min-width: 0; display: flex; margin: 0 6px 0 0; white-space: pre; }
+.behind-name { min-width: 0; margin-right: -14px; }
+.behind-rest { flex: none; }
+@container pane (max-width: 560px) { .left-behind { margin: 0 30px 8px 12px; } }
 /* Keep the controls under the pointer when a list opens above them. */
 .talk-now { --to-talk: -28px; display: flex; align-items: center; gap: 16px; position: relative; height: 28px; margin: 0 40px 8px; font: var(--work); color: var(--words2); white-space: nowrap; }
 .talk-now .over-signs { margin-right: -8px; }
@@ -770,9 +893,6 @@
 .step-now { display: flex; align-items: center; gap: 10px; flex: 0 100 auto; min-width: 96px; height: 28px; color: var(--words3); }
 .step-now .fades { margin-right: -8px; }
 .step-now:hover { color: var(--words); }
-/* Of a plan that was put away only the way to it is left. */
-.plan-off { min-width: 0; flex: none; gap: 8px; }
-.plan-off .plan-is { color: inherit; }
 .step-gone { margin-left: -8px; color: var(--words3); }
 /* With nothing before it, it begins where the line does. */
 .talk-now:not(:has(.talk-does)) :is(.step-now, .plan-starts) { order: -1; }
@@ -785,7 +905,14 @@
 .talk-does { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .talk-does .talk-runs { min-width: 0; }
 /* The hour at which a plan opens stands at the end of its words, so with the way to another account beside it none is cut. */
-@container pane (max-width: 560px) { .talk-does > .goes-over { margin-right: -10px; } .talk-does:has(> .goes-over) + .with-grows { display: none; } }
+.past-limit { flex: none; display: flex; align-items: center; gap: 2px; }
+@container pane (max-width: 560px) { .talk-does > .past-limit { margin-right: -10px; } .talk-does:has(> .past-limit) + .with-grows { display: none; } }
+/* "Plan opens tomorrow at 10:28 PM" beside "Go on with another agent" needs all of it. */
+@container pane (max-width: 500px) {
+  .talk-now:has(.past-limit) { --to-talk: -4px; margin: 0 16px 8px; }
+  .talk-does:has(> .past-limit) { gap: 0; }
+  .talk-does:has(> .past-limit) .talk-runs > :first-child { display: none; }
+}
 .talk-gone { gap: 10px; color: var(--words3); }
 .talk-stays { flex: none; display: flex; align-items: center; gap: 4px; color: var(--words3); }
 /* The name of the command keeps its room: the time goes first, then all but the way that is left. */
@@ -803,7 +930,7 @@
 .talk-does:has(.line-stop) .talk-runs:not(:has(.arrow)) { margin-right: 11px; }
 .talk-says.brief { --light-end: 264px; }
 .typing-says .talk-says, .talk-runs .talk-says { --calm: var(--row-rests); --light: #fff; }
-.talk-runs .talk-says.rests { color: var(--calm); background: none; animation: none; }
+:is(.typing-says, .talk-runs) .talk-says.rests { color: var(--calm); background: none; animation: none; }
 .talk-runs:not([disabled]):hover { color: var(--words); }
 .talk-runs .arrow { display: grid; place-items: center; flex: none; width: 9px; height: 9px; color: var(--words3); transform: rotate(-90deg); }
 .talk-runs .arrow .ico { width: 9px; height: 9px; }
@@ -842,7 +969,9 @@
 .going-go .ico { flex: none; width: 15px; height: 15px; color: var(--words3); }
 .row > .going-name { flex: 0 1 auto; }
 .row > .going-says { flex: 1 1 0; min-width: 40%; color: var(--words3); }
-.going-go .helper-time { margin-left: auto; }
+.going-go .helper-time, .going-holds { margin-left: auto; }
+.going-holds { flex: none; color: var(--words2); font: var(--second); }
+.going-holds + .helper-time { margin-left: 0; }
 .going-line.calls-you :is(.ico, .going-says) { color: var(--ask-words); }
 .going-line:has(.act) .going-go { padding-right: 112px; }
 .going-end { position: absolute; top: 2px; right: 4px; }
@@ -923,6 +1052,50 @@
 .helper-acts.goes-on { flex-wrap: nowrap; }
 .helper-acts .icon { width: 20px; height: 20px; }
 .who-helps .helps:has(.goes-on) .helper-time { display: none; }
+/* What one can do for one that waits, and before that what it means. In a list it comes with the pointer. */
+.helper-starts { flex: none; display: flex; align-items: center; gap: 6px; }
+.helper-starts .act { height: 20px; }
+/* In a list the computer is a sign alone, where its words would lie over the name, and in the smallest window too. */
+.helper-starts [data-does="elsewhere"] .ico { display: none; }
+.who-helps .helper-starts [data-does="elsewhere"] { padding: 0 6px; }
+.who-helps .helper-starts [data-does="elsewhere"] > span { display: none; }
+.who-helps .helper-starts [data-does="elsewhere"] .ico { display: block; }
+@container pane (max-width: 760px) {
+  .starts-in-list [data-does="elsewhere"] { padding: 0 6px; }
+  .starts-in-list [data-does="elsewhere"] > span { display: none; }
+  .starts-in-list [data-does="elsewhere"] .ico { display: block; }
+}
+.starts-cost { margin-right: 2px; font: var(--second); color: var(--words3); white-space: nowrap; }
+.helps > .helper-starts { position: absolute; top: 0; right: 0; height: 32px; margin-right: 36px; opacity: 0; pointer-events: none; }
+.helps:has(.helper-starts):hover, .helps:has(.helper-starts :focus-visible) { display: flex; align-items: center; border-radius: 10px; background: var(--helper-over, var(--soft)); }
+.helps:hover > .helper-starts, .helps > .helper-starts:has(:focus-visible) { position: static; opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+.helps:has(.helper-starts):hover .helper, .helps:has(.helper-starts :focus-visible) .helper { flex: 1; width: auto; min-width: 0; background: none; }
+.who-helps .helps:has(.helper-starts):hover .helper-first .helper-name { max-width: none; }
+/* Of two lines both end before the presses. */
+.crew-list .helps > .helper-starts { height: 42px; }
+.crew-list .helps:has(.helper-starts):hover .helper { padding-right: 10px; }
+.crew-list .helps:has(.helper-end):has(.helper-starts):hover .helper-time { visibility: hidden; }
+/* Who that is and what a press means come first. The computer has its place in the other lists and in its own talk. */
+@container pane (max-width: 640px) {
+  .who-helps .helps:has(.helper-starts):hover .helper-first .helper-name { flex: 0 1 auto; }
+  .who-helps .helps:has(.helper-starts):hover .helper-now, .who-helps .helper-starts [data-does="elsewhere"] { display: none; }
+  .crew-list .helps > .helper-starts { flex-wrap: wrap; justify-content: flex-end; align-content: center; gap: 0 6px; width: 172px; }
+  .crew-list .starts-cost { flex: 0 0 100%; margin: 0; line-height: 18px; text-align: right; }
+}
+/* Over the box how long it waits gives way to what it waits for and what one can do. */
+.talk-now:has(.helper-starts) :is(.with-grows, .talk-since) { display: none; }
+.talk-now .helper-starts { margin: 0 -28px 0 auto; }
+/* Over the box a narrow window has them under the line: what is missing and what a press means are both said in full. */
+@container pane (max-width: 560px) {
+  .talk-now:has(.helper-starts) { flex-wrap: wrap; row-gap: 0; height: auto; }
+  .talk-now .helper-starts { flex: 0 0 calc(100% + 30px); justify-content: flex-end; height: 28px; margin-right: -30px; }
+  .talk-now .starts-cost { flex: 1; }
+  .talk-now .helper-starts .act { padding: 0 9px; }
+}
+@container pane (max-width: 440px) {
+  .talk-now .helper-starts [data-does="elsewhere"] > span { display: none; }
+  .talk-now .helper-starts [data-does="elsewhere"] .ico { display: block; }
+}
 /* How all of a swarm stand: a comb, in which each keeps its place. */
 .comb { position: relative; width: calc((var(--columns) + 0.5) * var(--wide)); height: calc(var(--wide) * 2.85); --wide: 16px; margin: 4px 10px 8px; }
 .comb-one { position: absolute; left: calc(var(--column) * var(--wide)); top: calc(var(--row) * var(--wide) * 0.87); width: var(--wide); height: calc(var(--wide) * 1.1); display: grid; place-items: center; border-radius: var(--r-chip); color: var(--who); }
@@ -991,9 +1164,9 @@
 .looks-when { flex: none; font: var(--second); color: var(--words3); }
 .looks-tell { flex: 0 1 auto; min-width: 0; }
 /* The faintest ink in the box must hold over a white picture. */
-/* No outline or shadow. */
-.box { position: relative; border-radius: var(--r-box); box-shadow: none; --words2: var(--on-glass); --words3: var(--writes-quiet); }
-.box.glass { --pop-fill: color-mix(in srgb, var(--writes) 78%, transparent); --pop-filter: var(--writes-filter); }
+/* One thin edge, as even all round, and no shadow: also where it is solid. */
+.box { position: relative; border-radius: var(--r-box); box-shadow: var(--writes-edge); --words2: var(--on-glass); --words3: var(--writes-quiet); }
+.box.glass { --pop-fill: color-mix(in srgb, var(--writes) 62%, transparent); --pop-filter: var(--writes-filter); }
 @media (prefers-reduced-transparency: reduce) { .box { background: var(--box-ground); backdrop-filter: none; } }
 .question-place:not(.glass) { background: var(--page); }
 .talk-now { --calm: var(--on-glass); --words2: var(--on-glass); }
@@ -1162,6 +1335,7 @@ a.named:hover { background: var(--pressed); }
 
 /* A question comes out of the box, over it. The talk behind it stays where it is. */
 .question-place:empty { display: none; }
+.question-place.glass { --pop-fill: var(--question-fill); --pop-filter: var(--question-filter); }
 .box-asks > .edge-place { display: none; }
 .question { display: grid; grid-template-rows: 1fr; animation: question-comes var(--changes) var(--lands); transition: grid-template-rows var(--comes) var(--lands), opacity var(--goes) var(--lands); }
 .question.question-goes { grid-template-rows: 0fr; pointer-events: none; opacity: 0; }
@@ -1175,8 +1349,8 @@ a.named:hover { background: var(--pressed); }
 @container pane (max-height: 440px) { .question-words { max-height: 92px; } }
 .asked { display: flex; gap: 10px; font: var(--asked); }
 .asked span { min-width: 0; overflow-wrap: anywhere; }
-.asked .question-more { flex: none; margin-left: auto; font: var(--second); line-height: 1lh; color: var(--on-surface); }
-.act.question-of { max-width: 40%; height: 20px; margin-left: auto; padding: 0 6px; font: var(--second); color: var(--on-surface); }
+.asked .question-more { flex: none; margin-left: auto; font: var(--second); line-height: 1lh; color: var(--on-glass); }
+.act.question-of { max-width: 40%; height: 20px; margin-left: auto; padding: 0 6px; font: var(--second); color: var(--on-glass); }
 .question-of + .question-more { margin-left: 0; }
 .asked .needs { flex: none; height: 1lh; }
 /* A plan stands there as a question does, with its steps. */
@@ -1250,6 +1424,7 @@ a.named:hover { background: var(--pressed); }
 .messenger .row-told { padding-bottom: 24px; }
 /* What belongs to one question is nearer than the next one. The line that comes under the pointer has its room above. */
 .messenger .talk-row.row-turns, .messenger .row-told + .talk-row:not(.row-turns) { padding-top: 0; }
+.messenger .row-read + .talk-row:not(.row-turns) { padding-top: 0; }
 .messenger .told { left: calc(var(--row-side, 28px) + 9px); height: 20px; }
 .messenger .told-copy { width: 20px; height: 20px; margin: 0 -4px; }
 .messenger .told-copy .ico { width: 12px; height: 12px; }

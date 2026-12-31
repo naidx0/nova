@@ -190,7 +190,7 @@ pub fn counts(repo: &Repo, old: &str, new: &str) -> Result<Vec<Wrote>> {
         let mut fields = line.splitn(3, '\t');
         let mut count = || Some(fields.next()?.parse().unwrap_or_default());
         let (added, removed) = (count()?, count()?);
-        Some(Wrote { path: fields.next()?.into(), added, removed })
+        Some(Wrote { path: fields.next()?.into(), added, removed, new: false })
     });
     Ok(all.collect())
 }

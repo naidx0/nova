@@ -1,6 +1,7 @@
 //! A question of the agent. It is a part of the box, over the field, and moves neither the field nor the talk. An answer is
 //! one press, and words of one's own are typed in the field, but never those that were on their way there before it asked.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use nova_desk::{Question, words};
@@ -11,6 +12,7 @@ use super::goal;
 use crate::float::Under;
 use crate::nova::{Nova, box_id};
 use crate::press::{focus, opens, press};
+use crate::shown::card::{self, Over};
 use crate::start::Icon;
 use crate::{helpers, plans, windows};
 
@@ -36,6 +38,11 @@ pub struct Asked {
     own: Option<Give>,
     /// When the last one went.
     gone: Option<f64>,
+    /// The card over the box: of several questions at once, or while its agent stands still for nothing the one that it asked
+    /// with and went on.
+    over: Option<Over>,
+    /// It is that of several questions.
+    several: bool,
 }
 
 /// Whose questions stand at this box, and which. A helper within the program of its session asks through that.
@@ -53,27 +60,70 @@ fn asked(nova: &Nova, to: ThingId) -> (ThingId, Vec<Question<'_>>) {
     }
 }
 
+/// Several of them that stand on one card. In Nova's own talk each is a bubble.
+fn several<'a>(nova: &'a Nova, to: ThingId, of: ThingId, all: &[Question]) -> Vec<(Question<'a>, Option<usize>)> {
+    let mut some = if nova.desk.nova() == Some(to) { vec![] } else { nova.desk.several(of) };
+    some.retain(|(q, _)| all.iter().any(|it| it.id == q.id));
+    some
+}
+
 impl Asked {
     pub fn open(&self) -> bool {
         self.shown.is_some()
+    }
+
+    /// One question stands on the edge of the box, and is one piece with it.
+    pub fn is_one(&self) -> bool {
+        self.open() && !self.several
+    }
+
+    /// A card waits there while its agent works on.
+    pub fn is_loose(&self) -> bool {
+        self.over.is_some() && !self.several
     }
 
     pub fn id(&self) -> Option<AskId> {
         self.shown.map(|it| it.id)
     }
 
+    /// The button of a card is the white one now. None: no card stands over the box.
+    pub fn card_is_next(&self) -> Option<bool> {
+        self.over.as_ref().map(Over::is_next)
+    }
+
+    /// That card, in its place over the box.
+    pub fn card(&self, doc: &mut Document, at: NodeId) -> NodeId {
+        let seen = self.over.as_ref().is_some_and(|it| it.was_seen(doc));
+        ui!(retain doc, at =>
+            <div class="over-cards">
+                for it in self.over.iter(), key = it.key() {
+                    <div class="over-card" class:was-seen={seen} exit={ExitTransition::class("card-goes")}>{|doc: &mut Document, at| it.draw(doc, at)}</div>
+                }
+            </div>
+        )
+    }
+
     /// What is typed in the box answers this one, and what the box says of it.
-    pub fn own_words(&self) -> Option<(Give, &'static str)> {
-        self.own.map(|it| (it, if it.free { words::OWN_WORDS } else { words::INSTEAD }))
+    pub fn own_words(&self, doc: &Document) -> Option<(Give, String)> {
+        let says = |it: Give| if it.free { words::OWN_WORDS } else { words::INSTEAD }.to_owned();
+        self.own.map(|it| (it, self.which(doc).unwrap_or_else(|| says(it))))
+    }
+
+    /// Of several one is open, and the words are for that one. A single question stands on the edge of the box itself.
+    fn which(&self, doc: &Document) -> Option<String> {
+        let (asks, free) = self.over.as_ref()?.answers(doc)?;
+        Some(words::answers_to(asks, free))
     }
 
     /// What the box says of the words in it, when they are the answer and none of those that stand there.
-    pub fn says(&self, nova: &Nova, thing: ThingId) -> Option<&'static str> {
+    pub fn says(&self, doc: &Document, nova: &Nova, thing: ThingId) -> Option<String> {
         let give = self.own.filter(|it| self.shown.map(Give::key) == Some(it.key()))?;
         let (of, all) = asked(nova, thing);
         let q = all.first().filter(|q| q.id == give.id)?;
-        let own = !nova.desk.paper(thing).text.trim().is_empty() && typed(nova, of, thing, q).is_none();
-        own.then_some(if give.free { words::YOUR_ANSWER } else { words::DO_THIS })
+        let own =
+            !nova.desk.paper(thing).text.trim().is_empty() && (self.several || typed(nova, of, thing, q).is_none());
+        let says = || if give.free { words::YOUR_ANSWER } else { words::DO_THIS }.to_owned();
+        own.then(|| self.which(doc).unwrap_or_else(says))
     }
 
     /// What it asks now.
@@ -83,6 +133,13 @@ impl Asked {
             return;
         }
         let (of, all) = asked(nova, thing);
+        let some = several(nova, thing, of, &all);
+        self.several = !some.is_empty();
+        self.over = match () {
+            () if self.several => Over::several(nova, thing, of, &some, all.len()),
+            () if !all.is_empty() || plans::stands(nova, thing).is_some() => None,
+            () => Over::of(nova, thing),
+        };
         if self.shown.map(Give::key) != all.first().map(|q| (of, q.id)) {
             if self.open() {
                 self.gone = Some(nova.clock);
@@ -99,7 +156,7 @@ impl Asked {
     /// Its place, which is empty while nothing is asked.
     pub fn draw(&self, doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
         let (to, thing) = (thing, self.shown.map_or(thing, |it| it.thing));
-        let all = if self.open() { asked(nova, to).1 } else { vec![] };
+        let all = if self.is_one() { asked(nova, to).1 } else { vec![] };
         // One within the program of the session asks through it.
         let by = self.shown.and_then(|it| nova.desk.asker(it.thing, it.id)).unwrap_or(thing);
         let who = nova.desk.thing(by).filter(|_| to != by).map(|it| &*it.name);
@@ -122,18 +179,29 @@ impl Asked {
                         {|doc: &mut Document, at| answers(doc, at, nova, give, q, own)}
                     </div></div>
                 }
-                if all.is_empty() && let Some(it) = plan { {|doc: &mut Document, at| plans::comes(doc, at, nova, it)} }
+                if !self.open() && let Some(it) = plan { {|doc: &mut Document, at| plans::comes(doc, at, nova, it)} }
             </div>
         )
     }
 }
 
 /// The answers that are one press: what each says, why, and what it is.
-fn gives<'a>(q: &'a Question) -> Vec<(&'a str, &'a str, Answer)> {
-    if q.wants.is_none() {
-        return (0..).zip(q.choices).map(|(i, it)| (&*it.label, &*it.note, Answer::Picked(vec![i]))).collect();
+fn gives<'a>(nova: &Nova, q: &'a Question) -> Vec<(Cow<'a, str>, &'a str, Answer)> {
+    if q.wants.is_some() {
+        return vec![(words::ALLOW.into(), "", Answer::Allow), (words::DENY.into(), "", Answer::Deny)];
     }
-    vec![(words::ALLOW, "", Answer::Allow), (words::DENY, "", Answer::Deny)]
+    let picked = |i| Answer::Picked(vec![i]);
+    let mut all: Vec<_> = (0..).zip(q.choices).map(|(i, it)| (Cow::from(&*it.label), &*it.note, picked(i))).collect();
+    if let (Some(says), Some(yes)) = (windows::opens_first(nova, q), all.first_mut()) {
+        yes.0 = says.into();
+    }
+    if let Some((says, is)) = windows::whole(nova, q) {
+        all.insert(1.min(all.len()), (says.into(), "", is));
+    }
+    if windows::is_opening(nova, q.id) {
+        all.drain(..all.len().saturating_sub(1));
+    }
+    all
 }
 
 /// Whether its answers have numbers. To allow something is pressed or written out: a digit typed by habit runs nothing.
@@ -144,7 +212,7 @@ fn has_numbers(nova: &Nova, thing: ThingId, q: &Question) -> bool {
 /// The answer that is typed as it is called, or by its number. It lights up, and Enter gives it: not the digit itself, because
 /// "21:30 is better" begins with one too. Where the answers are numbers themselves only their names count.
 fn typed(nova: &Nova, thing: ThingId, to: ThingId, q: &Question) -> Option<Answer> {
-    let (text, mut all) = (nova.desk.paper(to).text.trim().to_lowercase(), gives(q));
+    let (text, mut all) = (nova.desk.paper(to).text.trim().to_lowercase(), gives(nova, q));
     if text.is_empty() || q.many || q.wants.is_some() && nova.desk.nova() != Some(thing) {
         return None;
     }
@@ -213,6 +281,13 @@ impl Give {
         let Some(q) = all.first().filter(|q| (of, q.id) == self.key()) else {
             return nova.tell("The question changed. Clear the box to start again.");
         };
+        if let Answer::Words(words) = &answer
+            && !several(nova, self.to, of, &all).is_empty()
+        {
+            card::answers_in_words(nova, (of, q.id), words.clone());
+            nova.act(|d| d.typed(self.to, ""));
+            return super::compose::sent(nova, self.to);
+        }
         let answer = if let Answer::Words(words) = answer {
             let choice = typed(nova, of, self.to, q);
             nova.act(|d| d.typed(self.to, ""));
@@ -237,7 +312,7 @@ impl Give {
 fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question, own: bool) -> NodeId {
     let (id, many, leave_to, messenger) = (q.id, q.many, q.wants.is_some(), nova.desk.nova() == Some(give.thing));
     let ticks = nova.see::<Mine>().ticks.get(&id).cloned().unwrap_or_default();
-    let all = gives(q);
+    let all = gives(nova, q);
     let numbers = has_numbers(nova, give.thing, q);
     let lit = if own { typed(nova, give.thing, give.to, q) } else { None };
     // Words in the box go instead of what stands here, so nothing looks as if Enter gave it.
@@ -245,14 +320,14 @@ fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question
     let long = |says: &str| says.chars().count();
     let short = all.iter().all(|(says, why, _)| why.is_empty() && long(says) <= SHORT);
     let line =
-        leave_to || short && all.iter().map(|it| long(it.0) + AROUND).sum::<usize>() <= LINE[usize::from(messenger)];
+        leave_to || short && all.iter().map(|it| long(&it.0) + AROUND).sum::<usize>() <= LINE[usize::from(messenger)];
     let two = leave_to || all.len() == 2 && !many && line;
     ui!(retain doc, at =>
         <div id={answers_id(id)} class="question-answers" on:keydown={move |doc: &mut Document, ev: &mut Event| leave(doc, ev, give.to)}>
             <div class="answers scrolls" class:soft-end={!line} class:line={line} class:two={two} class:writes-own={writes}>
                 for (i, (says, why, is)) in (0..).zip(all), key = i {
                     <button class="act pill" class:main={two && i == 0} class:likely={!many && i == 0} class:lit-one={lit.as_ref() == Some(&is)} class:on={ticks.contains(&i)} role={if many { "checkbox" } else { "button" }}
-                        aria-checked={many.then(|| ticks.contains(&i).to_string())} title={leave_to.then_some(says)}
+                        aria-checked={many.then(|| ticks.contains(&i).to_string())} title={leave_to.then_some(&*says)}
                         on:click={press(move |n| {
                             if !many { return give.answer(n, is.clone()); }
                             let ticks = n.my::<Mine>().ticks.entry(id).or_default();

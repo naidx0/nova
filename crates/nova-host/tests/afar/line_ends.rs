@@ -286,11 +286,12 @@ async fn a_yes_that_only_that_computer_can_give_waits_there() {
         program: "Ledger".into(),
         tab: false,
         needs: None,
+        whole: false,
     };
     far.up(&Up::Lent(vec![lent]));
     far.does(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
     until_row(&mut near, there, "it goes on by itself", |it| it.stands(0) == Fares::Done).await;
-    until(&mut near, "the answer", |s| answers(s).contains("The answer: Lend it")).await;
+    until(&mut near, "the answer", |s| answers(s).contains("The answer: Lend this window")).await;
     assert!(it.told(1).contains("Invoices 2026"), "it knows which window it has");
 }
 

@@ -284,8 +284,10 @@ fn both_computers_see_each_other_after_one_press_and_neither_after_one_is_taken_
         (b.says(".yes-title"), b.says(".yes-line")),
         ("Let Desk use this computer?".into(), "It can do everything here".into())
     );
-    // It comes by itself, so an Enter that was meant for something else is no yes.
-    assert_eq!(b.window.ui.focused(), Some(b.one("#yes-no")));
+    // It comes by itself, so an Enter that was meant for something else is no yes and no no.
+    b.key(Key::Enter, Modifiers::default());
+    b.run(600.0);
+    assert_eq!(b.says(".yes-title"), "Let Desk use this computer?");
     b.shots("asks-computer", &[(480.0, 800.0), (1440.0, 900.0)], 300.0);
     assert_eq!(a.window.nova.desk.own_computers().len(), 1, "nothing before that press");
     b.press("#yes");
@@ -734,13 +736,13 @@ fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!((a.window.nova.here(), b.window.nova.note()), (Some(clerk), Some("Open on Desk now. Say yes there")));
-    a.until("it is asked there", |s| s.each(".question .pill") == ["Lend it", "Do not lend it"]);
+    a.until("it is asked there", |s| s.each(".question .pill") == ["Lend this window", "Not now"]);
     a.in_all_looks("yes-here");
     // It is on its way into its place, and until then a press there meets the talk behind it.
     a.run(600.0);
     a.press(".question .pill:not(.main)");
     a.until("it is answered there", |s| s.all(".question").is_empty());
-    b.until("it goes on by itself", |s| s.all(".talk-relay").is_empty() && s.text().contains("Do not lend it"));
+    b.until("it goes on by itself", |s| s.all(".talk-relay").is_empty() && s.text().contains("Not now"));
 }
 
 #[test]

@@ -8,7 +8,13 @@ mod agent;
 #[path = "../pages/asks.rs"]
 mod asks;
 #[cfg(target_os = "macos")]
+#[path = "../pages/away.rs"]
+mod away;
+#[cfg(target_os = "macos")]
 mod extensions;
+#[cfg(target_os = "macos")]
+#[path = "../pages/far.rs"]
+mod far;
 #[cfg(target_os = "macos")]
 #[path = "../pages/files.rs"]
 mod files;
@@ -57,8 +63,10 @@ fn main() -> std::process::ExitCode {
         extensions::ALL,
         flows::ALL,
         agent::ALL,
+        away::ALL,
         whose::ALL,
         makes::ALL,
+        far::ALL,
         files::ALL,
         signs::ALL,
         shut::ALL,

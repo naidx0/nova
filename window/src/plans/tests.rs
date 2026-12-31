@@ -1734,3 +1734,24 @@ fn pictures_of_a_wordy_plan() {
     shop.s.window.nova.act(|d| d.close_pane(shown));
     shoot(&mut shop.s, "line");
 }
+
+/// A step whose helper waits for its plan kept the light of one at work and counted on, for hours.
+#[test]
+fn a_step_whose_helper_waits_for_its_plan_has_no_light_and_says_until_when() {
+    let mut shop = Shop::with(json!({"title": "Taxes", "steps": [{"words": "limit 95", "helper": true}]}));
+    shop.press("#start-plan");
+    shop.until("it works", |it| it.steps[0].state == State::Works);
+    let helper = |shop: &Shop| shop.plan().steps[0].thing;
+    let home = shop.home;
+    shop.s.until("its helper waits", |s| {
+        let plan = s.window.nova.desk.plan(home).unwrap();
+        plan.steps[0].thing.is_some_and(|it| s.window.nova.desk.waits_for_plan(it).is_some())
+    });
+    shop.s.run(1_000.0);
+    assert!(helper(&shop).is_some());
+    assert_eq!(shop.s.all(".pl-step .held .ico").len(), 1, "the sign of a limit");
+    assert!(shop.s.all(".pl-step .gleam").is_empty(), "a light says that somebody works");
+    assert!(shop.s.says(".pl-step .pl-says-now").starts_with("Plan opens at "), "{}", shop.page());
+    assert!(shop.s.all(".pl-step .pl-since").is_empty(), "no second is counted while nobody works");
+    assert!(shop.s.all(".talk-now .gleam").is_empty(), "nor in the line over the box");
+}

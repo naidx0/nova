@@ -11,6 +11,7 @@ use super::{Rooms, names, of};
 use crate::areas::{Area, few_spare};
 use crate::changes;
 use crate::float::Under;
+use crate::gives;
 use crate::moving;
 use crate::news::News;
 use crate::nova::Nova;
@@ -84,34 +85,74 @@ fn share_of(nova: &Nova, view: View, room: ThingId) -> Option<Share> {
     }
 }
 
-/// The room in the same tab, and what this view would put into it. Nothing when it is in there already.
-pub fn beside(nova: &Nova, view: View) -> Option<(ThingId, Share)> {
+/// The room in the same tab, and what this view would put into it, also when it is in there already.
+fn in_tab(nova: &Nova, view: View) -> Option<(ThingId, Share)> {
     let of_it = view.thing().filter(|it| matches!(view, View::Changes(_)) && mine(nova, *it));
     let tab = || nova.desk.tab()?.views().into_iter().filter_map(View::thing).find(|it| mine(nova, *it));
     let room = of_it.or_else(tab)?;
-    let there = of(nova, room)?.shared.iter().any(|it| it.is != SharedIs::Change && it.from == view.thing());
-    share_of(nova, view, room).filter(|_| !there).map(|what| (room, what))
+    share_of(nova, view, room).map(|what| (room, what))
 }
 
-/// The same, or into the only room there is.
+/// A change is another one each time.
+fn is_in(nova: &Nova, view: View, room: ThingId) -> bool {
+    !matches!(view, View::Changes(_))
+        && of(nova, room)
+            .is_some_and(|it| it.shared.iter().any(|it| it.is != SharedIs::Change && it.from == view.thing()))
+}
+
+/// The same. Nothing when it is in there already.
+pub fn beside(nova: &Nova, view: View) -> Option<(ThingId, Share)> {
+    in_tab(nova, view).filter(|(room, _)| !is_in(nova, view, *room))
+}
+
+/// Into the only room there is.
+fn in_only(nova: &Nova, view: View) -> Option<(ThingId, Share)> {
+    let mut all = nova.desk.rooms().map(|room| room.thing).filter(|it| mine(nova, *it));
+    let room = all.next().filter(|_| all.next().is_none())?;
+    share_of(nova, view, room).map(|what| (room, what))
+}
+
+/// Beside it, or into the only room there is.
 pub fn could_share(nova: &Nova, view: View) -> Option<(ThingId, Share)> {
-    beside(nova, view).or_else(|| {
-        let mut all = nova.desk.rooms().map(|room| room.thing).filter(|it| mine(nova, *it));
-        let room = all.next().filter(|_| all.next().is_none())?;
-        share_of(nova, view, room).map(|what| (room, what))
-    })
+    beside(nova, view).or_else(|| in_only(nova, view))
 }
 
-/// With one key: what is in front goes into the room.
+/// With one key: what is in front goes into the room, once the person has read who gets it and said yes.
 pub fn share_front(nova: &mut Nova) {
-    match could_share(nova, nova.desk.front()) {
-        Some((room, what)) => {
-            let names = of(nova, room).map_or(String::new(), names);
-            nova.act(|d| d.put_in(room, what));
-            nova.tell(format!("Shared with {names}."));
-        }
-        None => nova.tell("Open it beside the room first"),
+    let view = nova.desk.front();
+    let Some((room, what)) = in_tab(nova, view).or_else(|| in_only(nova, view)) else {
+        return nova.tell("Open it beside the room first");
+    };
+    let who = of(nova, room).map_or(String::new(), names);
+    if is_in(nova, view, room) {
+        return nova.tell(format!("Shared with {who} already."));
     }
+    asks(nova, view, room, what);
+}
+
+/// From the sign in the head of a pane, whose words are seen only under the pointer.
+pub fn share_beside(nova: &mut Nova, view: View) {
+    if let Some((room, what)) = beside(nova, view) {
+        asks(nova, view, room, what);
+    }
+}
+
+fn asks(nova: &mut Nova, view: View, room: ThingId, what: Share) {
+    let name = crate::panes::called(nova, view).into_owned();
+    gives::asks(nova, room, name, move |n| {
+        if !mine(n, room) || share_of(n, view, room).is_none() {
+            return n.tell(gives::GONE);
+        }
+        let who = of(n, room).map_or(String::new(), names);
+        n.act(|d| d.put_in(room, what.clone()));
+        n.tell(format!("Shared with {who}."));
+    });
+    // One answers by the keys, also out of a terminal, which would keep Enter and Escape.
+    nova.later(|doc, _| {
+        if let Some(yes) = doc.get_element_by_id("gives-yes") {
+            doc.focus(yes);
+        }
+    });
 }
 
 /// In a room a file that goes with a message goes to everybody in it.

@@ -203,7 +203,8 @@ fn run(
     let pages = pages.filter(|it| !it.0.is_empty());
     let unfolds = if strangers { Some(others) } else { pages.map(|it| it.1) };
     let pressable = thing.is_some() || unfolds.is_some();
-    let works = thing.filter(|it| nova.desk.running().contains(it));
+    // Also one that waits for its plan, as everywhere else.
+    let works = thing.filter(|it| nova.desk.running().contains(it) || nova.desk.waits_for_plan(*it).is_some());
     let inner = |doc: &mut Document, at: NodeId| {
         ui!(retain doc, at =>
             <div>for one in it.inside.iter(), key = format!("{:?}", one.by) {

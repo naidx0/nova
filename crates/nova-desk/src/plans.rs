@@ -179,7 +179,13 @@ impl Desk {
     /// What stands quietly under a step, when there is more to say than its words.
     pub fn step_says(&self, it: &Plan, at: usize) -> Option<String> {
         let step = it.steps.get(at)?;
-        let line = || self.thing(step.thing?).map(|thing| thing.line.clone());
+        let line = || {
+            let thing = step.thing?;
+            match self.waits_for_plan(thing) {
+                Some((until, ahead)) => Some(words::plan_opens(until, self.now(), ahead)),
+                None => self.thing(thing).map(|thing| thing.line.clone()),
+            }
+        };
         let said = match &step.state {
             State::Works | State::Waits => match step.then {
                 Some(Then::Stop) => "Stops now".into(),
@@ -254,10 +260,10 @@ impl Desk {
         [last, &step.folder].map(|to| if to.is_empty() { format!("{name}{on}") } else { format!("{name} in {to}{on}") })
     }
 
-    /// Since when a step is at work, when it has a thread of its own.
+    /// Since when a step is at work, when it has a thread of its own. While that waits for its plan nobody works.
     pub fn step_since(&self, it: &Plan, step: &Step) -> Option<Ms> {
         let thing = step.thing.filter(|thing| *thing != it.thing && step.state == State::Works)?;
-        self.thing(thing).map(|thing| thing.made)
+        self.thing(thing).filter(|it| !it.waits_for_plan()).map(|thing| thing.made)
     }
 
     /// The plan of a thread, as soon as something is in it.

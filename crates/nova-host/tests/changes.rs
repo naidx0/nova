@@ -388,6 +388,29 @@ async fn what_a_command_wrote_is_told_with_the_end_of_the_turn() {
     assert_eq!(wrote(&w, 1), []);
 }
 
+/// The same command before the first change and after the last one. Kept with the end, so an old session and another computer have
+/// it too.
+#[tokio::test]
+async fn a_turn_ends_with_what_its_commands_measured_before_and_after() {
+    let room = tempfile::tempdir().unwrap();
+    let (_engine, mut w, thing) = begin(room.path()).await;
+    let ended = |w: &Window, n: usize| {
+        let ends = w.all(thing).filter_map(|i| if let Body::Ended(it) = &i.body { Some(it.clone()) } else { None });
+        ends.collect::<Vec<_>>()[n].clone()
+    };
+    let words = "ran node print.js => Print a week 1840 ms\nedit pay.ts charge(cart.total) => charge(cart.total, cart.id)\nran node print.js => Print a week 410 ms\nsay Done.";
+    w.say(thing, words).await;
+    w.ended(thing, 1).await;
+    let it = ended(&w, 0);
+    let numbers = it.numbers.iter().map(|it| (&*it.name, &*it.before, &*it.after, &*it.unit)).collect::<Vec<_>>();
+    assert_eq!(numbers, [("Print a week", "1840", "410", "ms")]);
+    assert!(it.changed_at.is_some_and(|at| at > 0), "the folder knows when the code was changed");
+    // It ran once: there is nothing to set beside it.
+    w.say(thing, "edit pay.ts cart.id => cart.key\nran node print.js => Print a week 400 ms\nsay Done.").await;
+    w.ended(thing, 2).await;
+    assert_eq!(ended(&w, 1).numbers, []);
+}
+
 /// The one thing to look at, and not all that was changed for it.
 #[tokio::test]
 async fn what_came_out_of_a_turn_is_what_its_last_words_name() {

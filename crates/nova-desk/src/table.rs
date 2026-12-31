@@ -117,6 +117,19 @@ pub enum MadeBy {
     Newest,
 }
 
+/// As what one sees that which Nova knows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryAs {
+    Words,
+    /// How often sessions were given it.
+    Use,
+    /// Also what an older window makes of one that it does not know.
+    #[default]
+    #[serde(other)]
+    Picture,
+}
+
 /// How the person made it. Nothing is as wide as it comes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -318,19 +331,21 @@ impl Desk {
     /// Something that came in. `feed`: what its place is called.
     pub fn line_of_talk<'a, T>(&self, is: T, it: &'a Talk, feed: &'a str) -> Line<'a, T> {
         let (title, about) = beside(it);
+        let met = it.met.as_deref();
+        let long = met.and_then(words::took_a_meeting);
         let session = it.thing.filter(|_| it.kind == Kind::Agent).and_then(|id| self.entry(id));
         let works = session.as_ref().is_some_and(|it| matches!(it.sign, Sign::Works(_)));
         Line {
             is,
             who: match it.hit_mine {
-                Some(true) => "You",
-                Some(false) => it.hit_who.as_deref().filter(|name| !name.is_empty()).unwrap_or(feed),
-                None if it.who.is_empty() => feed,
-                None => &it.who,
-            }
-            .into(),
+                Some(true) => "You".into(),
+                Some(false) => it.hit_who.as_deref().filter(|name| !name.is_empty()).unwrap_or(feed).into(),
+                None if let Some(who) = met.and_then(|it| words::met_short(&it.who)) => who.into(),
+                None if it.who.is_empty() || met.is_some() => feed.into(),
+                None => it.who.as_str().into(),
+            },
             title: title.into(),
-            about: about.into(),
+            about: long.map_or(about.into(), |long| format!("{long}. {about}").trim_end().to_owned().into()),
             source: feed.into(),
             state: match it.stand {
                 Stand::Done => State::Done,

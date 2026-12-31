@@ -131,6 +131,8 @@ pub fn lines(doc: &Document, nova: &Nova, talk: ThingId) -> [Vec<Line>; 3] {
             sign: Icon::Monitor,
             name: name.into(),
             says: turn.unwrap_or_default().into(),
+            holds: None,
+            alone: None,
             calls: turn.is_some(),
             since: None,
             heard: None,
@@ -147,6 +149,11 @@ pub fn lines(doc: &Document, nova: &Nova, talk: ThingId) -> [Vec<Line>; 3] {
     ]
 }
 
+/// What the line of this one is known by.
+pub fn key_of(thing: ThingId) -> String {
+    format!("page-to-{thing}")
+}
+
 fn tool(nova: &Nova, all: Vec<ThingId>, name: String, sign: Icon) -> Option<Line> {
     let thing = *all.last()?;
     let since = nova.desk.thing(thing).map(|it| it.made);
@@ -156,10 +163,12 @@ fn tool(nova: &Nova, all: Vec<ThingId>, name: String, sign: Icon) -> Option<Line
         does: press(move |n| n.act(|d| all.iter().for_each(|it| d.end_tool(View::Thing(*it))))),
     };
     Some(Line {
-        key: format!("page-to-{thing}"),
+        key: key_of(thing),
         sign,
         name,
         says: String::new(),
+        holds: None,
+        alone: None,
         calls: false,
         since,
         heard: None,

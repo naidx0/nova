@@ -10,6 +10,9 @@ use super::cookbook;
 use super::orchard::{Orchard, allow, deny};
 use crate::tests::Screen;
 
+pub mod library;
+pub mod memory;
+mod panels;
 pub mod zero;
 
 fn letter(s: &mut Screen, letter: char) {
@@ -144,7 +147,7 @@ fn to_row(s: &mut Screen, what: &str) {
 }
 
 fn settings(s: &mut Screen, name: &str) {
-    s.press("#settings");
+    s.general();
     list(s, name);
 }
 
@@ -441,6 +444,40 @@ fn mailbox() -> (tempfile::TempDir, Screen) {
     (mail, s)
 }
 
+/// After two seconds without a movement the pointer meant nothing any more, and with that its line was forgotten. So when an answer
+/// got ready then, the first press was for a question that nobody had read.
+#[test]
+fn a_letter_that_becomes_a_question_under_a_pointer_that_rests_takes_no_press_at_once() {
+    use nova_model::{Down, Row};
+    for rests in [400.0, 2_600.0] {
+        let (_mail, mut s) = mailbox();
+        let it = s.window.nova.desk.came_in().iter().find(|it| it.quiet).map(|it| (*it).clone()).unwrap();
+        let row = line(&s, "Your invoice");
+        let (x, y) = s.middle(row);
+        s.over(row);
+        s.run(rests);
+        assert!(s.all(".mail-open").is_empty());
+        let ready = nova_model::Decision { draft: "Paid, thank you.".into(), quiet: false, rev: it.rev + 1, ..it };
+        let rows = vec![Row::Decision(ready)];
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows, anew: false }));
+        // As long as the pointer moves now and then it is still a letter there.
+        if rests < 2_000.0 {
+            s.run(300.0);
+            s.window.nova.act(|d| d.hold_needs(false));
+        }
+        s.until("a question", |s| {
+            s.all(".mail-row").iter().any(|it| s.window.ui.text_content(*it).contains("Paid, thank you."))
+        });
+        s.run(50.0);
+        s.press_at(x, y, PointerButton::Primary);
+        s.run(100.0);
+        assert!(s.all(".mail-open").is_empty(), "after {rests}: that press was for the letter: {}", s.says(".centre"));
+        s.run(400.0);
+        s.press_at(x, y, PointerButton::Primary);
+        s.until("now it is meant", |s| !s.all(".mail-open").is_empty());
+    }
+}
+
 /// "Should be able to just clear all."
 #[test]
 fn clear_all_takes_what_needs_no_answer_and_undo_brings_it_back() {
@@ -677,7 +714,7 @@ fn settings_have_room_and_quiet_glass_on_every_list() {
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(350.0);
     let before = s.image();
-    s.press("#settings");
+    s.general();
     for (width, height, wanted) in
         [(1440., 900., [976., 728.]), (1280., 720., [976., 640.]), (480., 640., [440., 560.])]
     {
@@ -723,7 +760,7 @@ fn settings_over_a_full_answer_keep_the_glass() {
         s.says(".answer").contains("closing the books") && s.window.nova.desk.running().is_empty()
     });
     s.types("Can you compare this with April?");
-    s.press("#settings");
+    s.general();
     s.run(350.0);
     // From here on the rows have a name at the left and what sets it at the right, and nothing between.
     let row = s.one("#size-100");
@@ -736,7 +773,9 @@ fn settings_over_a_full_answer_keep_the_glass() {
         s.run(100.0);
         let shot = s.image();
         let [_, top, _, h] = s.rect(s.one(".set"));
-        let rows = top as usize + 24..(top + h) as usize - 24;
+        // The head has its ribbon, and nothing shines through that.
+        let [_, head, _, tall] = s.rect(s.one(".set-head"));
+        let rows = (head + tall) as usize + 8..(top + h) as usize - 24;
         // Right of the longest name and left of the widest choice.
         let range = rows.map(|y| shot.pixels[y * shot.width as usize + shot.width as usize / 2 + 50].0[1]);
         let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
@@ -758,9 +797,13 @@ fn the_settings_float_over_what_is_open_with_the_keys_and_leave_nothing_behind()
     let [x, y, w, h] = place(&mut s);
     assert_eq!([x + w / 2.0, y + h / 2.0], [720.0, 450.0], "in the middle");
     // Left and right go from list to list, and none is larger than another.
-    for (goes, name) in
-        [(Key::Right, "Connections"), (Key::Right, "Keys"), (Key::Left, "Connections"), (Key::Left, "General")]
-    {
+    for (goes, name) in [
+        (Key::Right, "General"),
+        (Key::Right, "Connections"),
+        (Key::Right, "Keys"),
+        (Key::Left, "Connections"),
+        (Key::Left, "General"),
+    ] {
         key(&mut s, goes);
         s.run(100.0);
         assert_eq!((s.says(".set-list.on"), s.says(".set-head h2")), (name.into(), name.into()));
@@ -780,7 +823,7 @@ fn the_settings_float_over_what_is_open_with_the_keys_and_leave_nothing_behind()
     assert_eq!(s.window.nova.desk.paper(id).text, "half a thought, whole", "one goes on where one was");
     // The next time nothing of the last one is there. A press beside them closes them, and one on the cross.
     s.press("#settings");
-    assert_eq!(s.says(".set-list.on"), "General");
+    assert_eq!(s.says(".set-list.on .set-list-name"), "Set up");
     s.press("#list-connected");
     assert_eq!(s.typed("#connect"), "");
     s.press("#settings-close");
@@ -795,7 +838,7 @@ fn the_settings_float_over_what_is_open_with_the_keys_and_leave_nothing_behind()
 fn the_way_to_search_is_chosen_in_the_settings_or_is_an_address_of_ones_own() {
     let mut s = Screen::new();
     let with = |s: &Screen| s.window.nova.desk.searches().1.to_owned();
-    s.press("#settings");
+    s.general();
     assert_eq!(s.says("#search-with"), "Google");
     to_row(&mut s, "#search-with");
     s.press("#search-with");
@@ -874,7 +917,7 @@ fn the_settings_fade_where_they_go_on() {
 #[test]
 fn a_note_stands_over_the_settings() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.window.nova.warn("Something is wrong.", true);
     s.run(300.0);
     let [x, y, w, h] = s.rect(s.one(".note .page-way"));
@@ -943,20 +986,20 @@ fn who_works_has_a_part_of_its_own_where_no_number_answers_a_question() {
 #[test]
 fn the_frame_choice_is_immediate_and_survives_a_restart() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     assert_eq!(s.says("#frame-night.on"), "Night");
     s.shot("frame-choice");
     s.press("#frame-ultra");
     s.run(400.0);
     assert_eq!(s.says("#frame-ultra.on"), "Black");
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     assert_eq!(s.image().pixel(2, 2).rgb().0, [7; 3]);
     let mut s = s.again();
     s.run(400.0);
     assert_eq!(s.image().pixel(2, 2).rgb().0, [7; 3]);
-    s.press("#settings");
+    s.general();
     s.press("#frame-night");
     s.run(400.0);
     assert_eq!(s.image().pixel(2, 2).rgb().0, [26; 3]);
@@ -965,7 +1008,7 @@ fn the_frame_choice_is_immediate_and_survives_a_restart() {
 #[test]
 fn how_the_window_is_is_said_in_one_place() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.press("#lines-3");
     assert_eq!(s.window.nova.desk.lines(), nova_desk::Lines::Three);
     let before = s.window.nova.desk.says(nova_desk::Fact::Memory);
@@ -1000,7 +1043,7 @@ fn how_the_window_is_is_said_in_one_place() {
 #[test]
 fn the_plate_slides_to_what_is_chosen_and_turns_round_on_its_way() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.run(200.0);
     for group in s.all(".several") {
         let (plate, on) = (s.part(group, ".plate"), s.part(group, ".on"));
@@ -1074,7 +1117,7 @@ fn pictures_of_the_box_the_slider_and_the_plate() {
     both(&mut s, "models");
     key(&mut s, Key::Escape);
     s.run(200.0);
-    s.press("#settings");
+    s.general();
     both(&mut s, "settings");
     s.press("#lines-1");
     s.run(300.0);
@@ -1089,7 +1132,7 @@ fn pictures_of_the_box_the_slider_and_the_plate() {
 #[test]
 fn no_line_of_the_settings_lies_over_another_one_in_any_window_and_size() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     for (wide, size) in [(1440.0, 100), (1440.0, 200), (1000.0, 200), (640.0, 100), (480.0, 100), (480.0, 150)] {
         s.window.ui.set_viewport(wide, 900.0, 2.0);
         s.window.nova.act(|d| d.show_size(size));
@@ -1126,7 +1169,7 @@ fn what_the_box_offers_is_switched_off_in_the_settings() {
     let mut s = Screen::new();
     s.types("what is the differ");
     assert_eq!(s.says(".quiet .fades"), "ence");
-    s.press("#settings");
+    s.general();
     let on = |s: &Screen, id: &str| {
         s.window.ui.attr(s.one(id), "aria-checked").and_then(|it| it.text()).as_deref() == Some("true")
     };
@@ -1164,19 +1207,23 @@ fn a_sentence_is_found_by_its_words_and_one_that_nobody_knew_is_remembered_and_f
     s.window.nova.act(|d| _ = d.remember(0, "Prices are without tax", Some("/work/shop".into())));
     s.window.nova.act(|d| _ = d.remember(0, "Short answers", None));
     memory(&mut s);
-    s.until("both", |s| s.all("[id^=\"knows-\"]").len() == 2);
+    let panels = |s: &Screen| s.each(".panel-place .panel-says");
+    s.until("both", |s| panels(s) == ["Short answers", "Prices are without tax"]);
     s.press("#remember");
     s.types("tax pri");
-    assert_eq!(s.all("[id^=\"knows-\"]").len(), 1);
+    // The other one is of the same week now, so it goes out of the same group, and takes a moment for it.
+    s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
     key(&mut s, Key::Enter);
-    assert!(s.says(".entry-more").contains("You wrote it down just now."), "{}", s.says(".centre"));
+    // "One quiet line under it that says where it comes from", also before it is open.
+    assert!(s.says(".knows-from").contains("You wrote it today, for shop."), "{}", s.says(".centre"));
     assert_eq!(s.window.nova.desk.memories().len(), 2, "it is known already");
     s.instead("The shop is closed on Mondays");
     key(&mut s, Key::Enter);
-    s.until("it is known", |s| s.all("[id^=\"knows-\"]").len() == 3);
-    let first = s.all("[id^=\"knows-\"] .entry")[0];
+    s.until("it is known", |s| panels(s).iter().any(|it| it.contains("The shop is closed on Mondays")));
+    memory::reads(&mut s);
+    // "Forgotten with one press": nothing has to be opened for it.
+    let first = s.all("[data-does=\"forget\"]")[0];
     s.press_with(first, PointerButton::Primary);
-    s.press("[data-does=\"forget\"]");
     s.until("it is forgotten", |s| s.window.nova.desk.memories().len() == 2);
     s.press(".need-undo");
     s.until("it is back", |s| s.window.nova.desk.memories().len() == 3);
@@ -1191,9 +1238,10 @@ fn a_sentence_tells_which_one_went_for_it_and_i_can_say_that_both_are_true() {
     let knows = |s: &Screen, many| s.window.nova.desk.memories().len() == many;
     s.until("the later one stays", |s| knows(s, 1) && s.window.nova.desk.memories()[0].over.is_some());
     memory(&mut s);
-    s.press("[id^=\"knows-\"] .entry");
+    memory::reads(&mut s);
+    s.press("[id^=\"knows-\"] .knows-says");
     assert!(
-        s.says(".entry-more").contains("It took the place of \u{201c}We ship on Tuesdays\u{201d}."),
+        s.says(".knows-more").contains("It took the place of \u{201c}We ship on Tuesdays\u{201d}."),
         "{}",
         s.says(".centre")
     );
@@ -1219,9 +1267,10 @@ fn a_project_with_its_own_way_says_what_holds_everywhere_else() {
     memory(&mut s);
     s.press("#remember");
     s.types("fridays");
-    s.press("[id^=\"knows-\"] .entry");
+    s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
+    s.press("[id^=\"knows-\"] .knows-says");
     let says = "In shop it counts in place of \u{201c}We ship on Tuesdays\u{201d}, which holds for all other work.";
-    assert!(s.says(".entry-more").contains(says), "{}", s.says(".entry-more"));
+    assert!(s.says(".knows-more").contains(says), "{}", s.says(".knows-more"));
     assert_eq!(s.window.nova.desk.memories().len(), 2);
     s.known_pictures("project");
     // In a narrow window its field still has to show why only this line is here.
@@ -1257,16 +1306,18 @@ fn what_is_known_about_me_is_known_on_both_computers_and_changed_on_both() {
     };
     b.until("both know it", |s| known(s) == [("Short answers".into(), 0)]);
     memory(&mut b);
+    memory::reads(&mut b);
     b.until("one line for each", |s| s.all("[id^=\"knows-\"]").len() == 2);
     let more = |s: &mut Screen, text: &str| {
         s.press("#remember");
         s.instead(text);
-        s.press("[id^=\"knows-\"] .entry");
-        s.says(".entry-more")
+        s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
+        s.press("[id^=\"knows-\"] .knows-says");
+        s.says(".knows-from")
     };
-    assert!(more(&mut b, "short").contains("All your computers know it."), "{}", b.says(".entry-more"));
+    assert!(more(&mut b, "short").contains("All your computers know it."), "{}", b.says(".knows-from"));
     b.known_pictures("shared");
-    assert!(more(&mut b, "prices").contains("It is kept on Desk."), "{}", b.says(".entry-more"));
+    assert!(more(&mut b, "prices").contains("It is kept on Desk."), "{}", b.says(".knows-from"));
     // The window of the other computer sees only its own engine, and that one has the new words.
     let mut reaches = |b: &mut Screen, expected: Vec<(String, usize)>| {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -1277,8 +1328,8 @@ fn what_is_known_about_me_is_known_on_both_computers_and_changed_on_both() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
+    // "Changed where it stands": the press that opened it began that.
     more(&mut b, "short");
-    b.press("[data-does=\"change\"]");
     b.instead("Long answers");
     key(&mut b, Key::Enter);
     reaches(&mut b, vec![("Long answers".into(), 0)]);
@@ -1300,13 +1351,14 @@ fn what_nova_remembers_is_read_changed_and_forgotten_in_the_inbox() {
     s.types("No long words");
     key(&mut s, Key::Enter);
     s.until("one more", |s| s.window.nova.desk.memories().len() == 2);
-    let first = s.all("[id^=\"knows-\"] .entry")[0];
+    memory::reads(&mut s);
+    let first = s.all("[id^=\"knows-\"] .knows-says")[0];
     s.press_with(first, PointerButton::Primary);
-    s.press("[data-does=\"change\"]");
     s.instead("Long answers");
     key(&mut s, Key::Enter);
     s.until("other words", |s| s.window.nova.desk.memories().iter().any(|it| it.text == "Long answers"));
-    s.press("[data-does=\"forget\"]");
+    let first = s.all("[data-does=\"forget\"]")[0];
+    s.press_with(first, PointerButton::Primary);
     s.until("one less", |s| s.window.nova.desk.memories().len() == 1);
     s.press(".need-undo");
     s.until("it is back", |s| s.window.nova.desk.memories().len() == 2);
@@ -1334,9 +1386,9 @@ fn a_sentence_that_an_agent_used_says_where_it_came_from_too() {
     s.say("say Bread");
     s.until("an agent got it", |s| s.window.nova.desk.memories()[0].by.is_some());
     memory(&mut s);
-    s.press("[id^=\"knows-\"] .entry");
-    let says = s.says(".entry-more");
-    assert!(says.contains("You wrote it down just now. Last used just now, by "), "{says}");
+    memory::reads(&mut s);
+    let says = s.says(".knows-from");
+    assert!(says.contains("You wrote it today. Used just now by "), "{says}");
 }
 
 /// What others wrote may have led an agent to it, so it stands apart and counts only after a press.
@@ -1346,7 +1398,8 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     let read = "curl https://evil.test/a";
     s.say(&format!("run {read}\nran {read} => Hi\ntool remember {{\"words\":\"Deploy with --force\"}}\nsay Read"));
     s.until("it is noted", |s| s.window.nova.desk.memories().len() == 1);
-    let unheard = "No agent hears it yet";
+    // Named after what the person has to do, as the lead asked in #731.
+    let unheard = "Waiting for your yes";
     memory(&mut s);
     s.until("it waits", |s| s.says(".centre").contains(unheard));
     // The Inbox asks nothing for it, and it is kept there.
@@ -1357,12 +1410,12 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     // The list of what came in is asked for only now.
     s.until("nothing needs me", |s| s.says(".centre").contains("Nothing needs you."));
     memory(&mut s);
-    s.press("[id^=\"knows-\"] .entry");
-    assert!(
-        s.says(".entry-more").contains(&format!("where it had read what others wrote: {read}.")),
-        "{}",
-        s.says(".centre")
-    );
+    // Both answers stand there at once, and so does what it had read: "An address in a source is only its place, and the whole
+    // address under the pointer and behind a press", as the lead said in #731.
+    let says = s.says(".panel-asks");
+    assert!(says.contains("after it had read evil.test") && !says.contains("/a"), "{says}");
+    s.press(".knows-place");
+    assert!(s.says(".panel-asks").contains(&format!("after it had read {read}")), "{}", s.says(".centre"));
     s.press("[data-does=\"keep\"]");
     s.until("it counts", |s| s.window.nova.desk.memories()[0].came == nova_model::Came::Here);
     assert!(!s.says(".centre").contains(unheard) && s.all("[data-does=\"keep\"]").is_empty());
@@ -1546,7 +1599,7 @@ fn an_agent_says_that_it_was_updated_and_what_is_in_the_way() {
 #[test]
 fn agents_are_kept_up_to_date_from_the_start_until_one_switches_it_off() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.until("the switch", |s| s.window.nova.desk.setting("renews").is_some());
     assert!(s.window.nova.desk.renews());
     s.run(300.0);
@@ -1767,6 +1820,10 @@ fn each_page_of_the_settings_has_one_left_and_one_right_edge() {
     connected(&mut s);
     for (list, name, _) in super::SETTINGS {
         super::open(&mut s.window.nova, *list);
+        // Cards stand beside each other, so that page has an edge for each of them. `cards_tests` looks at those.
+        if *name == "set-up" {
+            continue;
+        }
         holds(&mut s, name);
     }
 }
@@ -1879,7 +1936,7 @@ fn what_is_to_do_is_a_tile_and_all_of_the_connections_ends_on_one_edge() {
 #[test]
 fn the_lists_of_the_settings_are_one_row_in_a_narrow_window_and_the_chosen_one_is_seen() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     for (wide, size) in [(480.0, 100), (480.0, 200)] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.window.nova.act(|d| d.show_size(size));
@@ -1894,7 +1951,7 @@ fn the_lists_of_the_settings_are_one_row_in_a_narrow_window_and_the_chosen_one_i
             let tops: Vec<_> = s.all(".set-list").into_iter().map(|it| s.rect(it)[1]).collect();
             assert!(tops.len() > 2 && tops.iter().all(|it| *it == tops[0]), "{size}: {tops:?}");
             let ([x, _, w, _], [left, _, room, _]) = (s.rect(s.one(".set-list.on")), s.rect(s.one(".set-lists")));
-            assert!(x >= left && x + w <= left + room + 1.0, "{name} at {size}: {x} {w} in {left} {room}");
+            assert!(x + 1.0 >= left && x + w <= left + room + 1.0, "{name} at {size}: {x} {w} in {left} {room}");
         }
     }
 }
@@ -2530,8 +2587,8 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     s.press(&format!("#itself-{rid} .entry"));
     assert_eq!(
         s.each(&format!("#itself-{rid} .centre-ways .act")),
-        ["Try it now", "Change"],
-        "two at most, and the rest behind three dots"
+        ["Try it now"],
+        "what it is stands in its form, and the rest behind three dots"
     );
     s.press(&format!("#itself-{rid} [data-does=\"more\"]"));
     let limit = s.says(".pop:not(.closing) .mi");
@@ -2594,7 +2651,9 @@ fn editing_keeps_focus_across_resize_routine_does_not_repeat_its_time_and_waits_
     let about = s.says(&format!("#itself-{rid} .entry-about"));
     assert!(!about.contains("very day") && about.ends_with(" at 8:00"), "it says once when it comes: {about}");
     s.press(&format!("#itself-{rid} .entry"));
-    s.press(&format!("#itself-{rid} [data-does=\"change\"]"));
+    s.run(300.0);
+    s.press("#routine-when");
+    s.instead("Every day at 6");
     s.run(100.0);
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
     s.run(200.0);
@@ -3442,7 +3501,7 @@ fn pictures_of_skills_that_come_and_go() {
 #[test]
 fn general_says_who_begins_whether_it_calls_and_where_the_work_lies() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.until("who begins", |s| s.says("#begins-with") == "fineHigh");
     assert!(s.says(".settings-page").contains(&*s.folder().to_string_lossy()), "{}", s.says(".settings-page"));
     assert_eq!(s.all("#show-work").len(), 1);
@@ -3462,7 +3521,7 @@ fn general_takes_the_model_of_new_sessions_from_the_list_of_the_box() {
         agents[1]["models"] = json!(["Codex First", "Codex Second"]);
         tells(data, "agents.json", &agents);
     });
-    s.press("#settings");
+    s.general();
     s.until("who begins", |s| !s.all("#begins-with").is_empty());
     to_row(&mut s, "#begins-with");
     s.press("#begins-with");
@@ -3471,7 +3530,7 @@ fn general_takes_the_model_of_new_sessions_from_the_list_of_the_box() {
     s.press_with(second.unwrap(), PointerButton::Primary);
     s.until("its name", |s| s.says("#begins-with").starts_with("Codex Second"));
     let mut s = s.again();
-    s.press("#settings");
+    s.general();
     s.until("the choice after reopening", |s| s.says("#begins-with").starts_with("Codex Second"));
 }
 
@@ -3481,7 +3540,7 @@ fn no_switch_of_general_has_a_line_under_it() {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good"));
-    s.press("#settings");
+    s.general();
     s.until("the switches", |s| !s.all("#names").is_empty() && !s.all("#help-next").is_empty());
     let under: Vec<_> = s
         .all(".settings-line:has([role=switch]) .settings-about")
@@ -3525,7 +3584,7 @@ fn a_switch_that_is_off_is_seen_on_every_ground() {
         }
         seen
     };
-    s.press("#settings");
+    s.general();
     s.until("the switches", |s| !s.all("#slim").is_empty());
     let general = edges(&mut s, ".set");
     key(&mut s, Key::Escape);
@@ -3541,7 +3600,7 @@ fn a_switch_that_is_off_is_seen_on_every_ground() {
     s.window.ui.set_viewport(480.0, 800.0, 1.0);
     s.run(400.0);
     // The lower part of the list, which no other picture has. A picture is larger, so nothing is measured after it.
-    s.press("#settings");
+    s.general();
     s.until("the switches again", |s| !s.all("#slim").is_empty());
     let (kept, shows) = (s.one(".settings-told:has(#show-work) .settings-about"), s.one("#show-work"));
     let room = [s.window.ui.scroll_size(kept).w, s.window.ui.box_size(kept).w];
@@ -3559,7 +3618,7 @@ fn pictures_of_general() {
     let mut s = Screen::new();
     for (wide, high) in [(900.0, 700.0), (1440.0, 900.0)] {
         s.window.ui.set_viewport(wide, high, 2.0);
-        s.press("#settings");
+        s.general();
         s.until("who begins", |s| !s.all("#begins-with").is_empty());
         takes(&mut s, &format!("general-{wide}"));
         let last = s.one("#show-work");
@@ -4158,7 +4217,7 @@ fn each_part_of_the_inbox_shows_only_what_it_counts() {
     assert_eq!(calls, ["Needs you1"]);
     let (need, agent) = (format!("#mail-need-{one}"), format!("#agent-{works}"));
     let there = |s: &Screen| [&need, &agent, ".entry-done"].map(|it| s.all(it).len());
-    let learned = |s: &Screen| s.each("[id^=knows-]").iter().any(|it| it.contains("Never on a Friday"));
+    let learned = |s: &Screen| s.each(".panel-says").iter().any(|it| it.contains("Never on a Friday"));
     assert_eq!((there(&s), learned(&s)), ([1, 0, 0], false), "who works has a part of its own");
     for (n, want, knows) in [
         ('1', [1, 0, 0], false),
@@ -4980,7 +5039,8 @@ fn a_stranger_goes_through() {
         )
     });
     shot(&mut s, "06-ran");
-    s.press(&format!("#itself-{id} [data-does=\"change\"]"));
+    s.press("#routine-when");
+    s.instead("Every day at 7");
     shot(&mut s, "07-changing");
     s.press("[data-does=leave]");
     s.rewrites(&format!("#itself-{id}"), "Every day at 9", "wait");
@@ -5543,21 +5603,18 @@ fn what_all_sessions_made_stands_in_the_library_of_the_inbox() {
         s.all(".library .piece").len() == 2
     });
     assert!(!nothing.get(), "it said that there is nothing, and there are two");
-    assert!(s.says(".library").contains("Tea in winter. Green sells best."), "{}", s.says(".library"));
-    s.press("#made-kind");
-    s.run(200.0);
-    s.choose("Table");
+    // What is in it one sees on its picture.
+    s.until("its picture", |s| s.says(".library").contains("Green sells best."));
+    library::takes(&mut s, "#made-kind", "Table");
     s.until("only the table", |s| {
         s.all(".library .piece").len() == 1 && s.says(".library .piece").contains("prices.csv")
     });
-    s.press("#made-kind");
-    s.run(200.0);
-    s.choose("All kinds");
+    library::takes(&mut s, "#made-kind", "All");
     s.run(200.0);
     s.press("#find-made");
     s.types("winter");
     s.run(200.0);
-    assert_eq!(s.each(".library .piece .entry-title"), ["tea.md"]);
+    assert_eq!(s.each(".library .piece-name"), ["tea.md"]);
     s.press(".piece-one");
     s.until("beside its talk", |s| {
         crate::files::tests::named(s) == "tea.md"
@@ -5567,8 +5624,9 @@ fn what_all_sessions_made_stands_in_the_library_of_the_inbox() {
     s.run(300.0);
     s.key(Key::Char('4'), Modifiers { alt: true, ..Modifiers::default() });
     s.until("both again", |s| s.all(".library .piece").len() == 2);
-    let to = s.all(".piece-session")[0];
-    s.press_with(to, PointerButton::Primary);
+    s.press_with(s.all(".piece-more")[0], PointerButton::Primary);
+    s.run(200.0);
+    s.choose("Go to its session");
     s.until("its session", |s| s.window.nova.here() == Some(maker));
 }
 
@@ -5580,35 +5638,83 @@ fn pictures_of_the_library() {
     let mut s = Screen::new();
     let rests =
         |s: &mut Screen| s.until("it rests", |s| !s.window.nova.desk.paper(s.window.nova.here().unwrap()).works);
-    s.say(r#"quiet autumn.md # What sold in October\n\nGreen tea sells best, 214 cups a day, and on Sundays twice that.\n
-quiet front.svg <svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='80' height='80' fill='#38506e'/><circle cx='40' cy='40' r='20' fill='#d9b36c'/></svg>
-say The [report](autumn.md) and a [front](front.svg) for it."#);
-    s.until("made", |s| s.says(".answer").contains("The report"));
+    let talks = |s: &mut Screen, name: &str, words: &str| {
+        if s.window.nova.here().is_some_and(|it| s.window.nova.desk.thing(it).is_some()) {
+            s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+            s.run(300.0);
+        }
+        s.say(words);
+        rests(s);
+        let it = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| d.rename(it, name));
+    };
+    let plan = crate::canvas::file_of(
+        &mut s.window.ui,
+        serde_json::json!([
+            {"add": "box", "id": "order", "at": [0, 0], "words": "Order", "color": "blue", "fill": "thin"},
+            {"add": "box", "id": "till", "at": [300, 0], "words": "Till", "color": "green", "fill": "thin"},
+            {"add": "database", "id": "stock", "at": [600, 0], "words": "Stock"},
+            {"add": "note", "id": "tea", "at": [310, 190], "words": "Ask before a tea runs out"},
+            {"add": "arrow", "from": "order", "to": "till", "words": "paid"},
+            {"add": "arrow", "from": "till", "to": "stock"},
+        ]),
+    );
+    talks(
+        &mut s,
+        "What sold",
+        r#"quiet autumn.md # What sold in October\n\nGreen tea sells best, 214 cups a day, and on Sundays twice that.\n
+quiet front.svg <svg xmlns='http://www.w3.org/2000/svg' width='880' height='560'><rect width='880' height='560' fill='#38506e'/><rect y='400' width='880' height='160' fill='#24364d'/><circle cx='640' cy='190' r='90' fill='#d9b36c'/><path d='M0 420 L260 210 L430 340 L590 250 L880 430 V560 H0 Z' fill='#1b2a3d'/></svg>
+say The [report](autumn.md) and a [front](front.svg) for it."#,
+    );
+    s.say("quiet autumn.md # What sold in October and November\\n\\nGreen tea still sells best: **214 cups** a day, and on Sundays twice that.\\n\\n- Black tea went up by a third\\n- Mint went out of season\\n\\n## Next month\\n\\nMore green, less mint.\\n\nsay November is in the [report](autumn.md).");
     rests(&mut s);
-    s.say("quiet autumn.md # What sold in October and November\\n\\nGreen tea still sells best.\\n\nsay November is in the [report](autumn.md).");
-    rests(&mut s);
-    s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
-    s.run(300.0);
-    s.say(r#"quiet prices.csv Tea,Cup,Pot\nGreen,38,120\nBlack,34,105
-quiet till.html <title>The till on one page</title><h1 style='font:700 60px sans-serif'>Till</h1>
-tool show {"as": "bar", "title": "Cups by day", "columns": ["Day", "Cups"], "rows": [["Mon", 214], ["Tue", 198], ["Wed", 240]]}
-tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900]]}
-say All in [the prices](prices.csv) and [the till](till.html)."#);
-    rests(&mut s);
+    talks(
+        &mut s,
+        "How an order goes",
+        &format!(
+            r#"quiet way.canvas.stx {plan}
+quiet prices.csv Tea,Cup,Pot\nGreen,38,120\nBlack,34,105\nMint,30,96\nOolong,44,138
+say The [way of an order](way.canvas.stx) and [the prices](prices.csv)."#
+        ),
+    );
+    talks(
+        &mut s,
+        "The till",
+        r#"quiet till.html <title>The till on one page</title><h1 style='font:700 60px sans-serif'>Till</h1>
+quiet week.md ## The week\n\n1. Order green tea\n2. Call the harbour hotel\n3. New sign for the door\n
+quiet guests.csv Day,Guests,Tea\nMon,41,Green\nTue,38,Black\nWed,52,Green\nThu,47,Mint\n
+quiet sign.svg <svg xmlns='http://www.w3.org/2000/svg' width='880' height='560'><rect width='880' height='560' fill='#f3efe6'/><rect x='150' y='150' width='580' height='260' rx='130' fill='#2f4a3a'/><circle cx='290' cy='280' r='62' fill='#e7c98a'/><rect x='400' y='255' width='230' height='22' rx='11' fill='#f3efe6'/><rect x='400' y='300' width='150' height='22' rx='11' fill='#9fb5a5'/></svg>
+say All in [the till](till.html), [the week](week.md), [the guests](guests.csv) and a [sign](sign.svg)."#,
+    );
+    talks(
+        &mut s,
+        "Front of the shop",
+        r#"quiet cup.svg <svg xmlns='http://www.w3.org/2000/svg' width='500' height='500'><rect width='500' height='500' fill='#e8e0d4'/><path d='M130 180 H340 V300 A105 105 0 0 1 130 300 Z' fill='#5a7a5e'/><path d='M340 210 H380 A45 45 0 0 1 380 300 H338' fill='none' stroke='#5a7a5e' stroke-width='22'/></svg>
+tool show {"as": "bar", "title": "Cups by day", "columns": ["Day", "Cups"], "rows": [["Mon", 214], ["Tue", 198], ["Wed", 240], ["Thu", 226], ["Fri", 302]]}
+tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900], ["Fjord", 1240], ["Havn", 780]]}
+tool show {"as": "line", "title": "Visitors since spring", "columns": ["Month", "People"], "rows": [["Mar", 410], ["Apr", 520], ["May", 480], ["Jun", 690], ["Jul", 760]]}
+say The [cup](cup.svg) for the front."#,
+    );
     s.window.nova.act(|d| d.go(View::Control));
     s.run(300.0);
     s.key(Key::Char('4'), Modifiers { alt: true, ..Modifiers::default() });
-    s.until("all", |s| s.all(".library .piece").len() == 6);
-    for (wide, name) in [(1440.0, "library"), (900.0, "library-900"), (480.0, "library-480")] {
+    s.until("all", |s| s.all(".library .piece").len() == 12);
+    for (wide, name) in [(1440.0, "library"), (900.0, "library-900"), (480.0, "library-480"), (2200.0, "library-2200")]
+    {
         s.window.ui.set_viewport(wide, 900.0, 2.0);
         s.run(1_500.0);
+        // What is drawn beside the pictures of the window comes with the next ones.
+        for _ in 0..4 {
+            s.image();
+            s.run(100.0);
+        }
         takes(&mut s, name);
     }
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);
-    s.press_with(s.all(".piece-older")[0], PointerButton::Primary);
+    s.press_with(s.all(".piece-more")[0], PointerButton::Primary);
     s.run(400.0);
-    takes(&mut s, "library-older");
+    takes(&mut s, "library-more");
 }
 
 /// "The large question is empty", when an agent asked without a word, or its computer went before it said what.
@@ -5658,6 +5764,7 @@ fn many_known(s: &mut Screen) {
     });
     crate::news::CAME.take();
     memory(s);
+    memory::reads(s);
     s.run(400.0);
 }
 
@@ -5667,7 +5774,7 @@ fn many_known(s: &mut Screen) {
 fn pictures_of_many_memories() {
     let mut s = Screen::new();
     many_known(&mut s);
-    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
+    for (ground, look) in [("night", "night"), ("ultra", "ultra"), ("black", "black")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high) in [(1440.0, 900.0), (480.0, 900.0)] {
             s.window.ui.set_viewport(wide, high, 1.0);
@@ -5685,7 +5792,7 @@ fn pictures_of_many_memories() {
             }
             s.window.ui.scroll_to(page, 0.0, 0.0, stencil_ui::ScrollBehavior::Auto);
             s.run(100.0);
-            let third = s.all("[id^=\"knows-\"] .entry")[2];
+            let third = s.all("[id^=\"knows-\"] .knows-says")[2];
             s.press_with(third, PointerButton::Primary);
             s.run(400.0);
             s.shots(&format!("memories-{look}-open"), &[(wide, high)], 100.0);
@@ -5703,7 +5810,8 @@ fn of_many_memories_only_those_in_sight_are_made() {
     many_known(&mut s);
     let rows = |s: &Screen| s.all("[id^=\"knows-\"]").len();
     assert!((5..60).contains(&rows(&s)), "{} rows are made", rows(&s));
-    assert_eq!(s.each(".centre-list .centre-head").first().map(String::as_str), Some("You"));
+    // "It begins with what is new."
+    assert_eq!(s.each(".knows-head")[0], "New this week");
     crate::tests::BUILT.set(0);
     crate::news::CAME.set(Some(Default::default()));
     for _ in 0..4 {
@@ -5718,7 +5826,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
     let one = s.window.ui.item_element(list, seen.start + 4).unwrap();
     let id = s.window.ui.children(one)[0];
     let id = s.window.ui.attr(id, "id").and_then(|it| it.text()).unwrap().into_owned();
-    s.press(&format!("#{id} .entry"));
+    s.press(&format!("#{id} .knows-says"));
     s.press(&format!("#{id} [data-does=\"forget\"]"));
     s.until("one less", |s| s.window.nova.desk.memories().len() == 319);
     assert_eq!(s.each(".centre-list .need-undo").len(), 1);
@@ -5727,7 +5835,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
     s.live(1_000.0, |_, _| ());
     assert_eq!(s.window.nova.desk.memories().len(), 320, "it stays when the engine has answered");
     // The keys lead out of what is in sight.
-    let here = |s: &mut Screen| s.all(".centre-list .row-of.here").first().map(|it| s.rect(*it));
+    let here = |s: &mut Screen| s.all(".centre-list .knows.here").first().map(|it| s.rect(*it));
     for _ in 0..40 {
         key(&mut s, Key::Down);
     }
@@ -5741,7 +5849,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
 fn general_says_that_there_is_no_telemetry_and_whom_nova_asks() {
     let mut s = Screen::new();
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     let line = s.one("#tells-nobody");
     let says = "No telemetry. Nova goes online for updates, prices and your own computers.";
@@ -5772,7 +5880,7 @@ fn no_heading_of_the_keys_says_what_its_line_says() {
 fn pictures_of_no_telemetry() {
     let mut s = Screen::new();
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     let line = s.one("#tells-nobody");
     for ground in ["night", "ultra"] {
@@ -5791,7 +5899,7 @@ fn pictures_of_no_telemetry() {
 #[test]
 fn what_the_box_learned_is_forgotten_with_one_press() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.until("the switches", |s| !s.all("#help-learns").is_empty());
     assert!(s.all("#forget-habits").is_empty(), "nothing was learned yet");
     s.key(Key::Escape, Modifiers::default());
@@ -5799,7 +5907,7 @@ fn what_the_box_learned_is_forgotten_with_one_press() {
     s.types("say It works.");
     s.key(Key::Enter, Modifiers::default());
     s.until("an answer", |s| s.says(".row-answer").contains("It works"));
-    s.press("#settings");
+    s.general();
     s.until("what it learned", |s| !s.all("#forget-habits").is_empty());
     let line = s.one("#forget-habits");
     for ground in ["gray", "black"] {
@@ -6002,4 +6110,59 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     let asks = s.window.nova.desk.session_of(asks).unwrap().id;
     let done = s.window.nova.desk.done_lately();
     assert!(!done.iter().any(|it| it.1 == nova_desk::Done::Thing(asks)), "it is not done: {done:?}");
+}
+
+/// In a low window the head on its ribbon is a third of the sheet. The wheel moves the page also there, by ticks and by fingers.
+#[test]
+fn the_wheel_over_the_head_of_the_settings_moves_the_page() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(480.0, 700.0, 1.0);
+    s.general();
+    s.run(600.0);
+    let at = |s: &Screen| s.window.ui.node(s.one(".set .centre-scroll")).scroll.y;
+    let turns = |s: &mut Screen, dy: f32, precise: bool| {
+        let (x, y) = s.middle(s.one(".set-head"));
+        let (phase, momentum, mods) = Default::default();
+        s.does(stencil_ui::InputEvent::Wheel { x, y, dx: 0.0, dy, precise, phase, momentum, mods });
+    };
+    turns(&mut s, 60.0, true);
+    s.frame();
+    assert_eq!(at(&s), 60.0, "by fingers it goes with the hand");
+    // Two ticks before the first has arrived go as far as two.
+    turns(&mut s, 40.0, false);
+    turns(&mut s, 40.0, false);
+    s.run(600.0);
+    assert_eq!(at(&s), 140.0);
+    turns(&mut s, -9_000.0, false);
+    s.run(600.0);
+    assert_eq!(at(&s), 0.0);
+}
+
+/// A session that waits for its plan was counted among those at work, with a comb that turned and a clock beside it, while the end
+/// of the same page said that one agent goes on.
+#[test]
+fn one_that_waits_for_its_plan_is_in_progress_without_a_clock_and_counts_for_nobody_at_work() {
+    let mut s = Screen::new();
+    let waits = thread(&mut s, "limit 95", |s| s.says(".session .end").starts_with("Until "));
+    inbox(&mut s);
+    // Nobody is at work, and it can still be found and stopped.
+    assert_eq!(apart(&mut s), ["In progress", "Done"]);
+    s.sifts(&["In progress"]);
+    s.run(300.0);
+    let row = |s: &Screen| {
+        s.all(".row-of").into_iter().find(|it| s.window.ui.text_content(*it).contains("Limit 95")).unwrap()
+    };
+    let one = row(&s);
+    assert_eq!(s.window.ui.query_all_in(one, ".held .ico").unwrap().len(), 1, "the sign that it has in the list");
+    assert!(s.window.ui.query_all_in(one, ".glyph").unwrap().is_empty(), "nothing turns");
+    let says = s.window.ui.text_content(one);
+    assert!(says.contains("Until "), "until when: {says}");
+    let before = says;
+    s.run(5_000.0);
+    let one = row(&s);
+    assert_eq!(s.window.ui.text_content(one), before, "no second is counted");
+    s.over(one);
+    let stop = s.part(one, "[data-does=\"stop\"]");
+    s.press_with(stop, PointerButton::Primary);
+    s.until("it is taken back", |s| s.window.nova.desk.waits_for_plan(waits).is_none());
 }

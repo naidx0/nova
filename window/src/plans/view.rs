@@ -1,6 +1,6 @@
 //! How the page looks: what it is for, why, and the steps, each with its state before it and who does it at its end.
 
-use nova_desk::{Far, Show, Under, View, words};
+use nova_desk::{Far, Show, Sign, Under, View, words};
 use nova_model::{
     StepId, ThingId, called, own_name, plain,
     plans::{By, DoPlan, Plan, State, Step},
@@ -18,7 +18,7 @@ use crate::nova::Nova;
 use crate::press::{hand, opens, press, soon, taken, typing};
 use crate::start::Icon;
 use crate::talk::{links, rows};
-use crate::{clock, signs};
+use crate::{clock, marks, signs};
 
 pub const SHEET: Sheet = sheet!("plans.css");
 
@@ -175,6 +175,10 @@ pub fn reads(doc: &mut Document, at: NodeId, words: &str) -> NodeId {
 /// How far a step is and who does it, in one sign: its number, or its helper.
 pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, step: &Step, nth: usize) -> NodeId {
     let far = nova_desk::far(step);
+    let who = if step.by == By::Here { Some(thing) } else { step.thing };
+    if far == Far::Works && who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
+        return marks::draw(doc, at, Sign::Limit, Icon::Limit);
+    }
     if step.by != By::Here {
         return signs::helper(doc, at, step.thing, far);
     }
@@ -313,6 +317,12 @@ fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, step: &Step, at
         .enumerate()
         .map(|(nth, one)| (named(step.id, nth, &one), one))
         .collect();
+    // The words with the hour in them change at midnight and in the last minute.
+    let plan = step.thing.filter(|_| step.then.is_none()).and_then(|it| nova.desk.waits_for_plan(it));
+    let says = |doc: &mut Document, at: NodeId, one: &Under| match plan.filter(|_| one.of == "now") {
+        Some(plan) => clock::plan_opens(doc, at, plan),
+        None => ui!(retain doc, at => <span>{&one.says}</span>),
+    };
     ui!(retain doc, at =>
         <div class="pl-about">
             for ((id, presses), one) in all.iter(), key = id.clone() {
@@ -320,12 +330,12 @@ fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, step: &Step, at
                     if let Some(to) = one.to {
                         <button id={id.clone()} class="pl-goes" aria-label={if one.says.is_empty() { "Go to its session".to_owned() } else { one.says.clone() }}
                             on:click={opens(move |n| { hand_on_all(n); n.act_then_type(|d| d.go(View::Thing(to))); })}>
-                            <span class="pl-says-now">{&one.says}</span>
+                            <span class="pl-says-now">{|doc: &mut Document, at| says(doc, at, one)}</span>
                             if let Some(since) = one.since { <span class="pl-since">{|doc: &mut Document, at| clock::short(doc, at, since)}</span> }
                         </button>
                     } else {
                         <span id={id.clone()} class="pl-goes">
-                            <span class="pl-says-now">{&one.says}</span>
+                            <span class="pl-says-now">{|doc: &mut Document, at| says(doc, at, one)}</span>
                             if let Some(since) = one.since { <span class="pl-since">{|doc: &mut Document, at| clock::short(doc, at, since)}</span> }
                         </span>
                     }
