@@ -916,6 +916,8 @@ impl Engine {
                     | Get::File { .. }
                     | Get::Seen { .. }
                     | Get::Join { .. }
+                    | Get::Carry(_)
+                    | Get::Passwords(_)
                     | Get::Unknown(_) => Got::Find(vec![]),
                 };
                 line.down.push_back(Down::Got { id, got: Ok(got) });
@@ -939,6 +941,7 @@ impl Engine {
             | Up::Yours(_)
             | Up::Uses(_)
             | Up::Rests(_)
+            | Up::Newest(_)
             | Up::Keeps(_) => {}
         }
         true
@@ -1674,7 +1677,7 @@ impl Link {
             Up::Get { id, get } => self.gets.push((id, get)),
             Up::Hello { .. } | Up::Terminal { .. } | Up::Pages(_) | Up::Lent(_) | Up::Busy(_) | Up::Paged { .. } => {}
             Up::Soon(_) | Up::Offers(_) | Up::Prints(_) => {}
-            Up::Yours(_) | Up::Keeps(_) | Up::Uses(_) | Up::Rests(_) => {}
+            Up::Yours(_) | Up::Keeps(_) | Up::Uses(_) | Up::Rests(_) | Up::Newest(_) => {}
         }
         if let Some(line) = self.at.filter(|_| !self.away).and_then(|at| computer.lines.get_mut(&at)) {
             line.up.push_back(up);
@@ -1727,6 +1730,7 @@ impl Link {
             | Down::Does { .. }
             | Down::Page(_)
             | Down::Window(_)
+            | Down::Another(_)
             | Down::Here(_)
             | Down::Again { .. }
             | Down::SetHere(_)
@@ -1737,10 +1741,12 @@ impl Link {
             | Down::Plans(_)
             | Down::Rights(_)
             | Down::Freely(_)
+            | Down::Passwords(_)
             | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)
             | Down::Renewal(_)
+            | Down::ComesNewest
             | Down::Busy(_) => true,
         }
     }

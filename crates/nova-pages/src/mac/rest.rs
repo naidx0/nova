@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use block2::RcBlock;
 use objc2_web_kit::{WKFullscreenState, WKMediaPlaybackState};
 
-use super::both::{Page, Timer};
+use super::both::{IS_PAPER, Page, Timer};
 use crate::times::{FIRST_SEEN, Worked};
 use crate::{End, Free, Memory, News};
 
@@ -157,8 +157,13 @@ impl Page {
 
     /// Remembers what a page would lose when it is put away, then lets it sleep.
     fn keep(self: &Rc<Self>) {
-        let page = self.same_profile();
-        let ask = "({ origin: location.origin, all: { ...sessionStorage }, unsaved: globalThis.nova?.unsaved() })";
+        let (page, kept) = (self.same_profile(), self.let_go.get());
+        // A field that the site emptied was sent, or its editor keeps the words elsewhere. Nobody can tell, so a page of the
+        // person stays. An agent goes on to the next thing when it sent something.
+        let unsaved = if self.lent() { "globalThis.nova?.unsaved()" } else { "true" };
+        let ask = &format!(
+            "({{ origin: location.origin, all: {{ ...sessionStorage }}, unsaved: {unsaved}, paper: {IS_PAPER}, place: globalThis.nova?.place() }})"
+        );
         let Some(view) = self.roused() else { return };
         self.says_after(&view, SETTLES, ask, move |found| {
             let Some(page) = page().filter(|page| !page.awake()) else { return };
@@ -166,11 +171,15 @@ impl Page {
             if found["unsaved"] == false && !page.typed_inside.get() {
                 page.typed.set((false, page.typed.get().1));
             }
+            page.paper.set(page.paper.get() || found["paper"] == true);
             // The agent is in the middle of something there.
             if page.lent() && page.typed.get().0 {
                 return page.rest();
             }
-            page.keeps(found);
+            if page.let_go.get() == kept {
+                page.sleeps_at(found["place"].clone());
+                page.keeps(found);
+            }
             // From here on the engine takes nothing but the end of it.
             page.asleep.set(Some(Instant::now()));
             if page.lent() {
@@ -205,10 +214,42 @@ impl Page {
         });
     }
 
-    /// Ends the program that draws it. It stays where it is and loads again when someone wants it.
-    pub fn put_away(&self) {
+    /// Ends the program that draws it. It stays where it is and loads again when someone wants it. An agent that leaves means
+    /// it. For the person the engine asks the page first.
+    pub fn put_away(self: &Rc<Self>) {
+        if !self.may_be_put_away() {
+            return;
+        }
+        if self.is_persons() {
+            self.asks_to_go();
+        } else {
+            self.leaves_its_view();
+        }
+    }
+
+    /// `done` when it runs again, for this and for nothing else, with whether the computer has a connection.
+    pub fn stirs(self: &Rc<Self>, done: impl Fn(bool) + 'static) {
+        if let Some(view) = self.resumed() {
+            self.says_after(&view, 0, "navigator.onLine", move |online| done(online != false));
+        }
+    }
+
+    pub fn asks_its_site(&self) -> bool {
+        self.view().is_some_and(|view| view.asks_its_site())
+    }
+
+    pub fn gone(self: &Rc<Self>) {
         if self.may_be_put_away() {
             self.leaves_its_view();
+        } else {
+            self.sleeps_on();
+        }
+    }
+
+    /// It asked back or cannot go now, and sleeps on as it is.
+    pub fn sleeps_on(self: &Rc<Self>) {
+        if self.asleep.get().is_some() && !self.awake() {
+            self.falls_asleep(|_| {});
         }
     }
 
@@ -216,6 +257,7 @@ impl Page {
         let Some(view) = self.view() else { return };
         *self.state.borrow_mut() = view.state();
         self.away.set(true);
+        self.takes_back();
         self.shut();
     }
 

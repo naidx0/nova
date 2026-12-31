@@ -1607,6 +1607,35 @@ fn unchanged_fragments_replan_nothing() {
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "a new version replans");
 }
 
+/// Nova: on Windows letters have ClearType only where they show as they are, so
+/// what holds some is drawn anew when it begins and ends to fade or to stretch.
+/// What holds none is the same both ways.
+#[test]
+fn a_fragment_without_letters_is_not_drawn_again_when_it_fades() {
+	let gpu = Gpu::new().unwrap();
+	for letters in [false, true] {
+		let mut renderer = Renderer::new(&gpu);
+		let id = FragmentId::next();
+		let shown = |opacity: f32| {
+			let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			fill(&mut inner, Rect::new(0.0, 0.0, 40.0, 30.0), Rgba::WHITE);
+			if letters {
+				let one = crate::GlyphInstance { key: GlyphKey(1), x: 4.0, y: 12.0 };
+				inner.glyphs(&[one], &Paint::Solid(Rgba::BLACK));
+			}
+			let inner = Fragment { id, version: 1, size: Size::new(40.0, 30.0), origin: Vec2::ZERO, scene: inner };
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			scene.push_layer(Layer { opacity, ..Layer::new(Rect::new(0.0, 0.0, 64.0, 64.0)) });
+			scene.fragment(Rect::new(8.0, 8.0, 40.0, 30.0), &Arc::new(inner));
+			scene.pop_layer();
+			scene
+		};
+		let drawn = [1.0, 0.5, 0.7, 1.0].map(|it| frame(&mut renderer, &gpu, &shown(it)).canvases);
+		let again = usize::from(letters && cfg!(windows));
+		assert_eq!(drawn.map(|it| it as usize), [1, again, 0, again], "with letters: {letters}");
+	}
+}
+
 /// After GPU work failed (a Mac waking from sleep, an iPhone app sent to
 /// the background), [`Renderer::reset_caches`] has every canvas draw again
 /// in full, an unchanged fragment's too: its pixels may never have been

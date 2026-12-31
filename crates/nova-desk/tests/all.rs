@@ -30,6 +30,7 @@ mod opens;
 mod panels;
 mod picker;
 mod plans;
+mod proof;
 mod real;
 mod saw;
 mod sees;

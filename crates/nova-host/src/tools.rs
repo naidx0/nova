@@ -1241,9 +1241,10 @@ impl Host {
             let first: Vec<_> = found.iter().take(3 * FEW).map(|(_, hit)| *hit).collect();
             let first = finder.show(&words, &first)?;
             // In a room its agent sees only what is in there.
-            let mut made = if me.room { vec![] } else { finder.finds_made(&words, host.nova, 3 * FEW)? };
+            let mut made = if me.room { vec![] } else { finder.finds_made(&words, host.nova, 6 * FEW)? };
             drop(finder);
-            made.retain(|it| !hidden.contains(&it.thing) && library::lies(it));
+            // An agent finds a program in its folder, and these are few places.
+            made.retain(|it| !hidden.contains(&it.thing) && !library::is_code(it) && library::lies(it));
             // Those of its own project first.
             made.sort_by_key(|it| it.project != Some(me.thing.workspace));
             made.truncate(MADE);
@@ -2284,7 +2285,7 @@ impl Host {
         &self,
         who: WindowCall<'_>,
         window: u64,
-        ask: nova_model::WindowAsk,
+        (id, ask): (Uuid, Down),
     ) -> Result<(nova_link::Line, oneshot::Receiver<PageAnswer>)> {
         let mut core = self.core();
         let (wanted, _) = core.store.write(Keep::Soon, |w| self.wanted(w, who))?;
@@ -2295,8 +2296,8 @@ impl Host {
         let Some(w) = core.windows.get(&window) else {
             return refuse(NoCode::Missing, "The person does not lend this window any more. Ask with borrow.");
         };
-        let answer = self.hands.wait(ask.id, window, None);
-        crate::say(&w.line, &Down::Window(ask));
+        let answer = self.hands.wait(id, window, None);
+        crate::say(&w.line, &ask);
         Ok((w.line.clone(), answer))
     }
 

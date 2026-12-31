@@ -318,6 +318,8 @@ struct Part {
     query: u64,
     asks: Look,
     waits: bool,
+    /// Something moved there after that was asked: the answer can be from before it.
+    moved: bool,
     next: Ms,
     /// It was asked for what was sent, and its Nova is of a time before that.
     no_ways: bool,
@@ -408,7 +410,7 @@ impl Part {
 
     /// An answer that is on its way counts no more.
     fn asks_anew(&mut self) {
-        (self.query, self.waits) = (0, false);
+        (self.query, self.waits, self.moved) = (0, false, false);
     }
 }
 
@@ -986,7 +988,7 @@ impl Desk {
     /// The list there is another one now. Who looks at it asks for it at once.
     pub(crate) fn came_stirs(&mut self, h: usize) {
         if let Some(part) = self.hosts[h].id.and_then(|on| self.came.part(on)) {
-            part.next = 0;
+            (part.moved, part.next) = (part.waits, 0);
         }
     }
 
@@ -1301,7 +1303,7 @@ impl Desk {
             }
             let query = self.ask(h, Asked::Came(Of::Look), Get::Inbox(AskBrain::Look(its)));
             let part = self.came.new_part(on);
-            (part.query, part.waits, part.asks) = (query, true, look.clone());
+            (part.query, part.waits, part.moved, part.asks) = (query, true, false, look.clone());
         }
     }
 
@@ -1964,7 +1966,8 @@ impl Desk {
             (Of::Look, got) => {
                 let next = self.now + if got.is_ok() { AGAIN } else { LATER };
                 let Some(part) = self.came.part(on).filter(|it| it.query == id) else { return };
-                (part.waits, part.next) = (false, next);
+                let moved = std::mem::take(&mut part.moved) && got.is_ok();
+                (part.waits, part.next) = (false, if moved { 0 } else { next });
                 if let Ok(GotBrain::Stream(it)) = got {
                     let supported = part.asks.way.is_none() || it.ways;
                     part.no_ways = !supported;

@@ -106,11 +106,13 @@ button.head:hover, button.head.here { background: var(--raised); }
 .glass .row:hover { background: var(--row-over); }
 .glass .row.on { background: var(--row-held); }
 /* On the clear kind over white a lit row leaves room for white words only. */
-.glass:not(.deep) .row:hover, .glass:not(.deep) .row.on { color: var(--row-light); --words: var(--row-light); --on-glass: var(--row-light); --idle: var(--row-light); --words3: var(--row-light); }
+.glass:not(.deep) .row:hover, .glass:not(.deep) .row.on { color: var(--row-light); --words: var(--row-light); --words2: var(--row-light); --words3: var(--row-light); --on-glass: var(--row-light); --idle: var(--row-light); --step: var(--row-light); --helps: var(--row-light); --row-rests: var(--row-light); }
 /* Dusk is the lightest look: with more colour behind them they had too little on the chosen row of the other kinds. */
 :root.dusk .glass .row.on, :root.dusk .pop .mi.sel:not(:hover) { --idle: var(--row-light); --words3: var(--row-light); --row-rests: var(--row-light); --glass-t3: var(--row-light); --glass-t4: var(--row-light); }
 /* Grey words are read over a white picture too. */
 :is(.glass, .tooltip) { --on-glass: #e4e4e4; --idle-on-glass: var(--on-glass); --row-read: var(--on-glass); }
+/* So is every other grey that something on the clear kind takes. The box has its own. */
+.glass:not(.deep, .box) { --words2: var(--on-glass); --step: var(--on-glass); --helps: var(--on-glass); }
 .row > .fades { flex: 1; }
 /* Its place before the words is there without a tick, too. */
 .ticks { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
@@ -177,6 +179,25 @@ button.head:hover, button.head.here { background: var(--raised); }
    (`what_thirty_at_work_cost` in tests.rs has thirty). As a strip that moves by itself it would need the words twice. */
 .shone { color: transparent; background: linear-gradient(100deg, var(--words3) 40%, var(--words) 50%, var(--words3) 60%) 100% 0 / 250% 100%; background-clip: text; animation: lit var(--shines); }
 @keyframes appears { from { opacity: 0; } }
+/* The place of a ribbon has its ground, and `ribbon::lies` puts the picture on it. It comes in the time of what it lies in: a sheet that
+   is closed goes only when all that moves in it is over. The first picture of all comes later, over the ground. */
+.ribbon { position: absolute; inset: 0; border-radius: var(--r-pane); background: #0b0b0c; }
+.ribbon > .pull { border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%); }
+.ribbon, .ribbon > .came, .over-ribbon { animation: appears var(--unrolls) var(--lands); }
+@media (prefers-reduced-motion: reduce) { .ribbon, .ribbon > .came, .over-ribbon { animation: none; } }
+@media (prefers-reduced-transparency: reduce) { .ribbon, .ribbon > .came, .over-ribbon { animation: none; } }
+/* A sign over a ribbon, `ribbon::floats`. `--s` is its size. Without the first shadow a white sign on the brightest silk stands
+   out along only 60% of its edge. */
+.over-ribbon { position: absolute; width: var(--s); height: var(--s); color: #f5f5f5; pointer-events: none;
+  filter: drop-shadow(0 0 calc(var(--s) * .12) rgb(0 0 0 / 60%)) drop-shadow(0 calc(var(--s) * .026) calc(var(--s) * .026) rgb(0 0 0 / 55%)) drop-shadow(0 calc(var(--s) * .13) calc(var(--s) * .15) rgb(0 0 0 / 60%)); }
+.over-ribbon > .ico { width: 100%; height: 100%; }
+/* The one card on an empty page, `invites.rs`: what would stand there, and one press that begins it. */
+.invites { position: relative; display: flex; align-items: flex-end; max-width: 712px; height: 260px; margin: 24px auto 0; padding: 22px 24px; color: #f5f5f5; }
+.invites-words { position: relative; flex: 1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; min-width: 0; }
+.invites-words > div { flex: 1; min-width: 160px; }
+@container pane (max-width: 640px) { .invites { margin-top: 0; } }
+.invites h2 { font: var(--title); }
+.invites p { margin-top: 4px; font: var(--second); color: #cdcdcd; }
 
 /* What comes only with the pointer has no pointer-events until it shows. Nobody sees it before that, and a finger never does,
    so a press, a hold and a pull are for what lies beneath it. With this the same holds in the first moment after it came. A
