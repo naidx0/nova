@@ -1858,9 +1858,18 @@ impl Chat {
         };
         // One that waits has something behind it, so it is not the next.
         let wait = items().skip_while(|i| !waits(i)).any(|i| !waits(i));
-        let mut starting = false;
+        let mut starting = None;
         let (mut late, mut sure, mut stays, mut needs) = (vec![], from, true, 0);
         for i in items() {
+            // A queued message keeps its old place, before the previous turn's end.
+            // Only work or an end of its own run closes that gap, not another message.
+            if let Body::Said(it) = &i.body {
+                if i.run.is_some() && i.stands.is_none() && matches!(it.sent, Sent::Starting | Sent::Taken) {
+                    starting = i.run;
+                }
+            } else if i.run == starting {
+                starting = None;
+            }
             // What sessions say to each other stays where it came.
             if matches!(i.body, Body::Said(_)) && !self.is_told(i) && !self.is_letter(i) {
                 let after = || (i.n + 1..self.end()).filter_map(|n| self.at(n));
@@ -1876,11 +1885,6 @@ impl Chat {
                     Some(_) => {
                         let end =
                             after().take_while(|it| it.run != i.run).filter(|it| is_end(it)).last().map(|it| it.n);
-                        // A queued message keeps its old place when it starts a new turn. Until
-                        // its first reply, nothing after the previous end shows that work yet.
-                        starting |= end.is_some()
-                            && begins.is_none()
-                            && matches!(&i.body, Body::Said(it) if matches!(it.sent, Sent::Starting | Sent::Taken));
                         end.filter(|end| end + 1 == self.end() || begins.is_some())
                     }
                     None => None,
@@ -1889,11 +1893,11 @@ impl Chat {
                 stays &= !waits(i) && (i.run.is_none() || begins.is_some() || i.stands.is_some());
                 needs = needs.max(begins.unwrap_or(0)).max(i.stands.unwrap_or(0));
             }
-            if is_end(i) && stays && needs <= i.n {
+            if is_end(i) && starting.is_none() && stays && needs <= i.n {
                 sure = i.n + 1;
             }
         }
-        (late, sure, starting)
+        (late, sure, starting.is_some())
     }
 
     fn is_late(&self, n: u64) -> bool {
@@ -1962,9 +1966,14 @@ impl Chat {
         let (more, sure, starting) = self.latecomers(self.sure);
         late.extend(more);
         self.sure = sure;
-        debug_assert_eq!(late, self.latecomers(0).0, "who came late");
-        let goes = self.goes_out().filter(|_| !starting);
-        let listed = self.lists(starting, goes);
+        #[cfg(debug_assertions)]
+        {
+            let (whole, _, runs) = self.latecomers(0);
+            debug_assert_eq!((&late, starting), (&whole, runs), "who came late");
+        }
+        let runs = starting || self.turn().any(|i| i.run.is_some() && !is_mine_unread(i));
+        let goes = if runs { None } else { self.goes_out() };
+        let listed = self.lists(runs, goes);
         self.relisted |= !listed.is_empty() || !self.listed.is_empty();
         let was = std::mem::replace(&mut self.listed, listed);
         let other = |a: &[ItemId], b: &[ItemId]| a.iter().filter(|id| !b.contains(id)).copied().collect::<Vec<_>>();
@@ -2547,14 +2556,13 @@ impl Chat {
     }
 
     /// What waits at the box. The first of a turn is no such one: it stands in the talk from the press on.
-    fn lists(&self, starting: bool, goes: Option<ItemId>) -> Vec<ItemId> {
+    fn lists(&self, runs: bool, goes: Option<ItemId>) -> Vec<ItemId> {
         if self.nova {
             return vec![];
         }
         let mut all: Vec<&Item> = self.unread.iter().filter_map(|n| self.at(*n)).collect();
-        let runs = self.turn().any(|i| i.run.is_some() && !is_mine_unread(i));
         let held = all.iter().any(|i| self.waiting.holds(i.id));
-        let waits = starting || runs || held;
+        let waits = runs || held;
         let goes = goes.filter(|_| !waits);
         all.retain(|i| Some(i.id) != goes);
         // What is in the turn is read first, wherever it was said.
