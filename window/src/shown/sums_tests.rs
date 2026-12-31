@@ -561,9 +561,13 @@ fn party(look: &str, wide: f32, high: f32) -> Screen {
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_party() {
-    for (look, wide, high) in
-        [("night", 1440.0, 900.0), ("black", 1440.0, 900.0), ("night", 480.0, 1000.0), ("dusk", 860.0, 900.0)]
-    {
+    for (look, wide, high) in [
+        ("night", 1440.0, 900.0),
+        ("black", 1440.0, 900.0),
+        ("night", 480.0, 1000.0),
+        ("black", 480.0, 1000.0),
+        ("dusk", 860.0, 900.0),
+    ] {
         let mut s = party(look, wide, high);
         s.until("it answers", |s| !s.all(".sum-foot").is_empty() && s.window.nova.desk.running().is_empty());
         s.run(600.0);
