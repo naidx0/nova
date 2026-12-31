@@ -164,12 +164,13 @@ fn start_wins_over_dismiss_and_nothing_runs_twice() {
     for start_first in [true, false] {
         let mut two = Both::windows();
         let (start, dismiss) = (format!("#start-{}", two.home), two.dismiss());
+        // No picture between them, as with one the other window would have heard of it.
         if start_first {
-            two.a.press(&start);
-            two.b.press(&dismiss);
+            two.a.tap(&start);
+            two.b.tap(&dismiss);
         } else {
-            two.b.press(&dismiss);
-            two.a.press(&start);
+            two.b.tap(&dismiss);
+            two.a.tap(&start);
         }
         two.go("it is done", |it| it.each(|s| s.window.nova.desk.plan(it.home).is_some_and(Plan::over)));
         assert_eq!(two.plan().starts, 1);
@@ -214,12 +215,6 @@ fn pictures_of_a_plan_that_is_put_away() {
         two.a.run(300.0);
         two.a.shot("4-under-the-pointer-1440");
     }
-    // The other way to say it, only to choose between the two.
-    if let Some(words) = two.a.all(".plan-off .fades").first().copied() {
-        two.a.window.ui.set_text(words, "Live bench");
-        shot(&mut two.a, "6-with-its-name");
-        two.a.window.ui.set_text(words, "Plan");
-    }
     two.a.window.nova.act(|d| d.go(View::Thing(home)));
     two.a.say("run npm run build\nwait");
     two.a.until("it works", |s| s.says(".told-now:not(.bye)").contains("Building it"));
@@ -248,8 +243,8 @@ fn film_of_a_plan_that_is_put_away_and_comes_back() {
     rolls(&mut s, 500.0);
     s.press(&format!("#dismiss-{home}"));
     rolls(&mut s, 1500.0);
-    if let Some((_, undo)) = s.window.nova.way() {
-        undo(&mut s.window.nova);
+    if s.window.nova.way().is_some() {
+        s.press("#note-undo");
         rolls(&mut s, 1200.0);
     }
 }
