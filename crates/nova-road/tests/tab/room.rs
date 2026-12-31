@@ -2,7 +2,7 @@
 use super::*;
 use iroh::{Endpoint, EndpointAddr, RelayMode, address_lookup::memory::MemoryLookup, endpoint::presets};
 use nova_model::{
-    ThingId,
+    PersonId, ThingId,
     rooms::{May, See},
 };
 use nova_road::{Device, Identity};
@@ -31,8 +31,18 @@ fn say(window: &mut Window, thread: ThingId, words: &str) {
     window.press(json!({"action":"send","thread":thread}));
 }
 
-#[tokio::test]
-async fn a_guest_phone_sees_the_writer_and_keeps_a_draft_when_the_grant_changes() {
+/// An owner and a guest, each on a phone of their own, in one session.
+struct Room {
+    owner: Window,
+    guest: Window,
+    thread: ThingId,
+    who: PersonId,
+    ends: (Device, Device),
+    _host: Within,
+    _dir: tempfile::TempDir,
+}
+
+async fn shared() -> Room {
     let dir = tempfile::tempdir().unwrap();
     let book = MemoryLookup::new();
     let (home, phone) = tokio::join!(endpoint(&book), endpoint(&book));
@@ -72,6 +82,12 @@ async fn a_guest_phone_sees_the_writer_and_keeps_a_draft_when_the_grant_changes(
     guest
         .until("one shared session", |v| v["threads"].as_array().unwrap().iter().any(|t| t["id"] == json!(thread)))
         .await;
+    Room { owner, guest, thread, who, ends: (home, phone), _host, _dir: dir }
+}
+
+#[tokio::test]
+async fn a_guest_phone_sees_the_writer_and_keeps_a_draft_when_the_grant_changes() {
+    let Room { mut owner, mut guest, thread, who, ends: (home, phone), _host, _dir } = shared().await;
     guest.press(json!({"action":"open","thread":thread}));
     owner.until("the guest arrived", |v| v["room"] == "ask").await;
     say(&mut owner, thread, "A light on the pier");
@@ -146,5 +162,35 @@ async fn a_guest_phone_sees_the_writer_and_keeps_a_draft_when_the_grant_changes(
     assert!(draft.finish(&mut guest.desk, &edit.replace("reserve", "reserve.")));
     assert_eq!(tab::view(&guest.desk)["draft"], "A word in reserve.");
     assert!(!guest.desk.take().iter().any(|it| matches!(it, Out::Say { up: Up::Do(_), .. })));
+    tokio::join!(home.close(), phone.close());
+}
+
+/// The line broke, and nobody knows yet whether the computer is away. What a guest says waits for it like the words of the
+/// owner, and a phone that is offline can leave the room by itself.
+#[tokio::test]
+async fn a_guest_writes_and_leaves_while_the_line_is_made_anew() {
+    let Room { mut owner, mut guest, thread, who, ends: (home, phone), _host, _dir } = shared().await;
+    let breaks = |it: &mut Window| it.desk.hear("web", Down::Bye { words: nova_link::COMING.into() });
+    guest.press(json!({"action":"open","thread":thread}));
+    owner.until("the guest arrived", |v| v["room"] == "ask").await;
+    breaks(&mut guest);
+    assert_eq!(guest.screen()["room"], "read", "a break gives nobody more than they may");
+    owner.desk.let_guest(thread, who, May::Write);
+    owner.flush();
+    // That one hears nothing until its line is there again.
+    let mut guest = Window::on(phone.road(home.id()).unwrap(), Saved::new(), 84);
+    guest.until("the session", |v| v["threads"].as_array().unwrap().iter().any(|t| t["id"] == json!(thread))).await;
+    guest.press(json!({"action":"open","thread":thread}));
+    guest.until("may write", |v| v["room"] == "write").await;
+    breaks(&mut guest);
+    assert_eq!(guest.screen()["room"], "write");
+    say(&mut guest, thread, "From the tunnel");
+    assert!(shows(&guest.screen(), "From the tunnel"));
+    let mut leaves = |discard| {
+        let press = json!({"action":"leave","thread":thread,"discard":discard}).to_string();
+        tab::leave(&mut guest.desk, &press)
+    };
+    assert_eq!(leaves(false), None, "nobody has heard these words yet");
+    assert_eq!(leaves(true), Some(nova_desk::Reach::Coming), "nobody there has to hear of it first");
     tokio::join!(home.close(), phone.close());
 }
