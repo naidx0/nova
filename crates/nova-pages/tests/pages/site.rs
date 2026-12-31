@@ -635,7 +635,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             <p><a href='http://localhost:{port}/one?t=8fK2Lq9ZxW'>Your day in the garden</a></p><p><a href='http://localhost:{port}/one/482139771205'>Why the bridge is shut</a></p><p><a href='http://localhost:{port}/one/bridge'>Почему мост закрыт</a></p><p><a href='http://localhost:{port}/two?story=why-the-ferry-is-late-again'>Why the ferry is late again</a></p>
             <div style='height:3000px'></div><p id=end>The end</p>", if cookie.is_empty() { "nobody" } else { cookie })),
         "/moved" => ("Cache-Control: no-store\r\nLocation: /acted?do=unsubscribe\r\n".into(), String::new()),
-        "/goes-on" => page("<h1>Hello</h1><script>setTimeout(()=>location='/acted?do=unsubscribe',300)</script>"),
+        "/goes-away" => page("<h1>Hello</h1><script>setTimeout(()=>location='/acted?do=unsubscribe',300)</script>"),
         "/hands-over" => page("<h1>Hello</h1><form action=/acted method=post><input name=words value=yes></form><script>setTimeout(()=>document.forms[0].submit(),300)</script>"),
         "/count" => page("<h1 id=n>0</h1><button onclick='n.textContent=+n.textContent+1'>Add</button><input aria-label=Note>"),
         // How often it drew and its clock rang, and whether it was ever out of sight. `Say` begins to count anew.

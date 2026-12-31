@@ -1073,6 +1073,9 @@ impl Page {
         WKNavigationActionPolicy::Cancel
     }
 
+    /// Nothing is asked for here before `may_go` has spoken, not even where a site leads on.
+    pub fn watches(&self) {}
+
     pub fn opens(&self, how: &WKWebViewConfiguration, to: &WKNavigationAction) -> Option<Retained<WKWebView>> {
         // Nobody sits there who asked for a window.
         let inner = self.up.upgrade().filter(|_| !self.shared.board().only_reads())?;

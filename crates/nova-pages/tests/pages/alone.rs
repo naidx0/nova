@@ -176,7 +176,7 @@ fn a_run_leaves_out_whatever_is_more_than_reading() {
 fn a_page_that_goes_on_takes_no_run_along() {
     let (_data, w) = world();
     let to = w.site.at("/acted?do=unsubscribe");
-    for (from, held) in [("/moved", &*to), ("/goes-on", &to), ("/hands-over", &w.site.at("/acted"))] {
+    for (from, held) in [("/moved", &*to), ("/goes-away", &to), ("/hands-over", &w.site.at("/acted"))] {
         let its = w.open_as(ACCOUNT, "/one");
         let answer = runs(&w, its, &format!("goto({:?}); pause(2); return 1", w.site.at(from)), None);
         assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", held, ""))), "{from}: {}", answer.text);
@@ -191,7 +191,7 @@ fn a_page_that_goes_on_takes_no_run_along() {
     }
     assert!(!acted(&w), "{:?}", w.site.asked());
     // The person goes wherever they like.
-    let mine = w.open_as(Profile::Mine, "/goes-on");
+    let mine = w.open_as(Profile::Mine, "/goes-away");
     w.until("it goes on", || acted(&w));
     w.pages.close(mine);
 }

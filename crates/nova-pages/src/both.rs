@@ -567,7 +567,10 @@ impl Pages {
 
     /// A run of a routine opened it, and nobody sits there. So already its first address goes nowhere on where something is done.
     pub fn only_reads(&self, id: PageId) {
-        self.with(id, |page| page.shared.note(|board| board.nobody = Some(crate::Alone::default())));
+        self.with(id, |page| {
+            page.shared.note(|board| board.nobody = Some(crate::Alone::default()));
+            page.watches();
+        });
     }
 
     /// The person is done: agents may go on.
@@ -758,6 +761,9 @@ impl Inner {
             board.left = left;
             fresh
         });
+        if ask.alone.is_some() {
+            page.watches();
+        }
         *page.asked.borrow_mut() = Some((run, done));
         *accepted = Some(run);
         // Of no site: nobody can say what of the person stands there, so its agent begins as itself.

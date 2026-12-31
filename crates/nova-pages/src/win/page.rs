@@ -71,6 +71,8 @@ pub struct Own {
     pub refused: RefCell<Vec<(String, May)>>,
     /// The engine's name of the page's own frame.
     pub main: RefCell<String>,
+    /// Its loads wait for a word of `goes_there`.
+    watched: Cell<bool>,
     /// What it was let do since this document came, each site in it with its own.
     pub given: RefCell<Vec<(String, May)>>,
     /// The person silenced it.
@@ -307,11 +309,40 @@ impl Page {
         });
         self.fire(session, "Target.setAutoAttach", &frames);
         self.signals(session);
+        if session.is_empty() {
+            self.watched.set(false);
+            if self.shared.board().nobody.is_some() {
+                self.watches();
+            }
+        }
         self.fire(
             session,
             "Page.addScriptToEvaluateOnNewDocument",
             &json!({ "source": ASKS_FOR_A_KEY, "runImmediately": true }),
         );
+    }
+
+    /// From the first word of a run on, whatever this page loads as a document waits until `goes_there` has spoken. The engine
+    /// asks a site already while `NavigationStarting` is being answered, a site that it is sent on to as well, and an address
+    /// that signs out has done so then.
+    pub fn watches(&self) {
+        if self.control().is_some() && !self.watched.replace(true) {
+            let documents = json!([{ "urlPattern": "*", "resourceType": "Document", "requestStage": "Request" }]);
+            self.fire("", "Fetch.enable", &json!({ "patterns": documents }));
+        }
+    }
+
+    fn goes_there(&self, what: &Value) {
+        let (id, request) = (&what["requestId"], &what["request"]);
+        let whole =
+            what["frameId"].as_str().is_none_or(|it| self.main.borrow().is_empty() || *self.main.borrow() == it);
+        let posts = request["method"] != "GET";
+        let may = !whole || self.shared.note(|board| board.may_go(request["url"].as_str().unwrap_or_default(), posts));
+        if may {
+            self.fire("", "Fetch.continueRequest", &json!({ "requestId": id }));
+        } else {
+            self.fire("", "Fetch.failRequest", &json!({ "requestId": id, "errorReason": "Aborted" }));
+        }
     }
 
     /// What was typed can stand in the next address, and on a busy computer that comes here before the word of it. The engine
@@ -1554,6 +1585,7 @@ impl Page {
                 "Page.fileChooserOpened",
                 "Runtime.bindingCalled",
                 "Page.screencastFrame",
+                "Fetch.requestPaused",
             ]
             .into_iter()
             .chain(super::log::TOLD)
@@ -1577,6 +1609,9 @@ impl Page {
     fn heard(self: &Rc<Self>, name: &str, what: &Value) {
         if name == "Page.screencastFrame" {
             return self.seen(what);
+        }
+        if name == "Fetch.requestPaused" {
+            return self.goes_there(what);
         }
         if name.starts_with("Network.") {
             return self.loads(name, what);
