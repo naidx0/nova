@@ -228,6 +228,120 @@ fn a_silent_refresh_keeps_missing_and_checked_signed_in_agents() {
 }
 
 #[test]
+fn opencode_offers_free_models_and_a_way_to_sign_in_from_connections() {
+    use nova_desk::{
+        Desk, HERE,
+        connected::{Connected, Does, Row},
+    };
+    let mut d = Desk::open([], 0, [0; 16]);
+    d.link(HERE);
+    let host = nova_model::Host {
+        id: HostId::new(),
+        name: "Desk".into(),
+        system: "test".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
+    d.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+    // A version alone says nothing about which models OpenCode has enabled.
+    for (version, signed_in, model, button, about) in [
+        (None, None, None, Some("Install"), "not on this computer, with free models"),
+        (Some("2.7.0"), None, Some("opencode/free"), Some("Sign in"), "works without a sign-in"),
+        (Some("2.7.0"), None, Some("local/own"), Some("Sign in"), "works without a sign-in"),
+        (Some("2.7.0"), None, None, Some("Sign in"), "has no model yet"),
+        (Some("2.7.0"), Some(true), Some("partner/one"), None, "signed in"),
+        (Some("2.7.0"), Some(true), None, Some("Try again"), "could not load models"),
+        (Some("2.7.0"), Some(false), None, Some("Sign in"), "not signed in"),
+    ] {
+        d.take();
+        d.look_again();
+        let id = d
+            .take()
+            .into_iter()
+            .find_map(|o| if let Out::Say { up: Up::Get { id, .. }, .. } = o { Some(id) } else { None })
+            .unwrap();
+        let it = AgentInfo {
+            name: "opencode".into(),
+            label: "OpenCode".into(),
+            version: version.map(Into::into),
+            signed_in,
+            says_who: model.is_none() || signed_in.is_some(),
+            catalog_failed: version.is_some() && model.is_none() && signed_in != Some(false),
+            works_without_sign_in: model.is_some() && signed_in.is_none(),
+            models: model
+                .into_iter()
+                .map(|id| ModelInfo { id: id.into(), label: id.into(), efforts: vec![], usual: None, is: None })
+                .collect(),
+            can: Can { holds_auto: true, ..Default::default() },
+            ..Default::default()
+        };
+        d.hear(HERE, Down::Got { id, got: Ok(Got::Agents(vec![it])) });
+        let row = Connected::default().stands(&d, Row::Agent(0));
+        assert_eq!(row.about, about);
+        assert_eq!(row.does.as_ref().map(|it| it.0), button);
+        let also = (about == "has no model yet").then_some(("Try again", Does::Look));
+        assert_eq!(row.also, also, "{about}");
+        if button == Some("Sign in") {
+            assert_eq!(row.does.unwrap().1, Does::Run("opencode auth login".into()));
+        }
+        assert_eq!(d.agent_ways(0, "opencode"), [Rights::Auto, Rights::All]);
+    }
+}
+
+#[test]
+fn a_failed_model_list_does_not_claim_opencode_is_ready() {
+    let mut w = World::new();
+    w.all[0].agents = vec![AgentInfo {
+        name: "opencode".into(),
+        label: "OpenCode".into(),
+        version: Some("2.7.0".into()),
+        says_who: true,
+        catalog_failed: true,
+        can: Can { holds_auto: true, ..Default::default() },
+        ..Default::default()
+    }];
+    w.app.die();
+    w.rest();
+    let d = &mut w.app.desk;
+    d.hear(&road(0), Down::Rights(Rights::Auto));
+    let tab = d.new_tab(Strip::Agent);
+    assert_eq!(d.ready(tab), None);
+    assert!(d.nobody(tab));
+}
+
+#[test]
+fn opencode_alone_reports_unsupported_rights_and_offers_auto_before_bypass() {
+    let mut w = World::new();
+    w.all[0].agents = vec![AgentInfo {
+        name: "opencode".into(),
+        label: "OpenCode".into(),
+        version: Some("2.7.0".into()),
+        can: Can { holds_auto: true, ..Default::default() },
+        ..Default::default()
+    }];
+    w.app.die();
+    w.rest();
+    let d = &mut w.app.desk;
+    d.hear(&road(0), Down::Rights(Rights::Asks));
+    d.begin_with(0, "opencode");
+    let tab = d.new_tab(Strip::Agent);
+    for choice in [Rights::Asks, Rights::Reads] {
+        d.hear(&road(0), Down::Rights(choice));
+        assert!(d.unheld(0, "opencode").is_some());
+        assert!(d.differs(0, choice).iter().any(|why| why.contains("OpenCode")));
+        let (it, asked, next) = d.held_back(tab).unwrap();
+        assert_eq!((&*it.name, asked, next), ("opencode", choice, Some(Rights::Auto)));
+    }
+    for choice in [Rights::Auto, Rights::All] {
+        d.hear(&road(0), Down::Rights(choice));
+        assert!(d.held_back(tab).is_none());
+        assert_eq!(d.rights_of(tab), Some(choice));
+        assert!(d.asks_instead(tab).is_none());
+    }
+}
+
+#[test]
 fn an_agent_that_does_not_say_who_is_signed_in_is_on_this_computer() {
     use nova_desk::{
         Desk, HERE,
@@ -1752,4 +1866,113 @@ fn a_no_to_updates_by_themselves_is_a_no_after_a_restart_too() {
     w.app.close_and_open(&mut w.all);
     w.rest();
     assert!(!w.app.desk.renews() && !w.app.desk.asks_about_updates(), "it is asked once");
+}
+
+#[test]
+fn the_first_screen_retries_an_installed_opencode_without_installing_it_again() {
+    let mut w = World::new();
+    // Somebody is signed in to a provider, so all that is left is to ask once more.
+    w.all[0].agents = vec![AgentInfo {
+        name: "opencode".into(),
+        label: "OpenCode".into(),
+        version: Some("2.7.0".into()),
+        says_who: true,
+        signed_in: Some(true),
+        catalog_failed: true,
+        can: Can { holds_auto: true, ..Default::default() },
+        ..Default::default()
+    }];
+    w.app = App::here(1, 1);
+    w.rest();
+    let d = &mut w.app.desk;
+    d.hear(nova_desk::HERE, Down::Rights(Rights::Auto));
+    let tab = d.new_tab(Strip::Agent);
+    let first = d.could(tab).unwrap().into_iter().find(|it| it.agent == "opencode").unwrap();
+    assert!(first.here && first.command.is_empty(), "unexpected installer or sign-in: {first:?}");
+    assert!(first.retry);
+    assert_eq!(d.brings(tab, "opencode"), Some(first));
+}
+
+/// Where nobody is signed in, a sign-in is what brings models.
+#[test]
+fn the_first_screen_offers_a_sign_in_where_opencode_has_no_model_yet() {
+    let mut w = World::new();
+    w.all[0].agents = vec![AgentInfo {
+        name: "opencode".into(),
+        label: "OpenCode".into(),
+        version: Some("2.7.0".into()),
+        says_who: true,
+        catalog_failed: true,
+        can: Can { holds_auto: true, ..Default::default() },
+        ..Default::default()
+    }];
+    w.app = App::here(1, 1);
+    w.rest();
+    let d = &mut w.app.desk;
+    d.hear(nova_desk::HERE, Down::Rights(Rights::Auto));
+    let tab = d.new_tab(Strip::Agent);
+    let first = d.could(tab).unwrap().into_iter().find(|it| it.agent == "opencode").unwrap();
+    assert!(first.here && first.retry && first.command == "opencode auth login", "{first:?}");
+    d.pick(tab, Pick { agent: "opencode".into(), model: None, effort: None });
+    let wrong = d.wrong(tab).unwrap();
+    assert_eq!((&*wrong.says, wrong.press), ("OpenCode has no model yet", "Sign in"));
+}
+
+#[test]
+fn a_talk_that_lifted_a_refusal_refreshes_an_open_window_without_claiming_a_sign_in() {
+    let mut w = World::new();
+    let mut it = info(false);
+    it.name = "opencode".into();
+    it.label = "OpenCode".into();
+    w.all[0].agents = vec![it.clone()];
+    w.app.desk.look_again();
+    w.rest();
+    assert_eq!(w.app.desk.agents_at(0).unwrap()[0].is(), Is::SignedOut);
+    it.signed_in = None;
+    it.works_without_sign_in = true;
+    it.says_who = false;
+    it.models.push(ModelInfo { id: "free".into(), label: "Free".into(), efforts: vec![], usual: None, is: None });
+    w.all[0].agents = vec![it.clone()];
+    let renewal =
+        serde_json::from_value(serde_json::json!({"agent":"opencode","version":"1.0.0","check_sign_in":true})).unwrap();
+    w.app.desk.hear(&road(0), Down::Renewal(renewal));
+    w.rest();
+    let fresh = &w.app.desk.agents_at(0).unwrap()[0];
+    assert_eq!(fresh.is(), Is::Good);
+    assert_eq!(fresh.signed_in, None);
+    assert_eq!(fresh.models, it.models);
+}
+
+#[test]
+fn a_slow_check_keeps_the_chosen_model_and_lets_the_message_go() {
+    for (agent, model) in [("claude", "opus"), ("codex", "sol"), ("opencode", "opencode/free")] {
+        let mut w = World::new();
+        // Host::says_nothing returns this both while asking and when a present program timed out.
+        w.all[0].agents = vec![AgentInfo {
+            name: agent.into(),
+            label: agent.into(),
+            version: Some(String::new()),
+            says_who: true,
+            ..Default::default()
+        }];
+        w.app = App::here(1, 1);
+        w.rest();
+        let d = &mut w.app.desk;
+        let tab = d.new_tab(Strip::Agent);
+        let pick = Pick { agent: agent.into(), model: Some(model.into()), effort: None };
+        d.pick(tab, pick.clone());
+        assert_eq!(d.wrong(tab), None, "{agent}");
+        assert!(!d.nobody(tab) && d.could(tab).is_none(), "{agent}");
+        assert_eq!(d.pick_words(tab).0, model);
+        d.typed(tab, "hello");
+        d.send(tab, None);
+        w.rest();
+        assert_eq!(w.app.desk.pick_of(tab), Some(pick));
+        assert!(
+            w.app.ups.iter().any(|up| matches!(up,
+                Up::Do(Do { act: Act::Say { thing, text, .. }, .. }) if *thing == tab && text == "hello"
+            )),
+            "{agent}"
+        );
+    }
 }

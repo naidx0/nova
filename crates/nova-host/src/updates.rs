@@ -190,11 +190,18 @@ struct Was {
     version: String,
     speaks: bool,
     offers: bool,
+    /// The newer one named no models, and is asked once more: their place is not that of its versions, and can be away alone.
+    again: bool,
 }
 
 impl Was {
     fn of(put: &Put, info: &AgentInfo) -> Self {
-        Self { version: put.has.clone(), speaks: info.signed_in.is_some(), offers: !info.models.is_empty() }
+        Self {
+            version: put.has.clone(),
+            speaks: info.signed_in.is_some(),
+            offers: !info.models.is_empty(),
+            again: false,
+        }
     }
 }
 
@@ -365,6 +372,7 @@ impl Host {
         let (stuck, renew) = if says { (known.stuck, known.renew) } else { Default::default() };
         Renewal {
             agent: agent.into(),
+            check_sign_in: false,
             version: version.into(),
             models: vec![],
             newer: if later(&known.newer, version) { known.newer } else { String::new() },
@@ -377,16 +385,25 @@ impl Host {
 
     /// The windows hear how it is with the program of this agent, and which models it names now.
     pub(crate) fn tells_renewal(self: &Arc<Self>, agent: &str) {
+        self.tells_change(agent, false);
+    }
+
+    /// `check_sign_in`: they are to ask anew who is signed in.
+    pub(crate) fn tells_change(self: &Arc<Self>, agent: &str, check_sign_in: bool) {
         let known = self.renewed(agent);
         let said = crate::lock(&self.versions).get(agent).cloned().unwrap_or_default();
         // A bad one says nothing of itself, and no window may go on showing that it is on its way.
         let version = if said.is_empty() { known.version.clone() } else { said };
-        if version.is_empty() {
+        if version.is_empty() && !check_sign_in {
             return;
         }
         let it = self.how_newer(agent, known, &version);
         let models = crate::lock(&self.models).get(agent).cloned().unwrap_or_default();
-        self.core().send(&Down::Renewal(Renewal { models, ..it }), |w| w.watches && w.guest.is_none());
+        let mut core = self.core();
+        if check_sign_in {
+            core.windows.values_mut().for_each(|w| w.look = None);
+        }
+        core.send(&Down::Renewal(Renewal { models, check_sign_in, ..it }), |w| w.watches && w.guest.is_none());
     }
 
     /// The person wants the newer one.
@@ -798,12 +815,16 @@ impl Host {
     }
 
     /// It says its version. Whether it still speaks as this agent does is another thing.
-    async fn proves(self: &Arc<Self>, agent: &dyn Agent, was: &Was) -> Result<String, Took> {
+    /// Nothing: only its models did not load, for the first time.
+    async fn proves(self: &Arc<Self>, agent: &dyn Agent, was: &Was) -> Option<Result<String, Took>> {
         let info = self.asks_now(agent).await;
         let speaks = info.signed_in.is_some() || !was.speaks;
         let offers = !info.models.is_empty() || !was.offers;
-        let version = info.version.filter(|it| !it.is_empty() && speaks && offers);
-        version.ok_or_else(|| Took::Bad("It does not answer as this agent does.".into()))
+        let version = info.version.filter(|it| !it.is_empty() && speaks);
+        if version.is_some() && !offers && info.catalog_failed && !was.again {
+            return None;
+        }
+        Some(version.filter(|_| offers).ok_or_else(|| Took::Bad("It does not answer as this agent does.".into())))
     }
 
     /// The same for one that starts. Nothing: what it does not say can need the network, and that was not there all the time.
@@ -818,7 +839,10 @@ impl Host {
         let there = came || self.reaches_maker(agent.name()).await;
         // Else what the one before said is taken for its own, once it said nothing in a talk.
         crate::lock(&self.mute).remove(agent.name());
-        let said = self.proves(agent, was).await;
+        let Some(said) = self.proves(agent, was).await else {
+            self.knows(agent.name(), |it| it.was = Some(Was { again: true, ..was.clone() }));
+            return None;
+        };
         let counts = said.is_ok() || there && self.reaches_maker(agent.name()).await || !says(program, "").await;
         counts.then_some(said)
     }

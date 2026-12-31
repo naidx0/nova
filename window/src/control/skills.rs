@@ -595,6 +595,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
         None,
         (&[if switchable { &state } else { "" }, &nick], !ons.is_empty() && note.is_none() && gone.is_none(), false),
         None,
+        None,
         |doc, at| {
             ui!(retain doc, at =>
                 <div class="centre-says">

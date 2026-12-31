@@ -433,8 +433,16 @@ pub fn folders() -> Vec<PathBuf> {
         all.extend(own.map(|below| home.join(below)));
         all.extend(of_nvm(&home.join(".nvm/versions/node")));
     }
-    let own =
-        ["Programs/OpenAI/Codex/bin", "agy/bin", "devin/cli/bin", "omp", "Tern/omp/bin", "Microsoft/WinGet/Links"];
+    // WinGet makes no link where it may not, and puts the folder of the program on the path instead.
+    let own = [
+        "Programs/OpenAI/Codex/bin",
+        "agy/bin",
+        "devin/cli/bin",
+        "omp",
+        "Tern/omp/bin",
+        "Microsoft/WinGet/Links",
+        "Microsoft/WinGet/Packages/Anomaly.OpenCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+    ];
     for (place, below) in own.map(|it| ("LOCALAPPDATA", it)).into_iter().chain([("APPDATA", "npm")]) {
         all.extend(env::var_os(place).map(|place| PathBuf::from(place).join(below)));
     }
@@ -1008,7 +1016,14 @@ mod tests {
             assert!(all.contains(&home.join(below)), "{below}");
         }
         #[cfg(windows)]
-        for below in ["Programs/OpenAI/Codex/bin", "agy/bin", "devin/cli/bin", "omp", "Microsoft/WinGet/Links"] {
+        for below in [
+            "Programs/OpenAI/Codex/bin",
+            "agy/bin",
+            "devin/cli/bin",
+            "omp",
+            "Microsoft/WinGet/Links",
+            "Microsoft/WinGet/Packages/Anomaly.OpenCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+        ] {
             assert!(all.contains(&PathBuf::from(env::var_os("LOCALAPPDATA").unwrap()).join(below)), "{below}");
         }
     }

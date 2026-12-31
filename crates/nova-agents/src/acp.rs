@@ -1,6 +1,8 @@
 //! Any program that speaks the Agent Client Protocol over stdio. What they do differently is told by themselves where they
 //! can say it, and else it stands here and nowhere else.
 
+mod opencode;
+
 use crate::{
     Agent, Event, Help, Later, Opened, Session, Start, Tools,
     codex::{fields, fills},
@@ -45,13 +47,12 @@ pub struct Acp {
 /// Name, label, program, and the arguments with which it asks nobody. Then those with which it is held.
 type Known = (&'static str, &'static str, &'static str, &'static str, Option<[&'static str; 2]>);
 
-/// The ones Nova knows. OpenCode takes what it may do only from the person's own file, and Antigravity knows no word for
-/// only reading when it starts, so these two cannot be held. Gemini CLI is none of them: a Google plan works with Antigravity and
+/// The ones Nova knows. OpenCode takes what it may do from its environment, see `opencode::rules`, and Antigravity knows no word
+/// for only reading when it starts. Gemini CLI is none of them: a Google plan works with Antigravity and
 /// no longer with it (https://antigravity.google/docs/ide/extensions/acp), and whoever only asked it what it can do got its sign-in
 /// on their screen.
 const KNOWN: [Known; 5] = [
     ("antigravity", "Antigravity", "agy", "acp", None),
-    ("opencode", "OpenCode", "opencode", "acp", None),
     (
         "grok",
         "Grok Build",
@@ -64,6 +65,7 @@ const KNOWN: [Known; 5] = [
     ),
     // Without the last it works in a program behind all windows, which would outlive a stop and Nova itself.
     ("devin", "Devin", "devin", "acp --process-model in-process", None),
+    ("opencode", "OpenCode", "opencode", "acp", None),
     (
         "copilot",
         "GitHub Copilot",
@@ -80,10 +82,11 @@ const KNOWN: [Known; 5] = [
 /// person named is another one. Copilot signs out only within itself. https://antigravity.google/docs/install, https://docs.grok.com/build/cli/reference,
 /// https://docs.devin.ai/cli/reference/commands,
 /// https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference.
-const SIGNS: [(&str, &str, Option<&str>); 4] = [
+const SIGNS: [(&str, &str, Option<&str>); 5] = [
     ("Antigravity", "login", Some("logout")),
     ("Grok Build", "login", Some("logout")),
     ("Devin", "auth login", Some("auth logout")),
+    ("OpenCode", "auth login", None),
     ("GitHub Copilot", "login", None),
 ];
 
@@ -98,6 +101,10 @@ impl Acp {
             held: held.map(|both| both.map(words)),
         };
         KNOWN.map(one).into()
+    }
+
+    fn opencode(&self) -> bool {
+        self.name == "opencode" && self.label == "OpenCode"
     }
 
     /// The arguments with which its own check says what is asked about. Of Copilot nobody knows any.
@@ -125,17 +132,30 @@ impl Agent for Acp {
         Some(&self.program)
     }
 
+    fn opens_without_sign_in(&self) -> bool {
+        self.opencode()
+    }
+
+    fn efforts_one_at_a_time(&self) -> bool {
+        self.opencode()
+    }
+
     fn waits_to_be_added(&self) -> bool {
         // Whoever named another one has added it with that.
-        ["opencode", "copilot"].contains(&&*self.name)
+        self.name == "copilot"
     }
 
     fn holds(&self, rights: Rights) -> bool {
         match modes(&self.name) {
+            _ if self.opencode() => rights != Rights::Reads,
             Some((_, reads, _)) => rights != Rights::Reads || reads.is_some(),
             None if rights == Rights::Auto => self.auto().is_some(),
             None => rights == Rights::All || self.held.is_some(),
         }
+    }
+
+    fn shows_what_it_holds(&self) -> bool {
+        self.opencode()
     }
 
     fn kept(&self) -> Option<PathBuf> {
@@ -207,6 +227,11 @@ impl Agent for Acp {
             let (hangs, is_in) = tokio::join!(about, self.is_in(&program));
             let knows = || info.version.as_deref().is_some_and(knows_status);
             info.signed_in = info.signed_in.or(is_in.filter(|is| *is || knows()));
+            // A connected provider and a usable catalog are two different answers.
+            info.catalog_failed = self.opencode() && !hangs && info.signed_in != Some(false) && info.models.is_empty();
+            info.works_without_sign_in =
+                self.opens_without_sign_in() && info.signed_in.is_none() && !info.models.is_empty();
+            info.says_who = self.opencode() && !info.works_without_sign_in;
             if !hangs && info.version.as_ref().is_some_and(String::is_empty) {
                 let said = program.print(&["--version"], &env::temp_dir()).await.unwrap_or_default();
                 let version =
@@ -245,7 +270,16 @@ impl Agent for Acp {
                 json!({"name": "nova", "command": tools.program, "args": tools.args, "env": env})
             });
             let (modes, auto) = (modes(&self.name), self.auto());
+            let mut program = find(&self.program);
+            let ruled = self.opencode() && start.rights != Rights::All;
+            if ruled {
+                let Some(rules) = opencode::given(start.rights) else {
+                    return talk::refuse(words::too_old_to_hold(&self.label));
+                };
+                program = program.map(|it| it.knowing(rules));
+            }
             let (args, mode) = match (start.rights, modes, &self.held) {
+                (Rights::Auto | Rights::Asks, ..) if ruled => (&self.args, None),
                 (Rights::Reads, Some((_, Some(reads), _)), _) => (&self.args, Some(reads)),
                 (Rights::All | Rights::Asks, Some((asks, ..)), _) => (&self.args, Some(asks)),
                 (Rights::Auto, Some((.., auto)), _) => (&self.args, Some(auto)),
@@ -260,13 +294,14 @@ impl Agent for Acp {
                 label: self.label.clone(),
                 mode,
                 rights: start.rights,
+                ruled,
                 open: opens(&self.name, &start.folder, tools.collect()),
                 resume: start.resume.clone(),
                 // The protocol has no place for it, so it goes before the first words of a new talk.
                 about: Some(start.about.clone()).filter(|about| !about.is_empty() && start.resume.is_none()),
                 ..Speaks::default()
             };
-            talk::start(speak, find(&self.program), args.clone(), start)
+            talk::start(speak, program, args.clone(), start)
         })
     }
 }
@@ -293,13 +328,17 @@ fn is_about(name: &str, nova: &str, said: &str) -> bool {
 }
 
 /// Without files and terminals of ours: it uses its own.
-fn hello() -> Value {
-    json!({
+fn hello(name: &str) -> Value {
+    let mut params = json!({
         "protocolVersion": 1,
         "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false,
             "elicitation": {"form": {}}},
         "clientInfo": {"name": "nova", "title": "Nova", "version": env!("CARGO_PKG_VERSION")},
-    })
+    });
+    if name == "opencode" {
+        params["clientCapabilities"]["_meta"] = json!({"opencode/child-session-updates":true});
+    }
+    params
 }
 
 /// Two are told in the protocol what they may do: the mode in which they ask, the one in which they only read, where they
@@ -349,9 +388,16 @@ impl Acp {
         }
     }
 
-    /// Only Antigravity has a command whose end says it: https://antigravity.google/docs/install. A bad end counts only of one
-    /// that knows the command (`knows_status`), and not where it works with a key, which is no sign-in.
+    /// Antigravity has a command whose end says it: https://antigravity.google/docs/install. A bad end counts only of one that
+    /// knows the command (`knows_status`), and not where it works with a key, which is no sign-in. OpenCode prints a list.
     async fn is_in(&self, program: &Program) -> Option<bool> {
+        if self.opencode() {
+            let said = program
+                .tells(&["--standalone", "auth", "list", "--format", "json"], &env::temp_dir(), &[], STATUS)
+                .await
+                .ok()?;
+            return opencode::connected(&said);
+        }
         if self.name != "antigravity" {
             return None;
         }
@@ -366,11 +412,27 @@ impl Acp {
 
     async fn about(&self, program: &Program, info: &mut AgentInfo) -> Option<()> {
         let folder = env::temp_dir();
-        let mut empty = Empty::new(program, &self.args, &folder)?;
-        let hello = empty.call("initialize", hello()).await?["result"].take();
+        // Asked with rules, OpenCode shows whether it takes them.
+        let rules = self.opencode().then(|| opencode::given(Rights::Asks)).flatten();
+        let ruled = rules.is_some();
+        let ours = match rules {
+            Some(rules) => Some(find(&self.program)?.quietly().knowing(rules)),
+            None => None,
+        };
+        let mut empty = Empty::new(ours.as_ref().unwrap_or(program), &self.args, &folder)?;
+        let hello = empty.call("initialize", hello(&self.name)).await?["result"].take();
         let version = [&hello["agentInfo"]["version"], &hello["_meta"]["agentVersion"]];
         info.version = version.iter().find_map(|version| version.as_str()).map(Into::into).or(info.version.take());
         info.can = can(&self.name, &hello);
+        if self.opencode() {
+            // Its free models work before sign-in. Reuse this process for the catalog.
+            let opened = self.catalog(&mut empty, &hello, &folder, false).await?;
+            info.signed_in = opened.signed_in;
+            info.models = opened.models;
+            let holds = ruled && empty.takes_rules && opencode::knows_rules(&hello);
+            (info.can.holds_asks, info.can.holds_auto) = (holds, holds);
+            return Some(());
+        }
         // Of those seen only Grok says more here. Where nobody is signed in it lists only the ways to do that.
         let ways = list(&hello["authMethods"]);
         let is = |way: &Value| ["cached_token", "xai.api_key"].contains(&text(&way["id"]));
@@ -382,25 +444,31 @@ impl Acp {
     /// Opens a talk in this folder, in which nothing is said, and ends it.
     async fn first(&self, program: &Program, folder: &Path, slashes: bool) -> Option<Opened> {
         let mut empty = Empty::new(program, &self.args, folder)?;
-        let hello = empty.call("initialize", hello()).await?["result"].take();
+        let hello = empty.call("initialize", hello(&self.name)).await?["result"].take();
+        self.catalog(&mut empty, &hello, folder, slashes).await
+    }
+
+    async fn catalog(&self, empty: &mut Empty, hello: &Value, folder: &Path, slashes: bool) -> Option<Opened> {
         let new = empty.call("session/new", json!({"cwd": folder, "mcpServers": []})).await?;
         match new["error"]["code"].as_i64() {
             None => {}
             Some(SIGN_IN) => return Some(Opened { signed_in: Some(false), ..Opened::default() }),
             Some(_) => return None,
         }
+        empty.takes_rules = opencode::took(&Choices::of(&new["result"]));
         // Not every program has any, and that one says nothing.
         if slashes {
             _ = timeout(SAYS, async { while empty.offers.is_null() && empty.hear().await.is_some() {} }).await;
         }
-        empty.leave(&hello, &new).await;
+        empty.leave(hello, &new).await;
         let one = |it: &Value| Slash {
             writes: format!("/{}", text(&it["name"])),
             about: words::one_line(text(&it["description"]), 200),
         };
         let is = |it: &&Value| words::offers(&self.name, text(&it["name"]));
         let slashes = list(&empty.offers).iter().filter(is).map(one).collect();
-        Some(Opened { signed_in: Some(true), models: Choices::of(&new["result"]).models(), slashes })
+        let models = Choices::for_agent(&self.name, &new["result"]).models();
+        Some(Opened { signed_in: (!self.opens_without_sign_in()).then_some(true), models, slashes })
     }
 }
 
@@ -409,8 +477,12 @@ const STATUS: Duration = Duration::from_secs(5);
 /// `agy login --status` ends with 1 when nobody is signed in, since 1.5.28. One before that ends so because it does not know it.
 /// https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md
 fn knows_status(version: &str) -> bool {
+    since(version, [1, 5, 28])
+}
+
+fn since(version: &str, first: [u32; 3]) -> bool {
     let mut parts = version.split('.').map(|it| it.parse::<u32>().unwrap_or(0));
-    [(); 3].map(|()| parts.next().unwrap_or(0)) >= [1, 5, 28]
+    [(); 3].map(|()| parts.next().unwrap_or(0)) >= first
 }
 
 /// How long it may take to say what it does behind `/`, once its talk is open.
@@ -421,12 +493,14 @@ struct Empty {
     process: Process,
     next: u64,
     offers: Value,
+    /// Only of OpenCode.
+    takes_rules: bool,
 }
 
 impl Empty {
     fn new(program: &Program, args: &[String], folder: &Path) -> Option<Self> {
         let process = Process::asks(program, args, folder).ok()?;
-        Some(Self { process, next: 0, offers: Value::Null })
+        Some(Self { process, next: 0, offers: Value::Null, takes_rules: false })
     }
 
     async fn hear(&mut self) -> Option<Value> {
@@ -465,9 +539,7 @@ fn is_grok(hello: &Value) -> bool {
 
 fn can(name: &str, hello: &Value) -> Can {
     let able = &hello["agentCapabilities"];
-    // The protocol lets nobody say that it keeps a plan or asks questions. Of those seen for real only Grok does, and
-    // it is known by its own additions. The makers of Devin write that it asks. A plan or a question from any other is
-    // passed on all the same.
+    // These agents ask by their own additions or through an elicitation form.
     let grok = is_grok(hello);
     Can {
         // One of Grok that is too old for it says no, and then the words wait for the end.
@@ -477,7 +549,7 @@ fn can(name: &str, hello: &Value) -> Can {
         // Only their makers' pages say it.
         unseen: hears(name, hello) == Hears::Prompt,
         resume: able["loadSession"] == true || able["sessionCapabilities"]["resume"].is_object(),
-        ask: grok || name == "devin",
+        ask: grok || matches!(name, "devin" | "opencode"),
         plan: grok,
         pictures: able["promptCapabilities"]["image"] == true,
         // The protocol has a word for what stands behind `/`, and none for the other two.
@@ -495,6 +567,7 @@ struct Choices {
     effort: Option<Value>,
     mode: Option<Value>,
     models: Value,
+    catalog: Option<opencode::Catalog>,
 }
 
 impl Choices {
@@ -508,7 +581,16 @@ impl Choices {
             effort: find("thought_level"),
             mode: find("mode"),
             models: session["models"].clone(),
+            catalog: None,
         }
+    }
+
+    fn for_agent(name: &str, session: &Value) -> Self {
+        let mut choices = Self::of(session);
+        if name == "opencode" && choices.model.is_some() {
+            choices.catalog = Some(opencode::Catalog::default().with(&choices));
+        }
+        choices
     }
 
     /// The values of an option, which may be in groups, with their names.
@@ -523,6 +605,9 @@ impl Choices {
         let mut named = Self::values(self.model.as_ref());
         if named.is_empty() {
             named = known().map(|model| (text(&model["modelId"]), text(&model["name"]))).collect();
+        }
+        if let Some(catalog) = &self.catalog {
+            return catalog.models(named);
         }
         let info = |(id, label): (&str, &str)| {
             let own = known()
@@ -541,10 +626,10 @@ impl Choices {
     }
 
     /// What it stands at now. Models come only once, and nobody has to say the mode again.
-    fn becomes(&mut self, told: &Value) {
+    fn becomes(&mut self, new: Self) {
         let (models, mode) = (self.models.take(), self.mode.take());
-        let new = Self::of(told);
-        *self = Self { models, mode: new.mode.or(mode), ..new };
+        let catalog = self.catalog.take().map(|it| it.with(&new));
+        *self = Self { models, mode: new.mode.or(mode), catalog, ..new };
     }
 
     /// How much this model can keep in mind, of a program that says so with its models.
@@ -574,6 +659,21 @@ enum Sent {
     End(String),
 }
 
+/// Deltas with the same message id belong together. Older agents give no id.
+struct Stretch {
+    thinking: bool,
+    id: String,
+}
+
+impl Stretch {
+    fn starts(update: &Value, last: Option<&Self>) -> Option<Self> {
+        let thinking = update["sessionUpdate"] == "agent_thought_chunk";
+        let id = text(&update["messageId"]);
+        let same = last.is_some_and(|it| it.thinking == thinking && it.id == id);
+        (!same).then(|| Self { thinking, id: id.into() })
+    }
+}
+
 /// One that works within the program, by the name it has there.
 struct Helper {
     /// The call that started it, and the helper whose helper it is.
@@ -583,9 +683,13 @@ struct Helper {
     calls: HashMap<String, Value>,
     pieces: u64,
     /// What it says or thinks now. It comes a word at a time, and is told in one.
-    stretch: Option<(bool, String)>,
+    stretch: Option<(Stretch, String)>,
     /// The call that sent it, when that came after it and `part` is a name of its own. Empty: none came yet.
     sent: Option<String>,
+    /// OpenCode can put the steps in the parent's stream without a separate end.
+    projected: bool,
+    /// OpenCode can finish the helper while its own children still send updates through it.
+    ending: Option<(CallState, String)>,
 }
 
 impl Helper {
@@ -593,11 +697,13 @@ impl Helper {
         let kind = text(&update["sessionUpdate"]);
         match kind {
             "agent_message_chunk" | "agent_thought_chunk" => {
-                let thinking = kind == "agent_thought_chunk";
-                if self.stretch.as_ref().is_some_and(|it| it.0 != thinking) {
+                if let Some(part) = Stretch::starts(update, self.stretch.as_ref().map(|(part, _)| part)) {
                     self.said(desk);
+                    self.stretch = Some((part, String::new()));
                 }
-                self.stretch.get_or_insert_with(|| (thinking, String::new())).1 += text(&update["content"]["text"]);
+                if let Some((_, more)) = &mut self.stretch {
+                    *more += text(&update["content"]["text"]);
+                }
             }
             "tool_call" | "tool_call_update" => {
                 self.said(desk);
@@ -609,7 +715,9 @@ impl Helper {
     }
 
     fn said(&mut self, desk: &mut Desk) {
-        let Some((thinking, more)) = self.stretch.take().filter(|it| !it.1.trim().is_empty()) else { return };
+        let Some((Stretch { thinking, .. }, more)) = self.stretch.take().filter(|it| !it.1.trim().is_empty()) else {
+            return;
+        };
         self.pieces += 1;
         let part = format!("{}-{}", self.part, self.pieces);
         desk.helper(&self.part, if thinking { Event::Thought { part, more } } else { Event::Words { part, more } });
@@ -634,6 +742,8 @@ struct Speaks {
     mode: Option<&'static str>,
     held: bool,
     rights: Rights,
+    /// It was given rules when it was started, and hears nothing before it showed that it has them.
+    ruled: bool,
     open: Value,
     resume: Option<String>,
     about: Option<String>,
@@ -659,9 +769,11 @@ struct Speaks {
     prompt: Option<(String, Vec<PathBuf>, Pick)>,
     /// It says old words again until the talk is open.
     opened: bool,
-    /// Pieces of words have no name in the protocol: each stretch gets a number, and whether it is thinking.
+    /// OpenCode's subscription continues after a prompt, including questions from running helpers.
+    following: bool,
+    /// Give each stretch a number, including those without a message id.
     part: u64,
-    stretch: Option<bool>,
+    stretch: Option<Stretch>,
     calls: HashMap<String, Value>,
     helpers: HashMap<String, Helper>,
     background: HashMap<String, String>,
@@ -683,17 +795,19 @@ impl Speak for Speaks {
     }
 
     fn open(&mut self, desk: &mut Desk) {
-        self.request("initialize", hello(), Sent::Hello, desk);
+        self.request("initialize", hello(&self.name), Sent::Hello, desk);
     }
 
     fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk) {
-        let models = self.choices.models();
+        let models = if pick.model.is_some() { self.choices.models() } else { Vec::new() };
         let Some(pick) = ModelInfo::meant(&models, ModelInfo::as_listed(&models, false, pick)) else {
-            let all: Vec<_> = models.into_iter().map(|it| it.id).collect();
-            return desk.ended(
-                None,
-                Why::Failed(format!("{} has no model with that name. It has: {}.", self.label, all.join(", "))),
-            );
+            // Some have hundreds.
+            let mut all: Vec<_> = models.iter().take(12).map(|it| it.id.clone()).collect();
+            if models.len() > all.len() {
+                all.push(format!("and {} more", models.len() - all.len()));
+            }
+            let why = format!("{} has no model with that name. It has: {}.", self.label, all.join(", "));
+            return desk.ended(None, Why::Failed(why));
         };
         if let Some(word) = self.loosens(&text) {
             return desk.ended(None, Why::Failed(words::not_passed_on(&word, &self.label)));
@@ -721,6 +835,9 @@ impl Speak for Speaks {
             return self.request("_x.ai/interject", params, Sent::Steer(key), desk);
         }
         // A late steer belongs back in the box, never in a detached turn.
+        if self.name == "opencode" {
+            desk.needs_receipt(&key);
+        }
         let params = json!({"sessionId": self.session, "prompt": self.blocks(text, &files),
             "_meta": {"steering": {"idleBehavior": "promptRequired"}}});
         self.request("_session/steering", params, Sent::Steer(key), desk);
@@ -742,9 +859,14 @@ impl Speak for Speaks {
     }
 
     fn stop(&mut self, desk: &mut Desk) {
-        if self.prompt.take().is_some() && !desk.own() {
-            // It is still setting the model. Its answer to that ends the turn; without one it hangs and is ended.
-            return;
+        if self.prompt.take().is_some() {
+            // If the model is still being set, its answer ends the prompt.
+            if !desk.own() {
+                return;
+            }
+            if self.name == "opencode" && !self.configuring() {
+                desk.refused(Why::Stopped);
+            }
         }
         desk.send(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session}}));
         // It may wait for these before it stops.
@@ -754,10 +876,11 @@ impl Speak for Speaks {
             let no = if form.raw.is_null() { json!({"outcome": "cancelled"}) } else { json!({"action": "cancel"}) };
             desk.send(json!({"jsonrpc": "2.0", "id": form.id, "result": no}));
         }
+        self.after_question(desk);
     }
 
     fn answer(&mut self, request: Value, answer: Answer, desk: &mut Desk) {
-        let options = ways(&request["params"]);
+        let options = ways(&request["params"], self.name == "opencode");
         let of_kind = |kind: &str| options.iter().find(|option| option["kind"] == kind);
         let option = match answer {
             Answer::Allow => of_kind("allow_once"),
@@ -768,6 +891,7 @@ impl Speak for Speaks {
             _ => of_kind("reject_once"),
         };
         desk.send(chosen(&request["id"], option.map(|option| &option["optionId"])));
+        self.after_question(desk);
     }
 
     fn filled(&mut self, form: Form, desk: &mut Desk) {
@@ -776,7 +900,8 @@ impl Speak for Speaks {
                 Some(content) => json!({"action": "accept", "content": content}),
                 None => json!({"action": "decline"}),
             };
-            return desk.send(json!({"jsonrpc": "2.0", "id": form.id, "result": result}));
+            desk.send(json!({"jsonrpc": "2.0", "id": form.id, "result": result}));
+            return self.after_question(desk);
         }
         let answers: serde_json::Map<_, _> = form.answers().map(|(name, got)| (name.clone(), json!(got))).collect();
         let result = match answers.is_empty() {
@@ -784,6 +909,20 @@ impl Speak for Speaks {
             false => json!({"outcome": "accepted", "answers": answers}),
         };
         desk.send(json!({"jsonrpc": "2.0", "id": form.id, "result": result}));
+    }
+
+    fn hears_each(&self, desk: &Desk) -> bool {
+        self.name == "opencode" && desk.own()
+    }
+
+    fn refresh(&mut self, desk: &mut Desk) {
+        if desk.own() && !desk.is_asking() && !desk.held_up() && !desk.stopping() {
+            self.calls.clear();
+            desk.own_ended(None, Why::Done);
+            if self.prompt.is_some() && !self.configuring() {
+                self.go_on(desk);
+            }
+        }
     }
 
     fn hear(&mut self, line: Value, desk: &mut Desk) {
@@ -794,6 +933,16 @@ impl Speak for Speaks {
                 }
             }
             (Some(_), Some(_)) => self.asked(line, desk),
+            (Some("$/cancel_request"), None) if self.name == "opencode" => {
+                let id = &line["params"]["requestId"];
+                if id.is_number() || id.is_string() {
+                    desk.withdrawn(id);
+                    self.after_question(desk);
+                }
+            }
+            (Some("opencode/session/child_update"), None) if self.opened && self.name == "opencode" => {
+                self.child(&line["params"], desk);
+            }
             // As Grok has it: its helpers have sessions of their own, and what is not of the protocol comes under its name.
             (Some("session/update"), None) if self.helpers.contains_key(text(&line["params"]["sessionId"])) => {
                 let name = text(&line["params"]["sessionId"]);
@@ -820,6 +969,10 @@ impl Speak for Speaks {
                 let turn = &line["params"]["_meta"]["promptId"];
                 let update = &line["params"]["update"];
                 let id = text(&update["toolCallId"]);
+                if self.name == "opencode" && update["_meta"].get(opencode::CHILD).is_some() {
+                    self.projected_child(update, desk);
+                    return;
+                }
                 if self.of_helper(update, desk) {
                     return;
                 }
@@ -839,6 +992,8 @@ impl Speak for Speaks {
                 } else if turn.is_null() || turn.as_str() == desk.prompt() {
                     if !turn.is_null() {
                         desk.own_ended(None, Why::Done);
+                    } else if self.following {
+                        self.wakes(update, desk);
                     }
                     self.told(update, desk);
                     self.reads(desk);
@@ -860,9 +1015,13 @@ impl Speak for Speaks {
 }
 
 /// What the person can answer. One way out of a plan would let it do all from there on, and that is nobody's to choose here.
-fn ways(params: &Value) -> Vec<Value> {
-    let skips = |option: &&Value| text(&option["optionId"]).contains("bypass");
-    list(&params["options"]).iter().filter(|option| !skips(option)).cloned().collect()
+fn ways(params: &Value, opencode: bool) -> Vec<Value> {
+    // OpenCode's "always" changes the project for other sessions too. Only Nova keeps a yes for this talk.
+    let offered = |option: &&Value| {
+        !text(&option["optionId"]).contains("bypass")
+            && (!opencode || matches!(text(&option["kind"]), "allow_once" | "reject_once"))
+    };
+    list(&params["options"]).iter().filter(offered).cloned().collect()
 }
 
 /// The address, when it is about a browser that is not Nova's.
@@ -978,6 +1137,10 @@ impl Speaks {
         [vec![json!({"type": "text", "text": text})], images].concat()
     }
 
+    fn configuring(&self) -> bool {
+        self.sent.values().any(|sent| matches!(sent, Sent::Mode | Sent::Model | Sent::Effort))
+    }
+
     /// Sets model and effort, one after the other, then hands over the prompt.
     fn go_on(&mut self, desk: &mut Desk) {
         let Some((_, _, pick)) = &self.prompt else { return };
@@ -985,7 +1148,7 @@ impl Speaks {
         if let Some(mode) = self.mode {
             let Some(option) = &self.choices.mode else {
                 self.prompt = None;
-                let words = format!("{} cannot be told what it may do. Bring it up to date.", self.label);
+                let words = words::too_old_to_hold(&self.label);
                 return desk.ended(None, Why::Failed(words));
             };
             if self.rights == Rights::Auto && !Choices::values(Some(option)).iter().any(|it| it.0 == mode) {
@@ -1011,12 +1174,23 @@ impl Speaks {
             return self.request(method, params, Sent::Model, desk);
         }
         // Not every model has efforts.
-        if let (Some(effort), Some(option)) = (&pick.effort, &self.choices.effort)
-            && option["currentValue"] != effort.as_str()
-            && Choices::values(Some(option)).iter().any(|(value, _)| value == effort)
+        if let Some(effort) = &pick.effort
+            && self.choices.effort.as_ref().is_none_or(|it| it["currentValue"] != effort.as_str())
         {
-            let params = json!({"sessionId": session, "configId": option["id"], "value": effort});
-            return self.request("session/set_config_option", params, Sent::Effort, desk);
+            if let Some(option) = &self.choices.effort
+                && Choices::values(Some(option)).iter().any(|(value, _)| value == effort)
+            {
+                let params = json!({"sessionId": session, "configId": option["id"], "value": effort});
+                return self.request("session/set_config_option", params, Sent::Effort, desk);
+            }
+            if self.name == "opencode" {
+                self.prompt = None;
+                return desk.refused(Why::Failed("OpenCode does not offer that effort for this model.".into()));
+            }
+        }
+        // OpenCode sends no prompt id with a reply that wakes the session during selection.
+        if self.name == "opencode" && desk.own() {
+            return;
         }
         let Some((text, files, _)) = self.prompt.take() else { return };
         let mut blocks = self.blocks(text, &files);
@@ -1061,7 +1235,7 @@ impl Speaks {
                 }
             };
             if matches!(sent, Sent::Open) && error["code"] == SIGN_IN {
-                desk.who(false, vec![]);
+                desk.who(Some(false), vec![], None);
             }
             return match sent {
                 Sent::Open if self.resume.is_some() && error["code"] != SIGN_IN => {
@@ -1075,6 +1249,7 @@ impl Speaks {
                     }))
                 }
                 Sent::Hello | Sent::Open => desk.gone(Why::Failed(words)),
+                Sent::Steer(key) if self.name == "opencode" => desk.steer_outcome(&key, None),
                 Sent::Steer(key) => desk.steered(&key, false),
                 Sent::Shorten => {
                     let why = error["data"]["message"].as_str().map_or(words, Into::into);
@@ -1091,7 +1266,11 @@ impl Speaks {
                 }
                 Sent::Mode | Sent::Model | Sent::Effort => {
                     self.prompt = None;
-                    desk.ended(None, Why::Failed(words));
+                    if self.name == "opencode" {
+                        desk.refused(Why::Failed(words));
+                    } else {
+                        desk.ended(None, Why::Failed(words));
+                    }
                 }
                 Sent::More(key) => {
                     self.heard.retain(|it| *it != key);
@@ -1100,18 +1279,24 @@ impl Speaks {
                     self.over(None, desk);
                 }
                 Sent::Prompt => {
-                    // The protocol has no word for a limit. OpenCode says it this way.
-                    let wait = error["data"]["retryAfterMs"].as_i64().filter(|_| error["data"]["status"] == 429);
                     let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
-                    let why = match wait {
-                        Some(wait) => Why::Limit { until: Some(now.saturating_add(wait)) },
-                        None => Why::Failed(words),
+                    let why = if self.name == "opencode" {
+                        opencode::failure(error, words, now)
+                    } else if error["data"]["status"] == 429
+                        && let Some(wait) = error["data"]["retryAfterMs"].as_i64()
+                    {
+                        Why::Limit { until: Some(now.saturating_add(wait)) }
+                    } else {
+                        Why::Failed(words)
                     };
                     self.over(Some((Value::Null, why)), desk);
                 }
             };
         }
         match sent {
+            Sent::Hello if self.ruled && !opencode::knows_rules(result) => {
+                desk.gone(Why::Failed(words::too_old_to_hold(&self.label)));
+            }
             Sent::Hello => {
                 self.pictures = can(&self.name, result).pictures;
                 self.hears = hears(&self.name, result);
@@ -1131,18 +1316,33 @@ impl Speaks {
                 }
                 self.request(method, open, Sent::Open, desk);
             }
+            // Its yes says nothing of them, so nothing is said to it before it showed that it has them.
+            Sent::Open if self.ruled && !opencode::took(&Choices::of(result)) => {
+                desk.gone(Why::Failed(words::too_old_to_hold(&self.label)));
+            }
             Sent::Open => {
                 self.session = self.resume.clone().unwrap_or_else(|| text(&result["sessionId"]).into());
                 self.paid = self.resume.is_none().then_some(0.0);
-                self.choices = Choices::of(result);
+                self.choices = Choices::for_agent(&self.name, result);
                 self.opened = true;
                 desk.ready(self.resume.clone(), self.choices.now().map(Into::into));
-                // An old talk stands at what somebody chose in it.
-                desk.who(true, if self.resume.is_none() { self.choices.models() } else { vec![] });
+                if self.choices.catalog.is_some() {
+                    self.tells_models(desk);
+                } else {
+                    // An old talk stands at what somebody chose in it.
+                    let connected = (self.name != "opencode").then_some(true);
+                    desk.who(connected, if self.resume.is_none() { self.choices.models() } else { vec![] }, None);
+                }
+            }
+            Sent::Model | Sent::Effort if self.name == "opencode" => {
+                self.changed(result, matches!(sent, Sent::Effort), desk);
             }
             Sent::Mode | Sent::Model | Sent::Effort => {
                 if result["configOptions"].is_array() {
-                    self.choices.becomes(result);
+                    self.choices.becomes(Choices::of(result));
+                    if matches!(sent, Sent::Model) {
+                        self.tells_models(desk);
+                    }
                 }
                 if let (Sent::Mode, Some(mode), Some(option)) = (&sent, self.mode, &mut self.choices.mode) {
                     // Its yes says nothing: Devin 3000.18.13 says it to a mode that there is not. Only the mode that it
@@ -1184,6 +1384,7 @@ impl Speaks {
                 self.heard.push(key);
                 self.reads(desk);
             }
+            Sent::Steer(key) if self.name == "opencode" => desk.steer_outcome(&key, opencode::receipt(result)),
             Sent::Steer(key) => desk.steered(&key, result["outcome"] == "injected"),
             Sent::Shorten => {
                 self.took(desk);
@@ -1199,15 +1400,30 @@ impl Speaks {
         }
     }
 
+    fn tells_models(&self, desk: &mut Desk) {
+        let Some(catalog) = &self.choices.catalog else { return };
+        if self.resume.is_none() {
+            desk.who(None, self.choices.models(), self.choices.now());
+        } else if let Some(model) = self.choices.now() {
+            desk.efforts(model.into(), catalog.efforts(model));
+        }
+    }
+
     fn asked(&mut self, line: Value, desk: &mut Desk) {
         let (id, params) = (line["id"].clone(), &line["params"]);
         // Grok gives each helper a session, and Devin writes at what is about one whose it is.
         let of = [&params["sessionId"], &params["toolCall"]["_meta"][CONTEXT]["parentAgentId"]];
         desk.asker = of.iter().find_map(|of| self.helpers.get(text(of))).map(|it| it.part.clone());
+        let active = (desk.busy() || self.following) && !desk.stopping();
         match text(&line["method"]) {
-            "session/request_permission" if desk.busy() && !desk.stopping() => {
-                self.took(desk);
-                let options = ways(params);
+            "session/request_permission" if active => {
+                if self.name == "opencode" && !self.child_asks(params, desk) {
+                    return desk.send(chosen(&id, None));
+                }
+                if desk.busy() && (self.name != "opencode" || self.prompt.is_none()) {
+                    self.took(desk);
+                }
+                let options = ways(params, self.name == "opencode");
                 let call = merge(&mut self.calls, &params["toolCall"]);
                 let told = describe(&call, desk);
                 let once = || options.iter().filter(|option| option["kind"] == "allow_once");
@@ -1227,10 +1443,12 @@ impl Speaks {
                             .unwrap_or_default()
                             .to_owned(),
                     };
+                    let title =
+                        if self.name == "opencode" { opencode::reason(&params["toolCall"], title) } else { title };
                     let wants = if is_said(&call, &told) { Wants::Leave } else { Wants::Title };
-                    let always = if self.mode.is_some() {
+                    let always = if self.mode.is_some() || self.name == "opencode" {
                         // Nova keeps it, so only for what it can keep.
-                        wants == Wants::Leave && told.tool.can_hold(&told.target)
+                        wants == Wants::Leave && told.tool.can_hold(&told.target) && once().next().is_some()
                     } else {
                         !is_unknown(&told.tool) && options.iter().any(|option| option["kind"] == "allow_always")
                     };
@@ -1243,8 +1461,14 @@ impl Speaks {
                 self.took(desk);
                 desk.form(id, Value::Null, list(&params["questions"]), "question", Wants::Word);
             }
-            "elicitation/create" if params["mode"] == "form" && desk.busy() && !desk.stopping() => {
-                self.took(desk);
+            "elicitation/create"
+                if params["mode"] == "form"
+                    && active
+                    && (self.name != "opencode" || params["sessionId"] == self.session.as_str()) =>
+            {
+                if desk.busy() {
+                    self.took(desk);
+                }
                 let form = &params["requestedSchema"];
                 match fields(form, text(&params["message"])) {
                     // Nothing to fill in: that is no question of this kind.
@@ -1277,7 +1501,10 @@ impl Speaks {
                 desk.memory(self.memory);
                 self.dollars = update["cost"]["amount"].as_f64().filter(|_| update["cost"]["currency"] == "USD");
             }
-            "config_option_update" => self.choices.becomes(update),
+            "config_option_update" => {
+                self.choices.becomes(Choices::of(update));
+                self.tells_models(desk);
+            }
             "current_mode_update" => {
                 if let Some(option) = &mut self.choices.mode {
                     option["currentValue"] = update["currentModeId"].clone();
@@ -1286,11 +1513,20 @@ impl Speaks {
             "session_info_update" => {
                 let of_nova = |name: &&str| self.began.as_ref().is_some_and(|(nova, said)| is_about(name, nova, said));
                 update["title"].as_str().filter(|name| !of_nova(name)).into_iter().for_each(|name| desk.named(name));
+                if self.name == "opencode" && self.prompts > 0 {
+                    if desk.running() && update["_meta"].get("opencode/retry") == Some(&Value::Null) {
+                        desk.thinks();
+                    } else if let Some((why, wait)) =
+                        opencode::retry(update, UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64)
+                    {
+                        self.took(desk);
+                        desk.again(why, wait, None);
+                    }
+                }
             }
             // Only the tail of a turn that is over.
             _ if !desk.busy() || self.prompt.is_some() && !desk.own() => {}
-            "agent_message_chunk" => self.words(false, text(&update["content"]["text"]), desk),
-            "agent_thought_chunk" => self.words(true, text(&update["content"]["text"]), desk),
+            "agent_message_chunk" | "agent_thought_chunk" => self.words(update, desk),
             "tool_call" | "tool_call_update" => {
                 self.took(desk);
                 // News of a step that it began before is no proof.
@@ -1331,19 +1567,27 @@ impl Speaks {
         self.handed.drain(..).for_each(|key| desk.steered(&key, true));
     }
 
-    fn words(&mut self, thinking: bool, more: &str, desk: &mut Desk) {
+    fn words(&mut self, update: &Value, desk: &mut Desk) {
         self.took(desk);
         self.goes_on(desk);
-        if self.stretch != Some(thinking) {
-            self.stretch = Some(thinking);
+        if let Some(next) = Stretch::starts(update, self.stretch.as_ref()) {
+            self.stretch = Some(next);
             self.part += 1;
         }
         let part = format!("words-{}", self.part);
-        if thinking { desk.thought(&part, more) } else { desk.words(&part, more) }
+        let more = text(&update["content"]["text"]);
+        if update["sessionUpdate"] == "agent_thought_chunk" {
+            desk.thought(&part, more)
+        } else {
+            desk.words(&part, more)
+        }
     }
 
-    /// A helper of Grok stands for this call, so it has no line of its own. Any other call has one.
+    /// A helper stands for this call, so it has no line of its own.
     fn stands_for(&mut self, id: &str, call: &Value, desk: &mut Desk) -> bool {
+        if self.name == "opencode" && self.sent_child(id, call, None, desk) {
+            return true;
+        }
         if !self.helpers.values().any(|it| it.sent.as_deref() == Some(id)) {
             let title = nova_model::job(text(&call["rawInput"]["description"]), "");
             let new = |it: &&mut Helper| it.sent.as_deref() == Some("") && it.call.target == title;
@@ -1533,11 +1777,23 @@ impl Speaks {
         let behind = about["isBackground"] == true;
         let call = Call { behind, state: CallState::Running, ..begun((Tool::Agent, target)) };
         let of = of.and_then(|of| self.helpers.get(of)).map(|it| it.part.clone());
-        let mut helper =
-            Helper { part: part.clone(), of, call, calls: HashMap::new(), pieces: 0, stretch: None, sent: None };
+        let mut helper = Helper {
+            part: part.clone(),
+            of,
+            call,
+            calls: HashMap::new(),
+            pieces: 0,
+            stretch: None,
+            sent: None,
+            projected: false,
+            ending: None,
+        };
         helper.tell(desk);
         if !task.is_empty() {
             desk.helper(&part, Event::Began(Some(task.into())));
+        } else if self.name == "opencode" {
+            // Its first request can be a permission. Give it a session before that arrives.
+            desk.helper(&part, Event::Began(None));
         }
         if let Some(model) = about["model"].as_str().filter(|model| !model.is_empty()) {
             desk.helper(&part, Event::Ready { resume: None, model: Some(model.into()) });
@@ -1553,6 +1809,9 @@ impl Speaks {
         let Some(helper) = self.helpers.get_mut(name).filter(|it| it.call.state == CallState::Running) else { return };
         // Devin says of no step of a helper that it is over. When the helper has done its work, they are.
         for (id, call) in helper.calls.iter().filter(|_| state == CallState::Done) {
+            if self.name == "opencode" && opencode::launcher(call) {
+                continue;
+            }
             let call = describe(call, desk);
             if call.state == CallState::Running {
                 desk.helper(&helper.part, Event::Call { part: id.clone(), call: Call { state, ..call } });
@@ -1576,8 +1835,26 @@ impl Speaks {
             }
             return;
         }
-        if let Some((result, why)) = self.over.take() {
+        // OpenCode waits for the foreground questions only. Its helper can still be waiting for an answer.
+        if (self.name != "opencode" || !desk.is_asking())
+            && let Some((result, why)) = self.over.take()
+        {
             self.ended(&result, why, desk);
+        }
+    }
+
+    fn after_question(&mut self, desk: &mut Desk) {
+        if self.name != "opencode" || self.prompts > 0 || desk.is_asking() {
+            return;
+        }
+        if let Some((result, why)) = self.over.take() {
+            self.ended(&result, if desk.stopping() { Why::Stopped } else { why }, desk);
+        } else if desk.own() && !desk.held_up() {
+            if desk.stopping() {
+                desk.own_ended(None, Why::Stopped);
+            } else if desk.refresh.is_none() {
+                self.refresh(desk);
+            }
         }
     }
 
@@ -1599,6 +1876,9 @@ impl Speaks {
         if matches!(why, Why::Done | Why::Stopped) {
             self.took(desk);
         }
+        if self.name == "opencode" {
+            self.end_projections(&why, desk);
+        }
         if why == Why::Done {
             let before = self.background.len();
             for (id, call) in &self.calls {
@@ -1612,12 +1892,17 @@ impl Speaks {
                 desk.runs_on(&self.background);
             }
         }
-        // Whatever helper is still at work was stopped with it, and rests. After a turn that ended well it goes on behind it.
-        if why == Why::Done {
-            let on = |it: &&mut Helper| it.of.is_none() && !it.call.behind && it.call.state == CallState::Running;
+        // OpenCode background children keep their own subscriptions even when the prompt fails.
+        if why == Why::Done || self.name == "opencode" {
+            let on = |it: &&mut Helper| {
+                !it.call.behind && it.call.state == CallState::Running && (it.of.is_none() || self.name == "opencode")
+            };
             let mut more = false;
             for helper in self.helpers.values_mut().filter(on) {
                 helper.call.behind = true;
+                if helper.of.is_some() {
+                    continue;
+                }
                 helper.tell(desk);
                 self.background.insert(helper.part.clone(), helper.call.target.clone());
                 more = true;
@@ -1634,6 +1919,10 @@ impl Speaks {
             desk.runs_on(&self.background);
         }
         self.calls = HashMap::new();
+        if self.name == "opencode" {
+            self.following |= desk.running();
+            return desk.ended(Some(self.spent(&result["usage"])), why);
+        }
         // Grok never tells it by itself. What stands in `usage` is the sum of all its questions in this turn.
         if let Some(used) = result["_meta"]["totalTokens"].as_u64()
             && let Some(size) = self.choices.size(text(&result["_meta"]["modelId"]))

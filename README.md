@@ -1,6 +1,6 @@
 # Nova
 
-One quiet window for all your work with agents: Claude Code, Codex, Antigravity, Grok Build, Devin and OMP, side by side, on the plans you already have. A native app for macOS and Windows, written in Rust. Free and open source.
+One quiet window for all your work with agents: Claude Code, Codex, Antigravity, Grok Build, Devin, OMP and OpenCode, side by side, on the plans you already have. A native app for macOS and Windows, written in Rust. Free and open source.
 
 ![Nova with six sessions: an agent changed two files, three helpers look at what else could go wrong, and the changes stand beside the talk](docs/nova.png)
 
@@ -51,7 +51,7 @@ Open **Connections** and choose **Set up**. When you first start Nova, you can a
 
 ## What is in it
 
-- **Every agent in one place.** Sessions with six agents, tabs and split panes, helpers that work for a session and report back.
+- **Every agent in one place.** Sessions with seven agents, tabs and split panes, helpers that work for a session and report back.
 - **You say what they may do.** Ask before commands, Auto, or Bypass: once for all of them, or for a single session. In Auto it is up to each agent what it asks about, so begin with the first. What you allowed in an agent's own settings still runs without a question.
 - **A browser that you share with them.** You sign in to a site once and stay signed in. An agent asks before it uses that.
 - **A canvas** on which you and an agent draw together.

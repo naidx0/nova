@@ -248,6 +248,9 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
         // One that was taken out of Nova before is wanted again.
         Does::Run(command) if let Row::Agent(at) = row => {
             let missing = agent(&nova.desk, at).filter(|it| it.is() == Is::Missing).map(|it| it.name.clone());
+            if let Some(it) = missing.as_deref().map(programs::learns).filter(|it| !it.is_empty()) {
+                nova.tell(it);
+            }
             // Beside another computer it runs behind this list, and its row finds out by itself.
             if first::round::takes(nova, row, does) {
                 return;
@@ -454,6 +457,7 @@ pub(super) fn with_plugin(doc: &mut Document, at: NodeId, nova: &Nova, page: &Pa
         (&it.name, about, None, if bad.is_some() { "needs you" } else { "" }),
         None,
         (&[], (about.is_empty() || issue.is_none() && on.is_some() && gone.is_none()) && !waits, false),
+        None,
         action.as_ref().map(|(words, does)| (&**words, false, Press::clone(does))),
         |doc, at| {
             ui!(retain doc, at =>
@@ -667,6 +671,7 @@ pub fn plug_row(
     head: (&str, &str, Option<&str>, &str),
     silent: Option<Ms>,
     end_of: (&[&str], bool, bool),
+    also: Option<(&str, Press)>,
     action: Option<(&str, bool, Press)>,
     more: impl Fn(&mut Document, NodeId) -> NodeId,
 ) -> NodeId {
@@ -702,6 +707,7 @@ pub fn plug_row(
                     </span>
                 </button>
                 // The ticks stand under each other at the end.
+                if let Some((words, does)) = &also { <button id={format!("also-{}", row::id_of(row))} class="act bare" data-does="also" on:click={Press::clone(does)}>{*words}</button> }
                 if let Some((words, false, does)) = &action { <button id={format!("does-{}", row::id_of(row))} class="act bare" data-does="does" on:click={Press::clone(does)}>{*words}</button> }
                 {|doc: &mut Document, at| end(doc, at, end_of.0, end_of.1, end_of.2)}
                 if let Some((words, true, does)) = &action { <button id={format!("does-{}", row::id_of(row))} class="act main" data-does="does" on:click={Press::clone(does)}>{*words}</button> }
@@ -797,6 +803,10 @@ pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row:
         let does = does.clone();
         (&**words, it.bad && only, press(move |n| act(n, row, &does)))
     });
+    let also = it.also.as_ref().map(|(words, does)| {
+        let does = does.clone();
+        (*words, press(move |n| act(n, row, &does)))
+    });
     // When it is the same as the name, that stands there already.
     let short = |nick: &str| if nick == title { "Short name".into() } else { format!("Short name: {nick}") };
     let called = computer(d, row).map(|at| (at, short(&d.nick(at))));
@@ -842,6 +852,7 @@ pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row:
         (&title, &about, None, extra),
         it.silent,
         (&[writes, differs, &state, place], good && !waits, just),
+        also,
         action,
         |doc, at| more(doc, at, nova, page, row, &it),
     )

@@ -292,7 +292,7 @@ fn signs(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
     let all: Vec<Icon> = match step {
         Step::Agent => match agent(nova).1 {
             Some(it) => vec![marks::agent(&it.name)],
-            None => known::first_six().take(3).map(|it| marks::agent(it.agent)).collect(),
+            None => known::first_seven().take(3).map(|it| marks::agent(it.agent)).collect(),
         },
         Step::Bookmarks if set_up::has_signs(nova) => vec![],
         Step::Bookmarks => vec![Icon::Globe],
@@ -485,20 +485,29 @@ fn wide_agent(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 </div>
                 // Before the press, for afterwards it is too late to know.
                 if plans.iter().any(Could::asks_what) { <p class="card-tells">{format!("With the free model, {}", free.says)}</p> }
+                for it in plans.iter().filter(|it| known::has_free(&it.agent)), key = it.agent.clone() { <p class="card-tells">{format!("With {}, {}", it.name, first_small(known::learns(&it.agent)))}</p> }
             }
         </div>
     )
 }
 
+/// In the middle of a sentence.
+fn first_small(says: &str) -> String {
+    let mut all = says.chars();
+    all.next().map_or_else(String::new, |it| it.to_lowercase().chain(all).collect())
+}
+
 fn plan(doc: &mut Document, at: NodeId, it: &Could, free: &'static known::Use) -> NodeId {
     let takes = it.asks_what();
     let one = if takes { it.clone().with(free) } else { it.clone() };
-    let own = known::known(&it.agent).map_or(&*it.name, |it| it.plan);
+    // Without a plan of its own it goes by its name.
+    let own = known::known(&it.agent).filter(|it| !known::has_free(it.agent)).map_or(&*it.name, |it| it.plan);
     ui!(retain doc, at =>
         <button id={format!("plan-{}", it.agent)} class="card-plan" on:click={press(move |n| first::begins(n, one.clone()))}>
             <i:{marks::agent(&it.agent)}/>
             <span class="card-plan-name">{if takes { "None yet" } else { own }}</span>
             if takes { <span class="card-row-second">"A free model, 400 MB"</span> }
+            else if known::has_free(&it.agent) { <span class="card-row-second">{it.plan}</span> }
         </button>
     )
 }
