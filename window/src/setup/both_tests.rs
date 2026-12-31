@@ -296,17 +296,22 @@ fn this_computer_goes_only_when_nobody_typed_or_pressed_for_ten_seconds() {
     mini.says(HowNew::Newest);
     let over = |s: &mut Screen| s.until("that the other one is done", |_| both().others_rest());
     over(&mut s);
-    rests(&mut s, 9_000);
-    assert!(!went(&s) && kept(&s).unwrap()["this"] == true, "nine seconds are not enough");
-    rests(&mut s, 9_990);
-    s.types("a");
-    s.run(300.0);
-    assert!(!went(&s), "somebody types");
-    rests(&mut s, 9_990);
+    // From here on the time of day goes on only when this says so.
+    let passes = |s: &mut Screen, ms| {
+        crate::nova::WALL.set(Some(crate::nova::now() + ms));
+        s.run(300.0);
+    };
+    passes(&mut s, 0);
     s.press(".pane.on .field");
-    s.run(300.0);
-    assert!(!went(&s), "somebody presses");
-    rests(&mut s, 10_000);
+    passes(&mut s, 9_999);
+    assert!(!went(&s) && kept(&s).unwrap()["this"] == true, "somebody pressed less than ten seconds ago");
+    s.types("a");
+    passes(&mut s, 9_999);
+    assert!(!went(&s), "somebody typed since");
+    s.press(".pane.on .field");
+    passes(&mut s, 9_999);
+    assert!(!went(&s), "somebody pressed since");
+    passes(&mut s, 1);
     s.until("that this one goes", went);
     assert_eq!(kept(&s), None);
 }
@@ -755,4 +760,57 @@ fn pictures_of_every_state() {
         s.run(700.0);
         s.still(&format!("both-14-connections-{wide}"));
     }
+}
+
+/// The way of one press, as somebody with three computers sees it.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_one_press() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    settings(&mut s);
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
+    let here = super::place::built();
+    let next = Version(here.0, here.1, here.2 + 1);
+    let mut studio = Other::there(&mut s, 1, "Studio", "0.0.9");
+    let mut desk = Other::there(&mut s, 2, "Desk", "0.0.9");
+    s.window.nova.my::<Said>().line = Line::Ready(next);
+    let shot = |s: &mut Screen, name: &str| {
+        s.over_nothing();
+        s.window.ui.scroll_into_view(s.one(".update-others"), ScrollBlock::Center);
+        s.run(700.0);
+        s.still(&format!("one-press-{name}"));
+    };
+    shot(&mut s, "1-before");
+    presses(&mut s, "#update-all");
+    studio.hears();
+    desk.hears();
+    let version = next.whole();
+    studio.says(HowNew::Getting { version: version.clone(), percent: 40 });
+    desk.says(HowNew::Getting { version: version.clone(), percent: 65 });
+    s.until("that both get it", |s| s.text().contains("40%") && s.text().contains("65%"));
+    shot(&mut s, "2-they-get-it");
+    let sessions = vec!["Prices for the summer".into()];
+    studio.says(HowNew::Waits { version: version.clone(), sessions, terminals: 0 });
+    desk.greets(&mut s, &version);
+    desk.says(HowNew::Newest);
+    s.until("that one waits", |s| s.text().contains("Waits for") && s.text().contains("Has the newest"));
+    shot(&mut s, "3-one-waits-for-its-work");
+    studio.greets(&mut s, &version);
+    studio.says(HowNew::Newest);
+    s.until("that both are done", |_| both().others_rest());
+    shot(&mut s, "4-this-one-goes-last");
+    // As it is once this one has changed over: all have the same.
+    s.window.nova.my::<Said>().line = Line::Nothing;
+    s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
+    both().forgets();
+    std::fs::remove_file(s.folder().join(FILE)).unwrap();
+    let here = here.whole();
+    studio.greets(&mut s, &here);
+    desk.greets(&mut s, &here);
+    s.run(300.0);
+    assert!(s.all(".update-others .settings-line").is_empty(), "{}", s.says(".update-others"));
+    s.window.ui.scroll_into_view(s.one("#nova-news"), ScrollBlock::Center);
+    shot(&mut s, "5-after");
 }

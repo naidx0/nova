@@ -4,10 +4,11 @@
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use nova_desk::{HERE, Reach, words};
 use nova_link::{Follows, Stands};
-use nova_model::{Beside, HowNew, Newest, beside};
+use nova_model::{Beside, HowNew, Ms, Newest, beside};
 use nova_road::{Control, EndpointId};
 use serde::{Deserialize, Serialize};
 use stencil_ui::{Document, NodeId, ui};
@@ -15,7 +16,8 @@ use tokio::runtime::{Builder, Runtime};
 
 use super::place::{self, Line, Look};
 use super::{Said, change, checks};
-use crate::nova::{Nova, Post};
+use crate::nova::{Nova, Post, now};
+use crate::over;
 use crate::press::press;
 
 /// The person wants it, and nothing is cut off.
@@ -41,10 +43,30 @@ pub(super) struct Both {
     runs: Vec<Run>,
     work: Option<Runtime>,
     /// Those that show it.
-    windows: Vec<Post>,
+    windows: Vec<Shows>,
+    /// This computer goes with the next quiet moment.
+    waits: bool,
+    /// Somebody looks again when the last press is long enough ago.
+    looks: bool,
 }
 
-static BOTH: Mutex<Both> = Mutex::new(Both { wish: None, runs: vec![], work: None, windows: vec![] });
+/// One window of this program. All of them close when this computer changes over.
+struct Shows {
+    /// Which one, and whether it is the small one.
+    is: (u32, bool),
+    post: Post,
+    /// Something is open over its talk.
+    covered: bool,
+    /// When somebody last pressed or typed there.
+    hand: Ms,
+}
+
+/// So long nobody pressed or typed anywhere before this computer goes: it can be hours after the press, and a window does not
+/// close in the middle of a word.
+const QUIET: Ms = 10_000;
+
+static BOTH: Mutex<Both> =
+    Mutex::new(Both { wish: None, runs: vec![], work: None, windows: vec![], waits: false, looks: false });
 
 pub(super) fn both() -> MutexGuard<'static, Both> {
     BOTH.lock().unwrap_or_else(|e| e.into_inner())
@@ -95,6 +117,18 @@ impl Wish {
 }
 
 impl Both {
+    fn tell(&self, does: fn(&mut Nova)) {
+        self.windows.iter().for_each(|it| it.post.send(does));
+    }
+
+    /// How long it still takes until the moment is quiet. Nothing while something is open over a talk.
+    fn quiet_in(&self, open: &[u32]) -> Option<Ms> {
+        let covers = |it: &Shows| it.covered && !it.is.1 && open.contains(&it.is.0);
+        let last = self.windows.iter().map(|it| it.hand).max().unwrap_or_default();
+        // A clock that was put back makes nobody wait for longer than that.
+        (!self.windows.iter().any(covers)).then(|| (last + QUIET - now()).clamp(0, QUIET))
+    }
+
     /// As after a start of the program.
     #[cfg(test)]
     pub fn forgets(&mut self) {
@@ -133,7 +167,7 @@ impl Both {
         let mut stands = follows.stands.clone();
         work.spawn(async move {
             while stands.changed().await.is_ok() {
-                both().windows.iter().for_each(|it| it.send(news));
+                both().tell(news);
             }
         });
         let new = Run { road: road.into(), follows: Some(follows), stands: Stands::Dials };
@@ -155,7 +189,50 @@ use super::both_tests::follows;
 
 /// From now on this window shows it.
 pub fn shown(nova: &Nova) {
-    both().windows.push(nova.post());
+    let is = (nova.no, nova.small);
+    let mut both = both();
+    both.windows.retain(|it| it.is != is);
+    both.windows.push(Shows { is, post: nova.post(), covered: nova.is_covered(), hand: hand(nova) });
+}
+
+/// When somebody last pressed or typed in this window. What is typed in a web page no window hears, so while one has the
+/// keyboard it counts when anybody last touched this computer.
+fn hand(nova: &Nova) -> Ms {
+    if nova.desk.is_in_page() { nova.hand.max(now() - crate::alerts::idle()) } else { nova.hand }
+}
+
+/// Before each picture, and when nobody sees the window: whether this computer can go now.
+pub fn turn(nova: &mut Nova) {
+    let is = (nova.no, nova.small);
+    let quiet = {
+        let mut both = both();
+        if let Some(it) = both.windows.iter_mut().find(|it| it.is == is) {
+            (it.covered, it.hand) = (nova.is_covered(), hand(nova));
+        }
+        if !both.waits {
+            return;
+        }
+        let left = both.quiet_in(&open(nova));
+        // What is open is closed with a press, and that looks again.
+        if let Some(left) = left.filter(|it| *it > 0 && !both.looks) {
+            both.looks = true;
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(left.unsigned_abs()));
+                let mut both = self::both();
+                both.looks = false;
+                both.tell(turn);
+            });
+        }
+        left == Some(0)
+    };
+    if quiet {
+        news(nova);
+    }
+}
+
+/// The large windows that are there.
+fn open(nova: &Nova) -> Vec<u32> {
+    over::there(nova).1.into_iter().chain([nova.no]).collect()
 }
 
 /// The computers that this one may use, by their roads. What was pressed before this window opened goes on, but not at one
@@ -197,15 +274,17 @@ pub fn news(nova: &mut Nova) {
         // Nothing before the first look, which comes by itself.
         let looks = place::looks() == Some(true) && matches!(said.look, Look::Not | Look::Looks | Look::Comes(..));
         let ready = matches!(said.line, Line::Ready(_));
+        let goes_now = goes && ready && both.quiet_in(&open(nova)) == Some(0);
+        both.waits = goes && ready && !goes_now;
         // Written before: the window that opens next must not go again.
-        if goes && (ready || !looks) {
+        if goes_now || goes && !ready && !looks {
             both.wishes(&nova.data, |wish| wish.this = false);
         }
         // All is well, and then nothing is said. One that has the newest there is and is older than this one keeps its line.
         if both.wish.as_ref().is_none_or(|it| !it.this) && both.runs.iter().all(|it| it.follows.is_none()) {
             both.runs.retain(|run| !run.is_well() || still.iter().any(|it| it.road == run.road));
         }
-        goes && ready
+        goes_now
     };
     // Whoever asks for it is drawn again.
     nova.my::<Said>();

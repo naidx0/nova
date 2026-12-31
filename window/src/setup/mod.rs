@@ -37,7 +37,7 @@ use crate::over;
 use crate::press::press;
 use crate::signs;
 pub use behind::{BEHIND, brings, run as behind};
-pub use both::knows;
+pub use both::{knows, turn};
 use engine::Runs;
 pub use off::trouble;
 use one::One;

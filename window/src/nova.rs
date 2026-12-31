@@ -985,6 +985,7 @@ impl Nova {
         }
         let letters = self.desk.letters_due().map(|at| self.clock + (at - now()).max(0) as f64 / 1000.0);
         foot::turn(self);
+        crate::setup::turn(self);
         alerts::turn(self);
         talk::sends(self);
         talk::sees::turn(self);
