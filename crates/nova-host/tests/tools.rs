@@ -872,6 +872,85 @@ async fn two_that_talk_in_a_circle_are_stopped_after_ten_rounds() {
     p.w.until("its answer", |w| w.words(to).last() == Some(&"enough")).await;
 }
 
+/// A lead works through a night: each of its twelve helpers brings something and gets an answer three times, and no person
+/// writes. Nobody goes in a circle, so all of it goes, and one more can begin.
+#[tokio::test]
+async fn a_lead_with_twelve_helpers_is_no_circle() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let lead = p.thread(space, "Lead").await;
+    let more = tool("say", json!({"to": "Lead", "words": "next"}));
+    let answer = |n: usize| tool("say", json!({"to": format!("W{}", n % 12), "words": more}));
+    let mut lines: Vec<_> = (0..36).map(answer).collect();
+    lines.push(helper("Late", "say Begun"));
+    std::fs::write(p.folder.path().join("left"), lines.join("\n") + "\n").unwrap();
+    let all: Vec<_> = (0..12).map(|n| helper(&format!("W{n}"), "say Ready")).collect();
+    p.does(lead, &all.join("\n")).await;
+    p.w.until("all are ready", |w| w.things.values().filter(|t| t.from == Some(lead) && !t.busy()).count() == 12).await;
+    p.w.until("the lead rests", |w| !w.busy(lead)).await;
+    p.w.say(lead, "next").await;
+    p.w.until("the last one, or a card", |w| {
+        !w.decisions.is_empty() || w.things.values().any(|t| t.name == "Late" && !t.busy())
+    })
+    .await;
+    assert!(p.w.decisions.is_empty(), "{:?}", p.w.decisions);
+    for n in 0..12 {
+        let one = p.named(&format!("W{n}"));
+        p.w.look_at(one).await;
+        let heard = p.said(one).into_iter().filter(|it| it.1 == more && it.2 == Sent::Taken).count();
+        assert_eq!(heard, 3, "W{n}");
+    }
+}
+
+/// Three that only hand it on to each other are found, too, and the card names them and says how often.
+#[tokio::test]
+async fn three_in_a_circle_are_stopped_and_named() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let names = ["Ping", "Pong", "Pang"];
+    let mut all = vec![];
+    for name in names {
+        all.push(p.thread(space, name).await);
+    }
+    p.w.say(all[0], "echo Pong Pang Ping").await;
+    p.w.until("a decision", |w| !w.decisions.is_empty()).await;
+    p.w.until("rest", |w| all.iter().all(|it| !w.busy(*it))).await;
+    let count = |p: &Place| {
+        let said = all.iter().flat_map(|it| p.said(*it));
+        said.filter(|it| matches!(it.0, Who::Agent(_)) && it.2 == Sent::Taken).count()
+    };
+    assert_eq!((count(&p), p.w.decisions.len()), (300, 1));
+    let card = p.w.decisions[0].clone();
+    assert!(card.title.starts_with("300 messages") && names.iter().all(|it| card.title.contains(it)), "{card:?}");
+    // The person lets them go on, and that is a new beginning.
+    p.w.ok(card.press(0).unwrap()).await;
+    p.w.until("they go on", |_| true).await;
+    p.w.until("the next decision", |w| w.decisions.len() == 2).await;
+    assert_eq!(count(&p), 601);
+}
+
+/// A word of the person to one of two begins anew for these two, and not for others.
+#[tokio::test]
+async fn a_word_of_the_person_counts_for_those_who_heard_it() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let (ping, pong) = (p.thread(space, "Ping").await, p.thread(space, "Pong").await);
+    let other = p.thread(space, "Other").await;
+    p.w.say(ping, "echo Pong Ping").await;
+    p.w.until("a decision", |w| !w.decisions.is_empty()).await;
+    p.w.until("rest", |w| !w.busy(ping) && !w.busy(pong)).await;
+    // Another agent says something, and that is no person.
+    let to = |name: &str, words: &str| tool("say", json!({"to": name, "words": words}));
+    p.does(other, &to("Ping", &to("Pong", "say Too much"))).await;
+    p.w.until("Ping was refused", |w| w.words(ping).iter().any(|it| it.contains("answered each other ten times")))
+        .await;
+    p.w.until("rest", |w| !w.busy(ping) && !w.busy(pong)).await;
+    let heard = |p: &Place, words: &str| p.said(pong).iter().any(|it| it.1 == words && it.2 == Sent::Taken);
+    assert!(!heard(&p, "say Too much"));
+    p.does(ping, &to("Pong", "say Again")).await;
+    p.w.until("Pong heard it", |w| w.words(pong).last() == Some(&"Again")).await;
+}
+
 #[tokio::test]
 async fn helpers_go_two_deep_and_a_hundred_wide() {
     let mut p = Place::new();

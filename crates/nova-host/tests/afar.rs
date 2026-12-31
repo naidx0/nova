@@ -47,6 +47,10 @@ struct Wire {
     old: AtomicBool,
     /// That the second one did an order is lost on the way.
     no_done: AtomicBool,
+    /// They speak as 0.0.10 does: what is new since then does not come over.
+    speaks_old: AtomicBool,
+    /// How many rounds each message to the second one says that it had.
+    rounds: Mutex<Vec<u64>>,
     /// A third computer, set up from a copy of the second one, so it says that it is that one.
     twin: Mutex<Option<serde_json::Value>>,
     /// What went to it after its first words.
@@ -69,6 +73,19 @@ impl Wire {
     /// Only what goes over it now breaks. The next call gets through.
     fn hiccup(&self) {
         self.cuts.send_modify(|it| *it += 1);
+    }
+}
+
+/// Takes out of the messages of agents what 0.0.10 has no word for, and tells the only number that it has.
+fn as_before(it: &mut serde_json::Value, rounds: &mut Vec<u64>) {
+    if let Some(of) = it.as_object_mut() {
+        if let Some(hops) = of.get("hops").and_then(|it| it.as_u64()) {
+            rounds.push(hops);
+            of.remove("way");
+        }
+        of.values_mut().for_each(|it| as_before(it, rounds));
+    } else if let Some(all) = it.as_array_mut() {
+        all.iter_mut().for_each(|it| as_before(it, rounds));
     }
 }
 
@@ -96,32 +113,41 @@ impl Road for Way2 {
             tokio::spawn(async move {
                 let (mut a, mut to_a) = tokio::io::split(near_end);
                 let (mut b, mut to_b) = tokio::io::split(far_end);
-                async fn pump(from: &mut (impl AsyncReadExt + Unpin), to: &mut (impl AsyncWriteExt + Unpin)) {
-                    let mut some = [0; 4096];
-                    while let Ok(n) = from.read(&mut some).await
-                        && n > 0
-                        && to.write_all(&some[..n]).await.is_ok()
-                    {}
-                }
                 // Whole frames, each with its length before it.
-                let back = async {
+                async fn pump(
+                    from: &mut (impl AsyncReadExt + Unpin),
+                    to: &mut (impl AsyncWriteExt + Unpin),
+                    wire: &Wire,
+                    back: bool,
+                ) {
                     let mut head = [0; 4];
-                    while b.read_exact(&mut head).await.is_ok() {
+                    while from.read_exact(&mut head).await.is_ok() {
                         let mut body = vec![0; u32::from_le_bytes(head) as usize];
-                        if b.read_exact(&mut body).await.is_err() {
+                        if from.read_exact(&mut body).await.is_err() {
                             break;
                         }
-                        if wire.no_done.load(SeqCst) && body.starts_with(b"{\"done\"") {
+                        if back && wire.no_done.load(SeqCst) && body.starts_with(b"{\"done\"") {
                             continue;
                         }
-                        if to_a.write_all(&head).await.is_err() || to_a.write_all(&body).await.is_err() {
+                        if wire.speaks_old.load(SeqCst)
+                            && let Ok(mut it) = serde_json::from_slice(&body)
+                        {
+                            let mut rounds = vec![];
+                            as_before(&mut it, &mut rounds);
+                            if !back {
+                                wire.rounds.lock().unwrap().extend(rounds);
+                            }
+                            body = it.to_string().into_bytes();
+                        }
+                        let head = (body.len() as u32).to_le_bytes();
+                        if to.write_all(&head).await.is_err() || to.write_all(&body).await.is_err() {
                             break;
                         }
                     }
-                };
+                }
                 tokio::select! {
-                    () = pump(&mut a, &mut to_b) => {}
-                    () = back => {}
+                    () = pump(&mut a, &mut to_b, &wire, false) => {}
+                    () = pump(&mut b, &mut to_a, &wire, true) => {}
                     _ = cuts.changed() => {}
                 }
             });
@@ -302,6 +328,8 @@ impl Two {
             dialed: AtomicUsize::new(0),
             old: AtomicBool::new(false),
             no_done: AtomicBool::new(false),
+            speaks_old: AtomicBool::new(false),
+            rounds: Mutex::default(),
             twin: Mutex::default(),
             to_twin: Mutex::default(),
             twin_sleeps: AtomicBool::new(false),
@@ -573,6 +601,41 @@ async fn words_go_both_ways_between_two_computers() {
     until(&mut near, "its own words", |s| s.talk().contains(&(Some(Who::Agent(there)), "say Heard it".into()))).await;
     let told = it.told(1);
     assert!(told.contains("Boss") && told.contains("Laptop"), "its agent knows who speaks, and from where: {told}");
+}
+
+/// A lead and three helpers on another computer, which knows only the one number of 0.0.10 and stops at twenty. Nobody goes
+/// in a circle, so nobody stands still, and two that do are stopped as before.
+#[tokio::test]
+async fn a_lead_works_on_with_helpers_on_a_computer_that_has_an_older_nova() {
+    let (it, mut near, mut far) = Two::new().await;
+    it.wire.speaks_old.store(true, SeqCst);
+    near.open(it.boss);
+    let names = ["One", "Two", "Three"];
+    asks(&mut near, it.boss, &names.map(|it| starts(it, "say Ready")).join("\n")).await;
+    let mut all = vec![];
+    for name in names {
+        all.push(helper(&mut far, it.boss, name).await.id);
+    }
+    until(&mut near, "all are ready", |s| came(s, it.boss).concat().matches("Ready").count() == 3).await;
+    until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+    let answer = |words: &str, n: usize| {
+        let back = tool("say", json!({"to": "Boss", "words": words}));
+        tool("say", json!({"to": all[n % 3].0, "words": back}))
+    };
+    let left: Vec<_> = (0..24).map(|n| answer(if n < 23 { "next" } else { "say That was all" }, n)).collect();
+    std::fs::write(it.folders[0].path().join("left"), left.join("\n") + "\n").unwrap();
+    asks(&mut near, it.boss, "next").await;
+    let over = |s: &Seat| answers(s).contains("That was all") || answers(s).contains("without a person");
+    until(&mut near, "the end of it", over).await;
+    assert!(!answers(&near).contains("without a person"), "{}", answers(&near));
+    let rounds = std::mem::take(&mut *it.wire.rounds.lock().unwrap());
+    assert!(rounds.len() >= 24 && rounds.iter().all(|it| *it < 20), "it would stand still there: {rounds:?}");
+
+    until_row(&mut near, it.boss, "the boss rests", |it| !it.busy()).await;
+    let left: Vec<_> = (0..15).map(|_| answer("next", 0)).collect();
+    std::fs::write(it.folders[0].path().join("left"), left.join("\n") + "\n").unwrap();
+    asks(&mut near, it.boss, "next").await;
+    until(&mut near, "these two are stopped", |s| answers(s).contains("answered each other ten times")).await;
 }
 
 /// The person stops it here, and it stops there. What waited behind the stop is not done after it.
