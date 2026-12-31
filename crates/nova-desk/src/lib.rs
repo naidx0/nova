@@ -3424,12 +3424,13 @@ impl Desk {
     /// Whether one that works, or waits for a command, can be ended by itself. What it left is not a guest's to end.
     pub fn can_stop(&self, id: ThingId) -> bool {
         let runs = |t: &Thing| t.busy() || t.fares(Ms::MIN) == Fares::Waits && !self.is_guest(id);
-        !self.is_away(id) && self.thing(id).is_some_and(|t| runs(t) && (!t.inside || self.stops_helper(id).is_some()))
+        !self.out_of_reach(id)
+            && self.thing(id).is_some_and(|t| runs(t) && (!t.inside || self.stops_helper(id).is_some()))
     }
 
     /// The call that started this helper, when its program can end it by itself and it goes on.
     pub fn stops_helper(&self, id: ThingId) -> Option<ItemId> {
-        let t = self.thing(id).filter(|t| t.inside && t.busy() && !self.is_away(id))?;
+        let t = self.thing(id).filter(|t| t.inside && t.busy() && !self.out_of_reach(id))?;
         let Kind::Thread { pick: Some(pick) } = &t.kind else { return None };
         let ends = self
             .agents(t.from?)?
