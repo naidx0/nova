@@ -301,7 +301,7 @@ fn signs(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
             let all: Vec<_> = d.fills().collect();
             of(&all, all.iter().any(|it| it.1))
         }
-        Step::Allows => vec![Icon::Monitor],
+        Step::Allows => vec![over::rights::SIGN],
         Step::Computer => d.own_computers().iter().take(4).map(|it| marks::computer(it.1.made)).collect(),
         Step::Phone => vec![Icon::Phone],
         Step::Work => vec![Icon::MessageSquare],
@@ -435,7 +435,7 @@ fn wide(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
             row(doc, at, icon(Icon::Plug), "Mail, tasks and messages", &nova_desk::words::and(all), begins, false)
         }
         Step::Allows => {
-            row(doc, at, icon(Icon::Monitor), "See, press and listen", "Your Mac asks for each", begins, false)
+            row(doc, at, icon(over::rights::SIGN), "See, press and listen", "Your Mac asks for each", begins, false)
         }
         Step::Computer => {
             let here = connected::here(d);
