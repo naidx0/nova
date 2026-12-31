@@ -3074,7 +3074,7 @@ impl Desk {
         let goes_on = works || self.helpers(thing) > 0;
         let began = if works { chat.began().unwrap_or(Ms::MIN) } else { chat.wished().unwrap_or(Ms::MAX) };
         let one = |t: &Thing| {
-            let took = (!t.busy() && t.fares(Ms::MIN) != Fares::Waits).then(|| t.touched - t.made);
+            let took = t.over().then(|| t.touched - t.made);
             let copy = t.copy.clone().filter(|it| it.counts() || it.undoes());
             let asks = t.mark == Mark::Asks || took.is_some() && copy.as_ref().is_some_and(|it| it.stuck.is_some());
             let over = t.goal.as_ref().filter(|it| t.id == thing && it.over());

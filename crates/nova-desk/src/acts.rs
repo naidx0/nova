@@ -16,8 +16,9 @@ use crate::{
 };
 use nova_model::{
     AHEAD, ALONG, Act, ActId, AgentInfo, AgentMay, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId,
-    Do, DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms, NoCode,
-    Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace, WorkspaceId,
+    Do, DoBatch, DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms,
+    NoCode, Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace,
+    WorkspaceId,
     changes::DoChanges,
     files,
     plans::DoPlan,
@@ -214,6 +215,7 @@ pub(crate) fn passes(act: &Act) -> bool {
         act,
         Act::Seen { .. }
             | Act::Stop { .. }
+            | Act::Batch { does: DoBatch::Stop, .. }
             | Act::StopCall { .. }
             | Act::Job { .. }
             | Act::SendNow { .. }
@@ -999,6 +1001,15 @@ impl Desk {
         here
     }
 
+    pub(crate) fn says_stopping(&mut self, thing: ThingId) {
+        self.all_back(thing);
+        // A command that it waits for ends without an end in the talk.
+        if self.thing(thing).is_some_and(Thing::busy) {
+            let end = self.chat(thing).and_then(Chat::last_end);
+            self.stopped.insert(thing, (end, self.now, false));
+        }
+    }
+
     /// "Send now": what waits for the turn goes into it, or that is stopped for it.
     pub fn send_now(&mut self, thing: ThingId, item: ItemId) {
         if self.stops_here(thing) {
@@ -1032,12 +1043,7 @@ impl Desk {
         }
         // One press is enough. It says so at once, however long the program takes.
         if !self.stopping(thing) {
-            self.all_back(thing);
-            // A command that it waits for ends without an end in the talk.
-            if self.thing(thing).is_some_and(Thing::busy) {
-                let end = self.chat(thing).and_then(Chat::last_end);
-                self.stopped.insert(thing, (end, self.now, false));
-            }
+            self.says_stopping(thing);
             self.act(thing.0, Act::Stop { thing });
             self.show(Show::Box(thing));
         }
@@ -1418,24 +1424,33 @@ impl Desk {
         things.sort_unstable();
         things.push(id);
         if settled {
-            let was = self.places.now;
-            things.iter().for_each(|it| {
-                self.places.behind.remove(it);
-                self.places.watches.remove(it);
-            });
-            self.places.take_out(&all, false);
-            self.begin_anew(was);
-            self.stale = true;
+            self.out_of_sight(&things, &all);
         }
         things.into_iter().for_each(|id| self.press_settle(id, settled));
     }
 
+    /// `all`: also what goes out of its tab with them.
+    pub(crate) fn out_of_sight(&mut self, things: &[ThingId], all: &[ThingId]) {
+        let was = self.places.now;
+        things.iter().for_each(|it| {
+            self.places.behind.remove(it);
+            self.places.watches.remove(it);
+        });
+        self.places.take_out(all, false);
+        self.begin_anew(was);
+        self.stale = true;
+    }
+
     /// The last press is the last one, whatever the clocks of the computers and of other windows say: its time is behind that
     /// of all that are settled. One that is far ahead says nothing: its clock was wrong.
-    pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
+    pub(crate) fn settles_at(&self) -> Ms {
         let last = self.rows.settled().next().into_iter().chain(self.rows.awake().filter(|it| it.settled));
         let last = last.map(|it| it.put_away().saturating_add(1)).filter(|at| *at <= self.now + AHEAD).max();
-        let at = Some(last.map_or(self.now, |last| last.max(self.now))).filter(|_| settled);
+        last.map_or(self.now, |last| last.max(self.now))
+    }
+
+    pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
+        let at = settled.then(|| self.settles_at());
         self.act(id.0, Act::Settle { id, settled, at });
     }
 

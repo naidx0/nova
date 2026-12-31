@@ -562,6 +562,17 @@ impl Thing {
         }
     }
 
+    /// It works no more, and nothing that it left is still waited for.
+    pub fn over(&self) -> bool {
+        !self.busy() && self.fares(Ms::MIN) != Fares::Waits
+    }
+
+    /// When its last work ended. Its engine has written that down for each of them, also when nobody was there to see it.
+    /// Nothing: it is not over, it never worked, or nobody wrote it down.
+    pub fn ended(&self) -> Option<Ms> {
+        self.times.last.last().filter(|_| self.over())?.until
+    }
+
     /// From then on it is quiet, unless something comes of it. Nothing: a step of it runs, or it does not work.
     pub fn quiet_from(&self) -> Option<Ms> {
         if self.mark != (Mark::Working { work: Work::Think }) || self.waits || self.waits() {

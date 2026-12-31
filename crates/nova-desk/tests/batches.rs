@@ -193,3 +193,31 @@ fn a_session_with_five_hundred_helpers_is_looked_at_once_for_each() {
         assert!(seen <= 3 * count as u64 + 10, "{count} helpers, {seen} rows");
     }
 }
+
+/// Like a single one that is put away: it is so at once, and its computer hears of it when it is back.
+#[test]
+fn a_batch_is_put_away_at_once_also_when_its_computer_is_away() {
+    let mut w = World::new(2);
+    let boss = w.thread(1, "Boss");
+    let space = w.all[1].spaces()[0];
+    let batch = opens(&mut w.all[1], boss, "Build the page");
+    for name in ["One", "Two"] {
+        let id = w.all[1].thread(space, name);
+        w.all[1].change(id, |it| (it.from, it.batch) = (Some(boss), Some(batch)));
+    }
+    w.rest();
+    w.away(1);
+    let away = |w: &World| w.app.desk.batches(boss)[0].away;
+    w.app.desk.put_batch_away(batch);
+    w.act();
+    assert!(away(&w), "it waits, and is out of sight");
+    w.app.desk.bring_batch_back(batch);
+    w.act();
+    assert!(!away(&w), "and back before anybody there heard of it");
+    w.app.desk.put_batch_away(batch);
+    w.rest();
+    assert!(away(&w));
+    let does = |it: &Act| if let Act::Batch { does, .. } = it { *does } else { panic!("{it:?}") };
+    let heard: Vec<_> = w.all[1].batched.iter().map(does).collect();
+    assert_eq!(heard, [DoBatch::PutAway, DoBatch::BringBack, DoBatch::PutAway], "in the order of the presses");
+}
