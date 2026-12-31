@@ -718,6 +718,7 @@ fn the_tab_of_a_session_stays_that_works_asks_waits_or_is_not_read() {
                 since: 1,
                 state,
                 settled: false,
+                idle: None,
             };
             w.app.desk.hear(&road(0), Down::Jobs(vec![job]));
         }),

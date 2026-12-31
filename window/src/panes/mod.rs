@@ -612,9 +612,7 @@ fn head(
                 {|doc: &mut Document, at| reach::does_button(doc, at, nova)}
             }
             if let Some((names, _)) = &share {
-                <button class="icon" title={format!("Share with {names}")} aria-label={format!("Share with {names}")} on:click={press(move |n| {
-                    if let Some((room, what)) = rooms::beside(n, view) { n.act(|d| d.put_in(room, what)); }
-                })}><i:{Icon::Users}/></button>
+                <button class="icon" title={format!("Share with {names}")} aria-label={format!("Share with {names}")} on:click={press(move |n| rooms::share_beside(n, view))}><i:{Icon::Users}/></button>
             }
             // An empty one is only to be filled, or closed.
             if thing.is_some() && (!(web && several) || file.is_some()) && change.is_none() {

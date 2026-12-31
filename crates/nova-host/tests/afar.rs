@@ -28,6 +28,7 @@ use tokio::{
 };
 
 /// What of these computers meets the other pieces of Nova.
+mod carries;
 mod folders;
 mod goes_on;
 mod line_ends;
@@ -38,6 +39,7 @@ mod ran;
 mod services;
 mod sources;
 mod waits;
+mod waits_for_room;
 
 /// The way from the first computer to the second. It can be cut, and mended.
 struct Wire {
@@ -50,6 +52,8 @@ struct Wire {
     old: AtomicBool,
     /// That the second one did an order is lost on the way.
     no_done: AtomicBool,
+    /// After so many more things with their files the second one is away. Zero: it stays.
+    files_left: AtomicUsize,
     /// A third computer, set up from a copy of the second one, so it says that it is that one.
     twin: Mutex<Option<serde_json::Value>>,
     /// What went to it after its first words.
@@ -124,6 +128,10 @@ impl Road for Way2 {
                         }
                         if to_a.write_all(&head).await.is_err() || to_a.write_all(&body).await.is_err() {
                             break;
+                        }
+                        let files = body.starts_with(b"{\"Ok\":{\"files\"") && wire.files_left.load(SeqCst) > 0;
+                        if files && wire.files_left.fetch_sub(1, SeqCst) == 1 {
+                            wire.cut();
                         }
                     }
                 };
@@ -270,6 +278,7 @@ fn engine(
     name: &str,
     outside: Arc<dyn Outside>,
     more: &[Arc<dyn nova_agents::Agent>],
+    helpers: fn(&mut nova_host::load::Room, usize) -> Option<usize>,
 ) -> (mpsc::Sender<Accepted>, Within) {
     let mut agents = agents(folder);
     agents.extend(more.iter().cloned());
@@ -284,7 +293,7 @@ fn engine(
             room: 0,
             // Both computers are this one, and what else it works on says nothing about them: with all of its processors
             // busy the sixth helper of a storm did not begin.
-            helpers: |_, _| Some(9),
+            helpers,
             ..Limits::default()
         },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
@@ -334,6 +343,7 @@ impl Two {
             dialed: AtomicUsize::new(0),
             old: AtomicBool::new(false),
             no_done: AtomicBool::new(false),
+            files_left: AtomicUsize::new(0),
             twin: Mutex::default(),
             to_twin: Mutex::default(),
             twin_sleeps: AtomicBool::new(false),
@@ -372,7 +382,8 @@ impl Two {
     fn starts(&mut self, which: usize) {
         let wire = self.wire.clone();
         let outside: Arc<dyn Outside> = if which == 0 { Arc::new(Paired(wire)) } else { Arc::new(LetsIn(wire)) };
-        let (door, host) = engine(self.folders[which].path(), &self.names[which], outside, &self.more[which]);
+        let helpers = [waits_for_room::here, waits_for_room::there][which];
+        let (door, host) = engine(self.folders[which].path(), &self.names[which], outside, &self.more[which], helpers);
         if which == 1 {
             *self.wire.door.lock().unwrap() = Some(door);
         } else {
@@ -1009,7 +1020,7 @@ async fn at_rest_nothing_goes_round() {
     const SOME: Duration = Duration::from_secs(5);
     let rounds = || nova_host::ROUNDS.each_ref().map(|it| it.load(SeqCst));
     let folder = tempfile::tempdir().unwrap();
-    let (_door, alone) = engine(folder.path(), "Alone", Arc::new(Nobody), &[]);
+    let (_door, alone) = engine(folder.path(), "Alone", Arc::new(Nobody), &[], waits_for_room::here);
     let seat = house::here(folder.path()).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let before = rounds();

@@ -451,7 +451,7 @@ pub mod tests {
         shown(&mut s.window.nova);
         s.until("first check finished", |s| matches!(s.window.nova.see::<Said>().line, Line::Nothing));
         assert_eq!(server.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
-        s.press("#settings");
+        s.general();
         s.window.ui.scroll_into_view(s.one("#newer"), stencil_ui::ScrollBlock::Center);
         s.run(350.0);
         s.press("#newer");
@@ -525,7 +525,7 @@ pub mod tests {
         s.until("the look", |s| matches!(s.window.nova.see::<Said>().look, Look::Looked(_)));
         s.run(48.0);
         assert!(s.all(".foot-news").is_empty(), "{}", s.says(".foot-news"));
-        s.press("#settings");
+        s.general();
         s.until("the settings", |s| !s.all("#newer-look").is_empty());
         assert_eq!(s.says(".update-stands"), "You have the newest versionChecked just now");
         assert!(asks.try_iter().all(|it| it.starts_with("GET /latest.txt ")), "nothing is fetched");
@@ -537,7 +537,7 @@ pub mod tests {
         // SAFETY: each test is a program of its own.
         unsafe { std::env::set_var("NOVA_SETUP_TRY", folder.path()) };
         let mut s = crate::tests::Screen::new();
-        s.press("#settings");
+        s.general();
         s.until("the settings", |s| s.text().contains("Your work is kept in"));
         assert!(s.all("#newer").is_empty(), "this one has no place, so nothing can come");
         assert!(s.text().contains("This copy does not update itself") && s.all("#newer-look").is_empty());
@@ -585,7 +585,7 @@ pub mod tests {
             args: Vec::new(),
         });
         let mut s = crate::tests::Screen::new();
-        s.press("#settings");
+        s.general();
         s.until("the settings", |s| !s.all("#take-off").is_empty());
         s.window.ui.scroll_into_view(s.one("#take-off"), stencil_ui::ScrollBlock::Center);
         s.run(500.0);
@@ -647,7 +647,7 @@ pub mod tests {
         for wide in [1000.0, 1440.0] {
             let mut s = crate::tests::Screen::new();
             s.window.ui.set_viewport(wide, 900.0, 2.0);
-            s.press("#settings");
+            s.general();
             s.until("the settings", |s| !s.all("#take-off").is_empty());
             s.window.ui.scroll_into_view(s.one("#take-off"), stencil_ui::ScrollBlock::Center);
             s.run(500.0);

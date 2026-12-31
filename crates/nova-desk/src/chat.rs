@@ -153,6 +153,8 @@ pub struct Helper {
     pub away: Option<crate::Absent>,
     /// Another one can go on with its work on another computer: what the press says, and which one when there is only one.
     pub elsewhere: Option<(String, Option<nova_model::HostId>)>,
+    /// It waits for room, and a person can have it begin at once: what that means for the computer, where that is something.
+    pub starts: Option<&'static str>,
 }
 
 /// A command that runs in the turn, with what it has printed until now.
