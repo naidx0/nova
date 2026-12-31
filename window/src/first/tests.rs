@@ -346,6 +346,8 @@ fn opencode_comes_with_one_press_and_answers_with_a_free_model_before_any_sign_i
     s.press("#could-opencode");
     s.until("it runs beside", |s| typed(s).contains("\nwizard of opencode\n"));
     assert_eq!(minute(&s), ["Installing OpenCode", "Another plan"]);
+    assert_eq!(s.each(".minute-why"), ["Some free models may be trained on what you send"]);
+    s.shot("opencode-comes");
     let models = json!([{"name": "opencode/first", "label": "OpenCode Zen / First Free"},
         {"name": "opencode/second", "label": "OpenCode Zen / Second Free"}]);
     let here = json!([{"name": "opencode", "label": "OpenCode", "version": "2.7.0", "says_who": false,
@@ -357,6 +359,11 @@ fn opencode_comes_with_one_press_and_answers_with_a_free_model_before_any_sign_i
     s.until("it can begin", |s| s.all(".minute").is_empty());
     s.until("the terminal has done its work", |s| s.all(".term").is_empty());
     assert_eq!(s.says(".now-ready"), "OpenCode is ready");
+    assert_eq!(
+        s.window.nova.notes,
+        ["Some free models may be trained on what you send"],
+        "once, before the first word"
+    );
     s.shot("opencode-ready");
     let tab = s.window.nova.here().unwrap();
     let model = |s: &Screen| s.window.nova.desk.pick_of(tab).and_then(|it| it.model);

@@ -1835,6 +1835,7 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
         let mut all = s.window.nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
         all.any(|it| crate::terminal::tests::screen(s, it.id).contains("\nwizard of opencode\n"))
     });
+    assert_eq!(s.window.nova.notes, ["Some free models may be trained on what you send"]);
     let mut works = json!([{"name": "opencode", "label": "OpenCode", "version": "2.7.0", "says_who": false,
         "works_without_sign_in": true, "models": ["OpenCode Zen / First Free"]}]);
     tells(s.folder(), "agents.json", &works);
