@@ -81,7 +81,7 @@ export function people(view, reach, press) {
     el("rename").disabled = !me || reach !== "Here"
     el("leaveRoom").hidden = !guest
     el("leaveRoom").disabled = el("go").disabled = reach === "Connecting"
-    el("roomNote").textContent = guest && reach === "Away" ? "Leave to remove this room from your phone." :
+    el("roomNote").textContent = guest && isCut(reach) ? "Leave to remove this room from your phone." :
         reach !== "Here" ? "Waiting for the computer." :
         was && was !== me ? "Your name changed. Cancel and check it again." : view.note || ""
     const leave = discard => {

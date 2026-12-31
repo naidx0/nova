@@ -253,7 +253,10 @@ impl Host {
         }
         let kept = self.write(Keep::Soon, |w| keeps_back(w, thing, &query, most))?;
         if best.is_empty() && kept.is_none() && away {
-            return tools::refuse(NoCode::Failed, "No match here. Another computer is away.");
+            return tools::refuse(
+                NoCode::Failed,
+                "No match here. Another computer did not answer, so its services were not searched.",
+            );
         }
         let room = (tools::RESULT - 128) / best.len().max(1);
         let hits: Vec<_> = best.into_iter().map(|(_, set, tool)| offer(set, tool, room)).collect();

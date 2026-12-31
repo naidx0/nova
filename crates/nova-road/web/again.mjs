@@ -10,6 +10,10 @@ export const happened = (online, relay) =>
     : relay === false ? "This phone can’t reach the relay. Nova tries again."
     : "The line was cut. Nova tries again."
 
+/** How the line stands. A phone without a net knows nothing new of the computer. `fresh`: this was heard since the phone woke. */
+export const stands = (online, fresh, reach) =>
+    reach === "Away" ? reach : !online ? "Offline" : !fresh && reach === "Here" ? "Connecting" : reach
+
 /** One try after another, until one succeeds or the person goes another way. */
 export class Again {
     #time

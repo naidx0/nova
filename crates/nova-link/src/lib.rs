@@ -8,7 +8,7 @@ mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 mod local;
 
-pub use asks::{Missed, until_known};
+pub use asks::{Missed, is_gone, until_known};
 pub use brief::{Greeting, Told};
 pub use client::{Refusal, WindowSender, connect, connect_to, connect_waking, connect_window};
 pub use frame::{Ear, Line, MAX, Out, open};

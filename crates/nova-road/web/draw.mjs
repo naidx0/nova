@@ -1,5 +1,5 @@
 import {away, inbox} from "./inbox.mjs"
-import {WAITS, absent, ago, asleep, button, el, icon, lower, lowered, node, sheet} from "./kit.mjs"
+import {WAITS, absent, ago, asleep, button, el, icon, isCut, lower, lowered, node, sheet} from "./kit.mjs"
 import {leaves, sessions} from "./list.mjs"
 import {plan} from "./plan.mjs"
 import {copy, looks, talk} from "./talk.mjs"
@@ -140,8 +140,8 @@ function header(view, screen, thread, own) {
     if (gone) el("notice").replaceChildren(asleep(gone, ""), WAITS + ".")
     else el("notice").textContent = view.saved
         ? "Saved messages. " + (view.trouble || "Waiting for your computer.")
-        : !view.owner && view.reach === "Away" ? view.status || "Waiting to reconnect to this room."
-        : view.reach === "Away" ? view.trouble ? view.trouble + " What you send waits here." : WAITS + "." : ""
+        : !view.owner && isCut(view.reach) ? view.status || "Waiting to reconnect to this room."
+        : isCut(view.reach) ? view.trouble ? view.trouble + " What you send waits here." : WAITS + "." : ""
     el("draft").placeholder = view.room === "read" && view.reach !== "Here" ? "" :
         view.room === "read" ? "You can read here" :
         view.room === "write" ? "Write to everybody here" :

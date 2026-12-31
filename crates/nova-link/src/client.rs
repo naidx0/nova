@@ -158,11 +158,11 @@ struct Client<R, T> {
 }
 
 /// Ends once it is certain that the host is away. From a break on until the next greeting, or until the window heard it.
-type Gone = Option<Later<'static, ()>>;
+type Proof = Option<Later<'static, ()>>;
 
 /// What the window has to hear next of a host that is not there: when its patience is over that the host is away, if that is
 /// certain by then, else that nobody knows yet, and then that it is away as soon as it is.
-async fn news(broke: Option<Instant>, gone: &mut Gone) -> &'static str {
+async fn news(broke: Option<Instant>, gone: &mut Proof) -> &'static str {
     let Some(gone) = gone else { return pending().await };
     if let Some(at) = broke {
         sleep_until(at).await;
@@ -179,7 +179,7 @@ async fn news(broke: Option<Instant>, gone: &mut Gone) -> &'static str {
 impl<R: Road, T: Send> Client<R, T> {
     async fn run(mut self) {
         let mut wait = SOON;
-        let mut gone: Gone = None;
+        let mut gone: Proof = None;
         while !self.done() {
             let (began, done) = (Instant::now(), self.kept.done);
             // Once read, a last reply must survive a failed write even if the window is full.
@@ -225,7 +225,7 @@ impl<R: Road, T: Send> Client<R, T> {
     }
 
     /// What `news` gave.
-    async fn says(&mut self, words: &'static str, gone: &mut Gone) {
+    async fn says(&mut self, words: &'static str, gone: &mut Proof) {
         // It may be asked once more when the window has no room now and the line comes to its end meanwhile.
         if words == AWAY {
             *gone = Some(Box::pin(ready(())));
@@ -347,7 +347,7 @@ impl<R: Road, T: Send> Client<R, T> {
     }
 
     /// One connection, until it breaks or is not needed any more.
-    async fn talk(&mut self, gone: &mut Gone) -> io::Result<Option<Down>> {
+    async fn talk(&mut self, gone: &mut Proof) -> io::Result<Option<Down>> {
         let road = Arc::clone(&self.road);
         let dial = || Box::pin(async { timeout(WELCOME, road.dial()).await.map_err(|_| io::ErrorKind::TimedOut)? });
         // A press dials once more beside the one on its way and never ends that: on a slow relay whoever taps still gets there.
