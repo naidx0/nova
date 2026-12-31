@@ -460,10 +460,12 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         let quiet =
             [words::WRITES, words::WAITS, words::LOOKS, words::STOPS_NEXT].contains(&&*says) || words::tries(&says);
         let seen = seen && !quiet && !own;
-        match nova.desk.chapter(thing).filter(|_| seen) {
-            Some((Some(name), began)) => (began, name),
-            Some((None, began)) if says != words::THINKING => (began, words::AT_WORK.into()),
-            _ => (since, says),
+        // Whatever it says, the time is that of the turn: a clock that began again with each step would jump.
+        match nova.desk.chapter(thing) {
+            Some((Some(name), began)) if seen => (began, name),
+            Some((None, began)) if seen && says != words::THINKING => (began, words::AT_WORK.into()),
+            Some((_, began)) => (began, says),
+            None => (since, says),
         }
     });
     let came = nova.desk.tally(thing).filter(|_| now.is_some()).map(tallied).unwrap_or_default();
