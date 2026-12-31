@@ -48,7 +48,12 @@ async fn counted(asks: &[Request], plays: impl Fn(&Request) -> String) -> Vec<St
         all[n] = it;
         true
     };
-    count::count(&mut w, &folder.path().join("work"), &pick, &given(), asks, keeps).await;
+    let (work, given) = (folder.path().join("work"), given());
+    let run = count::count(&mut w, &work, &pick, &given, asks, keeps);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(120), run).await.is_ok();
+    let open = w.things.values().filter(|it| w.ends(it.id).is_empty());
+    let stands = open.map(|it| (&it.mark, w.all(it.id).map(|it| &it.body).collect::<Vec<_>>()));
+    assert!(ended, "these came to no end: {:#?}", stands.collect::<Vec<_>>());
     all
 }
 
