@@ -178,6 +178,7 @@ pub struct Window {
     pub servers: BTreeMap<ServerId, Server>,
     pub plans: BTreeMap<PlanId, plans::Plan>,
     pub drafts: BTreeMap<DraftId, Draft>,
+    pub batches: BTreeMap<BatchId, Batch>,
     pub items: HashMap<ThingId, BTreeMap<u64, Item>>,
     /// The main agent, as the host names it.
     pub nova: Option<ThingId>,
@@ -255,6 +256,7 @@ impl Window {
             servers: BTreeMap::new(),
             plans: BTreeMap::new(),
             drafts: BTreeMap::new(),
+            batches: BTreeMap::new(),
             items: HashMap::new(),
             done: vec![],
             pages: vec![],
@@ -313,6 +315,7 @@ impl Window {
                     self.servers.clear();
                     self.plans.clear();
                     self.drafts.clear();
+                    self.batches.clear();
                     self.gone.clear();
                 }
                 for row in rows {
@@ -349,6 +352,8 @@ impl Window {
                         Row::Gone(Gone::Plan(id)) => drop(self.plans.remove(&id)),
                         Row::Draft(it) => drop(self.drafts.insert(it.id, it)),
                         Row::Gone(Gone::Draft(id)) => drop(self.drafts.remove(&id)),
+                        Row::Batch(it) => drop(self.batches.insert(it.id, it)),
+                        Row::Gone(Gone::Batch(id)) => drop(self.batches.remove(&id)),
                         Row::Gone(Gone::Routine(id)) => drop(self.routines.remove(&id)),
                         Row::Rule(rule) => drop(self.rules.insert(rule.id, rule)),
                         Row::Gone(Gone::Rule(id)) => drop(self.rules.remove(&id)),

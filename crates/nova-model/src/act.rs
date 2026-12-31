@@ -146,6 +146,15 @@ pub enum Act {
     Stop {
         thing: ThingId,
     },
+    /// One press for helpers of one batch, for exactly these. All of it is done in one write, or nothing.
+    Batch {
+        batch: crate::BatchId,
+        things: Vec<ThingId>,
+        does: crate::DoBatch,
+        /// As in `Settle`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Ms>,
+    },
     /// Ends one command that runs, in a turn or behind it, and nothing else. The agent goes on.
     StopCall {
         thing: ThingId,

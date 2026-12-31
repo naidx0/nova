@@ -14,6 +14,7 @@ mod always;
 mod answers;
 mod asks;
 mod awake;
+mod batches;
 mod big;
 mod brain;
 mod browser;

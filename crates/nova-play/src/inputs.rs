@@ -244,6 +244,13 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::Waiting { thing: thread(), does }), no);
         }
         Stop => desk.stop(thread()),
+        Batch => {
+            let batch = nova_model::BatchId::new();
+            return send(
+                act(Act::Batch { batch, things: vec![thing], does: nova_model::DoBatch::Stop, at: None }),
+                missing,
+            );
+        }
         StopCall => desk.stop_call(thread(), item()),
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),

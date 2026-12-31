@@ -167,6 +167,8 @@ pub struct Start {
     #[serde(default)]
     pub part: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<crate::BatchId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
     #[serde(default)]
     pub copy: bool,

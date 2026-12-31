@@ -1,9 +1,9 @@
 use crate::rooms::Room;
 use crate::terminal::{Does, TerminalDown, TerminalUp};
 use crate::{
-    ActId, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory, MemoryId, Ms,
-    No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Sent, Server,
-    ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
+    ActId, Batch, BatchId, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent,
+    Memory, MemoryId, Ms, No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule,
+    RuleId, Sent, Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
     health::{Device, Health, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
@@ -323,6 +323,7 @@ pub enum Row {
     Server(Server),
     Plan(Plan),
     Draft(Draft),
+    Batch(Batch),
     Gone(Gone),
     /// Made by a later version. It is shown as one line that says so, and kept as it is.
     #[serde(untagged)]
@@ -363,7 +364,7 @@ macro_rules! in_row {
 
 in_row! {
     Workspace "workspace" Thing "thing" Decision "decision" Memory "memory" Rule "rule" Room "room" Routine "routine"
-    Errand "errand" Server "server" Plan "plan" Draft "draft"
+    Errand "errand" Server "server" Plan "plan" Draft "draft" Batch "batch"
 }
 
 impl Row {
@@ -378,7 +379,8 @@ impl Row {
                 | Gone::Errand(ErrandId(id))
                 | Gone::Plan(PlanId(id))
                 | Gone::Server(ServerId(id))
-                | Gone::Draft(DraftId(id)),
+                | Gone::Draft(DraftId(id))
+                | Gone::Batch(BatchId(id)),
             ) => *id,
             Self::Unknown(odd) => odd.as_object()?.values().next()?.get("id")?.as_str()?.parse().ok()?,
             known => known.known()?.0,
@@ -403,6 +405,7 @@ pub enum Gone {
     Server(ServerId),
     Plan(PlanId),
     Draft(DraftId),
+    Batch(BatchId),
 }
 
 /// Something to know. It changes nothing, except `Use`, which has an id of its own so that it counts once.

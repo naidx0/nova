@@ -661,6 +661,7 @@ pub fn perform(
         }
         // See `Host::act`, `Host::do_door` and `Host::do_changes`.
         Act::Unknown(_)
+        | Act::Batch { .. }
         | Act::Door(_)
         | Act::Changes(_)
         | Act::AddSkill { .. }

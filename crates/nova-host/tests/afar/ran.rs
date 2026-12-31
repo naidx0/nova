@@ -116,3 +116,21 @@ async fn a_guest_hears_nothing_of_where_a_helper_elsewhere_ran() {
         assert!(!wire.contains(hidden), "{hidden} in {wire}");
     }
 }
+
+/// The window takes the row of the computer where it works, so that one says the batch too. A guest hears of none.
+#[tokio::test]
+async fn both_computers_say_the_batch_of_a_helper_and_a_guest_does_not() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    let here = until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    let there = until_row(&mut far, id, "there too", |it| !it.busy() && !it.ran.is_empty()).await;
+    assert!(here.batch.is_some());
+    assert_eq!(here.batch, there.batch);
+    let batches = |seat: &Seat| format!("{:?}", seat.heard).matches("Batch(Batch {").count();
+    assert_eq!((batches(&near), batches(&far)), (1, 0), "its words stay where they were said");
+    let mut ada = guest(&it, &mut near, id).await;
+    ada.until_said("One").await;
+    until_row(&mut ada, id, "its row", |it| !it.busy()).await;
+    assert!(!ada.all().contains("batch"));
+}

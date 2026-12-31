@@ -163,6 +163,10 @@ pub struct Thing {
     /// together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// The helpers that were started for the same message. One that a helper started does not say it: it belongs to the batch
+    /// of that one. An engine from before 0.0.11 does not say it either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<crate::BatchId>,
     /// While it works: when its program last did or said something. Told a few times a minute at most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub did: Option<Ms>,
@@ -428,6 +432,7 @@ impl Thing {
             pinned: false,
             waits: false,
             part: None,
+            batch: None,
             did: None,
             again: None,
             caller: None,

@@ -302,6 +302,7 @@ impl Engine {
                 Fact::Server(it) => it.rev = rev,
                 Fact::Plan(it) => it.rev = rev,
                 Fact::Draft(it) => it.rev = rev,
+                Fact::Batch(it) => it.rev = rev,
                 Fact::Unknown(odd) => odd["routine"]["rev"] = rev.into(),
                 Fact::Gone(_) => {}
             }

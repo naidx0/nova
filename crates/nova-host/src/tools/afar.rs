@@ -2859,6 +2859,7 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
         pick: it.pick,
         named: it.named,
         part: it.part,
+        batch: None,
         follows: it.follows,
         copy: it.copy,
         rights,
