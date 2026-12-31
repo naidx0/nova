@@ -2399,12 +2399,14 @@ impl Desk {
         self.has_no_side(thing) && self.plan(thing).is_none() && self.list_of(thing).is_some_and(|it| !it.over())
     }
 
-    /// After a start only the newest of a talk is here. The list of its agent can still come with what was before that. A page or
-    /// a terminal has no talk, so none comes there.
+    /// After a start only the newest of a talk is here. The list of its agent can still come with what was before that.
     pub fn list_comes(&self, thing: ThingId) -> bool {
         let more = |it: &Chat| !it.loaded() || it.older() && it.newest().count() < LIST_BACK;
-        let talks = self.thing(thing).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }));
-        talks && self.list_of(thing).is_none() && self.chat(thing).is_none_or(more)
+        // A page of the web has no talk, and one that nobody has open does not come.
+        self.thing(thing).is_some_and(Thing::is_thread)
+            && self.places.tab_of(View::Thing(thing)).is_some()
+            && self.list_of(thing).is_none()
+            && self.chat(thing).is_none_or(more)
     }
 
     /// Whether the page before what is here was not asked for yet.
