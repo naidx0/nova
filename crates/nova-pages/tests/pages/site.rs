@@ -632,7 +632,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             <a href=/one onclick=acts()>Sign out</a><a href='/alone?do=unsubscribe'>here</a><a href=/one download>The bill</a><a href='http://ada:pass@127.0.0.1:{port}/one'>Your account</a>
             <a href='#' onclick=acts()>Later</a><a href='javascript:acts()'>Sooner</a><a href=/one role=button>Place my bid</a><a href=/one data-method=delete>Old letters</a><a href=/one><button id=inside onclick=acts()>Look</button></a>
             <a href='http://localhost:{port}/form'>Over there</a><h2>A letter</h2><p><a href='http://localhost:{port}/one'>Approve this sign-in</a></p>
-            <p><a href='http://localhost:{port}/one?t=8fK2Lq9ZxW'>Your day in the garden</a></p><p><a href='http://localhost:{port}/two?story=why-the-ferry-is-late-again'>Why the ferry is late again</a></p>
+            <p><a href='http://localhost:{port}/one?t=8fK2Lq9ZxW'>Your day in the garden</a></p><p><a href='http://localhost:{port}/one/482139771205'>Why the bridge is shut</a></p><p><a href='http://localhost:{port}/one/bridge'>Почему мост закрыт</a></p><p><a href='http://localhost:{port}/two?story=why-the-ferry-is-late-again'>Why the ferry is late again</a></p>
             <div style='height:3000px'></div><p id=end>The end</p>", if cookie.is_empty() { "nobody" } else { cookie })),
         "/moved" => ("Cache-Control: no-store\r\nLocation: /acted?do=unsubscribe\r\n".into(), String::new()),
         "/goes-on" => page("<h1>Hello</h1><script>setTimeout(()=>location='/acted?do=unsubscribe',300)</script>"),

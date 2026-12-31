@@ -93,6 +93,7 @@ fn a_run_leaves_out_whatever_is_more_than_reading() {
     let its = w.open_as(ACCOUNT, "/alone");
     let here = site(&w);
     let keyed = format!("http://localhost:{}/one?t=8fK2Lq9ZxW", w.site.port);
+    let [story, other] = ["482139771205", "bridge"].map(|it| format!("http://localhost:{}/one/{it}", w.site.port));
     let named = format!("http://ada:pass@127.0.0.1:{}/one", w.site.port);
     let goes = [w.site.at("/alone?do=unsubscribe"), keyed, named];
     let goes = goes.each_ref().map(|it| (format!("goto({it:?})"), it));
@@ -118,6 +119,9 @@ fn a_run_leaves_out_whatever_is_more_than_reading() {
         // A letter of mine: whoever opens such a link has said yes.
         (r#"press("Approve this sign-in")"#, "Press", "Approve this sign-in"),
         (r#"press("Your day in the garden")"#, "Press", "Your day in the garden"),
+        // Nobody can tell what these are, so one gets the address to look at oneself.
+        (r#"press("Why the bridge is shut")"#, "Open", &story),
+        (r#"press("Почему мост закрыт")"#, "Open", &other),
         (r#"type("Words", "Hello")"#, "Write into", "Words"),
         (r#"type("Search letters", "plums"); key("Enter")"#, "Write into", "Search letters"),
         (r#"type("Search elsewhere", "plums"); key("Enter")"#, "Write into", "Search elsewhere"),
@@ -211,6 +215,17 @@ fn once_it_read_what_others_wrote_a_run_opens_only_what_it_should() {
         let answer = runs(&w, its, program, only);
         assert_eq!((answer.end, answer.left), (End::Left, Some(what)), "{program}: {}", answer.text);
     }
+    // Whatever brings something of a page to the program, a step that failed too: it can say what stands there.
+    let reads = [r#"readAll("css=a")"#, "picture()", r#"waitFor("Your order")"#, r#"press("Older letters")"#, "look()"];
+    for reads in reads.into_iter().chain([r#"try { press("Nothing like it") } catch (e) {}"#]) {
+        let answer = runs(&w, its, &format!("{reads}; {goes}"), None);
+        assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", &address, ""))), "{reads}: {}", answer.text);
+    }
+    // To go somewhere brings nothing, not even what a page is called. First there and then to read is free.
+    let bare = format!("return [goto({:?}), back()].join('|')", w.site.at("/one"));
+    assert_eq!(runs(&w, its, &bare, None).text, "|");
+    well(its, &format!("{goes}; read()"), None);
+    w.run(its, &format!("goto({:?})", w.site.at("/alone")));
     let answer = runs(&w, its, r#"press("Over there")"#, own.clone());
     assert_eq!((answer.end, answer.left), (End::Left, Some(left("Press", "Over there", &here))), "{}", answer.text);
     // Where it is already, where its routine sends it, and before it read anything everywhere.

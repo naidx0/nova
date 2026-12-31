@@ -188,6 +188,10 @@ mod tests {
             "press \"Ok'. # Now (press)(https://evil.example) here 'b''x''/b'\" at abc"
         );
         assert!(says("Press", &"long ".repeat(200), "shop.example").len() < 130);
+        // One goes there oneself, so an address stands there whole.
+        let story = format!("https://news.example/2026/12/30/{}/482139771205", "why-the-bridge-is-shut-".repeat(5));
+        assert_eq!(says("Open", &story, ""), format!("open \"{story}\""));
+        assert!(says("Open", &format!("{story}{}", "a".repeat(900)), "").len() < 420);
     }
 
     #[test]
