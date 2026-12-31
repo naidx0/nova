@@ -967,6 +967,7 @@ impl Desk {
         self.comes_back();
         self.tell_edits();
         self.escape_over(None);
+        self.give_up_stops();
         self.chats.iter_mut().for_each(|it| it.time(now));
         // A plan that opens again is something that the person can go on with.
         if self.groups.opens.take_if(|at| *at <= now).is_some() {

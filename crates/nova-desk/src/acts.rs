@@ -33,6 +33,8 @@ use nova_model::waiting::Held;
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
 /// So often a computer hears that somebody still writes in a new tab.
 const SOON: Ms = 30_000;
+/// So long a Stop waits for the line. It names no turn, so later it could end something that the person never saw.
+const STOP_WAITS: Ms = 30_000;
 
 /// What the person wrote on lines of a change. The agent reads it below their next words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +228,19 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Know(_)
             | Act::GoOn { .. }
+    )
+}
+
+/// Ends what runs there when it arrives.
+fn stops(act: &Act) -> bool {
+    matches!(
+        act,
+        Act::Stop { .. }
+            | Act::StopCall { .. }
+            | Act::Job { on: false, .. }
+            | Act::SendNow { .. }
+            | Act::End { .. }
+            | Act::Plan(DoPlan::Stop { .. })
     )
 }
 
@@ -1014,6 +1029,44 @@ impl Desk {
             self.say_note(&words::no_stop(self.away_from(thing)));
         }
         !away
+    }
+
+    /// Every Stop that waits for the line to its computer, and until when.
+    fn stops_waiting(&self) -> impl Iterator<Item = (Uuid, ActId, Ms)> {
+        let waits = self.slips.iter().filter(|(_, slip)| self.hosts[slip.h].reach != Reach::Here);
+        waits.flat_map(|(about, slip)| {
+            let mine = slip.acts.iter().filter(|it| !it.said && stops(&it.act));
+            mine.map(move |it| (*about, it.id, it.at + STOP_WAITS))
+        })
+    }
+
+    pub(crate) fn stops_due(&self) -> Option<Ms> {
+        self.stops_waiting().map(|it| it.2).min()
+    }
+
+    /// No line came about in time: they go nowhere, and the person hears that.
+    pub(crate) fn give_up_stops(&mut self) {
+        let late: Vec<_> = self.stops_waiting().filter(|it| it.2 <= self.now).collect();
+        let mut says = vec![];
+        for (about, id, _) in late {
+            self.acts.remove(&id);
+            let Some(slip) = self.slips.get_mut(&about) else { continue };
+            let Some(at) = slip.acts.iter().position(|it| it.id == id) else { continue };
+            let (act, h) = (slip.acts.remove(at).act, slip.h);
+            if let Act::Stop { thing } = &act {
+                self.stopped.remove(thing);
+            }
+            self.typing.insert(about);
+            self.overlay(about);
+            self.touch(ThingId(about), item_of(&act));
+            self.show(Show::Box(ThingId(about)));
+            let knows = self.away(h) || self.hosts[h].road.as_deref() == Some(HERE);
+            let who = if knows { self.who_is_away(h) } else { words::COMPUTER_SILENT };
+            if !says.contains(&who) {
+                says.push(who);
+            }
+        }
+        says.into_iter().for_each(|who| self.say_note(&words::no_stop(who)));
     }
 
     /// "Send now": what waits for the turn goes into it, or that is stopped for it.
