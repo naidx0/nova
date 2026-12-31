@@ -6,7 +6,7 @@ use nova_desk::adds::Step;
 use nova_desk::connected::{Does, Row, checking, here};
 use nova_desk::{Desk, words, works};
 use stencil_ui::gfx::Vec2;
-use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 
 use super::connected::{self, Line, Mark};
 use super::{At, Page, What, came, connect, links, row, skill_table, skills, whole};
@@ -22,8 +22,6 @@ use crate::press::{Press, drawn, hand, item, press, soon};
 use crate::signs;
 use crate::signs::boxed::sign_of;
 use crate::start::Icon;
-
-pub const SHEET: Sheet = sheet!("shop.css");
 
 /// So many stand there until one wants them all: three rows of three.
 const FEW: usize = 9;
