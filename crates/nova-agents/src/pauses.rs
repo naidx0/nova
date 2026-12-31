@@ -598,6 +598,19 @@ mod tests {
         assert_eq!(who(&all), [true; 4]);
     }
 
+    /// What pauses hears nothing before it goes on, and the stop of a session would wait for it and then break it off.
+    #[test]
+    fn one_that_pauses_ends_as_quickly_as_any_other() {
+        let folder = tempfile::tempdir().unwrap();
+        let all = some(folder.path(), "rustc", 4);
+        let ran = builds(&all.iter().collect::<Vec<_>>());
+        let mut pauses = Pauses::default();
+        assert_eq!(look(&mut pauses, true, &ran.iter().collect::<Vec<_>>(), 2, 0), 2);
+        let began = Instant::now();
+        assert!(runs::stop(&ran[3]));
+        assert!(began.elapsed() < Duration::from_millis(500), "it took {:?}", began.elapsed());
+    }
+
     /// Between two looks there are two seconds while somebody waits. More: the computer slept, and what was true before it
     /// says nothing any more. A clock that was set back does not hold anybody either.
     #[test]
