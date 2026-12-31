@@ -689,7 +689,8 @@ fn box_glass_shows_colour_without_a_fade_or_outline() {
     }
     let left = sample(0.0, h * 0.5);
     let inner = sample(4.0, h * 0.5);
-    assert!(a[2] > b[2] + 24 && a[2] > a[1] + 24, "{a:?} beside {b:?}");
+    // "As it was, a bit more glassy": a little of the colour, on the ground of 0.0.10.
+    assert!(a[2] > b[2] + 10 && a[2] > a[1] + 10, "{a:?} beside {b:?}");
     // One hard stop inside the corners, with no intermediate tint on either side.
     // Beside it only the foot of the talk fades, which begins 84 above the end of the pane: 44 above the end of the box.
     let (picture, footer) = side.split_at(side.len() - 45);

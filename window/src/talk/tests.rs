@@ -7168,7 +7168,7 @@ fn a_hover_over_helpers_expands_both_buttons_without_pinning() {
 }
 
 #[test]
-fn the_box_stays_still_without_a_fade_when_the_helpers_glass_closes() {
+fn the_box_and_the_foot_of_the_talk_stay_still_when_the_helpers_glass_closes() {
     let mut s = talk(&format!("say {}\n{}wait", "It goes on, and on.\\n\\n".repeat(30), many(3).1));
     s.until("three at work", |s| s.says(".talk-says") == "Waiting for 3 helpers");
     s.press(".talk-scroll");
@@ -7177,13 +7177,11 @@ fn the_box_stays_still_without_a_fade_when_the_helpers_glass_closes() {
     assert!(s.all(":root.by-key").is_empty() && !s.window.ui.reduced_motion);
     let dock = s.one(".dock");
     let height = |s: &mut Screen| {
-        assert!(
-            s.window
-                .ui
-                .children(dock)
-                .iter()
-                .all(|it| s.window.ui.node(*it).pseudo != Some(stencil_ui::css::PseudoElement::Before))
-        );
+        // The owner of 0.0.10 has the fade of 0.0.8 back at the foot of the talk (#729). It is no part of what opens, and stays.
+        let before = Some(stencil_ui::css::PseudoElement::Before);
+        let foot = s.window.ui.children(dock).iter().copied().find(|it| s.window.ui.node(*it).pseudo == before);
+        let ([_, y, _, h], [_, top, _, high]) = (s.rect(foot.expect("the foot of the talk")), s.rect(dock));
+        assert_eq!((h, y + h), (84.0, top + high));
         s.rect(s.one(".box"))[1]
     };
     let closed = height(&mut s);
