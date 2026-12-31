@@ -1138,16 +1138,17 @@ async fn a_stop_that_waited_for_the_line_ends_nothing_that_began_there_since() {
         let there = until_row(&mut far, id, "at work there", |it| it.busy()).await;
         far.does(there.halt(false)).await;
         until_row(&mut far, id, "it stopped there", |it| !it.busy()).await;
-        far.does(say(id, "sleep 2000\nsay Something else", How::Next)).await;
+        far.does(say(id, "hold\nsay Something else", How::Next)).await;
         until_row(&mut far, id, "at something else", |it| it.busy()).await;
         it.wire.mend();
         until_row(&mut near, id, "that one is here", |it| it.on.as_ref().unwrap().away.is_none()).await;
-        let row = until_row(&mut far, id, "it rests there", |it| !it.busy()).await;
-        assert_eq!(&*row.line, "Something else", "a window of before: {old}");
-        until_row(&mut near, id, "it rests here", |it| !it.busy() && it.line == "Something else").await;
         // Whoever read "Stops as soon as it is back" hears that it did not.
         near.open(id);
         until(&mut near, "that it goes on", |s| notes(s).iter().any(|it| it == nova_model::HAD_ENDED_GOES_ON)).await;
+        std::fs::write(it.folders[1].path().join("go"), "").unwrap();
+        let row = until_row(&mut far, id, "it rests there", |it| !it.busy() && it.task > there.task).await;
+        assert_eq!(&*row.line, "Something else", "a window of before: {old}");
+        until_row(&mut near, id, "it rests here", |it| !it.busy() && it.line == "Something else").await;
     }
 }
 
@@ -1166,7 +1167,7 @@ async fn an_end_that_comes_there_too_late_says_so() {
     // What it took back is known there alone, so that computer says whether it is for what runs.
     near.does(Act::Halt { thing: id, task: row.task, now: true, with: vec![ItemId::new()] }).await;
     until(&mut near, "that it goes on", |s| notes(s).iter().any(|it| it == nova_model::HAD_ENDED_GOES_ON)).await;
-    let now = until_row(&mut far, id, "it goes on there", |it| it.busy()).await;
+    let now = until_row(&mut far, id, "it goes on there", |it| it.busy() && it.task > row.task).await;
     far.does(now.halt(false)).await;
 }
 
