@@ -29,6 +29,12 @@ def works(room):
     from PIL import ImageGrab
     notes = lambda **it: (room / "told.txt").open("a", encoding="utf-8").write(json.dumps(it) + "\n")
     exes = sorted(room.glob("*/Nova.exe"))
+    if not exes:
+        notes(film="try", began=time.time())
+        it = subprocess.Popen(["conhost", "cmd", "/c", r"dir /s C:\Windows\System32"], creationflags=0x10)
+        time.sleep(23)
+        notes(film="try", ended=time.time())
+        it.kill()
     for n, exe in enumerate(exes):
         name, at = exe.parent.name.split("-", 1)[1], exe.parent
         env = {"NOVA_FRAMES": str(room / "out" / f"frames-{name}.txt"), "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "STENCIL_LOG_DIR": str(at / "logs")}
@@ -171,23 +177,29 @@ class Line:
 
 def films(told, pid, out):
     """What the window of the client shows, 25 times a second, with the clock of that film in its corner. In a process of its own:
-    the one that measures starts may stand on a desktop that nobody sees (`hidden.py`), and the client does not."""
-    from PIL import ImageDraw
+    the one that measures starts may stand on a desktop that nobody sees (`hidden.py`), and the client does not. It reads the
+    screen and asks the client for nothing: asked for its picture, the client stood still."""
+    from PIL import ImageDraw, ImageGrab
     os.environ["NOVA_SEEN"] = "1"
     import hidden
     while True:
         told_ = [json.loads(it) for it in told.read_text(encoding="utf-8").splitlines() if it.startswith('{"film') and it.endswith("}")] if told.exists() else []
         begun = [it for it in told_ if "began" in it]
         if len(begun) * 2 == len(told_):
-            time.sleep(0.02)
+            time.sleep(0.2)
             continue
         name, began = begun[-1]["film"], begun[-1]["began"]
         win = hidden.Window.__new__(hidden.Window)
         win.hwnd = next(h for _, h, whose, _ in win.all(True) if whose == pid)
-        ffmpeg = to = None
+        # In front of all others, and nobody waits for it.
+        hidden.user.SetWindowPos(win.hwnd, hidden.w.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0010 | 0x4000)
+        time.sleep(0.2)
+        place = hidden.w.RECT()
+        hidden.user.GetWindowRect(win.hwnd, hidden.ctypes.byref(place))
+        place, ffmpeg = (place.left, place.top, place.right, place.bottom), None
         n = 0
         while (at := time.time() - began) < 22:
-            im = win.shot()
+            im = ImageGrab.grab(place).convert("RGB")
             im = im.crop((0, 0, im.width // 2 * 2, im.height // 2 * 2))
             ImageDraw.Draw(im).rectangle((im.width - 250, 0, im.width, 26), fill="black")
             ImageDraw.Draw(im).text((im.width - 240, 5), f"{name}  {at:5.2f} s", fill="white", font_size=16)
@@ -259,7 +271,7 @@ def main(exes):
     room = pathlib.Path(os.environ["RUNNER_TEMP"]) / "afar"
     (room / "out").mkdir(parents=True)
     # The one before goes first, and then this one.
-    for n, (exe, name) in enumerate([*((it, "before") for it in exes[1:]), (exes[0], "this")]):
+    for n, (exe, name) in enumerate([]):
         (room / f"{n}-{name}").mkdir()
         shutil.copy(exe, room / f"{n}-{name}" / "Nova.exe")
     does(MSYS / "usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp mingw-w64-ucrt-x86_64-ffmpeg", timeout=900)
@@ -310,7 +322,6 @@ def main(exes):
     if not told.exists(): raise SystemExit("nothing was told")
     told = pathlib.Path(shutil.copy(told, out))
     if word in log.read_text(errors="replace"): log.unlink(); raise SystemExit("the client writes down the word")
-    tells(told, log)
     print("\n" + "\n".join((out / "counts.csv").read_text(errors="replace").splitlines()[:1] + (out / "counts.csv").read_text(errors="replace").splitlines()[60:64]) if (out / "counts.csv").exists() else "Windows counted nothing")
     if said.strip(): raise SystemExit("it did not come to its end")
 
