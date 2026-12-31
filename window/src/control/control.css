@@ -205,6 +205,8 @@
    pictures and words stand on the edge of the column. At the right all ends on its other edge, under the cross of the sheet;
    only the ground of an open row goes on. */
 .plugs { --side: 12px; padding: 8px 10px 0; }
+/* What unrolls there is cut at its edge, and that edge lies outside of the signs that hang left of the words. */
+.plugs .rolls:has(> .rolled > #whole-skills) { margin-left: calc(-28px - var(--hang)); padding-left: calc(28px + var(--hang)); }
 .plug-field { display: flex; align-items: center; gap: 10px; height: 48px; margin: 0 -10px 0 calc(-28px - var(--hang)); padding: 0 10px 0 var(--hang); border-radius: var(--r-sheet); background: var(--surface); color: var(--words3); }
 .plug-field > .ico { width: 18px; height: 18px; }
 .plug-field input { flex: 1; min-width: 0; height: 100%; padding-top: 1px; font: var(--typed); color: var(--words); caret-color: var(--words); }
