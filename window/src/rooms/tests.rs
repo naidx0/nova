@@ -519,8 +519,98 @@ fn a_terminal_goes_in_with_a_drag_or_one_key_and_is_only_looked_at() {
     two.a.window.nova.act(|d| d.go(View::Thing(terminal)));
     two.a.window.nova.focus_box();
     two.a.run(48.0);
-    two.a.key(Key::Char('s'), Modifiers { primary: true, shift: true, ..Modifiers::default() });
+    two.a.key(Key::Char('s'), SHARES);
+    two.a.run(300.0);
+    two.a.key(Key::Enter, Modifiers::default());
     two.there("it is there again", |s| s.window.nova.desk.thing(terminal).is_some());
+}
+
+const SHARES: Modifiers = Modifiers { primary: true, shift: true, secondary: false, alt: false, alt_right: false };
+
+/// It names what is in front and who gets it. Enter shares, Escape leaves, and what is shared already is not shared twice.
+#[test]
+fn the_key_for_sharing_opens_a_sheet_that_says_who_gets_it() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Ben");
+    let thing = two.thing;
+    escape(&mut two.a);
+    let terminal = shells::shell(&mut two.a);
+    let shared = |two: &Two| of(&two.a.window.nova, thing).unwrap().shared.len();
+    let sheet = |two: &mut Two| {
+        two.a.window.nova.act(|d| d.go(View::Thing(terminal)));
+        two.a.window.nova.focus_box();
+        two.a.run(48.0);
+        two.a.key(Key::Char('s'), SHARES);
+        two.a.run(300.0);
+        two.a.says(".deletes")
+    };
+    for leaves in [true, false] {
+        assert!(sheet(&mut two).contains("Show \"Shop\" to Ben?"), "{}", two.a.text());
+        for _ in 0..20 {
+            two.a.frame();
+            two.b.frame();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(shared(&two), 0, "nothing has left yet");
+        if leaves {
+            escape(&mut two.a);
+            assert_eq!((shared(&two), two.a.all(".deletes").len(), two.a.window.nova.note()), (0, 0, None));
+            two.a.say("echo still-$((20+3))");
+            two.here("one writes on in it", |s| shells::screen(s, terminal).contains("still-23"));
+        }
+    }
+    two.a.key(Key::Enter, Modifiers::default());
+    two.go("it is shared", |two| shared(two) == 1);
+    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
+    two.there("they have it", |s| s.window.nova.desk.thing(terminal).is_some());
+    assert_eq!(sheet(&mut two), "", "once is enough");
+    assert_eq!((shared(&two), two.a.window.nova.note()), (1, Some("Shared with Ben already.")));
+
+    // What a session changed has the same sheet.
+    two.a.window.nova.act(|d| d.go(View::Thing(thing)));
+    let pane = two.a.window.nova.desk.tab().unwrap().at;
+    two.a.window.nova.act(|d| d.open_tool(pane, nova_desk::Opens::Changes));
+    two.a.until("changes beside the talk", |s| s.all(".pane").len() == 2);
+    two.a.window.nova.act(|d| d.go(View::Changes(thing)));
+    two.a.run(300.0);
+    assert_eq!(two.a.window.nova.desk.front(), View::Changes(thing));
+    two.a.key(Key::Char('s'), SHARES);
+    two.a.run(300.0);
+    assert!(two.a.says(".deletes").starts_with("Show \"Changes\" to Ben?"), "{}", two.a.says(".deletes"));
+}
+
+/// The sign says who gets it only under the pointer.
+#[test]
+fn the_sign_for_sharing_opens_the_sheet_that_the_key_opens() {
+    const SIGN: &str = "button[aria-label=\"Share with Ben\"]";
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Ben");
+    let thing = two.thing;
+    escape(&mut two.a);
+    two.a.window.nova.act(|d| d.go(View::Thing(thing)));
+    let terminal = crate::terminal::beside(&mut two.a.window.nova, "echo Hi".into(), None);
+    two.a.until("its sign", |s| s.all(SIGN).len() == 1);
+    let shared = |two: &Two| of(&two.a.window.nova, thing).unwrap().shared.len();
+    for leaves in [true, false] {
+        two.a.press(SIGN);
+        two.a.run(300.0);
+        assert!(two.a.says(".deletes").contains("to Ben?"), "{}", two.a.text());
+        for _ in 0..20 {
+            two.a.frame();
+            two.b.frame();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(shared(&two), 0, "nothing has left yet");
+        if leaves {
+            escape(&mut two.a);
+            assert_eq!((shared(&two), two.a.all(".deletes").len(), two.a.window.nova.note()), (0, 0, None));
+        }
+    }
+    two.a.key(Key::Enter, Modifiers::default());
+    two.go("it is shared", |two| shared(two) == 1);
+    assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
+    two.there("they have it", |s| s.window.nova.desk.thing(terminal).is_some());
+    assert!(two.a.all(SIGN).is_empty(), "it is in there");
 }
 
 /// Not a check of looks: it leaves pictures for somebody to look at.

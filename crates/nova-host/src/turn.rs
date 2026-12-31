@@ -7,7 +7,7 @@ use crate::{
     acts::{self, rests},
     browser::{self, Goes},
     changes::{self, Diary},
-    decisions, errands, foreign, goals, health, inside,
+    counts, decisions, errands, foreign, goals, health, inside,
     inside::Inside,
     jobs, library, made, memory, own,
     pieces::Pieces,
@@ -150,6 +150,8 @@ pub struct Worker {
     over: bool,
     /// Messages waited for their plan as the turn began that runs now, so its end says nothing of them.
     stood: bool,
+    /// What was done for the answer to the question that it is at.
+    work: sources::Work,
 }
 
 struct Steering {
@@ -316,6 +318,11 @@ impl Live {
         let mut all: Vec<_> = named.chain(nameless).collect();
         let last = all.pop()?;
         Some(if all.is_empty() { last } else { format!("{} and {last}", all.join(", ")) })
+    }
+
+    /// Who it is, for the skills that it takes.
+    fn works(&self, thing: ThingId) -> counts::Works<'_> {
+        counts::Works { thing, agent: &self.agent, folder: &self.folder, skills: &self.skills }
     }
 
     fn serving(&mut self, host: &Arc<Host>, serves: bool) -> Result<()> {
@@ -926,6 +933,7 @@ fn claim(w: &mut Write, mut item: Item, run: RunId, into: bool) -> Result<bool> 
     }
     item.run = Some(run);
     item.stands = into.then_some(item.n);
+    crate::batches::took(w, &item)?;
     w.put_item(item)?;
     Ok(true)
 }
@@ -1053,6 +1061,12 @@ fn waits_again(
 
 /// Who spoke last in a thread. Kept there.
 const SPOKE: &str = "spoke";
+
+/// Who works in a thread now, as far as it has said or done something.
+pub fn speaks_now(w: &Write, thing: ThingId) -> Result<Option<Pick>> {
+    let chosen = || Ok(w.thing(thing)?.and_then(|it| if let Kind::Thread { pick } = it.kind { pick } else { None }));
+    w.kept::<Pick>(SPOKE, thing.0)?.map_or_else(chosen, |it| Ok(Some(it)))
+}
 
 /// Who spoke here before, when it is this one's own fault that nothing came of it. With another account it is the same one:
 /// only the person goes back to that.
@@ -1336,6 +1350,7 @@ impl Worker {
                 ahead: false,
                 over: false,
                 stood: false,
+                work: sources::Work::default(),
             },
         )
     }
@@ -1540,6 +1555,9 @@ impl Worker {
             event => event,
         };
         let live = &mut self.aside[at];
+        if let Some(event) = &event {
+            self.host.uses_by(&live.works(thing), event);
+        }
         let over = match event {
             Some(Event::Helper { part, event }) => {
                 let _ = self.host.write(Keep::Soon, |w| live.inside.hear(w, &part, *event));
@@ -1865,7 +1883,7 @@ impl Worker {
         let (mut looks, mut ran) = (Instant::now(), true);
         let enough = |all: &Vec<ThingId>| {
             let most = if host.is_short() { READY_WHERE_SHORT.min(host.limits.ready) } else { host.limits.ready };
-            all.iter().rev().skip(most).any(|it| *it == thing)
+            all.iter().rev().skip(most).any(|it| *it == thing) || host.swarm.is_to_go(thing)
         };
         // Somebody may still write to one that was started early.
         let mut tight =
@@ -2078,7 +2096,8 @@ impl Worker {
                 () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if makes_room => {
                     looks = self.goes_if_free(&mut ran).await;
                 }
-                // Enough others came to rest after it, or it rested long enough where memory is short, and nobody looks at it.
+                // Nobody looks at it, and enough others came to rest after it, one that waits needs its memory, or it rested
+                // long enough where memory is short.
                 () = async {
                     loop {
                         let (all, over) = (enough(&ready.borrow_and_update()), tight <= Instant::now());
@@ -2696,12 +2715,22 @@ impl Worker {
         // A guest or another program calls none, and neither does what somebody else is quoted with.
         let own: Vec<_> = said.text.lines().filter(|it| !it.trim_start().starts_with('>')).collect();
         let own = if matches!(said.by, Who::Person(_) | Who::Caller(_)) { String::new() } else { own.join("\n") };
-        let skills = self.live.as_ref().map(|it| skills::asked_for(&it.skills, &own)).unwrap_or_default();
+        let skills = self.live.as_ref().map_or_else(String::new, |it| {
+            let named = skills::named_in(&it.skills, &own);
+            self.host.uses_skills(&it.works(self.thing), named.iter().copied());
+            skills::asked_for(&named)
+        });
         (skills, said.files.iter().filter(|it| !it.starts_with(NAMED)).map(Into::into).collect())
     }
 
     /// From handing the message over to the end. False: this worker is done.
     async fn turn(&mut self, what: What) -> bool {
+        let goes_on = self.turns(what).await;
+        self.host.ends_uses(self.thing);
+        goes_on
+    }
+
+    async fn turns(&mut self, what: What) -> bool {
         let host = self.host.clone();
         let Some(agent) = self.live.as_ref().map(|l| l.agent.clone()) else { return true };
         let turn = Turn { run: RunId::new(), agent: agent.clone(), at: now() };
@@ -3214,15 +3243,25 @@ impl Worker {
             let numbers = measured(w, self.thing, t.run, &items, &ended)?;
             Ok((sources::rows(&items, t.run), made::told(w, items, t.run)?, numbers))
         };
-        if let Ok((all, mut told, numbers)) = host.write(Keep::Soon, looks_back) {
-            (rows, ended.numbers) = (Some(all), numbers);
+        if let Ok((mut all, mut told, numbers)) = host.write(Keep::Soon, looks_back) {
+            ended.numbers = numbers;
             told.changed |= !ended.wrote.is_empty();
+            rows = Some(all.clone());
+            let (thing, run, at, mut work) = (self.thing, t.run, t.at, std::mem::take(&mut self.work));
+            let engine = host.clone();
             let looks = move || {
-                let (all, sites) = made::all(&told, &folder, t.at);
-                let seen = all.iter().filter_map(|url| library::look(url)).collect();
-                (all, sites, seen)
+                // Without it nothing says where the answer comes from, and the turn ends all the same.
+                _ = all.reads_more(&engine, &mut work, thing, run, at);
+                all.looks(&folder);
+                let (made, sites) = made::all(&told, &folder, t.at);
+                let seen = made.iter().filter_map(|url| library::look(url)).collect();
+                (all, made, sites, seen, work)
             };
-            (ended.made, ended.sites, seen) = spawn_blocking(looks).await.unwrap_or_default();
+            if let Ok((all, made, sites, all_seen, work)) = spawn_blocking(looks).await {
+                (ended.made, ended.sites, seen) = (made, sites, all_seen);
+                rows = Some(all);
+                self.work = work;
+            }
         }
         if let (Why::Done, Some(Spent { output: Some(tokens), .. })) = (&ended.why, ended.spent) {
             let ms = t.writes.0.as_millis() as u64;
@@ -3450,12 +3489,17 @@ impl Worker {
                 let Some((item, run)) = t.message else { return Ok(Some(why)) };
                 host.plan_after(&t.agent);
                 let ended = t.ended(why);
+                let (its, at) = (t.run, t.at);
+                let last = host.write(Keep::Soon, |w| w.newest(thing, 0, sources::BACK))?;
+                let mut rows = sources::rows(&last, its);
+                _ = rows.reads_more(&host, &mut self.work, thing, its, at);
                 t.turns(Runs::Nothing, run);
                 let stops = host.write(Keep::Soon, |w| {
-                    end_turn(w, thing, ended, Some(item), None, None, None)?;
+                    end_turn(w, thing, ended, Some(item), None, None, Some(&rows))?;
                     w.set_turn(thing, Some(&t.turn()))?;
                     stopping(w, run)
                 })?;
+                host.ends_uses(thing);
                 if stops && t.stopped.is_none() {
                     t.stopped = Some(now());
                     t.tell = [(Tell::Stop, None)].into();
@@ -3740,6 +3784,7 @@ impl Worker {
         if let Event::Call { part, call } = &event {
             live.notes(part, call);
         }
+        self.host.uses_by(&live.works(self.thing), &event);
         match event {
             Event::Helper { part, mut event } => {
                 if let Event::Call { call, .. } = &mut *event {
@@ -4310,7 +4355,7 @@ impl Host {
         Ok(nova_agents::told(&**agent, health::rights_with(w, thing, Some(name))?, guarded) == has)
     }
 
-    fn shows(&self, thing: ThingId) -> bool {
+    pub(crate) fn shows(&self, thing: ThingId) -> bool {
         self.core().windows.values().any(|it| it.open.contains(&thing))
     }
 

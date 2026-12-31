@@ -9,7 +9,7 @@ use nova_model::{
 use serde_json::json;
 use tokio::time::{Instant as Now, timeout, timeout_at};
 
-const AWAY: &str = "The other computer is away. Try again when it is back.";
+pub(crate) const AWAY: &str = "The other computer is away. Try again when it is back.";
 const LOST: &str = "The other computer stopped answering. Check what happened before trying again.";
 
 pub(super) struct Set {
@@ -78,23 +78,32 @@ pub(crate) struct Pipe {
 }
 
 impl Pipe {
-    async fn open(peer: Computer) -> Came<Self> {
+    pub(crate) async fn open(peer: Computer) -> Came<Self> {
         let stream = peer.road.dial().await.map_err(|_| failed(AWAY))?;
         let (ear, line, send) = nova_link::open(stream);
         Ok(Self { ear, line, send: Box::pin(send) })
     }
 
     async fn request(&mut self, what: &Across) -> Came<FromService> {
+        self.asks(what, LOST).await
+    }
+
+    /// `lost`: the words when the other end hangs up instead.
+    pub(crate) async fn asks<T: serde::de::DeserializeOwned>(
+        &mut self,
+        what: &impl serde::Serialize,
+        lost: &str,
+    ) -> Came<T> {
         self.line.send(Out::words(what).map_err(|_| failed("This request is too large."))?);
         tokio::select! {
-            _ = &mut self.send => Err(failed(LOST)),
-            reply = self.ear.next::<Came<FromService>>() => reply.map_err(|_| failed(LOST))?,
+            _ = &mut self.send => Err(failed(lost)),
+            reply = self.ear.next::<Came<T>>() => reply.map_err(|_| failed(lost))?,
         }
     }
 }
 
 impl Host {
-    async fn computers(&self) -> Came<Vec<Computer>> {
+    pub(crate) async fn computers(&self) -> Came<Vec<Computer>> {
         let Some(outside) = &self.outside else { return Ok(vec![]) };
         outside.paired().await.map_err(|_| failed(AWAY))
     }
@@ -344,6 +353,7 @@ impl Host {
             remember(w, id)
         })
         .map_err(crate::failed)?;
+        self.uses_server(None, it.id, "");
         let call = async {
             match client.call(name, &arguments).await {
                 Ok(result) => Ok(FromService::Answer(nova_model::tools::ToolResult(result))),

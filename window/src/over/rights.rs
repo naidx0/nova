@@ -18,6 +18,9 @@ const LOOK: f64 = 1.0;
 /// Who is back from there so long without a yes that holds may have met an answer that was given to an older Nova.
 const STALE: f64 = 5.0;
 
+/// Of all of them together.
+pub const SIGN: Icon = ALL[0].2;
+
 /// The last one stands there only when a page met it.
 const ALL: [(Right, &str, Icon, &str, &str); 4] = [
     (Right::See, "see", Icon::Monitor, "See the screen", "To answer about what's there"),
@@ -106,6 +109,12 @@ pub fn shut_for_pages(nova: &Nova, what: May) -> bool {
         May::See => shut(nova, Right::Camera),
         _ => false,
     }
+}
+
+/// What comes next of the three that Nova wants of a Mac. None: this computer asks for none of them.
+#[allow(clippy::option_option)]
+pub fn lacks(nova: &Nova) -> Option<Option<Right>> {
+    cfg!(target_os = "macos").then(|| [Right::See, Right::Press, Right::Listen].into_iter().find(|it| !has(nova, *it)))
 }
 
 /// From a page that was refused: to the line of what it wanted.

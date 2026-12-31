@@ -452,6 +452,8 @@ pub enum AskServer {
     Add { text: String, mail: bool },
     /// A press on this computer. The window opens the answer once in the person's browser.
     SignIn { server: ServerId },
+    /// How often agents used each, and when last. Answered with `Got::ServerUses`.
+    Uses,
 }
 
 impl fmt::Debug for AskServer {
@@ -460,6 +462,7 @@ impl fmt::Debug for AskServer {
             Self::Install { .. } => f.write_str("Install"),
             Self::RemovePlugin { .. } => f.write_str("RemovePlugin"),
             Self::Plugins => f.write_str("Plugins"),
+            Self::Uses => f.write_str("Uses"),
             Self::Preview { .. } => f.write_str("Preview"),
             Self::List { .. } => f.write_str("List"),
             Self::Add { mail, .. } => f.debug_struct("Add").field("mail", mail).finish_non_exhaustive(),

@@ -40,6 +40,8 @@ struct Step {
     under: [f64; 2],
     /// What is new under a line whose place was open, and from when on: of quick steps only the last one is read there.
     next: Option<Next>,
+    /// What is said of its lines that are not here.
+    lacks: Option<String>,
 }
 
 /// The open place goes on from one step to the next, or closes: since when.
@@ -101,7 +103,7 @@ fn under(it: &Now, was: Option<[f64; 2]>, now: f64, wall: nova_model::Ms) -> [f6
 }
 
 /// A step stands where it was done, and stays there.
-pub fn live(doc: &mut Document, node: NodeId, of: At, it: &Now) {
+pub fn live(doc: &mut Document, node: NodeId, of: At, it: &Now, lacks: Option<String>) {
     let now = doc.now;
     let was = doc.take_state::<Step>(node).filter(|was| was.of == of);
     let wall = wall(doc);
@@ -130,7 +132,7 @@ pub fn live(doc: &mut Document, node: NodeId, of: At, it: &Now) {
     }
     let turns = under.into_iter().filter(|at| at.is_finite() && *at > now).reduce(f64::min);
     let since = it.since;
-    doc.set_state(node, Step { of, it, under, next });
+    doc.set_state(node, Step { of, it, under, next, lacks });
     if let Some(at) = turns {
         doc.after_for(node, at - now, move |doc| draws(doc, node));
     }
@@ -199,7 +201,8 @@ fn icon(it: &Now) -> Icon {
 /// With what came of it at its end. A press opens it, also while it runs.
 fn draws(doc: &mut Document, node: NodeId) {
     let now = doc.now;
-    let Some((of, it, under)) = doc.state::<Step>(node).map(|it| (it.of, it.it.clone(), it.under)) else { return };
+    let step = doc.state::<Step>(node).map(|it| (it.of, it.it.clone(), it.under, it.lacks.clone()));
+    let Some((of, it, under, lacks)) = step else { return };
     let it = &it;
     let shows = shows(under, now);
     if doc.query_all_in(node, ".told-place > .rolls.opens").is_ok_and(|it| it.is_empty() == shows) {
@@ -212,7 +215,7 @@ fn draws(doc: &mut Document, node: NodeId) {
         <div class="told-now" class:told-open={it.open.is_some()} class:told-runs={it.runs}>
             {|doc: &mut Document, at| line(doc, at, (of, it))}
             <div class="told-place">{|doc: &mut Document, at| crate::unroll::rolls(doc, at, shows, |doc, at| room(doc, at, |doc, at| says(doc, at, it)))}</div>
-            <div>{|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open.is_some(), |doc, at| room(doc, at, |doc, at| whole(doc, at, it)))}</div>
+            <div>{|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open.is_some(), |doc, at| room(doc, at, |doc, at| whole(doc, at, it, lacks.as_deref())))}</div>
         </div>
     );
 }
@@ -275,13 +278,14 @@ fn says(doc: &mut Document, at: NodeId, it: &Now) -> NodeId {
 }
 
 /// All of it: what it ran or which file, and what came out until now.
-fn whole(doc: &mut Document, at: NodeId, it: &Now) -> NodeId {
+fn whole(doc: &mut Document, at: NodeId, it: &Now, lacks: Option<&str>) -> NodeId {
     let Some(open) = &it.open else { return ui!(retain doc, at => <div class="told-came"></div>) };
     let change = it.changes.is_some();
     let none = open.out.is_empty();
     ui!(retain doc, at =>
         <div class="told-came">
             if !open.whole.is_empty() { <pre class="told-ran scrolls">{&open.whole}</pre> }
+            if let Some(lacks) = lacks { <p>{lacks}</p> }
             if change && !none {
                 <div class="told-code scrolls open">for (n, (is, line)) in open.out.lines().map(part).enumerate(), key = n { <pre class={is}>{if line.is_empty() { " " } else { line }}</pre> }</div>
             } else if !none {
@@ -498,6 +502,7 @@ pub fn change(
         all = all.into_iter().skip(from).filter(|it| it.0 != "told-where").take(LINES).collect();
         all.truncate(all.iter().rposition(|it| new(it)).map_or(0, |it| it + 1));
     }
+    let lacks = lacks(nova, thing, id);
     // It begins at the left edge, however deep it stands in its file.
     let depth = |it: &str| it.len() - it.trim_start_matches(' ').len();
     let said = all.iter().filter(|it| it.0 != "told-where" && !it.1.trim().is_empty());
@@ -510,6 +515,7 @@ pub fn change(
                 <span class="fades">{nova.desk.file_called(path)}</span><span class="told-figure digits">{|doc: &mut Document, at| lines(doc, at, changes.added, changes.removed)}</span>
             </button>
             if open { {|doc: &mut Document, at| there::file(doc, at, thing, path.to_owned())} }
+            if let Some(lacks) = lacks { <p>{lacks}</p> }
             if whole > 0 { <div class="told-code scrolls" class:open={open}>for (n, (is, line)) in all.enumerate(), key = n { <pre class={is}>{if line.is_empty() { " " } else { line }}</pre> }</div> }
         </div>
     )
@@ -570,7 +576,7 @@ pub fn step(
             }
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="told-came" class:thought={it.thought}>
-                    if let Some(lacks) = lacks(nova, thing, id, it) { <p>{lacks}</p> }
+                    if let Some(lacks) = lacks(nova, thing, id).filter(|_| it.open) { <p>{lacks}</p> }
                     if it.thought { {|doc: &mut Document, at| thinks::says(doc, at, nova, thing, out, None)} } else if none { <p>"Nothing came out of it"</p> } else { <pre class="scrolls">{out}</pre> }
                 </div>
             ))}

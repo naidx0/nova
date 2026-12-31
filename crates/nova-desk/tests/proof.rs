@@ -117,7 +117,7 @@ fn what_a_command_wrote_after_the_tests_is_a_change_after_them() {
         if let Some(more) = more {
             t.ran(more, "1 line", "");
         }
-        t.ended.wrote = vec![Wrote { path: "src/till.ts".into(), added: 3, removed: 1 }];
+        t.ended.wrote = vec![Wrote { path: "src/till.ts".into(), added: 3, removed: 1, new: false }];
         t.ended.changed_at = after.map(|it| end + it);
         t.ends().tests()
     };
@@ -372,7 +372,7 @@ fn opened_the_lines_say_each_file_with_its_first_change() {
     t.wrote("src/till.ts", 1, 2, till).wrote("src/till.ts", 9, 0, "@@ Line 1\n+the second one");
     // Codex says only how many a patch changed, and names them in it.
     t.wrote("2 files", 3, 1, "@@ src/a.ts\n@@ Line 4\n-old\n+new\n@@ notes.md\n+x\n+y");
-    t.ended.wrote = vec![Wrote { path: "made/list.ts".into(), added: 5, removed: 0 }];
+    t.ended.wrote = vec![Wrote { path: "made/list.ts".into(), added: 5, removed: 0, new: false }];
     t.ends();
     let it = t.proof().unwrap();
     assert_eq!((it.added, it.removed, it.files), (20, 3, 5));

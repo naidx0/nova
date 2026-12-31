@@ -32,8 +32,8 @@
 /* Flat glass needs a little less white in Ultra black, and more in Dusk, or it is not told from the page. */
 /* Over white the rows of clear glass in Dusk have to be told from each other and leave white words readable. With 7 and 12 of 100
    only one grey did that, and which one it is goes by how a system rounds. With these there is room for one more or less. */
-:root.dusk { --solid: rgb(55 55 55); --frosts: rgb(70 70 70); --clears: 6%; --clear-held: rgb(255 255 255 / 12.5%); --writes: rgb(67 67 67); }
-:root.black { --solid: rgb(22 22 22); --frosts: rgb(38 38 38); --clears: 2%; --writes: rgb(42 42 42); }
+:root.dusk { --solid: rgb(55 55 55); --question: rgb(70 70 70); --clears: 6%; --clear-held: rgb(255 255 255 / 12.5%); --writes: rgb(67 67 67); }
+:root.black { --solid: rgb(22 22 22); --question: rgb(38 38 38); --clears: 2%; --writes: rgb(42 42 42); }
 /* Another one was chosen: the grounds go over into it, in the time in which one of several shows goes the way of its plate. */
 :root.changes-look, :root.changes-look * { transition: background-color var(--slides) var(--lands); }
 

@@ -276,6 +276,9 @@ pub struct Call {
     /// What it saw outside of Nova: a picture file on the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// The skill that its agent called with this, by the name that its program uses. Only the engine gets it.
+    #[serde(skip)]
+    pub skill: String,
     /// The same as its program gave it, in base64. Only the engine gets it: it keeps the file.
     #[serde(skip)]
     pub saw: String,
@@ -629,6 +632,9 @@ pub struct Wrote {
     pub path: String,
     pub added: u32,
     pub removed: u32,
+    /// It was not there before that turn. One from an older version does not say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
