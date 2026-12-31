@@ -571,6 +571,9 @@ fn a_computer_that_is_away_holds_up_no_page_of_another_one() {
     let page = barn.opens(&mut s, talk, "index.html");
     assert_eq!(barn.gets(&mut s, page, "index.html"), whole(b"<h1>Hay</h1>"));
     barn.wants(&mut s, page, "one.png", None);
+    // The first piece says how many there are.
+    let (id, name, at) = beside::asked(&s.window.nova, "third").remove(0);
+    s.window.nova.hear("third", vec![Down::Got { id, got: barn.gives(&name, at) }]);
     assert_eq!(beside::asked(&s.window.nova, "third").len(), 8, "its own line is quick");
     barn.serves(&mut s);
     assert!(beside::gave(&mut s.window.nova).pop().unwrap().1 == all(1_300_000));
