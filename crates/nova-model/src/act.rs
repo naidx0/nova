@@ -22,14 +22,15 @@ pub struct Do {
     pub act: Act,
 }
 
-/// So long after the press a Stop still counts. It names no turn: later it would end one that the person never meant.
+/// So long after the press what ends or begins something still counts. A Stop names no turn: later it would end one that the
+/// person never meant.
 pub const STOP_WAITS: Ms = 30_000;
 
 impl Do {
-    /// Whether it is a Stop that must not go out any more. Its id says when it was pressed, by the clock of this computer.
+    /// Whether it must not go out any more. Its id says when it was pressed, by the clock of this computer.
     pub fn is_too_late(&self) -> bool {
         let at = |id: ActId| id.0.get_timestamp().map(|it| it.to_unix());
-        self.act.stops()
+        (self.act.stops() || self.act.starts())
             && at(self.id).zip(at(ActId::new())).is_some_and(|((then, a), (now, b))| {
                 (now as Ms - then as Ms) * 1_000 + (Ms::from(b) - Ms::from(a)) / 1_000_000 >= STOP_WAITS
             })
@@ -49,6 +50,11 @@ impl Act {
                 | Self::Plan(DoPlan::Stop { .. })
                 | Self::Batch { does: crate::DoBatch::Stop, .. }
         )
+    }
+
+    /// Somebody or something goes on there when it arrives.
+    pub fn starts(&self) -> bool {
+        matches!(self, Self::StartNow { .. } | Self::GoOn { .. } | Self::Switch { .. } | Self::Job { on: true, .. })
     }
 }
 

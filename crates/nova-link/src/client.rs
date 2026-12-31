@@ -137,6 +137,11 @@ fn start<T: Send + 'static>(
     (up, down)
 }
 
+/// Something is to come in front there.
+fn is_show(get: &Get) -> bool {
+    matches!(get, Get::Show { .. })
+}
+
 async fn at(when: Option<Instant>) {
     if let Some(when) = when { sleep_until(when).await } else { pending().await }
 }
@@ -266,6 +271,10 @@ impl<R: Road, T: Send> Client<R, T> {
                         *left = left.saturating_sub(1);
                     }
                     let (to, mut up, seen) = (self.address)(up);
+                    let before = seen.is_some_and(|n| n != self.welcomes);
+                    if before && matches!(&up, Up::Get { get, .. } if is_show(get)) {
+                        continue;
+                    }
                     if to.is_none_or(|id| *self.kept.host.get_or_insert(id) == id) {
                         if let Up::Lent(all) = &mut up {
                             // Reports queued before the sender left can still follow a replay.
@@ -273,7 +282,7 @@ impl<R: Road, T: Send> Client<R, T> {
                                 all.retain(|loan| !loan.tab);
                             }
                             // First contact accepts work composed before the first greeting.
-                            let behind = self.welcomes > 1 && seen.is_some_and(|n| n != self.welcomes);
+                            let behind = self.welcomes > 1 && before;
                             self.kept.filter_turns(all, stale || behind);
                         }
                         return Some(up);
@@ -347,11 +356,9 @@ impl<R: Road, T: Send> Client<R, T> {
             match &down {
                 Down::Welcome { .. } => {
                     self.welcomes += 1;
-                    // Whoever pressed there was told that this computer is away, and went on. Nothing comes in front there now.
-                    if self.away.take().is_some_and(|words| words != COMING) {
-                        self.kept.gets.retain(|it| !matches!(it.1, Get::Show { .. }));
-                    }
-                    self.broke = None;
+                    // How long a press for this counts only the window knows, and it asks once more by itself.
+                    self.kept.gets.retain(|it| !is_show(&it.1));
+                    (self.away, self.broke) = (None, None);
                 }
                 Down::Bye { words } => (self.away, self.broke) = (Some(words.clone()), None),
                 _ => {}

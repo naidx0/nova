@@ -68,5 +68,10 @@ pub async fn until_known<T, F: Future<Output = Option<T>>>(
             () = away => Err(Missed::Away),
         }
     };
-    timeout(most, known).await.unwrap_or(Err(Missed::Unknown))
+    match timeout(most, known).await {
+        Ok(it) => it,
+        // Both times can be over at once, and then it was asked for long enough.
+        Err(_) if is_gone(road).await => Err(Missed::Away),
+        Err(_) => Err(Missed::Unknown),
+    }
 }

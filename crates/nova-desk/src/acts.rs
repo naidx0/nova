@@ -1135,11 +1135,11 @@ impl Desk {
             || self.slips.values().any(|it| it.acts.iter().any(with_others))
     }
 
-    /// Every Stop without an answer, and until when it counts: the line is not there, what goes before it has no answer, or it
-    /// left just as the line broke. The link lets it go at the same time.
+    /// Every Stop and every start without an answer, and until when it counts: the line is not there, what goes before it has
+    /// no answer, or it left just as the line broke. The link lets it go at the same time.
     fn stops_waiting(&self) -> impl Iterator<Item = (Uuid, ActId, Ms)> {
         self.slips.iter().flat_map(|(about, slip)| {
-            let mine = slip.acts.iter().filter(|it| !it.done && it.act.stops());
+            let mine = slip.acts.iter().filter(|it| !it.done && (it.act.stops() || it.act.starts()));
             mine.map(move |it| (*about, it.id, it.at + STOP_WAITS))
         })
     }
@@ -1173,11 +1173,16 @@ impl Desk {
             self.show(Show::Box(ThingId(about)));
             let knows = self.away(h) || self.hosts[h].road.as_deref() == Some(HERE);
             let who = if knows { self.who_is_away(h) } else { words::COMPUTER_SILENT };
-            if !says.contains(&who) {
-                says.push(who);
+            let says_so = if late.act.starts() { words::no_start(who) } else { words::no_stop(who) };
+            // The one that waits stands there as before, with what one can do for it.
+            if late.act.starts() {
+                self.shows_who_waits();
+            }
+            if !says.contains(&says_so) {
+                says.push(says_so);
             }
         }
-        says.into_iter().for_each(|who| self.say_note(&words::no_stop(who)));
+        says.iter().for_each(|it| self.say_note(it));
     }
 
     /// Nothing was stopped, so what the same press took back is not taken back either.
@@ -2326,7 +2331,7 @@ impl Desk {
         };
         q.yours = slip.waits().find_map(mine);
         let host = &self.hosts[slip.h];
-        q.note = q.yours.as_ref().filter(|_| host.reach != Reach::Here).map(|_| crate::words::waits_for(host.called()));
+        q.note = q.yours.as_ref().filter(|_| host.reach == Reach::Away).map(|_| crate::words::waits_for(host.called()));
     }
 
     /// Whether the person asked for something about this item that has no answer yet.
