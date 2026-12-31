@@ -994,3 +994,56 @@ fn an_empty_library_invites_on_its_ribbon() {
     let is = s.window.nova.desk.front();
     assert!(matches!(is, nova_desk::View::New(_)), "{is:?}");
 }
+
+/// How bright it is over its ground, all dots together.
+fn light(image: &Image) -> f64 {
+    let ground = f64::from(super::GROUND & 255);
+    image.pixels.iter().map(|it| it.rgb().0.iter().map(|c| (f64::from(*c) - ground).max(0.0)).sum::<f64>()).sum()
+}
+
+/// In the first set up one sees by it how far one is. In every hand strand after strand comes, and at the end it is the ribbon
+/// that it is everywhere, to the dot.
+#[test]
+fn a_ribbon_grows_strand_by_strand_until_it_is_whole() {
+    for of in ["start", "files", "services", "memory"] {
+        let mut it = Alone::new();
+        let place = it.lays(of, "", [1160, 320]);
+        let whole = it.drawn([1160, 320], 1.0);
+        let all = light(&whole);
+        let mut had = 0.0;
+        for step in 0..=5 {
+            it.stands(place, 0, of, &format!("\"\", {}", f64::from(step) / 5.0), [1160, 320]);
+            let image = it.drawn([1160, 320], 1.0);
+            keeps(&format!("grows-{of}-{step}"), &image);
+            let is = light(&image) / all;
+            println!("{of}, {step} of 5: {:.0}% of its light", is * 100.0);
+            match step {
+                0 => assert!((0.03..0.35).contains(&is), "{of} begins with {is}"),
+                5 => assert!(image.pixels == whole.pixels, "{of} is not whole at the end"),
+                _ => assert!(is > had + 0.04, "{of}: nothing came with step {step}, {had} and then {is}"),
+            }
+            had = is;
+        }
+    }
+}
+
+/// A step draws it once, and then it rests as it does everywhere. Only one of its pictures is kept.
+#[test]
+fn a_ribbon_that_grows_is_drawn_once_for_each_step() {
+    let mut it = Alone::new();
+    let ribbon = it.lays("start", "\"\", 0", [1160, 320]);
+    it.ui.set_viewport(1160.0, 400.0, 2.0);
+    let mut now = 0.0;
+    for step in 0..=5 {
+        it.stands(ribbon, 5, "start", &format!("\"\", {}", f64::from(step) / 5.0), [1160, 320]);
+        let mut drawn = 0;
+        for _ in 0..8 {
+            now += 16.0;
+            drawn += it.goes_on(now).1.canvases;
+        }
+        assert_eq!(drawn, 1, "step {step}");
+        let (more, _) = it.goes_on(now + 1_000.0);
+        assert!(!more && it.ui.next_timer_due().is_none(), "it runs on after step {step}");
+        assert_eq!(it.keeps().0, 1, "step {step}");
+    }
+}
