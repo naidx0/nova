@@ -96,6 +96,10 @@ struct Went {
     ever: HashSet<String>,
 }
 
+/// A test can stand between working out who waits and saying it.
+#[cfg(feature = "pretend")]
+pub static BEFORE_SAID: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
 pub struct Inbox {
     brain: Mutex<Result<Brain, String>>,
     pub calls: Calls,
@@ -115,6 +119,8 @@ pub struct Inbox {
     letters: Mutex<Option<Vec<(String, DecisionId)>>>,
     /// What waits for the person, as every window of theirs was told last.
     waits: Mutex<Vec<Talk>>,
+    /// Held from working that out until it is said, so that no older list comes after a newer one. Taken before `brain`.
+    saying: Mutex<()>,
     /// How far the Inbox had turned when they were told, and the open cards of letters then.
     told: Mutex<Option<(u64, HashMap<i64, DecisionId>)>>,
     /// The cards that went with their talks when these were done, by the number with which it is taken back.
@@ -238,6 +244,7 @@ impl Inbox {
             cards: Mutex::default(),
             letters: Mutex::default(),
             waits: Mutex::default(),
+            saying: Mutex::default(),
             told: Mutex::default(),
             closed: Mutex::default(),
             gone: Mutex::default(),
@@ -581,6 +588,7 @@ impl Host {
     /// Without `always` nothing is said while everything in the Inbox is as it was when that was said last: a computer where
     /// nothing comes in is quiet.
     fn says_waits(self: &Arc<Self>, always: bool) {
+        let _saying = crate::lock(&self.inbox.saying);
         let Ok(letters) = self.letters_of() else { return };
         if let Ok((all, turned)) = self.inbox.with(|b| Ok((self.inbox.waiting(b, &letters)?, b.turned()))) {
             let now = Some((turned, letters));
@@ -590,6 +598,10 @@ impl Host {
     }
 
     fn say_waits(&self, all: Vec<Talk>, always: bool) {
+        #[cfg(feature = "pretend")]
+        if let Some(holds) = BEFORE_SAID.get() {
+            holds();
+        }
         let mut said = self.inbox.waits();
         if always || *said != all {
             *said = all;
@@ -1363,6 +1375,7 @@ impl Host {
                     _ = host.from_agents().and_then(|()| host.from_services());
                 }
                 host.mailboxes();
+                let saying = crate::lock(&host.inbox.saying);
                 let letters = host.letters_of()?;
                 let (it, waits) = host.inbox.with(|b| {
                     b.wake(now())?;
@@ -1374,6 +1387,8 @@ impl Host {
                     it.letters.sort_unstable();
                     Ok((it, waits))
                 })?;
+                host.say_waits(waits, false);
+                drop(saying);
                 let mut it = it;
                 (it.wrote, it.writes) = (host.wrote()?, true);
                 it.reader = host.reader();
@@ -1384,7 +1399,6 @@ impl Host {
                         cut_off(&one).clone_into(&mut feed.wrong);
                     }
                 }
-                host.say_waits(waits, false);
                 Ok(GotBrain::Stream(it))
             }
             AskBrain::Talk(id) | AskBrain::Whole(id) => {
