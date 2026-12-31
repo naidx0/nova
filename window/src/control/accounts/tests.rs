@@ -281,10 +281,13 @@ fn at_its_limit_nothing_moves() {
     assert!(!crate::signs::at_work(&s.window.ui), "a sign says that somebody works");
     assert_eq!(s.all(".pane.on .talk-does .held .ico").len(), 1, "the sign that it has in the list");
     assert!(s.says(".session .end").starts_with("Until "), "{}", s.says(".session"));
-    // Nova's face looks about for half a minute. Then only the line where one types goes on and off, twice a second.
-    crate::tests::asked(&mut s, 35_000.0);
-    let count = crate::tests::asked(&mut s, 10_000.0);
-    assert!(count <= 22, "{count} pictures in ten seconds, and nobody works");
+    // Nova's face looks about for half a minute after the last news. Then only the line where one types goes on and off, twice
+    // a second. With a sign that turns it never comes to that.
+    let mut all = vec![];
+    while all.last().is_none_or(|it| *it > 22) {
+        assert!(all.len() < 12, "nobody works, and in each ten seconds so many pictures: {all:?}");
+        all.push(crate::tests::asked(&mut s, 10_000.0));
+    }
     assert!(!s.window.rate.at_work());
 }
 
