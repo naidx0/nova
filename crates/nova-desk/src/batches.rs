@@ -342,16 +342,13 @@ impl Desk {
         lacks.into_iter().for_each(|id| self.act(id.0, Act::Board { id, board }));
     }
 
+    /// Whom the presses for this batch put away, also the presses that its computer did not hear of yet.
     fn put_by_presses(&self, row: &nova_model::Batch) -> Put {
         let mut put = Put { took: row.away.iter().copied().collect(), ..Put::default() };
         for sending in self.slips.get(&row.id.0).into_iter().flat_map(Slip::waits) {
             match &sending.act {
-                Act::Batch { does: DoBatch::PutAway, things, .. } => {
-                    put.back.retain(|it| !things.contains(it));
-                    put.waits.extend(things);
-                }
+                Act::Batch { does: DoBatch::PutAway, things, .. } => put.waits.extend(things),
                 Act::Batch { does: DoBatch::BringBack, things, .. } => {
-                    put.back.extend(things);
                     put.took.retain(|it| !things.contains(it));
                     put.waits.retain(|it| !things.contains(it));
                 }
@@ -362,18 +359,17 @@ impl Desk {
     }
 }
 
-/// What the presses for a whole batch did with those in it, also the presses that its computer did not hear of yet.
+/// Only a press puts a batch away. That a helper is settled does not: Nova does that by itself, too.
 #[derive(Default)]
 struct Put {
     took: HashSet<ThingId>,
     waits: HashSet<ThingId>,
-    back: HashSet<ThingId>,
 }
 
 impl Put {
-    /// The row of one within an agent's program is settled anyway, so only the press says it.
     fn away(&self, it: &Thing) -> bool {
-        let took = if it.inside { self.took.contains(&it.id) } else { it.settled && !self.back.contains(&it.id) };
+        // One of them that works again, or that the person brought back by itself, is in sight.
+        let took = self.took.contains(&it.id) && (it.inside || it.settled);
         !it.busy() && (took || self.waits.contains(&it.id))
     }
 }

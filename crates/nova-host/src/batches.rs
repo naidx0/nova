@@ -224,10 +224,18 @@ pub fn press(
             }
         }
         DoBatch::PutAway => {
-            for (_, row) in its.into_iter().filter(|(_, row)| row.inside || !row.settled) {
-                if row.inside || act(w, Act::Settle { id: row.id, settled: true, at })? {
-                    it.away.retain(|id| *id != row.id);
-                    it.away.push(row.id);
+            for (_, row) in its {
+                let was = row.settled && !row.inside;
+                let known = it.away.contains(&row.id);
+                if row.inside || was || act(w, Act::Settle { id: row.id, settled: true, at })? {
+                    if !known {
+                        it.away.push(row.id);
+                    }
+                    if !was {
+                        it.settled.retain(|id| *id != row.id);
+                    } else if !known {
+                        it.settled.push(row.id);
+                    }
                 }
             }
             w.put_batch(it)?;
@@ -235,8 +243,9 @@ pub fn press(
         DoBatch::BringBack => {
             let back = |id: &mut ThingId| things.is_empty() || things.contains(id);
             for id in it.away.extract_if(.., back).collect::<Vec<_>>() {
+                let was = it.settled.iter().position(|one| *one == id).map(|at| it.settled.remove(at)).is_some();
                 // One that was spoken to is back already.
-                if w.thing(id)?.is_some_and(|row| row.settled && !row.inside) {
+                if !was && w.thing(id)?.is_some_and(|row| row.settled && !row.inside) {
                     act(w, Act::Settle { id, settled: false, at })?;
                 }
             }

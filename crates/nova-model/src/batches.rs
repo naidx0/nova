@@ -18,7 +18,7 @@ pub struct Batch {
     /// When the first of them was started.
     pub made: Ms,
     /// Those that the person put away with one press, also within an agent's program, whose rows are settled anyway. One of
-    /// them that works again is not away.
+    /// them that works again is not away. That a helper is settled says nothing of it: Nova settles by itself, too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub away: Vec<ThingId>,
     /// Those of them that were settled already. They stay so when the batch comes back.
