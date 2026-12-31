@@ -52,7 +52,16 @@ fn failed(words: impl Into<String>) -> No {
     no(NoCode::Failed, words)
 }
 
-/// With a key in any word of it only its name is said, and that it stays. On both sides, since neither knows the other's.
+/// Which part it is, and nothing of what stands in it.
+fn masks(does: &str) -> String {
+    match does.split_once(": ") {
+        Some((part, _)) if !secret(part) => format!("{part}: ***"),
+        _ => "***".into(),
+    }
+}
+
+/// With a key in any word of it only what it is made of is said, and that it stays. On both sides, since neither knows the
+/// other's.
 fn clean(mut it: Carried) -> Carried {
     let starts = serde_json::to_string(&it.starts).unwrap_or_default();
     let all = [&it.about, &it.from, &starts].into_iter().chain(&it.does).chain(&it.wants).chain(&it.value);
@@ -64,7 +73,8 @@ fn clean(mut it: Carried) -> Carried {
     }
     if it.stays.is_some() {
         (it.about, it.from, it.value) = (String::new(), String::new(), None);
-        (it.does, it.wants, it.starts) = (vec![], vec![], vec![]);
+        (it.wants, it.starts) = (vec![], vec![]);
+        it.does.iter_mut().filter(|it| secret(it)).for_each(|it| *it = masks(it));
     }
     let short = |text: &mut String, most: usize| {
         text.retain(|c| !c.is_control());
@@ -171,17 +181,31 @@ impl Host {
 
     /// The person said yes to these, one after the other. What one of them cannot do keeps no other one back.
     async fn brings_over(self: &Arc<Self>, road: &str, ticked: Vec<Ticked>) -> Came<Vec<Arrived>> {
-        let mut pipe = Pipe::open(self.peer(road).await?).await?;
-        let (computer, all) = lists(&mut pipe).await?;
+        let peer = self.peer(road).await?;
+        let looks = async {
+            let mut pipe = Pipe::open(peer).await?;
+            let (computer, all) = lists(&mut pipe).await?;
+            Came::Ok((pipe, computer, all))
+        };
+        let waits = |it: Ticked| Arrived { kind: it.kind, key: it.key, id: None, why: Some(AWAY.into()), waits: true };
+        let mut ticked = ticked.into_iter().take(MOST);
+        let (mut pipe, computer, all) = match looks.await {
+            Err(no) if no.words == AWAY => return Ok(ticked.map(waits).collect()),
+            it => it?,
+        };
         let mut came = vec![];
-        for one in ticked.into_iter().take(MOST) {
+        while let Some(one) = ticked.next() {
             let it = all.iter().find(|it| (it.kind, &it.key) == (one.kind, &one.key));
             let went = match it.filter(|it| it.stamp == one.stamp) {
                 Some(it) => self.lands(&mut pipe, it.clone(), &one).await,
                 None => Err(failed(format!("It changed on {computer} since you looked"))),
             };
+            if went.as_ref().is_err_and(|no| no.words == AWAY) {
+                came.extend(std::iter::once(one).chain(ticked).map(waits));
+                break;
+            }
             let (id, why) = went.map_or_else(|no| (None, Some(no.words)), |id| (id, None));
-            came.push(Arrived { kind: one.kind, key: one.key, id, why });
+            came.push(Arrived { kind: one.kind, key: one.key, id, why, waits: false });
         }
         Ok(came)
     }

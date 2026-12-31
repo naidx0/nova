@@ -103,6 +103,9 @@ pub struct Arrived {
     /// Why it is not here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// The other computer went away before it came. Nothing else is wrong with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
 }
 
 /// A window of this computer to its own engine, and nobody else.

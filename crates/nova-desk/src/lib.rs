@@ -3887,6 +3887,7 @@ impl Desk {
         let taste = self.keep_taste();
         self.carry.news |= taste;
         self.tells_carried();
+        self.carry_goes_on();
         if !std::mem::replace(&mut self.wrote_places, true) || self.shown_places != self.places {
             let places = serde_json::to_vec(&*self.places.kept()).unwrap_or_default();
             if places != self.kept_places {
