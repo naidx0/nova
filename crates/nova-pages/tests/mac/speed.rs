@@ -298,10 +298,11 @@ fn how_a_long_page_scrolls() {
     let (main, mut all) = (main_thread(), String::new());
     // SAFETY: a class of the engine's.
     let version = unsafe { NSBundle::bundleForClass(WKWebView::class()) }.infoDictionary();
-    let version = version.and_then(|it| it.objectForKey(&NSString::from_str("CFBundleVersion")));
-    all.push_str(&format!("WebKit {version:?}\n"));
+    let version =
+        version.and_then(|it| it.objectForKey(&NSString::from_str("CFBundleVersion"))?.downcast::<NSString>().ok());
+    all.push_str(&format!("WebKit {}\n", version.map(|it| it.to_string()).unwrap_or_default()));
     for path in ["/chat?still&alone", "/chat?alone", "/chat?alone&itself"] {
-        for (hand, by, every, many) in [("wheel", 100, 100, 50), ("touchpad", 12, 8, 500)] {
+        for (hand, by, every, many) in [("wheel", 100, 100, 50), ("two fingers", 12, 8, 500)] {
             for whose in ["Nova", "bare", "held"] {
                 let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
                 let page = if whose == "Nova" {
@@ -336,7 +337,14 @@ fn how_a_long_page_scrolls() {
                 let begins = Instant::now();
                 for n in 0..many {
                     w.wait((begins + Duration::from_millis(n * every)).saturating_duration_since(Instant::now()));
-                    w.wheel(&room, (500.0, 400.0), by);
+                    // Ten strokes, as one goes up through a talk.
+                    let phase = match n % 50 {
+                        _ if hand == "wheel" => 0,
+                        0 => 1,
+                        49 => 4,
+                        _ => 2,
+                    };
+                    w.wheel_in(&room, (500.0, 400.0), by, phase);
                 }
                 w.wait(Duration::from_millis(500));
                 let knows = w.js(&room, "CSS.supports('overflow-anchor', 'auto')");

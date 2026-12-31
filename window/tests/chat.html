@@ -82,11 +82,14 @@ if (!STILL) setInterval(() => {
 
 // What came, and what one saw. A picture is looked at after it was made: only then stands what is really drawn.
 let frames = [], wheels = [], tasks = []
+// `?tells`: once the wheel rests, its title says it all, and the next turn begins anew.
+let rests = 0
+if (location.search.includes('tells')) box.addEventListener('wheel', () => {
+  if (rests) clearTimeout(rests); else begins()
+  rests = setTimeout(() => { rests = 0; document.title = 'scrolled ' + ends() }, 700)
+}, { passive: true })
 box.addEventListener('wheel', e => wheels.push([performance.now(), e.timeStamp, e.deltaY]), { passive: true })
 try { new PerformanceObserver(all => { for (const it of all.getEntries()) tasks.push([it.startTime, it.duration]) }).observe({ type: 'longtask' }) } catch { }
-// `?tells`: once the wheel rests, its title says it all.
-let rests = 0
-if (location.search.includes('tells')) box.addEventListener('wheel', () => { clearTimeout(rests); rests = setTimeout(() => document.title = 'scrolled ' + ends(), 700) }, { passive: true })
 const after = new MessageChannel
 let when = 0
 after.port1.onmessage = () => {
