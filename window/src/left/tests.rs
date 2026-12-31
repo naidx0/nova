@@ -2561,6 +2561,55 @@ fn a_group_opens_and_folds_and_what_is_below_glides_there() {
     assert!(now - was > 100.0 && now == top(&mut s, "#group-Group1"), "{was} {now}");
 }
 
+/// Decided 88: who helps has its own sign and colour in the row, up to four of them. From five on there are three and how many
+/// more. In words the row says it to a reader, and none of it is under what stands behind it.
+#[test]
+fn who_helps_a_session_stands_in_its_row_as_small_signs() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    for lines in [Lines::One, Lines::Two, Lines::Three] {
+        for wide in [200, 272] {
+            s.window.nova.act(|d| {
+                d.show_lines(lines);
+                d.make_left(Some(wide));
+            });
+            s.run(300.0);
+            for (name, signs, more, says) in
+                [("Order form on the phone", 4, "", "4 helpers"), ("Search finds nothing", 3, "+4", "7 helpers")]
+            {
+                let row = row(&s, name);
+                let within = |s: &Screen, what: &str| s.window.ui.query_all_in(row, what).unwrap();
+                let signed = within(&s, ".crew .who");
+                let count = within(&s, ".crew").iter().map(|it| s.window.ui.text_content(*it)).collect::<String>();
+                assert_eq!((signed.len(), &*count), (signs, more), "{name}, {lines:?}, {wide}");
+                let ink =
+                    |it: &NodeId| s.window.ui.node(*it).style().computed.color(Property::Color).0.map(f32::to_bits);
+                let inks: std::collections::HashSet<_> = signed.iter().map(ink).collect();
+                assert_eq!(inks.len(), signs, "each its own colour");
+                let label = attr(&s, s.part(row, ".what"), "aria-label");
+                assert!(label.contains(says), "{label}");
+                // Side by side, and whole.
+                let crew = s.part(row, ".crew");
+                let ([x, y, w, h], [rx, ry, rw, rh]) = (s.rect(crew), s.rect(row));
+                assert!(x >= rx && x + w <= rx + rw - 12.0 && y >= ry && y + h <= ry + rh, "{:?}", [x, y, w, h]);
+                for beside in within(&s, ".far > .ico, .end, .name, .where-it-works") {
+                    let [bx, by, bw, bh] = s.rect(beside);
+                    let apart = x + w <= bx || bx + bw <= x || y + h <= by || by + bh <= y;
+                    assert!(apart, "{name}, {lines:?}, {wide}: {:?} and {:?}", [x, y, w, h], [bx, by, bw, bh]);
+                }
+            }
+        }
+    }
+    // With one line they make room for what one can do, whole and not half of one.
+    s.window.nova.act(|d| d.show_lines(Lines::One));
+    s.run(100.0);
+    let row = row(&s, "Order form on the phone");
+    s.over(row);
+    s.run(300.0);
+    let crew = s.part(row, ".crew");
+    assert_eq!(s.window.ui.node(crew).style().computed.number(Property::Opacity), Some(0.0));
+}
+
 /// Decided 88: a row is as high as what it says. With few lines and with so many that only those in sight are drawn, each stands
 /// right under the one before, and who goes to the end sees the last one whole.
 #[test]
