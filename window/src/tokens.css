@@ -73,6 +73,8 @@
   /* A button that comes under the pointer takes no press before one could see it. */
   --seen: 250ms;
 }
+/* The next one of the same kind came under a pointer that stays where it pressed (`listen` in press.rs). */
+:root.goes-on { --seen: 0ms; }
 /* What a key does is there with the next picture (`listen` in press.rs). */
 :root.by-key { --comes: 0ms; --goes: 0ms; --unrolls: 0ms; --row: 0ms; }
 

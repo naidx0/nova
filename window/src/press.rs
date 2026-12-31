@@ -6,6 +6,7 @@ use std::panic::Location;
 use std::rc::Rc;
 
 use stencil_kit::MenuItem;
+use stencil_ui::css::Property;
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Atom, Document, Event, EventKind, InputEvent, Key, NodeId, PointerButton, PointerType};
 
@@ -363,8 +364,15 @@ pub fn listen(doc: &mut Document) {
         // The second press at once is for what the first one was for, and not for what came there because of that.
         let now = doc.closest(ev.target, "button").map(|it| (it, kind(doc, it)));
         let was = doc.take_state::<Pressed>(root).and_then(|it| it.on);
-        let stray = ev.clicks > 1 && was.zip(now.as_ref()).is_some_and(|(was, now)| was.0 != now.0 && was.1 != now.1);
-        doc.set_state(root, Pressed { on: now, stray });
+        let (other, alike) =
+            was.zip(now.as_ref()).map_or((false, false), |(was, now)| (was.0 != now.0, was.1 == now.1));
+        let stray = ev.clicks > 1 && other && !alike;
+        let again = other && alike;
+        // The next one of the same kind comes there because of this press. It is meant as well, so it shows and counts at
+        // once as long as the pointer stays.
+        let goes_on = first && now.as_ref().is_some_and(|it| comes_with_pointer(doc, it.0));
+        doc.toggle_class(root, "goes-on", goes_on);
+        doc.set_state(root, Pressed { on: now, at: (ev.x, ev.y), stray });
         let aim = aim.filter(|_| !stray);
         doc.toggle_class(root, "by-key", false);
         if ev.button == PointerButton::Auxiliary {
@@ -373,12 +381,17 @@ pub fn listen(doc: &mut Document) {
         doc.set_state(root, Aimed(aim));
         let presses = ev.clicks;
         soon(doc, move |n| {
-            (n.pressed, n.down, n.presses) = (n.clock, n.clock, presses);
+            (n.pressed, n.down, n.presses, n.again) = (n.clock, n.clock, presses, again);
             n.act(nova_desk::Desk::somebody_is_here);
             moves(n);
         });
     });
-    doc.on_capture_event(root, EventKind::PointerMove, |doc, _| {
+    doc.on_capture_event(root, EventKind::PointerMove, |doc, ev| {
+        let root = doc.root();
+        let far = |it: &mut Pressed| (ev.x - it.at.0).hypot(ev.y - it.at.1) > STILL && it.on.take().is_some();
+        if doc.state_mut::<Pressed>(root).is_some_and(far) {
+            doc.toggle_class(root, "goes-on", false);
+        }
         if doc.state::<Standing>(doc.root()).is_some() {
             soon(doc, moves);
         }
@@ -461,7 +474,14 @@ const LINKS: &str = ".answer [href], .answer [data-href], .answer [data-go]";
 /// What was pressed last, and whether that press was for nothing there.
 struct Pressed {
     on: Option<(NodeId, Kind)>,
+    at: (f32, f32),
     stray: bool,
+}
+
+/// It shows only while the pointer is there (`not-yet` in look.css).
+fn comes_with_pointer(doc: &Document, button: NodeId) -> bool {
+    let waits = |it| doc.node(it).style().computed.get(Property::AnimationName).to_string().contains("not-yet");
+    doc.inclusive_ancestors(button).take(4).any(waits)
 }
 
 /// What two buttons have in common that do the same to two things. How one of them stands is no part of that.
