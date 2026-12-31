@@ -153,7 +153,7 @@ impl Held {
         let mut files = files.to_vec();
         let mut file = |name: String| Some(files.remove(files.iter().position(|it| own_name(it) == name)?));
         let given = form.questions().zip(&back.lines).map(|(question, told)| match told.how {
-            How::Guessed | How::Never => None,
+            How::Guessed | How::Never | How::Follows => None,
             How::Open => (!question.field.guess().is_empty()).then(Vec::new),
             How::Changed | How::Given => {
                 let given = question.given(&told.is).into_iter();

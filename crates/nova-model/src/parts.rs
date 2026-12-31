@@ -7,7 +7,7 @@
 use crate::rooms::AGENT;
 
 /// More lines than that nobody answers. What comes after them stands there as words.
-const MOST: usize = 40;
+pub(crate) const MOST: usize = 40;
 
 /// The language of a fence with several things that only the person can say.
 pub const ASKS: &str = "ask";
@@ -119,30 +119,35 @@ impl Writes {
 }
 
 impl Form {
-    /// `whole`: nothing more of it comes. Else the last line may be half of one, and it is left out until it is there.
+    /// `whole`: nothing more of it comes.
     pub fn read(text: &str, whole: bool) -> Option<Self> {
-        let text = if whole { text } else { &text[..text.rfind('\n')? + 1] };
-        let mut it = Self::default();
-        let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty() && !is_rule(line)).peekable();
-        while let Some(line) = lines.peek() {
-            let head =
-                |word: &str| line.strip_prefix(word).filter(|_| !line.contains('|')).map(|it| it.trim().to_owned());
-            match (head("title "), head("from ")) {
-                (Some(title), _) if it.title.is_empty() => it.title = title,
-                (_, Some(from)) if it.from.is_empty() => it.from = from,
-                _ => break,
-            }
-            lines.next();
-        }
-        it.lines = lines.by_ref().take(MOST).filter_map(Line::read).collect();
-        let rest: Vec<_> = lines.collect();
-        it.lines.extend((!rest.is_empty()).then(|| Line::Says(rest.join("\n"))));
-        it.lines.iter().any(|it| matches!(it, Line::Asks(_))).then_some(it)
+        let (title, from, lines) = opens(text, whole)?;
+        let (first, rest) = lines.split_at(lines.len().min(MOST));
+        let mut lines: Vec<_> = first.iter().filter_map(|it| Line::read(it)).collect();
+        lines.extend((!rest.is_empty()).then(|| Line::Says(rest.join("\n"))));
+        lines.iter().any(|it| matches!(it, Line::Asks(_))).then_some(Self { title, from, lines })
     }
 
     pub fn questions(&self) -> impl Iterator<Item = &Question> {
         self.lines.iter().filter_map(|it| if let Line::Asks(it) = it { Some(it) } else { None })
     }
+}
+
+/// Its title, where it is from, and its lines. Until all of it is there the last line may be half of one, and it is left out.
+pub(crate) fn opens(text: &str, whole: bool) -> Option<(String, String, Vec<&str>)> {
+    let text = if whole { text } else { &text[..text.rfind('\n')? + 1] };
+    let (mut title, mut from) = (String::new(), String::new());
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty() && !is_rule(line)).peekable();
+    while let Some(line) = lines.peek() {
+        let head = |word: &str| line.strip_prefix(word).filter(|_| !line.contains('|')).map(|it| it.trim().to_owned());
+        match (head("title "), head("from ")) {
+            (Some(it), _) if title.is_empty() => title = it,
+            (_, Some(it)) if from.is_empty() => from = it,
+            _ => break,
+        }
+        lines.next();
+    }
+    Some((title, from, lines.collect()))
 }
 
 /// Under the heads of a table, or between two halves of it.
@@ -170,7 +175,7 @@ impl Line {
 }
 
 impl Field {
-    fn read(words: &str) -> Self {
+    pub(crate) fn read(words: &str) -> Self {
         let any = strip_word(words, "any of ");
         let all: Vec<_> = several(any.unwrap_or(words)).iter().map(|it| star(it)).collect();
         if any.is_none()
@@ -364,15 +369,18 @@ pub enum How {
     Open,
     /// It wanted a password, a card or a key.
     Never,
+    /// Nobody gave it: it was reckoned from the others.
+    Follows,
 }
 
 /// As the agent reads it, in English like the other words of this grammar.
-const HOWS: [(How, &str); 5] = [
+const HOWS: [(How, &str); 6] = [
     (How::Guessed, "as you guessed"),
     (How::Changed, "changed"),
     (How::Given, "answered"),
     (How::Open, "left open"),
     (How::Never, "Nova has no field for this"),
+    (How::Follows, "follows"),
 ];
 const NOT_NOW: &str = "Not now. Go on with what you guessed, where you can.";
 /// So a line begins that still belongs to the answer above it.
@@ -398,7 +406,7 @@ impl Form {
 }
 
 /// In a room a message calls its agent first.
-fn uncalled(words: &str) -> &str {
+pub(crate) fn uncalled(words: &str) -> &str {
     words.strip_prefix('@').and_then(|it| it.strip_prefix(AGENT)?.strip_prefix(' ')).unwrap_or(words)
 }
 
@@ -660,18 +668,20 @@ pub fn is_day(words: &str) -> bool {
 
 /// A number as one writes it, `€1,240.50` or `12 %`.
 #[derive(Debug, Default, PartialEq)]
-struct Amount {
-    is: f64,
+pub(crate) struct Amount {
+    pub is: f64,
     behind: usize,
-    before: String,
-    after: String,
+    pub before: String,
+    pub after: String,
 }
 
 /// All of them read alike, and how they are written: whether a comma parts thousands or stands for the point shows only beside
 /// the others.
-fn numbers(all: &[&str]) -> Option<(Vec<Amount>, Writes)> {
+pub(crate) fn numbers(all: &[&str]) -> Option<(Vec<Amount>, Writes)> {
     let (mut parts, mut apart) = (vec![], false);
-    for words in all {
+    let joined: Vec<_> = all.iter().map(|it| joined(it)).collect();
+    let gap = joined.iter().find_map(|it| it.1);
+    for (words, _) in &joined {
         let words = words.trim();
         let at = words.find(|it: char| it.is_ascii_digit())?;
         let (before, rest) = words.split_at(at);
@@ -727,7 +737,27 @@ fn numbers(all: &[&str]) -> Option<(Vec<Amount>, Writes)> {
     let all = parts.into_iter().map(&mut amount).collect::<Option<Vec<_>>>()?;
     parted |= all.iter().any(|it| it.is.abs() >= 1e4);
     let (sign, point) = if commas { ('.', ',') } else { (',', '.') };
-    Some((all, Writes { parts: parted.then_some(sign), point, apart }))
+    Some((all, Writes { parts: gap.or(parted.then_some(sign)), point, apart }))
+}
+
+/// `1 240` and `1'240` without what parts the thousands there, and what that is.
+pub(crate) fn joined(words: &str) -> (String, Option<char>) {
+    let all: Vec<char> = words.chars().collect();
+    let digits = |it: &mut dyn Iterator<Item = &char>| it.take_while(|it| it.is_ascii_digit()).count();
+    let mut sign = None;
+    let mut parts = |at: usize| {
+        let before = digits(&mut all[..at].iter().rev());
+        // `030 123` is somebody's number, and no number.
+        let first = all[at - before] == '0' && (sign.is_none() || all[..at - before].last().copied() != sign);
+        let is = matches!(all[at], ' ' | '\u{a0}' | '\u{202f}' | '\u{2009}' | '\'' | '\u{2019}')
+            && (1..4).contains(&before)
+            && !first
+            && digits(&mut all[at + 1..].iter()) == 3;
+        sign = sign.or(is.then_some(all[at]));
+        is
+    };
+    let kept = (0..all.len()).filter(|at| !parts(*at)).map(|at| all[at]).collect();
+    (kept, sign)
 }
 
 /// In the languages that people write most. A card that one prints and a key message are none of these.

@@ -31,7 +31,7 @@ pub struct Given {
 #[derive(Clone, Deserialize)]
 pub struct Request {
     pub says: String,
-    /// One of these fits. `words`: a sentence, and nothing drawn.
+    /// One of these fits. `words`: a sentence, and nothing drawn. `begins`: all is said, so it does it and asks nothing.
     pub good: Vec<String>,
     pub why: String,
 }
@@ -45,6 +45,8 @@ pub struct Stood {
     pub asked: usize,
     /// Questions in plain words at the end.
     pub in_words: usize,
+    /// Something in its folder is another than before.
+    pub begun: bool,
     pub letters: usize,
     pub took: Duration,
     /// Why there is no answer.
@@ -52,6 +54,13 @@ pub struct Stood {
     /// What its maker said to that.
     said: String,
     pub text: String,
+}
+
+impl Stood {
+    /// The person was asked something that has to be pressed or filled in.
+    fn is_asking(&self) -> bool {
+        self.asked > 0 || self.shown.iter().any(|kind| ASKING.contains(kind))
+    }
 }
 
 /// Why there is no answer, in the few words that one may print and keep. What a maker says can hold an account or an address.
@@ -192,9 +201,17 @@ impl Request {
     pub fn is_met(&self, it: &Stood) -> bool {
         let fits = |kind: &&str| self.good.iter().any(|good| good == kind);
         let may_ask = ASKING.iter().any(fits);
-        it.no.is_none()
-            && it.shown.iter().any(fits)
-            && (may_ask || it.asked == 0 && !it.shown.iter().any(|kind| ASKING.contains(kind)))
+        it.no.is_none() && (it.shown.iter().any(fits) || self.is_all_said() && it.begun) && (may_ask || !it.is_asking())
+    }
+
+    /// An order that needs no question.
+    pub fn is_all_said(&self) -> bool {
+        self.good == ["begins"]
+    }
+
+    /// All was said, and the person was asked all the same. A question behind work that is done keeps nobody waiting.
+    pub fn asked_in_vain(&self, it: &Stood) -> bool {
+        self.is_all_said() && it.no.is_none() && (it.is_asking() || !it.begun && it.in_words > 0)
     }
 
     /// Kinds and numbers, and no word of an answer or of a maker.
@@ -327,11 +344,11 @@ pub async fn count(
     let (mut next, mut until, mut open) = (0, asks.len(), Vec::<(usize, ThingId, Instant)>::new());
     while next < until || !open.is_empty() {
         while next < until && open.len() < AT_ONCE {
-            let folder = at.join(format!("{next}")).join("shop");
+            let folder = at.join(next.to_string()).join("shop");
             for (name, lines) in &given.files {
                 let file = folder.join(name);
                 fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
-                fs::write(file, lines.join("\n") + "\n").expect("a file");
+                fs::write(file, whole(lines)).expect("a file");
             }
             let (space, thing) = (WorkspaceId::new(), ThingId::new());
             let kind = Kind::Thread { pick: Some(pick.clone()) };
@@ -356,6 +373,7 @@ pub async fn count(
         for (n, thing, began) in over {
             let mut it = stood(w, thing);
             it.took = began.elapsed();
+            it.begun = is_begun(&at.join(n.to_string()).join("shop"), given);
             if w.ends(thing).is_empty() {
                 it.no = Some(No::Nothing);
             }
@@ -365,6 +383,27 @@ pub async fn count(
             }
         }
     }
+}
+
+fn whole(lines: &[String]) -> String {
+    lines.join("\n") + "\n"
+}
+
+/// Whether a file of the shop is another now, gone or new. What a program keeps for itself there begins with a dot.
+fn is_begun(folder: &Path, given: &Given) -> bool {
+    let mut names = vec![];
+    let mut open = vec![folder.to_owned()];
+    while let Some(at) = open.pop() {
+        for it in fs::read_dir(at).into_iter().flatten().flatten() {
+            if !it.file_name().to_string_lossy().starts_with('.') {
+                if it.path().is_dir() { open.push(it.path()) } else { names.push(it.path()) }
+            }
+        }
+    }
+    let is_as_given = |(name, lines): (&String, &Vec<String>)| {
+        fs::read_to_string(folder.join(name)).is_ok_and(|it| it.replace("\r\n", "\n") == whole(lines))
+    };
+    names.len() != given.files.len() || !given.files.iter().all(is_as_given)
 }
 
 /// As somebody in a hurry: the advice of the agent, or nothing. A right is never given.
