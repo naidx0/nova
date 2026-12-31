@@ -235,6 +235,19 @@ mod tests {
         assert!(one.lift(99).is_none());
     }
 
+    /// As Usage: looked at from an empty tab, which is still there afterwards.
+    #[test]
+    fn the_connections_have_one_tab_and_an_empty_one_waits_beside_it() {
+        let mut one = window(1);
+        let empty = one.new_tab(Strip::Agent);
+        one.go(View::Connections);
+        one.go(View::New(empty));
+        one.go(View::Connections);
+        assert_eq!(one.front(), View::Connections);
+        assert_eq!(one.in_tabs(), [View::New(empty), View::Connections]);
+        assert_eq!(one.look(View::Connections).name, "Connections");
+    }
+
     /// It lies beside the words of the box, so it goes where these go. The hand was last at what comes.
     #[test]
     fn what_is_filled_into_a_card_goes_along_with_its_tab() {
