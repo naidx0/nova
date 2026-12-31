@@ -14,6 +14,7 @@ pub mod drafts;
 pub mod errands;
 pub mod files;
 pub mod goals;
+pub mod harmless;
 pub mod health;
 mod hides;
 mod id;

@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 mod agent;
+mod alone;
 mod asks;
 mod extends;
 mod files;

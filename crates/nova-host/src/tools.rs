@@ -2269,6 +2269,7 @@ impl Host {
                 want: want.clone(),
                 given: given.clone().unwrap_or_default(),
                 person,
+                alone: None,
             };
             crate::say(&w.line, &Down::Page(ask));
             Some(Ok((*window, w.line.clone(), answer)))

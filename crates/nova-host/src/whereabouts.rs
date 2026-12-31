@@ -318,6 +318,8 @@ mod tests {
             assert_eq!(is.contains(FREE), free, "{is}");
             assert_eq!(is.contains("their sign-ins once they say yes"), !free, "{is}");
         }
+        let run = begins("Shed", "linux", &[nova_mcp::ALONE], &full());
+        assert!(run.contains("For the web use Nova's browser") && !run.contains("once they say yes"), "{run}");
     }
 
     #[test]

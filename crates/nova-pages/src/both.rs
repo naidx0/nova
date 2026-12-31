@@ -598,6 +598,7 @@ impl Pages {
                 now: None,
                 pictures: Vec::new(),
                 seen: None,
+                left: None,
                 sign_in: None,
                 read: Vec::new(),
             });
@@ -704,6 +705,7 @@ impl Inner {
             now: None,
             pictures: Vec::new(),
             seen: None,
+            left: None,
             sign_in: None,
             read: Vec::new(),
         };

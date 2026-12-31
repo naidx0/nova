@@ -989,7 +989,7 @@ async fn first(
 async fn listen(
     host: &Arc<Host>,
     id: u64,
-    nova_link::Greeting::Hello { protocol, window: name, short_times, changes }: nova_link::Greeting,
+    nova_link::Greeting::Hello { protocol, window: name, short_times, changes, .. }: nova_link::Greeting,
     ear: &mut Ear,
     line: &Line,
     (guest, device): From,

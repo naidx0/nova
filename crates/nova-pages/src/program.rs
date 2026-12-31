@@ -103,6 +103,7 @@ pub fn answer(shared: &Shared, end: End) -> Answer {
             now: board.now.take(),
             pictures: std::mem::take(&mut board.pictures),
             seen: board.shot.take(),
+            left: None,
             sign_in: board.sign_in.take(),
             read: std::mem::take(&mut board.read).into_iter().map(|it| it.1).collect(),
         }
@@ -121,6 +122,7 @@ fn why(end: End) -> Option<&'static str> {
             "Stopped here: the person was asked to go on. End your turn: you hear when they give the page back. Then look again."
         }
         End::Signed => "Stopped here: the person is signed in at this site, and is asked whether you may use that.",
+        End::Left => "Stopped here.",
         End::Maker => crate::signs::MAKER_IS_THEIRS,
         End::Cut => "Stopped here.",
         End::Gone => "Stopped here: the page is gone. If it comes back, look again.",
@@ -232,7 +234,7 @@ fn taking_back_during_a_pause_prevents_the_next_save_from_reaching_the_page() {
         page.note(|b| (b.open, b.run) = (true, 1));
         let program = "say('ready'); pause(1); press('Save')".into();
         let want = Want::Run { program, folder: None };
-        assert!(start(page.clone(), 1, Ask { by: uuid::Uuid::nil(), want, limit }, false));
+        assert!(start(page.clone(), 1, Ask { by: uuid::Uuid::nil(), want, limit, alone: None }, false));
         let deadline = Instant::now() + limit;
         while page.board().lines.is_empty() {
             assert!(Instant::now() < deadline);

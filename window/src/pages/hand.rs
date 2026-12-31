@@ -61,7 +61,7 @@ fn works(nova: &Nova, thread: ThingId) -> bool {
 /// An agent wants something of a page. Only of one that is an agent's, whatever the engine thinks. One of the person it may
 /// read where it was when they named it, and it does not keep it.
 pub fn asked(nova: &mut Nova, ask: PageAsk) {
-    let PageAsk { id, page, by, limit, want, given, person } = ask;
+    let PageAsk { id, page, by, limit, want, given, person, alone } = ask;
     signed::follows(nova);
     #[cfg(test)]
     if let Some(site) = super::page(nova, page).and_then(|it| site_of(&it.address))
@@ -91,7 +91,7 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
         pages.person(at, by.0, person);
     }
     let post = nova.post();
-    let ask = Ask { by: by.0, want, limit: Duration::from_millis(limit.into()) };
+    let ask = Ask { by: by.0, want, limit: Duration::from_millis(limit.into()), alone };
     let run = pages.ask_run(at, ask, move |answer| {
         post.send(move |n| {
             if web(n).asked.remove(&id).is_some() {
@@ -139,6 +139,7 @@ pub(super) fn said(nova: &Nova, page: ThingId, it: Answer) -> PageAnswer {
         seen: it.seen,
         sign_in: it.sign_in,
         signed,
+        left: it.left,
         extended,
         set: None,
         drew: None,
