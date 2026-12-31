@@ -440,3 +440,31 @@ async fn five_hundred_helpers_from_before_do_not_hold_up_the_start() {
     }
     assert!(lists[1] < lists[0] * 3 + std::time::Duration::from_secs(1), "{lists:?}");
 }
+
+/// The engine is killed at some moment of a press. In its file either every one of them is put away, or nobody.
+#[tokio::test]
+async fn a_kill_in_the_middle_of_a_press_leaves_all_of_it_or_nothing() {
+    let (mut none, mut whole) = (0, 0);
+    for wait in 0..24 {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, batch, all) = fill(folder.path(), 100, false);
+        let mut engine = Engine::start(folder.path());
+        let mut w = Window::open(folder.path());
+        w.until("all of them", |w| all.iter().all(|id| w.things.contains_key(id))).await;
+        let act = Act::Batch { batch, things: all.clone(), does: DoBatch::PutAway, at: None };
+        w.send(Up::Do(Do { id: ActId(uuid::Uuid::new_v4()), act }));
+        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+        engine.kill();
+        drop(w);
+        let db = rusqlite::Connection::open(folder.path().join("nova.db")).unwrap();
+        let count = |sql: &str| db.query_row(sql, [], |row| row.get::<_, usize>(0)).unwrap();
+        let settled =
+            count("SELECT count(*) FROM rows WHERE json LIKE '{\"thing\"%' AND json LIKE '%\"settled\":true%'");
+        let away =
+            "SELECT coalesce(json_array_length(json, '$.batch.away'), 0) FROM rows WHERE json LIKE '{\"batch\"%'";
+        assert_eq!(settled, count(away), "after {wait} ms");
+        assert!([0, 100].contains(&settled), "{settled} after {wait} ms");
+        *(if settled == 0 { &mut none } else { &mut whole }) += 1;
+    }
+    println!("killed before it was written: {none}, after: {whole}");
+}
