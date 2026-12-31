@@ -3375,3 +3375,63 @@ fn the_sign_of_a_computer_that_is_away_stays_under_the_pointer() {
         }
     }
 }
+
+/// "Too transparent to read anything", said the owner of the card and of the list over a narrow window (decided 88). Behind them
+/// lies a page full of white words, and the same page without them. In the picture, at two dots for each point, in each look: an
+/// empty part of the ground is one colour, and no dot of it says that there are words.
+#[test]
+fn nothing_can_be_read_through_the_card_or_the_list_in_a_narrow_window() {
+    let mut wrong = vec![];
+    for blurs in [true, false] {
+        for (width, what) in [(1440.0, "#about"), (480.0, ".left.over")] {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(width, 800.0, 2.0);
+            list_of_a_day(&mut s);
+            if width < 500.0 {
+                crate::left::come(&mut s.window.nova);
+                s.run(600.0);
+            } else {
+                let row = row(&s, "Receipt one cent off");
+                s.over(row);
+                s.until("its card", |s| !s.all("#about").is_empty());
+                s.run(600.0);
+            }
+            // What stands on the ground says nothing about it.
+            s.window.ui.add_sheet("bare", &format!("{what} * {{ visibility: hidden !important; }}"));
+            if !blurs {
+                s.window.ui.add_sheet("clear", "* { backdrop-filter: none !important; }");
+            }
+            // Over all that the page has, and under what is asked.
+            let page = s.one(".pane.on");
+            let doc = &mut s.window.ui;
+            let behind = doc.create(stencil_ui::Tag::Div);
+            let words = doc.create_text(&"These words are not for whoever reads the list. ".repeat(400));
+            doc.append(behind, words);
+            doc.append(page, behind);
+            for look in nova_desk::Ground::ALL {
+                s.window.nova.act(|d| _ = d.set("frame", look.key()));
+                let [with, without] = ["#fff", "transparent"].map(|colour| {
+                    let style =
+                        "position: absolute; inset: 0; overflow: hidden; background: #101010; font: var(--talk)";
+                    s.window.ui.set_style(behind, format!("{style}; color: {colour}"));
+                    s.run(500.0);
+                    let [x, y, w, h] = s.rect(s.one(what));
+                    crate::tests::dots(&s.image(), [x + 14.0, y + 14.0, w - 28.0, h - 28.0])
+                });
+                let light = |it: &[stencil_ui::color::Rgba8]| {
+                    let all = it.iter().map(|it| it.0[1]);
+                    all.clone().max().unwrap() - all.min().unwrap()
+                };
+                let apart = with.iter().zip(without.iter()).flat_map(|(a, b)| (0..3).map(|n| a.0[n].abs_diff(b.0[n])));
+                let (ground, apart) = (light(&with), apart.max().unwrap());
+                if blurs && (ground > 6 || apart > 8) {
+                    wrong.push(format!("{what}, {look:?}: the ground {ground}, with words and without {apart}"));
+                }
+                if !blurs && apart < 40 {
+                    wrong.push(format!("{what}, {look:?}: without a blur one reads nothing either: {apart}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
