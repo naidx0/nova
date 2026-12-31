@@ -3238,30 +3238,40 @@ fn sign_ins_of_another_browser_are_there_after_a_restart() {
     }
 }
 
-/// What the person has here wins over the other browser. A visit without a sign-in is none.
+/// What the person has here wins over the other browser. A visit without a sign-in is none, so one from there comes in over
+/// it. What would take the place of something that is here, and says of itself no more than that does, stays out.
 fn where_the_person_is_signed_in_already_nothing_comes_in() {
     let (_data, w) = world();
-    let own =
-        takes_in(&w, vec![cookie_of(".bread.example", "auth_token", "here"), cookie_of("shop.example", "seen", "1")]);
+    let own = [(".bread.example", "auth_token"), ("park.example", "seen"), ("shop.example", "seen")];
+    let own = takes_in(&w, own.map(|(host, name)| cookie_of(host, name, "here")).to_vec());
     assert_eq!(own.missing, 0);
     w.pages.sites(vec![("mail.example".into(), true)]);
     let new = [
         ("www.bread.example", "auth_token"),
         ("bread.example", "more"),
         ("mail.example", "sid"),
+        ("park.example", "seen"),
         ("shop.example", "seen"),
+        ("shop.example", "auth_token"),
     ];
     let second = takes_in(&w, new.map(|(host, name)| cookie_of(host, name, "there")).to_vec());
-    assert_eq!((&*second.kept, second.missing), (&["bread.example".into(), "mail.example".into()][..], 0));
+    let kept = ["bread.example", "mail.example", "park.example"].map(String::from);
+    assert_eq!((&*second.kept, second.missing), (&kept[..], 0));
     let of = |it: &signins::Came| (it.site.clone(), it.marks.len());
-    assert_eq!(second.sites.iter().map(of).collect::<Vec<_>>(), [("shop.example".to_owned(), 0)]);
+    assert_eq!(second.sites.iter().map(of).collect::<Vec<_>>(), [("shop.example".to_owned(), 1)]);
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
     w.pages.place(w.open_as(Profile::Mine, "/me"), room.place());
     // SAFETY: a live view on its own thread.
     let store = unsafe { room.page().expect("a page").configuration().websiteDataStore() };
     let all = all_cookies(&w, &store);
     let names: Vec<_> = all.iter().map(|it| it.split(' ').step_by(2).take(2).collect::<Vec<_>>().join(" ")).collect();
-    assert_eq!(names, [".bread.example auth_token=here", "shop.example seen=there"]);
+    let there = [
+        ".bread.example auth_token=here",
+        "park.example seen=here",
+        "shop.example auth_token=there",
+        "shop.example seen=there",
+    ];
+    assert_eq!(names, there);
     // A sign-in can count at one of its hosts alone, and it can be taken out again.
     let new =
         [("app.plan.example", "auth_token"), (".plan.example", "remember_me"), ("other.plan.example", "auth_other")];
@@ -3269,7 +3279,7 @@ fn where_the_person_is_signed_in_already_nothing_comes_in() {
     let plan = &took.sites[0];
     assert_eq!((&*plan.site, &*plan.address), ("plan.example", "https://app.plan.example"));
     assert_eq!(plan.marks, ["auth_token", "remember_me"]);
-    assert_eq!(all_cookies(&w, &store).len(), 5);
+    assert_eq!(all_cookies(&w, &store).len(), 7);
     let takes_out = |took: signins::Took| {
         let left: Rc<RefCell<Option<Vec<signins::Named>>>> = Rc::default();
         let into = left.clone();
@@ -3282,8 +3292,7 @@ fn where_the_person_is_signed_in_already_nothing_comes_in() {
     // And what one of them took the place of is back.
     takes_out(second);
     let all = all_cookies(&w, &store);
-    let own = |name: &str| all.iter().any(|it| it.contains(name));
-    assert!(all.len() == 2 && own(" auth_token=here") && own(" seen=1"), "{all:?}");
+    assert!(all.len() == 3 && all.iter().all(|it| it.contains("=here ")), "{all:?}");
 }
 
 /// A page sends the window to a site that never answers, and stays what one sees.
