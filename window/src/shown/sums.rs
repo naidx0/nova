@@ -36,7 +36,7 @@ const LETTER: usize = 7;
 const WIDE: usize = 560;
 const NARROW: usize = 300;
 /// The largest number of a chart is never lower than this part of its field when it is drawn first.
-const LOWEST: f64 = 2.0;
+const LOWEST: f64 = 2.5;
 
 type Place = (ThingId, RowId);
 /// What the person gave, by the place of each number among all of its answer. What is not in there is as its agent guessed.
@@ -65,6 +65,8 @@ struct Tries {
     grabs: Option<Grab>,
     /// From where to where each chart goes.
     reach: HashMap<usize, (f64, f64)>,
+    /// The number that they were made for.
+    reach_of: Option<usize>,
 }
 
 struct At {
@@ -197,7 +199,8 @@ impl Tries {
         } else {
             ends(&mut free.iter().flat_map(|it| [it.low, it.high]))
         };
-        let most = LOWEST * large;
+        // Where that is not enough while one pulls it changes once, and to where all has room.
+        let most = if self.at.is_some() && self.reach.contains_key(&n) { f64::MAX } else { LOWEST * large };
         let mut reach = (far.0.max(-most).min(low), far.1.min(most).max(high));
         if reach.1 <= reach.0 {
             reach = (0.0, 1.0);
@@ -563,6 +566,10 @@ fn begins(doc: &mut Document, root: NodeId, id: usize) {
         && tries.at.as_ref().is_none_or(|it| it.id != id)
     {
         tries.at = Some(At { id, before: tries.now.get(&id).copied(), typed: None });
+        // The axis has room for what this one can do, from its first step.
+        if tries.reach_of.replace(id).is_some_and(|it| it != id) {
+            tries.reach.clear();
+        }
     }
 }
 
