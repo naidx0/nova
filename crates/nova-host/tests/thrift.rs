@@ -924,12 +924,25 @@ async fn each_agent_hears_only_of_the_tools_it_may_use() {
     let run = p.programs.next().await;
     let alone = names(&Tools::of(p.folder.path(), &run.proof, &run.who).await.list().await);
     assert!(
-        ["find", "inbox", "read", "say", "start", "ask", "open", "run"]
-            .iter()
-            .all(|it| alone.contains(&it.to_string())),
+        ["find", "inbox", "read", "say", "start", "ask"].iter().all(|it| alone.contains(&it.to_string())),
         "{alone:?}"
     );
-    assert!(!["draw", "borrow", "app", "remember"].iter().any(|it| alone.contains(&it.to_string())), "{alone:?}");
+    assert!(
+        !["run", "draw", "borrow", "app", "open", "remember"].iter().any(|it| alone.contains(&it.to_string())),
+        "{alone:?}"
+    );
+
+    // One that reads pages as the person has those two more.
+    let two = RoutineId::new();
+    let text = "Every day at 9: Tell me what my inbox says".into();
+    p.w.ok(Act::Routine(routines::DoRoutine::Put { id: two, text, project: None, name: None })).await;
+    p.w.ok(Act::Routine(routines::DoRoutine::AsYou { id: two, on: true })).await;
+    p.w.ok(Act::Routine(routines::DoRoutine::Now { id: two })).await;
+    let run = p.programs.next().await;
+    let mut there = names(&Tools::of(p.folder.path(), &run.proof, &run.who).await.list().await);
+    there.retain(|it| !alone.contains(it));
+    there.sort();
+    assert_eq!(there, ["open", "run"]);
 
     p.w.ok(Act::Rights(Rights::Reads)).await;
     let two = p.make(p.shop, "Reader").await;

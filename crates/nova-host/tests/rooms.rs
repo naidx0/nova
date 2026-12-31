@@ -752,6 +752,7 @@ async fn a_run_in_a_room_is_nowhere_the_owner() {
     let open = |n: u32| format!(r#"tool open {{"what": "https://x{n}.example/home"}}"#);
     let text = format!("Every hour: {}\n{read}\n{read}\n{}\nsay It is over", open(1), open(2));
     owner.does(Act::Routine(DoRoutine::Put { id, text, project: None, name: None })).await;
+    owner.does(Act::Routine(DoRoutine::AsYou { id, on: true })).await;
     owner.does(Act::Routine(DoRoutine::Now { id })).await;
     owner.until("its page", |s| last_page(s).is_some()).await;
     let page = last_page(&owner).unwrap();

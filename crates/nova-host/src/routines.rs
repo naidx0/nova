@@ -356,6 +356,7 @@ pub fn perform(w: &mut Write, act: &DoRoutine, nova: ThingId) -> Result<Then> {
             (it.pick, it.chosen) = (pick.clone(), pick.is_some());
             w.put_routine(it)?;
         }
+        DoRoutine::AsYou { id, .. } => _ = found(w, *id)?,
         DoRoutine::Now { id } => {
             let it = found(w, *id)?;
             if runs(&it).is_some() {

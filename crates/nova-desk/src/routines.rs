@@ -194,6 +194,7 @@ impl Desk {
         | DoRoutine::Pause { id, .. }
         | DoRoutine::Limit { id, .. }
         | DoRoutine::Model { id, .. }
+        | DoRoutine::AsYou { id, .. }
         | DoRoutine::Now { id }
         | DoRoutine::Drop { id }) = &act;
         self.act(id.0, Act::Routine(act));
@@ -236,6 +237,7 @@ pub(crate) fn apply(act: &DoRoutine, row: Option<Row>, at: Ms) -> Option<Row> {
             DoRoutine::Pause { paused, .. } => it.paused = paused.then_some(Paused::ByYou),
             DoRoutine::Limit { a_day, minutes, .. } => (it.a_day, it.minutes) = (*a_day, *minutes),
             DoRoutine::Model { pick, .. } => (it.pick, it.chosen) = (pick.clone(), pick.is_some()),
+            DoRoutine::AsYou { on, .. } => it.as_you = *on,
             DoRoutine::Now { .. } | DoRoutine::Drop { .. } => {}
         }
     }

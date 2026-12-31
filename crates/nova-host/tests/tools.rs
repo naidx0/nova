@@ -2385,9 +2385,40 @@ async fn the_press_at_its_page_answers_only_the_question_for_a_sign_in() {
     assert!(matches!(no, Outcome::No(no) if no.code == NoCode::Invalid));
 }
 
+/// Nobody sits there, so it opens no page at all: there is none in which it could be the person.
+#[tokio::test]
+async fn a_routine_that_runs_alone_never_gets_to_a_sign_in() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let all = [("open", "https://x.example/home"), ("read", "https://x.example/home")];
+    let all = all.map(|(name, what)| tool(name, json!({"what": what})));
+    p.does(one, &all[0]).await;
+    let page = p.w.things.values().find(|t| t.from == Some(one)).unwrap().clone();
+    assert!(page.person, "the specimen: its own agent may be the person there");
+    p.w.send(Up::Pages(vec![page.id]));
+    let own = tool("read", json!({"what": short(page.id.0)}));
+    let id = RoutineId::new();
+    let text = format!("Every hour: {}\n{own}\nsay Over", all.join("\n"));
+    p.w.ok(Act::Routine(DoRoutine::Put { id, text, project: Some(space), name: None })).await;
+    p.w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    let alone = |w: &Window| w.things.values().find(|t| t.routine.is_some()).map(|t| t.id);
+    p.w.until("its run", |w| alone(w).is_some()).await;
+    let run = alone(&p.w).unwrap();
+    // It may read the page of another, but as nobody: also a window that says that they are signed in there gets a no.
+    p.w.until("a look", |w| !w.pages.is_empty()).await;
+    assert_eq!((p.w.pages[0].by, p.w.pages[0].person), (run, false));
+    let signed = PageAnswer { signed: Some("x.example".into()), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: signed });
+    p.w.until("the no", |w| !w.may.is_empty()).await;
+    assert_eq!(p.w.may, [(run, "x.example".to_owned(), SiteMay::No)]);
+    assert!(!p.w.things.values().any(|t| t.from == Some(run)), "it opened a page");
+    assert!(p.w.asks(run).is_empty());
+}
+
 /// Nobody sits at the run of a routine, so nobody is asked for a sign-in there, also not at a page that is another's.
 #[tokio::test]
-async fn a_routine_that_runs_alone_asks_nobody_for_a_sign_in() {
+async fn a_routine_that_reads_as_me_asks_nobody_for_a_sign_in() {
     let mut p = Place::new();
     let space = p.project("shop").await;
     let one = p.thread(space, "Clerk").await;
@@ -2403,6 +2434,7 @@ async fn a_routine_that_runs_alone_asks_nobody_for_a_sign_in() {
     let run = tool("run", run);
     let text = format!("Every hour: {own}\n{run}\n{asks}\nsay Over");
     p.w.ok(Act::Routine(DoRoutine::Put { id, text, project: Some(space), name: None })).await;
+    p.w.ok(Act::Routine(DoRoutine::AsYou { id, on: true })).await;
     p.w.ok(Act::Routine(DoRoutine::Now { id })).await;
     let alone = |w: &Window| w.things.values().find(|t| t.routine.is_some()).map(|t| t.id);
     p.w.until("its run", |w| alone(w).is_some()).await;

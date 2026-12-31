@@ -32,6 +32,10 @@ pub struct Routine {
     /// The person said so, and Nova takes no other one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chosen: bool,
+    /// Its runs read pages of the web, with the sign-ins of the person. Only the person says so. An engine or a window from
+    /// before this says nothing, and then they open none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub as_you: bool,
     /// It does nothing, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<Paused>,
@@ -74,6 +78,7 @@ impl Routine {
             minutes: MINUTES,
             pick: None,
             chosen: false,
+            as_you: false,
             paused: None,
             next: None,
             runs: vec![],
@@ -181,6 +186,11 @@ pub enum DoRoutine {
     Model {
         id: RoutineId,
         pick: Option<Pick>,
+    },
+    /// Whether its runs read pages as the person.
+    AsYou {
+        id: RoutineId,
+        on: bool,
     },
     /// Once now, beside its time.
     Now {
@@ -603,6 +613,11 @@ mod tests {
         assert_eq!(new, serde_json::json!({"at": {"days": [0], "minute": 540, "also": [1020]}}));
         let put = r#"{"put": {"id": "00000000-0000-0000-0000-000000000000", "text": "Every day at 8 look", "project": null}}"#;
         assert!(matches!(serde_json::from_str(put).unwrap(), DoRoutine::Put { name: None, .. }));
+        // One of 0.0.11 says nothing of pages, so it opens none.
+        let was =
+            serde_json::to_string(&Routine::new(RoutineId::new(), "Look".into(), When::Every { minutes: 60 }, None, 0));
+        let was = was.unwrap();
+        assert!(!was.contains("as_you") && !serde_json::from_str::<Routine>(&was).unwrap().as_you, "{was}");
     }
 
     #[test]
