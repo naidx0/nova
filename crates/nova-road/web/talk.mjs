@@ -216,6 +216,26 @@ function step(row, press, open, thread) {
     return item
 }
 
+/** How many pages an answer was looked up on, as quiet as its other lines. A tap shows which. */
+function reads(row, press, thread) {
+    const item = node("div", "reads"), head = button("", () => press("unfold", {thread, row:row.id}))
+    head.ariaExpanded = String(row.open)
+    head.append(icon("page"), node("span", "clip", row.pages))
+    item.append(head)
+    for (const it of row.all ?? []) {
+        const one = node(it.url ? "a" : "p")
+        if (it.url) Object.assign(one, {href:it.url, target:"_blank", rel:"noreferrer"})
+        one.append(icon("page"), node("span", "clip", it.name), ...it.site ? [node("small", "clip", it.site)] : [])
+        item.append(one)
+    }
+    if (row.rest) {
+        const more = node("details")
+        more.append(node("summary", "", row.rest), ...row.not.map(it => node("small", "", it)))
+        item.append(more)
+    }
+    return item
+}
+
 // What stands for others: work that stands together, a chapter, steps of a kind, or how many more there are.
 function line(row, press, thread) {
     const item = node("div", row.wrong ? "step wrong" : "step"), head = button("", () => press("unfold", {thread, row:row.id}))
@@ -408,6 +428,7 @@ function draw(row, old, view, press, open) {
         }
         return item
     }
+    if (row.pages) return reads(row, press, thread)
     if (row.line) return line(row, press, thread)
     if (Array.isArray(row.now)) return goes(row.now)
     if (row.verb != null) return step(row, press, open, thread)
@@ -673,11 +694,15 @@ export function talk(view, thread, press, open, changed) {
     keep(el("told"), (view.helper?.told || []).map(it => [it.item, it, () => told({...it, from:view.helper.from}, press)]))
     const now = view.reach === "Here" && view.now
     const front = !!view.runs?.front.length
-    keep(el("now"), now ? [["now" + front, now, old => {
+    // Until its plan opens nobody works: nothing moves, and no second is counted.
+    const limit = now?.[2] === "limit"
+    keep(el("now"), now ? [["now" + front + limit, now, old => {
         const item = old ?? (front ? button("", () => running(false, press), "now") : node("div", "now"))
-        if (!old) item.append(logo(16, now[2]), time(now[0]), node("span", "clip"))
-        item.firstChild.dataset.busy = now[2]
-        item.children[1].dataset.since = now[0]
+        if (!old) item.append(...limit ? [sign("limit")] : [logo(16, now[2]), time(now[0])], node("span", "clip"))
+        if (!limit) {
+            item.firstChild.dataset.busy = now[2]
+            item.children[1].dataset.since = now[0]
+        }
         item.lastChild.textContent = now[1]
         return item
     }]] : [])
