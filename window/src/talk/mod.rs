@@ -53,11 +53,16 @@ mod names_tests;
 pub use models::{Models, NAME as MODELS, TALL, open as choose_model, open_for_new, turn as who_answers};
 #[cfg(test)]
 mod afar_tests;
+#[cfg(test)]
+mod long_tests;
 pub mod may;
 mod opened;
 mod passed;
 mod prints;
 pub mod projects;
+mod proof;
+#[cfg(test)]
+pub mod proof_tests;
 #[cfg(test)]
 mod read_tests;
 pub mod relay;
@@ -1276,7 +1281,9 @@ impl Area for Talk {
         if let Some((line, stood)) = self.pressed {
             let now = doc.rect(line).raw();
             // One that is itself higher than all of that shows how it begins.
-            let least = (rect.y + rect.h - (dock + SHOWS) * part - room - now.h).max(rect.y + TOP * part);
+            // What proves work stands at the very end, where nobody would see it open: that comes up as a whole.
+            let shows = proof::opened(doc, line).map_or(SHOWS * part, |it| it.max(SHOWS * part));
+            let least = (rect.y + rect.h - dock * part - shows - room - now.h).max(rect.y + TOP * part);
             let y = doc.node(self.scroll).scroll.y + now.y - if open(doc, line) { stood.min(least) } else { stood };
             self.eye.y.set(y.clamp(0.0, doc.max_scroll(self.scroll).y));
             doc.set_scroll(self.scroll, 0.0, self.eye.y.get());

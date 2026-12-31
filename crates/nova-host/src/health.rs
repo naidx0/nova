@@ -346,6 +346,7 @@ impl Host {
         let words = match is {
             Is::Missing => agent.program().map(looked).unwrap_or_default(),
             Is::SignedOut => "Its program answers, and says that nobody is signed in.".into(),
+            Is::Wrong if info.catalog_failed => "The program could not load its models. Try again.".into(),
             Is::Wrong if version.is_empty() => {
                 "A program of that name is there, but it does not answer as this agent does.".into()
             }

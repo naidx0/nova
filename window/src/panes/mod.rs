@@ -211,9 +211,13 @@ impl Panes {
         if let Some(was) = self.sizes.replace(now).filter(|it| Some(it) != self.sizes.as_ref()) {
             let now = self.sizes.as_ref().unwrap();
             // The list goes also by key: without that nobody sees where the page went. A window that is pulled, another tab and
-            // what is in the hand are there at once.
+            // what is in the hand are there at once, and a plan that comes by itself.
             let list = was.0 != now.0;
-            let moves = !pulls && !crate::pace::at_once(doc) && was.1[1..] == now.1[1..] && was.2 == now.2;
+            let moves = !pulls
+                && !crate::plans::came(nova)
+                && !crate::pace::at_once(doc)
+                && was.1[1..] == now.1[1..]
+                && was.2 == now.2;
             let moves = moves && !nova.narrow && (list || !doc.has_class(doc.root(), "by-key"));
             let all = panes.iter().filter_map(|it| Some((it, doc.get_element_by_id(&format!("pane-{}", it.id))?)));
             let all: Vec<_> = all.map(|(it, node)| stood(doc, node, words(nova, it.view))).collect();

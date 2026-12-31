@@ -154,34 +154,25 @@ fn a_step_that_is_over_goes_into_the_line_above_in_one_movement() {
     }
 }
 
-/// "In the row over the box quiet numbers count along while it works: files read, files changed with + and -, commands, tests
-/// passed; only what is more than none, only what happened in this turn." However narrow the window is, none lies on another.
+/// Quiet numbers counted along there: files read and changed, + and -, commands, tests. All of it is done, and it stands in the
+/// line over the answer (125, 99). However narrow the window is, what it does now has its words.
 #[test]
-fn what_came_of_the_turn_counts_along_over_the_box() {
+fn what_came_of_the_turn_does_not_stand_over_the_box() {
     let mut t = Told::new();
-    let came = |t: &Told| t.s.each(".talk-came > span");
-    assert!(came(&t).is_empty(), "nothing yet");
     t.does(read("src/till.ts"));
-    assert_eq!(came(&t), ["1read"]);
-    t.does(read("src/tax.ts"));
     t.write("src/till.ts", 14, 9);
-    t.write("src/till.ts", 5, 1);
     t.does(ran("npm test", "46 passed"));
-    let all = ["2read", "1changed", "+19 \u{2212}10", "1command", "46passed"];
-    assert_eq!(came(&t), all);
     t.puts(words("The whole shop has to agree with it, and so do the letters."), 0);
     t.does(runs("npm test"));
     for wide in [1440.0, 860.0, 620.0, 480.0, 400.0] {
         t.s.window.ui.set_viewport(wide, 860.0, 1.0);
         t.s.run(600.0);
-        let line = t.s.one(".talk-now");
-        let line = t.s.rect(line);
-        let parts = t.s.all(".talk-now .talk-since, .talk-now .talk-says, .talk-came > span").into_iter();
-        let mut at: Vec<_> = parts.map(|it| t.s.rect(it)).filter(|it| it[2] > 0.5).collect();
-        at.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        assert!(at.windows(2).all(|two| two[0][0] + two[0][2] <= two[1][0] + 0.6), "{wide}: {at:?}");
-        assert!(at[1][2] > 90.0, "{wide}: what it is at has its words: {at:?}");
-        assert!(at.iter().all(|it| it[0] + it[2] <= line[0] + line[2] + 0.6), "{wide}: {at:?} in {line:?}");
+        let says = t.s.says(".talk-now");
+        for done in ["read", "changed", "+14", "command", "passed"] {
+            assert!(!says.contains(done), "{wide}: {says}");
+        }
+        let now = t.s.one(".talk-now .talk-says");
+        assert!(t.s.rect(now)[2] > 90.0, "{wide}: what it is at has its words");
     }
 }
 

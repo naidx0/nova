@@ -333,6 +333,7 @@ fn away(nova: &Nova) -> Vec<String> {
         Some(HERE) => c.words,
         // Only on this computer there is an engine to speak of.
         _ if c.words == nova_model::AWAY => format!("{} is away. Your words wait here", c.name),
+        _ if c.strange => format!("The Nova on {} does not fit this one", c.name),
         _ => format!("{}: {}", c.name, c.words),
     })
     .collect()

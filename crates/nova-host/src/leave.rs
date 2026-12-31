@@ -65,7 +65,7 @@ impl Host {
                 // Agents that only wait for the next message go now, and not after minutes.
                 self.wanted.send_replace(true);
                 let idle = if std::mem::take(&mut room.idle) && !room.now { self.idle().await } else { None };
-                self.leaves(room.now, idle, CHANGES)
+                self.leaves(room.now || self.newest.hurries(), idle, CHANGES)
             };
             if matches!(now, Stays::Same | Stays::Leaves) {
                 line.end(Out::words(&now).ok());
@@ -113,6 +113,7 @@ impl Host {
             return Stays::Until { threads: 1, terminals: 0 };
         }
         core.leaves = true;
+        self.newest.leaves();
         for window in core.windows.values() {
             window.line.end(Out::words(&Down::Bye { words: words.into() }).ok());
         }

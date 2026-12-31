@@ -16,15 +16,15 @@
 .ask-row.comes { animation: appears var(--slides) var(--lands); }
 .ask-says { padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Its cell has a line around it while the question waits, a blue one while it is open, and is full once it is answered. */
-.ask-sign { position: relative; flex: none; display: grid; place-items: center; width: 18px; height: 18px; color: var(--words3); font: var(--count); font-style: normal; }
+/* A number stands there by itself, so one with two digits has as much air as one with one. It is blue while its question is
+   open, and a full cell takes its place once that is answered. */
+.ask-sign { position: relative; flex: none; display: grid; place-items: center; width: 18px; height: 18px; color: var(--words3); font: var(--second); font-style: normal; }
 .ask-sign > * { grid-row: 1; grid-column: 1; }
 .ask-sign svg { width: 18px; height: 18px; }
-.ask-sign path { fill: none; stroke: var(--grip); stroke-width: 1.2px; }
+.ask-sign path { fill: var(--ask); }
 .ask-sign .ico { position: relative; width: 12px; height: 12px; color: var(--on-white); }
 .is-open .ask-sign { color: var(--ask); }
-.is-open .ask-sign path { stroke: var(--ask); }
-.is-done .ask-sign path { fill: var(--ask); stroke: var(--ask); }
+.is-over .ask-sign .ico { color: var(--words3); }
 
 .ask-line { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 12px; border-radius: var(--r-pane); text-align: left; }
 button.ask-line:hover { background: var(--under); }

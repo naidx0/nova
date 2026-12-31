@@ -475,7 +475,7 @@ pub fn service(
 }
 
 /// A line of a change without its sign, and whether it came or went.
-fn part(line: &str) -> (&'static str, &str) {
+pub(super) fn part(line: &str) -> (&'static str, &str) {
     match line.as_bytes().first() {
         Some(b'+') => ("told-more", &line[1..]),
         Some(b'-') => ("told-less", &line[1..]),

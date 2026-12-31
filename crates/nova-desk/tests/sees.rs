@@ -4122,7 +4122,7 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
     };
     assert_eq!([0, 1].map(|at| w.app.desk.told(t, at)), [None, Some(told)]);
     // What it changed stands right under its words, and this under that.
-    put(&mut w, call(Tool::Write, "send.ts", Some(Changes { files: 1, added: 1, removed: 0 })));
+    put(&mut w, call(Tool::Write, "send.md", Some(Changes { files: 1, added: 1, removed: 0 })));
     put(&mut w, words("Mended."));
     put(&mut w, Body::Ended(Ended { why: Why::Done, took: 7_000, ..Ended::default() }));
     let last = w.rows(t).len() - 1;
@@ -12765,6 +12765,43 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
     }
 }
 
+/// In a short list no provider has a line of its own, and there nothing said why one is not in it.
+#[test]
+fn one_whose_models_did_not_load_says_so_in_a_short_list_and_in_a_long_one() {
+    for (many, signed_in) in [(2, None), (20, None), (2, Some(true)), (20, Some(true))] {
+        let says = if signed_in.is_none() { "has no model yet" } else { "could not load models" };
+        let mut w = World::new(1);
+        let mut all = six();
+        all.retain(|it| it.name == "claude" || it.name == "codex");
+        all.iter_mut().for_each(|it| it.models.truncate(many));
+        let open = AgentInfo { name: "opencode".into(), label: "OpenCode".into(), ..all[0].clone() };
+        let mine = Pick { agent: "opencode".into(), model: Some("own/one".into()), effort: None };
+        all.push(AgentInfo { models: vec![], signed_in, catalog_failed: true, ..open });
+        w.all[0].agents = all;
+        w.app = App::here(1, 1);
+        w.rest();
+        let t = w.thread(0, "a");
+        w.app.desk.choose_model(t);
+        let c = w.app.desk.choosing().unwrap();
+        let line = c.rows().into_iter().find_map(|it| if let InList::Provider(n) = it { Some(n) } else { None });
+        assert_eq!(c.folds(), many == 20);
+        let its = c.providers.iter().position(|it| it.agent == "opencode").unwrap();
+        assert!(c.rows().contains(&InList::Provider(its)) && (c.folds() || line == Some(its)), "{many}");
+        assert_eq!((&*c.providers[its].says, c.offers(its)), (says, 0));
+        let presses = [&c.providers[its].does, &c.providers[its].also].map(|it| it.as_ref().map(|it| it.0));
+        let sign_in = [Some("Sign in"), Some("Try again")];
+        assert_eq!(presses, if signed_in.is_none() { sign_in } else { [Some("Try again"), None] });
+        w.app.desk.find_model("opencode");
+        let c = w.app.desk.choosing().unwrap();
+        assert_eq!(c.rows(), [InList::Provider(its)], "{many}: what is looked for is that line, and no model");
+        w.app.desk.close_models();
+        // A chat that has a model of it keeps that, and the list does not say that it is gone.
+        w.app.desk.pick(t, mine);
+        w.app.desk.choose_model(t);
+        assert_eq!(w.app.desk.choosing().unwrap().unlisted.as_ref().unwrap().says, says);
+    }
+}
+
 /// "We should only show so many models. Maybe four. Just make it obvious." Forty of one provider stood there at once.
 #[test]
 fn decided_an_opened_provider_shows_four_models_and_then_show_more() {
@@ -15711,6 +15748,54 @@ fn a_computer_says_whether_it_is_this_one_awake_asleep_or_lets_nobody_in() {
     assert!(Connected::default().stands(d, Row::Computer(1)).silent.is_some(), "since when, so that it counts on");
     d.hear(&road(1), Down::Bye { words: "This is not open to you.".into() });
     assert_eq!(says(d, Row::Computer(1)), (two, "This is not open to you.".into()), "it is not asleep");
+}
+
+#[test]
+fn which_nova_a_computer_has_is_known_also_when_it_is_away_and_told_only_when_it_is_another() {
+    use nova_desk::connected::{Connected, Row};
+    let hears = |d: &mut Desk, road: &str, name: &str, version: &str| {
+        let host = nova_model::Host {
+            id: HostId::new(),
+            name: name.into(),
+            system: "test".into(),
+            laptop: false,
+            made: None,
+            version: version.into(),
+        };
+        d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear(road, Down::Rows { rev: 1, rows: vec![], anew: true });
+        // All of its list is there when each question of the window has its answer.
+        for out in d.take() {
+            if let nova_desk::Out::Say { up: Up::Get { id, get: Get::Older { .. } }, .. } = out {
+                d.hear(road, Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
+            }
+        }
+    };
+    let says = |d: &Desk| Connected::default().stands(d, Row::Computer(1)).about;
+    for (theirs, told) in [
+        ("0.0.10", "awake"),
+        ("0.0.9", "awake, Nova 0.0.9 is older than here"),
+        ("0.0.11", "awake, Nova 0.0.11 is newer than here"),
+        ("next", "awake, Nova next is older than here"),
+    ] {
+        let mut one = Desk::open([], 0, [0; 16]);
+        one.link(HERE);
+        one.link("studio");
+        assert_eq!(one.computers()[1].version, None, "it was never here");
+        hears(&mut one, HERE, "Desk", "0.0.10");
+        hears(&mut one, "studio", "Studio", theirs);
+        assert_eq!(says(&one), told);
+        let kept: Vec<_> = one.lists().collect();
+        let again = Desk::open(kept, 0, [0; 16]);
+        let its = again.computers().into_iter().find(|it| it.name == "Studio").expect("it is still known");
+        assert_eq!((its.reach, its.version), (Reach::Away, Some(theirs)));
+        // It answers, and no longer in words that this one knows.
+        one.hear("studio", Down::Bye { words: nova_model::STRANGE.into() });
+        assert!(one.computers()[1].strange);
+        assert_eq!(says(&one), "its Nova and this one do not understand each other. Update both");
+        one.hear("studio", Down::Bye { words: nova_model::AWAY.into() });
+        assert!(!one.computers()[1].strange);
+    }
 }
 
 /// Its talk is there over whatever is open: what it says comes, counts as seen, and nothing in front changes for it.

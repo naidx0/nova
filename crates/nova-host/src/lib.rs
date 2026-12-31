@@ -3,6 +3,9 @@
 //! `program` is all of it, as `nova host <folder>` runs it; `run` starts it inside another program. `acts` is what each
 //! act changes, `turn` is one thread at work, `words` is what they write for the list. Terminals, pages, routines and MCP will each be another file with its own `Order`s and tasks beside `turn`.
 
+// What keeps everything going is one future in another, deeper than the compiler looks by itself.
+#![recursion_limit = "256"]
+
 mod accounts;
 mod acts;
 mod app;
@@ -40,8 +43,10 @@ mod logs;
 mod loops;
 mod made;
 mod memory;
+mod newest;
 mod opened;
 mod own;
+mod passwords;
 mod picks;
 mod pieces;
 mod place;
@@ -117,10 +122,11 @@ pub use brain::BEFORE_SAID;
 pub use decisions::Source;
 #[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
+pub use newest::Brings;
 pub use nova_model::CLOSED;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
-pub use program::{CHECK, program, program_with_door};
+pub use program::{CHECK, program, program_with, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;
 #[cfg(feature = "pretend")]
@@ -201,6 +207,8 @@ pub struct Limits {
     pub mail: Duration,
     /// With the servers that agents use.
     pub servers: Patience,
+    /// The program that brings this computer to the newest Nova, when it can do that by itself.
+    pub newest: Option<Brings>,
     /// How long a use of a skill or a service is only in memory, at most.
     pub uses: Duration,
     /// For one part to say how it stands.
@@ -249,6 +257,10 @@ pub struct Limits {
     pub check_ends: Duration,
     /// How often it is looked whether a computer that was taken away is paired again, while one has helpers of here.
     pub paired: Duration,
+    /// How long the person has to say yes when another computer of theirs wants the passwords that are saved here.
+    pub gives: Duration,
+    /// How long a window has to say how many are saved here. It asks nobody.
+    pub counts: Duration,
 }
 
 impl Limits {
@@ -281,6 +293,7 @@ impl Default for Limits {
             mail: Duration::from_secs(120),
             // The first start of one often fetches it from the network.
             servers: Patience { start: 60_000, silent: 300_000 },
+            newest: None,
             uses: Duration::from_secs(60),
             check: health::PATIENCE,
             looks: Duration::from_secs(10),
@@ -304,6 +317,8 @@ impl Default for Limits {
             place: Duration::from_secs(10 * 60),
             check_ends: Duration::from_secs(24 * 60 * 60),
             paired: Duration::from_secs(60),
+            gives: Duration::from_secs(3 * 60),
+            counts: Duration::from_secs(10),
         }
     }
 }
@@ -357,6 +372,8 @@ struct Host {
     core: Mutex<Core>,
     /// The models that each agent named when it was last asked. Read while the core is held, so never the other way round.
     models: Mutex<HashMap<String, Vec<nova_model::ModelInfo>>>,
+    /// Since when that holds, and whose list it is: a talk that is older than a look knows less. Asked while `models` is held.
+    dated: Mutex<HashMap<String, (Instant, Listed)>>,
     /// The version that each had then.
     versions: Mutex<HashMap<String, String>>,
     /// What each said last, with the sign-in that is in use: what Nova does by itself starts no program to hear it again.
@@ -401,10 +418,13 @@ struct Host {
     logs: Mutex<u64>,
     prices: Mutex<logs::prices::Known>,
     servers: servers::Servers,
+    passwords: passwords::Asked,
     /// What the other door knows of the way to it.
     outside: Option<Arc<dyn nova_link::Outside>>,
     /// A window waits for this engine to leave: see `leave`.
     wanted: watch::Sender<bool>,
+    /// How far this computer is on its way to the newest Nova.
+    newest: newest::Bringing,
     /// Whose programs are there without work, the longest first. Told also when a window looks at something else.
     ready: watch::Sender<Vec<ThingId>>,
     /// Memory was short at the last look, see `feels`.
@@ -639,6 +659,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         swarm,
         finder: Mutex::new(store.finder().map_err(|e| e.to_string())?),
         models: Mutex::default(),
+        dated: Mutex::default(),
         versions: Mutex::default(),
         lately: Mutex::default(),
         mute: Mutex::default(),
@@ -695,6 +716,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         changes: changes::Changes::new(&folder, private),
         copying: Mutex::default(),
         wanted: watch::Sender::new(false),
+        newest: Default::default(),
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
@@ -711,6 +733,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         takes: takes::Seen::default(),
         holding: left::Holding::default(),
         servers: servers::Servers::new(keys, limits.servers),
+        passwords: passwords::Asked::default(),
         outside: other.as_ref().and_then(|door| door.outside()),
         errands: AtomicBool::new(true),
         _lock: lock,
@@ -968,6 +991,7 @@ async fn serve(host: Arc<Host>, Accepted { stream, thread, who, active }: Accept
     host.hands.window_gone(id);
     host.lent(id, vec![]);
     host.lends.forget(id);
+    host.passwords.window_gone(id);
     host.ready.send_modify(|_| {});
     // A pipe forgets what was not read yet when it closes, so the last words get a moment to arrive.
     let _ = timeout(Duration::from_secs(2), async { while ear.frame().await.is_ok() {} }).await;
@@ -998,8 +1022,17 @@ async fn first(
         if let Ok(what) = serde_json::from_slice::<nova_model::carry::Carry>(&first) {
             return host.serves_carry(what, ear, line, active).await;
         }
+        if let Some(device) = &from.1
+            && let Ok(what) = serde_json::from_slice::<nova_model::passwords::Passwords>(&first)
+        {
+            return host.serves_passwords(what, device, ear, line, active).await;
+        }
         if let Ok(nova_model::afar::Between::Helpers(what)) = serde_json::from_slice(&first) {
             return host.serve_helpers(what, ear, line, (from.1.as_deref().unwrap_or_default(), active)).await;
+        }
+        // Before any question of versions, so that two that no longer understand each other still get to the same one.
+        if let Ok(ask) = serde_json::from_slice::<nova_model::Newest>(&first) {
+            return host.asked_for_newest(ask, ear, line, (from.1.as_deref().unwrap_or_default(), active)).await;
         }
     }
     if let Ok(hello) = serde_json::from_slice(&first) {
@@ -1020,9 +1053,7 @@ async fn listen(
         return;
     }
     if protocol != PROTOCOL {
-        let words = "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If \
-                     it does not, close Nova everywhere and open it again.";
-        line.end(Out::words(&Down::Bye { words: words.into() }).ok());
+        line.end(Out::words(&Down::Bye { words: nova_model::STRANGE.into() }).ok());
         return std::future::pending().await;
     }
     let guest = match guest {
@@ -1092,7 +1123,8 @@ async fn listen(
             say_ahead(line, &Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
             continue;
         }
-        if matches!(up, Up::Watch { .. }) {
+        let watches = matches!(up, Up::Watch { .. });
+        if watches {
             line.listed().await;
         }
         if person.is_none_or(|who| guest::pass(host, id, who, line, &up))
@@ -1100,6 +1132,9 @@ async fn listen(
         {
             line.end(Out::words(&Down::Bye { words: e.to_string() }).ok());
             return std::future::pending().await;
+        }
+        if watches {
+            host.hands_newest(Some(id));
         }
         line.room().await;
     }
@@ -1534,6 +1569,7 @@ impl Host {
             Up::Offers(offers) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.offers = offers),
             Up::Soon(soon) => self.soon(id, soon),
             Up::Uses(uses) => self.used_in(id, &uses),
+            Up::Newest(far) => self.heard_newest(id, far),
             Up::Prints(prints) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.quiet = !prints),
             Up::Hello { .. } => {}
         }
@@ -1784,6 +1820,8 @@ impl Host {
                 let got = items.map(|mut items| {
                     // A guest gets nothing of that at all.
                     if light && guest.is_none() {
+                        // Of these only the last line stays, and a number can stand in any.
+                        nova_model::proof::fill(&mut items);
                         items.iter_mut().for_each(Item::cut);
                     }
                     // The window asks on from the last one it gets.
@@ -1853,11 +1891,18 @@ impl Host {
             }
             Get::Carry(ask) => {
                 // It says what comes onto this computer, so only a window of it may.
-                let own = self.core().windows.get(&window).is_some_and(|w| w.guest.is_none() && w.device.is_none());
-                if !own {
+                if !self.core().windows.get(&window).is_some_and(Window::is_here) {
                     return give(Err(no(NoCode::Forbidden, "Open Nova on that computer itself.")));
                 }
                 self.spawn(async move { give(host.asked_to_carry(ask).await.map(Got::Carry)) });
+            }
+            Get::Passwords(ask) => {
+                // The yes to it is worth something only from who sits here.
+                if !self.core().windows.get(&window).is_some_and(Window::is_here) {
+                    return give(Err(no(NoCode::Forbidden, "Open Nova on that computer itself.")));
+                }
+                let comes = self.asked_for_passwords(window, ask);
+                self.spawn(async move { give(comes.await.map(Got::Passwords)) });
             }
             Get::Check(part) => self.spawn(async move {
                 // Only a person asks here. What an agent asks for must not bring up a question of the system.
@@ -1951,11 +1996,15 @@ impl Host {
                     let finder = || host.finds();
                     let got = match it {
                         Get::Made(words) => {
+                            // Programs are many, and take no place from what else there is.
+                            let code = std::cell::Cell::new(0);
                             let shows = |it: &nova_model::Piece| {
-                                !matches!(&it.is, nova_model::Made::File(url) if nova_model::files::is_code(url))
-                                    && library::lies(it)
+                                let has_place = !library::is_code(it) || code.get() < LIBRARY;
+                                let shows = has_place && library::lies(it);
+                                code.set(code.get() + usize::from(shows && library::is_code(it)));
+                                shows
                             };
-                            let found = finder().and_then(|it| it.searches_made(&words, host.nova, 5 * LIBRARY, shows));
+                            let found = finder().and_then(|it| it.searches_made(&words, host.nova, 6 * LIBRARY, shows));
                             found.map(Got::Library)
                         }
                         Get::MadeSince(since) => {
@@ -2145,12 +2194,32 @@ impl Host {
     async fn asks_itself(self: &Arc<Self>, agent: &dyn Agent, by: By) -> AgentInfo {
         let programs = self.core().programs;
         let sign_in = agent.help().sign_in.unwrap_or_default();
+        let began = Instant::now();
         match timeout(LOOK, agent.look()).await {
             Ok(info) => {
-                let listed = if info.models.is_empty() { Listed::Unknown } else { Listed::Program };
+                // One that is asked in a talk without a project may name others in one.
+                let own = !info.models.is_empty() && !agent.efforts_one_at_a_time();
+                let listed = if own { Listed::Program } else { Listed::Unknown };
                 let mut info = self.with_said(agent, AgentInfo { listed, ..info }, by, programs).await;
                 info.can = nova_agents::can(agent, info.can);
-                lock(&self.models).insert(agent.name().into(), info.models.clone());
+                let same = agent.efforts_one_at_a_time()
+                    && info.version.as_ref().is_some_and(|v| lock(&self.versions).get(agent.name()) == Some(v));
+                {
+                    let (mut known, mut dated) = (lock(&self.models), lock(&self.dated));
+                    let (old, date) = (known.get(agent.name()), dated.get(agent.name()));
+                    let newer = date.filter(|it| agent.efforts_one_at_a_time() && it.0 > began);
+                    if let Some(((_, listed), old)) = newer.zip(old) {
+                        // A talk opened after this look began and has already named its models.
+                        (info.models, info.listed) = (old.clone(), *listed);
+                    } else {
+                        if same && let Some(old) = old {
+                            let selected = info.models.first().map(|it| it.id.clone());
+                            said::learned(&mut info.models, old, selected.as_deref());
+                        }
+                        known.insert(agent.name().into(), info.models.clone());
+                        dated.insert(agent.name().into(), (began, info.listed));
+                    }
+                }
                 lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());
                 {
                     let (mut core, name) = (self.core(), agent.name());

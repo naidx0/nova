@@ -699,3 +699,23 @@ fn column<T: DeserializeOwned>(row: &rusqlite::Row) -> rusqlite::Result<T> {
 
 #[cfg(test)]
 mod steps;
+
+/// A new version can fall back to the one before, and then that one has to open the work. Whoever raises `VERSION` leaves
+/// `<file>-before-<version>` from before the change, and says here if the file is called otherwise.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn whoever_raises_the_version_leaves_a_copy_for_the_one_before() {
+    let leaves = |before: i64| {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("it.db");
+        drop(Store::open(&file).unwrap());
+        Connection::open(&file).unwrap().pragma_update(None, "user_version", before).unwrap();
+        drop(Store::open(&file).unwrap());
+        let copy = folder.path().join(format!("it.db-before-{before}"));
+        let version = |db: Connection| db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
+        copy.is_file() && Connection::open(copy).and_then(version) == Ok(before)
+    };
+    assert!((1..VERSION).all(leaves), "the version before could not open the work any more");
+    // There is none before the first, so this finds nothing.
+    assert!(!leaves(0));
+}

@@ -40,6 +40,7 @@ async fn turn(root: &Path, name: &str, task: &str) {
         name: it.name.clone(),
         program: it.program.clone(),
         tab: false,
+        whole: false,
         needs: None,
     }]));
 

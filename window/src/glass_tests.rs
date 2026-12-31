@@ -20,6 +20,12 @@ const HIGH: u32 = 1000;
 fn evening() -> crate::files::Seen {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("evening.png");
+    evening_in(&path, 1.0);
+    crate::files::Seen::read(&path, WIDE).unwrap()
+}
+
+/// Of `warm` 1 it has all of its colours, and below that it is as grey as a day with rain.
+fn evening_in(path: &std::path::Path, warm: f32) {
     let mix = |a: [f32; 3], b: [f32; 3], part: f32| [0, 1, 2].map(|n| a[n] + (b[n] - a[n]) * part.clamp(0.0, 1.0));
     let dot = |x: f32, y: f32| {
         let mut ink = mix([36.0, 84.0, 214.0], [255.0, 138.0, 76.0], y * 1.7);
@@ -30,12 +36,13 @@ fn evening() -> crate::files::Seen {
             let edge = 0.52 + n * 0.14 + 0.06 * ((x * (5.0 + n * 2.0)) + n * 1.9).sin();
             ink = mix(ink, tone, (y - edge) * 300.0);
         }
+        let rain = (ink[0] + ink[1] + ink[2]) / 3.0;
+        let ink = mix([rain, rain + 6.0, rain + 14.0], ink, warm);
         Rgba8([ink[0] as u8, ink[1] as u8, ink[2] as u8, 255])
     };
     let dots: Vec<_> =
         (0..WIDE * HIGH).map(|n| dot((n % WIDE) as f32 / WIDE as f32, (n / WIDE) as f32 / HIGH as f32)).collect();
-    stencil_image::write_png(&path, WIDE, HIGH, &dots).unwrap();
-    crate::files::Seen::read(&path, WIDE).unwrap()
+    stencil_image::write_png(path, WIDE, HIGH, &dots).unwrap();
 }
 
 /// The three kinds: small pills, what opens, and where one reads for minutes.
@@ -192,8 +199,10 @@ fn empty_part(s: &mut Screen) -> Vec<Rgba8> {
     crate::tests::dots(&s.image(), place)
 }
 
-/// Seen in the first pictures of 0.0.11: "Words behind it are smears right under what one types." A colour behind the box, a
-/// letter never: its lightest and its darkest dot are 6 apart at most, as in Settings, on both systems and in each look.
+/// Seen in the first pictures of 0.0.11: "Words behind it are smears right under what one types." And of 0.0.11 itself: "You can
+/// see some color, text a little bit sometimes too, not too glassy ... and clean blurs" (decided 53). So where words are behind
+/// the box it is a little lighter than where none are, by 3 at least and by 14 at most. And it goes over softly: two dots as far
+/// apart as a line is thick are alike, so no letter and no line has an edge there. On both systems and in each look.
 #[test]
 fn a_busy_talk_is_no_shape_behind_the_box() {
     let mut s = Screen::new();
@@ -206,14 +215,22 @@ fn a_busy_talk_is_no_shape_behind_the_box() {
         s.run(500.0);
         let all: Vec<_> = empty_part(&mut s).iter().map(|it| it.0[1]).collect();
         let (low, high) = (all.iter().min().unwrap(), all.iter().max().unwrap());
-        if high - low > 6 {
-            wrong.push(format!("{system}, {look:?}: from {low} to {high}"));
+        // Four points to the side and four down.
+        let wide = ((s.rect(s.one(".box"))[2] - 48.0) * 2.0) as usize;
+        assert_eq!(all.len() % wide, 0, "rows of {wide}");
+        let step = |from: usize, to: usize| all.get(to).map_or(0, |it| it.abs_diff(all[from]));
+        let edge = (0..all.len())
+            .map(|n| step(n, n + 8 * wide).max(if n % wide + 8 < wide { step(n, n + 8) } else { 0 }))
+            .max();
+        if !(3..=14).contains(&(high - low)) || edge > Some(4) {
+            wrong.push(format!("{system}, {look:?}: from {low} to {high}, and {edge:?} within four points"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// "Windows doesn't show glass": over a picture one sees its colour in the box, on both systems and in each look.
+/// "Windows doesn't show glass", and "transparent to the point where you can see some color" (decided 53): over a picture one sees its
+/// colour in the box at a glance, on both systems and in each look.
 #[test]
 fn the_box_has_the_colour_of_what_lies_behind_it() {
     let mut s = Screen::new();
@@ -227,16 +244,17 @@ fn the_box_has_the_colour_of_what_lies_behind_it() {
         s.run(500.0);
         let all = empty_part(&mut s);
         let [r, g, _, _] = all[all.len() / 2].0;
-        if g < r + 10 {
+        if g < r + 16 {
             wrong.push(format!("{system}, {look:?}: red {r}, green {g}"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// "As it was, a bit more glassy": over the empty page the box has the ground that it had in 0.0.10.
+/// "Some type of dark system" (decided 53): over the empty page the box is a dark step above it, a small one, and the same as where
+/// it is solid. In 0.0.11 it was a light grey plate there, with 1.37 against the page in Night.
 #[test]
-fn over_the_empty_page_the_box_has_the_ground_that_it_had() {
+fn over_the_empty_page_the_box_is_dark_and_as_where_it_is_solid() {
     let mut s = Screen::new();
     behind_the_box(&mut s);
     s.window.ui.add_sheet("empty", ".answer { visibility: hidden; }");
@@ -245,10 +263,12 @@ fn over_the_empty_page_the_box_has_the_ground_that_it_had() {
         s.window.nova.act(|d| _ = d.set("frame", look.key()));
         s.run(500.0);
         let all = empty_part(&mut s);
-        let is = all[all.len() / 2].0[0];
-        let had = s.window.ui.node(s.one(".box")).style().computed.var_color("--box-ground").unwrap().to_rgba8().0[0];
-        if is.abs_diff(had) > 1 {
-            wrong.push(format!("{look:?}: {is} and not {had}"));
+        let is = all[all.len() / 2];
+        let style = &s.window.ui.node(s.one(".box")).style().computed;
+        let [solid, page] = ["--box-ground", "--page"].map(|it| style.var_color(it).unwrap().to_rgba8());
+        let step = is.rgb().contrast(page.rgb());
+        if is.0[0].abs_diff(solid.0[0]) > 1 || !(1.2..1.3).contains(&step) {
+            wrong.push(format!("{look:?}: {is:?}, solid it is {solid:?}, and it has {step:.2} against the page"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -381,6 +401,67 @@ fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
     }
     crate::tests::notes("quiet", &ratios);
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Every grey that the window has a name for is lighter on what opens, wherever a line of it uses one: at rest, under the
+/// pointer and on the row that was chosen.
+#[test]
+fn each_quiet_ink_is_read_over_white_on_what_opens() {
+    const INKS: [&str; 7] = ["words2", "words3", "step", "helps", "row-rests", "idle", "on-glass"];
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    s.window.ui.add_sheet("inks", &INKS.map(|it| format!(".ink-{it} {{ color: var(--{it}); }}")).join("\n"));
+    let (mut wrong, mut ratios) = (vec![], String::new());
+    for class in ["glass", "glass clear"] {
+        let (behind, rows) = sheet_of(&mut s, class);
+        let inks = rows.map(|row| {
+            INKS.map(|name| {
+                let doc = &mut s.window.ui;
+                let ink = doc.create(stencil_ui::Tag::Span);
+                doc.add_class(ink, &format!("ink-{name}"));
+                doc.append(row, ink);
+                ink
+            })
+        });
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            doc_background(&mut s, behind, "white");
+            s.over(rows[1]);
+            s.run(200.0);
+            let image = s.image();
+            for ((state, row), inks) in ["rests", "under the pointer", "chosen"].into_iter().zip(rows).zip(inks) {
+                let [x, y, _, h] = s.rect(row);
+                let paper = image.pixel((x + 60.0) as u32, (y + h / 2.0) as u32).rgb();
+                for (name, node) in INKS.into_iter().zip(inks) {
+                    let ink = s.window.ui.node(node).style().computed.color(Property::Color).to_rgba8().rgb();
+                    let is = ink.contrast(paper);
+                    ratios.push_str(&format!("{class}, {look:?}, {state}, {name}: {is:.2}\n"));
+                    if is < 4.5 {
+                        wrong.push(format!("{class}, {look:?}, {state}, {name}: {ink:?} on {paper:?} has {is:.2}"));
+                    }
+                }
+            }
+        }
+        s.window.ui.remove(behind);
+    }
+    crate::tests::notes("inks", &ratios);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What one allows is read before all else: nothing of the talk shows through the ground of a question, one or several.
+#[test]
+fn a_question_at_the_box_has_the_ground_of_a_question_and_not_that_of_a_menu() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.asks_first();
+    s.say("ask rm -r old");
+    s.until("its question", |s| !s.all(".question-place .question").is_empty());
+    s.run(600.0);
+    let place = s.one(".question-place.glass");
+    let (own, blurs) = glass(&s, place);
+    let style = &s.window.ui.node(s.window.ui.root()).style().computed;
+    let menu = style.var_color("--opens-fill").unwrap().a();
+    assert!(blurs && own > 0.5 && own > menu * 4.0, "{own} of its own, a menu has {menu}, blurs: {blurs}");
 }
 
 const RECEIPT: &str = "The second press now returns the first receipt.\\n\\n```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    if !seen.insert(order.id) { return Ok(Paid::Before); }\\n    charge(order)\\n}\\n```\\n\\n";
@@ -975,5 +1056,155 @@ fn pictures_of_what_pops_up() {
             s.run(600.0);
             s.still(&format!("pops-{look}-{over}-note"));
         }
+    }
+}
+
+/// The box over words, over a picture and over a white page (decided 53), in a talk that somebody could have, in the two looks that
+/// the owner looks at: `NOVA_PICTURES=<folder>`. In `NOVA_PAGES=<folder>` lie `before.png` and `after.png` of a white page. Over a
+/// command that runs it is in `film_of_a_long_command_behind_the_box`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_box_one_sees_through() {
+    let paid = "The till sent the order again when somebody pressed Pay a second time. The first answer was still on its way, so the \
+                shop saw two orders and took the money for both.\\n\\n## What I changed\\n\\nEach order has a number now before it goes \
+                out. A second press sends the same number, and the shop gives back the receipt of the first one.\\n\\n## How I \
+                checked it\\n\\nI pressed Pay twice, and then ten times, with a slow line and with none at all. Each time there was one \
+                order and one receipt. All 24 tests pass, and two of them are new.\\n\\n## Who paid twice\\n\\nFour customers did, all of \
+                them last Friday between six and seven, when the line was slow. Their orders stand in the list of the shop, and the \
+                second payment can go back to them from there.\\n\\n## What it does not change\\n\\nWhoever really wants the same \
+                things a second time begins a new order, as before. That one has a number of its own and is paid like any \
+                other.\\n\\n## What is left\\n\\nThe four payments are not back yet, because that is money and nobody has said yes \
+                to it. The mail to these customers is written and waits in your drafts.\\n\\n## Where it is\\n\\nThe change is small and \
+                stands in one place, where the till sends the order. The two new tests stand beside it.";
+    let picture = "Yes. The old one was grey all over, because it was taken at noon on a day with rain. I took the same \
+                   hill again, an hour before the sun goes down.\\n\\n## What is new\\n\\nThe sky goes from blue to orange \
+                   now, and the sun stands to the right, where no word lies over it. The hills in front are the green and \
+                   the red of the shop.\\n\\n## What stays\\n\\nIt is as large as the old one, so nothing on the page \
+                   moves, and the file weighs less than before. On a phone it is cut from the left, and the sun stays in \
+                   sight.\\n\\n## Before and after\\n\\nPull the line to see both.\\n\\n```compare\\nbefore.png | \
+                   Before\\nafter.png | After\\n```\\n\\n## Where it shows\\n\\nIt stands at the top of the first page and \
+                   in the mail that goes out on Monday. The old picture is still in the folder, in case you want it back.";
+    let page = "Each line of a receipt was rounded first, and then all of them were added. On most days that is the \
+                   same. On Tuesday three lines ended in half a cent, and together they made one cent too much.\\n\\n## \
+                   What I changed\\n\\nThe lines are added first now, and only the sum is rounded. The till, the page and \
+                   the mail take that sum from one place, so they cannot differ any more.\\n\\n## How I checked it\\n\\nI \
+                   counted all of the receipts of the last month again, and each day is right to the cent. Whoever got a \
+                   wrong receipt has a new one in the mail.\\n\\n## The page\\n\\nThis is the week as it was, and as it \
+                   is.\\n\\n```compare\\nbefore.png | Before\\nafter.png | After\\n```\\n\\nThe other days were right \
+                   already and stay as they are.";
+    let asks = [
+        ("words", "Why was the order paid twice?", paid),
+        ("picture", "Can the picture on the first page be warmer?", picture),
+        ("white", "Tuesday is one cent off. Can you find out why?", page),
+    ];
+    for (look, key) in [("night", "night"), ("ultra-black", "black")] {
+        for (over, ask, says) in asks {
+            let mut s = crate::six::with("claude");
+            std::fs::write(
+                s.folder().join("plays.json"),
+                serde_json::json!({ ask: format!("say {says}") }).to_string(),
+            )
+            .unwrap();
+            s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+            let work = s.folder().join("shop");
+            std::fs::create_dir_all(&work).unwrap();
+            let work = nova_model::files::real(work).unwrap();
+            for (name, warm) in [("before.png", 0.0), ("after.png", 1.0)] {
+                match std::env::var_os("NOVA_PAGES") {
+                    _ if over == "picture" => evening_in(&work.join(name), warm),
+                    Some(pages) => _ = std::fs::copy(std::path::Path::new(&pages).join(name), work.join(name)).unwrap(),
+                    None => {
+                        stencil_image::write_png(&work.join(name), 1200, 750, &vec![Rgba8([255; 4]); 900_000]).unwrap()
+                    }
+                }
+            }
+            let folder = work.to_string_lossy().into_owned();
+            let thing = s.window.nova.here().unwrap();
+            s.window.nova.act(|d| {
+                _ = d.set("frame", key);
+                let project = d.make_project(0, "Shop", Some(folder));
+                d.choose_project(thing, project);
+            });
+            s.run(400.0);
+            s.say(ask);
+            s.until("it answered", |s| {
+                !s.all(".answer").is_empty()
+                    && s.window.nova.desk.running().is_empty()
+                    && (over == "words" || !s.all(".part-both").is_empty())
+                    && s.all(".part-shot").iter().all(|it| s.window.ui.painted::<crate::files::Stage>(*it).is_some())
+            });
+            s.run(1_500.0);
+            // What it shows goes behind the box.
+            let what = if over == "words" { ".answer" } else { ".part-both" };
+            let [it, dock] = [s.one(what), s.one(".dock .box")].map(|it| s.rect(it));
+            let part = if over == "words" { 0.84 } else { 0.55 };
+            s.wheel(".talk-scroll", (it[1] + it[3] * part) - (dock[1] + dock[3] / 2.0));
+            s.over_nothing();
+            s.run(900.0);
+            s.still(&format!("box-{look}-{over}"));
+        }
+    }
+}
+
+/// What the box costs beside that of 0.0.11, by turns in one program: words stream behind it, and one scrolls through a talk.
+/// How long a picture takes, how many take longer than a screen of 60 waits, and what the processors do for all of them. A machine
+/// without a graphics card draws on its processor, so there the two can be compared and no more; one with a card says what a
+/// person waits. `cargo test -- --ignored --exact --nocapture glass_tests::what_the_box_costs_beside_the_one_before`
+#[test]
+#[ignore = "a measurement, for a machine that is still"]
+fn what_the_box_costs_beside_the_one_before() {
+    // The time of all threads of this program, in hundredths of a second. Only Linux tells it without a library.
+    let worked = || {
+        let all = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+        let after =
+            all.rsplit(')').next().unwrap_or_default().split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        [11, 12].iter().filter_map(|n| after.get(*n)?.parse::<u64>().ok()).sum::<u64>()
+    };
+    const BEFORE: &str = ".box { box-shadow: none; } .box.glass { --pop-fill: rgb(56 56 56 / 78%); --pop-filter: blur(12px) saturate(1.6) brightness(0.35); }";
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.say(&format!("say {}\nhold", RECEIPT.repeat(12)));
+    s.until("it works", |s| s.says(".answer").len() > 2000 && !s.all(".talk-now").is_empty());
+    s.run(900.0);
+    s.window.ui.add_sheet("box", "");
+    let mut took: std::collections::BTreeMap<String, (Vec<f64>, u64)> = Default::default();
+    // The first turn only warms up.
+    for turn in 0..7 {
+        let boxes = [("the box of 0.0.11", BEFORE), ("this box", "")];
+        for (name, css) in if turn % 2 == 0 { boxes } else { [boxes[1], boxes[0]] } {
+            s.window.ui.replace_sheet("box", css);
+            s.wheel(".talk-scroll", 100_000.0);
+            s.run(600.0);
+            for does in ["words stream", "one scrolls"] {
+                let answer = s.one(".answer");
+                let (mut all, before) = (vec![], worked());
+                for n in 0..40 {
+                    if does == "words stream" {
+                        s.window.ui.set_style(answer, &format!("transform: translateY({}px)", n % 2 * 4));
+                        s.frame();
+                    } else {
+                        s.wheel(".talk-scroll", if n < 20 { -31.0 } else { 31.0 });
+                    }
+                    let start = std::time::Instant::now();
+                    std::hint::black_box(s.image());
+                    all.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
+                if turn > 0 {
+                    let to = took.entry(format!("{does}, {name}")).or_default();
+                    to.0.extend(all);
+                    to.1 += worked() - before;
+                }
+            }
+        }
+    }
+    for (name, (mut all, worked)) in took {
+        all.sort_by(f64::total_cmp);
+        let (many, late) = (all.len(), all.iter().filter(|it| **it > 16.7).count());
+        println!(
+            "{name}: {:.2} ms in the middle of {many}, {:.2} at 95 of 100, {late} late, and {:.1} ms of the processors for each",
+            all[many / 2],
+            all[many * 95 / 100],
+            worked as f64 * 10.0 / many as f64
+        );
     }
 }

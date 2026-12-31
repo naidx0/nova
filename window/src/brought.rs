@@ -59,7 +59,8 @@ pub fn unpacked(bytes: &[u8]) -> Option<Vec<One>> {
     Some(ones)
 }
 
-/// Which kit these come from, and what of it takes part: another one can ask for others. `shaders.from` keeps it beside them.
+/// Which kit these come from, what of it takes part, and the sum of the ribbon's own: another one can ask for others.
+/// `shaders.from` keeps it beside them.
 #[allow(dead_code, reason = "for the example that writes them, and for a test")]
 pub fn kit() -> String {
     let lock = include_str!("../Cargo.lock");
@@ -67,7 +68,9 @@ pub fn kit() -> String {
     let start = include_str!("start.rs");
     let mut with: Vec<_> = start.split("plugins = [").skip(1).filter_map(|it| it.split(']').next()).collect();
     with.dedup();
-    format!("{}\n{}\n", from.unwrap_or_default(), with.join("; "))
+    let ribbon = include_str!("ribbon/ribbon.wgsl").bytes().filter(|it| *it != b'\r');
+    let ribbon = ribbon.fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    format!("{}\n{}\nribbon.wgsl {ribbon:016x}\n", from.unwrap_or_default(), with.join("; "))
 }
 
 /// One value that goes into or out of a shader.
@@ -203,7 +206,7 @@ mod tests {
     }
 
     /// The kit cannot say on a Mac what it compiles on Windows, but a Mac sees that it is another kit. When this is red, on
-    /// Windows: `cargo run --example shaders -- src/shaders.bin`, and commit both files.
+    /// Windows: `cargo run --example shaders -- src/shaders.bin`, and commit both files. The ribbon is one of them.
     #[test]
     fn they_were_written_with_this_kit() {
         assert_eq!(
