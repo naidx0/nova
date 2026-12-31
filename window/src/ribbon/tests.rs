@@ -23,6 +23,7 @@ fn the_numbers_are_those_of_the_drawing() {
             turned: 0.0,
             samples: 3.0,
             own: None,
+            whole: 1.0,
         };
         for ask in [
             Ask { wide: 96.0, high: 96.0, scale: 2.0, words: Words::Nowhere, ..card },
@@ -555,7 +556,8 @@ fn lies(
     words: Words,
     turned: f64,
 ) -> Image {
-    let rows = record(member, &Ask { wide, high, scale, ground: GROUND, words, turned, samples: 2.0, own: None });
+    let rows =
+        record(member, &Ask { wide, high, scale, ground: GROUND, words, turned, samples: 2.0, own: None, whole: 1.0 });
     let mut scene = Scene::new(Rgba8([0, 0, 0, 255]));
     scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &filled(&rows));
     let [w, h] = [wide, high].map(|it| (it * scale) as u32);
@@ -584,17 +586,20 @@ fn what_a_ribbon_takes() {
         lies((&gpu, &mut draws), its, [96.0, 96.0], 1.0, Words::Nowhere, 0.0);
         says(format!("the first ribbon {what}: {:.1} ms", begins.elapsed().as_secs_f64() * 1000.0));
     }
+    // It is made beside the window, and until then nothing is drawn.
+    made(&gpu, &mut draws);
     for (name, [wide, high]) in [("card", [232.0, 148.0]), ("head", [764.0, 148.0]), ("first start", [1160.0, 320.0])] {
         for scale in [1.0, 2.0] {
-            let mut ms = |fills: Option<(Member, f64)>| {
+            let mut ms = |fills: Option<(Member, f64, f64)>| {
                 let mut all: Vec<f64> = (0..7)
                     .map(|n| {
                         let mut scene = Scene::new(Rgba8([n, 0, 0, 255]));
-                        if let Some((member, samples)) = fills {
+                        if let Some((member, samples, whole)) = fills {
                             // Each a hair further turned, or the kit sees that it has it already.
                             let turned = f64::from(n) / 1000.0;
                             let words = Words::Beside;
-                            let ask = Ask { wide, high, scale, ground: GROUND, words, turned, samples, own: None };
+                            let ask =
+                                Ask { wide, high, scale, ground: GROUND, words, turned, samples, own: None, whole };
                             let ribbon = filled(&record(member, &ask));
                             scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &ribbon);
                         }
@@ -610,8 +615,10 @@ fn what_a_ribbon_takes() {
             let without = ms(None);
             for (member, its) in MEMBERS.iter().filter(|it| ["looks", "files", "services", "passwords"].contains(&it.0))
             {
-                let takes = [1.0, 2.0, 3.0].map(|samples| ms(Some((*its, samples))) - without);
+                let takes = [1.0, 2.0, 3.0].map(|samples| ms(Some((*its, samples, 1.0))) - without);
                 says(format!("{name} at {scale}, {member}: {takes:.1?} ms, and the picture without it {without:.1}"));
+                let half = ms(Some((*its, 3.0, 0.5))) - without;
+                says(format!("  half of it, with three: {half:.1} ms"));
             }
         }
     }
@@ -993,4 +1000,57 @@ fn an_empty_library_invites_on_its_ribbon() {
     s.run(300.0);
     let is = s.window.nova.desk.front();
     assert!(matches!(is, nova_desk::View::New(_)), "{is:?}");
+}
+
+/// How bright it is over its ground, all dots together.
+fn light(image: &Image) -> f64 {
+    let ground = f64::from(super::GROUND & 255);
+    image.pixels.iter().map(|it| it.rgb().0.iter().map(|c| (f64::from(*c) - ground).max(0.0)).sum::<f64>()).sum()
+}
+
+/// In the first set up one sees by it how far one is. In every hand strand after strand comes, and at the end it is the ribbon
+/// that it is everywhere, to the dot.
+#[test]
+fn a_ribbon_grows_strand_by_strand_until_it_is_whole() {
+    for of in ["start", "files", "services", "memory"] {
+        let mut it = Alone::new();
+        let place = it.lays(of, "", [1160, 320]);
+        let whole = it.drawn([1160, 320], 1.0);
+        let all = light(&whole);
+        let mut had = 0.0;
+        for step in 0..=5 {
+            it.stands(place, 0, of, &format!("\"\", {}", f64::from(step) / 5.0), [1160, 320]);
+            let image = it.drawn([1160, 320], 1.0);
+            keeps(&format!("grows-{of}-{step}"), &image);
+            let is = light(&image) / all;
+            println!("{of}, {step} of 5: {:.0}% of its light", is * 100.0);
+            match step {
+                0 => assert!((0.03..0.35).contains(&is), "{of} begins with {is}"),
+                5 => assert!(image.pixels == whole.pixels, "{of} is not whole at the end"),
+                _ => assert!(is > had + 0.09, "{of}: nothing came with step {step}, {had} and then {is}"),
+            }
+            had = is;
+        }
+    }
+}
+
+/// A step draws it once, and then it rests as it does everywhere. Only one of its pictures is kept.
+#[test]
+fn a_ribbon_that_grows_is_drawn_once_for_each_step() {
+    let mut it = Alone::new();
+    let ribbon = it.lays("start", "\"\", 0", [1160, 320]);
+    it.ui.set_viewport(1160.0, 400.0, 2.0);
+    let mut now = 0.0;
+    for step in 0..=5 {
+        it.stands(ribbon, 5, "start", &format!("\"\", {}", f64::from(step) / 5.0), [1160, 320]);
+        let mut drawn = 0;
+        for _ in 0..8 {
+            now += 16.0;
+            drawn += it.goes_on(now).1.canvases;
+        }
+        assert_eq!(drawn, 1, "step {step}");
+        let (more, _) = it.goes_on(now + 1_000.0);
+        assert!(!more && it.ui.next_timer_due().is_none(), "it runs on after step {step}");
+        assert_eq!(it.keeps().0, 1, "step {step}");
+    }
 }
