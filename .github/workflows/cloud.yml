@@ -46,14 +46,15 @@ jobs:
           mkdir -p ~/.cargo/bin
           case "$RUNNER_OS" in macOS) f=mac;; Windows) f=windows-tar;; *) f=linux;; esac
           curl -LsSf --retry 5 --retry-all-errors https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
-          cd ${{ matrix.at }} && rustc -V && cargo nextest --version
+          # Which toolchain it is and which crates they are says the piece, so there the log says why, and not that it was the machine.
+          cd ${{ matrix.at }}; { rustc -V && cargo nextest --version; } 2>&1 | tee "$RUNNER_TEMP/why.txt" || { cp "$RUNNER_TEMP/why.txt" "$RUNNER_TEMP/log.txt"; exit 1; }
       # Where the code of others lies says no now and then. It is asked again, and what is built and tested is not.
       - name: fetch
         working-directory: ${{ matrix.at }}
         # The kit has no lock file of its own and takes the window's.
         run: |
           locked=--locked; if [ ! -f Cargo.lock ]; then cp ../../Cargo.lock .; locked=; fi
-          for n in 1 2 3 4; do cargo fetch $locked && exit; sleep $((n * 10)); done; exit 1
+          for n in 1 2 3 4; do cargo fetch $locked 2>&1 | tee "$RUNNER_TEMP/why.txt" && exit; sleep $((n * 10)); done; cp "$RUNNER_TEMP/why.txt" "$RUNNER_TEMP/log.txt"; exit 1
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
       - if: matrix.what == 'start'

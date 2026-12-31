@@ -204,10 +204,12 @@ def reds(bad, alone=False):
     return got, broke
 
 
+# What these do hangs on files of the piece: its toolchain, its lock files, its code.
+OF_THE_PIECE = ("tools", "fetch", "build and test", "build both and measure their starts")
 def off(name, jobs):
-    """Whether it came to its tests stands in its steps."""
-    began = any(s["name"] == "build and test" and s["conclusion"] not in (None, "skipped") for s in (jobs[name] or {}).get("steps", ()))
-    return f"{name} broke off" + (" while it built or tested, and names no test" if began else ": the machine, not the piece")
+    """Where it broke off stands in its steps. It is the machine only where the piece cannot be at fault."""
+    at = next((s["name"] for s in (jobs[name] or {}).get("steps", ()) if s["conclusion"] not in (None, "success", "skipped")), None)
+    return f"{name} broke off" + (", and nobody knows where" if not at else f" in `{at}`" if at in OF_THE_PIECE else ": the machine, not the piece")
 
 
 def went(jobs):
