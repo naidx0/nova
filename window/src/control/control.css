@@ -612,7 +612,7 @@
 /* One sentence. Half of the room between two is of each, so that the plate of the one that the keys are at has air. */
 .knows { padding: 8px; border-radius: var(--r-row); }
 .knows.on-panel { padding: 6px 8px; }
-.knows.here, .knows:hover { background: var(--raised); }
+.knows.here, .knows:hover, .knows-gone.on-panel { background: var(--raised); }
 .knows-line { display: flex; align-items: flex-start; gap: 12px; }
 .knows-says { display: block; flex: 1; min-width: 0; padding: 0; font: var(--talk); color: var(--words); text-align: left; overflow-wrap: anywhere; user-select: text; }
 /* The first ones were given most, and towards the end they go out. The one that somebody is at does not. */
