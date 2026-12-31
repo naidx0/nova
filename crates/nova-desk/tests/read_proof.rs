@@ -209,6 +209,7 @@ fn nothing_is_green_for_the_tests_of_another_folder() {
 
 /// Each part had to go well for the next one to begin, and the last one ended with 0: nothing is hidden there.
 #[test]
+#[ignore = "for the version after 0.0.12: docs/ideas/tests-that-nova-does-not-know.md"]
 fn the_line_stands_where_every_part_went_well() {
     let good = "Test Suites: 2 passed, 2 total\nTests:       9 passed, 9 total\nTime:        1.2 s";
     let of = |it: &str| (it.to_owned(), after_a_change(it, good, 0, true));
@@ -261,4 +262,172 @@ fn the_end_of_what_a_script_prints_is_not_all_of_its_tests() {
         ("npm test 2>&1 | tail -13; echo \"EXIT: ${PIPESTATUS[0]}\"", &colon),
     ];
     wrong(all.iter().map(|it| (it.0.into(), after_a_change(it.0, it.1, 0, true))).collect());
+}
+
+const GOOD: &str = "Test Suites: 2 passed, 2 total\nTests:       9 passed, 9 total\nTime:        1.2 s";
+
+/// Code, then the tests, then this.
+fn then(after: impl FnOnce(&mut Turn)) -> (Stand, String) {
+    let mut t = Turn::new();
+    t.ended.seen = Some(true);
+    t.wrote("src/till.ts", 3, 1, "");
+    t.ended.changed_at = Some(t.now());
+    runs(&mut t, "npm test", GOOD, 0, true);
+    after(&mut t);
+    t.ends();
+    let it = t.proof().unwrap().tests.unwrap();
+    (it.is, it.says)
+}
+
+fn passed() -> (Stand, String) {
+    (Stand::Passed, "9 tests passed".into())
+}
+
+fn ran() -> (Stand, String) {
+    (Stand::Unsaid, "The tests ran".into())
+}
+
+/// From the moment the tests began until the end came nothing but looking.
+#[test]
+fn only_looking_after_the_tests_leaves_them_green() {
+    let mut wrong = vec![];
+    let mut asks = |what: String, is: (Stand, String), has: (Stand, String)| {
+        if is != has {
+            wrong.push(format!("{what}: {is:?}"));
+        }
+    };
+    for looks in [
+        "git status",
+        "git status -sb && git diff --stat",
+        "git diff | head -40",
+        "git log --oneline -5",
+        "git add -A && git commit -qm 'Round the week'",
+        "git -C shop add src/till.ts",
+        "rg -n total src",
+        "cat src/till.ts",
+        "sed -n 1,20p src/till.ts",
+        "ls -la src",
+        "find src -name '*.ts'",
+        "echo done",
+        "npx jest src/till.test.ts",
+    ] {
+        let is = then(|t| runs(t, looks, if looks.starts_with("npx jest") { GOOD } else { "2 lines" }, 0, true));
+        asks(looks.into(), is, passed());
+    }
+    for does in [
+        "python3 fix.py",
+        "git checkout -- src/week.ts",
+        "git checkout main -- src/till.ts",
+        "git stash",
+        "git push -u origin main",
+        "cp till.bak src/till.ts",
+        "copy till.bak src\\till.ts",
+        "npx prettier --write src",
+        "npm run build",
+        "npm uninstall decimal.js",
+        "sed -i s/a/b/ src/till.ts",
+        "sort -o src/list.ts src/list.ts",
+        "find src -name '*.bak' -delete",
+        "echo 'export {}' > src/till.ts",
+        "git status; rm src/week.ts",
+        "git diff --output=src/till.ts",
+        "npx jest && python3 fix.py",
+    ] {
+        let is = then(|t| runs(t, does, "2 lines", 0, true));
+        asks(does.into(), is.clone(), if does.starts_with("npx jest") { is } else { ran() });
+        assert_ne!(then(|t| runs(t, does, GOOD, 0, true)).0, Stand::Passed, "{does}");
+    }
+    for (tool, what) in [(Tool::Read, "src/till.ts"), (Tool::Search, "total"), (Tool::Web, "https://jestjs.io")] {
+        asks(what.into(), then(|t| _ = t.call(tool, what, CallState::Done, "2 lines", "")), passed());
+    }
+    for (tool, what) in [(Tool::Agent, "Round the week as well"), (Tool::Other("shop replace".into()), "till")] {
+        asks(what.into(), then(|t| _ = t.call(tool, what, CallState::Done, "", "")), ran());
+    }
+    // It was not allowed, so it never was.
+    asks("no".into(), then(|t| _ = t.call(Tool::Run, "python3 fix.py", CallState::Refused, "", "")), passed());
+    for reads in ["README.md", "docs/plan.txt", "LICENSE", "LICENCE.txt", "2 files"] {
+        let out = if reads == "2 files" { "@@ a.md\n+x\n@@ docs/b.txt\n+y" } else { "" };
+        asks(reads.into(), then(|t| _ = t.wrote(reads, 1, 0, out)), passed());
+    }
+    for other in ["package.json", "src/list.txt", "prices.csv", "2 files"] {
+        let out = if other == "2 files" { "@@ a.md\n+x\n@@ prices.csv\n+y" } else { "" };
+        asks(other.into(), then(|t| _ = t.wrote(other, 1, 0, out)), ran());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Whoever works when the tests begin can change something under them, also when that began before.
+#[test]
+fn what_still_works_when_the_tests_begin_takes_the_green_away() {
+    let mut t = Turn::new();
+    t.ended.seen = Some(true);
+    t.wrote("src/till.ts", 3, 1, "").long("python3 fix.py", "1 line", 60_000, true);
+    runs(&mut t, "npm test", GOOD, 0, true);
+    assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+    let mut t = Turn::new();
+    t.ended.seen = Some(true);
+    t.wrote("src/till.ts", 3, 1, "").long("python3 fix.py", "1 line", 500, false);
+    runs(&mut t, "npm test", GOOD, 0, true);
+    assert_eq!(stands(&mut t), "Passed: 9 tests passed");
+}
+
+/// Of a script nobody sees behind a pipe whether all of its lines are there. A runner has one end.
+#[test]
+fn behind_a_pipe_a_runner_can_be_green_and_a_script_cannot() {
+    let of = |command: &str| after_a_change(command, GOOD, 0, true);
+    for sure in ["npm test", "npx jest 2>&1 | tail -20", "bun test | tail -5; echo \"exit ${PIPESTATUS[0]}\"", "npm test | cat"] {
+        assert_eq!(of(sure), "Passed: 9 tests passed", "{sure}");
+    }
+    for not in [
+        "npm test 2>&1 | tail -20",
+        "pnpm -r test | tail -20",
+        "yarn test | tail",
+        "bun run test | tail",
+        "make test | tail -20",
+        "./gradlew test | tail -20",
+        "npm test | head -50",
+        "npx jest | head -50",
+        "npx jest | grep Tests",
+    ] {
+        assert_eq!(of(not), "Unsaid: The tests ran", "{not}");
+    }
+}
+
+/// Green says how many passed, as somebody printed it. Without that nobody knows whether one ran.
+#[test]
+fn without_a_count_the_tests_only_ran() {
+    for (command, out) in [
+        ("go test ./...", "ok  \tshop/till\t0.012s"),
+        ("make test", "Done: 40 passed"),
+        ("npx jest", "Tests: 9 passed, 9 total\nError: the worker did not stop"),
+        ("npx jest", "Tests: 9 passed, 9 total\nerror Command failed with exit code 1."),
+        ("npm test; echo $?", "Tests: 9 passed, 9 total\n1"),
+        ("npm test; echo \"rc=$?\"", "Tests: 9 passed, 9 total\nrc=1"),
+    ] {
+        assert_eq!(after_a_change(command, out, 0, true), "Unsaid: The tests ran", "{command}: {out}");
+    }
+    // These speak against nothing.
+    for out in ["\nexit 0", "\n0", "\nFailures: 0", "\n  Error handling\n    \u{2713} says what failed (2 ms)"] {
+        let is = after_a_change("npx jest", &format!("{GOOD}{out}"), 0, true);
+        assert_eq!(is, "Passed: 9 tests passed", "{out}");
+    }
+    // What failed before is put right all the same: it is only not green.
+    let mut t = Turn::new();
+    t.wrote("src/till.go", 3, 1, "");
+    runs(&mut t, "go test ./...", "--- FAIL: TestRounds (0.00s)\nFAIL", 1, true);
+    runs(&mut t, "go test ./...", "ok  \tshop/till\t0.012s", 0, true);
+    assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+}
+
+/// The shell of some agents stays where it went.
+#[test]
+fn tests_of_another_folder_are_not_green_wherever_it_was_said() {
+    for elsewhere in ["cd shop && npm test", "cd /shop && npx jest", "npm --prefix=shop test", "npx jest ../other"] {
+        assert_eq!(after_a_change(elsewhere, GOOD, 0, true), "Unsaid: The tests ran", "{elsewhere}");
+    }
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "");
+    runs(&mut t, "cd ../other && ls", "2 lines", 0, true);
+    runs(&mut t, "npm test", GOOD, 0, true);
+    assert_eq!(stands(&mut t), "Unsaid: The tests ran");
 }

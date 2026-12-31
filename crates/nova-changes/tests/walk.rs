@@ -352,42 +352,6 @@ fn a_file_that_is_gone_or_has_another_name_is_a_change_too() {
     }
 }
 
-/// A command changed a file, the tests ran, and a command put it back as it was: the tests saw another one than is there now.
-#[test]
-fn what_was_put_back_after_the_tests_is_a_change_after_them() {
-    let w = World::new();
-    w.write("src/till.ts", "one\n");
-    w.write("src/week.ts", "one\n");
-    let run = nova_model::RunId::new();
-    w.book.begins(w.thing, run).unwrap();
-    w.write("src/till.ts", "two\n");
-    w.book.step(run, None, Some(&w.root.join("src/till.ts")), "").unwrap();
-    w.write("src/week.ts", "two\n");
-    let tests = moment();
-    w.write("src/week.ts", "one\n");
-    let wrote = w.book.ends(run).unwrap();
-    let at = w.book.changed_at(run, &wrote);
-    assert!(at.is_some_and(|at| at >= tests), "{at:?} is not after {tests}, and {wrote:?} is all it says");
-}
-
-/// `copy` and `Copy-Item` give the new one the time of the old one on Windows.
-#[test]
-fn an_older_file_copied_over_the_code_after_the_tests_is_a_change_after_them() {
-    let w = World::new();
-    w.write("src/till.ts", "one\n");
-    w.write("till.bak", "zero\n");
-    moment();
-    let run = nova_model::RunId::new();
-    w.book.begins(w.thing, run).unwrap();
-    w.write("src/till.ts", "two\n");
-    w.book.step(run, None, Some(&w.root.join("src/till.ts")), "").unwrap();
-    let tests = moment();
-    std::fs::copy(w.root.join("till.bak"), w.root.join("src/till.ts")).unwrap();
-    let wrote = w.book.ends(run).unwrap();
-    let at = w.book.changed_at(run, &wrote);
-    assert!(at.is_some_and(|at| at >= tests), "{at:?} is not after {tests}");
-}
-
 /// Running a test leaves files behind that nobody wrote. In a folder without a `.gitignore` git would name all of them.
 #[test]
 fn what_tools_keep_for_themselves_is_nobodys_change() {

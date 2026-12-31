@@ -1,6 +1,7 @@
 //! Twenty thousand turns on code out of steps whose truth the test knows: what really ran, how it really ended, what really
 //! changed. One thing is asked of each: never green when something failed and was not put right, or changed after the last run that
-//! went well, or when nobody knows. And green where all of it is plain, or the first question would be answered by silence.
+//! went well, or when nobody knows, and never when something else than looking came after the tests began. And green where all of it
+//! is plain, or the first question would be answered by silence.
 #![allow(clippy::unwrap_used)]
 
 use crate::{proof::Turn, world::Rng};
@@ -205,14 +206,21 @@ struct Told {
     /// When a run last went well with a test in it, and when code last was another one.
     passed: Option<Ms>,
     changed: Option<Ms>,
+    /// Something else than looking came since the last run that had a test in it.
+    since: bool,
+    /// That one ran in another folder, or says no number.
+    elsewhere: bool,
+    counts: bool,
+    went: bool,
     /// Nothing in it hides anything.
     plain: bool,
     /// Something hid how one of them ended: that it went well later can be hidden too, or which one of two failed.
     hidden: bool,
 }
 
-/// One turn, and what is asked of it. Gives whether it was green, and whether it had to be.
-fn turn(t: &mut Turn, seed: u64) -> (bool, bool) {
+/// One turn, and what is asked of it. Gives whether it was green, and whether it had to be. `went`: the shell of this session went to
+/// another folder once, and may stand there.
+fn turn(t: &mut Turn, seed: u64, went: &mut bool) -> (bool, bool) {
     let mut rng = Rng(seed);
     let rng = &mut rng;
     t.again();
@@ -222,6 +230,10 @@ fn turn(t: &mut Turn, seed: u64) -> (bool, bool) {
         well: BTreeMap::new(),
         passed: None,
         changed: None,
+        since: false,
+        elsewhere: false,
+        counts: false,
+        went: false,
         plain: true,
         hidden: false,
     };
@@ -233,8 +245,9 @@ fn turn(t: &mut Turn, seed: u64) -> (bool, bool) {
     // A few of them, so that the same comes again.
     let some = (rng.to(SUITES.len()), 2 + rng.to(3));
     for _ in 0..1 + rng.to(9) {
-        match rng.to(10) {
+        match rng.to(12) {
             0..=2 => {
+                it.since = true;
                 let path = ["src/till.ts", "src/week.py", "src/lib.rs"][rng.to(3)];
                 t.wrote(path, 2, 1, "");
                 (it.changed, by_step) = (Some(t.now()), Some(t.now()));
@@ -242,6 +255,7 @@ fn turn(t: &mut Turn, seed: u64) -> (bool, bool) {
             }
             // A command changes, removes or renames code, and no step says so.
             3 => {
+                it.since = true;
                 let command =
                     ["python3 fix.py", "rm src/old.ts", "mv src/a.ts src/b.ts", "sed -i s/a/b/ src/a.ts"][rng.to(4)];
                 t.call(Tool::Run, command, CallState::Done, "no output", "");
@@ -257,10 +271,25 @@ fn turn(t: &mut Turn, seed: u64) -> (bool, bool) {
                     if bad { (CallState::Failed, "exit 1") } else { (CallState::Done, "1 failed, 3 passed") };
                 t.call(Tool::Run, command, state, if command == "cat old.log" { result } else { "2 lines" }, "");
                 ran_one = true;
+                it.since |= command == "npm run lint";
                 it.steps.push(format!("{command}: {result}"));
+            }
+            // What tests read as well, and what none reads.
+            10 => {
+                let path = ["package.json", "src/page.html", "README.md", "docs/plan.txt"][rng.to(4)];
+                t.wrote(path, 1, 0, "");
+                it.since |= ["package.json", "src/page.html"].contains(&path);
+                it.steps.push(format!("edit {path}"));
+            }
+            11 => {
+                let (tool, what) = [(Tool::Agent, "Round the week"), (Tool::Read, "src/till.ts")][rng.to(2)].clone();
+                it.since |= tool == Tool::Agent;
+                it.steps.push(format!("{tool:?}"));
+                t.call(tool, what, CallState::Done, "", "");
             }
             _ => {
                 tests(t, &mut it, rng, easy, exits, some);
+                *went |= it.went;
                 ran_one = true;
             }
         }
@@ -278,7 +307,10 @@ fn turn(t: &mut Turn, seed: u64) -> (bool, bool) {
     assert!(!green || fine, "green, and something failed or did not end. {}", why());
     assert!(!green || stands, "green, and it changed after the last run that went well. {}", why());
     assert!(!green || !beside, "green, and nobody knows what changed. {}", why());
-    let has_to = it.plain && fine && stands && !beside && it.changed.is_some();
+    assert!(!green || !it.since, "green, and something else came after the tests. {}", why());
+    assert!(!green || !it.elsewhere, "green, and they ran in another folder. {}", why());
+    let certain = it.counts && !it.since && !*went;
+    let has_to = it.plain && fine && stands && !beside && it.changed.is_some() && certain;
     assert!(!has_to || green, "all of it is plain, and it is not green. {}", why());
     // The other way round only this is asked: a red one is red for something.
     let red = is == Some(Stand::Failed);
@@ -358,6 +390,14 @@ fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, (f
     it.steps.push(format!("{command}: {ran:?}, {state:?}, {result:?}, {proven:?}"));
     t.shows(proven, &command, state, &result, &all);
     let end = t.now() + 1_200;
+    it.went |= folder == 1;
+    // Also the second one of two that did not come to it can have been one that nobody knows.
+    if !SUITES[first.0].known || matches!(how, 7 | 8) && !SUITES[second.0].known {
+        it.since = true;
+    } else if !cut && ran.iter().any(|it| it.2 != Ends::Empty) {
+        (it.since, it.elsewhere) = (false, folder == 1);
+        it.counts = ran.iter().any(|it| !SUITES[it.0].runs[0].starts_with("go "));
+    }
     for (nth, part, ends) in ran {
         let keys: Vec<_> = if part == 0 { vec![0, 1] } else { vec![1] };
         for part in keys.iter().map(|at| (nth, folder, *at)) {
@@ -385,13 +425,13 @@ fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, (f
 fn quarter(nth: u64) {
     let one = std::env::var("SEED").ok().and_then(|it| it.parse::<u64>().ok());
     let (mut green, mut has_to) = (0, 0);
-    let mut t = Turn::new();
+    let (mut t, mut went) = (Turn::new(), false);
     let some = nth * TURNS / 4..(nth + 1) * TURNS / 4;
     for seed in one.map_or(some, |it| it..it + 1) {
         if seed % 10 == 0 {
-            t = Turn::new();
+            (t, went) = (Turn::new(), false);
         }
-        let (is, had) = turn(&mut t, seed);
+        let (is, had) = turn(&mut t, seed, &mut went);
         green += usize::from(is);
         has_to += usize::from(had);
     }

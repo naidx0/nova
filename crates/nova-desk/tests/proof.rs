@@ -162,8 +162,8 @@ fn what_a_command_wrote_after_the_tests_is_a_change_after_them() {
     };
     assert_eq!(of(Some(-2_000), Some("python3 fix.py")), is(Stand::Passed, "48 tests passed"));
     assert_eq!(of(Some(2_000), Some("python3 fix.py")), is(Stand::Changed, "Changed after the tests"));
-    // From before Nova asked the folder: nobody knows it, so nothing is said, unless only what writes nothing came after.
-    assert_eq!(of(None, Some("python3 fix.py")), None);
+    // From before Nova asked the folder: nobody knows it, unless only what writes nothing came after.
+    assert_eq!(of(None, Some("python3 fix.py")), is(Stand::Unsaid, "The tests ran"));
     assert_eq!(of(None, Some("git status")), is(Stand::Passed, "48 tests passed"));
     assert_eq!(of(None, None), is(Stand::Passed, "48 tests passed"));
 }
@@ -365,7 +365,7 @@ fn what_people_type_for_their_tests_is_known() {
         "./gradlew test",
         "./mvnw test",
         "cargo fmt && cargo test",
-        "cd shop && cargo fmt --all && cargo test",
+        "cargo fmt --all && cargo test",
         "bundle exec rspec",
     ] {
         let mut t = Turn::new();
@@ -402,11 +402,13 @@ fn a_failure_is_put_right_only_by_the_same_tests_or_by_more_of_them() {
         ("npm test -- a", "npm test"),
         ("cargo test -p till", "cargo test"),
         ("npm test 2>&1 | tail -20", "npm test"),
-        ("cd web && npm test -- a", "cd web && npm test"),
         ("cargo test", "cargo fmt && cargo test"),
     ] {
         assert_eq!(of(bad, good), is(Stand::Passed, "48 tests passed"), "{bad}, then {good}");
     }
+    // Put right as well, and not green: those are the tests of another folder.
+    let elsewhere = of("cd web && npm test -- a", "cd web && npm test");
+    assert_eq!(elsewhere, is(Stand::Unsaid, "The tests ran"));
 }
 
 /// Tests can be in it, it failed, and nobody knows whether it was they.
@@ -430,7 +432,7 @@ fn where_something_with_tests_in_it_failed_nothing_is_said() {
     }
     // What runs no tests can fail as it likes.
     let mut t = Turn::new();
-    t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ran("npm run lint", "exit 1", "").ends();
+    t.wrote("src/till.ts", 3, 1, "").ran("npm run lint", "exit 1", "").ran("npm test", "48 passed", "").ends();
     assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"));
 }
 
