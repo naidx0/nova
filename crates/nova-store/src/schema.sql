@@ -107,6 +107,7 @@ CREATE INDEX IF NOT EXISTS rows_decision ON rows (rev) WHERE json >= '{"decision
 CREATE INDEX IF NOT EXISTS rows_memory ON rows (rev) WHERE json >= '{"memory"' AND json < '{"memory#';
 CREATE INDEX IF NOT EXISTS rows_errand ON rows (rev) WHERE json >= '{"errand"' AND json < '{"errand#';
 CREATE INDEX IF NOT EXISTS rows_routine ON rows (rev) WHERE json >= '{"routine"' AND json < '{"routine#';
+CREATE INDEX IF NOT EXISTS rows_batch ON rows (rev) WHERE json >= '{"batch"' AND json < '{"batch#';
 CREATE INDEX IF NOT EXISTS rows_draft ON rows (rev) WHERE json >= '{"draft"' AND json < '{"draft#';
 CREATE INDEX IF NOT EXISTS rows_plan ON rows (rev) WHERE json >= '{"plan"' AND json < '{"plan#';
 -- SQLite uses these only for a question that says the same words.

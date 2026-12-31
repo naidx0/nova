@@ -757,6 +757,7 @@ fn claim(w: &mut Write, mut item: Item, run: RunId, into: bool) -> Result<bool> 
     }
     item.run = Some(run);
     item.stands = into.then_some(item.n);
+    crate::batches::took(w, &item)?;
     w.put_item(item)?;
     Ok(true)
 }

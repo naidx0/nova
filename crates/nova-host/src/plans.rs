@@ -246,6 +246,11 @@ fn does(w: &Write, thing: ThingId) -> Result<Option<(Plan, Step, Behind)>> {
     Ok(step.zip(behind).map(|(step, behind)| (it, step, behind)))
 }
 
+/// The plan whose step begins with this message.
+pub fn step_of(w: &Write, thing: ThingId, item: ItemId) -> Result<Option<Plan>> {
+    Ok(does(w, thing)?.filter(|(.., behind)| behind.first == item || behind.item == item).map(|it| it.0))
+}
+
 #[derive(Serialize, Deserialize)]
 struct Correction {
     owner: Does,
@@ -730,6 +735,7 @@ fn begin(
         return Ok(());
     }
     let (plan, workspace) = (it.id, it.project.unwrap_or(home.workspace));
+    let batch = crate::batches::of_plan(it);
     let step = &mut it.steps[at];
     if let Some(on) = step.on.clone().filter(|_| step.by != By::Here) {
         // Nova asks that computer first, and what it says decides.
@@ -749,8 +755,10 @@ fn begin(
         Some(pick) => {
             let (thing, item) = (if step.by == By::Here { home.id } else { ThingId::new() }, ItemId::new());
             if thing != home.id {
+                let batch = crate::batches::joins_plan(w, home, batch)?;
                 w.put_thing(Thing {
                     from: Some(home.id),
+                    batch,
                     copy: step.apart().then(|| host.copied(w, thing, workspace)).transpose()?,
                     ..Thing::new(
                         thing,
@@ -812,6 +820,7 @@ pub fn begins_there(
                 named: true,
                 follows: None,
                 part: None,
+                batch: crate::batches::joins_plan(w, &home, crate::batches::of_plan(&before))?,
                 copy: false,
             };
             tools::afar::begins_there(w, &tools::afar::Home { me: &home, space, on, repo }, start)?;

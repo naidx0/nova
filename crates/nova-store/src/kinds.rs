@@ -2,7 +2,8 @@
 
 use crate::{Result, Write, missing};
 use nova_model::{
-    Errand, ErrandId, Gone, Memory, MemoryId, Ms, Routine, RoutineId, Row, Rule, RuleId, Server, ServerId,
+    Batch, BatchId, Errand, ErrandId, Gone, Memory, MemoryId, Ms, Routine, RoutineId, Row, Rule, RuleId, Server,
+    ServerId,
 };
 use rusqlite::{Connection, params};
 
@@ -36,6 +37,7 @@ macro_rules! kinds {
 }
 
 kinds! {
+    Batch BatchId: batch batches put_batch delete_batch,
     Errand ErrandId: errand errands put_errand delete_errand,
     Routine RoutineId: routine routines put_routine delete_routine,
     Rule RuleId: rule rules put_rule delete_rule,

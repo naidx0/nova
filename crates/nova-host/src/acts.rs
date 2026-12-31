@@ -281,6 +281,7 @@ pub fn perform(
             rooms::deleted(w, *id)?;
             plans::deleted(w, *id)?;
             drafts::deleted(w, *id)?;
+            crate::batches::deleted(w, *id)?;
             decisions::copy_waits(w, &Thing { copy: None, ..thing_of(w, *id)? })?;
             // What its helpers said goes with it, and what helpers of theirs did.
             let mut all = vec![*id];

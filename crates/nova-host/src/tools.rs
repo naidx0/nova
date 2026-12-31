@@ -5,7 +5,7 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
-    Core, Host, acts, can, copies, decisions, door, errands, foreign, goals, health,
+    Core, Host, acts, batches, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
     library, memory, opened, own, picks, plans, rooms, routines,
     show::show,
@@ -2684,6 +2684,7 @@ impl Host {
             }
             let mut there = Thing {
                 from: (!alone).then_some(me.thing.id),
+                batch: if alone { None } else { batches::joins(w, &me.thing)? },
                 part: given(part).map(|it| words::clip(&it, 60)),
                 follows: watches(follows),
                 copy: copy.then(|| self.copied(w, new, workspace)).transpose()?,

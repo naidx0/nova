@@ -263,6 +263,8 @@ impl Guest {
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
+                    // For which of their words it was started.
+                    t.batch = None;
                     // Which computers the owner has, too.
                     t.on = None;
                     // It can hold what came before they did, or what only the owner may answer.

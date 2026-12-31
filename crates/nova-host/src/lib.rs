@@ -15,6 +15,7 @@ mod commands;
 mod copies;
 mod decisions;
 mod door;
+mod batches;
 mod drafts;
 mod errands;
 mod follows;

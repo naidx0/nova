@@ -441,6 +441,7 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             from: mine.from,
             made: mine.made,
             part: mine.part.clone(),
+            batch: mine.batch,
             follows: mine.follows.clone(),
             group: mine.group.clone(),
             pinned: mine.pinned,
@@ -1922,6 +1923,7 @@ impl Host {
         w.put_thing(Thing {
             from: Some(it.by),
             part: it.part.clone(),
+            batch: it.batch,
             follows: watches(it.follows.clone()),
             copy: it.copy.then(|| self.copied(w, it.thing, workspace)).transpose()?,
             ..Thing::new(it.thing, workspace, Kind::Thread { pick: Some(pick) }, it.name.clone(), w.now)
@@ -2600,7 +2602,8 @@ impl Host {
             let part = given(part.clone()).map(|it| words::clip(&it, 60));
             let home = Home { me: &me.thing, space: space.id, on: on.clone(), repo: repo.clone() };
             let follows = watches(follows.clone());
-            let start = Begin { new, name, pick, named, part, follows, copy: *copy };
+            let batch = crate::batches::joins(w, &me.thing)?;
+            let start = Begin { new, name, pick, named, part, batch, follows, copy: *copy };
             begins_there(w, &home, start)?;
             let item = ItemId::new();
             let there = w.thing(new)?.unwrap_or_else(|| me.thing.clone());
@@ -2822,6 +2825,7 @@ pub struct Begin {
     pub pick: Pick,
     pub named: bool,
     pub part: Option<String>,
+    pub batch: Option<nova_model::BatchId>,
     pub follows: Option<String>,
     pub copy: bool,
 }
@@ -2833,6 +2837,7 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
     let there = Thing {
         from: Some(by),
         part: it.part.clone(),
+        batch: it.batch,
         follows: it.follows.clone(),
         on: Some(Box::new(home.on.clone())),
         ..Thing::new(it.new, home.space, Kind::Thread { pick: Some(it.pick.clone()) }, it.name.clone(), w.now)
@@ -2859,7 +2864,7 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
         pick: it.pick,
         named: it.named,
         part: it.part,
-        batch: None,
+        batch: it.batch,
         follows: it.follows,
         copy: it.copy,
         rights,
