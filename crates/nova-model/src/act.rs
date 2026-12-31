@@ -245,7 +245,7 @@ pub enum Act {
         id: ThingId,
         face: Option<crate::Face>,
     },
-    /// After how long the computer of this Nova puts away what nobody used.
+    /// After how long what nobody used goes by itself: sessions on the computer of this Nova, and tabs in each window.
     Tidy {
         id: ThingId,
         tidy: crate::Tidy,

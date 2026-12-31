@@ -639,7 +639,7 @@ impl Area for Float {
                             <span>{&it.says}</span>
                             <button class="act page-way" on:click={press(|n| n.act(|d| d.bring_back_tidied()))}>"Bring back"</button>
                             if it.never {
-                                <button class="act page-way" title="Never tidy up by itself" aria-label="Never tidy up by itself" on:click={press(|n| n.act(|d| d.tidy_after(0)))}>"Never"</button>
+                                <button class="act page-way" title="Never tidy up by itself" aria-label="Never tidy up by itself" on:click={press(|n| n.act(|d| d.never_tidy()))}>"Never"</button>
                             }
                             <button class="icon" title="Close" aria-label="Close" on:click={press(|n| n.act(|d| d.heard_of_tidied()))}><i:x/></button>
                         </p>

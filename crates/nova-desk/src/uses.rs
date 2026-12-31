@@ -9,7 +9,7 @@ pub(crate) const PIECE: &str = "uses";
 /// No computer is told more often that something was used.
 const MINUTE: Ms = 60_000;
 /// Longer than anybody can wish that Nova waits.
-const LONGEST: Ms = 8 * 24 * 60 * MINUTE;
+const LONGEST: Ms = 31 * 24 * 60 * MINUTE;
 
 #[derive(Default)]
 pub(crate) struct Used {
@@ -88,7 +88,7 @@ impl Desk {
             self.used.goes_back(self.now);
         }
         self.sight_moves();
-        self.counts_bar();
+        self.counts_tabs();
         let only_here = self.words_only_here();
         let other = only_here != self.used.only_here;
         let soon = !leaves && self.used.told.is_some_and(|at| at + MINUTE > self.now);

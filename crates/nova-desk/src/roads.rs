@@ -109,21 +109,39 @@ impl Desk {
         lacks.into_iter().for_each(|id| self.act(id.0, Act::Face { id, face: Some(face.clone()) }));
     }
 
-    /// After how many hours what nobody used goes by itself. 0: never.
-    pub fn tidies_after(&self) -> u32 {
-        self.tidy().map_or(Tidy::FIRST, |it| it.hours)
+    /// After how many hours sessions that nobody used settle by themselves. 0: never.
+    pub fn settles_after(&self) -> u32 {
+        self.tidy().unwrap_or(Tidy::FIRST).hours
+    }
+
+    /// The same for the tabs of this window.
+    pub fn closes_tabs_after(&self) -> u32 {
+        self.tidy().unwrap_or(Tidy::FIRST).tabs()
     }
 
     fn tidy(&self) -> Option<Tidy> {
         self.own_novas().filter_map(|(_, it)| it.tidy).max_by_key(|it| it.at)
     }
 
-    pub fn tidy_after(&mut self, hours: u32) {
+    pub fn settle_after(&mut self, hours: u32) {
+        self.choose_tidy(hours, self.closes_tabs_after());
+    }
+
+    pub fn close_tabs_after(&mut self, hours: u32) {
+        self.choose_tidy(self.settles_after(), hours);
+    }
+
+    /// Nothing goes by itself.
+    pub fn never_tidy(&mut self) {
+        self.choose_tidy(0, 0);
+    }
+
+    fn choose_tidy(&mut self, hours: u32, tabs: u32) {
         self.taste.knows_tidy = true;
         self.show(crate::Show::Tidied);
         let at = self.now.max(self.tidy().map_or(0, |it| it.at + 1));
         for id in self.own_novas().map(|(_, it)| it.id).collect::<Vec<_>>() {
-            self.act(id.0, Act::Tidy { id, tidy: Tidy { hours, at } });
+            self.act(id.0, Act::Tidy { id, tidy: Tidy { hours, tabs: Some(tabs), at } });
         }
     }
 

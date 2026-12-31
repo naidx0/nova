@@ -307,21 +307,33 @@ pub struct Face {
     pub at: Ms,
 }
 
-/// What nobody used for so long goes by itself.
+/// What nobody used for so long goes by itself: sessions settle, and tabs close.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tidy {
-    /// 0: never.
+    /// The sessions. 0: never.
     pub hours: u32,
+    /// The tabs of a window. Nothing: it was chosen while there was one choice for both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<u32>,
     /// When the person chose it: of two the later one counts, on each of their computers.
     #[serde(default)]
     pub at: Ms,
 }
 
 impl Tidy {
-    /// All there is to choose from.
-    pub const HOURS: [u32; 6] = [0, 6, 12, 24, 72, 168];
+    /// All there is to choose from. Of sessions whoever chose for both keeps one of `TABS`.
+    pub const TABS: [u32; 6] = [0, 6, 12, 24, 72, 168];
+    pub const SESSIONS: [u32; 6] = [0, 24, 72, 168, 336, 720];
     /// As it came.
-    pub const FIRST: u32 = 12;
+    pub const FIRST: Self = Self { hours: 0, tabs: Some(12), at: 0 };
+
+    pub fn tabs(&self) -> u32 {
+        self.tabs.unwrap_or(self.hours)
+    }
+
+    pub fn is_a_choice(&self) -> bool {
+        Self::TABS.contains(&self.tabs()) && (Self::SESSIONS.contains(&self.hours) || Self::TABS.contains(&self.hours))
+    }
 }
 
 /// So many letters the short name of a computer has at most.

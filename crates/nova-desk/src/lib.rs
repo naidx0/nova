@@ -2291,7 +2291,7 @@ impl Desk {
     pub fn shut_tool(&mut self, view: View) {
         self.stale = true;
         self.can_reopen(view);
-        self.going_on = self.runs_in(view);
+        self.tells_going_on(self.runs_in(view));
         if let View::Thing(thing) = view
             && self.carrier(thing).is_some()
         {
@@ -2610,10 +2610,10 @@ impl Desk {
             return;
         }
         let again = !blank && !self.is_novas(tab);
-        let only = tab.parent();
-        if tab.is_only(only) {
-            self.going_on = self.runs_in(only);
-        }
+        let (only, views) = (tab.parent(), tab.views());
+        let own = |it: &View| matches!(self.runs_in(*it), Some(holds::GoesOn::Own { .. }));
+        let goes_on: Vec<_> = views.into_iter().filter(|it| own(it) || tab.is_only(only)).collect();
+        goes_on.into_iter().for_each(|it| self.tells_going_on(self.runs_in(it)));
         self.places.close(id, again.then_some(self.now));
         self.begin_anew(was);
     }

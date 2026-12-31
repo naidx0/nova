@@ -86,7 +86,7 @@ struct Found {
 
 /// After how long, if at all.
 fn after(w: &Write, nova: ThingId) -> Result<Option<Ms>> {
-    let hours = w.thing(nova)?.and_then(|it| it.tidy).map_or(Tidy::FIRST, |it| it.hours);
+    let hours = w.thing(nova)?.and_then(|it| it.tidy).unwrap_or(Tidy::FIRST).hours;
     Ok((hours > 0).then_some(Ms::from(hours) * HOUR))
 }
 
@@ -335,6 +335,8 @@ mod tests {
             let (nova, window) = (ThingId::new(), Uuid::now_v7());
             let mut it = Self { store, nova, window, open: vec![], ahead: 0, _folder: folder };
             it.puts(nova, None, Kind::Thread { pick: None });
+            let tidy = Tidy { hours: 12, ..Tidy::FIRST };
+            it.write(|w| w.change_thing(nova, |it| it.tidy = Some(tidy)));
             it.write(|w| uses::count_anew(w, nova));
             it
         }

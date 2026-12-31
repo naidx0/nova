@@ -9,7 +9,7 @@ use crate::{
 };
 use nova_model::{
     Act, Answer, AskKind, AskState, Body, CallState, Came, Does, Goal, How, Item, ItemId, Kind, Mark, Memory, NoCode,
-    Pick, ROLE, Row, RunId, STOPPED, Said, Sent, Stage, Thing, ThingId, Tidy, Tool, WANTS, Who, Work, Workspace,
+    Pick, ROLE, Row, RunId, STOPPED, Said, Sent, Stage, Thing, ThingId, Tool, WANTS, Who, Work, Workspace,
     tools::NAMED,
 };
 use nova_store::{Result, Write};
@@ -207,7 +207,7 @@ pub fn perform(
             if *id != nova {
                 return refuse(NoCode::Invalid, "Only a computer can be told that.");
             }
-            if !Tidy::HOURS.contains(&tidy.hours) {
+            if !tidy.is_a_choice() {
                 return refuse(NoCode::Invalid, "There is no such choice.");
             }
             let thing = thing_of(w, *id)?;

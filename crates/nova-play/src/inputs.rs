@@ -178,7 +178,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Group => desk.put_in_group(thread(), Some(&name)),
         Nick => desk.call(home, &format!("N{}", index % 1000)),
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
-        Tidy => desk.tidy_after(if index % 2 == 0 { 24 } else { 0 }),
+        Tidy => desk.settle_after(if index % 2 == 0 { 24 } else { 0 }),
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),
         Browses => desk.browse_with(if index % 2 == 0 { Browser::Ask } else { Browser::Nova }),
