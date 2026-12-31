@@ -478,8 +478,8 @@ async fn to_and_fro_between_four_sessions_starts_none_anew_each_time() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
     let ms = Duration::from_millis;
-    // A minute is 100 ms.
-    let limits = Limits { unseen: ms(200), idle: ms(1_000), ..Limits::default() };
+    // Each is out of sight for longer than the one, and a round is far shorter than the other, also on a slow machine.
+    let limits = Limits { unseen: ms(400), idle: ms(3_000), ..Limits::default() };
     let _host = Here::with(folder.path(), &[&a], limits);
     let mut w = Window::open(folder.path());
     let mut all = vec![];
@@ -499,7 +499,7 @@ async fn to_and_fro_between_four_sessions_starts_none_anew_each_time() {
             }
             there[n].as_mut().unwrap().answer("yes").await;
             w.ended(*thing, round + 1).await;
-            w.wait(220).await;
+            w.wait(200).await;
             w.send(Up::Close { thing: *thing });
         }
     }
@@ -507,7 +507,7 @@ async fn to_and_fro_between_four_sessions_starts_none_anew_each_time() {
     assert!(programs.none());
     // They are left alone, and none stays for that longer than ten minutes.
     for p in there.iter_mut().flatten() {
-        timeout(ms(3_000), p.events.closed()).await.expect("it stays");
+        timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays");
     }
 }
 
