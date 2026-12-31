@@ -1717,6 +1717,15 @@ fn a_plan_that_counts_only_groups_of_models_stands_at_the_foot_with_its_fullest(
     w.app.desk.hear(&road(0), Down::Plans(vec![spans("claude", opus)]));
     let it = w.app.desk.numbers(None).into_iter().find(|it| it.agent == "claude").unwrap();
     assert_eq!((it.part, it.nearly), (Some(5), false));
+    // So its card is where one learns it, and says it first. On any other day the card keeps its order.
+    let first = |w: &World| w.app.desk.plan_card("claude").unwrap().1.remove(0).name;
+    assert_eq!(first(&w), "Opus");
+    let calm = vec![span("", 300, 5), span("Opus", 10_080, 70)];
+    w.app.desk.hear(&road(0), Down::Plans(vec![spans("claude", calm)]));
+    assert_eq!(first(&w), "5 hours");
+    let both = vec![span("", 300, 97), span("Opus", 10_080, 95)];
+    w.app.desk.hear(&road(0), Down::Plans(vec![spans("claude", both)]));
+    assert_eq!(first(&w), "5 hours");
 }
 
 /// Codex was updated, and the window named its old version and its old models until it was opened anew. What an engine of
