@@ -308,8 +308,13 @@ pub struct Moves {
 
 /// Sends each one that is to go, as soon as it rests.
 pub async fn keep(host: Arc<Host>) {
-    let home = host.folder.clone();
-    let _ = spawn_blocking(move || repo::sweeps_halves(&home)).await;
+    // Nobody unpacks meanwhile.
+    let (home, one) = (host.folder.clone(), host.moves.one.clone().lock_owned().await);
+    let sweeps = move || {
+        let _one = one;
+        repo::sweeps_halves(&home);
+    };
+    let _ = spawn_blocking(sweeps).await;
     host.forgets_what_came().await;
     let (mut all, mut at_it) = (JoinSet::new(), HashMap::new());
     let (mut looks, mut missed) = (true, false);
