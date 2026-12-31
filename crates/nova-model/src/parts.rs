@@ -260,8 +260,9 @@ impl Field {
     fn unless_secret(self, asks: &str, why: &str) -> Self {
         let wants = match &self {
             Self::Words { hint, .. } => format!("{asks} {hint} | {why}"),
-            Self::Number(_) => asks.into(),
-            Self::File => format!("{asks} {why}"),
+            // Only one with so many digits has room for a PIN.
+            Self::Number(it) if it.high < 1e3 => asks.into(),
+            Self::Number(_) | Self::File => format!("{asks} {why}"),
             _ => return self,
         };
         if is_secret(&wants) { Self::Never } else { self }
@@ -441,7 +442,7 @@ impl Question {
     /// The answers in what came back: those of its list, or the person's own words.
     pub fn given(&self, is: &str) -> Vec<String> {
         let own = || Some(is.to_owned()).filter(|it| !it.is_empty()).into_iter().collect();
-        let Field::List { all, .. } = &self.field else { return own() };
+        let Field::List { all, many } = &self.field else { return own() };
         let by = self.between();
         // The name that ends at each place, and where it began. One can have all of another one in it.
         let mut names: Vec<Option<(usize, &str)>> = vec![None; is.len() + 1];
@@ -458,7 +459,10 @@ impl Question {
                 }
             }
         }
-        let (mut found, mut end) = (vec![], is.len());
+        // Where one ticks several, what a person typed stands behind the ticks.
+        let words = starts.into_iter().max().filter(|it| *many && *it > 0 && names[is.len()].is_none());
+        let mut found: Vec<_> = words.map(|it| is[it..].to_owned()).into_iter().collect();
+        let mut end = words.map_or(is.len(), |it| it - by.len());
         while let Some((start, name)) = names[end] {
             found.push(name.to_owned());
             let Some(before) = start.checked_sub(by.len()) else { break };

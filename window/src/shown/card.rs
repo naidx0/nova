@@ -15,7 +15,7 @@ use nova_model::rooms::May;
 use nova_model::{Body, ItemId, Sent, ThingId, Who, own_name};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::input::FieldIdentity;
-use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBlock, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBehavior, ScrollBlock, Sheet, sheet, ui};
 
 use super::picks::within;
 use crate::glide::{self, SLIDES};
@@ -811,7 +811,7 @@ fn steps(doc: &mut Document, at: NodeId, by: i32, tenth: bool) {
 fn pulls(doc: &mut Document, ev: &mut Event, n: usize, down: bool) {
     let rail = ev.current;
     if down {
-        if ev.button != PointerButton::Primary {
+        if ev.button != PointerButton::Primary || !is_meant(doc, ev) {
             return;
         }
         taken(ev);
@@ -861,6 +861,10 @@ fn keys(doc: &mut Document, ev: &mut Event) {
     let mods = ev.mods;
     if mods.secondary || mods.alt || mods.shift || mods.primary && ev.key != Some(Key::Enter) {
         return;
+    }
+    // Held, it is for the question that was open when it went down.
+    if matches!(ev.key, Some(Key::Enter | Key::Escape)) && crate::keys::is_held(doc) {
+        return taken(ev);
     }
     if mods.primary {
         taken(ev);
@@ -1052,14 +1056,25 @@ fn is_wanted(doc: &mut Document, at: NodeId) {
     let place = doc.state::<Card>(at).filter(|it| it.open() && !it.is_away()).and_then(|it| it.place);
     let root = doc.root();
     let wanted = doc.state_mut::<Kept>(root).and_then(|it| it.wanted.take_if(|it| Some(it.0) == place));
-    match wanted {
-        Some((_, true)) => _ = enters(doc, at),
-        Some((_, false)) => {
-            if let Some(slot) = drawn_in(doc, at, ".ask-slot") {
-                doc.scroll_into_view(slot, ScrollBlock::Nearest);
-            }
+    if let Some((_, writes)) = wanted {
+        if writes {
+            enters(doc, at);
         }
-        None => {}
+        comes_up(doc, at);
+    }
+}
+
+/// All of it stands in sight over the box, or where there is no room for that the question that is open. The box lies over the
+/// end of what one scrolls, and an answer can be higher than its window, with the card anywhere in it.
+fn comes_up(doc: &mut Document, at: NodeId) {
+    let Some(talk) = doc.closest(at, ".talk") else { return };
+    let [Some(scroll), Some(dock)] = [".talk-scroll", ".dock"].map(|it| drawn_in(doc, talk, it)) else { return };
+    let (top, end) = (doc.rect(scroll).raw().y + talk::GONE, doc.rect(dock).raw().y);
+    let all = [Some(at), drawn_in(doc, at, ".ask-slot")].map(|it| it.map(|it| doc.rect(it).raw()));
+    let Some(it) = all.into_iter().flatten().find(|it| it.h <= end - top) else { return };
+    let by = (it.y - top).min(0.0) + (it.y + it.h - end).max(0.0);
+    if by != 0.0 {
+        doc.scroll_to(scroll, 0.0, doc.node(scroll).scroll.y + by, ScrollBehavior::Auto);
     }
 }
 

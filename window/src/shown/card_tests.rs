@@ -641,6 +641,39 @@ fn an_answer_that_is_taken_back_elsewhere_is_in_the_card_again() {
     }
 }
 
+/// Wanted back, all of a card comes into sight over the box, wherever in its answer it stands. One that is in sight already is
+/// looked for nowhere.
+#[test]
+fn a_card_whose_answer_is_taken_back_comes_into_sight_as_a_whole() {
+    for (above, under) in [(90, 90), (0, 90), (0, 0)] {
+        let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+        let (card, before, more) =
+            (EASTER.replace('\n', "\\n"), "Before.\\n\\n".repeat(above), "More.\\n\\n".repeat(under));
+        s.say(&format!("say {before}{card}\nhold\nsay {more}The end.\nhold later"));
+        s.until("it asks and works", |s| !s.all(SEND).is_empty());
+        s.run(300.0);
+        hit(&mut s, ".ask-body.is-open .ask-one", 1);
+        s.press(SEND);
+        s.until("it waits over the box", |s| !s.all(".waits-line").is_empty());
+        std::fs::write(s.folder().join("go"), "").unwrap();
+        s.until("it wrote on", |s| s.each(".answer").iter().any(|it| it.ends_with("The end.")));
+        s.run(600.0);
+        // How far it is under the upper edge, and over the box.
+        let stands = |s: &mut Screen| {
+            let ([_, y, _, high], [_, top, ..]) = (s.rect(s.one(".ask-card")), s.rect(s.one(".talk-scroll")));
+            [y - top, s.rect(s.one(".dock"))[1] - y - high]
+        };
+        s.press(".waits-says");
+        s.until("it asks again", |s| !s.all(SEND).is_empty());
+        s.run(200.0);
+        assert_eq!(s.all(".is-meant").is_empty(), under == 0);
+        s.run(600.0);
+        let now = stands(&mut s);
+        assert!(now[0] >= 0.0 && now[1] >= 0.0, "{above} before it, {under} after it: {now:?}");
+        assert_eq!((open(&s), on(&s)), ("Which boxes?".into(), vec!["Small".into()]));
+    }
+}
+
 /// Its agent asks the very same again while the answer still waits. That is one question: neither card asks it again, and taken
 /// back the answer is in both. The first one stood there open, as if nothing had been said, and the answer was in the other.
 #[test]
@@ -1318,6 +1351,54 @@ fn a_double_click_answers_one_question() {
     // Where nothing opens each of them counts.
     twice(&mut s, ".ask-body.is-open .ask-one", 0);
     assert_eq!(on(&s), ["Green"]);
+
+    // The rail of a number takes one with the press itself.
+    let mut s =
+        asked("```ask\nWhich? | *Blue, Green, Yellow, Red, White, Black, Orange\nHow many? | 1 to 9, *3\n```\n");
+    s.window.ui.set_viewport(400.0, 860.0, 1.0);
+    s.run(400.0);
+    hit(&mut s, ".ask-line", 0);
+    let [left, top, wide, high] = s.rect(s.one(".ask-body.is-open .ask-pull"));
+    hit(&mut s, ".ask-line", 0);
+    let there = |s: &mut Screen| {
+        let all: Vec<_> = s.all(".ask-body.is-open .ask-one").into_iter().map(|it| s.middle(it)).collect();
+        all.into_iter().find(|(x, y)| *x > left && *x < left + wide && *y > top && *y < top + high)
+    };
+    let (x, y) = there(&mut s).expect("a choice lies where the rail will be");
+    let (pointer, mods, button) = (stencil_ui::Pointer::default(), PLAIN, PointerButton::Primary);
+    for clicks in 1..=2 {
+        s.does(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+        s.frame();
+        s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        s.run(120.0);
+    }
+    assert_eq!((open(&s), s.typed(".ask-body.is-open .ask-number")), ("How many?".into(), "3"));
+}
+
+/// Held, a key comes thirty times a second. It is for the question that was open when it went down: Enter went through all of
+/// them and sent the card, with what nobody had read, and Escape skipped them all.
+#[test]
+fn a_key_that_is_held_is_for_one_question() {
+    let text = "```ask\nFirst? | Red, *Blue\nSecond? | Red, *Blue\nThird? | Red, *Blue\nFourth? | Red, *Blue\n```\n";
+    let mut s = asked(text);
+    let first = s.all(".ask-body.is-open .ask-one")[1];
+    s.window.ui.focus(first);
+    let holds = |s: &mut Screen, key: Key| {
+        (0..12).for_each(|n| s.holds(key, PLAIN, n > 0));
+        s.lets_go(key, PLAIN);
+        s.run(400.0);
+    };
+    holds(&mut s, Key::Enter);
+    assert_eq!((open(&s), &*lines(&s)[0]), ("Second?".into(), "First?: Blue"));
+    holds(&mut s, Key::Escape);
+    assert_eq!((open(&s), &*lines(&s)[1]), ("Third?".into(), "Second?: Skipped"));
+    // Behind the last one stands "Send", and that is a press of its own.
+    s.key(Key::Enter, PLAIN);
+    s.lets_go(Key::Enter, PLAIN);
+    holds(&mut s, Key::Enter);
+    assert_eq!(s.window.ui.focused(), Some(s.one(SEND)), "it was not sent");
+    s.key(Key::Enter, PLAIN);
+    s.until("now it is", |s| s.all(SEND).is_empty());
 }
 
 /// What a screen reader hears: which question, what is filled in, and how it stands.
