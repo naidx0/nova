@@ -136,6 +136,36 @@ fn a_card_waits_until_the_pointer_lies_still() {
     assert!(s.all("#about").is_empty(), "it only passes again");
 }
 
+/// Decided 88: beside the list that lies over a narrow window it is as wide as there is room, and with less than 180 it does not
+/// come. The list has no more than two fifths of the window there, and 200 at least.
+#[test]
+fn in_a_narrow_window_the_card_is_as_wide_as_there_is_room() {
+    for (window, wide) in [(700.0, Some(280.0)), (480.0, Some(260.0)), (400.0, Some(180.0)), (396.0, None)] {
+        let mut s = Screen::new();
+        two(&mut s);
+        s.window.ui.set_viewport(window, 800.0, 1.0);
+        s.run(100.0);
+        crate::left::come(&mut s.window.nova);
+        s.run(600.0);
+        let rows = s.all(".left.over .session");
+        s.over(rows[0]);
+        s.run(600.0);
+        let card = s.all("#about").first().map(|it| s.rect(*it));
+        assert_eq!(card.map(|it| it[2]), wide, "{window}");
+        let Some([x, y, w, _]) = card else { continue };
+        let ([lx, _, lw, _], [_, top, ..]) = (s.rect(s.one(".left.over")), s.rect(rows[0]));
+        assert_eq!((x, y), (lx + lw + 4.0, top), "beside its row");
+        assert!(x + w <= window - 8.0, "{x} and {w}");
+        // It lies over the list's sheet and takes no press, and goes with the list.
+        s.over(rows[1]);
+        s.run(17.0);
+        assert_eq!(s.all("#about").len(), 1, "the next one has it at once");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(600.0);
+        assert!(s.all("#about").is_empty() && s.all(".left.over").is_empty());
+    }
+}
+
 #[test]
 fn a_card_that_has_no_room_below_stands_higher() {
     let mut s = Screen::new();
