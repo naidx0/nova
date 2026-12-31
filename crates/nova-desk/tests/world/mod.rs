@@ -668,7 +668,9 @@ impl Engine {
                         self.asked_moments.push(it.clone());
                         match &self.moments {
                             Some(all) => {
-                                let all = all.iter().filter(|one| one.folder == it.folder);
+                                // As on Windows, where the engine writes a folder in its own way.
+                                let folder = it.folder.as_ref().map(|it| it.replace('\\', "/"));
+                                let all = all.iter().filter(|one| one.folder == folder);
                                 let all = all.filter(|one| it.before.is_none_or(|last| (one.at, one.id) < last));
                                 Got::Moments(all.take(it.count as usize).cloned().collect())
                             }

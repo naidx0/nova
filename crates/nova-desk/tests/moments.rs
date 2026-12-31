@@ -77,3 +77,21 @@ fn those_of_all_computers_stand_together_and_an_older_one_has_none() {
     w.rest();
     assert!(w.all[1].moments.as_ref().unwrap()[0].did[0].back);
 }
+
+/// On Windows the engine writes a folder in its own way, and until it has answered a new sentence has the one that was
+/// typed. Asked about both, it says the same moment twice.
+#[test]
+fn a_folder_that_is_written_in_two_ways_has_each_moment_once() {
+    let mut w = World::new(1);
+    w.rest();
+    w.all[0].moments = Some(vec![moment(9), moment(5)]);
+    knows(&mut w, 0);
+    looks(&mut w);
+    // The second answer comes later, and knows more.
+    w.all[0].moments.as_mut().unwrap()[0].did[0].back = true;
+    let both = [Some(SHOP.to_owned()), Some("\\work\\shop".to_owned())];
+    w.app.desk.ask_moments(&both);
+    w.rest();
+    let all: Vec<_> = w.app.desk.moments(&both).iter().map(|(_, it)| (it.at, it.did[0].back)).collect();
+    assert_eq!(all, [(9, true), (5, false)]);
+}
