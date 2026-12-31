@@ -718,10 +718,11 @@ async fn what_twelve_errands_cost() {
         new.iter().sum::<usize>()
     );
     holds("the steps of an errand", &steps_of, &[3, 2, 2, 2, 2, 2, 3, 4, 2, 3, 2, 3]);
+    // The tenth reads the list of tools at each of its three steps, and with it the 30 letters for numbers one may change.
     holds(
         "an errand",
         &sums,
-        &[33_780, 22_020, 23_720, 15_820, 15_320, 16_720, 25_880, 33_340, 15_520, 29_680, 15_420, 34_680],
+        &[33_780, 22_020, 23_720, 15_820, 15_320, 16_720, 25_880, 33_340, 15_520, 29_740, 15_420, 34_680],
     );
 }
 
