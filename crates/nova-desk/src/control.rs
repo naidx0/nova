@@ -141,6 +141,14 @@ impl Desk {
         rows
     }
 
+    /// Those of them who really work. One that waits for its plan does nothing for days, and stands among them to be found and
+    /// stopped.
+    pub fn busy_now(&self) -> Vec<ThingId> {
+        let mut all: Vec<_> = self.all_at_work().into_iter().map(|it| it.0).collect();
+        all.retain(|id| self.thing(*id).is_none_or(|it| !it.waits_for_plan()));
+        all
+    }
+
     /// What one of them does this moment, or that it has said nothing for long. For how long stands at the end.
     pub fn does_now(&self, id: ThingId) -> String {
         let Some(it) = self.entry(id) else { return String::new() };

@@ -10,6 +10,7 @@ publish.workspace = true
 nova-model.workspace = true
 # hooks and limits: a query of an agent sees only what it may, changes nothing and ends in time.
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint", "functions", "hooks", "limits"] }
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

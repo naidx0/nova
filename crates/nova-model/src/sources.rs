@@ -166,6 +166,10 @@ pub struct Read {
     /// What the agent looked up with a tool of its own. Nova did not see what came.
     #[serde(skip_serializing_if = "own_none")]
     pub own: Own,
+    /// The answer says under itself where it comes from. The end of its turn decides that once, by what was done. Not so in
+    /// what was kept before that was asked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stands: bool,
 }
 
 /// Lookups past Nova.
@@ -192,7 +196,8 @@ impl Read {
         self.pages.is_empty() && self.own.many == 0
     }
 
-    fn now(&self) -> impl Iterator<Item = &Page> {
+    /// Those that were read for this answer.
+    pub fn now(&self) -> impl Iterator<Item = &Page> {
         self.pages.iter().filter(|it| it.n == 0 || !self.before.contains(&it.n))
     }
 
@@ -362,7 +367,7 @@ impl Kept {
         let pages: Vec<_> = self.pages.iter().filter(is).map(bare).collect();
         let before = pages.iter().filter(|it| it.at < at && it.n > 0).map(|it| it.n).collect();
         let named = cited.iter().copied().filter(|n| self.page(*n).is_some()).collect();
-        Read { pages, against, named, before, own: Own::default() }
+        Read { pages, against, named, before, ..Read::default() }
     }
 }
 
@@ -628,7 +633,7 @@ fn parts(address: &str) -> Option<[&str; 5]> {
 }
 
 /// `harbour.example` of `https://www.harbour.example/a`.
-fn host(address: &str) -> &str {
+pub fn host(address: &str) -> &str {
     let host = parts(address).map_or(address, |it| it[1]);
     let host = host.rsplit('@').next().unwrap_or_default();
     host.strip_prefix("www.").unwrap_or(host)
