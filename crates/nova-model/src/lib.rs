@@ -12,6 +12,7 @@ pub mod does;
 pub mod door;
 pub mod drafts;
 pub mod errands;
+pub mod far_page;
 pub mod files;
 pub mod goals;
 pub mod health;

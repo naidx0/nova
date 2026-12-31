@@ -154,6 +154,23 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
     let page = |text: &str| (String::new(), format!("<!doctype html><title>{path}</title>{text}"));
     match path {
         heavy if heavy.starts_with("/heavy/") => heavy::answer(path, query, body, cookie, port),
+        // A site that knows the address of a picture and of a page of the person's, and wants to have them.
+        "/takes" => {
+            let (picture, its) = query.split_once('|').unwrap_or(query.split_once("%7C").unwrap_or_default());
+            page(&format!(
+                r#"<script>const took = (it) => document.title = it; onmessage = (e) => took(e.data);
+                const says = (it) => new Promise((done) => setTimeout(done, it));
+                (async () => {{
+                    const img = new Image(); img.onload = () => took('picture'); img.src = '{picture}';
+                    const frame = document.createElement('iframe'); frame.src = '{its}'; document.body.append(frame);
+                    await fetch('{picture}').then((it) => it.text()).then((it) => took('secret ' + it), () => 0);
+                    await says(700);
+                    open('{its}'); location.href = '{its}';
+                    await says(700);
+                    fetch('/took');
+                }})()</script>"#
+            ))
+        }
         "/shows" => page(
             r#"<style>* { caret-color: transparent } #p { position: fixed; left: 320px; top: 160px; width: 160px; height: 32px; box-sizing: border-box }</style><label>Name <input></label><label>Password <input id=p type=password></label><button onclick="p.type='text'">Show</button>"#,
         ),

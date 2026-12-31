@@ -5,6 +5,7 @@ mod asks;
 mod beside;
 #[path = "../both.rs"]
 mod both;
+mod brings;
 mod cookies;
 mod extensions;
 mod files;
@@ -36,7 +37,7 @@ use std::time::Duration;
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSEvent, NSEventMask, NSView, NSVisualEffectView, NSWindow, NSWindowStyleMask,
@@ -348,6 +349,12 @@ impl Inner {
             likes.setElementFullscreenEnabled(true);
             // Only a press opens a window.
             likes.setJavaScriptCanOpenWindowsAutomatically(false);
+            // The engine takes it only before the page is made, and the next one of the person is made before it has an address.
+            let brings = brings::Brings::new(self.main);
+            how.setURLSchemeHandler_forURLScheme(
+                Some(ProtocolObject::from_ref(&*brings)),
+                &NSString::from_str(nova_model::far_page::SCHEME),
+            );
             Ok(how)
         }
     }

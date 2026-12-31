@@ -11,7 +11,7 @@ use nova_model::files::{self, FileKind};
 use nova_model::{FilePiece, Get, Got as Answer, ItemId, Ms, No, NoCode, ThingId, Up};
 
 use super::read::{self, Got, Reading, SIDE, Seen};
-use super::{Files, came, kind, path, shots};
+use super::{Files, beside, came, kind, path, shots};
 use crate::lately::Lately;
 use crate::nova::{Nova, Post};
 use crate::talk::sees;
@@ -19,9 +19,9 @@ use crate::talk::sees;
 /// The window's own count for this starts here.
 pub const MINE: u64 = 1 << 44;
 /// How often it is asked whether somebody wrote it again.
-const LOOKS: Duration = Duration::from_secs(2);
+pub const LOOKS: Duration = Duration::from_secs(2);
 /// The largest file that comes from another computer.
-const LARGE: u64 = 32 << 20;
+pub const LARGE: u64 = 32 << 20;
 /// So many bytes of whole pictures stay for who goes to and fro among them.
 const KEEPS: usize = 64 << 20;
 /// So many small ones are on their way from one computer at once.
@@ -39,6 +39,24 @@ pub struct Far {
     old: HashSet<String>,
     /// Whole pictures that an agent saw. Nobody writes them again.
     seen: Lately<String, Whole, { usize::MAX }, KEEPS>,
+    /// What the pages want that lies beside them.
+    pub beside: beside::Beside,
+}
+
+impl Far {
+    pub fn next_id(&mut self) -> u64 {
+        self.asked += 1;
+        MINE + self.asked
+    }
+
+    /// The files of which nothing is there yet.
+    pub fn first_waits(&self) -> impl Iterator<Item = ThingId> {
+        self.all.iter().filter(|(_, it)| it.waits.is_some() && it.shown.is_none()).map(|it| *it.0)
+    }
+
+    pub fn any_waits(&self) -> bool {
+        self.first_waits().next().is_some()
+    }
 }
 
 /// When it was written and how large it is, and what is in it.
@@ -65,6 +83,11 @@ struct It {
     lies: Option<Lies>,
     /// It is being read from what came.
     reads: bool,
+    /// Where it really lies there.
+    real: Option<String>,
+    /// As it was when it stood there as a page, and whether somebody wrote it since then.
+    page: Option<(Ms, u64)>,
+    again: bool,
 }
 
 /// The engine of the browser reads files only. It has this one until the tab goes.
@@ -97,8 +120,31 @@ pub fn clear(data: &Path, small: bool, no: u32) {
 
 /// Where the engine of the browser finds it.
 pub fn lies(nova: &Nova, thing: ThingId) -> Option<String> {
-    let it = nova.see::<Files>().far.all.get(&thing)?.lies.as_ref()?;
-    Some(files::file_url(&it.0.to_string_lossy()))
+    let it = nova.see::<Files>().far.all.get(&thing)?;
+    if let Some(it) = &it.lies {
+        return Some(files::file_url(&it.0.to_string_lossy()));
+    }
+    // A page is no copy: what lies beside it belongs to it.
+    let at = path(nova, thing).filter(|at| it.page.is_some() && Path::new(&it.name) == at)?;
+    (kind(nova, thing, &at) == FileKind::Page).then(|| beside::lies(nova, thing, it.real.as_ref()?)).flatten()
+}
+
+pub use beside::{leaves, named, turn, wants};
+
+/// What a page is called that the engine has at this address: by its file there.
+pub fn at(nova: &Nova, thing: ThingId, address: &str) -> Option<String> {
+    let after = address.find(['?', '#']).map_or("", |at| &address[at..]);
+    named(nova, thing, address).map(|it| files::file_url(&it) + after)
+}
+
+/// A copy of it lies here for the engine, and where that lies is nobody's business.
+pub fn is_copy(nova: &Nova, thing: ThingId) -> bool {
+    nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.lies.is_some())
+}
+
+/// Somebody wrote this page again since it stood there. Another one that a link led to is not that.
+pub fn is_again(nova: &Nova, thing: ThingId) -> bool {
+    nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.again)
 }
 
 fn ask(nova: &mut Nova, thing: ThingId, name: String, at: u64) -> Option<u64> {
@@ -108,9 +154,7 @@ fn ask(nova: &mut Nova, thing: ThingId, name: String, at: u64) -> Option<u64> {
         return None;
     }
     let road = road.to_owned();
-    let far = &mut nova.my::<Files>().far;
-    far.asked += 1;
-    let id = MINE + far.asked;
+    let id = nova.my::<Files>().far.next_id();
     nova.ask_road(&road, Up::Get { id, get: Get::File { thing, name, at } });
     Some(id)
 }
@@ -118,7 +162,7 @@ fn ask(nova: &mut Nova, thing: ThingId, name: String, at: u64) -> Option<u64> {
 /// A press on a name in a talk. Only its computer knows which file that is, and whether it is there.
 pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
     if nova.desk.computer_for(from).is_some_and(|it| it.room) {
-        return nova.tell("Its owner has to share it");
+        return nova.tell(OWNER);
     }
     match ask(nova, from, name, u64::MAX) {
         Some(id) => {
@@ -156,8 +200,7 @@ pub fn asks_small(nova: &mut Nova, thing: ThingId, item: ItemId, place: (String,
     let road = nova.desk.road_of(thing).filter(|_| free(nova, thing) > 0).map(str::to_owned);
     let Some(road) = road else { return sees::not_yet(nova, &place) };
     let far = &mut nova.quiet::<Files>().far;
-    far.asked += 1;
-    let id = MINE + far.asked;
+    let id = far.next_id();
     far.small.insert(id, (road.clone(), place));
     nova.ask_road(&road, Up::Get { id, get: Get::Seen { thing, item } });
 }
@@ -205,6 +248,7 @@ pub fn rests(nova: &mut Nova) {
 
 /// A temporary break retries the same file request. An unlinked or replaced computer cannot answer it.
 pub fn cancel_opens(nova: &mut Nova, road: &str) {
+    beside::ended(nova, road);
     nova.quiet::<Files>().far.opens.retain(|_, pending| pending.road != road);
 }
 
@@ -233,6 +277,7 @@ pub fn start(thing: ThingId, alive: Weak<()>, post: Post) {
 }
 
 fn look(nova: &mut Nova, thing: ThingId) {
+    beside::looks(nova, thing);
     let there: Vec<_> = nova
         .see::<Files>()
         .far
@@ -280,9 +325,16 @@ fn look(nova: &mut Nova, thing: ThingId) {
 fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
     let Some(name) = path(nova, thing).map(|it| it.to_string_lossy().into_owned()) else { return };
     let id = ask(nova, thing, name, at);
-    if id.is_none() && nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.shown.is_none()) {
-        let name = on(nova, thing).unwrap_or("The other computer").to_owned();
-        not(nova, thing, format!("{name} is away"), "Its computer is away");
+    // A page that is there stays, also when it went on to one that is not here yet.
+    let stands = matches!(nova.see::<Files>().open.get(&thing).and_then(|it| it.got.as_ref()), Some(Got::Page));
+    let none = nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.shown.is_none());
+    if id.is_none() && none && !stands {
+        let computer = nova.desk.computer_for(thing);
+        let why = match computer {
+            Some(it) if it.room => OWNER.into(),
+            it => format!("{} is away", it.map_or("The other computer", |it| it.name)),
+        };
+        not(nova, thing, why, "Its computer is away");
     }
     if let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) {
         it.waits = id;
@@ -298,6 +350,9 @@ fn why(nova: &Nova, thing: ThingId, got: Result<Answer, No>) -> String {
 }
 
 pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Answer, No>) {
+    if beside::hear(nova, road, id, &got) {
+        return;
+    }
     if let Some(asked) = nova.see::<Files>().far.small.get(&id) {
         if asked.0 == road
             && let Some((_, place)) = nova.quiet::<Files>().far.small.remove(&id)
@@ -361,6 +416,7 @@ fn takes(nova: &mut Nova, thing: ThingId, piece: &FilePiece) {
     if piece.size > LARGE {
         return not(nova, thing, "Too large. Open it on its computer".into(), "Too large");
     }
+    it.real = Some(piece.path.clone());
     if it.is != is {
         // Somebody wrote it since the last piece.
         (it.is, it.bytes) = (is, Arc::default());
@@ -403,8 +459,14 @@ pub fn show(nova: &mut Nova, thing: ThingId) {
     if it.bytes.len() as u64 != it.is.1 || it.is == Default::default() || has && it.shown == Some((kind, it.is)) {
         return;
     }
-    (it.shown, it.no, it.reads) = (Some((kind, it.is)), None, true);
+    (it.shown, it.no, it.reads) = (Some((kind, it.is)), None, kind != FileKind::Page);
     let (began, bytes) = (Instant::now(), it.bytes.clone());
+    if kind == FileKind::Page {
+        it.again = it.page.replace(it.is).is_some_and(|was| was != it.is);
+        let (is, real) = (it.is, it.real.clone().unwrap_or_else(|| it.name.clone()));
+        beside::has(nova, thing, &real, is, &bytes);
+        return came(nova, thing, &at, kind, Reading { began, known: HashMap::new(), got: Got::Page });
+    }
     if seen {
         far.seen.put(it.name.clone(), (it.is, it.bytes.clone()), it.bytes.len(), now);
     }
@@ -439,6 +501,7 @@ pub fn show(nova: &mut Nova, thing: ThingId) {
 /// Under a picture until it is there.
 const COMES: &str = "On the way";
 const GONE: &str = "This picture is gone";
+const OWNER: &str = "Its owner has to share it";
 
 /// Nothing stands there, and why is said under it. The stage stays, and with it the keys that go on to the next one.
 fn blank(nova: &mut Nova, thing: ThingId, says: &'static str) {
