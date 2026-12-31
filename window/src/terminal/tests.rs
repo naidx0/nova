@@ -1045,6 +1045,7 @@ fn a_terminal_whose_computer_is_away_keeps_its_rows_and_says_which_come_later() 
         up(&mut s);
         let rows = screen(&s, id).lines().count();
         assert_eq!(rows < usize::from(size(&s, id).0), rests, "{rows} rows");
+        s.shot(&format!("terminal-away-{rests}"));
         assert_eq!(s.each(".term-lacks"), if rests { vec![LATER] } else { vec![] });
     }
 }

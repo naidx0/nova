@@ -1770,6 +1770,7 @@ fn a_comparison_whose_computer_is_away_keeps_its_lines_and_says_which_come_later
         assert!(!empty(&s) && s.all(".ch-lacks").is_empty(), "what one comes back to is there");
         down(&mut s);
         assert_eq!(empty(&s), rests);
+        s.shot(&format!("comparison-away-{rests}"));
         assert_eq!(s.each(".ch-lacks"), if rests { vec![LATER] } else { vec![] });
     }
 }

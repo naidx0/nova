@@ -473,6 +473,7 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     s.press_with(step, stencil_ui::PointerButton::Primary);
     s.run(500.0);
     let came = s.says(".told-now.told-open .told-came");
+    s.shot("lines-that-come-later");
     assert!(came.contains("29 more lines come when Nova's engine is back"), "{came}");
 }
 
