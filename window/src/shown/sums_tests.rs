@@ -122,6 +122,24 @@ fn all_that_hangs_on_a_number_changes_in_the_same_picture() {
     assert_eq!(told(&s).len(), 1, "nothing goes to its agent by itself");
 }
 
+/// A number that one can pull stands in its line like a word, also with the sign of its money before or its unit behind it.
+#[test]
+fn a_number_in_a_sentence_stands_in_its_line() {
+    let text = "```numbers\nIt costs {Repairs | €450 to €1,000 by 5, *695} for {Guests | 10 to 60, *24} at {Rate | 1% to 8%, *4%} now.\n```\n";
+    let mut s = asked(text);
+    let chips = s.all(".sum-chip");
+    assert_eq!(chips.len(), 3);
+    let [_, y, _, h] = s.rect(s.one(".sum-says"));
+    for chip in chips {
+        let [_, top, _, high] = s.rect(chip);
+        assert!(
+            (top + high / 2.0 - y - h / 2.0).abs() < 1.1,
+            "{top} {high} in {y} {h}: {}",
+            s.window.ui.text_content(chip)
+        );
+    }
+}
+
 /// Let go it stays, wherever the pointer goes then: over a rail, a number in a sentence, or a bar.
 #[test]
 fn what_one_let_go_stays() {
