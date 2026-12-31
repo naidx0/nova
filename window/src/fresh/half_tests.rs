@@ -163,3 +163,38 @@ fn a_new_tab_is_as_it_was() {
     s.run(300.0);
     assert!(s.all(".open-here").is_empty());
 }
+
+/// Who splits the view and wants nothing there after all is back with one key. No words are lost by it.
+#[test]
+fn escape_closes_the_empty_half_and_no_words() {
+    let mut s = Screen::new();
+    let all = sessions(&mut s, &["Labels", "Receipt"]);
+    let new = |s: &mut Screen| {
+        splits(s);
+        s.window.nova.here().unwrap()
+    };
+    let half = new(&mut s);
+    s.types("some");
+    s.key(Key::Escape, PLAIN);
+    s.run(500.0);
+    assert_eq!(in_panes(&s), [View::Thing(all[1]), View::New(half)], "it has words");
+    s.takes_all();
+    s.backspace();
+    s.run(100.0);
+    // From a line over the box the first one goes back into the box.
+    s.key(Key::Up, PLAIN);
+    s.key(Key::Escape, PLAIN);
+    s.run(500.0);
+    assert_eq!((in_panes(&s).len(), has_keyboard(&s)), (2, box_id(half)));
+    s.key(Key::Escape, PLAIN);
+    s.run(500.0);
+    assert_eq!(in_panes(&s), [View::Thing(all[1])]);
+    assert_eq!(has_keyboard(&s), box_id(all[1]), "one goes on where one was");
+    assert_eq!(s.window.nova.desk.tabs().len(), 2);
+    // A new tab over the whole window stays.
+    s.key(Key::Char('t'), CTRL);
+    s.run(300.0);
+    s.key(Key::Escape, PLAIN);
+    s.run(500.0);
+    assert_eq!(s.window.nova.desk.tabs().len(), 3);
+}
