@@ -341,7 +341,7 @@ pub fn their(d: &Desk, computer: usize, at: usize) -> Option<&AgentInfo> {
 
 /// Something brings this agent to a computer.
 fn comes(name: &str) -> bool {
-    known::known(name).is_some() || known::page(name).is_some()
+    known::known(name).is_some()
 }
 
 pub(crate) fn place(d: &Desk, same: &Same, row: Row, was: Option<Place>) -> Place {
@@ -436,8 +436,7 @@ fn press(d: &Desk, same: &Same, row: Row, own: &Stands) -> Pill {
         Row::GitHub => here_too(own.does.clone()),
         Row::Theirs { computer, at } => {
             let name = &their(d, computer, at)?.name;
-            let brings = known::known(name).map(|it| ("Install here", Does::Run(it.installs())));
-            brings.or_else(|| known::page(name).map(|it| ("Get it here", Does::Page(it))))
+            known::known(name).map(|it| ("Install here", Does::Run(it.installs())))
         }
         Row::Server(id) => {
             let it = d.server(id)?;

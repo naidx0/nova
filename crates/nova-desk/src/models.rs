@@ -68,6 +68,8 @@ pub struct Provider {
     /// here.
     pub says: String,
     pub does: Option<(&'static str, Way)>,
+    /// The quieter one beside it.
+    pub also: Option<(&'static str, Way)>,
 }
 
 /// The model that a chat has although the list has no line of it: it has gone, or nobody knows the list yet.
@@ -169,7 +171,7 @@ pub fn models(agents: &[AgentInfo]) -> Vec<Model> {
         let model = |id: Option<String>, name: &str, efforts: &[String], usual: Option<&String>| Model {
             agent: agent.name.clone(),
             program: agent.label.clone(),
-            signed_in: usable(agent),
+            signed_in: usable(agent) && !agent.catalog_failed,
             id,
             name: if name.is_empty() { agent.label.clone() } else { name.into() },
             efforts: efforts.to_vec(),
@@ -259,7 +261,7 @@ impl Choosing {
 
     /// How many models it offers.
     pub fn offers(&self, provider: usize) -> usize {
-        (0..self.all.len()).filter(|i| self.provider_of(*i) == Some(provider)).count()
+        (0..self.all.len()).filter(|i| self.all[*i].signed_in && self.provider_of(*i) == Some(provider)).count()
     }
 
     /// What `unfold_models` takes for it.
@@ -396,7 +398,10 @@ impl Choosing {
         for n in 0..self.providers.len() {
             let own = groups.iter().filter(|all| g.of[all[0]] < g.stars && self.provider_of(all[0]) == Some(n));
             let mut inside = vec![];
-            if let Some(few) = self.few(n).filter(|_| !finds) {
+            // One whose list did not load has only its line to say so, also in a short list.
+            let none = self.offers(n) == 0;
+            if none {
+            } else if let Some(few) = self.few(n).filter(|_| !finds) {
                 let line = self.line_of_provider(n);
                 inside.extend(few.into_iter().map(InList::Model));
                 if self.is_unfolded(line) {
@@ -406,10 +411,10 @@ impl Choosing {
             } else {
                 own.for_each(|all| put(&mut inside, all, !folds || self.gateway(g.of[all[0]]).is_some()));
             }
-            if finds && inside.is_empty() {
+            if finds && inside.is_empty() && !(none && fits(self.providers[n].label.clone())) {
                 continue;
             }
-            let line = folds && self.providers.len() > 1;
+            let line = folds && self.providers.len() > 1 || none;
             rows.extend(line.then_some(InList::Provider(n)));
             if !line || self.is_open(n) {
                 rows.extend(inside);
@@ -500,7 +505,7 @@ impl Choosing {
     pub fn note(&self, i: usize) -> &str {
         let m = &self.all[i];
         if !m.signed_in {
-            "not signed in"
+            self.provider_of(i).map_or("not signed in", |n| &self.providers[n].says)
         } else if m.full.is_empty() {
             &m.retires
         } else {
@@ -538,6 +543,7 @@ pub(crate) fn offered(all: &[AgentInfo], pick: &Pick) -> bool {
     all.iter().any(|it| {
         it.name == pick.agent
             && it.version.is_some()
+            && !it.catalog_failed
             && it.signed_in != Some(false)
             && as_listed(Some(it), pick).model.is_none_or(|id| {
                 it.models
@@ -722,7 +728,7 @@ impl Desk {
     /// Somebody may have signed in or come since.
     pub fn look_again(&mut self) {
         for h in 0..self.hosts.len() {
-            if self.hosts[h].reach == crate::Reach::Here {
+            if self.answers(h) {
                 self.hosts[h].silent = (0, 0);
                 self.ask(h, crate::Asked::Agents, nova_model::Get::Agents);
             }
@@ -831,10 +837,16 @@ impl Desk {
         let one = |(at, it): (usize, &AgentInfo)| {
             // Whether it could be newer, or take one more plan, is nothing for here, as long as it works.
             let wrong = it.is() == Is::Wrong;
-            let says = if wrong { "has not answered yet".into() } else { String::new() };
-            let does = connected::of_agent(self, at, Row::Agent(at)).does.filter(|_| wrong && h == self.home());
+            let says = match wrong {
+                true if it.catalog_failed => words::without_models(it).into(),
+                true => "has not answered yet".into(),
+                false => String::new(),
+            };
+            let press =
+                |it: connected::Stands| if wrong && h == self.home() { (it.does, it.also) } else { (None, None) };
+            let (does, also) = press(connected::of_agent(self, at, Row::Agent(at)));
             let whose = self.account_in_use(h, &it.name).unwrap_or_default().to_owned();
-            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose, says, does }
+            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose, says, does, also }
         };
         self.agents_for(thing).iter().enumerate().filter(|(_, it)| usable(it)).map(one).collect()
     }
@@ -857,11 +869,12 @@ impl Desk {
                 }
                 _ => stands.about,
             };
-            let (says, does) = if here { (says, stands.does) } else { ("sign in there".into(), None) };
-            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose: String::new(), says, does }
+            let (says, does, also) =
+                if here { (says, stands.does, stands.also) } else { ("sign in there".into(), None, None) };
+            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose: String::new(), says, does, also }
         };
         // One that Nova does not know how to get is none that one can add.
-        let comes = |it: &AgentInfo| it.waits || known::known(&it.name).is_some() || known::page(&it.name).is_some();
+        let comes = |it: &AgentInfo| it.waits || known::known(&it.name).is_some();
         let is = |it: &AgentInfo| !usable(it) && (it.version.is_some() || here && comes(it));
         self.agents_for(thing).iter().enumerate().filter(|(_, it)| is(it)).map(one).collect()
     }
@@ -885,6 +898,7 @@ impl Desk {
             (None, _) => "is not on this computer".into(),
             (Some(it), _) if it.version.is_none() => "is not on this computer".into(),
             (Some(it), _) if it.signed_in == Some(false) => "not signed in".into(),
+            (Some(it), _) if it.catalog_failed => words::without_models(it).into(),
             (Some(it), _) => self.no_more(thing, it, pick).unwrap_or_default(),
         };
         let says =

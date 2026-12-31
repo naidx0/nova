@@ -989,6 +989,13 @@ impl Screen {
         self.shot(name);
     }
 
+    /// So narrow that nothing has room beside a talk. A plan opens out of the box then.
+    pub fn no_side(&mut self) {
+        let high = self.window.ui.viewport.h;
+        self.window.ui.set_viewport(crate::panes::OVER - 20.0, high, 1.0);
+        self.run(400.0);
+    }
+
     pub fn still_at(&mut self, name: &str, wide: f32, high: f32) {
         if std::env::var_os("NOVA_PICTURES").is_some() {
             self.window.ui.set_viewport(wide, high, 2.0);
@@ -1138,8 +1145,8 @@ fn an_agent_that_is_gone_goes_from_the_first_picture_without_a_jump() {
         s.shot(&format!("names-{wide}"));
         let stands = |s: &mut Screen| [".now-ready", ".box"].map(|it| s.rect(s.one(it)));
         let first = stands(&mut s);
-        // Whoever asks while the look of the opening goes on hears what that one brings, and that is how it was before.
-        s.until("all have said how they are", |s| !s.window.nova.desk.asks_agents(0));
+        // The look with which it began can still be at work, and who asks meanwhile hears what that one heard before.
+        s.until("the first look is over", |s| !s.window.nova.desk.asks_agents(0));
         tells(s.folder(), &[]);
         s.window.nova.act(|d| d.look_again());
         s.until("the others are gone", |s| s.says(".now-ready") == "Pretend is ready");

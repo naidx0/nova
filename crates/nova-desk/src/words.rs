@@ -254,6 +254,16 @@ pub fn in_project(name: &str) -> String {
     if name == NO_PROJECT { "Without a project".into() } else { format!("In {name}") }
 }
 
+/// Behind the name of one whose program answers and names no model.
+pub fn without_models(it: &nova_model::AgentInfo) -> &'static str {
+    if it.lacks_model() { "has no model yet" } else { "could not load models" }
+}
+
+/// The same under its name.
+pub fn without_models_under(it: &nova_model::AgentInfo) -> &'static str {
+    if it.lacks_model() { "Has no model yet" } else { "Could not load models" }
+}
+
 /// In the list of a helper that works where this window does not reach.
 pub const MODELS_ELSEWHERE: &str = "It works on another computer. Its models are chosen there.";
 
@@ -1118,6 +1128,11 @@ pub fn or(mut all: Vec<String>) -> String {
         Some(last) if !all.is_empty() => format!("{} or {last}", all.join(", ")),
         last => last.unwrap_or_default(),
     }
+}
+
+/// So many steps of a plan that rests.
+pub fn left(steps: usize) -> String {
+    if steps == 1 { "1 step left".into() } else { format!("{steps} steps left") }
 }
 
 pub fn plan(done: usize, all: usize) -> String {

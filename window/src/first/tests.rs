@@ -24,13 +24,14 @@ fn omp(version: Option<&str>, models: &[&str]) -> Value {
 }
 
 /// The first question with its answers, and what OMP asks.
-const PLANS: [&str; 6] = [
+const PLANS: [&str; 7] = [
     "Which plan do you have?",
     "OMPAll your plans, or a free modelRecommended",
     "Claude CodeClaude",
     "CodexChatGPT",
     "AntigravityGoogle AI",
     "Grok BuildSuperGrok",
+    "OpenCodeFree models",
 ];
 const USES: [&str; 8] = [
     "What should OMP use?",
@@ -285,22 +286,23 @@ fn devin(version: Option<&str>, signed_in: Option<bool>) -> Value {
 }
 
 /// The one that takes every plan stands over the makers' own programs, as wide as three of them, and of these none is larger.
+/// OpenCode is the sixth, so they are two full rows.
 #[test]
-fn omp_stands_over_the_five_and_none_of_these_is_larger() {
+fn omp_stands_over_the_six_and_none_of_these_is_larger() {
     let mut s = Screen::with(|data| {
         std::fs::write(data.join("absent"), "").unwrap();
         agents(data, &devin(None, None));
     });
     for (wide, high) in [(1440.0, 900.0), (860.0, 800.0), (480.0, 800.0), (480.0, 400.0)] {
         s.window.ui.set_viewport(wide, high, 1.0);
-        s.until("the question", |s| s.all(".minute-plan").len() == 6);
+        s.until("the question", |s| s.all(".minute-plan").len() == 7);
         s.run(400.0);
         let all: Vec<_> = s.all(".minute-plan").into_iter().map(|it| s.rect(it)).collect();
-        let (omp, five) = (all[0], &all[1..]);
-        assert!(five.iter().all(|it| it[2..] == five[0][2..]), "{all:?}");
-        assert!(five[..3].iter().all(|it| it[1] == five[0][1]) && five[3][1] == five[4][1], "{all:?}");
-        assert!(omp[1] < five[0][1] && five[0][1] < five[3][1], "at {wide}: {all:?}");
-        let (left, right) = (five[0][0], five[2][0] + five[2][2]);
+        let (omp, six) = (all[0], &all[1..]);
+        assert!(six.iter().all(|it| it[2..] == six[0][2..]), "{all:?}");
+        assert!(six.chunks(3).all(|row| row.iter().all(|it| it[1] == row[0][1])), "{all:?}");
+        assert!(omp[1] < six[0][1] && six[0][1] < six[3][1], "at {wide}: {all:?}");
+        let (left, right) = (six[0][0], six[2][0] + six[2][2]);
         assert!((omp[0] - left).abs() < 1.0 && (omp[0] + omp[2] - right).abs() < 1.0, "at {wide}: {all:?}");
         // What each says is in it, also in the least window.
         for it in s.all(".minute-plan span") {
@@ -311,13 +313,13 @@ fn omp_stands_over_the_five_and_none_of_these_is_larger() {
     }
     // Two had nothing under their name, and looked unfinished beside the others.
     let says: Vec<_> = s.all(".minute-plan").into_iter().map(|it| words(&s, it)).collect();
-    assert_eq!(says, [&PLANS[1..], &["DevinCognition"]].concat());
-    let mut under = nova_desk::known::first_six().map(|it| (it.agent, it.label, nova_desk::known::under(it.agent)));
+    assert_eq!(says, [&PLANS[1..6], &["DevinCognition"], &PLANS[6..]].concat());
+    let mut under = nova_desk::known::first_seven().map(|it| (it.agent, it.label, nova_desk::known::under(it.agent)));
     assert!(
         under.all(|(agent, name, pays)| pays != name && pays.is_empty() == (agent == "omp")),
         "each says something else than its name"
     );
-    // Whose program each of the five is, and no promise about what a maker allows.
+    // Whose program each of the seven is, and no promise about what a maker allows.
     assert_eq!(s.says(".minute-own"), "Or the maker's own program");
 }
 
@@ -330,12 +332,12 @@ fn an_answer_is_taken_with_its_number() {
             std::fs::write(data.join("absent"), "").unwrap();
             agents(data, &devin(None, None));
         });
-        s.until("the question", |s| s.all(".minute-plan").len() == 6);
+        s.until("the question", |s| s.all(".minute-plan").len() == 7);
         s
     };
     let mut s = nobody();
-    assert_eq!(s.each(".minute-plan .minute-key"), ["1", "2", "3", "4", "5", "6"], "as one reads them");
-    assert_eq!(s.says(".minute-else .minute-key"), "7");
+    assert_eq!(s.each(".minute-plan .minute-key"), ["1", "2", "3", "4", "5", "6", "7"], "as one reads them");
+    assert_eq!(s.says(".minute-else .minute-key"), "8");
     s.key(Key::Char('2'), Modifiers { primary: true, ..Default::default() });
     s.run(300.0);
     assert_eq!(minute(&s)[0], PLANS[0], "that is the second tab");
@@ -352,7 +354,7 @@ fn an_answer_is_taken_with_its_number() {
     assert_eq!(minute(&s)[0], "Installing Claude Code");
 
     let mut s = nobody();
-    s.key(Key::Char('7'), Default::default());
+    s.key(Key::Char('8'), Default::default());
     s.until("the list of agents", |s| !s.all(".plugs").is_empty());
     s.key(Key::Char('2'), Default::default());
     s.run(300.0);
@@ -393,14 +395,14 @@ fn enter_takes_the_one_button_and_the_quiet_one_goes_back() {
 /// What stands under Claude takes two lines. It stays in its tile, the marks stay in one row, and in the least window all of
 /// it is there without scrolling.
 #[test]
-fn what_stands_under_each_of_the_six_stays_in_its_tile() {
+fn what_stands_under_each_stays_in_its_tile() {
     let mut s = Screen::with(|data| {
         std::fs::write(data.join("absent"), "").unwrap();
         agents(data, &omp(Some("19.9.0"), &[]));
     });
     for (wide, high) in [(1440.0, 900.0), (860.0, 800.0), (480.0, 800.0), (480.0, 400.0)] {
         s.window.ui.set_viewport(wide, high, 1.0);
-        s.until("the six", |s| s.all(".minute-plan").len() == 6);
+        s.until("all of them", |s| s.all(".minute-plan").len() == 6);
         s.run(400.0);
         let mut all = |which: &str| s.all(which).into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
         let (tiles, names, marks) = (all(".minute-plan"), all(".minute-name"), all(".minute-plan .minute-mark"));
@@ -415,6 +417,91 @@ fn what_stands_under_each_of_the_six_stays_in_its_tile() {
         let last = s.rect(s.one("#uses-else"));
         assert!(tiles[0][1] >= 0.0 && last[1] + last[3] <= high, "{wide} x {high}: {last:?}");
     }
+}
+
+/// In the least window a tile is one line, and its number stood on "OpenCode" and on most of the other names.
+#[test]
+fn no_number_stands_on_a_name_in_any_window() {
+    for all in [json!([]), omp(Some("19.9.0"), &[])] {
+        let mut s = Screen::with(|data| {
+            std::fs::write(data.join("absent"), "").unwrap();
+            agents(data, &all);
+        });
+        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0), (480.0, 400.0)] {
+            s.window.ui.set_viewport(wide, high, 1.0);
+            s.until("the answers", |s| !s.all(".minute-plan").is_empty());
+            s.run(400.0);
+            let which = if all == json!([]) { "first" } else { "uses" };
+            s.shots(&format!("numbers-{which}-{high}"), &[(wide, high)], 400.0);
+            for tile in s.all(".minute-plan") {
+                let ui = &mut s.window.ui;
+                let keys = ui.query_all_in(tile, ".minute-key").unwrap();
+                assert_eq!(keys.len(), 1);
+                let key = ui.rect(keys[0]).raw();
+                let words =
+                    ui.query_all_in(tile, "span").unwrap().into_iter().filter(|it| !ui.matches(*it, ".minute-key"));
+                for text in words.flat_map(|it| ui.children(it).to_vec()).filter(|it| ui.node(*it).is_text()) {
+                    let says = ui.text_content(text);
+                    let [from, to] = [0, says.len()].map(|at| stencil_ui::TextPos::new(ui, text, at));
+                    for it in ui.text_rects(from, to) {
+                        let beside = key.x >= it.x + it.w + 3.0 || it.x >= key.x + key.w + 3.0;
+                        let over = key.y >= it.y + it.h || it.y >= key.y + key.h;
+                        assert!(beside || over, "{wide} x {high}, {says}: {key:?} on {it:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// It has free models, so nobody has to sign in: one press on its tile, and the first of its models answers.
+#[test]
+fn opencode_comes_with_one_press_and_answers_with_a_free_model_before_any_sign_in() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let place = tempfile::tempdir().unwrap();
+    let go = place.path().join("go");
+    nova_desk::known::pretend(&format!(
+        "echo wizard of {{agent}}; until [ -f '{}' ]; do sleep 0.1; done",
+        go.display()
+    ));
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &json!([{"name": "opencode", "label": "OpenCode"}]));
+    });
+    s.until("the question", |s| !s.all("#could-opencode").is_empty());
+    assert_eq!(minute(&s), PLANS);
+    s.shots("opencode-first", &[(1440.0, 900.0), (860.0, 800.0), (480.0, 800.0)], 400.0);
+    s.shots("opencode-first-least", &[(480.0, 400.0)], 400.0);
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+    s.press("#could-opencode");
+    s.until("it runs beside", |s| typed(s).contains("\nwizard of opencode\n"));
+    assert_eq!(minute(&s), ["Installing OpenCode", "Another plan"]);
+    assert_eq!(s.each(".minute-why"), ["Some free models may be trained on what you send"]);
+    s.shot("opencode-comes");
+    let models = json!([{"name": "opencode/first", "label": "OpenCode Zen / First Free"},
+        {"name": "opencode/second", "label": "OpenCode Zen / Second Free"}]);
+    let here = json!([{"name": "opencode", "label": "OpenCode", "version": "2.7.0", "says_who": false,
+        "works_without_sign_in": true, "sign_in": "echo Welcome", "models": models}]);
+    agents(&s.folder().to_owned(), &here);
+    std::fs::write(&go, "").unwrap();
+    s.jump(super::AGAIN);
+    s.window.window_focus(true);
+    s.until("it can begin", |s| s.all(".minute").is_empty());
+    s.until("the terminal has done its work", |s| s.all(".term").is_empty());
+    assert_eq!(s.says(".now-ready"), "OpenCode is ready");
+    assert_eq!(
+        s.window.nova.notes,
+        ["Some free models may be trained on what you send"],
+        "once, before the first word"
+    );
+    s.shot("opencode-ready");
+    let tab = s.window.nova.here().unwrap();
+    let model = |s: &Screen| s.window.nova.desk.pick_of(tab).and_then(|it| it.model);
+    assert_eq!(model(&s).as_deref(), Some("opencode/first"));
+    s.say("say One");
+    s.until("an answer", |s| s.says(".answer").contains("One"));
+    s.shot("opencode-answers");
 }
 
 /// Its own sign-in is a list of 108 rows in a terminal. One says here what it is to use, also while it still comes, and only
@@ -1518,11 +1605,168 @@ fn setup_here_anchors_the_menu_to_its_own_pane() {
     assert_ne!(id(both[0]), id(both[1]));
 }
 
+#[test]
+fn a_failed_opencode_list_on_the_first_page_can_be_tried_again_without_a_terminal() {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(
+            data,
+            &json!([{"name":"opencode", "label":"OpenCode", "version":"2.7.0",
+            "catalog_failed":true, "models":[]}]),
+        );
+    });
+    s.until("the first question", |s| !minute(s).is_empty());
+    assert_eq!(minute(&s), ["OpenCode has no model yet", "Sign in", "Try again", "Another plan"]);
+    s.shot("opencode-first-no-model");
+    let no_terminal =
+        |s: &Screen| !s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
+    agents(
+        s.folder(),
+        &json!([{"name":"opencode", "label":"OpenCode", "version":"2.7.0",
+        "says_who":false, "models":["opencode/free"]}]),
+    );
+    s.press(".minute-press.minute-again");
+    assert!(no_terminal(&s));
+    s.until("the available model", |s| {
+        s.window
+            .nova
+            .desk
+            .agents_at(0)
+            .unwrap_or_default()
+            .iter()
+            .any(|it| it.name == "opencode" && it.models.iter().any(|model| model.id == "opencode/free"))
+    });
+    assert!(minute(&s).is_empty());
+    assert!(no_terminal(&s));
+}
+
+/// "Sign in" leads to its own sign-in, and one that came to nothing leaves both presses there.
+#[test]
+fn opencode_without_a_model_can_be_signed_in_to_from_the_first_page() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(
+            data,
+            &json!([{"name":"opencode", "label":"OpenCode", "version":"2.7.0", "sign_in":"echo opencode auth login",
+            "catalog_failed":true, "models":[]}]),
+        );
+    });
+    s.until("the first question", |s| !minute(s).is_empty());
+    s.press("#could-opencode");
+    s.until("its sign-in", |s| typed(s).contains("\nopencode auth login\n"));
+    assert!(minute(&s)[0].starts_with("Sign in to OpenCode"), "{:?}", minute(&s));
+    s.jump(super::AGAIN);
+    s.jump(2.0 * super::AGAIN);
+    s.until("both presses", |s| minute(s).iter().any(|it| it == "Try again"));
+    assert_eq!(minute(&s), ["OpenCode has no model yet", "Sign in", "Try again", "Another plan"]);
+    assert_eq!(s.says(".minute-why"), "The sign-in did not finish");
+}
+
+#[test]
+fn an_unchanged_retry_does_not_draw_the_panes_again() {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(
+            data,
+            &json!([{"name":"opencode","label":"OpenCode","version":"2.7.0","signed_in":true,"catalog_failed":true,"models":[]}]),
+        );
+    });
+    s.until("the retry", |s| minute(s).iter().any(|text| text == "Try again"));
+    let n = &mut s.window.nova;
+    let page = n.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    let terminal = nova_model::ThingId::new();
+    n.my::<super::Minute>().brings = Some(super::Brings {
+        agent: "opencode".into(),
+        page,
+        terminal,
+        since: 0,
+        signs: false,
+        over: Some(1.0),
+        failed: Some("still waiting".into()),
+        asks: None,
+        uses: None,
+        wants: false,
+        details: false,
+    });
+    assert!(n.desk.brings(page, "opencode").is_some());
+    assert!(super::changed(&n.take_news()));
+    super::goes_on(n);
+    assert!(!super::changed(&n.take_news()));
+    assert_eq!(n.see::<super::Minute>().brings.as_ref().unwrap().over, Some(1.0));
+}
+
+fn the_model_stays(pending: bool) {
+    for (agent, model) in [("claude", "opus"), ("codex", "sol"), ("opencode", "opencode/free")] {
+        let mut s = Screen::with(|data| {
+            // A suspended look, or the answer of Host::says_nothing once its time ran out.
+            if !pending {
+                // With one that is ready the engine does not wait for this one, and what it says of it is not from its look.
+                std::fs::write(data.join("signed-out"), "").unwrap();
+            }
+            agents(
+                data,
+                &json!([{"name":agent,"hangs":pending,"version":"","says_who":true,
+                "models":[], "sign_in":"echo checked"}]),
+            );
+        });
+        let clear = |s: &Screen| {
+            assert!(!s.text().contains("did not answer"), "{agent}: {}", s.text());
+            assert!(s.all(".cannot").is_empty() && minute(s).is_empty(), "{agent}");
+        };
+        s.until("the silent agent", |s| {
+            clear(s);
+            s.window
+                .nova
+                .desk
+                .agents_at(0)
+                .unwrap_or_default()
+                .iter()
+                .any(|a| a.name == agent && a.silent() && (a.sign_in == "echo checked") != pending)
+        });
+        let tab = s.window.nova.here().unwrap();
+        let pick = nova_model::Pick { agent: agent.into(), model: Some(model.into()), effort: None };
+        s.window.nova.act(|d| {
+            d.pick(tab, pick.clone());
+            d.typed(tab, "say First");
+        });
+        for words in ["First", "Second"] {
+            if words == "Second" {
+                s.window.nova.act(|d| d.typed(tab, "say Second"));
+            }
+            s.frame();
+            clear(&s);
+            assert_eq!(s.says(".box .model-name"), model, "{agent}");
+            crate::talk::send(&mut s.window.nova, tab, None);
+            s.until("the model answers", |s| {
+                clear(s);
+                assert_eq!(s.says(".box .model-name"), model, "{agent}");
+                s.says(".answer").contains(words) && !s.window.nova.desk.paper(tab).works
+            });
+            assert_eq!(s.window.nova.desk.pick_of(tab).as_ref(), Some(&pick));
+        }
+    }
+}
+
+#[test]
+fn a_chosen_model_answers_while_the_first_check_is_still_running() {
+    the_model_stays(true);
+}
+
+#[test]
+fn a_chosen_model_answers_after_its_check_times_out() {
+    the_model_stays(false);
+}
+
 /// Nobody is here, and Nova knows how one comes.
 fn nobody() -> Screen {
+    without("codex", "Codex")
+}
+
+fn without(agent: &str, label: &str) -> Screen {
     let s = Screen::with(|data| {
         std::fs::write(data.join("absent"), "").unwrap();
-        agents(data, &json!([{"name": "codex", "label": "Codex"}]));
+        agents(data, &json!([{"name": agent, "label": label}]));
     });
     waits_for_the_question(s)
 }
@@ -1668,20 +1912,24 @@ fn who_left_is_asked_again_when_something_is_to_go() {
 
 /// With Chrome and Edge, an installer that has an end, and nobody here. Gives the file that ends it.
 fn while_it_downloads() -> (Screen, std::path::PathBuf) {
+    while_one_downloads("codex", "Codex")
+}
+
+fn while_one_downloads(agent: &str, label: &str) -> (Screen, std::path::PathBuf) {
     use crate::pages::set_up_tests::{at_home, browser};
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     // An installer is pretended once for a whole program.
     static PLACE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     let go = PLACE.get_or_init(|| tempfile::tempdir().unwrap()).path().join("go");
     _ = std::fs::remove_file(&go);
-    let mut s = nobody();
+    let mut s = without(agent, label);
     nova_desk::known::pretend(&format!("until [ -f '{}' ]; do sleep 0.1; done; cat '{}'", go.display(), go.display()));
     at_home(&mut s, |home| {
         browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
         browser(home, "Edge", &["Default"], &["https://work.example/"], &[]);
     });
     s.run(3000.0);
-    s.press("#could-codex");
+    s.press(&format!("#could-{agent}"));
     s.run(400.0);
     assert_eq!(s.says(".minute .fresh-asks"), "Bring your bookmarks and sites?", "{}", s.text());
     (s, go)
@@ -1695,11 +1943,14 @@ fn ends(go: &Path, says: &str) {
 
 /// Its installer is through and nobody is signed in. Whatever Nova would do then, it has done.
 fn is_through(s: &mut Screen, go: &Path) {
-    let folder = s.folder().to_owned();
-    agents(&folder, &codex(false));
+    is_through_as(s, go, &codex(false), |s| is_here(s, "codex"));
+}
+
+fn is_through_as(s: &mut Screen, go: &Path, now: &Value, seen: impl Fn(&Screen) -> bool) {
+    agents(s.folder(), now);
     std::fs::write(go, "").unwrap();
     s.jump(super::AGAIN);
-    s.until("it is seen", |s| is_here(s, "codex"));
+    s.until("it is seen", seen);
     let through = |s: &Screen| {
         let mut all = s.window.nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
         all.all(|it| it.settled || crate::terminal::rests(&s.window.nova, it.id))
@@ -1707,6 +1958,34 @@ fn is_through(s: &mut Screen, go: &Path) {
     s.until("its installer is through", through);
     s.jump(20.0);
     s.run(500.0);
+}
+
+#[test]
+fn opencode_that_came_without_a_model_says_so_under_the_question() {
+    for signed_in in [Value::Null, json!(true)] {
+        let (mut s, go) = while_one_downloads("opencode", "OpenCode");
+        let now = json!([{"name": "opencode", "label": "OpenCode", "version": "2.7.0", "signed_in": signed_in,
+            "catalog_failed": true, "sign_in": "echo Welcome", "models": []}]);
+        let seen = |s: &Screen| {
+            let all = s.window.nova.desk.agents_at(0).unwrap_or_default();
+            all.iter().any(|it| it.name == "opencode" && it.catalog_failed)
+        };
+        is_through_as(&mut s, &go, &now, seen);
+        assert_eq!(s.says(".minute .fresh-asks"), "Bring your bookmarks and sites?");
+        let line = (s.says(".minute-line .minute-line-says"), s.says("#minute-signs"));
+        if signed_in.is_null() {
+            assert_eq!(line, ("OpenCode has no model yet".into(), "Sign in".into()));
+            s.press("#minute-signs");
+            s.until("its sign-in", |s| typed(s).contains("echo Welcome"));
+        } else {
+            assert_eq!(line, ("OpenCode could not load models".into(), "Try again".into()));
+            let free = json!([{"name": "opencode", "label": "OpenCode", "version": "2.7.0", "signed_in": true,
+                "says_who": true, "models": ["opencode/free"]}]);
+            agents(s.folder(), &free);
+            s.press("#minute-signs");
+            s.until("it is ready", |s| s.says(".minute-line .minute-line-says") == "OpenCode");
+        }
+    }
 }
 
 /// The next question comes while the agent does, and nothing takes it away from who reads it. The sign-in waits for the
