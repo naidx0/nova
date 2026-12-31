@@ -524,6 +524,32 @@ mod tests {
         s.window.nova.see::<Files>().far.all.values().find_map(|it| it.waits)
     }
 
+    /// `NOVA_PICTURES=<folder>`, run with `--ignored`: a page of another computer, as it was.
+    #[test]
+    #[ignore = "NOVA_PICTURES=<folder>"]
+    fn how_a_page_far_away_looked() {
+        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+            use base64::prelude::{BASE64_STANDARD, Engine};
+            let (mut s, talk) = far();
+            s.window.nova.act(|d| _ = d.set("frame", "night"));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            let page = b"<h1>Boats</h1>\n<img src=one.png>\n";
+            let gives = |s: &mut Screen, id: u64, at: u64, piece: String| {
+                let path = "/home/ada/shop/index.html".into();
+                let it = FilePiece { path, written: 7, size: page.len() as u64, at, piece };
+                hear(&mut s.window.nova, id, Ok(Answer::File(it)));
+            };
+            super::super::open(&mut s.window.nova, talk, "index.html", false);
+            let id = opening(&s);
+            gives(&mut s, id, u64::MAX, String::new());
+            s.until("it asks for it", |s| waits(s).is_some());
+            let id = waits(&s).unwrap();
+            gives(&mut s, id, 0, BASE64_STANDARD.encode(page));
+            s.until("its code", |s| s.says(".file-room").contains("Boats"));
+            s.still(&format!("far-1-stands-{wide}"));
+        }
+    }
+
     #[test]
     fn a_file_of_another_computer_opens_as_one_and_says_where_it_lies() {
         let (mut s, talk) = far();
