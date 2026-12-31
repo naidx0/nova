@@ -133,12 +133,22 @@ pub trait Agent: Send + Sync {
         true
     }
 
+<<<<<<< the-base
     /// Whether it takes that, and yet goes by what it was told at the start of the talk until all of it is summed up.
     /// Only what was seen of the real one says yes.
     fn keeps_start(&self) -> bool {
         false
     }
 
+||||||| e0b68fc501
+=======
+    /// The first version of its program that goes on with the talk of another account when it is told to (`Start::switched`),
+    /// and stops before that when it is not. Nothing: it asks nobody.
+    fn stops_another(&self) -> Option<&'static str> {
+        None
+    }
+
+>>>>>>> as-it-was
     /// Whether its program can wait for a first message that perhaps never comes, and then leaves nothing in its history.
     /// Only what was seen of the real one says yes.
     fn waits_unseen(&self) -> bool {
@@ -262,6 +272,8 @@ pub struct Start {
     pub pick: Pick,
     /// What `Ready` gave last time, to go on with the same talk.
     pub resume: Option<String>,
+    /// The person said that this talk goes on with the account that is signed in now, though it was with another one.
+    pub switched: bool,
     /// Said to the agent before anything else.
     pub about: String,
     pub skills: Arc<[SkillFile]>,

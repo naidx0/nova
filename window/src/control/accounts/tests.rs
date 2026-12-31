@@ -90,6 +90,8 @@ fn another_account_signs_in_beside_the_first_and_two_presses_change_which_one_is
     );
     let mark = home(&s, "2").join("in");
     s.until("signed in", |_| mark.exists());
+    // Its program does not say who that is, so it may be the first one again.
+    s.until("it says so", |s| s.window.nova.note() == Some("Now with the account you added"));
     // The first account can answer all the while, and still Nova sees that the second one came.
     s.until("its terminal has gone", |s| s.all(".term").is_empty());
     let field = s.one(&format!("#{}", crate::nova::box_id(s.window.nova.here().unwrap())));
@@ -98,13 +100,15 @@ fn another_account_signs_in_beside_the_first_and_two_presses_change_which_one_is
     connected(&mut s);
     s.press(SWITCH);
     s.until("both", |s| names(s).len() == 2 && !s.says("#account-2").contains("Sign in"));
-    assert_eq!(chosen(&s), ["Account 1"], "a sign-in changes nothing by itself");
+    assert_eq!(chosen(&s), ["Account 2"], "whoever adds one wants to work with it");
     s.shots("accounts-two", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
-    s.press("#account-2");
-    s.run(300.0);
-    assert!(s.all(".accounts").is_empty(), "it is done and goes");
-    s.press(SWITCH);
-    assert_eq!(chosen(&s), ["Account 2"]);
+    for (id, name) in [("#account-", "Account 1"), ("#account-2", "Account 2")] {
+        s.press(id);
+        s.run(300.0);
+        assert!(s.all(".accounts").is_empty(), "it is done and goes");
+        s.press(SWITCH);
+        assert_eq!(chosen(&s), [name]);
+    }
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     assert!(
@@ -122,6 +126,59 @@ fn another_account_signs_in_beside_the_first_and_two_presses_change_which_one_is
     connected(&mut s);
     s.press(SWITCH);
     assert!(s.says("#account-2").contains("Sign in"), "{}", s.says("#account-2"));
+}
+
+/// The browser is signed in to the first one still, so its press brings the very same account.
+#[test]
+fn the_same_account_again_says_so_and_one_press_signs_in_to_another() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let mut s = several();
+    std::fs::write(s.folder().join("whose"), "ada").unwrap();
+    // As its program leaves it: signing in only touches this file.
+    let mark = home(&s, "2").join("in");
+    std::fs::create_dir_all(home(&s, "2")).unwrap();
+    std::fs::write(&mark, "ada").unwrap();
+    s.run(200.0);
+    connected(&mut s);
+    s.press(SWITCH);
+    s.press("#account-new");
+    s.until("it says so", |s| s.window.nova.note() == Some("This is Account 1 again"));
+    s.until("its terminal has gone", |s| s.all(".term").is_empty());
+    let uses = |s: &Screen| s.window.nova.desk.accounts(0, "pretend").unwrap().uses.clone();
+    assert_eq!(uses(&s), "", "nothing else is in use");
+    s.shots("accounts-same", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
+    connected(&mut s);
+    s.press(SWITCH);
+    assert!(s.says("#account-2").contains("the same as Account 1"), "{}", s.says("#account-2"));
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+
+    std::fs::write(&mark, "kim").unwrap();
+    let (says, does) = s.window.nova.way().expect("the way on");
+    assert_eq!(says, "Sign in to another");
+    does(&mut s.window.nova);
+    s.until("it is another one", |s| s.window.nova.note() == Some("Account 2 from the next message on"));
+    assert_eq!(uses(&s), "2");
+}
+
+/// A sign-in that came to nothing stands in its terminal. It holds up nobody who signs in after it.
+#[test]
+fn a_sign_in_that_was_given_up_does_not_hold_up_the_next_one() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let mut s = several();
+    let mark = home(&s, "2").join("in");
+    std::fs::create_dir_all(home(&s, "2")).unwrap();
+    s.run(200.0);
+    connected(&mut s);
+    // It ends well and nobody is signed in.
+    crate::first::go(&mut s.window.nova, "true");
+    crate::first::adds(&mut s.window.nova, 0, "pretend".into(), "7".into(), true);
+    s.run(600.0);
+    let next = s.window.nova.desk.accounts(0, "pretend").unwrap().next.clone();
+    assert_eq!(next.id, "2");
+    super::signs(&mut s.window.nova, 0, "pretend", &next, Some(true), None);
+    s.until("the next one is in use", |s| s.window.nova.desk.accounts(0, "pretend").is_some_and(|it| it.uses == "2"));
+    assert!(mark.exists());
 }
 
 #[test]

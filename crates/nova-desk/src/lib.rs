@@ -381,6 +381,8 @@ pub(crate) struct Host {
     asking: came::Asking,
     /// When it was asked for them last.
     plans_asked: Option<Ms>,
+    /// So often it has said how each of its agents is. One that was slow to answer is not among them.
+    pub agents_heard: HashMap<String, u64>,
     /// What the turns of the last days used there. Nothing while it has not said it: an older engine does not know.
     spent: Option<Vec<Spending>>,
     /// The same as the agents' programs wrote it down themselves, as far as it was read.
@@ -1610,6 +1612,9 @@ impl Desk {
             (Asked::Agents, Ok(Got::Agents(agents))) => {
                 // Only fresh answers count, before silent agents get their old details back.
                 self.agents_looked(h, id, &agents);
+                for it in agents.iter().filter(|it| !it.silent()) {
+                    *self.hosts[h].agents_heard.entry(it.name.clone()).or_default() += 1;
+                }
                 self.agents_came(h, id, agents);
                 self.agents_in(h);
                 self.models_came();

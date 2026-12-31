@@ -176,7 +176,7 @@ impl Agent for Codex {
 
     fn who(&self, key: Key) -> Later<'_, Option<Who>> {
         Box::pin(async move {
-            let (program, mut is) = (self.found()?, None);
+            let (program, mut is) = (self.asked()?, None);
             let hear = |at, result: Value| {
                 let it = &result["account"];
                 // The plan of a team is told apart by nothing that others say too.

@@ -882,6 +882,9 @@ pub struct AgentInfo {
     /// The folder that its program keeps for the first sign-in. Empty: nobody knows it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kept: String,
+    /// Who that is, for this engine only. It goes to no window.
+    #[serde(skip)]
+    pub who: Option<crate::health::Who>,
     /// The person took it out of Nova there, and its program may still be there. So it has no version.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub out: bool,

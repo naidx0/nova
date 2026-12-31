@@ -94,6 +94,36 @@ async fn remote_model_the_first_status_after_sign_in_offers_a_different_home() {
     assert_eq!(all.next.id, "3", "never sign in again over an account that just came");
 }
 
+/// The browser is signed in to the first one still, so a second sign-in brings the very same account.
+#[tokio::test]
+async fn the_same_account_twice_is_said_and_what_is_not_known_is_not() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    w.ok(new("3")).await;
+    for (whose, is) in [
+        (["", "", ""], [None, None]),
+        (["ada", "", "ada"], [None, Some("")]),
+        (["ada", "kim", "kim"], [None, Some("2")]),
+        (["ada", "ada", "ada"], [Some(""), Some("")]),
+        (["ada", "kim", "me"], [None, None]),
+    ] {
+        for (file, who) in [at.join("whose"), home(at, "2").join("in"), home(at, "3").join("in")].iter().zip(whose) {
+            fs::write(file, who).unwrap();
+        }
+        let all = look(&mut w).await;
+        assert_eq!(all.get("").unwrap().same, None);
+        assert_eq!(["2", "3"].map(|id| all.get(id).unwrap().same.as_deref()), is, "{whose:?}");
+        assert_eq!(["", "2", "3"].map(|id| all.get(id).unwrap().unsaid), whose.map(str::is_empty), "{whose:?}");
+    }
+    // Whichever is in use.
+    fs::write(home(at, "2").join("in"), "ada").unwrap();
+    w.ok(uses("2")).await;
+    assert_eq!(look(&mut w).await.get("2").unwrap().same.as_deref(), Some(""));
+}
+
 #[tokio::test]
 async fn each_run_has_the_account_in_use_and_never_the_folder_of_another() {
     let folder = several();
@@ -570,6 +600,344 @@ async fn an_account_without_a_plan_asks_for_another_one_and_then_goes_on() {
     w.until("nobody has to help", |w| w.decisions.iter().all(|it| it.state != Decided::Open)).await;
 }
 
+const ANOTHER: &str = "This is another account";
+
+fn asks(w: &Window) -> Vec<&Decision> {
+    w.decisions.iter().filter(|it| it.title == ANOTHER && it.state == Decided::Open).collect()
+}
+
+fn resumes(at: &Path) -> Vec<String> {
+    let what = |it: String| it.split_once("resume=").map(|(_, it)| it.split(" about").next().unwrap().to_owned());
+    told(at).into_iter().filter(|it| it.starts_with("start ")).filter_map(what).collect()
+}
+
+/// The program stops before it sends what was said with one account to another. Nova does not get around that by telling the
+/// talk anew: it asks the person, once for all of their sessions, and only their yes lets them go on.
+#[tokio::test]
+async fn the_sessions_of_another_account_go_on_only_when_i_say_so() {
+    for (stops, last) in [("", "Some(\"talk-1\")"), ("always", "None")] {
+        let folder = several();
+        let at = folder.path();
+        let mut host = Engine::start(at);
+        let mut w = Window::open(at);
+        fs::write(at.join("whose"), "ada").unwrap();
+        let two = [w.thread_with(pick()).await, w.thread_with(pick()).await];
+        for thing in two {
+            says(&mut w, thing, "say One").await;
+        }
+        host.kill();
+        fs::write(at.join("whose"), "kim").unwrap();
+        fs::write(at.join("stops"), stops).unwrap();
+        host.kill_and_start();
+        let mut w = Window::open(at);
+        for (n, thing) in two.into_iter().enumerate() {
+            w.look_at(thing).await;
+            w.say(thing, "say Two").await;
+            w.until("the question", |w| asks(w).first().is_some_and(|it| it.also.len() == n)).await;
+            assert_eq!(w.ends(thing).last(), Some(&Why::Failed(OTHER_ACCOUNT.into())));
+        }
+        let card = asks(&w)[0].clone();
+        assert_eq!((asks(&w).len(), &*card.why), (1, "Go on with your old sessions on it?"));
+        let ways: Vec<_> = card.choices.iter().map(|it| &*it.label).collect();
+        assert_eq!(ways, ["Go on", "Use the old account", "Leave it"]);
+        // One that is new has nothing of the other account, and says nothing of the old ones.
+        let new = w.thread_with(pick()).await;
+        says(&mut w, new, "say Three").await;
+        w.wait(300).await;
+        assert_eq!(asks(&w).len(), 1);
+        assert_eq!(times_told(at, "Two"), 0, "nobody was told anything of them");
+        assert_eq!(resumes(at).len(), 5, "and nothing was tried again: {:?}", resumes(at));
+
+        w.ok(w.press(card.id, 0)).await;
+        for thing in two {
+            w.until("it goes on", |w| spoke(w, thing, "Two") && !w.busy(thing)).await;
+        }
+        assert!(asks(&w).is_empty());
+        assert_eq!(resumes(at).iter().skip(5).filter(|it| *it == last).count(), 2, "{:?}", resumes(at));
+        let switched = told(at).iter().filter(|it| it.starts_with("start ") && it.ends_with(" switched")).count();
+        assert_eq!(switched, 2);
+    }
+}
+
+/// Whoever signs in again as another one is asked once. As the same one, or as the old one after all, they hear nothing.
+#[tokio::test]
+async fn who_signs_in_as_another_one_is_asked_once_about_their_old_sessions() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let is = |who: &str| fs::write(at.join("whose"), who).unwrap();
+    is("ada");
+    look(&mut w).await;
+    is("kim");
+    look(&mut w).await;
+    w.wait(200).await;
+    assert!(asks(&w).is_empty(), "there is no old session yet");
+    is("ada");
+    look(&mut w).await;
+    let thing = w.thread_with(pick()).await;
+    says(&mut w, thing, "say One").await;
+    look(&mut w).await;
+    assert!(asks(&w).is_empty(), "it is the same one");
+    is("kim");
+    look(&mut w).await;
+    w.until("the question", |w| asks(w).len() == 1).await;
+    is("ada");
+    look(&mut w).await;
+    w.until("nothing to ask any more", |w| asks(w).is_empty()).await;
+
+    is("kim");
+    look(&mut w).await;
+    w.until("the question", |w| asks(w).len() == 1).await;
+    let id = asks(&w)[0].id;
+    w.ok(w.press(id, 0)).await;
+    w.until("it is answered", |w| asks(w).is_empty()).await;
+    for _ in 0..2 {
+        look(&mut w).await;
+        w.wait(100).await;
+        assert!(asks(&w).is_empty(), "they said yes to this one");
+    }
+    // That was no yes to a third one.
+    is("me");
+    look(&mut w).await;
+    w.until("the question", |w| asks(w).len() == 1).await;
+    assert!(!told(at).iter().any(|it| ["ada", "kim"].iter().any(|who| it.contains(who))), "nobody is written down");
+}
+
+/// Whose the old sessions are is known after Nova began anew, too. So the old account closes the question as ever.
+#[tokio::test]
+async fn the_old_account_closes_the_question_also_after_a_new_start() {
+    let folder = several();
+    let at = folder.path();
+    let mut host = Engine::start(at);
+    let mut w = Window::open(at);
+    fs::write(at.join("whose"), "ada").unwrap();
+    let thing = w.thread_with(pick()).await;
+    says(&mut w, thing, "say One").await;
+    look(&mut w).await;
+    fs::write(at.join("whose"), "kim").unwrap();
+    look(&mut w).await;
+    w.until("the question", |w| asks(w).len() == 1).await;
+    for (who, open) in [("kim", 1), ("ada", 0)] {
+        host.kill_and_start();
+        w = Window::open(at);
+        look(&mut w).await;
+        fs::write(at.join("whose"), who).unwrap();
+        look(&mut w).await;
+        w.until("it is about who is there", |w| asks(w).len() == open).await;
+        w.wait(200).await;
+        assert_eq!(asks(&w).len(), open, "{who}");
+    }
+}
+
+/// Only an open question holds back what waits for a sign-in, not that somebody else was there once.
+#[tokio::test]
+async fn who_signs_in_as_another_one_and_was_asked_or_needs_not_be_gets_on() {
+    for old in [false, true] {
+        let folder = several();
+        let at = folder.path();
+        let _host = Engine::start(at);
+        let mut w = Window::open(at);
+        fs::write(at.join("whose"), "ada").unwrap();
+        look(&mut w).await;
+        if old {
+            let thing = w.thread_with(pick()).await;
+            says(&mut w, thing, "say One").await;
+            fs::write(at.join("whose"), "kim").unwrap();
+            look(&mut w).await;
+            w.until("the question", |w| asks(w).len() == 1).await;
+            let id = asks(&w)[0].id;
+            w.ok(w.press(id, 2)).await;
+        }
+        fs::write(at.join("signed-out"), "").unwrap();
+        let thing = w.thread_with(pick()).await;
+        w.say(thing, "say Two").await;
+        w.until("the card", |w| card(w).is_some_and(|it| it.title == "Pretend is not signed in")).await;
+        let Does::Open(sign) = card(&w).unwrap().choices[0].does.clone() else { panic!("no sign-in") };
+        fs::write(at.join("whose"), "kim").unwrap();
+        let terminal = w.make(sign).await;
+        let size = nova_model::terminal::Size { cols: 80, rows: 24 };
+        let up = nova_model::terminal::TerminalUp::Open { size, front: true, pen: None };
+        w.send(Up::Terminal { thing: terminal, up });
+        w.until("it goes on by itself", |w| spoke(w, thing, "Two")).await;
+        assert!(asks(&w).is_empty(), "{old}");
+    }
+}
+
+/// A look can be slow, and meanwhile the person changes to their other account. What it says is about the one it asked.
+#[tokio::test]
+async fn a_slow_look_says_nothing_of_the_account_that_came_in_use_meanwhile() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    fs::write(at.join("whose"), "ada").unwrap();
+    second(&mut w, at, "2").await;
+    fs::write(home(at, "2").join("in"), "kim").unwrap();
+    w.ok(uses("2")).await;
+    look(&mut w).await;
+    let thing = w.thread_with(pick()).await;
+    says(&mut w, thing, "say One").await;
+    w.ok(uses("")).await;
+    look(&mut w).await;
+    fs::write(at.join("silent"), "").unwrap();
+    w.send(Up::Get { id: 2, get: Get::Agents });
+    w.wait(300).await;
+    w.ok(uses("2")).await;
+    fs::remove_file(at.join("silent")).unwrap();
+    w.wait(300).await;
+    look(&mut w).await;
+    look(&mut w).await;
+    w.wait(200).await;
+    assert!(!w.decisions.iter().any(|it| it.title == ANOTHER), "nobody signed in anew: {:?}", w.decisions);
+}
+
+/// Its program knows that it is another account, and nobody can say which one. A yes to that is for what waits, and for nobody
+/// who comes later.
+#[tokio::test]
+async fn a_yes_to_an_account_that_nobody_can_name_counts_once() {
+    let folder = several();
+    let at = folder.path();
+    let mut host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(pick()).await;
+    says(&mut w, thing, "say One").await;
+    host.kill();
+    fs::write(at.join("stops"), "").unwrap();
+    for n in 0..2 {
+        host.kill_and_start();
+        w = Window::open(at);
+        w.look_at(thing).await;
+        let (before, ends) = (told(at).len(), w.ends(thing).len());
+        w.say(thing, &format!("say Two {n}")).await;
+        w.ended(thing, ends + 1).await;
+        assert_eq!(w.ends(thing).last(), Some(&Why::Failed(OTHER_ACCOUNT.into())), "{n}");
+        w.until("the question", |w| !asks(w).is_empty()).await;
+        let id = asks(&w)[0].id;
+        w.ok(w.press(id, 0)).await;
+        w.until("it goes on", |w| w.ends(thing).last() == Some(&Why::Done) && !w.busy(thing)).await;
+        assert!(!told(at)[before..].iter().any(|it| it.ends_with(" switched")), "it is told anew: {n}");
+    }
+}
+
+/// Whoever takes back their yes is asked as before, whatever Nova saw meanwhile.
+#[tokio::test]
+async fn a_yes_that_is_taken_back_is_none() {
+    let folder = several();
+    let at = folder.path();
+    let mut host = Engine::start(at);
+    let mut w = Window::open(at);
+    fs::write(at.join("whose"), "ada").unwrap();
+    let thing = w.thread_with(pick()).await;
+    says(&mut w, thing, "say One").await;
+    look(&mut w).await;
+    host.kill();
+    fs::write(at.join("stops"), "").unwrap();
+    fs::write(at.join("whose"), "kim").unwrap();
+    host.kill_and_start();
+    w = Window::open(at);
+    w.look_at(thing).await;
+    w.say(thing, "say Two\nsleep 4000").await;
+    w.until("the question", |w| asks(w).len() == 1).await;
+    w.ended(thing, 2).await;
+    let id = asks(&w)[0].id;
+    w.ok(w.press(id, 0)).await;
+    look(&mut w).await;
+    w.ok(Act::Undo { decision: id }).await;
+    for _ in 0..2 {
+        look(&mut w).await;
+        w.wait(200).await;
+        assert_eq!(asks(&w).len(), 1, "the question is open again");
+    }
+}
+
+/// They said yes to one account. A third one gets none of it, and that one has its yes still when it comes back.
+#[tokio::test]
+async fn a_yes_to_go_on_is_for_that_account_alone() {
+    let folder = several();
+    let at = folder.path();
+    let mut host = Engine::start(at);
+    let mut w = Window::open(at);
+    fs::write(at.join("whose"), "ada").unwrap();
+    let thing = w.thread_with(pick()).await;
+    says(&mut w, thing, "say One").await;
+    host.kill();
+    fs::write(at.join("stops"), "").unwrap();
+    let switched =
+        |from: usize| told(at)[from..].iter().any(|it| it.starts_with("start ") && it.ends_with(" switched"));
+    for (who, goes) in [("kim", false), ("bob", false), ("kim", true)] {
+        // What waited may begin as soon as Nova does, and what is said then goes into the program that is there.
+        let before = told(at).len();
+        fs::write(at.join("whose"), who).unwrap();
+        host.kill_and_start();
+        w = Window::open(at);
+        w.look_at(thing).await;
+        let ends = w.ends(thing).len();
+        let said = w.say(thing, "say Two").await;
+        if goes {
+            // What waited for the answer about the one before goes too, and may end before this.
+            let done = |w: &Window| w.sent(said) == Some(Sent::Taken) && w.ends(thing).len() > ends && !w.busy(thing);
+            w.until("it goes on", done).await;
+        } else {
+            w.ended(thing, ends + 1).await;
+        }
+        let end = if goes { Why::Done } else { Why::Failed(OTHER_ACCOUNT.into()) };
+        assert_eq!((w.ends(thing).last(), switched(before)), (Some(&end), goes), "{who}: {:?}", &told(at)[before..]);
+        if !goes && ends == 1 {
+            w.until("the question", |w| !asks(w).is_empty()).await;
+            let id = asks(&w)[0].id;
+            w.ok(w.press(id, 0)).await;
+            w.until("it goes on", |w| w.ends(thing).last() == Some(&Why::Done) && !w.busy(thing)).await;
+            assert!(switched(before));
+        }
+    }
+}
+
+/// A third one was there when its program stopped, and Nova ended before it had looked why. That stop says nothing about the
+/// one who may go on: once they are back, the old session goes on and is not told anew.
+#[tokio::test]
+async fn a_stop_with_a_third_account_does_not_end_the_session_of_the_one_who_may_go_on() {
+    let folder = several();
+    let at = folder.path();
+    let mut host = Engine::start(at);
+    let mut w = Window::open(at);
+    fs::write(at.join("whose"), "ada").unwrap();
+    let thing = w.thread_with(pick()).await;
+    says(&mut w, thing, "say One").await;
+    host.kill();
+    fs::write(at.join("stops"), "").unwrap();
+    fs::write(at.join("whose"), "kim").unwrap();
+    host.start_again();
+    w = Window::open(at);
+    w.look_at(thing).await;
+    w.say(thing, "say Two").await;
+    w.until("the question", |w| !asks(w).is_empty()).await;
+    let id = asks(&w)[0].id;
+    w.ok(w.press(id, 0)).await;
+    w.until("it goes on", |w| w.ends(thing).last() == Some(&Why::Done) && !w.busy(thing)).await;
+    host.kill();
+    // It is slow to say how it is, so the look for the reason does not end.
+    fs::write(at.join("silent"), "").unwrap();
+    fs::write(at.join("whose"), "bob").unwrap();
+    host.start_again();
+    w = Window::open(at);
+    w.look_at(thing).await;
+    let ends = w.ends(thing).len();
+    w.say(thing, "say Three").await;
+    w.ended(thing, ends + 1).await;
+    assert_eq!(w.ends(thing).last(), Some(&Why::Failed(OTHER_ACCOUNT.into())));
+    host.kill();
+    let before = told(at).len();
+    fs::remove_file(at.join("silent")).unwrap();
+    fs::write(at.join("whose"), "kim").unwrap();
+    host.start_again();
+    w = Window::open(at);
+    w.look_at(thing).await;
+    w.until("it goes on", |w| w.ends(thing).last() == Some(&Why::Done) && !w.busy(thing)).await;
+    let starts: Vec<_> = told(at)[before..].iter().filter(|it| it.starts_with("start ")).cloned().collect();
+    assert!(starts.len() == 1 && starts[0].ends_with(" switched"), "{starts:?}");
+}
+
 const TOLD: &str = "blue paint";
 
 /// The talk of one account is told again only to that one. What was said in it is in no start and in no message for another,
@@ -578,7 +946,7 @@ const TOLD: &str = "blue paint";
 async fn a_talk_that_does_not_open_again_is_told_to_nobody_else() {
     let account = "This session was started with one account, and this run would send its history using another.";
     let lost = "Pretend does not have this talk any more. Go on in a new session.";
-    let another = Some("Go on with this account");
+    let another = Some("Go on");
     let unknown = Some("Tell it all again");
     for (reason, was, then, kill, way) in [
         // Whoever is there, the program knows it better.
@@ -630,8 +998,11 @@ async fn a_talk_that_does_not_open_again_is_told_to_nobody_else() {
         w.until("the card", |w| open(w).is_some()).await;
         let card = open(&w).unwrap();
         let labels: Vec<_> = card.choices.iter().map(|it| &*it.label).collect();
-        assert_eq!(labels, ["Try again", way, "Leave it"], "{case}");
-        assert_eq!(card.why, if way == "Tell it all again" { reason } else { ANOTHER_ACCOUNT }, "{case}");
+        if way == "Go on" {
+            assert_eq!(labels, ["Go on", "Use the old account", "Leave it"], "{case}");
+        } else {
+            assert_eq!((&labels[..], &*card.why), (&["Try again", way, "Leave it"][..], reason), "{case}");
+        }
         w.wait(200).await;
         assert!(!heard(before), "{case}: {:?}", &told(at)[before..]);
         // Another message changes nothing in that.
@@ -640,7 +1011,7 @@ async fn a_talk_that_does_not_open_again_is_told_to_nobody_else() {
         assert!(!heard(before), "{case}");
         w.until("the card", |w| open(w).is_some()).await;
         let card = open(&w).unwrap();
-        w.ok(w.press(card.id, 1)).await;
+        w.ok(w.press(card.id, u32::from(way != "Go on"))).await;
         w.until("it goes on", |w| w.ends(thing).last() == Some(&Why::Done) && !w.busy(thing)).await;
         assert!(heard(before), "{case}: the person said so");
         w.until("nothing is open", |w| open(w).is_none()).await;
@@ -654,19 +1025,19 @@ async fn a_talk_refused_in_its_turn_for_the_account_gives_the_same_ways() {
     let folder = tempfile::tempdir().unwrap();
     let _host = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
+    fs::write(folder.path().join("whose"), "kim").unwrap();
     let thing = w.thread_with(pick()).await;
     w.say(thing, "fail This session was started with ada, and this run would send its history using kim.").await;
     w.until("the card", |w| w.decisions.iter().any(|it| it.state == Decided::Open)).await;
     let card = w.decisions.iter().find(|it| it.state == Decided::Open).unwrap();
-    assert_eq!((&*card.why, &*card.choices[1].label), (ANOTHER_ACCOUNT, "Go on with this account"));
-    assert_eq!(w.ends(thing), [Why::Failed(ANOTHER_ACCOUNT.into())]);
-    // It begins with nothing of the old one, so it cannot refuse that again.
+    assert_eq!((&*card.why, &*card.choices[0].label), ("Go on with your old sessions on it?", "Go on"));
+    assert_eq!(w.ends(thing), [Why::Failed(OTHER_ACCOUNT.into())]);
+    // Another program goes on with it, and is told that it may.
     let id = card.id;
-    fs::write(folder.path().join("refuses"), "It is refused again").unwrap();
-    w.ok(w.press(id, 1)).await;
-    w.until("a new program", |_| told(folder.path()).iter().filter(|it| it.starts_with("start ")).count() == 2).await;
+    w.ok(w.press(id, 0)).await;
+    w.until("a new program", |_| told(folder.path()).iter().filter(|it| it.starts_with("start ")).count() > 1).await;
     let starts: Vec<_> = told(folder.path()).into_iter().filter(|it| it.starts_with("start ")).collect();
-    assert!(starts[1].contains("resume=None"), "{starts:?}");
+    assert!(starts[1].contains("resume=Some") && starts[1].ends_with(" switched"), "{starts:?}");
 }
 
 /// Whose program knows only one sign-in is told a lost talk anew as before, and the talk says so. Nobody is asked for nothing.
@@ -726,7 +1097,7 @@ async fn who_a_talk_was_with_is_written_down_only_as_a_number_of_this_store() {
 /// who is signed in, however often one tries and whether or not Nova began again in between.
 #[tokio::test]
 async fn a_talk_that_nova_drops_itself_is_told_to_nobody_else_either() {
-    for (then, says) in [("kim", ANOTHER_ACCOUNT), ("", WHICH_ACCOUNT)] {
+    for (then, says) in [("kim", OTHER_ACCOUNT), ("", WHICH_ACCOUNT)] {
         let folder = several();
         let at = folder.path();
         let mut host = Engine::start(at);
@@ -793,7 +1164,7 @@ async fn a_yes_to_one_account_is_none_to_the_next() {
     w.until("the card", |w| card(w).is_some()).await;
     fs::write(at.join("signed-out"), "").unwrap();
     let id = card(&w).unwrap().id;
-    w.ok(w.press(id, 1)).await;
+    w.ok(w.press(id, 0)).await;
     w.ended(thing, 3).await;
     assert!(matches!(w.ends(thing).last(), Some(Why::Failed(_))), "its program does not start");
     fs::remove_file(at.join("signed-out")).unwrap();
@@ -801,7 +1172,7 @@ async fn a_yes_to_one_account_is_none_to_the_next() {
     fs::write(at.join("whose"), "bob").unwrap();
     w.say(thing, "say Three").await;
     w.ended(thing, 4).await;
-    assert_eq!(w.ends(thing).last(), Some(&Why::Failed(ANOTHER_ACCOUNT.into())));
+    assert_eq!(w.ends(thing).last(), Some(&Why::Failed(OTHER_ACCOUNT.into())));
     assert!(!tells(at, before));
     fs::write(at.join("whose"), "kim").unwrap();
     w.say(thing, "say Four").await;
@@ -827,9 +1198,9 @@ async fn an_account_that_changes_while_a_start_waits_hears_nothing() {
     fs::write(at.join("whose"), "kim").unwrap();
     fs::write(at.join("go"), "").unwrap();
     w.ended(thing, 2).await;
-    assert_eq!(w.ends(thing).last(), Some(&Why::Failed(ANOTHER_ACCOUNT.into())));
+    assert_eq!(w.ends(thing).last(), Some(&Why::Failed(OTHER_ACCOUNT.into())));
     assert!(!tells(at, before));
-    w.until("the card", |w| card(w).is_some_and(|it| it.choices[1].label == "Go on with this account")).await;
+    w.until("the card", |w| card(w).is_some_and(|it| it.choices[0].label == "Go on")).await;
 }
 
 /// What the person says while its start waits, or while the card stands, goes nowhere before their yes. Then what the card is
@@ -955,12 +1326,12 @@ async fn who_writes_on_in_a_run_of_a_routine_is_asked_there() {
     let (before, ends) = (told(at).len(), w.ends(thing).len());
     w.say(thing, "say Two").await;
     w.ended(thing, ends + 1).await;
-    assert_eq!(w.ends(thing).last(), Some(&Why::Failed(ANOTHER_ACCOUNT.into())));
+    assert_eq!(w.ends(thing).last(), Some(&Why::Failed(OTHER_ACCOUNT.into())));
     w.until("the card", |w| card(w).is_some()).await;
     let it = card(&w).unwrap();
-    assert_eq!(it.choices[1].label, "Go on with this account");
+    assert_eq!(it.choices[0].label, "Go on");
     assert!(!tells(at, before));
-    w.ok(w.press(it.id, 1)).await;
+    w.ok(w.press(it.id, 0)).await;
     w.until("it goes on", |w| w.ends(thing).last() == Some(&Why::Done) && !w.busy(thing)).await;
 }
 

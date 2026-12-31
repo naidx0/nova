@@ -717,13 +717,14 @@ impl Fake for Claude {
         let proof = tools["env"]["NOVA_PROOF"].as_str().and_then(|v| v.strip_prefix("${")?.strip_suffix('}'));
         let proof = proof.and_then(|name| std::env::var(name).ok()).unwrap_or_default();
         format!(
-            "about={} tools={} {} {proof} model={} effort={} resume={}",
+            "about={} tools={} {} {proof} model={} effort={} resume={}{}",
             self.after("--append-system-prompt"),
             tools["command"].as_str().unwrap_or(""),
             tools["args"][0].as_str().unwrap_or(""),
             self.model,
             self.effort,
             self.after("--resume"),
+            if self.args.iter().any(|it| it == "--allow-account-switch") { " switched" } else { "" },
         )
     }
 }

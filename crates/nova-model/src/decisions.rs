@@ -18,15 +18,16 @@ pub fn folder_gone(words: &str) -> Option<&str> {
     words.strip_prefix(FOLDER.0)?.strip_suffix(FOLDER.1)
 }
 
-pub const ANOTHER_ACCOUNT: &str = "Another account is signed in now. This session was with the one before.";
+/// Another account of the person is signed in now than the one that their sessions were with.
+pub const OTHER_ACCOUNT: &str = "This is another account. Go on with your old sessions on it?";
 
 pub const WHICH_ACCOUNT: &str = "Nova cannot tell whether the same account is signed in as before.";
 
-/// A program did not go on with a talk because another account is signed in now than the one it was with. Known by how its
-/// sentence begins, and by nothing behind that.
+/// A program did not go on with a talk for that reason. Known by how its sentence begins, and by nothing behind that.
 pub fn other_account(words: &str) -> bool {
     let words = words.trim_start();
-    words.strip_prefix("Error: ").unwrap_or(words).starts_with("This session was started with ")
+    let words = words.strip_prefix("Error: ").unwrap_or(words);
+    words == OTHER_ACCOUNT || words.starts_with("This session was started with ")
 }
 
 /// The account that is signed in pays for nothing that this program goes with, as the programs say it. "Does not have access"

@@ -629,13 +629,17 @@ fn the_work_goes_whole_when_the_person_wants_it_however_often_that_is_cut_off() 
         let project = t.folder.join("project");
         fs::create_dir(&project).unwrap();
         fs::write(project.join("mine"), "").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&project, data.join("linked")).unwrap();
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let line = format!("/d /c mklink /J \"{}\" \"{}\"", data.join("linked").display(), project.display());
-            assert!(Command::new("cmd").raw_arg(line).status().unwrap().success());
+        // And the rules of the person, that another account of an agent is led to.
+        fs::create_dir_all(data.join("accounts/claude-2")).unwrap();
+        for link in [data.join("linked"), data.join("accounts").join("claude-2").join("rules")] {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&project, link).unwrap();
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let line = format!("/d /c mklink /J \"{}\" \"{}\"", link.display(), project.display());
+                assert!(Command::new("cmd").raw_arg(line).status().unwrap().success());
+            }
         }
 
         let off = |stop: Option<u32>| {

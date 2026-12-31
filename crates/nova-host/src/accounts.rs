@@ -4,7 +4,11 @@
 //! Every run asks here which one it has, and keeps it to its end. Only a press of the person changes which one that is: not a
 //! limit, not a sign-in that is over, not a folder that is gone.
 
-use crate::{Host, decisions::clean, tools::refuse};
+use crate::{
+    Host,
+    decisions::{self, clean},
+    tools::refuse,
+};
 use nova_agents::{Agent, Key};
 use nova_model::health::Who;
 use nova_model::{
@@ -25,6 +29,8 @@ const ACCOUNTS: &str = "accounts";
 const KEY: &str = "accounts-key";
 /// With whom a talk was, as such numbers.
 const HEARD: &str = "talk-heard";
+/// Whose the sessions of a sign-in are, as such numbers.
+const WHOSE: &str = "accounts-whose";
 
 /// A program had this talk with this sign-in. What it was called to go on with can be gone, and this still stands.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -81,6 +87,21 @@ struct Kept {
     uses: String,
     /// The highest number that was ever given: a folder never becomes that of another one.
     last: u32,
+    /// The person said that the old sessions of these go on with this account, and with no other one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    switched: Vec<(String, Who)>,
+}
+
+/// Whether the person said yes to the one that is there. Where nobody can tell, they did not.
+fn is_for(yes: Option<Who>, now: Option<Who>) -> bool {
+    yes.zip(now).is_some_and(|(yes, now)| yes == now || yes.same(now) == Some(true))
+}
+
+/// Whose sessions those of a sign-in are, and who else was there when the person was asked last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Whose {
+    theirs: Option<Who>,
+    asked: Option<Who>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -194,8 +215,18 @@ pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
         DoAccount::Remove { .. } if w.running_with(&account_key(agent, account))? => {
             return refuse(NoCode::Late, "A turn still uses this account. Wait for it to finish, then try again.");
         }
+<<<<<<< the-base
         DoAccount::Remove { .. } => all.more.retain(|it| it.id != *account),
         DoAccount::SignsOut { .. } => {}
+||||||| e0b68fc501
+        DoAccount::Remove { .. } => all.more.retain(|it| it.id != *account),
+=======
+        DoAccount::Remove { .. } => {
+            all.more.retain(|it| it.id != *account);
+            all.switched.retain(|it| it.0 != *account);
+            w.keep::<Whose>(WHOSE, id(&account_key(agent, account)), None)?;
+        }
+>>>>>>> as-it-was
     }
     w.keep(ACCOUNTS, id(agent), Some(&all))?;
     Ok(None)
@@ -213,6 +244,53 @@ pub fn resolve(w: &Write, thing: ThingId, pick: &Pick) -> Result<Pick> {
     };
     let theirs = theirs.as_deref().map(of_account).filter(|(of, id)| *of == agent && all.has(id)).map(|(_, id)| id);
     Ok(Pick { agent: account_key(agent, theirs.unwrap_or(&all.uses)), ..pick.clone() })
+}
+
+/// With which other account the person let the old sessions of this sign-in go on.
+fn went_on(w: &Write, key: &str) -> Result<Option<Who>> {
+    let (agent, account) = of_account(key);
+    Ok(kept(w, agent)?.switched.into_iter().find(|it| it.0 == account).map(|it| it.1))
+}
+
+/// Whether they let them go on with this one.
+pub fn goes_on(w: &Write, key: &str, now: Option<Who>) -> Result<bool> {
+    Ok(is_for(went_on(w, key)?, now))
+}
+
+/// Its program did not go on with an old session of this one, so whoever is there is another one.
+pub fn refused(w: &mut Write, key: &str, who: Option<Who>) -> Result<()> {
+    let before = w.kept::<Whose>(WHOSE, id(key))?.unwrap_or_default();
+    let theirs = before.theirs.filter(|it| who.and_then(|who| it.same(who)) == Some(false));
+    w.keep(WHOSE, id(key), Some(&Whose { theirs, asked: who }))
+}
+
+/// The answer to that. `waits`: the sessions that wait for it. Of an account that nobody can name it is a yes for those alone, and
+/// each is told anew once.
+pub fn lets_go_on(w: &mut Write, key: &str, who: Option<Who>, waits: &[ThingId]) -> Result<()> {
+    if who.is_some() {
+        return went_on_with(w, key, who);
+    }
+    for thing in waits {
+        w.set_talk(*thing, key, None, 0)?;
+        hears(w, *thing, key, Some(&Heard::lets(None)))?;
+    }
+    Ok(())
+}
+
+/// They take it back.
+pub fn stays(w: &mut Write, key: &str, who: Option<Who>, waits: &[ThingId]) -> Result<()> {
+    if who.is_some() {
+        return went_on_with(w, key, None);
+    }
+    waits.iter().try_for_each(|thing| hears(w, *thing, key, Some(&Heard::by(None))))
+}
+
+fn went_on_with(w: &mut Write, key: &str, yes: Option<Who>) -> Result<()> {
+    let (agent, account) = of_account(key);
+    let mut all = kept(w, agent)?;
+    all.switched.retain(|it| it.0 != account);
+    all.switched.extend(yes.map(|who| (account.to_owned(), who)));
+    w.keep(ACCOUNTS, id(agent), Some(&all))
 }
 
 /// As the person chose it, without the account. That is not a part of the choice in a session.
@@ -290,8 +368,9 @@ impl Host {
             return (May::Single, None);
         }
         let now = self.who_is_in(agent).await;
+        let goes_on = self.write(Keep::Soon, |w| goes_on(w, key, now)).unwrap_or_default();
         let may = match was.who.zip(now).and_then(|(was, now)| now.same(was)) {
-            _ if was.lets && was.who == now => May::Yes,
+            _ if goes_on || was.lets && was.who == now => May::Yes,
             Some(true) => May::Yes,
             Some(false) => May::Another,
             None => May::Unknown,
@@ -314,7 +393,7 @@ impl Host {
     ) -> Option<(&'static str, Option<Who>)> {
         match self.may_tell(thing, key, agent).await {
             (May::Yes | May::Single, _) => None,
-            (May::Another, now) => Some((nova_model::ANOTHER_ACCOUNT, now)),
+            (May::Another, now) => Some((nova_model::OTHER_ACCOUNT, now)),
             (May::Unknown, now) => Some((nova_model::WHICH_ACCOUNT, now)),
         }
     }
@@ -359,6 +438,13 @@ impl Host {
         });
     }
 
+    /// Whether the person let the old sessions of this one go on with whoever is signed in there now. `None`: they were never
+    /// asked, or said no.
+    pub async fn may_go_on(self: &Arc<Self>, key: &str, agent: &dyn Agent) -> Option<bool> {
+        let yes = self.write(Keep::Soon, |w| went_on(w, key)).ok().flatten()?;
+        Some(is_for(Some(yes), self.who_is_in(agent).await))
+    }
+
     pub async fn who_is_in(self: &Arc<Self>, agent: &dyn Agent) -> Option<Who> {
         let key = self.write(Keep::Disk, |w| {
             if let Some(key) = w.kept(KEY, Uuid::nil())? {
@@ -396,39 +482,65 @@ impl Host {
         self.write(Keep::Soon, of).unwrap_or_else(|_| self.agents.iter().map(|it| it.name().into()).collect())
     }
 
-    /// `is` is what was said about the one in use. The others are asked here, each by itself.
-    pub async fn with_accounts(self: &Arc<Self>, is: AgentInfo) -> AgentInfo {
+    /// `is` is what was said about the one of this key, which was in use then. The others are asked here, each by itself.
+    pub async fn with_accounts(self: &Arc<Self>, is: AgentInfo, key: &str) -> AgentInfo {
         let Some(first) = self.agents.iter().find(|it| it.name() == is.name) else { return is };
         let is = AgentInfo { kept: first.kept().map_or_else(String::new, |it| it.display().to_string()), ..is };
         // One that can have no other says so by giving none.
         if first.at(Path::new("")).is_none() {
             return is;
         }
+        _ = self.knows_who(key, is.who).await;
+        let looked = of_account(key).1;
         let Ok(mut all) = self.write(Keep::Soon, |w| kept(w, &is.name)) else { return is };
-        let mut asks = JoinSet::new();
-        for id in all.all().filter(|id| is.version.is_some() && *id != all.uses).map(str::to_owned) {
+        let (mut asks, several) = (JoinSet::new(), !all.more.is_empty());
+        for id in all.all().filter(|_| is.version.is_some() && several).map(str::to_owned) {
             let (host, key) = (self.clone(), account_key(&is.name, &id));
+            // It was asked that already.
+            let known = (id == looked).then_some(is.signed_in);
+            let before = is.who.filter(|_| known.is_some());
             asks.spawn(async move {
                 let agent = host.agent_of(&key)?;
-                let asks = async { tokio::time::timeout(crate::LOOK, agent.signed_in()).await };
-                Some((id, host.asking(&*agent, asks).await.ok().flatten()))
+                let signed_in = async { if known.is_some() { None } else { agent.signed_in().await } };
+                let who = async { if before.is_some() { before } else { agent.who(Key::passing()).await } };
+                // That one of them is slow says nothing about the other.
+                let signed_in = async { tokio::time::timeout(crate::LOOK, signed_in).await.unwrap_or_default() };
+                let who = async { tokio::time::timeout(crate::LOOK, who).await.unwrap_or_default() };
+                let (signed_in, who) = host.asking(&*agent, async { tokio::join!(signed_in, who) }).await;
+                Some((id, known.unwrap_or(signed_in), who))
             });
         }
-        let mut said: Vec<_> = asks.join_all().await.into_iter().flatten().collect();
-        said.push((all.uses.clone(), is.signed_in));
+        let asked = asks.join_all().await.into_iter().flatten();
+        let (whose, mut said): (Vec<_>, Vec<_>) = asked.map(|(id, is, who)| ((id.clone(), who), (id, is))).unzip();
+        if !several {
+            said.push((looked.into(), is.signed_in));
+        }
+        for (id, who) in whose.iter().filter(|it| it.0 != looked) {
+            _ = self.knows_who(&account_key(&is.name, id), *who).await;
+        }
+        let same = |id: &str| {
+            let who = |id: &str| whose.iter().find(|it| it.0 == id)?.1;
+            let its = who(id)?;
+            let mut before = all.all().take_while(|it| *it != id);
+            before.find(|it| who(it).and_then(|who| who.same(its)) == Some(true)).map(str::to_owned)
+        };
+        let same: Vec<_> = all.all().map(same).collect();
         self.came(&is.name, &mut all, &said);
         let one = |id: &str| {
+            let same = all.all().position(|it| it == id).and_then(|at| same.get(at).cloned().flatten());
             let help = self.agent_of(&account_key(&is.name, id)).map(|it| it.help()).unwrap_or_default();
             let signed_in = said.iter().find(|it| it.0 == id).and_then(|it| it.1);
+            let unsaid = signed_in == Some(true) && !whose.iter().any(|it| it.0 == id && it.1.is_some());
             let (sign_in, sign_out) = (help.sign_in.unwrap_or_default(), help.sign_out.unwrap_or_default());
-            // The one in use has said where its program is when its name alone would not do.
-            let sign_in = if id == all.uses && !is.sign_in.is_empty() { is.sign_in.clone() } else { sign_in };
-            Account { id: id.into(), name: all.name(id), signed_in, sign_in, sign_out }
+            // The one that was looked at has said where its program is when its name alone would not do.
+            let sign_in = if id == looked && !is.sign_in.is_empty() { is.sign_in.clone() } else { sign_in };
+            Account { id: id.into(), name: all.name(id), signed_in, sign_in, sign_out, same, unsaid }
         };
         let accounts = Accounts { all: all.all().map(one).collect(), uses: all.uses.clone(), next: one(&all.next()) };
         AgentInfo { accounts: Some(accounts), ..is }
     }
 
+<<<<<<< the-base
     /// The agent whose only account goes with this command. By the command itself: what the person or the program said since
     /// the yes, and a new start of the engine, change nothing about that.
     fn whose_sign_out(&self, command: &str) -> Option<&str> {
@@ -452,6 +564,70 @@ impl Host {
         self.account_done(&mut core, &DoAccount::SignsOut { agent: agent.into() });
     }
 
+||||||| e0b68fc501
+=======
+    /// Whether the version that is here stops before an old session goes on with another account, and goes on when it is told to.
+    pub fn stops_another(&self, agent: &dyn Agent) -> bool {
+        let version = crate::lock(&self.versions).get(agent.name()).cloned().unwrap_or_default();
+        agent.stops_another().is_some_and(|least| version == least || nova_agents::updates::later(&version, least))
+    }
+
+    /// Who that is, as the store has it. Its program is asked again only when somebody else is there than the last time.
+    async fn known_as(self: &Arc<Self>, key: &str, agent: &dyn Agent, who: Who) -> Option<Who> {
+        let known = crate::lock(&self.whose).get(key).filter(|it| it.0 == who).map(|it| it.1);
+        if known.is_some() {
+            return known;
+        }
+        let now = self.who_is_in(agent).await?;
+        // Somebody else may have signed in between the two.
+        let again = async { tokio::time::timeout(crate::LOOK, agent.who(Key::passing())).await };
+        if self.asking(agent, again).await.ok().flatten() != Some(who) {
+            return None;
+        }
+        crate::lock(&self.whose).insert(key.into(), (who, now));
+        Some(now)
+    }
+
+    /// Its program says who is signed in there. True: that is another one than before, and the person is being asked whether
+    /// the old sessions go on with them. They are asked once, and only of a program that would stop there.
+    pub async fn knows_who(self: &Arc<Self>, key: &str, who: Option<Who>) -> Result<bool> {
+        let Some((agent, who)) = self.agent_of(key).filter(|it| self.stops_another(&**it)).zip(who) else {
+            return Ok(false);
+        };
+        let Some(now) = self.known_as(key, &*agent, who).await else { return Ok(false) };
+        let sign_in = agent.help().sign_in;
+        self.write(Keep::Soon, |w| {
+            let before = w.kept::<Whose>(WHOSE, id(key))?.unwrap_or_default();
+            let is = |it: Option<Who>| it.is_some_and(|it| it.same(now) != Some(false));
+            let asks = decisions::asks_about(w, key)?;
+            let theirs = Whose { theirs: Some(now), asked: None };
+            let (after, open) = if is(before.theirs) {
+                (theirs, false)
+            } else if goes_on(w, key, Some(now))? {
+                // They can still take that back.
+                (before, false)
+            } else if asks.is_some_and(|it| it.is_none() || is(it)) {
+                (before, true)
+            } else if is(before.asked) {
+                // They left it, and each old session asks by itself.
+                (before, false)
+            } else if before.theirs.is_none() || !w.any_talk(key)? {
+                (theirs, false)
+            } else {
+                decisions::other_account(w, key, &agent.label(), sign_in, None, Some(now))?;
+                (Whose { asked: Some(now), ..before }, true)
+            };
+            if after != before {
+                w.keep(WHOSE, id(key), Some(&after))?;
+            }
+            if asks.is_some() && !open {
+                decisions::same_again(w, key)?;
+            }
+            Ok(open)
+        })
+    }
+
+>>>>>>> as-it-was
     /// Its folder is there before its sign-in begins, and who there is, is looked at anew.
     pub fn account_done(self: &Arc<Self>, core: &mut crate::Core, it: &DoAccount) {
         if let DoAccount::New { agent, account } = it {
@@ -460,6 +636,7 @@ impl Host {
         if let DoAccount::Remove { agent, account } = it {
             let key = account_key(agent, account);
             crate::lock(&self.accounts).remove(&key);
+            crate::lock(&self.whose).remove(&key);
             core.forget_plan(&key);
         }
         if let DoAccount::SignsOut { agent } = it {

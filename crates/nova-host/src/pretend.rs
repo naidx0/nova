@@ -62,9 +62,10 @@
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
 //!
 //! With a folder `accounts` beside the log the person can have several sign-ins at each of them. Somebody is signed in to a
-//! further one while there is a file `in` in its folder, and the log says `home <folder>` at each start.
-//! The address of who is signed in is in a file `whose` beside the log. With a file `refuses` there it opens no old talk, and
-//! gives what is in it as the reason.
+//! further one while there is a file `in` in its folder, with the address in it, and the log says `home <folder>` at each start.
+//! The address of the first one is in a file `whose` beside the log. With a file `stops` there it does not go on with a talk
+//! until it is told that another account may, and with `always` in it not even then.
+//! With a file `refuses` there it opens no old talk, and gives what is in it as the reason.
 //!
 //! Asked which rules cover something, it goes by their words: `"a" means "b"` covers what says a and gives the answer b
 //! (`"ask me"`: the person); any other rule covers what has its first word in it, and gives the first answer. With a file
@@ -85,8 +86,8 @@ use crate::{
     windows::LENDS,
     words::FOR_NOW,
 };
-use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
-use nova_model::health::Span;
+use nova_agents::{Agent, Event, Help, Key, Later, Opened, Read, Session, Start, Tell, Tools};
+use nova_model::health::{Span, Who};
 use nova_model::{
     AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Fill, ModelInfo, Parts, Phase, Plan, Rights,
     Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
@@ -144,6 +145,16 @@ impl Pretend {
     }
 }
 
+/// The address in this file, as its program would say it.
+fn whose(key: Key, file: &Path) -> Option<Who> {
+    let mail = fs::read_to_string(file).ok()?;
+    nova_agents::who(key, &json!(mail), &json!("a team"), &Value::Null)
+}
+
+fn stops(log: &Path, switched: bool) -> bool {
+    fs::read_to_string(log.with_file_name("stops")).is_ok_and(|it| !switched || it == "always")
+}
+
 /// One of them with another sign-in than its first.
 struct Another {
     home: PathBuf,
@@ -188,7 +199,8 @@ impl Agent for Another {
 
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
-            AgentInfo { signed_in: Some(self.is_in()), sign_in: String::new(), ..self.first.look().await }
+            let who = whose(Key::passing(), &self.home.join("in"));
+            AgentInfo { signed_in: Some(self.is_in()), sign_in: String::new(), who, ..self.first.look().await }
         })
     }
 
@@ -196,16 +208,28 @@ impl Agent for Another {
         Box::pin(async { Some(self.is_in()) })
     }
 
+<<<<<<< the-base
     fn plan(&self) -> Later<'_, Option<nova_model::health::Used>> {
         self.first.plan()
     }
 
+||||||| e0b68fc501
+=======
+    fn who(&self, key: Key) -> Later<'_, Option<Who>> {
+        Box::pin(async move { whose(key, &self.home.join("in")) })
+    }
+
+>>>>>>> as-it-was
     fn holds(&self, rights: Rights) -> bool {
         self.first.holds(rights)
     }
 
     fn hears_anew(&self) -> bool {
         self.first.hears_anew()
+    }
+
+    fn stops_another(&self) -> Option<&'static str> {
+        self.first.stops_another()
     }
 
     fn keeps_to_the_folder(&self) -> bool {
@@ -432,7 +456,11 @@ impl Pretend {
                 "start {model} resume={:?} about={}{}",
                 start.resume,
                 start.about.len(),
-                if start.guarded { " guarded" } else { "" }
+                match (start.guarded, start.switched) {
+                    (true, _) => " guarded",
+                    (_, true) => " switched",
+                    _ => "",
+                }
             ));
             // What its tools hear of it, behind the folder.
             log.note(&format!(
@@ -463,6 +491,11 @@ impl Pretend {
             let first = match model {
                 _ if out => Event::Gone(Why::Failed("Pretend is not signed in.".into())),
                 "broken" => Event::Gone(Why::Failed("Pretend is not signed in. Sign in and send it again.".into())),
+                _ if start.resume.is_some() && stops(&log.0, start.switched) => {
+                    let words =
+                        "This session was started with one account, and this run would send its history using another.";
+                    Event::Gone(Why::Failed(words.into()))
+                }
                 _ if start.resume.is_some() && log.0.with_file_name("refuses").exists() => {
                     let why = fs::read_to_string(log.0.with_file_name("refuses")).unwrap_or_default();
                     Event::Gone(Why::Failed(why))
@@ -555,6 +588,7 @@ impl Pretend {
             },
             says_who: true,
             sign_in: String::new(),
+            who: whose(Key::passing(), &self.log.with_file_name("whose")),
             ..AgentInfo::default()
         }
     }
@@ -583,11 +617,8 @@ impl Agent for Pretend {
         ME.as_deref().filter(|_| !self.log.with_file_name("absent").exists())
     }
 
-    fn who(&self, key: nova_agents::Key) -> Later<'_, Option<nova_model::health::Who>> {
-        Box::pin(async move {
-            let mail = fs::read_to_string(self.log.with_file_name("whose")).ok()?;
-            nova_agents::who(key, &json!(mail), &json!("a team"), &Value::Null)
-        })
+    fn stops_another(&self) -> Option<&'static str> {
+        Some("1")
     }
 
     /// A file beside the log says that it cannot be told.
@@ -603,6 +634,10 @@ impl Agent for Pretend {
             }
             self.is()
         })
+    }
+
+    fn who(&self, key: Key) -> Later<'_, Option<Who>> {
+        Box::pin(async move { whose(key, &self.log.with_file_name("whose")) })
     }
 
     fn slashes(&self, folder: PathBuf) -> Later<'_, Vec<Slash>> {

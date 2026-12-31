@@ -2009,6 +2009,12 @@ impl Worker {
         if since || began && !hears_anew {
             resume = None;
         }
+        // Whose talk it was may be another account than the one that is there now. Only the person says that it goes on.
+        let goes_on = resume.is_some() && host.may_go_on(&pick.agent, &*agent).await == Some(true);
+        if goes_on && !crate::lock(&host.versions).contains_key(agent.name()) {
+            host.look(&*agent, crate::By::Nova).await;
+        }
+        let switched = goes_on && host.stops_another(&*agent);
         // It would be told all of it again, and by now somebody else may be signed in.
         if resume.is_none()
             && let Some((why, now)) = host.withholds(self.thing, &pick.agent, &*agent).await
@@ -2038,6 +2044,7 @@ impl Worker {
                 folder: folder.clone(),
                 pick: pick.clone(),
                 resume: resume.clone(),
+                switched: switched && resume.is_some(),
                 about: about.clone() + &startup,
                 tools,
                 skills: skills.clone(),
@@ -2062,6 +2069,9 @@ impl Worker {
                     if anew && let Some((why, now)) = host.withholds(thing, &pick.agent, &*agent).await {
                         _ = held.set(now);
                         return Err(Why::Failed(why.into()));
+                    }
+                    if start.switched && host.may_go_on(&pick.agent, &*agent).await != Some(true) {
+                        return Err(Why::Failed(nova_model::OTHER_ACCOUNT.into()));
                     }
                     let mut session = agent.start(start).await;
                     loop {
@@ -2183,12 +2193,16 @@ impl Worker {
                     let (may, now) = host.may_tell(self.thing, &pick.agent, &*agent).await;
                     let another = matches!(may, May::Another) || nova_model::other_account(words);
                     // Whoever has one sign-in at most is told it anew when only the talk is gone, and the talk says so.
+                    // They said yes to whoever is there, whatever its program calls them.
+                    let goes_on =
+                        host.write(Keep::Soon, |w| accounts::goes_on(w, &pick.agent, now)).unwrap_or_default();
+                    let another = another && !goes_on;
                     told_anew = matches!(may, May::Single) && nova_agents::talk_is_gone(words);
                     if another || !told_anew && !matches!(may, May::Yes) {
                         self.refused(&pick.agent, now);
                         return match why {
                             Why::Done | Why::CutOff => no(format!("{name} ended before it was ready.")),
-                            _ if another => no(nova_model::ANOTHER_ACCOUNT.into()),
+                            _ if another => no(nova_model::OTHER_ACCOUNT.into()),
                             why => Started::No(why),
                         };
                     }

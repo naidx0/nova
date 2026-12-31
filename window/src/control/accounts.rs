@@ -57,12 +57,46 @@ struct Glass {
 
 /// Its sign-in, in its own program. The folder is there before that begins.
 pub fn signs_in(nova: &mut Nova, at: usize, agent: &str, it: &Account) {
+    let adds = nova.desk.accounts(at, agent).is_some_and(|all| all.next.id == it.id);
+    signs(nova, at, agent, it, adds.then_some(true), None);
+}
+
+/// One more that is for rooms only. What works stays.
+pub fn signs_in_for_rooms(nova: &mut Nova, at: usize, agent: &str, it: &Account) {
+    signs(nova, at, agent, it, Some(false), None);
+}
+
+/// `adds`: it is one more, and whether the person works with it once it is there. `thing`: this session waits for it.
+fn signs(nova: &mut Nova, at: usize, agent: &str, it: &Account, adds: Option<bool>, thing: Option<ThingId>) {
     let (agent, account, command) = (agent.to_owned(), it.id.clone(), it.sign_in.clone());
     nova.shut_over();
     if !account.is_empty() {
+        let (agent, account) = (agent.clone(), account.clone());
         nova.act(|d| d.do_account(at, DoAccount::New { agent, account }))
     }
-    first::go(nova, &command);
+    match thing {
+        Some(thing) => first::goes_for(nova, &command, thing),
+        None => first::go(nova, &command),
+    }
+    if let Some(works) = adds {
+        first::adds(nova, at, agent, account, works);
+    }
+}
+
+/// Somebody signed in to one more. The browser is often signed in to the first one still, and then it is that one again.
+pub fn added(nova: &mut Nova, at: usize, agent: String, account: &str, works: bool, thing: Option<ThingId>) {
+    let Some(all) = nova.desk.accounts(at, &agent) else { return };
+    let Some(it) = all.get(account).cloned() else { return };
+    if let Some(same) = it.same.as_deref().and_then(|same| all.get(same)) {
+        let words = format!("This is {} again", same.name);
+        return nova.tell_with(words, "Sign in to another", move |n| signs(n, at, &agent, &it, Some(works), thing));
+    }
+    if works {
+        let done = uses(nova, at, agent, &it, thing);
+        if done && it.unsaid {
+            nova.tell("Now with the account you added");
+        }
+    }
 }
 
 /// Its program keeps one sign-in and somebody is in, so another one takes its place.
@@ -84,8 +118,10 @@ pub fn another(nova: &mut Nova, at: usize, agent: String, thing: ThingId, under:
         return open(nova, at, agent, Under::Below(under), Some(thing));
     }
     if let Some(next) = all.map(|it| it.next.clone()) {
-        nova.act(|d| d.do_account(at, DoAccount::New { agent, account: next.id }));
-        return first::goes_for(nova, &next.sign_in, thing);
+        let (of, account) = (agent.clone(), next.id.clone());
+        nova.act(|d| d.do_account(at, DoAccount::New { agent: of, account }));
+        first::goes_for(nova, &next.sign_in, thing);
+        return first::adds(nova, at, agent, next.id, true);
     }
     if changes(nova, at, &agent) {
         return first::change::asks(nova, at, &agent, Some(thing));
@@ -107,9 +143,10 @@ pub fn goes_on(nova: &mut Nova, thing: ThingId, command: &str) {
     });
 }
 
-fn uses(nova: &mut Nova, at: usize, agent: String, it: &Account, thing: Option<ThingId>) {
+/// False: that computer is out of reach, and nothing changed.
+fn uses(nova: &mut Nova, at: usize, agent: String, it: &Account, thing: Option<ThingId>) -> bool {
     if !nova.desk.own_computers().iter().any(|(h, c)| *h == at && c.reach == Reach::Here) {
-        return;
+        return false;
     }
     let words = format!("{} from the next message on", it.name);
     let account = it.id.clone();
@@ -119,8 +156,9 @@ fn uses(nova: &mut Nova, at: usize, agent: String, it: &Account, thing: Option<T
         thing.into_iter().for_each(|thing| d.goes_on_with_account(thing));
     });
     if thing.is_none() {
-        nova.tell(words)
+        nova.tell(words);
     }
+    true
 }
 
 fn more(nova: &mut Nova, at: usize, agent: String, it: Row, under: String) {
@@ -362,7 +400,7 @@ impl Glass {
                         () if out || away => (),
                         // At its limit a press on the one in use changes nothing.
                         () if row.uses => n.shut_over(),
-                        () => uses(n, at, agent.clone(), &row.is, thing),
+                        () => _ = uses(n, at, agent.clone(), &row.is, thing),
                     })
                 }}>
                     <span class="account-tick">if row.uses { <i:check/> }</span>

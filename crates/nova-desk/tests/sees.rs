@@ -15263,6 +15263,8 @@ fn host_choices_survive_close_go_out_once_in_order_and_report_refusals() {
                     signed_in: Some(true),
                     sign_in: String::new(),
                     sign_out: String::new(),
+                    same: None,
+                    unsaid: false,
                 },
                 Account {
                     id: "2".into(),
@@ -15270,6 +15272,8 @@ fn host_choices_survive_close_go_out_once_in_order_and_report_refusals() {
                     signed_in: Some(true),
                     sign_in: String::new(),
                     sign_out: String::new(),
+                    same: None,
+                    unsaid: false,
                 },
             ],
             uses: "".into(),
@@ -15279,6 +15283,8 @@ fn host_choices_survive_close_go_out_once_in_order_and_report_refusals() {
                 signed_in: Some(false),
                 sign_in: String::new(),
                 sign_out: String::new(),
+                same: None,
+                unsaid: false,
             },
         }),
         ..AgentInfo::default()

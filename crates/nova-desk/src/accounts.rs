@@ -30,6 +30,9 @@ impl Desk {
             let plan = used.map(|it| words::paid_plan(&it.plan)).filter(|it| !it.is_empty());
             let about = match it.signed_in {
                 Some(false) => "not signed in".into(),
+                _ if let Some(same) = it.same.as_deref().and_then(|id| all.get(id)) => {
+                    format!("the same as {}", same.name)
+                }
                 _ => plan.into_iter().chain(limits).collect::<Vec<_>>().join(", "),
             };
             Row { is: it.clone(), uses: it.id == all.uses, about }

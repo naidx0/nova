@@ -107,6 +107,11 @@ impl Desk {
         self.hosts.get(at).filter(|h| h.agents_known).map(|h| &h.agents[..])
     }
 
+    /// So often that computer has said how this one is. Who has to know it as it is now waits for the next time.
+    pub fn agent_heard(&self, at: usize, agent: &str) -> u64 {
+        self.hosts.get(at).and_then(|h| h.agents_heard.get(agent)).copied().unwrap_or_default()
+    }
+
     /// What is used of the plans of a computer. A stretch that is over by now says nothing any more.
     pub fn plans_at(&self, at: usize) -> Vec<Used> {
         let counts = |it: &Span| it.until.is_none_or(|until| until > self.now);

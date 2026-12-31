@@ -74,7 +74,7 @@ pub fn plain(words: &str) -> Cow<'_, str> {
     } else if has(&["issue with the selected model", "model is not supported when using"]) {
         NO_MODEL
     } else if nova_model::other_account(words) {
-        nova_model::ANOTHER_ACCOUNT
+        nova_model::OTHER_ACCOUNT
     } else {
         words
     };
@@ -340,7 +340,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
     };
     // Its program said so in the middle of a turn, and nobody has looked yet who is there.
     let there = match (&it.why, &agent) {
-        (Why::Failed(words), Some(agent)) if words == nova_model::ANOTHER_ACCOUNT => host.who_is_in(&**agent).await,
+        (Why::Failed(words), Some(agent)) if nova_model::other_account(words) => host.who_is_in(&**agent).await,
         _ => None,
     };
     let help = agent.map(|a| a.help()).unwrap_or_default();
@@ -360,6 +360,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         let gone = matches!(&it.why, Why::Failed(words) if words.contains(NOT_HERE));
         let again = (Way::new("Try again", Does::Back), Deed::Resume);
         let leave = (Way::new(LEAVE, Does::Back), Deed::Nothing);
+<<<<<<< the-base
         let plan = it.plan(&thing).filter(|_| help.no_model);
         let agent_card = |w: &mut Write, plan: Option<&str>, title: &str, then, until, ways| {
             let whose = plan.map_or_else(|| it.agent.clone(), |plan| of_plan(&it.agent, plan));
@@ -373,6 +374,32 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         let over = over || unknown && plan.as_deref().is_some_and(|plan| !has(plan));
         let ended = plan.as_deref().filter(|plan| (out || over) && nova_model::has_sign_in(plan));
         if out || ended.is_some() {
+||||||| e0b68fc501
+        let agent_card =
+            |w: &mut Write, title: &str, then, until, ways| with_agent(w, &it, &thing.name, title, then, until, ways);
+        if out {
+=======
+        let refused = w.kept::<Refused>(REFUSED, it.thing.0)?.filter(|refused| refused.key == it.agent);
+        if matches!(&it.why, Why::Failed(words) if nova_model::other_account(words)) {
+            refuses_no_more(w, it.thing)?;
+            // They said yes to this one, and its program stops all the same. The next one is told the talk anew.
+            if accounts::goes_on(w, &it.agent, there)? && w.talk(it.thing, &it.agent)?.0.is_some() {
+                // Where another one was there when it stopped, that says nothing about this one, and the session is as it was.
+                let was = refused.as_ref().and_then(|it| it.who);
+                if was.is_none() || accounts::goes_on(w, &it.agent, was)? {
+                    w.set_talk(it.thing, &it.agent, None, 0)?;
+                }
+                return once_more(w, &it);
+            }
+            let who = refused.and_then(|it| it.who).or(there);
+            accounts::refused(w, &it.agent, who)?;
+            let own = info.as_ref().map(|i| i.sign_in.clone()).filter(|it| !it.is_empty());
+            return other_account(w, &it.agent, &label, own.or(help.sign_in), Some(&it), who);
+        }
+        let agent_card =
+            |w: &mut Write, title: &str, then, until, ways| with_agent(w, &it, &thing.name, title, then, until, ways);
+        if out {
+>>>>>>> as-it-was
             // Its own words know where its program is: an app that was opened from the Dock has none of them on its way.
             let own = info.as_ref().map(|i| i.sign_in.clone()).filter(|it| !it.is_empty());
             let sign = own.or(help.sign_in).map(|c| {
@@ -411,38 +438,26 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             let title = format!("{whose}'s limit is reached");
             return agent_card(w, plan.as_deref(), &title, then, until, vec![first, leave]);
         }
-        let refused = w.kept::<Refused>(REFUSED, it.thing.0)?.filter(|refused| refused.key == it.agent);
         refuses_no_more(w, it.thing)?;
         if let Why::Failed(words) = &it.why
-            && (refused.is_some() || words == nova_model::ANOTHER_ACCOUNT)
+            && let Some(refused) = refused
             && !could
             && stuck.is_empty()
             && ![OFFLINE, NO_MODEL].contains(&words.as_str())
             && !nova_model::no_plan(words)
             && nova_model::folder_gone(words).is_none()
         {
-            let another = words == nova_model::ANOTHER_ACCOUNT;
-            let (title, anew) = if another {
-                ("Another account is signed in", "Go on with this account")
-            } else {
-                ("It could not open this session again", "Tell it all again")
-            };
+            let title = "It could not open this session again";
             let mut card = Decision::new(of_thread(it.thing), SOURCE, title, words.clone(), w.now);
             card.from.clone_from(&thing.name);
             card.about = Some((it.thing, None));
             card.holds = true;
-            card.choices = [again.0.label.as_str(), anew, LEAVE].map(|it| Way::new(it, Does::Back)).into();
+            card.choices =
+                [again.0.label.as_str(), "Tell it all again", LEAVE].map(|it| Way::new(it, Does::Back)).into();
             let (resume, knows) = w.talk(it.thing, &it.agent)?;
             let heard = accounts::heard(w, it.thing, &it.agent)?;
             let behind = Behind {
-                anew: Some(Anew {
-                    thing: it.thing,
-                    key: it.agent.clone(),
-                    resume,
-                    knows,
-                    heard,
-                    who: refused.and_then(|it| it.who).or(there),
-                }),
+                anew: Some(Anew { thing: it.thing, key: it.agent.clone(), resume, knows, heard, who: refused.who }),
                 deeds: vec![Deed::Resume, Deed::Resume, Deed::Nothing],
                 waits: vec![(it.thing, it.items.clone())],
                 ..Behind::default()
@@ -584,7 +599,50 @@ pub fn chose(w: &mut Write, thing: ThingId, does: &Does) -> Result<()> {
     Ok(())
 }
 
+<<<<<<< the-base
 /// One card for all threads that this agent, or this one of its plans, leaves standing.
+||||||| e0b68fc501
+/// One card for all threads that this agent leaves standing.
+=======
+const ANOTHER: &str = "This is another account";
+const GO_ON_ON_IT: &str = "Go on with your old sessions on it?";
+
+/// Another account is signed in than the one that the old sessions were with. One question for all of them, and one that
+/// waits for this agent already waits here. `it`: the session that its program did not go on with.
+pub fn other_account(
+    w: &mut Write,
+    key: &str,
+    label: &str,
+    sign_in: Option<String>,
+    it: Option<&Stopped>,
+    who: Option<Who>,
+) -> Result<()> {
+    let old = Way::new("Use the old account", Does::Open(Kind::Terminal { shell: sign_in.clone() }));
+    let ways = [(Way::new("Go on", Does::Back), Deed::Resume)].into_iter();
+    let ways = ways.chain(sign_in.map(|_| (old, Deed::Nothing))).chain([(Way::new(LEAVE, Does::Back), Deed::Nothing)]);
+    at_agent(w, key, it, label, (ANOTHER, GO_ON_ON_IT, who), None, ways.collect())
+}
+
+/// The account that the open question is about. Nothing: none is open. In it nothing: nobody could tell which one.
+pub fn asks_about(w: &Write, key: &str) -> Result<Option<Option<Who>>> {
+    let id = current(w, key)?;
+    let open = w.decision(id)?.is_some_and(|card| card.state == Decided::Open && card.title == ANOTHER);
+    Ok(if open { behind(w, id)?.switches.map(|it| it.1) } else { None })
+}
+
+/// The old account is there again, so there is nothing to ask, and what waited goes on.
+pub fn same_again(w: &mut Write, key: &str) -> Result<()> {
+    let id = current(w, key)?;
+    if w.decision(id)?.is_some_and(|card| card.state == Decided::Open && card.title == ANOTHER) {
+        let behind = behind(w, id)?;
+        pass(w, id)?;
+        recover(w, id, &behind, None)?;
+    }
+    Ok(())
+}
+
+/// One card for all threads that this agent leaves standing.
+>>>>>>> as-it-was
 fn with_agent(
     w: &mut Write,
     it: &Stopped,
@@ -594,13 +652,37 @@ fn with_agent(
     until: Option<i64>,
     ways: Vec<(Way, Deed)>,
 ) -> Result<()> {
+    at_agent(w, &it.agent, Some(it), name, (title, then, None), until, ways)
+}
+
+fn at_agent(
+    w: &mut Write,
+    agent: &str,
+    it: Option<&Stopped>,
+    name: &str,
+    (title, then, who): (&str, &str, Option<Who>),
+    until: Option<i64>,
+    ways: Vec<(Way, Deed)>,
+) -> Result<()> {
     // A chosen card still owns its waits and Undo, even when the same agent fails again. One that is over by itself
     // owns nothing, and stands again.
+<<<<<<< the-base
     let mut id = current(w, whose)?;
+||||||| e0b68fc501
+    let mut id = current(w, &it.agent)?;
+=======
+    let mut id = current(w, agent)?;
+>>>>>>> as-it-was
     let mut before = w.decision(id)?;
     if before.as_ref().is_some_and(|card| matches!(card.state, Decided::Chosen { .. } | Decided::Handled { .. })) {
         id = DecisionId::new();
+<<<<<<< the-base
         w.keep(CURRENT, of_agent(whose).0, Some(&id))?;
+||||||| e0b68fc501
+        w.keep(CURRENT, of_agent(&it.agent).0, Some(&id))?;
+=======
+        w.keep(CURRENT, of_agent(agent).0, Some(&id))?;
+>>>>>>> as-it-was
         before = None;
     }
     if whose != it.agent {
@@ -608,12 +690,14 @@ fn with_agent(
     }
     let open = before.as_ref().is_some_and(|card| card.state == Decided::Open);
     let Behind { mut waits, mut targets, .. } = if open { behind(w, id)? } else { Behind::default() };
-    targets.remove(&it.thing);
-    if let Some(target) = &it.target {
-        targets.insert(it.thing, target.clone());
+    if let Some(it) = it {
+        targets.remove(&it.thing);
+        if let Some(target) = &it.target {
+            targets.insert(it.thing, target.clone());
+        }
+        waits.retain(|(thing, _)| *thing != it.thing);
+        waits.push((it.thing, it.items.clone()));
     }
-    waits.retain(|(thing, _)| *thing != it.thing);
-    waits.push((it.thing, it.items.clone()));
     let made = before.map_or(w.now, |b| w.now.max(b.made.saturating_add(1)));
     let mut card = Decision::new(id, SOURCE, title, String::new(), made);
     let name = w.thing(it.thing)?.map(|it| it.name).unwrap_or_default();
@@ -622,14 +706,18 @@ fn with_agent(
     card.holds = true;
     let (choices, deeds) = ways.into_iter().unzip();
     card.choices = choices;
-    w.keep(WAITS, it.thing.0, Some(&Waiting::Card { id }))?;
-    put_card(w, card, Behind { deeds, waits, targets, ..Behind::default() })
+    if let Some(it) = it {
+        w.keep(WAITS, it.thing.0, Some(&Waiting::Card { id }))?;
+    }
+    let switches = (title == ANOTHER).then(|| (agent.to_owned(), who));
+    put_card(w, card, Behind { switches, deeds, waits, targets, ..Behind::default() })
 }
 
 fn stand_at(card: &mut Decision, waits: &[(ThingId, Vec<ItemId>)], name: &str, then: &str) {
     let count = waits.len();
-    card.from = if count == 1 { name.into() } else { format!("{count} sessions") };
+    card.from = if count < 2 { name.into() } else { format!("{count} sessions") };
     card.why = match waits {
+        _ if then == GO_ON_ON_IT => then.into(),
         [(_, items)] if !items.is_empty() => format!("Your message waits here. It goes out by itself {then}."),
         [_] => format!("This session stands still. It goes on by itself {then}."),
         _ => format!("{count} sessions stand still. They go on by themselves {then}."),
@@ -644,7 +732,9 @@ fn still_stand(w: &Write, card: &mut Decision, behind: &Behind) -> Result<()> {
         [(one, _)] => w.thing(*one)?.map(|t| t.name).unwrap_or_default(),
         _ => String::new(),
     };
-    let then = if behind.deeds.iter().any(|it| matches!(it, Deed::ResumeAt(_))) {
+    let then = if card.title == ANOTHER {
+        GO_ON_ON_IT
+    } else if behind.deeds.iter().any(|it| matches!(it, Deed::ResumeAt(_))) {
         "then, once you press it here"
     } else if card.title.ends_with(NO_MODEL_YET) {
         ONCE_THERE
@@ -697,6 +787,7 @@ pub fn pass(w: &mut Write, id: DecisionId) -> Result<()> {
 }
 
 /// An agent got through a turn that began at this time, so whatever kept others of it from working before is over. One that
+<<<<<<< the-base
 /// had begun already when a limit was reached says nothing about it: they would send at once and be refused again. Nor does
 /// one with this model say anything about another plan that the agent works with.
 pub fn went_well(w: &mut Write, agent: &str, model: Option<&str>, began: i64) -> Result<()> {
@@ -708,6 +799,25 @@ pub fn went_well(w: &mut Write, agent: &str, model: Option<&str>, began: i64) ->
             pass(w, id)?;
             recover(w, id, &behind, None)?;
         }
+||||||| e0b68fc501
+/// had begun already when a limit was reached says nothing about it: they would send at once and be refused again.
+pub fn went_well(w: &mut Write, agent: &str, began: i64) -> Result<()> {
+    let id = current(w, agent)?;
+    if w.decision(id)?.is_some_and(|card| card.state == Decided::Open && card.made <= began) {
+        let behind = behind(w, id)?;
+        pass(w, id)?;
+        recover(w, id, &behind, None)?;
+=======
+/// had begun already when a limit was reached says nothing about it: they would send at once and be refused again.
+pub fn went_well(w: &mut Write, agent: &str, began: i64) -> Result<()> {
+    let id = current(w, agent)?;
+    // That another session gets on says nothing about the old ones of another account.
+    let over = |card: &Decision| card.state == Decided::Open && card.made <= began && card.title != ANOTHER;
+    if w.decision(id)?.is_some_and(|card| over(&card)) {
+        let behind = behind(w, id)?;
+        pass(w, id)?;
+        recover(w, id, &behind, None)?;
+>>>>>>> as-it-was
     }
     Ok(())
 }
@@ -861,6 +971,8 @@ pub async fn signed_in(
         }
         None => false,
     };
+    // Whoever it is now, their old sessions go on only when they say so.
+    let another = host.knows_who(agent, info.as_ref().and_then(|it| it.who)).await?;
     host.write(Keep::Disk, |w| {
         if !matches!(w.kept::<Errand>(ERRAND, id)?, Some(Errand::SignedIn { agent: who, terminal: end, asked: made })
             if who == agent && end == terminal && made == asked)
@@ -868,18 +980,28 @@ pub async fn signed_in(
             return Ok(());
         }
         done(w, id)?;
+        let is_in = info.is_some_and(|it| it.signed_in == Some(true)) && !another;
+        // Somebody may have started something else in it since.
+        if is_in
+            && let Some(mut it) =
+                terminal.map(|it| w.thing(it)).transpose()?.flatten().filter(|it| it.mark == Mark::Seen)
+        {
+            it.settle(true);
+            w.put_thing(it)?;
+        }
         let card = current(w, agent)?;
         // Another session may have joined it meanwhile: who is signed in is signed in for all of them.
         if card.0 != id || w.decision(card)?.is_none_or(|it| it.state != Decided::Open) {
             return Ok(());
         }
+<<<<<<< the-base
         if !there {
+||||||| e0b68fc501
+        if info.is_none_or(|i| i.signed_in != Some(true)) {
+=======
+        if !is_in {
+>>>>>>> as-it-was
             return Ok(());
-        }
-        // Somebody may have started something else in it since.
-        if let Some(mut it) = terminal.map(|it| w.thing(it)).transpose()?.flatten().filter(|it| it.mark == Mark::Seen) {
-            it.settle(true);
-            w.put_thing(it)?;
         }
         pass(w, card)?;
         recover(w, card, &behind(w, card)?, None).map(drop)

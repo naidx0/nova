@@ -64,6 +64,52 @@ impl Claude {
     fn found(&self) -> Option<Program> {
         find(&self.program).map(|it| it.with(self.home.as_ref()))
     }
+
+    async fn status(&self) -> Option<Value> {
+        serde_json::from_str(&self.asked()?.print(&["auth", "status"], &env::temp_dir()).await?).ok()
+    }
+}
+
+fn brings_along(home: &Path) {
+    if !home.is_dir() {
+        return;
+    }
+    let first = env::var(HOME).unwrap_or_else(|_| "~/.claude".into());
+    let real = first.strip_prefix("~/").and_then(|it| Some(env::home_dir()?.join(it)));
+    comes_along(home, &first, &real.unwrap_or_else(|| first.clone().into()));
+}
+
+/// What the person tells every session stands in the folder of the first account, and since 2.1.347 the program reads none of
+/// it for another one. So that one points there, and nothing is copied. `first`: as it is written in a file.
+fn comes_along(home: &Path, first: &str, real: &Path) {
+    let file = home.join("CLAUDE.md");
+    if !file.exists() {
+        _ = nova_first::whole(&file, format!("@{first}/CLAUDE.md\n").as_bytes());
+    }
+    // Accounts from before lack some. A link on a Mac can wait for its folder, but rules that lead nowhere can keep the
+    // program from its others.
+    for name in ["skills", "agents", "commands", "rules"] {
+        let (real, link) = (real.join(name), home.join(name));
+        if link.symlink_metadata().is_err() && (real.is_dir() || cfg!(unix) && name != "rules") {
+            _ = leads(&link, &real);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn leads(link: &Path, to: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(to, link)
+}
+
+/// A folder there leads to another one without the rights that a link needs, but only the shell can make one that does.
+#[cfg(windows)]
+fn leads(link: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let mut command = std::process::Command::new("cmd");
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    let [link, to] = [link, to].map(|it| nova_model::files::bare(it).display().to_string());
+    command.raw_arg(format!("/d /c mklink /J \"{link}\" \"{to}\""));
+    nova_first::output(&mut command).map(drop)
 }
 
 /// `-p` is its mode for programs. Without the last flag nobody would be asked, and every question would fail.
@@ -72,6 +118,11 @@ const TALK: &str = "-p --input-format stream-json --output-format stream-json --
 
 fn args(more: &[&str]) -> Vec<String> {
     TALK.split_whitespace().chain(more.iter().copied()).map(Into::into).collect()
+}
+
+/// Who that is, from what it says of itself.
+fn whose(key: Key, status: &Value) -> Option<Who> {
+    who(key, &status["email"], &status["orgId"], &Value::Null)
 }
 
 impl Agent for Claude {
@@ -105,6 +156,10 @@ impl Agent for Claude {
         true
     }
 
+    fn stops_another(&self) -> Option<&'static str> {
+        Some("2.1.341")
+    }
+
     fn program(&self) -> Option<&Path> {
         Some(&self.program)
     }
@@ -114,20 +169,7 @@ impl Agent for Claude {
     }
 
     fn at(&self, home: &Path) -> Option<Arc<dyn Agent>> {
-        // What the person tells every session stands in the first one. This one points there, and nothing is copied.
-        let (file, first) = (home.join("CLAUDE.md"), env::var(HOME).unwrap_or_else(|_| "~/.claude".into()));
-        if home.is_dir() && !file.exists() {
-            _ = nova_first::whole(&file, format!("@{first}/CLAUDE.md\n").as_bytes());
-            let real =
-                first.strip_prefix("~/").and_then(|it| Some(env::home_dir()?.join(it))).unwrap_or_else(|| first.into());
-            for name in ["skills", "agents", "commands"] {
-                // Windows allows it only to some. Then `in_plugin` brings the skills.
-                #[cfg(unix)]
-                let _ = std::os::unix::fs::symlink(real.join(name), home.join(name));
-                #[cfg(windows)]
-                let _ = std::os::windows::fs::symlink_dir(real.join(name), home.join(name));
-            }
-        }
+        brings_along(home);
         let home = Some(Home { word: HOME, folder: home.into(), not: NOT });
         Some(Arc::new(Self { home, ..Self::new(&self.program) }))
     }
@@ -144,10 +186,7 @@ impl Agent for Claude {
     }
 
     fn signed_in(&self) -> Later<'_, Option<bool>> {
-        Box::pin(async {
-            let status = self.asked()?.print(&["auth", "status"], &env::temp_dir()).await?;
-            serde_json::from_str::<Value>(&status).ok()?["loggedIn"].as_bool()
-        })
+        Box::pin(async { self.status().await?["loggedIn"].as_bool() })
     }
 
     fn look(&self) -> Later<'_, AgentInfo> {
@@ -173,11 +212,12 @@ impl Agent for Claude {
             (info.program, info.others) = crate::process::several(&self.program);
             info.sign_in = self.help().sign_in.unwrap_or_default();
             let here = env::temp_dir();
-            let (about, signed_in) = tokio::join!(timeout(LOOK, about(&program, &here)), self.signed_in());
+            let (about, status) = tokio::join!(timeout(LOOK, about(&program, &here)), self.status());
             let about = about.ok().flatten().unwrap_or_default();
             info.version = Some(text(&about["claude_code_version"]).into());
             info.models = models(list(&about["models"]));
-            info.signed_in = signed_in;
+            info.signed_in = status.as_ref().and_then(|it| it["loggedIn"].as_bool());
+            info.who = status.as_ref().and_then(|it| whose(Key::passing(), it));
             info
         })
     }
@@ -194,11 +234,7 @@ impl Agent for Claude {
     }
 
     fn who(&self, key: Key) -> Later<'_, Option<Who>> {
-        Box::pin(async move {
-            let it: Value =
-                serde_json::from_str(&self.found()?.print(&["auth", "status"], &env::temp_dir()).await?).ok()?;
-            who(key, &it["email"], &it["orgId"], &Value::Null)
-        })
+        Box::pin(async move { whose(key, &self.status().await?) })
     }
 
     fn slashes(&self, folder: PathBuf) -> Later<'_, Vec<Slash>> {
@@ -262,6 +298,10 @@ impl Agent for Claude {
                 _ => (ASKS, Some("Edit(/**)".to_owned())),
             };
             let own = own.chain(files).collect::<Vec<_>>().join(",");
+            // The first rule can have come since this account was looked at last.
+            if let Some(home) = self.home.as_ref().map(|it| it.folder.clone()) {
+                _ = tokio::task::spawn_blocking(move || brings_along(&home)).await;
+            }
             let mut args = args(&["--permission-mode", mode, "--allowedTools", &own]);
             if start.rights == Rights::Reads {
                 // What the person allowed in its settings counts there, but not for writing.
@@ -308,6 +348,9 @@ impl Agent for Claude {
             } else {
                 None
             };
+            if start.switched && start.resume.is_some() {
+                args.push("--allow-account-switch".into());
+            }
             let speak = Speaks {
                 _plugin: plugin,
                 model: start.pick.model.clone(),
@@ -1555,6 +1598,29 @@ fn changes(result: &Value) -> Changes {
 mod tests {
     use super::*;
     use crate::Event;
+
+    #[test]
+    fn what_the_person_tells_every_session_comes_along_to_another_account() {
+        let folder = tempfile::tempdir().unwrap();
+        // A name can have more than one word in it.
+        let (real, home) = (folder.path().join("the first"), folder.path().join("the second"));
+        [&real.join("skills"), &home].into_iter().for_each(|it| std::fs::create_dir_all(it).unwrap());
+        let has = |name: &str| std::fs::read_to_string(home.join(name)).unwrap_or_default();
+        std::fs::write(real.join("skills/mine.md"), "a skill").unwrap();
+        comes_along(&home, "~/.claude", &real);
+        assert_eq!((&*has("CLAUDE.md"), &*has("skills/mine.md")), ("@~/.claude/CLAUDE.md\n", "a skill"));
+        assert!(home.join("rules").symlink_metadata().is_err(), "there are no rules yet");
+        // An account from before has its other links already.
+        std::fs::create_dir(real.join("rules")).unwrap();
+        std::fs::write(real.join("rules/mine.md"), "a rule").unwrap();
+        for _ in 0..2 {
+            comes_along(&home, "~/.claude", &real);
+            assert_eq!(has("rules/mine.md"), "a rule");
+        }
+        assert_eq!(std::fs::read_dir(&real).unwrap().count(), 2, "nothing is written there");
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(real.join("rules/mine.md").exists() && real.join("skills/mine.md").exists(), "it goes without them");
+    }
 
     /// Seen of 2.1.358: with a line for its model before it, the report stood under the helper's own last words once more.
     #[test]

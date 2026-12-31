@@ -879,6 +879,8 @@ fn agents(s: &mut Screen, besides: &[&str], uses: &str, is_in: bool) {
         signed_in: Some(signed_in && is_in),
         sign_in: format!("made-up login {id}"),
         sign_out: String::new(),
+        same: None,
+        unsaid: false,
     };
     let accounts =
         |uses: &str, all: Vec<Account>| Accounts { next: account("9", "New", false), uses: uses.into(), all };
@@ -1798,6 +1800,8 @@ fn six(s: &mut Screen) {
         signed_in: Some(signed_in),
         sign_in: format!("{agent} login"),
         sign_out: format!("{agent} logout"),
+        same: None,
+        unsaid: false,
     };
     let info = |agent: &str, signed_in, all: Vec<Account>| {
         let mut it = AgentInfo {

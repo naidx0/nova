@@ -23,6 +23,8 @@ fn account(id: &str, name: &str, signed_in: bool) -> Account {
         signed_in: Some(signed_in),
         sign_in: format!("in {id}"),
         sign_out: format!("out {id}"),
+        same: None,
+        unsaid: false,
     }
 }
 
@@ -71,6 +73,26 @@ impl World {
     fn foot(&self) -> Vec<String> {
         self.app.desk.numbers(None).into_iter().filter(|it| it.fact == Says::Plans).map(|it| it.heard).collect()
     }
+}
+
+/// Another agent there answers sooner. What stands of this one is from before, and is not its word.
+#[test]
+fn an_agent_that_says_nothing_yet_was_not_heard() {
+    let one = info(vec![account("", "Account 1", true), account("2", "Account 2", true)], "");
+    let mut w = World::new(one.clone());
+    let heard = |w: &World, agent: &str| w.app.desk.agent_heard(0, agent);
+    let before = heard(&w, "claude");
+    assert!(before > 0);
+    let other = AgentInfo { name: "codex".into(), accounts: None, ..one.clone() };
+    w.all[0].agents = vec![other.clone(), AgentInfo { signed_in: None, accounts: None, ..one.clone() }];
+    w.app.desk.do_account(0, DoAccount::Name { agent: "claude".into(), account: "2".into(), name: "Account 2".into() });
+    w.rest();
+    assert!(heard(&w, "codex") > 0);
+    assert_eq!(heard(&w, "claude"), before);
+    w.all[0].agents = vec![other, one];
+    w.app.desk.do_account(0, DoAccount::Name { agent: "claude".into(), account: "2".into(), name: "Account 2".into() });
+    w.rest();
+    assert!(heard(&w, "claude") > before);
 }
 
 #[test]

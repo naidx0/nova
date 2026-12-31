@@ -321,6 +321,8 @@ struct Host {
     versions: Mutex<HashMap<String, String>>,
     /// What each said last, with the sign-in that is in use: what Nova does by itself starts no program to hear it again.
     lately: Mutex<HashMap<String, Last>>,
+    /// Who was seen last at each sign-in, by the name that runs have for it, and the same as the store has it.
+    whose: Mutex<HashMap<String, (nova_model::health::Who, nova_model::health::Who)>>,
     /// Those that wanted a sign-in or gave no answer. They are asked again when the person does something, and not by a window
     /// that comes or is in front again.
     mute: Mutex<HashSet<String>>,
@@ -562,6 +564,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         models: Mutex::default(),
         versions: Mutex::default(),
         lately: Mutex::default(),
+        whose: Mutex::default(),
         mute: Mutex::default(),
         renewing: Mutex::default(),
         asks: Mutex::default(),
@@ -1852,8 +1855,9 @@ impl Host {
         for (at, agent) in self.agents.iter().cloned().enumerate() {
             let (host, look) = (self.clone(), look.clone());
             self.spawn(async move {
-                let info = host.look(&*host.in_use(&agent), By::Passing).await;
-                let info = host.with_accounts(info).await;
+                let key = host.key_in_use(agent.name());
+                let info = host.look(&*host.agent_of(&key).unwrap_or(agent), By::Passing).await;
+                let info = host.with_accounts(info, &key).await;
                 lock(&look.said)[at] = Some(info);
                 look.more.notify_waiters();
             });

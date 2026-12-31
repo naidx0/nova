@@ -95,6 +95,9 @@ struct Behind {
     /// does not know this, only sends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     update: Option<trouble::Stopped>,
+    /// The first choice lets the old sessions of this sign-in go on with this account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    switches: Option<(String, Option<nova_model::health::Who>)>,
     /// The second choice tells the whole talk again, to whoever is signed in there now.
     #[serde(skip_serializing_if = "Option::is_none")]
     anew: Option<trouble::Anew>,
@@ -282,6 +285,10 @@ fn follow(w: &mut Write, id: DecisionId, source: &str, behind: &mut Behind, choi
     if let Some(it) = behind.update.as_ref().filter(|_| choice == 0) {
         return trouble::updates(w, it);
     }
+    if let Some((key, who)) = behind.switches.as_ref().filter(|_| choice == 0) {
+        let waits: Vec<_> = behind.waits.iter().map(|it| it.0).collect();
+        crate::accounts::lets_go_on(w, key, *who, &waits)?;
+    }
     if let Some(it) = behind.anew.as_ref().filter(|_| choice == 1) {
         it.tells(w)?;
     }
@@ -320,6 +327,10 @@ pub fn undo(w: &mut Write, id: DecisionId) -> Result<acts::Then> {
         return ask_again(w, ask);
     }
     let choice = if let Decided::Chosen { choice, .. } = it.state { Some(choice) } else { behind.chose };
+    if let Some((key, who)) = behind.switches.as_ref().filter(|_| choice == Some(0)) {
+        let waits: Vec<_> = behind.waits.iter().map(|it| it.0).collect();
+        crate::accounts::stays(w, key, *who, &waits)?;
+    }
     if let Some(it) = behind.anew.as_ref().filter(|_| choice == Some(1)) {
         it.back(w)?;
     }
@@ -584,7 +595,9 @@ pub fn calms(w: &mut Write, routine: RoutineId) -> Result<()> {
     trouble::pass(w, routine.went_wrong())
 }
 
-pub use trouble::{chose, needs_newer, plain, refuses, refuses_no_more, stopped, went_well};
+pub use trouble::{
+    asks_about, chose, needs_newer, other_account, plain, refuses, refuses_no_more, same_again, stopped, went_well,
+};
 
 /// After every write, under its lock: whether there is something to do here.
 pub fn heard(host: &Host, news: &News) {

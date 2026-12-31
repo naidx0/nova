@@ -431,6 +431,12 @@ impl Write<'_> {
         Ok(talk.unwrap_or_default())
     }
 
+    /// Whether any session has a talk with this one that can go on.
+    pub fn any_talk(&self, agent: &str) -> Result<bool> {
+        let sql = "SELECT EXISTS(SELECT 1 FROM talks WHERE agent = ? AND resume IS NOT NULL)";
+        Ok(self.db.prepare_cached(sql)?.query_row(params![agent], |r| r.get(0))?)
+    }
+
     pub fn set_talk(&mut self, thing: ThingId, agent: &str, resume: Option<&str>, n: u64) -> Result<()> {
         self.there(thing)?;
         let sql = "INSERT OR REPLACE INTO talks VALUES (?, ?, ?, ?)";

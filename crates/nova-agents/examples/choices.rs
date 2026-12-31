@@ -28,6 +28,7 @@ async fn run() {
         folder: PathBuf::from(folder),
         pick: pick.clone(),
         resume: None,
+        switched: false,
         about: String::new(),
         skills: Default::default(),
         tools: None,

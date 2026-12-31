@@ -13,7 +13,7 @@ use super::{
     typed,
 };
 use crate::areas::Area;
-use crate::control::accounts::signs_in;
+use crate::control::accounts::signs_in_for_rooms;
 use crate::devices;
 use crate::left::change::guest;
 use crate::news::News;
@@ -154,7 +154,7 @@ fn people(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId
                 if let Some((label, agent, next)) = more {
                     <button id="room-account" class="row room-line" on:click={press(move |n| {
                         n.shut();
-                        signs_in(n, host, &agent, &next);
+                        signs_in_for_rooms(n, host, &agent, &next);
                     })}>
                         <i:plus/><span class="room-who"><span class="room-called">{format!("Add another {label} account for rooms")}</span></span>
                     </button>

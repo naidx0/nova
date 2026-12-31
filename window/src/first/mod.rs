@@ -72,8 +72,25 @@ struct Runs {
     over: Option<f64>,
     /// This session goes on once somebody is signed in there.
     then: Option<ThingId>,
+<<<<<<< the-base
     /// It is over, and its agent is asked in a talk who is in.
     asked: bool,
+||||||| e0b68fc501
+=======
+    adds: Option<Adds>,
+}
+
+/// One more account.
+#[derive(Clone)]
+struct Adds {
+    at: usize,
+    agent: String,
+    account: String,
+    /// They want to work with it once it is there.
+    works: bool,
+    /// Its sign-in is over, and so often that computer had said by then how its agents are. What it says next is true.
+    over: Option<u64>,
+>>>>>>> as-it-was
 }
 
 struct Brings {
@@ -125,6 +142,7 @@ fn goes_with(nova: &mut Nova, command: &str, brings: Option<String>, then: Optio
     if let Some(name) = &brings {
         control::set_failed(nova, name, None);
     }
+<<<<<<< the-base
     let it = goes_already(nova, command).unwrap_or_else(|| terminal::beside(nova, command.to_owned(), None));
     nova.my::<Minute>().signs.push(Runs {
         terminal: it,
@@ -150,6 +168,27 @@ fn goes_already(nova: &mut Nova, command: &str) -> Option<ThingId> {
     nova.act(|d| d.go(nova_desk::View::Thing(it)));
     nova.focus_box();
     Some(it)
+||||||| e0b68fc501
+    let it = terminal::beside(nova, command.to_owned(), None);
+    nova.my::<Minute>().signs.push(Runs { terminal: it, command: command.into(), brings, over: None, then: None });
+=======
+    let it = terminal::beside(nova, command.to_owned(), None);
+    nova.my::<Minute>().signs.push(Runs {
+        terminal: it,
+        command: command.into(),
+        brings,
+        over: None,
+        then: None,
+        adds: None,
+    });
+}
+
+/// This sign-in is for one more account.
+pub fn adds(nova: &mut Nova, at: usize, agent: String, account: String, works: bool) {
+    if let Some(it) = nova.my::<Minute>().signs.last_mut() {
+        it.adds = Some(Adds { at, agent, account, works, over: None });
+    }
+>>>>>>> as-it-was
 }
 
 /// A sign-in for the sake of this session, whose account has no plan. With what it brings the session goes on.
@@ -173,7 +212,13 @@ pub fn github(nova: &mut Nova, command: &str) {
         terminal::under(nova, command.into(), NAME)
     };
     let mine = nova.my::<Minute>();
+<<<<<<< the-base
     mine.signs.push(Runs { terminal, command: command.into(), brings: None, over: None, then: None, asked: false });
+||||||| e0b68fc501
+    mine.signs.push(Runs { terminal, command: command.into(), brings: None, over: None, then: None });
+=======
+    mine.signs.push(Runs { terminal, command: command.into(), brings: None, over: None, then: None, adds: None });
+>>>>>>> as-it-was
     mine.github = Some(GitHub { terminal, shown, over: None, asks: None });
     gets(nova, Gets::Runs);
 }
@@ -314,6 +359,9 @@ fn leaves(it: &AgentInfo, command: &str) -> bool {
 /// Somebody signs in to one account or out of it while another one can answer, so nothing else would look again.
 fn signing(nova: &Nova) -> bool {
     let agents = nova_desk::connected::here(&nova.desk).and_then(|at| nova.desk.agents_at(at)).unwrap_or_default();
+    if nova.see::<Minute>().signs.iter().any(|it| it.adds.as_ref().is_some_and(|it| it.over.is_some())) {
+        return true;
+    }
     let waits = |of: &AgentInfo, command: &str| {
         of_account(of, command) == Some(false)
             || of.sign_in == command && of.signed_in == Some(false)
@@ -362,6 +410,7 @@ fn installed(nova: &mut Nova) {
     terminal::then(nova, terminal, command);
 }
 
+<<<<<<< the-base
 /// What a talk said that was opened when this sign-out was over.
 #[derive(Clone, Copy, PartialEq)]
 enum Heard {
@@ -437,8 +486,51 @@ fn not_signed_out(nova: &mut Nova) {
     });
 }
 
+||||||| e0b68fc501
+=======
+/// Somebody signed in to one more account. What was known of it is from before that, so its computer is asked again.
+fn added(nova: &mut Nova) {
+    let is_there = |adds: &Adds| {
+        let is_in = |all: &nova_model::Accounts| all.get(&adds.account).is_some_and(|it| it.signed_in == Some(true));
+        nova.desk.accounts(adds.at, &adds.agent).is_some_and(is_in)
+    };
+    let is_closed = |terminal| nova.desk.thing(terminal).is_none_or(|it| it.settled);
+    // Who did not sign in may do so in that terminal still. That holds up no other one.
+    let goes = |it: &Runs| {
+        let Some(adds) = &it.adds else { return false };
+        let ends = terminal::rests(nova, it.terminal) && !terminal::is_theirs(nova, it.terminal);
+        let heard = adds.over.is_none_or(|over| {
+            nova.desk.agent_heard(adds.at, &adds.agent) != over && (is_there(adds) || is_closed(it.terminal))
+        });
+        ends && heard
+    };
+    let Some(n) = nova.see::<Minute>().signs.iter().position(goes) else { return };
+    let it = &nova.see::<Minute>().signs[n];
+    let (terminal, then, Some(adds)) = (it.terminal, it.then, it.adds.clone()) else { return };
+    let (there, closed) = (is_there(&adds), is_closed(terminal));
+    if adds.over.is_none() {
+        let heard = nova.desk.agent_heard(adds.at, &adds.agent);
+        nova.my::<Minute>().signs[n].adds = Some(Adds { over: Some(heard), ..adds.clone() });
+        let (agent, account) = (adds.agent, adds.account);
+        nova.act(|d| d.do_account(adds.at, nova_model::DoAccount::New { agent, account }));
+        return looks(nova);
+    }
+    nova.my::<Minute>().signs.remove(n);
+    if !there {
+        return;
+    }
+    let active = nova.here() == Some(terminal);
+    nova.act(|d| d.under_all(|d| d.settle(terminal, true)));
+    if active {
+        nova.focus_box();
+    }
+    control::accounts::added(nova, adds.at, adds.agent, &adds.account, adds.works, then.filter(|_| !closed));
+}
+
+>>>>>>> as-it-was
 /// One goes away once its agent is signed in, but not where somebody has gone on typing.
 fn signed(nova: &mut Nova) {
+<<<<<<< the-base
     let here = nova_desk::connected::here(&nova.desk);
     let Some((it, goes, list)) = nova.see::<Minute>().signs.iter().find_map(|runs| {
         let Runs { terminal: id, command, brings, then, .. } = runs;
@@ -462,6 +554,35 @@ fn signed(nova: &mut Nova) {
         let list = list.map(|it| it.name.clone());
         (done && terminal::rests(nova, *id) && !terminal::is_theirs(nova, *id)).then_some((*id, goes, list))
     }) else {
+||||||| e0b68fc501
+    let Some((it, goes)) =
+        nova.see::<Minute>().signs.iter().find_map(|Runs { terminal: id, command, brings, then, .. }| {
+            let agents = nova.desk.agents_at(nova_desk::connected::here(&nova.desk)?)?;
+            let done = agents.iter().any(|it| {
+                let its = it.sign_in == *command || brings.as_ref() == Some(&it.name);
+                its && it.signed_in == Some(true) || of_account(it, command) == Some(true)
+            }) || known::is_github(command)
+                && asked(&nova.desk, Row::GitHub).is_some_and(|(_, it)| it.is == Is::Good);
+            let closed = nova.desk.thing(*id).is_none_or(|it| it.settled);
+            let goes = then.filter(|_| !closed).map(|thing| (thing, command.clone()));
+            (done && terminal::rests(nova, *id) && !terminal::is_theirs(nova, *id)).then_some((*id, goes))
+        })
+    else {
+=======
+    let Some((it, goes)) = nova.see::<Minute>().signs.iter().filter(|it| it.adds.is_none()).find_map(
+        |Runs { terminal: id, command, brings, then, .. }| {
+            let agents = nova.desk.agents_at(nova_desk::connected::here(&nova.desk)?)?;
+            let done = agents.iter().any(|it| {
+                let its = it.sign_in == *command || brings.as_ref() == Some(&it.name);
+                its && it.signed_in == Some(true) || of_account(it, command) == Some(true)
+            }) || known::is_github(command)
+                && asked(&nova.desk, Row::GitHub).is_some_and(|(_, it)| it.is == Is::Good);
+            let closed = nova.desk.thing(*id).is_none_or(|it| it.settled);
+            let goes = then.filter(|_| !closed).map(|thing| (thing, command.clone()));
+            (done && terminal::rests(nova, *id) && !terminal::is_theirs(nova, *id)).then_some((*id, goes))
+        },
+    ) else {
+>>>>>>> as-it-was
         return;
     };
     nova.my::<Minute>().signs.retain(|runs| runs.terminal != it);
@@ -636,6 +757,7 @@ fn goes_on(nova: &mut Nova) {
         if known::signs_in_itself(&agent) && !terminal::rests(nova, terminal) {
             // It has more to ask, and nobody waits for that. It goes when it is done.
             let command = known::known(&agent).map(known::Known::installs).unwrap_or_default();
+<<<<<<< the-base
             nova.my::<Minute>().signs.push(Runs {
                 terminal,
                 command,
@@ -644,6 +766,18 @@ fn goes_on(nova: &mut Nova) {
                 then: None,
                 asked: false,
             });
+||||||| e0b68fc501
+            nova.my::<Minute>().signs.push(Runs { terminal, command, brings: Some(agent), over: None, then: None });
+=======
+            nova.my::<Minute>().signs.push(Runs {
+                terminal,
+                command,
+                brings: Some(agent),
+                over: None,
+                then: None,
+                adds: None,
+            });
+>>>>>>> as-it-was
         } else if !terminal::is_theirs(nova, terminal) {
             nova.act(|d| {
                 d.settle(terminal, true);
@@ -769,7 +903,12 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     not_installed(nova);
     read_there(nova);
     github_goes_on(nova);
+<<<<<<< the-base
     not_signed_out(nova);
+||||||| e0b68fc501
+=======
+    added(nova);
+>>>>>>> as-it-was
     signed(nova);
     change::turn(nova);
     let (due, end) = nova.see::<Looks>().0?;

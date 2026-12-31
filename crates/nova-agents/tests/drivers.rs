@@ -112,6 +112,7 @@ fn plain(agent: &str, folder: &Path) -> Start {
         folder: folder.into(),
         pick: pick(agent),
         resume: None,
+        switched: false,
         about: String::new(),
         tools: None,
         skills: Default::default(),
@@ -2866,6 +2867,7 @@ async fn an_old_talk_goes_on_without_being_told_again() {
     }
 }
 
+<<<<<<< the-base
 /// Its program was let go while nobody needed it. The next one is told the same model, effort and rights as the first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_old_talk_goes_on_with_its_model_and_its_rights() {
@@ -2893,6 +2895,23 @@ async fn an_old_talk_goes_on_with_its_model_and_its_rights() {
     }
 }
 
+||||||| e0b68fc501
+=======
+/// Only a talk that goes on can be one of another account. A new one takes no such word.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_talk_goes_on_with_another_account_only_when_that_is_said() {
+    for (resume, switched, is) in [(Some("s1"), true, true), (Some("s1"), false, false), (None, true, false)] {
+        let folder = Folder::new();
+        let start = Start { resume: resume.map(Into::into), switched, ..plain("claude", &folder.0) };
+        let session = agent("claude", FAKES[0].1).start(start).await;
+        let mut talk = Talk::with("claude", session, folder);
+        talk.say("about").await;
+        let lines = told(talk.turn().await);
+        assert_eq!(lines[1].ends_with(" switched"), is, "{resume:?} {switched}: {lines:?}");
+    }
+}
+
+>>>>>>> as-it-was
 /// Its counts go on where they were, and what was used before was told before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_talk_that_goes_on_does_not_count_its_old_turns_again() {

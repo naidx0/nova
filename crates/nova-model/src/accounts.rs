@@ -19,6 +19,13 @@ pub struct Account {
     /// The commands of its own program, typed in a terminal, that sign in to this one and out of it.
     pub sign_in: String,
     pub sign_out: String,
+    /// The one before it that the very same account is signed in to, by what its program says of both. Nothing where that does
+    /// not prove it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same: Option<String>,
+    /// Somebody is signed in, and its program does not say who. It may be the same as another one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsaid: bool,
 }
 
 /// All of them for one agent. An engine that says nothing of it, or an agent that cannot, has none.

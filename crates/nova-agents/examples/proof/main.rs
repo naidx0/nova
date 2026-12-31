@@ -288,6 +288,7 @@ impl Proof {
             folder: self.folder.clone(),
             pick: self.pick(),
             resume,
+            switched: false,
             about: about.into(),
             tools,
             skills: Default::default(),
