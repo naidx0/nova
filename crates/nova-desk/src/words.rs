@@ -239,6 +239,9 @@ pub fn in_project(name: &str) -> String {
     if name == NO_PROJECT { "Without a project".into() } else { format!("In {name}") }
 }
 
+/// Its program answers and names no model.
+pub const NOT_LOADED: &str = "could not load models";
+
 /// In the list of a helper that works where this window does not reach.
 pub const MODELS_ELSEWHERE: &str = "It works on another computer. Its models are chosen there.";
 

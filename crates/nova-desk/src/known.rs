@@ -31,7 +31,7 @@ enum Asks {
 }
 
 /// The first seven are what the first minute asks for, in this order.
-pub const KNOWN: [Known; 7] = [
+pub const KNOWN: [Known; 8] = [
     // https://code.claude.com/docs/en/setup and https://code.claude.com/docs/en/cli-reference.
     Known {
         agent: "claude",
@@ -93,6 +93,16 @@ pub const KNOWN: [Known; 7] = [
         signs_in: "omp login",
         asks: Asks::Nothing,
     },
+    // https://opencode.ai/docs/ and https://opencode.ai/docs/cli/providers. It works before anybody signs in.
+    Known {
+        agent: "opencode",
+        label: "OpenCode",
+        plan: "Free models",
+        windows: "winget install --id Anomaly.OpenCode --exact --source winget",
+        unix: "curl -fsSL https://opencode.ai/v2/install | bash",
+        signs_in: "opencode auth login",
+        asks: Asks::Nothing,
+    },
     // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference.
     Known {
         agent: "copilot",
@@ -107,7 +117,7 @@ pub const KNOWN: [Known; 7] = [
 
 /// The answers to the first question.
 pub fn first_seven() -> impl Iterator<Item = &'static Known> {
-    KNOWN.iter().take(6)
+    KNOWN.iter().take(7)
 }
 
 /// What one pays for, where the name of the agent does not say it already.
@@ -123,8 +133,7 @@ pub fn under(agent: &str) -> &'static str {
 
 /// It has models that cost nothing, and works before anybody signs in.
 pub fn has_free(agent: &str) -> bool {
-    let _ = agent;
-    false
+    agent == "opencode"
 }
 
 /// How much its installer loads, where that is so much that one waits for it.
@@ -241,7 +250,7 @@ pub fn known(agent: &str) -> Option<&'static Known> {
 
 /// As people call it, also while no computer has it.
 pub fn label(agent: &str) -> Option<&'static str> {
-    known(agent).map(|it| it.label).or_else(|| (agent == "opencode").then_some("OpenCode"))
+    known(agent).map(|it| it.label)
 }
 
 /// The command that signs in to it: what its own driver says, else the program itself, which asks for it.
@@ -257,19 +266,11 @@ pub fn signs_out(agent: &AgentInfo) -> Option<String> {
     there.rsplit_once("login").map(|(before, after)| format!("{before}logout{after}"))
 }
 
-/// Where one gets an agent that no installer of its maker brings everywhere: OpenCode has none for Windows.
-pub fn page(agent: &str) -> Option<&'static str> {
-    match agent {
-        "opencode" => Some("https://opencode.ai/docs/"),
-        _ => None,
-    }
-}
-
 /// Its own command to become newer, typed as the sign-in is: with the whole path where a terminal does not know the program.
 pub fn updates(agent: &AgentInfo) -> Option<String> {
     let (program, login) = known(&agent.name)?.signs_in.split_once(' ')?;
     let own = signs_in(agent);
-    let verb = "update";
+    let verb = if agent.name == "opencode" { "upgrade" } else { "update" };
     Some(format!("{}{verb}", own.strip_suffix(login).map_or_else(|| format!("{program} "), Into::into)))
 }
 

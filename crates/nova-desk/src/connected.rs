@@ -871,6 +871,8 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good if let Some(all) = here(d).and_then(|h| d.accounts_in_short(h, &it.name)) => {
             (GOOD, format!("signed in, {all}"), None)
         }
+        // Its free models need nobody. A sign-in brings those of the person's plans.
+        Is::Good if it.works_without_sign_in => (GOOD, "works without a sign-in".into(), signs_in()),
         // Only a talk says it, and nobody asked for one yet. The first message does as well.
         Is::Good if it.signed_in.is_none() && !it.says_who && asked(d, row).is_none() => {
             (IDLE, "not checked yet".into(), Some(("Check", Does::Look)))
@@ -880,15 +882,16 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::SignedOut if known::takes_others(&it.name) => (BAD, "has nothing to use yet".into(), signs_in()),
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
         Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "asking it".into(), None),
+        Is::Wrong if it.catalog_failed => (BAD, crate::words::NOT_LOADED.into(), Some(("Try again", Does::Look))),
         Is::Wrong => (BAD, "does not say if you are signed in".into(), signs_in()),
         Is::Missing => {
             let known = known::known(&it.name);
-            let does = match (known, known::page(&it.name)) {
-                (Some(it), _) => ("Install", Does::Run(it.installs())),
-                (None, Some(page)) => ("Get it", Does::Page(page)),
-                (None, None) => ("Choose the program", Does::Program(at)),
+            let does = match known {
+                Some(it) => ("Install", Does::Run(it.installs())),
+                None => ("Choose the program", Does::Program(at)),
             };
             let with = match known {
+                Some(it) if known::has_free(it.agent) => ", with free models".into(),
                 Some(it) if it.plan.is_empty() => ", takes all your plans".into(),
                 Some(it) => format!(", goes with a {} plan", it.plan),
                 None => String::new(),

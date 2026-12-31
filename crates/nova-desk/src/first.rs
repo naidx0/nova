@@ -25,7 +25,7 @@ pub struct Could {
     pub name: String,
     /// The plan that it needs, where its name does not say it.
     pub plan: &'static str,
-    /// It is on this computer, and nobody is signed in.
+    /// It is on this computer, and nobody is signed in, or its models did not load.
     pub here: bool,
     /// All that it needs is to be asked for its models once more.
     pub retry: bool,
@@ -59,7 +59,20 @@ impl Could {
 }
 
 fn answers(agent: &AgentInfo) -> bool {
-    !matches!(agent.is(), Is::Missing | Is::SignedOut)
+    !agent.catalog_failed && !matches!(agent.is(), Is::Missing | Is::SignedOut)
+}
+
+/// It is here, and cannot answer yet.
+fn lacks(agent: &AgentInfo) -> bool {
+    agent.is() != Is::Missing && !answers(agent)
+}
+
+/// The seven, each with its next step.
+fn ours(all: &[AgentInfo]) -> impl Iterator<Item = Could> {
+    let out = |name: &str| all.iter().find(|it| it.name == name && lacks(it));
+    // An engine without a driver for Devin could bring it and never start it.
+    let ours = first_seven().filter(|it| it.agent != "devin" || all.iter().any(|one| one.name == it.agent));
+    ours.map(move |it| out(it.agent).and_then(could).unwrap_or_else(|| comes(it)))
 }
 
 fn comes(it: &Known) -> Could {
@@ -88,6 +101,18 @@ fn could(it: &AgentInfo) -> Option<Could> {
             talks: signs_in_itself(&it.name),
             uses: None,
             command: signs_in(it),
+        });
+    }
+    if it.catalog_failed {
+        return Some(Could {
+            agent: it.name.clone(),
+            name: it.label.clone(),
+            plan: "Its models did not load",
+            here: true,
+            retry: true,
+            talks: false,
+            uses: None,
+            command: String::new(),
         });
     }
     own.map(comes)
@@ -129,6 +154,7 @@ const SAID: [(Fails, &[&str]); 7] = [
             "enotfound",
             "error sending request",
             "nodename nor servname",
+            "internetopenurl() failed",
         ],
     ),
     (Fails::Down, &["timed out", "empty reply from server", "service unavailable", "bad gateway"]),
@@ -400,10 +426,12 @@ impl Desk {
             (true, true) if takes_others(&agent.name) => "has nothing to use yet".into(),
             (true, true) => "is not signed in".into(),
             (true, false) => format!("is not signed in on {place}"),
+            (false, _) if agent.catalog_failed => "could not load its models".into(),
             (false, _) => format!("is not on {place}"),
         };
         let press = next.as_ref().map_or("Choose another", |it| match it.here {
             true if it.asks_what() => "Choose",
+            true if it.retry => "Try again",
             true => "Sign in",
             false => "Install",
         });
@@ -462,16 +490,10 @@ impl Desk {
     /// Who could answer here, while nobody can. None: they are on another computer, and have to be brought to it there.
     pub fn could(&self, thing: ThingId) -> Option<Vec<Could>> {
         let all = self.agents(thing).filter(|_| self.nobody(thing) && self.at_hand(thing))?;
-        let out = |name: &str| all.iter().find(|it| it.name == name && it.is() == Is::SignedOut);
-        // An engine without a driver for Devin could bring it and never start it.
-        let ours = first_seven().filter(|it| it.agent != "devin" || all.iter().any(|one| one.name == it.agent));
-        let ours = ours.map(|it| out(it.agent).and_then(could).unwrap_or_else(|| comes(it)));
         // The question does not name them, but they are here.
-        let others = all
-            .iter()
-            .filter(|it| first_seven().all(|one| one.agent != it.name) && it.is() == Is::SignedOut)
-            .filter_map(could);
-        Some(ours.chain(others).collect())
+        let others =
+            all.iter().filter(|it| first_seven().all(|one| one.agent != it.name) && lacks(it)).filter_map(could);
+        Some(ours(all).chain(others).collect())
     }
 
     /// Nobody has worked here yet.
