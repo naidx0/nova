@@ -370,6 +370,9 @@ mod tests {
     const HERE: &str = "NOVA_TEST_GOES_ON";
     /// And whom a pretended engine lets pause.
     const WHOM: &str = "NOVA_TEST_PAUSES";
+    /// And where a pretended engine with commands of its own says that one of them pauses.
+    #[cfg(windows)]
+    const COMMANDS: &str = "NOVA_TEST_COMMANDS";
     /// And what a pretended cargo starts, with its words.
     const STARTS: &str = "NOVA_TEST_STARTS";
     const STEP: Ms = 3_000;
@@ -736,7 +739,59 @@ mod tests {
         sleep(Duration::from_secs(60));
     }
 
-    /// On Windows what agents run ends with the engine.
+    /// No test by itself: an engine with two commands of an agent, one of which pauses.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_pretended_engine_with_commands() {
+        let Some(said) = std::env::var_os(COMMANDS).map(PathBuf::from) else { return };
+        let folder = said.parent().unwrap();
+        let session = Uuid::now_v7().to_string();
+        let line = "rustc.exe --exact pauses::tests::a_pretended_program";
+        let starts = |n: usize| {
+            let on = folder.join(format!("rustc-{n}")).display().to_string();
+            runs::pretends(line, folder, &[(runs::SESSION.into(), session.clone()), (HERE.into(), on)]).unwrap()
+        };
+        let _commands = [starts(0), starts(1)];
+        let mut pauses = Pauses::default();
+        loop {
+            let look = Look::now();
+            let all = runs::all_in(&look);
+            if super::builds(&all.iter().collect::<Vec<_>>(), runs::file).len() == 2 {
+                assert_eq!(pauses.look(true, &look, &all.iter().collect::<Vec<_>>(), 1, 0, |_| None), 1);
+                fs::write(&said, "paused").unwrap();
+                sleep(Duration::from_secs(60));
+            }
+            sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// There what agents run ends with the engine, and what pauses too: else it would keep its memory for ever.
+    #[cfg(windows)]
+    #[test]
+    fn a_killed_engine_takes_a_compiler_that_waits_along() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("rustc.exe");
+        fs::copy(std::env::current_exe().unwrap(), &file).unwrap();
+        let said = folder.path().join("said");
+        let mut engine = this();
+        engine.args(["--exact", "pauses::tests::a_pretended_engine_with_commands"]).env(COMMANDS, &said);
+        let mut engine = engine.spawn().unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !said.exists() {
+            assert!(Instant::now() < until, "it never began");
+            sleep(Duration::from_millis(10));
+        }
+        assert!(fs::remove_file(&file).is_err(), "it runs, and Windows holds the file of what runs");
+        engine.kill().unwrap();
+        engine.wait().unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while fs::remove_file(&file).is_err() {
+            assert!(Instant::now() < until, "it is still there");
+            sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// On Windows it takes them along.
     #[cfg(unix)]
     #[test]
     fn a_killed_engine_leaves_no_compiler_that_waits_for_ever() {
