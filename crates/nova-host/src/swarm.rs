@@ -3,7 +3,7 @@
 
 use crate::{Host, accounts, load, load::Room, loops, tools, turn::Order, words};
 use nova_model::{
-    AtLimit, Body, Gone, Item, ItemId, Ms, NoCode, Pick, Row, Sent, Thing, ThingId, afar::HasRoom, health::Used,
+    AtLimit, Body, Gone, Item, ItemId, Lacks, Ms, NoCode, Pick, Row, Sent, Thing, ThingId, afar::HasRoom, health::Used,
     of_account,
 };
 use nova_store::{Keep, Result, Write, now};
@@ -40,6 +40,8 @@ struct All {
     room: Room,
     /// It takes another look to know how much room there is.
     unknown: bool,
+    /// How many agents at rest are to go, so that one that waits gets their memory, and how many rested then.
+    asks: (usize, usize),
     /// Plans that a turn ended at, by agent and model, and until when.
     full: HashMap<(String, Option<String>), Ms>,
 }
@@ -67,6 +69,15 @@ impl All {
         let before = self.line.len();
         self.line.retain(|_, it| it.0 != thing);
         self.line.len() < before
+    }
+
+    /// So many wait for memory, and so many agents rest: as many of these are to go. When none could since the last look, for
+    /// what they left running, those after them are to go as well.
+    fn asks_for(&mut self, waits: usize, rests: usize) {
+        let (asked, rested) = self.asks;
+        let asks = if waits > 0 && rests >= rested { asked + waits } else { waits };
+        self.asks = (asks, rests);
+        self.unknown |= (1..=rests).contains(&asks);
     }
 
     /// Until when the plan of this one is used up.
@@ -148,6 +159,12 @@ impl Swarm {
             }
         }
         Ok(())
+    }
+
+    /// How many of the agents at rest that nobody looks at are to go now.
+    pub fn goes_first(&self) -> usize {
+        let all = self.all();
+        if all.line.is_empty() { 0 } else { all.asks.0 }
     }
 
     /// It works whether or not there is room.
@@ -290,9 +307,16 @@ impl Host {
                 all.line.entry(item).and_modify(|it| it.1 = pick);
             }
             all.gives(&plans, self.limits.helpers, &mut told.1);
-            let waits = all.line.iter().map(|(item, (thing, pick))| (*item, *thing, all.full(pick, &plans))).collect();
-            (waits, all.room.lacks(all.works.len()))
+            let waits: Vec<_> =
+                all.line.iter().map(|(item, (thing, pick))| (*item, *thing, all.full(pick, &plans))).collect();
+            let lacks = all.room.lacks(all.works.len());
+            let many = waits.iter().filter(|it| it.2.is_none() && lacks == Lacks::Memory).count();
+            all.asks_for(many, self.ready.borrow().len());
+            (waits, lacks)
         };
+        if self.swarm.goes_first() > 0 {
+            self.ready.send_modify(|_| {});
+        }
         let given: Vec<_> = told.1.iter().map(|it| it.1).collect();
         if !given.is_empty() {
             loops::point(self, "helpers");

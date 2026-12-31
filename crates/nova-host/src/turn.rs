@@ -1542,9 +1542,11 @@ impl Worker {
         let mut wakes = Instant::now() + host.limits.wakes;
         // Nobody knows whether something that ran behind its turn has ended just now.
         let (mut looks, mut ran) = (Instant::now(), true);
-        let enough = |all: &Vec<ThingId>| {
+        let enough = |all: &[ThingId]| {
             let most = if host.is_short() { READY_WHERE_SHORT } else { READY };
+            let goes = host.swarm.goes_first();
             all.iter().rev().skip(most).any(|it| *it == thing)
+                || goes > 0 && all.iter().filter(|it| !host.shows(**it)).take(goes).any(|it| *it == thing)
         };
         // Somebody may still write to one that was started early.
         let mut tight =
@@ -1742,10 +1744,13 @@ impl Worker {
                 () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if idle => {
                     looks = self.goes_if_free(&mut ran).await;
                 }
-                // Enough others came to rest after it, or it rested long enough where memory is short, and nobody looks at it.
+                // Nobody looks at it, and enough others came to rest after it, one that waits needs its memory, or it rested
+                // long enough where memory is short.
                 () = async {
                     loop {
-                        let (all, over) = (enough(&ready.borrow_and_update()), tight <= Instant::now());
+                        // Whoever holds the engine tells of a rest, so nothing of it is asked while this is borrowed.
+                        let rests = ready.borrow_and_update().clone();
+                        let (all, over) = (enough(&rests), tight <= Instant::now());
                         let short = host.is_short();
                         if (all || short && over) && !host.shows(thing) {
                             break;

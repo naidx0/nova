@@ -394,7 +394,7 @@ async fn whoever_rests_goes_before_one_that_waits_for_memory() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
     let fits =
-        |room: &mut Room, at: usize| Some(room.fits_in(full(if FREE.load(SeqCst) { 14.4 } else { 14.8 }, 0.2), at));
+        |room: &mut Room, at: usize| Some(room.fits_in(full(if FREE.load(SeqCst) { 12.0 } else { 14.8 }, 0.2), at));
     let _host = here(folder.path(), &[&a], fits);
     let mut w = Window::open(folder.path());
     let mut rest = vec![];
