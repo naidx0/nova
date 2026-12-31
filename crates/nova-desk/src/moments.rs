@@ -91,6 +91,11 @@ impl Desk {
         (heard.of, heard.more) = (of, more);
     }
 
+    /// Every computer that is here has said what it knows of these.
+    pub fn moments_heard(&self, folders: &[Folder]) -> bool {
+        self.own_here().into_iter().all(|h| folders.iter().all(|it| self.moments.contains_key(&(h, it.clone()))))
+    }
+
     /// Of all computers of the person, each with which one it is of.
     pub fn moments(&self, folders: &[Folder]) -> Vec<(usize, &Moment)> {
         let heard = self.moments.iter().filter(|((h, folder), _)| self.counts(*h) && folders.contains(folder));

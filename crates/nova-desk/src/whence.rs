@@ -121,7 +121,12 @@ impl Desk {
 
     /// It came in these seven days, of which today is the last.
     pub fn came_lately(&self, it: &Sentence) -> bool {
-        day_of(self.now, self.ahead) - day_of(it.made, self.ahead) < 7
+        self.lately(it.made)
+    }
+
+    /// Within these seven days.
+    pub fn lately(&self, at: Ms) -> bool {
+        day_of(self.now, self.ahead) - day_of(at, self.ahead) < 7
     }
 
     /// The page of the memory from top to bottom, as far as every typed word is in a sentence: what waits for the person's

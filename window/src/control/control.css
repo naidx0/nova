@@ -529,8 +529,32 @@
 /* One of them over the page. */
 .panel-open { margin: 14px -12px 0; padding: 16px 0 28px; border-radius: var(--r-pane); background: color-mix(in srgb, var(--of) 9%, var(--page)); }
 .panel-open { display: flex; flex-direction: column; }
-#panel-back { align-self: flex-start; margin-left: 6px; }
-.panel-open > .knows-page { width: 100%; }
+#panel-back { margin-left: 6px; }
+.panel-bar { display: flex; align-items: center; justify-content: space-between; }
+/* Beside the sentences the cards stay in sight, however many of these there are. */
+.panel-in.with-moments { display: grid; grid-template-columns: minmax(0, 612px) minmax(244px, 1fr); align-items: start; gap: 26px; padding: 0 24px 0 36px; }
+.with-moments > .knows-page { grid-row: 1; grid-column: 1; width: 100%; }
+.moments-room.rolls { grid-row: 1; grid-column: 2; position: sticky; top: 18px; margin: 18px 0 0; padding: 0; overflow: visible; grid-template-rows: 1fr; }
+#panel-when { display: none; }
+.moments { display: grid; align-items: start; animation: appears var(--comes) var(--lands); }
+.moment { grid-row: 1; grid-column: 1; min-width: 0; min-height: 56px; border-radius: var(--r-pane); transform-origin: 50% 0; transition: transform var(--row) var(--lands), opacity var(--goes) var(--lands); }
+.moment.bye { opacity: 0; pointer-events: none; }
+.moment-head { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 8px 0 14px; text-align: left; }
+.moment:not(.first) > .moment-head:hover b { color: var(--of); }
+.moment-from { flex: 0 1 auto; min-width: 0; margin-left: -10px; padding: 0 10px; }
+.moment-says { display: flex; align-items: baseline; gap: 8px; min-width: 0; font: var(--interface); color: var(--words3); }
+.moment-says b { flex: none; font: var(--name); color: var(--words); }
+#moment-newer { margin-left: auto; }
+.moment-did { display: flex; flex-direction: column; max-height: 340px; padding: 0 8px 0 14px; }
+.moment-did li { display: flex; align-items: flex-start; gap: 6px; padding: 6px 0; font: var(--interface); color: var(--words); }
+.moment-did li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.moment-did em { display: block; font: var(--second); font-style: normal; color: var(--words3); }
+.moment-was { display: block; color: var(--words3); text-decoration: line-through; }
+.moment-gone .moment-words { color: var(--words3); text-decoration: line-through; }
+.moment-goes, .moment-again { flex: none; margin: -4px 0; }
+.moment-goes { opacity: 0; }
+.moment-did li:hover .moment-goes, .moment-goes:focus-visible { opacity: 1; }
+#moment-all { width: max-content; margin: 2px 0 8px 4px; }
 .knows-page > .panel-top { gap: 12px; padding: 18px 0 8px; }
 .knows-page > .panel-top .panel-sign { width: 32px; height: 32px; border-radius: var(--r-row); }
 .knows-page > .panel-top .panel-sign.cell .ico { left: -2px; top: -2px; width: 36px; height: 36px; }
@@ -538,6 +562,14 @@
 .panel-open .knows-lead { color: color-mix(in srgb, var(--of) 60%, var(--words)); }
 .panel-open .knows.here { background: color-mix(in srgb, var(--of) 14%, var(--page)); }
 .knows-page { max-width: 612px; margin: 0 auto; }
+@container pane (max-width: 1080px) {
+  .panel-in.with-moments { display: block; padding: 0; }
+  #panel-when { display: flex; margin-right: 6px; }
+  .moments-room.rolls { position: static; max-width: 612px; margin: 0 auto; overflow: hidden; grid-template-rows: 0fr; }
+  .moments-room.rolls.opens { grid-template-rows: 1fr; }
+  .moments-room:not(.opens) > .rolled { visibility: hidden; }
+  .moments { padding-top: 12px; }
+}
 @container pane (max-width: 860px) {
   .knows-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -549,6 +581,7 @@
   .panel-decides { height: auto; min-height: 0; }
   .panel-open { padding-left: 14px; padding-right: 14px; }
   #panel-back { margin-left: -10px; }
+  #panel-when { margin-right: -10px; }
 }
 /* What is remembered, in the Inbox: a page to read. One measure, room does the grouping, and nothing stands between. Under
    it stand what Nova decides and may, at the same edge. */

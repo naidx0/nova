@@ -24,6 +24,7 @@ pub mod may_one;
 #[cfg(test)]
 mod may_tests;
 mod memory;
+mod moments;
 pub mod now;
 #[cfg(test)]
 pub mod orchard;
@@ -230,6 +231,7 @@ pub struct Page {
     still: itself::Still,
     /// Of what Nova knows this has the page.
     panel: Option<Known>,
+    moments: moments::Moments,
     /// So far down one was among all of them when that one opened.
     stood: f32,
     /// Agents that something is done with together.
@@ -913,6 +915,8 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
         (page.list, page.asks_here() && !below)
     };
     match key {
+        // The older moments lie to the right.
+        Key::Left | Key::Right if on_panel(nova) => return moments::goes(nova, if key == Key::Left { -1 } else { 1 }),
         Key::Left | Key::Right => {
             let Some(at) = SETTINGS.iter().position(|it| it.0 == list) else { return };
             let to = at.saturating_add_signed(if key == Key::Left { -1 } else { 1 }).min(SETTINGS.len() - 1);
@@ -1264,6 +1268,9 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     }
     if only == Some(Only::Memory) && nova.desk.front() == View::Control && nova.desk.given_due() {
         nova.act(Desk::ask_given);
+    }
+    if on_panel(nova) && nova.desk.front() == View::Control {
+        moments::asks(nova);
     }
     if only != Some(Only::Library) || nova.desk.front() != View::Control {
         library::closes(nova);

@@ -10,6 +10,7 @@ use nova_model::{MemoryId, SortedBy};
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBehavior, ui};
 
 use super::bar::drop_down;
+use super::moments::{self, Moments};
 use super::{At, Gone, Mine, Page, change, memory};
 use crate::float::Under;
 use crate::moving;
@@ -235,8 +236,9 @@ pub fn opens(nova: &mut Nova, of: Known) {
     nova.later(move |doc, _| {
         let was = stands(doc);
         crate::press::hand(doc, move |n| {
-            change(n, |page, _| {
+            change(n, |page, d| {
                 page.shuts();
+                page.moments = Moments::begins(d, &of);
                 (page.panel, page.stood) = (Some(of), was.map_or(0.0, |it| it.1));
             });
             goes_to(n, 0.0);
@@ -262,6 +264,7 @@ fn goes_to(nova: &mut Nova, down: f32) {
 pub fn closes(nova: &mut Nova, keys: bool) {
     let stood = change(nova, |page, _| {
         page.shuts();
+        page.moments = Moments::default();
         let was = page.panel.take();
         page.at = was.filter(|_| keys).map(|it| At::Panel(key(&it)));
         std::mem::take(&mut page.stood)
@@ -281,12 +284,17 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: &Kno
     let all = nova.desk.panels();
     let nth = all.iter().find(|it| it.of == *of).map_or(0, |it| it.nth);
     let rows = all.iter().find(|it| it.of == *of).map_or(0, |it| it.rows.len());
+    let when = page.moments.stand(&nova.desk);
     ui!(retain doc, at =>
         <section class={format!("panel-open {}", kind(of, nth))} aria-label={of.name().to_owned()}>
-            <button id="panel-back" class="act bare" aria-label={format!("Back from {}", of.name())} on:click={press(|n| closes(n, false))}><i:arrow-left/>"All"</button>
-            <div class="knows-page"><div class="panel-top">{|doc: &mut Document, at| sign(doc, at, of)}<h3 class="knows-head fades">{of.name()}</h3><span class="panel-many digits">{rows.to_string()}</span></div>
-                if *of == Known::Waits { <p class="knows-why">{WAITS_WHY}</p> }
-                {|doc: &mut Document, at| memory::rows(doc, at, nova, page)}</div>
+            <div class="panel-bar"><button id="panel-back" class="act bare" aria-label={format!("Back from {}", of.name())} on:click={press(|n| closes(n, false))}><i:arrow-left/>"All"</button>
+                if when { {|doc: &mut Document, at| moments::opens(doc, at, page)} }</div>
+            <div class="panel-in" class:with-moments={when}>
+                if when { {|doc: &mut Document, at| moments::draw(doc, at, &nova.desk, page)} }
+                <div class="knows-page"><div class="panel-top">{|doc: &mut Document, at| sign(doc, at, of)}<h3 class="knows-head fades">{of.name()}</h3><span class="panel-many digits">{rows.to_string()}</span></div>
+                    if *of == Known::Waits { <p class="knows-why">{WAITS_WHY}</p> }
+                    {|doc: &mut Document, at| memory::rows(doc, at, nova, page)}</div>
+            </div>
         </section>
     )
 }
