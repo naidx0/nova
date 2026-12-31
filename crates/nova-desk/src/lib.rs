@@ -61,6 +61,7 @@ mod numbered;
 mod own;
 mod places;
 mod plans;
+mod proof;
 pub mod relay;
 mod roads;
 mod rooms;
@@ -128,6 +129,7 @@ pub use notice::Notice;
 pub use numbered::{Common, Order, RowNumber, RowStands};
 pub use places::{Area, Divider, Fact, Held as Hold, Onto, Pane, PaneId, Side, Stood, Strip, Tab, TabId, View};
 pub use plans::{Doing, Far, Under, far, goes, plan_says};
+pub use proof::{Changed, Proof, Ran as TestRun, Shows as Proves, Stand, Tests};
 pub use row::{Close, End, Is, Line, Message, Question, Reads, Row, Shot, Told};
 pub use servers::Added;
 pub use short::{command as command_name, name as short_name, one as one_word};
@@ -3673,7 +3675,9 @@ impl Desk {
         let read = spent.input.zip(spent.cached).map(|(all, cached)| all.saturating_sub(cached));
         let model = it.model.as_ref().map(|model| self.model_called(thing, model));
         let done = it.why == nova_model::Why::Done;
-        let ended = Some(end).filter(|end| done && chat.worked(end)).and_then(|end| chat.outcome(end));
+        // What proves its work stands in that line instead.
+        let plain = done && self.proof(thing, row).is_none();
+        let ended = Some(end).filter(|end| plain && chat.worked(end)).and_then(|end| chat.outcome(end));
         Some(Told {
             at: end.at,
             took: chat.took(end),
@@ -3693,6 +3697,18 @@ impl Desk {
         let (end, it) = chat.ended_with(row)?;
         let id = RowId { item: end.id, part: Part::Read };
         Some((chat::read_for(it)?, id, chat.is_open(id)))
+    }
+
+    /// What proves the work on code that ends with this row.
+    pub fn proof(&self, thing: ThingId, row: usize) -> Option<&Proof> {
+        self.proof_at(thing, self.chat(thing)?.rows().get(row)?.id)
+    }
+
+    pub fn proof_at(&self, thing: ThingId, row: RowId) -> Option<&Proof> {
+        match self.chat(thing)?.made(row)? {
+            chat::Made::Files(_, proof) => proof.as_deref(),
+            _ => None,
+        }
     }
 
     /// The files that stand as made under the turn that ends here.

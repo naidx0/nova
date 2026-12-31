@@ -1784,6 +1784,8 @@ impl Host {
                 let got = items.map(|mut items| {
                     // A guest gets nothing of that at all.
                     if light && guest.is_none() {
+                        // Of these only the last line stays, and a number can stand in any.
+                        nova_model::proof::fill(&mut items);
                         items.iter_mut().for_each(Item::cut);
                     }
                     // The window asks on from the last one it gets.

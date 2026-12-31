@@ -151,3 +151,13 @@ Sent, the open question closes into its line. The lines under it, the edge of th
 What is sent are words that an agent reads as facts, and every window reads from the same words what was answered (`nova_model::parts::Back`). A yes that gives a right and a purchase are never asked for in it, and there is no field for a password, a card or a key.
 
 Look at a change with `pictures_of_the_card`, `pictures_of_a_card_that_is_long` and `film_of_the_card` in [card_tests.rs](window/src/shown/card_tests.rs).
+
+## What proves work on code
+
+**One line at the end of a turn that changed code, with what really ran.** At most three things stand in it, from the left edge of the answer: the tests, the numbers before and after, the lines. Each opens in place with one press or key, one at a time. No word of an agent is read for it, and no agent is asked for anything. Whether a turn is work on code is decided in one place, `Chat::proof` in [proof.rs](crates/nova-desk/src/proof.rs): it changed a file of code, or it changed any file and ran tests or measured something twice. All others keep "Done in 27 s".
+
+**Tests count when nothing changed after them.** What failed and was not put right stands first and is red. "Changed after the tests", "No tests ran", "The tests did not end" and "The tests ran" are grey, and where nobody can know, nothing stands there. Opened: the command, how long it took, by name what failed before and passes now, and how many more.
+
+**A number stands there when one command printed it before the first change and after the last one**, in lines that are otherwise the same. Four at most, the largest change first, as bars that begin at zero. "Before" is grey and "After" blue, without praise: no green, no red, no "faster". The engine writes them down once, with the end of the turn ([proof.rs](crates/nova-model/src/proof.rs)), and guests do not get them.
+
+**The lines** show each file with its first change, and the name of a file leads to the page of changes. In a narrow window the line breaks between two things. How long the turn took, its tokens and its model come with the pointer. The pictures: `what_proves_work_on_code` in `window/src/look_tests.rs`.

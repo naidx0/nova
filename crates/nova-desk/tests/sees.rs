@@ -4122,7 +4122,7 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
     };
     assert_eq!([0, 1].map(|at| w.app.desk.told(t, at)), [None, Some(told)]);
     // What it changed stands right under its words, and this under that.
-    put(&mut w, call(Tool::Write, "send.ts", Some(Changes { files: 1, added: 1, removed: 0 })));
+    put(&mut w, call(Tool::Write, "send.md", Some(Changes { files: 1, added: 1, removed: 0 })));
     put(&mut w, words("Mended."));
     put(&mut w, Body::Ended(Ended { why: Why::Done, took: 7_000, ..Ended::default() }));
     let last = w.rows(t).len() - 1;
