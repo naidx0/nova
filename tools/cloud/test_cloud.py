@@ -3,7 +3,7 @@ import concurrent.futures, json, os, pathlib, re, shutil, stat, subprocess, sys,
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import asks
+import asks, tells
 
 WHOLE = ["linux:engine", "linux:window", "windows:engine", "windows:window"]
 CLOUD = (HERE.parents[1] / ".github/workflows/cloud.yml").read_text()
@@ -101,7 +101,7 @@ class Packages(unittest.TestCase):
     def installs(self, *tries):
         """How it ends when apt-get does this at its first, second and third try, and how often it was asked."""
         step = re.search(r"- name: packages\n.*?run: \|\n(.*?)\n      - ", CLOUD, re.S)[1]
-        self.assertRegex(step, r"timeout -s KILL 300 "); step = step.replace("KILL 300", "KILL 1").replace("sleep $((n * 10))", "sleep 0")
+        self.assertRegex(step, r"timeout -s KILL 300 "); step = step.replace("KILL 300", "KILL 3").replace("sleep $((n * 10))", "sleep 0")
         with tempfile.TemporaryDirectory() as at:
             at = pathlib.Path(at); count = at / "count"; count.write_text("")
             does = "\n".join(f"  {n}) {it} ;;" for n, it in enumerate(tries, 1))
@@ -109,6 +109,22 @@ class Packages(unittest.TestCase):
                 (at / name).write_text(f"#!/bin/bash\n{words}\n" if not words.startswith("#!") else words); (at / name).chmod(0o755)
             done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step], env={**os.environ, "PATH": f"{at}{os.pathsep}{os.environ['PATH']}"}, capture_output=True, text=True, timeout=30)
             return done.returncode, len(count.read_text())
+
+    def step(self, name, **programs):
+        """What the log says after this step, with these programs pretended."""
+        words = re.search(rf"- name: {name}\n.*?run: \|\n(.*?)\n      - ", CLOUD, re.S)[1].replace("${{ matrix.at }}", ".").replace("sleep $((n * 10))", "sleep 0")
+        with tempfile.TemporaryDirectory() as at:
+            at = pathlib.Path(at); (at / "bin").mkdir(); (at / "log.txt").write_text(tells.MACHINE + "\n"); (at / "Cargo.lock").write_text("")
+            for it, does in {"curl": "exit 0", "tar": "exit 0", "rustc": "exit 0", "cargo": "exit 0", **programs}.items(): (at / "bin" / it).write_text(f"#!/bin/bash\n{does}\n"); (at / "bin" / it).chmod(0o755)
+            done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", words], cwd=at, env={**os.environ, "HOME": str(at), "RUNNER_TEMP": str(at), "RUNNER_OS": "Linux", "PATH": f"{at}/bin{os.pathsep}{os.environ['PATH']}"}, capture_output=True, text=True, timeout=30)
+            return done.returncode, (at / "log.txt").read_text()
+
+    def test_a_lock_file_or_a_toolchain_that_does_not_fit_is_not_laid_on_the_machine(self):
+        for name, programs in (("fetch", {"cargo": "echo 'error: the lock file needs to be updated' >&2; exit 101"}), ("tools", {"rustc": "echo 'error: the lock file needs to be updated' >&2; exit 1"})):
+            code, log = self.step(name, **programs); self.assertNotEqual(code, 0); self.assertIn("error: the lock file needs to be updated", log); self.assertNotIn(tells.MACHINE, log)
+            said = Tells().says(log); self.assertIn("error: the lock file needs to be updated", said); self.assertNotIn("the machine", said)
+        self.assertEqual(self.step("tools", curl="exit 6"), (6, tells.MACHINE + "\n"))
+        for name in ("fetch", "tools"): self.assertEqual(self.step(name), (0, tells.MACHINE + "\n"))
 
     def test_a_mirror_that_stands_still_is_given_up_and_asked_again(self): self.assertEqual(self.installs("sleep 60", "exit 0"), (0, 2))
     def test_one_that_goes_well_is_asked_once(self): self.assertEqual(self.installs("exit 0"), (0, 1))
@@ -277,10 +293,15 @@ class Land(unittest.TestCase):
 
     BROKE = "no net\n"
     NONE = "    Starting 0 tests across 107 binaries (3998 tests skipped)\n     Summary [   0.008s] 0 tests run: 0 passed, 3998 skipped\nerror: no tests to run\n"
-    def test_it_says_the_machine_where_the_tests_never_began(self):
-        self.up(("a", {"a.txt": "x\n"})); whole = self.ran("naid/land-1", "failure", {"linux window 3": "failure", "linux engine 1": "failure"}, {"linux window 3": self.BROKE, "linux engine 1": self.BROKE}); jobs = whole[next(k for k in whole if k.endswith("/jobs"))]["jobs"]
-        for j in jobs: j["steps"] = [{"name": "packages", "conclusion": "failure"}, {"name": "build and test", "conclusion": "skipped" if j["name"] == "linux window 3" else "failure"}]
-        self.pretend(whole); said = self.land("look", "1")[1]; self.assertRegex(said, "linux window 3 broke off: the machine, not the piece"); self.assertNotRegex(said, "linux engine 1 broke off: the machine"); self.assertRegex(said, "linux engine 1 broke off"); self.assertRegex(said.splitlines()[-1], "^NEXT: gh run rerun .* --failed")
+    def test_it_says_the_machine_only_where_the_piece_cannot_be_at_fault(self):
+        """The lock file and the toolchain are the piece's own, and so is a start that got slower."""
+        self.up(("a", {"a.txt": "x\n"})); whole = self.ran("naid/land-1", "failure", {"linux window 3": "failure"}, {"linux window 3": self.BROKE}); job = next(j for j in whole[next(k for k in whole if k.endswith("/jobs"))]["jobs"] if j["name"] == "linux window 3")
+        def says(*steps): job["steps"] = [{"name": n, "conclusion": c} for n, c in steps]; self.pretend(whole); return self.land("look", "1")[1]
+        for name in ("Set up job", "Run actions/checkout@v5", "packages"):
+            said = says((name, "failure"), ("build and test", "skipped")); self.assertIn("linux window 3 broke off: the machine, not the piece", said); self.assertRegex(said.splitlines()[-1], "^NEXT: gh run rerun .* --failed")
+        for name, how in (("tools", "failure"), ("fetch", "failure"), ("build and test", "cancelled"), ("build both and measure their starts", "failure")):
+            self.assertIn(f"- name: {name}\n", CLOUD.replace("        name:", "      - name:")); said = says(("Set up job", "success"), (name, how), ("later", "skipped")); self.assertNotIn("the machine", said); self.assertIn(f"linux window 3 broke off in `{name}`", said)
+        for steps in ((), (("Set up job", "success"),)): said = says(*steps); self.assertNotIn("the machine", said); self.assertIn("linux window 3 broke off, and nobody knows where", said)
 
     BUILD = "error[E0425]: cannot find\nerror: could not compile `nova-a` (lib) due to 1 previous error\n"
     def test_a_job_that_broke_off_is_run_again_before_anybody_is_asked(self):
