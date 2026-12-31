@@ -6,7 +6,7 @@
 use crate::{Desk, Sentence, Show, card::says_chosen, list::Need, usage, words};
 use nova_model::{
     Act, AskId, Decided, Decision, DecisionId, DoControl, Does, Mark, Ms, Row, Rule, RuleId, Thing, ThingId, Way,
-    routines::Came, times::HOUR,
+    brain::DoTalk, routines::Came, times::HOUR,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -284,6 +284,11 @@ impl Desk {
             ..0 => format!("{}, {time}", usage::date(day)),
             days => format!("{days} days ago, {time}"),
         }
+    }
+
+    /// What it says when that was done with something: of what was put off until when, "Until tomorrow, 9:00".
+    pub fn says_done_with(&self, does: &DoTalk, says: &str) -> String {
+        if let DoTalk::Later(until) = does { format!("Until {}", self.at_the_wall(*until)) } else { says.into() }
     }
 
     pub fn later_until(&self, until: Ms) -> String {

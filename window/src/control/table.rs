@@ -227,7 +227,7 @@ fn of_away<T>(d: &Desk, is: T, need: Need) -> Option<Line<'static, T>> {
         about: it.reason.into(),
         source: it.place.into(),
         state: State::Later,
-        at: it.made.unwrap_or_else(|| d.now()),
+        at: d.put_away().iter().find(|it| it.1 == need).map_or_else(|| d.now(), |it| it.0),
         needs: false,
         unseen: false,
     })
@@ -824,9 +824,10 @@ pub fn reads(page: &mut Page, d: &Desk, id: Id) {
 /// What is done with one goes, and the next line comes to its place.
 pub fn does(nova: &mut Nova, is: Is, does: DoTalk, says: &str) {
     let clock = nova.clock;
+    let says = nova.desk.says_done_with(&does, says);
     change(nova, |page, d| {
         let (ids, says) = match is {
-            Is::Talk(id) => (vec![id], says.to_owned()),
+            Is::Talk(id) => (vec![id], says),
             Is::Same(key) => {
                 let mut all = lines(d, page).letters(d, key);
                 let every = all.clone();
@@ -836,7 +837,10 @@ pub fn does(nova: &mut Nova, is: Is, does: DoTalk, says: &str) {
                 if all.is_empty() {
                     all = every;
                 }
-                let says = format!("{} {}", words::many(all.len(), "letter", "letters"), says.to_lowercase());
+                let mut says = says.chars();
+                let first = says.next().into_iter().flat_map(char::to_lowercase).collect::<String>();
+                let many = words::many(all.len(), "letter", "letters");
+                let says = format!("{many} {first}{}", says.as_str());
                 (all, says)
             }
             Is::Asks(_) => return,
@@ -885,12 +889,16 @@ pub fn does_all(nova: &mut Nova, what: All) {
                 let asks: Vec<_> = page.through.each(d).into_iter().filter(|at| page.through.is_marked(*at)).collect();
                 page.through.clear_these(d, &asks);
                 if !ids.is_empty() {
+                    let says = words::many(ids.len() + asks.len(), "thing", "things");
                     d.do_talks(ids, DoTalk::Done, &format!("{says} cleared"));
                 }
             }
             _ if ids.is_empty() => {}
-                    let says = words::many(ids.len() + asks.len(), "thing", "things");
-            All::Later => d.do_talks(ids, DoTalk::Later(d.later().0), &format!("{says} put to later")),
+            All::Later => {
+                let until = d.later().0;
+                let says = format!("{says} put off until {}", d.at_the_wall(until));
+                d.do_talks(ids, DoTalk::Later(until), &says);
+            }
             All::Not => d.not_worth(&ids, &format!("{says} not important")),
         }
         page.at = None;

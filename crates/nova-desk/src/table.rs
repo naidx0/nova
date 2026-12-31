@@ -4,7 +4,7 @@
 use crate::{
     Desk, Need, Sign,
     notice::{About, Notice, Tells},
-    words,
+    usage, words,
 };
 use nova_model::{
     ASKS_REVIEW, HostId, Ms,
@@ -205,6 +205,7 @@ pub struct Line<'a, T> {
     pub about: Cow<'a, str>,
     pub source: Cow<'a, str>,
     pub state: State,
+    /// When it came, and in Later when it comes back.
     pub at: Ms,
     /// It stands over all others.
     pub needs: bool,
@@ -249,6 +250,17 @@ pub fn day(at: Ms, now: Ms, ahead: Ms) -> &'static str {
     }
 }
 
+/// On which day it comes back.
+fn day_of_return(at: Ms, now: Ms, ahead: Ms) -> Cow<'static, str> {
+    let day = day_of(at, ahead);
+    match day - day_of(now, ahead) {
+        ..=0 => "Today".into(),
+        1 => "Tomorrow".into(),
+        2..=6 => usage::weekday(day).into(),
+        _ => usage::dated(day, day_of(now, ahead)).into(),
+    }
+}
+
 /// Sorted, and in its parts. What needs the person is always the first. `ahead`: how far the clock at the wall is.
 pub fn parts<'a, T>(mut all: Vec<Line<'a, T>>, sorts: Sorts, by: Together, now: Ms, ahead: Ms) -> Vec<Part<'a, T>> {
     let order = |a: &Line<T>, b: &Line<T>| {
@@ -257,6 +269,8 @@ pub fn parts<'a, T>(mut all: Vec<Line<'a, T>>, sorts: Sorts, by: Together, now: 
             Column::About => reads(&a.title, &b.title),
             Column::Source => reads(&a.source, &b.source),
             Column::State => a.state.cmp(&b.state),
+            // What comes back first is first.
+            Column::When if a.state == State::Later && b.state == State::Later => a.at.cmp(&b.at),
             Column::When => b.at.cmp(&a.at),
         };
         let is = if sorts.turned { is.reverse() } else { is };
@@ -269,6 +283,7 @@ pub fn parts<'a, T>(mut all: Vec<Line<'a, T>>, sorts: Sorts, by: Together, now: 
     for line in all {
         let name: Cow<str> = match by {
             _ if line.needs => NEEDS.into(),
+            Together::Day if line.state == State::Later => day_of_return(line.at, now, ahead),
             Together::Day => day(line.at, now, ahead).into(),
             Together::Source => line.source.clone(),
             Together::Person => line.who.clone(),
@@ -354,7 +369,7 @@ impl Desk {
                 Stand::New => State::New,
                 Stand::Seen => State::Read,
             },
-            at: it.at,
+            at: it.until.filter(|_| it.stand == Stand::Later).unwrap_or(it.at),
             needs: false,
             unseen: it.stand == Stand::New,
         }
