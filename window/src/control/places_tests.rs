@@ -160,3 +160,61 @@ fn pictures_of_what_works_where() {
         c.shots(&format!("works-link-{look}"), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
     }
 }
+
+/// What "Sign in to all" and its card on the first page are laid beside: the same agents on the same two computers.
+fn before_one_press(look: &str) {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let book = MemoryLookup::new();
+    let desk = [("codex", "Codex", Some(true)), ("claude", "Claude Code", Some(true))];
+    let mut a = screen_with("Desk", &book, |data| agents(data, &desk));
+    let mut b = screen_with("Laptop", &book, |data| {
+        let one = |(name, label, here): (&str, &str, bool)| {
+            json!({"name": name, "label": label, "version": here.then_some("1"), "signed_in": here.then_some(false),
+                "says_who": true, "sign_in": "echo Opening your browser; sleep 60"})
+        };
+        let all = [
+            ("codex", "Codex", false),
+            ("claude", "Claude Code", true),
+            ("grok", "Grok Build", true),
+            ("devin", "Devin", true),
+        ];
+        std::fs::write(data.join("agents.json"), json!(all.map(one)).to_string()).unwrap();
+    });
+    connected(&mut b);
+    joins(&mut b, &mut a);
+    no(&mut b);
+    b.until("the other computer", |s| s.window.nova.desk.own_computers().len() == 2);
+    b.window.nova.act(|d| _ = d.set("frame", look));
+    b.over_nothing();
+    b.run(1_000.0);
+    let sizes = [(860.0, 760.0), (1440.0, 900.0), (480.0, 480.0)];
+    b.shots(&format!("all-list-{look}"), &sizes, 400.0);
+    b.press("#settings-close");
+    b.run(600.0);
+    b.shots(&format!("all-card-{look}"), &sizes, 400.0);
+    connected(&mut b);
+    b.run(600.0);
+    let rows = b.all(".plug-row");
+    let row = rows.into_iter().find(|it| b.window.ui.text_content(*it).starts_with("Claude Code")).unwrap();
+    let press = b.part(row, "[data-does=\"does\"]");
+    b.window.ui.scroll_into_view(press, stencil_ui::ScrollBlock::Center);
+    b.run(300.0);
+    b.press_with(press, stencil_ui::PointerButton::Primary);
+    b.until("its terminal", |s| !s.all(".term").is_empty());
+    b.run(1_000.0);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    b.shots(&format!("all-list-goes-{look}"), &sizes, 400.0);
+    a.run(16.0);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_before_one_press_for_all_in_night() {
+    before_one_press("night");
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_before_one_press_for_all_in_ultra_black() {
+    before_one_press("black");
+}
