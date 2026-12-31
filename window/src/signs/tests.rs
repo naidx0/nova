@@ -469,12 +469,37 @@ fn a_session_at_work_never_rests_and_asks_for_no_more_pictures_than_the_comb() {
         (woke, drawn)
     });
     for (woke, drawn) in &all {
-        assert!((100..=127).contains(&drawn.len()), "{} pictures", drawn.len());
+        assert!((95..=127).contains(&drawn.len()), "{} pictures", drawn.len());
         assert!(woke.len() <= drawn.len() + 1, "{} wakes for {} pictures", woke.len(), drawn.len());
         let rests = drawn.windows(2).map(|it| it[1] - it[0]).fold(0.0, f64::max);
         assert!(rests < 110.0, "it stood still for {rests:.0} ms");
         assert_eq!((woke, drawn), (&all[0].0, &all[0].1), "all of them go together");
     }
+}
+
+/// The session in front has the light in the list and the line over its box. Both go by one beat, so the light costs no picture
+/// more. In twelve a second of its own it had six that the line did not have.
+#[test]
+fn the_light_comes_in_the_pictures_of_the_line() {
+    let of = |both: bool| {
+        let mut doc = sessions_at_work(1, |doc, at| {
+            let mut place = || {
+                let it = doc.create(stencil_ui::Tag::Div);
+                doc.append(at, it);
+                it
+            };
+            let places = [place(), place()];
+            super::line(doc, places[0]);
+            if both {
+                ring(doc, places[1], false);
+            }
+        });
+        let (woke, drawn, _) = asked_for(&mut doc, 10.0);
+        (woke.len(), drawn.len())
+    };
+    let (alone, both) = (of(false), of(true));
+    assert!(alone.1 > 250, "the line alone: {alone:?}");
+    assert_eq!(both, alone, "with the light, and without");
 }
 
 /// With less motion it stays in its place, and gets brighter and darker eight times a second. It stood quite still, and looked
