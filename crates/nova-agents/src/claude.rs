@@ -1648,6 +1648,44 @@ mod tests {
         assert_eq!((last.state, &*last.out), (CallState::Done, "The pear [green] is ripe.\n\nNothing else."));
     }
 
+    /// Told by a person, 31 December: "Claude models that don't" say their number. Where it may ask nobody it has a short list of
+    /// its own, "Opus" and three more, and which one that is stands only beside the name. Both lists are those of 2.1.358.
+    #[test]
+    fn a_model_is_called_by_its_number_also_where_its_program_leaves_that_out() {
+        let names = |all: &[(&str, &str, &str)]| {
+            let one = |(value, name, is): &(&str, &str, &str)| json!({"value": value, "displayName": name, "resolvedModel": is});
+            let all: Vec<_> = all.iter().map(one).collect();
+            models(&all).into_iter().map(|it| (it.id, it.label)).collect::<Vec<_>>()
+        };
+        let is = |all: &[(&str, &str)]| all.iter().map(|it| (it.0.to_owned(), it.1.to_owned())).collect::<Vec<_>>();
+        let usual = ("default", "Default (recommended)", "claude-opus-5-6");
+        let short = names(&[
+            usual,
+            ("opus", "Opus", "claude-opus-5-6"),
+            ("fable", "Fable", "claude-fable-5-2"),
+            ("sonnet[1m]", "Sonnet (1M context)", "claude-sonnet-5-6[1m]"),
+            ("haiku", "Haiku", "claude-haiku-5-5-20260801"),
+        ]);
+        let says = [
+            ("opus", "Opus 5.6"),
+            ("fable", "Fable 5.2"),
+            ("sonnet[1m]", "Sonnet 5.6 (1M context)"),
+            ("haiku", "Haiku 5.5"),
+        ];
+        assert_eq!(short, is(&says));
+        let long =
+            names(&[usual, ("opus", "Opus 5.6", "claude-opus-5-6"), ("claude-opus-5", "Opus 5", "claude-opus-5")]);
+        assert_eq!(long, is(&[("opus", "Opus 5.6"), ("claude-opus-5", "Opus 5")]), "it says them itself");
+        assert_eq!(names(&[usual]), is(&[("default", "Opus 5.6")]), "nobody else is that one");
+        // What a company calls its own, and names of other shops that no rule of ours can read.
+        let others = [
+            ("ours", "Our model", "ours-2"),
+            ("opus", "Opus", "us.anthropic.claude-opus-5-6-v1:0"),
+            ("sonnet", "Sonnet", "claude-sonnet-5-6@20261201"),
+        ];
+        assert_eq!(names(&others), is(&[("ours", "Our model"), ("opus", "Opus"), ("sonnet", "Sonnet")]));
+    }
+
     fn last(desk: &Desk) -> Call {
         let call = |it: &Event| if let Event::Call { call, .. } = it { Some(call.clone()) } else { None };
         desk.told().iter().filter_map(call).next_back().expect("its call")
