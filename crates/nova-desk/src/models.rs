@@ -68,6 +68,8 @@ pub struct Provider {
     /// here.
     pub says: String,
     pub does: Option<(&'static str, Way)>,
+    /// The quieter one beside it.
+    pub also: Option<(&'static str, Way)>,
 }
 
 /// The model that a chat has although the list has no line of it: it has gone, or nobody knows the list yet.
@@ -835,13 +837,15 @@ impl Desk {
             // Whether it could be newer, or take one more plan, is nothing for here, as long as it works.
             let wrong = it.is() == Is::Wrong;
             let says = match wrong {
-                true if it.catalog_failed => words::NOT_LOADED.into(),
+                true if it.catalog_failed => words::without_models(it).into(),
                 true => "has not answered yet".into(),
                 false => String::new(),
             };
-            let does = connected::of_agent(self, at, Row::Agent(at)).does.filter(|_| wrong && h == self.home());
+            let press =
+                |it: connected::Stands| if wrong && h == self.home() { (it.does, it.also) } else { (None, None) };
+            let (does, also) = press(connected::of_agent(self, at, Row::Agent(at)));
             let whose = self.account_in_use(h, &it.name).unwrap_or_default().to_owned();
-            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose, says, does }
+            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose, says, does, also }
         };
         self.agents_for(thing).iter().enumerate().filter(|(_, it)| usable(it)).map(one).collect()
     }
@@ -864,8 +868,9 @@ impl Desk {
                 }
                 _ => stands.about,
             };
-            let (says, does) = if here { (says, stands.does) } else { ("sign in there".into(), None) };
-            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose: String::new(), says, does }
+            let (says, does, also) =
+                if here { (says, stands.does, stands.also) } else { ("sign in there".into(), None, None) };
+            Provider { at, agent: it.name.clone(), label: it.label.clone(), whose: String::new(), says, does, also }
         };
         // One that Nova does not know how to get is none that one can add.
         let comes = |it: &AgentInfo| it.waits || known::known(&it.name).is_some();
@@ -892,7 +897,7 @@ impl Desk {
             (None, _) => "is not on this computer".into(),
             (Some(it), _) if it.version.is_none() => "is not on this computer".into(),
             (Some(it), _) if it.signed_in == Some(false) => "not signed in".into(),
-            (Some(it), _) if it.catalog_failed => words::NOT_LOADED.into(),
+            (Some(it), _) if it.catalog_failed => words::without_models(it).into(),
             (Some(it), _) => self.no_more(thing, it, pick).unwrap_or_default(),
         };
         let says =

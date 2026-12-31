@@ -508,13 +508,17 @@ fn signed(nova: &mut Nova) {
     }
 }
 
+/// It is asked for its models once more.
+fn asks_again(nova: &mut Nova, page: ThingId, agent: String) {
+    let at = nova.desk.host_for(page);
+    nova.act(|d| d.check(at, Part::Agent(agent)));
+}
+
 /// The one press: the agent comes to this computer, then its sign-in begins by itself, and when it can answer the terminal
 /// goes and the box has the keyboard.
 fn bring(nova: &mut Nova, page: ThingId, it: Could) {
-    if it.retry {
-        let at = nova.desk.host_for(page);
-        nova.act(|d| d.check(at, Part::Agent(it.agent)));
-        return;
+    if it.only_retry() {
+        return asks_again(nova, page, it.agent);
     }
     if it.here && it.asks_what() {
         nova.my::<Minute>().chooses = true;
@@ -705,7 +709,7 @@ fn goes_on(nova: &mut Nova) {
     }
     let over =
         if it.failed.is_some() { it.over } else { terminal::rests(nova, terminal).then(|| it.over.unwrap_or(clock)) };
-    if next.retry {
+    if next.retry && !(it.signs && next.both()) {
         // Keep any waiting words and the installer until the retry succeeds.
         if it.over != over
             && let Some(it) = &mut nova.my::<Minute>().brings
@@ -886,6 +890,9 @@ pub fn wrong(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
                             None => talk::choose_model(n, thing),
                         }
                     })}>{it.press}</button>
+                    if let Some(agent) = it.next.as_ref().filter(|it| it.both()).map(|it| it.agent.clone()) {
+                        <button class="act bare cannot-again" on:click={press(move |n| asks_again(n, thing, agent.clone()))}>"Try again"</button>
+                    }
                 </div>
             }
         </div>
@@ -932,12 +939,8 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
     let steps = |next: &Could, details, why| Stands::Press {
         details,
         why,
-        says: if next.retry {
-            format!("{} could not load its models", next.name)
-        } else {
-            format!("Sign in to {}", next.to())
-        },
-        press: if next.retry { "Try again" } else { "Sign in" },
+        says: if next.retry { format!("{} {}", next.name, next.lacks) } else { format!("Sign in to {}", next.to()) },
+        press: if next.only_retry() { "Try again" } else { "Sign in" },
         next: next.clone(),
     };
     Some(match brings {
@@ -945,7 +948,9 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
         Some((it, next)) if next.asks_what() && (next.here || !it.details && it.failed.is_none()) => {
             Stands::Uses { since: (!next.here).then_some(it.since), next }
         }
-        Some((it, next)) if next.retry && it.over.is_some() => steps(&next, Some(it.details), None),
+        Some((it, next)) if next.retry && it.over.is_some() && !(it.signs && next.both()) => {
+            steps(&next, Some(it.details), None)
+        }
         Some((it, next)) if it.failed.is_some() && next.here => steps(&next, Some(it.details), it.failed.clone()),
         Some((it, next)) if it.failed.is_some() => Stands::Press {
             details: Some(it.details),
@@ -1116,10 +1121,16 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                 {|doc: &mut Document, at| mark(doc, at, sign_of(next))}
                 <h1 class="fresh-asks">{says}</h1>
                 if let Some(why) = why { <p class="minute-why" role="alert">{why}</p> }
-                <button id={format!("could-{}", next.agent)} class="act main large minute-press" on:click={press({
-                    let next = next.clone();
-                    move |n| bring(n, thing, next.clone())
-                })}>{*does}</button>
+                <div class="minute-both">
+                    <button id={format!("could-{}", next.agent)} class="act main large minute-press" on:click={press({
+                        let next = next.clone();
+                        move |n| bring(n, thing, next.clone())
+                    })}>{*does}</button>
+                    if next.both() { <button class="act bare minute-press minute-again" on:click={press({
+                        let agent = next.agent.clone();
+                        move |n| asks_again(n, thing, agent.clone())
+                    })}>"Try again"</button> }
+                </div>
                 <div class="minute-ways">
                     if let Some(open) = open {
                         <button class="act bare minute-details" on:click={press(details)}>{if *open { "Hide details" } else { "Show what it says" }}</button>

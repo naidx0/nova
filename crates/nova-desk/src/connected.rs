@@ -120,6 +120,8 @@ pub struct Stands {
     /// The computer that it needs is away, and `about` says that. Its sign says it as well.
     pub away: Option<usize>,
     pub does: Pill,
+    /// The quieter one beside it.
+    pub also: Pill,
 }
 
 /// What its button says and does.
@@ -784,6 +786,7 @@ fn runs_with(why: &str) -> Option<(&'static str, &'static str)> {
 }
 
 const LOOK: (&str, Does) = ("Look again", Does::Look);
+const AGAIN: Pill = Some(("Try again", Does::Look));
 
 pub const STARTS: &str = if cfg!(windows) { "starts with Windows" } else { "starts with your Mac" };
 
@@ -851,6 +854,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         true => Some(("Choose", Does::Uses(at))),
         false => Some(("Sign in", Does::Run(known::signs_in(it)))),
     };
+    let lacks = is == Is::Wrong && it.lacks_model();
     let (is, about, does) = match is {
         Is::Unused => {
             let own = known::first_seven().any(|one| one.agent == it.name);
@@ -882,7 +886,9 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::SignedOut if known::takes_others(&it.name) => (BAD, "has nothing to use yet".into(), signs_in()),
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
         Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "asking it".into(), None),
-        Is::Wrong if it.catalog_failed => (BAD, crate::words::NOT_LOADED.into(), Some(("Try again", Does::Look))),
+        Is::Wrong if it.catalog_failed => {
+            (BAD, crate::words::without_models(it).into(), if lacks { signs_in() } else { AGAIN })
+        }
         Is::Wrong => (BAD, "does not say if you are signed in".into(), signs_in()),
         Is::Missing => {
             let known = known::known(&it.name);
@@ -901,7 +907,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         }
         Is::Silent => (BAD, "did not answer".into(), Some(LOOK)),
     };
-    stands(&*it.label, is, about, does)
+    Stands { also: AGAIN.filter(|_| lacks), ..stands(&*it.label, is, about, does) }
 }
 
 /// "uses ChatGPT and Claude".

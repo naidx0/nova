@@ -497,6 +497,11 @@ impl AgentInfo {
         }
     }
 
+    /// It names no model, and nobody is signed in: that would bring some.
+    pub fn lacks_model(&self) -> bool {
+        self.is() == Is::Wrong && self.catalog_failed && self.signed_in.is_none()
+    }
+
     /// It is there and has not said how it is, perhaps only because it is slow.
     pub fn silent(&self) -> bool {
         self.is() == Is::Wrong && !self.catalog_failed

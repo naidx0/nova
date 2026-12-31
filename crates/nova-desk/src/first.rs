@@ -27,8 +27,10 @@ pub struct Could {
     pub plan: &'static str,
     /// It is on this computer, and nobody is signed in, or its models did not load.
     pub here: bool,
-    /// All that it needs is to be asked for its models once more.
+    /// It named no models, so it can be asked for them once more. Without a `command` that is its next step.
     pub retry: bool,
+    /// What it says of that behind its name, else nothing.
+    pub lacks: &'static str,
     /// Its next step asks something in the terminal.
     pub talks: bool,
     /// What it is to use, once the person has said it (`takes_others`).
@@ -37,6 +39,16 @@ pub struct Could {
 }
 
 impl Could {
+    /// A sign-in brings models, or it is asked once more.
+    pub fn both(&self) -> bool {
+        self.retry && !self.command.is_empty()
+    }
+
+    /// A sign-in is not what it lacks.
+    pub fn only_retry(&self) -> bool {
+        self.retry && self.command.is_empty()
+    }
+
     /// One says first what it is to use.
     pub fn asks_what(&self) -> bool {
         takes_others(&self.agent) && self.uses.is_none()
@@ -81,6 +93,7 @@ fn comes(it: &Known) -> Could {
         plan: under(it.agent),
         here: false,
         retry: false,
+        lacks: "",
         talks: signs_in_itself(it.agent),
         uses: None,
         command: it.installs(),
@@ -97,6 +110,7 @@ fn could(it: &AgentInfo) -> Option<Could> {
             plan: under(&it.name),
             here: true,
             retry: false,
+            lacks: "",
             talks: signs_in_itself(&it.name),
             uses: None,
             command: signs_in(it),
@@ -106,12 +120,13 @@ fn could(it: &AgentInfo) -> Option<Could> {
         return Some(Could {
             agent: it.name.clone(),
             name: it.label.clone(),
-            plan: "Its models did not load",
+            plan: crate::words::without_models_under(it),
             here: true,
             retry: true,
-            talks: false,
+            lacks: crate::words::without_models(it),
+            talks: signs_in_itself(&it.name),
             uses: None,
-            command: String::new(),
+            command: if it.lacks_model() { signs_in(it) } else { String::new() },
         });
     }
     own.map(comes)
@@ -425,12 +440,12 @@ impl Desk {
             (true, true) if takes_others(&agent.name) => "has nothing to use yet".into(),
             (true, true) => "is not signed in".into(),
             (true, false) => format!("is not signed in on {place}"),
-            (false, _) if agent.catalog_failed => "could not load its models".into(),
+            (false, _) if agent.catalog_failed => crate::words::without_models(agent).into(),
             (false, _) => format!("is not on {place}"),
         };
         let press = next.as_ref().map_or("Choose another", |it| match it.here {
             true if it.asks_what() => "Choose",
-            true if it.retry => "Try again",
+            true if it.only_retry() => "Try again",
             true => "Sign in",
             false => "Install",
         });

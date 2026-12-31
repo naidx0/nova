@@ -603,25 +603,37 @@ fn row_of(
 
 /// What stands on the line of an agent: the one thing to do about it.
 fn does(doc: &mut Document, at: NodeId, thing: ThingId, it: &Provider) -> NodeId {
-    let says = it.does.as_ref().map(|it| it.0);
-    let it = it.clone();
+    let all = [&it.also, &it.does].into_iter().flatten().cloned().collect::<Vec<_>>();
     ui!(retain doc, at =>
-        <div class="models-press">if let Some(says) = says { <button class="act bare models-does" tabindex="-1" on:click={press(move |n| goes_on(n, thing, &it))}>{says}</button> }</div>
+        <div class="models-press">
+            for (says, does) in all.into_iter(), key = says {
+                <button class="act bare models-does" tabindex="-1" on:click={press({
+                    let agent = it.agent.clone();
+                    let at = it.at;
+                    move |n| acts(n, thing, (at, &agent), &does)
+                })}>{says}</button>
+            }
+        </div>
     )
 }
 
 /// The press on it.
 fn goes_on(nova: &mut Nova, thing: ThingId, it: &Provider) {
-    let Some((_, does)) = &it.does else { return };
+    if let Some((_, does)) = &it.does {
+        acts(nova, thing, (it.at, &it.agent), does);
+    }
+}
+
+fn acts(nova: &mut Nova, thing: ThingId, (at, agent): (usize, &str), does: &Does) {
     let for_new = thing == ThingId::default();
     shuts(nova);
     match does {
         // This list has gone, so the next one hangs from where it did.
         Does::Uses(_) => {
             let from = if for_new { nova.see::<From>().0.clone() } else { format!("model-{thing}") };
-            first::offers(nova, &it.agent, Under::Node(from))
+            first::offers(nova, agent, Under::Node(from))
         }
-        does => connected::act(nova, Row::Agent(it.at), does),
+        does => connected::act(nova, Row::Agent(at), does),
     }
 }
 
