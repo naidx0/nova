@@ -1260,6 +1260,58 @@ fn a_wheel_over_a_page_is_the_pages_alone() {
     assert_eq!(world::wheels(), 1, "nothing of a page lies there");
 }
 
+/// By its thumb, as in every browser, from its end up to where one lets go.
+#[test]
+fn the_bar_of_a_page_goes_with_the_hand() {
+    let (_data, w) = world();
+    let room = Room::new(w.window);
+    let page = w.open_as(Profile::Mine, "/chat?still&alone&tells=place");
+    w.pages.under_pointer(Some(page));
+    let stands = || {
+        let news = w.news.borrow();
+        news.iter().rev().find_map(|(_, it)| match it {
+            News::Title(it) => it.strip_prefix("stands ").map(str::to_owned),
+            _ => None,
+        })
+    };
+    let mut faults = vec![];
+    for scale in [1.0, 1.5] {
+        w.pages.place(page, room.place([40, 60, 900, 640], scale, false));
+        w.wait(Duration::from_millis(1000));
+        // To its end.
+        w.sends(WM_MOUSEMOVE, 0, (400, 400));
+        w.clear();
+        for _ in 0..40 {
+            w.sends(WM_MOUSEWHEEL, (-12_000_i32 as usize & 0xffff) << 16, w.on_screen((400, 400)));
+        }
+        w.wait(Duration::from_millis(1500));
+        let from = stands();
+        // The bar is 14 wide and its thumb at least 40 high.
+        let of = |it: f64| (it * scale) as i32;
+        let (x, low) = (40 + 900 - of(7.0), 60 + 640 - of(20.0));
+        w.sends(WM_MOUSEMOVE, 0, (x, low));
+        w.sends(WM_LBUTTONDOWN, 1, (x, low));
+        w.clear();
+        for n in 1..=30 {
+            w.sends(WM_MOUSEMOVE, 1, (x, low - 10 * n));
+            w.wait(Duration::from_millis(16));
+        }
+        w.sends(WM_LBUTTONUP, 0, (x, low - 300));
+        w.wait(Duration::from_millis(600));
+        let to = stands();
+        let part = to.as_ref().and_then(|it| {
+            let mut it = it.split(' ').filter_map(|it| it.parse::<f64>().ok());
+            Some(it.next()? / it.next()?)
+        });
+        println!("scale {scale}: from {from:?} to {to:?}");
+        // The thumb went 300 of its 600 dots.
+        if !part.is_some_and(|it| (0.4..0.6).contains(&it)) {
+            faults.push(format!("scale {scale}: from {from:?} to {to:?}"));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
 /// The bar of a page is pulled, or words are marked in it: the window drew itself anew for each step of the hand.
 #[test]
 fn what_is_pulled_in_a_page_is_the_pages_alone() {
