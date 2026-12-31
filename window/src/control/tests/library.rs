@@ -96,7 +96,8 @@ fn paper(lines: &[&str]) -> Vec<u8> {
 #[ignore = "pictures to look at"]
 fn pictures_of_all_types() {
     use nova_model::{Workspace, WorkspaceId};
-    let (mut s, _) = talk();
+    let (mut s, sold) = talk();
+    s.window.nova.act(|d| d.rename(sold, "What sold"));
     let projects: Vec<_> = ["Tea shop", "The till", "Trip to Oslo", "New website"]
         .map(|name| Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), name.into(), None, 1) })
         .into();
@@ -197,8 +198,8 @@ fn pictures_of_all_types() {
     s.say(r#"tool show {"as": "bar", "title": "Cups by day", "columns": ["Day", "Cups"], "rows": [["Mon", 214], ["Tue", 198], ["Wed", 240], ["Thu", 226], ["Fri", 302]]}
 tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900], ["Fjord", 1240], ["Havn", 780]]}
 tool show {"as": "line", "title": "Visitors since spring", "columns": ["Month", "People"], "rows": [["Mar", 410], ["Apr", 520], ["May", 480], ["Jun", 690], ["Jul", 760]]}
-say There."#);
-    s.until("shown", |s| s.text().contains("There.") && rests(s));
+say The numbers are in."#);
+    s.until("shown", |s| s.text().contains("The numbers are in.") && rests(s));
     opens(&mut s);
     s.until("the engine said so", |s| s.window.nova.desk.library().len() == 3);
     let shown: Vec<_> = s.window.nova.desk.library().iter().map(|it| it.1.clone()).collect();
