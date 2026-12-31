@@ -8879,23 +8879,20 @@ fn folds_at_its_head(s: &mut Screen, open: &str) {
 /// "Should be able to just click at the top of it as well, just minimize, instead of finding the bottom button again."
 #[test]
 fn whatever_opens_over_the_box_folds_at_its_head() {
-    // Who helps, and a button in that head still does its own.
+    // Who helps.
     let mut s = talk(&format!("{}run npm test\nwait", many(3).1));
     s.until("all who help", |s| s.all(".crew-switch .who").len() == 3);
     s.press(".crew-switch");
     s.until("the glass", |s| !s.all(".crew-glass").is_empty());
     folds_at_its_head(&mut s, "who helps");
-    s.press(".crew-switch");
-    s.until("the glass again", |s| !s.all(".crew-glass").is_empty());
-    s.run(400.0);
-    s.press("#crew-see");
-    s.run(400.0);
-    assert!(!s.all(".crew-glass").is_empty(), "a button in the head folded it");
-    // What a command says.
+    // What a command says, and a button in that head still does its own.
     let mut s = talk("run npm test => line 1\\nline 2\nhold");
     s.until("it runs", |s| !s.all(".talk-runs:not([disabled])").is_empty());
     s.press(".talk-runs");
     s.until("what it says", |s| !s.all(".prints").is_empty());
+    s.press(".prints-head .line-stop");
+    s.run(400.0);
+    assert!(!s.all(".prints").is_empty(), "a button in the head folded it");
     folds_at_its_head(&mut s, "a command");
     // What it thinks.
     let mut s = talk("think The tests call it again.\nhold");
