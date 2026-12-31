@@ -411,8 +411,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetRepo => return send(get(Get::Repo { link: "file:///notes".into(), into: None }), invalid),
         BringRepo => {
             let into = std::env::temp_dir().display().to_string();
-            let id = nova_model::WorkspaceId::new();
-            return send(act(Act::BringRepo { id, link: "file:///notes".into(), into }), invalid);
+            let (id, thing) = (nova_model::WorkspaceId::new(), nova_model::ThingId::new());
+            return send(act(Act::BringRepo { id, thing, pick: None, link: "file:///notes".into(), into }), invalid);
         }
         // Nothing is on its way, so nothing is stopped.
         StopRepo => return send(act(Act::StopRepo { id: nova_model::WorkspaceId::new() }), None),

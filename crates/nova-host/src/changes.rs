@@ -478,7 +478,7 @@ impl Host {
                             let (mine, id, workspace) = (host.clone(), *id, *workspace);
                             blocking(move || mine.bring_skill(id, workspace)).await
                         }
-                        (Act::BringRepo { id, link, into }, _) => host.bring_repo(*id, link, into).await,
+                        (Act::BringRepo { id, link, into, .. }, _) => host.bring_repo(*id, link, into).await,
                         (Act::StopRepo { id }, _) => {
                             host.repos.stops(*id);
                             Ok(())

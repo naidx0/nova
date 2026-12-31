@@ -279,6 +279,8 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         68 => Act::BringSkill { id: nova_model::SkillGoneId(id), workspace },
         73 => Act::BringRepo {
             id: WorkspaceId(id),
+            thing,
+            pick: None,
             link: "https://github.com/example/notes".into(),
             into: std::env::temp_dir().display().to_string(),
         },

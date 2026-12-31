@@ -662,9 +662,7 @@ impl Engine {
                     Get::Skills(_) => Got::Skills(vec![]),
                     Get::SkillWays(_) => Got::SkillWays(SkillWays::default()),
                     Get::SkillLinks { .. } => Got::SkillLinks(vec![]),
-                    Get::Repo { .. } => {
-                        Got::Repo(nova_model::repos::RepoPlace { project: None, folder: None, there: false })
-                    }
+                    Get::Repo { .. } => Got::Repo(Default::default()),
                     Get::Plans => Got::Plans(vec![]),
                     Get::Paces => Got::Paces(self.paces.clone()),
                     Get::Running => Got::Running(vec![]),

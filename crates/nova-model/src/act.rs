@@ -224,9 +224,13 @@ pub enum Act {
         source: crate::SkillSource,
     },
     /// The repository of this link is a project from now on: the one that is there, or one that git gets into a folder of its
-    /// own in `into`. Which one it became says `Get::Repo`. `id` is for a new one.
+    /// own in `into`. `id` is for a new one. `thing` is a new session in it, which stands on the branch of a pull request or
+    /// has the words of an issue in its box. Nothing is sent.
     BringRepo {
         id: WorkspaceId,
+        thing: ThingId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pick: Option<Pick>,
         link: String,
         into: String,
     },

@@ -6,7 +6,7 @@
 //! holds `gh.lock` meanwhile. `refuses` is a run that does not start again. For `gh auth status` there are also `away` (no network) and `hangs`.
 //!
 //! For the changes of a folder: `pulls` are pull requests as the long question gives them, `open` is what `gh pr list` says,
-//! `logs` what each job wrote, by its number.
+//! `logs` what each job wrote, by its number. `issues` are what `gh issue view` says, by address.
 
 use super::github::GitHub;
 use nova_changes::{Gh, Heard, NO_GH, Result};
@@ -195,6 +195,11 @@ impl Gh for PretendGh {
                 it.extend(more.clone());
             }
             return said(0, &it.to_string(), "");
+        }
+        if args[..2] == ["issue", "view"] {
+            let it = &all["issues"][args[2]];
+            let none = "GraphQL: Could not resolve to an issue or pull request with the number of 404.";
+            return if it.is_object() { said(0, &it.to_string(), "") } else { said(1, "", none) };
         }
         if args[..2] == ["pr", "diff"] {
             return all["diffs"][args[2]].as_str().map_or_else(|| said(1, "", "no diff"), |lines| said(0, lines, ""));

@@ -147,7 +147,7 @@ impl RepoLink {
 }
 
 /// Where a repository lies on this computer, or would.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoPlace {
     /// The project that is it already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,6 +158,18 @@ pub struct RepoPlace {
     /// It lies there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub there: bool,
+    /// Git is getting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes: Option<RepoGoes>,
+}
+
+/// One on its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoGoes {
+    /// What stops it.
+    pub id: crate::WorkspaceId,
+    /// How much of it is here, of a hundred.
+    pub far: u8,
 }
 
 #[cfg(test)]

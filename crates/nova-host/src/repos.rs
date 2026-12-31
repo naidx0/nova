@@ -76,16 +76,16 @@ fn lies(projects: &[Workspace], own: &Path, link: &RepoLink, into: Option<&Path>
     // One that was put away only when there is no other.
     all.sort_by_key(|(it, _)| (it.closed, it.made));
     if let Some((it, _)) = all.iter().find(|(_, folder)| is_it(folder, link)) {
-        return Ok(RepoPlace { project: Some(it.id), folder: it.folder.clone(), there: true });
+        return Ok(RepoPlace { project: Some(it.id), folder: it.folder.clone(), there: true, goes: None });
     }
-    let Some(into) = into else { return Ok(RepoPlace { project: None, folder: None, there: false }) };
+    let Some(into) = into else { return Ok(RepoPlace { project: None, folder: None, there: false, goes: None }) };
     if !into.is_absolute() || !into.is_dir() {
         return Err(no(NoCode::Invalid, "This folder is not there. Choose another one."));
     }
     for at in names(into, &link.name) {
         let (free, there) = (is_free(&at), is_it(&at, link));
         if free || there {
-            return Ok(RepoPlace { project: None, folder: Some(at.display().to_string()), there });
+            return Ok(RepoPlace { project: None, folder: Some(at.display().to_string()), there, goes: None });
         }
     }
     Err(no(NoCode::Failed, "There is no name left for it in this folder. Choose another one."))
