@@ -81,6 +81,18 @@ pub(super) fn front(nova: &Nova) -> Option<ServerId> {
     if let View::Allow(id) = nova.desk.front() { Some(id) } else { None }
 }
 
+/// A test has pages here from now on.
+#[cfg(test)]
+pub fn pretends(nova: &mut Nova) {
+    web(nova).allows.pretends = Some(100);
+}
+
+/// Keys go to such a page now.
+#[cfg(test)]
+pub fn has_keys(nova: &Nova) -> bool {
+    seen(nova).allows.keyboard.is_some()
+}
+
 #[cfg(test)]
 pub(super) fn visit_of(nova: &Nova, id: ServerId) -> String {
     allow(nova, id).expect("its page").visit.clone()
