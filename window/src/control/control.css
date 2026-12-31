@@ -447,8 +447,8 @@
 .piece-about { display: flex; gap: 14px; font: var(--second); color: var(--words3); }
 .piece-from { flex: 0 1 auto; }
 .piece-when { flex: none; }
-.piece-more { position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--box-ground); }
-.piece:hover .piece-more, .piece-more:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+.piece-more { pointer-events: none; position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--box-ground); }
+.piece:hover .piece-more, .piece-more:is(:focus-visible, [aria-expanded="true"]) { pointer-events: auto; opacity: 1; }
 /* Under the cards that are there. Most computers answer before one could read it. */
 .library-waits { animation: appears var(--comes) var(--lands) var(--seen) backwards; }
 .library-top { position: sticky; top: 8px; z-index: 2; margin-bottom: 16px; }
@@ -575,8 +575,8 @@
 .moment-was { display: block; color: var(--words3); text-decoration: line-through; }
 .moment-gone .moment-words { color: var(--words3); text-decoration: line-through; }
 .moment-goes, .moment-again { flex: none; margin: -4px 0; }
-.moment-goes { opacity: 0; }
-.moment-did li:hover .moment-goes, .moment-goes:focus-visible { opacity: 1; }
+.moment-goes { pointer-events: none; opacity: 0; }
+.moment-did li:hover .moment-goes, .moment-goes:focus-visible { pointer-events: auto; opacity: 1; }
 #moment-all { width: max-content; margin: 2px 0 8px 4px; }
 .knows-page > .panel-top { gap: 12px; padding: 18px 0 8px; }
 .knows-page > .panel-top .panel-sign { width: 32px; height: 32px; border-radius: var(--r-row); }
@@ -636,8 +636,8 @@
 .knows-lead:hover { color: var(--words); text-decoration: underline; }
 /* As high as the line beside it, so that nothing moves when it comes. */
 .knows-acts { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; margin: -5px -10px -5px 0; }
-.knows .knows-acts { opacity: 0; }
-.knows:hover .knows-acts, .knows:focus-within .knows-acts, .knows.here .knows-acts, .knows.open .knows-acts, .knows-waits .knows-acts, .knows-gone .knows-acts { opacity: 1; }
+.knows .knows-acts { pointer-events: none; opacity: 0; }
+.knows:hover .knows-acts, .knows:focus-within .knows-acts, .knows.here .knows-acts, .knows.open .knows-acts, .knows-waits .knows-acts, .knows-gone .knows-acts { pointer-events: auto; opacity: 1; }
 @container pane (max-width: 860px) {
   .nova-about { padding: 0 14px; }
 }

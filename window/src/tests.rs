@@ -1435,7 +1435,8 @@ fn comes_under_the_pointer(sheet: &str) -> Vec<String> {
 #[test]
 fn what_comes_only_under_the_pointer_is_no_place_to_press_before() {
     // They are signs in a button, or say something, and are none themselves.
-    const SIGNS: [&str; 6] = ["arrow", "over-down", "made-beside", "mail-sign", "reach-grip", "told"];
+    // The computer that begins its line stays when the others go: "alone".
+    const SIGNS: [&str; 7] = ["arrow", "over-down", "made-beside", "mail-sign", "reach-grip", "told", "alone"];
     let look = include_str!("look.css");
     let rule = look.split_once("@keyframes not-yet").map_or("", |it| it.1);
     let rule = rule.split("/*").next().unwrap_or_default();
