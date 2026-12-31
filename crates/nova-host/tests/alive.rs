@@ -599,6 +599,79 @@ async fn what_ends_a_timer_before_its_time_says_so_in_the_talk() {
     assert_eq!(w.notes(thing), says, "it may less now");
 }
 
+/// Nova ended, and with it all of its agents. "Look again in an hour" is in the program alone: whoever waited for that hears
+/// it once and goes on. One that nobody looked at had left by itself, one had rung, and nobody waits for a browser.
+#[tokio::test]
+async fn a_timer_that_ended_with_the_engine_is_told_once_and_one_that_had_left_is_nothing_new() {
+    let folder = tempfile::tempdir().unwrap();
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(200), wakes: ms(200), again: ms(200), idle: ms(600), ..Limits::default() };
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let mut host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let (timed, p) = called(&mut w, &mut programs, &[used("CronCreate"), used("ScheduleWakeup")], true).await;
+    let (left, q) = called(&mut w, &mut programs, &[], true).await;
+    let (looks, r) = called(&mut w, &mut programs, &[used("Chrome")], true).await;
+    let (rang, s) = called(&mut w, &mut programs, &[used("ScheduleWakeup")], true).await;
+    s.tell(Event::Began(None)).await;
+    s.words("w", "The build is green.").await;
+    s.tell(Event::Ended(None, Why::Done)).await;
+    w.ended(rang, 2).await;
+    [timed, left, looks, rang].into_iter().for_each(|thing| w.send(Up::Close { thing }));
+    timeout(LONG_ENOUGH, q.events.closed()).await.unwrap();
+    assert!(!p.events.is_closed(), "its timer keeps it");
+    for again in [false, true] {
+        drop(host);
+        host = Here::with(folder.path(), &[&a], limits);
+        w = Window::open(folder.path());
+        w.look_at(timed).await;
+        if !again {
+            let mut p = programs.next().await;
+            let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
+            let said = format!("{text:?}");
+            p.tell(Event::Began(Some(key.clone()))).await;
+            p.words(&key, "I set it again.").await;
+            p.end(key, Why::Done).await;
+            assert!(said.contains("what you waited for ended with it") && said.contains("2 timers"), "{said}");
+            w.ended(timed, 2).await;
+        }
+        w.wait(600).await;
+        assert!(programs.none(), "again: {again}");
+        for thing in [left, looks, rang] {
+            w.look_at(thing).await;
+            assert_eq!((w.notes(thing), w.ends(thing).last()), (vec![], Some(&Why::Done)));
+        }
+    }
+    drop((host, r, s));
+}
+
+/// The hour within which it goes on begins with the end of the engine, not with the last time that somebody worked.
+#[tokio::test]
+async fn as_long_as_somebody_waits_for_something_the_engine_says_that_it_is_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let limits = Limits { tick: Duration::from_millis(100), ..Limits::default() };
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 3600);
+    let file = || std::fs::File::options().write(true).open(folder.path().join("alive")).unwrap();
+    let (_quiet, _p) = called(&mut w, &mut programs, &[used("Chrome")], true).await;
+    w.wait(600).await;
+    file().set_modified(long_ago).unwrap();
+    w.wait(600).await;
+    assert_eq!(file().metadata().unwrap().modified().unwrap(), long_ago, "nobody waits, so nothing is written");
+    let (timed, _q) = called(&mut w, &mut programs, &[used("CronCreate")], true).await;
+    w.wait(600).await;
+    file().set_modified(long_ago).unwrap();
+    w.wait(600).await;
+    drop(host);
+    let _host = Here::with(folder.path(), &[&a], limits);
+    w = Window::open(folder.path());
+    w.look_at(timed).await;
+    programs.next().await.answer("I set it again.").await;
+    w.ended(timed, 2).await;
+}
+
 /// Stop is for what goes on now. "Look again in an hour" from the turn before is none of that.
 #[tokio::test]
 async fn a_stop_leaves_the_timer_of_an_earlier_turn() {

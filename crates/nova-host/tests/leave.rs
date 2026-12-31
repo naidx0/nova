@@ -531,26 +531,30 @@ async fn killed_while_it_leaves_nothing_is_lost() {
     let mut whole = 0;
     for round in 0..25u32 {
         let words = format!("say round {round}");
+        let ends = w.ends(thing).len();
         w.say(thing, &words).await;
         // Sometimes the turn still runs, sometimes it has just ended.
         if round % 2 == 0 {
-            w.ended(thing, round as usize + 1).await;
+            w.ended(thing, ends + 1).await;
         }
         let _asks = Asks::other(folder.path()).await;
         sleep(Duration::from_millis(u64::from(round * 7 % 60))).await;
         let starts = w.starts.len();
         host.kill_and_start();
         w.until("the engine again", |w| w.starts.len() > starts).await;
-        w.until("the end of the round", |w| w.ends(thing).len() == round as usize + 1 && !w.busy(thing)).await;
+        // What was cut off goes on by itself, once, and then it is through.
+        w.until("the end of the round", |w| w.ends(thing).len() > ends && !w.busy(thing)).await;
         let line = format!("say {words}");
         assert!(told(folder.path()).iter().filter(|l| **l == line).count() <= 1, "{round}: told twice");
         let sent = w.all(thing).filter_map(|i| w.sent_of(i)).last();
-        // Whole, or it says that it is not.
-        if w.ends(thing).last() == Some(&Why::Done) {
-            assert_eq!((sent, w.words(thing).last()), (Some(Sent::Taken), Some(&&*format!("round {round}"))));
+        // Whole at once, or gone on with.
+        assert_eq!((sent, w.ends(thing).last()), (Some(Sent::Taken), Some(&Why::Done)));
+        if w.ends(thing).len() == ends + 1 {
+            assert_eq!(w.words(thing).last(), Some(&&*format!("round {round}")));
             whole += 1;
         } else {
-            assert_eq!(w.ends(thing).last(), Some(&Why::CutOff));
+            assert_eq!(w.ends(thing)[ends..], [Why::CutOff, Why::Done]);
+            assert_eq!(w.words(thing).last(), Some(&"I went on"));
         }
         w.assert_closed(thing);
     }

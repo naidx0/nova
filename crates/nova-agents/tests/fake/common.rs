@@ -805,6 +805,10 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
             sleep(Duration::from_secs(40));
             exit(0)
         }
+        "lets one go" => {
+            leaves("free");
+            say(fake, "one");
+        }
         "survivor" => {
             fake.starts("one", &Did::Test);
             let mut command = Command::new(env::current_exe().unwrap_or_default());
@@ -938,7 +942,9 @@ pub fn leaves(all: &str) {
         #[cfg(unix)]
         let mut shell = {
             let mut shell = std::process::Command::new("sh");
-            shell.args(["-c", &format!("'{}' stays {what}; true", me.display())]);
+            // `free`: it let go of its agent. The shell is gone at once, and nobody stands over it any more.
+            let after = if what == "free" { "&" } else { "; true" };
+            shell.args(["-c", &format!("'{}' stays {what}{after}", me.display())]);
             // As the real ones do it. What stands in the group of the agent is taken for its own helper.
             std::os::unix::process::CommandExt::process_group(&mut shell, 0);
             shell

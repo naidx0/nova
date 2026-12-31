@@ -2,8 +2,8 @@
 //! behind it, and another one begins on the same folder: no program lives on, no talk runs twice, no wait is forgotten.
 #![allow(clippy::unwrap_used)]
 
-use crate::desk::{puppet::pick_of, *};
-use nova_agents::{Acp, Agent, Claude, Codex, Omp, runs};
+use crate::desk::{puppet::*, *};
+use nova_agents::{Acp, Agent, Claude, Codex, Event, Omp, Tell, runs};
 use nova_host::{Limits, Options};
 use nova_model::*;
 use serde_json::json;
@@ -150,6 +150,15 @@ impl Drop for Work {
     }
 }
 
+/// What was said there by nobody who sits at the window.
+fn heard(w: &Window, thing: ThingId) -> Vec<String> {
+    let said = |it: &Item| match &it.body {
+        Body::Said(it) if it.by != Who::Me => Some(it.text.clone()),
+        _ => None,
+    };
+    w.all(thing).filter_map(said).collect()
+}
+
 /// Seen on 30 December: the programs of nine agents lived on without anybody hearing them, and the next engine started the same
 /// talks beside them, two of one kind on one folder.
 #[tokio::test]
@@ -176,17 +185,18 @@ async fn the_programs_of_its_agents_end_with_an_engine_that_is_killed_and_no_tal
     let killed = Instant::now();
     work.engine = engine(work.home.path());
     let mut most: HashMap<&str, usize> = HashMap::new();
-    // The person goes on in each of them, as soon as the next engine is there.
+    // Nobody presses or writes anything: each goes on by itself.
     let mut w = Window::open(&work.folder());
     for (_, thing) in &talks {
         w.look_at(*thing).await;
-        w.say(*thing, "hello").await;
     }
     let mut left = None;
-    while killed.elapsed() < Duration::from_secs(3)
-        || talks.iter().any(|it| w.words(it.1).last() != Some(&"Hello there"))
-    {
-        assert!(killed.elapsed() < LONG_ENOUGH, "somebody never answered");
+    while killed.elapsed() < Duration::from_secs(3) || talks.iter().any(|it| w.ends(it.1).len() < 2 || w.busy(it.1)) {
+        assert!(
+            killed.elapsed() < LONG_ENOUGH,
+            "somebody never answered: {:#?}",
+            talks.iter().map(|it| (it.0, w.words(it.1), w.ends(it.1), w.busy(it.1))).collect::<Vec<_>>()
+        );
         for (name, thing) in &talks {
             let its = work.of(*thing).iter().filter(|it| *it == name).count();
             let most = most.entry(name).or_default();
@@ -206,6 +216,46 @@ async fn the_programs_of_its_agents_end_with_an_engine_that_is_killed_and_no_tal
         twice.len()
     );
     assert_eq!((left, twice), (Some(0), vec![]));
+    for (name, thing) in &talks {
+        assert_eq!(w.ends(*thing), [Why::CutOff, Why::Done], "{name}");
+        let heard: Vec<_> = heard(&w, *thing);
+        assert!(heard.len() == 1 && heard[0].starts_with("Nova ended in the middle of this"), "{name}: {heard:?}");
+        assert!(heard[0].contains("This had no answer yet:"), "{name}: {heard:?}");
+    }
+}
+
+/// After a night without power nobody finds an agent at work. What it waited for is said in its talk, and it hears that with
+/// the next message, once.
+#[tokio::test]
+async fn after_an_hour_a_session_hears_with_the_next_message_what_it_waited_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let call = Call { tool: Tool::Run, target: "cargo test".into(), behind: true, ..Call::default() };
+    p.tell(Event::Call { part: "job".into(), call }).await;
+    p.tell(Event::Left(1, vec!["cargo test".into()])).await;
+    p.end(key, Why::Done).await;
+    w.until("its end", |w| w.ends(thing).len() == 1).await;
+    drop((w, host));
+    let then = std::time::SystemTime::now() - Duration::from_secs(61 * 60);
+    let alive = std::fs::File::options().write(true).open(folder.path().join("alive")).unwrap();
+    alive.set_modified(then).unwrap();
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.until("the line", |w| w.notes(thing) == ["Ended with Nova: cargo test"]).await;
+    w.wait(300).await;
+    assert!(programs.none() && !w.busy(thing), "it goes on after an hour");
+    w.say(thing, "well?").await;
+    let mut p = programs.next().await;
+    let Tell::Say { text, .. } = p.hear().await else { panic!("not a message") };
+    assert!(text.contains("well?") && text.matches("Nova ended, and").count() == 1, "{text}");
+    assert!(text.contains("cargo test"), "{text}");
 }
 
 /// What an agent waits for behind its turn: a command, one of its own helpers, a command in a terminal that is to wake it, both
@@ -218,7 +268,7 @@ async fn each_session_hears_once_what_became_of_what_it_waited_for_when_the_engi
     let mut w = Window::open(at);
     let long = if cfg!(windows) { "$ set /p line=" } else { "$ read line" };
     let open = format!("tool open {}", json!({"what": long, "wake": true}));
-    let helper = "help Kim asks | Count the tea | Count it\nhelp Kim say Counting\nhelp Kim behind";
+    let helper = "help Kim asks helper | Count the tea | Count it\nhelp Kim say Counting\nhelp Kim behind";
     let start = json!({"words": "hold", "name": "Hosting"});
     let scripts = [
         ("cargo test", "behind cargo test => running\nsay It runs".to_owned()),
@@ -234,13 +284,6 @@ async fn each_session_hears_once_what_became_of_what_it_waited_for_when_the_engi
         w.until("the end of its turn", |w| w.ends(thing).len() == 1).await;
         all.push((what, thing));
     }
-    let heard = |w: &Window, thing| -> Vec<String> {
-        let said = |it: &Item| match &it.body {
-            Body::Said(it) if it.by != Who::Me => Some(it.text.clone()),
-            _ => None,
-        };
-        w.all(thing).filter_map(said).collect()
-    };
     // The session that another one waits for works on in the next engine, until this lets it.
     std::fs::write(at.join("go"), "").unwrap();
     // Killed once more it says nothing twice.
@@ -261,7 +304,11 @@ async fn each_session_hears_once_what_became_of_what_it_waited_for_when_the_engi
             let heard = heard(&w, *thing);
             assert_eq!(heard.len(), 1, "{what}: {heard:?}");
             assert!(heard[0].contains(what), "{what}: {heard:?}");
-            assert_eq!(heard[0].contains("ended with it"), *what != "Hosting", "{what}: {heard:?}");
+            assert_eq!(
+                heard[0].starts_with("Nova ended, and what you waited for ended with it.\n"),
+                *what != "Hosting",
+                "{what}: {heard:?}"
+            );
             let notes = w.notes(*thing);
             assert!(!notes.iter().any(|it| it.contains("Exit status") || it.contains("Say something")), "{notes:?}");
         }
