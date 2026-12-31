@@ -420,6 +420,9 @@ fn decided_an_opened_provider_shows_four_and_the_others_come_where_one_presses()
         assert_eq!(few, ["Llama 5 Scout", "Llama 5 Maverick", "Qwen 4 Coder", "Kimi K3"], "{wide}");
         let line = in_sight(&mut s, ".models-more", "Show 36 more").expect("it is in sight");
         let name = s.part(s.all(".models-its .model-row")[0], ".models-name");
+        // The line came under the pointer that pressed, and what is under one has white words.
+        s.does(InputEvent::PointerLeave);
+        s.run(200.0);
         let color = |it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
         assert_eq!(color(line), color(name), "{wide}: as bright as a name");
         let words = s.part(line, ".models-more-says");
