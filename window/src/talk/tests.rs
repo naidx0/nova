@@ -1063,7 +1063,7 @@ fn session(answer: &str, done: bool) -> [Body; 10] {
             ..Call::default()
         })
     };
-    let step = |text: &str, state| Step { text: text.into(), state };
+    let step = |text: &str, state| Step { text: text.into(), state, at: None };
     let steps = vec![
         step("Find where an order is sent", StepState::Done),
         step("Charge it once", StepState::Done),

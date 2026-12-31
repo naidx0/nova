@@ -260,7 +260,9 @@ impl Desk {
             && apart.is_none()
             && let Some(tab) = self.tab().filter(|it| Some(it.id) == source)
         {
-            if self.talk_in(View::Thing(from)).is_none() || self.talk_of(tab.at).is_none_or(|talk| talk == from) {
+            // A link in a file belongs to the talk beside which that file stands. Who reads something else there keeps it.
+            let talk = self.talk_in(View::Thing(from)).or_else(|| self.carrier(from));
+            if talk.is_some() && self.talk_of(tab.at) == talk && tab.tooled(tab.at) {
                 return false;
             }
             refocus = Some((tab.id, tab.at, tab.full));
@@ -298,7 +300,7 @@ impl Desk {
         all.into_iter().find(|v| {
             let Some(t) = v.thing().and_then(|id| self.thing(id)) else { return false };
             // A URL can show a different account. A file belongs to one computer.
-            matches!(&t.kind, Kind::Page { url, profile: p } if p == profile && (!file || self.host_of(t.id.0) == self.host_of(from.0)) && end(url) == address)
+            matches!(&t.kind, Kind::Page { url, profile: p } if p == profile && (!file || self.host_of(t.id.0) == self.lies_on(from)) && end(url) == address)
         })
     }
 

@@ -665,8 +665,8 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let of = it.thing.zip(it.copy.as_ref()).filter(|_| copied);
     let next = it.next(thing);
     let acts = |doc: &mut Document, at| {
-        if let Some(id) = it.thing.filter(|_| !next.is_empty()) {
-            goes_on(doc, at, id, next, &it.does)
+        if let Some(id) = it.thing.filter(|_| !next.is_empty() || it.elsewhere.is_some()) {
+            goes_on(doc, at, id, next, it.elsewhere.as_ref(), &it.does)
         } else {
             of.map_or(at, |(of, copy)| {
                 take_over(doc, at, of, nova.desk.thing(of).map_or(&it.does, |it| &it.name), copy)
@@ -694,7 +694,7 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             step: &step,
             time: (!copied).then_some(&time as Part),
             end: stop.is_some().then_some(&end as Part),
-            acts: (of.is_some() || !next.is_empty()).then_some(&acts as Part),
+            acts: (of.is_some() || !next.is_empty() || it.elsewhere.is_some()).then_some(&acts as Part),
             heard: heard.clone(),
             title,
             class: match stands {
@@ -905,13 +905,21 @@ fn again_at(nova: &mut Nova, id: ThingId, from: Option<ThingId>) {
     });
 }
 
-/// What now with one that failed, or that the person stopped.
-fn goes_on(doc: &mut Document, at: NodeId, id: ThingId, next: &[&'static str], name: &str) -> NodeId {
-    let (again, without) = (next[0], next.get(1).copied());
+/// What now with one that failed, that the person stopped, or whose computer is away.
+fn goes_on(
+    doc: &mut Document,
+    at: NodeId,
+    id: ThingId,
+    next: &[&'static str],
+    elsewhere: Option<&super::relay::Way>,
+    name: &str,
+) -> NodeId {
+    let (again, without) = (next.first().copied(), next.get(1).copied());
     ui!(retain doc, at =>
         <div class="helper-acts goes-on">
-            <button class="act" class:main={without.is_some()} class:bare={without.is_none()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button>
+            if let Some(again) = again { <button class="act" class:main={without.is_some()} class:bare={without.is_none()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button> }
             if let Some(says) = without { <button class="act bare" data-does="without" title={nova_desk::then(says)} aria-label={format!("{says}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.settle(id, true)))}>{says}</button> }
+            if let Some(way) = elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, "card", name)} }
         </div>
     )
 }

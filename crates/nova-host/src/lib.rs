@@ -350,6 +350,8 @@ struct Host {
     afar: Notify,
     /// There is one at all, so what a row says can matter to them.
     has_afar: AtomicBool,
+    /// Another computer can have something done here, and nothing of it works now. What begins wakes who looks after it.
+    may_serve: AtomicBool,
     /// The last use of each page and terminal that an agent opened, since this engine started.
     used: Mutex<HashMap<ThingId, opened::Last>>,
     changes: changes::Changes,
@@ -610,6 +612,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         answers: Notify::new(),
         afar: Notify::new(),
         has_afar: AtomicBool::new(false),
+        may_serve: AtomicBool::new(false),
         used: Mutex::default(),
         changes: changes::Changes::new(&folder, private),
         copying: Mutex::default(),
@@ -905,7 +908,7 @@ async fn first(
             return host.serve_tools(request, ear, line, active).await;
         }
         if let Ok(nova_model::afar::Between::Helpers(what)) = serde_json::from_slice(&first) {
-            return host.serve_helpers(what, ear, line, active).await;
+            return host.serve_helpers(what, ear, line, (from.1.as_deref().unwrap_or_default(), active)).await;
         }
     }
     if let Ok(hello) = serde_json::from_slice(&first) {
@@ -1381,6 +1384,14 @@ impl Host {
                 say(line, &Down::Done { id: it.id, outcome });
             }
             Up::Do(it) => {
+                let from_afar = self.core().windows.get(&id).is_some_and(|w| w.device.is_some());
+                if from_afar
+                    && let Err(nova_store::Error::No(no)) =
+                        self.write(Keep::Soon, |w| tools::afar::is_given_here(w, &self.me, &it.act))
+                {
+                    say_done(line, it.id, Outcome::No(no));
+                    return Ok(());
+                }
                 if let (Act::Say { .. }, Some(window)) = (&it.act, self.core().windows.get_mut(&id)) {
                     window.said = nova_store::now();
                 }
@@ -1468,6 +1479,8 @@ impl Host {
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
+        // An act gives one order, and here there are several: what ends, and what begins.
+        let mut more = vec![];
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1487,6 +1500,11 @@ impl Host {
                     Act::AgentMay { ref agent, .. } => health::chosen(w, it.id, Some(health::about_agent(agent)))?,
                     _ => {}
                 }
+                if let Act::GoOn { thing, new, on } = it.act {
+                    more = tools::relay::goes_on(w, self, (thing, new, on))?;
+                    return Ok(None);
+                }
+                tools::relay::refuses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
                 if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
                     door::holds_back(w)?;
@@ -1527,10 +1545,13 @@ impl Host {
                     {
                         self.has_heard();
                     }
-                    if let Some((thing, order)) = order {
+                    for (thing, order) in more.into_iter().chain(order) {
                         self.order(&mut core, thing, order);
                     }
                     self.after(&mut core, news);
+                    if matches!(it.act, Act::GoOn { .. }) {
+                        self.answers.notify_waiters();
+                    }
                     if let Act::Answer { ask, answer } = &it.act {
                         self.heard_of_sign_ins(&mut core, *ask, answer);
                     }
@@ -1567,6 +1588,8 @@ impl Host {
             | Get::Seen { .. }
             | Get::File { .. }
             | Get::Folders(_)
+            | Get::Places(_)
+            | Get::Show { .. }
             | Get::Bring { .. }
             | Get::Paces
             | Get::Spent { .. }
@@ -1598,6 +1621,8 @@ impl Host {
                 | Get::Shelve { .. }
                 | Get::Inbox(_)
                 | Get::Renew(_)
+                | Get::Places(_)
+                | Get::Show { .. }
         );
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
             return give(Err(guest::forbidden()));
@@ -1772,6 +1797,15 @@ impl Host {
                     give(got.map(Got::Brought).map_err(why));
                 });
             }
+            Get::Places(thing) => self.spawn(async move {
+                give(host.places_for(thing).await.map(Got::Places).map_err(failed));
+            }),
+            Get::Show { thing, what } => self.spawn(async move {
+                give(host.shows_there(thing, what).await.map(Got::Shown).map_err(|e| match e {
+                    nova_store::Error::No(no) => no,
+                    e => failed(e),
+                }));
+            }),
             Get::Agents => self.spawn(async move { give(Ok(Got::Agents(host.look_at_all(window).await))) }),
             Get::Folders(at) => {
                 tokio::task::spawn_blocking(move || {

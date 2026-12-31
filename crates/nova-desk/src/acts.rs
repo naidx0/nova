@@ -223,6 +223,7 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::NameAnew { .. }
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Know(_)
+            | Act::GoOn { .. }
     )
 }
 
@@ -645,7 +646,9 @@ impl Desk {
     /// the workspace there before the new tab can inherit one from another computer.
     pub(crate) fn start_from(&mut self, from: ThingId, new: ThingId, kind: Kind, name: &str) {
         if kind.file().is_some() {
-            let Some((h, space)) = self.space_for(from) else { return };
+            let there = self.lies_on(from).filter(|h| self.host_of(from.0) != Some(*h));
+            let there = there.map(|h| self.usual_space(h).map(|space| (h, space)));
+            let Some((h, space)) = there.unwrap_or_else(|| self.space_for(from)) else { return };
             let slip = self.slip(new);
             (slip.h, slip.project) = (h, Some(space));
         } else if let Some(space) = self.project_of(from) {

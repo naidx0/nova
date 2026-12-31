@@ -258,12 +258,16 @@ pub fn files_size(files: &[String]) -> usize {
     files.iter().map(|f| f.len() + 20).sum()
 }
 
+pub fn plan_size(plan: &nova_model::Plan) -> usize {
+    plan.phases.iter().flat_map(|p| &p.steps).map(|s| s.text.len() + 40).sum()
+}
+
 pub fn text_size(body: &Body) -> usize {
     match body {
         Body::Said(said) => said.text.len() + files_size(&said.files),
         Body::Words { text, .. } | Body::Thought { text, .. } => text.len(),
         Body::Call(call) => call.target.len() + call.result.len() + call.out.len(),
-        Body::Plan(plan) => plan.phases.iter().flat_map(|p| &p.steps).map(|s| s.text.len() + 40).sum(),
+        Body::Plan(plan) => plan_size(plan),
         Body::Ask(ask) => ask.text.len() + ask.why.len() + format!("{:?}", ask.kind).len(),
         Body::Note(text) => text.len(),
         Body::Did(did) => did.name.len() + did.no.as_ref().map_or(0, String::len),

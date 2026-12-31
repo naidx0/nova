@@ -133,6 +133,8 @@ pub struct Helper {
     pub on: Option<(nova_model::computer::Kind, String)>,
     /// Its computer is away.
     pub away: Option<crate::Absent>,
+    /// Another one can go on with its work on another computer: what the press says, and which one when there is only one.
+    pub elsewhere: Option<(String, Option<nova_model::HostId>)>,
 }
 
 /// A command that runs in the turn, with what it has printed until now.

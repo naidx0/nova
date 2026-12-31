@@ -113,7 +113,7 @@ fn posts(all: &[(Notice, bool)], had: &[Post]) -> Vec<Post> {
 /// The questions whose words are not here yet. One new thing is one message, so it waits for them a little.
 fn wordless(nova: &Nova) -> Vec<(Need, bool)> {
     let told = nova.see::<Told>();
-    let asks = |it: &&Need| matches!(it, Need::Asks(id) if nova.desk.questions(*id).is_empty());
+    let asks = |it: &&Need| matches!(it, Need::Asks(id) if nova.desk.questions(*id).is_empty() && nova.desk.yes_at(*id).is_none());
     let all = nova.desk.needs().iter().filter(asks).filter(|it| !nova.desk.is_answered(**it));
     let all = all.map(|need| {
         // What they know of already is not held back, or it would be new afterwards.

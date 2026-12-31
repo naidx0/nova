@@ -802,6 +802,8 @@ impl Engine {
                     | Get::Server(_)
                     | Get::Shared { .. }
                     | Get::Folders(_)
+                    | Get::Places(_)
+                    | Get::Show { .. }
                     | Get::File { .. }
                     | Get::Seen { .. }
                     | Get::Join { .. }
@@ -1380,7 +1382,7 @@ pub fn chance(c: &mut Engine, rng: &mut Rng) {
             c.write(vec![], vec![item]);
         }
         17 => {
-            let step = Step { text: "Look".into(), state: StepState::Now };
+            let step = Step { text: "Look".into(), state: StepState::Now, at: None };
             c.add(thing, Body::Plan(Plan { phases: vec![Phase { name: String::new(), steps: vec![step] }] }));
         }
         18 => {
@@ -1542,6 +1544,7 @@ impl Link {
             | Down::Again { .. }
             | Down::SetHere(_)
             | Down::PageCut { .. }
+            | Down::ShowLent { .. }
             | Down::PageMay { .. } => true,
             Down::Devices(_)
             | Down::Plans(_)

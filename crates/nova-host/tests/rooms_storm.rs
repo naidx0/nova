@@ -111,9 +111,10 @@ fn act_kind(act: &Act) -> usize {
         Act::Door(_) => 66,
         Act::RemoveSkill { .. } => 67,
         Act::BringSkill { .. } => 68,
+        Act::GoOn { .. } => 69,
     }
 }
-const ACTS: usize = 69;
+const ACTS: usize = 70;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -238,6 +239,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         }),
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
+        69 => Act::GoOn { thing, new: ThingId::new(), on: None },
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
         29 => Act::StopCall { thing, call: ItemId(id) },
@@ -319,9 +321,11 @@ fn get_kind(get: &Get) -> usize {
         Get::Seen { .. } => 29,
         Get::Renew(_) => 30,
         Get::Running => 31,
+        Get::Places(_) => 32,
+        Get::Show { .. } => 33,
     }
 }
-const GETS: usize = 32;
+const GETS: usize = 34;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -363,6 +367,8 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         30 => Get::Renew("pretend".into()),
+        32 => Get::Places(own),
+        33 => Get::Show { thing: own, what: InFront::Page(own) },
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

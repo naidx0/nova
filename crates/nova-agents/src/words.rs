@@ -180,7 +180,7 @@ pub(crate) fn whole(content: &Value) -> String {
 
 /// A step of a plan, and where it stands in the words that all programs have for it.
 pub(crate) fn step(text: &Value, state: &Value) -> Step {
-    Step { text: text.as_str().unwrap_or_default().into(), state: stands(state) }
+    Step { text: text.as_str().unwrap_or_default().into(), state: stands(state), at: None }
 }
 
 pub(crate) fn stands(state: &Value) -> StepState {

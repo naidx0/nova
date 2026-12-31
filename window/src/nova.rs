@@ -801,6 +801,7 @@ impl Nova {
                 }
                 Down::Busy(load) => foot::heard(self, road, load),
                 Down::Does { thing, id, is, said } => terminal::does(self, thing, id, is, said),
+                Down::Got { id, got } if id > talk::there::MINE => talk::there::hear(self, road, id, got),
                 Down::Got { id, got } if id > terminal::MINE => terminal::taken(self, id, got),
                 Down::Got { id, got } if id > files::far::MINE => files::far::hear(self, road, id, got),
                 Down::Got { id, got } if id > talk::elsewhere::MINE => talk::elsewhere::hear(self, id, got),
@@ -810,6 +811,7 @@ impl Nova {
                 Down::Got { id, got } if id > crate::fresh::going::MINE => crate::fresh::going::hear(self, id, got),
                 Down::Done { id, outcome } if changes::did(self, id) => changes::done(self, id, outcome),
                 Down::Window(ask) => windows::asked(self, road, ask),
+                Down::ShowLent { id, lent } => windows::asked_for(self, road, id, lent),
                 // Whoever waits for it knows it by its number: a page or a window.
                 Down::PageCut { id } => {
                     rest.retain(|it| !matches!(it, Down::Page(ask) if ask.id == id));

@@ -6,7 +6,7 @@ use nova_model::{Changes, ThingId, Tool};
 use stencil_ui::{Document, Event, ExitTransition, NodeId, ui};
 
 use super::rows::{lines, unfold};
-use super::{sees, thinks};
+use super::{there, thinks};
 use crate::nova::Nova;
 use crate::start::Icon;
 
@@ -163,6 +163,7 @@ pub fn change(
             <button class="told-file" disabled={whole <= 1} title={path} aria-expanded={open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
                 <span class="fades">{nova.desk.file_called(path)}</span><span class="told-figure digits">{|doc: &mut Document, at| lines(doc, at, changes.added, changes.removed)}</span>
             </button>
+            if open { {|doc: &mut Document, at| there::file(doc, at, thing, path.to_owned())} }
             if whole > 0 { <div class="told-code scrolls" class:open={open}>for (n, (is, line)) in all.enumerate(), key = n { <pre class={is}>{if line.is_empty() { " " } else { line }}</pre> }</div> }
         </div>
     )
@@ -204,14 +205,15 @@ pub fn step(
     let result = it.came().unwrap_or_default();
     let out = it.out.trim_end();
     let none = out.is_empty() && !it.thought && it.wrong.is_none() && !it.live;
-    let shot = it.reads.last().filter(|it| !it.path.is_empty() && sees::is_there(nova, thing, it));
-    let shot = shot.map(|it| it.kept.to_owned());
+    let leads = there::of(nova, thing, it);
+    let led = leads.is_some();
+    let file = matches!(it.tool, Some(Tool::Read | Tool::Write)).then_some(it.whole);
     // Under a thought that is only its headline there is nothing.
-    let opens = shot.is_none() && !(it.thought && out.is_empty());
+    let opens = !led && !(it.thought && out.is_empty());
     ui!(retain doc, node =>
         <div class="told-step" class:first={first} class:last={last} class:wrong={it.wrong.is_some()}>
-            <button class="told-line" disabled={!opens && shot.is_none()} aria-expanded={opens.then(|| it.open.to_string())} on:click={move |doc: &mut Document, ev: &mut Event| match shot.clone() {
-                Some(kept) => crate::press::open(doc, move |n| crate::files::looks_at(n, thing, &kept)),
+            <button class="told-line" disabled={!opens && !led} data-tab-file={file} aria-expanded={opens.then(|| it.open.to_string())} on:click={move |doc: &mut Document, ev: &mut Event| match leads.clone() {
+                Some(to) => crate::press::open(doc, move |n| there::follow(n, thing, to)),
                 None => unfold(doc, ev, thing, id),
             }}>
                 if it.wrong.is_some() { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }

@@ -24,6 +24,20 @@ impl Desk {
         self.hosts[h].road.as_deref()
     }
 
+    /// The place of the computer on which it works, and on which its files lie. Of a copy that is another one than the one
+    /// that has the copy, and nothing when this window has no way there.
+    pub(crate) fn lies_on(&self, thing: ThingId) -> Option<usize> {
+        match self.thing(thing).and_then(|it| it.on.as_ref()) {
+            Some(on) => self.hosts.iter().position(|it| it.id == Some(on.host.id) && !it.over),
+            None => self.host_of(thing.0),
+        }
+    }
+
+    /// The road to that computer.
+    pub fn road_to(&self, thing: ThingId) -> Option<&str> {
+        self.hosts[self.lies_on(thing)?].road.as_deref()
+    }
+
     /// The computer at the end of this road. Until it answers, its name is the road.
     pub fn computer_at(&self, road: &str) -> Option<Computer<'_>> {
         let h = self.hosts.iter().position(|h| h.road.as_deref() == Some(road))?;

@@ -252,6 +252,34 @@ pub struct Thing {
     /// The messages in it that nobody has read, as the person put them, and the one that is being changed.
     #[serde(default, skip_serializing_if = "Waiting::is_empty")]
     pub waiting: Waiting,
+    /// It goes on with the work of another one, or another one with its. An older version passes over it.
+    #[serde(default, skip_serializing_if = "Relay::is_empty")]
+    pub relay: Relay,
+}
+
+/// How far a helper is with the parts of its work, and who goes on with whose.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relay {
+    /// This one goes on with the work of that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<ThingId>,
+    /// That one goes on with the work of this one, which was stopped for it. Nothing more comes of this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<ThingId>,
+    /// So many parts are finished, with those from before it, of so many. 0 of 0: nobody kept a list.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub done: u32,
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub of: u32,
+    /// The part that it is at, or that comes next.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub next: String,
+}
+
+impl Relay {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// So many of them a row keeps.
@@ -456,6 +484,7 @@ impl Thing {
             before: vec![],
             only: None,
             waiting: Waiting::default(),
+            relay: Relay::default(),
         }
     }
 
@@ -529,7 +558,7 @@ impl Thing {
         // Of one that was put away before 0.0.10 nobody knows how it stood then.
         let decided =
             if self.inside { self.without } else { self.settled && (self.without || self.settled_at.is_none()) };
-        !decided && matches!(self.fares(Ms::MIN), Fares::Stopped { .. })
+        !decided && self.relay.to.is_none() && matches!(self.fares(Ms::MIN), Fares::Stopped { .. })
     }
 
     /// How one that helps stands in every list, count and sign: what is decided is no failure any more.

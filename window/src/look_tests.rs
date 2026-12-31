@@ -941,7 +941,7 @@ fn a_plan_that_does_not_open() {
             later(&mut it.s, minutes * MINUTE);
         }
         it.shot("1-given-up");
-        it.list("1-given-up-list");
+        it.listed("1-given-up-list");
     });
 }
 
@@ -955,6 +955,150 @@ fn an_agent_that_does_not_answer() {
         it.s.live(12_000.0, |_, _| ());
         it.shot("1-twelve-seconds");
         it.listed("1-twelve-seconds-list");
+    });
+}
+
+/// What this version does not know of a row it leaves out.
+fn with<T: serde::Serialize + serde::de::DeserializeOwned>(it: T, more: Value) -> T {
+    let mut all = serde_json::to_value(it).unwrap();
+    all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    serde_json::from_value(all).unwrap()
+}
+
+/// 25: a helper on another computer has four of six prices when it is stopped and that computer goes away. Then one wants a
+/// window that is only there.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_helper_that_goes_on_elsewhere() {
+    const SHOPS: [&str; 6] = ["Ambach", "Birkenau", "Dorfplatz", "Eichhof", "Feldberg", "Gartenweg"];
+    let list = |done: usize| {
+        let step = |(at, it): (usize, &&str)| json!({"text": it, "state": if at < done { "done" } else { "todo" }});
+        json!({"plan": {"phases": [{"name": "", "steps": SHOPS.iter().enumerate().map(step).collect::<Vec<_>>()}]}})
+    };
+    let desk = || Host {
+        id: HostId(uuid::Uuid::from_u128(25)),
+        name: "Desk".into(),
+        system: "windows".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
+    let makes = || {
+        let mut s = starts(|_| ());
+        talks(&mut s);
+        s
+    };
+    let hears = |s: &mut Screen, all: Vec<Down>| {
+        s.window.nova.act(|d| all.into_iter().for_each(|it| d.hear(HERE, it)));
+        s.run(300.0);
+    };
+    let rows =
+        |rev, rows: Vec<Thing>| Down::Rows { rev, rows: rows.into_iter().map(Row::Thing).collect(), anew: false };
+    // The engine says that it knows nothing of this one, and that may come after what is made up here. So it is heard again
+    // until it stays.
+    let goes = |s: &mut Screen, to: ThingId, items: Down, says: &str| {
+        s.window.nova.act(|d| d.go(View::Thing(to)));
+        for _ in 0..40 {
+            hears(s, vec![items.clone()]);
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            s.run(100.0);
+            if s.says(".answer").contains(says) {
+                return;
+            }
+        }
+        panic!("the talk does not stay");
+    };
+    each("25-goes-on", makes, |it| {
+        let boss = it.s.window.nova.here().unwrap();
+        let own = it.s.window.nova.desk.thing(boss).unwrap().clone();
+        let (now, rev) = (crate::nova::now(), own.rev + 1_000);
+        let helper = |name: &str, mark, line: &str, more: Value| {
+            let kind = Kind::Thread { pick: None };
+            let new = Thing::new(ThingId::new(), own.workspace, kind, name.into(), now - 9 * MINUTE);
+            with(Thing { rev, mark, line: line.into(), from: Some(boss), ..new }, more)
+        };
+        let on = |away: Option<Ms>| json!({"on": {"host": desk(), "away": away}});
+        let of = |done: u32, next: &str| json!({"done": done, "of": 6, "next": next});
+
+        // It works there.
+        let works = Mark::Working { work: Work::Run };
+        let old = helper("Honey at six shops", works, "Reading the page of Feldberg", on(None));
+        let old = with(old, json!({"relay": of(4, SHOPS[4])}));
+        let asked = "What does a jar of honey cost at each of the six shops in the list?";
+        let answer = "Ambach takes 13.99, Birkenau 12.50, Dorfplatz 14.20 and Eichhof 13.40.";
+        let mut items = talk(old.id, rev, now - 8 * MINUTE, asked, answer);
+        if let Down::Items { items, .. } = &mut items {
+            items.pop();
+            let body = serde_json::from_value(list(4)).unwrap();
+            items.push(Item { id: ItemId::new(), n: 3, body, ..items[1].clone() });
+        }
+        hears(&mut it.s, vec![rows(rev, vec![old.clone()])]);
+        goes(&mut it.s, old.id, items, "Eichhof 13.40");
+        it.shot("1-works");
+
+        // It is stopped, and its computer goes away.
+        let ends = Ended { why: nova_model::Why::Stopped, took: 84_000, ..Ended::default() };
+        let end = Item {
+            id: ItemId::new(),
+            thing: old.id,
+            n: 4,
+            rev: rev + 1,
+            at: now - 6 * MINUTE,
+            run: None,
+            stands: None,
+            body: Body::Ended(ends),
+        };
+        let stopped = Thing { rev: rev + 1, mark: Mark::Seen, line: nova_model::STOPPED.into(), ..old.clone() };
+        let stopped = with(stopped, on(Some(now - 5 * MINUTE)));
+        let more = Down::Items { thing: old.id, rev: rev + 1, items: vec![end], older: None, anew: false };
+        hears(&mut it.s, vec![rows(rev + 1, vec![stopped.clone()]), more]);
+        it.shot("2-away");
+        // With one more computer there are two to choose from.
+        let host = Host { id: HostId(uuid::Uuid::from_u128(26)), name: "Studio".into(), ..desk() };
+        let (start, nova) = (StartId::new(), ThingId::new());
+        it.s.window.nova.act(|d| {
+            d.link("ssh:studio");
+            d.hear("ssh:studio", Down::Welcome { protocol: PROTOCOL, host, start, nova });
+            d.hear("ssh:studio", Down::Rows { rev: 1, rows: vec![], anew: true });
+        });
+        it.s.run(300.0);
+        it.press(&[".talk-relay [data-does=\"elsewhere\"]"]);
+        it.shot("3-where");
+        it.escape();
+
+        // Another one did what was missing, here. A version that has no such press stays as it is.
+        let new = helper("Honey at six shops 2", Mark::Fresh, "Feldberg takes 13.10 and Gartenweg 12.95", json!({}));
+        let new = with(new, json!({"rev": rev + 2, "relay": {"from": old.id, "done": 6, "of": 6}}));
+        let aside = json!({"settled": true, "relay": {"to": new.id, "done": 4, "of": 6, "next": SHOPS[4]}});
+        if it.s.all(".talk-relay").len() == 1 {
+            let aside = with(Thing { rev: rev + 2, ..stopped }, aside);
+            hears(&mut it.s, vec![rows(rev + 2, vec![new, aside])]);
+        }
+        it.shot("4-after");
+
+        // One wants a window of that computer.
+        let asks = helper("Bills of last week", Mark::Asks, "May I use the window \"Invoices\"?", on(None));
+        let asks = Thing { rev: rev + 3, ..asks };
+        let ask = json!({"ask": {
+            "id": uuid::Uuid::from_u128(77),
+            "kind": {"choice": {"options": [
+                {"label": "Lend it", "note": ""},
+                {"label": "Do not lend it", "note": ""},
+            ], "many": false, "free": false}},
+            "text": "May I use the window \"Invoices\"?",
+            "why": "The numbers of last week are only in there.",
+            "window": "Invoices",
+            "state": "open",
+        }});
+        let mut items = talk(asks.id, rev + 3, now - 2 * MINUTE, "Which bills of last week are still open?", "I look.");
+        if let Down::Items { items, .. } = &mut items {
+            items.pop();
+            let body = serde_json::from_value(ask).unwrap();
+            items.push(Item { id: ItemId(uuid::Uuid::from_u128(77)), n: 3, body, ..items[1].clone() });
+        }
+        hears(&mut it.s, vec![rows(rev + 3, vec![asks.clone()])]);
+        goes(&mut it.s, asks.id, items, "I look.");
+        it.shot("5-yes");
     });
 }
 

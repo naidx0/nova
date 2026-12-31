@@ -227,6 +227,10 @@ pub struct Line<'a> {
     pub sorted: Option<(bool, Option<i64>)>,
     /// A press leads there, in the words of a `Lead`.
     pub leads: Option<&'a str>,
+    /// It was in this window of another program. A press shows it where it is.
+    pub lent: Option<nova_model::LentId>,
+    /// One had to sign in where it was. That is done on the computer that has the page.
+    pub signs: bool,
 }
 
 /// A picture that an agent saw, as it was then.
@@ -463,7 +467,9 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             wrong: words::why(did).filter(|_| !words::missed(did)),
             set: did.set.as_ref(),
             drew: did.drew.as_ref(),
-            leads: did.leads.as_deref(),
+            leads: did.leads.as_deref().filter(|_| did.lent().is_none()),
+            lent: did.lent(),
+            signs: did.sign_in == Some(true),
             result: match did {
                 it if it.found_nothing() => nova_model::tools::NOTHING,
                 it if words::missed(it) => words::MISSING,

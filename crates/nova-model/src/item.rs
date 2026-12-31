@@ -401,6 +401,10 @@ pub struct Phase {
 pub struct Step {
     pub text: String,
     pub state: StepState,
+    /// Behind this place of the talk its agent called it done first: what came of it stands before. Nothing also when an
+    /// older engine keeps the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -442,6 +446,11 @@ impl Ask {
     /// An agent wants to know something, so anybody in a room may say it. Whatever gives a right is the owner's alone.
     pub fn is_for_a_room(&self) -> bool {
         self.wants == Wants::Word && matches!(self.kind, AskKind::Choice { .. })
+    }
+
+    /// Only who sits at the computer of that window can say yes to it.
+    pub fn is_given_there(&self) -> bool {
+        self.window.is_some() || self.needs.is_some()
     }
 }
 

@@ -9,7 +9,7 @@ use super::{repo::Bundle, *};
 use crate::{drafts, jobs, load, loops, servers::across::tag};
 use nova_link::{Computer, Ear, Line, Out};
 use nova_model::{
-    ActId, Do, DoDraft, DraftId, HostId, Outcome, Rev, Since, StartId,
+    ActId, Do, DoDraft, DraftId, HostId, Outcome, Place, Rev, Since, StartId,
     afar::{
         Between, FarCame, FarNews, FarStep, Files, FromWorker, Helps, Looked, On, Order as Wish, Piece as Part, Repo,
         Says, Start, There, ToDo, ToWorker,
@@ -35,17 +35,21 @@ const SEEN: &str = "afar seen";
 const HOSTS: &str = "afar host";
 /// Of a session here that works for one elsewhere, under its id.
 const OWNER: &str = "afar owner";
+/// The device from which such a computer comes in, by its public id, under the id of that computer.
+const COMES: &str = "afar comes";
 /// What a session here says to whoever started it elsewhere, until it is there.
 const OUT: &str = "afar out";
 /// A step of a plan for which Nova looks whether that computer can do it, under the id of the step.
 const LOOKS_FOR: &str = "afar step";
+/// The same for one that is to go on with the work of another there, under its id. Until then no order for it goes out.
+const GOES_TO: &str = "afar goes on";
 
 /// Of a project that another computer brought here, under its id.
 const BROUGHT: &str = "afar brought";
 
 /// Whether what is kept of this kind can give something to do for those that keep the lines.
 pub fn looks_at(kind: &str) -> bool {
-    [FAR, ORDERS, LOOKS_FOR].contains(&kind) || health::is_of_rights(kind)
+    [FAR, ORDERS, LOOKS_FOR, GOES_TO, COMES].contains(&kind) || health::is_of_rights(kind)
 }
 
 /// Why something that waited is not done.
@@ -96,6 +100,9 @@ struct Far {
     /// Why it did not get the model that was asked for last.
     #[serde(default)]
     same: Option<String>,
+    /// It was stopped while it worked there, and another one goes on. That computer is heard until it says that it ended.
+    #[serde(default)]
+    ends: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -406,6 +413,9 @@ fn wants_stop(w: &mut Write, host: HostId, thing: ThingId, turn: bool) -> Result
 /// It stops there with all that it started there, also when it rests itself. False: it works here.
 pub fn stops_all(w: &mut Write, thing: ThingId) -> Result<bool> {
     let Some(it) = far(w, thing)? else { return Ok(false) };
+    if goes_nowhere(w, thing)? {
+        return Ok(true);
+    }
     if shut(&it).is_none() {
         let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
         wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: true, turn: false })?;
@@ -444,6 +454,7 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             follows: mine.follows.clone(),
             group: mine.group.clone(),
             pinned: mine.pinned,
+            relay: mine.relay.clone(),
             // These are about programs and folders of the other computer.
             background: None,
             works: None,
@@ -551,6 +562,7 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     match act {
         Act::Later { .. } => return Ok(None),
         Act::Delete { .. } => {
+            w.keep::<GoesTo>(GOES_TO, thing.0, None)?;
             // What was still to be done there with it has no sense any more.
             for (id, _) in orders_for(w, thing)?.into_iter().filter(|(_, it)| !matches!(it.is, ToDo::Start(_))) {
                 w.keep::<Kept>(ORDERS, id, None)?;
@@ -571,6 +583,10 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     if let Some(why) = shut(&it) {
         return refuse(NoCode::Failed, why);
     }
+    if matches!(act, Act::Stop { .. }) && goes_nowhere(w, thing)? {
+        return Ok(Some(None));
+    }
+    given_there(w, act, &name)?;
     // A stop waits for it, and goes there before all else.
     if it.on.away.is_some() && *by == Who::Me && !matches!(act, Act::Stop { .. }) {
         return refuse(NoCode::Failed, format!("{name} is away. Try again when it is back."));
@@ -606,6 +622,21 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     Ok(Some(None))
 }
 
+/// Only who sits there can say yes to this, and nobody goes round it: neither from here, nor with a no from here.
+fn given_there(w: &Write, act: &Act, name: &str) -> Result<()> {
+    let Act::Answer { ask, .. } = act else { return Ok(()) };
+    let asked = w.item(ItemId(ask.0))?.is_some_and(|it| matches!(&it.body, Body::Ask(ask) if ask.is_given_there()));
+    if asked { refuse(NoCode::Forbidden, format!("This yes is given on {name}.")) } else { Ok(()) }
+}
+
+/// The same for a device of the person that is not this computer, when one elsewhere sent whoever asks here.
+pub fn is_given_here(w: &Write, me: &nova_model::Host, act: &Act) -> Result<()> {
+    match about(w, act)? {
+        Some(thing) if owner(w, thing)?.is_some() => given_there(w, act, &plain(&me.name)),
+        _ => Ok(()),
+    }
+}
+
 pub const NO_GUESTS: &str = "Guests write only to sessions of this computer.";
 
 /// Words of an agent, or of Nova in the name of the person, to one that works elsewhere. False: it works here.
@@ -634,9 +665,9 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
             left_out: false,
             chosen: vec![],
         };
-        plans::told(w, to.id, item, &said)?
+        plans::told(w, to.id, item, &said)?.map(|it| relay::more(w, to.id, item).map(|more| it + &more)).transpose()?
     } else {
-        None
+        relay::told(w, to.id, item, by, text)?
     };
     let by_name = w.thing(by)?.map(|it| it.name).unwrap_or_default();
     let says = Says {
@@ -651,7 +682,8 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
         waits: false,
         sums: false,
         hops: w.chain(by)?.hops + 1,
-        outside: foreign::first(w, by)?,
+        // Also what the one before it had read, when it is told of that.
+        outside: foreign::first(w, by)?.or(foreign::first(w, to.id)?.filter(|_| to.relay.from.is_some())),
     };
     wants(w, it.on.host.id, to.id, ToDo::Say(Box::new(says)))?;
     keeps(w, to.id, &it)?;
@@ -711,6 +743,7 @@ fn answers(
     let Some(wait) = w.wait(item)?.filter(|it| it.upon == Some(upon) && it.answer.is_none()) else { return Ok(()) };
     foreign::sees(w, wait.thing, upon)?;
     let (to, held) = (wait.thing, wait.held);
+    let text = relay::answer(w, upon, to, text)?;
     w.put_wait(&Wait { answer: Some(text), ..wait })?;
     if held { Ok(()) } else { brings(w, to, orders, soon) }
 }
@@ -818,6 +851,41 @@ fn is_told(w: &Write, item: ItemId, it: &mut Far) -> Result<()> {
     Ok(())
 }
 
+/// Nothing of it is there, so nothing more is wanted from there, and whoever waits for it hears why.
+fn never_began(w: &mut Write, thing: ThingId, mut it: Far, why: &str, took: &mut Took) -> Result<()> {
+    let name = called(&it.on);
+    for (id, _) in orders_for(w, thing)? {
+        w.keep::<Kept>(ORDERS, id, None)?;
+    }
+    it.never = true;
+    if let Some(mut row) = w.thing(thing)? {
+        row.fails(words::line(&format!("It did not begin on {name}: {why}")));
+        if why == STOPPED {
+            (row.mark, row.line) = (Mark::Seen, nova_model::STOPPED.into());
+        }
+        it.row = Some(row);
+    }
+    keeps(w, thing, &it)?;
+    let title = w.thing(thing)?.as_ref().map(title).unwrap_or_default();
+    for wait in w.waits_upon(thing)? {
+        let text = format!("{title} did not begin on {name}: {why}");
+        answers(w, thing, wait.id, text, &mut took.orders, &mut took.soon)?;
+    }
+    Ok(())
+}
+
+/// Stopped while Nova still looked whether that computer can do it. False: it is on its way there or was there.
+fn goes_nowhere(w: &mut Write, thing: ThingId) -> Result<bool> {
+    let (Some(_), Some(it)) = (w.kept::<GoesTo>(GOES_TO, thing.0)?, far(w, thing)?) else { return Ok(false) };
+    w.keep::<GoesTo>(GOES_TO, thing.0, None)?;
+    let mut took = Took::default();
+    never_began(w, thing, it, STOPPED, &mut took)?;
+    for to in took.soon.into_iter().chain(took.orders.into_iter().map(|it| it.0)) {
+        come(w, to)?;
+    }
+    Ok(true)
+}
+
 /// An order was done there, or that computer refused it.
 fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
     let mut took = Took::default();
@@ -830,24 +898,7 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
     match (&is, why) {
         (ToDo::Start(_), None) => it.begun = true,
         (ToDo::Start(_), Some(why)) => {
-            // Nothing of it is there, so nothing more is wanted from there.
-            for (id, _) in orders_for(w, thing)? {
-                w.keep::<Kept>(ORDERS, id, None)?;
-            }
-            it.never = true;
-            if let Some(mut row) = w.thing(thing)? {
-                row.fails(words::line(&format!("It did not begin on {name}: {why}")));
-                if stopped {
-                    (row.mark, row.line) = (Mark::Seen, nova_model::STOPPED.into());
-                }
-                it.row = Some(row);
-            }
-            keeps(w, thing, &it)?;
-            let title = w.thing(thing)?.as_ref().map(title).unwrap_or_default();
-            for wait in w.waits_upon(thing)? {
-                let text = format!("{title} did not begin on {name}: {why}");
-                answers(w, thing, wait.id, text, &mut took.orders, &mut took.soon)?;
-            }
+            never_began(w, thing, it, &why, &mut took)?;
             return Ok(took);
         }
         (ToDo::Say(says), Some(why)) => {
@@ -908,7 +959,12 @@ fn has_changed(w: &mut Write, thing: ThingId, id: Uuid, to: &Pick) -> Result<()>
 fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<Took> {
     let mut took = Took::default();
     // It speaks only of what this computer has there.
-    let mine = |w: &Write, thing: ThingId| Ok::<_, Error>(far(w, thing)?.filter(|it| it.on.host.id == from));
+    let there = |w: &Write, thing: ThingId| Ok::<_, Error>(far(w, thing)?.filter(|it| it.on.host.id == from));
+    // Another one goes on with the work of this one. What still comes of it is heard and changes nothing.
+    let mine = |w: &Write, thing: ThingId| {
+        let over = w.thing(thing)?.is_some_and(|it| it.relay.to.is_some());
+        if over { Ok(None) } else { there(w, thing) }
+    };
     for thing in news.anew {
         if mine(w, thing)?.is_some() {
             w.forget_items(thing)?;
@@ -939,9 +995,19 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
             .extend(acts::say(w, to, says.item, &says.text, &[], None, Who::Agent(says.by), says.how, |_| true)?);
         w.set_chain(to, Chain { hops: says.hops, ..w.chain(to)? })?;
     }
+    let mut talks = BTreeSet::new();
     for mut item in news.items {
         let own = w.item(item.id)?.is_none_or(|old| old.thing == item.thing);
+        if let Body::Ended(end) = &mut item.body
+            && let Some(read) = &mut end.read
+            && let Some(it) = there(w, item.thing)?
+        {
+            relay::had_read(w, item.thing, read, &called(&it.on))?;
+        }
         if own && let Some(it) = mine(w, item.thing)? {
+            if matches!(item.body, Body::Plan(_) | Body::Ended(_)) {
+                talks.insert(item.thing);
+            }
             if let Body::Ended(end) = &mut item.body
                 && let Some(read) = &mut end.read
             {
@@ -950,12 +1016,20 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
             w.put_item(item)?;
         }
     }
+    // Its items came before its row.
+    let ended = news.things.iter().filter(|it| !it.busy()).map(|it| it.id).chain(news.unknown.iter().copied());
+    for thing in ended {
+        if let Some(it) = there(w, thing)?.filter(|it| it.ends) {
+            keeps(w, thing, &Far { ends: false, ..it })?;
+        }
+    }
     for row in news.things {
         if let Some(it) = mine(w, row.id)? {
             let far = Far { row: Some(row.clone()), begun: true, never: false, unknown: false, ..it };
             keeps(w, row.id, &far)?;
         }
     }
+    talks.into_iter().try_for_each(|thing| relay::counts(w, thing))?;
     for came in news.came {
         took.ids.push(came.later.unwrap_or(came.item));
         let Some(it) = mine(w, came.thing)? else { continue };
@@ -998,7 +1072,7 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
         says_why(w, thing, &text, &mut took)?;
     }
     for thing in news.gone {
-        if mine(w, thing)?.is_some() {
+        if there(w, thing)?.is_some() {
             for (id, _) in orders_for(w, thing)? {
                 w.keep::<Kept>(ORDERS, id, None)?;
             }
@@ -1061,6 +1135,7 @@ pub(crate) async fn keep(host: Arc<Host>) {
     let mut first = true;
     // How often each way was asked whether one of the lost ones is there now.
     let (mut lost, mut asked, mut again) = (BTreeSet::new(), HashMap::new(), Instant::now() + host.limits.paired);
+    let mut next_look = Instant::now();
     loop {
         #[cfg(feature = "pretend")]
         crate::ROUNDS[0].fetch_add(1, Ordering::Relaxed);
@@ -1091,6 +1166,13 @@ pub(crate) async fn keep(host: Arc<Host>) {
             Ok((all, lost))
         });
         first &= all.is_err();
+        let serves = host.write(Keep::Soon, |w| {
+            let serves = !serves(w)?.is_empty();
+            // Under the lock, so nothing begins between this look and the word that it has to wake.
+            host.may_serve.store(!serves && !w.all_kept::<String>(COMES)?.is_empty(), Ordering::Relaxed);
+            Ok(serves)
+        });
+        let serves = serves.unwrap_or_default();
         let (all, lost_now) = all.unwrap_or_default();
         if lost != lost_now {
             (lost, again) = (lost_now, Instant::now() + host.limits.paired);
@@ -1102,6 +1184,15 @@ pub(crate) async fn keep(host: Arc<Host>) {
                 steps.spawn(async move {
                     looks.await;
                     step
+                });
+            }
+        }
+        for (thing, it) in host.write(Keep::Soon, |w| w.all_kept::<GoesTo>(GOES_TO)).unwrap_or_default() {
+            if looked.insert(thing) {
+                let looks = host.clone().goes_there(ThingId(thing), it);
+                steps.spawn(async move {
+                    looks.await;
+                    thing
                 });
             }
         }
@@ -1120,6 +1211,13 @@ pub(crate) async fn keep(host: Arc<Host>) {
             Some(over) = lines.join_next() => {
                 if let Some(to) = loops::joined(over) {
                     on.remove(&to);
+                }
+            }
+            // While something works here for another computer, the person can take that one away, also while it is away.
+            () = tokio::time::sleep_until(next_look), if serves => {
+                next_look = Instant::now() + LOOKS;
+                for id in host.shut_out() {
+                    let _ = host.change(|w| taken_back(w, &host, id));
                 }
             }
             () = tokio::time::sleep_until(again), if !lost.is_empty() => {
@@ -1279,8 +1377,11 @@ impl Host {
                         says_rights(w, to)?;
                         let all = w.all_kept::<Kept>(ORDERS)?.into_iter().filter(|it| it.1.host == to);
                         let mut all: Vec<_> = all.collect();
-                        ranks(&mut all);
                         let mut wanted = !all.is_empty();
+                        // Nova still looks whether it can work there.
+                        let looks: HashSet<Uuid> = w.all_kept::<GoesTo>(GOES_TO)?.into_iter().map(|it| it.0).collect();
+                        all.retain(|(_, it)| !looks.contains(&it.thing.0));
+                        ranks(&mut all);
                         for (id, it) in w.all_kept::<Far>(FAR)? {
                             wanted |= it.on.host.id == to && listens(w, ThingId(id), &it)?;
                         }
@@ -1342,7 +1443,8 @@ impl Host {
 
 /// Something can come of it without being asked for.
 fn listens(w: &Write, thing: ThingId, far: &Far) -> Result<bool> {
-    Ok(w.thing(thing)?.is_some_and(|it| !(it.settled || far.along) || it.busy()))
+    let ends = far.ends && shut(far).is_none();
+    Ok(ends || w.thing(thing)?.is_some_and(|it| !(it.settled || far.along) || it.busy()))
 }
 
 /// Changes what is kept of all that work there. `change` gives nothing where nothing is different.
@@ -1388,6 +1490,35 @@ fn lost(w: &mut Write, host: HostId) -> Result<((), Vec<(ThingId, Order)>)> {
         took.orders.extend(come(w, to)?.into_iter().map(|item| (to, Order::Steer(item))));
     }
     Ok(((), took.orders))
+}
+
+/// The computers for which something works here now, each with the device from which it comes in.
+fn serves(w: &mut Write) -> Result<Vec<(HostId, String)>> {
+    let mut all = vec![];
+    for (id, who) in w.all_kept::<String>(COMES)? {
+        let mut works = false;
+        for thing in owned(w, HostId(id))? {
+            works |= w.thing(thing)?.is_some_and(|it| it.busy() || !it.commands.is_empty());
+        }
+        if works {
+            all.push((HostId(id), who));
+        }
+    }
+    Ok(all)
+}
+
+/// The pairing with that computer was taken back. What works here for it stops, with all that it started, and nothing of it
+/// goes there any more. When they are paired again each of them stands here as it does now.
+fn taken_back(w: &mut Write, me: &Host, host: HostId) -> Result<((), Vec<(ThingId, Order)>)> {
+    let mut orders = vec![];
+    for thing in owned(w, host)? {
+        orders.extend(crate::door::stops(w, me, thing, 8)?);
+    }
+    for (id, _) in w.all_kept::<(HostId, Goes)>(OUT)?.into_iter().filter(|(_, it)| it.0 == host) {
+        w.keep::<(HostId, Goes)>(OUT, id, None)?;
+    }
+    w.keep::<String>(COMES, host.0, None)?;
+    Ok(((), orders))
 }
 
 /// Those that are put away with whoever started them are away there too, and come back with them.
@@ -1498,7 +1629,7 @@ impl Host {
         what: Helps,
         ear: &mut Ear,
         line: &Line,
-        active: &(dyn Fn() -> bool + Send + Sync),
+        (who, active): (&str, &(dyn Fn() -> bool + Send + Sync)),
     ) {
         let answer = match what {
             Helps::Look { repo, stands } => Looked::Is(Box::new(self.offers(repo, stands).await)),
@@ -1506,7 +1637,12 @@ impl Host {
                 self.gets(repo, size, ear, active).await.unwrap_or_else(|e| Looked::No(no_of(e)))
             }
             Helps::Follow { host, since, things, open, waits, rights, steps } => {
+                let id = host.id;
+                let _ = self.write(Keep::Disk, |w| w.keep(COMES, id.0, Some(&who.to_owned())));
                 let _ = self.works_for((host, since, things, open), (&waits, &rights, &steps), ear, line, active).await;
+                if !active() {
+                    let _ = self.change(|w| taken_back(w, self, id));
+                }
                 return;
             }
         };
@@ -1519,7 +1655,7 @@ impl Host {
         }
     }
 
-    fn nick(&self, w: &Write) -> Result<Option<String>> {
+    pub(crate) fn nick(&self, w: &Write) -> Result<Option<String>> {
         Ok(w.thing(self.nova)?.and_then(|it| it.nick))
     }
 
@@ -1727,6 +1863,13 @@ impl Host {
         Ok(parts)
     }
 
+    /// The computers that may not come in any more, though something here still works for them.
+    fn shut_out(self: &Arc<Self>) -> Vec<HostId> {
+        let Some(outside) = &self.outside else { return vec![] };
+        let all = self.write(Keep::Soon, |w| serves(w)).unwrap_or_default();
+        all.into_iter().filter(|(_, who)| !outside.lets_in(who)).map(|it| it.0).collect()
+    }
+
     /// Does what that computer wants, once.
     async fn does_for(self: &Arc<Self>, from: &nova_model::Host, it: Wish) -> Result<Outcome> {
         let (id, kind) = (it.id, receipts(from.id));
@@ -1794,7 +1937,9 @@ impl Host {
                     let thing = about(w, &act)?;
                     Ok(thing.map_or(Ok(None), |it| owner(w, it))?.is_some_and(|it| it.host == from.id))
                 })?;
-                if mine {
+                if let Err(e) = self.write(Keep::Soon, |w| is_given_here(w, &self.me, &act)) {
+                    Ok(Outcome::No(no_of(e)))
+                } else if mine {
                     // It keeps for itself that it was done.
                     Ok(self.act(&Do { id: ActId(id), act: *act }, true, None))
                 } else {
@@ -2722,63 +2867,190 @@ impl Host {
         }
     }
 
+    /// Whether work of this project can go on at that computer, and how it is there. `needs`: not without its files.
+    async fn is_ready(
+        self: &Arc<Self>,
+        on: &nova_model::plans::Elsewhere,
+        space: Option<Workspace>,
+        needs: bool,
+    ) -> Result<(On, Option<Repo>)> {
+        let name = plain(&on.name);
+        let space = space.ok_or_else(|| Error::No(no(NoCode::Missing, "Its helper has no project to work in.")))?;
+        let repo = match self.repo_of(space.folder.clone(), &space.name).await {
+            Err(_) if !needs => None,
+            it => it?,
+        };
+        let known = self.write(Keep::Soon, |w| w.kept::<Known>(HOSTS, on.host.0))?;
+        let asked = self.others(repo.clone(), false).await?;
+        let route = known.map(|it| it.route);
+        let is_twin = |it: &Asked| it.twin && it.there.as_ref().is_ok_and(|it| it.host.id == on.host);
+        let twins: Vec<_> = asked.iter().filter(|it| is_twin(it)).map(|_| on.host).collect();
+        one_of(&twins, on.host, &name)?;
+        let Some(it) = asked.into_iter().find(|it| Some(&it.route) == route.as_ref()) else {
+            return refuse(NoCode::Missing, format!("{name} is not paired with this computer any more."));
+        };
+        let there = match it.there {
+            Ok(it) => it,
+            Err(why) => return refuse(NoCode::Failed, format!("{name} is {why}.")),
+        };
+        let repo = match repo.as_ref().map_or(Ok(()), |repo| lies_there(&name, &there, repo)) {
+            Err(_) if !needs => None,
+            it => it.map(|()| repo)?,
+        };
+        Ok((self.on_of(there)?, repo))
+    }
+
     /// The same for the step of a plan. What stands in the way is why the step stops.
     async fn step_begins(self: Arc<Self>, step: Uuid, Looks { plan, on, space }: Looks) {
-        let host = self;
-        {
-            let name = plain(&on.name);
-            let ready = async {
-                let space =
-                    space.ok_or_else(|| Error::No(no(NoCode::Missing, "Its helper has no project to work in.")))?;
-                let repo = host.repo_of(space.folder.clone(), &space.name).await?;
-                let known = host.write(Keep::Soon, |w| w.kept::<Known>(HOSTS, on.host.0))?;
-                let asked = host.others(repo.clone(), false).await?;
-                let route = known.map(|it| it.route);
-                let is_twin = |it: &Asked| it.twin && it.there.as_ref().is_ok_and(|it| it.host.id == on.host);
-                let twins: Vec<_> = asked.iter().filter(|it| is_twin(it)).map(|_| on.host).collect();
-                one_of(&twins, on.host, &name)?;
-                let Some(it) = asked.into_iter().find(|it| Some(&it.route) == route.as_ref()) else {
-                    return refuse(NoCode::Missing, format!("{name} is not paired with this computer any more."));
-                };
-                let there = match it.there {
-                    Ok(it) => it,
-                    Err(why) => return refuse(NoCode::Failed, format!("{name} is {why}.")),
-                };
-                if let Some(repo) = &repo {
-                    let Some(lies) = &there.branch else {
-                        return refuse(NoCode::Missing, format!("{name} does not have this repository."));
-                    };
-                    let ours = repo.branch.clone().unwrap_or_default();
-                    let of =
-                        |it: &str| if it.is_empty() { "no branch".into() } else { format!("the branch {}", plain(it)) };
-                    if *lies != ours {
-                        return refuse(
-                            NoCode::Invalid,
-                            format!("On {name} the project is on {}, here on {}.", of(lies), of(&ours)),
-                        );
-                    }
-                    if differs(&there.commit, &repo.commit) {
-                        return refuse(
-                            NoCode::Invalid,
-                            format!(
-                                "On {name} {} is at another commit than here. Push it here and pull it there.",
-                                of(lies)
-                            ),
-                        );
-                    }
-                }
-                Ok((host.on_of(there)?, repo))
-            };
-            let ready = ready.await.map_err(no_of);
-            let _ = host.change(|w| {
-                if w.kept::<Looks>(LOOKS_FOR, step)?.is_none() {
-                    return Ok(((), vec![]));
-                }
-                w.keep::<Looks>(LOOKS_FOR, step, None)?;
-                Ok(((), plans::begins_there(w, plan, nova_model::StepId(step), ready)?))
-            });
-        }
+        let ready = self.is_ready(&on, space, true).await.map_err(no_of);
+        let _ = self.change(|w| {
+            if w.kept::<Looks>(LOOKS_FOR, step)?.is_none() {
+                return Ok(((), vec![]));
+            }
+            w.keep::<Looks>(LOOKS_FOR, step, None)?;
+            Ok(((), plans::begins_there(w, plan, nova_model::StepId(step), ready)?))
+        });
     }
+
+    /// One goes on there with the work of another. It stands here already, and what it is told waits.
+    async fn goes_there(self: Arc<Self>, thing: ThingId, it: GoesTo) {
+        let ready = self.is_ready(&it.on, it.space.clone(), it.needs).await.map_err(no_of);
+        let _ = self.took(|w| {
+            let mut took = Took::default();
+            if w.kept::<GoesTo>(GOES_TO, thing.0)?.is_none() {
+                return Ok(took);
+            }
+            w.keep::<GoesTo>(GOES_TO, thing.0, None)?;
+            let Some(far) = far(w, thing)? else { return Ok(took) };
+            match (ready, w.thing(it.by)?) {
+                (Ok((on, repo)), Some(me)) => {
+                    let home = Home { me: &me, space: me.workspace, on: on.clone(), repo };
+                    wants_start(w, &home, it.begin)?;
+                    keeps(w, thing, &Far { on, ..far })?;
+                }
+                (Err(why), _) => never_began(w, thing, far, &why.words, &mut took)?,
+                (_, None) => {}
+            }
+            Ok(took)
+        });
+    }
+}
+
+/// How this project lies on another computer, when that is not as it lies here.
+enum Differs {
+    NotThere,
+    Branch(String),
+    Commit,
+}
+
+fn differs_there(there: &There, repo: &Repo) -> Option<Differs> {
+    match &there.branch {
+        None => Some(Differs::NotThere),
+        Some(it) if *it != repo.branch.clone().unwrap_or_default() => Some(Differs::Branch(it.clone())),
+        Some(_) => differs(&there.commit, &repo.commit).then_some(Differs::Commit),
+    }
+}
+
+fn lies_there(name: &str, there: &There, repo: &Repo) -> Result<()> {
+    let of = |it: &str| if it.is_empty() { "no branch".into() } else { format!("the branch {}", plain(it)) };
+    let ours = repo.branch.clone().unwrap_or_default();
+    match differs_there(there, repo) {
+        None => Ok(()),
+        Some(Differs::NotThere) => refuse(NoCode::Missing, format!("{name} does not have this repository.")),
+        Some(Differs::Branch(lies)) => {
+            refuse(NoCode::Invalid, format!("On {name} the project is on {}, here on {}.", of(&lies), of(&ours)))
+        }
+        Some(Differs::Commit) => refuse(
+            NoCode::Invalid,
+            format!("On {name} {} is at another commit than here. Push it here and pull it there.", of(&ours)),
+        ),
+    }
+}
+
+impl Host {
+    /// Where the work of this helper can go on. What stands in the way is known before anybody presses.
+    pub(crate) async fn places_for(self: &Arc<Self>, thing: ThingId) -> Result<Vec<Place>> {
+        let (space, needs) = self.write(Keep::Soon, |w| {
+            let Some(it) = w.thing(thing)? else { return refuse(NoCode::Missing, "This is not there any more.") };
+            Ok((w.workspace(it.workspace)?, relay::needs_files(&w.oldest(thing, u32::MAX)?)))
+        })?;
+        let (folder, name) = space.map_or((None, String::new()), |it| (it.folder, it.name));
+        let has_folder = folder.is_some();
+        let repo = self.repo_of(folder, &name).await.ok().flatten();
+        let asked = self.others(repo.clone(), false).await?;
+        let (known, names) = self.write(Keep::Soon, |w| Ok((w.all_kept::<Known>(HOSTS)?, names(w, &self.me)?)))?;
+        let called = |id: HostId, nick: &Option<String>| nick.clone().or(names.get(&id).cloned()).unwrap_or_default();
+        let nick = self.write(Keep::Soon, |w| self.nick(w))?;
+        let mut all = vec![Place { host: self.me.id, name: called(self.me.id, &nick), why: None }];
+        for it in asked.into_iter().filter(|it| !it.twin) {
+            let old = known.iter().map(|it| &it.1).find(|old| !old.gone && old.route == it.route);
+            let (id, nick) = match (&it.there, old) {
+                (Ok(there), _) => (there.host.id, there.nick.clone()),
+                (Err(_), Some(old)) => (old.host.id, old.nick.clone()),
+                // Nobody knows what it is called.
+                (Err(_), None) => continue,
+            };
+            let why = match (&it.there, &repo) {
+                (Err(AWAY), _) => Some("away".into()),
+                (Err(_), _) => Some("needs a newer Nova".into()),
+                (Ok(_), _) if !needs => None,
+                (Ok(_), None) => has_folder.then(|| "its project is no git repository".into()),
+                (Ok(there), Some(repo)) => differs_there(there, repo).map(|it| match it {
+                    Differs::NotThere => "does not have this project".into(),
+                    Differs::Branch(it) if it.is_empty() => "the project is on no branch there".into(),
+                    Differs::Branch(it) => format!("the project is on the branch {} there", plain(&it)),
+                    Differs::Commit => "the project is at another commit there".into(),
+                }),
+            };
+            all.push(Place { host: id, name: called(id, &nick), why });
+        }
+        Ok(all)
+    }
+}
+
+/// One that is to go on there with the work of another, until it is known whether that computer can do it.
+#[derive(Clone, Serialize, Deserialize)]
+struct GoesTo {
+    on: nova_model::plans::Elsewhere,
+    by: ThingId,
+    space: Option<Workspace>,
+    /// Whoever did it before worked with files, so it is nothing without them.
+    needs: bool,
+    begin: Begin,
+}
+
+/// It stands here from now on. `keep` looks whether that computer can do it.
+pub(super) fn goes_on(w: &mut Write, me: &Thing, space: WorkspaceId, to: &On, needs: bool, begin: Begin) -> Result<()> {
+    let on = nova_model::plans::Elsewhere { host: to.host.id, name: called(to) };
+    let home = Home { me, space, on: to.clone(), repo: None };
+    stands_there(w, &home, &begin)?;
+    let space = w.workspace(space)?;
+    w.keep(GOES_TO, begin.new.0, Some(&GoesTo { on, by: me.id, space, needs, begin }))
+}
+
+/// What is known of a computer of the person, for a row. Nothing: it is not paired.
+pub(super) fn known(w: &Write, me: &nova_model::Host, host: HostId) -> Result<Option<On>> {
+    let Some(it) = w.kept::<Known>(HOSTS, host.0)?.filter(|it| !it.gone) else { return Ok(None) };
+    let name = names(w, me)?.remove(&host).unwrap_or(it.host.name);
+    Ok(Some(On { host: nova_model::Host { name, ..it.host }, nick: it.nick, away: None, lost: false }))
+}
+
+/// The same under its name alone, for a sentence.
+pub fn place(on: Option<&On>) -> Option<String> {
+    on.map(called)
+}
+
+/// It was stopped, and another one goes on. Its row stays as it stands now, and its own copy there is where that says.
+/// `busy`: it worked until now.
+pub(super) fn stays_as(w: &mut Write, thing: ThingId, busy: bool) -> Result<()> {
+    let (Some(it), Some(row)) = (far(w, thing)?, w.thing(thing)?) else { return Ok(()) };
+    let copy = it.row.as_ref().and_then(|it| it.copy.clone());
+    keeps(w, thing, &Far { row: Some(Thing { copy, ..row }), ends: busy && it.begun, ..it })
+}
+
+/// Its own copy of the project, on that computer.
+pub(super) fn copy_there(w: &Write, thing: ThingId) -> Result<Option<String>> {
+    Ok(far(w, thing)?.and_then(|it| it.row?.copy).map(|it| it.folder))
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -2816,6 +3088,7 @@ pub struct Home<'a> {
     pub repo: Option<Repo>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Begin {
     pub new: ThingId,
     pub name: String,
@@ -2828,6 +3101,11 @@ pub struct Begin {
 
 /// It stands here from now on, and that computer hears of it.
 pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
+    stands_there(w, home, &it)?;
+    wants_start(w, home, it)
+}
+
+fn stands_there(w: &mut Write, home: &Home, it: &Begin) -> Result<()> {
     let by = home.me.id;
     let (rights, depth) = (health::rights_of(w, by)?, w.chain(by)?.depth + 1);
     let there = Thing {
@@ -2846,10 +3124,16 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
         never: false,
         unknown: false,
         same: None,
+        ends: false,
     };
     w.keep(FAR, it.new.0, Some(&far))?;
     w.put_thing(there)?;
-    w.set_chain(it.new, Chain { by: Some(by), depth, hops: w.chain(by)?.hops + 1 })?;
+    w.set_chain(it.new, Chain { by: Some(by), depth, hops: w.chain(by)?.hops + 1 })
+}
+
+fn wants_start(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
+    let by = home.me.id;
+    let (rights, depth) = (health::rights_of(w, by)?, w.chain(by)?.depth + 1);
     let start = Start {
         thing: it.new,
         name: it.name,
