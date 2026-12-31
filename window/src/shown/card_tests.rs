@@ -172,6 +172,67 @@ fn two_quick_presses_say_it_once() {
     }
 }
 
+/// The second press of a double click, and a key that is held, are for the question that was open, and not for the one that
+/// opened because of that and that nobody has read.
+#[test]
+fn a_double_click_answers_one_question() {
+    let text = "```ask\nWhich page first? | *Shop, News, Contact, Opening hours, About us\nWhich colour? | *Blue, Green, Yellow, Red, White, Black, Orange\nHow many? | 1 to 9, *3\nWho sees it? | any of *All, Friends\n```\n";
+    let narrow = || {
+        let mut s = asked(text);
+        s.window.ui.set_viewport(400.0, 860.0, 1.0);
+        s.run(400.0);
+        s
+    };
+    // So many milliseconds lie between two of three presses. None: they come before the next picture.
+    let presses = |s: &mut Screen, node: NodeId, ms: f64| {
+        let ((x, y), button) = (s.middle(node), PointerButton::Primary);
+        let (pointer, mods) = (stencil_ui::Pointer::default(), PLAIN);
+        s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        for clicks in 1..=3 {
+            s.does(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+            s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+            if ms > 0.0 {
+                s.run(ms);
+            }
+        }
+        s.run(400.0);
+    };
+    let news = |s: &Screen| s.all(".ask-body.is-open .ask-one");
+    for ms in [0.0, 150.0] {
+        // One in the second row: the next question has its first row there.
+        let mut s = narrow();
+        let (first, last) = (news(&s)[0], *news(&s).last().unwrap());
+        assert!(s.rect(last)[1] > s.rect(first)[1] + 30.0, "there are two rows");
+        presses(&mut s, last, ms);
+        assert_eq!((open(&s), on(&s)), ("Which colour?".into(), vec!["Blue".into()]), "{ms}");
+        assert_eq!(lines(&s), ["Which page first?: About us", "How many?: 3", "Who sees it?: All"], "{ms}");
+        // And here a rail, which takes a number with the press itself.
+        let last = *news(&s).last().unwrap();
+        presses(&mut s, last, ms);
+        assert_eq!((open(&s), s.typed(".ask-body.is-open .ask-number")), ("How many?".into(), "3"), "{ms}");
+        assert_eq!(lines(&s), ["Which page first?: About us", "Which colour?: Orange", "Who sees it?: All"], "{ms}");
+        for what in [NEXT, SKIP] {
+            let mut s = narrow();
+            let node = s.one(what);
+            presses(&mut s, node, ms);
+            assert_eq!((open(&s), on(&s)), ("Which colour?".into(), vec!["Blue".into()]), "{what}, {ms}");
+        }
+        // Where one takes several each press counts, as long as it is the same question.
+        hit(&mut s, ".ask-line", 2);
+        let friends = news(&s)[1];
+        presses(&mut s, friends, ms);
+        assert_eq!(on(&s), ["All", "Friends"], "there, and away, and there");
+    }
+    let mut s = narrow();
+    s.window.ui.focus(news(&s)[0]);
+    (0..9).for_each(|n| s.holds(Key::Enter, PLAIN, n > 0));
+    s.lets_go(Key::Enter, PLAIN);
+    assert_eq!((open(&s), on(&s)), ("Which colour?".into(), vec!["Blue".into()]), "held");
+    (0..9).for_each(|n| s.holds(Key::Escape, PLAIN, n > 0));
+    s.lets_go(Key::Escape, PLAIN);
+    assert_eq!((open(&s), &*lines(&s)[1]), ("How many?".into(), "Which colour?: Skipped"));
+}
+
 /// The bubble says only what is not as it was guessed.
 #[test]
 fn what_was_changed_stands_in_the_bubble_and_the_rest_in_the_card() {
@@ -330,6 +391,52 @@ fn it_is_answered_by_key_alone() {
     s.run(200.0);
     s.types("And the ribbon");
     assert_eq!(s.window.nova.desk.paper(thing(&s)).text, "And the ribbon", "and one goes on in the box");
+}
+
+/// Escape never throws away what was typed: from a field with words, and from a line that is closed, it only goes back to the
+/// box. On a choice and in an empty field it skips.
+#[test]
+fn escape_leaves_what_was_typed_where_it_is() {
+    let mut s = asked(
+        "```ask\nWho comes? | *Nobody, Both\nWhat do you call it? | words\nHow many? | 1 to 9, *3\nWhere? | *Here, There\n```\n",
+    );
+    let field = |what: &str| format!(".ask-body.is-open {what}");
+    let in_box = |s: &Screen| s.window.ui.focused() == Some(s.one(".box .field"));
+    let mut wrote = |line: Option<usize>, name: &str, what: &str, words: &str| {
+        line.into_iter().for_each(|it| hit(&mut s, ".ask-line", it));
+        s.press(&field(what));
+        s.takes_all();
+        s.types(words);
+        s.key(Key::Escape, PLAIN);
+        s.run(200.0);
+        assert!(in_box(&s), "{name}: one is out of it");
+        assert_eq!((open(&s), s.typed(&field(what))), (name.into(), words), "and it is as it was");
+    };
+    wrote(None, "Who comes?", ".ask-own", "My neighbour");
+    wrote(Some(0), "What do you call it?", ".ask-words", "The Easter page");
+    wrote(Some(1), "How many?", ".ask-number", "7");
+    let all = lines(&s);
+    assert_eq!(all, ["Who comes?: My neighbour", "What do you call it?: The Easter page", "Where?: Here"]);
+    let line = s.all(".ask-line")[0];
+    s.window.ui.focus(line);
+    s.key(Key::Escape, PLAIN);
+    s.run(200.0);
+    assert!(in_box(&s));
+    assert_eq!((open(&s), lines(&s)), ("How many?".into(), all), "nothing is skipped from a closed line");
+    hit(&mut s, ".ask-line", 1);
+    s.press(&field(".ask-words"));
+    s.takes_all();
+    s.backspace();
+    s.key(Key::Escape, PLAIN);
+    s.run(200.0);
+    assert_eq!((open(&s), &*lines(&s)[1]), ("Where?".into(), "What do you call it?: Skipped"));
+    s.window.ui.focus(s.all(&field(".ask-one"))[0]);
+    s.key(Key::Escape, PLAIN);
+    s.run(200.0);
+    assert_eq!(
+        said(&mut s, SEND),
+        "Who comes? | My neighbour | changed\nWhat do you call it? | | left open\nHow many? | 7 | changed\nWhere? | | left open"
+    );
 }
 
 #[test]
@@ -559,6 +666,61 @@ fn what_still_waits_for_its_agent_was_answered_too() {
     assert_eq!((open(&s), on(&s)), ("Which boxes?".into(), vec!["Small".into()]));
 }
 
+/// The same in a window that was opened after that, or on another computer: what was given stands in the words that wait, so
+/// the card asks again with all of it, and it stays there.
+#[test]
+fn what_is_taken_back_in_another_window_is_still_on_the_card() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    let hare = s.window.nova.data.join("hare.png");
+    std::fs::write(&hare, "a picture").unwrap();
+    s.say(&format!("say {}\nhold", EASTER.replace("20 to 130, *120", "€20 to €130, *€120").replace('\n', "\\n")));
+    s.until("it asks and works", |s| !s.all(SEND).is_empty());
+    s.run(300.0);
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    hit(&mut s, ".ask-line", 1);
+    s.instead("95");
+    hit(&mut s, ".ask-line", 2);
+    s.press(".ask-body.is-open .ask-own");
+    s.types("A courier, in the evening");
+    hit(&mut s, ".ask-line", 3);
+    hit(&mut s, "[data-does=choose-file]", 0);
+    let (_, then) = s.window.nova.take_dialogs().pop().expect("the window of the system");
+    then(&mut s.window.nova, vec![hare.clone()]);
+    s.run(200.0);
+    let thing = thing(&s);
+    let waits = |s: &Screen| {
+        let all = s.window.nova.desk.said_waiting(thing);
+        all.iter().map(|it| (it.text.to_owned(), it.files.to_vec())).collect::<Vec<_>>()
+    };
+    s.press(SEND);
+    s.until("it waits", |s| !waits(s).is_empty());
+    let gave = waits(&s);
+    assert_eq!(gave[0].1, [hare.to_string_lossy()]);
+    let mut other = s.beside();
+    other.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
+    other.until("it is there too", |s| !s.all(".waits-says").is_empty() && !s.all(".ask-card").is_empty());
+    other.run(400.0);
+    let was = lines(&other);
+    other.window.ui.focus(other.one(".waits-says"));
+    other.key(Key::Backspace, PLAIN);
+    other.until("it asks again", |s| !s.all(SEND).is_empty());
+    let stands = |s: &Screen| {
+        assert_eq!((open(s), on(s)), ("Which boxes?".into(), vec!["Small".into()]));
+        assert_eq!(lines(s)[1..], was[2..], "all that was given");
+    };
+    stands(&other);
+    // Longer than one can have it back with one press, and drawn anew.
+    other.run(9_000.0);
+    other.window.ui.set_viewport(700.0, 800.0, 1.0);
+    other.run(400.0);
+    stands(&other);
+    hit(&mut other, ".ask-line", 1);
+    assert_eq!(other.typed(".ask-body.is-open .ask-number"), "95", "its unit stands beside it");
+    other.press(SEND);
+    other.until("it waits again", |s| !waits(s).is_empty());
+    assert_eq!(waits(&other), gave, "the same words, and the same file goes along");
+}
+
 /// Words in the box go as always, and the card stays as it is, with what was chosen so far.
 #[test]
 fn who_writes_in_the_box_instead_leaves_the_card_as_it_is() {
@@ -700,16 +862,23 @@ fn however_it_is_fenced_it_can_be_answered() {
     }
 }
 
-/// Nova has no field for a password, a card or a key, whoever asks.
+/// Nova has no field for a password, a card or a key, whoever asks. A list that speaks of one is a list all the same, without
+/// the field for own words beside it.
 #[test]
 fn nobody_types_a_password_into_it() {
-    let mut s = asked("```ask\nPassword of the shop | words | I sign in for you\nWhich shop? | North, *South\n```\n");
-    assert!(s.all(".ask-card :is(input, textarea):not(.ask-own)").is_empty());
+    let mut s = asked(
+        "```ask\nPassword of the shop | words | I sign in for you\nHow do I come in? | words | With your password I am quick\nWhich one? | *The old one, A new one | Both are API keys\nWhich password shall it have? | *None, The one of the shop\nHow do you pay? | *By post, With a credit card\n```\n",
+    );
+    assert_eq!(s.all(".ask-card :is(input, textarea)").len(), 0, "{:?}", s.each(".ask-asks"));
+    assert_eq!(s.all(".ask-one").len(), 6, "what one only presses is there");
     assert!(s.says(".ask-body.is-open").contains("Nova has no field for passwords, cards and keys"));
     assert_eq!(
         said(&mut s, SEND),
-        "Password of the shop | | Nova has no field for this\nWhich shop? | South | as you guessed"
+        "Password of the shop | | Nova has no field for this\nHow do I come in? | | Nova has no field for this\nWhich one? | The old one | as you guessed\nWhich password shall it have? | None | as you guessed\nHow do you pay? | By post | as you guessed"
     );
+    // And any other list has it.
+    let s = asked("```ask\nWhich shop? | North, *South\nWhich cards? | *A6, A5\n```\n");
+    assert_eq!(s.all(".ask-card .ask-own").len(), 2);
 }
 
 /// Besides what it offers one can always say something else.

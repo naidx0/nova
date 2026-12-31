@@ -239,6 +239,8 @@ fn nobody_is_asked_for_a_password_a_card_or_a_key() {
         "The key of the shop | your secret key",
         "PIN | 0 to 9999",
         "Key file | a file | The private key of the server",
+        "How do I come in? | words | With your password I am quick",
+        "Which number? | 0 to 9999 | The PIN of the door",
     ] {
         assert_eq!(field(asks), Field::Never, "{asks}");
     }
@@ -249,8 +251,27 @@ fn nobody_is_asked_for_a_password_a_card_or_a_key() {
         "Shall the page have a password? | yes, *no",
         "Which tokens of the design? | *colours, sizes",
         "Pink or red?",
+        "How many signs at least? | 8 to 20, *12 | For the password of a new customer",
     ] {
         assert_ne!(field(asks), Field::Never, "{asks}");
+    }
+}
+
+/// A list that speaks of one stays a list. Only own words beside it would be a field for a secret.
+#[test]
+fn beside_a_list_that_speaks_of_a_secret_there_is_no_field() {
+    for asks in [
+        "Which password shall it have? | *None, The one of the shop",
+        "Which one shall I take? | *The first, The second | Both are your API keys",
+        "How does the door open? | *With a PIN, With a card",
+        "How do you pay? | *By post, Another way (your credit card)",
+        "¿Cuál? | *Una, Otra | Tu contraseña",
+    ] {
+        let all = questions(asks);
+        assert!(matches!(all[0].field, Field::List { .. }) && !all[0].takes_own(), "{asks}: {all:?}");
+    }
+    for asks in ["Which cards do we print? | *A6, A5", "Which tokens? | *colours, sizes | They stand in one file"] {
+        assert!(questions(asks)[0].takes_own(), "{asks}");
     }
 }
 

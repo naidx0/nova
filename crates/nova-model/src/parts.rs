@@ -404,6 +404,11 @@ impl Question {
         if self.asks.is_empty() { "?" } else { &self.asks }
     }
 
+    /// Whether one may say something else than what stands in its list.
+    pub fn takes_own(&self) -> bool {
+        true
+    }
+
     fn told(&self, given: &[String]) -> Told {
         let given: Vec<_> = given.iter().map(|it| it.trim()).filter(|it| !it.is_empty()).collect();
         let guess = self.field.guess();
