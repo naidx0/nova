@@ -198,7 +198,7 @@ async fn gives_a_password(house: &House, owner: &mut Seat, heard: &Heard) -> Str
     let wish = Wish { id, lock: STANDARD.encode(key.lock().bytes()) };
     let (mut ear, line, send) = nova_link::open(Box::new(tapped(reads::from_there(house).await, heard)));
     tokio::spawn(send);
-    line.send(Out::words(&Passwords::PasswordsWish(wish)).unwrap());
+    line.send(Out::words(&Passwords::PasswordsWish { wish, name: "Laptop".into() }).unwrap());
     let asked = |s: &Seat| -> Option<PasswordsAsk> {
         s.heard.iter().find_map(|it| if let Down::Passwords(it) = it { Some(it.clone()) } else { None })
     };

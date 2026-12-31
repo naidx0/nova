@@ -6,7 +6,9 @@
 //! hear that somebody asks.
 
 use crate::{
-    Host, Window, lock,
+    Host, Window,
+    decisions::clean,
+    lock,
     servers::across::{AWAY, Pipe},
 };
 use nova_link::{Ear, Line, Out};
@@ -31,6 +33,8 @@ const COUNTS: Duration = Duration::from_secs(10);
 const LATER: Duration = Duration::from_secs(10);
 /// It hangs up. An older Nova does, and so does one that takes nobody any more.
 const SILENT: &str = "The other computer gave no answer. It may need the new Nova.";
+/// So long is the name of a computer at most.
+const NAME: usize = 40;
 const OVER: &str = "Nobody waits for that any more.";
 
 #[derive(Default)]
@@ -92,7 +96,7 @@ impl Host {
             AskPasswords::Bring { road, wish } => {
                 let (id, (ends, ended)) = (wish.id, oneshot::channel());
                 lock(&self.passwords.there).insert(id, (window, ends));
-                let there = Passwords::PasswordsWish(wish);
+                let there = Passwords::PasswordsWish { wish, name: self.me.name.clone() };
                 let came = tokio::select! {
                     came = self.passwords_there(&road, &there, self.limits.gives + LATER) => came,
                     _ = ended => Err(failed(OVER)),
@@ -157,7 +161,10 @@ impl Host {
     async fn asks_for_passwords(&self, what: Passwords, device: &str) -> Came<Gives> {
         let me = &self.me.name;
         let closed = || no(NoCode::Missing, format!("Open Nova on {me}, and try again."));
-        let wish = if let Passwords::PasswordsWish(wish) = what { Some(wish) } else { None };
+        let (wish, name) = match what {
+            Passwords::PasswordsWish { wish, name } => (Some(wish), clean(&name, NAME)),
+            Passwords::PasswordsCount => (None, String::new()),
+        };
         let (id, person, (says, said)) = (Uuid::new_v4(), wish.is_some(), oneshot::channel());
         let _ends = {
             let mut core = self.core();
@@ -165,7 +172,6 @@ impl Host {
             if windows.is_empty() {
                 return Err(closed());
             }
-            let name = core.devices.iter().find(|it| it.id == device).map(|it| it.name.clone()).unwrap_or_default();
             {
                 let mut all = lock(&self.passwords.here);
                 if person && all.values().any(|it| it.person) {

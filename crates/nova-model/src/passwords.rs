@@ -70,5 +70,9 @@ pub struct PasswordsAsk {
 #[serde(rename_all = "snake_case")]
 pub enum Passwords {
     PasswordsCount,
-    PasswordsWish(Wish),
+    /// `name`: what the computer that asks calls itself. Its window says only that it is one.
+    PasswordsWish {
+        wish: Wish,
+        name: String,
+    },
 }

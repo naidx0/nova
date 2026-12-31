@@ -114,7 +114,11 @@ async fn saved_passwords_come_sealed_after_the_yes_there_and_nobody_on_the_way_r
     let mut beside = it.seat(1).await;
     let (key, wish, id) = brings(&near);
     let ask = question(&mut far, 0).await;
-    assert_eq!((&*ask.device, ask.wish.as_ref()), ("the first", Some(&wish)), "one sees who asks");
+    assert_eq!(
+        (&*ask.device, &*ask.name, ask.wish.as_ref()),
+        ("the first", "Laptop", Some(&wish)),
+        "one sees who asks"
+    );
     assert_eq!(question(&mut beside, 0).await, ask, "each window there has it, wherever the person sits");
     // As long as nobody says yes, nothing comes.
     _ = timeout(Duration::from_millis(500), async { while near.hear().await.is_ok() {} }).await;
@@ -220,13 +224,13 @@ async fn who_is_not_paired_a_guest_and_a_room_get_nothing() {
     assert!(door.send(guest).await.is_ok());
     let (mut ear, line, send) = nova_link::open(Box::new(stream));
     tokio::spawn(send);
-    line.send(nova_link::Out::words(&Passwords::PasswordsWish(wants().1)).unwrap());
+    line.send(nova_link::Out::words(&Passwords::PasswordsWish { wish: wants().1, name: "Laptop".into() }).unwrap());
     assert!(timeout(LONG_ENOUGH, ear.next::<serde_json::Value>()).await.unwrap().is_err(), "it hangs up");
     // The same from a program on that computer itself.
     let local = nova_link::Local::of(it.folders[1].path()).unwrap();
     let (mut ear, line, send) = nova_link::open(nova_link::Road::dial(&local).await.unwrap());
     tokio::spawn(send);
-    line.send(nova_link::Out::words(&Passwords::PasswordsWish(wants().1)).unwrap());
+    line.send(nova_link::Out::words(&Passwords::PasswordsWish { wish: wants().1, name: "Laptop".into() }).unwrap());
     assert!(timeout(LONG_ENOUGH, ear.next::<serde_json::Value>()).await.unwrap().is_err(), "it hangs up");
     assert!(questions(&far).is_empty());
     let nobody = AskPasswords::Bring { road: "somebody".into(), wish: wants().1 };
