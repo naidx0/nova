@@ -241,6 +241,8 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* A page that comes: its sign steps back and breathes, but a quick one never does. Where nothing may move it only stands back.
    It is no ring: that means an agent at work. */
 .mark.comes { opacity: 0.33; animation: whole var(--quick), breathes var(--breathes) var(--quick); }
+/* The light edge of a dark sign lies outside of its box, and would stay out of what steps back. */
+.mark.comes::after { content: ""; position: absolute; inset: -1px; }
 @keyframes whole { from, to { opacity: 1; } }
 @keyframes breathes { from { opacity: 0.33; } to { opacity: 0.67; } }
 .unseen .mark.comes { animation-play-state: paused; }
