@@ -4,7 +4,7 @@
 
 use base64::Engine as _;
 use nova_desk::*;
-use nova_model::{Row as Fact, files::Files, *};
+use nova_model::{Row as Fact, carry, files::Files, *};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use uuid::Uuid;
@@ -87,6 +87,10 @@ pub struct Engine {
     pub hops: Option<Vec<nova_model::Hop>>,
     pub asked_hops: usize,
     pub asked_names: usize,
+    /// Where the work of a helper can go on, how often somebody asked that, and what a person had begin.
+    pub places: Vec<nova_model::Place>,
+    pub asked_places: usize,
+    pub starts: Vec<(ThingId, Option<HostId>)>,
     /// What lies in its Inbox, and what was done with it.
     pub came: Vec<brain::Talk>,
     /// The keys of the sources of its Inbox.
@@ -129,11 +133,21 @@ pub struct Engine {
     pub given: HashMap<Uuid, Vec<u8>>,
     /// Its disk is, so it takes no file.
     pub full: bool,
+    /// Each press for a whole batch, as it came.
+    pub batched: Vec<Act>,
+    /// It says no to them.
+    pub no_batch: bool,
     /// What each part answers when it is asked how it stands. One that is not here says nothing at all.
     pub parts: HashMap<health::Part, Result<health::Health, No>>,
     /// An `old` one tells nobody else of them.
     pub plugins: Vec<servers::Plugin>,
     pub asked_plugins: usize,
+    /// What another computer of the person has, as this one says it. What was asked of it, and why some of it did not come.
+    pub carries: Result<Vec<carry::Coming>, No>,
+    pub carry_asked: Vec<carry::AskCarry>,
+    pub carry_fails: Vec<(String, String)>,
+    /// The other computer went away before these.
+    pub carry_waits: Vec<String>,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -211,8 +225,14 @@ impl Engine {
             parts: HashMap::new(),
             plugins: vec![],
             asked_plugins: 0,
+            carries: Ok(vec![]),
+            carry_asked: vec![],
+            carry_fails: vec![],
+            carry_waits: vec![],
             given: HashMap::new(),
             full: false,
+            batched: vec![],
+            no_batch: false,
             paces: vec![],
             made: vec![],
             times: Some(Given::default()),
@@ -224,6 +244,9 @@ impl Engine {
             hops: Some(vec![]),
             asked_hops: 0,
             asked_names: 0,
+            places: vec![],
+            asked_places: 0,
+            starts: vec![],
             came: vec![],
             came_did: vec![],
             came_said: vec![],
@@ -321,6 +344,7 @@ impl Engine {
                 Fact::Server(it) => it.rev = rev,
                 Fact::Plan(it) => it.rev = rev,
                 Fact::Draft(it) => it.rev = rev,
+                Fact::Batch(it) => it.rev = rev,
                 Fact::Unknown(odd) => odd["routine"]["rev"] = rev.into(),
                 Fact::Gone(_) => {}
             }
@@ -603,6 +627,24 @@ impl Engine {
                     line.down.push_back(Down::Got { id, got });
                     return true;
                 }
+                if let Get::Carry(ask) = &get {
+                    self.carry_asked.push(ask.clone());
+                    let came = |it: &carry::Ticked| {
+                        let why = self.carry_fails.iter().find(|no| no.0 == it.key).map(|no| no.1.clone());
+                        let has_id = matches!(it.kind, carry::Carries::Plugin | carry::Carries::Service);
+                        let waits = self.carry_waits.contains(&it.key);
+                        let why = why.or(waits.then(|| "The other computer is away.".into()));
+                        let id = (has_id && why.is_none()).then(Uuid::now_v7);
+                        carry::Arrived { kind: it.kind, key: it.key.clone(), id, why, waits }
+                    };
+                    let got = match ask {
+                        carry::AskCarry::Has(_) => Ok(carry::GotCarry::Has),
+                        carry::AskCarry::From { .. } => self.carries.clone().map(carry::GotCarry::There),
+                        carry::AskCarry::Bring { all, .. } => Ok(carry::GotCarry::Came(all.iter().map(came).collect())),
+                    };
+                    line.down.push_back(Down::Got { id, got: got.map(Got::Carry) });
+                    return true;
+                }
                 if let Get::Bring { name, .. } = &get
                     && self.full
                 {
@@ -617,6 +659,7 @@ impl Engine {
                     there.extend(base64::prelude::BASE64_STANDARD.decode(piece).unwrap());
                 }
                 self.asked_names += usize::from(matches!(get, Get::Names { .. }));
+                self.asked_places += usize::from(matches!(get, Get::Places(_)));
                 if let Get::Hops { before, .. } = &get {
                     self.asked_hops += 1;
                     let older = |it: &&nova_model::Hop| before.is_none_or(|n| it.n < n);
@@ -654,6 +697,7 @@ impl Engine {
                     }
                     Get::Agents => Got::Agents(self.agents.clone()),
                     Get::Find { text, count } => Got::Find(self.file.find(&text, count)),
+                    Get::Places(_) => Got::Places(self.places.clone()),
                     Get::Names { .. } => Got::Names(Files::of("/shop".into(), self.names.clone())),
                     Get::Slashes { typed, .. } => {
                         Got::Slashes(if typed || !self.waits_for_slash { self.slashes.clone() } else { vec![] })
@@ -667,6 +711,7 @@ impl Engine {
                     Get::Running => Got::Running(vec![]),
                     Get::Spent { .. } => Got::Spent(self.spent.clone()),
                     Get::Logged { .. } => Got::Logged(self.logged.clone()),
+                    Get::Holds => Got::Holds(vec![]),
                     Get::Takes { .. } => Got::Takes(self.takes.clone()),
                     Get::Held => Got::Held(Default::default()),
                     Get::Prints { .. } => Got::Prints { text: String::new(), had: 0, over: true },
@@ -851,15 +896,17 @@ impl Engine {
                     | Get::Renew(_)
                     | Get::Changes(_)
                     | Get::Check(_)
+                    | Get::Carry(_)
                     | Get::Server(_)
                     | Get::Shared { .. }
                     | Get::Showed { .. }
                     | Get::Folders(_)
-                    | Get::Places(_)
                     | Get::Show { .. }
                     | Get::File { .. }
                     | Get::Seen { .. }
                     | Get::Join { .. }
+                    | Get::Carry(_)
+                    | Get::Passwords(_)
                     | Get::Unknown(_) => Got::Find(vec![]),
                 };
                 line.down.push_back(Down::Got { id, got: Ok(got) });
@@ -883,6 +930,7 @@ impl Engine {
             | Up::Yours(_)
             | Up::Uses(_)
             | Up::Rests(_)
+            | Up::Newest(_)
             | Up::Keeps(_) => {}
         }
         true
@@ -1001,6 +1049,10 @@ impl Engine {
             }),
             Act::Move { id, workspace } => self.with(id, |t| t.workspace = workspace),
             Act::Job { .. } => no(NoCode::Late),
+            Act::StartNow { thing, at } => {
+                self.starts.push((thing, at.map(|it| it.on)));
+                Outcome::Ok
+            }
             Act::Group { id, group } => self.with(id, |t| t.group = group),
             Act::Nick { id, nick } => {
                 self.change(id, |t| t.nick = (!nick.is_empty()).then_some(nick));
@@ -1052,6 +1104,15 @@ impl Engine {
                 });
                 Outcome::Ok
             }
+            Act::Board { .. } if self.old => no(NoCode::Invalid),
+            Act::Board { id, board } => {
+                self.change(id, |t| {
+                    if t.board.is_none_or(|old| old.at <= board.at) {
+                        t.board = Some(board)
+                    }
+                });
+                Outcome::Ok
+            }
             Act::DropLasting(it) => {
                 self.change(ThingId(self.me.id.0), |t| t.lasting.retain(|one| *one != it));
                 Outcome::Ok
@@ -1064,6 +1125,34 @@ impl Engine {
                 self.with(id, |t| t.kind = Kind::Thread { pick: Some(pick) })
             }
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
+            Act::Batch { .. } if self.no_batch => no(NoCode::Late),
+            Act::Batch { batch, ref things, does, at } => {
+                self.batched.push(it.act.clone());
+                let Some(Fact::Batch(mut its)) = row(&self.file, batch.0) else { return no(NoCode::Missing) };
+                let at = Thing::pressed_at(at, now);
+                use nova_model::DoBatch::*;
+                let things = match does {
+                    BringBack => its.away.extract_if(.., |it| things.is_empty() || things.contains(it)).collect(),
+                    _ => things.clone(),
+                };
+                let was = |id: &ThingId| self.things().iter().any(|t| t.id == *id && t.settled && !t.inside);
+                if does == PutAway {
+                    its.settled.extend(things.iter().copied().filter(was));
+                }
+                let stay = std::mem::take(&mut its.settled);
+                for id in things.iter().filter(|id| does == Stop || !stay.contains(id)) {
+                    self.change(*id, |t| match does {
+                        Stop => (t.mark, t.line) = (Mark::Seen, nova_model::STOPPED.into()),
+                        does => t.pressed(does == PutAway, at),
+                    });
+                }
+                its.settled = stay.into_iter().filter(|id| does != BringBack || !things.contains(id)).collect();
+                if does == PutAway {
+                    its.away.extend(things);
+                }
+                self.write(vec![Fact::Batch(its)], vec![]);
+                Outcome::Ok
+            }
             Act::Settle { id, settled, at } => {
                 let now = self.now;
                 self.with(id, |t| t.pressed(settled, Thing::pressed_at(at, now)))
@@ -1584,7 +1673,7 @@ impl Link {
             Up::Get { id, get } => self.gets.push((id, get)),
             Up::Hello { .. } | Up::Terminal { .. } | Up::Pages(_) | Up::Lent(_) | Up::Busy(_) | Up::Paged { .. } => {}
             Up::Soon(_) | Up::Offers(_) | Up::Prints(_) => {}
-            Up::Yours(_) | Up::Keeps(_) | Up::Uses(_) | Up::Rests(_) => {}
+            Up::Yours(_) | Up::Keeps(_) | Up::Uses(_) | Up::Rests(_) | Up::Newest(_) => {}
         }
         if let Some(line) = self.at.filter(|_| !self.away).and_then(|at| computer.lines.get_mut(&at)) {
             line.up.push_back(up);
@@ -1637,6 +1726,7 @@ impl Link {
             | Down::Does { .. }
             | Down::Page(_)
             | Down::Window(_)
+            | Down::Another(_)
             | Down::Here(_)
             | Down::Again { .. }
             | Down::SetHere(_)
@@ -1647,10 +1737,12 @@ impl Link {
             | Down::Plans(_)
             | Down::Rights(_)
             | Down::Freely(_)
+            | Down::Passwords(_)
             | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)
             | Down::Renewal(_)
+            | Down::ComesNewest
             | Down::Busy(_) => true,
         }
     }

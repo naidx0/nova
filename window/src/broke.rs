@@ -64,7 +64,7 @@ mod tests {
             }
         };
         // At the foot of the settings.
-        s.press("#settings");
+        s.general();
         s.until("the settings", |s| !s.all("#tell-broke").is_empty());
         let row = s.one("#tell-broke");
         s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);

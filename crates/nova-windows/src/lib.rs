@@ -216,20 +216,135 @@ impl Room {
     }
 }
 
+/// A program as it runs now. Its name is what it says of itself, and any other can say the same. Opened again it is another one,
+/// also with the same number, for the system gives those out again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub process: u32,
+    pub since: u64,
+}
+
+/// Programs of which one window is lent and never all of them, by the file that runs or by what a Mac calls them: browsers,
+/// what keeps passwords, terminals, what looks after the system and Nova, and what has a whole other computer in its window.
+/// The folders are among them, because the old settings of Windows stand in the same program.
+/// Not checked at their makers, and lent whole if they are called otherwise: `termius`, `mobaxterm`, `vmconnect`, `parsecd`,
+/// `virtualboxvm`, `teamviewer`, `vmware` and `vmplayer` on Windows, `com.dashlane` and `com.markmcguill.strongbox` on a Mac.
+#[cfg(any(windows, target_os = "macos", test))]
+const ONE_BY_ONE: &str = if cfg!(target_os = "macos") {
+    "\
+    com.google.chrome org.chromium com.apple.safari com.apple.safaritechnologypreview com.microsoft.edgemac \
+    com.brave.browser org.mozilla io.gitlab.librewolf-community net.librewolf company.thebrowser com.operasoftware \
+    com.vivaldi com.duckduckgo com.kagi app.zen-browser ai.perplexity.comet com.openai.atlas org.torproject \
+    net.waterfox ru.yandex net.imput.helium com.1password com.agilebits com.bitwarden org.keepassxc org.keepassx \
+    com.apple.passwords com.apple.keychainaccess com.dashlane com.lastpass me.proton.pass com.nordsec.nordpass \
+    in.sinew.enpass-desktop com.keepersecurity com.markmcguill.strongbox com.apple.terminal com.googlecode.iterm2 \
+    com.mitchellh.ghostty net.kovidgoyal.kitty org.alacritty com.github.wez.wezterm dev.warp co.zeit.hyper org.tabby \
+    com.raphaelamorim.rio com.termius-dmg.mac com.apple.finder com.apple.scripteditor2 com.apple.activitymonitor \
+    com.apple.diskutility com.apple.systempreferences com.apple.systemsettings app.trysequence.nova com.microsoft.rdc \
+    com.apple.screensharing com.parallels com.vmware.fusion org.virtualbox com.teamviewer com.philandro.anydesk \
+    com.utmapp tv.parsec com.carriez.rustdesk com.nomachine com.citrix com.p5sys.jump com.lemonmojo com.devolutions"
+} else {
+    "\
+    chrome chromium msedge msedgewebview2 brave firefox opera opera_gx vivaldi arc zen librewolf waterfox floorp \
+    thorium duckduckgo browser comet atlas dia iexplore 1password bitwarden keepassxc keepass dashlane lastpass \
+    protonpass nordpass enpass keeperpasswordmanager roboform windowsterminal openconsole conhost cmd powershell \
+    powershell_ise pwsh wsl mintty alacritty wezterm-gui kitty ghostty rio warp hyper tabby putty conemu conemu64 \
+    mobaxterm termius systemsettings explorer control mmc regedit taskmgr credwiz rundll32 applicationframehost nova \
+    mstsc msrdc msrdcw vmconnect vmware vmplayer virtualboxvm anydesk teamviewer parsecd rustdesk"
+};
+
+/// `file`: its name without the folder on Windows, and what the system calls it on a Mac. Never what it says of itself.
+#[cfg(any(windows, target_os = "macos", test))]
+fn one_by_one(file: &str) -> bool {
+    let file = file.to_lowercase();
+    if cfg!(target_os = "macos") {
+        // `com.google.Chrome.beta` is one too.
+        return ONE_BY_ONE
+            .split(' ')
+            .any(|it| file.strip_prefix(it).is_some_and(|more| more.is_empty() || more.starts_with(['.', '-'])));
+    }
+    ONE_BY_ONE.split(' ').any(|it| it == file.strip_suffix(".exe").unwrap_or(&file))
+}
+
 /// A window that a person could lend.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Open {
     pub id: WindowId,
     pub name: String,
     pub program: String,
+    /// Which running one that is, where all of its windows can be lent at once.
+    pub of: Option<Program>,
     pub size: (i32, i32),
     /// Why it cannot be lent, in plain words.
     pub no: Option<&'static str>,
 }
 
+/// A program that is on this computer, whether it runs or not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Installed {
+    pub name: String,
+    /// What the person would press to open it: a shortcut of the start menu, or a program of a Mac.
+    pub file: std::path::PathBuf,
+    /// The program that runs then.
+    pub runs: std::path::PathBuf,
+    /// Whether all of its windows can be lent at once.
+    pub whole: bool,
+}
+
+/// Those that a person can open. It reads the disk, so never on the thread of a window.
+pub fn installed() -> Vec<Installed> {
+    sys::installed()
+}
+
+/// Opens it as its person would, but not in front of what they do where the system allows that. The system is never made to
+/// ask them for more rights. It waits for the system, so never on the thread of a window.
+pub fn starts(it: &Installed) -> Result<(), String> {
+    sys::starts(it)
+}
+
+/// Whether this window belongs to that program, by the file that runs and not by what it says of itself.
+pub fn is_of(window: WindowId, it: &Installed) -> bool {
+    sys::is_of(window, it)
+}
+
+/// The one program that an agent means by these words. When none fits, or several do, nothing is opened.
+pub fn meant_program<'a>(all: &'a [Installed], words: &str) -> Option<&'a Installed> {
+    type Way<'a> = &'a dyn Fn(&[String]) -> bool;
+    let split = |it: &str| it.to_lowercase().split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let words = split(words);
+    let within = |a: &[String], b: &[String]| a.iter().all(|it| b.contains(it));
+    let ways: [Way; 3] = [
+        &|name| name == words,
+        &|name| within(&words, name),
+        // "Microsoft Excel" is Excel, and a whole sentence is nothing.
+        &|name| within(name, &words) && words.len() <= name.len() + 1,
+    ];
+    let fits = |way: &Way| {
+        let all: Vec<_> =
+            all.iter().filter(|it| Some(split(&it.name)).is_some_and(|it| !it.is_empty() && way(&it))).collect();
+        (!all.is_empty()).then_some(all)
+    };
+    match ways.iter().find_map(fits).filter(|_| !words.is_empty())?[..] {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
+/// Whether any window at all fits these words, also one of several and one that cannot be lent.
+pub fn fits_any(open: &[Open], words: &str) -> bool {
+    fitting(open, words).is_some()
+}
+
 /// The one window that an agent means by these words: by its name, by its program, or by all of the words in both. When
 /// none fits, or several do, the person has to choose.
 pub fn meant<'a>(open: &'a [Open], words: &str) -> Option<&'a Open> {
+    match fitting(open, words)?[..] {
+        [one] if one.no.is_none() => Some(one),
+        _ => None,
+    }
+}
+
+fn fitting<'a>(open: &'a [Open], words: &str) -> Option<Vec<&'a Open>> {
     type Way<'a> = &'a dyn Fn(&str, &str) -> bool;
     let words = words.trim().to_lowercase();
     let ways: [Way; 4] = [
@@ -242,10 +357,7 @@ pub fn meant<'a>(open: &'a [Open], words: &str) -> Option<&'a Open> {
         let all = open.iter().filter(|it| way(&it.name.to_lowercase(), &it.program.to_lowercase()));
         Some(all.collect::<Vec<_>>()).filter(|all| !all.is_empty())
     };
-    match &ways.iter().find_map(fits).filter(|_| !words.is_empty())?[..] {
-        [one] if one.no.is_none() => Some(one),
-        _ => None,
-    }
+    ways.iter().find_map(fits).filter(|_| !words.is_empty())
 }
 
 /// Who has the window. The person takes it from an agent by touching it.
@@ -333,11 +445,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_browser_a_terminal_and_what_keeps_passwords_are_lent_window_by_window() {
+        let (never, whole): (&[_], &[_]) = if cfg!(target_os = "macos") {
+            (
+                &[
+                    "com.google.Chrome.beta",
+                    "org.mozilla.firefox",
+                    "com.nordsec.nordpass",
+                    "com.apple.finder",
+                    "com.microsoft.rdc.macos",
+                    "com.parallels.desktop.console",
+                    "com.utmapp.UTM",
+                ],
+                &["com.microsoft.Excel", "com.google.chromecast"],
+            )
+        } else {
+            (
+                &["Chrome.exe", "firefox.EXE", "Bitwarden.exe", "WindowsTerminal.exe", "ConEmu64.exe", "mstsc.exe"],
+                &["EXCEL.EXE", "chromecast.exe"],
+            )
+        };
+        assert!(never.iter().all(|it| one_by_one(it)));
+        assert!(!whole.iter().any(|it| one_by_one(it)));
+        assert_eq!(ONE_BY_ONE, ONE_BY_ONE.to_lowercase(), "they are looked for in small letters");
+    }
+
+    #[test]
+    fn a_program_is_found_by_what_an_agent_calls_it_only_when_no_other_fits() {
+        let one = |name: &str| Installed { name: name.into(), file: name.into(), runs: name.into(), whole: true };
+        let all =
+            ["Excel", "Word", "Adobe Photoshop 2026", "Visual Studio 2026", "Visual Studio Code", "Notes"].map(one);
+        let found = |words: &str| meant_program(&all, words).map(|it| &*it.name);
+        assert_eq!(found("excel"), Some("Excel"));
+        assert_eq!(found("Microsoft Word"), Some("Word"));
+        assert_eq!(found("photoshop"), Some("Adobe Photoshop 2026"));
+        assert_eq!(found("Visual Studio Code"), Some("Visual Studio Code"));
+        for words in ["Visual Studio", "cel", "", " ", "my notes of today", "Calendar"] {
+            assert_eq!(found(words), None, "{words}");
+        }
+    }
+
+    #[test]
     fn a_window_is_found_by_what_an_agent_calls_it_only_when_no_other_fits() {
         let one = |n, name: &str, program: &str, no| Open {
             id: WindowId(n),
             name: name.into(),
             program: program.into(),
+            of: None,
             size: (9, 9),
             no,
         };

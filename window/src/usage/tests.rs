@@ -854,7 +854,7 @@ fn before_an_agent_has_said_anything_the_page_says_so() {
     // The keys open it, too, also from the settings.
     s.press("#control");
     assert!(s.all(".usage").is_empty());
-    s.press("#settings");
+    s.general();
     s.key(Key::Char('U'), Modifiers { primary: true, shift: true, ..Modifiers::default() });
     s.run(48.0);
     assert_eq!(s.all(".usage").len(), 1);
@@ -951,9 +951,9 @@ fn only_a_plan_with_limits_has_a_card_and_all_others_share_one_line() {
     set_up(&mut s, &["gemini", "grok", "copilot", "cursor", "opencode", "pretend"]);
     let plans = [
         "Claude CodeWork, Max5 hours34%new in 3 h 01Week61%new ",
-        "Claude CodeStudio, Pro5 hours92%new in 3 h 01Week40%new ",
+        "Claude CodeStudio, ProUse5 hours92%new in 3 h 01Week40%new ",
         "CodexWork, ChatGPT Plus5 hours12%new in 3 h 01Week71%new ",
-        "CodexHome, ChatGPT Pro5 hours3%new in 3 h 01Week8%new ",
+        "CodexHome, ChatGPT ProUse5 hours3%new in 3 h 01Week8%new ",
     ];
     let all = cards(&mut s);
     let says: Vec<_> = all[..4].iter().map(|it| s.window.ui.text_content(*it)).collect();
@@ -1090,7 +1090,7 @@ fn a_stretch_that_is_over_keeps_its_place_and_is_new_again() {
     let says: Vec<_> = all[..3].iter().map(|it| s.window.ui.text_content(*it)).collect();
     assert_eq!(all.len(), 4, "{says:?}");
     assert!(says[0].starts_with("Claude CodeWork, Max5 hoursnew againWeek61%new "), "{says:?}");
-    assert_eq!(says[1], "Claude CodeStudio, Pro5 hoursnew againWeeknew again");
+    assert_eq!(says[1], "Claude CodeStudio, ProUse5 hoursnew againWeeknew again");
     let full: Vec<_> =
         in_cards(&mut s, ".usage-limit .usage-full > div").into_iter().map(|it| s.rect(it)[2] > 1.0).collect();
     assert_eq!(full, [false, true, false, false, true, true]);
@@ -1867,6 +1867,7 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         "Sign out",
         "Name this account",
         "Switch account",
+        "When this plan is used up",
         "Add another account",
         "Look for an update",
         "Show where it is kept",
@@ -1985,6 +1986,7 @@ fn the_dots_of_a_card_switch_add_sign_out_and_remove() {
             "Sign in again",
             "Name this account",
             "Switch account",
+            "When this plan is used up",
             "Add another account",
             "Look for an update",
             "Remove"

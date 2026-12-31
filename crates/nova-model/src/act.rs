@@ -40,6 +40,13 @@ pub struct Do {
     pub act: Act,
 }
 
+/// Where another one begins in the place of one that waits. The window makes the id, as for `Make`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartAt {
+    pub new: ThingId,
+    pub on: crate::HostId,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
@@ -172,6 +179,23 @@ pub enum Act {
         /// The computer it goes on at. Nothing: the one that keeps its session.
         on: Option<crate::HostId>,
     },
+    /// One press for helpers of one batch, for exactly these. All of it is done in one write, or nothing.
+    Batch {
+        batch: crate::BatchId,
+        things: Vec<ThingId>,
+        does: crate::DoBatch,
+        /// As in `Settle`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Ms>,
+    },
+    /// A helper that waits until there is room begins at once, before all others. There is no tool for it: only a person
+    /// decides that.
+    StartNow {
+        thing: ThingId,
+        /// Another one begins with the same order on this computer, and this one steps aside. Nothing: it begins itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<StartAt>,
+    },
     /// Ends one command that runs, in a turn or behind it, and nothing else. The agent goes on.
     StopCall {
         thing: ThingId,
@@ -186,6 +210,11 @@ pub enum Act {
         /// windows do not say it, and older engines pass over it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<Ms>,
+    },
+    /// What `Job::idle` says of this one was read, and it goes on. It is not said of it again.
+    KeepJob {
+        thing: ThingId,
+        job: JobId,
     },
     /// It was told to stop and does not: its program is ended. The talk stays and can go on.
     End {
@@ -310,6 +339,11 @@ pub enum Act {
     Panels {
         id: ThingId,
         panels: crate::Sorted,
+    },
+    /// Whether this Nova shows the helpers of each session as a board.
+    Board {
+        id: ThingId,
+        board: crate::Board,
     },
     /// This session is to be named by its agent once more, whoever named it. When that gives none, after its first words.
     NameAnew {

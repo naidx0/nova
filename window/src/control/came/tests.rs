@@ -2399,7 +2399,7 @@ fn the_person_chooses_who_reads_and_says_yes_before_the_first_letter_goes() {
     s.press("#way-everything");
     s.until("the letters", |s| !s.all(".mail-one").is_empty());
     assert!(!s.text().contains("Sorted by"), "it is set once, so it is among the settings");
-    s.press("#settings");
+    s.general();
     s.until("the one place for it", |s| s.says("#came-reader") == "Rules");
     let read = |s: &Screen| s.log().contains("read with");
     let reader = |s: &mut Screen| {
@@ -2428,7 +2428,7 @@ fn the_person_chooses_who_reads_and_says_yes_before_the_first_letter_goes() {
     s.run(200.0);
     // Also before one has looked into the Inbox.
     let mut s = s.again();
-    s.press("#settings");
+    s.general();
     s.until("it is known", |s| s.all("#came-reader").len() == 1 && s.says("#came-reader") == name);
     reader(&mut s);
     s.choose("No model, only rules");

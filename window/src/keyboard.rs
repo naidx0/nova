@@ -45,6 +45,9 @@ fn escape_closes_a_menu_and_not_what_it_lies_over_and_one_is_where_one_was() {
     let mut s = Screen::new();
     s.key(Key::Char(','), CTRL);
     s.run(300.0);
+    // While something is not set up they open there.
+    s.press("#list-general");
+    s.run(300.0);
     tab_to(&mut s, "#search-with");
     s.key(Key::Enter, NONE);
     s.run(300.0);
@@ -225,6 +228,9 @@ fn a_choice_in_the_settings_is_one_stop_and_the_arrows_go_through_it() {
     let mut s = Screen::new();
     s.key(Key::Char(','), CTRL);
     s.run(300.0);
+    // While something is not set up they open there.
+    s.press("#list-general");
+    s.run(300.0);
     tab_to(&mut s, "#size-100");
     s.key(Key::Right, NONE);
     s.run(300.0);
@@ -248,8 +254,10 @@ fn who_comes_to_the_changes_by_key_sees_which_part_the_keys_are_for() {
     let id = s.window.nova.desk.projects().iter().find(|it| it.name == "Shop").unwrap().id;
     s.window.nova.act(|d| d.choose_project(thing, id));
     s.say("edit cart.ts export const a = 1\nsay Done.");
-    s.until("it rests", |s| !s.all(".changed").is_empty() && s.window.nova.desk.running().is_empty());
-    tab_to(&mut s, ".changed");
+    s.until("it rests", |s| !s.all(".proof-lines").is_empty() && s.window.nova.desk.running().is_empty());
+    tab_to(&mut s, ".proof-lines");
+    s.key(Key::Enter, NONE);
+    tab_to(&mut s, ".proof-file");
     s.key(Key::Enter, NONE);
     s.until("the changes", |s| !s.all(".ch-page.keys .here").is_empty());
 }
@@ -448,7 +456,9 @@ fn hour(wide: f32, high: f32) {
     s.until("it rests", |s| s.window.nova.desk.running().is_empty());
     w.stop(s, "rests");
     w.round(s, 30);
-    if w.to(s, ".changed") {
+    if w.to(s, ".proof-lines") {
+        w.key(s, Key::Enter, NONE, "changed-lines");
+        w.to(s, ".proof-file");
         w.key(s, Key::Enter, NONE, "changes");
         s.live(1500.0, |_, _| ());
         w.stop(s, "changes-there");

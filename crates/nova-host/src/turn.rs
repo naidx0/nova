@@ -17,13 +17,15 @@ use crate::{
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
-    Answer, Ask, AskId, AskKind, AskState, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER, Item,
-    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
-    Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
+    Answer, Ask, AskId, AskKind, AskState, AtLimit, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER,
+    Item, ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent,
+    Soon, Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account,
+    proof::{self, Measured},
+    says_nothing,
     times::BEAT,
     tools::{NAMED, is_for},
 };
-use nova_store::{Error, Keep, News, Result, Turn, Write, now};
+use nova_store::{Error, Finder, Keep, News, Result, Turn, Write, now};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -148,6 +150,8 @@ pub struct Worker {
     over: bool,
     /// Messages waited for their plan as the turn began that runs now, so its end says nothing of them.
     stood: bool,
+    /// What was done for the answer to the question that it is at.
+    work: sources::Work,
 }
 
 struct Steering {
@@ -568,6 +572,7 @@ fn end_turn(
     ended.model = ended.model.or(answers.and_then(|it| it.model));
     ended.agent = of_account(&turn.agent).0.into();
     let end = turn.at + ended.took;
+    w.keep::<Stood>(STOOD, thing.0, None)?;
     // Somebody else was to go on with it, so it does not matter how this one came to its end, unless it was through.
     if ended.why == Why::Done {
         nobody_goes_on(w, thing)?;
@@ -698,6 +703,22 @@ fn end_turn(
         why if rests => decisions::stopped(w, id, &turn, &why, prompt.map(|(id, _, pick)| (id, pick))),
         _ => Ok(()),
     }
+}
+
+/// Of a turn with more commands and changes than this nothing is said of what it measured.
+const MANY: usize = 5_000;
+
+/// What the commands of this turn measured before and after it changed the code. `since`: when it began. All of it is read, or
+/// the first change could be one from its middle, and beside the writer, for a turn of hours has thousands of rows.
+fn measured(finder: &Finder, thing: ThingId, run: RunId, since: Ms, ended: &Ended) -> Result<Vec<Measured>> {
+    let mut items = vec![];
+    finder.changed(thing, 0, since, |item| {
+        let counts = matches!(&item.body, Body::Call(it) if matches!(it.tool, Tool::Run | Tool::Write));
+        if counts && item.run == Some(run) && items.len() <= MANY {
+            items.push(item);
+        }
+    })?;
+    Ok(if items.len() > MANY { vec![] } else { proof::measured(items.iter(), ended) })
 }
 
 /// What the agent left running has ended with its program. It may have promised to come back when that is done.
@@ -858,7 +879,7 @@ pub fn broke(w: &mut Write, nova: ThingId, thing: ThingId, before: Option<Attemp
     }
     if let Body::Said(Said { pick: Some(pick), .. }) = &item.body {
         let pick = accounts::resolve(w, thing, pick)?;
-        not_sent(w, item, &pick, &why)?;
+        not_sent(w, item, &pick, "", &why)?;
     }
     Ok((next(w)?.map(|it| Attempt::of(&it)).filter(|next| *next != it), false))
 }
@@ -922,17 +943,21 @@ fn claim(w: &mut Write, mut item: Item, run: RunId, into: bool) -> Result<bool> 
     }
     item.run = Some(run);
     item.stands = into.then_some(item.n);
+    crate::batches::took(w, &item)?;
     w.put_item(item)?;
     Ok(true)
 }
 
-/// This message was handed to nobody, and why is how its turn ends.
-fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, why: &Why) -> Result<()> {
+/// This message was handed to nobody, and why is how its turn ends. `name`: of the agent that was to have it.
+fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, name: &str, why: &Why) -> Result<()> {
     let Body::Said(said) = &mut item.body else { return Ok(()) };
     if said.sent != Sent::Waiting {
         return Ok(());
     }
     let (thing, run) = (item.thing, RunId::new());
+    if let Some(it) = stood_before(w, thing, pick, why)? {
+        return stands_again(w, thing, it, not_begun(name, why));
+    }
     let back = back_to(w, thing, pick, why)?;
     said.sent = Sent::NotSent;
     let goes_on = back.is_some() && said.takes_over(thing);
@@ -1050,6 +1075,82 @@ fn waits_again(
 /// Who spoke last in a thread. Kept there.
 const SPOKE: &str = "spoke";
 
+/// Where a session stood at the limit of a plan when the person gave it to another agent. Kept until that one has begun.
+const STOOD: &str = "stood-at-limit";
+
+#[derive(Serialize, Deserialize)]
+struct Stood {
+    who: Pick,
+    limit: AtLimit,
+    /// Its message waited there, and nothing had come of that yet.
+    waits: bool,
+    /// What the talk says when the other one begins, where nobody pressed anything. Empty: the person did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    alone: String,
+}
+
+/// With which message, and which agent, a session came back to the limit where it stood. That one is not tried by itself again.
+const CAME_BACK: &str = "came-back-to-limit";
+
+/// Where it stands again, now that this one could not begin.
+fn stood_before(w: &Write, thing: ThingId, pick: &Pick, why: &Why) -> Result<Option<Stood>> {
+    let own = |it: &Stood| it.who.agent != of_account(&pick.agent).0;
+    Ok(if not_its_own(why) { None } else { w.kept::<Stood>(STOOD, thing.0)?.filter(own) })
+}
+
+/// The other one had this message, or nearly, and it waits again.
+fn waits_anew(w: &mut Write, item: ItemId) -> Result<bool> {
+    let Some(mut item) = w.item(item)? else { return Ok(false) };
+    let Body::Said(said) = &mut item.body else { return Ok(false) };
+    if said.left_out || !matches!(said.sent, Sent::Starting | Sent::Taken) {
+        return Ok(false);
+    }
+    said.sent = Sent::Waiting;
+    w.put_item(item)?;
+    Ok(true)
+}
+
+/// The one line that says why it stands there again. `name`: of the agent that could not begin.
+fn not_begun(name: &str, why: &Why) -> String {
+    match why {
+        Why::Failed(words) => {
+            // It waits and goes by itself, so nobody has to send it again.
+            let says = words.split_inclusive(". ").filter(|it| !it.contains("send it again")).collect::<String>();
+            format!("{name} could not begin. {}", words::clip(says.trim_end(), RESULT)).trim_end().into()
+        }
+        _ => format!("The limit of {name} is reached, too."),
+    }
+}
+
+/// All of it is as before the press: what waits there waits for that plan again, and a task stands at its limit with its card.
+/// The one of that plan is not asked for it, for it would only say its limit once more.
+fn stands_again(w: &mut Write, thing: ThingId, it: Stood, says: String) -> Result<()> {
+    if let Some((item, other)) = swarm::begins_with(w, thing)? {
+        w.keep(CAME_BACK, thing.0, Some(&(item, of_account(&other.agent).0)))?;
+    }
+    w.change_thing(thing, |row| row.kind = Kind::Thread { pick: Some(it.who.clone()) })?;
+    waits_for(w, thing, &it.who)?;
+    w.add(thing, ItemId::new(), None, Body::Note(says))?;
+    if it.waits {
+        w.keep::<Stood>(STOOD, thing.0, None)?;
+        return w.change_thing(thing, |row| {
+            (row.mark, row.line) = (Mark::Working { work: Work::Think }, words::WAITS_LIMIT.into());
+            (row.limit, row.waits) = (Some(it.limit), true);
+        });
+    }
+    nobody_goes_on(w, thing)?;
+    w.change_thing(thing, |row| (row.at_it, row.waits) = (Some(it.who.clone()), false))?;
+    let agent = accounts::resolve(w, thing, &it.who)?.agent;
+    w.set_turn(thing, Some(&Turn { run: RunId::new(), agent, at: w.now }))?;
+    let ended = Ended { why: Why::Limit { until: it.limit.until }, ..Ended::default() };
+    end_turn(w, thing, ended, None, None, None, None)
+}
+
+/// That Nova broke is nobody's fault but its own.
+fn not_its_own(why: &Why) -> bool {
+    !matches!(why, Why::Failed(_) | Why::Limit { .. }) || *why == Why::Failed(words::BROKE.into())
+}
+
 /// Who works in a thread now, as far as it has said or done something.
 pub fn speaks_now(w: &Write, thing: ThingId) -> Result<Option<Pick>> {
     let chosen = || Ok(w.thing(thing)?.and_then(|it| if let Kind::Thread { pick } = it.kind { pick } else { None }));
@@ -1059,8 +1160,7 @@ pub fn speaks_now(w: &Write, thing: ThingId) -> Result<Option<Pick>> {
 /// Who spoke here before, when it is this one's own fault that nothing came of it. With another account it is the same one:
 /// only the person goes back to that.
 fn back_to(w: &Write, thing: ThingId, pick: &Pick, why: &Why) -> Result<Option<Pick>> {
-    // That Nova broke is nobody's fault but its own.
-    if !matches!(why, Why::Failed(_) | Why::Limit { .. }) || *why == Why::Failed(words::BROKE.into()) {
+    if not_its_own(why) {
         return Ok(None);
     }
     let same_account = |it: &Pick| {
@@ -1124,6 +1224,12 @@ fn asks_instead(w: &mut Write, thing: ThingId, agent: &str, label: &str) -> Resu
 
 /// This one says or does something in a thread. When it was somebody else before, the talk says so first.
 fn speaks(w: &mut Write, thing: ThingId, run: RunId, who: Pick) -> Result<()> {
+    let alone = w.kept::<Stood>(STOOD, thing.0)?.map(|it| it.alone).filter(|it| !it.is_empty());
+    w.keep::<Stood>(STOOD, thing.0, None)?;
+    if let Some(says) = alone {
+        w.keep(SPOKE, thing.0, Some(&who))?;
+        return w.add(thing, ItemId::new(), Some(run), Body::Note(says)).map(|_| ());
+    }
     let before = w.kept::<Pick>(SPOKE, thing.0)?;
     if before.as_ref() == Some(&who) {
         return Ok(());
@@ -1170,9 +1276,16 @@ pub fn hands_over(w: &mut Write, thing: ThingId, who: &Pick) -> Result<acts::The
     let Some(it) = w.thing(thing)?.filter(|it| it.is_thread() && !it.inside) else {
         return tools::refuse(NoCode::Invalid, "Nobody works here.");
     };
+    let runs = w.turn(thing)?.is_some();
+    let chosen = if let Kind::Thread { pick } = &it.kind { pick.clone() } else { None };
+    let from = it.at_it.clone().or(chosen).filter(|from| from.agent != who.agent);
+    if let Some((from, limit)) = from.zip(it.limit).filter(|_| !runs)
+        && w.kept::<Stood>(STOOD, thing.0)?.is_none()
+    {
+        w.keep(STOOD, thing.0, Some(&Stood { who: from, limit, waits: it.waits, alone: String::new() }))?;
+    }
     w.change_thing(thing, |it| it.kind = Kind::Thread { pick: Some(who.clone()) })?;
     waits_for(w, thing, who)?;
-    let runs = w.turn(thing)?.is_some();
     // What waits for its plan has not begun, so there is nothing to hand over but the message.
     if !runs && (it.limit.is_none() || it.waits) {
         // It may have asked for another account.
@@ -1211,6 +1324,34 @@ pub fn hands_over(w: &mut Write, thing: ThingId, who: &Pick) -> Result<acts::The
     Ok(Some((thing, if runs { Order::Now(Attempt::of(&item)) } else { Order::Look })))
 }
 
+/// It stands at the limit of its plan, and the person chose once who goes on then. True: that one has it now. Never one that
+/// has nothing left either, and none that could not begin with this very message.
+pub fn goes_on_alone(
+    w: &mut Write,
+    thing: ThingId,
+    used_up: impl Fn(&Pick) -> bool,
+    name: impl Fn(&str) -> String,
+) -> Result<bool> {
+    let at_limit = |it: &Thing| it.is_thread() && !it.inside && it.on.is_none() && it.limit.is_some();
+    let Some(it) = w.thing(thing)?.filter(at_limit) else { return Ok(false) };
+    let chosen = if let Kind::Thread { pick } = it.kind { pick } else { None };
+    let Some(from) = it.at_it.or(chosen).map(|it| of_account(&it.agent).0.to_owned()) else { return Ok(false) };
+    let Some(to) = accounts::then(w, &from)?.filter(|to| to.agent != from) else { return Ok(false) };
+    if used_up(&accounts::resolve(w, thing, &to)?) {
+        return Ok(false);
+    }
+    let first = swarm::begins_with(w, thing)?.map(|it| it.0);
+    if first.is_some() && w.kept::<(ItemId, String)>(CAME_BACK, thing.0)? == first.map(|it| (it, to.agent.clone())) {
+        return Ok(false);
+    }
+    hands_over(w, thing, &to)?;
+    if let Some(mut stood) = w.kept::<Stood>(STOOD, thing.0)? {
+        stood.alone = format!("The plan of {} is used up. {} goes on.", name(&from), name(&to.agent));
+        w.keep(STOOD, thing.0, Some(&stood))?;
+    }
+    Ok(true)
+}
+
 /// The person stops all of it, so nobody takes it over.
 pub fn nobody_goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
     for mut item in w.unfinished(thing)?.into_iter().filter(takes_over) {
@@ -1230,7 +1371,7 @@ pub fn never_sent(w: &mut Write, thing: ThingId, why: &Why) -> Result<()> {
     };
     let Some((pick, item)) = w.unfinished(thing)?.into_iter().find_map(waits) else { return Ok(()) };
     let pick = accounts::resolve(w, thing, &pick)?;
-    not_sent(w, item, &pick, why)
+    not_sent(w, item, &pick, "", why)
 }
 
 /// Changes the thread's row, if it is still there.
@@ -1338,6 +1479,7 @@ impl Worker {
                 ahead: false,
                 over: false,
                 stood: false,
+                work: sources::Work::default(),
             },
         )
     }
@@ -1686,7 +1828,8 @@ impl Worker {
         let (host, agent) = (&self.host, &pick.agent);
         let around = goes_on.map(|_| host.around(pick)).unwrap_or_default();
         let about = host.write(Keep::Soon, |w| {
-            let before = after.map_or(Ok(String::new()), |after| words::before(w, self.thing, after))?;
+            let before = if host.tools.is_some() { words::before_with_tools } else { words::before };
+            let before = after.map_or(Ok(String::new()), |after| before(w, self.thing, after))?;
             let about = match goes_on.filter(|_| host.tools.is_some()) {
                 Some(goes_on) => tools::about(host, w, self.thing, agent, goes_on, &around)?,
                 None => {
@@ -1806,6 +1949,17 @@ impl Worker {
         });
         let (stood, can, refused) = stood.unwrap_or_default();
         if can && self.host.waits_for_plan(self.thing, pick, stood, now, refused) {
+            // Nor has this one anything left, so it waits on where it did.
+            let why = Why::Limit { until: None };
+            let back = self.host.write(Keep::Disk, |w| match stood_before(w, self.thing, pick, &why)? {
+                Some(it) => {
+                    stands_again(w, self.thing, it, not_begun(&self.host.label_of(&pick.agent), &why)).map(|()| true)
+                }
+                None => Ok(false),
+            });
+            if back.unwrap_or(false) {
+                self.host.swarm.looks();
+            }
             return false;
         }
         self.stood = stood;
@@ -1870,7 +2024,7 @@ impl Worker {
         let (mut looks, mut ran) = (Instant::now(), true);
         let enough = |all: &Vec<ThingId>| {
             let most = if host.is_short() { READY_WHERE_SHORT.min(host.limits.ready) } else { host.limits.ready };
-            all.iter().rev().skip(most).any(|it| *it == thing)
+            all.iter().rev().skip(most).any(|it| *it == thing) || host.swarm.is_to_go(thing)
         };
         // Somebody may still write to one that was started early.
         let mut tight =
@@ -2083,7 +2237,8 @@ impl Worker {
                 () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if makes_room => {
                     looks = self.goes_if_free(&mut ran).await;
                 }
-                // Enough others came to rest after it, or it rested long enough where memory is short, and nobody looks at it.
+                // Nobody looks at it, and enough others came to rest after it, one that waits needs its memory, or it rested
+                // long enough where memory is short.
                 () = async {
                     loop {
                         let (all, over) = (enough(&ready.borrow_and_update()), tight <= Instant::now());
@@ -2210,16 +2365,26 @@ impl Worker {
             }
             Started::No(why) => {
                 // Nothing was handed over, so this is certain: it was not sent.
+                let name = self.host.label_of(&pick.agent);
                 let not_sent = |w: &mut Write| {
                     let Some(item) = attempt.waiting(w, &pick)? else { return Ok(()) };
-                    not_sent(w, item, &pick, &why)
+                    not_sent(w, item, &pick, &name, &why)
                 };
                 while let Err(e) = self.host.write(Keep::Disk, not_sent) {
                     self.says(&e);
                     sleep(Duration::from_secs(2)).await;
                 }
+                self.waits_again_at_its_plan();
                 true
             }
+        }
+    }
+
+    /// The place that it had for another agent is free while it waits for its plan again.
+    fn waits_again_at_its_plan(&self) {
+        let row = self.host.write(Keep::Soon, |w| w.thing(self.thing));
+        if row.is_ok_and(|it| it.is_some_and(|it| it.waits_for_plan())) {
+            self.host.swarm.leaves(self.thing);
         }
     }
 
@@ -3225,7 +3390,7 @@ impl Worker {
             pieces.ends();
         }
         if let Some(diary) = t.diary.take() {
-            ended.wrote = diary.ends().await;
+            (ended.wrote, ended.changed_at) = diary.ends().await;
         }
         let mut seen: Vec<library::Seen> = vec![];
         let mut rows = None;
@@ -3236,15 +3401,21 @@ impl Worker {
         if let Ok((mut all, mut told)) = host.write(Keep::Soon, looks_back) {
             told.changed |= !ended.wrote.is_empty();
             rows = Some(all.clone());
+            let (thing, run, at, mut work) = (self.thing, t.run, t.at, std::mem::take(&mut self.work));
+            let (engine, so_far) = (host.clone(), ended.clone());
             let looks = move || {
+                // Without these nothing says where the answer comes from and what was measured, and the turn ends all the same.
+                _ = all.reads_more(&engine, &mut work, thing, run, at);
+                let numbers = engine.finds().and_then(|it| measured(&it, thing, run, at, &so_far)).unwrap_or_default();
                 all.looks(&folder);
-                let (made, sites) = made::all(&told, &folder, t.at);
-                let seen = made.iter().filter_map(|url| library::look(url)).collect();
-                (all, made, sites, seen)
+                let (made, sites, code) = made::all(&told, &folder, t.at);
+                let seen = made.iter().chain(&code).filter_map(|url| library::look(url)).collect();
+                (all, made, sites, seen, work, numbers)
             };
-            if let Ok((all, made, sites, all_seen)) = spawn_blocking(looks).await {
-                (ended.made, ended.sites, seen) = (made, sites, all_seen);
+            if let Ok((all, made, sites, all_seen, work, numbers)) = spawn_blocking(looks).await {
+                (ended.made, ended.sites, seen, ended.numbers) = (made, sites, all_seen, numbers);
                 rows = Some(all);
+                self.work = work;
             }
         }
         if let (Why::Done, Some(Spent { output: Some(tokens), .. })) = (&ended.why, ended.spent) {
@@ -3266,8 +3437,21 @@ impl Worker {
         // It took the message and nothing came of it but why it cannot.
         let prompt = who.as_ref().zip(t.message).map(|(pick, (id, run))| (id, run, pick));
         let failed = who.as_ref().zip(handed).filter(|_| !t.speaks && ended.goes_on.is_none());
+        let plans = host.core().plans.clone();
         let ends = |w: &mut Write| {
             let mut ended = ended.clone();
+            // Nothing came of it there, so it goes once more when the first plan is open.
+            if let Some((pick, (item, _))) = failed
+                && let Some(it) = stood_before(w, self.thing, pick, &ended.why)?
+                && waits_anew(w, item)?
+            {
+                let says = not_begun(&host.label_of(&pick.agent), &ended.why);
+                ended.goes_on = Some(item);
+                end_turn(w, self.thing, ended, Some(item), None, prompt, rows.as_ref())?;
+                stands_again(w, self.thing, it, says)?;
+                library::ends(w, self.thing, t.run, &seen)?;
+                return Ok(false);
+            }
             let back = failed.map_or(Ok(None), |(pick, _)| back_to(w, self.thing, pick, &ended.why))?;
             let back = failed.zip(back);
             if let Some(((_, (item, _)), _)) = &back
@@ -3304,6 +3488,8 @@ impl Worker {
             end_turn(w, self.thing, ended, next, t.stopped, prompt, rows.as_ref())?;
             if let Some(((pick, (item, _)), before)) = back {
                 falls_back(w, item, pick, before, &why)?;
+            } else if matches!(why, Why::Limit { .. }) && t.stopped.is_none() && at_plan != AtPlan::Waits {
+                host.goes_on_alone(w, self.thing, &plans)?;
             }
             library::ends(w, self.thing, t.run, &seen)?;
             Ok(at_plan == AtPlan::GivenUp)
@@ -3318,6 +3504,7 @@ impl Worker {
         if given_up {
             host.swarm.gives_up(&t.agent, chosen);
         }
+        self.waits_again_at_its_plan();
         if let Some((knows, _)) = missed {
             // The message was one of its commands, or it never read it: it hears that with the next one.
             let waits = |w: &mut Write| {
@@ -3473,9 +3660,13 @@ impl Worker {
                 let Some((item, run)) = t.message else { return Ok(Some(why)) };
                 host.plan_after(&t.agent);
                 let ended = t.ended(why);
+                let (its, at) = (t.run, t.at);
+                let last = host.write(Keep::Soon, |w| w.newest(thing, 0, sources::BACK))?;
+                let mut rows = sources::rows(&last, its);
+                _ = rows.reads_more(&host, &mut self.work, thing, its, at);
                 t.turns(Runs::Nothing, run);
                 let stops = host.write(Keep::Soon, |w| {
-                    end_turn(w, thing, ended, Some(item), None, None, None)?;
+                    end_turn(w, thing, ended, Some(item), None, None, Some(&rows))?;
                     w.set_turn(thing, Some(&t.turn()))?;
                     stopping(w, run)
                 })?;
@@ -4335,7 +4526,7 @@ impl Host {
         Ok(nova_agents::told(&**agent, health::rights_with(w, thing, Some(name))?, guarded) == has)
     }
 
-    fn shows(&self, thing: ThingId) -> bool {
+    pub(crate) fn shows(&self, thing: ThingId) -> bool {
         self.core().windows.values().any(|it| it.open.contains(&thing))
     }
 
@@ -4628,6 +4819,43 @@ mod tests {
         assert!(matches!(item.body, Body::Thought { took: Some(0), .. }), "{item:?}");
     }
 
+    /// Its first command ran thousands of steps before its last one. One that ran in the turn before is not of this one.
+    #[test]
+    fn what_a_turn_of_hours_measured_first_is_set_beside_what_it_measured_last() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+        let (thing, run) = (ThingId::new(), RunId::new());
+        let step = |tool, target: &str, out: &str| {
+            let (target, out, took) = (target.into(), out.into(), Some(1));
+            Body::Call(Call { tool, target, out, took, state: CallState::Done, ..Call::default() })
+        };
+        let print = |out| step(Tool::Run, "node print.js", out);
+        let write = |store: &mut Store, run, all: Vec<Body>| {
+            let adds =
+                |w: &mut Write| all.into_iter().try_for_each(|it| w.add(thing, ItemId::new(), Some(run), it).map(drop));
+            store.write(Keep::Soon, adds).unwrap();
+        };
+        let kind = Kind::Thread { pick: None };
+        let row = Thing::new(thing, WorkspaceId::new(), kind, "One".into(), 1);
+        store.write(Keep::Soon, |w| w.put_thing(row)).unwrap();
+        write(&mut store, RunId::new(), vec![print("Print a week 9000 ms")]);
+        write(&mut store, run, vec![print("Print a week 1840 ms"), step(Tool::Write, "src/pay.ts", "")]);
+        write(
+            &mut store,
+            run,
+            (0..6_000).map(|n| step(Tool::Read, &format!("src/{n}.ts"), "One line of it.")).collect(),
+        );
+        write(&mut store, run, vec![print("Print a week 410 ms")]);
+        let says = |store: &Store| {
+            let all = measured(&store.finder().unwrap(), thing, run, 0, &Ended::default()).unwrap();
+            all.into_iter().map(|it| (it.before, it.after)).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&store), [("1840".into(), "410".into())]);
+        // With more than can be held at once nothing is said, and not something that may be wrong.
+        write(&mut store, run, (0..MANY).map(|_| print("Print a week 400 ms")).collect());
+        assert_eq!(says(&store), []);
+    }
+
     /// Sessions as the engine moves them, without programs. Each message to one that rests is a turn of it.
     struct Sessions {
         all: Vec<ThingId>,
@@ -4897,4 +5125,16 @@ fn only_the_clock_on_the_wall_goes_on_while_the_computer_sleeps() {
     let slept = |wall: i64, awake: u64| worked.slept(1_000_000 + wall * 1_000, secs(500 + awake));
     assert_eq!([slept(59, 0), slept(61, 0), slept(7_200 + 61, 7_200)], [59, 61, 61].map(secs));
     assert_eq!([slept(28_800, 28_800), slept(-3_600, 5), slept(5, 6)], [secs(0); 3]);
+}
+
+#[test]
+fn why_another_one_could_not_begin_asks_nobody_to_send_it_again() {
+    let says = |words: &str| not_begun("OMP", &Why::Failed(words.into()));
+    assert_eq!(
+        says("OMP has no model yet. Sign in to a provider, then send it again."),
+        "OMP could not begin. OMP has no model yet."
+    );
+    assert_eq!(says("Not signed in."), "OMP could not begin. Not signed in.");
+    assert_eq!(says("Then send it again."), "OMP could not begin.");
+    assert_eq!(not_begun("OMP", &Why::Limit { until: None }), "The limit of OMP is reached, too.");
 }

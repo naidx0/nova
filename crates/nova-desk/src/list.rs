@@ -224,6 +224,10 @@ pub struct Computer<'a> {
     pub laptop: bool,
     /// What it is, for its sign.
     pub made: computer::Kind,
+    /// The Nova that ran there when it was last here. Nothing: it never was. See `nova_model::beside`.
+    pub version: Option<&'a str>,
+    /// It answered, and its Nova and this one no longer speak the same words.
+    pub strange: bool,
     pub road: Option<&'a str>,
     pub reach: Reach,
     /// Why it is not here, or when it was.
@@ -302,13 +306,12 @@ impl Desk {
                 .any(|it| it.percent >= 100 && it.model.is_empty() != model)
         };
         let agent = self.pick_of(thing.id).map(|it| it.agent).unwrap_or_default();
-        let uses = |agent: &str| self.host_of(thing.id.0).map_or(agent.to_owned(), |h| self.in_use(h, agent));
-        let now = uses(&agent);
+        let now = self.host_of(thing.id.0).map_or(agent.clone(), |h| self.in_use(h, &agent));
         limit.until.is_some_and(|until| until <= self.now)
             || full(&now, true) && !full(&now, false)
             // The person has another account in use since.
             || thing.account.as_ref().is_some_and(|it| *it != now) && !full(&now, false)
-            || self.agents_for(thing.id).iter().any(|it| it.name != agent && it.signed_in == Some(true) && !full(&uses(&it.name), false))
+            || !self.others_at(thing.id).is_empty()
     }
 
     /// Why nothing comes from there.
@@ -758,7 +761,18 @@ impl Desk {
         let unknown = h.id.is_none() && h.road.as_deref() == Some(HERE);
         let name = if unknown { words::THIS_COMPUTER } else { &h.called };
         let made = h.made.unwrap_or_else(|| computer::kind(&h.name, h.laptop));
-        Computer { name, laptop: h.laptop, made, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
+        Computer {
+            name,
+            laptop: h.laptop,
+            made,
+            version: (!h.version.is_empty()).then_some(&*h.version),
+            strange: h.reach == Reach::Away && h.trouble == nova_model::STRANGE,
+            road: h.road.as_deref(),
+            reach,
+            words,
+            seen: h.seen,
+            room: h.room(),
+        }
     }
 
     /// What waits for the person: what holds up most work first, then what has waited longest.
@@ -794,6 +808,7 @@ impl Desk {
             .chain(self.groups.opens)
             .chain(self.chats.iter().filter_map(Chat::next_hour))
             .chain(self.list.changing)
+            .chain(self.rooms_due())
             .min()
     }
 

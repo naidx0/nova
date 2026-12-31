@@ -101,25 +101,73 @@ impl Doors {
     }
 }
 
-/// By the numbers of its open sockets.
+/// An open line between two programs, as one of them has it: whose it is, its own port and that of the other end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub id: u32,
+    pub own: u16,
+    pub far: u16,
+}
+
+/// The lines that these programs have open now, whoever began them.
+pub fn lines(ids: &std::collections::HashSet<u32>) -> Vec<Line> {
+    #[cfg(windows)]
+    return win::lines().unwrap_or_default().into_iter().filter(|it| ids.contains(&it.id)).collect();
+    // The system goes through all lines of the computer for each time that they are read, and nearly all see the same.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut tables = std::collections::HashMap::new();
+    #[cfg(not(windows))]
+    ids.iter()
+        .flat_map(|id| {
+            #[cfg(target_os = "macos")]
+            let all = mac::lines(*id).unwrap_or_default();
+            #[cfg(not(target_os = "macos"))]
+            let all = {
+                let net = std::fs::read_link(format!("/proc/{id}/ns/net")).ok();
+                net.map(|net| of(*id, tables.entry(net).or_insert_with(|| table(*id, "01")))).unwrap_or_default()
+            };
+            all.into_iter().map(|(own, far)| Line { id: *id, own, far })
+        })
+        .collect()
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 fn linux(id: u32) -> Vec<u16> {
-    let read = |name: &str| std::fs::read_to_string(format!("/proc/{id}/net/{name}")).unwrap_or_default();
-    let open = std::fs::read_dir(format!("/proc/{id}/fd")).into_iter().flatten().flatten();
-    let open: Vec<String> =
-        open.filter_map(|it| Some(std::fs::read_link(it.path()).ok()?.display().to_string())).collect();
+    of(id, &table(id, "0A")).into_iter().map(|it| it.0).collect()
+}
+
+/// The TCP lines that this program could see and that stand so, whoever they belong to: each by the name of its socket, with
+/// the ports of both ends.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn table(id: u32, stands: &str) -> Vec<(String, (u16, u16))> {
     let row = |line: &str| {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let listens = *words.get(3)? == "0A" && open.contains(&format!("socket:[{}]", words.get(9)?));
-        listens.then(|| u16::from_str_radix(words[1].rsplit(':').next()?, 16).ok())?
+        let port = |at: usize| u16::from_str_radix(words[at].rsplit(':').next()?, 16).ok();
+        let is = *words.get(3)? == stands;
+        is.then(|| Some((format!("socket:[{}]", words.get(9)?), (port(1)?, port(2)?))))?
     };
-    [read("tcp"), read("tcp6")].iter().flat_map(|it| it.lines().filter_map(row).collect::<Vec<_>>()).collect()
+    let read = |name| std::fs::read_to_string(format!("/proc/{id}/net/{name}")).unwrap_or_default();
+    ["tcp", "tcp6"].map(read).iter().flat_map(|it| it.lines().filter_map(row).collect::<Vec<_>>()).collect()
+}
+
+/// Those of them that this program has open.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn of(id: u32, table: &[(String, (u16, u16))]) -> Vec<(u16, u16)> {
+    if table.is_empty() {
+        return vec![];
+    }
+    let open = std::fs::read_dir(format!("/proc/{id}/fd")).into_iter().flatten().flatten();
+    let open: Vec<_> = open.filter_map(|it| std::fs::read_link(it.path()).ok()).collect();
+    let has = |name: &str| open.iter().any(|it| it.as_os_str() == name);
+    table.iter().filter(|it| has(&it.0)).map(|it| it.1).collect()
 }
 
 #[cfg(windows)]
 pub(crate) mod win {
     use windows_sys::Win32::{
-        NetworkManagement::IpHelper::{GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER},
+        NetworkManagement::IpHelper::{
+            GetExtendedTcpTable, TCP_TABLE_CLASS, TCP_TABLE_OWNER_PID_CONNECTIONS, TCP_TABLE_OWNER_PID_LISTENER,
+        },
         Networking::WinSock::{AF_INET, AF_INET6},
     };
 
@@ -127,7 +175,7 @@ pub(crate) mod win {
     pub fn listen() -> Option<Vec<(u32, u16)>> {
         let mut all = vec![];
         for (family, wide, port) in [(AF_INET, 6, 2), (AF_INET6, 14, 5)] {
-            let table = table(family.into())?;
+            let table = table(family.into(), TCP_TABLE_OWNER_PID_LISTENER)?;
             all.extend(
                 table[1..]
                     .chunks_exact(wide)
@@ -138,7 +186,20 @@ pub(crate) mod win {
         Some(all)
     }
 
-    fn table(family: u32) -> Option<Vec<u32>> {
+    /// Every line that is open now. In both kinds of rows the port of the other end stands two or six after its own.
+    pub fn lines() -> Option<Vec<super::Line>> {
+        const OPEN: u32 = 5;
+        let mut all = vec![];
+        for (family, wide, state, own, far) in [(AF_INET, 6, 0, 2, 4), (AF_INET6, 14, 12, 5, 11)] {
+            let table = table(family.into(), TCP_TABLE_OWNER_PID_CONNECTIONS)?;
+            let port = |it: u32| (it as u16).swap_bytes();
+            let rows = table[1..].chunks_exact(wide).take(table[0] as usize).filter(|row| row[state] == OPEN);
+            all.extend(rows.map(|row| super::Line { id: row[wide - 1], own: port(row[own]), far: port(row[far]) }));
+        }
+        Some(all)
+    }
+
+    fn table(family: u32, class: TCP_TABLE_CLASS) -> Option<Vec<u32>> {
         let mut size = 0;
         // It may have grown since it said how much room it needs.
         for _ in 0..4 {
@@ -146,7 +207,7 @@ pub(crate) mod win {
             size = size_of_val(&*room) as u32;
             // SAFETY: the size is that of the room, in bytes.
             let to = room.as_mut_ptr().cast();
-            let said = unsafe { GetExtendedTcpTable(to, &mut size, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) };
+            let said = unsafe { GetExtendedTcpTable(to, &mut size, 0, family, class, 0) };
             if said == 0 {
                 return Some(room);
             }
@@ -168,11 +229,22 @@ mod mac {
     const SOCKET: i32 = 3;
     const TCP: i32 = 2;
     const LISTENS: i32 = 1;
+    const OPEN: i32 = 4;
 
-    /// Where its own end of the connection stands, the high byte first.
+    /// Where the port of the other end and its own one stand, the high byte first.
+    const FAR: usize = 264 / 4;
     const PORT: usize = 268 / 4;
 
     pub fn ports(id: u32) -> Option<Vec<u16>> {
+        Some(sockets(id, LISTENS)?.into_iter().map(|it| it.0).collect())
+    }
+
+    pub fn lines(id: u32) -> Option<Vec<(u16, u16)>> {
+        sockets(id, OPEN)
+    }
+
+    /// The ports of both ends of those that stand so.
+    fn sockets(id: u32, stands: i32) -> Option<Vec<(u16, u16)>> {
         let id = id as i32;
         let one = size_of::<libc::proc_fdinfo>();
         // SAFETY: without room it says how much it needs.
@@ -193,7 +265,8 @@ mod mac {
                     let mut says = [0i32; WHOLE];
                     // SAFETY: the size is that of `says`, and it counts only when all of it was written.
                     let got = unsafe { libc::proc_pidfdinfo(id, it.proc_fd, SOCKET, says.as_mut_ptr().cast(), 792) };
-                    (got == 792 && says[KIND] == TCP && says[STATE] == LISTENS).then(|| u16::from_be(says[PORT] as u16))
+                    let port = |at: usize| u16::from_be(says[at] as u16);
+                    (got == 792 && says[KIND] == TCP && says[STATE] == stands).then(|| (port(PORT), port(FAR)))
                 })
                 .collect(),
         )

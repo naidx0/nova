@@ -682,6 +682,13 @@ struct Warm {
 	/// uber-shader FXC compiles do not delay frame 1.
 	#[cfg(windows)]
 	paints:      Mutex<Vec<Arc<CustomPaint>>>,
+	/// Nova: the pipelines of paints that no frame waits for ([`crate::register_paint_beside`]), by registry index, format and
+	/// sample count: shared by every renderer, and built by whichever asks first.
+	#[cfg(native)]
+	beside:      Mutex<HashMap<(usize, Format, u32), Built<PaintPipes>>>,
+	/// Nova: how many of those are being built.
+	#[cfg(native)]
+	building:    std::sync::atomic::AtomicUsize,
 	/// True while the phase-2 background warm-up ([`Pipelines::warm_rest`])
 	/// is compiling non-essential pipelines (glass, filter graph, turbulence,
 	/// custom filters; on Direct3D 11 also custom paints, models and MSAA
@@ -722,6 +729,28 @@ impl Warm {
 		self.warming.load(std::sync::atomic::Ordering::Acquire)
 	}
 
+	/// Nova: starts `build`, for the paint of registry index `kind`, on a thread of the user pool, or runs it here where the API
+	/// builds one pipeline at a time. Every window hears when it is over.
+	fn builds(self: &Arc<Self>, device: &gpu::Device, kind: usize, build: impl FnOnce() + Send + 'static) {
+		use std::sync::atomic::Ordering::AcqRel;
+		self.building.fetch_add(1, AcqRel);
+		let warm = Arc::clone(self);
+		let build = move || {
+			build();
+			// The other formats of the same kind may still be on their way.
+			if warm.beside.lock().iter().all(|(key, it)| key.0 != kind || it.get().is_some()) {
+				crate::custom::landed(kind);
+			}
+			warm.building.fetch_sub(1, AcqRel);
+			warm.notify_ready();
+		};
+		if device.caps().parallel_pipelines {
+			stencil_thread::pool(stencil_thread::Qos::User).spawn(build);
+		} else {
+			build();
+		}
+	}
+
 	fn notify_ready(&self) {
 		self
 			.ready_epoch
@@ -753,10 +782,16 @@ struct CustomPaint {
 	label:    &'static str,
 	wgsl:     Cow<'static, str>,
 	pipeline: OnceLock<gpu::Pipeline>,
+	/// Nova: no frame waits for it ([`crate::register_paint_beside`]), and whether somebody builds it already.
+	beside:   Option<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(windows)]
 impl CustomPaint {
+	fn new((label, wgsl, beside): (&'static str, Cow<'static, str>, bool)) -> Arc<Self> {
+		Arc::new(Self { label, wgsl, pipeline: OnceLock::new(), beside: beside.then(Default::default) })
+	}
+
 	fn ready(&self) -> Option<&gpu::Pipeline> {
 		self.pipeline.get()
 	}
@@ -802,6 +837,35 @@ impl CustomFilter {
 			};
 			device.effect_pipeline(&spec.desc())
 		})
+	}
+}
+
+/// The pipelines of one paint kind for one format and sample count.
+#[derive(Debug)]
+struct PaintPipes {
+	/// For general primitives.
+	full:  gpu::Pipeline,
+	/// For rounded fills without paths or shape clips ([`CompactRaster::paints`]).
+	small: Option<gpu::Pipeline>,
+}
+
+impl PaintPipes {
+	fn new(
+		device: &gpu::Device,
+		main_layout: &gpu::Layout,
+		label: &'static str,
+		wgsl: &str,
+		format: Format,
+		samples: u32,
+		small: bool,
+	) -> Self {
+		let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), samples, true);
+		let spec = Spec::paint(label, main_layout, &module, format, samples);
+		let compact = Spec { fs: "fs_painted_fill", pathless: true, ..spec };
+		Self {
+			full:  device.effect_pipeline(&spec.desc()),
+			small: small.then(|| device.effect_pipeline(&compact.desc())),
+		}
 	}
 }
 
@@ -1581,12 +1645,20 @@ impl Pipelines {
 				shared.extend(
 					crate::custom::paints_from(from)
 						.into_iter()
-						.map(|(label, wgsl)| {
-							Arc::new(CustomPaint { label, wgsl, pipeline: OnceLock::new() })
-						}),
+						.map(CustomPaint::new),
 				);
 				shared.clone()
 			};
+			// Nova: once for all renderers, and no frame waits for it.
+			for (kind, paint) in shared.iter().enumerate().filter(|_| eager) {
+				let asked = paint.beside.as_ref().filter(|_| paint.ready().is_none());
+				if asked.is_some_and(|it| !it.swap(true, std::sync::atomic::Ordering::AcqRel)) {
+					let (paint, device, layout) = (Arc::clone(paint), device.clone(), self.main_layout.clone());
+					self.warm.builds(&device.clone(), kind, move || {
+						paint.pipeline(&device, &layout);
+					});
+				}
+			}
 			let defer = !eager || self.warming();
 			if defer {
 				self.base.sync_d3d11_paints_ready(&shared);
@@ -1594,10 +1666,10 @@ impl Pipelines {
 					raster.sync_d3d11_paints_ready(&shared);
 				}
 				if let Some(msaa) = &mut self.msaa {
-					msaa.sync_paints(device, &self.main_layout);
+					msaa.sync_paints(device, &self.main_layout, Some(&self.warm));
 				}
 				for raster in self.drawables.iter_mut().filter(|r| r.samples > 1) {
-					raster.sync_paints(device, &self.main_layout);
+					raster.sync_paints(device, &self.main_layout, Some(&self.warm));
 				}
 				return;
 			}
@@ -1606,7 +1678,7 @@ impl Pipelines {
 			// format reuses them via `d3d11_target`.
 			let unbuilt: Vec<_> = shared
 				.iter()
-				.filter(|paint| paint.ready().is_none())
+				.filter(|paint| paint.ready().is_none() && paint.beside.is_none())
 				.cloned()
 				.collect();
 			if unbuilt.len() > 1 {
@@ -1621,16 +1693,16 @@ impl Pipelines {
 				raster.sync_d3d11_paints_ready(&shared);
 			}
 			if let Some(msaa) = &mut self.msaa {
-				msaa.sync_paints(device, &self.main_layout);
+				msaa.sync_paints(device, &self.main_layout, Some(&self.warm));
 			}
 			for raster in self.drawables.iter_mut().filter(|r| r.samples > 1) {
-				raster.sync_paints(device, &self.main_layout);
+				raster.sync_paints(device, &self.main_layout, Some(&self.warm));
 			}
 			return;
 		}
-		self.base.sync_paints(device, &self.main_layout);
+		self.base.sync_paints(device, &self.main_layout, Some(&self.warm));
 		for raster in self.msaa.iter_mut().chain(&mut self.drawables) {
-			raster.sync_paints(device, &self.main_layout);
+			raster.sync_paints(device, &self.main_layout, Some(&self.warm));
 		}
 	}
 
@@ -1765,6 +1837,13 @@ impl Pipelines {
 		return self.warm.warming();
 		#[cfg(not(native))]
 		false
+	}
+
+	/// Nova: whether something is still being built that a frame left out: by [`Self::warm_rest`], or a paint that no frame
+	/// waits for ([`Warm::builds`]).
+	#[cfg(native)]
+	fn pending(&self) -> bool {
+		self.warming() || self.warm.building.load(std::sync::atomic::Ordering::Acquire) > 0
 	}
 
 	/// Phase 1 left effects to phase 2 ([`Self::warm_rest`]): until it
@@ -2114,7 +2193,7 @@ impl Pipelines {
 		enum Task {
 			Glass,
 			#[cfg(windows)]
-			Paint(Arc<CustomPaint>),
+			Paint(usize, Arc<CustomPaint>),
 			Filter(Arc<CustomFilter>),
 			Graph,
 			Turbulence,
@@ -2127,7 +2206,7 @@ impl Pipelines {
 		let mut tasks = Vec::with_capacity(5 + filters.len());
 		tasks.push(Task::Glass);
 		#[cfg(windows)]
-		tasks.extend(pipes.warm.paints.lock().iter().cloned().map(Task::Paint));
+		tasks.extend(pipes.warm.paints.lock().iter().cloned().enumerate().map(|(kind, it)| Task::Paint(kind, it)));
 		tasks.extend(filters.into_iter().map(Task::Filter));
 		tasks.push(Task::Graph);
 		tasks.push(Task::Turbulence);
@@ -2146,8 +2225,9 @@ impl Pipelines {
 				pipes.warm.notify_ready();
 			},
 			#[cfg(windows)]
-			Task::Paint(paint) => {
+			Task::Paint(kind, paint) => {
 				paint.pipeline(device, &pipes.main_layout);
+				crate::custom::landed(kind);
 				pipes.warm.notify_ready();
 			},
 			Task::Filter(filter) => {
@@ -2200,7 +2280,7 @@ impl Pipelines {
 			let mut raster = slot(&self.warm.rasters, (TARGET_FORMAT, samples))
 				.get_or_init(build)
 				.clone();
-			raster.sync_paints(device, &self.main_layout);
+			raster.sync_paints(device, &self.main_layout, Some(&self.warm));
 			return raster;
 		}
 		build()
@@ -2245,17 +2325,13 @@ impl Pipelines {
 					{
 						let mut shared = self.warm.paints.lock();
 						let from = shared.len();
-						shared.extend(crate::custom::paints_from(from).into_iter().map(
-							|(label, wgsl)| {
-								Arc::new(CustomPaint { label, wgsl, pipeline: OnceLock::new() })
-							},
-						));
+						shared.extend(crate::custom::paints_from(from).into_iter().map(CustomPaint::new));
 						shared.clone()
 					};
 				if self.warming() {
 					raster.sync_d3d11_paints_ready(&shared);
 				} else {
-					for paint in &shared {
+					for paint in shared.iter().filter(|it| it.beside.is_none()) {
 						paint.pipeline(device, &self.main_layout);
 					}
 					raster.sync_d3d11_paints_ready(&shared);
@@ -2263,7 +2339,7 @@ impl Pipelines {
 				self.drawables.push(raster);
 				return;
 			}
-			raster.sync_paints(device, &self.main_layout);
+			raster.sync_paints(device, &self.main_layout, Some(&self.warm));
 			self.drawables.push(raster);
 		}
 	}
@@ -2871,7 +2947,7 @@ impl Raster {
 			paints: Vec::new(),
 		};
 		if build_paints {
-			raster.sync_paints(device, main_layout);
+			raster.sync_paints(device, main_layout, None);
 		}
 		raster
 	}
@@ -2896,7 +2972,10 @@ impl Raster {
 
 	/// Builds each newly registered `paint_main` for general primitives
 	/// and, on llvmpipe, for rounded fills without paths or shape clips.
-	fn sync_paints(&mut self, device: &gpu::Device, main_layout: &gpu::Layout) {
+	/// Nova: one that no frame waits for ([`crate::register_paint_beside`]) is taken from `warm` when it is there, and asked for
+	/// when nobody did. Without `warm` its slot stays empty until the next call.
+	#[cfg_attr(not(native), expect(unused_variables, reason = "no threads to build it on"))]
+	fn sync_paints(&mut self, device: &gpu::Device, main_layout: &gpu::Layout, warm: Option<&Arc<Warm>>) {
 		let built_from = self
 			.paints
 			.iter()
@@ -2916,26 +2995,42 @@ impl Raster {
 		});
 		// Pair each registration with both of its slots before dispatching.
 		// On Vulkan building even a few paints serially can dominate startup.
-		let jobs = self.paints[built_from..]
-			.iter_mut()
-			.zip(paints)
-			.map(|(slot, (label, wgsl))| {
-				let fill = fills.next();
-				move || {
-					let module =
-						sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), samples, true);
-					let spec = Spec::paint(label, main_layout, &module, format, samples);
-					*slot = Some(if let Some(fill) = fill {
-						let compact = Spec { fs: "fs_painted_fill", pathless: true, ..spec };
-						let full = device.effect_pipeline(&spec.desc());
-						let small = device.effect_pipeline(&compact.desc());
-						*fill = Some(small);
-						full
-					} else {
-						device.effect_pipeline(&spec.desc())
+		let mut jobs = Vec::new();
+		for (n, (slot, (label, wgsl, beside))) in self.paints[built_from..].iter_mut().zip(paints).enumerate() {
+			let fill = fills.next();
+			// One before it may still be on its way.
+			if slot.is_some() {
+				continue;
+			}
+			#[cfg(native)]
+			if beside {
+				let Some(warm) = warm else { continue };
+				let (kind, small) = (built_from + n, fill.is_some());
+				let key = (kind, format, samples);
+				if let Some(built) = claim(&warm.beside, key) {
+					let (device, layout) = (device.clone(), main_layout.clone());
+					warm.builds(&device.clone(), kind, move || {
+						built.get_or_init(|| PaintPipes::new(&device, &layout, label, &wgsl, format, samples, small));
 					});
 				}
+				let built = self::slot(&warm.beside, key);
+				if let Some(built) = built.get() {
+					*slot = Some(built.full.clone());
+					if let Some(fill) = fill {
+						fill.clone_from(&built.small);
+					}
+				}
+				continue;
+			}
+			jobs.push(move || {
+				let built = PaintPipes::new(device, main_layout, label, &wgsl, format, samples, fill.is_some());
+				*slot = Some(built.full);
+				if let Some(fill) = fill {
+					*fill = built.small;
+				}
+				crate::custom::landed(built_from + n);
 			});
+		}
 		#[cfg(native)]
 		if jobs.len() > 1 && device.caps().parallel_pipelines {
 			stencil_thread::fan_out(stencil_thread::Qos::Interactive, jobs, |build| build());
@@ -3838,7 +3933,7 @@ impl Renderer {
 		self.window_msaa.get().is_some_and(WindowMsaa::landed)
 			|| self
 				.pending_pipeline_epoch
-				.is_some_and(|seen| self.sh.pipes.ready_epoch() != seen || !self.sh.pipes.warming())
+				.is_some_and(|seen| self.sh.pipes.ready_epoch() != seen || !self.sh.pipes.pending())
 	}
 
 	/// Registers `wake` to fire when background-compiled pipelines finish so
@@ -5886,6 +5981,94 @@ mod tests {
 		renderer.set_options(&gpu, &off);
 		assert_eq!(renderer.samples(), 1);
 		assert!(!renderer.pipelines_landed(), "a window redraws for nothing");
+	}
+
+	/// Nova: two windows are open when a paint becomes known. No frame of either waits for it, it is built once, and both hear
+	/// of it. Until then neither asks for frame after frame.
+	#[cfg(native)]
+	#[test]
+	fn a_paint_known_later_is_built_once_beside_the_frames_of_every_window() {
+		// A paint is known to the whole process, and the windows of other tests would hear of it.
+		const ALONE: &str = "NOVA_TEST_ALONE";
+		if std::env::var_os(ALONE).is_none() {
+			let mut me = std::process::Command::new(std::env::current_exe().unwrap());
+			let name = "renderer::tests::a_paint_known_later_is_built_once_beside_the_frames_of_every_window";
+			let said = me.args([name, "--exact", "--nocapture"]).env(ALONE, "1").output().unwrap();
+			let words = String::from_utf8_lossy(&said.stdout);
+			assert!(said.status.success() && words.contains("1 passed"), "{words}{}", String::from_utf8_lossy(&said.stderr));
+			return;
+		}
+		const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+		let gpu = Gpu::new().unwrap();
+		if !gpu.device.caps().parallel_pipelines {
+			return;
+		}
+		let mut windows = [(); 2].map(|()| {
+			let renderer = Renderer::new(&gpu);
+			let (wake, woken) = flume::unbounded();
+			renderer.on_pipeline_ready(move || {
+				let _ = wake.send(());
+			});
+			(renderer, woken)
+		});
+		let draw = |renderer: &mut Renderer, scene: &Scene| {
+			let target = renderer.offscreen_target(&gpu.device, [8, 8], TARGET_FORMAT);
+			renderer.draw_frame(
+				&gpu,
+				Placement { size: [8, 8], origin: None, format: TARGET_FORMAT, opaque: Some(true) },
+				scene,
+				&mut NoGlyphs,
+				1.0,
+				Rgba::BLACK,
+				Compose::Present,
+				Encoding::Here,
+			);
+			let drawn = renderer.drawn.take().expect("the frame drew");
+			renderer.submit_frame(&gpu, &target, drawn, None, None);
+			renderer.end_window_frame();
+			gpu.device.read_texture(&target, [3, 3, 1, 1])
+		};
+		let empty = Scene::new(Rgba8::TRANSPARENT);
+		for (renderer, _) in &mut windows {
+			draw(renderer, &empty);
+		}
+
+		// Nothing is built while every thread that could waits at the gate.
+		let pool = stencil_thread::pool(stencil_thread::Qos::User);
+		let (open, gate) = flume::bounded::<()>(0);
+		for _ in 0..pool.current_num_threads() {
+			let gate = gate.clone();
+			pool.spawn(move || {
+				let _ = gate.recv();
+			});
+		}
+		let kind = crate::register_paint_beside(PaintDesc {
+			label:  "known later",
+			wgsl:   "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(1.0); }"
+				.into(),
+			encode: None,
+		});
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let paint = Paint::Custom { kind, data: [1.0; 4].into(), tile: None, offset: Vec2::ZERO };
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &paint);
+		for (renderer, woken) in &mut windows {
+			assert_eq!(draw(renderer, &scene), [0, 0, 0, 255], "a frame built it");
+			assert!(woken.is_empty() && !renderer.pipelines_landed(), "it asks for frame after frame");
+		}
+		assert!(!crate::paint_ready(kind));
+
+		drop(open);
+		let mut built = Vec::new();
+		for (renderer, woken) in &mut windows {
+			woken.recv_timeout(PATIENCE).unwrap();
+			assert!(crate::paint_ready(kind) && renderer.pipelines_landed());
+			assert_eq!(draw(renderer, &scene), [255; 4]);
+			assert!(!renderer.pipelines_landed(), "a window redraws for nothing");
+			built.push(renderer.sh.pipes.base.paints[kind.slot()].as_ref().unwrap().serial);
+		}
+		assert_eq!(built[0], built[1], "each window built its own");
+		// One that opens later has it from its first frame on.
+		assert_eq!(draw(&mut Renderer::new(&gpu), &scene), [255; 4]);
 	}
 
 	#[cfg(windows)]

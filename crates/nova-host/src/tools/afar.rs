@@ -11,8 +11,8 @@ use nova_link::{Computer, Ear, Line, Out};
 use nova_model::{
     ActId, Do, DoDraft, DraftId, HostId, Outcome, Place, Rev, Since, StartId,
     afar::{
-        Between, FarCame, FarNews, FarStep, Files, FromWorker, Helps, Looked, On, Order as Wish, Piece as Part, Repo,
-        Says, Start, There, ToDo, ToWorker,
+        Between, FarCame, FarNews, FarStep, Files, FromWorker, HasRoom, Helps, Looked, On, Order as Wish,
+        Piece as Part, Repo, Says, Start, There, ToDo, ToWorker,
     },
     computer::apart,
     of_account,
@@ -467,6 +467,7 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             from: mine.from,
             made: mine.made,
             part: mine.part.clone(),
+            batch: mine.batch,
             follows: mine.follows.clone(),
             group: mine.group.clone(),
             pinned: mine.pinned,
@@ -551,7 +552,9 @@ fn about(w: &Write, act: &Act) -> Result<Option<ThingId>> {
         | Act::Say { thing, .. }
         | Act::Stop { thing }
         | Act::StopCall { thing, .. }
+        | Act::StartNow { thing, .. }
         | Act::Job { thing, .. }
+        | Act::KeepJob { thing, .. }
         | Act::End { thing }
         | Act::Halt { thing, .. }
         | Act::Shorten { thing }
@@ -1283,7 +1286,7 @@ impl Host {
         for route in &new {
             *asked.entry(route.clone()).or_default() += 1;
         }
-        for it in self.asks_them(peers, None, false, |it| new.contains(it)).await.unwrap_or_default() {
+        for it in self.asks_them(peers, Look::default(), |it| new.contains(it)).await.unwrap_or_default() {
             if it.there.is_ok() {
                 asked.insert(it.route, TRIES);
             }
@@ -1704,7 +1707,9 @@ impl Host {
         (who, active): (&str, &(dyn Fn() -> bool + Send + Sync)),
     ) {
         let answer = match what {
-            Helps::Look { repo, stands } => Looked::Is(Box::new(self.offers(repo, stands).await)),
+            Helps::Look { repo, stands, room_for } => {
+                Looked::Is(Box::new(self.offers(Look { repo, stands, room_for }).await))
+            }
             Helps::Bring { repo, size } => {
                 self.gets(repo, size, ear, active).await.unwrap_or_else(|e| Looked::No(no_of(e)))
             }
@@ -2142,6 +2147,7 @@ impl Host {
         w.put_thing(Thing {
             from: Some(it.by),
             part: it.part.clone(),
+            batch: it.batch,
             follows: watches(it.follows.clone()),
             copy: it.copy.then(|| self.copied(w, it.thing, workspace)).transpose()?,
             ..Thing::new(it.thing, workspace, Kind::Thread { pick: Some(pick) }, it.name.clone(), w.now)
@@ -2293,7 +2299,7 @@ impl Host {
     }
 
     /// What there is on this computer, for an agent on another one.
-    async fn offers(self: &Arc<Self>, repo: Option<Repo>, stands: bool) -> There {
+    async fn offers(self: &Arc<Self>, Look { repo, stands, room_for }: Look) -> There {
         let place = match repo {
             Some(repo) => self.lies_in(repo).await.ok().flatten(),
             None => None,
@@ -2301,7 +2307,15 @@ impl Host {
         let (branch, commit) = place.map(|it| (it.branch, it.commit)).unzip();
         let nick = self.write(Keep::Soon, |w| self.nick(w)).ok().flatten();
         let says = if stands { self.how_it_is().await } else { String::new() };
-        There { host: self.me.clone(), nick, says, branch, commit: commit.flatten() }
+        let room = self.has_room_for(room_for.as_deref()).await;
+        There { host: self.me.clone(), nick, says, branch, commit: commit.flatten(), room }
+    }
+
+    async fn has_room_for(self: &Arc<Self>, agent: Option<&str>) -> Option<HasRoom> {
+        match agent {
+            Some(agent) => Some(self.room_for(agent).await),
+            None => None,
+        }
     }
 
     /// How this computer stands, on one line: its agents with what is used of their plans, its memory, and what goes on.
@@ -2400,10 +2414,19 @@ fn one_of(twins: &[HostId], id: HostId, name: &str) -> Result<()> {
 const AWAY: &str = "away";
 const OLDER: &str = "there, with an older Nova that takes no helpers yet";
 
-async fn looks(peer: &Computer, repo: Option<Repo>, stands: bool) -> std::result::Result<There, &'static str> {
+/// What another computer is asked about itself: whether it has this repository, how it stands, and whether a helper with
+/// this agent could begin there now.
+#[derive(Clone, Default)]
+struct Look {
+    repo: Option<Repo>,
+    stands: bool,
+    room_for: Option<String>,
+}
+
+async fn looks(peer: &Computer, Look { repo, stands, room_for }: Look) -> std::result::Result<There, &'static str> {
     let stream = peer.road.dial().await.map_err(|_| AWAY)?;
     let (mut ear, line, send) = nova_link::open(stream);
-    line.send(Out::words(&Between::Helpers(Helps::Look { repo, stands })).map_err(|_| AWAY)?);
+    line.send(Out::words(&Between::Helpers(Helps::Look { repo, stands, room_for })).map_err(|_| AWAY)?);
     let reply = async {
         match ear.next::<Looked>().await {
             Ok(Looked::Is(it)) => Ok(*it),
@@ -2419,30 +2442,29 @@ async fn looks(peer: &Computer, repo: Option<Repo>, stands: bool) -> std::result
 }
 
 impl Host {
-    async fn others(self: &Arc<Self>, repo: Option<Repo>, stands: bool) -> Result<Vec<Asked>> {
+    async fn others(self: &Arc<Self>, look: Look) -> Result<Vec<Asked>> {
         let Ok(peers) = self.paired().await else {
             return refuse(NoCode::Failed, "Nova cannot look for your other computers now. Try again in a moment.");
         };
-        self.asks_them(peers, repo, stands, |_| true).await
+        self.asks_them(peers, look, |_| true).await
     }
 
     /// `peers` are all that are paired. Of these only some are asked.
     async fn asks_them(
         self: &Arc<Self>,
         peers: Vec<Computer>,
-        repo: Option<Repo>,
-        stands: bool,
+        look: Look,
         whom: impl Fn(&str) -> bool,
     ) -> Result<Vec<Asked>> {
         let routes: HashSet<String> = peers.iter().map(tag).collect();
         let mut all = JoinSet::new();
         for peer in peers.into_iter().filter(|it| whom(&tag(it))) {
-            let repo = repo.clone();
+            let look = look.clone();
             all.spawn(async move {
                 let asks = async {
                     let begun = Instant::now();
                     for tries in 1.. {
-                        let there = looks(&peer, repo.clone(), stands).await;
+                        let there = looks(&peer, look.clone()).await;
                         // A line that breaks looks like one that hangs up, so only one that does it each time is an older
                         // Nova.
                         let enough = match there {
@@ -2493,7 +2515,7 @@ impl Host {
             did_as(w, &me, ItemId::new(), What::Looked, None, "your computers")?;
             self.nick(w)
         })?;
-        let (own, others) = tokio::join!(self.how_it_is(), self.others(None, true));
+        let (own, others) = tokio::join!(self.how_it_is(), self.others(Look { stands: true, ..Look::default() }));
         let others = others?;
         let (known, names) = self.write(Keep::Soon, |w| Ok((w.all_kept::<Known>(HOSTS)?, names(w, &self.me)?)))?;
         let name = |host: &nova_model::Host, nick: &Option<String>| {
@@ -2525,7 +2547,7 @@ impl Host {
     /// The computer that is meant, and how it is now. Nothing: it is this one.
     async fn elsewhere_by(self: &Arc<Self>, name: &str, repo: Option<Repo>) -> Result<Option<(Asked, There)>> {
         let before = self.write(Keep::Soon, |w| names(w, &self.me))?;
-        let asked = self.others(repo, false).await?;
+        let asked = self.others(Look { repo, ..Look::default() }).await?;
         let (nick, known, names) =
             self.write(Keep::Soon, |w| Ok((self.nick(w)?, w.all_kept::<Known>(HOSTS)?, names(w, &self.me)?)))?;
         let name_of = |id: HostId| names.get(&id).cloned().unwrap_or_default();
@@ -2820,7 +2842,8 @@ impl Host {
             let part = given(part.clone()).map(|it| words::clip(&it, 60));
             let home = Home { me: &me.thing, space: space.id, on: on.clone(), repo: repo.clone() };
             let follows = watches(follows.clone());
-            let start = Begin { new, name, pick, named, part, follows, copy: *copy };
+            let batch = crate::batches::joins(w, &me.thing)?;
+            let start = Begin { new, name, pick, named, part, batch, follows, copy: *copy };
             begins_there(w, &home, start)?;
             let item = ItemId::new();
             let there = w.thing(new)?.unwrap_or_else(|| me.thing.clone());
@@ -2956,7 +2979,7 @@ impl Host {
             it => it?,
         };
         let known = self.write(Keep::Soon, |w| w.kept::<Known>(HOSTS, on.host.0))?;
-        let asked = self.others(repo.clone(), false).await?;
+        let asked = self.others(Look { repo: repo.clone(), ..Look::default() }).await?;
         let route = known.map(|it| it.route);
         let is_twin = |it: &Asked| it.twin && it.there.as_ref().is_ok_and(|it| it.host.id == on.host);
         let twins: Vec<_> = asked.iter().filter(|it| is_twin(it)).map(|_| on.host).collect();
@@ -3045,18 +3068,30 @@ fn lies_there(name: &str, there: &There, repo: &Repo) -> Result<()> {
 impl Host {
     /// Where the work of this helper can go on. What stands in the way is known before anybody presses.
     pub(crate) async fn places_for(self: &Arc<Self>, thing: ThingId) -> Result<Vec<Place>> {
-        let (space, needs) = self.write(Keep::Soon, |w| {
+        let (space, needs, room_for) = self.write(Keep::Soon, |w| {
             let Some(it) = w.thing(thing)? else { return refuse(NoCode::Missing, "This is not there any more.") };
-            Ok((w.workspace(it.workspace)?, relay::needs_files(&w.oldest(thing, u32::MAX)?)))
+            // One that waits begins where there is room, and any other one goes on where the person wants it.
+            let agent = if let Kind::Thread { pick: Some(pick) } = &it.kind { Some(&pick.agent) } else { None };
+            let agent = agent.filter(|_| it.waits).map(|it| of_account(it).0.to_owned());
+            let needs = relay::needs_files(&w.oldest(thing, u32::MAX)?) || it.waits && relay::has_folder(w, &it)?;
+            Ok((w.workspace(it.workspace)?, needs, agent))
         })?;
         let (folder, name) = space.map_or((None, String::new()), |it| (it.folder, it.name));
         let has_folder = folder.is_some();
         let repo = self.repo_of(folder, &name).await.ok().flatten();
-        let asked = self.others(repo.clone(), false).await?;
+        let full = |room: Option<HasRoom>| match (room_for.as_deref(), room) {
+            (None, _) | (_, Some(HasRoom::Yes)) => None,
+            (_, Some(HasRoom::Busy)) => Some("busy too".to_owned()),
+            (Some(agent), Some(HasRoom::NoAgent)) => Some(format!("{} cannot begin there", self.label_of(agent))),
+            (_, None) => Some("needs a newer Nova".into()),
+        };
+        let look = Look { repo: repo.clone(), stands: false, room_for: room_for.clone() };
+        let (asked, here) = tokio::join!(self.others(look), self.has_room_for(room_for.as_deref()));
+        let asked = asked?;
         let (known, names) = self.write(Keep::Soon, |w| Ok((w.all_kept::<Known>(HOSTS)?, names(w, &self.me)?)))?;
         let called = |id: HostId, nick: &Option<String>| nick.clone().or(names.get(&id).cloned()).unwrap_or_default();
         let nick = self.write(Keep::Soon, |w| self.nick(w))?;
-        let mut all = vec![Place { host: self.me.id, name: called(self.me.id, &nick), why: None }];
+        let mut all = vec![Place { host: self.me.id, name: called(self.me.id, &nick), why: full(here) }];
         for it in asked.into_iter().filter(|it| !it.twin) {
             let old = known.iter().map(|it| &it.1).find(|old| !old.gone && old.route == it.route);
             let (id, nick) = match (&it.there, old) {
@@ -3077,6 +3112,8 @@ impl Host {
                     Differs::Commit => "the project is at another commit there".into(),
                 }),
             };
+            let room = it.there.as_ref().ok().and_then(|it| it.room);
+            let why = why.or_else(|| full(room));
             all.push(Place { host: id, name: called(id, &nick), why });
         }
         Ok(all)
@@ -3170,6 +3207,7 @@ pub struct Begin {
     pub pick: Pick,
     pub named: bool,
     pub part: Option<String>,
+    pub batch: Option<nova_model::BatchId>,
     pub follows: Option<String>,
     pub copy: bool,
 }
@@ -3186,6 +3224,7 @@ fn stands_there(w: &mut Write, home: &Home, it: &Begin) -> Result<()> {
     let there = Thing {
         from: Some(by),
         part: it.part.clone(),
+        batch: it.batch,
         follows: it.follows.clone(),
         on: Some(Box::new(home.on.clone())),
         ..Thing::new(it.new, home.space, Kind::Thread { pick: Some(it.pick.clone()) }, it.name.clone(), w.now)
@@ -3218,6 +3257,7 @@ fn wants_start(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
         pick: it.pick,
         named: it.named,
         part: it.part,
+        batch: it.batch,
         follows: it.follows,
         copy: it.copy,
         rights,

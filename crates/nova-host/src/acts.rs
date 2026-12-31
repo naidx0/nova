@@ -239,6 +239,16 @@ pub fn perform(
                 w.put_thing(Thing { panels: Some(panels.clone()), ..thing })?;
             }
         }
+        Act::Board { id, board } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only Nova has this choice.");
+            }
+            let thing = thing_of(w, *id)?;
+            // As with the face: one that was chosen earlier can come later.
+            if thing.board.is_none_or(|old| old.at <= board.at) {
+                w.put_thing(Thing { board: Some(*board), ..thing })?;
+            }
+        }
         Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,
         Act::Pick { id, pick } => {
             here(&agent_is_here, pick)?;
@@ -323,6 +333,7 @@ pub fn perform(
             rooms::deleted(w, *id)?;
             plans::deleted(w, *id)?;
             drafts::deleted(w, *id)?;
+            crate::batches::deleted(w, *id)?;
             decisions::copy_waits(w, &Thing { copy: None, ..thing_of(w, *id)? })?;
             // What its helpers said goes with it, and what helpers of theirs did.
             let mut all = vec![*id];
@@ -545,7 +556,7 @@ pub fn perform(
             crate::commands::stop(w, call.0, true)?;
             return Ok(Some((*thing, Order::StopCall(*call))));
         }
-        Act::Job { thing, .. } => {
+        Act::Job { thing, .. } | Act::KeepJob { thing, .. } => {
             thing_of(w, *thing)?;
         }
         Act::End { thing } => {
@@ -720,19 +731,23 @@ pub fn perform(
             if w.memory(it.id)?.is_none() {
                 decisions::both(w, it)?;
                 // One for everything was never gone when only a project had it otherwise.
-                if !w.memories()?.iter().any(|one| one.text == it.text && one.folder == it.folder) {
+                let there = w.memories()?.into_iter().find(|one| one.text == it.text && one.folder == it.folder);
+                decisions::back(w, it, there.as_ref().map_or(it.id, |one| one.id))?;
+                if there.is_none() {
                     decisions::keeps(w, Memory { text: memory::sentence(&it.text)?, ..(**it).clone() })?;
                 }
             }
         }
-        // See `Host::act`, `Host::do_door` and `Host::do_changes`.
+        // See `batches::press`, `Host::act`, `Host::do_door` and `Host::do_changes`.
         Act::Unknown(_)
+        | Act::Batch { .. }
         | Act::Door(_)
         | Act::Changes(_)
         | Act::AddSkill { .. }
         | Act::RemoveSkill { .. }
         | Act::BringSkill { .. }
-        | Act::GoOn { .. } => return refuse(NoCode::Invalid, OLD),
+        | Act::GoOn { .. }
+        | Act::StartNow { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
 }

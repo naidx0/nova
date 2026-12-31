@@ -625,6 +625,7 @@ fn a_service_that_works_here_and_a_lent_window_are_offered_by_their_names() {
         name: name.into(),
         program: "Ledger".into(),
         tab: false,
+        whole: false,
         needs: None,
     };
     let other = *w.app.desk.threads().iter().find(|it| **it != w.talk).unwrap();

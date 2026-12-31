@@ -4,14 +4,14 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use nova_desk::{Reach, View};
 use nova_model::files::{self, FileKind};
-use nova_model::{FilePiece, Get, Got as Answer, ItemId, Ms, No, NoCode, ThingId, Up};
+use nova_model::{FilePiece, Get, Got as Answer, ItemId, Kind, Ms, No, NoCode, ThingId, Up, far_page};
 
-use super::read::{self, Got, Reading, SIDE, Seen};
-use super::{Files, came, kind, path, shots};
+use super::read::{self, Got, Reading, SIDE, Seen, Stamps};
+use super::{Files, beside, came, kind, path, shots};
 use crate::lately::{Kept, Lately};
 use crate::nova::{Nova, Post};
 use crate::talk::sees;
@@ -19,9 +19,9 @@ use crate::talk::sees;
 /// The window's own count for this starts here.
 pub const MINE: u64 = 1 << 44;
 /// How often it is asked whether somebody wrote it again.
-const LOOKS: Duration = Duration::from_secs(2);
+pub const LOOKS: Duration = Duration::from_secs(2);
 /// The largest file that comes from another computer.
-const LARGE: u64 = 32 << 20;
+pub const LARGE: u64 = 32 << 20;
 /// So many bytes of whole pictures stay for who goes to and fro among them.
 const KEEPS: usize = 64 << 20;
 /// So many small ones are on their way from one computer at once.
@@ -39,13 +39,38 @@ pub struct Far {
     old: HashSet<String>,
     /// Whole pictures that an agent saw. Nobody writes them again.
     seen: Lately<String, Whole, { usize::MAX }, KEEPS>,
+    /// What the pages want that lies beside them.
+    pub beside: beside::Beside,
+}
+
+impl Far {
+    pub fn next_id(&mut self) -> u64 {
+        self.asked += 1;
+        MINE + self.asked
+    }
+
+    /// The files of which nothing is there yet.
+    pub fn first_waits(&self) -> impl Iterator<Item = ThingId> {
+        self.all.iter().filter(|(_, it)| it.waits.is_some() && it.shown.is_none()).map(|it| *it.0)
+    }
+
+    /// Nothing of another computer is open, and nothing of one is kept.
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty() && self.beside.is_empty()
+    }
+
+    /// The files that are pages, also one that is on its way.
+    pub fn pages(&self) -> impl Iterator<Item = ThingId> {
+        self.all.iter().filter(|(_, it)| FileKind::of(&it.name) == FileKind::Page).map(|it| *it.0)
+    }
 }
 
 impl Far {
     /// How many files of other computers are here, and how large they are together.
     pub fn weighs(&self) -> (usize, usize) {
-        let ((many, bytes), open) = (self.seen.weighs(), self.all.values().filter(|it| !it.bytes.is_empty()));
-        (many + open.clone().count(), bytes + open.map(|it| it.bytes.len()).sum::<usize>())
+        let ((many, bytes), (more, theirs)) = (self.seen.weighs(), self.beside.weighs());
+        let open = self.all.values().map(|it| it.bytes.len()).filter(|it| *it > 0);
+        (many + more + open.clone().count(), bytes + theirs + open.sum::<usize>())
     }
 }
 
@@ -75,6 +100,10 @@ struct It {
     lies: Option<Lies>,
     /// It is being read from what came.
     reads: bool,
+    /// Where it really lies there.
+    real: Option<String>,
+    /// It stands there as a page.
+    page: bool,
 }
 
 /// The engine of the browser reads files only. It has this one until the tab goes.
@@ -107,8 +136,33 @@ pub fn clear(data: &Path, small: bool, no: u32) {
 
 /// Where the engine of the browser finds it.
 pub fn lies(nova: &Nova, thing: ThingId) -> Option<String> {
-    let it = nova.see::<Files>().far.all.get(&thing)?.lies.as_ref()?;
-    Some(files::file_url(&it.0.to_string_lossy()))
+    let it = nova.see::<Files>().far.all.get(&thing)?;
+    if let Some(it) = &it.lies {
+        return Some(files::file_url(&it.0.to_string_lossy()));
+    }
+    // A page is no copy: what lies beside it belongs to it. And it comes back to where it was in itself.
+    let at = path(nova, thing).filter(|at| it.page && Path::new(&it.name) == at)?;
+    let Kind::Page { url, .. } = &nova.desk.thing(thing)?.kind else { return None };
+    let own =
+        (kind(nova, thing, &at) == FileKind::Page).then(|| beside::lies(nova, thing, it.real.as_ref()?)).flatten()?;
+    Some(own + behind(url))
+}
+
+/// What an address says behind the name of its file: `?tab=2`, `#prices`.
+fn behind(address: &str) -> &str {
+    address.find(['?', '#']).map_or("", |at| &address[at..])
+}
+
+pub use beside::{Goes, comes, leaves, named, turn, wants};
+
+/// What a page is called that the engine has at this address: by its file there.
+pub fn at(nova: &Nova, thing: ThingId, address: &str) -> Option<String> {
+    named(nova, thing, address).map(|it| files::file_url(&it) + behind(address))
+}
+
+/// A copy of it lies here for the engine, and where that lies is nobody's business.
+pub fn is_copy(nova: &Nova, thing: ThingId) -> bool {
+    nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.lies.is_some())
 }
 
 fn ask(nova: &mut Nova, thing: ThingId, name: String, at: u64) -> Option<u64> {
@@ -118,9 +172,7 @@ fn ask(nova: &mut Nova, thing: ThingId, name: String, at: u64) -> Option<u64> {
         return None;
     }
     let road = road.to_owned();
-    let far = &mut nova.my::<Files>().far;
-    far.asked += 1;
-    let id = MINE + far.asked;
+    let id = nova.my::<Files>().far.next_id();
     nova.ask_road(&road, Up::Get { id, get: Get::File { thing, name, at } });
     Some(id)
 }
@@ -128,7 +180,7 @@ fn ask(nova: &mut Nova, thing: ThingId, name: String, at: u64) -> Option<u64> {
 /// A press on a name in a talk. Only its computer knows which file that is, and whether it is there.
 pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
     if nova.desk.computer_for(from).is_some_and(|it| it.room) {
-        return nova.tell("Its owner has to share it");
+        return nova.tell(OWNER);
     }
     match ask(nova, from, name, u64::MAX) {
         Some(id) => {
@@ -170,8 +222,7 @@ pub fn asks_small(nova: &mut Nova, thing: ThingId, item: ItemId, place: (String,
     let road = nova.desk.road_of(thing).filter(|_| free(nova, thing) > 0).map(str::to_owned);
     let Some(road) = road else { return sees::not_yet(nova, &place) };
     let far = &mut nova.quiet::<Files>().far;
-    far.asked += 1;
-    let id = MINE + far.asked;
+    let id = far.next_id();
     far.small.insert(id, (road.clone(), place));
     nova.ask_road(&road, Up::Get { id, get: Get::Seen { thing, item } });
 }
@@ -219,6 +270,7 @@ pub fn rests(nova: &mut Nova) {
 
 /// A temporary break retries the same file request. An unlinked or replaced computer cannot answer it.
 pub fn cancel_opens(nova: &mut Nova, road: &str) {
+    beside::ended(nova, road);
     nova.quiet::<Files>().far.opens.retain(|_, pending| pending.road != road);
 }
 
@@ -247,6 +299,7 @@ pub fn start(thing: ThingId, alive: Weak<()>, post: Post) {
 }
 
 fn look(nova: &mut Nova, thing: ThingId) {
+    beside::looks(nova, thing);
     let there: Vec<_> = nova
         .see::<Files>()
         .far
@@ -294,9 +347,16 @@ fn look(nova: &mut Nova, thing: ThingId) {
 fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
     let Some(name) = path(nova, thing).map(|it| it.to_string_lossy().into_owned()) else { return };
     let id = ask(nova, thing, name, at);
-    if id.is_none() && nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.shown.is_none()) {
-        let name = on(nova, thing).unwrap_or("The other computer").to_owned();
-        not(nova, thing, format!("{name} is away"), "Its computer is away");
+    // A page that is there stays, also when it went on to one that is not here yet.
+    let stands = matches!(nova.see::<Files>().open.get(&thing).and_then(|it| it.got.as_ref()), Some(Got::Page));
+    let none = nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.shown.is_none());
+    if id.is_none() && none && !stands {
+        let computer = nova.desk.computer_for(thing);
+        let why = match computer {
+            Some(it) if it.room => OWNER.into(),
+            it => format!("{} is away", it.map_or("The other computer", |it| it.name)),
+        };
+        not(nova, thing, why, "Its computer is away");
     }
     if let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) {
         it.waits = id;
@@ -312,6 +372,9 @@ fn why(nova: &Nova, thing: ThingId, got: Result<Answer, No>) -> String {
 }
 
 pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Answer, No>) {
+    if beside::hear(nova, road, id, &got) {
+        return;
+    }
     if let Some(asked) = nova.see::<Files>().far.small.get(&id) {
         if asked.0 == road
             && let Some((_, place)) = nova.quiet::<Files>().far.small.remove(&id)
@@ -375,6 +438,14 @@ fn takes(nova: &mut Nova, thing: ThingId, piece: &FilePiece) {
     if piece.size > LARGE {
         return not(nova, thing, "Too large. Open it on its computer".into(), "Too large");
     }
+    // A page has what lies in its folder, and that is the one in which it was opened.
+    let was = it.real.as_deref().filter(|_| it.page).map(far_page::plain);
+    let folder = was.as_deref().and_then(|it| it.rsplit_once('/')).map(|it| it.0);
+    if folder.is_some_and(|it| far_page::below(it, &piece.path).is_none()) {
+        it.shown = None;
+        return not(nova, thing, "Its name leads out of its folder now. Open it where it lies".into(), "Not here");
+    }
+    it.real = Some(piece.path.clone());
     if it.is != is {
         // Somebody wrote it since the last piece.
         (it.is, it.bytes) = (is, Arc::default());
@@ -402,6 +473,12 @@ fn has(nova: &Nova, thing: ThingId) -> bool {
         || files.open.get(&thing).is_some_and(|it| it.got.as_ref().is_some_and(|it| !it.is_tiny()))
 }
 
+/// How it stood there, as one keeps that of a file here.
+fn known(at: &Path, (written, size): (Ms, u64)) -> Stamps {
+    let written = u64::try_from(written).ok().and_then(|it| UNIX_EPOCH.checked_add(Duration::from_millis(it)));
+    Stamps::from([(at.to_owned(), Some((written.unwrap_or(UNIX_EPOCH), size)))])
+}
+
 /// Once for each state of it, and again when it is to be shown as something else or was let go.
 pub fn show(nova: &mut Nova, thing: ThingId) {
     let Some(at) = path(nova, thing) else { return };
@@ -418,8 +495,14 @@ pub fn show(nova: &mut Nova, thing: ThingId) {
     if it.bytes.len() as u64 != it.is.1 || it.is == Default::default() || has && it.shown == Some((kind, it.is)) {
         return;
     }
-    (it.shown, it.no, it.reads) = (Some((kind, it.is)), None, true);
-    let (began, bytes) = (Instant::now(), it.bytes.clone());
+    (it.shown, it.no, it.reads) = (Some((kind, it.is)), None, kind != FileKind::Page);
+    let (began, bytes, known) = (Instant::now(), it.bytes.clone(), known(&at, it.is));
+    if kind == FileKind::Page {
+        it.page = true;
+        let (is, real) = (it.is, it.real.clone().unwrap_or_else(|| it.name.clone()));
+        beside::has(nova, thing, &real, is, &bytes);
+        return came(nova, thing, &at, kind, Reading { began, known, got: Got::Page });
+    }
     if seen {
         far.seen.put(it.name.clone(), (it.is, it.bytes.clone()), it.bytes.len(), now);
     }
@@ -446,7 +529,7 @@ pub fn show(nova: &mut Nova, thing: ThingId) {
                 n.my::<Files>().far.all.retain(|id, it| *id != thing || Path::new(&it.name) != at);
             }
             let got = got.unwrap_or_else(Got::Not);
-            came(n, thing, &at, kind, Reading { began, known: HashMap::new(), got });
+            came(n, thing, &at, kind, Reading { began, known, got });
         });
     });
 }
@@ -454,6 +537,7 @@ pub fn show(nova: &mut Nova, thing: ThingId) {
 /// Under a picture until it is there.
 const COMES: &str = "On the way";
 const GONE: &str = "This picture is gone";
+const OWNER: &str = "Its owner has to share it";
 
 /// Nothing stands there, and why is said under it. The stage stays, and with it the keys that go on to the next one.
 fn blank(nova: &mut Nova, thing: ThingId, says: &'static str) {
@@ -478,7 +562,7 @@ fn not(nova: &mut Nova, thing: ThingId, why: String, short: &'static str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use nova_model::{Down, Host, HostId, Kind, PROTOCOL, Row, StartId, Thing, Workspace, WorkspaceId};
 
     use super::*;
@@ -497,38 +581,37 @@ mod tests {
     }
 
     /// A session of another computer, and nobody at the end of that road but the test.
-    fn far() -> (Screen, ThingId) {
+    pub fn far() -> (Screen, ThingId) {
         there(ThingId::new(), ThingId::new())
     }
 
-    fn there(id: ThingId, nova: ThingId) -> (Screen, ThingId) {
+    pub fn there(id: ThingId, nova: ThingId) -> (Screen, ThingId) {
         let mut s = Screen::new();
         let space = WorkspaceId::new();
-        let host = Host {
-            id: HostId::new(),
-            name: "Studio".into(),
-            system: "macos".into(),
-            laptop: false,
-            made: None,
-            version: "1".into(),
-        };
         let workspace = if id == nova { WorkspaceId(Default::default()) } else { space };
         let thread = Thing { rev: 1, ..Thing::new(id, workspace, Kind::Thread { pick: None }, "Review".into(), 1) };
         let project = Workspace { rev: 1, ..Workspace::new(space, "Shop".into(), None, 1) };
-        s.window.nova.act(|d| {
-            d.link("other");
-            d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova });
-            d.hear("other", Down::Rows { rev: 1, rows: vec![Row::Workspace(project), Row::Thing(thread)], anew: true });
-            // Its list is whole once the question behind it has an answer.
-            let no = || No { code: NoCode::Missing, words: String::new() };
-            (1..99).for_each(|id| d.hear("other", Down::Got { id, got: Err(no()) }));
-            d.go(nova_desk::View::Thing(id));
-        });
+        links(&mut s, ("other", "Studio", HostId::new()), nova, vec![Row::Workspace(project), Row::Thing(thread)]);
+        s.window.nova.act(|d| d.go(nova_desk::View::Thing(id)));
         s.run(48.0);
         (s, id)
     }
 
-    fn opening(s: &Screen) -> u64 {
+    /// One more computer on this road, with this in its list.
+    pub fn links(s: &mut Screen, (road, name, id): (&str, &str, HostId), nova: ThingId, rows: Vec<Row>) {
+        let (name, system) = (name.into(), "macos".into());
+        let host = Host { id, name, system, laptop: false, made: None, version: "1".into() };
+        s.window.nova.act(|d| {
+            d.link(road);
+            d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova });
+            d.hear(road, Down::Rows { rev: 1, rows, anew: true });
+            // Its list is whole once the question behind it has an answer.
+            let no = || No { code: NoCode::Missing, words: String::new() };
+            (1..99).for_each(|id| d.hear(road, Down::Got { id, got: Err(no()) }));
+        });
+    }
+
+    pub fn opening(s: &Screen) -> u64 {
         let opens = &s.window.nova.see::<Files>().far.opens;
         assert_eq!(opens.len(), 1);
         *opens.keys().next().unwrap()
@@ -563,6 +646,29 @@ mod tests {
         let id = waits(&s).unwrap();
         hear(&mut s.window.nova, id, piece(0, 7, 8, "IyBNaWxrCg=="));
         s.until("the new words", |s| s.says(".file-room").contains("Milk") && !s.says(".file-room").contains("Tea"));
+    }
+
+    /// Its code only when one asks for that, as with a page that lies here.
+    #[test]
+    fn a_page_of_another_computer_opens_as_a_page_and_not_as_its_code() {
+        let (mut s, talk) = far();
+        let gives = |s: &mut Screen, id: u64, at: u64, piece: &str| {
+            let path = "/home/ada/shop/index.html".into();
+            let it = FilePiece { path, written: 7, size: 14, at, piece: piece.into() };
+            hear(&mut s.window.nova, id, Ok(Answer::File(it)));
+        };
+        assert!(super::super::open(&mut s.window.nova, talk, "index.html", false));
+        let id = opening(&s);
+        gives(&mut s, id, u64::MAX, "");
+        s.until("it asks for it", |s| waits(s).is_some());
+        let id = waits(&s).unwrap();
+        gives(&mut s, id, 0, "PGgxPkJvYXRzPC9oMT4=");
+        s.run(600.0);
+        assert!(!s.says(".file-room").contains("<h1>"), "its code: {}", s.says(".file-room"));
+        s.press(".file-turns");
+        s.until("its code, when one wants that", |s| s.says(".file-room").contains("<h1>Boats</h1>"));
+        s.press(".file-turns");
+        s.until("the page again", |s| !s.says(".file-room").contains("<h1>"));
     }
 
     /// Written again, half of it came, and then nobody looked for a while. The rest is asked for, and no empty pane stays.

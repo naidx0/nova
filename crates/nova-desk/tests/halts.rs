@@ -45,6 +45,7 @@ fn job(thing: ThingId, since: Ms, state: JobState) -> Job {
         ports: vec![Port { port: 3000, page: Some("Shop".into()) }],
         since,
         state,
+        idle: None,
         settled: false,
     }
 }

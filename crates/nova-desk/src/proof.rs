@@ -1,0 +1,395 @@
+//! What proves work on code, in one line at its end: the tests, what was measured before and after, and the lines. All of it is
+//! read from what ran and what changed, and nothing from what the agent says. It is made once, when the turn is over, and with
+//! each thing that somebody opens.
+
+use crate::{
+    File,
+    chat::{Chat, Made, Part, RowId},
+    command::For,
+    deeds, words,
+};
+use nova_model::{
+    Body, Call, CallState, Ended, Item, Ms, Tool, plugs,
+    proof::{self, Measured, each_file, is_code, is_several},
+};
+
+/// So many names of tests, and so many files, stand there by themselves.
+const NAMES: usize = 8;
+const FILES: usize = 12;
+/// So many lines of the first change of a file.
+const LINES: usize = 6;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Proof {
+    pub tests: Option<Tests>,
+    /// The largest change first. Whether more or less is better, Nova does not know.
+    pub numbers: Vec<Measured>,
+    pub added: u32,
+    pub removed: u32,
+    pub files: usize,
+    pub open: Option<Shows>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand {
+    /// Something failed, and nothing put it right.
+    Failed,
+    /// The tests ran after the last change, and all is well.
+    Passed,
+    /// A file of code changed after they ran, so they prove nothing of it.
+    Changed,
+    /// They were cut off, or run on behind the turn.
+    Unended,
+    /// They ran, and what stands after them hides how they ended.
+    Unsaid,
+    /// Code changed, and none ran.
+    Never,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tests {
+    pub is: Stand,
+    pub says: String,
+}
+
+impl Tests {
+    /// Some ran, and a press shows more of that.
+    pub fn opens(&self) -> bool {
+        self.is != Stand::Never
+    }
+}
+
+/// The one of the three that is open. One is at a time.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shows {
+    Tests(Ran),
+    Numbers,
+    /// The largest change first, and how many more files there are.
+    Lines(Vec<Changed>, usize),
+}
+
+/// A run of the tests.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ran {
+    pub command: String,
+    pub took: Option<Ms>,
+    /// By their names, where the output says them.
+    pub failed: Vec<String>,
+    /// These failed before, and pass now.
+    pub mended: Vec<String>,
+    /// Of all others in one line.
+    pub rest: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Changed {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+    /// Its first change, each line with its sign. Empty where nobody says it.
+    pub first: Vec<String>,
+}
+
+fn call(item: &Item) -> Option<&Call> {
+    if let Body::Call(call) = &item.body { Some(call) } else { None }
+}
+
+/// "46" of "46 passed".
+fn many(call: &Call, what: &str) -> Option<usize> {
+    crate::story::counted(&call.result, what)?.split(' ').next()?.parse().ok()
+}
+
+/// The names of the tests that failed, as those who run them print it: Cargo, nextest, Go, pytest, TAP, and those of Node with
+/// a cross before the name. Each once.
+fn failed_in(out: &str) -> Vec<String> {
+    let mut all: Vec<String> = vec![];
+    for line in out.lines().map(str::trim) {
+        let cross = || line.strip_prefix(['✕', '×', '✖', '✗', '✘']);
+        let cargo = || line.strip_prefix("test ")?.strip_suffix(" ... FAILED");
+        // "FAIL [   0.005s] (3/9) shop pay::rounds"
+        let nextest = || line.strip_prefix("FAIL [")?.split_once("] ").map(|it| it.1);
+        let go = || line.strip_prefix("--- FAIL: ");
+        let pytest = || line.strip_prefix("FAILED ").filter(|it| it.contains("::"))?.split(" - ").next();
+        let tap = || {
+            let it = line.strip_prefix("not ok ")?;
+            Some(it.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start().trim_start_matches("- "))
+        };
+        let Some(name) = cross().or_else(cargo).or_else(nextest).or_else(go).or_else(pytest).or_else(tap) else {
+            continue;
+        };
+        let name = without_time(without_count(name.trim()));
+        if name.chars().any(char::is_alphabetic) && !all.iter().any(|it| it == name) {
+            all.push(name.into());
+        }
+    }
+    all
+}
+
+/// "shop pay::rounds" of "(3/9) shop pay::rounds".
+fn without_count(name: &str) -> &str {
+    let count = |it: &str| it.contains('/') && it.chars().all(|c| c.is_ascii_digit() || " /".contains(c));
+    let rest = name.strip_prefix('(').and_then(|it| it.split_once(") ")).filter(|it| count(it.0));
+    rest.map_or(name, |it| it.1.trim())
+}
+
+/// Without how long it took: "(4 ms)", "(0.00s)", "4ms". That is another one with every run.
+fn without_time(name: &str) -> &str {
+    let is_time = |it: &str| {
+        let unit = it.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+        unit.len() < it.len() && ["ms", "s", "m"].contains(&unit.trim())
+    };
+    if let Some((rest, time)) = name.strip_suffix(')').and_then(|it| it.rsplit_once('('))
+        && is_time(time.trim())
+    {
+        return rest.trim_end();
+    }
+    name.rsplit_once(' ').filter(|it| is_time(it.1)).map_or(name, |it| it.0.trim_end())
+}
+
+/// The first change of these lines, without what stands around it and without empty lines at its end.
+fn first_of<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let new = |it: &&str| it.starts_with(['+', '-']);
+    let from = lines.skip_while(|it| !new(it));
+    let mut all: Vec<_> = from.take_while(|it| !it.starts_with("@@")).take(LINES).collect();
+    all.truncate(all.iter().rposition(|it| new(it) && !it[1..].trim().is_empty()).map_or(0, |at| at + 1));
+    all.into_iter().map(Into::into).collect()
+}
+
+impl Chat {
+    /// The steps of the turn that ends here, the newest first.
+    fn steps_of<'a>(&'a self, end: &'a Item) -> impl Iterator<Item = &'a Item> {
+        self.before(end.n).filter(|i| i.run == end.run)
+    }
+
+    /// Whether a turn is work on code is said here and nowhere else: it changed a file of code, or it changed any file and ran
+    /// tests or measured something twice. Nothing under all others. `files`: all that it changed.
+    pub(crate) fn proof(&self, end: &Item, files: &[File]) -> Option<Proof> {
+        let Body::Ended(ended) = &end.body else { return None };
+        let of_several = |it: &File| it.path.strip_suffix(" files").and_then(|it| it.parse::<usize>().ok());
+        if files.is_empty() {
+            return None;
+        }
+        let run = self.tests_of(end, ended);
+        let numbers = self.numbers(ended);
+        let ran = run.as_ref().is_some_and(|it| it.0.is != Stand::Never);
+        if !ran && numbers.is_empty() && !files.iter().any(|it| is_code(&it.path) || of_several(it).is_some()) {
+            return None;
+        }
+        // The lines in the file of a drawing say nothing to a person.
+        let lines = || files.iter().filter(|it| plugs::of(&it.path).is_none());
+        let is = |part| self.is_open(RowId { item: end.id, part });
+        let open = if is(Part::Tests) {
+            run.as_ref().and_then(|it| Some(Shows::Tests(self.ran(end, it.1?, it.0.is))))
+        } else if is(Part::Numbers) {
+            (!numbers.is_empty()).then_some(Shows::Numbers)
+        } else if is(Part::Lines) {
+            Some(self.lines(end, files))
+        } else {
+            None
+        };
+        Some(Proof {
+            tests: run.map(|it| it.0),
+            numbers,
+            added: lines().map(|it| it.added).sum(),
+            removed: lines().map(|it| it.removed).sum(),
+            files: files.iter().map(|it| of_several(it).unwrap_or(1)).sum(),
+            open,
+        })
+    }
+
+    /// How the tests stand, and the run that says so. Nothing where nobody can know whether any ran.
+    fn tests_of<'a>(&'a self, end: &'a Item, ended: &Ended) -> Option<(Tests, Option<&'a Item>)> {
+        let quiet = |is, says: &str| Tests { is, says: says.into() };
+        let [last, bad] = self.last_tests(end);
+        if let Some(run) = bad.as_ref().or(last.as_ref().filter(|it| it.1.0)).map(|it| it.0) {
+            let says = match call(run).and_then(|it| many(it, words::FAILED)).filter(|n| *n > 0) {
+                Some(n) => words::many(n, "test failed", "tests failed"),
+                None => "The tests failed".into(),
+            };
+            return Some((Tests { is: Stand::Failed, says }, Some(run)));
+        }
+        let Some((run, (_, says))) = last else {
+            let mut some = self.steps_of(end).filter(|i| self.kept.get(i).what == For::Tests);
+            if let Some(run) = some.find(|i| call(i).is_some_and(|it| it.state != CallState::Refused)) {
+                return Some((quiet(Stand::Unended, "The tests did not end"), Some(run)));
+            }
+            return (!self.steps_of(end).any(|i| self.may_test(i)))
+                .then(|| (quiet(Stand::Never, "No tests ran"), None));
+        };
+        let any = proof::any_counts(self.steps_of(end), ended);
+        let changed = self.steps_of(end).find(|i| proof::changes(i, any)).map(|i| i.n);
+        if !proof::is_last(run, changed, ended) {
+            return Some((quiet(Stand::Changed, "Changed after the tests"), Some(run)));
+        }
+        // A command wrote what counts, nobody knows when, and one that may have done it ran after the tests.
+        let writes = |i: &Item| {
+            i.n > run.n
+                && call(i).is_some_and(|it| it.tool == Tool::Run && it.state != CallState::Refused)
+                && matches!(self.kept.get(i).what, For::Script | For::Other)
+        };
+        if ended.changed_at.is_none()
+            && ended.wrote.iter().any(|it| any || is_code(&it.path))
+            && self.steps_of(end).any(writes)
+        {
+            return None;
+        }
+        if !self.kept.get(run).went_well() {
+            return Some((quiet(Stand::Unsaid, "The tests ran"), Some(run)));
+        }
+        Some((Tests { is: Stand::Passed, says }, Some(run)))
+    }
+
+    /// Tests can have run in this step, though nobody can be sure: somebody else worked, or the words of the command or what came of
+    /// it speak of some.
+    fn may_test(&self, item: &Item) -> bool {
+        let Some(call) = call(item).filter(|it| it.state != CallState::Refused) else {
+            return matches!(&item.body, Body::Did(did) if did.what == nova_model::tools::What::Helper);
+        };
+        let speaks = || {
+            let mut words = call.target.split(|c: char| !c.is_alphanumeric());
+            words.any(|it| ["test", "spec", "check"].iter().any(|word| it.to_lowercase().starts_with(word)))
+        };
+        let counts = || many(call, "passed").is_some() || many(call, words::FAILED).is_some();
+        call.tool == Tool::Agent
+            || call.tool == Tool::Run
+                && matches!(self.kept.get(item).what, For::Script | For::Other)
+                && (speaks() || counts())
+    }
+
+    /// What was measured in one and the same place.
+    fn numbers(&self, ended: &Ended) -> Vec<Measured> {
+        let there = |it: &&Measured| {
+            let [from, to] = it.runs;
+            self.at(from)
+                .zip(self.at(to))
+                .is_none_or(|(a, b)| self.kept.is_same_place(a, b, (from..to).filter_map(|n| self.at(n))))
+        };
+        ended.numbers.iter().filter(there).cloned().collect()
+    }
+
+    /// The runs of the same tests before this one that failed, the newest first.
+    fn failed_before<'a>(&'a self, end: &'a Item, run: &'a Item) -> impl Iterator<Item = &'a Item> {
+        let same =
+            |i: &&Item| i.n < run.n && self.kept.is_same(i, run) && deeds::tested(i, &self.kept).is_some_and(|it| it.0);
+        self.steps_of(end).filter(same)
+    }
+
+    fn ran(&self, end: &Item, run: &Item, is: Stand) -> Ran {
+        let Some(it) = call(run) else { return Ran::default() };
+        let of = Ran { command: nova_model::shown_command(&it.target), took: it.took, ..Ran::default() };
+        let of = if of.command.is_empty() { Ran { command: it.target.trim().into(), ..of } } else { of };
+        let passed = many(it, "passed");
+        let all = |n: usize| words::many(n, "test passed", "tests passed");
+        match is {
+            Stand::Failed => {
+                let mut failed = failed_in(&it.out);
+                failed.truncate(NAMES);
+                let more = many(it, words::FAILED).unwrap_or(0).saturating_sub(failed.len());
+                let more = (more > 0 && !failed.is_empty()).then(|| format!("{more} more failed"));
+                let rest = more.into_iter().chain(passed.filter(|n| *n > 0).map(|n| format!("{n} passed")));
+                Ran { failed, rest: rest.collect::<Vec<_>>().join(", "), ..of }
+            }
+            Stand::Changed => {
+                let says = passed.map_or_else(|| "The tests passed".into(), all);
+                Ran { rest: format!("{says} before the last change"), ..of }
+            }
+            Stand::Unended => Ran { rest: "They did not come to their end".into(), ..of },
+            Stand::Unsaid | Stand::Never => Ran { rest: "The command does not say how they ended".into(), ..of },
+            Stand::Passed => {
+                let before: Vec<_> = self.failed_before(end, run).filter_map(call).collect();
+                // One that is gone since passes nowhere, so there have to be as many as there were, or its name stands there.
+                let count = |it: &Call| Some(many(it, "passed").unwrap_or(0) + many(it, words::FAILED)?);
+                let whole = |was: &Call| count(was).zip(passed).is_some_and(|(was, now)| now >= was);
+                let mut mended: Vec<String> = vec![];
+                for was in &before {
+                    for name in failed_in(&was.out) {
+                        if (whole(was) || it.out.contains(&name)) && !mended.contains(&name) {
+                            mended.push(name);
+                        }
+                    }
+                }
+                let known = passed.filter(|n| *n > mended.len()).map(|n| n - mended.len());
+                let rest = match (known, &before[..]) {
+                    _ if mended.is_empty() => String::new(),
+                    (Some(n), [was])
+                        if many(was, "passed") == Some(n) && many(was, words::FAILED) == Some(mended.len()) =>
+                    {
+                        format!("{n} more, {} before too", if n == 1 { "passed" } else { "all passed" })
+                    }
+                    (Some(n), _) => format!("{n} more passed"),
+                    _ => String::new(),
+                };
+                let more = mended.len().saturating_sub(NAMES);
+                mended.truncate(NAMES);
+                let rest = if more > 0 { format!("{more} more failed before, {rest}") } else { rest };
+                Ran { mended, rest, ..of }
+            }
+        }
+    }
+
+    /// The step that changed this file first.
+    fn first_change<'a>(&'a self, end: &'a Item, path: &str) -> Option<&'a Item> {
+        let changed = |i: &&Item| {
+            call(i).is_some_and(|it| {
+                it.tool == Tool::Write
+                    && it.changes.is_some()
+                    && (it.target == path || each_file(it).is_some_and(|all| all.iter().any(|it| it.0 == path)))
+            })
+        };
+        self.steps_of(end).filter(changed).last()
+    }
+
+    fn lines(&self, end: &Item, files: &[File]) -> Shows {
+        let files = largest(files);
+        let more = files.len().saturating_sub(FILES);
+        let first = |path: &str| {
+            let it = self.first_change(end, path).and_then(call)?;
+            // Of what is not here nobody knows how it begins.
+            if it.cut > 0 || plugs::of(path).is_some() {
+                return None;
+            }
+            match each_file(it) {
+                Some(all) => Some(first_of(all.into_iter().find(|it| it.0 == path)?.1.into_iter())),
+                None if is_several(it) => None,
+                None => Some(first_of(it.out.lines())),
+            }
+        };
+        let all = files.into_iter().take(FILES).map(|it| Changed {
+            path: it.path.clone(),
+            added: it.added,
+            removed: it.removed,
+            first: first(&it.path).unwrap_or_default(),
+        });
+        Shows::Lines(all.collect(), more)
+    }
+
+    /// The places of the steps whose words stand there when this one of the three is open.
+    pub(crate) fn proof_of(&self, id: RowId) -> Vec<u64> {
+        let Some(end) = self.item(id.item) else { return vec![] };
+        let Body::Ended(ended) = &end.body else { return vec![] };
+        match id.part {
+            Part::Tests => {
+                let Some((_, Some(run))) = self.tests_of(end, ended) else { return vec![] };
+                self.failed_before(end, run).chain([run]).map(|i| i.n).collect()
+            }
+            Part::Lines => {
+                let files = RowId { part: Part::Files, ..id };
+                let Some(Made::Files(files, _)) = self.made(files) else { return vec![] };
+                let all = largest(files);
+                let mut all: Vec<_> =
+                    all.iter().take(FILES).filter_map(|it| Some(self.first_change(end, &it.path)?.n)).collect();
+                all.sort_unstable();
+                all.dedup();
+                all
+            }
+            _ => vec![],
+        }
+    }
+}
+
+/// The largest change first, and those that are alike as they were touched.
+fn largest(files: &[File]) -> Vec<&File> {
+    let mut all: Vec<_> = files.iter().collect();
+    all.sort_by_key(|it| std::cmp::Reverse(it.added + it.removed));
+    all
+}

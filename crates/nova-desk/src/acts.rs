@@ -16,8 +16,9 @@ use crate::{
 };
 use nova_model::{
     AHEAD, ALONG, Act, ActId, AgentInfo, AgentMay, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId,
-    Do, DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms, NoCode,
-    Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace, WorkspaceId,
+    Do, DoBatch, DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms,
+    NoCode, Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace,
+    WorkspaceId,
     changes::DoChanges,
     files,
     parts::Back,
@@ -162,6 +163,7 @@ impl Sending {
                     | Act::Face { .. }
                     | Act::Tidy { .. }
                     | Act::Panels { .. }
+                    | Act::Board { .. }
                     | Act::Names { .. }
                     | Act::Renews { .. }
                     | Act::Browses { .. }
@@ -240,8 +242,10 @@ pub(crate) fn passes(act: &Act) -> bool {
         act,
         Act::Seen { .. }
             | Act::Stop { .. }
+            | Act::Batch { does: DoBatch::Stop, .. }
             | Act::StopCall { .. }
             | Act::Job { .. }
+            | Act::KeepJob { .. }
             | Act::SendNow { .. }
             | Act::Switch { .. }
             | Act::End { .. }
@@ -251,6 +255,7 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Know(_)
             | Act::GoOn { .. }
+            | Act::StartNow { .. }
     )
 }
 
@@ -265,6 +270,7 @@ pub(crate) fn stops(act: &Act) -> bool {
             | Act::End { .. }
             | Act::Halt { .. }
             | Act::Plan(DoPlan::Stop { .. })
+            | Act::Batch { does: DoBatch::Stop, .. }
     )
 }
 
@@ -337,6 +343,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
         (Act::Tidy { tidy, .. }, Row::Thing(thing)) => thing.tidy = Some(*tidy),
         (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
+        (Act::Board { board, .. }, Row::Thing(thing)) => thing.board = Some(*board),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
         (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,
@@ -1131,6 +1138,16 @@ impl Desk {
         here
     }
 
+    /// It says so at once, however long the program takes.
+    pub(crate) fn says_stopping(&mut self, thing: ThingId) {
+        self.all_back(thing);
+        // A command that it waits for ends without an end in the talk.
+        if self.thing(thing).is_some_and(Thing::busy) {
+            let end = self.chat(thing).and_then(Chat::last_end);
+            self.stopped.insert(thing, (end, self.now, false));
+        }
+    }
+
     /// The same was pressed and has not left yet. One is enough.
     pub(crate) fn waits_already(&self, about: Uuid, act: &Act) -> bool {
         let same = |it: &Act| it == act || act.halts().is_some_and(|of| it.halts() == Some(of));
@@ -1139,7 +1156,11 @@ impl Desk {
 
     /// Whoever works there has not heard of this Stop yet.
     pub(crate) fn stop_waits(&self, thing: ThingId) -> bool {
+        let with_others = |it: &Sending| {
+            !it.said && matches!(&it.act, Act::Batch { does: DoBatch::Stop, things, .. } if things.contains(&thing))
+        };
         self.waits_already(thing.0, &Act::Stop { thing })
+            || self.slips.values().any(|it| it.acts.iter().any(with_others))
     }
 
     /// The press on Stop for the work that this session shows, or for the one that begins with what is on its way there.
@@ -1174,9 +1195,14 @@ impl Desk {
             let Some(slip) = self.slips.get_mut(&about) else { continue };
             let Some(at) = slip.acts.iter().position(|it| it.id == id) else { continue };
             let (late, h) = (slip.acts.remove(at), slip.h);
-            if let Some((thing, false)) = late.act.halts() {
+            let things = match &late.act {
+                Act::Batch { things, .. } => things.clone(),
+                act => act.halts().filter(|(_, now)| !now).map(|it| it.0).into_iter().collect(),
+            };
+            for thing in things {
                 self.stopped.remove(&thing);
                 self.stays_in_turn(thing, late.at);
+                self.show(Show::Box(thing));
             }
             self.typing.insert(about);
             self.overlay(about);
@@ -1253,12 +1279,7 @@ impl Desk {
         }
         // One press is enough. It says so at once, however long the program takes.
         if !self.stopping(thing) && !self.stop_waits(thing) {
-            self.all_back(thing);
-            // A command that it waits for ends without an end in the talk.
-            if self.thing(thing).is_some_and(Thing::busy) {
-                let end = self.chat(thing).and_then(Chat::last_end);
-                self.stopped.insert(thing, (end, self.now, false));
-            }
+            self.says_stopping(thing);
             self.act(thing.0, self.halt(thing, false));
             self.show(Show::Box(thing));
         }
@@ -1554,6 +1575,15 @@ impl Desk {
         }
     }
 
+    /// What they wrote to be remembered and an engine did not take, each once.
+    pub fn takes_not_known(&mut self) -> Vec<(MemoryId, String)> {
+        std::mem::take(&mut self.not_known)
+    }
+
+    pub fn has_not_known(&self) -> bool {
+        !self.not_known.is_empty()
+    }
+
     pub fn memory_of(&self, id: MemoryId) -> Option<&Memory> {
         self.sentence(id).map(|it| it.1)
     }
@@ -1567,7 +1597,7 @@ impl Desk {
     /// Takes that back: it is there as it was, under another name, because what is gone stays gone.
     pub fn recall(&mut self, computer: usize, it: Memory) -> MemoryId {
         let id = MemoryId(self.luck.id(self.now));
-        self.act_on_sentence(computer, id, Act::Recall(Box::new(Memory { id, ..it })));
+        self.act_on_sentence(computer, id, Act::Recall(Box::new(Memory { id, was: Some(it.id), ..it })));
         id
     }
 
@@ -1658,21 +1688,26 @@ impl Desk {
         things.sort_unstable();
         things.push(id);
         if settled {
-            let was = self.places.now;
-            things.iter().for_each(|it| {
-                self.places.behind.remove(it);
-                self.places.watches.remove(it);
-            });
-            self.stands_alone(&own);
-            self.places.take_out(&all, false);
-            // Another session that stood beside it there keeps the person.
-            let stays = was.filter(|it| self.places.now != Some(*it) && self.places.tab(*it).is_some());
-            stays.into_iter().for_each(|it| self.places.go(it));
-            self.begin_anew(was);
-            self.stale = true;
+            self.out_of_sight(&things, &own, &all);
         }
         own.into_iter().for_each(|it| self.belongs(it));
         things.into_iter().for_each(|id| self.press_settle(id, settled));
+    }
+
+    /// `own`: what stands in the side of one of them and stays. `all`: also what goes out of its tab with them.
+    pub(crate) fn out_of_sight(&mut self, things: &[ThingId], own: &[ThingId], all: &[ThingId]) {
+        let was = self.places.now;
+        things.iter().for_each(|it| {
+            self.places.behind.remove(it);
+            self.places.watches.remove(it);
+        });
+        self.stands_alone(own);
+        self.places.take_out(all, false);
+        // Another session that stood beside it there keeps the person.
+        let stays = was.filter(|it| self.places.now != Some(*it) && self.places.tab(*it).is_some());
+        stays.into_iter().for_each(|it| self.places.go(it));
+        self.begin_anew(was);
+        self.stale = true;
     }
 
     /// Out of the side of a session, each into a tab of its own. Whoever looks at something else goes on with that.
@@ -1689,10 +1724,14 @@ impl Desk {
 
     /// The last press is the last one, whatever the clocks of the computers and of other windows say: its time is behind that
     /// of all that are settled. One that is far ahead says nothing: its clock was wrong.
-    pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
+    pub(crate) fn settles_at(&self) -> Ms {
         let last = self.rows.settled().next().into_iter().chain(self.rows.awake().filter(|it| it.settled));
         let last = last.map(|it| it.put_away().saturating_add(1)).filter(|at| *at <= self.now + AHEAD).max();
-        let at = Some(last.map_or(self.now, |last| last.max(self.now))).filter(|_| settled);
+        last.map_or(self.now, |last| last.max(self.now))
+    }
+
+    pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
+        let at = settled.then(|| self.settles_at());
         self.act(id.0, Act::Settle { id, settled, at });
     }
 
@@ -1988,6 +2027,11 @@ impl Desk {
 
     pub(crate) fn done(&mut self, h: usize, id: ActId, outcome: Outcome) {
         let Some(about) = self.acts.get(&id).copied() else { return };
+        // When it was refused the one that waits stands there as before, with what one can do for it.
+        let starts = |it: &crate::Slip| it.acts.iter().any(|s| s.id == id && matches!(s.act, Act::StartNow { .. }));
+        if self.slips.get(&about).is_some_and(starts) {
+            self.shows_who_waits();
+        }
         let Some(slip) = self.slips.get_mut(&about) else { return };
         let Some(at) = slip.acts.iter().position(|s| s.id == id) else { return };
         if h != slip.h {
@@ -2064,7 +2108,7 @@ impl Desk {
                 slip.acts[at].no = Some(why);
             }
             // Nothing that the person did: it has a later word, or is too old to know this.
-            (Some(_), Act::Know(_)) => {
+            (Some(_), Act::Know(_) | Act::Board { .. }) => {
                 slip.acts.remove(at);
                 self.acts.remove(&id);
             }
@@ -2088,6 +2132,9 @@ impl Desk {
                 if let Some((thing, false)) = act.halts() {
                     self.stopped.remove(&thing);
                 }
+                if let Act::Batch { does: DoBatch::Stop, things, .. } = act {
+                    things.iter().for_each(|it| _ = self.stopped.remove(it));
+                }
                 let answered = if let Act::Answer { ask, .. } = act { Some(*ask) } else { None };
                 if let Act::SendAgainWith { pick, .. } = act
                     && slip.can_restore_pick(at)
@@ -2097,6 +2144,12 @@ impl Desk {
                 }
                 let act = slip.acts.remove(at).act;
                 let lost = plans::words_in(&act);
+                if let Act::Remember { id, text, .. } = &act
+                    && ![nova_model::tools::ROLE, nova_model::tools::WANTS].contains(id)
+                {
+                    self.not_known.push((*id, text.clone()));
+                    self.show(Show::Control);
+                }
                 self.acts.remove(&id);
                 if let Act::Waiting { does, .. } = act {
                     // What this window says beside that somebody writes is no news to them.
