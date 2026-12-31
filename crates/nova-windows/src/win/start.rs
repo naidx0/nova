@@ -1,20 +1,25 @@
 //! The programs of the start menu, and opening one of them.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use windows::Win32::Foundation::{ERROR_ELEVATION_REQUIRED, HANDLE};
+use windows::Win32::Foundation::{ERROR_ELEVATION_REQUIRED, HANDLE, HWND};
 use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
     IPersistFile, STGM_READ,
 };
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
-    CreateProcessW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOW,
+    CreateProcessW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOW, WaitForInputIdle,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, LSFW_LOCK, LSFW_UNLOCK, LockSetForegroundWindow, SW_SHOWNOACTIVATE, SetForegroundWindow,
+};
 use windows::core::{HSTRING, Interface, Owned, PWSTR};
 
 use super::list::{path, process, window};
@@ -132,6 +137,7 @@ pub fn starts(it: &Installed) -> Result<(), String> {
         ..Default::default()
     };
     let mut made = PROCESS_INFORMATION::default();
+    let front = Front::new();
     // SAFETY: the line can be written to, all words end and live through the call, nothing is handed down, and both handles
     // are ours to close.
     let done = unsafe {
@@ -148,7 +154,8 @@ pub fn starts(it: &Installed) -> Result<(), String> {
             &mut made,
         );
         if done.is_ok() {
-            drop([made.hThread, made.hProcess].map(|it: HANDLE| Owned::new(it)));
+            let _both = [made.hThread, made.hProcess].map(|it: HANDLE| Owned::new(it));
+            front.stays(made.hProcess, made.dwProcessId);
         }
         done
     };
@@ -159,6 +166,54 @@ pub fn starts(it: &Installed) -> Result<(), String> {
             format!("{} did not open: {}", it.name, why.message())
         }
     })
+}
+
+/// What the person had in front of them when a program was opened for an agent.
+struct Front {
+    window: HWND,
+    since: u32,
+}
+
+impl Front {
+    fn new() -> Self {
+        // SAFETY: two questions, and a wish that Windows grants to the program in front. That is Nova when they pressed there.
+        unsafe {
+            let _ = LockSetForegroundWindow(LSFW_LOCK);
+            Self { window: GetForegroundWindow(), since: GetTickCount() }
+        }
+    }
+
+    /// Many come to the front by themselves with their first window, whatever they are told. Then what was there comes back,
+    /// unless the person touched something meanwhile: it can be that they want it.
+    fn stays(&self, runs: HANDLE, process_of: u32) {
+        const OPENS: u32 = 10_000;
+        // SAFETY: questions, and a wish.
+        unsafe {
+            WaitForInputIdle(runs, OPENS);
+            for _ in 0..40 {
+                let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+                let _ = GetLastInputInfo(&mut last);
+                if self.window.is_invalid()
+                    || last.dwTime.wrapping_sub(self.since) < u32::MAX / 2 && last.dwTime != self.since
+                {
+                    break;
+                }
+                if process(GetForegroundWindow()) == process_of {
+                    let _ = LockSetForegroundWindow(LSFW_UNLOCK);
+                    let _ = SetForegroundWindow(self.window);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+impl Drop for Front {
+    fn drop(&mut self) {
+        // SAFETY: a wish.
+        let _ = unsafe { LockSetForegroundWindow(LSFW_UNLOCK) };
+    }
 }
 
 /// Many begin with a small program that opens the right one, which lies in a folder beside it.
@@ -177,10 +232,11 @@ fn belongs(runs: &Path, to: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
-    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_VISIBLE};
+    use windows::core::w;
 
     use super::*;
 
@@ -213,8 +269,16 @@ mod tests {
             [("Letters", true), ("Prompt", false)]
         );
 
+        // SAFETY: a plain window of this thread, which ends with it.
+        let front = unsafe {
+            let (more, style) = (WINDOW_EX_STYLE::default(), WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+            let it = CreateWindowExW(more, w!("STATIC"), w!("Mine"), style, 9, 9, 300, 200, None, None, None, None);
+            let it = it.unwrap();
+            let _ = SetForegroundWindow(it);
+            it
+        };
         // SAFETY: a question.
-        let front = unsafe { GetForegroundWindow() };
+        assert_eq!(unsafe { GetForegroundWindow() }, front, "the person has something in front of them");
         let before: Vec<_> = crate::win::open().iter().map(|it| it.id).collect();
         starts(&all[0]).unwrap();
         let until = Instant::now() + Duration::from_secs(30);
@@ -235,7 +299,7 @@ mod tests {
             now
         };
         assert!(new.of.is_some() && !of_other);
-        assert!(now != window(new.id) || front == now, "it lies behind");
+        assert!(now == front, "it lies behind");
     }
 
     #[test]
