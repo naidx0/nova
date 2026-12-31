@@ -120,6 +120,8 @@ pub struct Nova {
     dialogs: Vec<(OpenDialog, Chosen)>,
     saves: Vec<(SaveDialog, Chosen)>,
     note: Option<(String, f64)>,
+    /// When what nobody looks at since the last change of tabs lets go of what can be had again. A picture is made for it.
+    lets_go: Option<f64>,
     /// Over whose pane it stands. Without one, or when that is not in sight, over the pane in front.
     note_at: Option<ThingId>,
     /// What can be done about what the note says, and its word.
@@ -287,6 +289,7 @@ impl Nova {
             dialogs: vec![],
             saves: vec![],
             note: None,
+            lets_go: None,
             note_at: None,
             way: None,
             warning: None,
@@ -950,6 +953,7 @@ impl Nova {
                             self.wants(road);
                         }
                         changes::lets_go(self);
+                        self.lets_go = Some(self.clock + crate::lately::RESTS + 1.0);
                         crate::over::holds(self);
                     }
                     self.news.add(show);
@@ -983,7 +987,9 @@ impl Nova {
         }
         let note = self.note.as_ref().map(|(_, until)| *until);
         let write = drafts::turn(self);
-        let all = [note, write, shell, writes, looks, comes, page, lent, digits, voice, calls, held, letters];
+        self.lets_go = self.lets_go.filter(|at| self.clock < *at);
+        let all =
+            [self.lets_go, note, write, shell, writes, looks, comes, page, lent, digits, voice, calls, held, letters];
         self.flow.wakes(crate::start::LATER).into_iter().chain(all.into_iter().flatten()).reduce(f64::min)
     }
 

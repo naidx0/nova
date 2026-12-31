@@ -478,9 +478,9 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let looks = was.find.as_ref().is_some_and(|find| find.words != find.asked);
         let shuts = !shown.contains(&thing);
         if let Some(left) = was.left.filter(|_| shuts) {
-            if clock <= left + RESTS {
-                due(left + RESTS + AT_ONCE);
-            } else if let Some(pane) = nova.quiet::<Terminals>().all.get_mut(&thing) {
+            if clock > left + RESTS
+                && let Some(pane) = nova.quiet::<Terminals>().all.get_mut(&thing)
+            {
                 pane.left = None;
                 pane.copy.rests(pane.top() as u64);
             }
@@ -494,7 +494,6 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let Some(pane) = state.all.get_mut(&thing) else { continue };
         if shuts {
             (pane.open, pane.left) = (false, Some(clock));
-            due(clock + RESTS + AT_ONCE);
             say.push((thing, TerminalUp::Close));
             continue;
         }
