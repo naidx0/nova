@@ -1,7 +1,7 @@
 //! The line about what went by itself, and that nothing moves while somebody has their hands on something.
 
 use nova_desk::{Command, Ground, HERE, Strip, View};
-use nova_model::{Down, Kind, Profile, Row, ThingId};
+use nova_model::{Down, Kind, Profile, Row, ThingId, Tidy};
 use stencil_ui::{Key, Modifiers, PointerButton};
 
 use crate::nova::{WALL, now};
@@ -9,8 +9,18 @@ use crate::tests::Screen;
 
 const LINE: &str = "#tidied:not(.bye)";
 
+/// They chose once for both, before each had a choice of its own. As it comes only tabs close.
+fn settles(s: &mut Screen) {
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let id = s.window.nova.desk.nova().unwrap();
+    let mut it = s.window.nova.desk.thing(id).unwrap().clone();
+    it.tidy = Some(Tidy { hours: 12, tabs: None, at: now() });
+    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 0, rows: vec![Row::Thing(it)], anew: false }));
+}
+
 /// Three sessions with a tab each, the last one in front, and somebody has been here for eleven minutes.
 fn three(s: &mut Screen) -> Vec<ThingId> {
+    settles(s);
     let all = ["Till", "Shop", "Stock"].map(|name| {
         s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
         s.window.nova.focus_box();
@@ -39,7 +49,8 @@ fn went(s: &mut Screen, who: &[ThingId]) {
     let at = now();
     let rows = who.iter().map(|it| {
         let mut it = s.window.nova.desk.thing(*it).unwrap().clone();
-        (it.rev, it.settled, it.settled_at, it.tidied) = (it.rev + 1, true, Some(at), true);
+        (it.rev, it.settled, it.settled_at) = (it.rev + 1, true, Some(at));
+        (it.tidied, it.by_itself) = (true, true);
         Row::Thing(it)
     });
     let rows = rows.collect();
@@ -175,6 +186,8 @@ fn sits(s: &mut Screen, begun: i64, at: &mut i64, minutes: i64) {
 
 /// So many sessions, each opened once, and then a night in which only the last one is used.
 fn a_night(s: &mut Screen, many: usize, more: &str) -> (Vec<ThingId>, i64, i64) {
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    s.window.nova.act(|d| d.settle_after(12));
     let mut all = vec![];
     for n in 0..many {
         s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
@@ -211,7 +224,8 @@ fn an_engine_puts_away_what_lay_there_for_a_night_and_brings_it_back() {
         later(&mut s, 5_000);
     }
     assert!(!has_tab(&s, all[0]) && !has_tab(&s, all[1]) && has_tab(&s, all[2]));
-    assert!(s.says(LINE).starts_with("Nova settled 2 sessions"), "{}", s.says(LINE));
+    // Whoever chose that needs no more words.
+    assert!(s.says(LINE).starts_with("Settled 2 sessions and closed 2 tabs"), "{}", s.says(LINE));
     // The window is closed, and opened again.
     let mut s = s.again();
     s.until("the line", |s| !s.all(LINE).is_empty());
@@ -338,12 +352,13 @@ fn pictures_of_the_line_and_the_setting() {
             s.window.nova.act(|d| d.close_tabs_after(12));
         }
     }
+    // As it comes.
+    s.window.nova.act(|d| d.settle_after(0));
     s.press("#settings");
     s.run(600.0);
     for look in Ground::ALL {
         crate::looks_tests::wears(&mut s, look);
-        let row =
-            s.all("*").into_iter().rfind(|it| s.window.ui.text_content(*it) == "Close tabs I have not used for");
+        let row = s.all("*").into_iter().rfind(|it| s.window.ui.text_content(*it) == "Close tabs I have not used for");
         row.into_iter().for_each(|it| s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center));
         s.still_at(&format!("tidied-setting-{}", look.key()), 1200.0, 760.0);
     }
@@ -365,4 +380,168 @@ fn pictures_of_a_session_that_is_settled_by_hand() {
     s.window.nova.act(|d| d.settle(all[0], true));
     s.run(900.0);
     s.still_at("settled-by-hand-2-after", 1200.0, 760.0);
+}
+
+/// A session called "Till", settled by hand with its tab gone, and another one in front.
+pub fn settled_one(s: &mut Screen) -> (ThingId, ThingId) {
+    s.say("say Till is right");
+    s.until("its answer", |s| s.says(".answer").contains("is right") && s.window.nova.desk.running().is_empty());
+    let till = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| d.settle(till, true));
+    s.press("#new-tab");
+    s.say("say Go on");
+    s.until("the other", |s| s.says(".answer").contains("Go on") && s.window.nova.desk.running().is_empty());
+    let other = s.window.nova.here().unwrap();
+    assert!(!has_tab(s, till) && s.window.nova.desk.thing(till).unwrap().settled && other != till);
+    (till, other)
+}
+
+/// One press on this, and one is there without a question.
+pub fn leads(s: &mut Screen, link: stencil_ui::NodeId, to: ThingId, from: &str) {
+    s.press_with(link, PointerButton::Primary);
+    s.until(from, |s| s.window.nova.here() == Some(to));
+    assert!(s.all(".sheet:not(.bye), .pop:not(.closing), .note:not(.bye)").is_empty(), "{from}: {}", s.text());
+}
+
+#[test]
+fn a_link_in_an_answer_or_in_a_message_leads_to_a_settled_session() {
+    let mut s = Screen::new();
+    let (till, other) = settled_one(&mut s);
+    let end = nova_model::tools::short(till.0);
+    for says in [format!("It is in [the till](nova:{end})."), format!("It is in nova://{end} now.")] {
+        s.window.nova.act_then_type(|d| d.go(View::Thing(other)));
+        s.run(200.0);
+        let link = ".row-answer :is([href^='nova:'], [data-href^='nova:'], [data-go^='nova:'])";
+        let many = s.all(link).len();
+        s.say(&format!("say {says}"));
+        s.until(&says, |s| s.window.nova.desk.running().is_empty() && s.all(link).len() > many);
+        let last = *s.all(link).last().unwrap();
+        leads(&mut s, last, till, &says);
+    }
+    s.window.nova.act(|d| d.go(View::Thing(other)));
+    s.run(200.0);
+    let own = *s.all(".pane.on .said [data-go^='nova:']").last().expect("a link in what the person wrote");
+    leads(&mut s, own, till, "the message");
+    // A word there, and it is back in the list.
+    assert!(s.window.nova.desk.thing(till).unwrap().settled);
+    s.say("say Once more");
+    s.until("it is back", |s| !s.window.nova.desk.thing(till).unwrap().settled);
+}
+
+#[test]
+fn a_link_in_a_plan_leads_to_a_settled_session_and_the_plan_stays_as_it_is() {
+    let mut s = Screen::new();
+    let (till, other) = settled_one(&mut s);
+    let step = format!("Go on as in [the till](nova:{})", nova_model::tools::short(till.0));
+    let plan = serde_json::json!({"title": "Taxes", "why": "It is due.", "steps": [{"words": step}]});
+    s.say(&format!("tool plan {plan}"));
+    s.until("the plan", |s| s.window.nova.desk.plan(other).is_some() && s.window.nova.desk.running().is_empty());
+    s.window.nova.act(|d| d.go(View::Plan(other)));
+    s.run(300.0);
+    // Its line has the words alone. Whoever opens it to read has the link.
+    s.press(".pl-name");
+    s.run(300.0);
+    let link = s.one(".plan [href^='nova:'], .plan [data-href^='nova:'], .plan [data-go^='nova:']");
+    leads(&mut s, link, till, "the plan");
+    assert_eq!(s.window.nova.desk.plan(other).unwrap().steps[0].words, step);
+}
+
+#[test]
+fn the_menu_at_the_tabs_has_what_was_closed_and_opens_it_where_it_stood() {
+    let mut s = Screen::new();
+    assert!(s.all("#closed-tabs").is_empty(), "nothing was closed");
+    let all = three(&mut s);
+    let tab = s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(all[1])).unwrap().id;
+    s.window.nova.act(|d| d.close_tab(tab));
+    later(&mut s, 3 * 60 * 60_000);
+    went(&mut s, &all[..1]);
+    for _ in 0..12 {
+        later(&mut s, 60_000);
+        s.window.nova.act(|d| d.hands_are_here());
+    }
+    later(&mut s, 5_000);
+    assert!(!has_tab(&s, all[0]) && !has_tab(&s, all[1]));
+    s.press("#closed-tabs");
+    s.run(300.0);
+    let name = |id: ThingId| s.window.nova.desk.thing(id).unwrap().name.clone();
+    let lines = s.each("[role=menuitem]");
+    assert_eq!(lines, [format!("{}by itself, 1 min", name(all[0])), format!("{}3 h", name(all[1]))]);
+    s.press_with(s.all("[role=menuitem]")[1], PointerButton::Primary);
+    s.until("it is there", |s| s.window.nova.here() == Some(all[1]));
+    let tabs: Vec<_> = s.window.nova.desk.tabs().iter().map(|it| it.main).collect();
+    assert_eq!(tabs, [View::Thing(all[1]), View::Thing(all[2])]);
+    WALL.set(None);
+}
+
+#[test]
+fn what_settled_by_itself_says_so_in_the_list_and_all_of_today_comes_back() {
+    let mut s = Screen::new();
+    let all = three(&mut s);
+    went(&mut s, &all[..2]);
+    later(&mut s, 5_000);
+    s.until("both are away", |s| s.window.nova.desk.settled().len() == 2);
+    s.press("#settled");
+    s.run(400.0);
+    let rows = s.each(".rest .end");
+    assert_eq!(rows, ["by itself, today", "by itself, today"]);
+    let heard =
+        s.window.ui.attr(s.one(&format!("#side-{}", all[0])), "aria-label").unwrap().text().unwrap().into_owned();
+    assert!(heard.contains("settled by itself"), "{heard}");
+    s.press("#settled-today");
+    s.until("both are back", |s| s.window.nova.desk.settled().is_empty());
+    assert_eq!(s.window.nova.desk.front(), View::Thing(all[2]));
+    WALL.set(None);
+}
+
+#[test]
+fn where_a_list_of_tabs_stands_what_was_closed_is_in_it() {
+    let mut s = Screen::new();
+    let all = three(&mut s);
+    let tab = s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(all[0])).unwrap().id;
+    s.window.nova.act(|d| d.close_tab(tab));
+    for _ in 0..20 {
+        s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
+        s.window.nova.act(|d| d.typed(d.front().thing().unwrap(), "Later"));
+    }
+    s.run(400.0);
+    assert!(s.all("#closed-tabs").is_empty(), "one menu at the tabs, and not two");
+    s.press("#more-tabs");
+    s.run(300.0);
+    let last = *s.all("[role=menuitem]").last().unwrap();
+    assert!(s.window.ui.text_content(last).starts_with("Say Till is right"), "{:?}", s.each("[role=menuitem]"));
+    s.press_with(last, PointerButton::Primary);
+    s.until("it is there", |s| s.window.nova.here() == Some(all[0]));
+    WALL.set(None);
+}
+
+/// The two choices, the menu of what was closed, and one that settled by itself. `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_what_was_closed_and_what_settled() {
+    let mut s = Screen::new();
+    let all = three(&mut s);
+    let tab = s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(all[1])).unwrap().id;
+    s.window.nova.act(|d| d.close_tab(tab));
+    later(&mut s, 3 * 60 * 60_000);
+    went(&mut s, &all[..2]);
+    for _ in 0..12 {
+        later(&mut s, 60_000);
+        s.window.nova.act(|d| d.hands_are_here());
+    }
+    later(&mut s, 5_000);
+    s.press("#settled");
+    s.run(600.0);
+    for look in Ground::ALL {
+        let name = look.key();
+        crate::looks_tests::wears(&mut s, look);
+        s.over_nothing();
+        s.run(600.0);
+        s.still_at(&format!("settled-{name}"), 1200.0, 700.0);
+        s.press("#closed-tabs");
+        s.run(600.0);
+        s.still_at(&format!("closed-{name}"), 1200.0, 700.0);
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+    WALL.set(None);
 }

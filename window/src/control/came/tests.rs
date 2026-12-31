@@ -3947,3 +3947,35 @@ fn pictures_of_what_an_agent_opened() {
         }
     }
 }
+
+/// It comes from elsewhere, so it can only show something of the person's own, and an address in it is no link here.
+#[test]
+fn a_link_in_a_letter_leads_to_a_settled_session() {
+    let mut s = Screen::new();
+    let (till, _) = crate::float::tidied_tests::settled_one(&mut s);
+    let link = format!("nova://{}", nova_model::tools::short(till.0));
+    let mut it = Brain::open(&s.folder().join("brain.db")).unwrap();
+    let now = crate::nova::now();
+    it.feed("ada", Kind::Mail, "ada@example.com", "").unwrap();
+    let text = format!("Hey Ada,\n\nit is in {link}, and at https://shop.example.\n\nCleo");
+    let letter = Came {
+        ext: "1".into(),
+        talk: "1".into(),
+        title: "The till".into(),
+        name: "Cleo".into(),
+        at: now - 60_000,
+        text: text.clone(),
+        ..Came::default()
+    };
+    it.put("ada", &[letter], None, now).unwrap();
+    drop(it);
+    let mut s = s.again();
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 1);
+    let row = row_of(&s, "The till");
+    s.press_with(row, PointerButton::Primary);
+    s.until("the letter", |s| s.says(".mail-open .need-read") == text);
+    assert_eq!(s.each(".mail-open .need-read button"), [link]);
+    let link = s.one(".mail-open .need-read button");
+    crate::float::tidied_tests::leads(&mut s, link, till, "the letter");
+}
