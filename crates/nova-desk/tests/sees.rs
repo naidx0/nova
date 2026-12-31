@@ -10882,6 +10882,35 @@ fn ctrl_w_closes_the_half_that_one_is_in() {
     assert_eq!(w.tabs(), [vec![words::NEW], vec![]]);
 }
 
+/// Agents stand at the left and pages at the right, and a new tab stands between them. So it has its place on either side.
+#[test]
+fn a_new_tab_stays_where_it_stood_whatever_it_becomes() {
+    let web = |url: &str| Kind::Page { url: url.into(), profile: Profile::Mine };
+    for talks in [0, 2] {
+        let mut w = World::new(1);
+        for name in ["a", "b"].iter().take(talks) {
+            let it = w.thread(0, name);
+            w.app.desk.go(View::Thing(it));
+            w.app.desk.keep_tab(View::Thing(it));
+        }
+        for url in ["https://one.example", "https://two.example"] {
+            let page = w.app.desk.new_tab(Strip::Browser);
+            w.app.desk.start(page, web(url), url);
+        }
+        w.rest();
+        for kind in [web("https://new.example"), Kind::Terminal { shell: None }] {
+            let new = w.app.desk.new_tab(Strip::Agent);
+            w.rest();
+            let at = |w: &World, view| w.app.desk.tabs().iter().position(|it| it.main == view);
+            let stood = at(&w, View::New(new));
+            assert!(stood.is_some());
+            w.app.desk.start(new, kind.clone(), "new");
+            w.rest();
+            assert_eq!(at(&w, View::Thing(new)), stood, "{kind:?} with {talks} sessions");
+        }
+    }
+}
+
 #[test]
 fn a_half_beside_a_page_can_become_anything_and_a_page_where_it_is() {
     let mut w = World::new(1);
