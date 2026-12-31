@@ -550,6 +550,29 @@ mod tests {
         s.until("the new words", |s| s.says(".file-room").contains("Milk") && !s.says(".file-room").contains("Tea"));
     }
 
+    /// Its code only when one asks for that, as with a page that lies here.
+    #[test]
+    fn a_page_of_another_computer_opens_as_a_page_and_not_as_its_code() {
+        let (mut s, talk) = far();
+        let gives = |s: &mut Screen, id: u64, at: u64, piece: &str| {
+            let path = "/home/ada/shop/index.html".into();
+            let it = FilePiece { path, written: 7, size: 14, at, piece: piece.into() };
+            hear(&mut s.window.nova, id, Ok(Answer::File(it)));
+        };
+        assert!(super::super::open(&mut s.window.nova, talk, "index.html", false));
+        let id = opening(&s);
+        gives(&mut s, id, u64::MAX, "");
+        s.until("it asks for it", |s| waits(s).is_some());
+        let id = waits(&s).unwrap();
+        gives(&mut s, id, 0, "PGgxPkJvYXRzPC9oMT4=");
+        s.run(600.0);
+        assert!(!s.says(".file-room").contains("<h1>"), "its code: {}", s.says(".file-room"));
+        s.press(".file-turns");
+        s.until("its code, when one wants that", |s| s.says(".file-room").contains("<h1>Boats</h1>"));
+        s.press(".file-turns");
+        s.until("the page again", |s| !s.says(".file-room").contains("<h1>"));
+    }
+
     /// Written again, half of it came, and then nobody looked for a while. The rest is asked for, and no empty pane stays.
     #[test]
     fn a_picture_that_came_by_half_goes_on_after_a_while() {
