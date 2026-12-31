@@ -949,8 +949,16 @@ fn the_ring_comes_out_of_the_dot_and_goes_out_in_its_place() {
         s.until("it rests", |s| !s.all(".session.read .stands .idle").is_empty());
         s.run(600.0);
         s.window.ui.reduced_motion = calm;
-        s.say("hold on\nask rm -r old");
-        s.until("its ring", |s| !s.all(".session.busy .stands .glyph").is_empty());
+        s.types("hold on\nask rm -r old");
+        s.for_an_agent();
+        // Next to no time goes by until the engine answers, or the beginning is over before one looks.
+        s.does(InputEvent::KeyDown {
+            key: Key::Enter,
+            mods: Modifiers::default(),
+            repeat: false,
+            physical: Default::default(),
+        });
+        s.comes("its ring", |s| !s.all(".session.busy .stands .glyph").is_empty());
         let (dot, first) = (sign_at(&mut s, MIDDLE), sign_at(&mut s, RIGHT));
         assert!(dot > 20, "the middle is there at once: {dot}");
         assert_eq!(first < 8, !calm, "the others come out of it: {first}, less motion: {calm}");
