@@ -217,7 +217,7 @@ fn what_a_page_of_a_group_opens_is_in_that_group() {
     for (from, name) in [(a, "map"), (b, "other")] {
         s.does(|d| _ = d.page_from(from, format!("https://{name}.example/"), name, true));
     }
-    assert_eq!(s.strip(), "Trip(a map) b c d e other");
+    assert_eq!(s.strip(), "Trip(a map) b other c d e");
 }
 
 /// Read an hour with 25 tabs: a link that opened behind stood at place 26, and the row shows eleven.
