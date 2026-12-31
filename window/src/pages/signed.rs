@@ -168,10 +168,11 @@ impl Signed {
         Self { all, kept, on_disk, ..Self::default() }
     }
 
-    /// As the system says without asking anybody. What Hello said itself is more than that.
+    /// As the system says without asking anybody. What Hello said itself is more than that. None: it did not say, and that is
+    /// no "there is none": the next one who needs to know asks again.
     #[cfg_attr(any(test, not(any(windows, target_os = "macos"))), allow(dead_code))]
     pub(super) fn has(&mut self, one: Option<bool>) {
-        let one = one == Some(true);
+        let Some(one) = one else { return };
         if self.has_hello != Has::Unfit || !one {
             self.has_hello = if one { Has::One } else { Has::None };
         }
@@ -330,12 +331,12 @@ fn after_hello(nova: &mut Nova, not: &'static str, then: impl FnOnce(&mut Nova) 
     }
 }
 
-/// Asks it each time, also when all is open already. `leaves`: what goes on then leaves this computer. So a system that does
-/// not say whether it can ask counts as a no.
+/// Asks it each time, also when all is open already. `sure`: what goes on then leaves this computer, or comes to it and has to
+/// be sealed. So a system that does not say whether it can ask counts as a no.
 pub(super) fn says_hello(
     nova: &mut Nova,
     not: &'static str,
-    leaves: bool,
+    sure: bool,
     then: impl FnOnce(&mut Nova, Result<(), String>) + Send + 'static,
 ) {
     web(nova).signed.hello_asks = true;
@@ -348,8 +349,9 @@ pub(super) fn says_hello(
         signed.hello_asks = false;
         match says {
             Hello::Closed => return then(n, Err(not.into())),
-            Hello::NoAnswer if leaves => return then(n, Err(not.into())),
-            Hello::NotThere | Hello::NoAnswer => signed.has_hello = Has::None,
+            Hello::NoAnswer if sure => return then(n, Err(not.into())),
+            Hello::NoAnswer => {}
+            Hello::NotThere => signed.has_hello = Has::None,
             Hello::Unfit => signed.has_hello = Has::Unfit,
             Hello::Signed(it) => {
                 signed.has_hello = Has::One;
@@ -380,7 +382,7 @@ pub(super) fn seals(nova: &mut Nova, then: impl FnOnce(&mut Nova, Result<(), Str
     } else if seen(nova).signed.hello_asks {
         then(nova, Err(NOT_KEPT.into()));
     } else {
-        says_hello(nova, NOT_KEPT, false, then);
+        says_hello(nova, NOT_KEPT, true, then);
     }
 }
 
