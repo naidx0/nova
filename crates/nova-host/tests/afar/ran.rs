@@ -185,3 +185,35 @@ async fn one_press_stops_a_batch_over_two_computers_also_when_one_is_away() {
     near.does(act(DoBatch::BringBack)).await;
     until_row(&mut far, there, "and back", |it| !it.settled).await;
 }
+
+/// One press, and from then on it is so here. The other computer says that it did it a moment before its row comes anew, and in
+/// that moment the helper was back in the list, or new again.
+#[tokio::test]
+async fn what_was_pressed_here_is_not_undone_for_a_moment_as_the_other_computer_does_it() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    let all: [(Act, fn(&Thing) -> bool); 4] = [
+        (Act::Unseen { id }, |it| it.mark == Mark::Fresh),
+        (Act::Seen { id }, |it| it.mark == Mark::Seen),
+        (Act::Settle { id, settled: true, at: None }, |it| it.settled),
+        (Act::Settle { id, settled: false, at: None }, |it| !it.settled),
+    ];
+    let mut undone = vec![];
+    for (act, is) in all {
+        let had = near.heard.len();
+        near.does(act.clone()).await;
+        until_row(&mut far, id, "it is so there", is).await;
+        // That it is done comes here now, and its row after that. The answer to the last press comes behind both.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        near.does(Act::Seen { id: it.boss }).await;
+        let rows =
+            near.heard[had..].iter().filter_map(|it| if let Down::Rows { rows, .. } = it { Some(rows) } else { None });
+        let said = rows.flatten().filter_map(|it| if let Row::Thing(it) = it { Some(it) } else { None });
+        let said: Vec<_> = said.filter(|it| it.id == id).map(is).skip_while(|it| !it).collect();
+        assert!(!said.is_empty(), "{act:?} is not so here");
+        undone.extend(said.contains(&false).then(|| format!("{act:?}: {said:?}")));
+    }
+    assert_eq!(undone, Vec::<String>::new());
+}
