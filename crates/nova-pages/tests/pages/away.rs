@@ -246,8 +246,8 @@ fn what_nobody_could_get_back_stays() {
         ("one that asks before one leaves it", left(&w, "/draws", r#"press("Draw")"#)),
         ("one that thinks about it for longer than a second", left(&w, "/ponders", r#"press("Think")"#)),
         ("one that plays", left(&w, "/sounds", r#"press("Play")"#)),
-        ("the answer to a form", left(&w, "/orders", r#"press("Send"); return read("css=h1")"#)),
-        ("one that a page made", left(&w, "/makes", r#"press("Make"); return read("css=h1")"#)),
+        ("the answer to a form", left(&w, "/orders", r#"press("Send"); waitFor("Number 4711")"#)),
+        ("one that a page made", left(&w, "/makes", r#"press("Make"); waitFor("Made here")"#)),
         ("a paper", left(&w, "/paper.pdf", "")),
         ("one with a file from a field that stands nowhere", left(&w, "/uploads", r#"press("Take")"#)),
         ("one with words in a part that is closed", left(&w, "/closed", r#"press("Write"); key("a")"#)),
@@ -272,9 +272,8 @@ fn what_nobody_could_get_back_stays() {
     goes(&w, emptied, "one with an empty field");
     // Longer than it takes to look again.
     w.wait(Duration::from_secs(40));
-    for (what, page) in stays {
-        assert!(!w.pages.is_away(page), "{what} was put away");
-    }
+    let went: Vec<_> = stays.into_iter().filter(|(_, page)| w.pages.is_away(*page)).map(|it| it.0).collect();
+    assert_eq!(went, [""; 0], "put away");
 }
 
 #[cfg_attr(windows, test)]
@@ -335,7 +334,7 @@ fn where_somebody_did_something_it_stays_four_times_as_long() {
     let read = left(&w, "/count", "");
     let did = left(&w, "/count", r#"press("Add")"#);
     // That press led to another page, and there nobody did anything.
-    let went = left(&w, "/brings-on", r#"press("On"); return read("css=h1")"#);
+    let went = left(&w, "/brings-on", r#"press("On"); waitFor("Number 4711")"#);
     three(&w);
     goes(&w, read, "one that was only read");
     goes(&w, went, "one behind a link");
