@@ -281,6 +281,18 @@ impl Look {
         self.procs.iter().filter(other).copied().collect()
     }
 
+    /// Those that started no other that is still there.
+    pub(crate) fn idle(&self) -> impl Iterator<Item = &Proc> {
+        let over: HashSet<u32> = self.procs.iter().map(|it| it.parent).collect();
+        self.procs.iter().filter(move |it| !over.contains(&it.id))
+    }
+
+    /// Who started it, who started that one, and so on.
+    pub(crate) fn over(&self, it: &Proc) -> impl Iterator<Item = &Proc> {
+        let up = |it: &Proc| self.procs.iter().find(|up| up.id == it.parent && up.id != it.id);
+        std::iter::successors(up(it), move |it| up(it)).take(64)
+    }
+
     /// Where this one listens, the lowest first.
     pub fn ports(&self, id: u32) -> Vec<u16> {
         let mut all = self.doors().of(id);
@@ -308,6 +320,11 @@ pub fn file(id: u32) -> Option<String> {
 /// What it was started with. Keys may stand there: whoever reads it says nothing of it.
 pub fn line(id: u32) -> Vec<String> {
     system::line(id)
+}
+
+/// What it was started with beside its line, each with a zero behind it. Nothing where the system does not say it.
+pub(crate) fn environment(id: u32) -> Option<Vec<u8>> {
+    system::environment(id).filter(|it| !it.is_empty())
 }
 
 /// All that runs for sessions now.
@@ -909,7 +926,11 @@ mod system {
     }
 
     pub fn mark(it: &Proc) -> Option<Uuid> {
-        if it.born == 0 { None } else { once(it, || mark_in(&said(it.id)?.1)) }
+        if it.born == 0 { None } else { once(it, || mark_in(&environment(it.id)?)) }
+    }
+
+    pub fn environment(id: u32) -> Option<Vec<u8>> {
+        Some(said(id)?.1)
     }
 
     pub fn file(id: u32) -> Option<String> {
@@ -977,7 +998,11 @@ mod system {
     }
 
     pub fn mark(it: &Proc) -> Option<Uuid> {
-        once(it, || mark_in(&fs::read(format!("/proc/{}/environ", it.id)).ok()?))
+        once(it, || mark_in(&environment(it.id)?))
+    }
+
+    pub fn environment(id: u32) -> Option<Vec<u8>> {
+        fs::read(format!("/proc/{id}/environ")).ok()
     }
 
     pub fn file(id: u32) -> Option<String> {
@@ -1061,6 +1086,10 @@ mod system {
     }
 
     pub fn mark(_: &Proc) -> Option<Uuid> {
+        None
+    }
+
+    pub fn environment(_: u32) -> Option<Vec<u8>> {
         None
     }
 
