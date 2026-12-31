@@ -106,7 +106,7 @@ fn lays(from: &Path, folder: &Path) -> std::io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::shows;
+    use super::{lays, shows};
 
     #[test]
     fn only_what_can_do_nothing_but_show_itself_opens() {
@@ -129,5 +129,30 @@ mod tests {
         ] {
             assert!(!shows(name), "{name}");
         }
+    }
+
+    /// Whoever looks into that folder meanwhile, a person or a program, finds half a file under a name that looks whole,
+    /// and on Windows and a Mac one without its mark.
+    #[test]
+    fn a_file_has_its_name_in_the_downloads_when_all_of_it_is_there_and_not_before() {
+        let folder = tempfile::tempdir().unwrap();
+        let (from, to) = (folder.path().join("offer.zip"), folder.path().join("downloads"));
+        std::fs::create_dir(&to).unwrap();
+        std::fs::write(&from, vec![7; 200 << 20]).unwrap();
+        let (its, looks) = (to.join("offer.zip"), std::sync::atomic::AtomicBool::new(true));
+        let less = std::thread::scope(|all| {
+            let looks = &looks;
+            let sees = all.spawn(move || {
+                let mut less = None;
+                while looks.load(std::sync::atomic::Ordering::Relaxed) {
+                    less = less.or(std::fs::metadata(&its).ok().map(|it| it.len()).filter(|it| *it < 200 << 20));
+                }
+                less
+            });
+            lays(&from, &to).unwrap();
+            looks.store(false, std::sync::atomic::Ordering::Relaxed);
+            sees.join().unwrap()
+        });
+        assert_eq!(less, None, "it was seen there with so many bytes");
     }
 }

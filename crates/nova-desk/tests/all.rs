@@ -20,6 +20,7 @@ mod helpers;
 mod hints;
 mod inbox;
 mod learns;
+mod letters_tries;
 mod library;
 mod listed;
 mod moments;

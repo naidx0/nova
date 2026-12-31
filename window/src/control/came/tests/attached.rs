@@ -94,3 +94,39 @@ fn pictures_of_what_came_with_a_letter() {
         s.still_at(&format!("attached-{wide}"), wide, high);
     }
 }
+
+/// Reads the question, and has scrolled or written there. Then somebody opens the letter on their phone.
+fn is_read_elsewhere(writes: bool) -> Screen {
+    let (mut s, post) = inbox();
+    reads(&mut s, "Which of the two");
+    s.until("its files", |s| s.all(".came-file").len() == 2);
+    if writes {
+        let reply = s.all(".need-ways button, .need button").into_iter();
+        let reply = reply.filter(|it| s.window.ui.text_content(*it).contains("Reply")).last().unwrap();
+        s.press_with(reply, PointerButton::Primary);
+        s.until("the field", |s| !s.all(".need-reply textarea").is_empty());
+        s.types("The first, please");
+    }
+    let its = |s: &Screen| {
+        s.window.nova.desk.came_in().iter().find(|it| it.title.contains("Which of the two")).map(|it| it.id)
+    };
+    let card = its(&s).unwrap();
+    post.reads_one(2);
+    s.until("Nova knows", |s| s.window.nova.desk.decision(card).is_none_or(|it| it.state != nova_model::Decided::Open));
+    s.run(1_500.0);
+    s
+}
+
+/// It came at the next round, up to two minutes later. Now it comes in the moment in which one reads.
+#[test]
+fn a_letter_that_one_reads_as_a_question_stays_when_it_is_read_on_the_phone() {
+    let s = is_read_elsewhere(false);
+    assert!(s.says(".mail-open").contains("Which of the two"), "it shut while one read it:\n{}", s.text());
+}
+
+#[test]
+fn an_answer_that_one_writes_stays_when_the_letter_is_read_on_the_phone() {
+    let s = is_read_elsewhere(true);
+    let said = |it: &NodeId| s.window.ui.input_value(*it) == "The first, please";
+    assert!(s.all(".need-reply textarea").iter().any(said), "the field went while one wrote:\n{}", s.text());
+}
