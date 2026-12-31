@@ -47,8 +47,8 @@ pub struct Acp {
 /// Name, label, program, and the arguments with which it asks nobody. Then those with which it is held.
 type Known = (&'static str, &'static str, &'static str, &'static str, Option<[&'static str; 2]>);
 
-/// The ones Nova knows. OpenCode takes what it may do only from the person's own file, and Antigravity knows no word for
-/// only reading when it starts, so these two cannot be held. Gemini CLI is none of them: a Google plan works with Antigravity and
+/// The ones Nova knows. OpenCode takes what it may do from its environment, see `opencode::rules`, and Antigravity knows no word
+/// for only reading when it starts. Gemini CLI is none of them: a Google plan works with Antigravity and
 /// no longer with it (https://antigravity.google/docs/ide/extensions/acp), and whoever only asked it what it can do got its sign-in
 /// on their screen.
 const KNOWN: [Known; 5] = [
@@ -109,10 +109,6 @@ impl Acp {
 
     /// The arguments with which its own check says what is asked about. Of Copilot nobody knows any.
     fn auto(&self) -> Option<Vec<String>> {
-        // OpenCode already follows the person's rules. Its mode selects an agent.
-        if self.opencode() {
-            return Some(self.args.clone());
-        }
         let own = self.name == "grok" && self.held.is_some();
         own.then(|| ["--permission-mode", "auto", "agent", "stdio"].map(Into::into).into())
     }
@@ -151,10 +147,15 @@ impl Agent for Acp {
 
     fn holds(&self, rights: Rights) -> bool {
         match modes(&self.name) {
+            _ if self.opencode() => rights != Rights::Reads,
             Some((_, reads, _)) => rights != Rights::Reads || reads.is_some(),
             None if rights == Rights::Auto => self.auto().is_some(),
             None => rights == Rights::All || self.held.is_some(),
         }
+    }
+
+    fn shows_what_it_holds(&self) -> bool {
+        self.opencode()
     }
 
     fn kept(&self) -> Option<PathBuf> {
@@ -269,7 +270,16 @@ impl Agent for Acp {
                 json!({"name": "nova", "command": tools.program, "args": tools.args, "env": env})
             });
             let (modes, auto) = (modes(&self.name), self.auto());
+            let mut program = find(&self.program);
+            let ruled = self.opencode() && start.rights != Rights::All;
+            if ruled {
+                let Some(rules) = opencode::given(start.rights) else {
+                    return talk::refuse(words::too_old_to_hold(&self.label));
+                };
+                program = program.map(|it| it.knowing(rules));
+            }
             let (args, mode) = match (start.rights, modes, &self.held) {
+                (Rights::Auto | Rights::Asks, ..) if ruled => (&self.args, None),
                 (Rights::Reads, Some((_, Some(reads), _)), _) => (&self.args, Some(reads)),
                 (Rights::All | Rights::Asks, Some((asks, ..)), _) => (&self.args, Some(asks)),
                 (Rights::Auto, Some((.., auto)), _) => (&self.args, Some(auto)),
@@ -284,13 +294,14 @@ impl Agent for Acp {
                 label: self.label.clone(),
                 mode,
                 rights: start.rights,
+                ruled,
                 open: opens(&self.name, &start.folder, tools.collect()),
                 resume: start.resume.clone(),
                 // The protocol has no place for it, so it goes before the first words of a new talk.
                 about: Some(start.about.clone()).filter(|about| !about.is_empty() && start.resume.is_none()),
                 ..Speaks::default()
             };
-            talk::start(speak, find(&self.program), args.clone(), start)
+            talk::start(speak, program, args.clone(), start)
         })
     }
 }
@@ -401,7 +412,14 @@ impl Acp {
 
     async fn about(&self, program: &Program, info: &mut AgentInfo) -> Option<()> {
         let folder = env::temp_dir();
-        let mut empty = Empty::new(program, &self.args, &folder)?;
+        // Asked with rules, OpenCode shows whether it takes them.
+        let rules = self.opencode().then(|| opencode::given(Rights::Asks)).flatten();
+        let ruled = rules.is_some();
+        let ours = match rules {
+            Some(rules) => Some(find(&self.program)?.quietly().knowing(rules)),
+            None => None,
+        };
+        let mut empty = Empty::new(ours.as_ref().unwrap_or(program), &self.args, &folder)?;
         let hello = empty.call("initialize", hello(&self.name)).await?["result"].take();
         let version = [&hello["agentInfo"]["version"], &hello["_meta"]["agentVersion"]];
         info.version = version.iter().find_map(|version| version.as_str()).map(Into::into).or(info.version.take());
@@ -411,6 +429,8 @@ impl Acp {
             let opened = self.catalog(&mut empty, &hello, &folder, false).await?;
             info.signed_in = opened.signed_in;
             info.models = opened.models;
+            let holds = ruled && empty.takes_rules && opencode::knows_rules(&hello);
+            (info.can.holds_asks, info.can.holds_auto) = (holds, holds);
             return Some(());
         }
         // Of those seen only Grok says more here. Where nobody is signed in it lists only the ways to do that.
@@ -435,6 +455,7 @@ impl Acp {
             Some(SIGN_IN) => return Some(Opened { signed_in: Some(false), ..Opened::default() }),
             Some(_) => return None,
         }
+        empty.takes_rules = opencode::took(&Choices::of(&new["result"]));
         // Not every program has any, and that one says nothing.
         if slashes {
             _ = timeout(SAYS, async { while empty.offers.is_null() && empty.hear().await.is_some() {} }).await;
@@ -456,8 +477,12 @@ const STATUS: Duration = Duration::from_secs(5);
 /// `agy login --status` ends with 1 when nobody is signed in, since 1.5.28. One before that ends so because it does not know it.
 /// https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md
 fn knows_status(version: &str) -> bool {
+    since(version, [1, 5, 28])
+}
+
+fn since(version: &str, first: [u32; 3]) -> bool {
     let mut parts = version.split('.').map(|it| it.parse::<u32>().unwrap_or(0));
-    [(); 3].map(|()| parts.next().unwrap_or(0)) >= [1, 5, 28]
+    [(); 3].map(|()| parts.next().unwrap_or(0)) >= first
 }
 
 /// How long it may take to say what it does behind `/`, once its talk is open.
@@ -468,12 +493,14 @@ struct Empty {
     process: Process,
     next: u64,
     offers: Value,
+    /// Only of OpenCode.
+    takes_rules: bool,
 }
 
 impl Empty {
     fn new(program: &Program, args: &[String], folder: &Path) -> Option<Self> {
         let process = Process::asks(program, args, folder).ok()?;
-        Some(Self { process, next: 0, offers: Value::Null })
+        Some(Self { process, next: 0, offers: Value::Null, takes_rules: false })
     }
 
     async fn hear(&mut self) -> Option<Value> {
@@ -715,6 +742,8 @@ struct Speaks {
     mode: Option<&'static str>,
     held: bool,
     rights: Rights,
+    /// It was given rules when it was started, and hears nothing before it showed that it has them.
+    ruled: bool,
     open: Value,
     resume: Option<String>,
     about: Option<String>,
@@ -1119,7 +1148,7 @@ impl Speaks {
         if let Some(mode) = self.mode {
             let Some(option) = &self.choices.mode else {
                 self.prompt = None;
-                let words = format!("{} cannot be told what it may do. Bring it up to date.", self.label);
+                let words = words::too_old_to_hold(&self.label);
                 return desk.ended(None, Why::Failed(words));
             };
             if self.rights == Rights::Auto && !Choices::values(Some(option)).iter().any(|it| it.0 == mode) {
@@ -1265,6 +1294,9 @@ impl Speaks {
             };
         }
         match sent {
+            Sent::Hello if self.ruled && !opencode::knows_rules(result) => {
+                desk.gone(Why::Failed(words::too_old_to_hold(&self.label)));
+            }
             Sent::Hello => {
                 self.pictures = can(&self.name, result).pictures;
                 self.hears = hears(&self.name, result);
@@ -1283,6 +1315,10 @@ impl Speaks {
                     open["sessionId"] = resume.as_str().into();
                 }
                 self.request(method, open, Sent::Open, desk);
+            }
+            // Its yes says nothing of them, so nothing is said to it before it showed that it has them.
+            Sent::Open if self.ruled && !opencode::took(&Choices::of(result)) => {
+                desk.gone(Why::Failed(words::too_old_to_hold(&self.label)));
             }
             Sent::Open => {
                 self.session = self.resume.clone().unwrap_or_else(|| text(&result["sessionId"]).into());

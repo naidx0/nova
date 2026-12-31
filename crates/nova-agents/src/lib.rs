@@ -57,10 +57,11 @@ pub fn agents(more: Vec<Acp>) -> Vec<Arc<dyn Agent>> {
 
 /// All that it can: what its program told, and what its driver knows without asking.
 pub fn can(agent: &dyn Agent, told: Can) -> Can {
+    let shown = |it: bool| it || !agent.shows_what_it_holds();
     Can {
-        holds_asks: agent.holds(Rights::Asks),
-        holds_reads: agent.holds(Rights::Reads),
-        holds_auto: agent.holds(Rights::Auto),
+        holds_asks: agent.holds(Rights::Asks) && shown(told.holds_asks),
+        holds_reads: agent.holds(Rights::Reads) && shown(told.holds_reads),
+        holds_auto: agent.holds(Rights::Auto) && shown(told.holds_auto),
         alone: agent.keeps_to_the_folder(),
         rooms: agent.keeps_to_the_folder() && !agent.tells_own(),
         // No folder of this name is there, so nothing is written.
@@ -138,6 +139,11 @@ pub trait Agent: Send + Sync {
     /// Whether its program can be told so. One that cannot does not work while it is set, but for `Auto`: see `told`.
     fn holds(&self, rights: Rights) -> bool {
         rights == Rights::All
+    }
+
+    /// Whether only its program, when it was asked, shows that this version of it can be told so. Then `look` says it.
+    fn shows_what_it_holds(&self) -> bool {
+        false
     }
 
     /// Whether it takes `about` anew when it goes on with an old talk. Else what it was told once stays in there.

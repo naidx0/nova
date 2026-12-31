@@ -1,6 +1,7 @@
 //! OpenCode 2.7 reports only the selected model's efforts in session/configOptions.
 use super::{
-    CallState, Choices, Desk, Event, ModelInfo, Speaks, Spent, Tool, Value, Why, describe, list, merge, text, words,
+    CallState, Choices, Desk, Event, ModelInfo, Rights, Speaks, Spent, Tool, Value, Why, describe, json, list, merge,
+    text, words,
 };
 use std::collections::HashMap;
 
@@ -47,6 +48,83 @@ impl Catalog {
             })
             .collect()
     }
+}
+
+/// What it reads as the last of its settings, for one start: https://opencode.ai/v1/docs/config/, and in 2.7.0
+/// packages/core/src/config.ts. No file of the person is touched.
+const CONTENT: &str = "OPENCODE_CONFIG_CONTENT";
+
+/// An agent of ours in what it is given. It names its agents when it opens a talk, and this one is there only when it took all.
+const PROOF: &str = "nova-rules";
+
+/// What its environment gets, so that it asks as these rights say. None when that holds something that nobody can add to.
+pub(super) fn given(rights: Rights) -> Option<Vec<(&'static str, String)>> {
+    let there = match std::env::var(CONTENT) {
+        Ok(text) => text,
+        Err(std::env::VarError::NotPresent) => String::new(),
+        Err(_) => return None,
+    };
+    Some(vec![(CONTENT, rules(rights, &there)?)])
+}
+
+/// The last rule that matches counts, so ours stand behind those of the person, for all agents and for each that it brings:
+/// their own rules come after those for all. Nothing is ever allowed here. An agent of the person or an "always" of theirs
+/// could still allow it, and for these the policy asks each time. https://opencode.ai/docs/permissions/ and
+/// packages/core/src/permission.ts at anomalyco/opencode v2.7.0.
+fn rules(rights: Rights, there: &str) -> Option<String> {
+    let mut all: Value = if there.trim().is_empty() { json!({}) } else { serde_json::from_str(there).ok()? };
+    // Its older form is read in another way.
+    let old = ["permission", "agent", "mode"].iter().any(|it| all.get(it).is_some());
+    if !all.is_object() || old {
+        return None;
+    }
+    let asks = |action: &str| json!({"action": action, "resource": "*", "effect": "ask"});
+    let outside = [asks("shell"), asks("external_directory")];
+    let mut actions = vec!["shell", "external_directory"];
+    adds(&mut all["permissions"], &outside)?;
+    for agent in ["build", "general", "explore"] {
+        let to = object(object(&mut all["agents"])?.entry(agent).or_insert(Value::Null))?;
+        let to = to.entry("permissions").or_insert(Value::Null);
+        adds(to, &outside)?;
+        // Those that only read are denied it by their own rules, and that stays.
+        if rights == Rights::Asks && agent != "explore" {
+            adds(to, &[asks("edit")])?;
+        }
+    }
+    if rights == Rights::Asks {
+        actions.push("edit");
+    }
+    let each = actions
+        .iter()
+        .map(|it| json!({"action": "experimental.tool.auto", "resource": format!("{it}:*"), "effect": "deny"}));
+    adds(&mut all["policies"], &each.collect::<Vec<_>>())?;
+    all["agents"][PROOF] = json!({"description": "Asks as Nova was told", "mode": "primary"});
+    Some(all.to_string())
+}
+
+fn object(it: &mut Value) -> Option<&mut serde_json::Map<String, Value>> {
+    if it.is_null() {
+        *it = json!({});
+    }
+    it.as_object_mut()
+}
+
+fn adds(to: &mut Value, more: &[Value]) -> Option<()> {
+    if to.is_null() {
+        *to = json!([]);
+    }
+    to.as_array_mut()?.extend_from_slice(more);
+    Some(())
+}
+
+/// Whether what it opened shows that it has the rules.
+pub(super) fn took(choices: &Choices) -> bool {
+    Choices::values(choices.mode.as_ref()).iter().any(|it| it.0 == PROOF)
+}
+
+/// Whether all of them count in this version. An older one leaves out what it does not know, and says nothing of it.
+pub(super) fn knows_rules(hello: &Value) -> bool {
+    super::since(text(&hello["agentInfo"]["version"]), [2, 7, 0])
 }
 
 /// The list command reports only connected integrations. No connections need not prevent a free model from working.
@@ -409,5 +487,38 @@ impl Speaks {
             desk.asker = Some(helper.part.clone());
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_person_gave_it_stays_and_ours_comes_behind() {
+        let theirs = json!({
+            "model": "partner/one",
+            "permissions": [{"action": "shell", "resource": "*", "effect": "allow"}],
+            "agents": {"build": {"steps": 5}, "theirs": {"mode": "primary"}},
+            "policies": [{"action": "tool.use", "resource": "shell:sudo *", "effect": "deny"}],
+        });
+        for (rights, edits) in [(Rights::Auto, false), (Rights::Asks, true)] {
+            let all: Value = serde_json::from_str(&rules(rights, &theirs.to_string()).unwrap()).unwrap();
+            assert_eq!((&all["model"], &all["agents"]["build"]["steps"]), (&json!("partner/one"), &json!(5)));
+            assert_eq!(all["agents"]["theirs"], theirs["agents"]["theirs"]);
+            assert_eq!(all["permissions"][0], theirs["permissions"][0]);
+            assert_eq!(all["permissions"][1], json!({"action": "shell", "resource": "*", "effect": "ask"}));
+            assert_eq!(all["policies"][0], theirs["policies"][0]);
+            assert_eq!(all.to_string().contains("edit"), edits, "{rights:?}");
+        }
+    }
+
+    #[test]
+    fn nobody_adds_to_what_cannot_be_read() {
+        for text in ["{", "[]", "3", r#"{"permission":{"bash":"ask"}}"#, r#"{"permissions":{}}"#, r#"{"agents":[]}"#] {
+            assert_eq!(rules(Rights::Auto, text), None, "{text}");
+        }
+        let one = rules(Rights::Auto, " ").unwrap();
+        assert!(!one.contains("allow"), "{one}");
     }
 }
