@@ -27,14 +27,12 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 `--parts`: where the memory lies, the window, the engine and the pages each by itself, see `parts_hold.py`.
+`--draws`: what the drawing holds, and what of it goes out of sight, on the screen itself, see `draws_hold.py`.
 `--grows`: what of the window itself grows with pages, step by step, see `parts_grow.py`.
  `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
-if "--help" in sys.argv:
-    print(subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("draws_try.py"))], capture_output=True, text=True), file=sys.stderr)
-    sys.exit("only a try")
 import psutil
 from PIL import Image, ImageChops
 
@@ -508,6 +506,7 @@ def main():
     ask.add_argument("--holds", action="store_true")
     ask.add_argument("--parts", action="store_true")
     ask.add_argument("--grows", action="store_true")
+    ask.add_argument("--draws", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -523,6 +522,10 @@ def main():
     os.environ["STARTS_OUT"] = str(out)
     room = pathlib.Path(tempfile.mkdtemp(prefix="starts-"))
     if ask.proof: ask.exes = ask.exes[:1] * 2
+    if ask.draws:
+        # A program of its own: this one stands on a desktop that nobody sees.
+        it = subprocess.run([sys.executable, "-B", str(pathlib.Path(__file__).with_name("draws_hold.py")), *(str(it.resolve()) for it in ask.exes), *["--why"] * ask.why])
+        raise SystemExit(it.returncode)
     kinds, names = ask.kinds.split(","), ["this", "before", "third"][:len(ask.exes)]
     programs = [Program(exe.resolve(), name, room) for exe, name in zip(ask.exes, names)]
     if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
