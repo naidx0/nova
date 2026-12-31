@@ -691,9 +691,11 @@ fn box_glass_shows_colour_without_a_fade_or_outline() {
     // "As it was, a bit more glassy": a little of the colour, on the ground of 0.0.10.
     assert!(a[2] > b[2] + 10 && a[2] > a[1] + 10, "{a:?} beside {b:?}");
     // One hard stop inside the corners, with no intermediate tint on either side.
-    // Beside it only the foot of the talk fades, which is 84 high and ends with the dock.
-    let [_, top, _, high] = s.rect(s.one(".dock"));
-    let (picture, footer) = side.split_at((top + high - 84.0 - y) as usize);
+    // Beside it only the foot of the talk fades. The talk itself ends 4 above the end of the box, for its round corners.
+    let dock = s.one(".dock");
+    let is_foot = |it: &&NodeId| s.window.ui.node(**it).pseudo == Some(stencil_ui::css::PseudoElement::Before);
+    let foot = *s.window.ui.children(dock).iter().find(is_foot).unwrap();
+    let (picture, footer) = side.split_at((s.rect(foot)[1] - y) as usize);
     assert!((20..60).contains(&picture.len()), "{}", picture.len());
     // Two steps are the grain of what is drawn here without a graphics card.
     assert!(picture.iter().all(|it| *it == 204) && footer.is_sorted_by(|a, b| a + 2 >= *b), "{side:?}");
