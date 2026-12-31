@@ -470,6 +470,7 @@ pub fn tries_in(line: &str, ms: Ms) -> String {
 pub const THINKING: &str = "Thinking";
 /// What was sent is on its way, and nothing at all has come back.
 pub const WAITS: &str = "Waiting for the model";
+pub const STARTING: &str = "Starting";
 /// Before its turn begins, when that takes long. As the engine says it.
 pub const LOOKS: &str = "Looking at the project";
 /// It has answered, and says of this moment neither what it thinks nor what it does.

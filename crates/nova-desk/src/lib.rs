@@ -2934,7 +2934,14 @@ impl Desk {
             let thing = self.chats[at].thing;
             let session = self.thing(thing);
             let works = session.is_some_and(|it| it.busy() && !it.waits && !it.inside);
-            let claimed = works && session.is_some_and(|it| it.at_it.is_some() && it.limit.is_none());
+            // After a plan limit the host may still name the previous agent during
+            // startup or shortening. Neither operation has claimed a message.
+            let claimed = works
+                && session.is_some_and(|it| {
+                    it.at_it.is_some()
+                        && it.limit.is_none()
+                        && !matches!(it.line.as_str(), words::STARTING | words::SHORTENS)
+                });
             let can = if works { self.can_at_work(thing) } else { None };
             let aside = |t: &&Thing| t.inside && t.from == Some(thing) && t.stands(Ms::MIN) == Fares::Aside;
             let aside = self.rows.kin(thing).filter(aside).map(|t| t.id).collect();
