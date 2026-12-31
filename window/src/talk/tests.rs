@@ -8981,6 +8981,30 @@ fn what_runs_now_has_the_room_of_the_line_over_the_box() {
     assert!(all.iter().any(|it| it.1 == 0) && all.iter().any(|it| it.1 > 0), "it says nothing: {all:?}");
 }
 
+/// In a small window the page of a helper covers its session. When that asks something one reads it there, and one press goes to
+/// the question (#747).
+#[test]
+fn a_question_behind_the_page_of_a_helper_is_said_on_that_page() {
+    let mut s = talk(&format!("{}help h0 behind\nhold\nchoose Red, Blue", many(1).1));
+    s.window.ui.set_viewport(860.0, 700.0, 1.0);
+    let id = thing(&s);
+    s.until("it helps", |s| s.window.nova.desk.helping(id).iter().any(|it| it.thing.is_some()));
+    s.run(300.0);
+    let helper = s.window.nova.desk.helping(id)[0].thing.unwrap();
+    crate::helpers::goes(&mut s.window.nova, id, helper);
+    s.until("its page", |s| !s.all(".looks-on .field").is_empty());
+    s.run(400.0);
+    assert!(s.all(".looks-now .key-leads").is_empty(), "nothing waits yet");
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it asks", |s| !s.window.nova.desk.questions(id).is_empty());
+    s.run(400.0);
+    assert_eq!(s.each(".looks-now .key-leads"), ["1 waits for you"]);
+    s.press(".looks-now .key-leads");
+    s.run(500.0);
+    assert!(s.each(".question").concat().contains("Blue"), "{}", s.text());
+    assert!(s.all(".looks-on").is_empty(), "the page is over the question still");
+}
+
 /// "2 helpers go on" (#747): one stopped the session, and those it had asked work on for nobody. That is no waiting, and one press
 /// ends them.
 #[test]
