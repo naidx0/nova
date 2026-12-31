@@ -40,7 +40,12 @@ impl Desk {
 
     /// The person looks at it.
     pub fn ask_given(&mut self) {
-        // Nobody asks yet.
+        for h in self.own_here() {
+            if let Some(now) = self.given_lacks(h) {
+                self.hosts[h].given_of = Some(now);
+                self.ask(h, Asked::Given, Get::Given);
+            }
+        }
     }
 
     /// What each computer of the person has counted.
