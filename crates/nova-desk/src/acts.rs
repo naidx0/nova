@@ -991,13 +991,13 @@ impl Desk {
         self.host_of(thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here)
     }
 
-    pub(crate) fn is_away(&self, thing: ThingId) -> bool {
+    pub(crate) fn out_of_reach(&self, thing: ThingId) -> bool {
         self.host_of(thing.0).is_none_or(|h| self.away(h))
     }
 
     /// While the line to its computer is being made, a Stop waits for that as a message does.
     pub(crate) fn stops_here(&mut self, thing: ThingId) -> bool {
-        let away = self.is_away(thing);
+        let away = self.out_of_reach(thing);
         if away {
             self.say_note(&words::no_stop(self.away_from(thing)));
         }
