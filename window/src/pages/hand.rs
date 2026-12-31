@@ -75,8 +75,19 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
             Some(Agents::Ask) => "",
             Some(Agents::Never) | None => "Loaves for nobody",
         };
+        // As the page does it where nobody sits: a press that goes further is not done.
+        let left = alone.is_some().then(|| match &want {
+            PageWant::Run { program, .. } => program.split_once("press(\"").and_then(|(_, it)| it.split_once('"')),
+            PageWant::Look => None,
+        });
+        let left = left.flatten().map(|(what, _)| nova_model::Undone {
+            does: "Press".into(),
+            what: what.into(),
+            site: site.clone(),
+        });
         let signed = (may == Some(Agents::Ask)).then_some(site);
-        let answer = PageAnswer { ok: signed.is_none(), text: text.into(), signed, ..Default::default() };
+        let ok = signed.is_none() && left.is_none();
+        let answer = PageAnswer { ok, text: text.into(), signed, left, ..Default::default() };
         return nova.ask(page, Up::Paged { id, answer });
     }
     let at = seen(nova).id(page).filter(|_| is_agents(nova, page) || want == PageWant::Look);

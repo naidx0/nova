@@ -1990,6 +1990,53 @@ fn pictures_of_what_a_routine_left_out() {
     }
 }
 
+/// What a person sees of a routine that stopped before "Send", and the setting that keeps it from their sign-ins:
+/// `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_routine_that_did_not_send() {
+    let what = "Read my new orders at shop.example and answer the customers who wait.";
+    let does = "tool open {\"what\": \"https://shop.example/orders\"}\n\
+                tool read {\"what\": \"$opened\"}\n\
+                tool run {\"page\": \"$opened\", \"program\": \"press(\\\"Send\\\")\"}\n\
+                say Three new orders since yesterday. Two can go out today. For the third a jar of honey is missing: \
+                I wrote the answer to the customer, but it is not sent.";
+    let mut s = super::look_tests::starts(|data| {
+        std::fs::write(data.join("plays.json"), serde_json::json!({ what: does }).to_string()).unwrap();
+    });
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.window.nova.act(|d| d.set("frame", "night"));
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    web(&mut s.window.nova).doors.push("shop.example".into());
+    s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "everywhere"));
+    assert!(s.window.nova.act(|d| d.add_routine(&format!("Every day at 8: {what}"))));
+    s.until("the engine has it", |s| s.window.nova.desk.routines().first().is_some_and(|it| it.rev > 0));
+    let id = s.window.nova.desk.routines()[0].id;
+    let pick = s.window.nova.desk.agents_at(0).unwrap().iter().find(|it| it.name == "claude").map(|it| {
+        nova_model::Pick { agent: it.name.clone(), model: it.models.first().map(|it| it.id.clone()), effort: None }
+    });
+    s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::Model { id, pick }));
+    s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::Now { id }));
+    alive(&mut s, 1);
+    s.until("over", |s| s.window.nova.desk.routines()[0].runs.first().is_some_and(|it| it.took.is_some()));
+    let nova = s.window.nova.desk.nova().unwrap();
+    go(&mut s, nova);
+    s.until("its result", |s| s.says(".answer").contains("Left out: press \"Send\" at shop.example."));
+    s.run(2_500.0);
+    s.still("routine-1-message");
+    crate::control::to(&mut s.window.nova, nova_desk::Where::Routines);
+    s.run(1_500.0);
+    s.press(&format!("#itself-{id}"));
+    s.run(1_500.0);
+    s.still("routine-2-routine");
+    s.press("#settings");
+    s.run(2_500.0);
+    let row = s.one("#sign-ins-everywhere");
+    s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
+    s.run(300.0);
+    s.still("routine-3-setting");
+}
+
 /// The question and the setting: `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
