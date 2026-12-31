@@ -15,12 +15,9 @@
 .narrow .place { flex: none; width: var(--tab-high); }
 /* One digit has a round place, without the room for more. */
 .many { --count-room: 0; position: absolute; left: calc(50% + 3px); top: 3px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--ask); color: var(--on-white); font: var(--count); text-align: center; }
-/* A place as wide as high has room for both when its sign gives way a little. */
-/* What the shut list would show: over the corner of its button, on its ground. */
-.fold-sign { position: absolute; left: calc(50% + 2px); top: 5px; display: grid; border-radius: 50%; background: var(--ground); }
-.fold-sign .mark, .fold-sign .ico { width: 12px; height: 12px; }
 /* For whoever hears the window. */
 .heard { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; white-space: nowrap; }
+/* A place as wide as high has room for both when its sign gives way a little. */
 .narrow .place > .many, .slim .place > .many { left: 50%; padding: 0 3px; }
 .narrow .place > .ico:has(+ .many), .slim .place > .ico:has(+ .many) { transform: translateX(-3px); }
 

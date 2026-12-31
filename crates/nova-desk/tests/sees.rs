@@ -5284,9 +5284,9 @@ fn one_that_has_not_begun_says_on_its_page_what_the_list_says() {
     assert_eq!(w.app.desk.at_work(t).map(|it| it.1).as_deref(), Some(busy));
 }
 
-/// In Nova the list says it. In another program one hears only of work that one had a reason to go away from.
+/// One hears in another program only of work that one had a reason to go away from.
 #[test]
-fn what_is_done_reaches_only_who_is_away_and_only_when_it_took_long() {
+fn what_is_done_comes_over_another_program_only_when_it_took_long() {
     use nova_desk::notice::About;
     let mut w = World::new(1);
     w.app.die();
@@ -5297,13 +5297,13 @@ fn what_is_done_reaches_only_who_is_away_and_only_when_it_took_long() {
             it.times.last = vec![times::Stretch { from: 1_000, until: Some(1_000 + took), waits: false }];
         });
         w.rest();
-        [false, true].map(|away| w.app.desk.comes_over(About::Done(t), away))
+        w.app.desk.comes_over(About::Done(t))
     };
-    assert_eq!(reaches(&mut w, 20_000), [false, false]);
-    assert_eq!(reaches(&mut w, 90_000), [false, true]);
-    assert_eq!([false, true].map(|away| w.app.desk.comes_over(About::Need(Need::Asks(t)), away)), [true, true]);
+    assert!(!reaches(&mut w, 20_000));
+    assert!(reaches(&mut w, 90_000));
+    assert!(w.app.desk.comes_over(About::Need(Need::Asks(t))));
     w.app.desk.call_for_all_or_not();
-    assert_eq!(reaches(&mut w, 20_000), [true, true]);
+    assert!(reaches(&mut w, 20_000));
 }
 
 /// Most programs read it only when their command has ended. So the line names that one, once it is clear that it does not
