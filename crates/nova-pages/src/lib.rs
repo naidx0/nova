@@ -8,6 +8,7 @@
 
 pub mod chrome;
 pub mod extension;
+pub mod fresh;
 mod hand;
 #[cfg(target_os = "macos")]
 mod icon;
@@ -22,6 +23,7 @@ mod look;
 mod mac;
 pub mod others;
 mod program;
+pub mod programs;
 mod reads;
 mod rests;
 mod shut;

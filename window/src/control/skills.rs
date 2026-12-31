@@ -15,6 +15,7 @@ use super::{At, Mine, Page, change, connected};
 use crate::float::Under;
 use crate::nova::Nova;
 use crate::press::{choice, press};
+use crate::signs::boxed::Of;
 use crate::start::Icon;
 
 /// So many stand there until one wants them all: the agents and the computers come below.
@@ -291,7 +292,7 @@ pub fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> N
         At::Skill(it.key),
         "row-of plug-row skill",
         false,
-        Some((Icon::FileText, "")),
+        Some((Some(Of::Agents), Icon::Zap)),
         gone.as_ref(),
         (name, description, note, &heard),
         None,

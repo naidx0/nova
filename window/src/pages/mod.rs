@@ -57,6 +57,9 @@ mod nowhere;
 mod open;
 mod places;
 mod ports;
+mod set_up;
+#[cfg(test)]
+mod set_up_tests;
 pub mod signed;
 pub mod slack;
 #[cfg(test)]
@@ -90,7 +93,7 @@ use crate::setup;
 use crate::talk::sees;
 
 pub use behind::{large, lines, rests, shows};
-pub use brings::{brings, ends, first_setup, imported, marked, marks, setup};
+pub use brings::{brings, ends, imported, marked, marks};
 pub use does::{opens as says_why, was_slow};
 pub use fills::here as fills_here;
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
@@ -109,6 +112,7 @@ pub use seat::clears;
 #[cfg(windows)]
 pub use seat::listen;
 pub use seat::{Seats, backdrop};
+pub use set_up::{first_setup, setup};
 pub use small::{no_wider, small};
 pub use tiny::{
     begins as tiny_begins, looks_anew, on_its_way as tiny_on_its_way, so_far as tiny_so_far, stands as tiny_stands,

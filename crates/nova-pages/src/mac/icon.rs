@@ -124,6 +124,12 @@ struct Icon {
 /// In so many dots, each of them drawn once. A smaller one stays as it is.
 fn drawn(data: &NSData, side: u32) -> Option<Icon> {
     let image = NSImage::initWithData(NSImage::alloc(), data)?;
+    let dots = painted(&image, side)?;
+    Some(Icon { side: u32::try_from(dots.pixelsWide()).ok()?, png: encoded(&dots, NSBitmapImageFileType::PNG)? })
+}
+
+/// Four bytes a dot, row by row from the top.
+pub fn painted(image: &NSImage, side: u32) -> Option<Retained<NSBitmapImageRep>> {
     let size = image.size();
     if !(size.width > 0.0 && size.height > 0.0) {
         return None;
@@ -164,7 +170,7 @@ fn drawn(data: &NSData, side: u32) -> Option<Icon> {
     if bytes.iter().skip(3).step_by(4).all(|it| *it == 0) {
         return None;
     }
-    Some(Icon { side, png: encoded(&dots, NSBitmapImageFileType::PNG)? })
+    Some(dots)
 }
 
 fn encoded(dots: &NSBitmapImageRep, kind: NSBitmapImageFileType) -> Option<Vec<u8>> {
