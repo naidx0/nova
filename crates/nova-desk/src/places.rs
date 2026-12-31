@@ -35,6 +35,8 @@ fn columns(tree: &Tree) -> f32 {
 const TALK: f32 = 0.54;
 /// No pane gets smaller than this part of the room it shares.
 const LEAST: f32 = 0.1;
+/// A plan has no more beside its talk than it needs: the window gives a side at least what one can read in.
+const PLAN: f32 = 1.0 - LEAST;
 
 /// What the line under the box and that at the bottom can say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -305,6 +307,11 @@ impl Tree {
         }
     }
 
+    /// The side has what a plan needs, and nobody pulled it.
+    fn is_plan(&self) -> bool {
+        matches!(self, Self::Split { share, down: false, .. } if *share == PLAN)
+    }
+
     /// The split right over the pane with this id.
     fn over(&mut self, pane: PaneId) -> Option<&mut Self> {
         let Self::Split { parts, .. } = &*self else { return None };
@@ -370,6 +377,11 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// What a talk has of the room beside a side.
+    fn talk_share(&self) -> f32 {
+        self.talk.filter(|it| (LEAST..=1.0 - LEAST).contains(it)).unwrap_or(TALK)
+    }
+
     fn all(&self) -> (Vec<Pane>, Vec<Divider>) {
         let (mut panes, mut dividers) = (vec![], vec![]);
         self.tree.walk(ALL, &mut panes, &mut dividers);
@@ -730,6 +742,9 @@ pub(crate) struct Places {
     /// It is one column of letters.
     #[serde(default)]
     pub slim: bool,
+    /// The person has the plan of a session beside its talk, and the next one comes there by itself.
+    #[serde(default)]
+    pub plans: bool,
     /// What agents work on without anybody looking, and what the person said last about that in each session: whether it
     /// goes on out of sight.
     pub behind: BTreeSet<ThingId>,
@@ -909,6 +924,13 @@ impl Places {
             tabs.push(new);
             *view = if show { new } else { *view };
         }
+        // What comes to a plan wants the room that a side has.
+        if let Some(tab) = self.tab_mut(tab) {
+            let talk = tab.talk_share();
+            if let Some(Tree::Split { share, .. }) = tab.tree.over(pane).filter(|it| it.is_plan()) {
+                *share = talk;
+            }
+        }
     }
 
     /// The first tool beside this pane, at its right. The keyboard stays where it is.
@@ -917,9 +939,19 @@ impl Places {
         let of = self.tab(tab).and_then(|it| it.view_in(pane));
         self.graft(tab, pane, Side::Right, Tree::Pane { id, view, tabs: vec![view], hidden: false, of });
         let Some(tab) = self.tab_mut(tab) else { return };
-        let talk = tab.talk.filter(|it| (LEAST..=1.0 - LEAST).contains(it)).unwrap_or(TALK);
+        let talk = tab.talk_share();
         if let Some(Tree::Split { share, .. }) = tab.tree.over(id) {
             *share = talk;
+        }
+    }
+
+    /// The side that this is alone in is as narrow as a plan has it.
+    pub fn narrow(&mut self, view: View) {
+        let Some(id) = self.tab_of(view).map(|it| it.id) else { return };
+        let Some(tab) = self.tab_mut(id) else { return };
+        let Some(pane) = tab.pane_of(view).filter(|it| tab.tools(*it) == [view]) else { return };
+        if let Some(Tree::Split { share, down: false, .. }) = tab.tree.over(pane) {
+            *share = PLAN;
         }
     }
 
