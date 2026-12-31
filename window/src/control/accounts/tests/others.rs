@@ -29,7 +29,8 @@ fn with(all: &[&str]) -> Screen {
         _ => agent(name, "OpenCode", true, &["Big Pickle"]),
     };
     let agents: Value = all.iter().map(one).collect();
-    let mut s = Screen::with(|data| {
+    let book = iroh::address_lookup::memory::MemoryLookup::new();
+    let mut s = crate::devices::tests::screen_with("Desk", &book, |data| {
         std::fs::write(data.join("absent"), "").unwrap();
         std::fs::write(data.join("agents.json"), agents.to_string()).unwrap();
         std::fs::create_dir(data.join("accounts")).unwrap();
@@ -313,4 +314,192 @@ fn without_another_agent_that_can_nothing_is_offered() {
     let mut s = with(&["claude", "grok"]);
     waits(&mut s);
     assert!(s.all(WAY).is_empty(), "{}", s.says(".pane.on .talk-does"));
+}
+
+/// The longest that can stand there, in a narrow window: the hour and the way are both whole.
+#[test]
+fn nothing_beside_the_way_is_cut_in_a_narrow_window() {
+    for all in [&["claude", "antigravity"][..], &["claude", "codex", "devin"]] {
+        let mut s = with(all);
+        plays(&s, &[(ASKED, "limit 1600")]);
+        used(&mut s, "Opus 5.6", "say Ready.");
+        s.say(ASKED);
+        s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+        s.shots(&format!("65-13-tomorrow-{}", all.len()), &[(480.0, 640.0)], 400.0);
+        for wide in [480.0, 560.0, 860.0] {
+            s.window.ui.set_viewport(wide, 800.0, 1.0);
+            s.run(400.0);
+            for what in [".pane.on .talk-says", WAY] {
+                let it = s.one(what);
+                assert!(s.window.ui.max_scroll(it).x < 1.0, "{wide}: {} is cut", s.says(what));
+            }
+            let last = s.rect(s.one(".pane.on .past-limit"));
+            let pane = s.rect(s.one(".pane.on"));
+            assert!(last[0] + last[2] <= pane[0] + pane[2] - 8.0, "{wide}: {last:?} {pane:?}");
+        }
+    }
+}
+
+/// The four looks, and in the first one also wide and narrow.
+fn pictures_of(s: &mut Screen, name: &str) {
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| d.set("frame", look.key()));
+        s.window.ui.set_viewport(860.0, 640.0, 2.0);
+        s.run(400.0);
+        s.still(&format!("65-{name}-{}-860", look.key()));
+    }
+    s.window.nova.act(|d| d.set("frame", nova_desk::Ground::ALL[0].key()));
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 640.0, 2.0);
+        s.run(400.0);
+        s.still(&format!("65-{name}-{}-{wide}", nova_desk::Ground::ALL[0].key()));
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+}
+
+/// With quiet words: nothing of a real session stands in it.
+fn quiet(s: &mut Screen) {
+    let first = "How many fields does the order have";
+    plays(
+        s,
+        &[
+            ("Count the jars", "used 300 38 108\nsay Forty jars, and twelve lids are missing."),
+            (first, "say Nine. The honey is the last one."),
+            (ASKED, "limit 90"),
+            (MORE, "limit 90"),
+        ],
+    );
+    used(s, "GPT-6.1 Terra", "Count the jars");
+    used(s, "Opus 5.6", first);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_way_to_another_agent() {
+    let mut s = with(&["claude", "codex"]);
+    quiet(&mut s);
+    s.say(ASKED);
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    pictures_of(&mut s, "1-waits");
+    if !s.all(".pane.on .past-more").is_empty() {
+        s.press(".pane.on .past-more");
+        pictures_of(&mut s, "2-each-time");
+        s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
+        s.run(300.0);
+        plays(&s, &[(ASKED, "say The new honey is in the form, under the ninth field.")]);
+        s.press(WAY);
+        s.until("the answer", |s| s.each(".pane.on .answer").len() == 2);
+        pictures_of(&mut s, "3-went-on");
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_several_other_agents() {
+    let mut s = with(&["claude", "codex", "antigravity", "grok", "omp", "devin", "opencode"]);
+    quiet(&mut s);
+    s.say(ASKED);
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    pictures_of(&mut s, "4-several");
+    if !s.all(WAY).is_empty() {
+        s.press(WAY);
+        pictures_of(&mut s, "5-several-open");
+        s.press("#each-time");
+        pictures_of(&mut s, "6-several-each-time");
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_accounts_and_other_agents() {
+    let mut s = with(&["claude", "codex"]);
+    let new = || nova_model::DoAccount::New { agent: "claude".into(), account: "2".into() };
+    s.window.nova.act(|d| d.do_account(0, new()));
+    let mark = s.folder().join("accounts/claude-2");
+    s.until("its folder", |_| mark.exists());
+    std::fs::write(mark.join("in"), "").unwrap();
+    s.window.nova.act(|d| d.do_account(0, new()));
+    s.until("signed in", |s| {
+        s.window.nova.desk.accounts(0, "claude").and_then(|it| it.get("2")).is_some_and(|it| it.signed_in == Some(true))
+    });
+    quiet(&mut s);
+    let all = [("Count the lids", "used 300 40 108\nsay Twelve."), ("Count the labels", "used 300 12 108\nsay Fifty.")];
+    plays(&s, &all);
+    used(&mut s, "Opus 5.6", all[0].0);
+    s.window.nova.act(|d| d.do_account(0, nova_model::DoAccount::Use { agent: "claude".into(), account: "2".into() }));
+    used(&mut s, "Opus 5.6", all[1].0);
+    s.press("#usage");
+    s.until("both cards", |s| s.all("[id^=\"plan-more-claude\"]").len() == 2);
+    pictures_of(&mut s, "7-usage");
+    // Another size of the window shuts a menu.
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| d.set("frame", look.key()));
+        s.window.ui.set_viewport(860.0, 900.0, 2.0);
+        s.run(400.0);
+        s.press("[id=\"plan-more-claude@2\"]");
+        s.run(400.0);
+        s.still(&format!("65-8-usage-dots-{}-860", look.key()));
+        s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
+        s.run(300.0);
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    plays(&s, &[(ASKED, "limit 90")]);
+    s.press("#new-tab");
+    s.run(200.0);
+    s.window.nova.act(|d| d.begin_with(0, "claude"));
+    s.say(ASKED);
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    s.press(WAY);
+    pictures_of(&mut s, "9-accounts-open");
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_what_comes_by_itself() {
+    let mut s = with(&["claude", "codex"]);
+    quiet(&mut s);
+    // It meets the limit in the middle of its work, and stands there.
+    let till = "Why does the till charge twice";
+    plays(&s, &[(till, "say It sends the sum once more when the line breaks.\nlimit 60")]);
+    s.say(till);
+    s.until("its limit", |s| s.says(".pane.on").contains("limit is reached") || !s.all(".pane.on .goes-on").is_empty());
+    pictures_of(&mut s, "10-cut-off");
+    if s.all("[id^=\"goes-on-each-\"]").is_empty() {
+        return;
+    }
+    plays(
+        &s,
+        &[
+            (ASKED, "say The new honey is in the form, under the ninth field."),
+            (nova_model::TAKES_OVER, "say It is sent once now, however often the line breaks."),
+        ],
+    );
+    s.press("[id^=\"goes-on-each-\"]");
+    s.run(300.0);
+    s.press("#each-time");
+    s.until("it goes on", |s| speaks(s).len() == 1);
+    s.press("#new-tab");
+    s.run(200.0);
+    s.window.nova.act(|d| d.begin_with(0, "claude"));
+    s.say(ASKED);
+    s.until("the answer", |s| !s.all(".pane.on .answer").is_empty());
+    pictures_of(&mut s, "11-by-itself");
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_one_that_cannot_begin() {
+    let mut s = with(&["claude", "codex"]);
+    quiet(&mut s);
+    s.say(ASKED);
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    let thing = s.window.nova.here().unwrap();
+    let broken = nova_model::Pick { agent: "codex".into(), model: Some("broken".into()), effort: None };
+    s.window.nova.act(|d| d.pick(thing, broken));
+    s.run(200.0);
+    s.press(".pane.on .switch-now");
+    s.until("why", |s| s.says(".pane.on .talk").contains("could not begin"));
+    s.until("it waits again", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    pictures_of(&mut s, "12-cannot-begin");
 }
