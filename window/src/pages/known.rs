@@ -347,6 +347,8 @@ impl Known {
 
     /// So many pages are there only, or came to be worth more, because another browser knew them.
     pub fn imported(&self) -> usize {
+        #[cfg(test)]
+        SORTS.set(SORTS.get() + 1);
         self.all.values().filter(|it| it.own.is_some_and(|own| own != Own { times: it.times, last: it.last })).count()
     }
 

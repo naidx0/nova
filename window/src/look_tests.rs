@@ -594,11 +594,10 @@ fn setting_up_this_computer() {
     };
     each("07-set-up", makes, |it| {
         it.shot("1-new-tab");
-        // Nova 0.0.10 offered it here. Since then a new tab stays empty and the page "Set up" has it.
-        if it.press(&["#bring-first"]) {
-            it.shot("2-new-tab-menu");
-            it.escape();
-        }
+        // Nova 0.0.10 offered it here. Since then a new tab stays empty, and the gear leads to the page that has it.
+        assert!(it.press(&["#bring-first", "#settings"]));
+        it.shot("2-new-tab-menu");
+        it.escape();
         it.opens(List::Connected);
         it.shot("3-connections");
         it.to(&["#setup-here", "#bring-over"]);

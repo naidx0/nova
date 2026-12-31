@@ -92,8 +92,8 @@ fn a_ring_at_the_gear_leads_to_what_is_not_set_up_until_i_say_not_now() {
     assert!(s.all("#list-set-up .set-count").is_empty());
     assert_eq!((mark(&s), name(&s)), ("", "Settings".into()));
     // The settings are as they were for who has nothing left to do there.
-    let file = s.window.nova.data.join("window/first-start");
-    s.until("it is written down", |_| file.exists());
+    let file = s.window.nova.data.join("window/taste");
+    s.until("it is written down", |_| std::fs::read_to_string(&file).unwrap_or_default().contains("computer"));
     let mut s = knows(s.again());
     assert_eq!(mark(&s), "");
     gear(&mut s);
@@ -160,7 +160,7 @@ fn who_is_signed_out_has_a_blue_mark_and_signs_in_from_the_card() {
     assert_eq!((mark(&s), name(&s)), ("blue", "Settings, something needs you".into()));
     gear(&mut s);
     assert_eq!(s.says(".card-wide .card-head"), "Sign in to Codex");
-    assert!(s.all("#card-later").is_empty(), "without one nothing goes");
+    assert_eq!(s.says("#card-later"), "Not now", "it is on every card");
     s.press("#card-do");
     s.until("its sign-in, over the box", |s| s.says(".minute .fresh-asks").contains("Sign in to Codex"));
     assert_eq!(s.window.nova.desk.over(), nova_desk::Over::Nothing);
@@ -262,6 +262,40 @@ fn who_has_begun_finds_the_settings_where_they_were_with_the_number_beside_it() 
     assert!(s.all("#card-work").is_empty() && s.says(".card-wide .card-head") != "What shall it do first?");
 }
 
+/// Whoever has only pages and terminals here works with Nova all the same. What Nova opened to sign them in is no work.
+#[test]
+fn who_uses_only_pages_and_terminals_is_not_new() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let opens = |s: &mut Screen| {
+        let page = s.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+        s.run(200.0);
+        page
+    };
+    let mut s = knows(Screen::new());
+    let page = opens(&mut s);
+    crate::terminal::start(&mut s.window.nova, page, None);
+    s.until("a terminal", |s| !s.all(".term").is_empty());
+    opens(&mut s);
+    assert!(!s.window.nova.desk.is_new() && s.all(".idea").is_empty());
+
+    let mut s = knows(Screen::new());
+    let page = opens(&mut s);
+    let kind = nova_model::Kind::Page { url: "https://bread.example/".into(), profile: nova_model::Profile::Mine };
+    s.window.nova.act(|d| d.start(page, kind, "Bread"));
+    s.run(300.0);
+    assert!(!s.window.nova.desk.is_new());
+
+    let mut s = with(&codex(false));
+    gear(&mut s);
+    s.press("#card-do");
+    s.until("its sign-in", |s| !s.all(".minute").is_empty() && s.window.nova.desk.things().count() > 1);
+    assert!(s.window.nova.desk.is_new());
+    let mut s = with(&codex(false));
+    crate::first::go(&mut s.window.nova, "echo Welcome");
+    s.run(400.0);
+    assert!(s.window.nova.desk.is_new(), "also out of Connections");
+}
+
 /// Where its words begin and end.
 fn letters(s: &mut Screen, what: &str) -> (f32, f32) {
     let mut node = s.one(what);
@@ -297,7 +331,9 @@ fn the_wide_card_has_one_left_and_one_right_edge() {
 /// Every width has all of it, and nothing goes out of its card.
 #[test]
 fn the_cards_fit_in_every_window() {
-    for (wide, high, larger) in [(1440.0, 900.0, 100), (860.0, 800.0, 100), (480.0, 800.0, 100), (480.0, 800.0, 200)] {
+    for (wide, high, larger) in
+        [(1440.0, 900.0, 100), (860.0, 800.0, 100), (480.0, 800.0, 100), (480.0, 700.0, 100), (480.0, 800.0, 200)]
+    {
         let mut s = with(&json!([]));
         s.window.ui.set_viewport(wide, high, 1.0);
         s.window.nova.act(|d| d.show_size(larger));
@@ -327,6 +363,291 @@ fn the_cards_fit_in_every_window() {
             );
         }
     }
+}
+
+/// It is on every card, also on this one, and it holds: until one that could answer cannot any more.
+#[test]
+fn not_now_holds_until_something_new_happens() {
+    let mut s = with(&codex(false));
+    assert_eq!(mark(&s), "blue");
+    gear(&mut s);
+    s.press("#card-later");
+    s.run(400.0);
+    assert_ne!(s.says(".card-wide .card-head"), "Sign in to Codex");
+    assert_eq!(s.says("#card-agent .act"), "Sign in", "the card stays");
+    for _ in 0..2 {
+        s.press("#card-later");
+        s.run(400.0);
+    }
+    assert_eq!((mark(&s), s.says(".set-head h2")), ("", "All set".into()));
+    let file = s.window.nova.data.join("window/taste");
+    s.until("it is written down", |_| std::fs::read_to_string(&file).unwrap_or_default().contains("agent"));
+    let mut s = knows(s.again());
+    assert_eq!(mark(&s), "", "also at the next start");
+    let data = s.window.nova.data.clone();
+    for (signed_in, is) in [(true, ""), (false, "blue")] {
+        write(&data, &codex(signed_in));
+        s.window.nova.act(nova_desk::Desk::look_again);
+        s.until("it is known", |s| s.window.nova.desk.agents_at(0).unwrap()[0].signed_in == Some(signed_in));
+        s.run(400.0);
+        assert_eq!(mark(&s), is, "{signed_in}");
+    }
+}
+
+/// Who works with the agents of the Desk needs none on the Laptop.
+#[test]
+fn one_that_is_signed_out_here_has_no_mark_while_another_computer_answers() {
+    use crate::control::places_tests::{agents, joins, no};
+    use crate::control::tests::connected;
+    use crate::devices::tests::screen_with;
+    let book = iroh::address_lookup::memory::MemoryLookup::new();
+    let mut desk = screen_with("Desk", &book, |data| agents(data, &[("claude", "Claude Code", Some(true))]));
+    let mut laptop = screen_with("Laptop", &book, |data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &[("codex", "Codex", Some(false))]);
+    });
+    laptop.until("the agents are known", |s| s.window.nova.desk.agents_at(0).is_some());
+    laptop.run(300.0);
+    assert_eq!(mark(&laptop), "blue");
+    connected(&mut laptop);
+    joins(&mut laptop, &mut desk);
+    no(&mut laptop);
+    laptop.until("what the other one has", |s| !nova_desk::works::lends(&s.window.nova.desk).is_empty());
+    laptop.run(400.0);
+    assert_ne!(mark(&laptop), "blue");
+}
+
+/// What I put off in one window is put off in the other.
+#[test]
+fn not_now_holds_in_every_window() {
+    let mut all = crate::over::tests::two_large();
+    for s in &mut all {
+        s.until("the agents are known", |s| s.window.nova.desk.agents_at(0).is_some());
+        s.window.nova.my::<crate::over::rights::Page>().pretend = [true; 4];
+        s.run(300.0);
+        assert_eq!(mark(s), "a ring");
+    }
+    gear(&mut all[0]);
+    for _ in 0..3 {
+        all[0].press("#card-later");
+        all[0].run(400.0);
+    }
+    for _ in 0..20 {
+        all.iter_mut().for_each(|it| it.run(100.0));
+    }
+    assert_eq!(all.each_ref().map(mark), ["", ""]);
+}
+
+/// The session in front can be on another computer. The sign-in is for this one.
+#[test]
+fn a_sign_in_from_a_card_is_one_of_this_computer() {
+    use crate::control::places_tests::{agents, joins, no};
+    use crate::control::tests::connected;
+    use crate::devices::tests::screen_with;
+    let book = iroh::address_lookup::memory::MemoryLookup::new();
+    let mut desk = screen_with("Desk", &book, |data| agents(data, &[("claude", "Claude Code", Some(true))]));
+    let mut laptop = screen_with("Laptop", &book, |data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &[("codex", "Codex", Some(false))]);
+    });
+    connected(&mut laptop);
+    joins(&mut laptop, &mut desk);
+    no(&mut laptop);
+    laptop.until("what the other one has", |s| !nova_desk::works::lends(&s.window.nova.desk).is_empty());
+    laptop.window.nova.shut();
+    laptop.run(400.0);
+    let there = nova_desk::works::lends(&laptop.window.nova.desk)[0].computer;
+    let home = 1 - there;
+    let page = laptop.window.nova.act(|d| {
+        let page = d.new_tab(nova_desk::Strip::Agent);
+        d.choose_computer(page, there);
+        page
+    });
+    laptop.until("it is there", |s| s.window.nova.desk.host_for(page) == there);
+    laptop.window.nova.act(|d| d.typed(page, "Words that stay"));
+    gear(&mut laptop);
+    if laptop.all(".cards").is_empty() {
+        laptop.press("#list-set-up");
+        laptop.run(400.0);
+    }
+    laptop.press("#card-do");
+    laptop.until("its sign-in, over the box", |s| s.says(".minute .fresh-asks").contains("Sign in to Codex"));
+    let front = laptop.window.nova.here().unwrap();
+    assert_ne!(front, page, "the other one stays as it was");
+    assert_eq!(laptop.window.nova.desk.host_for(front), home);
+    let data = laptop.window.nova.data.clone();
+    agents(&data, &[("codex", "Codex", Some(true))]);
+    laptop.window.window_focus(true);
+    laptop.until("it can begin", |s| s.all(".minute").is_empty() && s.all(".term").is_empty());
+    assert_eq!(laptop.window.nova.desk.host_for(front), home, "also once its terminal is gone");
+}
+
+/// Of this one nobody knows whether somebody is in, so its sign-in cannot be over because Nova sees no fault.
+#[test]
+fn a_sign_in_of_which_nobody_knows_anything_stays_open() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let asks = "printf 'Paste the code: '; read it";
+    let mut s = with(&json!([{"name": "antigravity", "label": "Antigravity", "version": "1.2.0", "sign_in": asks}]));
+    gear(&mut s);
+    s.press("#card-agent .act");
+    s.run(2000.0);
+    let shown = |s: &Screen| {
+        let all = s.window.nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
+        all.filter(|it| !it.settled).map(|it| crate::terminal::tests::screen(s, it.id)).collect::<String>()
+    };
+    s.until("what it asks", |s| shown(s).contains("Paste the code: "));
+    s.jump(30.0);
+    s.run(1000.0);
+    assert!(shown(&s).contains("Paste the code: "));
+    assert_eq!(s.window.nova.desk.over(), nova_desk::Over::Nothing);
+}
+
+/// What lies in the box is for something else.
+#[test]
+fn an_idea_takes_nothing_along_that_lies_in_the_box() {
+    let mut s = knows(Screen::new());
+    let page = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| d.give(page, "letter.txt".into(), b"Private".to_vec()));
+    s.until("it lies there", |s| s.all(".given").len() == 1);
+    gear(&mut s);
+    s.press("#card-work .act");
+    s.run(400.0);
+    s.press(".card-wide #idea-2");
+    s.until("it goes", |s| s.says(".said").starts_with("Plan three dinners and the shopping list"));
+    assert!(!s.says(".said").contains("letter"), "{}", s.says(".said"));
+    assert_ne!(s.window.nova.here(), Some(page));
+    assert_eq!(s.window.nova.desk.paper(page).files.len(), 1, "it lies where it lay");
+}
+
+/// Its installer did its work. That is not what went wrong.
+#[test]
+fn a_sign_in_that_somebody_broke_off_says_that_nobody_is_signed_in() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let mut all = codex(false);
+    all[0]["sign_in"] = json!("echo 'Login cancelled'");
+    let mut s = with(&all);
+    gear(&mut s);
+    s.press("#card-do");
+    s.until("why", |s| s.says(".minute .minute-why") == "It was stopped");
+    gear(&mut s);
+    assert!(!s.text().contains("It did not install"), "{}", s.says(".cards"));
+    assert_eq!(s.says(".card-wide .card-head"), "Sign in to Codex");
+    assert_eq!(
+        (s.says(".card-wide .card-row-second"), s.says("#card-do")),
+        ("Not signed in yet".into(), "Sign in".into())
+    );
+    let terminals = |s: &Screen| {
+        s.window.nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Terminal { .. })).count()
+    };
+    let before = terminals(&s);
+    s.press("#card-do");
+    s.until("once more, with one press", |s| s.says(".minute .fresh-asks") == "Sign in to Codex in your browser");
+    assert_eq!(terminals(&s), before, "in the same one");
+}
+
+/// Each of these takes the button away that had the keys.
+#[test]
+fn the_keys_stay_on_the_page_and_one_hears_the_next_title() {
+    use stencil_ui::Key;
+    let has = |s: &Screen| {
+        let it = s.window.ui.focused().expect("something has the keys");
+        s.window.ui.attr(it, "id").and_then(|it| it.text()).map(|it| it.into_owned()).unwrap_or_default()
+    };
+    let presses = |s: &mut Screen, what: &str| {
+        let it = s.one(what);
+        s.window.ui.focus(it);
+        s.key(Key::Enter, Default::default());
+        s.run(400.0);
+    };
+    let (mut s, _) = at_home_with_two();
+    gear(&mut s);
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    presses(&mut s, "#card-do");
+    s.until("they came", |s| !s.all("#card-bookmarks .card-tick").is_empty());
+    assert_eq!((s.says(".card-wide .card-head"), has(&s)), ("Your other computer".into(), "card-do".into()));
+    assert_eq!(s.says(".cards-next"), "Your other computer");
+    assert_eq!(s.window.ui.attr(s.one(".cards-next"), "role").unwrap().text().unwrap(), "status");
+    presses(&mut s, "#card-later");
+    assert_eq!((s.says(".cards-next"), has(&s)), ("What you work with".into(), "card-do".into()));
+    let mut s = with(&codex(false));
+    gear(&mut s);
+    presses(&mut s, "#card-other");
+    assert_eq!(s.says(".cards-next"), "Which plan do you have?");
+    assert!(has(&s).starts_with("plan-"), "{}", has(&s));
+}
+
+/// One tick for two browsers says too much when one of them gave nothing.
+#[test]
+fn bookmarks_are_done_when_all_of_them_came() {
+    let (mut s, home) = at_home_with_two();
+    let marks = crate::pages::set_up_tests::folder_of(&home, "Edge").join("Default/Bookmarks");
+    let was = std::fs::read(&marks).unwrap();
+    std::fs::write(&marks, "not one of these").unwrap();
+    gear(&mut s);
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.press("#card-do");
+    let known = crate::pages::set_up_tests::marked;
+    s.until("one came", |s| known(s, "https://bread.example/"));
+    s.run(600.0);
+    assert!(s.all("#card-bookmarks .card-tick").is_empty());
+    assert_eq!(s.says(".card-wide .card-head"), "Your bookmarks and sites", "{}", s.says(".cards"));
+    assert!(s.says(".card-wide .card-rows").contains("could not read any bookmarks of Edge"));
+    assert_eq!(
+        (s.says("#card-do"), s.all(".card-wide .card-tick").len()),
+        ("Try again".into(), 1),
+        "the other one came"
+    );
+    // The next start does not forget it.
+    let mut s = knows(s.again());
+    at_home(&mut s, |_| ());
+    gear(&mut s);
+    s.press("#list-set-up");
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    std::fs::write(&marks, was).unwrap();
+    s.press("#card-do");
+    s.until("now they came", |s| !s.all("#card-bookmarks .card-tick").is_empty());
+    assert!(known(&s, "https://work.example/"));
+}
+
+/// Who never marked anything there has lost nothing.
+#[test]
+fn a_browser_with_nothing_in_it_is_no_fault() {
+    let mut s = knows(Screen::new());
+    at_home(&mut s, |home| {
+        browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
+        browser(home, "Edge", &["Default"], &[], &[]);
+    });
+    gear(&mut s);
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.press("#card-do");
+    s.until("done", |s| !s.all("#card-bookmarks .card-tick").is_empty());
+    assert!(!s.text().contains("could not read"));
+}
+
+/// Tens of thousands of pages, and a picture for every letter.
+#[test]
+fn no_picture_goes_through_all_known_pages() {
+    // Who has no bookmark, only pages: these were counted each time.
+    let mut s = knows(Screen::new());
+    at_home(&mut s, |home| browser(home, "Chrome", &["Default"], &[], &["https://news.example/"]));
+    gear(&mut s);
+    s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    s.press("#card-do");
+    s.until("they came", |s| !s.all("#card-bookmarks .card-tick").is_empty());
+    s.window.nova.shut();
+    s.run(3000.0);
+    let asked = |s: &mut Screen| {
+        let before = crate::pages::WALKS.get();
+        for _ in 0..20 {
+            s.window.nova.act(|_| ());
+            s.frame();
+        }
+        crate::pages::WALKS.get() - before
+    };
+    assert_eq!(asked(&mut s), 0);
+    gear(&mut s);
+    s.run(1000.0);
+    assert_eq!(asked(&mut s), 0);
 }
 
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`.

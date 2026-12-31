@@ -151,8 +151,12 @@ mod tests {
         let steps = Steps::new(&kept, all(&[Computer]));
         assert_eq!((steps.next(None), steps.open(), steps.mark()), (None, 0, None));
         assert_eq!(steps.next(Some(Computer)), Some(Computer));
-        // Who is signed out is not put off by what one said before there was anybody.
-        let steps = Steps::new(&kept, |it| if it == Agent { How::Calls } else { How::Done });
+        // The one that calls too: "Not now" holds.
+        let calls = |it| if it == Agent { How::Calls } else { How::Done };
+        let steps = Steps::new(&kept, calls);
+        assert_eq!((steps.next(None), steps.open(), steps.mark()), (None, 0, None));
+        assert_eq!(steps.next(Some(Agent)), Some(Agent));
+        let steps = Steps::new(&Kept::default(), calls);
         assert_eq!((steps.next(None), steps.open(), steps.mark()), (Some(Agent), 1, Some(Mark::Calls)));
     }
 

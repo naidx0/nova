@@ -733,7 +733,7 @@ fn pictures_of_the_first_time() {
 }
 
 /// Two large windows of this program on one folder, the second one in front.
-fn two_large() -> [Screen; 2] {
+pub fn two_large() -> [Screen; 2] {
     let one = Screen::new();
     let other = one.second();
     let mut all = [one, other];

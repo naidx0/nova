@@ -18,6 +18,8 @@ mod kept;
 #[cfg(test)]
 mod places_tests;
 pub use hand::page_of;
+#[cfg(test)]
+pub use known::SORTS as WALKS;
 mod keys;
 /// The before and after of each change, which is built in the version before too.
 #[cfg(test)]

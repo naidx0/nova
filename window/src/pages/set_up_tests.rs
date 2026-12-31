@@ -13,7 +13,7 @@ use crate::tests::Screen;
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 const HEAD: &str = "name,url,username,password,note\n";
 
-fn folder_of(home: &Path, browser: &str) -> PathBuf {
+pub fn folder_of(home: &Path, browser: &str) -> PathBuf {
     home.join(match (browser, cfg!(target_os = "macos")) {
         ("Chrome", true) => "Library/Application Support/Google/Chrome",
         ("Edge", true) => "Library/Application Support/Microsoft Edge",
@@ -151,6 +151,7 @@ fn everything_goes_through_all_browsers_that_are_here_and_says_the_sum() {
 #[test]
 fn a_browser_that_gives_nothing_says_so_in_its_line_and_one_can_try_again() {
     let (mut s, home) = begins(|home| browser(home, "Chrome", &["Default"], &[], &[]));
+    std::fs::write(folder_of(&home, "Chrome").join("Default/Bookmarks"), "not one of these").unwrap();
     opened(&mut s);
     s.press("#set-chrome");
     s.until("it says so", |s| s.says("#set-chrome").contains("could not read"));
@@ -160,6 +161,16 @@ fn a_browser_that_gives_nothing_says_so_in_its_line_and_one_can_try_again() {
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
     assert!(s.says("#set-chrome").contains("1 bookmark"));
     assert!(s.says("#set-chrome").contains("Not all could be read"), "a tick alone would say too much");
+}
+
+/// Its Bookmarks could be read, and there are none.
+#[test]
+fn a_browser_with_nothing_in_it_says_that_and_is_no_fault() {
+    let (mut s, _home) = begins(|home| browser(home, "Chrome", &["Default"], &[], &[]));
+    opened(&mut s);
+    s.press("#set-chrome");
+    s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
+    assert!(s.says("#set-chrome").contains("Nothing there"), "{}", s.says("#set-chrome"));
 }
 
 /// The sign of a browser comes out of its program. Nothing stands in for one that has none, and the names begin on one edge.
@@ -610,6 +621,27 @@ fn who_has_settled_in_is_not_asked_for_the_bookmarks_of_another_browser() {
     at_home(&mut s, |home| browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]));
     super::web(&mut s.window.nova).known.marks("https://own.example/", "My own", true);
     offers_quietly(&mut s);
+}
+
+/// Nor who has been to many pages.
+#[test]
+fn who_has_been_to_twenty_pages_has_settled_in() {
+    for (many, asked) in [(19, true), (20, false)] {
+        let mut s = Screen::new();
+        at_home(&mut s, |home| browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]));
+        let page = |n| nova_pages::others::Page {
+            address: format!("https://site{n}.example/"),
+            times: 1,
+            ..Default::default()
+        };
+        web(&mut s.window.nova).known.brought((0..many).map(page).collect(), 0);
+        if !asked {
+            offers_quietly(&mut s);
+            continue;
+        }
+        s.press("#settings");
+        s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    }
 }
 
 /// Its card is there with its button, and it is not the next thing.
