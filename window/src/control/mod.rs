@@ -93,9 +93,14 @@ pub enum List {
     Nova,
     /// What is not set up yet.
     SetUp,
-    General,
+    Look,
+    Agents,
+    Browser,
+    Notifications,
     Connected,
     Keys,
+    /// This Nova itself.
+    This,
     /// What a Mac has to allow.
     Mac,
 }
@@ -103,9 +108,13 @@ pub enum List {
 /// Each with its name for the code, and for the person.
 const SETTINGS: &[(List, &str, &str)] = &[
     (List::SetUp, "set-up", "Set up"),
-    (List::General, "general", "General"),
+    (List::Look, "look", "Look"),
+    (List::Agents, "agents", "Agents"),
+    (List::Browser, "browser", "Browser"),
+    (List::Notifications, "notifications", "Notifications"),
     (List::Connected, "connected", "Connections"),
     (List::Keys, "keys", "Keys"),
+    (List::This, "this-nova", "This Nova"),
     #[cfg(target_os = "macos")]
     (List::Mac, "mac", "This Mac"),
 ];
@@ -283,6 +292,10 @@ pub struct Page {
     stays: bool,
     /// Beside a session the field in which one looks for something is there.
     finds: bool,
+    /// What is looked for in the settings.
+    seeks: String,
+    /// What is rare on this page of the settings is there too.
+    more: bool,
 }
 
 #[derive(Default)]
@@ -298,7 +311,7 @@ impl Page {
         if d.over() != Over::Settings {
             self.show(Self::rests(d));
         } else if matches!(self.list, List::Inbox | List::Nova) {
-            self.show(if self.begins_new { List::SetUp } else { List::General });
+            self.show(if self.begins_new { List::SetUp } else { List::Look });
         }
         self.hides(d, clock);
         let Self { through, begun, .. } = self;
@@ -1183,7 +1196,18 @@ pub fn open(nova: &mut Nova, list: List) {
     if nova.desk.over() != Over::Settings {
         nova.act(|d| d.run(nova_desk::Command::Settings));
     }
-    change(nova, |page, _| page.show(list));
+    change(nova, |page, _| {
+        page.show(list);
+        page.seeks.clear();
+    });
+    // In a narrow window the row of the pages goes on sideways.
+    if let Some((_, name, _)) = SETTINGS.iter().find(|it| it.0 == list) {
+        nova.later(move |doc, _| {
+            if let Some(it) = doc.get_element_by_id(&format!("list-{name}")) {
+                doc.scroll_into_view(it, ScrollBlock::Nearest);
+            }
+        });
+    }
     if list == List::Connected {
         nova.act(|d| d.ask_server(nova_model::servers::AskServer::Plugins));
         // The person can have signed out there since, or the site did it.
@@ -1205,18 +1229,31 @@ pub fn to(nova: &mut Nova, to: nova_desk::Where) {
         #[cfg(target_os = "macos")]
         Where::Mac => open(nova, List::Mac),
         #[cfg(not(target_os = "macos"))]
-        Where::Mac => open(nova, List::General),
+        Where::Mac => open(nova, List::This),
     }
 }
 
 /// The settings with this one in sight, and the keyboard on it.
 pub fn to_setting(nova: &mut Nova, key: &'static str) {
-    to_row(nova, format!(".settings-page #{key}, .settings-page [id^='{key}-'][aria-checked=true]"));
+    let (list, rare) = nova.desk.setting(key).map_or((List::Agents, true), |it| (of(it.sheet()), it.is_rare()));
+    to_row(nova, list, rare, format!(".settings-page #{key}, .settings-page [id^='{key}-'][aria-checked=true]"));
 }
 
-/// The same for whatever these words of a sheet name, and the first of it.
-pub fn to_row(nova: &mut Nova, one: String) {
-    open(nova, List::General);
+/// The page of the settings of the desk.
+fn of(sheet: nova_desk::settings::Sheet) -> List {
+    use nova_desk::settings::Sheet;
+    match sheet {
+        Sheet::Look => List::Look,
+        Sheet::Agents => List::Agents,
+        Sheet::Browser => List::Browser,
+        Sheet::Notifications => List::Notifications,
+    }
+}
+
+/// The same for whatever these words of a sheet name on this page, and the first of it. `rare`: it lies under "More".
+pub fn to_row(nova: &mut Nova, list: List, rare: bool, one: String) {
+    open(nova, list);
+    change(nova, |page, _| page.more |= rare);
     // The sheet comes with the next picture.
     nova.later(move |doc, _| {
         soon(doc, move |n| {
@@ -1241,7 +1278,7 @@ pub fn leads(nova: &mut Nova, on: Option<HostId>, words: &str) {
 pub fn shows(nova: &mut Nova, on: Option<HostId>, it: &DoHere) {
     let list = match it.place {
         _ if it.deed != Deed::Show => return,
-        Some(Place::Settings) => List::General,
+        Some(Place::Settings) => List::Look,
         Some(Place::Connections) => List::Connected,
         Some(Place::Keys) => List::Keys,
         Some(Place::Routines) => return itself::show(nova, None),
@@ -1255,7 +1292,7 @@ pub fn shows(nova: &mut Nova, on: Option<HostId>, it: &DoHere) {
 /// The gear and the plug in the foot: the settings come, or their connections, and with the same press again they go.
 pub fn come(nova: &mut Nova, plug: bool) {
     let there = nova.desk.over() == Over::Settings && connected::in_front(nova) == plug;
-    let first = if cards::first(nova) { List::SetUp } else { List::General };
+    let first = if cards::first(nova) { List::SetUp } else { List::Look };
     if there { nova.shut() } else { open(nova, if plug { List::Connected } else { first }) }
 }
 
@@ -1327,7 +1364,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         came = nova.desk.came_due().into_iter().chain(nova.desk.came().just.as_ref().map(|it| it.until)).min();
     }
     // The rows of the services say how much of them is in the Inbox, and the settings who sorts it.
-    if matches!(list, List::Connected | List::General) && nova.desk.over() == Over::Settings {
+    if matches!(list, List::Connected | List::Notifications) && nova.desk.over() == Over::Settings {
         if nova.desk.came_due().is_some_and(|at| at <= now) {
             nova.act(Desk::look_at_came);
         }
@@ -1625,19 +1662,24 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
     let (now, _, name) = SETTINGS.iter().copied().find(|it| it.0 == page.list).unwrap_or(SETTINGS[0]);
     let comes = settings_in(doc, at).is_none();
     let left = cards::steps(nova).open();
+    let seeks = !page.seeks.trim().is_empty();
+    let shows = |list: List| now == list && !seeks;
     let checking = now == List::Connected && nova_desk::connected::checking(&nova.desk);
     let node = ui!(retain doc, at =>
         <div class="centre set" tabindex="-1">
+            <div class="set-side">
+            {|doc: &mut Document, at| settings::finds(doc, at, page)}
             <div class="set-lists" role="tablist" aria-label="Settings" aria-orientation="vertical">
                 for (list, key, name) in SETTINGS.iter().copied(), key = key {
-                    <button id={format!("list-{key}")} class="row set-list" class:on={now == list} role="tab"
-                        aria-selected={(now == list).to_string()} on:click={press(move |n| open(n, list))}><span class="set-list-name">{name}</span>
+                    <button id={format!("list-{key}")} class="row set-list" class:on={shows(list)} role="tab"
+                        aria-selected={shows(list).to_string()} on:click={press(move |n| open(n, list))}><span class="set-list-name">{name}</span>
                         if list == List::SetUp && left > 0 { <span class="set-count digits">{left.to_string()}</span> }</button>
                 }
             </div>
+            </div>
             <div class="set-page">
-                <div class="set-head"><h2>{if now == List::SetUp && left == 0 { "All set" } else { name }}</h2>
-                    if now == List::Connected {
+                <div class="set-head"><h2>{if seeks { "Found" } else if now == List::SetUp && left == 0 { "All set" } else { name }}</h2>
+                    if now == List::Connected && !seeks {
                         if page.connected.found() && !checking {
                             <button id="copy-found" class="act bare need-quiet" on:click={press(connected::copies)}>"Copy results"</button>
                         }
@@ -1645,14 +1687,15 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
                     }
                     <button id="settings-close" class="icon" title="Close" aria-label="Close" on:click={press(Nova::shut)}><i:x/></button>
                 </div>
-                for list in [now], key = name {
+                for (list, name) in [if seeks { (None, "Found") } else { (Some(now), name) }], key = name {
                     <div class="centre-scroll scrolls" role="tabpanel" aria-label={name}>
                         <div class="centre-in">{|doc: &mut Document, at| match list {
-                            List::Connected => connected::draw(doc, at, nova, page),
-                            List::Keys => settings::keys(doc, at, nova),
-                            List::Mac => crate::over::rights::draw(doc, at, nova),
-                            List::SetUp => cards::draw(doc, at, nova),
-                            _ => settings::general(doc, at, nova, page),
+                            None => settings::found(doc, at, nova, page),
+                            Some(List::Connected) => connected::draw(doc, at, nova, page),
+                            Some(List::Keys) => settings::keys(doc, at, nova),
+                            Some(List::Mac) => crate::over::rights::draw(doc, at, nova),
+                            Some(List::SetUp) => cards::draw(doc, at, nova),
+                            Some(list) => settings::sheet(doc, at, nova, page, list),
                         }}</div>
                     </div>
                 }

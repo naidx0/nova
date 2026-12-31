@@ -228,7 +228,7 @@ fn signs_in(nova: &mut Nova) {
 /// Where what is done can be changed.
 fn page_of(step: Step) -> List {
     match step {
-        Step::Bookmarks | Step::Passwords => List::General,
+        Step::Bookmarks | Step::Passwords => List::Browser,
         #[cfg(target_os = "macos")]
         Step::Allows => List::Mac,
         _ => List::Connected,
@@ -324,7 +324,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at =>
         <div class="cards">
             // Whoever does not see that another one stands there hears it.
-            <p class="cards-next" role="status">{next.map(|it| asks(nova, it)).unwrap_or_default()}</p>
+            <p id="cards-next" class="heard" role="status">{next.map(|it| asks(nova, it)).unwrap_or_default()}</p>
             for step in next.into_iter(), key = step.key() {
                 <section class="card-wide" aria-label={asks(nova, step)}>
                     <h3 class="card-head">{asks(nova, step)}</h3>

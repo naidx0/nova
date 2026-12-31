@@ -97,7 +97,7 @@ fn a_ring_at_the_gear_leads_to_what_is_not_set_up_until_i_say_not_now() {
     let mut s = knows(s.again());
     assert_eq!(mark(&s), "");
     gear(&mut s);
-    assert_eq!(s.says(".set-head h2"), "General");
+    assert_eq!(s.says(".set-head h2"), "Look");
     s.press("#list-set-up");
     s.run(400.0);
     // What was put off is still one press away.
@@ -256,7 +256,7 @@ fn who_has_begun_finds_the_settings_where_they_were_with_the_number_beside_it() 
     s.say("say Good");
     s.until("the answer", |s| s.says(".answer").contains("Good"));
     s.press("#settings");
-    assert_eq!(s.says(".set-head h2"), "General");
+    assert_eq!(s.says(".set-head h2"), "Look");
     assert_ne!(s.says("#list-set-up .set-count"), "");
     s.press("#list-set-up");
     assert!(s.all("#card-work").is_empty() && s.says(".card-wide .card-head") != "What shall it do first?");
@@ -568,14 +568,14 @@ fn the_keys_stay_on_the_page_and_one_hears_the_next_title() {
     presses(&mut s, "#card-do");
     s.until("they came", |s| !s.all("#card-bookmarks .card-tick").is_empty());
     assert_eq!((s.says(".card-wide .card-head"), has(&s)), ("Your other computer".into(), "card-do".into()));
-    assert_eq!(s.says(".cards-next"), "Your other computer");
-    assert_eq!(s.window.ui.attr(s.one(".cards-next"), "role").unwrap().text().unwrap(), "status");
+    assert_eq!(s.says("#cards-next"), "Your other computer");
+    assert_eq!(s.window.ui.attr(s.one("#cards-next"), "role").unwrap().text().unwrap(), "status");
     presses(&mut s, "#card-later");
-    assert_eq!((s.says(".cards-next"), has(&s)), ("What you work with".into(), "card-do".into()));
+    assert_eq!((s.says("#cards-next"), has(&s)), ("What you work with".into(), "card-do".into()));
     let mut s = with(&codex(false));
     gear(&mut s);
     presses(&mut s, "#card-other");
-    assert_eq!(s.says(".cards-next"), "Which plan do you have?");
+    assert_eq!(s.says("#cards-next"), "Which plan do you have?");
     assert!(has(&s).starts_with("plan-"), "{}", has(&s));
 }
 

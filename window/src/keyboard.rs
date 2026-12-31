@@ -46,7 +46,7 @@ fn escape_closes_a_menu_and_not_what_it_lies_over_and_one_is_where_one_was() {
     s.key(Key::Char(','), CTRL);
     s.run(300.0);
     // While something is not set up they open there.
-    s.press("#list-general");
+    s.press("#list-browser");
     s.run(300.0);
     tab_to(&mut s, "#search-with");
     s.key(Key::Enter, NONE);
@@ -54,11 +54,11 @@ fn escape_closes_a_menu_and_not_what_it_lies_over_and_one_is_where_one_was() {
     assert!(!s.all(".pop").is_empty(), "the menu");
     s.key(Key::Escape, NONE);
     s.run(300.0);
-    assert!(!s.all("#list-general").is_empty(), "the settings stay");
+    assert!(!s.all("#list-look").is_empty(), "the settings stay");
     assert!(on(&s, "#search-with"), "{}", at(&mut s));
     s.key(Key::Escape, NONE);
     s.run(300.0);
-    assert!(s.all("#list-general").is_empty() && on(&s, "textarea"));
+    assert!(s.all("#list-look").is_empty() && on(&s, "textarea"));
     // Over the pane as well.
     tab_to(&mut s, "[id^=plus-]");
     s.key(Key::Enter, NONE);
@@ -229,13 +229,13 @@ fn a_choice_in_the_settings_is_one_stop_and_the_arrows_go_through_it() {
     s.key(Key::Char(','), CTRL);
     s.run(300.0);
     // While something is not set up they open there.
-    s.press("#list-general");
+    s.press("#list-look");
     s.run(300.0);
     tab_to(&mut s, "#size-100");
     s.key(Key::Right, NONE);
     s.run(300.0);
     assert!(on(&s, "#size-110"), "{}", at(&mut s));
-    assert!(!s.all("#list-general").is_empty() && !s.all("#size-100.on").is_empty(), "nothing is chosen yet");
+    assert!(!s.all("#list-look").is_empty() && !s.all("#size-100.on").is_empty(), "nothing is chosen yet");
     s.key(Key::Left, NONE);
     // The frame of the window is a choice of its own since it can be black.
     for next in ["[id^=frame-]", "[id^=lines-]"] {

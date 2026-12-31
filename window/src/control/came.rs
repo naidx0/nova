@@ -46,7 +46,7 @@ const FIND: &str = "find-came";
 pub const FIELD: &str = "#find-came";
 const ASK: &str = "ask-came";
 const READER: &str = "came-reader";
-const SORTS: &str = "Who sorts letters";
+pub const SORTS: &str = "Who sorts letters";
 /// Mailboxes of others than Google. All else is one of Gmail, also with an address of one's own.
 const OTHERS: &[&str] =
     &["icloud.", "me.com", "mac.com", "outlook.", "hotmail.", "live.", "yahoo.", "gmx.", "proton", "fastmail."];
@@ -228,7 +228,14 @@ fn reader_name(d: &Desk) -> Option<String> {
     Some(name.or_else(|| pick.model.clone()).unwrap_or_else(|| pick.agent.clone()))
 }
 
-/// Who sorts the letters, among the settings. None: nobody could.
+/// Somebody could sort the letters.
+pub fn has_reader(d: &Desk) -> bool {
+    let may =
+        |it: &nova_model::brain::Stream| !it.readers.is_empty() && it.feeds.iter().any(|it| it.kind == Kind::Mail);
+    reader_name(d).is_some() || d.came().stream().is_some_and(may)
+}
+
+/// Who sorts the letters, among the settings.
 pub fn reader(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let d = &nova.desk;
     let (name, came) = (reader_name(d), d.came().stream());

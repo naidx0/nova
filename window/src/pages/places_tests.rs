@@ -200,7 +200,7 @@ fn what_stands_there_is_chosen_at_the_end_of_the_row_and_stays_so() {
 #[test]
 fn imported_history_goes_with_one_yes_and_what_i_did_here_stays() {
     let mut s = been();
-    s.general();
+    s.sheet("browser");
     s.run(300.0);
     let line = s.one("#forget-imported");
     s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
@@ -232,7 +232,7 @@ fn imported_history_goes_with_one_yes_and_what_i_did_here_stays() {
     _ = known.remembers();
     _ = known.forgets_imported();
     let mut s = been();
-    s.general();
+    s.sheet("browser");
     s.run(300.0);
     let line = s.one("#forget-imported");
     s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
@@ -439,7 +439,7 @@ fn pictures_of_the_row_of_sites() {
     s.run(400.0);
     s.shot("sites-menu");
     s.key(Key::Escape, PLAIN);
-    s.general();
+    s.sheet("browser");
     s.run(400.0);
     let line = s.one("#forget-imported");
     s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);

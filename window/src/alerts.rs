@@ -814,7 +814,7 @@ mod tests {
         };
         // Its line is lower than the window is high.
         let settings = |s: &mut Screen| {
-            s.general();
+            s.sheet("notifications");
             s.until("the settings", |s| s.all(".settings-line #calls").len() == 1);
             let line = s.one(".settings-line #calls");
             s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);

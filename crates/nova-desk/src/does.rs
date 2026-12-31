@@ -228,6 +228,20 @@ impl Desk {
         all.into_iter().map(|it| it.1).collect()
     }
 
+    /// The settings that these words fit, each once, with those first that Find would show first.
+    pub fn settings_for(&self, words: &str) -> Vec<Setting> {
+        let mut all = self.settings();
+        let mut found = vec![];
+        for it in self.can_do(words) {
+            if let Doable::Set(key) | Doable::Take(key, _) = it.does
+                && let Some(at) = all.iter().position(|it| it.key == key)
+            {
+                found.push(all.remove(at));
+            }
+        }
+        found
+    }
+
     /// What Find takes with one press.
     pub fn take_choice(&mut self, key: &str, at: usize) {
         let to = self.setting(key).filter(|_| TAKEN.contains(&key)).and_then(|it| Some(it.all.get(at)?.0.clone()));

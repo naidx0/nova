@@ -487,7 +487,7 @@ fn the_model_of_new_sessions() {
         it.s.press_with(other, PointerButton::Primary);
         it.shot("1-another-model");
         it.escape();
-        it.opens(List::General);
+        it.opens(List::Agents);
         it.to(&["#default-model", "#begins-with"]);
         it.shot("2-settings");
         assert!(it.press(&["#default-model", "#begins-with"]));
@@ -727,7 +727,7 @@ fn a_skill_that_goes_and_comes_back() {
             it.press(&[REMOVE]);
             it.s.until("it is gone", |s| s.says(".need-chose") == "Removed");
         }
-        it.opens(List::General);
+        it.opens(List::Look);
         it.opens(List::Connected);
         if goes {
             it.s.until("where it is found", |s| !s.all("#skills-gone").is_empty());
@@ -828,7 +828,7 @@ fn the_signs_where_they_stand() {
             it.to(&[".plug-row:last-child"]);
             it.shot("3-connections-on");
             it.escape();
-            it.opens(List::General);
+            it.opens(List::Look);
             it.shot("4-settings");
             it.to(&["#show-work"]);
             it.shot("5-settings-end");
@@ -2064,7 +2064,7 @@ fn tabs_that_nobody_used() {
 #[ignore = "pictures to look at"]
 fn sessions_that_nobody_used() {
     each("673-settings", forgotten, |it| {
-        it.opens(List::General);
+        it.opens(List::Look);
         it.shot("1-general");
     });
     each("673-settled", forgotten, |it| {

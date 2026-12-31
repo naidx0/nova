@@ -66,6 +66,14 @@ fn whoever_is_led_to_a_rare_setting_sees_it() {
         let ([_, y, _, h], [_, top, _, high]) = (s.rect(it), s.rect(s.one(".centre-scroll")));
         assert!(y >= top && y + h <= top + high, "{key} at {y} in {top} {high}");
     }
+    // In a narrow window its name is seen in the row above, too.
+    s.window.ui.set_viewport(480.0, 700.0, 1.0);
+    super::open(&mut s.window.nova, super::List::This);
+    s.run(600.0);
+    let [x, _, w, _] = s.rect(s.one("#list-this-nova.on"));
+    assert!(x >= 0.0 && x + w <= 480.0, "at {x}, {w} wide");
+    s.window.ui.set_viewport(1200.0, 800.0, 1.0);
+    s.run(300.0);
     // The next page begins short again.
     page(&mut s, "browser");
     assert!(s.all("#visits").is_empty() && !s.all("#settings-more").is_empty());
@@ -102,7 +110,7 @@ fn typing_finds_the_other_lines_too() {
     let mut s = opened();
     for (words, says, sees) in [
         ("folder", "Your work is kept in", "#show-work"),
-        ("update", "Updates of Nova", "#newer-news"),
+        ("update", "Updates of Nova", "#nova-news"),
         ("shortcuts", "Keys", ".settings-keys"),
     ] {
         s.press("#settings-find");
@@ -128,7 +136,17 @@ fn the_field_and_every_page_are_there_in_a_small_window() {
     s.run(400.0);
     let [x, y, w, h] = s.rect(s.one("#settings-find"));
     assert!(x >= 0.0 && x + w <= 480.0 && y >= 0.0 && h > 0.0, "{x} {y} {w} {h}");
+    // One sees that there are more of them than there is room for.
+    let cut = s.all(".set-list").into_iter().any(|it| {
+        let ([x, _, w, _], [left, _, room, _]) = (s.rect(it), s.rect(s.one(".set-lists")));
+        x + 16.0 < left + room && x + w > left + room
+    });
+    assert!(cut, "the last name that shows ends before the row does");
     for name in PAGES {
+        // The row of the pages goes on sideways.
+        let there = s.one(&format!("#list-{name}"));
+        s.window.ui.scroll_into_view(there, stencil_ui::ScrollBlock::Nearest);
+        s.run(300.0);
         page(&mut s, name);
         let [x, _, w, _] = s.rect(s.one(&format!("#list-{name}")));
         assert!(x >= 0.0 && x + w <= 480.0, "{name} at {x}, {w} wide");

@@ -67,10 +67,7 @@ fn went_out(s: &Screen) -> Vec<&str> {
 
 /// While something is not set up the settings open there.
 fn general(s: &mut Screen) {
-    s.press("#settings");
-    s.run(300.0);
-    s.press("#list-general");
-    s.run(300.0);
+    s.sheet("browser");
 }
 
 /// In the settings.

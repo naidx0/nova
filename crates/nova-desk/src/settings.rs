@@ -115,7 +115,33 @@ pub struct Setting {
     pub now: String,
 }
 
+/// The page of the settings on which it stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sheet {
+    Look,
+    Agents,
+    Browser,
+    Notifications,
+}
+
 impl Setting {
+    pub fn sheet(&self) -> Sheet {
+        match self.head {
+            _ if self.key == "number" => Sheet::Notifications,
+            "Agents" | AGENTS_MAY => Sheet::Agents,
+            "Pages" => Sheet::Browser,
+            "Notifications" => Sheet::Notifications,
+            _ => Sheet::Look,
+        }
+    }
+
+    /// One sets it once, or never. It lies behind a line of its page.
+    pub fn is_rare(&self) -> bool {
+        matches!(self.key, "names" | TABS | SESSIONS | VISITS | PAGES | OPENS | "brings")
+            || self.head == "While you write"
+            || self.head.ends_with(" shows")
+    }
+
     pub fn is_on(&self) -> bool {
         self.now == ON
     }

@@ -644,10 +644,25 @@ impl Screen {
         self.press_with(node, PointerButton::Primary);
     }
 
-    /// The gear, and there "General": for who has begun nothing yet the settings open at what is not set up.
+    /// The gear, and there its first page: for who has begun nothing yet the settings open at what is not set up.
     pub fn general(&mut self) {
         self.press("#settings");
-        self.press("#list-general");
+        self.press("#list-look");
+    }
+
+    /// The gear, and one page there with all that it has.
+    pub fn sheet(&mut self, name: &str) {
+        self.general();
+        // In a narrow window the row of them goes on sideways.
+        let list = self.one(&format!("#list-{name}"));
+        self.window.ui.scroll_into_view(list, stencil_ui::ScrollBlock::Nearest);
+        self.run(100.0);
+        self.press_with(list, PointerButton::Primary);
+        self.run(300.0);
+        if !self.all("#settings-more").is_empty() {
+            self.press("#settings-more");
+            self.run(500.0);
+        }
     }
 
     /// What is there under this node, by its place in the interface.
@@ -4161,7 +4176,7 @@ fn pictures_of_the_rest() {
     shot(&mut s, "projects", &|_| ());
     shot(&mut s, "usage", &|s| s.press("#usage"));
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
-    for list in ["general", "connected", "keys"] {
+    for list in ["look", "agents", "browser", "notifications", "connected", "keys", "this-nova"] {
         shot(&mut s, &format!("settings-{list}"), &|s| {
             s.general();
             s.press(&format!("#list-{list}"));
