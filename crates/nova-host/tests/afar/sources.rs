@@ -87,4 +87,16 @@ async fn what_a_helper_read_on_another_computer_has_its_numbers_here_too() {
     // Whoever started it says what came, with all of them behind its answer.
     until(&mut near, "what came of it", |s| last(s, it.boss).is_some_and(|it| it.names_one())).await;
     assert_eq!(last(&near, it.boss).unwrap().pages.iter().map(of).collect::<Vec<_>>(), is);
+    // They are in its own list by the same numbers, and an answer to the next question only has the one that it names.
+    let all = tool("read", json!({"what": "sources"}));
+    asks(&mut near, it.boss, &format!("{all}\nsay They say 4 euros [s1].")).await;
+    until(&mut near, "its answer", |s| last(s, it.boss).is_some_and(|it| it.pages.len() == 1)).await;
+    let read = last(&near, it.boss).unwrap();
+    assert_eq!((read.pages.iter().map(of).collect::<Vec<_>>(), &*read.before), (is[..1].to_vec(), &[1][..]));
+    let list = answers(&near);
+    for it in ["s1 2026-05-14: https://harbour", "s2 same text as s1", "s3 no source, Needs a sign-in", "read on Desk"]
+    {
+        assert!(list.contains(it), "{it} in {list}");
+    }
+    assert!(!list.contains("k7Qm2pXw9ZtR4vLs"), "{list}");
 }

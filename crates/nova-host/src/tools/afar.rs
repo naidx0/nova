@@ -758,7 +758,7 @@ pub(super) fn says_home(
     if when == Hurry::Instead || text.trim().is_empty() {
         return refuse(NoCode::Invalid, "It started you. You can tell it something, but not stop it.");
     }
-    crate::sources::carried(w, me.thing.id, it.by, text)?;
+    let text = &*crate::sources::carried(w, me.thing.id, it.by, text)?;
     if text.len() > crate::turn::LONG {
         return refuse(NoCode::Invalid, "This is too long to send. Put it in a file and name that.");
     }

@@ -322,8 +322,8 @@ impl Host {
         let (from, tab) = (from(&it.1), it.1.tab);
         let seen = self.in_window(who, id, it, WindowWant::Look, most).await?;
         let guide = if tab { tools::GUIDE } else { GUIDE };
-        self.read_there(who.thing, &seen.read);
-        Ok(self.passes.guided(who.proof, data(&from, &seen.text), guide))
+        let words = self.passes.guided(who.proof, data(&from, &seen.text), guide);
+        Ok(words + &self.read_there(who.thing, who.proof, ItemId(id), &seen.read))
     }
 
     pub(super) async fn run_in_window(
@@ -334,8 +334,9 @@ impl Host {
     ) -> Result<(String, Vec<String>)> {
         let from = from(&it.1);
         let done = self.in_window(who, who.call, it, WindowWant::Run { program }, None).await?;
-        self.read_there(who.thing, &done.read);
-        Ok(ran(&from, done))
+        let read = self.read_there(who.thing, who.proof, ItemId(who.call), &done.read);
+        let (text, pictures) = ran(&from, done);
+        Ok((text + &read, pictures))
     }
 
     /// Reads it, or lets a program work in it. Once: when the call comes again after a break, nobody knows how far it got.

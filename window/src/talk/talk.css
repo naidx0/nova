@@ -83,6 +83,14 @@
 /* What opens is a word of its sentence in the pale blue, with the sign of what it is. No line ends between the two: what stands there is a space that does not break. */
 .answer .md .link-to { color: var(--link); font: inherit; cursor: pointer; }
 .answer .md .link-to.did-line { color: var(--words3); cursor: default; text-decoration: none; }
+/* The number of a source. It has no room in the line, so nothing moves for it: it lies over it behind its statement, and shows while one points at that, while it has the keys, and while the pages are listed. */
+.cites-in { position: relative; }
+.answer .md .link-to.cites { position: absolute; z-index: 1; left: var(--left, 0); top: calc(var(--top, 0px) - 4px); padding-left: 2px; font: 500 10.5px/14px 'Geist'; font-variant-numeric: tabular-nums; color: var(--words3); user-select: none; opacity: 0; pointer-events: none; transition: opacity var(--goes) var(--lands); }
+.answer .md .link-to.cites:is(.shows, :focus-visible), .shows-sources .answer .md .link-to.cites { opacity: 1; pointer-events: auto; }
+.answer .md .link-to.cites::before { content: attr(data-n); }
+.answer .md .link-to.cites:hover { color: var(--words); text-decoration: none; }
+.answer .md .link-to.cites::after { content: ""; position: absolute; inset: -4px -1px -6px; }
+.answer .md .link-to.cites.cites-not { color: var(--words3); cursor: default; }
 .answer .md .link-to.offered { padding: 3px 10px; border-radius: var(--r-pill); background: var(--soft); color: var(--words); }
 .answer .md .link-to.offered:hover { background: var(--soft-on); text-decoration: none; }
 .answer .md .link-to:hover { text-decoration: underline; text-decoration-color: currentColor; }
@@ -537,6 +545,30 @@
 /* Something newer stands there: it rolls up from its lower edge, over the line that it is now. */
 .thinks-row.bye { position: absolute; left: 0; right: 0; transform: translate(var(--was, 0px, 0px)); opacity: 0; pointer-events: none; transition: opacity var(--slides) var(--lands); }
 .thinks-words.bye { opacity: 0; transition: opacity var(--goes) var(--lands); }
+
+/* What was read for an answer that names it: how many pages in its last line, and under that which. */
+.read-pages { display: flex; align-items: center; gap: 6px; height: 22px; border-radius: 4px; font: inherit; color: inherit; }
+.read-pages:is(:hover, [aria-expanded="true"]) { color: var(--words); }
+.read-pages:focus-visible { outline-offset: -1px; }
+.read-signs { display: flex; }
+.read-signs > * + * { margin-left: -4px; }
+.read-sign { flex: none; display: block; width: 14px; height: 14px; border-radius: 4px; }
+.read-signs .read-sign { box-shadow: 0 0 0 1.5px var(--page); background: var(--page); }
+.read-sign > :is(.ico, svg) { display: block; width: 14px; height: 14px; }
+.row-lists .told { opacity: 1; }
+.row-told + .talk-row.row-read { padding-top: 0; }
+.row-read + .talk-row:not(.row-turns) { padding-top: 12px; }
+.read-all { max-height: 360px; margin: 0 -12px; padding: 2px 12px 10px; }
+.act:is(.read-one, .read-no, .read-rest) { display: flex; align-items: center; justify-content: flex-start; gap: 0; width: 100%; min-width: 0; height: 28px; padding: 0; font: var(--work); color: var(--words2); text-align: left; }
+.act.bare:is(.read-one, .read-no, .read-rest):is(:hover, [aria-expanded="true"]) { color: var(--words); background: none; }
+.read-one .read-sign { margin-right: 9px; color: var(--words3); }
+.act.bare > .read-name { flex: 0 1 auto; margin-right: 0; padding-right: 7px; mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent); }
+.read-n { flex: none; align-self: flex-start; padding: 5px 0 0 2px; font: 500 10.5px/14px 'Geist'; font-variant-numeric: tabular-nums; color: var(--words3); }
+.read-site { flex: none; max-width: 38%; padding-left: 10px; color: var(--words3); font: var(--second); }
+.read-against { flex: none; margin-left: auto; padding-left: 12px; color: var(--words3); font: var(--second); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@container pane (max-width: 560px) { .read-day { display: none; } }
+.act.read-rest, .act.read-no, .read-own { color: var(--words3); }
+.read-own { height: 24px; margin: 0; font: var(--work); line-height: 24px; }
 
 .row-made { padding-top: 4px; }
 /* A file belongs to the answer directly above it. Keep one gap between them. */

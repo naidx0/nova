@@ -816,6 +816,12 @@ impl Host {
         {
             it.want = want;
         }
+        // Nobody knows later on whose numbers these are.
+        match &mut it.want {
+            Want::Remember { words, .. } => crate::sources::bare(words),
+            Want::Plan { came: Some(came), .. } => crate::sources::bare(came),
+            _ => {}
+        }
         let (tried, proof, since) = (tried(&it.want), it.proof.clone(), now());
         let speaks = matches!(it.want, Want::TellPerson { .. });
         let (room, alone, reads, started) = self
@@ -930,7 +936,10 @@ impl Host {
             Want::Routine { .. } => self.routine(thing, it.id, it.want).map(only),
             Want::Settings { what, to } => self.settings((thing, &proof, it.id), [what, to]).await.map(only),
             Want::Errand { .. } => self.errand(thing, it.id, it.want).map(only),
-            Want::Find { words } => self.find(thing, words).await.map(only),
+            Want::Find { words } => self.find(thing, words).await.map(only).map(|mut it| {
+                crate::sources::bare(&mut it.0);
+                it
+            }),
             Want::FindTool { words } => self.find_tool(thing, &words).await.map(only),
             Want::UseTool { tool, arguments } => {
                 match self.use_tool(thing, &proof, it.id, &tool, arguments.into()).await {
@@ -1435,8 +1444,8 @@ impl Host {
                         look.await?
                     };
                     let words = data(&format!("page {}", title(&other)), &seen.text);
-                    self.read_there(thing, &seen.read);
-                    Ok(self.passes.guided(proof, words, GUIDE))
+                    let words = self.passes.guided(proof, words, GUIDE);
+                    Ok(words + &self.read_there(thing, proof, ItemId(id), &seen.read))
                 }
                 Kind::Terminal { .. } => {
                     let words = self.read_terminal(other.id);
@@ -1465,8 +1474,8 @@ impl Host {
                         }
                     };
                     let talk = talk(&other, items, last, news);
-                    self.write(Keep::Soon, |w| crate::sources::carried(w, other.id, thing, &talk))?;
-                    Ok(talk)
+                    Ok(self
+                        .write(Keep::Soon, |w| Ok(crate::sources::carried(w, other.id, thing, &talk)?.into_owned()))?)
                 }
             },
             Is::Made(it, me, learned, text) => {
@@ -1489,7 +1498,9 @@ impl Host {
                     }
                     Made::Shown { title, .. } => match text {
                         Some(text) => {
-                            self.write(Keep::Soon, |w| crate::sources::carried(w, it.thing, thing, &text))?;
+                            let text = self.write(Keep::Soon, |w| {
+                                Ok(crate::sources::carried(w, it.thing, thing, &text)?.into_owned())
+                            })?;
                             data(&plain(title), &text)
                         }
                         None => return refuse(NoCode::Missing, "Its session is gone."),
@@ -1519,7 +1530,10 @@ impl Host {
                     },
                 )
             }
-            Is::File(me, folders) => self.text_of((proof, now), (me, folders), what, from).await,
+            Is::File(me, folders) => match self.sources(thing)?.filter(|_| what.trim() == "sources") {
+                Some(all) => Ok(all),
+                None => self.text_of((proof, now), (me, folders), what, from).await,
+            },
         }
     }
 
@@ -1592,8 +1606,9 @@ impl Host {
             return refuse(NoCode::Failed, "Nova was started again meanwhile. Read the page to see how far this got.");
         }
         let done = self.on_page(thing, proof, (id, id), &page, PageWant::Run { program, folder }).await?;
-        self.read_there(thing, &done.read);
-        Ok(ran(&format!("page {}", title(&page)), done))
+        let read = self.read_there(thing, proof, ItemId(id), &done.read);
+        let (text, pictures) = ran(&format!("page {}", title(&page)), done);
+        Ok((text + &read, pictures))
     }
 
     /// The steps of an agent on the drawing that it names, or on the one of its session.
@@ -3022,8 +3037,7 @@ impl Host {
                             w.keep::<Option<nova_model::RunId>>(GAVE, id.0, None)?;
                         }
                         let from = upon.unwrap_or(thing);
-                        crate::sources::carried(w, from, thing, &answer)?;
-                        Some(Held::Came(answer))
+                        Some(Held::Came(crate::sources::carried(w, from, thing, &answer)?.into_owned()))
                     }
                     Some(wait) if late || !wait.held => {
                         w.put_wait(&Wait { held: false, ..wait })?;
@@ -3600,6 +3614,12 @@ fn by_address(w: &Write, thing: ThingId, what: &str) -> Result<Option<Want>> {
         Some(page) => Want::Read { what: short(page.id.0), from: None },
         None => Want::Open { what: what.into(), side: None, read: true, asked: false, wake: false },
     }))
+}
+
+/// The name of a page until it says its own: its address, without what can be a key.
+fn called_by(address: &str) -> String {
+    let shown = nova_model::sources::shown(address);
+    shown.split_once("://").map_or("", |it| it.1).trim_end_matches('/').to_owned()
 }
 
 /// What a program of an agent did and said, as it gets to hear it.
@@ -4686,9 +4706,9 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
             hops = hops.max(w.chain(upon)?.hops + 1);
         }
         answers.extend(answer);
-        let text = wait.answer.as_deref().unwrap_or_default();
-        crate::sources::carried(w, wait.upon.unwrap_or(thing), thing, text)?;
-        texts.extend(wait.answer);
+        let text = wait.answer.unwrap_or_default();
+        let text = crate::sources::carried(w, wait.upon.unwrap_or(thing), thing, &text)?.into_owned();
+        texts.extend(Some(text).filter(|it| !it.is_empty()));
         w.keep::<Option<nova_model::RunId>>(GAVE, wait.id.0, None)?;
         w.end_wait(wait.id)?;
     }
@@ -5839,7 +5859,7 @@ fn place(me: &Me, what: &str) -> Result<(Kind, String)> {
     if let Some(at) = low.find("://") {
         let rest = what[at + 3..].trim_end_matches('/');
         return match &low[..at] {
-            "http" | "https" if !rest.is_empty() => page(what.into(), rest),
+            "http" | "https" if !rest.is_empty() => page(what.into(), &called_by(what)),
             _ => refuse(NoCode::Forbidden, "Only web addresses with http or https can be opened."),
         };
     }
@@ -5853,8 +5873,8 @@ fn place(me: &Me, what: &str) -> Result<(Kind, String)> {
     let dotted = !host.starts_with('.') && nova_model::is_top(end) && !(file && host == low);
     let is_host = host.chars().all(|c| c.is_alphanumeric() || ".-:".contains(c));
     match (local, dotted && is_host && !what.contains(' ')) {
-        (true, _) => page(format!("http://{what}"), what),
-        (_, true) => page(format!("https://{what}"), what),
+        (true, _) => page(format!("http://{what}"), &called_by(&format!("http://{what}"))),
+        (_, true) => page(format!("https://{what}"), &called_by(&format!("https://{what}"))),
         _ => {
             let mut near = if me.room || me.nova { vec![] } else { files(&me.folder, &[low]) };
             near.truncate(3);
