@@ -221,11 +221,8 @@ fn out_of_an_answer_escape_goes_back_one_step_at_a_time() {
 /// The words of an answer that one began, with the caret in them.
 fn writes_an_answer(s: &mut Screen, side: bool, words: &str) -> DecisionId {
     let id = asks_for_an_answer(s);
+    stands(s, side);
     asks(s);
-    if side {
-        s.press("#inbox-place");
-        s.run(500.0);
-    }
     s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
     plain(s, Key::Char('a'));
     s.until("a field", |s| has_keys(s, "#centre-words"));
@@ -290,7 +287,7 @@ fn words_to_a_letter_that_is_answered_elsewhere_stay_where_they_are() {
         s.key(Key::Enter, Modifiers { primary: true, ..Modifiers::default() });
         s.run(300.0);
         assert_eq!((&*s.typed(".small #centre-words"), &*s.typed(&talk)), ("Tuesday is good", ""));
-        s.press("#inbox-place");
+        stands(&mut s, !side);
         s.run(600.0);
         let there = (places(&s).0 == 1, s.typed(".small #centre-words"), s.says(".small .need-over"));
         assert_eq!(there, (side, "Tuesday is good".into(), ELSEWHERE.into()), "they go along to the other place");

@@ -938,7 +938,7 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
     b.run(1_000.0);
     looks(&mut b, "works");
     b.window.nova.act(|d| d.stop(first));
-    b.until("it is stopped", |s| s.text().contains("You stopped it."));
+    b.until("it is stopped", |s| s.text().contains("Stopped after"));
     b.run(1_000.0);
     looks(&mut b, "stopped");
     off.send(()).unwrap();

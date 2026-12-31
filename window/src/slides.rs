@@ -524,8 +524,8 @@ const SLIDES: [(&str, usize, &str); 22] = [
     ("talk/crew.rs", 1, "a line of a block of helpers comes in the place of another one: goes, closes"),
     (
         "talk/mod.rs",
-        6,
-        "what stands under something that opens, over the first steps as they get a head, and under a step that goes into the row above it: along, goes, rises",
+        7,
+        "what stands under something that opens, a row that is higher than one guessed, over the first steps as they get a head, and under a step that goes into the row above it: along, opens, goes, rises",
     ),
     ("talk/opened.rs", 1, "the open place of a step that goes into the row above it: goes"),
     ("talk/waits.rs", 1, "a waiting bubble slides to its place in the conversation: goes"),
