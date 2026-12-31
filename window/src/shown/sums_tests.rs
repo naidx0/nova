@@ -13,7 +13,7 @@ const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: fals
 
 pub const PARTY: &str = "Twenty-four come to €2,082, and the food is half of it.\n\n```numbers\ntitle Your summer party\nGuests | 10 to 60 by 2, *24\nFood, a head | €25 to €70 by 5, *45\n*Together | Guests * Food, a head + Guests * 18 + 570\n```\n\n```chart\ntitle Where the money goes\nFood | Guests * Food, a head\nDrinks | Guests * €18\nRoom | €320\nMusic | €250\n```\n\n```numbers\nWith {Guests} guests it is {Together}, so {round(Together / Guests)} a head.\n```\n";
 /// How many agents at once, what they need of the memory, and when they are done.
-const AGENTS: &str = "Six at once is a good number. They need 3.6 GB of your 24, and all 48 are done in under three hours.\n\n```numbers\ntitle Tonight\nAgents at once | 1 to 16, *6\nMemory of each | 0.4 GB to 1.2 GB by 0.1, *0.6 GB\n*Done in | 48 * 20 / Agents at once | min\n```\n\n```chart\ntitle Where your 24 GB go\nAgents | Agents at once * Memory of each\nAll else | 9\n*Free | max(0, 24 - 9 - Agents at once * Memory of each)\n```\n\n```numbers\nWith {Agents at once} at once it takes {Done in}, and {Free} GB stay free.\n```\n";
+const AGENTS: &str = "Six at once is a good number. They need 3.6 GB of your 24, and all 48 are done in under three hours.\n\n```numbers\ntitle Tonight\nAgents at once | 1 to 16, *6\nMemory of each | 0.4 GB to 1.2 GB by 0.1, *0.6 GB\n*Done in | 48 * 20 / Agents at once | min\n```\n\n```chart\ntitle Where your 24 GB go\nAgents | Agents at once * Memory of each\nAll else | 9\nFree | max(0, 24 - 9 - Agents at once * Memory of each)\n```\n\n```numbers\nWith {Agents at once} at once it takes {Done in}, and {Free | GB} stay free.\n```\n";
 /// What goes to its agent with 30 guests.
 const THIRTY: &str =
     "Your summer party\nGuests | 30 | changed\nFood, a head | €45 | as you guessed\nTogether | €2,460 | follows";
@@ -559,13 +559,13 @@ fn a_press_that_changes_the_number_shows_it_first() {
 #[test]
 fn an_evening_with_many_agents_is_reckoned_too() {
     let mut s = asked(AGENTS);
-    assert_eq!(stands(&s), "6 0.6 / 160 min / 3.6 9 11.4 / 6 / 160 min 11.4");
+    assert_eq!(stands(&s), "6 0.6 / 160 min / 3.6 9 11.4 / 6 / 160 min 11.4 GB");
     field(&mut s, 0);
     s.instead("16");
     field(&mut s, 1);
     s.instead("1.2");
     s.frame();
-    assert_eq!(stands(&s), "16 1.2 / 60 min / 19.2 9 0 / 16 / 60 min 0");
+    assert_eq!(stands(&s), "16 1.2 / 60 min / 19.2 9 0 / 16 / 60 min 0 GB");
 }
 
 /// What is typed has no more digits than what is shown, so each sum is one that a person can add up.
@@ -1067,7 +1067,7 @@ fn film_of_the_evening() {
     it.runs(20);
     it.keys(Key::Escape, "Esc", 30);
     pulled(&mut it, ".sum-chip", &[-96.0]);
-    assert_eq!(stands(&it.s), "10 0.6 / 96 min / 6 9 9 / 10 / 96 min 9");
+    assert_eq!(stands(&it.s), "10 0.6 / 96 min / 6 9 9 / 10 / 96 min 9 GB");
     it.presses(SEND, 0, 170);
     std::fs::write(it.folder.join("hand.tsv"), &it.out).unwrap();
 }
