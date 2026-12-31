@@ -116,6 +116,7 @@ mod tests;
 mod top;
 mod unroll;
 mod usage;
+mod weighs;
 mod windows;
 
 use std::process::ExitCode;
