@@ -63,6 +63,28 @@ async fn an_answer_that_fits_is_counted_for_each_request() {
     }
 }
 
+/// What an agent gives to the tool stands there as what it writes itself, so it counts as that.
+#[tokio::test]
+async fn what_the_tool_shows_counts_like_what_is_written() {
+    let asks: Vec<_> =
+        given().asks.into_iter().filter(|it| ["choice", "form", "numbers", "steps"].contains(&&*it.good[0])).collect();
+    assert_eq!(asks.len(), 10);
+    let shows = |it: &Request| {
+        let rows = match &*it.good[0] {
+            "form" => json!([["When?", "a day", "It decides the rest"], ["Where?"]]),
+            "choice" => json!([["*Rye", "It keeps"], ["Oat"]]),
+            "steps" => json!([["done", "Photos"], ["next", "Prices"]]),
+            _ => json!([["Orders", 14, "+3"], ["Euros", 612]]),
+        };
+        format!("tool show {}\nsay It stands above.", json!({"as": it.good[0], "title": "Party", "rows": rows}))
+    };
+    let all = counted(&asks, shows).await;
+    for (ask, it) in asks.iter().zip(&all) {
+        assert_eq!((&*it.shown, it.in_words, it.asked), (&[&*ask.good[0]][..], 0, 0), "{}: {}", ask.says, it.text);
+        assert!(ask.is_met(it), "{}: {it:?}", ask.says);
+    }
+}
+
 #[tokio::test]
 async fn nothing_but_words_fits_only_where_a_sentence_is_enough() {
     let asks = given().asks;

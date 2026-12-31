@@ -15,8 +15,9 @@ use nova_link::{Local, connect};
 use nova_model::{
     Down, Get, Got, Up, Use, Want,
     servers::{AskServer, DirectTool},
-    tools::PROOF,
+    tools::{PROOF, PartKind},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -262,7 +263,14 @@ fn heard(line: &[u8], direct: &[DirectTool]) -> Heard {
                 Ok(Want::GaveUp) => wrong(id, -32602, "There is no such tool."),
                 Ok(want) => Heard::Call(id.clone(), want),
                 // Told to the model, not to its program: it can do better at once.
-                Err(e) => Heard::Say(came(id, &format!("This call does not fit the tool: {e}."), true)),
+                Err(e) => {
+                    let mut why = e.to_string();
+                    // What `show` draws stands in two lists, and this names only the first.
+                    if why.ends_with("`cards`") {
+                        why += ", `numbers`, `steps`, `choice`, `form`";
+                    }
+                    Heard::Say(came(id, &format!("This call does not fit the tool: {why}."), true))
+                }
             }
         }
         (Some("notifications/cancelled"), _) => Heard::Cancel(params["requestId"].clone()),
@@ -272,7 +280,8 @@ fn heard(line: &[u8], direct: &[DirectTool]) -> Heard {
 }
 
 /// What is needed so seldom that it has no line of its own in the list: the goal, which `/goal` explains, to forget, and
-/// to sort the inbox, which `find` explains. To ask the inbox in SQL is a way to find.
+/// to sort the inbox, which `find` explains. To ask the inbox in SQL is a way to find, and to let the person press something
+/// is a way to show.
 fn seldom(name: &str, mut given: Value) -> (&str, Value) {
     let blank = |it: &Value| it.as_str().unwrap_or_default().trim().is_empty();
     for its in ["goal", "change"] {
@@ -282,6 +291,9 @@ fn seldom(name: &str, mut given: Value) -> (&str, Value) {
     }
     if name == "find" && !blank(&given["sql"]) {
         return ("query", given);
+    }
+    if name == "show" && PartKind::deserialize(&given["as"]).is_ok() {
+        return ("part", given);
     }
     if name == "remember" && blank(&given["words"]) && !blank(&given["instead"]) {
         return ("forget", json!({"what": given["instead"]}));
@@ -474,6 +486,29 @@ mod tests {
         }
         let before = "Read a session (its end first), page, lent window, terminal or file by id, name or path.";
         assert_eq!(lacks(before, BETTER[0].2).as_deref(), Some("web address"), "the words with which it went wrong");
+    }
+
+    /// Whatever the list says that `show` can draw is something that the host knows, also what one presses.
+    #[test]
+    fn each_kind_that_can_be_shown_is_known_to_the_host() {
+        let all = list(&[]);
+        let show = all.iter().find(|it| it["name"] == "show").unwrap();
+        let kinds = show["inputSchema"]["properties"]["as"]["enum"].as_array().unwrap();
+        let names: Vec<_> = kinds.iter().map(|it| it.as_str().unwrap()).collect();
+        assert_eq!(names, ["table", "bar", "line", "pie", "cards", "numbers", "steps", "choice", "form"]);
+        for kind in &names {
+            let given = json!({"as": kind, "title": "Party", "rows": [["When?"]]});
+            let line = json!({"id": 1, "method": "tools/call", "params": {"name": "show", "arguments": given}});
+            let Heard::Call(_, want) = heard(line.to_string().as_bytes()) else { panic!("{kind}: not heard") };
+            let is = serde_json::to_value(want).unwrap();
+            let (_, is) = is.as_object().unwrap().iter().next().unwrap();
+            assert_eq!((&is["as"], &is["rows"]), (&json!(kind), &json!([["When?"]])));
+        }
+        let line = br#"{"id":1,"method":"tools/call","params":{"name":"show","arguments":{"as":"tower"}}}"#;
+        let Heard::Say(said) = heard(line) else { panic!("a tower is nothing that one can show") };
+        assert!(said.to_string().contains("does not fit"), "{said}");
+        // Whoever mistakes the word hears of all that it can be.
+        assert!(names.iter().all(|it| said.to_string().contains(it)), "{said}");
     }
 
     /// Every tool in the list is one that the host knows, with the arguments it knows, and the other way round.

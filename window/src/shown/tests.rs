@@ -743,6 +743,27 @@ fn what_one_chooses_goes_back_as_words_of_the_person_and_stays() {
     assert_eq!(on(&s), ["Garden house"]);
 }
 
+/// The star is the advice of its agent, in words that one can read. All that is said of one stands there, however much it is,
+/// and what goes back is its name alone.
+#[test]
+fn a_choice_says_what_its_agent_would_take() {
+    let mut s = answer(
+        "```choice\ntitle Where?\n*Loft | Price: \u{20ac}320 | Seats: 40 | Light: until six\nBarn | Price: \u{20ac}180 | Seats: 60\nOne more offer first\n```\n",
+    );
+    s.run(300.0);
+    let all = s.each(".part-pick");
+    assert_eq!(all.len(), 3, "{}", s.text());
+    assert!(all[0].contains("Loft") && all[0].contains("My advice") && !all[0].contains('*'), "{all:?}");
+    for word in ["\u{20ac}320", "40", "until six"] {
+        assert!(all[0].contains(word), "{word}: {all:?}");
+    }
+    assert!(!all[1].contains("My advice") && !all[2].contains("My advice"), "{all:?}");
+    s.press_with(s.all(".part-pick")[0], PointerButton::Primary);
+    s.press("[data-does=send-picks]");
+    s.until("it was said", |s| s.all(".row-mine").len() == 1);
+    assert_eq!(s.says(".row-mine .bubble"), "Loft");
+}
+
 #[test]
 fn an_answer_that_asks_twice_is_answered_once_and_an_old_one_shows_what_was_chosen() {
     let mut s = answer(&format!("{ROOM}\nAnd:\n\n{EXTRAS}"));
@@ -1646,4 +1667,16 @@ fn what_show_draws_has_the_measures_of_the_kit_of_pages() {
     assert_eq!(head[1] - one[1], is("part-pad"));
     assert_eq!(s.rect(s.one(".graph-field"))[3], is("field-high"));
     assert!(s.rect(s.all(".graph-bar")[0])[2] <= is("bar-wide"));
+}
+
+/// The tool writes a bar within a name so, and an agent may give a step more than one word beside it.
+#[test]
+fn a_bar_within_a_name_is_a_bar_in_numbers_and_steps_too() {
+    let mut s = answer(
+        "```numbers\nOrders \\| all | 14 | The day before: 11 | 9, 12, 11, 14\n```\n\n```steps\ndone Photos \\| all | 3.1 GB | 212 files\nnext It opens\n```\n",
+    );
+    s.run(200.0);
+    let said = s.window.ui.text_content(s.one(".row-answer"));
+    assert!(said.contains("Orders | all") && said.contains("Photos | all"), "{said}");
+    assert!(said.contains("3.1 GB, 212 files") && !said.contains('\\'), "{said}");
 }
