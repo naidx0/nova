@@ -4,6 +4,7 @@ use crate::{
     git::{Result, no},
     lines::{self, Run},
     out::NOTHING,
+    pairs::{self, Ways},
     repo::Repo,
 };
 use nova_model::{
@@ -198,19 +199,47 @@ impl Patch {
     }
 
     pub fn between(repo: &Repo, old: &str, new: &str) -> Result<Self> {
-        let ask = "diff-tree -r --raw -p -z --full-index --find-renames -l2000 --histogram -U3 --no-color --no-ext-diff \
-                   --no-textconv --submodule=short";
         let names = format!("core.attributesFile={}", repo.own.join(KINDS).display());
-        let ask = ["-c", &names, "-c", SCRIPT].into_iter().chain(ask.split(' ')).chain([old, new]);
-        Self::read(repo.mine.run(&ask.collect::<Vec<_>>(), b"")?)
+        let ask = |find: &str, new: &str| {
+            let ask = "diff-tree -r --raw -p -z --full-index --histogram -U3 --no-color --no-ext-diff --no-textconv \
+                       --submodule=short";
+            let ask = ["-c", &names, "-c", SCRIPT].into_iter().chain(ask.split(' ')).chain(find.split(' '));
+            repo.mine.run(&ask.chain([old, new]).collect::<Vec<_>>(), b"")
+        };
+        // Git gives up at more than so many, and says each of them twice then: here it went, there it came.
+        let text = ask(&format!("--find-renames -l{}", pairs::FEW), new)?;
+        if !pairs::too_many(&raw(&mut &text[..])) {
+            return Self::read(text, None);
+        }
+        let all = repo.mine.run(&["diff-tree", "-r", "--raw", "-z", "--no-renames", old, new], b"")?;
+        // What was paired stands at one path in both trees.
+        let Some((ways, tree)) = pairs::pairs(repo, new, &raw(&mut &all[..]))? else { return Self::read(text, None) };
+        Self::read(ask("--no-renames", &tree)?, Some(&ways))
     }
 
-    fn read(text: Vec<u8>) -> Result<Self> {
+    /// `ways`: those that moved and stand at their old path here.
+    fn read(text: Vec<u8>, ways: Option<&Ways>) -> Result<Self> {
         if u32::try_from(text.len()).is_err() {
             return no(NoCode::Failed, "This change is too large to show.");
         }
         let mut rest = &text[..];
-        let files = raw(&mut rest).into_iter().map(file_of).collect();
+        let mut all = raw(&mut rest);
+        if let Some(ways) = ways {
+            let mut same: HashMap<_, _> = ways.iter().collect();
+            for it in &mut all {
+                if let Some((path, _)) = same.remove(&it.path) {
+                    (it.how, it.path) = ('R', path.clone());
+                }
+            }
+            // With the same bytes at the same path git does not name them. They have no lines, so they may stand behind.
+            all.extend(same.into_iter().map(|(from, (path, sides))| Raw {
+                how: 'R',
+                from: from.clone(),
+                path: path.clone(),
+                sides: sides.clone(),
+            }));
+        }
+        let files = all.into_iter().map(file_of).collect();
         // One more zero parts them from the lines.
         let mut at = (text.len() - rest.len() + 1).min(text.len());
         let mut it = Self { text: vec![], rows: vec![], files, moved: HashMap::new() };
@@ -266,6 +295,9 @@ impl Patch {
             }
         }
         it.text = text;
+        if ways.is_some() {
+            it.files.sort_by(|a, b| a.path.cmp(&b.path));
+        }
         it.name_parts();
         it.count();
         // It may stay for a while, and both grew in steps that double them.

@@ -3,6 +3,7 @@
 use crate::{
     Book, HOLDS, Inner, Job, LOOKS, Step,
     act::Turn,
+    came,
     git::{Result, no},
     lines::{self, Origins},
     out,
@@ -11,7 +12,7 @@ use crate::{
     steps,
 };
 use nova_model::{
-    NoCode, ThingId, Wrote,
+    Ms, NoCode, ThingId, Wrote,
     changes::{Became, Because, By, CanCommit, FileChange, Holds, Is, Kept, Line, Look, Needs, Part, Span},
 };
 use std::{
@@ -39,6 +40,8 @@ pub struct Shown {
     pub before: Moment,
     pub now: Moment,
     kept: BTreeMap<String, Option<Vec<u32>>>,
+    /// Files whose beginning may be of another branch than the one that is here.
+    pub apart: BTreeSet<String>,
 }
 
 /// The names of what became of each file: with the same ones two looks show the same.
@@ -286,13 +289,28 @@ impl Book {
     pub(crate) fn shown(&self, thing: ThingId, span: Span) -> Result<Arc<Shown>> {
         let mut inner = self.inner();
         inner.finish_commit();
-        let (before, now, job, last) = inner.ends_of(thing, span)?;
+        let (mut before, mut now, job, last) = inner.ends_of(thing, span)?;
+        let Inner { repo, own, state, .. } = &mut *inner;
+        let own = if job.is_some() || state.origin.is_some() && span != Span::Branch {
+            came::work(repo, &before, &now, own)?
+        } else {
+            None
+        };
+        let (mut came, mut apart) = (0, BTreeSet::new());
+        if let Some(own) = own {
+            (before, now, came, apart) = (own.before, own.now, own.came, own.apart);
+        }
+        // It ended on another branch, so all of it may be of that one.
+        let ended = job.as_ref().and_then(|it| it.after.as_ref()).filter(|it| it.at == now.at);
+        let gone = ended.is_some_and(|it| inner.repo.here(false).head != it.head && inner.went_on(it));
         let of = named(span, job.as_ref());
         let missed = job.is_none() && span == Span::Last && inner.missed(thing);
         let id = format!(
             "{thing}{of:?}{missed}{last}{}{}{:?}{:?}{:?}{}",
             before.tree, now.tree, before.large, now.large, now.head, inner.state.turn
         );
+        // The same work, and the folder stands elsewhere.
+        let id = format!("{id}{came}{gone}{apart:?}");
         let steps = inner
             .state
             .jobs
@@ -314,7 +332,10 @@ impl Book {
             return Ok(known);
         }
         let mut shown = inner.see(id, span, before, now, job)?;
-        shown.look.last = last;
+        (shown.look.last, shown.look.came, shown.apart) = (last, came, apart);
+        if gone {
+            shown.apart.extend(shown.patch.files.iter().flat_map(|it| [it.path.clone(), it.from().to_owned()]));
+        }
         if missed {
             shown.look.notes.insert(0, MISSED.into());
         }
@@ -446,8 +467,18 @@ impl Inner {
         };
         let last = matches!(span, Span::Since(_)) || self.last(thing, &now).is_some_and(|j| j.run == job.run);
         // What came after it in this folder is another job's.
-        let over = job.after.as_ref().filter(|a| self.state.jobs.iter().any(|j| j.before.at >= a.at));
+        // Or it went to another branch: a turn that is over keeps what it showed.
+        let over = job.after.as_ref().filter(|a| {
+            let later = self.state.jobs.iter().any(|j| j.before.at >= a.at);
+            later || came::went(&self.repo, &job.before, a) || self.went_on(a)
+        });
         Ok((self.state.jobs.before(&job), over.cloned().unwrap_or(now), Some(job), last))
+    }
+
+    /// Whether the folder went to other commits since then than those that were made in it.
+    fn went_on(&mut self, since: &Moment) -> bool {
+        let now = Moment { head: self.repo.here(false).head.clone(), at: Ms::MAX, ..Moment::default() };
+        came::went(&self.repo, since, &now)
     }
 
     pub(crate) fn see(
@@ -471,7 +502,7 @@ impl Inner {
         let steps = self.steps_for(&before, job.as_ref());
         let others = self.others(job.as_ref());
         let ended = job.as_ref().and_then(|j| j.after.as_ref());
-        let after: Option<BTreeMap<String, String>> = match ended.filter(|a| a.tree != now.tree) {
+        let after: Option<BTreeMap<String, String>> = match ended.filter(|a| a.tree != now.tree && a.at != now.at) {
             Some(after) => Some(names(&self.repo, &before.tree, &after.tree)?.into_iter().collect()),
             None => None,
         };
@@ -545,7 +576,8 @@ impl Inner {
             needs: self.needs(),
         };
         look.out = out::goes_out(&mut self.repo, self.gh.is_some(), &self.state.urls);
-        Ok(Shown { look, files, from, patch, before, now, kept: self.state.kept.clone() })
+        let kept = self.state.kept.clone();
+        Ok(Shown { look, files, from, patch, before, now, kept, apart: BTreeSet::new() })
     }
 
     /// Why nothing at all can be committed here.
@@ -606,7 +638,7 @@ impl Inner {
                 let last = self.state.jobs.iter().rfind(|j| j.thing == job.thing).filter(|_| since);
                 let goes = self.going.contains(&last.unwrap_or(job).run);
                 say(if goes { GOES } else { CUT_OFF }.into());
-            } else if job.after.as_ref().is_some_and(|a| a == now) {
+            } else if job.after.as_ref().is_some_and(|a| a.at == now.at) {
                 let later = self.state.jobs.iter().any(|j| j.run != job.run && j.before.at >= now.at);
                 if later {
                     say("This is how it was when the job ended. Others have worked here since.".into());
@@ -768,10 +800,7 @@ impl Inner {
             became,
             holds: Holds::Large,
             size: Some((was.map_or(0, |s| s.0), is.map_or(0, |s| s.0))),
-            note: Some(format!(
-                "Larger than {} MB: Nova keeps no copy, so it cannot be shown, kept or dropped here.",
-                LARGE >> 20
-            )),
+            note: Some(uncopied(was.into_iter().chain(is).map(|s| s.0).max().unwrap_or(0))),
             ..FileChange::default()
         }
     }
@@ -855,4 +884,16 @@ fn who_of(patch: &Patch, rows: Range<usize>, found: &Origins<Who>) -> Vec<Who> {
         *lines.get(row.n as usize - 1)?
     };
     rows.filter_map(who).collect()
+}
+
+/// Why a file is known by its size alone: it is too large itself, or too much else changed in the same moment.
+fn uncopied(size: u64) -> String {
+    let why = if size > LARGE { format!("Larger than {} MB", LARGE >> 20) } else { "Too much changed at once".into() };
+    format!("{why}: Nova keeps no copy, so it cannot be shown, kept or dropped here.")
+}
+
+#[test]
+fn a_small_file_is_not_called_large_when_the_rest_was_too_much() {
+    assert!(uncopied(LARGE + 1).starts_with("Larger than 32 MB: "));
+    assert!(uncopied(LARGE).starts_with("Too much changed at once: "));
 }

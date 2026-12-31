@@ -33,7 +33,7 @@ const NEWER: &str = "There are other commits now than you saw, so nothing was se
 
 type Entries = BTreeMap<String, Side>;
 /// What a path gets in a commit. Nothing: it goes.
-type Edits = BTreeMap<String, Option<Side>>;
+pub type Edits = BTreeMap<String, Option<Side>>;
 
 /// `<mode> [<type>] <id>[ <stage>]\t<path>`, as `ls-tree` and `ls-files -s` say it. Files that are not merged are left out.
 fn entries(out: &[u8]) -> Entries {
@@ -52,7 +52,7 @@ fn entries(out: &[u8]) -> Entries {
 }
 
 /// Lines for `update-index --index-info`.
-fn info(changes: &Edits) -> Vec<u8> {
+pub fn info(changes: &Edits) -> Vec<u8> {
     let mut out = vec![];
     // What goes comes first: a file may take the name of a folder.
     for gone in [true, false] {

@@ -64,6 +64,7 @@ fn message_id(thing: ThingId) -> String {
 #[derive(Default)]
 struct Places {
     top: NodeId,
+    came: NodeId,
     scroll: NodeId,
     list: NodeId,
     undo: NodeId,
@@ -106,6 +107,7 @@ impl Page {
         let at = ui!(retain doc, host =>
             <div class="changes">
                 <div ref={&mut to.top} class="ch-top-place"></div>
+                <div ref={&mut to.came} class="ch-top-place"></div>
                 <div class="ch-read">
                     <div ref={&mut to.scroll} id={page_id(thing)} class="ch-page scrolls" role="document" aria-label="What changed" tabindex="0"
                         on:focus={|doc: &mut Document, ev: &mut Event| {
@@ -220,6 +222,10 @@ impl Area for Page {
         }
         let fresh = Pane::default();
         let pane = nova.see::<Changes>().panes.get(&thing).unwrap_or(&fresh);
+        let came = pane.look.as_ref().map_or(0, |it| it.came as usize);
+        ui!(retain doc, self.to.came =>
+            <div>if came > 0 { <p class="ch-came">{format!("{} came with another branch", words::many(came, "file", "files"))}</p> }</div>
+        );
         says(doc, self.to.says, nova, self.thing, pane);
         foot(doc, self.to.foot, pane, thing, may(nova, thing));
         if self.turn != Some(pane.turn) {
