@@ -217,6 +217,65 @@ fn another_window_shows_what_was_taken_with_the_numbers() {
     assert!(s.all(".pick-card.on, .picks-rest").is_empty());
 }
 
+/// While the message waits for its agent it is taken, and once it is taken back one can take again.
+#[test]
+fn a_card_that_is_taken_back_can_be_taken_again() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    s.say(&format!("say {}\nhold", MONEY.replace('\n', "\\n")));
+    s.until("it answers and works", |s| s.all(TAKE).len() == 2 && !s.all("[role=slider]").is_empty());
+    s.run(300.0);
+    let seen = |s: &mut Screen, what: &str| {
+        let all = s.all(what);
+        all.into_iter().filter(|it| s.rect(*it)[3] > 0.0).count()
+    };
+    for (press, is) in [(".waits-away", "500"), (".waits-says", "500"), (".waits-away", "")] {
+        if !is.is_empty() {
+            pulls_down_to(&mut s, is);
+        }
+        s.press_with(s.all(TAKE)[1], PointerButton::Primary);
+        s.until("it waits over the box", |s| s.all(".waits-line").len() == 1);
+        s.run(400.0);
+        assert_eq!((seen(&mut s, ".pick-taken"), seen(&mut s, ".pick-take")), (1, 1), "{press} {is}: it is taken");
+        s.press_with(s.all(TAKE)[1], PointerButton::Primary);
+        s.run(400.0);
+        assert_eq!(s.all(".waits-line").len(), 1, "{press} {is}: once");
+        s.over(s.one(".waits-line"));
+        s.run(200.0);
+        s.press(press);
+        s.until("it waits no more", |s| s.all(".waits-line").is_empty());
+        s.run(400.0);
+        assert_eq!((seen(&mut s, ".pick-taken"), seen(&mut s, ".pick-take")), (0, 2), "{press} {is}: it is open");
+        if !is.is_empty() {
+            s.press("[data-does=as-it-was]");
+            s.run(100.0);
+        }
+    }
+}
+
+/// The same for a list, which has its own button: taken back it is open again, with what was chosen.
+#[test]
+fn a_choice_that_is_taken_back_can_be_sent_again() {
+    let send = "[data-does=send-picks]";
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    s.say("say ```choice\\ntitle When?\\nThis week\\nNext week\\n```\\n\nhold");
+    s.until("it answers and works", |s| s.all(".part-pick").len() == 2);
+    s.run(300.0);
+    for _ in 0..2 {
+        s.press_with(s.all(".part-pick")[1], PointerButton::Primary);
+        s.press(send);
+        s.until("it waits over the box", |s| s.all(".waits-line").len() == 1);
+        s.run(400.0);
+        assert!(!s.all(".picks-rest").is_empty() && s.all(".picks-open").is_empty());
+        s.over(s.one(".waits-line"));
+        s.run(200.0);
+        s.press(".waits-away");
+        s.until("it waits no more", |s| s.all(".waits-line").is_empty());
+        s.run(400.0);
+        assert!(s.all(".picks-rest").is_empty() && !s.all(".picks-open").is_empty(), "it is open again");
+        assert_eq!(s.each(".part-pick.on b"), ["Next week"]);
+    }
+}
+
 /// Where the same answer asks something else, a card waits for that, and one button sends both.
 #[test]
 fn a_card_waits_for_what_else_is_asked() {
