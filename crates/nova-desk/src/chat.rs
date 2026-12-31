@@ -2384,6 +2384,7 @@ impl Chat {
             if let Body::Ended(ended) = &item.body {
                 let files = self.files(item);
                 let proof = self.proof(item, &files).map(Box::new);
+                let is_work = proof.is_some();
                 if !ended.made.is_empty() {
                     new.push(slot(n, END, item.id, Part::Made, same(n)));
                 }
@@ -2414,7 +2415,7 @@ impl Chat {
                     new.push(slot(n, END + 3, item.id, Part::Files, made.get(&id) == Some(&files)));
                     now_made.push((id, files));
                 }
-                if read_for(ended).is_some() {
+                if read_for(ended).is_some() && !is_work {
                     new.push(slot(n, END + 4, item.id, Part::Read, same(n)));
                 }
             } else if starts(item)

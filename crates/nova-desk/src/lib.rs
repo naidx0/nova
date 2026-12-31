@@ -3703,9 +3703,12 @@ impl Desk {
     }
 
     /// The pages behind the answer that ends with this row, the row that `unfold` opens and shuts under it, and whether that is
-    /// open. Nothing: this answer does not say where it comes from.
+    /// open. Nothing: this answer does not say where it comes from, or it ends work on code, and what proves that stands there.
     pub fn looked_up(&self, thing: ThingId, row: usize) -> Option<(&nova_model::sources::Read, RowId, bool)> {
         let chat = self.chat(thing)?;
+        if self.proof(thing, row).is_some() {
+            return None;
+        }
         let (end, it) = chat.ended_with(row)?;
         let id = RowId { item: end.id, part: Part::Read };
         Some((chat::read_for(it)?, id, chat.is_open(id)))
