@@ -206,6 +206,13 @@ pub fn opens_first(nova: &Nova, q: &Question) -> Option<&'static str> {
     (seen(nova).fits.get(&q.id)?.is_none() && opening::fits(nova, q.id).is_some()).then_some(OPENS)
 }
 
+/// What it asks for where a yes opens the program: no window is there to use yet.
+pub fn asks_to_open(nova: &Nova, q: &Question) -> Option<String> {
+    let it =
+        opening::opens(nova, q.id).or_else(|| opening::fits(nova, q.id).filter(|_| opens_first(nova, q).is_some()))?;
+    Some(format!("May I open {}?", short(&it.name)))
+}
+
 /// What lends every window of its program. Nothing where only single windows are lent.
 pub fn whole(nova: &Nova, q: &Question) -> Option<(String, Answer)> {
     let open = seen(nova).fits.get(&q.id).filter(|_| q.window.is_some())?;

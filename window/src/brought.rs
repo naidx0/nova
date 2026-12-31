@@ -216,6 +216,15 @@ mod tests {
         );
     }
 
+    /// The kit draws with one sample for a dot and with several, and each needs a program of its own. One that is not here takes
+    /// the compiler of Windows more than ten seconds.
+    #[test]
+    fn the_ribbon_was_brought_for_one_sample_and_for_several() {
+        let its: Vec<_> = all().into_iter().filter(|it| it.source.contains("rb_sheet")).collect();
+        let several = its.iter().filter(|it| it.source.contains("sample float2 p")).count();
+        assert_eq!((its.len() - several, several), (1, 1), "with one sample, and with several");
+    }
+
     #[test]
     fn everything_that_colours_can_be_drawn_with() {
         let all = all();
