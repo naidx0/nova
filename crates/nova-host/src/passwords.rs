@@ -93,7 +93,7 @@ impl Drop for Ends<'_> {
 }
 
 fn asks(window: &Window) -> bool {
-    window.is_here() && !window.small
+    window.is_here() && !window.small && !window.command
 }
 
 fn failed(words: impl Into<String>) -> No {
