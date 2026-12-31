@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use nova_model::files;
 use serde_json::{Value, json};
 
-use crate::line::{Job, Line, No, Session, Step, asks};
+use crate::line::{Extensions, Job, Line, No, Session, Step, asks};
 use crate::log::Log;
 use crate::look::{
-    Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short, shown_by_extensions,
+    Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short, shown_by_extensions, thing,
 };
 use crate::reads::{did_not_come, reads};
 use crate::signs::is_door;
@@ -554,6 +554,10 @@ impl Hand {
         let (role, name) = split_role(words);
         let plain = |s: &str| one_line(s).to_lowercase();
         let wanted = plain(name);
+        if let Some(thing) = self.only(role, name)? {
+            let n = self.line.owned()?.numbers.give(thing.clone());
+            return Ok((name, vec![(n, thing)]));
+        }
         let things = look(&self.line, true)?.things;
         let of_role = |t: &Thing| role.is_none_or(|r| t.role == r);
         let mut found: Vec<_> = things.iter().filter(|(_, t, _)| of_role(t) && plain(&t.name) == wanted).collect();
@@ -561,6 +565,53 @@ impl Hand {
             found = things.iter().filter(|(_, t, _)| of_role(t) && plain(&t.name).contains(&wanted)).collect();
         }
         Ok((name, found.into_iter().map(|(n, thing, _)| (*n, thing.clone())).collect()))
+    }
+
+    /// The one thing of that name, where the engine finds it by itself: a look reads all of a page for it, and a large one takes
+    /// long. `None` where there may be another, or none, or a field, which can hold a secret: then that look says it.
+    fn only(&self, role: Option<&str>, name: &str) -> Step<Option<Thing>> {
+        // A Mac has no such question, and what Nova's extension in the person's own Chrome lets through has none either.
+        let has = cfg!(windows) && self.line.shared.jobs().extensions() != Extensions::Unknown;
+        if !has || role.is_some_and(|it| !PRESSED.contains(&it)) || one_line(name).is_empty() {
+            return Ok(None);
+        }
+        or(self.finds(role, name), |_| Ok(None))
+    }
+
+    fn finds(&self, role: Option<&str>, name: &str) -> Step<Option<Thing>> {
+        let (frames, all) = all_frames(&self.line)?;
+        let mut found = Vec::new();
+        for (at, frame) in frames.iter().enumerate() {
+            let document = json!({ "expression": "document", "contextId": frame.context, "objectGroup": "nova" });
+            let document = self.line.call(&frame.session, "Runtime.evaluate", document)?;
+            let ask = json!({ "objectId": document["result"]["objectId"], "accessibleName": name });
+            let answer = self.line.call(&frame.session, "Accessibility.queryAXTree", ask)?;
+            for node in answer["nodes"].as_array().into_iter().flatten().filter(|it| it["ignored"] != true) {
+                let Some(kind) = thing(node["role"]["value"].as_str().unwrap_or_default()) else { continue };
+                if role.is_none_or(|it| it == kind) {
+                    found.push((at, kind, node["backendDOMNodeId"].as_i64().unwrap_or_default()));
+                }
+            }
+        }
+        let [(at, kind, node)] = found[..] else { return Ok(None) };
+        let clean = one_line(&self.line.shared.board().clean(name));
+        if !all || clean != name || !PRESSED.contains(&kind) {
+            return Ok(None);
+        }
+        for (n, frame) in frames.iter().enumerate() {
+            let words = json!(name);
+            let alone = if n == at {
+                let one = self.line.call(&frame.session, "DOM.resolveNode", resolve_params(node, frame.context))?;
+                let one = one["object"]["objectId"].as_str().ok_or(IS_GONE)?;
+                self.on(&frame.session, one, "function(words) { return nova.alone(this, words) }", json!([words]))?
+            } else {
+                evaluate(&self.line, &frame.session, frame.context, &format!("nova.alone(null, {words})"))?
+            };
+            if alone != true {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Thing { loader: frames[at].loader.clone(), node, role: kind.into(), name: clean }))
     }
 
     /// Words that stand on the page, whether they can be pressed or not.
@@ -1431,6 +1482,8 @@ const GONE: &str = "is gone. Look again.";
 const ELSEWHERE: &str = "The page changed before the press on";
 const UNFELT: &str = "did not feel it";
 const FEELS: Duration = Duration::from_millis(400);
+/// What can be pressed and has no words that somebody typed.
+const PRESSED: [&str; 7] = ["button", "link", "checkbox", "radio", "switch", "tab", "menu item"];
 
 fn elsewhere(held: &Held) -> No {
     No::Why(format!("{ELSEWHERE} {}. Look again.", held.words))
