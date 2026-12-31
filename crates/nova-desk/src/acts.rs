@@ -137,6 +137,7 @@ impl Sending {
                     | Act::Goal { .. }
                     | Act::Nick { .. }
                     | Act::Face { .. }
+                    | Act::Board { .. }
                     | Act::Names { .. }
                     | Act::Renews { .. }
                     | Act::Browses { .. }

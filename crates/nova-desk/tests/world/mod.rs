@@ -122,6 +122,8 @@ pub struct Engine {
     pub full: bool,
     /// Each press for a whole batch, as it came.
     pub batched: Vec<Act>,
+    /// It says no to them.
+    pub no_batch: bool,
     /// What each part answers when it is asked how it stands. One that is not here says nothing at all.
     pub parts: HashMap<health::Part, Result<health::Health, No>>,
 }
@@ -202,6 +204,7 @@ impl Engine {
             given: HashMap::new(),
             full: false,
             batched: vec![],
+            no_batch: false,
             paces: vec![],
             spent: vec![],
             logged: nova_model::health::Logged { read: 100, ..Default::default() },
@@ -968,6 +971,15 @@ impl Engine {
                 });
                 Outcome::Ok
             }
+            Act::Board { .. } if self.old => no(NoCode::Invalid),
+            Act::Board { id, board } => {
+                self.change(id, |t| {
+                    if t.board.is_none_or(|old| old.at <= board.at) {
+                        t.board = Some(board)
+                    }
+                });
+                Outcome::Ok
+            }
             Act::DropLasting(it) => {
                 self.change(ThingId(self.me.id.0), |t| t.lasting.retain(|one| *one != it));
                 Outcome::Ok
@@ -980,12 +992,16 @@ impl Engine {
                 self.with(id, |t| t.kind = Kind::Thread { pick: Some(pick) })
             }
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
+            Act::Batch { .. } if self.no_batch => no(NoCode::Late),
             Act::Batch { batch, ref things, does, at } => {
                 self.batched.push(it.act.clone());
                 let Some(Fact::Batch(mut its)) = row(&self.file, batch.0) else { return no(NoCode::Missing) };
                 let at = Thing::pressed_at(at, now);
                 use nova_model::DoBatch::*;
-                let things = if does == BringBack { std::mem::take(&mut its.away) } else { things.clone() };
+                let things = match does {
+                    BringBack => its.away.extract_if(.., |it| things.is_empty() || things.contains(it)).collect(),
+                    _ => things.clone(),
+                };
                 for id in &things {
                     self.change(*id, |t| match does {
                         Stop => (t.mark, t.line) = (Mark::Seen, nova_model::STOPPED.into()),

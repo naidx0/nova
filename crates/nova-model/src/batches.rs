@@ -1,6 +1,6 @@
 //! The helpers that one session started for one message.
 
-use crate::{BatchId, ItemId, Ms, Rev, ThingId};
+use crate::{BatchId, ItemId, Ms, Rev, ThingId, plans::Plan};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -37,6 +37,11 @@ impl BatchId {
     pub fn of(session: ThingId, what: Uuid) -> Self {
         Self(Uuid::new_v5(&session.0, what.as_bytes()))
     }
+
+    /// Each time that a plan is started is one.
+    pub fn of_plan(plan: &Plan) -> Self {
+        Self::of(plan.thing, plan.round())
+    }
 }
 
 /// What one press does with a whole batch.
@@ -45,6 +50,6 @@ impl BatchId {
 pub enum DoBatch {
     Stop,
     PutAway,
-    /// Those that were put away with such a press, and not one that was away before.
+    /// Those of `things` that were put away with such a press, and not one that was away before. No `things`: all of them.
     BringBack,
 }

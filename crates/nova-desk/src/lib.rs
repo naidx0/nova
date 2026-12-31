@@ -91,7 +91,7 @@ pub mod words;
 pub use absent::Absent;
 pub use acts::LineNote;
 pub use away::Back;
-pub use batches::Batch;
+pub use batches::{Batch, ByBatch, Next};
 pub use bundles::{Bundle, COLOURS};
 pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};

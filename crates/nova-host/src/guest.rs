@@ -506,7 +506,7 @@ mod tests {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
+            works, branch, copy, goal, lasting, nick, face, board, unnamed, renews, browser, differs, before, only, waiting,
             settled_at, caller, commands, ran, cloud, follows, batch,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
@@ -520,7 +520,7 @@ mod tests {
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
         assert_eq!((cloud, follows), (false, None));
         assert_eq!(on, None, "which computers the owner has is theirs");
-        assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
+        assert_eq!((lasting, nick, face, board, differs, before), (vec![], None, None, None, vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
         assert!(![pinned, waits, allowed, unnamed, renews].contains(&true));

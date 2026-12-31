@@ -4,10 +4,12 @@ use crate::{
     sees::World,
     world::{App, Engine, Rng},
 };
-use nova_desk::{Batch, Desk};
+use nova_desk::{Batch, Desk, Show};
 use nova_model::{
-    Act, AgentInfo, BatchId, Can, DoBatch, ItemId, Kind, Mark, Pick, Row as Fact, STOPPED, StartedBy, Thing, ThingId,
-    Work, times::Stretch,
+    Act, AgentInfo, BatchId, Can, DoBatch, ItemId, Kind, Mark, Pick, Row as Fact, STOPPED, StartedBy, StepId, Thing,
+    ThingId, Work,
+    plans::{self, Plan},
+    times::Stretch,
 };
 use std::time::Instant;
 
@@ -77,6 +79,252 @@ fn a_batch_says_what_started_it_how_its_helpers_stand_and_when_the_last_one_ende
     assert_eq!(w.app.desk.batches(boss)[1].ended, None);
 }
 
+const MINUTE: i64 = 60_000;
+
+/// Nobody knows the message of these. A new batch begins where nobody was started for half an hour, and it has the name of
+/// its first helper. Also when they stand in the one row that their engine has for such ones, and each is pressed by itself.
+#[test]
+fn helpers_of_whom_nobody_knows_the_message_are_told_apart_by_when_they_were_started() {
+    for row in [false, true] {
+        let mut w = World::new(1);
+        let boss = w.thread(0, "Boss");
+        let space = w.all[0].spaces()[0];
+        let host = &mut w.all[0];
+        let batch = row.then(|| BatchId::of(boss, boss.0));
+        for id in batch {
+            let its = nova_model::Batch { id, rev: 0, of: boss, by: None, made: 1, away: vec![] };
+            host.write(vec![Fact::Batch(its)], vec![]);
+        }
+        let mut helper = |name: &str, from, at: i64| {
+            let id = host.thread(space, name);
+            host.change(id, |it| {
+                (it.from, it.batch) = (Some(from), batch.filter(|_| from == boss));
+                ended(it, Mark::Seen, at * MINUTE, (at + 1) * MINUTE);
+            });
+            id
+        };
+        let one = helper("One", boss, 0);
+        let two = helper("Two", boss, 29);
+        let three = helper("Three", boss, 58);
+        let late = helper("Late", boss, 88);
+        // Whoever one of them sent is with it, however late that was.
+        let below = helper("Below", one, 300);
+        w.rest();
+        let all = w.app.desk.batches(boss);
+        let is = |it: &Batch| (it.name.clone(), it.all.clone(), it.id);
+        let first = ("One".to_owned(), vec![one, two, three, below], batch);
+        assert_eq!(all.iter().map(is).collect::<Vec<_>>(), [("Late".to_owned(), vec![late], batch), first]);
+        if row {
+            w.app.desk.put_batch_away(&all[1]);
+            w.rest();
+            w.app.desk.put_batch_away(&all[0]);
+            w.rest();
+            assert!(w.app.desk.batches(boss).iter().all(|it| it.away));
+            w.app.desk.bring_batch_back(&all[1]);
+            w.rest();
+            assert_eq!(w.app.desk.batches(boss).iter().map(|it| it.away).collect::<Vec<_>>(), [true, false]);
+        }
+    }
+}
+
+/// The page from top to bottom: who asks and who failed, the newest one, others at work, then the older ones by their day.
+#[test]
+fn the_page_of_helpers_has_its_batches_in_one_order() {
+    const DAY: i64 = 24 * 60 * MINUTE;
+    let mut w = World::new(1);
+    let boss = w.thread(0, "Boss");
+    let space = w.all[0].spaces()[0];
+    let now = 100 * DAY + 10 * 60 * MINUTE;
+    (w.app.now, w.all[0].now) = (now, now);
+    let host = &mut w.all[0];
+    let mut helper = |batch: BatchId, name: &str, from: i64, mark: Mark, until: Option<i64>| {
+        let id = host.thread(space, name);
+        host.change(id, |it| {
+            (it.from, it.batch, it.mark, it.made) = (Some(boss), Some(batch), mark, from);
+            it.times.last = vec![Stretch { from, until, waits: mark == Mark::Asks }];
+        });
+        id
+    };
+    let names = ["Newest", "Still at it", "This morning", "Yesterday it was", "Last week", "Put away", "Long ago"];
+    let ids = names.map(|name| BatchId::of(boss, uuid::Uuid::new_v5(&boss.0, name.as_bytes())));
+    let [newest, still, morning, yesterday, week, gone, ago] = ids;
+    let over = |at: i64| Some(at + MINUTE);
+    let first = helper(newest, "First", now - 9 * MINUTE, Mark::Seen, over(now - 3 * MINUTE));
+    let last = helper(newest, "Last", now - 8 * MINUTE, Mark::Seen, over(now - 2 * MINUTE));
+    let short = helper(newest, "Asks since now", now - 7 * MINUTE, Mark::Asks, None);
+    let works = helper(still, "Works", now - 60 * MINUTE, WORKS, None);
+    let long = helper(still, "Asks for long", now - 50 * MINUTE, Mark::Asks, None);
+    let failed = helper(morning, "Failed", now - 120 * MINUTE, Mark::Stopped, over(now - 120 * MINUTE));
+    helper(yesterday, "Y", now - DAY, Mark::Seen, over(now - DAY));
+    helper(week, "W", now - 5 * DAY, Mark::Seen, over(now - 5 * DAY));
+    helper(ago, "A", now - 60 * DAY, Mark::Seen, over(now - 60 * DAY));
+    helper(gone, "G", now - MINUTE, Mark::Seen, over(now - MINUTE));
+    for (id, name) in ids.into_iter().zip(names) {
+        let by = Some(StartedBy::Named(name.into()));
+        host.write(vec![Fact::Batch(nova_model::Batch { id, rev: 0, of: boss, by, made: 1, away: vec![] })], vec![]);
+    }
+    w.rest();
+    let its = w.app.desk.batches(boss).into_iter().find(|it| it.id == Some(gone)).unwrap();
+    w.app.desk.put_batch_away(&its);
+    w.rest();
+
+    let page = w.app.desk.helpers_by_batch(boss);
+    assert_eq!(page.needs, [long, short, failed], "who waits longest is first, then who failed");
+    let names = |all: &[Batch]| all.iter().map(|it| it.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&page.front), ["Newest", "Still at it"]);
+    let older: Vec<_> = page.older.iter().map(|(day, all)| (&**day, names(all).join(", "))).collect();
+    let day = page.older[2].0.clone();
+    let is = [
+        ("Today", "This morning"),
+        ("Yesterday", "Yesterday it was"),
+        (&*day, "Last week"),
+        (&*page.older[3].0, "Long ago"),
+    ];
+    assert_eq!(older, is.map(|(day, name)| (day, name.to_owned())));
+    assert!(day.ends_with("day") && page.older[3].0.contains(' '), "{:?}", page.older);
+    assert_eq!(names(&page.away), ["Put away"]);
+    let [new, old] = &page.front[..] else { panic!() };
+    assert_eq!((&new.over[..], &new.works[..]), (&[last, first][..], &[][..]), "the last one done is on top");
+    assert_eq!((&old.works[..], old.count()), (&[works][..], 2));
+    assert_eq!(w.app.desk.needs_since(long), Some(now - 50 * MINUTE));
+
+    // Everybody has a place, and only one.
+    let mut all: Vec<_> = page.front.iter().chain(page.older.iter().flat_map(|it| &it.1)).chain(&page.away).collect();
+    all.dedup_by_key(|it| it.id);
+    assert_eq!(all.iter().map(|it| it.all.len()).sum::<usize>(), 10);
+}
+
+/// A word to one that is done adds only what it works for it, and what it waited for the person is no work.
+#[test]
+fn how_long_one_was_at_work_is_all_its_stretches_together() {
+    let mut w = World::new(1);
+    let id = w.thread(0, "Till");
+    let mut stands = |mark: Mark, at: i64| {
+        w.app.now = at * MINUTE;
+        w.all[0].change(id, |it| {
+            it.mark = mark;
+            it.times.note(&mark, at * MINUTE);
+        });
+        w.rest();
+        w.app.desk.thing(id).unwrap().worked(at * MINUTE)
+    };
+    assert_eq!(stands(Mark::Idle, 10), None, "it never began");
+    assert_eq!(stands(WORKS, 20), Some(0));
+    assert_eq!(stands(Mark::Asks, 25), Some(5 * MINUTE));
+    assert_eq!(stands(WORKS, 40), Some(5 * MINUTE));
+    assert_eq!(stands(Mark::Seen, 47), Some(12 * MINUTE));
+    assert_eq!(stands(WORKS, 400), Some(12 * MINUTE));
+    assert_eq!(stands(Mark::Seen, 401), Some(13 * MINUTE));
+}
+
+/// A plan says who begins when this one is done. One that needs several stands under the one at work that began last, and
+/// one behind somebody who is not at work names that one. Nobody guesses it of a helper outside a plan.
+#[test]
+fn who_begins_next_comes_from_the_plan_and_from_nothing_else() {
+    let mut w = World::new(1);
+    let boss = w.thread(0, "Boss");
+    let space = w.all[0].spaces()[0];
+    let mut plan = Plan::new(boss, 1);
+    let words = ["Build the till", "Print receipts", "Try a whole day", "Tell people", "Not started", "Clean up"];
+    plan.steps = words.iter().map(|it| plans::Step::new(StepId(w.all[0].id()), it)).collect();
+    let ids: Vec<_> = plan.steps.iter().map(|it| it.id).collect();
+    for (at, needs) in [vec![], vec![], vec![0, 1], vec![2], vec![], vec![0]].into_iter().enumerate() {
+        let step = &mut plan.steps[at];
+        step.needs = Some(needs.into_iter().map(|at: usize| ids[at]).collect());
+        (step.by, step.due) = (plans::By::Helper(None), at != 4);
+    }
+    plan.starts = 1;
+    let batch = BatchId::of_plan(&plan);
+    let by = Some(StartedBy::Named("Open on Sundays".into()));
+    let row = nova_model::Batch { id: batch, rev: 0, of: boss, by, made: 1, away: vec![] };
+    w.all[0].write(vec![Fact::Batch(row)], vec![]);
+    let its = [0, 1].map(|at| {
+        let id = w.all[0].thread(space, words[at]);
+        w.all[0]
+            .change(id, |it| (it.from, it.batch, it.mark, it.made) = (Some(boss), Some(batch), WORKS, 10 + at as i64));
+        (plan.steps[at].thing, plan.steps[at].state) = (Some(id), plans::State::Works);
+        id
+    });
+    let alone = w.all[0].thread(space, "Outside the plan");
+    w.all[0].change(alone, |it| (it.from, it.mark, it.made) = (Some(boss), WORKS, 5));
+    w.all[0].write(vec![Fact::Plan(plan.clone())], vec![]);
+    w.rest();
+    let next = |w: &World| {
+        let all = w.app.desk.batches(boss);
+        assert!(all.iter().all(|it| it.id == Some(batch) || it.next.is_empty()));
+        let its = all.into_iter().find(|it| it.id == Some(batch)).unwrap();
+        let count = its.count();
+        (its.next.into_iter().map(|it| (it.name, it.under, it.after)).collect::<Vec<_>>(), count)
+    };
+    let is = |name: &str, under, after: &str| (name.to_owned(), under, after.to_owned());
+    let whole = is("Try a whole day", Some(its[1]), "Print receipts");
+    let clean = is("Clean up", Some(its[0]), "Build the till");
+    let tell = is("Tell people", None, "Try a whole day");
+    assert_eq!(next(&w), (vec![whole, tell.clone(), clean.clone()], 5), "what was not started waits for nobody");
+
+    // The second is done, so the one that needs both stands under the first.
+    w.all[0].change(its[1], |it| it.mark = Mark::Seen);
+    plan.steps[1].state = plans::State::Done;
+    w.all[0].write(vec![Fact::Plan(plan.clone())], vec![]);
+    w.rest();
+    let whole = is("Try a whole day", Some(its[0]), "Build the till");
+    assert_eq!(next(&w).0, [whole, tell.clone(), clean.clone()]);
+    // The first one failed: both wait, and say for whom.
+    w.all[0].change(its[0], |it| it.mark = Mark::Stopped);
+    plan.steps[0].state = plans::State::Stopped("No".into());
+    w.all[0].write(vec![Fact::Plan(plan.clone())], vec![]);
+    w.rest();
+    assert_eq!(
+        next(&w).0,
+        [is("Try a whole day", None, "Build the till"), tell, is("Clean up", None, "Build the till")]
+    );
+    assert_eq!(w.app.desk.helpers_by_batch(boss).front.len(), 2, "it is not over while somebody is still to begin");
+}
+
+/// Chosen on one computer it holds on the other, and an earlier choice that comes later changes nothing.
+#[test]
+fn a_list_or_a_board_is_one_choice_for_all_computers() {
+    for newer in [0, 1] {
+        let mut w = World::new(2);
+        let novas = [0, 1].map(|at| w.all[at].make_nova());
+        (0..2).for_each(|at| w.app.link_anew(&mut w.all, at));
+        w.rest();
+        assert!(!w.app.desk.shows_board(), "a list, as long as nobody chose");
+        w.app.desk.show_as_board(true);
+        assert!(w.app.desk.shows_board(), "at once");
+        w.rest();
+        let kept = |w: &World| novas.map(|id| w.app.desk.thing(id).unwrap().board.map(|it| it.on));
+        assert_eq!(kept(&w), [Some(true); 2]);
+
+        let at = w.app.desk.thing(novas[0]).unwrap().board.unwrap().at;
+        w.app.cut(&mut w.all, 1);
+        let board = |on, at| Some(nova_model::Board { on, at });
+        w.all[1 - newer].change(novas[1 - newer], |t| t.board = board(true, at + 1_000));
+        w.all[newer].change(novas[newer], |t| t.board = board(false, at + 2_000));
+        w.rest();
+        assert_eq!((kept(&w), w.app.desk.shows_board()), ([Some(false); 2], false), "newer on {newer}");
+        w.app.desk.show_as_board(true);
+        assert!(w.app.desk.shows_board(), "the last press counts, whatever that clock said");
+    }
+}
+
+/// An engine that is too old for that choice says no to it, and nobody has to read that.
+#[test]
+fn an_older_engine_is_not_told_off_for_the_board() {
+    let mut w = World::new(1);
+    w.all[0].make_nova();
+    w.all[0].old = true;
+    w.app.link_anew(&mut w.all, 0);
+    w.rest();
+    w.app.shows.clear();
+    w.app.desk.show_as_board(true);
+    w.act();
+    assert!(w.app.desk.shows_board());
+    w.rest();
+    assert!(!w.app.desk.shows_board(), "nobody there keeps it");
+    assert!(!w.app.shows.iter().any(|it| matches!(it, Show::Note(_))), "{:?}", w.app.shows);
+}
+
 /// An engine from before batches: they stand together, and nothing is offered for all of them.
 #[test]
 fn helpers_that_name_no_batch_are_one_without_a_name() {
@@ -128,7 +376,8 @@ fn one_press_is_one_act_for_exactly_those_in_sight() {
     w.rest();
     assert_eq!(w.app.desk.batches(boss)[0].stays, 1);
 
-    w.app.desk.stop_batch(batch);
+    let its = w.app.desk.batches(boss).remove(0);
+    w.app.desk.stop_batch(&its);
     assert!(w.app.desk.stopping(works), "it says so at once");
     w.rest();
     let pressed = std::mem::take(&mut w.all[0].batched);
@@ -144,7 +393,8 @@ fn one_press_is_one_act_for_exactly_those_in_sight() {
     w.app.desk.settle(done, true);
     w.rest();
     assert!(!w.app.desk.batches(boss)[0].away);
-    w.app.desk.put_batch_away(batch);
+    let its = w.app.desk.batches(boss).remove(0);
+    w.app.desk.put_batch_away(&its);
     w.rest();
     assert!(w.app.desk.batches(boss)[0].away);
     let pressed = std::mem::take(&mut w.all[0].batched);
@@ -155,10 +405,11 @@ fn one_press_is_one_act_for_exactly_those_in_sight() {
     w.rest();
     assert!(!w.app.desk.batches(boss)[0].away);
     w.all[0].change(ends, |it| it.mark = Mark::Seen);
-    w.app.desk.bring_batch_back(batch);
+    let its = w.app.desk.batches(boss).remove(0);
+    w.app.desk.bring_batch_back(&its);
     w.rest();
     let pressed = std::mem::take(&mut w.all[0].batched);
-    assert_eq!(pressed.iter().map(of).collect::<Vec<_>>(), [act(&[], DoBatch::BringBack)]);
+    assert_eq!(pressed.iter().map(of).collect::<Vec<_>>(), [act(&[works, ends, stays], DoBatch::BringBack)]);
     let settled = |id| w.app.desk.thing(id).unwrap().settled;
     assert_eq!((settled(works), settled(done), w.app.desk.batches(boss)[0].away), (false, true, false));
 }
@@ -208,16 +459,44 @@ fn a_batch_is_put_away_at_once_also_when_its_computer_is_away() {
     w.rest();
     w.away(1);
     let away = |w: &World| w.app.desk.batches(boss)[0].away;
-    w.app.desk.put_batch_away(batch);
+    let its = w.app.desk.batches(boss).remove(0);
+    w.app.desk.put_batch_away(&its);
     w.act();
     assert!(away(&w), "it waits, and is out of sight");
-    w.app.desk.bring_batch_back(batch);
+    let its = w.app.desk.batches(boss).remove(0);
+    w.app.desk.bring_batch_back(&its);
     w.act();
     assert!(!away(&w), "and back before anybody there heard of it");
-    w.app.desk.put_batch_away(batch);
+    let its = w.app.desk.batches(boss).remove(0);
+    w.app.desk.put_batch_away(&its);
     w.rest();
     assert!(away(&w));
     let does = |it: &Act| if let Act::Batch { does, .. } = it { *does } else { panic!("{it:?}") };
     let heard: Vec<_> = w.all[1].batched.iter().map(does).collect();
     assert_eq!(heard, [DoBatch::PutAway, DoBatch::BringBack, DoBatch::PutAway], "in the order of the presses");
+}
+
+/// The page hears that it has to look again: a press takes some away whose own rows stay as they are, and one is stopped
+/// that ended by itself in that moment.
+#[test]
+fn the_page_hears_of_a_press_and_a_stop_that_came_too_late_leaves_nobody_stopping() {
+    let mut w = World::new(1);
+    let boss = w.thread(0, "Boss");
+    let space = w.all[0].spaces()[0];
+    let batch = opens(&mut w.all[0], boss, "Build the page");
+    let one = w.all[0].thread(space, "One");
+    w.all[0].change(one, |it| (it.from, it.batch, it.mark) = (Some(boss), Some(batch), WORKS));
+    w.rest();
+    let its = w.app.desk.batches(boss).remove(0);
+    w.all[0].no_batch = true;
+    w.app.desk.stop_batch(&its);
+    assert!(w.app.desk.stopping(one));
+    w.rest();
+    assert!(!w.app.desk.stopping(one), "it still works, and can be stopped once more");
+    w.all[0].no_batch = false;
+    w.app.shows.clear();
+    let row = nova_model::Batch { id: batch, rev: 0, of: boss, by: None, made: 1, away: vec![one] };
+    w.all[0].write(vec![Fact::Batch(row)], vec![]);
+    w.rest();
+    assert!(w.app.shows.contains(&Show::Thing(boss)), "{:?}", w.app.shows);
 }

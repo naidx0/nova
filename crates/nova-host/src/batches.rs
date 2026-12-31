@@ -136,7 +136,7 @@ fn puts_in(host: &Arc<Host>) -> Result<()> {
 
 /// What a plan goes by here. Each time that it is started is one.
 pub fn of_plan(plan: &Plan) -> (Uuid, String) {
-    (Uuid::new_v5(&plan.id.0, &plan.starts.to_be_bytes()), plan.title.clone())
+    (plan.round(), plan.title.clone())
 }
 
 /// The batch of a step of this plan, whoever does it.

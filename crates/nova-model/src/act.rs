@@ -265,6 +265,11 @@ pub enum Act {
         id: ThingId,
         face: Option<crate::Face>,
     },
+    /// Whether this Nova shows the helpers of each session as a board.
+    Board {
+        id: ThingId,
+        board: crate::Board,
+    },
     /// This session is to be named by its agent once more, whoever named it. When that gives none, after its first words.
     NameAnew {
         id: ThingId,

@@ -369,3 +369,41 @@ async fn only_what_is_new_goes_over_the_line_with_three_and_with_five_hundred_he
     }
     assert!(one_change[2] < one_change[0] + 300, "{one_change:?}");
 }
+
+/// An agent that starts some, waits for them and starts more for the same message has one batch. A message that comes while
+/// that one is still at work begins another, and each counts only its own.
+#[tokio::test]
+async fn several_rounds_for_one_message_are_one_batch_and_a_message_in_between_is_another() {
+    let mut p = Shop::open().await;
+    // What a helper brings back wakes the session, and it starts the next one then.
+    let more = format!("tool say {}", json!({"to": p.boss, "words": start("Three", "wait")}));
+    p.w.say(p.boss, &[start("One", "say 1"), start("Two", &more)].join("\n")).await;
+    let (one, two, three) = (p.rests("One").await, p.rests("Two").await, p.helper("Three").await);
+    let first = p.batch(one).id;
+    assert_eq!([two, three].map(|id| p.batch(id).id), [first; 2]);
+    p.w.until("its turn is over", |w| w.thing(p.boss).line.starts_with("Waits for")).await;
+    p.w.say(p.boss, &start("Four", "say 4")).await;
+    let four = p.rests("Four").await;
+    let second = p.batch(four).id;
+    assert_ne!(second, first);
+    assert!(p.w.thing(three).busy(), "the first one still works");
+    let of = |batch| p.w.things.values().filter(|it| it.batch == Some(batch)).count();
+    assert_eq!((of(first), of(second)), (3, 1));
+}
+
+/// Those of before share a row, and the page shows them in parts. Each part comes back by itself.
+#[tokio::test]
+async fn only_those_of_the_press_come_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_, batch, all) = fill(folder.path(), 3);
+    let _engine = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    w.until("all of them", |w| all.iter().all(|id| w.things.contains_key(id))).await;
+    let act = |things: &[ThingId], does| Act::Batch { batch, things: things.to_vec(), does, at: None };
+    w.ok(act(&all, DoBatch::PutAway)).await;
+    w.ok(act(&all[..1], DoBatch::BringBack)).await;
+    w.until("one is back", |w| !w.thing(all[0]).settled && w.batches[&batch].away.len() == 2).await;
+    assert!(all[1..].iter().all(|id| w.thing(*id).settled));
+    w.ok(act(&[], DoBatch::BringBack)).await;
+    w.until("and the others", |w| all.iter().all(|id| !w.thing(*id).settled)).await;
+}

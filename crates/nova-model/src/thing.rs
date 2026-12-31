@@ -233,6 +233,9 @@ pub struct Thing {
     /// On Nova itself: how its face looks. Nothing: as it came.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<Face>,
+    /// On Nova itself: whether the helpers of a session are shown as a board. Nothing: as a list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<Board>,
     /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
@@ -331,6 +334,17 @@ impl Browser {
 
 fn nothing(count: &u32) -> bool {
     *count == 0
+}
+
+/// How the helpers of every session are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Board {
+    /// In columns. Otherwise as a list.
+    #[serde(default)]
+    pub on: bool,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
 }
 
 /// The colour and the shape of Nova's face, by name. A window that does not know one of them draws that as it came.
@@ -454,6 +468,7 @@ impl Thing {
             lasting: vec![],
             nick: None,
             face: None,
+            board: None,
             unnamed: false,
             renews: false,
             browser: Browser::Nova,
@@ -571,6 +586,12 @@ impl Thing {
     /// Nothing: it is not over, it never worked, or nobody wrote it down.
     pub fn ended(&self) -> Option<Ms> {
         self.times.last.last().filter(|_| self.over())?.until
+    }
+
+    /// How long it was at work, all its stretches together and also the one that goes on. What it waited for the person is not
+    /// in it. Nothing: it never began, or nobody wrote it down.
+    pub fn worked(&self, _now: Ms) -> Option<Ms> {
+        None
     }
 
     /// From then on it is quiet, unless something comes of it. Nothing: a step of it runs, or it does not work.

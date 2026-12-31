@@ -754,6 +754,13 @@ async fn the_main_agent_is_always_there_and_stays() {
     assert_eq!(w.thing(nova).face, Some(face));
     w.ok(Act::Face { id, face: None }).await;
     assert_eq!(w.thing(nova).face, None);
+    // The same for how helpers are shown: a list or a board.
+    let board = |on, at| nova_model::Board { on, at };
+    assert_eq!(w.no(Act::Board { id: other, board: board(true, 5) }).await, NoCode::Invalid);
+    for (on, at) in [(true, 5), (false, 4)] {
+        w.ok(Act::Board { id, board: board(on, at) }).await;
+        assert_eq!(w.thing(nova).board, Some(board(true, 5)), "the later choice counts");
+    }
     // It talks like any other, once someone is chosen.
     w.look_at(nova).await;
     let (item, text, how) = (ItemId::new(), "say I am here".into(), How::Next);
