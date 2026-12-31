@@ -601,7 +601,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/key" => page("<button onclick=\"navigator.credentials.get({publicKey:{challenge:new Uint8Array(32),timeout:60000}}).catch(e=>out.textContent=e.name)\">Use a key</button><p id=out></p>"),
         "/keeps" => page("<div style='height:3000px'>Top</div><p id=out></p><script>sessionStorage.who??='first '+Math.random();out.textContent=sessionStorage.who</script>"),
         // Its words stand in a column of their own, and come a while after the page, as in many a program of the web.
-        "/column" => page("<style>html,body{height:100%;margin:0}</style><main></main><script>setTimeout(()=>{const it=document.querySelector('main');it.style.cssText='height:100%;overflow:auto';it.innerHTML='<div style=height:3000px>Top</div><p>The end of it</p>';setInterval(()=>document.title='at '+Math.round(it.scrollTop),50)},700)</script>"),
+        "/late-column" => page("<style>html,body{height:100%;margin:0}</style><main></main><script>setTimeout(()=>{const it=document.querySelector('main');it.style.cssText='height:100%;overflow:auto';it.innerHTML='<div style=height:3000px>Top</div><p>The end of it</p>';setInterval(()=>document.title='at '+Math.round(it.scrollTop),50)},700)</script>"),
         // One that asks before it lets somebody go, once a thing was drawn there. And one that writes each letter itself.
         "/draws" => page("<h1 id=n>0</h1><button onclick='n.textContent=1;onbeforeunload=e=>e.preventDefault()'>Draw</button>"),
         // Its answer takes three seconds, and then it lets one go.

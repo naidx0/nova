@@ -65,7 +65,7 @@ fn a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back(
 fn a_column_of_a_page_is_where_it_was_too() {
     let (_data, w) = crate::world();
     begins(&w);
-    let page = w.open_as(Profile::Mine, "/column");
+    let page = w.open_as(Profile::Mine, "/late-column");
     let title = || {
         let news = w.news.borrow();
         news.iter().rev().find_map(|(id, n)| match n {
