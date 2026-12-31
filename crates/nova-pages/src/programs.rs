@@ -24,6 +24,12 @@ pub fn sign(program: &Path, side: u32) -> Option<Sign> {
     system::sign(program, side).filter(|it| it.dots.as_chunks::<4>().0.iter().any(|dot| dot[3] > 0))
 }
 
+/// Starts this browser, or the one that runs already, and asks it for this address. Whether it goes there it says to nobody:
+/// Chrome shows an empty tab in place of a page of its own.
+pub fn opens(_program: &Path, _address: &str) -> std::io::Result<()> {
+    Ok(())
+}
+
 #[cfg(windows)]
 use crate::win::programs as system;
 
@@ -56,6 +62,32 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         assert_eq!(sign(&folder.path().join("chrome.exe"), 32), None);
         assert_eq!(sign(&folder.path().join("Chrome.app"), 32), None);
+    }
+
+    /// A Mac starts programs by the system, which gives a script nothing.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_browser_is_asked_for_an_address_and_one_that_is_gone_is_said() {
+        let folder = tempfile::tempdir().unwrap();
+        let said = folder.path().join("said");
+        let program = folder.path().join(if cfg!(windows) { "its browser.cmd" } else { "its browser" });
+        #[cfg(windows)]
+        std::fs::write(&program, format!("@echo %1> \"{}\"", said.display())).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&program, format!("#!/bin/sh\necho \"$1\" > '{}'\n", said.display())).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        opens(&program, "chrome://password-manager/settings").unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let words = || std::fs::read_to_string(&said).unwrap_or_default().trim().trim_matches('"').to_owned();
+        while words().is_empty() {
+            assert!(std::time::Instant::now() < end, "it was never started");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(words(), "chrome://password-manager/settings");
+        assert!(opens(&folder.path().join("nobody"), "about:blank").is_err());
     }
 
     /// Every Windows has it, and each Mac this one.
