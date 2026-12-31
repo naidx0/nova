@@ -58,8 +58,8 @@ mod grip;
 #[cfg(all(test, target_os = "macos"))]
 mod heap;
 mod helpers;
-#[cfg(test)]
 mod invites;
+#[cfg(test)]
 mod keyboard;
 mod keys;
 mod lately;
