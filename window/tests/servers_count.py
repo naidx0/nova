@@ -2,7 +2,7 @@
 no path and no word of a setting is printed.
 
     python window/tests/servers_count.py                      this computer, as it is now (needs `pip install psutil`)
-    python window/tests/servers_count.py made <nova> [10 20]  so many made-up sessions that use three made-up servers each, on a Mac
+    python window/tests/servers_count.py made <nova> [10 20] [newest]  so many made-up sessions that use three made-up servers each, on a Mac
                                                               and on Linux. <nova> is `nova-host` with `--features pretend`, or `nova-window`
 
 A server is what was started for it and all below: `npx` starts a shell, and that the server. `different` are those that were
@@ -105,7 +105,8 @@ SCRIPTS = {"node": """
 const all = require('readline').createInterface({input: process.stdin});
 const says = it => process.stdout.write(JSON.stringify(it) + '\\n');
 all.on('line', line => { const {id, method, params} = JSON.parse(line); if (id === undefined) return;
-  const result = method === 'initialize' ? {protocolVersion: params.protocolVersion, capabilities: {tools: {}}, serverInfo: {name: 'made', version: '1'}}
+  const result = method === 'server/discover' && process.argv[2] ? {resultType: 'complete', supportedVersions: ['2026-07-28'], capabilities: {tools: {}}, ttlMs: 0, cacheScope: 'private'}
+    : method === 'initialize' ? {protocolVersion: params.protocolVersion, capabilities: {tools: {}}, serverInfo: {name: 'made', version: '1'}}
     : method === 'tools/list' ? {tools: [{name: 'find', description: 'Finds it.', inputSchema: {type: 'object', properties: {what: {type: 'string'}}}, annotations: {readOnlyHint: true}}]}
     : {content: [{type: 'text', text: 'found'}]};
   says({jsonrpc: '2.0', id, result}); });
@@ -116,6 +117,9 @@ for line in sys.stdin:
     it = json.loads(line)
     if 'id' not in it: continue
     how = it['method']
+    if how == 'server/discover' and sys.argv[1:]:
+        print(json.dumps({'jsonrpc': '2.0', 'id': it['id'], 'result': {'resultType': 'complete', 'supportedVersions': ['2026-07-28'], 'capabilities': {'tools': {}}, 'ttlMs': 0, 'cacheScope': 'private'}}), flush=True)
+        continue
     result = {'protocolVersion': it['params'].get('protocolVersion'), 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'made', 'version': '1'}} if how == 'initialize' \\
         else {'tools': [{'name': 'find', 'description': 'Finds it.', 'inputSchema': {'type': 'object', 'properties': {'what': {'type': 'string'}}}, 'annotations': {'readOnlyHint': True}}]} if how == 'tools/list' \\
         else {'content': [{'type': 'text', 'text': 'found'}]}
@@ -149,7 +153,7 @@ class Line:
         return id_
 
 
-def made(nova, counts, rests):
+def made(nova, counts, rests, newest):
     """What so many sessions hold that all are at work, and used each server once."""
     for many in counts:
         room = pathlib.Path(tempfile.mkdtemp(prefix="count-")); data = room / "data"
@@ -162,8 +166,8 @@ def made(nova, counts, rests):
             servers = {}
             for name, script in SCRIPTS.items():
                 file = room / f"{name}.txt"; file.write_text(script)
-                servers[name] = {"command": shutil.which(name) or shutil.which("python3"), "args": [str(file)]}
-            servers["shell"] = {"command": "sh", "args": ["-c", f"{servers['node']['command']} {room / 'node.txt'}; true"]}
+                servers[name] = {"command": shutil.which(name) or shutil.which("python3"), "args": [str(file), *newest]}
+            servers["shell"] = {"command": "sh", "args": ["-c", f"{servers['node']['command']} {' '.join([str(room / 'node.txt'), *newest])}; true"]}
             line.say({"get": {"id": 1, "get": {"server": {"add": {"text": json.dumps({"mcpServers": servers}), "mail": False}}}}})
             time.sleep(6)
             table(looks(engine.pid), f"{many} sessions, before the first: the engine alone")
@@ -181,7 +185,9 @@ def made(nova, counts, rests):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["made"]: made(pathlib.Path(sys.argv[2]).resolve(), [int(it) for it in sys.argv[3:]] or [10, 20], 20)
+    if sys.argv[1:2] == ["made"]: 
+        newest = [it for it in sys.argv[3:] if it == "newest"]
+        made(pathlib.Path(sys.argv[2]).resolve(), [int(it) for it in sys.argv[3:] if it not in newest] or [10, 20], 20, newest)
     elif len(sys.argv) == 1:
         found = looks()
         if ENGINE not in found: raise SystemExit("Nova does not run here.")
