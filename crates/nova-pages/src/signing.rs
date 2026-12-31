@@ -12,9 +12,9 @@ use super::both::Page;
 use super::both::Timer;
 use super::{Inner, Pages};
 use crate::line::Job;
-use crate::signs::{Agents, OTHER, Sent, has_marks, list_of, signed_in};
 #[cfg(windows)]
-use crate::signs::{lasting, lasting_all};
+use crate::signs::lasting;
+use crate::signs::{Agents, OTHER, Sent, has_marks, list_of, signed_in};
 use crate::{End, Form, Holder, Logins, Making, News, Offer, PageId, Profile, Secret, Uuid, origin_of, site_of};
 
 /// A site has taken a sign-in when its form is gone for so long. Some take it away while they look.
@@ -591,22 +591,6 @@ impl Page {
                 None => done(),
             }
         });
-    }
-
-    /// The same for all sites at once. `done` is not called when the engine does not say what there is.
-    #[cfg(windows)]
-    pub fn all_lasts(self: &Rc<Self>, done: impl FnOnce() + 'static) {
-        let page = Rc::downgrade(self);
-        let answer = move |all: Result<Value, String>| {
-            let Some(page) = page.upgrade() else { return };
-            let Ok(all) = all else { return page.rest() };
-            for cookie in lasting_all(&all, now()) {
-                page.fire("", "Network.setCookies", &json!({ "cookies": [cookie] }));
-            }
-            // They are answered one after the other.
-            page.call("", "Network.setCookies", &json!({ "cookies": [] }), Box::new(move |_| done()));
-        };
-        self.call("", "Network.getAllCookies", &json!({}), Box::new(answer));
     }
 
     /// It stands at a site where nobody knows of a sign-in, and may have come there by a door elsewhere: then what the site
