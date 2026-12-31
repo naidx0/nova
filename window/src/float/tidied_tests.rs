@@ -102,7 +102,7 @@ fn the_line_covers_no_words() {
             assert!(y + h <= top, "{never}: at {top}, over {}", s.window.ui.text_content(it));
         }
         if never {
-            s.window.nova.act(|d| d.tidy_after(12));
+            s.window.nova.act(|d| d.close_tabs_after(12));
         }
     }
     s.press("#settings");
@@ -122,7 +122,7 @@ fn never_and_close_are_one_press_each() {
     later(&mut s, 5_000);
     s.press(&format!("{LINE} [aria-label^=Never]"));
     s.run(400.0);
-    assert_eq!(s.window.nova.desk.tidies_after(), 0);
+    assert_eq!((s.window.nova.desk.closes_tabs_after(), s.window.nova.desk.settles_after()), (0, 0));
     assert!(s.says(LINE).starts_with("Settled 1 session and closed 1 tab"), "{}", s.says(LINE));
     assert!(s.all(&format!("{LINE} [aria-label^=Never]")).is_empty());
     s.press(&format!("{LINE} [aria-label=Close]"));
@@ -152,7 +152,7 @@ fn the_line_lies_over_nothing_that_can_be_pressed() {
             }
         }
         if never {
-            s.window.nova.act(|d| d.tidy_after(12));
+            s.window.nova.act(|d| d.close_tabs_after(12));
         }
     }
     WALL.set(None);
@@ -335,7 +335,7 @@ fn pictures_of_the_line_and_the_setting() {
             s.still_at(&format!("tidied-{name}-{}", look.key()), 1200.0, 760.0);
         }
         if first {
-            s.window.nova.act(|d| d.tidy_after(12));
+            s.window.nova.act(|d| d.close_tabs_after(12));
         }
     }
     s.press("#settings");
@@ -343,7 +343,7 @@ fn pictures_of_the_line_and_the_setting() {
     for look in Ground::ALL {
         crate::looks_tests::wears(&mut s, look);
         let row =
-            s.all("*").into_iter().rfind(|it| s.window.ui.text_content(*it) == "Tidy up what I have not used for");
+            s.all("*").into_iter().rfind(|it| s.window.ui.text_content(*it) == "Close tabs I have not used for");
         row.into_iter().for_each(|it| s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center));
         s.still_at(&format!("tidied-setting-{}", look.key()), 1200.0, 760.0);
     }

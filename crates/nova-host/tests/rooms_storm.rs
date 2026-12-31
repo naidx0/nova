@@ -248,7 +248,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         50 => Act::Nick { id: thing, nick: "Mine".into() },
         51 => Act::Face { id: thing, face: None },
         52 => Act::NameAnew { id: thing },
-        67 => Act::Tidy { id: thing, tidy: nova_model::Tidy { hours: 6, at: 1 } },
+        67 => Act::Tidy { id: thing, tidy: nova_model::Tidy { hours: 6, tabs: None, at: 1 } },
         53 => Act::Names { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },

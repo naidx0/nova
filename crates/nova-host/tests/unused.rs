@@ -44,6 +44,13 @@ async fn goes(w: &mut Window, used: ThingId, old: ThingId) {
     panic!("it never went");
 }
 
+/// The person chose that, as with the one choice for both that there was.
+async fn after(w: &mut Window, hours: u32) {
+    w.until("its name", |w| w.nova.is_some()).await;
+    let id = w.nova.unwrap();
+    w.ok(Act::Tidy { id, tidy: Tidy { hours, tabs: None, at: 1 + Ms::from(hours) } }).await;
+}
+
 async fn session(w: &mut Window) -> ThingId {
     w.make(Kind::Thread { pick: None }).await
 }
@@ -55,6 +62,7 @@ async fn in_the_morning_what_was_used_stands_there_and_the_rest_goes_once_somebo
     let mut w = Window::open(folder.path());
     uses(&w, vec![]);
     let (used, old, seen) = (session(&mut w).await, session(&mut w).await, session(&mut w).await);
+    after(&mut w, 12).await;
     w.look_at(seen).await;
     there(&mut w, used, 12).await;
     // The computer sleeps. In its first moments nothing moves.
@@ -71,20 +79,17 @@ async fn in_the_morning_what_was_used_stands_there_and_the_rest_goes_once_somebo
 }
 
 #[tokio::test]
-async fn with_never_nothing_goes_and_another_time_counts_at_once() {
+async fn as_it_came_nothing_goes_and_what_is_chosen_counts_at_once() {
     let folder = tempfile::tempdir().unwrap();
     let _host = host(folder.path());
     let mut w = Window::open(folder.path());
     uses(&w, vec![]);
     let (used, old) = (session(&mut w).await, session(&mut w).await);
-    w.until("its name", |w| w.nova.is_some()).await;
-    let nova = w.nova.unwrap();
-    w.ok(Act::Tidy { id: nova, tidy: Tidy { hours: 0, at: 1 } }).await;
     there(&mut w, used, 12).await;
     later(400 * HOUR);
     there(&mut w, used, 14).await;
     assert!(!w.thing(old).settled);
-    w.ok(Act::Tidy { id: nova, tidy: Tidy { hours: 168, at: 2 } }).await;
+    after(&mut w, 168).await;
     goes(&mut w, used, old).await;
 }
 
@@ -97,6 +102,7 @@ async fn a_page_holds_its_session_until_every_window_says_that_nothing_is_in_it(
     let mut other = Window::open(folder.path());
     uses(&w, vec![]);
     let (used, old) = (session(&mut w).await, session(&mut w).await);
+    after(&mut w, 12).await;
     let site = Kind::Page { url: "https://shop.example".into(), profile: Profile::Mine };
     let page = w.make(site).await;
     w.ok(Act::With { id: page, to: Some(old) }).await;
@@ -123,6 +129,7 @@ async fn nothing_goes_while_a_window_is_there_that_does_not_tell_what_is_used() 
     let mut w = Window::open(folder.path());
     uses(&w, vec![]);
     let (used, old) = (session(&mut w).await, session(&mut w).await);
+    after(&mut w, 12).await;
     there(&mut w, used, 12).await;
     let mut phone = Window::open(folder.path());
     phone.until("the list", |w| w.things.contains_key(&old)).await;
@@ -147,6 +154,7 @@ async fn words_that_were_typed_on_a_phone_without_a_line_bring_it_back_for_both(
     let mut w = Window::open(folder.path());
     uses(&w, vec![]);
     let (used, old) = (session(&mut w).await, session(&mut w).await);
+    after(&mut w, 12).await;
     there(&mut w, used, 2).await;
     later(13 * HOUR);
     goes(&mut w, used, old).await;
@@ -239,7 +247,7 @@ async fn what_is_held_costs_next_to_nothing() {
     };
     let mut asked = vec![];
     for hours in [0, 12] {
-        w.ok(Act::Tidy { id: nova, tidy: Tidy { hours, at: 1 + Ms::from(hours) } }).await;
+        w.ok(Act::Tidy { id: nova, tidy: Tidy { hours, tabs: None, at: 1 + Ms::from(hours) } }).await;
         there(&mut w, used, 12).await;
         later(13 * HOUR);
         there(&mut w, used, 20).await;

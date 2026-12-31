@@ -765,11 +765,13 @@ async fn the_main_agent_is_always_there_and_stays() {
     w.ok(Act::Face { id, face: None }).await;
     assert_eq!(w.thing(nova).face, None);
     // After how long it tidies up is chosen in the same way.
-    let tidy = |hours, at| nova_model::Tidy { hours, at };
+    let tidy = |hours, at| nova_model::Tidy { hours, tabs: Some(12), at };
     assert_eq!(w.no(Act::Tidy { id: other, tidy: tidy(6, 5) }).await, NoCode::Invalid);
     assert_eq!(w.no(Act::Tidy { id, tidy: tidy(5, 5) }).await, NoCode::Invalid);
+    let tabs = nova_model::Tidy { hours: 24, tabs: Some(5), at: 5 };
+    assert_eq!(w.no(Act::Tidy { id, tidy: tabs }).await, NoCode::Invalid);
     w.ok(Act::Tidy { id, tidy: tidy(24, 5) }).await;
-    w.ok(Act::Tidy { id, tidy: tidy(6, 4) }).await;
+    w.ok(Act::Tidy { id, tidy: tidy(720, 4) }).await;
     assert_eq!(w.thing(nova).tidy, Some(tidy(24, 5)));
     w.ok(Act::Tidy { id, tidy: tidy(0, 6) }).await;
     assert_eq!(w.thing(nova).tidy, Some(tidy(0, 6)));

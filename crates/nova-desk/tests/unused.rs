@@ -4,7 +4,7 @@
 use nova_desk::*;
 use nova_model::*;
 
-use crate::{sees::World, uses::later};
+use crate::{sees::World, uses::later, world::road};
 
 const SECOND: Ms = 1_000;
 const MINUTE: Ms = 60 * SECOND;
@@ -14,7 +14,7 @@ fn three() -> (World, [ThingId; 3]) {
     let mut w = World::new(1);
     w.all[0].make_nova();
     w.rest();
-    w.app.desk.tidy_after(12);
+    w.app.desk.close_tabs_after(12);
     let all = ["Till", "Shop", "Stock"].map(|name| w.thread(0, name));
     here(&mut w, 11);
     (w, all)
@@ -250,7 +250,9 @@ fn a_session_that_was_settled_in_another_way_leaves_its_tab_too() {
 #[test]
 fn the_first_line_explains_itself_and_has_the_choice_beside_it() {
     let mut w = World::new(1);
-    w.all[0].make_nova();
+    let nova = w.all[0].make_nova();
+    // They chose while there was one choice for both.
+    w.all[0].change(nova, |it| it.tidy = Some(Tidy { hours: 12, tabs: None, at: 1 }));
     w.rest();
     let [till, shop, _] = ["Till", "Shop", "Stock"].map(|name| w.thread(0, name));
     here(&mut w, 11);
@@ -263,13 +265,13 @@ fn the_first_line_explains_itself_and_has_the_choice_beside_it() {
     w.app.close_and_open(&mut w.all);
     w.rest();
     assert_eq!(w.app.desk.went_away(), Some(first));
-    w.app.desk.tidy_after(0);
+    w.app.desk.never_tidy();
     w.rest();
     // What went can still come back.
     let line = w.app.desk.went_away().unwrap();
     assert_eq!((line.says.as_str(), line.never), ("Settled 1 session and closed 1 tab", false));
     w.app.desk.bring_back_tidied();
-    w.app.desk.tidy_after(24);
+    w.app.desk.settle_after(24);
     w.rest();
     here(&mut w, 11);
     goes(&mut w, shop);
@@ -407,7 +409,11 @@ fn a_place_that_is_gone_is_not_looked_for_in_the_whole_talk() {
 
 /// Pages in the bar that belong to no session, the first one longest unused, and a session in front.
 fn bar(names: &[&str]) -> (World, Vec<ThingId>, ThingId) {
-    let (mut w, [_, _, stock]) = three();
+    let (mut w, [till, shop, stock]) = three();
+    for it in [till, shop] {
+        w.app.desk.go(View::Thing(it));
+        w.app.desk.run(Command::Close);
+    }
     let all = names
         .iter()
         .map(|name| {
@@ -482,7 +488,7 @@ fn with_never_no_page_of_the_bar_goes_and_none_wakes_the_window_before_its_time(
     let (mut w, all, _) = bar(&["news"]);
     here(&mut w, 1);
     assert_eq!(w.app.desk.due(), None, "a look each minute for twelve hours");
-    w.app.desk.tidy_after(0);
+    w.app.desk.never_tidy();
     w.rest();
     night(&mut w);
     assert_eq!((open(&w, &all), line(&w)), (vec![true], None));
@@ -505,12 +511,10 @@ fn the_first_line_says_so_too_when_only_pages_went() {
 }
 
 #[test]
-fn no_tab_of_the_bar_goes_that_is_in_front_belongs_to_a_session_or_holds_words() {
-    let (mut w, all, stock) = bar(&["front", "its", "alone"]);
-    let [front, its, alone] = all[..] else { panic!() };
+fn no_tab_of_the_bar_goes_that_is_in_front_that_an_agent_has_or_that_holds_words() {
+    let (mut w, all, stock) = bar(&["front", "alone"]);
+    let [front, alone] = all[..] else { panic!() };
     w.all[0].change(stock, |it| it.mark = Mark::Asks);
-    let idle = w.thread(0, "Idle");
-    w.all[0].change(its, |it| it.with = Some(idle));
     // It stands for itself, and an agent is at it.
     w.all[0].change(alone, |it| (it.from, it.with) = (Some(stock), Some(alone)));
     let [empty, words] = ["", "Call the shop"].map(|text| {
@@ -523,7 +527,7 @@ fn no_tab_of_the_bar_goes_that_is_in_front_belongs_to_a_session_or_holds_words()
     w.app.desk.go(View::Thing(front));
     w.rest();
     night(&mut w);
-    assert_eq!(open(&w, &all), [true, true, true]);
+    assert_eq!(open(&w, &all), [true, true]);
     assert!(w.app.desk.has_tab(words) && !w.app.desk.has_tab(empty));
 }
 
@@ -568,4 +572,93 @@ fn a_page_of_the_bar_that_is_open_again_is_no_longer_among_those_that_went() {
     w.app.desk.run(Command::Close);
     w.rest();
     assert_eq!((open(&w, &all), line(&w)), (vec![false, false, false], None));
+}
+
+/// The session stays as it is in the list. Only its tab goes, and what stands beside it comes back with it.
+#[test]
+fn the_tab_of_a_session_that_nobody_used_closes_and_the_session_does_not_settle() {
+    let (mut w, [till, shop, stock]) = three();
+    w.app.desk.go(View::Thing(till));
+    w.app.desk.page_beside(till, Kind::Page { url: "https://news.example".into(), profile: Profile::Mine }, "News");
+    w.rest();
+    let stood = w.app.desk.tab().unwrap().views();
+    w.app.desk.go(View::Thing(stock));
+    w.rest();
+    night(&mut w);
+    assert_eq!(open(&w, &[till, shop, stock]), [false, false, true]);
+    assert_eq!(line(&w).unwrap(), "Closed 2 tabs");
+    assert!([till, shop].iter().all(|it| !w.app.desk.thing(*it).unwrap().settled));
+    w.app.desk.bring_back_tidied();
+    w.rest();
+    assert_eq!((open(&w, &[till, shop]), line(&w)), (vec![true, true], None));
+    w.app.desk.go(View::Thing(till));
+    assert_eq!(w.app.desk.tab().unwrap().views(), stood);
+}
+
+/// One line for each thing that keeps the tab of a session.
+#[test]
+fn the_tab_of_a_session_stays_that_works_asks_waits_or_is_not_read() {
+    type Does = fn(&mut World, ThingId);
+    let keeps: [(&str, Does); 10] = [
+        ("a server runs for it", |w, it| {
+            let (id, folder) = (JobId::new(), String::new());
+            let (kind, words, state) = (JobKind::Server, "npm run dev".into(), JobState::Runs);
+            let (call, terminal, ports) = (None, None, vec![]);
+            let job = nova_model::Job {
+                id,
+                thing: it,
+                kind,
+                words,
+                folder,
+                call,
+                terminal,
+                ports,
+                since: 1,
+                state,
+                settled: false,
+            };
+            w.app.desk.hear(&road(0), Down::Jobs(vec![job]));
+        }),
+        ("it works", |w, it| w.all[0].change(it, |it| it.mark = Mark::Working { work: Work::Think })),
+        ("it asks", |w, it| w.all[0].change(it, |it| it.mark = Mark::Asks)),
+        ("it is not read", |w, it| w.all[0].change(it, |it| it.mark = Mark::Fresh)),
+        ("a command runs on", |w, it| w.all[0].change(it, |it| it.commands = vec!["Bash".into()])),
+        ("it tries again later", |w, it| w.all[0].change(it, |it| it.again = Some(1))),
+        ("it is pinned", |w, it| w.all[0].change(it, |it| it.pinned = true)),
+        ("one that helps works", |w, it| {
+            let helper = w.thread(0, "Helper");
+            w.all[0].change(helper, |new| {
+                (new.from, new.mark) = (Some(it), Mark::Working { work: Work::Think });
+            });
+        }),
+        ("words were not sent", |w, it| w.app.desk.typed(it, "And the prices?")),
+        ("a terminal stands beside it", |w, it| {
+            w.app.desk.go(View::Thing(it));
+            w.app.desk.start_beside(it, Kind::Terminal { shell: None }, "Terminal");
+        }),
+    ];
+    for (why, does) in keeps {
+        let (mut w, [till, shop, stock]) = three();
+        does(&mut w, till);
+        w.rest();
+        w.app.desk.go(View::Thing(stock));
+        w.rest();
+        night(&mut w);
+        assert_eq!(open(&w, &[till, shop]), [true, false], "{why}");
+    }
+}
+
+/// Something new came in there an hour ago, and it was read elsewhere.
+#[test]
+fn what_came_into_a_session_counts_as_used() {
+    let (mut w, [till, shop, stock]) = three();
+    w.app.desk.go(View::Thing(stock));
+    later(&mut w, 12 * 60 * MINUTE);
+    let now = w.app.now;
+    w.all[0].change(till, |it| it.touched = now);
+    w.rest();
+    later(&mut w, 60 * MINUTE);
+    here(&mut w, 12);
+    later(&mut w, 10 * SECOND);
+    assert_eq!(open(&w, &[till, shop]), [true, false]);
 }
