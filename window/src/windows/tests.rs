@@ -225,6 +225,33 @@ fn a_yes_for_a_program_lends_its_other_windows_without_a_question_until_it_is_ta
     assert!(s.all(".lent-program").is_empty());
 }
 
+/// What stood on the button is lent and nothing else: the window that fits became one of another program meanwhile.
+#[test]
+fn a_press_lends_no_program_that_came_into_the_question_just_now() {
+    for (button, now, says) in [
+        (2, "Paper", "Lend Paper for this session"),
+        (1, "Paper", "Lend this window"),
+        // Another one that calls itself the same.
+        (2, "Shop", "Lend Shop for this session"),
+    ] {
+        let (mut s, _) = start();
+        borrows(&mut s, "Stock list");
+        let other =
+            Open { of: Some(Program { process: 9, since: 1 }), program: now.into(), ..window(8, "Stock list", None) };
+        lies_open(&mut s, vec![other]);
+        // While the button goes down it is looked at anew.
+        s.window.nova.my::<Lending>().fits_at = 0.0;
+        s.press(&format!(".question .pill:nth-child({button})"));
+        s.run(100.0);
+        assert!(names(&s).is_empty(), "{says} was not read");
+        assert!(s.says(".question .pill").contains(says), "the question stands with the new one");
+        s.run(400.0);
+        s.press(&format!(".question .pill:nth-child({button})"));
+        s.until("it has it", |s| told(s).contains("lends it to you"));
+        assert_eq!(names(&s), ["Stock list"]);
+    }
+}
+
 #[test]
 fn whoever_stops_lending_one_window_of_a_program_is_asked_again() {
     let (mut s, _) = start();

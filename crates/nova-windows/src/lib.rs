@@ -468,16 +468,27 @@ mod tests {
 
     #[test]
     fn a_browser_a_terminal_and_what_keeps_passwords_are_lent_window_by_window() {
-        let (never, whole) = if cfg!(target_os = "macos") {
+        let (never, whole): (&[_], &[_]) = if cfg!(target_os = "macos") {
             (
-                ["com.google.Chrome.beta", "org.mozilla.firefox", "com.bitwarden.desktop", "com.apple.Terminal"],
-                ["com.microsoft.Excel", "com.google.chromecast"],
+                &[
+                    "com.google.Chrome.beta",
+                    "org.mozilla.firefox",
+                    "com.nordsec.nordpass",
+                    "com.apple.finder",
+                    "com.microsoft.rdc.macos",
+                    "com.parallels.desktop.console",
+                    "com.utmapp.UTM",
+                ],
+                &["com.microsoft.Excel", "com.google.chromecast"],
             )
         } else {
-            (["Chrome.exe", "firefox.EXE", "Bitwarden.exe", "WindowsTerminal.exe"], ["EXCEL.EXE", "chromecast.exe"])
+            (
+                &["Chrome.exe", "firefox.EXE", "Bitwarden.exe", "WindowsTerminal.exe", "ConEmu64.exe", "mstsc.exe"],
+                &["EXCEL.EXE", "chromecast.exe"],
+            )
         };
-        assert!(never.into_iter().all(one_by_one));
-        assert!(!whole.into_iter().any(one_by_one));
+        assert!(never.iter().all(|it| one_by_one(it)));
+        assert!(!whole.iter().any(|it| one_by_one(it)));
         assert!(ONE_BY_ONE.iter().all(|it| *it == it.to_lowercase()), "they are looked for in small letters");
     }
 
