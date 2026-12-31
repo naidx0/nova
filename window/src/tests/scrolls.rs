@@ -89,6 +89,70 @@ const HANDS: [(&str, Hand); 5] = [
     }),
 ];
 
+/// Code in an answer is light and grey: words of the language and what is remarked are told apart, and all else looks as the
+/// line it stands in. Each number, name and bracket had an element of its own all the same, 1,200 in 60 lines, and those
+/// were most of what an answer took to come, to be laid out and to go.
+#[test]
+fn only_what_looks_different_in_code_is_a_piece_of_its_own() {
+    let mut s = long(1, 0);
+    s.until("the code has its colours", |s| !s.all(".answer .md pre .tk-comment").is_empty());
+    let doc = &s.window.ui;
+    let color = |id| doc.node(id).style().computed.color(stencil_ui::css::Property::Color).to_rgba8();
+    let pieces = s.all(".answer .md pre code > span > span");
+    let same = pieces.iter().filter(|it| color(**it) == color(doc.parent(**it).unwrap())).count();
+    let of = |what: &str| s.all(&format!(".answer .md pre {what}")).len();
+    assert_eq!((of(".tk-keyword") > 0, of(".tk-comment")), (true, 60), "what looks different is there");
+    assert_eq!(same, 0, "of {} pieces so many look like their line", pieces.len());
+}
+
+/// These keys did nothing in a talk. They go through it also from the box, as long as nothing in there needs them.
+#[test]
+fn the_page_keys_go_through_a_talk() {
+    let mut s = long(3, 0);
+    let talk = s.one(".pane.on .talk-scroll");
+    let at = |s: &Screen| s.window.ui.node(talk).scroll.y;
+    let (high, end) = (s.rect(talk)[3], s.window.ui.max_scroll(talk).y);
+    let press = |s: &mut Screen, key, times: usize| {
+        for _ in 0..times {
+            s.key(key, Modifiers::default());
+        }
+        s.run(1500.0);
+    };
+    for boxed in [false, true] {
+        if boxed {
+            s.press(".pane.on .field");
+        }
+        let was = at(&s);
+        press(&mut s, Key::PageUp, 1);
+        let page = was - at(&s);
+        assert!(page > high * 0.5 && page < high, "one page up is {page} of {high}");
+        // Pressed again while it still goes, none is lost.
+        press(&mut s, Key::PageUp, 2);
+        let two = was - page - at(&s);
+        assert!((two - 2.0 * page).abs() < page * 0.2, "two more are {two}, and one was {page}");
+        press(&mut s, Key::PageDown, 1);
+        assert!(was - at(&s) < 2.2 * page, "one down again");
+        press(&mut s, Key::Home, 1);
+        assert_eq!(at(&s), 0.0, "to its beginning");
+        press(&mut s, Key::End, 1);
+        assert!(at(&s) >= end - 1.0, "and to its end");
+        assert_eq!(s.window.ui.focused().is_some(), boxed, "who writes still writes");
+    }
+    // In words Home and End are the caret's, and with a page one still looks something up.
+    s.does(InputEvent::Text("two\nlines".into()));
+    s.run(500.0);
+    let was = at(&s);
+    assert!(!s.takes_key(Key::Home, Modifiers::default()) && !s.takes_key(Key::End, Modifiers::default()));
+    assert!(s.takes_key(Key::PageUp, Modifiers::default()));
+    s.run(1500.0);
+    assert!(at(&s) < was - high * 0.5, "a page up from the words");
+    let was = at(&s);
+    s.window.ui.reduced_motion = true;
+    s.key(Key::PageDown, Modifiers::default());
+    s.frame();
+    assert!(at(&s) > was + high * 0.5, "with less motion it is there at once");
+}
+
 /// `NOVA_PICTURES=<folder> cargo nextest run --run-ignored all -E 'test(how_a_long_talk_scrolls)'` writes the table there.
 /// `NOVA_TURNS=28`: of 50 steps each. `NOVA_OTHERS=4`, `NOVA_SECONDS=12`, `NOVA_ONLY=wheel`.
 #[test]
