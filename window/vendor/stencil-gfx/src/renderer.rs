@@ -5970,7 +5970,8 @@ mod tests {
 	/// build: it goes on drawing with the old one until the new one lands.
 	#[cfg(native)]
 	fn draws_until_msaa_lands(gpu: &Gpu) {
-		const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+		// Nova: theirs is a minute. GitHub's Windows without a card compiles for longer.
+		const PATIENCE: std::time::Duration = std::time::Duration::from_mins(5);
 		let samples = supported_samples(gpu, 4);
 		if samples == 1 {
 			return;
@@ -6164,7 +6165,8 @@ mod tests {
 					let _ = done.send(());
 				})
 				.unwrap();
-			let finished = finished.recv_timeout(Duration::from_secs(60));
+			// Nova: as above. What waits for these threads never ends, however long one asks.
+			let finished = finished.recv_timeout(Duration::from_mins(5));
 			drop(release);
 			assert!(finished.is_ok(), "d3d11 warm waited for a blocked interactive pool thread");
 		});
