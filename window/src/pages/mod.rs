@@ -89,7 +89,7 @@ use crate::press::soon;
 use crate::setup;
 use crate::talk::sees;
 
-pub use behind::{large, lines, rests, shows};
+pub use behind::{key_of, large, lines, rests, shows};
 pub use brings::{brings, ends, first_setup, imported, marked, marks, setup};
 pub use does::{opens as says_why, was_slow};
 pub use fills::here as fills_here;
