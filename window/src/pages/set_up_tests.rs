@@ -73,9 +73,9 @@ fn marked(s: &Screen, address: &str) -> bool {
     seen(&s.window.nova).known.is_marked(address)
 }
 
-/// One press counts, the second one brings, and the line says what came. Several people in one Chrome are one line.
+/// One press reads and brings, and the line says what came. Several people in one Chrome are one line.
 #[test]
-fn one_browser_shows_what_it_has_with_the_first_press_and_brings_it_with_the_second() {
+fn one_browser_brings_what_it_has_with_one_press_and_says_what_came() {
     let (mut s, _) = begins(|home| {
         let marked = ["https://bread.example/", "https://bread.example/loaf"];
         browser(
@@ -90,28 +90,29 @@ fn one_browser_shows_what_it_has_with_the_first_press_and_brings_it_with_the_sec
     assert!(s.all("#set-all").is_empty(), "with one browser there is nothing more to bring at once");
     assert!(s.all("#set-edge, #set-brave").is_empty(), "who is not here is not in the list");
     assert!(s.says("#set-chrome").contains("Bookmarks and sites"));
-    s.press("#set-chrome");
-    s.until("it counts", |s| s.says("#set-chrome").contains("Bring over"));
-    assert!(s.says("#set-chrome").contains("2 bookmarks, 1 site"), "{}", s.says("#set-chrome"));
-    assert!(s.says("#set-chrome").contains("sign in again"), "{}", s.says("#set-chrome"));
-    assert!(!marked(&s, "https://bread.example/"), "nothing before the second press");
-    // Closed in between: what was only counted is not kept for later.
-    s.key(Key::Escape, PLAIN);
-    s.run(600.0);
-    opened(&mut s);
-    assert!(s.says("#set-chrome").contains("Bookmarks and sites"), "{}", s.says("#set-chrome"));
-    s.press("#set-chrome");
-    s.until("it counts", |s| s.says("#set-chrome").contains("Bring over"));
+    assert!(!marked(&s, "https://bread.example/"), "nothing before the press");
     s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
-    assert!(s.says("#set-chrome").contains("2 bookmarks, 1 site"));
-    assert!(!s.says("#set-chrome").contains("Bring over"));
+    assert!(s.says("#set-chrome").contains("2 bookmarks, 1 site"), "{}", s.says("#set-chrome"));
+    assert!(s.says("#set-chrome").contains("sign in again"), "{}", s.says("#set-chrome"));
     assert!(marked(&s, "https://bread.example/") && marked(&s, "https://bread.example/loaf"));
     assert!(!s.all(".set-up").is_empty(), "it stays open, so that one sees it");
     // The line under the box goes with what it hangs at.
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
     assert!(s.all(".set-up").is_empty() && s.all("#bring-first").is_empty());
+}
+
+/// Who pressed and went on has it all the same.
+#[test]
+fn what_is_read_when_i_close_it_comes_too() {
+    let (mut s, _) = begins(|home| browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]));
+    opened(&mut s);
+    s.press("#set-chrome");
+    s.key(Key::Escape, PLAIN);
+    s.until("it came", |s| marked(s, "https://bread.example/"));
+    s.run(600.0);
+    assert!(s.all("#bring-first").is_empty());
 }
 
 #[test]
@@ -134,13 +135,11 @@ fn everything_goes_through_all_browsers_that_are_here_and_says_the_sum() {
     assert!(s.says("#set-all").contains("Chrome and Edge"), "{}", s.says("#set-all"));
     assert!(s.all("#set-brave").is_empty());
     s.press("#set-all");
-    s.until("it counts", |s| s.says("#set-all").contains("bookmarks,"));
+    s.until("all ticks", |s| s.all(".set-tick").len() == 3);
     // A site that both know is one.
     assert!(s.says("#set-all").contains("2 bookmarks, 2 sites"), "{}", s.says("#set-all"));
     assert!(s.says("#set-edge").contains("1 bookmark, 2 sites"));
-    assert!(!marked(&s, "https://work.example/"));
-    s.press("#set-all");
-    s.until("all ticks", |s| s.all(".set-tick").len() == 3);
+    assert_eq!(s.says(".set-up").matches("sign in again").count(), 1, "once for all of them");
     assert!(marked(&s, "https://bread.example/") && marked(&s, "https://work.example/"));
     assert!(!marked(&s, "https://old.example/"));
 }
@@ -154,10 +153,8 @@ fn a_browser_that_gives_nothing_says_so_in_its_line_and_one_can_try_again() {
     browser(&home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
     std::fs::write(folder_of(&home, "Chrome").join("Default/History"), "not one of these").unwrap();
     s.press("#set-chrome");
-    s.until("it counts", |s| s.says("#set-chrome").contains("1 bookmark"));
-    assert!(s.says("#set-chrome").contains("Not all could be read"), "{}", s.says("#set-chrome"));
-    s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
+    assert!(s.says("#set-chrome").contains("1 bookmark"));
     assert!(s.says("#set-chrome").contains("Not all could be read"), "a tick alone would say too much");
 }
 
@@ -333,9 +330,6 @@ fn it_stays_on_its_side_while_it_grows_and_nothing_moves_under_the_pointer() {
             (below, if below { s.rect(first)[1] } else { all[1] + all[3] })
         };
         let before = at(&mut s);
-        s.press("#set-all");
-        s.until("it counts", |s| s.says("#set-all").contains("bookmarks,"));
-        assert_eq!(at(&mut s), before, "{wide}");
         s.press("#set-all");
         s.until("all ticks", |s| s.all(".set-tick").len() == 3);
         assert_eq!(at(&mut s), before, "{wide}");
@@ -538,9 +532,6 @@ fn film_of_setting_up_this_computer() {
         taps(&mut film, "#bring-first");
         film.rolls(1100.0);
         taps(&mut film, "#set-all");
-        waits(&mut film, |s| s.says("#set-all").contains("bookmarks,"));
-        film.rolls(1300.0);
-        taps(&mut film, "#set-all");
         waits(&mut film, |s| s.all(".set-tick").len() == 3);
         film.rolls(1300.0);
         taps(&mut film, "#set-passwords");
@@ -576,9 +567,6 @@ fn pictures_of_setting_up_this_computer() {
             };
             opened(&mut s);
             shot(&mut s, "1-menu");
-            s.press("#set-all");
-            s.until("it counts", |s| s.says("#set-all").contains("bookmarks,"));
-            shot(&mut s, "2-counted");
             s.press("#set-all");
             s.until("all ticks", |s| s.all(".set-tick").len() == 3);
             shot(&mut s, "3-came");

@@ -5505,12 +5505,10 @@ fn setup_here_reads_no_profile_before_i_press_and_says_what_stays_in_chrome() {
     let all = serde_json::json!({"roots":{"bookmark_bar":{"children":[leaf]}}});
     // What is written only now comes, so nobody read it before.
     std::fs::write(bookmarks, all.to_string()).unwrap();
-    s.press("#set-chrome");
-    s.until("preview after consent", |s| s.says("#set-chrome").contains("1 bookmark"));
-    assert!(s.says("#set-chrome").contains("Sites ask you to sign in again"));
     assert!(!seen(&s.window.nova).known.is_marked("https://orchard.example/"));
     s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
+    assert!(s.says("#set-chrome").contains("Sites ask you to sign in again"));
     assert!(seen(&s.window.nova).known.is_marked("https://orchard.example/"));
 }
 
