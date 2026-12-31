@@ -1780,6 +1780,10 @@ impl Desk {
 
     /// The program of an agent changed there, or is about to. Its models are those of the new one at once.
     fn heard_renewal(&mut self, h: usize, it: nova_model::Renewal) {
+        if it.check_sign_in {
+            self.ask(h, Asked::Agents, Get::Agents);
+            return;
+        }
         let mut agents = self.hosts[h].agents.clone();
         let Some(agent) = agents.iter_mut().find(|agent| agent.name == it.agent) else { return };
         if !it.models.is_empty() && agent.models != it.models {

@@ -29,6 +29,9 @@ struct Counted {
     /// It has a command that says who is signed in, and what that says.
     says_who: bool,
     says: Option<bool>,
+    models: Vec<ModelInfo>,
+    works_without_sign_in: bool,
+    catalog_failed: bool,
     silent: bool,
     added: bool,
     /// It names models only in a talk, and there those of its folder. It can have another sign-in.
@@ -53,6 +56,9 @@ impl Counted {
             program,
             says_who,
             says,
+            models: vec![],
+            works_without_sign_in: false,
+            catalog_failed: false,
             silent: false,
             added: true,
             names: false,
@@ -99,6 +105,9 @@ impl Agent for Counted {
                 version: Some(if self.silent { String::new() } else { "1.0".into() }),
                 signed_in: self.says.filter(|_| !self.silent),
                 says_who: self.says_who,
+                models: self.models.clone(),
+                works_without_sign_in: self.works_without_sign_in,
+                catalog_failed: self.catalog_failed,
                 ..info
             }
         })
@@ -132,7 +141,8 @@ impl Agent for Counted {
             let (events, heard) = tokio::sync::mpsc::channel(8);
             let folder = start.folder.file_name().unwrap().to_string_lossy().into_owned();
             let _ = events.send(Event::Ready { resume: None, model: None }).await;
-            let _ = events.send(Event::Who { signed_in: true, models: vec![named(&folder)] }).await;
+            let _ =
+                events.send(Event::Who { signed_in: Some(true), models: vec![named(&folder)], selected: None }).await;
             tokio::spawn(async move {
                 while told.recv().await.is_some() {}
                 drop(events);
@@ -279,6 +289,47 @@ async fn the_press_of_the_person_asks_in_a_talk_and_what_it_said_stands() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn checking_an_unavailable_opencode_catalog_does_not_start_another_session() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    // A failed catalog is a final result. A program that has yet to say who is signed in can still need a talk.
+    let mut it = Counted::new(at, "opencode", true, None, Some(true));
+    it.catalog_failed = true;
+    let agents = [Arc::new(it)];
+    let _run = run(at, &agents);
+    let mut w = Window::open(&at.join("data"));
+    assert_eq!(checked(&mut w, "opencode").await.0, Is::Wrong);
+    assert!(list(&mut w).await[0].catalog_failed);
+    assert_eq!(agents[0].counts().1, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn checking_free_opencode_models_neither_opens_another_talk_nor_invents_a_login() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let mut it = Counted::new(at, "opencode", false, None, Some(true));
+    it.works_without_sign_in = true;
+    it.models.push(ModelInfo {
+        id: "opencode/free".into(),
+        label: "Free".into(),
+        efforts: vec![],
+        usual: None,
+        is: None,
+    });
+    let agents = [Arc::new(it)];
+    let _run = run(at, &agents);
+    let mut w = Window::open(&at.join("data"));
+    for _ in 0..2 {
+        assert_eq!(checked(&mut w, "opencode").await.0, Is::Good);
+        let all = list(&mut w).await;
+        assert_eq!(all[0].signed_in, None);
+        assert_eq!(all[0].models[0].id, "opencode/free");
+        assert!(all[0].works_without_sign_in);
+        assert_eq!(agents[0].counts().1, 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_that_nobody_added_is_never_started_and_the_person_can_add_it() {
     let folder = tempfile::tempdir().unwrap();
     let at = folder.path();
@@ -375,4 +426,182 @@ async fn a_list_from_a_talk_says_of_which_project_it_is_and_never_that_of_anothe
     // The first one is in use again: what its own last talk named, and nothing of the second.
     w.ok(uses("")).await;
     assert_eq!(list(&mut w).await[0].listed, Listed::In(spaces[1]));
+}
+
+fn catalog(ids: &[&str]) -> AgentInfo {
+    let models = ids
+        .iter()
+        .map(|id| ModelInfo { id: (*id).into(), label: (*id).into(), efforts: vec![], usual: None, is: None })
+        .collect();
+    AgentInfo {
+        name: "opencode".into(),
+        label: "OpenCode".into(),
+        version: Some("2.7.0".into()),
+        works_without_sign_in: true,
+        models,
+        ..Default::default()
+    }
+}
+
+async fn opened_after_sign_in(resumed: bool) {
+    use nova_agents::Event;
+    let folder = tempfile::tempdir().unwrap();
+    let (agent, mut programs) = Puppet::new("opencode", Duration::ZERO);
+    let info = catalog(&["opencode/free"]);
+    *agent.info.lock().unwrap() = Some(info.clone());
+    let _host = Here::start(folder.path(), &[&agent]);
+    let mut w = Window::open(folder.path());
+    assert_eq!(list(&mut w).await[0].is(), Is::Good);
+    let thing = w.thread_with(pick_of("opencode")).await;
+    w.say(thing, "first").await;
+    let mut before = programs.next().await;
+    let key = before.begin().await;
+    // A look during the refusal still finds the program signed out. The person signs in only after it closes.
+    *agent.info.lock().unwrap() =
+        Some(AgentInfo { signed_in: Some(false), works_without_sign_in: false, ..catalog(&[]) });
+    before.tell(Event::Who { signed_in: Some(false), models: vec![], selected: None }).await;
+    before.end(key, Why::Failed("Sign in first".into())).await;
+    w.ended(thing, 1).await;
+    before.leaves().await;
+    // A failed turn starts a separate check for the Inbox. It must see the refusal too.
+    w.until("the sign-in card", |w| w.decisions.iter().any(|it| it.title == "OpenCode is not signed in")).await;
+    assert_eq!(list(&mut w).await[0].signed_in, Some(false));
+    *agent.info.lock().unwrap() = Some(info.clone());
+    assert_eq!(list(&mut w).await[0].signed_in, Some(false), "no successful talk yet");
+    w.say(thing, "after signing in outside Nova").await;
+    let mut after = programs.next().await;
+    let model = info.models[0].id.clone();
+    after
+        .tell(if resumed {
+            Event::Efforts { model, efforts: vec![] }
+        } else {
+            Event::Who { signed_in: None, models: info.models, selected: Some(model) }
+        })
+        .await;
+    after.answer("open").await;
+    w.ended(thing, 2).await;
+    assert!(w.words(thing).contains(&"open"));
+    assert_eq!(w.renewals.iter().filter(|it| it.agent == "opencode" && it.check_sign_in).count(), 1);
+    let seen = &list(&mut w).await[0];
+    assert_eq!(seen.signed_in, None, "a talk can open without confirming who signed in");
+    assert_eq!(seen.is(), Is::Good);
+    assert_eq!(seen.models[0].id, "opencode/free");
+}
+
+#[tokio::test]
+async fn a_new_opencode_talk_lifts_the_previous_sign_in_refusal() {
+    opened_after_sign_in(false).await;
+}
+
+#[tokio::test]
+async fn a_resumed_opencode_talk_lifts_the_previous_sign_in_refusal_even_with_no_new_efforts() {
+    opened_after_sign_in(true).await;
+}
+
+#[tokio::test]
+async fn an_open_opencode_talk_cannot_restore_a_provider_removed_by_a_newer_look() {
+    use nova_agents::Event;
+    let folder = tempfile::tempdir().unwrap();
+    let (agent, mut programs) = Puppet::new("opencode", Duration::ZERO);
+    let earlier = catalog(&["old", "other", "gone"]);
+    *agent.info.lock().unwrap() = Some(earlier.clone());
+    let _host = Here::start(folder.path(), &[&agent]);
+    let mut w = Window::open(folder.path());
+    assert_eq!(list(&mut w).await[0].models, earlier.models);
+    let thing = w.thread_with(pick_of("opencode")).await;
+    w.say(thing, "begin").await;
+    let mut p = programs.next().await;
+    p.tell(Event::Who { signed_in: None, models: earlier.models.clone(), selected: Some("old".into()) }).await;
+    p.answer("here").await;
+    w.ended(thing, 1).await;
+    let later = catalog(&["fresh", "other", "old"]);
+    *agent.info.lock().unwrap() = Some(later.clone());
+    assert_eq!(list(&mut w).await[0].models, later.models);
+    let mut stale = earlier.models;
+    stale[1].efforts = vec!["high".into()];
+    let before = w.renewals.len();
+    p.tell(Event::Who { signed_in: None, models: stale, selected: Some("other".into()) }).await;
+    w.until("the effort from the old talk", |w| w.renewals.len() > before).await;
+    let mut expected = later.models;
+    expected[1].efforts = vec!["high".into()];
+    assert_eq!(w.renewals.last().unwrap().models, expected);
+}
+
+#[tokio::test]
+async fn an_old_opencode_talk_still_cannot_restore_a_provider_after_a_refusal_is_lifted() {
+    use nova_agents::Event;
+    let folder = tempfile::tempdir().unwrap();
+    let (agent, mut programs) = Puppet::new("opencode", Duration::ZERO);
+    let earlier = catalog(&["old", "other", "gone"]);
+    *agent.info.lock().unwrap() = Some(earlier.clone());
+    let _host = Here::start(folder.path(), &[&agent]);
+    let mut w = Window::open(folder.path());
+    assert_eq!(list(&mut w).await[0].models, earlier.models);
+    let first = w.thread_with(pick_of("opencode")).await;
+    w.say(first, "begin").await;
+    let mut old = programs.next().await;
+    old.answer("here").await;
+    w.ended(first, 1).await;
+
+    let later = catalog(&["fresh", "other", "old"]);
+    *agent.info.lock().unwrap() = Some(later.clone());
+    assert_eq!(list(&mut w).await[0].models, later.models);
+    let second = w.thread_with(pick_of("opencode")).await;
+    w.say(second, "before").await;
+    let mut refused = programs.next().await;
+    let key = refused.begin().await;
+    refused.tell(Event::Who { signed_in: Some(false), models: vec![], selected: None }).await;
+    refused.end(key, Why::Done).await;
+    w.ended(second, 1).await;
+    refused.leaves().await;
+    assert_eq!(list(&mut w).await[0].signed_in, Some(false));
+    w.say(second, "resume").await;
+    let mut resumed = programs.next().await;
+    assert!(resumed.resume.is_some());
+    resumed.tell(Event::Efforts { model: "fresh".into(), efforts: vec![] }).await;
+    resumed.answer("back").await;
+    w.ended(second, 2).await;
+    // No explicit look here. A resumed talk knows the selected effort alone.
+    let mut stale = earlier.models;
+    stale[1].efforts = vec!["high".into()];
+    stale[1].usual = Some("high".into());
+    old.tell(Event::Who { signed_in: None, models: stale, selected: Some("other".into()) }).await;
+    w.until("efforts from the first talk", |w| {
+        w.renewals.iter().any(|r| r.models.iter().any(|m| m.id == "other" && m.efforts == ["high"]))
+    })
+    .await;
+    let mut expected = later.models;
+    expected[1].efforts = vec!["high".into()];
+    expected[1].usual = Some("high".into());
+    assert_eq!(w.renewals.last().unwrap().models, expected);
+}
+
+#[tokio::test]
+async fn a_slow_opencode_look_does_not_date_a_newer_talk_from_its_finish() {
+    use nova_agents::Event;
+    let folder = tempfile::tempdir().unwrap();
+    let (agent, mut programs) = Puppet::new("opencode", Duration::ZERO);
+    *agent.info.lock().unwrap() = Some(catalog(&["first"]));
+    let _host = Here::start(folder.path(), &[&agent]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("opencode")).await;
+    assert_eq!(list(&mut w).await[0].models, catalog(&["first"]).models);
+    tokio::time::timeout(LONG_ENOUGH, agent.looking.notified()).await.expect("initial look");
+    let before = w.got.len();
+    let hold = agent.answer.lock().await;
+    w.send(Up::Get { id: 1, get: Get::Agents });
+    tokio::time::timeout(LONG_ENOUGH, agent.looking.notified()).await.expect("the look began");
+    w.say(thing, "open after the look began").await;
+    let mut p = programs.next().await;
+    drop(hold);
+    w.until("the earlier list", |w| {
+        w.got[before..].iter().any(|it| matches!(it, Got::Agents(all) if all.iter().any(|it| !it.models.is_empty())))
+    })
+    .await;
+    let mut latest = catalog(&["first", "recent"]).models;
+    latest[0].efforts = vec!["high".into()];
+    p.tell(Event::Who { signed_in: None, models: latest.clone(), selected: Some("first".into()) }).await;
+    p.answer("The new one").await;
+    w.ended(thing, 1).await;
+    assert_eq!(w.renewals.last().expect("learned a model").models, latest);
 }

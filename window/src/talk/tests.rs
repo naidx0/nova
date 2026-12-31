@@ -705,20 +705,30 @@ fn what_is_always_allowed_is_taken_back_in_the_menu_of_its_talk() {
     asks(&mut s, Some("Do not allow"), "Heard Deny");
 }
 
-/// While one types the button is there to send; then it is the ring until the agent gives a sign, in the same place.
+/// While one types the button is there to send. From then on it is the square, in the same place, for that is what a press does.
+/// Who is at work says the line over the box, and no second sign says so 200 points under it (decided 122).
 #[test]
-fn the_button_waits_then_stops() {
+fn the_button_stops_from_the_first_moment_on() {
     let mut s = Screen::new();
     s.types("wait");
     assert_eq!(s.all(".send[title=Send]").len(), 1, "it can be sent");
     s.key(Key::Enter, Modifiers::default());
-    s.until("the ring", |s| !s.all(".send .send-ring").is_empty());
+    s.until("it was sent, and no sign came yet", |s| {
+        s.window.nova.here().is_some_and(|it| s.window.nova.desk.button(it) == Round::Waits)
+    });
     s.run(200.0);
+    assert_eq!((s.all(".send.stops[title=Stop] .ico").len(), s.all(".send .glyph").len()), (1, 0), "the square alone");
     let (send, field) = (s.one(".send"), s.one(".box"));
     let (send, field) = (s.window.ui.rect(send).raw(), s.window.ui.rect(field).raw());
     assert_eq!((send.x + send.w, send.y + send.h), (field.x + field.w - 8.0, field.y + field.h - 8.0), "at its end");
     s.press(".send");
-    s.until("it stopped", |s| s.window.nova.desk.button(thing(s)) == Round::Rests);
+    s.until("it stopped", |s| {
+        let is = s.window.nova.desk.button(thing(s));
+        // Until then it is the same square, pale, for there is nothing more to press.
+        let pale = s.all(".send.send-ends .ico").len();
+        assert!(is != Round::Stopping || (pale, s.all(".send .glyph").len()) == (1, 0));
+        is == Round::Rests
+    });
 }
 
 #[test]
@@ -7344,11 +7354,11 @@ fn the_box_and_the_foot_of_the_talk_stay_still_when_the_helpers_glass_closes() {
     assert!(s.all(":root.by-key").is_empty() && !s.window.ui.reduced_motion);
     let dock = s.one(".dock");
     let height = |s: &mut Screen| {
-        // The owner of 0.0.10 has the fade of 0.0.8 back at the foot of the talk (#729). It is no part of what opens, and stays.
+        // The soft ground round the box (decided 134) lies at the foot of the talk, 64 high. It is no part of what opens, and stays.
         let before = Some(stencil_ui::css::PseudoElement::Before);
         let foot = s.window.ui.children(dock).iter().copied().find(|it| s.window.ui.node(*it).pseudo == before);
         let ([_, y, _, h], [_, top, _, high]) = (s.rect(foot.expect("the foot of the talk")), s.rect(dock));
-        assert_eq!((h, y + h), (84.0, top + high));
+        assert_eq!((h, y + h), (64.0, top + high));
         s.rect(s.one(".box"))[1]
     };
     let closed = height(&mut s);
