@@ -1,5 +1,6 @@
-//! What the person has in another browser: the pages they marked and the sites they use most. Passwords come only out of a
-//! file that they saved there themselves. Its cookies, its passwords and its keys are never looked at.
+//! What the person has in another browser: the pages they marked and the sites they use most. Nothing in here
+//! looks at its cookies, its passwords or its keys: that is `signins.rs`, on a Mac, when the person presses for it. Here
+//! passwords come only out of a file that they saved there themselves.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use crate::origin_of;
 use crate::signs::Secret;
 use crate::zip;
 
-/// The only files of another browser that are ever opened.
+/// The only files of another browser that are opened for its pages.
 const FILES: [&str; 3] = ["Bookmarks", "History", "StorableSidebar.json"];
 /// So many of the addresses that were used most.
 const MOST: usize = 1_000;
@@ -111,7 +112,7 @@ fn leaves(stays: &mut Vec<(&'static str, usize)>, what: &'static str, many: usiz
 #[derive(Clone, Debug, PartialEq)]
 pub struct Other {
     pub name: &'static str,
-    folder: PathBuf,
+    pub(crate) folder: PathBuf,
 }
 
 /// Those of the person whose own folder this is, that keep what they know as Chrome does.
@@ -135,7 +136,7 @@ pub fn others(home: &Path) -> Vec<Other> {
 
 impl Other {
     /// A browser has a folder for each of its people.
-    fn profiles(&self) -> Vec<PathBuf> {
+    pub(crate) fn profiles(&self) -> Vec<PathBuf> {
         let all = std::fs::read_dir(&self.folder).into_iter().flatten().flatten().map(|it| it.path());
         let mut all: Vec<_> = all.filter(|it| FILES[..2].iter().any(|file| it.join(file).is_file())).collect();
         all.sort();

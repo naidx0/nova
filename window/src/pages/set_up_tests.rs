@@ -10,7 +10,8 @@ use super::tests::page;
 use super::{brings, seen, set_up, signed, web};
 use crate::tests::Screen;
 
-const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+pub(super) const PLAIN: Modifiers =
+    Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 const HEAD: &str = "name,url,username,password,note\n";
 
 pub fn folder_of(home: &Path, browser: &str) -> PathBuf {
@@ -61,7 +62,7 @@ pub fn at_home(s: &mut Screen, makes: impl FnOnce(&Path)) -> PathBuf {
 }
 
 /// The connections with "Set up this computer", in a home that `makes` fills.
-fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
+pub(super) fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
     let mut s = Screen::new();
     let home = at_home(&mut s, makes);
     s.press("#connections");
@@ -69,7 +70,7 @@ fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
     (s, home)
 }
 
-fn opened(s: &mut Screen) {
+pub(super) fn opened(s: &mut Screen) {
     if s.all("#setup-here").is_empty() {
         s.press("#connections");
         s.run(400.0);
