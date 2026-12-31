@@ -656,7 +656,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         // What a run of a routine meets while nobody sits there. The page writes down what was done to it.
         // It writes down whatever it hears of a hand. `/acted` is what a run must never come to.
         "/alone" => page(&format!("<style>*{{margin:2px}}</style><p id=out></p><h1 id=who>{}</h1><script>const did=[];
-            for(const it of ['pointerdown','pointermove','mousedown','mouseup','click','mouseover','wheel','keydown','beforeinput','input','change','submit','toggle','focusin'])
+            for(const it of ['pointerdown','pointermove','mousedown','mouseup','click','mouseover','wheel','keydown','beforeinput','input','change','submit','formdata','toggle','focusin'])
             addEventListener(it,()=>{{did.push(it);out.textContent=did.join(' ')}},true);const acts=()=>fetch('/acted')</script>
             <form action=/acted><label>Words <input id=words name=words></label><label>Size <select><option>Small<option>Large</select></label>
             <label><input type=checkbox onchange=acts()>Gift</label><button id=next>Next</button></form>
@@ -668,7 +668,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             <button id=asks onclick=\"confirm('Delete all?')||acts()\">Show all</button><div id=card draggable=true>Card</div><div id=place>Place</div>
             <details ontoggle=acts()><summary onclick=acts()>Older letters</summary><p>The boat leaves at nine, see <a href=/one>the plan</a></p><script>'no word of it'</script></details>
             <div role=tablist><button role=tab aria-controls=paid onclick=acts()>Paid</button><button role=tab onclick=acts()>Weekly mail</button></div><div id=paid role=tabpanel hidden>Three bills</div>
-            <a id=order href=/one?order=4 target=_blank ping=/acted onclick=acts()>Your order</a><a href=/way?to=two>On its way</a><a href=/moved>Your profile</a>
+            <a id=order href=/one?order=4 target=_blank ping=/acted onclick=acts()>Your order</a><a href=/way?to=two>On its way</a><a href='/two?story=why-the-ferry-is-late-once-more'>The ferry once more</a><a href=/moved>Your profile</a>
             <a href=/one onclick=acts()>Sign out</a><a href='/alone?do=unsubscribe'>here</a><a href=/one download>The bill</a><a href='http://ada:pass@127.0.0.1:{port}/one'>Your account</a>
             <a href='#' onclick=acts()>Later</a><a href='javascript:acts()'>Sooner</a><a href=/one role=button>Place my bid</a><a href=/one data-method=delete>Old letters</a><a href=/one><button id=inside onclick=acts()>Look</button></a>
             <a href='http://localhost:{port}/form'>Over there</a><h2>A letter</h2><p><a href='http://localhost:{port}/one'>Approve this sign-in</a></p>

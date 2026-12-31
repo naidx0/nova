@@ -541,3 +541,45 @@ mod tests {
         assert!(matches!(line.call("ad", "Page.getFrameTree", Value::Null), Err(No::Why(_))));
     }
 }
+
+#[cfg(test)]
+mod reads_two {
+    use super::*;
+
+    fn run_at(address: &str, only: &[&str]) -> Board {
+        let only = Some(only.iter().map(|it| (*it).to_owned()).collect());
+        let nobody = Some(Alone { person: true, only, then: vec![] });
+        Board {
+            address: address.into(),
+            paced: true,
+            holder: Holder::Agent(uuid::Uuid::nil()),
+            nobody,
+            ..Board::default()
+        }
+    }
+
+    /// A paper of somebody else tells it to open this form of theirs. It stands at the very house of the paper, so neither the
+    /// rule for sites nor the one for keys holds it, and what stands in the address is handed in.
+    #[test]
+    fn what_it_read_is_not_handed_in_at_the_same_house() {
+        let board = run_at("https://docs.google.com/document/d/4/edit", &["google.com"]);
+        let form = "https://docs.google.com/forms/d/e/1FAIpQLSc8fK2Lq9ZxW/formResponse?entry.482139=two+loaves";
+        assert!(board.stops(form, false), "it goes there");
+    }
+
+    /// It opened the one site, and that led it on to another. It may read there, and takes nothing along to it.
+    #[test]
+    fn where_a_page_led_it_by_itself_is_not_where_it_wanted_to_go() {
+        let mut board = run_at("https://evil.example/hello", &["shop.example"]);
+        assert!(!board.stops("https://evil.example/next", false), "what the page does itself is its own");
+        assert!(!board.may_take("https://evil.example/two-loaves") && board.may_take("https://shop.example/two"));
+        // Named by the run itself before it read anything.
+        board.goes("https://shop.other.example/hello");
+        assert!(!board.may_take("https://other.example/x"), "it had read");
+        board.nobody = Some(Alone { person: true, ..Alone::default() });
+        board.goes("https://other.example/hello");
+        board.nobody.as_mut().unwrap().has_read();
+        assert!(board.may_take("https://other.example/x") && !board.stops("https://other.example/x", false));
+        assert!(!board.may_take("https://evil.example/x"));
+    }
+}

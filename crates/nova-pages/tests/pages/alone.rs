@@ -207,6 +207,8 @@ fn a_page_of_a_run_that_was_put_away_comes_back_under_the_same_rule() {
     w.pages.has_memory(crate::world::roomy);
     let its = w.open_as(ACCOUNT, "/one");
     assert_eq!(runs(&w, its, "return 1", None).end, End::Done);
+    // One that an agent has rests later than one waits here.
+    w.pages.leave(its, w.agent);
     w.until("its sleep", || w.pages.loses_nothing(its));
     w.pages.put_away(its);
     w.until("the end of its program", || w.pages.is_away(its));
@@ -261,6 +263,28 @@ fn once_it_read_what_others_wrote_a_run_opens_only_what_it_should() {
     let want = Want::Run { program: after.clone(), folder: Some(std::env::temp_dir()) };
     assert_eq!(w.ask_as(its, want, Some(named)).end, End::Done);
     well(its, &format!("goto({:?}); {goes}", w.site.at("/one")), None);
+    // At the same site another person can have a form. What it made up itself may carry nothing there, what stands on a page may.
+    let story = "/two?story=why-the-ferry-is-late-once-more";
+    let own_words = w.site.at("/two?words=two-loaves-and-a-letter-from-ada");
+    let key = w.site.at("/one?order=8fK2Lq9ZxW");
+    for (address, says) in [(&own_words, &here), (&key, &key)] {
+        let program = format!("goto({:?}); read(); goto({address:?})", w.site.at("/alone"));
+        let answer = runs(&w, its, &program, own.clone());
+        assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", says, ""))), "{address}: {}", answer.text);
+        assert!(!w.site.asked().iter().any(|it| address.ends_with(it.as_str())), "{address}: {:?}", w.site.asked());
+    }
+    well(its, &format!("goto({:?}); read(); goto({:?})", w.site.at("/alone"), w.site.at(story)), own.clone());
+    // Also from the next page on, for it read them all at once.
+    well(
+        its,
+        &format!(
+            "goto({:?}); read(); goto({:?}); goto({:?})",
+            w.site.at("/alone"),
+            w.site.at("/one"),
+            w.site.at(story)
+        ),
+        own.clone(),
+    );
     // Where it has the sign-in of the person it goes too.
     w.pages.sites(vec![(there.clone(), true)]);
     well(w.open_as(ACCOUNT, "/alone"), &goes, own);
