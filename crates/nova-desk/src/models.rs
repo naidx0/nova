@@ -723,6 +723,7 @@ impl Desk {
     pub fn look_again(&mut self) {
         for h in 0..self.hosts.len() {
             if self.hosts[h].reach == crate::Reach::Here {
+                self.hosts[h].silent = (0, 0);
                 self.ask(h, crate::Asked::Agents, nova_model::Get::Agents);
             }
         }
