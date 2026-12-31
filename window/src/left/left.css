@@ -142,10 +142,10 @@
 .session .end { flex: none; display: flex; align-items: center; gap: 5px; font: var(--row-second); color: var(--quiet); }
 .session .end .ico { width: 14px; height: 14px; }
 /* The ring gives way to it. */
-.turned :is(.stands, .end, .sign) .ico { animation: turns-to var(--turns) var(--lands); }
+.turned :is(.stands, .end) .ico, .turned .sign .ico { animation: turns-to var(--turns) var(--lands); }
 /* It grows out of the middle cell, which is so large. */
 @keyframes turns-to { from { opacity: 0.5; transform: scale(0.32); } }
-@media (prefers-reduced-motion: reduce) { .turned :is(.stands, .end, .sign) .ico { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .turned :is(.stands, .end) .ico, .turned .sign .ico { animation: none; } }
 /* The title keeps clear of the longest time, "59 min": 43 with its fade, and 10 between. Behind a title in two parts 7 are enough,
    because its end does not fade. */
 .first:has(.clock) .name { max-width: calc(100% - 53px); }
