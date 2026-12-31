@@ -1,0 +1,4 @@
+/* A sign that floats over its ground. --g: the edge of the ground, 64 or more. Below 64 the sign stands alone. */
+.ground-of { position: relative; display: grid; place-items: center; width: var(--g); height: var(--g); border-radius: calc(var(--g) * .26); overflow: hidden; background: #0b0b0c; color: #fff; }
+.ground-of > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ground-of > svg { position: relative; width: calc(var(--g) * .46); height: calc(var(--g) * .46); filter: drop-shadow(0 0 calc(var(--g) * .055) rgb(0 0 0/60%)) drop-shadow(0 calc(var(--g) * .012) calc(var(--g) * .012) rgb(0 0 0/55%)) drop-shadow(0 calc(var(--g) * .06) calc(var(--g) * .07) rgb(0 0 0/60%)); }
