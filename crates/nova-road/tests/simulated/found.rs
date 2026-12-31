@@ -132,8 +132,19 @@ async fn until(windows: &mut [Window], long: Duration, ready: impl Fn(usize, &Wi
     [first, second][..many].to_vec()
 }
 
-/// For each of the windows how long it took, counted from when the one that was away is there.
-async fn back_after(line: Line, rests: u64, away: Away) -> Vec<Option<Duration>> {
+/// How many packets go in ten minutes in which nobody does anything.
+async fn at_rest(line: &Line, windows: &mut [Window]) -> usize {
+    let Line::Made(net) = line else { return 0 };
+    let never = |_: usize, _: &Window| false;
+    until(windows, Duration::from_secs(60), never).await;
+    let before = net.count().packets;
+    until(windows, Duration::from_secs(600), never).await;
+    net.count().packets - before
+}
+
+/// For each of the windows how long it took, counted from when the one that was away is there. `quiet`: how much goes at rest,
+/// before and after.
+async fn back_after(line: Line, rests: u64, away: Away, mut quiet: Option<&mut Vec<usize>>) -> Vec<Option<Duration>> {
     let keys = [Memory::new(), Memory::new()];
     let mut hosts = vec![];
     for at in [0, 1] {
@@ -150,6 +161,9 @@ async fn back_after(line: Line, rests: u64, away: Away) -> Vec<Option<Duration>>
     let never = |_: usize, _: &Window| false;
     // Whatever the start still does has come to rest.
     until(&mut windows, Duration::from_secs(rests), never).await;
+    if let Some(quiet) = &mut quiet {
+        quiet.push(at_rest(&line, &mut windows).await);
+    }
 
     let cuts = |it: bool| match &line {
         Line::Made(net) if it => net.cut(),
@@ -195,6 +209,9 @@ async fn back_after(line: Line, rests: u64, away: Away) -> Vec<Option<Duration>>
         (!ends || w.welcomes > before[n]) && w.here() && w.desk.thing(news[n]).is_some()
     });
     let took = took.await.into_iter().map(|it| it.map(|it| it - since)).collect();
+    if let Some(quiet) = &mut quiet {
+        quiet.push(at_rest(&line, &mut windows).await);
+    }
     for it in hosts {
         it.ends(End::Dies, || ()).await;
     }
@@ -219,7 +236,7 @@ fn storm(hows: &[End]) {
                         for seed in 0..seeds * if secs == 0 && !relay { 6 } else { 1 } {
                             many += 1;
                             let seed = seed * 97 + (n * 31 + m * 13 + k * 5 + j * 3) as u64;
-                            let took = one(seed, false, away);
+                            let took = one(seed, false, away, None);
                             if took.iter().any(|it| it.is_none_or(|it| it > SOON)) {
                                 late.push(format!("{seed} {away:?}: {}", says(&took)));
                             }
@@ -236,7 +253,30 @@ fn storm(hows: &[End]) {
 /// every new call at the old address.
 #[test]
 fn a_computer_whose_engine_starts_anew_is_found_again_from_both_sides() {
-    storm(&[End::Dies, End::Stops, End::Closes]);
+    storm(&[End::Dies]);
+}
+
+#[test]
+fn a_computer_whose_engine_was_stopped_is_found_again_from_both_sides() {
+    storm(&[End::Stops]);
+}
+
+#[test]
+fn a_computer_whose_engine_said_goodbye_is_found_again_from_both_sides() {
+    storm(&[End::Closes]);
+}
+
+/// What goes over the line in ten minutes in which nobody does anything, before one of them was away and after.
+/// Calls that find nobody would go on for ever: with those it was more than twice as much.
+#[test]
+fn whoever_was_found_again_is_as_quiet_as_before() {
+    for how in [End::Sleeps, End::Dies, End::Stops] {
+        let away = Away { first: true, how, moved: true, both: true, relay: false, secs: 30 };
+        let mut quiet = vec![];
+        one(7, false, away, Some(&mut quiet));
+        println!("{how:?}: {quiet:?} packets, before and after");
+        assert!(quiet[1] <= quiet[0] * 3 / 2, "busier after it was found again: {how:?} {quiet:?}");
+    }
 }
 
 /// Nothing ended there, so nothing begins anew: only its network went and is back.
@@ -262,7 +302,7 @@ fn how_long_until_it_is_found() {
                 for first in bools("FIRST") {
                     for moved in bools("MOVED") {
                         let away = Away { first, how, moved, both, relay: set("RELAY", "") == "1", secs };
-                        let all: Vec<_> = (0..seeds).map(|seed| says(&one(seed, real, away))).collect();
+                        let all: Vec<_> = (0..seeds).map(|seed| says(&one(seed, real, away, None))).collect();
                         println!("{away:?}: {}", all.join(" "));
                     }
                 }
@@ -271,7 +311,7 @@ fn how_long_until_it_is_found() {
     }
 }
 
-fn one(seed: u64, real: bool, away: Away) -> Vec<Option<Duration>> {
+fn one(seed: u64, real: bool, away: Away, quiet: Option<&mut Vec<usize>>) -> Vec<Option<Duration>> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(!real).build();
     runtime.expect("a runtime").block_on(async {
         let line = if real {
@@ -281,7 +321,7 @@ fn one(seed: u64, real: bool, away: Away) -> Vec<Option<Duration>> {
             let net = Net::new(seed, Day { router: [router; 2], ..clear() });
             Line::Made(net)
         };
-        back_after(line, if real { 2 } else { 20 + seed % 7 }, away).await
+        back_after(line, if real { 2 } else { 20 + seed % 7 }, away, quiet).await
     })
 }
 
