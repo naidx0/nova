@@ -526,7 +526,7 @@ fn not(nova: &mut Nova, thing: ThingId, why: String, short: &'static str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use nova_model::{Down, Host, HostId, Kind, PROTOCOL, Row, StartId, Thing, Workspace, WorkspaceId};
 
     use super::*;
@@ -545,11 +545,11 @@ mod tests {
     }
 
     /// A session of another computer, and nobody at the end of that road but the test.
-    fn far() -> (Screen, ThingId) {
+    pub fn far() -> (Screen, ThingId) {
         there(ThingId::new(), ThingId::new())
     }
 
-    fn there(id: ThingId, nova: ThingId) -> (Screen, ThingId) {
+    pub fn there(id: ThingId, nova: ThingId) -> (Screen, ThingId) {
         let mut s = Screen::new();
         let space = WorkspaceId::new();
         let host = Host {
@@ -576,7 +576,7 @@ mod tests {
         (s, id)
     }
 
-    fn opening(s: &Screen) -> u64 {
+    pub fn opening(s: &Screen) -> u64 {
         let opens = &s.window.nova.see::<Files>().far.opens;
         assert_eq!(opens.len(), 1);
         *opens.keys().next().unwrap()

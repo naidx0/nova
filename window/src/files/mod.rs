@@ -3,6 +3,8 @@
 //! (pages, PDF, video, sound). The rest the window draws itself. A file that was written again shows again.
 
 mod beside;
+#[cfg(test)]
+mod beside_tests;
 mod card;
 mod draws;
 pub mod far;
