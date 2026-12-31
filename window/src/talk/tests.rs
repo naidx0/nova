@@ -6814,22 +6814,22 @@ fn a_step_of_one_builds_only_that_one() {
     }
 }
 
-/// A session on another computer, which goes away: who helps there stays in sight, named by that computer, with since when
-/// and no light, and nothing that one could press to end them.
+/// A session on another computer, which goes away: who helps there stays in sight, with since when and no light, and nothing
+/// that one could press to end them. Which computer that is says the line over the box, once for all of them (decided 67).
 #[test]
 fn helpers_on_a_computer_that_went_away_say_so() {
     let mut s = tower_goes(&["Check the addresses", "Write the letter"]);
     s.watch();
     s.until("their lines", |s| s.all(".helps").len() == 2);
     s.run(300.0);
-    assert_eq!(s.each(".helper-now .gone"), ["Tower"; 2]);
+    assert!(s.all(".helps .gone").is_empty(), "{:?}", s.each(".helps"));
     assert!(
         s.all(".helps :is(.shines, .step-lit), .helper-stop").is_empty()
             && s.all(".helps .helper-time .clock").len() == 2,
         "{}",
         s.text()
     );
-    assert_eq!(s.all(".talk-gone").len(), 1, "the line says it, also when nobody watches them");
+    assert_eq!(s.each(".talk-relay b"), ["Tower is away"], "the line says it, also when nobody watches them");
     s.still_at("story-14-away", 1440.0, 900.0);
 }
 
@@ -6838,11 +6838,11 @@ fn helpers_on_a_computer_that_went_away_say_so() {
 #[test]
 fn a_session_whose_computer_went_away_has_no_light_and_no_stop() {
     let mut s = tower_goes(&[]);
-    s.until("it says so", |s| s.says(".talk-gone .gone") == "Tower");
+    s.until("it says so", |s| s.each(".talk-relay b") == ["Tower is away"]);
     s.run(300.0);
     assert!(
-        s.all(".edge-light, .send.stops, .talk-gone .shines").is_empty()
-            && s.says(".talk-gone").contains("Your words wait here"),
+        s.all(".edge-light, .send.stops, .talk-now .shines").is_empty()
+            && s.says(".talk-relay").contains("Your words wait here"),
         "{}",
         s.text()
     );

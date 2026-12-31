@@ -2078,7 +2078,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 <button class="act bare" on:click={press(move |n| n.act(|d| d.end_now(thing)))}>{words::END_NOW}</button>
             </p></div>
         }
-        if let Some(it) = gone { <div class="talk-row"><p class="ended talk-later">{|doc: &mut Document, at| signs::gone(doc, at, &it, true)}<span>{words::SHOWS_LATER}</span></p></div> }
+        if let Some(it) = gone { <div class="talk-row"><p class="ended talk-later">{words::shows_when(&it.nick)}</p></div> }
         else if let Some(why) = trouble { <div class="talk-row">{|doc: &mut Document, at| ended(doc, at, &why)}</div> }
         if !ways.is_empty() { <div class="talk-row goes-on">
             if let Some((at, agent)) = no_plan { <button id={format!("another-account-{thing}")} class="act" on:click={{

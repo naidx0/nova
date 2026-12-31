@@ -872,7 +872,7 @@ fn a_computer_that_is_away() {
     each("13-away", makes, |it| {
         it.shot("1-session");
         // Under the pointer: in the talk, and on its line in the list, small and with all three lines.
-        assert!(it.tells(&[".talk-gone .gone", ".talk-gone"]));
+        assert!(it.tells(&[".talk-relay b", ".talk-gone .gone", ".talk-gone"]));
         it.shot("4-under-the-pointer");
         it.leaves();
         for (lines, moment) in [(Lines::One, "5-small-line"), (Lines::Three, "6-large-line")] {

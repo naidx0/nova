@@ -1,5 +1,6 @@
 //! A helper that was stopped, or whose computer is away: over the box one line says so and how far it is, and from there
-//! another one goes on with it. The first one leads to the next one. While it works there is no such line.
+//! another one goes on with it. The first one leads to the next one. While it works there is no such line. The same line says of
+//! every session that its computer is away.
 
 use nova_desk::relay::{ELSEWHERE, Next};
 use nova_model::{HostId, Place, ThingId, computer::Kind};
@@ -9,7 +10,7 @@ use crate::float::Under;
 use crate::nova::Nova;
 use crate::press::{item, opens, press};
 use crate::start::Icon;
-use crate::{helpers, marks, signs};
+use crate::{clock, helpers, marks, signs};
 
 use super::there;
 
@@ -17,10 +18,12 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     let line = nova.desk.stands_at(thing);
     let of = nova.desk.thing(thing).and_then(|it| it.from);
     let way = nova.desk.goes_on_with(thing);
-    ui!(retain doc, at =>
+    let gone = nova.desk.absent_from(thing).filter(|gone| line.as_ref().is_some_and(|it| it.head == gone.says()));
+    let mut says = NodeId::default();
+    let node = ui!(retain doc, at =>
         <div class="lacks-place">
             if let Some(it) = line {
-                <div id={line_of(thing)} class="lacks talk-relay" role="status">
+                <div ref={&mut says} id={line_of(thing)} class="lacks talk-relay" role="status">
                     {move |doc: &mut Document, at| sign(doc, at, it.made.unwrap_or(Kind::Desktop), it.asleep)}
                     <b>{it.head}</b>
                     <span class="fades lacks-says">{it.says}</span>
@@ -36,7 +39,14 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                 </div>
             }
         </div>
-    )
+    );
+    // Since when, and what that means for what one sends.
+    match gone {
+        Some(gone) => clock::names(doc, says, "title", gone.seen, move |ms| gone.tells(ms)),
+        None if says != NodeId::default() => clock::forgets(doc, says, "title", ""),
+        None => {}
+    }
+    node
 }
 
 fn sign(doc: &mut Document, at: NodeId, made: Kind, asleep: bool) -> NodeId {

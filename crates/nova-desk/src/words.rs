@@ -213,6 +213,10 @@ pub const RESTED: &str = " had nothing to do for a while, so Nova ended its prog
 pub const ENGINE_AWAY: &str = "Nova's engine is not answering";
 /// In the place of a talk that is not here yet.
 pub const SHOWS_LATER: &str = "The conversation shows when it is back";
+/// The same where the line that says who is away stands elsewhere.
+pub fn shows_when(name: &str) -> String {
+    format!("The conversation shows when {name} is back")
+}
 pub const COMPUTER_AWAY: &str = "Its computer is away";
 /// No line came about, and nobody knows whether it is away.
 pub const COMPUTER_SILENT: &str = "Its computer is not answering";

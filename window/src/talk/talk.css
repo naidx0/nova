@@ -221,7 +221,6 @@
 /* From here on somebody else answers. */
 .speaks .swap-sign { width: 15px; }
 .speaks { display: flex; align-items: center; gap: 10px; padding: 6px 0; font: var(--second); color: var(--words3); }
-.talk-later { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .slow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0; font: var(--work); color: var(--words2); }
 
 /* Work is one line in the talk, where the answer will stand. */

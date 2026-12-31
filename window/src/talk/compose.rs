@@ -491,15 +491,11 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         }
     });
     let came = nova.desk.tally(thing).filter(|_| now.is_some()).map(tallied).unwrap_or_default();
-    // What one sends waits, whatever it did last. That the engine is gone the foot says.
+    // That a computer is away says the line over this one (`relay`), and that the engine is gone the foot.
     let away =
         nova.desk.absent_from(thing).filter(|it| !it.engine || nova.desk.thing(thing).is_some_and(|it| it.busy()));
-    // Of a helper the line over this one says who is away. Then here stands only that words wait.
-    let told = nova.desk.stands_at(thing).is_some();
-    let gone = away.as_ref().filter(|it| !it.engine && (it.waits || !told));
     let leads = leads(nova, thing);
     let there = leads.is_some()
-        || gone.is_some()
         || away.as_ref().map_or(now.is_some(), |it| it.engine)
         || doing.is_some()
         || goal.is_some()
@@ -535,9 +531,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
             }
             if there {
                 <div class="talk-now" class:only-signs={bare}>
-                    if let Some(it) = gone {
-                        <div class="talk-does talk-gone" role="status">if !told { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} }if it.waits { <span class="fades">{words::WAITS_HERE}</span> }</div>
-                    } else if let Some(it) = away.as_ref().filter(|it| it.engine) {
+                    if let Some(it) = away.as_ref().filter(|it| it.engine) {
                         <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::still(doc, at)}<span class="talk-since">{|doc: &mut Document, at| clock::short(doc, at, it.seen)}</span><span class="fades">{it.says()}</span></div>
                     } else if let Some((since, says)) = now.as_ref().filter(|_| !helps.is_empty()) {
                         {|doc: &mut Document, at| crew::waits(doc, at, nova, thing, &helps, (*since, says), alone)}

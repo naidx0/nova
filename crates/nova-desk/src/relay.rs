@@ -1,5 +1,5 @@
 //! How far a helper is with the parts of its work, and who goes on with that where: when it was stopped, or its computer is
-//! away.
+//! away. Of every other session the same line says only that.
 
 use nova_model::{Act, Body, CallState, Fares, Get, Got, HostId, Ms, No, Place, Relay, Thing, ThingId, Tool, computer};
 
@@ -7,7 +7,7 @@ use crate::{Asked, Desk, Reach, Said, Show, View};
 
 pub const ELSEWHERE: &str = "Go on elsewhere";
 
-/// The one line over the box of a helper.
+/// The one line over the box of a session that does not go on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stands {
     pub head: String,
@@ -26,6 +26,8 @@ pub enum Next {
     Leads(Option<ThingId>),
     /// It waits for a yes that is given only at its computer.
     Waits,
+    /// Its computer has to come back.
+    Back,
 }
 
 /// How far it is, and what it is at or comes next.
@@ -103,8 +105,31 @@ impl Desk {
 
     /// Why it does not go on, or who goes on with it. While it works its own line and its computer under the box say all.
     pub fn stands_at(&self, id: ThingId) -> Option<Stands> {
-        let it = self.thing(id).filter(|it| it.is_thread() && !it.inside && it.from.is_some())?;
-        let (_, relay, _) = self.sent(it)?;
+        let it = self.thing(id).filter(|it| it.is_thread() && !it.inside)?;
+        self.relayed(it).or_else(|| self.stands_away(id))
+    }
+
+    /// Its computer is away. In the window that is said here and nowhere else, and the list has its small sign (decided 67).
+    fn stands_away(&self, id: ThingId) -> Option<Stands> {
+        let it = self.absent_from(id).filter(|it| !it.engine)?;
+        Some(Stands { head: it.says(), says: it.means().into(), made: Some(it.made), asleep: true, next: Next::Back })
+    }
+
+    /// Whether a session in sight says over its box that the computer at the end of this road is away. A question that is open
+    /// has the place of that line.
+    pub fn says_away(&self, road: &str) -> bool {
+        self.places.in_front().into_iter().any(|it| {
+            let View::Thing(id) = it else { return false };
+            let there = self.lies_on(id).is_some_and(|h| self.hosts[h].road.as_deref() == Some(road));
+            let says = |gone: crate::Absent| self.stands_at(id).is_some_and(|it| it.head == gone.says());
+            there && self.questions(id).is_empty() && self.absent_from(id).is_some_and(says)
+        })
+    }
+
+    /// A helper that another one goes on with, or could.
+    fn relayed(&self, it: &Thing) -> Option<Stands> {
+        let id = it.id;
+        let (_, relay, _) = self.sent(it).filter(|_| it.from.is_some())?;
         if relay.to.is_some() {
             let now = self.at_last(it);
             let head = now.map_or("Goes on elsewhere".into(), |now| match self.works_at(now.id) {

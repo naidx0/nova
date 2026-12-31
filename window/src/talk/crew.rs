@@ -657,7 +657,9 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let sign = |doc: &mut Document, at| if gave_up { over(doc, at, true, false) } else { sign(doc, at, it) };
     // Until a real step arrives the header already says that this group is working.
     let role = glass && works(it) && does == words::AT_WORK && !it.role.is_empty();
-    let step = |doc: &mut Document, at| step(doc, at, it, if role { &it.role } else { &does }, glass);
+    // Where its session is on that computer too, the line over the box says so for both (decided 67).
+    let said = it.away.is_some() && it.away == nova.desk.absent_from(thing);
+    let step = |doc: &mut Document, at| step(doc, at, it, if role { &it.role } else { &does }, glass, said);
     let end = |doc: &mut Document, at| {
         let Some(stop) = stop else { return at };
         ui!(retain doc, at => <button class="icon helper-stop" title={words::STOP} aria-label={format!("Stop {}", it.does)} on:click={press(move |n| n.act_then_type(|d| stop.does(d)))}><i:stop/></button>)
@@ -781,13 +783,13 @@ fn lit(doc: &mut Document, at: NodeId, works: bool, says: Part) -> NodeId {
 }
 
 /// Its newest step, and since when nothing came of it. `over` the box it has the light of the line there, and in the talk that
-/// of the titles at the left.
+/// of the titles at the left. `said`: who is away is said already.
 /// Around it stands `helper-now` as a recording of its own, with the edge where it fades: else the light draws the whole row anew.
-fn step(doc: &mut Document, at: NodeId, it: &Helper, does: &str, over: bool) -> NodeId {
+fn step(doc: &mut Document, at: NodeId, it: &Helper, does: &str, over: bool, said: bool) -> NodeId {
     let (works, mut lit, mut passes) = (works(it), None, None);
     let quiet = it.heard.filter(|_| works);
     if let Some(who) = &it.away {
-        return ui!(retain doc, at => <span class="helper-step">{|doc: &mut Document, at| signs::gone(doc, at, who, true)}</span>);
+        return ui!(retain doc, at => <span class="helper-step">if !said { {|doc: &mut Document, at| signs::gone(doc, at, who, true)} }</span>);
     }
     let node = ui!(retain doc, at =>
         <span class="helper-step" class:busy-step={it.busy}>
@@ -811,7 +813,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &He
     ui!(retain doc, at =>
         <div class="helper-line helps" class:silent={silent} class:calls-you={it.asks}>
             <span class="helper-sign">{|doc: &mut Document, at| sign(doc, at, it)}</span>
-            <span retain="fragment" class="helper-now fades">{|doc: &mut Document, at| step(doc, at, it, &does, true)}</span>
+            <span retain="fragment" class="helper-now fades">{|doc: &mut Document, at| step(doc, at, it, &does, true, false)}</span>
             <span class="helper-time">{|doc: &mut Document, at| time(doc, at, it)}</span>
         </div>
     )

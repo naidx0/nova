@@ -326,6 +326,32 @@ fn one_line_says_why_a_helper_does_not_go_on_and_who_does() {
     assert_eq!(it, None, "it is done");
 }
 
+/// The computer of a session is away: one line over its box says who, and what that means. Once it is back nothing is said. The
+/// computer that the person sits at is never away, and only its engine can be gone (decided 67).
+#[test]
+fn one_line_says_that_the_computer_of_a_session_is_away() {
+    use nova_model::Down;
+    let mut hosts = [Engine::new("PC", 7), Engine::new("Mac mini", 8)];
+    hosts.iter_mut().for_each(|it| it.calm = true);
+    let spaces = [hosts[0].space("Shop"), hosts[1].space("Till")];
+    let [here, there] = [0, 1].map(|at| hosts[at].thread(spaces[at], "Letter"));
+    let (mut app, mut rng) = (App::here(2, 1), Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    let line = |app: &App, id| app.desk.stands_at(id).map(|it| (it.head, it.says, it.made, it.asleep));
+    assert_eq!([here, there].map(|id| line(&app, id)), [None, None]);
+    let goes = |app: &mut App, at: usize, words: &str| {
+        let road = app.road(at);
+        app.desk.hear(&road, Down::Bye { words: words.into() });
+    };
+    [0, 1].map(|at| goes(&mut app, at, nova_model::AWAY));
+    let mini = Some(computer::Kind::Mini);
+    let away = Some(("Mac mini is away".into(), "Your words wait here".into(), mini, true));
+    assert_eq!((line(&app, here), line(&app, there)), (None, away));
+    // One that answers and lets nobody in said why, and that counts more.
+    goes(&mut app, 1, "It is not open to you.");
+    assert_eq!(line(&app, there).unwrap().1, "It is not open to you");
+}
+
 /// The window reaches both computers, so it shows the session where it works. How far it is, that its computer is away and
 /// who goes on with it knows the computer of whoever sent it, and the press goes there.
 #[test]

@@ -324,9 +324,10 @@ pub fn heard(nova: &mut Nova, road: &str, load: Load) {
     }
 }
 
-/// One that cannot be reached is always said.
+/// One that cannot be reached is always said: here, or by the session in front that is on it (decided 67).
 fn away(nova: &Nova) -> Vec<String> {
     let all = nova.desk.computers().into_iter().filter(|c| c.reach == Reach::Away && !c.words.is_empty());
+    let all = all.filter(|c| c.road.is_none_or(|road| road == HERE || !nova.desk.says_away(road)));
     all.map(|c| match c.road {
         Some(HERE) => c.words,
         // Only on this computer there is an engine to speak of.
