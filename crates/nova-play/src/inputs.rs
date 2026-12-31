@@ -12,9 +12,9 @@ use crate::{
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, AskMoments, Browser, CallerId, DecisionId, Do, DoAccount, DoControl, DoDoor, DoDraft, DoWaiting,
-    DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer, PersonId, RoutineId,
-    RuleId, RunId, ServerId, Soon, SortedBy, ThingId, Up, Use, Want, Yours,
+    Act, ActId, AskId, AskMoments, BatchId, Browser, CallerId, DecisionId, Do, DoAccount, DoBatch, DoControl, DoDoor,
+    DoDraft, DoWaiting, DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer,
+    PersonId, RoutineId, RuleId, RunId, ServerId, Soon, SortedBy, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -137,6 +137,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     name,
                     program: "Till".into(),
                     tab: false,
+                    whole: false,
                     needs: None,
                 }]),
                 None,
@@ -146,6 +147,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         LinkOffers => return send(Up::Offers(true), None),
         // As it is already: this window wants all of it.
         LinkPrints => return send(Up::Prints(true), None),
+        // Nobody asked this window for it, so nothing comes of it.
+        LinkNewest => return send(Up::Newest(nova_model::HowNew::Newest), None),
         // Nobody sends the message for which this one gets ready.
         LinkSoon => {
             let pick = fine();
@@ -184,6 +187,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
         Tidy => desk.settle_after(if index % 2 == 0 { 24 } else { 0 }),
+        Board => desk.show_as_board(index % 2 == 0),
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),
         Browses => desk.browse_with(if index % 2 == 0 { Browser::Ask } else { Browser::Nova }),
@@ -257,11 +261,22 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Stop => desk.stop(thread()),
         // No session sent it, so nobody goes on with its work.
         GoOn => return send(act(Act::GoOn { thing: work.thread, new: ThingId::new(), on: None }), invalid),
+        BatchStop | BatchPutAway | BatchBringBack => {
+            let does = match verb {
+                BatchStop => DoBatch::Stop,
+                BatchPutAway => DoBatch::PutAway,
+                _ => DoBatch::BringBack,
+            };
+            return send(act(Act::Batch { batch: BatchId::new(), things: vec![thing], does, at: None }), missing);
+        }
+        // It waits for no room.
+        StartNow => return send(act(Act::StartNow { thing: work.thread, at: None }), late),
         StopCall => desk.stop_call(thread(), item()),
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),
         // Nothing goes on there without a turn.
         Job => return send(act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false }), late),
+        KeepJob => return send(act(Act::KeepJob { thing: work.thread, job: nova_model::JobId::new() }), late),
         // It works in the project itself, so there is nothing to take over.
         Copy => return send(act(Act::Copy { thing: work.thread, take: true }), late),
         // Nobody gave this thread a goal, so there is no question about its check.
@@ -309,6 +324,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetRenew => return send(get(Get::Renew("pretend".into())), None),
         GetPaces => return send(get(Get::Paces), None),
         GetRunning => return send(get(Get::Running), None),
+        GetHolds => return send(get(Get::Holds), None),
         GetBring => {
             let (id, name, piece) = (Uuid::now_v7(), "stock.txt".into(), "VGVhIDI=".into());
             return send(get(Get::Bring { id, name, at: 0, piece, last: true }), None);
@@ -443,6 +459,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let it = Get::Runs { thing: store.terminal, id: Uuid::now_v7(), command: "till".into() };
             return send(get(it), ended);
         }
+        // So does this one. What a computer has is asked by its own window alone.
+        GetCarry => return send(get(Get::Carry(nova_model::carry::AskCarry::Has(Vec::new()))), ended),
         GetUnknown => return send(get(Get::Unknown(json!({"future_read":{}}))), invalid),
         // A normal window is not a running agent. Each of these late requests must be refused.
         ToolFind => return send(tool(Want::Find { words: name }), ended),

@@ -9,7 +9,7 @@ use crate::known;
 use crate::works::{self, Place, Sum, Want, Where};
 use crate::{Desk, HERE, Reach, View, brings, words};
 use nova_model::{
-    AgentInfo, Kind, Ms, Server, ServerId,
+    AgentInfo, Beside, Kind, Ms, Server, ServerId,
     health::{Health, Is, Part},
     servers::{Login, NO_KEY, NO_PROGRAM, NO_REGISTER, NO_SIGN_IN, Reach as NetReach, WANTS_KEY, Works},
 };
@@ -802,7 +802,7 @@ pub fn is_phone(d: &Desk, row: Row) -> bool {
 fn device(name: &str) -> &str {
     match name {
         "" => "A device",
-        "tab" => "A phone",
+        nova_model::TAB => "A phone",
         "window" => "Another computer",
         name => name,
     }
@@ -917,6 +917,17 @@ fn breaks(d: &Desk, row: Row) -> Option<String> {
     (!all.is_empty()).then(|| format!("keeps stopping: {}", words::and(all)))
 }
 
+/// What is to be told of the Nova that runs there. One that is as new as here is nothing to tell.
+fn beside(d: &Desk, theirs: Option<&str>) -> String {
+    let here = d.own_computers().into_iter().find(|it| it.1.road == Some(HERE)).and_then(|it| it.1.version);
+    let Some((theirs, here)) = theirs.zip(here).filter(|(theirs, here)| theirs != here) else { return String::new() };
+    match nova_model::beside(theirs, here) {
+        Beside::Same => String::new(),
+        Beside::Newer => format!(", Nova {theirs} is newer than here"),
+        Beside::Older => format!(", Nova {theirs} is older than here"),
+    }
+}
+
 fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
     let all = d.own_computers();
     let Some((_, it)) = all.into_iter().find(|(h, _)| *h == at) else { return Stands::default() };
@@ -924,8 +935,11 @@ fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
     match it.reach {
         Reach::Here if wrong => stands(it.name, BAD, "Nova cannot keep its work there", Some(LOOK)),
         Reach::Here if let Some(breaks) = breaks(d, row) => stands(it.name, BAD, breaks, Some(LOOK)),
-        Reach::Here => stands(it.name, GOOD, "awake", None),
+        Reach::Here => stands(it.name, GOOD, format!("awake{}", beside(d, it.version)), None),
         Reach::Coming => stands(it.name, IDLE, "connecting", None),
+        Reach::Away if it.strange => {
+            stands(it.name, BAD, "its Nova and this one do not understand each other. Update both", Some(LOOK))
+        }
         Reach::Away => {
             let says = &d.hosts[at].trouble;
             // One that answers and lets nobody in says why. One that is silent is mostly asleep.

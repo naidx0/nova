@@ -1371,9 +1371,9 @@ impl Ends {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Stand {
     pub needs: usize,
-    works: usize,
+    pub works: usize,
     /// They wait for a place, so nobody is at work on theirs.
-    waits: usize,
+    pub waits: usize,
     done: usize,
     pub ends: Ends,
 }

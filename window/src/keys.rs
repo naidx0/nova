@@ -11,7 +11,7 @@ use crate::left::change::{self, Named};
 use crate::nova::Nova;
 use crate::pages;
 use crate::press::{drawn, hand};
-use crate::{all, control};
+use crate::{all, control, first};
 use crate::{reach, rooms, rove, windows};
 
 #[cfg(test)]
@@ -58,7 +58,7 @@ pub fn listen(doc: &mut Document) {
             return;
         }
         let paged = pages::paged(doc);
-        if rove::choices(doc, ev) || control::key(doc, ev, held) || pages::key(doc, ev) || !paged && all::key(doc, ev) {
+        if rove::choices(doc, ev) || control::key(doc, ev, held) || pages::key(doc, ev) || first::key(doc, ev, held) || !paged && all::key(doc, ev) {
             return;
         }
         if !paged && crate::talk::by_page::key(doc, ev) {
