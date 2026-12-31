@@ -560,6 +560,174 @@ fn setting_up_this_computer() {
     });
 }
 
+fn skill(base: &Path, name: &str, about: &str) {
+    std::fs::create_dir_all(base.join(name)).unwrap();
+    std::fs::write(
+        base.join(name).join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: {about}\n---\n{about}\n"),
+    )
+    .unwrap();
+}
+
+/// Two skills of the person, two of a project, of which git has one, and one that came with a plugin.
+fn skills() -> Screen {
+    const OWN: &str = ".agents/skills";
+    let mut s = starts(|data| {
+        skill(&data.join(OWN), "letters", "Answer a customer in a few friendly words.");
+        skill(&data.join(OWN), "notes", "Keep what was decided in one list.");
+        let shop = data.join("shop");
+        skill(&shop.join(OWN), "labels", "Print labels for the jars, twelve on a page.");
+        skill(&shop.join(OWN), "prices", "Change a price in the till and on the page.");
+        let bundle = data.join("tea-time");
+        skill(&bundle.join("skills"), "tasting", "Plan a tasting and write who comes.");
+        std::fs::create_dir_all(bundle.join(".claude-plugin")).unwrap();
+        std::fs::write(bundle.join(".claude-plugin/plugin.json"), json!({"name": "tea-time"}).to_string()).unwrap();
+        for args in [&["init", "-q"][..], &["add", ".agents/skills/prices"]] {
+            assert!(Command::new("git").args(args).current_dir(&shop).status().unwrap().success());
+        }
+    });
+    let folder = |name: &str| s.folder().join(name).to_string_lossy().into_owned();
+    let (shop, bundle) = (folder("shop"), folder("tea-time"));
+    s.window.nova.act(|d| d.make_project(0, "Shop", Some(shop)));
+    control::open(&mut s.window.nova, List::Connected);
+    s.until("the four", |s| s.all(".skill").len() == 4);
+    s.press("#connect");
+    s.types(&bundle);
+    s.until("what it is", |s| s.says("#connect-go").contains("plugin"));
+    s.press("#connect-go");
+    s.until("the plugin", |s| !s.all("#plugin-add").is_empty());
+    s.press("#plugin-add");
+    s.until("its skill", |s| s.all(".skill").len() == 5);
+    s
+}
+
+fn opens_skill(it: &mut Look, name: &str) {
+    let row = it.s.all(".skill").into_iter().find(|row| it.s.window.ui.text_content(*row).starts_with(name));
+    let entry = it.s.part(row.expect("its row"), ".entry");
+    it.s.press_with(entry, PointerButton::Primary);
+    it.s.run(500.0);
+    it.to(&[".skill.open"]);
+}
+
+/// 12: a skill is taken away and brought back. Before, its row could only be opened.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_skill_that_goes_and_comes_back() {
+    const REMOVE: &str = ".skill.open [data-does=\"remove\"]";
+    let opens = opens_skill;
+    each("12-skill", skills, |it| {
+        it.to(&[".skill"]);
+        it.s.over_nothing();
+        it.shot("1-list");
+        opens(it, "tasting");
+        it.shot("2-of-a-plugin");
+        opens(it, "prices");
+        it.shot("3-in-git");
+        opens(it, "letters");
+        if let Some(button) = seen(&mut it.s, REMOVE) {
+            it.s.over(button);
+        }
+        it.shot("4-its-press");
+        let goes = it.press(&[REMOVE]);
+        if goes {
+            it.s.until("it is gone", |s| s.says(".need-chose") == "Removed");
+        }
+        it.s.over_nothing();
+        it.shot("5-removed");
+        if goes {
+            assert!(it.press(&[".need-undo"]));
+            it.s.until("it is back", |s| s.all(".need-just").is_empty() && s.all(".skill").len() == 5);
+        }
+        it.s.over_nothing();
+        it.shot("6-back");
+        // Another day: it went, and the page was left since.
+        if goes {
+            opens(it, "letters");
+            it.press(&[REMOVE]);
+            it.s.until("it is gone", |s| s.says(".need-chose") == "Removed");
+        }
+        it.opens(List::General);
+        it.opens(List::Connected);
+        if goes {
+            it.s.until("where it is found", |s| !s.all("#skills-gone").is_empty());
+            it.to(&["#skills-gone"]);
+            it.press(&["#skills-gone"]);
+        } else {
+            it.to(&[".skill"]);
+        }
+        it.s.over_nothing();
+        it.shot("7-days-later");
+    });
+}
+
+/// 12: the same skill lies on two computers. It goes from the other one, and then that one is away. Before, there were two
+/// rows of one name, and what was on a computer that is away was not there.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_skill_on_two_computers() {
+    use crate::devices::tests::{joined, screen};
+    let desks = std::cell::RefCell::new(vec![]);
+    let makes = || {
+        let book = iroh::address_lookup::memory::MemoryLookup::new();
+        let mut a = screen("Desk", &book);
+        a.until("it is here", |s| s.window.nova.desk.nova().is_some());
+        let begins = |s: &mut Screen, name: &str| {
+            skill(&s.folder().join(".agents/skills"), "letters", "Answer a customer in a few friendly words.");
+            let work = s.folder().join(name);
+            skill(&work.join(".agents/skills"), &format!("{name}-hours"), "Write what is new about the hours.");
+            s.window.nova.act(|d| d.make_project(0, name, Some(work.to_string_lossy().into_owned())));
+            s.until("its project", |s| s.window.nova.desk.projects().iter().any(|it| it.name == name));
+        };
+        begins(&mut a, "till");
+        let (mut b, road) = joined(&mut a, &book);
+        // The newest asks whether the other one may use this computer, too.
+        b.run(1_000.0);
+        if !b.all("#yes-no").is_empty() {
+            b.press("#yes-no");
+            b.run(500.0);
+        }
+        begins(&mut b, "shop");
+        control::open(&mut b.window.nova, List::Connected);
+        // In the newest they stand behind one line.
+        b.until("the skills", |s| !s.all(".skill, #skills-show").is_empty());
+        if !b.all("#skills-show").is_empty() {
+            b.press("#skills-show");
+        }
+        b.until("the skills of both", |s| {
+            let all = s.each(".skill");
+            ["letters", "shop-hours", "till-hours"].iter().all(|it| all.iter().any(|row| row.starts_with(it)))
+        });
+        desks.borrow_mut().push((a, road));
+        b
+    };
+    each("12-skill", makes, |it| {
+        opens_skill(it, "letters");
+        let there = |s: &Screen| {
+            let line =
+                s.all(".skill.open .skill-on").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("Desk"));
+            line.and_then(|it| s.window.ui.query_all_in(it, "[data-does=\"remove\"]").unwrap().first().copied())
+        };
+        it.s.run(500.0);
+        if let Some(button) = there(&it.s) {
+            it.s.over(button);
+        }
+        it.shot("8-on-two-open");
+        if let Some(button) = there(&it.s) {
+            it.s.press_with(button, PointerButton::Primary);
+            it.s.until("it is gone there", |s| s.says(".skill.open .need-chose") == "Removed");
+        }
+        it.s.over_nothing();
+        it.shot("8-on-two-removed");
+        if it.press(&[".need-undo"]) {
+            it.s.until("it is back", |s| there(s).is_some());
+        }
+        let road = desks.borrow().last().unwrap().1.clone();
+        it.s.window.nova.act(|d| d.hear(&road, Down::Bye { words: nova_model::AWAY.into() }));
+        it.s.over_nothing();
+        it.shot("8-on-two-away");
+    });
+}
+
 /// 13: two sessions on another computer, one at work. Then it goes.
 #[test]
 #[ignore = "pictures to look at"]

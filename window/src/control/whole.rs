@@ -120,12 +120,12 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
         <div>
             <div id="whole" class="whole-place">{|doc: &mut Document, at| whole(doc, at, nova, &sum, Some(page))}</div>
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, page.skills.open(), |doc, at| ui!(retain doc, at => <div id="whole-skills">
-                for skill in page.skills.shown().iter(), key = skill.key {
-                    <div>{|doc: &mut Document, at| skills::one(doc, at, &nova.desk, page, skill)}</div>
+                for skill in page.skills.shown().iter(), key = skill.id() {
+                    <div>{|doc: &mut Document, at| skills::row(doc, at, &nova.desk, page, skill)}</div>
                 }
             </div>))}
             // Also why there are none.
-            if page.skills.open() || page.skills.many() == 0 { <div>{|doc: &mut Document, at| skills::ends(doc, at, page)}</div> }
+            if page.skills.open() || page.skills.many() == 0 { <div>{|doc: &mut Document, at| skills::ends(doc, at, &nova.desk, page)}</div> }
         </div>
     )
 }

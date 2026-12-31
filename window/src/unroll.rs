@@ -70,6 +70,7 @@ mod tests {
         ("control/library.rs", 1, "rolls"),
         ("control/looks.rs", 1, "a sheet"),
         ("control/row.rs", 1, "rolls"),
+        ("control/skills.rs", 1, "rolls"),
         (
             "control/table.rs",
             1,

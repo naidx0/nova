@@ -324,7 +324,8 @@ impl Page {
             let turn = self.connected.turn(d, open, clock);
             self.asks.extend(turn.asks);
             due = turn.next;
-            self.skills.turn(d);
+            let opens = self.skills.turn(d);
+            self.open = self.open.or(opens);
         }
         if self.mail {
             self.takes_wanted(d);
@@ -924,6 +925,8 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
                 page.through.undo_decision(d, id);
             } else if let Some(id) = page.gone.iter().rfind(|it| it.list == list).map(|it| it.id) {
                 page.undo(d, id);
+            } else if list == List::Connected {
+                page.skills.brings_last(d, page.open);
             }
         }),
         Key::Char('e') => change(nova, |page, d| {

@@ -50,7 +50,7 @@ pub fn places(d: &Desk, page: &Page) -> Vec<At> {
         return places::places(d, page).into_iter().chain(computers).collect();
     }
     let (first, rest) = all.split_at(all.partition_point(|row| row.group() == 0));
-    let skills = page.skills.shown().iter().map(|it| At::Skill(it.key));
+    let skills = page.skills.keys().map(At::Skill);
     let plugins = d.plugins.iter().map(|it| At::Plugin(it.id)).chain(first.iter().copied().map(At::Connected));
     plugins.chain(skills).chain(rest.iter().copied().map(At::Connected)).collect()
 }
@@ -625,7 +625,7 @@ pub fn reaches(on: &[&str], off: &[&str]) -> String {
 }
 
 pub fn only(name: &str) -> String {
-    if name == NO_PROJECT { "Only without a project".into() } else { format!("Only {name}") }
+    if name == NO_PROJECT { "Only without a project".into() } else { format!("Only in {name}") }
 }
 
 /// What of it one reads. The tick says already that it works, and the button that it is not here.

@@ -320,12 +320,26 @@ pub fn groups(
 
 /// It was just answered here, and says what was chosen. Then its place closes.
 pub fn just(doc: &mut Document, at: NodeId, title: &str, chose: &str, undo: Option<Press>) -> NodeId {
+    let back = undo.map(|does| Back { words: words::UNDO, key: true, does });
+    was(doc, at, title, (chose, true), back)
+}
+
+/// The way back at the end of such a line.
+pub struct Back {
+    pub words: &'static str,
+    /// Z does it, too.
+    pub key: bool,
+    pub does: Press,
+}
+
+/// `chose`: what was done with it, and whether that is over.
+pub fn was(doc: &mut Document, at: NodeId, title: &str, (chose, over): (&str, bool), back: Option<Back>) -> NodeId {
     ui!(retain doc, at =>
         <div class="need-just" role="group" aria-label={format!("{title}, {chose}")}>
             <span class="need-was fades">{title}</span>
-            <span class="need-chose"><i:check/><span class="fades">{chose}</span></span>
-            if let Some(undo) = undo {
-                <button class="act bare need-undo" aria-label={format!("{} {title}", words::UNDO)} on:click={Press::clone(&undo)}>{words::UNDO}<kbd>"Z"</kbd></button>
+            <span class="need-chose">if over { <i:check/> }<span class="fades">{chose}</span></span>
+            if let Some(Back { words, key, does }) = back {
+                <button class="act bare need-undo" aria-label={format!("{words} {title}")} on:click={Press::clone(&does)}>{words}if key { <kbd>"Z"</kbd> }</button>
             }
         </div>
     )
