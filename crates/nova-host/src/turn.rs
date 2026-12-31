@@ -860,7 +860,7 @@ const TRIED: Ms = 3 * 60 * 60_000;
 struct Refused {
     run: RunId,
     agent: String,
-    /// Since when it is refused though its plan was to be open.
+    /// Since when it is refused though the first time that was said is over, whatever short time is said then.
     since: Option<Ms>,
     /// See `Swarm::limit`.
     tries: Tries,
@@ -919,11 +919,12 @@ fn waits_again(
             w.put_item(end)?;
         }
     }
-    let since = before.as_ref().filter(|it| it.agent == agent).and_then(|it| it.since);
+    let here = before.as_ref().filter(|it| it.agent == agent);
     let since = match until {
+        // This is another limit.
         Some(until) if until - w.now >= swarm::LATER => None,
-        Some(until) if tries.is_some_and(|it| it.0 != until) => since.or(Some(w.now)),
-        _ => since,
+        _ if here.is_some() || tries.is_some_and(|it| it.1 > 0) => here.and_then(|it| it.since).or(Some(w.now)),
+        _ => None,
     };
     let tries = tries.filter(|it| until.is_some() && since.is_none_or(|since| it.0 <= since + TRIED));
     said.sent = match tries {

@@ -29,9 +29,9 @@ const EVERY: Duration = Duration::from_secs(5);
 const NEARLY: u8 = 95;
 /// Two times so close to each other are of the same limit.
 const SAME: Ms = 10 * 60_000;
-/// A plan that was to be open by now, or in less than this, opens soon.
 const MINUTE: Ms = 60_000;
-/// It opens late, or the clock here is ahead: so long after each time that it was refused all the same it is tried again.
+/// A plan opens late, or the clock here is ahead: so long after each time that it was refused all the same it is tried again,
+/// and not before the time that was said then.
 const TRIES: [Ms; 4] = [MINUTE, 3 * MINUTE, 10 * MINUTE, LATER];
 /// The last of these. What opens later than that is another limit.
 pub const LATER: Ms = 30 * MINUTE;
@@ -67,7 +67,7 @@ struct Met {
     until: Ms,
     /// When it is tried: then, or later when it was refused after that.
     tries: Ms,
-    /// How often it was refused after that.
+    /// How often it was refused after the first time that was said for it.
     late: usize,
     /// When that was.
     at: Ms,
@@ -75,12 +75,6 @@ struct Met {
     since: Ms,
     /// Its maker says of this very limit how much is used. Of others nobody hears that they are over.
     said: bool,
-}
-
-impl Met {
-    fn is_late(&self) -> bool {
-        self.tries != self.until
-    }
 }
 
 /// When a plan is tried again, and how often it was refused after it was to be open.
@@ -125,10 +119,12 @@ impl All {
             met.since = it.at;
             let (any, until) = used_up(it, model.as_deref(), met.until);
             if let Some(until) = until {
-                (met.until, met.tries, met.said) = (until, until, true);
+                // A pause that grew does not shrink again with a short time.
+                let tries = if met.late > 0 { met.tries.max(until) } else { until };
+                (met.until, met.tries, met.said) = (until, tries, true);
             }
             // One that says there is room and refuses all the same would be asked without end.
-            until.is_some() || !any || !met.said || met.is_late()
+            until.is_some() || !any || !met.said || met.late > 0
         });
     }
 
@@ -267,7 +263,7 @@ impl Swarm {
     }
 
     /// A turn that began then ended at the limit of its plan, which opens again at `until`. Gives when it is tried again, and
-    /// how often it was refused after the time that was said.
+    /// how often it was refused after the first time that was said.
     pub fn limit(&self, agent: &str, model: Option<String>, until: Ms, began: Ms, plans: &[Used]) -> Tries {
         let plan = plans.iter().find(|it| it.agent == agent);
         let said = plan.is_some_and(|it| used_up(it, model.as_deref(), until).1.is_some());
@@ -276,11 +272,11 @@ impl Swarm {
         let late = before.map_or(0, |it| it.late);
         let (until, tries, late) = match before {
             _ if until - now >= LATER => (until, until, 0),
-            _ if until - now >= MINUTE => (until, until, late),
             None if until > now => (until, until, 0),
             // It went before the next try, or beside another one that was refused already.
-            Some(it) if began < it.tries && it.tries > now => (it.until, it.tries, late),
-            _ => (until, now + TRIES[late.min(TRIES.len() - 1)], late + 1),
+            Some(it) if began < it.tries && it.tries > now => (it.until.max(until), it.tries.max(until), late),
+            // Also when a short time is said once more: a limit by the minute can be used up by somebody else for days.
+            _ => (until, until.max(now + TRIES[late.min(TRIES.len() - 1)]), late + 1),
         };
         all.full.insert(key, Met { until, tries, late, at: now, since: now, said });
         (tries, late)
@@ -361,8 +357,8 @@ impl Host {
     }
 
     /// Whether the next message of a session waits, as a turn met the limit of its plan. Its row says until when. `stood`: it
-    /// says so already. `now`: it goes all the same. `refused`: this message was, and while its plan opens late only such a one
-    /// waits. A new one tries it.
+    /// says so already. `now`: it goes all the same. `refused`: this message was, and once the said time is over only such a one
+    /// waits on. A new one tries it.
     pub fn waits_for_plan(
         self: &Arc<Self>,
         thing: ThingId,
@@ -375,7 +371,8 @@ impl Host {
         let until = {
             let mut all = self.swarm.all();
             all.hears(&plans);
-            let until = all.met(pick).filter(|met| !now && (refused || !met.is_late())).map(|met| met.until);
+            let until =
+                all.met(pick).filter(|met| !now && (refused || met.until > nova_store::now())).map(|met| met.until);
             if until.is_some() {
                 all.own.insert(thing, pick.clone())
             } else {
