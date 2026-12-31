@@ -14,8 +14,6 @@ pub(crate) struct Heard {
     all: Vec<Moment>,
     /// There are older ones.
     more: bool,
-    /// The answer that came last has the highest.
-    nth: usize,
 }
 
 type Folder = Option<String>;
@@ -29,6 +27,24 @@ pub(crate) struct Of {
 }
 
 impl Desk {
+    /// These folders as the engine there writes them (`key` in its tools.rs), each once. A sentence that it has not answered
+    /// yet still has its folder as somebody typed it.
+    fn folders_at(&self, h: usize, folders: &[Folder]) -> Vec<Folder> {
+        let windows = self.hosts[h].system == "windows";
+        let plain = |it: &String| {
+            let it = if windows { it.replace('/', "\\").to_lowercase() } else { it.clone() };
+            match it.trim_end_matches(['/', '\\'][usize::from(windows)]) {
+                "" => it,
+                cut if cut.ends_with(':') => it,
+                cut => cut.to_owned(),
+            }
+        };
+        let mut all: Vec<_> = folders.iter().map(|it| it.as_ref().map(plain)).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
     fn moments_lack(&self, h: usize, folder: &Folder) -> Option<(usize, Rev)> {
         let its = self.all::<Memory>().filter(|(_, at)| *at == h);
         let now = its.fold((0, 0), |(n, last), (it, _)| (n + 1, last.max(it.rev)));
@@ -40,12 +56,13 @@ impl Desk {
 
     /// Something changed there since they were asked for.
     pub fn moments_due(&self, folders: &[Folder]) -> bool {
-        self.own_here().into_iter().any(|h| folders.iter().any(|it| self.moments_lack(h, it).is_some()))
+        let lacks = |h: usize| self.folders_at(h, folders).iter().any(|it| self.moments_lack(h, it).is_some());
+        self.own_here().into_iter().any(lacks)
     }
 
     pub fn ask_moments(&mut self, folders: &[Folder]) {
         for h in self.own_here() {
-            for folder in folders {
+            for folder in &self.folders_at(h, folders) {
                 if let Some(now) = self.moments_lack(h, folder) {
                     // As many as are here already: one can stand deep in them.
                     let had = self.moments.get(&(h, folder.clone())).map_or(0, |it| it.all.len() as u32);
@@ -58,7 +75,7 @@ impl Desk {
     /// For who comes near the end of those that are here.
     pub fn ask_older_moments(&mut self, folders: &[Folder]) {
         for h in self.own_here() {
-            for folder in folders {
+            for folder in &self.folders_at(h, folders) {
                 let asked =
                     |it: &(usize, Asked)| it.0 == h && matches!(&it.1, Asked::Moments(it) if it.folder == *folder);
                 let had = self.moments.get(&(h, folder.clone())).filter(|it| it.more);
@@ -84,29 +101,30 @@ impl Desk {
 
     pub(crate) fn moments_came(&mut self, h: usize, Of { folder, of, older, count }: Of, new: Vec<Moment>) {
         let more = new.len() >= count as usize;
-        let nth = self.moments.values().map(|it| it.nth + 1).max().unwrap_or(0);
-        let heard = self.moments.entry((h, folder)).or_insert(Heard { of, all: vec![], more, nth });
+        let heard = self.moments.entry((h, folder)).or_insert(Heard { of, all: vec![], more });
         if older {
             heard.all.extend(new);
         } else {
             heard.all = new;
         }
-        (heard.of, heard.more, heard.nth) = (of, more, nth);
+        (heard.of, heard.more) = (of, more);
     }
 
     /// Every computer that is here has said what it knows of these.
     pub fn moments_heard(&self, folders: &[Folder]) -> bool {
-        self.own_here().into_iter().all(|h| folders.iter().all(|it| self.moments.contains_key(&(h, it.clone()))))
+        let all = |h: usize| self.folders_at(h, folders).into_iter().all(|it| self.moments.contains_key(&(h, it)));
+        self.own_here().into_iter().all(all)
     }
 
-    /// Of all computers of the person, each with which one it is of. Of a folder that is written in two ways an engine says
-    /// the same twice, and what it said last counts.
+    /// Of all computers of the person, each with which one it is of.
     pub fn moments(&self, folders: &[Folder]) -> Vec<(usize, &Moment)> {
-        let heard = self.moments.iter().filter(|((h, folder), _)| self.counts(*h) && folders.contains(folder));
-        let mut all: Vec<_> = heard.flat_map(|((h, _), it)| it.all.iter().map(|one| (it.nth, *h, one))).collect();
-        all.sort_by_key(|(nth, _, it)| Reverse((it.at, it.id, *nth)));
-        all.dedup_by_key(|(_, _, it)| it.id);
-        all.into_iter().map(|(_, h, it)| (h, it)).collect()
+        let heard = self
+            .moments
+            .iter()
+            .filter(|((h, folder), _)| self.counts(*h) && self.folders_at(*h, folders).contains(folder));
+        let mut all: Vec<_> = heard.flat_map(|((h, _), it)| it.all.iter().map(|it| (*h, it))).collect();
+        all.sort_by_key(|(_, it)| Reverse((it.at, it.id)));
+        all
     }
 
     /// All of that moment is undone, or only the line with this number. `again`: it is done once more.
