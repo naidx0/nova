@@ -46,7 +46,14 @@ const USES: [&str; 8] = [
 /// What stands on the empty page, the question first.
 fn minute(s: &Screen) -> Vec<String> {
     let all = [".minute .fresh-asks", ".minute-plan", ".minute-press", ".minute-other"];
-    all.iter().flat_map(|which| s.all(which)).map(|it| s.window.ui.text_content(it)).collect()
+    all.iter().flat_map(|which| s.all(which)).map(|it| words(s, it)).collect()
+}
+
+/// What an answer says, without the key that takes it.
+fn words(s: &Screen, it: stencil_ui::NodeId) -> String {
+    let ui = &s.window.ui;
+    let keys = ui.query_all_in(it, ".minute-key").unwrap();
+    keys.into_iter().fold(ui.text_content(it), |says, key| says.replacen(&ui.text_content(key), "", 1))
 }
 
 /// The words of the only terminal, once it has come.
@@ -284,7 +291,8 @@ fn omp_stands_over_the_five_and_none_of_these_is_larger() {
         }
     }
     // Two had nothing under their name, and looked unfinished beside the others.
-    assert_eq!(s.each(".minute-plan"), [&PLANS[1..], &["DevinCognition"]].concat());
+    let says: Vec<_> = s.all(".minute-plan").into_iter().map(|it| words(&s, it)).collect();
+    assert_eq!(says, [&PLANS[1..], &["DevinCognition"]].concat());
     let mut under = nova_desk::known::first_six().map(|it| (it.agent, it.label, nova_desk::known::under(it.agent)));
     assert!(
         under.all(|(agent, name, pays)| pays != name && pays.is_empty() == (agent == "omp")),
@@ -292,6 +300,75 @@ fn omp_stands_over_the_five_and_none_of_these_is_larger() {
     );
     // Whose program each of the five is, and no promise about what a maker allows.
     assert_eq!(s.says(".minute-own"), "Or the maker's own program");
+}
+
+/// Each answer has a number that one sees, and pressing it is the answer. With Command or Ctrl it is a tab, as everywhere.
+#[test]
+fn an_answer_is_taken_with_its_number() {
+    use stencil_ui::{Key, Modifiers};
+    let nobody = || {
+        let mut s = Screen::with(|data| {
+            std::fs::write(data.join("absent"), "").unwrap();
+            agents(data, &devin(None, None));
+        });
+        s.until("the question", |s| s.all(".minute-plan").len() == 6);
+        s
+    };
+    let mut s = nobody();
+    assert_eq!(s.each(".minute-plan .minute-key"), ["1", "2", "3", "4", "5", "6"], "as one reads them");
+    assert_eq!(s.says(".minute-else .minute-key"), "7");
+    s.key(Key::Char('2'), Modifiers { primary: true, ..Default::default() });
+    s.run(300.0);
+    assert_eq!(minute(&s)[0], PLANS[0], "that is the second tab");
+    s.key(Key::Char('9'), Default::default());
+    s.key(Key::Enter, Default::default());
+    s.run(300.0);
+    assert_eq!(minute(&s)[0], PLANS[0], "nothing has that number, and Nova takes none by itself");
+    s.key(Key::Char('2'), Default::default());
+    s.run(300.0);
+    assert_eq!(minute(&s), ["Installing Claude Code", "Another plan"]);
+    let field = s.one(&format!("#{}", crate::nova::box_id(s.window.nova.here().unwrap())));
+    s.types("3 dinners");
+    assert_eq!(s.window.ui.input_value(field), "3 dinners", "in the box a number is a number");
+    assert_eq!(minute(&s)[0], "Installing Claude Code");
+
+    let mut s = nobody();
+    s.key(Key::Char('7'), Default::default());
+    s.until("the list of agents", |s| !s.all(".plugs").is_empty());
+    s.key(Key::Char('2'), Default::default());
+    s.run(300.0);
+    assert!(s.window.nova.see::<super::Minute>().brings.is_none(), "what lies over the question has the keys");
+}
+
+/// What OMP is to use is asked in the same way, and Escape does what the quiet button there does.
+#[test]
+fn enter_takes_the_one_button_and_escape_goes_back() {
+    use stencil_ui::Key;
+    let with = |all: Value| {
+        let mut s = Screen::with(|data| {
+            std::fs::write(data.join("absent"), "").unwrap();
+            agents(data, &all);
+        });
+        s.until("what to do about it", |s| !s.all(".minute").is_empty());
+        s
+    };
+    let mut s = with(omp(Some("19.9.0"), &[]));
+    assert_eq!(minute(&s), USES);
+    assert_eq!(s.each(".minute-plan .minute-key"), ["1", "2", "3", "4", "5", "6"]);
+    s.key(Key::Escape, Default::default());
+    s.run(300.0);
+    assert_eq!(minute(&s), PLANS);
+    s.key(Key::Char('1'), Default::default());
+    s.run(300.0);
+    assert_eq!(minute(&s), USES);
+
+    let mut s = with(codex(false));
+    s.key(Key::Escape, Default::default());
+    s.run(300.0);
+    assert_eq!(minute(&s), PLANS);
+    let mut s = with(codex(false));
+    s.key(Key::Enter, Default::default());
+    s.until("its sign-in", |s| typed(s).contains("echo Welcome"));
 }
 
 /// What stands under Claude takes two lines. It stays in its tile, the marks stay in one row, and in the least window all of
@@ -628,6 +705,7 @@ fn what_did_not_come_says_why_and_at_once_when_there_is_no_net() {
     s.until("it says so", |s| !s.all(".minute-why").is_empty());
     assert!(s.window.nova.clock < clock + 2.0 * super::AGAIN);
     assert_eq!(minute(&s), ["Claude Code did not install", "Try again", "Another plan"]);
+    assert!(s.all(".idea").is_empty(), "nobody is on the way");
     assert_eq!(s.says(".minute-why"), "You are offline");
     // Its shell writes the prompt anew for each size, and the page said "Installing" once more, for ever.
     for wide in [480.0, 860.0, 1440.0] {
@@ -1249,6 +1327,30 @@ fn pictures_of_one_on_its_way() {
     std::fs::write(&go, "").unwrap();
     s.until("it says so", |s| !s.all(".minute-why").is_empty());
     shows(&mut s, "failed");
+}
+
+/// The first start as it is decided (85, 86), each in Night and in Ultra black.
+#[test]
+#[ignore = "makes pictures"]
+fn pictures_of_one_thing_at_a_time() {
+    let shows = |s: &mut Screen, name: &str| {
+        for (look, says) in [("night", "night"), ("black", "ultra-black")] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.shots(&format!("{name}-{says}"), &[(480.0, 800.0), (1440.0, 900.0)], 500.0);
+        }
+    };
+    let mut s = Screen::new();
+    s.until("who can answer", |s| !s.says(".now-ready").is_empty());
+    shows(&mut s, "ideas");
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &json!([{"name": "codex", "label": "Codex"}]));
+    });
+    s.until("the question", |s| !s.all(".minute-plan").is_empty());
+    shows(&mut s, "plan");
+    s.press("#could-codex");
+    s.run(500.0);
+    shows(&mut s, "comes");
 }
 
 /// Each first thing of somebody who has never seen Nova, in the order in which it comes.
