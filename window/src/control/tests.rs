@@ -1167,8 +1167,8 @@ fn a_sentence_is_found_by_its_words_and_one_that_nobody_knew_is_remembered_and_f
     s.window.nova.act(|d| _ = d.remember(0, "Prices are without tax", Some("/work/shop".into())));
     s.window.nova.act(|d| _ = d.remember(0, "Short answers", None));
     memory(&mut s);
-    // Both are of this week, and each stands on the panel of what it is about, too.
-    s.until("both", |s| s.each(".panel-place .panel-many") == ["2", "1", "1"]);
+    let panels = |s: &Screen| s.each(".panel-place .panel-says");
+    s.until("both", |s| panels(s) == ["Short answers", "Prices are without tax"]);
     s.press("#remember");
     s.types("tax pri");
     // The other one is of the same week now, so it goes out of the same group, and takes a moment for it.
@@ -1179,8 +1179,8 @@ fn a_sentence_is_found_by_its_words_and_one_that_nobody_knew_is_remembered_and_f
     assert_eq!(s.window.nova.desk.memories().len(), 2, "it is known already");
     s.instead("The shop is closed on Mondays");
     key(&mut s, Key::Enter);
-    s.until("it is known", |s| s.each(".panel-place .panel-many").first().is_some_and(|it| it == "3"));
-    memory::panel(&mut s, "New this week");
+    s.until("it is known", |s| panels(s).iter().any(|it| it.contains("The shop is closed on Mondays")));
+    memory::reads(&mut s);
     // "Forgotten with one press": nothing has to be opened for it.
     let first = s.all("[data-does=\"forget\"]")[0];
     s.press_with(first, PointerButton::Primary);
@@ -1198,7 +1198,7 @@ fn a_sentence_tells_which_one_went_for_it_and_i_can_say_that_both_are_true() {
     let knows = |s: &Screen, many| s.window.nova.desk.memories().len() == many;
     s.until("the later one stays", |s| knows(s, 1) && s.window.nova.desk.memories()[0].over.is_some());
     memory(&mut s);
-    memory::panel(&mut s, "New this week");
+    memory::reads(&mut s);
     s.press("[id^=\"knows-\"] .knows-says");
     assert!(
         s.says(".knows-more").contains("It took the place of \u{201c}We ship on Tuesdays\u{201d}."),
@@ -1266,7 +1266,7 @@ fn what_is_known_about_me_is_known_on_both_computers_and_changed_on_both() {
     };
     b.until("both know it", |s| known(s) == [("Short answers".into(), 0)]);
     memory(&mut b);
-    memory::panel(&mut b, "New this week");
+    memory::reads(&mut b);
     b.until("one line for each", |s| s.all("[id^=\"knows-\"]").len() == 2);
     let more = |s: &mut Screen, text: &str| {
         s.press("#remember");
@@ -1311,7 +1311,7 @@ fn what_nova_remembers_is_read_changed_and_forgotten_in_the_inbox() {
     s.types("No long words");
     key(&mut s, Key::Enter);
     s.until("one more", |s| s.window.nova.desk.memories().len() == 2);
-    memory::panel(&mut s, "New this week");
+    memory::reads(&mut s);
     let first = s.all("[id^=\"knows-\"] .knows-says")[0];
     s.press_with(first, PointerButton::Primary);
     s.instead("Long answers");
@@ -1346,7 +1346,7 @@ fn a_sentence_that_an_agent_used_says_where_it_came_from_too() {
     s.say("say Bread");
     s.until("an agent got it", |s| s.window.nova.desk.memories()[0].by.is_some());
     memory(&mut s);
-    memory::panel(&mut s, "New this week");
+    memory::reads(&mut s);
     let says = s.says(".knows-from");
     assert!(says.contains("You wrote it today. Used just now by "), "{says}");
 }
@@ -5717,7 +5717,7 @@ fn many_known(s: &mut Screen) {
     });
     crate::news::CAME.take();
     memory(s);
-    memory::panel(s, "New this week");
+    memory::reads(s);
     s.run(400.0);
 }
 
@@ -5764,7 +5764,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
     let rows = |s: &Screen| s.all("[id^=\"knows-\"]").len();
     assert!((5..60).contains(&rows(&s)), "{} rows are made", rows(&s));
     // "It begins with what is new."
-    assert_eq!(s.says(".knows-head"), "New this week");
+    assert_eq!(s.each(".knows-head")[0], "New this week");
     crate::tests::BUILT.set(0);
     crate::news::CAME.set(Some(Default::default()));
     for _ in 0..4 {

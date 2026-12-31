@@ -82,7 +82,8 @@ fn said(at: Ms) -> Option<ItemId> {
 
 const SENTENCES: &str = "[id^=\"knows-\"]";
 const PANELS: &str = ".panel-place .panel-name";
-const HEADS: &str = ".knows-head";
+const GROUPS: &str = ".knows-head";
+const HEADS: &str = "#panel-back .panel-name";
 const SAYS: &str = ".knows-says";
 const FROM: &str = ".knows-from";
 
@@ -108,6 +109,14 @@ pub fn panel(s: &mut Screen, name: &str) {
     s.run(200.0);
 }
 
+/// All of it as words. The drawing that the owner said yes to on 29 December has no panel for what is new: that is the first
+/// part of this page now, and each of the tests that read it there reads it here.
+pub fn reads(s: &mut Screen) {
+    s.press("#memory-words");
+    s.until("its sentences", |s| !s.all(SAYS).is_empty());
+    s.run(200.0);
+}
+
 /// "It begins with what is new: New this week, then You, then each project. Not by kinds, for nobody knows what kind a
 /// sentence is."
 #[test]
@@ -125,14 +134,10 @@ fn memory_begins_with_what_is_new_then_me_then_each_project() {
     studio.knows("Call the baker by name", 3_600_000, |_| ());
     studio.comes(&mut s);
     memory(&mut s);
-    // The owner since: "Memory opens as panels", so its parts are the panels, and in one of them the newest stands first.
-    s.until("three of them", |s| s.each(PANELS) == ["New this week", "You", "Shop"]);
-    // Nothing of the page stands between its line to write in and what is new.
-    let [_, field, _, high] = s.rect(s.one("#remember"));
-    let [_, head, ..] = s.rect(s.all(PANELS)[0]);
-    assert!(head > field + high && head - field - high < 80.0, "{field} {high} {head}");
-    let all: [(&str, &[&str]); 3] = [
-        ("New this week", &["Call the baker by name", "Prices in kroner"]),
+    // The owner since, with the drawings of 29 December: as a picture it is what each thing is about, and what is new stands
+    // in its own place.
+    s.until("two of them", |s| s.each(PANELS) == ["You", "Shop"]);
+    let all: [(&str, &[&str]); 2] = [
         ("You", &["Call the baker by name", "Never on a Friday", "Short answers"]),
         ("Shop", &["Prices in kroner", "We ship on Tuesdays"]),
     ];
@@ -140,8 +145,18 @@ fn memory_begins_with_what_is_new_then_me_then_each_project() {
         panel(&mut s, name);
         assert_eq!((s.says(HEADS), s.each(SAYS)), (name.to_owned(), says.iter().map(|it| it.to_string()).collect()));
         s.press("#panel-back");
-        s.until("all of them", |s| s.each(PANELS).len() == 3);
+        s.until("all of them", |s| s.each(PANELS).len() == 2);
     }
+    // As words it is the page from top to bottom, and each sentence stands there once.
+    reads(&mut s);
+    assert_eq!(s.each(GROUPS), ["New this week", "You", "Shop"]);
+    let says =
+        ["Call the baker by name", "Prices in kroner", "Never on a Friday", "Short answers", "We ship on Tuesdays"];
+    assert_eq!(s.each(SAYS), says);
+    // Nothing of the page stands between its line to write in and what is new.
+    let [_, field, _, high] = s.rect(s.one("#remember"));
+    let [_, head, ..] = s.rect(s.all(GROUPS)[0]);
+    assert!(head > field + high && head - field - high < 80.0, "{field} {high} {head}");
 }
 
 /// What stands under the pointer there.
@@ -151,7 +166,7 @@ pub fn hint(s: &Screen, what: &str) -> Option<String> {
 
 /// What waits for a yes is only the person's to decide, so it stands over the rest for as long as there is one.
 #[test]
-fn what_waits_for_my_yes_stands_over_what_is_new_and_says_why() {
+fn what_waits_for_my_yes_stands_over_all_else_and_says_why() {
     let mut s = Screen::new();
     let mut studio = Studio::new(&s);
     let till = studio.session("The till");
@@ -162,7 +177,7 @@ fn what_waits_for_my_yes_stands_over_what_is_new_and_says_why() {
     });
     studio.comes(&mut s);
     memory(&mut s);
-    assert_eq!(s.each(PANELS)[..2], ["Waiting for your yes", "New this week"]);
+    assert_eq!(s.each(PANELS)[..2], ["Waiting for your yes", "You"]);
     panel(&mut s, "Waiting for your yes");
     assert_eq!(
         s.each(".knows-why"),
@@ -212,7 +227,7 @@ fn each_sentence_says_where_it_comes_from_and_both_names_lead_there() {
     });
     studio.comes(&mut s);
     memory(&mut s);
-    panel(&mut s, "New this week");
+    reads(&mut s);
     let (day, before) = (on(now - 3 * DAY), on(now - 4 * DAY));
     let by = "Used 3 hours ago by Receipt one cent off.";
     assert_eq!(from(&s, learned), format!("From what you said {before} in The till. {by}"));
@@ -224,7 +239,7 @@ fn each_sentence_says_where_it_comes_from_and_both_names_lead_there() {
     assert!(!page.to_lowercase().contains("unknown") && !page.contains("is gone"), "{page}");
     for (which, to) in [(0, till), (1, receipt)] {
         memory(&mut s);
-        panel(&mut s, "New this week");
+        reads(&mut s);
         let lead = s.all(&format!("{} .knows-lead", row(learned)))[which];
         s.press_with(lead, PointerButton::Primary);
         s.until("it leads there", |s| s.window.nova.here() == Some(to));
@@ -243,11 +258,11 @@ fn a_sentence_is_changed_where_it_stands_and_nothing_moves() {
     let last = studio.knows("Prices in kroner", 4 * DAY, |_| ());
     studio.comes(&mut s);
     memory(&mut s);
-    panel(&mut s, "New this week");
+    reads(&mut s);
     s.run(300.0);
     let [says, under, next] = [SAYS, FROM, ""].map(|it| s.rect(s.one(&format!("{} {it}", row(id)))));
     let below = s.rect(s.one(&row(last)));
-    assert!(says[3] > 50.0, "it has more than one line: {says:?}");
+    assert!(says[3] > 40.0, "it has more than one line: {says:?}");
     s.press(&format!("{} {SAYS}", row(id)));
     s.run(300.0);
     let field = s.rect(s.one("#centre-words"));
@@ -280,7 +295,7 @@ fn a_sentence_is_forgotten_with_one_press_and_the_way_back_stands_there_for_ten_
     let last = studio.knows("Prices in kroner", 4 * DAY, |_| ());
     studio.comes(&mut s);
     memory(&mut s);
-    panel(&mut s, "New this week");
+    reads(&mut s);
     s.run(300.0);
     let (was, below) = (s.rect(s.one(&row(id))), s.rect(s.one(&row(last))));
     let forget = |s: &mut Screen, id| {
@@ -319,13 +334,13 @@ fn the_only_new_sentence_leaves_its_place_at_the_top_when_it_is_forgotten() {
     studio.knows("Never on a Friday", 30 * DAY, |_| ());
     studio.comes(&mut s);
     memory(&mut s);
-    panel(&mut s, "New this week");
+    reads(&mut s);
     s.run(300.0);
     let was = s.rect(s.one(&row(id)));
     s.press(&format!("{} [data-does=forget]", row(id)));
     s.until("it is forgotten", |s| s.window.nova.desk.memories().len() == 1);
     s.run(300.0);
-    assert_eq!(s.each(HEADS), ["New this week"], "the panel stays, although nothing else is in it");
+    assert_eq!(s.each(GROUPS)[0], "New this week", "its part stays, although nothing else is in it");
     assert_eq!(s.rect(s.one(".knows-gone")), was);
     // By key it is the same: Delete forgets the one they are at, and Z takes it back.
     s.press(".knows-gone .need-undo");
@@ -338,7 +353,8 @@ fn the_only_new_sentence_leaves_its_place_at_the_top_when_it_is_forgotten() {
     s.until("back by key", |s| s.window.nova.desk.memories().len() == 2);
 }
 
-/// "One measure of 64 to 72 letters, at most three sizes, no cards and no lines between."
+/// "One measure of 64 to 72 letters, at most three sizes, no cards and no lines between." Since the drawing of 29 December a
+/// sentence has the letters of the talk, 22 from line to line.
 #[test]
 fn memory_is_a_page_to_read_with_one_measure_and_three_sizes() {
     let mut s = Screen::new();
@@ -350,23 +366,33 @@ fn memory_is_a_page_to_read_with_one_measure_and_three_sizes() {
     studio.knows("Short answers", 30 * DAY, |_| ());
     studio.comes(&mut s);
     memory(&mut s);
-    panel(&mut s, "New this week");
+    reads(&mut s);
     for wide in [1440.0, 1900.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(300.0);
         let says = s.one(&format!("{} {SAYS}", row(id)));
         let [_, _, _, high] = s.rect(says);
-        let lines = (high / 27.0).round();
+        let lines = (high / 22.0).round();
         let letters = long.len() as f32 / lines;
         assert!((3.0..=4.0).contains(&lines) && letters < 73.0, "{lines} lines of {letters} at {wide}");
         let [x, _, w, _] = s.rect(says);
         // The widest line of ordinary words.
         assert!((560.0..=640.0).contains(&w), "{w}");
-        // The field is over the panels, as wide as they are, and over a sentence stands the sign of its panel.
-        let node = s.one(".knows-page .panel-sign");
+        let node = s.all(GROUPS)[0];
         assert!((s.rect(node)[0] - x).abs() <= 12.0, "the head begins where the sentences do");
     }
+    let mut sizes: Vec<String> = [GROUPS, SAYS, FROM, ".knows-lead", "#remember"]
+        .into_iter()
+        .flat_map(|it| s.all(it))
+        .map(|it| format!("{:?}", s.window.ui.node(it).style().computed.get(Property::FontSize)))
+        .collect();
+    sizes.sort();
+    sizes.dedup();
+    assert!((2..=3).contains(&sizes.len()), "{sizes:?}");
     // The one that is open has the same room at both sides of it in its panel.
+    s.press("#memory-picture");
+    s.run(200.0);
+    panel(&mut s, "You");
     s.press(&format!("{} {SAYS}", row(id)));
     for wide in [1900.0, 1440.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -385,14 +411,6 @@ fn memory_is_a_page_to_read_with_one_measure_and_three_sizes() {
         };
         assert!(((left - from) - (from + all - end)).abs() < 1.0 && left > from, "{left} {end} in {from} {all}");
     }
-    let mut sizes: Vec<String> = [HEADS, SAYS, FROM, ".knows-lead", "#remember"]
-        .into_iter()
-        .flat_map(|it| s.all(it))
-        .map(|it| format!("{:?}", s.window.ui.node(it).style().computed.get(Property::FontSize)))
-        .collect();
-    sizes.sort();
-    sizes.dedup();
-    assert!((2..=3).contains(&sizes.len()), "{sizes:?}");
 }
 
 /// So many of them, from the last hour back to a year ago, in every way in which one comes.
@@ -426,7 +444,7 @@ fn pictures(many: usize) {
     let mut s = Screen::new();
     made_up(&mut s, many);
     memory(&mut s);
-    panel(&mut s, "New this week");
+    reads(&mut s);
     for look in ["night", "black"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
         for wide in [1440.0, 480.0] {
@@ -466,7 +484,7 @@ pub fn counted(s: &mut Screen, given: &Given) {
     for _ in 0..100 {
         s.window.nova.act(answer);
         s.frame();
-        if !s.all(".panel-days").is_empty() {
+        if s.window.nova.desk.panels().iter().any(|it| it.used > 0 || it.days.iter().any(|it| *it > 0)) {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));

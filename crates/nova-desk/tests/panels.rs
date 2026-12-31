@@ -163,6 +163,23 @@ fn the_agents_that_were_given_it_count_together_and_most_comes_first() {
     assert_eq!(says, [("Claude Code".to_owned(), 6), ("Codex".to_owned(), 3), ("later".to_owned(), 1)]);
 }
 
+/// "Use says plainly from when it counts": the first day on any of the computers, and nothing where that is before these weeks.
+#[test]
+fn use_knows_from_when_it_counts() {
+    let mut w = world(2);
+    let today = nova_desk::table::day_of(w.app.desk.now(), 0);
+    let day = |day| GivenDay { folder: None, day, times: 1 };
+    // The second one is of before and does not say it: so it is the first day that it knows.
+    w.all[0].times = Some(Given { days: vec![day(today)], since: Some(today - 3), ..Given::default() });
+    w.all[1].times = Some(Given { days: vec![day(today - 7), day(today)], ..Given::default() });
+    asks(&mut w);
+    assert_eq!(w.app.desk.counted_since(), Some(today - 7));
+    let mut w = world(1);
+    w.all[0].times = Some(Given { days: vec![day(today)], since: Some(0), ..Given::default() });
+    asks(&mut w);
+    assert_eq!(w.app.desk.counted_since(), None, "all of these weeks are counted");
+}
+
 /// "Picture, Words, Use": as I looked at it last it stands there after the next start, and an older Nova is not lost by it.
 #[test]
 fn as_what_i_see_it_is_kept() {
