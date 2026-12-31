@@ -307,7 +307,7 @@ impl Crew {
                     for (count, one, more) in counts.into_iter().filter(|it| it.0 > 0), key = one { <span class="crew-sum"><b>{|doc: &mut Document, at| crate::count::bare(doc, at, &count.to_string())}</b><span>{if count == 1 { one } else { more }}</span></span> }
                     <span class="with-grows"></span>
                     if self.all.iter().filter(|it| it.thing.is_some_and(|it| it != thing)).count() > 1 && nova.desk.nova() != Some(thing) {
-                        <button id="crew-see" class="icon mid" title="See all" aria-label="See all" on:click={press(move |n| helpers::sees(n, thing))}><i:{Icon::List}/></button>
+                        <button id="crew-see" class="icon mid" title="See all" aria-label="See all" on:click={press(move |n| { hides(n, thing); helpers::sees(n, thing); })}><i:{Icon::List}/></button>
                     }
                 </div>
             )
