@@ -307,7 +307,7 @@ fn one_that_follows_and_one_in_the_cloud_say_so() {
     let on: Vec<_> = s.all(".helpers-on").into_iter().map(|it| title(&s, it)).collect();
     assert!(on.contains(&"Follows DESKTOP".into()) && on.contains(&"Cloud".into()), "{on:?}");
     let line = title(&s, s.all(".helpers-line")[0]);
-    assert!(line.contains("\nFollows DESKTOP\n") && line.contains("Works without asking"), "{line}");
+    assert!(line.contains("\nFollows DESKTOP\n") && line.contains("may do everything"), "{line}");
     // Its page has where it ran and what it follows, each as a sign, in the one line of its run.
     chooses(&mut s, "Part 1");
     assert_eq!((s.all(".helper-run").len(), s.all(".run-on .computer-sign").len()), (1, 2));
@@ -328,8 +328,14 @@ fn after_a_switch_both_models_stand_there_in_order() {
     let all = || ["claude-opus-5-6", "claude-sonnet-5-6"].map(|it| ran("DESKTOP", it)).to_vec();
     turns(&mut s, &who[..1], 700, |it| it.ran = all());
     away(&mut s);
-    let over = title(&s, s.all(".helpers-line")[0]);
-    assert!(over.contains("Part 1") && over.contains("Opus 5.6, then Sonnet 5.6"), "{over}");
+    let line = s.all(".helpers-line")[0];
+    let heard = s.window.ui.attr(line, "aria-label").unwrap().text().unwrap().into_owned();
+    assert!(heard.contains("Part 1") && heard.contains("Opus 5.6, then Sonnet 5.6"), "{heard}");
+    let over = title(&s, line);
+    assert!(
+        !over.contains(", then ") && over.find("Opus 5.6 on DESKTOP") < over.find("Sonnet 5.6 on DESKTOP"),
+        "{over}"
+    );
     chooses(&mut s, "Part 1");
     assert_eq!(s.each(".helper-run .run-with"), ["Opus 5.6", "Sonnet 5.6"]);
     let (head, first) = (s.rect(s.one(".helpers-head")), s.rect(s.all(".helper-run")[0]));
@@ -365,12 +371,12 @@ fn names_are_whole_and_where_it_runs_is_a_sign() {
             let name = part(&s, ".helpers-name");
             let says = s.window.ui.text_content(name);
             assert!(!cut(&mut s, name), "{wide}: {says} is whole in {:?}", s.rect(name));
-            let model = part(&s, ".helpers-model .fades");
-            let is = s.window.ui.text_content(model);
-            assert!(
-                is == "Claude Code" && (![1440.0, 480.0].contains(&wide) || !cut(&mut s, model)),
-                "{wide}: {is} has the room that is there"
-            );
+            let model = part(&s, ".helpers-model .model-words");
+            assert_eq!(s.window.ui.text_content(model), "Claude Code");
+            let ([x, y, w, h], words) = (s.rect(part(&s, ".helpers-model")), s.rect(model));
+            let (seen, whole) = (words[1] < y + h, words[0] + words[2] <= x + w + 0.6);
+            assert!(!seen || whole, "{wide}: the model is whole or not there: {words:?} in {:?}", [x, y, w, h]);
+            assert!(seen || ![1440.0, 480.0].contains(&wide), "{wide}: it has the room that is there");
             let sign = part(&s, ".helpers-on .computer-sign");
             let (sign, on) = (s.rect(sign), s.rect(part(&s, ".helpers-on")));
             assert!(sign[2] >= 14.0 && sign[1] < on[1] + on[3], "{wide}: {says} has its sign: {sign:?} in {on:?}");
@@ -399,6 +405,16 @@ fn names_are_whole_and_where_it_runs_is_a_sign() {
     let called = s.rect(s.all(".helpers-on .computer-name")[1]);
     assert!(called[1] < on[1] + on[3] && called[0] + called[2] <= on[0] + on[2] + 8.6, "{called:?} in {on:?}");
     s.still("names-first-keys");
+    // Also where the name of the computer takes its room, the model is whole or only its sign is there.
+    for wide in [1440.0, 860.0, 480.0, 400.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        let (cell, words) = (s.all(".helpers-line .helpers-model")[1], s.all(".helpers-line .model-words")[1]);
+        let ([x, y, w, h], words) = (s.rect(cell), s.rect(words));
+        assert!(words[1] >= y + h || words[0] + words[2] <= x + w + 0.6, "{wide}: {words:?} in {:?}", [x, y, w, h]);
+        let sign = s.rect(s.all(".helpers-line .helpers-model .ico")[1]);
+        assert!(sign[1] >= y && sign[1] + sign[3] <= y + h, "{wide}: its sign stays: {sign:?}");
+    }
 }
 
 /// One line for each time, in the size of the list: signs, the folder or the branch, when it began and how long it took. What is
@@ -467,6 +483,57 @@ fn the_page_of_a_helper_has_one_line_of_signs_for_each_run() {
             );
         }
     }
+}
+
+/// The name, and one short line for each run with what the signs do not say. Who hears it is told all of it.
+#[test]
+fn under_the_pointer_each_run_is_one_short_line() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 2);
+    let now = s.window.nova.desk.now();
+    let runs = |s: &mut Screen, rev, many: usize| {
+        turns(s, &who[..1], rev, |it| {
+            done(it);
+            it.ran = (0..many).map(|n| ran("Office PC", ["claude-opus-5-6", "claude-sonnet-5-6"][n % 2])).collect();
+            for (n, ran) in it.ran.iter_mut().enumerate() {
+                ran.at = now - (many - n) as i64 * 10 * 60_000;
+                (ran.lies, ran.rights) = (Some(nova_model::Lies::Project), Some(nova_model::Rights::Asks));
+                ran.pick.effort = Some("high".into());
+            }
+            it.ran[many - 1].folder = format!("/nova/copies/{}", it.id);
+            it.ran[many - 1].lies = Some(nova_model::Lies::Copy);
+            it.ran[many - 1].rights = Some(nova_model::Rights::Reads);
+            (it.branch, it.touched, it.times) = (Some("fix/rounding".into()), now - 4 * 60_000, Default::default());
+        });
+        away(s);
+        s.run(600.0);
+        let at = names(s).iter().position(|it| it == "Part 1").unwrap();
+        let line = s.all(".helpers-line")[at];
+        (title(s, line), s.window.ui.attr(line, "aria-label").unwrap().text().unwrap().into_owned())
+    };
+    let (over, heard) = runs(&mut s, 700, 2);
+    let (_, lines) = over.split_once('\n').unwrap();
+    assert_eq!(
+        lines,
+        "Opus 5.6 on Office PC, in shop, 10 min\nSonnet 5.6 on Office PC, on fix/rounding, only reads, 6 min"
+    );
+    let all = [
+        "Claude Code, Opus 5.6, High",
+        "Office PC, Windows",
+        "Folder shop",
+        "Asks before commands",
+        "Its own copy",
+        "Began",
+    ];
+    for it in all {
+        assert!(heard.contains(it), "{it} is heard: {heard}");
+    }
+    let (over, heard) = runs(&mut s, 701, 6);
+    let lines: Vec<_> = over.lines().skip(1).collect();
+    assert_eq!(lines.len(), 4, "{over}");
+    assert!(lines[2].contains("on fix/rounding") && lines[3] == "and 3 before", "{over}");
+    assert_eq!(heard.matches("Began").count(), 6, "{heard}");
 }
 
 /// Also when it ran on another day, and when the names are in capitals: all of it is whole, and the day is said once.
