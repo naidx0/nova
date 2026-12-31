@@ -214,8 +214,7 @@ fn diagrams_that_nobody_sees_go() {
         };
         let all: String = (from..to).map(|n| format!("```mermaid\nflowchart TD\n{}```\n\n", steps(n))).collect();
         crate::talk::rows::say(&mut s.window.ui, at, &all, None);
-        s.run(1_000.0);
-        assert_eq!(s.all(".row-answer .mmd svg").len(), to - from, "all of them are there");
+        s.until("all of them are drawn", |s| s.all(".row-answer .mfig-body > svg").len() == to - from);
         s.window.ui.remove(at);
         s.run(100.0);
         // The words that were set for them go by a rule of their own.
