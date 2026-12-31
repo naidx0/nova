@@ -826,6 +826,16 @@ pub(crate) fn parse(line: &[u8]) -> Option<Value> {
 pub(crate) struct Halves(Option<(String, u16)>);
 
 impl Halves {
+    /// The first half of a character is there, and not yet the second.
+    pub fn waits(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Whether one may stand in it: all of them begin with this byte.
+    pub fn may_be_in(more: &str) -> bool {
+        more.as_bytes().contains(&0xF3)
+    }
+
     pub fn join(&mut self, part: &str, more: &str) -> String {
         let half =
             |char: char| (HALF..HALF + 0x800).contains(&(char as u32)).then(|| (char as u32 - HALF + 0xD800) as u16);

@@ -280,13 +280,14 @@ pub fn picture_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id:
         doc.state::<Whose>(room).is_some_and(|it| it.0 == id && it.1.is_some() == there)
             && !doc.children(room).is_empty()
     };
-    if got.is_none() && stands(doc, true) {
+    let whole = |it: &Whose| it.0 == id && it.1.as_ref().is_some_and(|it| !it.is_tiny());
+    if got.is_none_or(Got::is_tiny) && doc.state::<Whose>(room).is_some_and(whole) && stands(doc, true) {
         return;
     }
     if !stands(doc, got.is_some()) {
         fill(doc, room, &id, got);
     }
-    if got.is_none() && here && mine.asked.borrow_mut().insert(id.clone(), url.into()).is_none() {
+    if !mine.small.contains_key(&id) && here && mine.asked.borrow_mut().insert(id.clone(), url.into()).is_none() {
         asks(nova, id, url.into(), points, 2);
     }
 }
@@ -357,6 +358,7 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
             kept.iter().for_each(|at| small::write(at, &got));
             Some(got)
         });
+        let got = got.map(Got::with_tiny);
         let size = got
             .as_ref()
             .and_then(|it| if let Got::Picture(it) = it { Some(it.size) } else { None })
@@ -543,7 +545,7 @@ pub fn sized(path: &Path, data: &Path, room: [f32; 2]) -> Option<Got> {
         // Nothing is written in it yet: its sign stays.
         Got::Words(it) if it.trim().is_empty() => None,
         Got::Lines(it) if it.all.trim().is_empty() => None,
-        Got::Table(it) if it.rows.is_empty() => None,
+        Got::Table(it) if it.len() == 0 => None,
         got => Some(got),
     }
 }
@@ -594,10 +596,10 @@ fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
         }
         Some(Got::Table(table)) => {
             let letters: usize = table.columns.iter().map(|it| it.0 + 3).sum();
-            let few = table.rows.len() <= FEW[0] && letters <= FEW[1];
+            let few = table.len() <= FEW[0] && letters <= FEW[1];
             ui!(retain doc, at =>
                 <span class="made-page" class:made-few={few}>
-                    for i in 0..table.rows.len().min(9), key = i { <span>{|doc: &mut Document, at| cells(doc, at, table, i)}</span> }
+                    for i in 0..table.len().min(9), key = i { <span>{|doc: &mut Document, at| cells(doc, at, table, i)}</span> }
                 </span>
             );
         }

@@ -5,7 +5,7 @@
 //! cleared from Nova's inbox are marked as read, and as unread again when they take that back (`marks`). Nothing is moved,
 //! named otherwise or deleted. An answer goes to the one who wrote and to nobody else. Everything but a computer's own address is spoken to through TLS only.
 
-use crate::{KNOWN, LINE, PROTOCOL, came, tell};
+use crate::{KNOWN, LINE, NEWEST, PROTOCOL, came, tell};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use mail_parser::{DateTime, Message, MessageParser};
 use rustls::{ClientConfig, ClientConnection, StreamOwned, pki_types::ServerName};
@@ -65,7 +65,7 @@ impl<T: Read + Write> Both for T {}
 type Wire = BufReader<Box<dyn Both>>;
 
 /// Why it did not work. `Lost`: the connection went, so nobody knows how far it came.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Fault {
     No(String),
     Lost(String),
@@ -1094,6 +1094,8 @@ pub fn program(args: &[String]) -> ExitCode {
     let password = std::env::var(PASSWORD).unwrap_or_default();
     let mut mailbox =
         Mailbox { address, imap: imap.clone(), smtp: smtp.clone(), password, open: None, had: Had::default() };
+    // It may be asked in both ways what it speaks. A wrong password is said once.
+    let mut well = None;
     for line in io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { break };
         let Ok(line) = serde_json::from_slice::<Value>(&line[..line.len().min(LINE)]) else { continue };
@@ -1103,13 +1105,16 @@ pub fn program(args: &[String]) -> ExitCode {
         let wrong = |words: String| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": words}});
         let answer = match method {
             // Who gives a wrong password hears it now, and not with the first look.
-            "initialize" => match check(&mut mailbox) {
+            "server/discover" | "initialize" => match well.get_or_insert_with(|| check(&mut mailbox)) {
+                // Nothing of a call stays here for the next one but the open line, and that is the person's for all.
+                Ok(()) if method == "server/discover" => give(json!({"resultType": "complete",
+                    "supportedVersions": [NEWEST], "capabilities": {"tools": {}}, "ttlMs": 0, "cacheScope": "private"})),
                 Ok(()) => {
                     let version = params["protocolVersion"].as_str().filter(|v| KNOWN.contains(v)).unwrap_or(PROTOCOL);
                     let me = json!({"name": "mailbox", "version": env!("CARGO_PKG_VERSION")});
                     give(json!({"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": me}))
                 }
-                Err(fault) => wrong(fault.words()),
+                Err(fault) => wrong(fault.clone().words()),
             },
             "ping" => give(json!({})),
             "tools/list" => give(json!({"tools": tools()})),

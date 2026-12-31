@@ -519,7 +519,7 @@ impl Pretend {
                     .go(),
                 );
             }
-            Session { tell, events: heard }
+            Session { tell, events: heard, straight: Default::default() }
         })
     }
 

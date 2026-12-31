@@ -49,6 +49,11 @@ impl Inside {
         !self.0.is_empty()
     }
 
+    /// What each of them is, for the talk that hears that it ended.
+    pub fn kinds(&self) -> impl Iterator<Item = (&String, &'static str)> {
+        self.0.iter().map(|(part, goes)| (part, if goes.helper.is_some() { "helper" } else { "command" }))
+    }
+
     /// What its program calls the call of this helper, as long as it goes on.
     pub fn part_of(&self, helper: ThingId) -> Option<String> {
         self.0

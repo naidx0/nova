@@ -32,7 +32,7 @@ use nova_model::waiting::Held;
 
 /// A thread was sent before anyone knew which workspaces there are.
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
-/// So often a computer hears that somebody still writes in a new tab.
+/// So often a computer hears that somebody still writes.
 const SOON: Ms = 30_000;
 /// So long a Stop waits until it can leave. It names no turn, so later it could end something that the person never saw.
 const STOP_WAITS: Ms = 30_000;
@@ -474,11 +474,15 @@ impl Desk {
         // The plate says which time it understood.
         let plate = slip.files.iter().any(|it| it == ROUTINE);
         nova_model::rooms::moves(&mut slip.chosen, &slip.text, text, caret);
+        // A draft that a box shows again is nobody's writing.
+        let writes = slip.text != text;
         slip.text = text.into();
         if link || ways || gives || sends || plate {
             self.show(Show::Box(thing));
         }
-        self.soon(thing);
+        if writes {
+            self.soon(thing);
+        }
         self.ask_names(thing);
     }
 
@@ -486,7 +490,10 @@ impl Desk {
     pub fn attach(&mut self, thing: ThingId, files: Vec<String>) {
         let slip = self.slip(thing);
         slip.there.retain(|it| files.contains(it));
-        slip.files = files;
+        let was = std::mem::replace(&mut slip.files, files);
+        if slip.files.iter().any(|it| !was.contains(it)) {
+            self.soon(thing);
+        }
         self.show(Show::Box(thing));
     }
 
@@ -510,15 +517,19 @@ impl Desk {
         let slip = self.slip(thing);
         slip.pick = Some(pick);
         slip.picked = true;
-        self.soon(thing);
+        // In a session a draft can lie there from before.
+        if self.thing(thing).is_none() || self.soon.as_ref().is_some_and(|(_, it, _)| it.thing == thing) {
+            self.soon(thing);
+        }
         // The box says who answers, and so do the tabs and the list.
         [Show::Box(thing), Show::Tabs].into_iter().for_each(|it| self.show(it));
     }
 
-    /// Somebody writes in a tab without a thread: the agent that would answer there starts now, so that it is ready for the
-    /// first message. The computer hears it again as long as they write, and ends the program when it hears nothing more.
+    /// Somebody writes in a tab without a thread, or in a session: the agent that would answer there starts now, so that it
+    /// is ready for the message. The computer hears it again as long as they write, and ends the program when it hears
+    /// nothing more. Whether the one of a session has gone at all only the computer knows.
     fn soon(&mut self, thing: ThingId) {
-        if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty()) {
+        if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty() && s.files.is_empty()) {
             return;
         }
         let Some((h, next)) = self.becomes(thing) else {
@@ -542,9 +553,14 @@ impl Desk {
         }
     }
 
-    /// The thread that this tab becomes when somebody presses Enter now, and on which computer.
+    /// The thread that this tab is, or becomes when somebody presses Enter now, and on which computer.
     fn becomes(&self, thing: ThingId) -> Option<(usize, Soon)> {
         let text = &self.slips.get(&thing.0)?.text;
+        if let Some(it) = self.thing(thing).filter(|_| self.follows_thread(thing)) {
+            let free = matches!(it.kind, Kind::Thread { .. }) && !matches!(it.mark, Mark::Working { .. });
+            let h = self.host_of(thing.0).filter(|h| free && self.hosts[*h].reach == Reach::Here)?;
+            return Some((h, Soon { thing, workspace: it.workspace, pick: self.pick_of(thing)? }));
+        }
         let new = self.places.tab_of(View::New(thing)).is_some() && !self.rows.contains_key(&thing.0);
         if !new || self.is_for_page(thing) || words::address(text).is_some() {
             return None;
@@ -589,9 +605,9 @@ impl Desk {
             if !self.begin(thing, Kind::Thread { pick: pick.clone() }, None) {
                 return;
             }
-            // It is that thread's own now.
-            self.soon.take_if(|(_, it, _)| it.thing == thing);
         }
+        // It is that thread's own now.
+        self.soon.take_if(|(_, it, _)| it.thing == thing);
         let Some((h, _)) = self.thing_or_made(thing) else { return };
         if self.is_nova(thing) {
             self.back_read();
