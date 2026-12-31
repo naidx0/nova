@@ -392,10 +392,16 @@ pub fn turn(doc: &mut Document) {
     if doc.occluded() {
         return;
     }
-    // Its second is over, or the clock was put back, or it was asked for too late: nobody saw the window, or the computer slept.
-    let late = |it: &Beat| it.asked.is_none_or(|(at, _)| at - clock > (it.next - wall) as f64 + 100.0);
-    if doc.state::<Beat>(root).is_some_and(|it| wall < it.wall || wall >= it.next || it.next < Ms::MAX && late(it)) {
-        beats(doc);
+    if let Some(it) = doc.state_mut::<Beat>(root) {
+        // Its second is over, or the clock was put back.
+        if wall < it.wall || wall >= it.next {
+            beats(doc);
+        } else if it.next < Ms::MAX && it.asked.is_none_or(|(at, _)| at - clock > (it.next - wall) as f64 + LATER) {
+            // It is right until then, only the window would wake too late: nobody saw it, the computer slept, or the clock was
+            // put forward a little. So it asks anew, and what is held goes on waiting for its second.
+            let next = std::mem::replace(&mut it.next, Ms::MAX);
+            comes(doc, next);
+        }
     }
     let Some(mut passes) = doc.take_state::<Passes>(root) else { return };
     // It was put back, so what was to come next comes later.

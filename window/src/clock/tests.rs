@@ -5,7 +5,7 @@ use nova_model::Ms;
 use stencil_effects::glyph::DocumentGlyphEffects;
 use stencil_ui::{Document, NodeId, Tag, ui};
 
-use super::{AT_REST, CROSSES, HOUR, MINUTE, PASSES, Passes, TOGETHER, Was, brief, lasts, turn};
+use super::{AT_REST, Beat, CROSSES, HOUR, MINUTE, PASSES, Passes, TOGETHER, Was, brief, lasts, turn};
 use crate::nova::WALL;
 use crate::tests::Screen;
 
@@ -737,16 +737,48 @@ fn what_counts_is_not_late_after_a_small_step_of_the_wall() {
     let node = super::waits(&mut s.window.ui, place, since);
     // It rests until its next minute by now.
     wakes_itself(&mut s, 3_000, |_, _| ());
-    WALL.set(Some(crate::nova::now() + 900));
-    s.frame();
-    let mut all = vec![];
-    wakes_itself(&mut s, MINUTE, |s, wall| {
-        let (says, right) = (s.window.ui.text_content(node), words::no_answer(super::seconds(since, wall)));
-        all.push((wall - since, says == right, says));
-    });
+    for step in [900, 75, 30] {
+        WALL.set(Some(crate::nova::now() + step));
+        s.frame();
+        let mut all = vec![];
+        wakes_itself(&mut s, MINUTE, |s, wall| {
+            let (says, right) = (s.window.ui.text_content(node), words::no_answer(super::seconds(since, wall)));
+            all.push((wall - since, says == right, says));
+        });
+        assert!(all.first().unwrap().2 != all.last().unwrap().2, "it went on after {step}: {all:?}");
+        assert!(all.iter().all(|it| it.1), "after {step}: {all:?}");
+        // Its timer lies at the right moment again, and not later than it would without a step.
+        let beat = s.window.ui.state::<Beat>(s.window.ui.root()).unwrap();
+        let late = beat.asked.unwrap().0 - s.now - (beat.next - crate::nova::now()) as f64;
+        assert!(late <= super::LATER + 1.0, "{late} ms after a step of {step}");
+    }
     WALL.set(None);
-    assert!(all.iter().any(|it| it.2.contains("21 min")), "it went on: {all:?}");
-    assert!(all.iter().all(|it| it.1), "{all:?}");
+}
+
+/// What is held waits for its second at the wall, also when the timer for that has to be asked for anew before.
+#[test]
+fn words_that_are_held_do_not_come_sooner_for_a_small_step_of_the_wall() {
+    let (mut s, _, place) = still();
+    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let says = |s: &Screen| s.window.ui.text_content(node);
+    // In the middle of a second.
+    let second = crate::nova::now() / 1_000 * 1_000 + 5_000;
+    s.now += (second + 500 - crate::nova::now()) as f64;
+    WALL.set(Some(second + 500));
+    s.frame();
+    super::held(&mut s.window.ui, node, "two");
+    for wall in [700, 790, 999] {
+        WALL.set(Some(second + wall));
+        s.frame();
+        assert_eq!(says(&s), "one", "{wall} ms into its second");
+    }
+    // Nothing else draws, and it comes with the next second of the wall, not with the one that was reckoned with before.
+    let (from, due) = (s.now, s.window.ui.next_app_timer_due().unwrap());
+    assert!(due - from <= 20.0, "{} ms to go, and the second is over in one", due - from);
+    WALL.set(Some(second + 1_000));
+    s.frame();
+    assert_eq!(says(&s), "two");
+    WALL.set(None);
 }
 
 /// One that is gone is forgotten with the next that changes.
