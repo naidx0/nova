@@ -239,6 +239,58 @@ fn out_of_the_row_a_tab_is_a_card_beside_the_hand() {
     assert_eq!((s.all(".carried.in-row").len(), s.all(".carried.gives").len()), (1, 0));
 }
 
+/// What the row of it says of its box, or nothing.
+fn unsent(s: &Screen, thing: ThingId) -> Option<String> {
+    let line = s.window.ui.closest(row_of(s, thing), ".session").unwrap();
+    let all = s.window.ui.query_all_in(line, ".unsent").unwrap();
+    all.first().map(|it| s.window.ui.attr(*it, "title").unwrap().text().unwrap().into_owned())
+}
+
+/// Given in passing it is not forgotten: the row of the session shows a sign of what lies in its box, until that is sent or
+/// taken out. For the one in front one sees the box itself.
+#[test]
+fn the_row_shows_what_lies_unsent_in_the_box() {
+    let (mut s, all) = sessions(&["Till", "Receipt"]);
+    assert_eq!((unsent(&s, all[0]), unsent(&s, all[1])), (None, None));
+    let tab = tab_of(&s, all[1]);
+    let to = over(&mut s, tab, all[0]);
+    lets_go(&mut s, to);
+    assert_eq!(unsent(&s, all[0]).as_deref(), Some("A session is not sent yet"));
+    s.press("#note-undo");
+    s.run(200.0);
+    assert_eq!(unsent(&s, all[0]), None, "it is taken out");
+    // Words are the same thing.
+    s.window.nova.focus_box();
+    s.run(48.0);
+    s.types("Is Friday right?");
+    s.run(48.0);
+    assert_eq!(unsent(&s, all[1]), None, "one sees it");
+    s.window.nova.act(|d| d.go(View::Thing(all[0])));
+    s.run(200.0);
+    assert_eq!(unsent(&s, all[1]).as_deref(), Some("Words are not sent yet"));
+    s.window.nova.act(|d| d.go(View::Thing(all[1])));
+    s.run(200.0);
+    s.key(Key::Enter, Modifiers::default());
+    s.window.nova.act(|d| d.go(View::Thing(all[0])));
+    s.run(200.0);
+    assert_eq!(unsent(&s, all[1]), None, "it went");
+}
+
+/// With each height of the rows there is a place for it.
+#[test]
+fn rows_of_every_height_show_what_is_unsent() {
+    let (mut s, all) = sessions(&["Till", "Receipt"]);
+    s.window.nova.act(|d| d.add_chip(all[0], all[1]));
+    for lines in ["1", "2", "3"] {
+        s.window.nova.act(|d| _ = d.set("lines", lines));
+        s.run(300.0);
+        assert_eq!(unsent(&s, all[0]).as_deref(), Some("A session is not sent yet"), "{lines}");
+        let (row, sign) = (s.window.ui.closest(row_of(&s, all[0]), ".session").unwrap(), s.one(".unsent"));
+        let ([x, y, w, h], [a, b, c, d]) = (s.rect(row), s.rect(sign));
+        assert!(c > 0.0 && a >= x && b >= y && a + c <= x + w && b + d <= y + h, "{lines}");
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`, Ultra black, 60 pictures for each second: a tab onto a session. At 480 the list comes at the
 /// left edge first.
 #[test]

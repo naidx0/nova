@@ -154,6 +154,37 @@ fn several_letters_on_an_empty_place_begin_one_session_with_all_of_them() {
     assert_eq!(s.window.nova.desk.tabs().len(), tabs + 1);
 }
 
+/// The hand holds a pile, and says how many. The row of who got them says that they lie there.
+#[test]
+fn three_letters_in_the_hand_are_one_pile_with_its_number() {
+    let mut s = Screen::with(|data| letters(data, &POST));
+    s.say("say The harbour is far");
+    s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));
+    s.until("its end", |s| s.window.nova.desk.running().is_empty());
+    let thing = s.window.nova.here().unwrap();
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == POST.len());
+    ticks(&mut s, &["Keys for the shed", "Who opens on Monday", "The plums are ripe"]);
+    let (row, line) = (row_of(&s, "Who opens on Monday"), s.one(".session .what"));
+    let (from, to) = (middle(&mut s, row), middle(&mut s, line));
+    s.carries(from, to);
+    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "3 letters");
+    assert_eq!(s.says(".gives-to"), format!("Give to {}", name_of(&s, thing)));
+    lets_go(&mut s, to);
+    assert_eq!(s.window.nova.desk.paper(thing).files.len(), 3);
+    let sign = s.one(".session .unsent");
+    assert_eq!(s.window.ui.attr(sign, "title").unwrap().text().unwrap(), "3 letters are not sent yet");
+}
+
+fn ticks(s: &mut Screen, titles: &[&str]) {
+    for title in titles {
+        let row = row_of(s, title);
+        let row = s.window.ui.parent(row).unwrap();
+        let tick = s.part(row, ".mail-box");
+        s.press_with(tick, PointerButton::Primary);
+    }
+}
+
 /// A line that leads somewhere, a page and what is settled are no empty place.
 #[test]
 fn what_stands_in_the_list_and_takes_nothing_does_not_light_up() {
