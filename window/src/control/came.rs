@@ -80,7 +80,8 @@ pub fn open_card(d: &Desk, page: &Page) -> Option<DecisionId> {
 /// The cards that this list shows as talks. That of the letter one reads has its answers there, so it is none of them.
 pub fn as_talks(d: &Desk, page: &Page) -> HashSet<DecisionId> {
     let open = open_card(d, page);
-    d.letters_as_talks().into_iter().filter(|it| Some(*it) != open).collect()
+    let points = page.points.and_then(|id| page.talk(d, id)?.card);
+    d.letters_as_talks().into_iter().chain(points).filter(|it| Some(*it) != open).collect()
 }
 
 /// What agents ask and services want that was put off. A letter that was stands among the letters.

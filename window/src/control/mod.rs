@@ -230,10 +230,12 @@ pub struct Page {
     drawn: RefCell<Option<(NodeId, Rc<table::Lines>)>>,
     /// What came into them a moment ago, and when.
     late: RefCell<Vec<(f64, table::Held)>>,
+    /// The letter under the pointer. It stays one there when its answer gets ready, so that no button becomes another one.
+    points: Option<Id>,
     /// More places are there than the few that one sees at first, and the person wants all of them.
     every_source: bool,
     /// What `through.hides` was made of, and until when it holds.
-    hidden: Option<((u64, Option<DecisionId>), Ms)>,
+    hidden: Option<((u64, Option<DecisionId>, Option<Id>), Ms)>,
     gone: Vec<Gone>,
     count: u64,
     /// What is typed where one looks for a sentence.
@@ -383,7 +385,7 @@ impl Page {
             (self.through.hides, self.hidden) = Default::default();
             return;
         }
-        let of = (d.came_stands(), came::open_card(d, self));
+        let of = (d.came_stands(), came::open_card(d, self), self.points);
         if self.hidden.as_ref().is_none_or(|(was, until)| *was != of || d.now() >= *until) {
             let until = d.came().stream().into_iter().flat_map(|it| &it.letters);
             let until = until.filter_map(|id| d.decision(*id)?.later).filter(|at| *at > d.now()).min();
