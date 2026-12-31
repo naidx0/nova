@@ -491,7 +491,10 @@ pub(super) fn group(
         let it = page.connected.stands(&nova.desk, **row);
         it.bad && it.does.is_some()
     };
-    let only = all.iter().filter(calls).nth(1).is_none();
+    // The press for all of them stands over the list and is the main one.
+    let of_all =
+        || crate::first::round::of_all(nova) || page.connected.sum(&nova.desk).is_some_and(|it| it.lacks.len() > 1);
+    let only = all.iter().filter(calls).nth(1).is_none() && !of_all();
     // Under the first of them, and never again once it has an answer.
     let news = |row: &Row| matches!(page.connected.stands(&nova.desk, *row).does, Some((_, Does::Renew(_))));
     let asks = all.iter().copied().find(|row| row.group() == 1 && nova.desk.asks_about_updates() && news(row));
