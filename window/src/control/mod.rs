@@ -35,6 +35,8 @@ pub mod plus;
 mod programs;
 #[cfg(test)]
 mod programs_tests;
+#[cfg(test)]
+mod skill_table_tests;
 pub(crate) mod row;
 pub mod whole;
 pub use row::{Entry, can, switch, switch_line};
