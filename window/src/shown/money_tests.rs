@@ -2,9 +2,10 @@
 
 use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 
+use super::card_tests::{Film, written};
 use super::sums_tests::{asked, told};
 use super::tests::{answer, said, wrote};
-use crate::talk::tests::hears;
+use crate::talk::tests::{hears, thing};
 use crate::tests::Screen;
 
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
@@ -120,6 +121,7 @@ fn numbers_that_are_sent_leave_the_choice_open() {
     s.wheel(".talk-scroll", -2_000.0);
     s.run(600.0);
     assert!(s.all(".pick-card.on").is_empty());
+    assert!(super::picks::open(&s.window.nova, thing(&s)), "the button of the box is not the white one");
     s.window.ui.focus(s.all(TAKE)[0]);
     s.key(Key::Enter, PLAIN);
     s.until("it was said", |s| told(s).len() == 3);
@@ -262,7 +264,7 @@ fn money(look: &str, wide: f32, high: f32) -> Screen {
     let wants = "The roaster broke down again. Repair it or buy a new one?";
     let taken = "What it costs all together\nRepair it or buy a new one? | Buy the new one | answered\nRepairs | €550 | changed";
     let plays = serde_json::json!({
-        wants: super::card_tests::written(MONEY),
+        wants: written(MONEY),
         taken: "sleep 900\nsay Then I order it today. It comes on Thursday, and they take the old one along.",
     });
     let mut s = Screen::with(|it| {
@@ -273,4 +275,34 @@ fn money(look: &str, wide: f32, high: f32) -> Screen {
     s.window.ui.set_viewport(wide, high, 2.0);
     s.say(wants);
     s
+}
+
+/// `NOVA_PICTURES=<folder>`: the answer comes, one pulls what a repair costs, and takes what its agent would.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_money() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    let mut s = money("night", 1440.0, 1000.0);
+    s.until("it answers", |s| !s.all(".answer").is_empty());
+    let folder = folder.join("film-money");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut it = Film { s, folder, hand: (1000.0, 880.0), down: false, key: "", out: String::new() };
+    while it.s.all(".sum-foot").is_empty() || !it.s.window.nova.desk.running().is_empty() {
+        it.runs(1);
+        assert!(it.out.lines().count() < 900, "it comes to its end: {}", it.s.text());
+    }
+    it.runs(50);
+    let (x, y) = it.s.middle(it.s.one(".sum-chip"));
+    it.moves((x, y), 30);
+    it.runs(6);
+    it.hold(true);
+    for by in [120.0, -58.0, -63.0] {
+        it.moves((x + by, y + 2.0), 60);
+        it.runs(16);
+    }
+    it.hold(false);
+    it.runs(24);
+    assert_eq!(it.s.window.ui.input_value(it.s.one(".sum-chip input")), "550", "the reply is written for that");
+    it.presses(TAKE, 0, 170);
+    std::fs::write(it.folder.join("hand.tsv"), &it.out).unwrap();
 }
