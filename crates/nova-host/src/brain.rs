@@ -958,6 +958,7 @@ impl Host {
             Ok((open, over, back))
         });
         let Ok((open, over, back)) = read else { return was };
+        crate::loops::held(self, "letters", || format!("{} open", open.len()));
         let says = self.inbox.with(|b| {
             over.iter().try_for_each(|it| b.letter_done(it))?;
             back.iter().try_for_each(|it| b.letter_back(it))

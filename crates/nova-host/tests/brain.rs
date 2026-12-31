@@ -6,13 +6,13 @@ use crate::{desk, house::House};
 use desk::*;
 use nova_mcp::pretend_post::PostOffice;
 use nova_model::{
-    brain::{AskBrain, DoFeed, DoTalk, GotBrain, How, LETTERS, Look, Same, Stream, Which},
+    brain::{AskBrain, DoFeed, DoTalk, GotBrain, How, LETTERS, Look, Same, Stand, Stream, Which},
     rooms::{May, See},
     servers::{AskServer, DoServer, Reach, Works},
     *,
 };
 use serde_json::json;
-use std::path::Path;
+use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
 const LETTER: &str = "From: The printer <p@example.com>\nSubject: Paper\n\nIs 300 g right?\n";
@@ -541,26 +541,35 @@ async fn a_look_reads_no_card_again_that_did_not_change() {
     assert_eq!(it.state, "open");
 }
 
+fn cards(w: &Window) -> usize {
+    w.decisions.iter().filter(|it| it.state == Decided::Open).count()
+}
+
+/// From a server that is no mailbox, so each is there as a card and as a talk.
+async fn two_letters(s: &mut Post, from: &Path) -> Vec<i64> {
+    let letter = |n: usize| json!({"id": format!("m{n}"), "from": "Ada <ada@example.com>", "subject": format!("Plums {n}"), "text": "They are ripe."});
+    std::fs::write(from.join("mail.json"), json!([letter(1), letter(2)]).to_string()).unwrap();
+    let args = json!(["pretend-server", from, "mail"]);
+    let text = json!({"command": env!("CARGO_BIN_EXE_nova-host"), "args": args}).to_string();
+    s.w.send(Up::Get { id: 8, get: Get::Server(AskServer::Add { text, mail: true }) });
+    s.w.until("two letters", |w| cards(w) == 2).await;
+    s.asked(AskBrain::Now).await;
+    let talks: Vec<_> = s.stream(Which::Open).await.talks.iter().map(|it| it.id).collect();
+    assert_eq!(talks.len(), 2);
+    talks
+}
+
 /// A look had read which cards stand open, and closed after "Bring back" what was not among them.
 #[tokio::test]
 async fn letters_taken_back_while_nova_looks_stay_there() {
     let (folder, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let at = folder.path();
-    let letter = |n: usize| json!({"id": format!("m{n}"), "from": "Ada <ada@example.com>", "subject": format!("Plums {n}"), "text": "They are ripe."});
-    std::fs::write(other.path().join("mail.json"), json!([letter(1), letter(2)]).to_string()).unwrap();
     let _host = Engine::start(at);
     let mut s = Post::open(at);
-    let args = json!(["pretend-server", other.path(), "mail"]);
-    let text = json!({"command": env!("CARGO_BIN_EXE_nova-host"), "args": args}).to_string();
-    s.w.send(Up::Get { id: 8, get: Get::Server(AskServer::Add { text, mail: true }) });
-    let open = |w: &Window| w.decisions.iter().filter(|it| it.state == Decided::Open).count();
-    s.w.until("two letters", |w| open(w) == 2).await;
-    s.asked(AskBrain::Now).await;
-    let talks: Vec<_> = s.stream(Which::Open).await.talks.iter().map(|it| it.id).collect();
-    assert_eq!(talks.len(), 2);
-    let done = AskBrain::Do { talks: talks.clone(), does: DoTalk::Done, how: How::default() };
+    let talks = two_letters(&mut s, other.path()).await;
+    let done = AskBrain::Do { talks, does: DoTalk::Done, how: How::default() };
     let GotBrain::Did(batch) = s.asked(done).await else { panic!("nothing was done") };
-    s.w.until("their cards are done, too", |w| open(w) == 0).await;
+    s.w.until("their cards are done, too", |w| cards(w) == 0).await;
 
     std::fs::write(at.join("holds-inbox"), "cards").unwrap();
     let mut looks = Post::open(at);
@@ -572,6 +581,39 @@ async fn letters_taken_back_while_nova_looks_stay_there() {
     for _ in 0..2 {
         let seen = s.stream(Which::Open).await;
         assert_eq!(seen.talks.len(), 2, "{seen:?}");
+        s.asked(AskBrain::Now).await;
+    }
+}
+
+/// The same between two windows: one is still telling of what was done when the other takes it back. The letters are new as before.
+#[tokio::test]
+async fn letters_taken_back_while_they_are_cleared_are_as_new_as_before() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let other = tempfile::tempdir().unwrap();
+    let mut s = Post::open(at);
+    let talks = two_letters(&mut s, other.path()).await;
+
+    std::fs::write(at.join("holds-letters"), "0 open").unwrap();
+    let mut clears = Post::open(at);
+    let key = Uuid::now_v7();
+    let how = How { key: Some(key), ..How::default() };
+    let done = AskBrain::Do { talks, does: DoTalk::Done, how };
+    let clears = tokio::spawn(async move { clears.asked(done).await });
+    s.w.until("it has read that no card is open", |_| at.join("held-letters").exists()).await;
+    let mut other = Post::open(at);
+    let mut back = tokio::spawn(async move { other.asked(AskBrain::Back(key)).await });
+    // In between if it can, and else right after that.
+    _ = tokio::time::timeout(Duration::from_secs(1), &mut back).await;
+    std::fs::remove_file(at.join("holds-letters")).unwrap();
+    clears.await.unwrap();
+    if !back.is_finished() {
+        back.await.unwrap();
+    }
+    for _ in 0..2 {
+        let seen = s.stream(Which::Open).await;
+        assert!(seen.talks.len() == 2 && seen.talks.iter().all(|it| it.stand == Stand::New), "{seen:?}");
         s.asked(AskBrain::Now).await;
     }
 }
