@@ -204,13 +204,15 @@ def films(told, pid, out, over):
         time.sleep(3)
 
 
-def seen(log):
-    """When each picture was whole there, and when how many bytes had come: the client says it of every part."""
-    today, pictures, came, all_ = time.strftime("%Y-%m-%d"), [], [(0, 0)], 0
+def seen(log, about):
+    """When each picture was whole there, and when how many bytes had come: the client says it of every part. It says no day, so
+    `about` is a moment of the trial, which may go over midnight."""
+    today, pictures, came, all_ = time.strftime("%Y-%m-%d", time.localtime(about)), [], [(0, 0)], 0
     for line in log.read_text(errors="replace").splitlines():
         m = re.match(r"\[(\d\d:\d\d:\d\d):(\d{3})\].*cmdId: RDPGFX_CMDID_(\w+) .*pduLength: (\d+)", line)
         if not m: continue
         at = time.mktime(time.strptime(f"{today} {m[1]}", "%Y-%m-%d %H:%M:%S")) + int(m[2]) / 1000
+        at += round((about - at) / 86400) * 86400
         all_ += int(m[4])
         came.append((at, all_))
         if m[3] == "ENDFRAME": pictures.append(at)
@@ -218,7 +220,8 @@ def seen(log):
 
 
 def tells(told, log):
-    pictures, came = seen(log)
+    notes = [json.loads(it) for it in told.read_text(encoding="utf-8").splitlines()]
+    pictures, came = seen(log, next(it["began"] for it in notes if "began" in it))
     if not pictures: raise SystemExit("no picture came")
     times = [t for t, _ in came]
     at = lambda when: came[bisect.bisect_right(times, when) - 1][1]
@@ -232,7 +235,7 @@ def tells(told, log):
         added[file.stem.split("-", 1)[1]] = [(float(it[4]), int(it[-1])) for it in lines if it[-1] != "0"]
     print(f"\n{'':10}{'':32}{'pictures/s':>12}{'KB/s':>10}{'KB each':>10}{'with words':>12}{'letters/s':>11}{'pause: middle':>15}{'19 of 20':>10}{'longest':>9}  ms")
     keys = {}
-    for it in map(json.loads, told.read_text(encoding="utf-8").splitlines()):
+    for it in notes:
         if "key" in it:
             after = next((t for t in pictures if t >= it["key"]), None)
             if after: keys.setdefault((it["who"], it["what"]), []).append((after - it["key"]) * 1000)
