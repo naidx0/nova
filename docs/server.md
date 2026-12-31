@@ -39,6 +39,8 @@ An agent needs its own program and its own sign-in on that computer, as it does 
 
 **Questions wait.** What an agent asks goes to your own computers. When nobody answers, it waits. Nothing on the server ever says yes for you.
 
+**A newer Nova** comes by itself. You can also bring it from your own computer: Settings, This Nova. That names what still works on the server and cuts nothing off unless you press "Finish now".
+
 **No port is open.** The server calls out to a relay, and so does your computer. What goes between them is encrypted from one to the other, so the relay cannot read it. No firewall has to change. The server needs to reach the internet by HTTPS.
 
 **The keys** by which computers know each other lie in the key store of the system when that user has one. Most servers have none. Then they lie in a file that only this user can read, and Nova says so. When there is a key store and it is shut, Nova does not start: open it, or choose the file with `nova start --keys-in-file`. From an open key store the keys go along into the file, and your computers stay connected. From a shut one they cannot, and your computers have to be connected again. After a start of the computer Nova waits until somebody opens the key store.

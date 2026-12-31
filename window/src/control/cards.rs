@@ -203,7 +203,7 @@ fn does(nova: &mut Nova, step: Step, under: &str) {
                 over::rights::asks(nova, what);
             }
             #[cfg(target_os = "macos")]
-            open(nova, List::This);
+            open(nova, List::Computers);
         }
         Step::Computer => devices::offer(nova, None),
         Step::Phone => {
@@ -230,7 +230,7 @@ fn page_of(step: Step) -> List {
     match step {
         Step::Bookmarks | Step::Passwords => List::Browser,
         #[cfg(target_os = "macos")]
-        Step::Allows => List::This,
+        Step::Allows => List::Computers,
         _ => List::Connected,
     }
 }

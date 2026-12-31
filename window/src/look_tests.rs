@@ -25,7 +25,9 @@ use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerB
 use super::tests::{page, says};
 use crate::control::{self, List};
 use crate::nova::WALL;
+use crate::talk::proof_tests::{Last, hears_work};
 use crate::tests::Screen;
+use crate::windows::tests::{lies_open, window};
 
 const LOOKS: [&str; 2] = ["night", "black"];
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
@@ -43,7 +45,11 @@ struct Look {
 
 /// The same way in every look and size, each time in a window of its own: a menu that is open closes with another size.
 fn each(entry: &'static str, makes: impl Fn() -> Screen, walks: impl Fn(&mut Look)) {
-    for look in LOOKS {
+    each_of(&LOOKS, entry, makes, walks);
+}
+
+fn each_of(looks: &[&'static str], entry: &'static str, makes: impl Fn() -> Screen, walks: impl Fn(&mut Look)) {
+    for look in looks {
         for (wide, high) in SIZES {
             let mut s = makes();
             s.window.nova.act(|d| _ = d.set("frame", look));
@@ -582,6 +588,50 @@ fn with_browsers(s: &mut Screen) {
     super::web(&mut s.window.nova).brings.home = Some(home);
 }
 
+const JARS: &str = "How many jars are left in the stock list?";
+const ORDERS: &str = "Put this month's orders into the stock list.";
+
+/// A session about the shop, and two windows of one program beside Nova.
+fn two_windows() -> Screen {
+    let hello = "Is the order form ready for the spring?";
+    let borrow = |window| format!("call borrow {}", json!({"window": window, "why": "The numbers are only there."}));
+    let does = [
+        (hello, "say It is. All nine fields work on a phone, too.".to_owned()),
+        (JARS, borrow("Stock list") + "\nsay There are 412 jars left."),
+        (ORDERS, borrow("Order form") + "\nwait"),
+    ];
+    let does: serde_json::Map<_, _> = does.into_iter().map(|(said, does)| (said.into(), json!(does))).collect();
+    let mut s = Screen::with(|data| std::fs::write(data.join("plays.json"), Value::Object(does).to_string()).unwrap());
+    s.say(hello);
+    s.until("an answer", |s| s.says(".answer").contains("nine fields"));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    lies_open(&mut s, vec![window(1, "Order form", None), window(3, "Stock list", None)]);
+    s
+}
+
+/// 35: an agent needs two windows of one program.
+#[test]
+#[ignore = "pictures to look at"]
+fn two_windows_of_one_program() {
+    each("35-program", two_windows, |it| {
+        it.s.say(JARS);
+        it.s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+        it.shot("1-question");
+        // The version before has no word for the whole program.
+        let whole = it.s.says(".question .pill").contains("session");
+        assert!(it.press(&[if whole { ".question .pill:nth-child(2)" } else { ".question .pill" }]));
+        it.s.until("it has it", |s| s.text().contains("412 jars left"));
+        it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
+        it.shot("2-lent");
+        it.s.run(1100.0);
+        it.s.say(ORDERS);
+        it.s.until("it has it or asks", |s| {
+            !s.all(".question .pill").is_empty() || s.text().contains("Took \"Order form\" of Shop")
+        });
+        it.shot("3-another");
+    });
+}
+
 /// 7: somebody is new here, with two other browsers.
 #[test]
 #[ignore = "pictures to look at"]
@@ -727,7 +777,7 @@ fn a_skill_that_goes_and_comes_back() {
             it.press(&[REMOVE]);
             it.s.until("it is gone", |s| s.says(".need-chose") == "Removed");
         }
-        it.opens(List::Look);
+        it.opens(List::Appearance);
         it.opens(List::Connected);
         if goes {
             it.s.until("where it is found", |s| !s.all("#skills-gone").is_empty());
@@ -828,7 +878,7 @@ fn the_signs_where_they_stand() {
             it.to(&[".plug-row:last-child"]);
             it.shot("3-connections-on");
             it.escape();
-            it.opens(List::Look);
+            it.opens(List::Appearance);
             it.shot("4-settings");
             it.to(&["#show-work"]);
             it.shot("5-settings-end");
@@ -2262,7 +2312,7 @@ fn tabs_that_nobody_used() {
 #[ignore = "pictures to look at"]
 fn sessions_that_nobody_used() {
     each("673-settings", forgotten, |it| {
-        it.opens(List::Look);
+        it.opens(List::Appearance);
         it.shot("1-general");
     });
     each("673-settled", forgotten, |it| {
@@ -2351,6 +2401,27 @@ fn film_of_tabs_that_nobody_used() {
     film.rolls(1500.0);
     film.ends();
     WALL.set(None);
+}
+
+/// 745: the head of the settings, in all four looks and three widths.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_head_of_the_settings() {
+    for look in ["night", "ultra", "dusk", "black"] {
+        for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)] {
+            let mut s = starts(|_| ());
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.over_nothing();
+            s.run(600.0);
+            let mut it = Look { s, entry: "745-ribbon", look, wide };
+            it.opens(List::Appearance);
+            crate::ribbon::tests::comes(&mut it.s);
+            it.shot("1-settings");
+            it.to(&["#show-work"]);
+            it.shot("2-settings-end");
+        }
+    }
 }
 
 /// Memory, the Library and Nova's own page, as they stood in 0.0.10: the owner took back what they had become (42 and 82). Laid
@@ -2477,4 +2548,59 @@ fn novas_own_page_as_it_was() {
         it.press(&["#nova-library"]);
         it.shot("5-library");
     });
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn what_proves_work_on_code() {
+    for (name, last) in
+        [("passed", Last::Passed), ("failed", Last::Failed), ("before", Last::Before), ("never", Last::Never)]
+    {
+        let makes = || {
+            let mut s = starts(|_| ());
+            let of = talks(&mut s);
+            hears_work(&mut s, of, last);
+            s
+        };
+        each_of(&["dusk", "night", "ultra", "black"], "61-proof", makes, |it| {
+            it.shot(&format!("{name}-1-closed"));
+            if !matches!(last, Last::Passed | Last::Failed) {
+                return;
+            }
+            // Before 0.0.12 there was none of these, and the names of the files stood there.
+            for (n, what) in ["tests", "numbers", "lines"].into_iter().enumerate() {
+                if it.press(&[&format!(".proof-{what}")]) {
+                    it.shot(&format!("{name}-{}-{what}", n + 2));
+                }
+            }
+        });
+    }
+}
+
+/// 35: the person lends a whole program, and its next window comes without a question.
+#[test]
+#[ignore = "a film"]
+fn film_of_a_program_that_is_lent() {
+    let mut s = two_windows();
+    s.say(JARS);
+    s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+    let mut film = Film::new("35-program-film", s);
+    film.rolls(700.0);
+    let whole = film.s.all(".question .pill")[1];
+    film.taps(whole);
+    let comes = |film: &mut Film, words: &str| {
+        for _ in 0..30 {
+            if film.s.text().contains(words) {
+                break;
+            }
+            film.rolls(50.0);
+        }
+        assert!(film.s.text().contains(words), "{}", film.s.text());
+    };
+    comes(&mut film, "412 jars left");
+    film.rolls(1100.0);
+    film.s.say(ORDERS);
+    comes(&mut film, "Took \"Order form\" of Shop");
+    film.rolls(1300.0);
+    film.ends();
 }

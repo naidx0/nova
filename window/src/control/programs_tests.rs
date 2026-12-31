@@ -71,7 +71,7 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
     let Reply::Asks { code, .. } = takes(&mut s, &asks) else { panic!("it could not ask") };
     s.until("who asks", |s| !s.all(".program-asks").is_empty());
     // It waits for a yes, so it stands there at once, and no line pretends to put it away.
-    super::open(&mut s.window.nova, super::List::Look);
+    super::open(&mut s.window.nova, super::List::Appearance);
     s.run(300.0);
     super::open(&mut s.window.nova, super::List::Agents);
     s.run(600.0);

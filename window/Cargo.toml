@@ -70,6 +70,8 @@ stencil-icons-build = { git = "https://github.com/stencil-hq/tern", rev = "b9593
 winresource = { version = "0.1.34", default-features = false }
 
 [dev-dependencies]
+# The tests hold its threads back: what has no turn yet is waited for by nobody.
+stencil-thread = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 nova-brain = { path = "../crates/nova-brain" }
 # A mailbox from before lies in the file of the engine before it begins.
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint", "functions", "hooks", "limits"] }

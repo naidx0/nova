@@ -38,25 +38,31 @@ const OTHERS: [(&str, &str, List, bool, &str); 12] = [
         "",
     ),
     ("Keys", "shortcuts keyboard hotkeys keybindings", List::Keys, false, ""),
-    (super::THIS, "computer mac pc", List::This, false, ""),
+    ("Computers", "computer mac pc", List::Computers, false, ""),
     (
         ALLOWS,
         "permissions screen recording accessibility microphone camera press listen allow",
-        List::This,
+        List::Computers,
         false,
         ".right-line button",
     ),
-    ("Updates of Nova", "version upgrade newest check release changelog news about", List::This, false, "#nova-news"),
-    (KEPT_IN, "folder files data disk storage path location backup", List::This, false, "#show-work"),
-    (TELLS_NOBODY, "privacy private tracking analytics data internet", List::This, true, "#tells-nobody"),
+    (
+        "Updates of Nova",
+        "version upgrade newest check release changelog news about",
+        List::Computers,
+        false,
+        "#nova-news",
+    ),
+    (KEPT_IN, "folder files data disk storage path location backup", List::Computers, false, "#show-work"),
+    (TELLS_NOBODY, "privacy private tracking analytics data internet", List::Computers, true, "#tells-nobody"),
     (
         BROKE,
         "bugs issue report feedback problem help wrong crash error support contact",
-        List::This,
+        List::Computers,
         true,
         "#tell-broke",
     ),
-    (OFF, "remove uninstall delete reset", List::This, true, "#take-off"),
+    (OFF, "remove uninstall delete reset", List::Computers, true, "#take-off"),
     (PROGRAMS, "scripts ask door start sessions cli", List::Agents, true, "#programs-open"),
     (super::came::SORTS, "inbox letters mail rules model", List::Notifications, true, "#came-reader"),
 ];
@@ -118,7 +124,7 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
 
 /// One page: what one changes now and then, and behind one line what one sets once.
 pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: List) -> NodeId {
-    let all = nova.desk.settings().into_iter().filter(|it| super::of(it.sheet()) == list && list != List::This);
+    let all = nova.desk.settings().into_iter().filter(|it| super::of(it.sheet()) == list && list != List::Computers);
     let stays = |it: &Setting| page.changed.as_ref().is_some_and(|all| all.contains(&it.key));
     let (rare, few): (Vec<_>, Vec<_>) = all.partition(|it| it.is_rare() && !stays(it));
     // Somebody waits for a yes there.
@@ -127,14 +133,14 @@ pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: Lis
     let has_more = match list {
         List::Agents => !asked && !nova.desk.doors().is_empty(),
         List::Notifications => super::came::has_reader(&nova.desk),
-        List::This => true,
+        List::Computers => true,
         _ => !rare.is_empty(),
     };
     let mut parts: Vec<_> = match list {
         List::Agents => vec!["other programs"],
         List::Notifications => vec!["who sorts letters"],
-        List::This if crate::setup::can_go() => vec!["no telemetry", "tell us what broke", "take Nova off"],
-        List::This => vec!["no telemetry", "tell us what broke"],
+        List::Computers if crate::setup::can_go() => vec!["no telemetry", "tell us what broke", "take Nova off"],
+        List::Computers => vec!["no telemetry", "tell us what broke"],
         _ => rare.iter().map(Setting::part).collect(),
     };
     parts.dedup();
@@ -142,8 +148,8 @@ pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: Lis
         <div class="settings-page">
             for it in few.iter(), key = it.key { <div>{|doc: &mut Document, at| if it.key == MAY { may::draw(doc, at, nova) } else { own_line(doc, at, nova, page, it) }}</div> }
             if list == List::Browser { {|doc: &mut Document, at| crate::pages::imported(doc, at, nova)} }
-            if list == List::This { {|doc: &mut Document, at| this(doc, at, nova)} }
-            if list == List::This && cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
+            if list == List::Computers { {|doc: &mut Document, at| this(doc, at, nova)} }
+            if list == List::Computers && cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
             if asked { {|doc: &mut Document, at| programs::draw(doc, at, nova)} }
             if has_more {
                 <button id="settings-more" class="row settings-more" aria-expanded={more.to_string()} on:click={press(|n| super::change(n, |page, _| page.more = !page.more))}>
@@ -151,7 +157,7 @@ pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: Lis
                 {|doc: &mut Document, at| crate::unroll::rolls(doc, at, more, |doc, at| match list {
                     List::Agents => programs::draw(doc, at, nova),
                     List::Notifications => super::came::reader(doc, at, nova),
-                    List::This => this_too(doc, at, nova),
+                    List::Computers => this_too(doc, at, nova),
                     _ => under_heads(doc, at, nova, page, &rare),
                 })}
             }

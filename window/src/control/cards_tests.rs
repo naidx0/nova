@@ -97,7 +97,7 @@ fn a_ring_at_the_gear_leads_to_what_is_not_set_up_until_i_say_not_now() {
     let mut s = knows(s.again());
     assert_eq!(mark(&s), "");
     gear(&mut s);
-    assert_eq!(s.says(".set-head h2"), "Look");
+    assert_eq!(s.says(".set-head h2"), "Appearance");
     s.press("#list-set-up");
     s.run(400.0);
     // What was put off is still one press away.
@@ -256,7 +256,7 @@ fn who_has_begun_finds_the_settings_where_they_were_with_the_number_beside_it() 
     s.say("say Good");
     s.until("the answer", |s| s.says(".answer").contains("Good"));
     s.press("#settings");
-    assert_eq!(s.says(".set-head h2"), "Look");
+    assert_eq!(s.says(".set-head h2"), "Appearance");
     assert_ne!(s.says("#list-set-up .set-count"), "");
     s.press("#list-set-up");
     assert!(s.all("#card-work").is_empty() && s.says(".card-wide .card-head") != "What shall it do first?");

@@ -5,7 +5,7 @@ use stencil_ui::{Key, Modifiers};
 use crate::tests::Screen;
 
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
-const PAGES: [&str; 5] = ["look", "agents", "browser", "notifications", "this"];
+const PAGES: [&str; 5] = ["appearance", "agents", "browser", "notifications", "computers"];
 
 fn opened() -> Screen {
     let mut s = Screen::new();
@@ -59,7 +59,7 @@ fn each_setting_is_on_one_page_and_a_page_begins_with_a_few() {
 #[test]
 fn whoever_is_led_to_a_rare_setting_sees_it() {
     let mut s = opened();
-    for (key, name) in [("visits", "browser"), ("help-learns", "look"), ("calls", "notifications")] {
+    for (key, name) in [("visits", "browser"), ("help-learns", "appearance"), ("calls", "notifications")] {
         super::to_setting(&mut s.window.nova, key);
         s.run(600.0);
         assert_eq!(s.all(&format!("#list-{name}.on")).len(), 1, "{key}: {}", s.says(".set-page"));
@@ -70,9 +70,9 @@ fn whoever_is_led_to_a_rare_setting_sees_it() {
     }
     // In a narrow window its name is seen in the row above, too.
     s.window.ui.set_viewport(480.0, 700.0, 1.0);
-    super::open(&mut s.window.nova, super::List::This);
+    super::open(&mut s.window.nova, super::List::Computers);
     s.run(600.0);
-    let [x, _, w, _] = s.rect(s.one("#list-this.on"));
+    let [x, _, w, _] = s.rect(s.one("#list-computers.on"));
     assert!(x >= 0.0 && x + w <= 480.0, "at {x}, {w} wide");
     s.window.ui.set_viewport(1200.0, 800.0, 1.0);
     s.run(300.0);
@@ -146,12 +146,12 @@ fn a_rare_setting_that_was_changed_stands_at_once_the_next_time() {
     s.press("#visits");
     s.run(400.0);
     assert_eq!(s.rect(s.one("#settings-more")), more, "it stays where it was pressed");
-    page(&mut s, "look");
+    page(&mut s, "appearance");
     page(&mut s, "browser");
     assert!(there(&s).contains(&"visits"), "{}", s.says(".settings-page"));
     assert!(!there(&s).contains(&"agents-pages"));
     s.press("#visits");
-    page(&mut s, "look");
+    page(&mut s, "appearance");
     page(&mut s, "browser");
     assert!(!there(&s).contains(&"visits"), "it is as it was at first");
 }
@@ -161,10 +161,13 @@ fn a_rare_setting_that_was_changed_stands_at_once_the_next_time() {
 fn more_says_what_lies_in_it() {
     let mut s = opened();
     for (name, has) in [
-        ("look", "names, old tabs and sessions, help while you write, the line under the box, the line at the bottom"),
+        (
+            "appearance",
+            "names, old tabs and sessions, help while you write, the line under the box, the line at the bottom",
+        ),
         ("agents", "other programs"),
         ("browser", "your history, where agents work, what they open"),
-        ("this", "no telemetry, tell us what broke"),
+        ("computers", "no telemetry, tell us what broke"),
     ] {
         page(&mut s, name);
         let says = s.says("#settings-more");
@@ -181,7 +184,7 @@ fn there_are_eight_pages_and_the_last_one_is_this_computer() {
     let names = s.each(".set-list-name");
     let this = if cfg!(target_os = "macos") { "This Mac" } else { "This PC" };
     assert_eq!(names, ["Set up", "Look", "Agents", "Browser", "Notifications", "Connections", "Keys", this]);
-    page(&mut s, "this");
+    page(&mut s, "computers");
     assert!(
         s.says(".settings-page").starts_with(concat!("Nova ", env!("CARGO_PKG_VERSION"))),
         "{}",

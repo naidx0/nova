@@ -4041,7 +4041,7 @@ fn a_page_that_the_mac_refuses_the_microphone_leads_me_to_where_i_allow_it() {
     }
     // Whoever never met a shut camera is not bothered with it.
     s.window.nova.my::<rights::Page>().pretend_shut.clear();
-    crate::control::open(&mut s.window.nova, crate::control::List::This);
+    crate::control::open(&mut s.window.nova, crate::control::List::Computers);
     s.run(1_200.0);
     assert_eq!((s.all("#right-camera").len(), s.all("#right-listen").len()), (0, 1));
 }
