@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use nova_host::{Limits, Options, Power, Pretend, Turn, Within};
-use nova_link::{Door, Later, Local, Outside, Road, Stream, Way};
+use nova_link::{Accepted, Door, Later, Local, Outside, Road, Stream, Way};
 use nova_model::{Down, MakeRoom, PROTOCOL, Stays, Up};
 use std::{
     io,
@@ -257,5 +257,80 @@ async fn the_other_computers_hear_when_this_one_goes_and_when_it_is_back() {
         assert_eq!(host.over().await, Some(Ok(())));
         let all: &[&str] = if stops { &["goodbye", "back", "goodbye"] } else { &["goodbye", "back"] };
         said(&others, all).await;
+    }
+}
+
+/// One stream of another computer of the same person.
+struct Device(mpsc::Receiver<Box<dyn Stream>>);
+
+impl Door for Device {
+    fn next(&mut self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+        Box::pin(async { self.0.recv().await.ok_or(io::ErrorKind::NotConnected.into()) })
+    }
+
+    fn admit(&mut self) -> Later<'_, io::Result<Accepted>> {
+        Box::pin(async {
+            let stream = self.next().await?;
+            Ok(Accepted { stream, thread: None, who: Some("the other one".into()), active: Box::new(|| true) })
+        })
+    }
+}
+
+/// The next version is there in a moment, so for a window on another computer it is a line that broke, and nobody calls this
+/// computer away. The windows here say why they wait. One that is stopped tells both.
+#[tokio::test]
+async fn an_update_is_no_goodbye_to_a_window_on_another_computer() {
+    for stops in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let local = Local::of(folder.path()).unwrap();
+        let (put, take) = mpsc::channel(1);
+        let (near, far) = tokio::io::duplex(4096);
+        let host = start(folder.path(), Device(take));
+        put.send(Box::new(far) as Box<dyn Stream>).await.unwrap();
+        let begins = async {
+            loop {
+                match local.dial().await {
+                    Ok(it) => return it,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        };
+        let here = tokio::time::timeout(Duration::from_secs(10), begins).await.unwrap();
+        // What each of them hears after its greeting, until its line ends.
+        let hears = |stream: Box<dyn Stream>| {
+            let (mut ear, line, send) = nova_link::open(stream);
+            line.send(nova_link::Out::words(&Up::Hello { protocol: PROTOCOL, window: "test".into() }).unwrap());
+            tokio::spawn(send);
+            async move {
+                assert!(matches!(ear.next().await, Ok(Down::Welcome { .. })));
+                let bye = async move {
+                    let _line = line;
+                    while let Ok(down) = ear.next::<Down>().await {
+                        if let Down::Bye { words } = down {
+                            return Some(words);
+                        }
+                    }
+                    None
+                };
+                tokio::spawn(bye)
+            }
+        };
+        let (here, there) = tokio::join!(hears(here), hears(Box::new(near)));
+        let program = folder.path().join("other");
+        std::fs::write(&program, "").unwrap();
+        let (mut ear, line, send) = nova_link::open(local.dial().await.unwrap());
+        let ask = MakeRoom { program: program.display().to_string(), now: true, idle: false, stops };
+        line.send(nova_link::Out::words(&ask).unwrap());
+        let answer = tokio::select! {
+            _ = send => None,
+            answer = ear.next::<Stays>() => answer.ok(),
+        };
+        assert_eq!(answer, Some(Stays::Leaves));
+        assert_eq!(host.over().await, Some(Ok(())));
+        let ends = Duration::from_secs(10);
+        let here = tokio::time::timeout(ends, here).await.unwrap().unwrap();
+        let there = tokio::time::timeout(ends, there).await.unwrap().unwrap();
+        assert!(here.is_some(), "the window here says why it waits");
+        assert_eq!(there.is_some(), stops, "{there:?}");
     }
 }
