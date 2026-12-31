@@ -5183,7 +5183,7 @@ fn one_that_has_not_begun_says_on_its_page_what_the_list_says() {
         }),
     );
     w.all[0].write(vec![], vec![first]);
-    let busy = "Waits, its computer is busy";
+    let busy = "Waits for memory, 2 before it";
     w.all[0].change(t, |it| {
         (it.mark, it.waits, it.line) = (Mark::Working { work: Work::Think }, true, busy.into());
     });

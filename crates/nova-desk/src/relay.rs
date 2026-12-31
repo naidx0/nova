@@ -202,6 +202,9 @@ impl Desk {
         self.act(of.0, Act::GoOn { thing: id, new, on: Some(on) });
     }
 
+    /// A person has it begin at once, past the line.
+    pub fn start_now(&mut self, _id: ThingId) {}
+
     /// Before the press the choice says where a folder is missing, so the engine is asked as soon as somebody sees it.
     pub(crate) fn look_at_places(&mut self) {
         if !self.told && !self.sight_changed() {

@@ -80,6 +80,10 @@ pub struct Engine {
     pub hops: Option<Vec<nova_model::Hop>>,
     pub asked_hops: usize,
     pub asked_names: usize,
+    /// Where the work of a helper can go on, how often somebody asked that, and what a person had begin.
+    pub places: Vec<nova_model::Place>,
+    pub asked_places: usize,
+    pub starts: Vec<(ThingId, Option<HostId>)>,
     /// What lies in its Inbox, and what was done with it.
     pub came: Vec<brain::Talk>,
     /// The keys of the sources of its Inbox.
@@ -206,6 +210,9 @@ impl Engine {
             hops: Some(vec![]),
             asked_hops: 0,
             asked_names: 0,
+            places: vec![],
+            asked_places: 0,
+            starts: vec![],
             came: vec![],
             came_did: vec![],
             came_said: vec![],
@@ -590,6 +597,7 @@ impl Engine {
                     there.extend(base64::prelude::BASE64_STANDARD.decode(piece).unwrap());
                 }
                 self.asked_names += usize::from(matches!(get, Get::Names { .. }));
+                self.asked_places += usize::from(matches!(get, Get::Places(_)));
                 if let Get::Hops { before, .. } = &get {
                     self.asked_hops += 1;
                     let older = |it: &&nova_model::Hop| before.is_none_or(|n| it.n < n);
@@ -627,6 +635,7 @@ impl Engine {
                     }
                     Get::Agents => Got::Agents(self.agents.clone()),
                     Get::Find { text, count } => Got::Find(self.file.find(&text, count)),
+                    Get::Places(_) => Got::Places(self.places.clone()),
                     Get::Names { .. } => Got::Names(Files::of("/shop".into(), self.names.clone())),
                     Get::Slashes { typed, .. } => {
                         Got::Slashes(if typed || !self.waits_for_slash { self.slashes.clone() } else { vec![] })
@@ -788,7 +797,6 @@ impl Engine {
                     | Get::Server(_)
                     | Get::Shared { .. }
                     | Get::Folders(_)
-                    | Get::Places(_)
                     | Get::Show { .. }
                     | Get::File { .. }
                     | Get::Seen { .. }
@@ -932,6 +940,10 @@ impl Engine {
             }),
             Act::Move { id, workspace } => self.with(id, |t| t.workspace = workspace),
             Act::Job { .. } => no(NoCode::Late),
+            Act::StartNow { thing, at } => {
+                self.starts.push((thing, at.map(|it| it.on)));
+                Outcome::Ok
+            }
             Act::Group { id, group } => self.with(id, |t| t.group = group),
             Act::Nick { id, nick } => {
                 self.change(id, |t| t.nick = (!nick.is_empty()).then_some(nick));
