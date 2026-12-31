@@ -172,9 +172,10 @@ def the_types(change):
 
 FN = re.compile(r"^( *)(?:pub(?:\([^)\n]*\))? )?(?:async |const |unsafe )*fn (\w+)", re.M)
 READS = re.compile(r"CARGO_MANIFEST_DIR|include_str!\(")
+OWN_CALLS = re.compile(r"(?<![\w.:])(\w+)\(")
 CALLS = re.compile(r"\b(\w+)::(\w+)\(")
 SOURCE = re.compile(r'"src"|/src|\.css"|"css"|"rs"|sources?\(|sheets\(|"\.\./|\.rs"|files\(')
-OPENS = re.compile(r"Screen::|opened\(|World::|\.frame\(")
+OPENS = re.compile(r"Screen::|opened\(|World::|\.frame\(|set_viewport\(")
 
 
 def functions(text):
@@ -207,14 +208,18 @@ def guards(part, all_tests):
     for file, tests in by_file.items():
         text = texts.get(file, "")
         if not READS.search(text) and not from_elsewhere(text): continue
-        ours = list(functions(text))
-        reads = {name for name, body, _ in ours if READS.search(body) or from_elsewhere(body)}
-        more = True
-        while more:
-            more = {name for name, body, _ in ours if name not in reads and any(re.search(rf"(?<![\w.:]){it}\(", body) for it in reads)}
-            reads |= more
-        out += [tests[line] for name, body, line in ours if line in tests and name in reads and SOURCE.search(body) and not OPENS.search(body)
-                and "async fn" not in body[:80]]
+        ours = {name: (body, line) for name, body, line in functions(text)}
+        calls = {name: set(OWN_CALLS.findall(body)) for name, (body, _) in ours.items()}
+        # Who calls one that reads does so too, and who calls one that opens a window opens it.
+        def with_callers(those):
+            more = those
+            while more:
+                more = {name for name in ours if name not in those and calls[name] & more}
+                those |= more
+            return those
+        reads = with_callers({name for name, (body, _) in ours.items() if READS.search(body) or from_elsewhere(body)})
+        opens = with_callers({name for name, (body, _) in ours.items() if OPENS.search(body)})
+        out += [tests[line] for name, (body, line) in ours.items() if line in tests and name in reads - opens and SOURCE.search(body) and "async fn" not in body[:80]]
     return out
 
 
@@ -253,38 +258,49 @@ def the_tests(change):
         all_tests = there.tests(ROOT, part, SYSTEM)
         watch = guards(part, all_tests)
         new, near = touched(change, part, all_tests)
-        if part == "window" and SYSTEM == "linux" and not glob.glob("/usr/share/vulkan/icd.d/lvp*"):
+        if near and part == "window" and SYSTEM == "linux" and not glob.glob("/usr/share/vulkan/icd.d/lvp*"):
             left_out.append("tests that draw the window: apt-get install mesa-vulkan-drivers libvulkan1")
             near = []
         near = [it for it in near if it not in watch and not (never and never.search(it.name))]
         if len(near) > MOST[part]:
             left_out.append(f"{len(near) - MOST[part]} of {len(near)} tests of the touched parts of the {part}")
             near = near[:MOST[part]]
-        chosen = watch + near
-        crates = sorted({it.package for it in chosen})
-        if not chosen: continue
-        only = " + ".join(f"(package({crate}) & test(/^({'|'.join(sorted({it.name for it in chosen if it.package == crate}))})$/))" for crate in crates)
+        crates = sorted({it.package for it in watch + near})
+        if not crates: continue
         words = [CARGO, "nextest", "run", "--locked", *(f"-p={it}" for it in crates if part == "engine")]
         compiles(f"the tests of the {part}", [*words, "--no-run"], at, f"cd {at} && cargo nextest run --locked --no-run")
-        begun = time.time()
-        done, said = cargo([*words, "--no-fail-fast", "--retries=1", "--status-level=fail", "--final-status-level=fail", "-E", only], at, LIMIT, as_nobody())
-        fails = dict.fromkeys(re.findall(r"^\s+(?:FAIL|TIMEOUT|SIG\w+|ABORT)(?: \+ LEAK)? \[.*?\] +(?:\[.*?\] +)?(?:\(.*?\) +)?(\S+ .*?)\r?$", said, re.M))
-        if done and not fails: raise Red(f"the tests of the {part} did not run: {said.strip()[-400:]}")
-        if done is None: left_out.append(f"tests of the {part} that were not through after {LIMIT} s")
-        names = {it.name for it in new}
-        mine = [it for it in fails if not any(old in it for old in known)]
-        meant = [it for it in mine if change.on_purpose and it.split(" ", 1)[1] in names]
-        bad = [it for it in mine if it not in meant]
-        if meant: left_out.append(f"red on purpose: {', '.join(it.split(' ', 1)[1] for it in meant)}")
-        if bad:
-            why = re.search(rf"thread '{re.escape(bad[0].split(' ', 1)[1])}'.*?panicked at (.*\n.*)", said)
-            guard = any(it.name == bad[0].split(" ", 1)[1] for it in watch)
-            raise Red(f"{'a guard' if guard else 'a test'} is red{f', and {len(bad) - 1} more' if len(bad) > 1 else ''}: {bad[0]}\n  {why[1][:900] if why else ''}\n"
-                      f"  {'cd window && ' if part == 'window' else ''}cargo nextest run --locked {'' if part == 'window' else '-p ' + bad[0].split(' ')[0].split(':')[0] + ' '}-E 'test(={bad[0].split(' ', 1)[1]})'")
-        says(f"{len(watch)} guards and {len(near)} near tests of the {part} are green ({time.time() - begun:.0f} s)")
+        for what, those in (("guards", watch), ("near tests", near)):
+            if those: green(change, part, at, what, those, words, known, {it.name for it in new})
 
 
-LIMIT = 150
+def green(change, part, at, what, those, words, known, new):
+    """Runs them, and says which red is a fault."""
+    begun = time.time()
+    crates = {}
+    for it in those: crates.setdefault(it.package, []).append(it.name)
+    only = " + ".join(f"(package({crate}) & test(/^({'|'.join(sorted(names))})$/))" for crate, names in crates.items())
+    how = [f"--tool-config-file=nova:{os.path.join(HERE, 'before-push.toml')}", "--profile=before-push"]
+    done, said = cargo([*words, *how, "-E", only], at, LIMIT, as_nobody())
+    ended = {it[1]: it[0] for it in re.findall(r"^\s+(FAIL|TIMEOUT|SIG\w+|ABORT)(?: \+ LEAK)? \[.*?\] +(?:\[.*?\] +)?(?:\(.*?\) +)?(\S+ .*?)\r?$", said, re.M)}
+    if done and not ended: raise Red(f"the {what} of the {part} did not run: {said.strip()[-400:]}")
+    if done is None: left_out.append(f"some {what} of the {part}: they were not through after {LIMIT} s")
+    hung = [it for it, how in ended.items() if how == "TIMEOUT"]
+    if hung: left_out.append(f"{len(hung)} that did not come to an end here, {hung[0]} is one")
+    name = lambda it: it.split(" ", 1)[1]
+    mine = [it for it, how in ended.items() if how != "TIMEOUT" and not any(old in it for old in known)]
+    meant = [it for it in mine if change.on_purpose and name(it) in new]
+    bad = [it for it in mine if it not in meant]
+    if meant: left_out.append(f"red on purpose: {', '.join(map(name, meant))}")
+    if bad:
+        why = re.search(rf"thread '{re.escape(name(bad[0]))}'.*?panicked at (.*\n.*)", said)
+        crate = "" if part == "window" else f"-p {bad[0].split(' ')[0].split(':')[0]} "
+        raise Red(f"{len(bad)} of the {what} of the {part} {'is' if len(bad) == 1 else 'are'} red: {', '.join(map(name, bad[:4]))}\n  {why[1][:900] if why else ''}\n"
+                  f"  {'cd window && ' if part == 'window' else ''}cargo nextest run --locked {crate}-E 'test(={name(bad[0])})'")
+    says(f"{len(those)} {what} of the {part} are green ({time.time() - begun:.0f} s)")
+
+
+# Seconds for each of the four runs of tests.
+LIMIT = 60
 
 
 def as_nobody():
