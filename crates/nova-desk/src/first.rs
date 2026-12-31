@@ -63,8 +63,8 @@ fn answers(agent: &AgentInfo) -> bool {
 /// The six, each with its next step.
 fn ours(all: &[AgentInfo]) -> impl Iterator<Item = Could> {
     let out = |name: &str| all.iter().find(|it| it.name == name && it.is() == Is::SignedOut);
-    // An engine without a driver for Devin could bring it and never start it.
-    let ours = first_six().filter(|it| it.agent != "devin" || all.iter().any(|one| one.name == it.agent));
+    // An older engine without a driver for it could bring it and never start it.
+    let ours = first_six().filter(|it| !it.is_new() || all.iter().any(|one| one.name == it.agent));
     ours.map(move |it| out(it.agent).and_then(could).unwrap_or_else(|| comes(it)))
 }
 

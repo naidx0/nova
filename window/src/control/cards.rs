@@ -292,7 +292,7 @@ fn signs(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
     let all: Vec<Icon> = match step {
         Step::Agent => match agent(nova).1 {
             Some(it) => vec![marks::agent(&it.name)],
-            None => ["claude", "codex", "grok"].map(marks::agent).to_vec(),
+            None => known::first_six().take(3).map(|it| marks::agent(it.agent)).collect(),
         },
         Step::Bookmarks if set_up::has_signs(nova) => vec![],
         Step::Bookmarks => vec![Icon::Globe],
