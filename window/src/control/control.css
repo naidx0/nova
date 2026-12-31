@@ -566,7 +566,7 @@
 .knows-line { display: flex; align-items: flex-start; gap: 12px; }
 .knows-says { display: block; flex: 1; min-width: 0; padding: 0; font: var(--talk); color: var(--words); text-align: left; overflow-wrap: anywhere; user-select: text; }
 /* The first ones were given most, and towards the end they go out. The one that somebody is at does not. */
-.panel-open .on-panel:not(.here, .open, .knows-gone, :hover, :focus-within) .knows-says { color: color-mix(in srgb, var(--words3) var(--pale, 0%), var(--words)); }
+.panel-open .on-panel:not(.here):not(.open):not(.knows-gone):not(:hover):not(:focus-within) .knows-says { color: color-mix(in srgb, var(--words3) var(--pale, 0%), var(--words)); }
 .panel-open .first .on-panel { padding-bottom: 12px; }
 .panel-open .first .on-panel .knows-says { font: var(--hello); text-wrap: balance; }
 .knows-field { field-sizing: content; background: none; caret-color: var(--words); resize: none; }
