@@ -1729,6 +1729,52 @@ fn a_comparison_that_nobody_looks_at_keeps_the_lines_that_one_comes_back_to() {
     assert_eq!(comes_back(&mut s), was, "and a moment later");
 }
 
+/// Nobody could bring its lines again. Those that went before say why they are not there.
+#[test]
+fn a_comparison_whose_computer_is_away_keeps_its_lines_and_says_which_come_later() {
+    use crate::lately::STAYS;
+    use crate::rest_tests::{apart, goes_away};
+    const LATER: &str = "More lines come when Nova's engine is back";
+    let long: String = (0..4_000).map(|n| format!("export const price{n} = total({n})\n")).collect();
+    for rests in [false, true] {
+        let (s, engine) = apart();
+        let (mut s, thing, _) = begin_on(s, |work| fs::write(work.join("prices.ts"), &long).unwrap());
+        s.press(".changed");
+        did(&mut s, thing, ALL);
+        menu(&mut s, thing, "span");
+        s.choose("Not committed");
+        s.until("all that is not committed", |s| {
+            quiet(s, thing) && pane(s, thing).files().iter().any(|f| f.path == "prices.ts")
+        });
+        let down = |s: &mut Screen| {
+            for _ in 0..4 {
+                s.wheel(".ch-page", 1_500.0);
+                s.run(300.0);
+            }
+        };
+        down(&mut s);
+        s.until("its lines", |s| quiet(s, thing));
+        let tab = s.window.nova.desk.tab().unwrap().id;
+        s.press("#new-tab");
+        s.run(300.0);
+        if rests {
+            s.jump(STAYS + 5.0);
+            goes_away(&mut s, engine);
+        } else {
+            goes_away(&mut s, engine);
+            s.jump(STAYS + 5.0);
+        }
+        s.window.nova.act(|d| d.go_tab(tab));
+        s.run(300.0);
+        let empty = |s: &Screen| s.all(".ch-code").iter().any(|it| s.window.ui.text_content(*it).is_empty());
+        assert!(!empty(&s) && s.all(".ch-lacks").is_empty(), "what one comes back to is there");
+        down(&mut s);
+        assert_eq!(empty(&s), rests);
+        s.shot(&format!("comparison-away-{rests}"));
+        assert_eq!(s.each(".ch-lacks"), if rests { vec![LATER] } else { vec![] });
+    }
+}
+
 /// A comparison is kept as long as a tab has it, in sight or not. After that only what the person did there is.
 #[test]
 fn a_comparison_in_no_tab_is_let_go_and_comes_again_as_it_was_left() {
