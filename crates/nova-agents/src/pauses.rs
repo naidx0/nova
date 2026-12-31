@@ -171,24 +171,21 @@ impl Pauses {
         for it in goes.split_off(places.min(goes.len())) {
             self.known.insert(it.name(), Stands { still: true, since: at });
         }
-        while goes.len() < places {
-            // A command of which nothing goes on first.
-            let goes_on = |it: &Build| builds.iter().any(|one| one.of == it.of && !self.known[&one.name()].still);
-            let first = |it: &&Build| (goes_on(it), Reverse(long(it)), self.known[&it.name()].since);
-            let Some(next) = (0..waits.len()).min_by_key(|n| first(&waits[*n])) else { break };
-            let next = waits.remove(next);
+        let since = |known: &HashMap<Name, Stands>, it: &Build| at - known[&it.name()].since;
+        // Not first a command of which nothing goes on: measured, that brings all builds into the memory at once.
+        waits.sort_by_key(|it| (Reverse(long(it)), Reverse(since(&self.known, it))));
+        let free = places.saturating_sub(goes.len()).min(waits.len());
+        for next in waits.drain(..free) {
             self.known.insert(next.name(), Stands { still: false, since: at });
             goes.push(next);
         }
-        let since = |it: &Build| at - self.known[&it.name()].since;
         // The youngest first, where they began together.
-        let mut over: Vec<&Build> = goes.into_iter().filter(|it| since(it) >= TURN).rev().collect();
-        over.sort_by_key(|it| (long(it), Reverse(since(it))));
-        waits.sort_by_key(|it| (Reverse(long(it)), Reverse(since(it))));
+        let mut over: Vec<&Build> = goes.into_iter().filter(|it| since(&self.known, it) >= TURN).rev().collect();
+        over.sort_by_key(|it| (long(it), Reverse(since(&self.known, it))));
         let mut pairs = vec![];
         for next in waits {
             let more = |it: &Build| long(next) - long(it);
-            let gives = |it: &&Build| more(it) >= LONG || since(next) >= LONG && more(it) >= 0;
+            let gives = |it: &&Build| more(it) >= LONG || since(&self.known, next) >= LONG && more(it) >= 0;
             if let Some(n) = over.iter().position(gives) {
                 pairs.push((over.remove(n).name(), next.name()));
             }
@@ -1041,7 +1038,7 @@ mod tests {
     /// Whether somebody writes into this file.
     fn writes(file: &Path) -> bool {
         let says = || fs::read_to_string(file).unwrap_or_default();
-        let mut was = says();
+        let (mut was, mut changes) = (says(), 0);
         let until = Instant::now() + Duration::from_millis(600);
         while Instant::now() < until {
             sleep(Duration::from_millis(20));
@@ -1050,6 +1047,10 @@ mod tests {
             if was.is_empty() {
                 was = now;
             } else if !now.is_empty() && now != was {
+                (was, changes) = (now, changes + 1);
+            }
+            // One that was told to pause just before still ends what it was writing.
+            if changes == 2 {
                 return true;
             }
         }
