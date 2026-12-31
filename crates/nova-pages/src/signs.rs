@@ -127,6 +127,13 @@ impl<'a> Line<'a> {
     }
 }
 
+/// The address that the same site had before it got a lock. What was kept there goes into its page with a lock, as other
+/// browsers do it, and never the other way.
+fn before_its_lock(origin: &str) -> Option<String> {
+    let host = origin.strip_prefix("https://").filter(|host| !host.contains(':'))?;
+    Some(format!("http://{host}"))
+}
+
 /// What is sealed for one opens in no other place.
 fn place(origin: &str, name: &str) -> String {
     format!("{origin} {name}")
@@ -239,6 +246,19 @@ impl Logins {
         Ok(self.all(origin)?.into_iter().map(|(name, _)| name).collect())
     }
 
+    /// Who can be filled in at a page of this site: those that were kept there, and then those from before it had a lock.
+    pub fn offered(&self, origin: &str) -> Result<Vec<String>, String> {
+        let mut all = self.names(origin)?;
+        if let Some(before) = before_its_lock(origin) {
+            for name in self.names(&before)? {
+                if !all.contains(&name) {
+                    all.push(name);
+                }
+            }
+        }
+        Ok(all)
+    }
+
     /// A new one, or another password for one that is there.
     pub fn keep(&self, origin: &str, name: &str, secret: Secret) -> Result<(), String> {
         let kept = Self::kept(self.lock()?, origin, name, secret)?;
@@ -287,7 +307,9 @@ impl Logins {
     }
 
     pub(crate) fn secret(&self, origin: &str, name: &str) -> Result<Option<Secret>, String> {
-        let Some((_, kept)) = self.all(origin)?.into_iter().find(|(other, _)| other == name) else { return Ok(None) };
+        let Some((_, kept)) = self.all(origin)?.into_iter().find(|(other, _)| other == name) else {
+            return before_its_lock(origin).map_or(Ok(None), |before| self.secret(&before, name));
+        };
         let sealed = match kept {
             Kept::Open(secret) => return Ok(Some(secret)),
             Kept::Sealed(bytes) => bytes,
@@ -851,6 +873,40 @@ mod tests {
         all.forget(site, "bob").unwrap();
         assert!(tiny.0.borrow().is_empty(), "nothing stays of a site without anybody");
         assert_eq!(format!("{:?}", new("three")), "(hidden)");
+    }
+
+    /// Another browser kept it when the site had no lock. Its page has one now, and that is where one signs in.
+    #[test]
+    fn what_was_kept_before_a_site_had_a_lock_is_offered_behind_it_and_never_the_other_way() {
+        let all = Logins::new(Rc::new(Tiny::default()));
+        let new = |words: &str| Secret::new(words.into());
+        let (old, now) = ("http://a.example", "https://a.example");
+        all.keep(old, "ada", new("one")).unwrap();
+        all.keep(old, "bob", new("two")).unwrap();
+        assert_eq!(all.offered(now).unwrap(), ["bob", "ada"]);
+        assert_eq!(all.secret(now, "ada").unwrap(), Some(new("one")));
+        // One that is kept there too comes first, and with the password that counts there.
+        all.keep(now, "ada", new("three")).unwrap();
+        assert_eq!(all.offered(now).unwrap(), ["ada", "bob"]);
+        assert_eq!(all.secret(now, "ada").unwrap(), Some(new("three")));
+        assert_eq!(all.secret(old, "ada").unwrap(), Some(new("one")));
+        // Nothing of a page with a lock goes into one without, and nothing to another port or another name.
+        all.keep("https://b.example", "eve", new("four")).unwrap();
+        assert!(all.offered("http://b.example").unwrap().is_empty());
+        assert_eq!(all.secret("http://b.example", "eve").unwrap(), None);
+        for other in ["https://a.example:8443", "https://www.a.example", "https://a.example.org", "https://a", ""] {
+            assert!(all.offered(other).unwrap().is_empty(), "{other}");
+            assert_eq!(all.secret(other, "ada").unwrap(), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn what_was_kept_before_a_site_had_a_lock_opens_there_also_when_it_is_sealed() {
+        let all = Logins::new(Rc::new(Tiny::default()));
+        let (old, now) = ("http://a.example", "https://a.example");
+        all.keep(old, "ada", Secret::new("one".into())).unwrap();
+        assert_eq!(all.opens(b"what Hello signed", &[old.into()]), Ok(Opened::Fine));
+        assert_eq!(all.secret(now, "ada").unwrap(), Some(Secret::new("one".into())));
     }
 
     /// Names as these sites give them, to who is signed in and to who only looks.

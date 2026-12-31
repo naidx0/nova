@@ -508,7 +508,7 @@ impl Page {
                 }
             });
         }
-        let names = |origin: &str| self.up.upgrade()?.logins.borrow().as_ref()?.names(origin).ok();
+        let names = |origin: &str| self.up.upgrade()?.logins.borrow().as_ref()?.offered(origin).ok();
         self.tell(News::SignIn(
             origin
                 .filter(|_| matches!(form, 1 | 2))
