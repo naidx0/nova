@@ -6797,7 +6797,7 @@ fn a_step_of_one_builds_only_that_one() {
 /// and no light, and nothing that one could press to end them.
 #[test]
 fn helpers_on_a_computer_that_went_away_say_so() {
-    let mut s = tower_goes(&["Check the addresses", "Write the letter"]);
+    let mut s = tower_goes(&["Check the addresses", "Write the letter"], vec![]);
     s.watch();
     s.until("their lines", |s| s.all(".helps").len() == 2);
     s.run(300.0);
@@ -6818,7 +6818,7 @@ fn helpers_on_a_computer_that_went_away_say_so() {
 /// sends waits.
 #[test]
 fn a_session_whose_computer_went_away_has_no_light_and_no_stop() {
-    let mut s = tower_goes(&[]);
+    let mut s = tower_goes(&[], vec![]);
     s.until("it says so", |s| s.heard(".talk-gone .gone-in").contains("Tower is away"));
     s.run(300.0);
     assert!(
@@ -6830,8 +6830,9 @@ fn a_session_whose_computer_went_away_has_no_light_and_no_stop() {
     s.still_at("story-14-session", 1440.0, 900.0);
 }
 
-/// A session at work on the computer Tower, with these helpers in its program, and then that computer goes away.
-fn tower_goes(names: &[&str]) -> Screen {
+/// A session at work on the computer Tower, with these helpers in its program and this in its talk, and then that computer goes
+/// away.
+pub fn tower_goes(names: &[&str], said: Vec<Body>) -> Screen {
     use nova_model::{
         Down, Host, HostId, Kind, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace, WorkspaceId,
     };
@@ -6847,6 +6848,8 @@ fn tower_goes(names: &[&str]) -> Screen {
     };
     let home = works("The letter", None);
     let to = home.id;
+    let item = |(body, n)| Item { id: ItemId::new(), thing: to, n, rev: 9, at: now, run: None, stands: None, body };
+    let items = said.into_iter().zip(1..).map(item).collect();
     let mut rows: Vec<Row> = names.iter().map(|it| Row::Thing(works(it, Some(to)))).collect();
     rows.extend([Row::Thing(home), Row::Workspace(Workspace::new(space, "letters".into(), None, now))]);
     let host = Host {
@@ -6862,7 +6865,12 @@ fn tower_goes(names: &[&str]) -> Screen {
         d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
         d.hear(road, Down::Rows { rev: 9, rows, anew: true });
         d.go(nova_desk::View::Thing(to));
-        d.hear(road, Down::Items { thing: to, rev: 9, items: vec![], older: Some(false), anew: true });
+    });
+    s.frame();
+    s.window.nova.act(|d| {
+        d.hear(road, Down::Items { thing: to, rev: 9, items, older: Some(false), anew: true });
+        // That is the whole answer to whoever opened the talk.
+        (0..500).for_each(|id| d.hear(road, Down::Got { id, got: Ok(nova_model::Got::Runs) }));
         d.hear(road, Down::Bye { words: nova_model::AWAY.into() });
     });
     s

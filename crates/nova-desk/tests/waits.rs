@@ -1126,35 +1126,56 @@ fn what_changed_words_name_stands_in_them_and_nowhere_else() {
     }
 }
 
-/// What a card of questions gave was written on that card, and once it is back the card asks again with it. So its lines go
-/// into no box and no field, and are joined with no other message, which the card would not know again.
+/// What a card of questions gave has the bars that only its agent reads, and it is changed on that card. So it goes into no
+/// box and no field, and is joined with no other message, which the card would not know again.
 #[test]
 fn what_a_card_gave_goes_back_to_the_card_alone() {
     const GAVE: &str = "Before I begin\nWhich boxes? | Small | changed\nHow many? | 120 | as you guessed";
-    for way in ["pressed", "with the arrow", "stopped", "removed by a guest"] {
+    let last = |w: &World, t| w.app.desk.said_waiting(t).last().map(|it| (it.item, it.text.to_owned())).unwrap();
+    for way in ["taken away", "stopped", "in a room", "away"] {
         let (mut w, t) = at_work(&["One."]);
-        if way == "removed by a guest" {
+        if way == "in a room" {
             w.all[0].room = true;
             w.app.link_anew(&mut w.all, 0);
             w.rest();
+        } else if way == "away" {
+            w.away(0);
         }
         w.app.desk.say_back(t, GAVE, vec![]);
         w.act();
-        w.rest();
-        let it = w.app.desk.said_waiting(t).last().map(|it| (it.item, it.text.to_owned())).unwrap();
-        assert!(it.1.ends_with(GAVE), "{it:?}");
-        assert_eq!(w.app.desk.joins(t, it.0), None, "{way}");
-        match way {
-            "pressed" => assert!(w.app.desk.edit(t, it.0)),
-            "with the arrow" => assert!(w.app.desk.edit_next(t, false)),
-            "stopped" => w.app.desk.stop(t),
-            _ => _ = w.app.desk.remove(t, it.0),
+        if way != "away" {
+            w.rest();
         }
-        assert!(w.app.desk.edits(t).is_none(), "{way}: nobody writes in it");
+        let (item, text) = last(&w, t);
+        assert!(text.ends_with(GAVE), "{way}: {text}");
+        assert_eq!(w.app.desk.joins(t, item), None, "{way}");
+        if way == "stopped" {
+            w.app.desk.stop(t);
+        } else {
+            w.app.desk.remove(t, item);
+        }
         w.act();
-        w.rest();
-        assert!(!says(&w, t).contains(&it.1), "{way}");
-        let one = if way == "stopped" { "One." } else { "" };
-        assert_eq!(w.app.desk.paper(t).text, one, "{way}");
+        if way != "away" {
+            w.rest();
+        }
+        assert!(!says(&w, t).contains(&text), "{way}");
+        assert_eq!(w.app.desk.paper(t).text, if way == "stopped" { "One." } else { "" }, "{way}");
     }
+
+    // The arrow out of the empty box goes past it: to the one before, and to what was said before that.
+    let (mut w, t) = at_work(&["One."]);
+    w.app.desk.say_back(t, GAVE, vec![]);
+    w.act();
+    w.rest();
+    assert!(w.app.desk.edit_next(t, false));
+    assert_eq!(w.app.desk.edits(t).map(|it| it.0), Some(of(&w, t, "One.")));
+    assert!(!w.app.desk.edit_next(t, true), "nor down to it");
+    w.app.desk.keep_edit(t);
+    w.act();
+    w.rest();
+    for item in [of(&w, t, "One."), last(&w, t).0] {
+        is_read(&mut w, t, item);
+    }
+    assert!(!w.app.desk.edit_next(t, false) && w.app.desk.said_before(t, false));
+    assert_eq!(w.app.desk.paper(t).text, "One.");
 }

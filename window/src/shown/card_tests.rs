@@ -3,7 +3,7 @@ use nova_model::Body;
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, TextPos};
 
 use super::tests::{answer, says};
-use crate::talk::tests::{hears, thing};
+use crate::talk::tests::{hears, thing, tower_goes};
 use crate::tests::Screen;
 
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
@@ -575,7 +575,7 @@ fn sent_its_lines_come_together_and_nothing_jumps() {
 fn its_edge_goes_up_with_its_lines_and_with_what_stands_under_it() {
     for (press, by_key) in [(SEND, false), (SEND, true), (NOT_NOW, false)] {
         let mut s = asks_in(SIZES[0]);
-        let ([x, y, _, tall], foot) = (s.rect(s.one(".ask-card")), s.one(".row-answer .told"));
+        let ([x, y, wide, tall], foot) = (s.rect(s.one(".ask-card")), s.one(".row-answer .told"));
         let rows: Vec<_> = if press == SEND { s.all(".ask-row:not(.is-slot)") } else { vec![] };
         let at = |s: &mut Screen, x: f32, y: f32| s.image().pixel(x as u32, y as u32).rgb().0[0];
         let tone = |s: &mut Screen, y: f32| at(s, x + 9.0, y);
@@ -601,8 +601,10 @@ fn its_edge_goes_up_with_its_lines_and_with_what_stands_under_it() {
                 let y = middle(&s, *row);
                 assert_eq!(tone(&mut s, y), card, "{press}, {by_key}: a line is not on the card at {y}, picture {n}");
             }
+            // Beside its words, and beside the bubble.
             let y = middle(&s, foot);
-            assert_eq!(tone(&mut s, y), page, "{press}, {by_key}: the card lies under its foot at {y}, picture {n}");
+            let under = at(&mut s, x + wide - 6.0, y);
+            assert_eq!(under, page, "{press}, {by_key}: the card lies under its foot at {y}, picture {n}");
             let said = s.window.ui.rect_now(*s.all(".row-mine .bubble").last().unwrap()).raw();
             let seen = at(&mut s, said.x + said.w / 2.0, y);
             assert_eq!(seen, page, "{press}, {by_key}: what was said is seen beside the foot at {y}, picture {n}");
@@ -674,35 +676,72 @@ fn what_still_waits_for_its_agent_was_answered_too() {
     assert_eq!((open(&s), on(&s)), ("Which boxes?".into(), vec!["Small".into()]));
 }
 
-/// Pressed to change it, with the arrow out of the empty box, or after a stop: the card asks again with what was given, and its
-/// lines stand in no field and not in the box.
+/// What waits of a card is changed on the card. The arrow out of the empty box goes past it, and a stop puts nothing of it
+/// into the box.
 #[test]
-fn what_waits_of_a_card_is_changed_on_the_card() {
-    for way in ["pressed", "with the arrow", "stopped"] {
-        let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
-        s.say(&format!("say {}\nhold", EASTER.replace('\n', "\\n")));
-        s.until("it asks and works", |s| !s.all(SEND).is_empty());
-        s.run(300.0);
-        hit(&mut s, ".ask-body.is-open .ask-one", 1);
-        s.press(SEND);
-        s.until("it waits over the box", |s| !s.all(".waits-line").is_empty());
-        s.run(400.0);
-        match way {
-            "pressed" => s.press(".waits-says"),
-            "with the arrow" => s.key(Key::Up, PLAIN),
-            _ => {
-                let thing = thing(&s);
-                s.window.nova.act(|d| d.stop(thing));
-            }
-        }
-        s.until("it asks again", |s| !s.all(SEND).is_empty());
-        s.run(400.0);
-        assert!(s.all(".waits-field, .waits-line").is_empty(), "{way}");
-        assert_eq!(
-            (s.typed(".box .field"), open(&s), on(&s)),
-            ("", "Which boxes?".into(), vec!["Small".into()]),
-            "{way}"
-        );
+fn what_waits_of_a_card_comes_into_no_field() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    s.say(&format!("say {}\nhold", EASTER.replace('\n', "\\n")));
+    s.until("it asks and works", |s| !s.all(SEND).is_empty());
+    s.run(300.0);
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    s.press(SEND);
+    s.until("it waits", |s| !s.all(".waits-line").is_empty());
+    s.window.nova.focus_box();
+    s.run(400.0);
+    s.key(Key::Up, PLAIN);
+    s.run(400.0);
+    assert!(s.all(".waits-field").is_empty() && s.all(".waits-line").len() == 1, "it waits as before");
+    assert!(s.typed(".box .field").starts_with("say "), "what one typed oneself: {}", s.typed(".box .field"));
+    let thing = thing(&s);
+    s.window.nova.act(|d| {
+        d.typed(thing, "");
+        d.stop(thing);
+    });
+    s.until("it asks again", |s| !s.all(SEND).is_empty());
+    s.run(400.0);
+    assert!(s.all(".waits-line").is_empty());
+    assert_eq!((s.typed(".box .field"), open(&s), on(&s)), ("", "Which boxes?".into(), vec!["Small".into()]));
+}
+
+/// The card can stand further up than one sees. To change what waits leads there, and all that was given stands on it: also
+/// where it was not drawn since the start, and its computer is away and never had the words. One that is in sight stays.
+#[test]
+fn to_change_what_waits_leads_to_its_card() {
+    const GAVE: &str = "Before I begin\nWhich boxes? | Small | changed\nOrder until | 2027-03-20 | as you guessed\nHow many at \
+                        most? | 96 | changed\nHow do they get them? | Both | as you guessed\nA picture for the top |  | left open";
+    for (above, lines, away) in [(0, 90, false), (0, 90, true), (90, 90, false), (0, 0, false)] {
+        let case = format!("{above} lines above it in its answer, {lines} below, away: {away}");
+        let card = "One before.\n\n".repeat(above) + EASTER;
+        let long = "One more.\n\n".repeat(lines) + "The end.";
+        let mut s = if away {
+            let words = |text: &str| Body::Words { text: text.into(), done: true };
+            tower_goes(&[], vec![words(&card), words(&long)])
+        } else {
+            let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+            let says = |text: &str| format!("say {}\n", text.replace('\n', "\\n"));
+            s.say(&format!("{}{}hold", says(&card), says(&long)));
+            s
+        };
+        s.until("it works", |s| s.says(".talk-rows").ends_with("The end."));
+        s.run(600.0);
+        assert_eq!(s.all(".ask-card").is_empty(), lines > 0, "further up than what is drawn");
+        let thing = thing(&s);
+        s.window.nova.act(|d| d.say_back(thing, GAVE, vec![]));
+        let back = if away { ".arrives .act" } else { ".waits-says" };
+        s.until("it waits", |s| s.all(back).len() == 1);
+        s.run(600.0);
+        s.press(back);
+        s.until("it asks", |s| s.all(back).is_empty() && !s.all(SEND).is_empty());
+        s.run(200.0);
+        assert_eq!(s.all(".is-meant").len(), usize::from(lines > 0), "one is led to what one does not see: {case}");
+        s.run(600.0);
+        let ([_, y, _, high], [_, top, ..]) = (s.rect(s.one(".ask-card")), s.rect(s.one(".talk-scroll")));
+        let dock = s.rect(s.one(".dock"))[1];
+        assert!(y >= top && y + high <= dock, "from {y} to {} in {top} to {dock}: {case}", y + high);
+        assert_eq!((open(&s), on(&s)), ("Which boxes?".into(), vec!["Small".into()]), "{case}");
+        assert_eq!(self::lines(&s)[1], "How many at most?: 96", "{case}");
+        assert_eq!(s.typed(".box .field"), "", "{case}");
     }
 }
 
@@ -1315,6 +1354,40 @@ fn pictures_of_the_card() {
                 hears(&mut s, [says_it(wants), wrote(&asks), says_it(&back), wrote("I begin with the page.")]);
                 takes(&mut s, name);
             }
+        }
+    }
+}
+
+/// The same for an answer that waits: under a card further up, and once it is to be changed. And a list about a password, which
+/// has no field.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_card_that_is_changed() {
+    let secret = "```ask\ntitle Before I set it up\nWhich password do I use for the shop? | *The old one, A new one from Nova | You type it at the shop yourself\nWho may see the orders? | *Only you, The whole team\n```\n";
+    let long = "The page has the three boxes, the last day and how many are left. It counts down with each order.\n\n"
+        .repeat(14);
+    for (frame, look) in [("black", "ultra-black"), ("night", "night")] {
+        for (size, wide, high) in [("wide", 860.0, 760.0), ("400", 400.0, 760.0)] {
+            let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+            s.window.nova.act(|d| d.set("frame", frame));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            let says = |text: &str| format!("say {}\n", text.replace('\n', "\\n"));
+            let takes = |s: &mut Screen, name: &str, ms| {
+                s.over_nothing();
+                s.shots(&format!("card-{look}-{size}-{name}"), &[(wide, high)], ms);
+            };
+            s.say(&format!("{}{}hold", says(EASTER), says(&long)));
+            s.until("it works", |s| s.says(".talk-rows").ends_with("order."));
+            let (thing, gave) = (thing(&s), AGREES.replace("Small, Family | as you guessed", "Small | changed"));
+            s.window.nova.act(|d| d.say_back(thing, &gave, vec![]));
+            s.until("it waits", |s| !s.all(".waits-says").is_empty());
+            takes(&mut s, "waits", 500.0);
+            s.press(".waits-says");
+            s.until("it asks", |s| !s.all(SEND).is_empty());
+            takes(&mut s, "comes", 250.0);
+            takes(&mut s, "came", 4_000.0);
+            hears(&mut s, [says_it("Set the shop up."), wrote(secret)]);
+            takes(&mut s, "secret", 500.0);
         }
     }
 }
