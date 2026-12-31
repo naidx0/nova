@@ -159,7 +159,8 @@ impl Signed {
 
     /// As the system says without asking anybody. What Hello said itself is more than that.
     #[cfg_attr(any(test, not(any(windows, target_os = "macos"))), allow(dead_code))]
-    fn has(&mut self, one: bool) {
+    pub(super) fn has(&mut self, one: Option<bool>) {
+        let one = one == Some(true);
         if self.has_hello != Has::Unfit || !one {
             self.has_hello = if one { Has::One } else { Has::None };
         }
@@ -277,7 +278,7 @@ fn pretends(asked: bool) -> Option<String> {
 fn looks_for_hello(nova: &mut Nova) {
     #[cfg(all(feature = "harness", not(test)))]
     {
-        web(nova).signed.has(pretends(false).is_some_and(|it| it != "none"));
+        web(nova).signed.has(Some(pretends(false).is_some_and(|it| it != "none")));
     }
     #[cfg(all(any(windows, target_os = "macos"), not(any(test, feature = "harness"))))]
     if !nova.pretend && seen(nova).signed.has_hello == Has::Unknown {

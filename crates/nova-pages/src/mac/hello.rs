@@ -40,8 +40,8 @@ fn there() -> bool {
 }
 
 /// Whether this Mac can ask its person. Asks nobody. `then` is called on another thread.
-pub fn hello_there(then: impl FnOnce(bool) + Send + 'static) {
-    std::thread::spawn(move || then(there()));
+pub fn hello_there(then: impl FnOnce(Option<bool>) + Send + 'static) {
+    std::thread::spawn(move || then(Some(there())));
 }
 
 /// Asks the person. `then` is called on another thread.

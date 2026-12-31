@@ -26,9 +26,9 @@ fn there() -> Option<bool> {
     KeyCredentialManager::IsSupportedAsync().and_then(|it| it.join()).ok()
 }
 
-/// Whether this computer has one that the person set up. Asks nobody. `then` is called on another thread.
-pub fn hello_there(then: impl FnOnce(bool) + Send + 'static) {
-    std::thread::spawn(move || then(there() == Some(true)));
+/// Whether this computer has one that the person set up. None: it did not say. Asks nobody. `then` is called on another thread.
+pub fn hello_there(then: impl FnOnce(Option<bool>) + Send + 'static) {
+    std::thread::spawn(move || then(there()));
 }
 
 /// Asks the person. The first time it makes the key as well, and Windows asks twice. `then` is called on another thread.

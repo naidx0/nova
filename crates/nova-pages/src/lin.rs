@@ -17,8 +17,8 @@ pub fn extends() -> bool {
     true
 }
 
-pub fn hello_there(then: impl FnOnce(bool) + Send + 'static) {
-    then(false);
+pub fn hello_there(then: impl FnOnce(Option<bool>) + Send + 'static) {
+    then(Some(false));
 }
 
 impl Pages {
