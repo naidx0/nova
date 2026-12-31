@@ -482,7 +482,7 @@ mod tests {
         let kinds = show["inputSchema"]["properties"]["as"]["enum"].as_array().unwrap();
         let names: Vec<_> = kinds.iter().map(|it| it.as_str().unwrap()).collect();
         assert_eq!(names, ["table", "bar", "line", "pie", "cards", "numbers", "steps", "choice", "form"]);
-        for kind in names {
+        for kind in &names {
             let given = json!({"as": kind, "title": "Party", "rows": [["When?"]]});
             let line = json!({"id": 1, "method": "tools/call", "params": {"name": "show", "arguments": given}});
             let Heard::Call(_, want) = heard(line.to_string().as_bytes()) else { panic!("{kind}: not heard") };
@@ -493,6 +493,8 @@ mod tests {
         let line = br#"{"id":1,"method":"tools/call","params":{"name":"show","arguments":{"as":"tower"}}}"#;
         let Heard::Say(said) = heard(line) else { panic!("a tower is nothing that one can show") };
         assert!(said.to_string().contains("does not fit"), "{said}");
+        // Whoever mistakes the word hears of all that it can be.
+        assert!(names.iter().all(|it| said.to_string().contains(it)), "{said}");
     }
 
     /// Every tool in the list is one that the host knows, with the arguments it knows, and the other way round.
