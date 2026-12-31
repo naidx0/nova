@@ -333,8 +333,8 @@ pub(crate) enum State {
 /// How what is said to one that works gets to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Hears {
-    /// The session works even when its program's abilities are not known yet.
-    pub works: bool,
+    /// The host has assigned a turn to an agent, beyond marking a new send busy.
+    pub claimed: bool,
     /// What the program can do that is at work there. Nothing: none is, or nobody has said so yet.
     pub can: Option<Can>,
     /// The command that has not made way for it.
@@ -411,6 +411,8 @@ pub(crate) struct Chat {
     /// When the last of them was said, and up to where the list has to be heard: its computer has it, and says a moment later
     /// that the session works.
     pub(crate) taken: Option<(Ms, Rev)>,
+    /// Stop takes back the same follow-ups that the queue shows behind a running turn.
+    runs: bool,
     /// The message that goes out now. All others that wait do so for something before them.
     pub goes: Option<ItemId>,
     /// The command that runs in the turn, which those that wait do so for.
@@ -1976,8 +1978,10 @@ impl Chat {
             debug_assert_eq!((&late, starting), (&whole, runs), "who came late");
         }
         // On reopening, the message that started this turn can be on an older page.
-        let runs =
-            starting || self.older() && self.hears.works || self.turn().any(|i| i.run.is_some() && !is_mine_unread(i));
+        let runs = starting
+            || (self.older() && self.hears.claimed)
+            || self.turn().any(|i| i.run.is_some() && !is_mine_unread(i));
+        self.runs = runs;
         let goes = if runs { None } else { self.goes_out() };
         let listed = self.lists(runs, goes);
         self.relisted |= !listed.is_empty() || !self.listed.is_empty();
@@ -2625,8 +2629,7 @@ impl Chat {
             _ => false,
         };
         // The message that is to begin the turn is stopped with it.
-        let runs = self.turn().any(|i| i.run.is_some() && !is(&i));
-        if !runs {
+        if !self.runs {
             return vec![];
         }
         let mut all: BTreeSet<_> = self.turn().filter(is).map(|i| (i.n, i.id)).collect();

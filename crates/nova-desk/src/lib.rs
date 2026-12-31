@@ -2932,7 +2932,9 @@ impl Desk {
     fn hears_now(&mut self) {
         for at in 0..self.chats.len() {
             let thing = self.chats[at].thing;
-            let works = self.thing(thing).is_some_and(|it| it.busy() && !it.waits && !it.inside);
+            let session = self.thing(thing);
+            let works = session.is_some_and(|it| it.busy() && !it.waits && !it.inside);
+            let claimed = works && session.is_some_and(|it| it.at_it.is_some() && it.limit.is_none());
             let can = if works { self.can_at_work(thing) } else { None };
             let aside = |t: &&Thing| t.inside && t.from == Some(thing) && t.stands(Ms::MIN) == Fares::Aside;
             let aside = self.rows.kin(thing).filter(aside).map(|t| t.id).collect();
@@ -2940,7 +2942,7 @@ impl Desk {
             chat.sets_aside(&aside);
             chat.holds_up(works, self.now);
             let after = chat.held.filter(|(_, since)| since + MOVES <= self.now).map(|it| it.0);
-            chat.hears(chat::Hears { works, can, after });
+            chat.hears(chat::Hears { claimed, can, after });
             let waiting = self.thing(self.chats[at].thing).map(|it| it.waiting.clone()).unwrap_or_default();
             if self.chats[at].waits(&waiting) {
                 self.show(Show::Box(self.chats[at].thing));
