@@ -265,6 +265,7 @@ fn engine(
         limits: Limits {
             hold: Duration::from_secs(2),
             paired: Duration::from_millis(300),
+            gives: Duration::from_secs(4),
             // A copy is made also where the disk is nearly full.
             room: 0,
             ..Limits::default()

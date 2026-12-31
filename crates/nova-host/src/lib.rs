@@ -37,6 +37,7 @@ mod made;
 mod memory;
 mod opened;
 mod own;
+mod passwords;
 mod picks;
 mod pieces;
 mod place;
@@ -224,6 +225,8 @@ pub struct Limits {
     pub check_ends: Duration,
     /// How often it is looked whether a computer that was taken away is paired again, while one has helpers of here.
     pub paired: Duration,
+    /// How long the person has to say yes when another computer of theirs wants the passwords that are saved here.
+    pub gives: Duration,
 }
 
 impl Default for Limits {
@@ -267,6 +270,7 @@ impl Default for Limits {
             place: Duration::from_secs(10 * 60),
             check_ends: Duration::from_secs(24 * 60 * 60),
             paired: Duration::from_secs(60),
+            gives: Duration::from_secs(3 * 60),
         }
     }
 }
@@ -359,6 +363,7 @@ struct Host {
     logs: Mutex<u64>,
     prices: Mutex<logs::prices::Known>,
     servers: servers::Servers,
+    passwords: passwords::Asked,
     /// What the other door knows of the way to it.
     outside: Option<Arc<dyn nova_link::Outside>>,
     /// A window waits for this engine to leave: see `leave`.
@@ -626,6 +631,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         looked_at: Notify::new(),
         takes: takes::Seen::default(),
         servers: servers::Servers::new(keys, limits.servers),
+        passwords: passwords::Asked::default(),
         outside: other.as_ref().and_then(|door| door.outside()),
         errands: AtomicBool::new(true),
         _lock: lock,
@@ -875,6 +881,7 @@ async fn serve(host: Arc<Host>, Accepted { stream, thread, who, active }: Accept
     host.hands.window_gone(id);
     host.lent(id, vec![]);
     host.lends.forget(id);
+    host.passwords.window_gone(id);
     host.ready.send_modify(|_| {});
     // A pipe forgets what was not read yet when it closes, so the last words get a moment to arrive.
     let _ = timeout(Duration::from_secs(2), async { while ear.frame().await.is_ok() {} }).await;
@@ -904,6 +911,11 @@ async fn first(
         }
         if let Ok(what) = serde_json::from_slice::<nova_model::carry::Carry>(&first) {
             return host.serves_carry(what, ear, line, active).await;
+        }
+        if let Some(device) = &from.1
+            && let Ok(what) = serde_json::from_slice::<nova_model::passwords::Passwords>(&first)
+        {
+            return host.serves_passwords(what, device, ear, line, active).await;
         }
         if let Ok(nova_model::afar::Between::Helpers(what)) = serde_json::from_slice(&first) {
             return host.serve_helpers(what, ear, line, active).await;
@@ -1686,6 +1698,13 @@ impl Host {
                 }
                 self.spawn(async move { give(host.asked_to_carry(ask).await.map(Got::Carry)) });
             }
+            Get::Passwords(ask) => {
+                // The yes to it is worth something only from who sits here.
+                if !self.core().windows.get(&window).is_some_and(Window::is_here) {
+                    return give(Err(no(NoCode::Forbidden, "Open Nova on that computer itself.")));
+                }
+                self.spawn(async move { give(host.asked_for_passwords(window, ask).await.map(Got::Passwords)) });
+            }
             Get::Check(part) => self.spawn(async move {
                 // Only a person asks here. What an agent asks for must not bring up a question of the system.
                 if let nova_model::health::Part::Server(id) = part {
@@ -1712,7 +1731,7 @@ impl Host {
                     give(got.map_err(failed));
                 }
             }),
-            Get::Unknown(_) | Get::Changes(_) | Get::Passwords(_) => give(Err(no(NoCode::Invalid, acts::OLD))),
+            Get::Unknown(_) | Get::Changes(_) => give(Err(no(NoCode::Invalid, acts::OLD))),
             Get::SkillLinks { workspace, link } => self.spawn(async move {
                 give(host.skill_links(workspace, &link).await.map(Got::SkillLinks));
             }),

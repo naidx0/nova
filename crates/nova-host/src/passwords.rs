@@ -1,0 +1,185 @@
+//! Saved passwords on their way to another computer of the person. They lie in the window's own store and never here: the
+//! engine that is asked asks its windows, the one that asks hands on what came, and in between there is one sealed piece
+//! that neither can open. Nothing of it is written down or logged.
+//!
+//! Only a window at this very computer says yes. A window on another one, a guest and the program of an agent do not even
+//! hear that somebody asks.
+
+use crate::{
+    Host, Window, lock,
+    servers::across::{AWAY, Pipe},
+};
+use nova_link::{Ear, Line, Out};
+use nova_model::{
+    Down, No, NoCode,
+    passwords::{AskPasswords, Gives, GotPasswords, Passwords, PasswordsAsk},
+};
+use nova_store::no;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{sync::oneshot, time::timeout};
+use uuid::Uuid;
+
+type Came<T> = Result<T, No>;
+
+/// How many there are a window says at once.
+const COUNTS: Duration = Duration::from_secs(10);
+/// The engine there ends its question first, so that it can say why.
+const LATER: Duration = Duration::from_secs(10);
+/// It hangs up. An older Nova does, and so does one that takes nobody any more.
+const SILENT: &str = "The other computer gave no answer. It may need the new Nova.";
+const OVER: &str = "Nobody waits for that any more.";
+
+#[derive(Default)]
+pub(crate) struct Asked {
+    /// What the windows of this computer are asked, by the number that the engine gave it.
+    here: Mutex<HashMap<Uuid, Waits>>,
+    /// What windows of this computer wait for, by the number of their wish. Whoever drops one of these ends it.
+    there: Mutex<HashMap<Uuid, (u64, oneshot::Sender<()>)>>,
+}
+
+struct Waits {
+    /// The windows that heard of it. When none of them is left nobody can answer.
+    windows: HashSet<u64>,
+    /// The person is asked, and not only how many there are.
+    person: bool,
+    says: oneshot::Sender<Option<Gives>>,
+}
+
+impl Asked {
+    pub fn window_gone(&self, window: u64) {
+        lock(&self.there).retain(|_, it| it.0 != window);
+        lock(&self.here).retain(|_, it| {
+            it.windows.remove(&window);
+            !it.windows.is_empty()
+        });
+    }
+}
+
+/// However it ends, the question goes from the windows, and an answer that comes later finds nobody.
+struct Ends<'a>(&'a Host, Uuid, bool);
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.passwords.here).remove(&self.1);
+        if self.2 {
+            self.0.core().send(&Down::PageCut { id: self.1 }, asks);
+        }
+    }
+}
+
+fn asks(window: &Window) -> bool {
+    window.is_here() && !window.small
+}
+
+fn failed(words: impl Into<String>) -> No {
+    no(NoCode::Failed, words)
+}
+
+impl Host {
+    /// A window of this computer says it. Whoever calls this has looked that it is one.
+    pub(crate) async fn asked_for_passwords(self: &Arc<Self>, window: u64, ask: AskPasswords) -> Came<GotPasswords> {
+        match ask {
+            AskPasswords::Count { road } => {
+                match self.passwords_there(&road, &Passwords::PasswordsCount, COUNTS).await? {
+                    Gives::Count(many) => Ok(GotPasswords::Count(many)),
+                    Gives::Sealed(_) => Err(failed(SILENT)),
+                }
+            }
+            AskPasswords::Bring { road, wish } => {
+                let (id, (ends, ended)) = (wish.id, oneshot::channel());
+                lock(&self.passwords.there).insert(id, (window, ends));
+                let there = Passwords::PasswordsWish(wish);
+                let came = tokio::select! {
+                    came = self.passwords_there(&road, &there, self.limits.gives + LATER) => came,
+                    _ = ended => Err(failed(OVER)),
+                };
+                lock(&self.passwords.there).remove(&id);
+                match came? {
+                    Gives::Sealed(it) => Ok(GotPasswords::Sealed(it)),
+                    Gives::Count(_) => Err(failed(SILENT)),
+                }
+            }
+            AskPasswords::Leave(id) => {
+                lock(&self.passwords.there).retain(|it, (of, _)| (*it, *of) != (id, window));
+                Ok(GotPasswords::Heard)
+            }
+            AskPasswords::Says { id, gives } => self.passwords_said(window, id, gives),
+        }
+    }
+
+    async fn passwords_there(&self, road: &str, what: &Passwords, long: Duration) -> Came<Gives> {
+        let goes = async {
+            let mut pipe = Pipe::open(self.peer(road).await?).await?;
+            pipe.asks::<Gives>(what, SILENT).await
+        };
+        timeout(long, goes).await.map_err(|_| failed(AWAY))?
+    }
+
+    fn passwords_said(&self, window: u64, id: Uuid, gives: Option<Gives>) -> Came<GotPasswords> {
+        let mut all = lock(&self.passwords.here);
+        let over = || no(NoCode::Missing, OVER);
+        let it = all.get(&id).filter(|it| it.windows.contains(&window)).ok_or_else(over)?;
+        if matches!(gives, Some(Gives::Count(_))) == it.person && gives.is_some() {
+            return Err(no(NoCode::Invalid, "That is not what was asked."));
+        }
+        let it = all.remove(&id).ok_or_else(over)?;
+        it.says.send(gives).map(|()| GotPasswords::Heard).map_err(|_| over())
+    }
+
+    /// Another computer of the person asks. It hears one answer, and that only while it still may.
+    pub(crate) async fn serves_passwords(
+        self: &Arc<Self>,
+        what: Passwords,
+        device: &str,
+        ear: &mut Ear,
+        line: &Line,
+        active: &(dyn Fn() -> bool + Send + Sync),
+    ) {
+        let answer = tokio::select! {
+            biased;
+            // It gave up, or the line broke.
+            _ = ear.frame() => return,
+            answer = self.asks_for_passwords(what, device) => answer,
+        };
+        if active()
+            && let Ok(out) = Out::words(&answer)
+        {
+            line.send(out);
+        }
+    }
+
+    async fn asks_for_passwords(&self, what: Passwords, device: &str) -> Came<Gives> {
+        let me = &self.me.name;
+        let closed = || no(NoCode::Missing, format!("Open Nova on {me}, and try again."));
+        let wish = if let Passwords::PasswordsWish(wish) = what { Some(wish) } else { None };
+        let (id, person, (says, said)) = (Uuid::new_v4(), wish.is_some(), oneshot::channel());
+        let _ends = {
+            let mut core = self.core();
+            let windows: HashSet<_> = core.windows.iter().filter(|(_, it)| asks(it)).map(|(id, _)| *id).collect();
+            if windows.is_empty() {
+                return Err(closed());
+            }
+            let name = core.devices.iter().find(|it| it.id == device).map(|it| it.name.clone()).unwrap_or_default();
+            {
+                let mut all = lock(&self.passwords.here);
+                if person && all.values().any(|it| it.person) {
+                    return Err(failed(format!("{me} is asked already.")));
+                }
+                all.insert(id, Waits { windows, person, says });
+            }
+            core.send(&Down::Passwords(PasswordsAsk { id, device: device.into(), name, wish }), asks);
+            Ends(self, id, person)
+        };
+        match timeout(if person { self.limits.gives } else { COUNTS }, said).await {
+            Ok(Ok(Some(gives))) => Ok(gives),
+            Ok(Ok(None)) => Err(failed(format!("{me} gave none."))),
+            Ok(Err(_)) => Err(closed()),
+            Err(_) if person => Err(failed(format!("Nobody said yes on {me}. Try again when you are there."))),
+            Err(_) => Err(closed()),
+        }
+    }
+}
