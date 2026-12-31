@@ -741,6 +741,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         // Which plugins are here another computer of the person hears, and nothing of what they run (#727).
         AskServerPlugins => return send(get(Get::Server(AskServer::Plugins)), None),
+        // It says which and how often, and nothing of the services themselves.
+        AskServerUses => return send(get(Get::Server(AskServer::Uses)), None),
         AskServerRemovePlugin => {
             return send(get(Get::Server(AskServer::RemovePlugin { id: Uuid::now_v7() })), Some(NoCode::Forbidden));
         }

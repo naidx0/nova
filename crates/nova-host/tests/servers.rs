@@ -28,6 +28,8 @@ mod search;
 mod sign_in;
 #[path = "servers/slack.rs"]
 mod slack;
+#[path = "servers/uses.rs"]
+mod uses;
 
 use desk::*;
 use nova_mcp::pretend_post::PostOffice;
