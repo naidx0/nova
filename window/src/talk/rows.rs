@@ -15,6 +15,7 @@ use nova_model::{
     tools::{Lead, Place, ROUTINE},
 };
 use nova_windows::Right;
+use stencil_highlight::Token;
 use stencil_markdown::{Options, Schemes};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView};
 use stencil_ui::{Document, Event, NodeId, Tag, ui};
@@ -471,6 +472,42 @@ fn diagram_name(source: &str) -> String {
         }
     }
     nova_model::clip(&name, 320)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For `tests/scrolls.rs`: each piece of code is one of its own, as it was until 0.0.10.
+    pub static AS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Code in an answer is read, not worked on: light and grey tell the words of a language and what is remarked from the rest,
+/// and colour stays what says something. All else looks as the line it stands in, so it is no piece of its own there: those
+/// were most of what an answer took to come, to be laid out and to go.
+pub fn alike(doc: &Document, line: NodeId) -> &'static [Token] {
+    use Token::*;
+    #[cfg(test)]
+    if AS_BEFORE.get() {
+        return &[];
+    }
+    if doc.closest(line, "pre").is_none_or(|pre| !doc.matches(pre, ".answer .md pre")) {
+        return &[];
+    }
+    &[
+        DocComment,
+        Function,
+        Macro,
+        Variable,
+        Property,
+        String,
+        Escape,
+        Number,
+        Constant,
+        Type,
+        Heading,
+        Link,
+        Operator,
+        Punctuation,
+    ]
 }
 
 /// Code whose lines would be cut is as wide as the longest of them. Only what is new is read: a block that is whole keeps what

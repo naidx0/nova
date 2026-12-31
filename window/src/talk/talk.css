@@ -146,8 +146,7 @@
 .answer .md .md-diff-head:not(:has(.md-loc)), .answer .md .md-loc-ic { display: none; }
 /* Its lines are as high however many there are: more than 64 had 20, fewer 22, or 23 with another font. */
 .answer .md pre code { display: block; padding: 0; background: none; color: var(--words2); line-height: inherit; }
-/* A few lines in an answer are read, not worked on: light and grey tell their words apart, and colour stays what says something. */
-.answer .md pre :is(.tk-string, .tk-escape, .tk-number, .tk-constant, .tk-type, .tk-function, .tk-macro, .tk-property, .tk-variable, .tk-operator, .tk-punct, .tk-doc, .tk-link, .tk-heading) { color: inherit; }
+/* What else is in a line of code looks as that line: `rows::alike`. */
 .answer .md pre :is(.tk-keyword, .tk-tag) { color: var(--words); }
 .answer .md pre .tk-comment { color: var(--words3); }
 /* The kit guesses how high 64 lines out of sight are. Too low, and what one reads below them moves when the code is whole. */

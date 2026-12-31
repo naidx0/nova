@@ -6567,7 +6567,6 @@ dependencies = [
 [[package]]
 name = "stencil-markdown-view"
 version = "0.1.0"
-source = "git+https://github.com/stencil-hq/tern?rev=b95936d4132c6ff8bd33cd3e0d81c36a9e714685#b95936d4132c6ff8bd33cd3e0d81c36a9e714685"
 dependencies = [
  "bytemuck",
  "parking_lot",
@@ -6582,6 +6581,7 @@ dependencies = [
  "stencil-markdown",
  "stencil-media",
  "stencil-tex",
+ "stencil-thread",
  "stencil-tikz",
  "stencil-ui",
  "tracing",

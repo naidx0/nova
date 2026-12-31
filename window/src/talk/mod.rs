@@ -2,6 +2,7 @@
 
 mod activity;
 mod ask;
+pub mod by_page;
 mod chart;
 pub mod compose;
 pub mod crew;
@@ -372,10 +373,7 @@ impl Talk {
                 <div ref={&mut came}></div>
                 <div ref={&mut dock} class="dock"></div>
                 <button ref={&mut to_end} class="glass clear icon to-end" title="To the end" aria-label="To the end" on:click={move |doc: &mut Document, _: &mut Event| {
-                    goes.follows.set(true);
-                    goes.clear_box.set(true);
-                    goes.opened.set(None);
-                    doc.wake_at(doc.now);
+                    by_page::to_end(doc, &goes);
                     soon(doc, |n| n.focus_box());
                 }}><i:arrow-down/></button>
             </div>
@@ -383,6 +381,7 @@ impl Talk {
         #[cfg(all(windows, feature = "measure"))]
         doc.on(at, stencil_ui::EventKind::Input, |_, _| crate::meter::input());
         links::listen(doc, scroll, thing);
+        by_page::listen(doc, scroll, Rc::clone(&eye));
         all::reads(doc, scroll, move |n| rows::says_all(n, thing));
         doc.sync_items(list, ItemSelection::Stored, [], |_, _| GUESS);
         let pane = doc.closest(host, ".pane");
