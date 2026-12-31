@@ -416,6 +416,10 @@ pub fn follows(nova: &mut Nova) {
 /// The person signed in.
 pub fn came(nova: &mut Nova, address: &str, door: Option<String>, marks: Vec<String>) {
     let Some(site) = site_of(address) else { return };
+    #[cfg(target_os = "macos")]
+    if door.is_some() {
+        super::sign_ins::is_theirs(&site);
+    }
     let all = &mut web(nova).signed.all;
     let at = all.iter().position(|it| it.site == site).unwrap_or_else(|| {
         all.push(Site { site, ..Site::default() });
@@ -427,16 +431,43 @@ pub fn came(nova: &mut Nova, address: &str, door: Option<String>, marks: Vec<Str
     changed(nova);
 }
 
-/// Something is kept at these now.
-pub(super) fn doors(nova: &mut Nova, doors: Vec<String>) {
+/// They are signed in at these too, all of them at once.
+#[cfg(target_os = "macos")]
+pub(super) fn all_came(nova: &mut Nova, came: Vec<nova_pages::signins::Came>) {
+    let all = &mut web(nova).signed.all;
+    for new in came {
+        let at = all.iter().position(|it| it.site == new.site).unwrap_or_else(|| {
+            all.push(Site { site: new.site.clone(), ..Site::default() });
+            all.len() - 1
+        });
+        (all[at].address, all[at].marks, all[at].signed) = (new.address, new.marks, true);
+    }
+    changed(nova);
+}
+
+/// What came was taken out again: the sign-ins at these sites, and what was kept at these doors.
+#[cfg(target_os = "macos")]
+pub(super) fn all_go(nova: &mut Nova, sites: &[String], doors: &[String]) {
+    let logins = logins(nova);
     let signed = &mut web(nova).signed;
     signed.names.clear();
-    for door in doors {
-        let Some(site) = site_of(&door) else { continue };
+    for it in &mut signed.all {
+        it.signed &= !sites.contains(&it.site);
+        it.doors.retain(|door| !doors.contains(door) || logins.names(door).map_or(true, |names| !names.is_empty()));
+    }
+    changed(nova);
+}
+
+/// Something is kept there now, for these names.
+pub(super) fn doors(nova: &mut Nova, new: &[(String, String)]) {
+    let signed = &mut web(nova).signed;
+    signed.names.clear();
+    for (door, _) in new {
+        let Some(site) = site_of(door) else { continue };
         match signed.all.iter_mut().find(|it| it.site == site) {
-            Some(it) if it.doors.contains(&door) => {}
-            Some(it) => it.doors.push(door),
-            None => signed.all.push(Site { site, address: door.clone(), doors: vec![door], ..Site::default() }),
+            Some(it) if it.doors.contains(door) => {}
+            Some(it) => it.doors.push(door.clone()),
+            None => signed.all.push(Site { site, address: door.clone(), doors: vec![door.clone()], ..Site::default() }),
         }
     }
     changed(nova);
@@ -842,6 +873,8 @@ fn forget(nova: &mut Nova, door: &str, name: &str) {
 }
 
 fn sign_out(nova: &mut Nova, site: &str) {
+    #[cfg(target_os = "macos")]
+    super::sign_ins::is_theirs(site);
     let (all, mut address) = (logins(nova), String::new());
     // A yes is for the sign-in that it was given for. A no stands.
     if nova.desk.signed().get(site) == Some(&true) {
