@@ -441,7 +441,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let stands = nova.desk.stands_at(thing).is_some()
         || nova.desk.no_plan_at(thing).is_some()
         || nova.desk.thing(thing).is_some_and(|it| it.waits);
-    let wants = asks || stands || nova.desk.waits_for(thing).is_some() || !nova.desk.said_waiting(thing).is_empty();
+    let card = asked.card_is_next().is_some();
+    let wants =
+        asks || card || stands || nova.desk.waits_for(thing).is_some() || !nova.desk.said_waiting(thing).is_empty();
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
     let plan = nova.desk.waits_for_plan(thing).filter(|_| now.is_some());

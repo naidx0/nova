@@ -338,7 +338,8 @@ fn what_was_left_behind_gives_way_to_a_line_that_says_why_nothing_goes_on() {
 #[test]
 fn what_was_left_behind_gives_way_to_a_card_over_the_box() {
     let steps = format!("say Two things.\n\n{}", crate::shown::card_tests::EASTER).replace('\n', "\\n");
-    let plays = serde_json::json!({ "Easter": format!("{steps}\nhold\nran ls shop => 4 files\nhold later\nsay Done.") });
+    let plays =
+        serde_json::json!({ "Easter": format!("{steps}\nhold\nran ls shop => 4 files\nhold later\nsay Done.") });
     let (mut s, id) =
         rests(Screen::with(|folder| std::fs::write(folder.join("plays.json"), plays.to_string()).unwrap()));
     s.say("Easter");
