@@ -182,3 +182,92 @@ test("in the Inbox one that waits for its plan says until when, and can be stopp
     assert.equal(await cards.getByRole("button", {name:"Stop"}).count(), 1)
     assert.equal(await page.locator("#cards > p.quiet").count(), 0, "it does not say that nobody is there")
 })
+
+/** "Who presses a line keeps that line under the pointer. What it opens comes below it, however high it is", and the phone the same (130, #743). */
+test("a line that is pressed stays under the finger", async t => {
+    const said = n => ({id:"s" + n, text:"Part " + n + " of it is right, and there is more to say about it than fits on one line of a phone.", md:true, live:false})
+    const line = open => ({id:"line", fold:"Ran 12 commands, read 4 files", result:"1 min 30 s", wrong:false, open})
+    const inside = Array.from({length:12}, (_, n) => ({id:"i" + n, line:"Ran part " + n, sign:"check", result:"passed", wrong:false, open:false, inside:1}))
+    const before = Array.from({length:20}, (_, n) => said(n)), after = [said(20), said(21), said(22)]
+    const page = await talks(t, [...before, line(false), ...after])
+    const top = () => page.evaluate(() => document.querySelector(".worked").getBoundingClientRect().top)
+    const was = await top()
+    await page.locator(".worked").tap()
+    await page.evaluate(async rows => {
+        const {talk} = await import("./talk.mjs")
+        talk({current:"a", reach:"Here", rows, owner:true}, {}, () => {}, () => {}, false)
+    }, [...before, line(true), ...inside, ...after])
+    const now = await top(), under = 844 - was
+    assert.ok(under > 200, "what it opens has room: " + under)
+    assert.ok(Math.abs(now - was) <= 1, `the line went from ${was} to ${now}`)
+})
+
+const part = n => ({id:"s" + n, text:"Part " + n + " of it is right, and there is more to say about it than fits on one line of a phone.", md:true, live:false})
+const parts = (from, to) => Array.from({length:to - from}, (_, n) => part(from + n))
+const folded = (open, steps = 12) => [{id:"line", fold:"Ran 12 commands, read 4 files", result:"1 min 30 s", wrong:false, open},
+    ...open ? Array.from({length:steps}, (_, n) => ({id:"i" + n, line:"Ran part " + n, sign:"check", result:"passed", wrong:false, open:false, inside:1})) : []]
+/** What the worker sends next for the same talk. */
+const comes = (page, rows) => page.evaluate(async rows => {
+    const {talk} = await import("./talk.mjs")
+    talk({current:"a", reach:"Here", rows, owner:true}, {}, () => {}, () => {}, false)
+}, rows)
+const at = (page, of = ".worked") => page.evaluate(of => document.querySelector(of).getBoundingClientRect().top, of)
+const from_end = page => page.evaluate(() => {
+    const it = document.getElementById("history")
+    return it.scrollHeight - it.clientHeight - it.scrollTop
+})
+
+test("words that come before and after what a press opens move nothing", async t => {
+    const page = await talks(t, [...parts(0, 20), ...folded(false), ...parts(20, 23)]), was = await at(page)
+    await page.locator(".worked").tap()
+    for (const [n, rows] of [
+        [...parts(0, 20), ...folded(false), ...parts(20, 26)],
+        [...parts(0, 20), ...folded(true), ...parts(20, 26)],
+        [...parts(0, 20), ...folded(true), ...parts(20, 30)],
+        [...parts(0, 16), ...folded(true), ...parts(20, 30)]
+    ].entries()) {
+        await comes(page, rows)
+        await page.waitForTimeout(300)
+        assert.ok(Math.abs(await at(page) - was) <= 1, `view ${n}: the line went from ${was} to ${await at(page)}`)
+    }
+})
+
+test("who shuts the line again is at the end as before, and goes on with the words", async t => {
+    const page = await talks(t, [...parts(0, 20), ...folded(false), ...parts(20, 23)]), was = await at(page)
+    for (const open of [true, false]) {
+        await page.locator(".worked").tap()
+        await comes(page, [...parts(0, 20), ...folded(open), ...parts(20, 23)])
+        await page.waitForTimeout(300)
+        assert.ok(Math.abs(await at(page) - was) <= 1, `open ${open}: the line went from ${was} to ${await at(page)}`)
+    }
+    await comes(page, [...parts(0, 20), ...folded(false), ...parts(20, 26)])
+    assert.ok(await from_end(page) <= 1)
+})
+
+test("who sits at the end and pressed nothing goes on with the words", async t => {
+    const page = await talks(t, [...parts(0, 20), ...folded(false), ...parts(20, 23)])
+    await comes(page, [...parts(0, 20), ...folded(false), ...parts(20, 26)])
+    assert.ok(await from_end(page) <= 1)
+    // What opens a sheet, or nothing at all, holds no place.
+    await page.locator("article").last().tap()
+    await comes(page, [...parts(0, 20), ...folded(false), ...parts(20, 29)])
+    assert.ok(await from_end(page) <= 1)
+})
+
+test("a sent message lets go of the line that was pressed", async t => {
+    const page = await talks(t, [...parts(0, 20), ...folded(false), ...parts(20, 23)])
+    await page.locator(".worked").tap()
+    await comes(page, [...parts(0, 20), ...folded(true), ...parts(20, 23)])
+    assert.ok(await from_end(page) > 48)
+    await page.evaluate(async () => (await import("./talk.mjs")).sends())
+    await comes(page, [...parts(0, 20), ...folded(true), ...parts(20, 23), {id:"mine", by:"you", text:"And the prices?"}])
+    assert.ok(await from_end(page) <= 1)
+})
+
+test("a long message of mine that is shown whole stays under the finger", async t => {
+    const long = {id:"long", by:"you", text:"The price is worked out in two places. ".repeat(40)}
+    const page = await talks(t, [...parts(0, 20), long, part(20)]), was = await at(page, ".said.you")
+    await page.locator(".said.you .more").tap()
+    await comes(page, [...parts(0, 20), long, ...parts(20, 22)])
+    assert.ok(Math.abs(await at(page, ".said.you") - was) <= 1, `it went from ${was} to ${await at(page, ".said.you")}`)
+})
