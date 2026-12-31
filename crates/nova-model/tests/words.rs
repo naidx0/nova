@@ -537,6 +537,7 @@ fn what_one_presses_is_known_by_its_name_in_a_list() {
     assert_eq!(line("```choice\n*Loft \\| new | \u{20ac}320\nBarn | \u{20ac}180\n```"), "Loft | new");
     assert_eq!(line("```numbers\n\nOrders | 14 | 9, 12, 14\n```\nMore."), "Orders");
     assert_eq!(line("```steps\ndone Photos | 3.1 GB\nnow: Prices\n```"), "Photos");
+    assert_eq!(line("```choice\ntitle Loft | Barn?\n*Loft\nBarn\n```"), "Loft | Barn?");
     let all =
         "Two things first.\n\n```ask\ntitle Before I begin\nWhen? | a day\nWho pays? | *We, You\n```\n\nThen I go on.";
     assert_eq!(nova_model::plain(all), "Two things first. Before I begin When? Who pays? Then I go on.");
