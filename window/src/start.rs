@@ -717,7 +717,7 @@ impl Doc for Window {
             self.nova.desk.hands_are_here();
         }
         let desk = &self.nova.desk;
-        let hidden = self.rate.hidden(&mut self.ui, || !desk.all_at_work().is_empty());
+        let hidden = self.rate.hidden(&mut self.ui, || !desk.busy_now().is_empty());
         // The kit stops what runs by itself only on a Mac.
         self.ui.toggle_class(self.root, "unseen", hidden);
         self.ui.toggle_class(self.root, "no-light", self.rate.slow(self.ui.now));
