@@ -1796,24 +1796,24 @@ fn pictures_of_the_edges_of_the_settings() {
 #[test]
 fn an_agent_that_waits_to_be_added_says_so_and_one_press_adds_it() {
     let mut s = Screen::with(|data| {
-        let waits = json!({"name": "opencode", "label": "OpenCode", "waits": true});
+        let waits = json!({"name": "copilot", "label": "GitHub Copilot", "waits": true});
         let unknown = json!({"name": "devin", "label": "Devin", "version": "1.0.0", "says_who": false, "talks": true});
         tells(data, "agents.json", &json!([unknown, waits]));
     });
     connected(&mut s);
-    assert!(!rows(&s).iter().any(|it| it.starts_with("OpenCode")), "{:?}", rows(&s));
+    assert!(!rows(&s).iter().any(|it| it.starts_with("GitHub Copilot")), "{:?}", rows(&s));
     s.press("#add-agent");
-    s.until("it can be added", |s| hears(s, "OpenCode, on this computer, not added to Nova"));
+    s.until("it can be added", |s| hears(s, "GitHub Copilot, on this computer, not added to Nova"));
     s.run(400.0);
     s.shot("agents-not-added");
     s.window.nova.act(|d| d.set("frame", "ultra"));
     s.run(400.0);
     s.shot("agents-not-added-black");
     let added = json!([{"name": "devin", "label": "Devin", "version": "1.0.0", "says_who": false, "talks": true},
-        {"name": "opencode", "label": "OpenCode", "version": "1.2.0", "signed_in": true}]);
+        {"name": "copilot", "label": "GitHub Copilot", "version": "1.2.0", "signed_in": true}]);
     tells(s.folder(), "agents.json", &added);
     s.press("#program-2 [data-does=\"does\"]");
-    s.until("it was added", |s| hears(s, "OpenCode, signed in"));
+    s.until("it was added", |s| hears(s, "GitHub Copilot, signed in"));
 }
 
 /// It has an installer of its own like the others, and before anybody signs in it works with its free models.
