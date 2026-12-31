@@ -454,6 +454,13 @@ mod tests {
         let html = read("```pictures\none.png | One\nshots/tw", true).concat();
         assert!(html.contains("data-file=\"one.png\"") && !html.contains("shots/tw"), "{html}");
         assert!(!read("```pictures\none", true).concat().contains("data-file"));
+        // Between two lines nothing of it stands there as words either.
+        for begins in ["```compare\none.png\n", "```pictures\n", "```compare\n"] {
+            let html = read(begins, true).concat();
+            assert!(html.contains("class=\"shots\"") && !html.contains("<pre>"), "{begins}: {html}");
+        }
+        let html = read("```pictures\none.png\n", true).concat();
+        assert!(html.contains("data-file=\"one.png\""), "its line is whole: {html}");
     }
 
     #[test]

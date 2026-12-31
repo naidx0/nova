@@ -103,6 +103,7 @@ impl Small {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nova_model::changes::{Holds, Paper};
 
     fn got(small: &Small, got: Result<Got, No>) -> Down {
         Down::Got { id: SMALL + small.count, got }
@@ -161,6 +162,20 @@ mod tests {
             let id = SMALL + small.count;
             assert!(small.hear(&Down::Got { id, got }));
             assert_eq!(small.take()[0]["says"], says, "{file}");
+        }
+        // An engine from before the question for a picture has only the look of a file, and that is empty for these.
+        for (file, holds, says) in [
+            ("a.gif", Holds::Picture, "Large. Press to see it"),
+            ("a.svg", Holds::Text, "Large. Press to see it"),
+            ("a.gif", Holds::Large, "Too large for the phone"),
+            ("a.md", Holds::Text, "This cannot be shown as a picture"),
+        ] {
+            let mut small = Small { old: true, ..Small::default() };
+            small.all.push_back((thread, One("1".into(), file.into(), Some([9, 9]))));
+            assert!(small.ask().is_some());
+            let paper = Paper { path: file.into(), holds, ..Paper::default() };
+            assert!(small.hear(&got(&small, Ok(Got::Changes(GotChanges::File(Box::new(paper)))))));
+            assert_eq!(small.take()[0]["says"], says, "{file}, {holds:?}");
         }
     }
 }

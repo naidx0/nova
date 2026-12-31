@@ -265,3 +265,23 @@ test("one that cannot be read says so, and a drawing may begin with an empty lin
     })
     assert.deepEqual(says, ["This cannot be shown as a picture", "a picture"])
 })
+
+test("one that was missing is asked for again when somebody comes back, or the computer does", async t => {
+    const page = await phone(t)
+    const missing = () => page.evaluate(async () => {
+        const {came} = await import("./talk.mjs"), all = requests.splice(0).flatMap(it => it.files)
+        await came(all.map(([row, file, room]) => ({thread:"a", row, file, room, says:"This picture is not there"})))
+        return all.length
+    })
+    await answers(page)
+    const first = await missing()
+    assert.ok(first >= 3)
+    await answers(page, "Here", false)
+    assert.equal(await missing(), 0, "not while it stands there")
+    await answers(page, "Away", false)
+    await answers(page, "Here", false)
+    assert.equal(await missing(), first, "the computer is back")
+    await page.evaluate(() => show("b", 0))
+    await answers(page)
+    assert.equal(await missing(), first, "somebody comes back")
+})

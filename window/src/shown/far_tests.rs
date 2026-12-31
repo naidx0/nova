@@ -231,6 +231,53 @@ fn of_forty_pictures_only_those_in_sight_come_two_at_a_time() {
     assert_eq!((last.len(), last.iter().collect::<HashSet<_>>().len()), (then.len(), then.len()), "nothing twice");
 }
 
+/// More than are kept here, and none of them is there any more. Who swipes back is not a reason to ask on and on.
+#[test]
+fn forty_that_are_gone_are_not_asked_for_without_end() {
+    let lines: String = (0..40).map(|n| format!("/shop/{n}.png\n")).collect();
+    let mut a = afar(&format!("```pictures\n{lines}```\n"));
+    let answers = |a: &mut Afar| {
+        let mut many = 0;
+        for _ in 0..30 {
+            for (id, _) in a.asks() {
+                a.no(id, NoCode::Missing);
+                many += 1;
+            }
+            a.s.run(16.0);
+        }
+        many
+    };
+    let row = a.s.one(".part-row");
+    let end = a.s.window.ui.max_scroll(row).x;
+    let mut many = answers(&mut a);
+    for n in 1..=20 {
+        a.s.window.ui.set_scroll(row, end * n as f32 / 20.0, 0.0);
+        a.s.run(100.0);
+        many += answers(&mut a);
+    }
+    assert_eq!(many, 40, "each once");
+    a.swipes(false);
+    let again = answers(&mut a);
+    assert!(again <= 8, "at most once for each in sight: {again}");
+    assert_eq!(answers(&mut a), 0, "then nobody asks on");
+}
+
+/// Another computer answers on this road now, and will never say what was asked of the one before it.
+#[test]
+fn a_computer_that_took_the_place_of_another_keeps_no_picture_waiting() {
+    let mut a = afar("```pictures\n/shop/one.png\n/shop/two.png\n```\n");
+    a.asked();
+    let old: Vec<_> = a.asks().into_iter().map(|it| it.0).collect();
+    assert_eq!(old.len(), 2);
+    a.over.extend(old);
+    comes_back(&mut a.s, nova_model::HostId::new());
+    a.s.run(100.0);
+    comes_back(&mut a.s, a.host);
+    let (id, _) = a.asked();
+    a.gives_whole(id, &png(480, 300));
+    a.s.until("it stands there", |s| stand(s) == 1);
+}
+
 #[test]
 fn one_whose_computer_is_away_says_where_it_lies_and_comes_by_itself() {
     let mut a = afar("Good");
