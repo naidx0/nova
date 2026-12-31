@@ -263,9 +263,13 @@ pub const CODE: &str = " bash c cc cpp cs css dart go h hpp java js json jsx kt 
 
 /// A program or what one reads: no document that a person asked for.
 pub fn is_code(url: &str) -> bool {
-    let Some(path) = file_path(url) else { return false };
+    file_path(url).is_some_and(|path| is_code_name(&path))
+}
+
+/// The same, by its name or its path.
+pub fn is_code_name(path: &str) -> bool {
     let end = path.rsplit_once('.').map(|(_, end)| format!(" {} ", end.to_ascii_lowercase()));
-    FileKind::of(&path) == FileKind::Text && end.is_some_and(|end| CODE.contains(&end))
+    FileKind::of(path) == FileKind::Text && end.is_some_and(|end| CODE.contains(&end))
 }
 
 /// Something that a person reads, by the name of its file: a text, a table, a page, a picture. All else is work on code, also a

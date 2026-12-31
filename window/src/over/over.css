@@ -1,6 +1,6 @@
 /* Nova over every program. It may stand over a white page: a quarter of that comes through, and each word is read over it. A Mac
    blurs what is behind it and makes the corners. Windows does neither for a window like this. */
-.window.over { --writes: rgb(62 62 62); display: block; background: rgb(20 20 20 / 74%); --row-rests: var(--on-glass); --words3: var(--on-glass); --step: var(--on-glass); --helps: var(--on-glass); --words2: var(--menu); --gauge: #d4d4d4; --now: var(--answer); --link: #c0d8ff; }
+.window.over { --writes: rgb(72 72 72); display: block; background: rgb(20 20 20 / 74%); --row-rests: var(--on-glass); --words3: var(--on-glass); --step: var(--on-glass); --helps: var(--on-glass); --words2: var(--menu); --gauge: #d4d4d4; --now: var(--answer); --link: #c0d8ff; }
 @media (prefers-reduced-transparency: reduce) { .window.over { background: rgb(38 38 38 / 97%); } }
 .window.over.bare { background: rgb(38 38 38 / 97%); border-radius: var(--r-sheet); overflow: hidden; }
 body:has(> .over), body:has(> .alone) { background: none; }

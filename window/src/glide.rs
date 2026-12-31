@@ -491,6 +491,14 @@ pub fn rolled(doc: &mut Document) {
     }
 }
 
+/// The press led to another page, and what stands under that is where it is at once.
+pub fn turned(doc: &mut Document) {
+    let root = doc.root();
+    if let Some(it) = doc.state_mut::<Glide>(root) {
+        it.stood = None;
+    }
+}
+
 /// How the list was, and how wide the window. And how large each page was.
 #[derive(Default)]
 struct Sides {

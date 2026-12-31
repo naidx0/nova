@@ -7,6 +7,9 @@ pub mod allow;
 mod allow_tests;
 mod behind;
 mod brings;
+pub mod crossing;
+#[cfg(test)]
+mod crossing_tests;
 mod does;
 pub mod extensions;
 mod fills;
@@ -18,6 +21,8 @@ mod kept;
 #[cfg(test)]
 mod places_tests;
 pub use hand::page_of;
+#[cfg(test)]
+pub use known::SORTS as WALKS;
 mod keys;
 /// The before and after of each change, which is built in the version before too.
 #[cfg(test)]
@@ -57,9 +62,9 @@ mod nowhere;
 mod open;
 mod places;
 mod ports;
-mod set_up;
+pub mod set_up;
 #[cfg(test)]
-mod set_up_tests;
+pub mod set_up_tests;
 #[cfg(target_os = "macos")]
 mod sign_ins;
 #[cfg(all(test, target_os = "macos"))]
@@ -82,7 +87,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nova_desk::{Opens, Over, Show, Strip, TabId, View, words};
-use nova_model::{Kind, PageAnswer, Profile, ThingId, Up, Yours};
+use nova_model::{Kind, PageAnswer, Profile, ThingId, Up, Yours, far_page};
 use nova_pages::{Dialog, Holder, News as Says, PageId, Pages, SAYS_WHOSE};
 use stencil_ui::gfx::{ImageData, ImageFormat};
 use stencil_ui::{Document, NodeId};
@@ -96,8 +101,8 @@ use crate::press::soon;
 use crate::setup;
 use crate::talk::sees;
 
-pub use behind::{large, lines, rests, shows};
-pub use brings::{brings, ends, imported, marked, marks};
+pub use behind::{key_of, large, lines, rests, shows};
+pub use brings::{Came, brings, came, ends, imported, marked, marks, misses_one};
 pub use does::{opens as says_why, was_slow};
 pub use fills::here as fills_here;
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
@@ -140,6 +145,12 @@ const AGENTS: nova_pages::Profile = nova_pages::Profile::Account(Uuid::from_u128
 /// A small picture, as the kit takes it.
 #[derive(Clone)]
 pub struct Pixels(Arc<ImageData>);
+
+/// What one saw last of the tabs that nobody looks at.
+pub fn weighs(nova: &Nova) -> nova_desk::Weight {
+    let (many, bytes) = seen(nova).pages.as_ref().map_or((0, 0), |pages| pages.lasts());
+    nova_desk::Weight { what: "last pictures of web pages", many, bytes }
+}
 
 fn pixels(png: &[u8]) -> Option<Pixels> {
     let dots = stencil_image::Limits::EMBEDDED.decode_premul(png)?;
@@ -299,6 +310,8 @@ struct Page {
     sound: (bool, bool),
     /// Something of it was there to look at.
     came: bool,
+    /// What it wants of another computer, while it goes from one window into another.
+    wants: Vec<nova_pages::Wants>,
 }
 
 #[derive(Default)]
@@ -381,6 +394,12 @@ pub fn did(nova: &Nova) -> &[(ThingId, String)] {
 
 fn web(nova: &mut Nova) -> &mut Web {
     nova.my()
+}
+
+/// Whether a page was made for it, for the tests of others.
+#[cfg(test)]
+pub fn is_open(nova: &Nova, thing: ThingId) -> bool {
+    page(nova, thing).is_some()
 }
 
 /// The own sign of a site, when it is known.
@@ -622,6 +641,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     arrives(nova);
     tiny::rests(nova);
     brings::tells(nova);
+    crossing::turn(nova);
     seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
     let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
     if !seen(nova).warmed {
@@ -653,11 +673,13 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         if seen(nova).id(thing).is_some() || seen(nova).trouble.is_some() {
             continue;
         }
-        let Some((address, profile)) =
-            address_of(nova, thing).map(|(a, p)| (files::far::lies(nova, thing).unwrap_or_else(|| a.to_owned()), p))
-        else {
+        let Some((kept, profile)) = address_of(nova, thing).map(|(a, p)| (a.to_owned(), p)) else { continue };
+        let far = files::far::lies(nova, thing);
+        // A file of another computer is none of this one, whatever lies here under its name.
+        if far.is_none() && kept.starts_with("file:") && !nova.desk.is_here(thing) {
             continue;
-        };
+        }
+        let address = far.unwrap_or(kept);
         let whole = whole::of(nova, &address);
         let there = start(nova);
         if !there && page(nova, thing).is_some() {
@@ -665,10 +687,16 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         }
         let by = signed::agent_of(nova, thing).filter(|_| profile != Profile::Mine);
         let by = by.map(|by| (by, nova.desk.thing(thing).is_some_and(|it| it.person)));
+        let there_at = files::far::at(nova, thing, &address);
         let web = web(nova);
-        let page = web.open.entry(thing).or_insert_with(|| Page::new(address));
+        let known = there_at.unwrap_or_else(|| address.clone());
+        let page = web.open.entry(thing).or_insert_with(|| Page::new(known));
         page.mine = profile == Profile::Mine && whole.is_none();
-        let at = whole.as_ref().map_or_else(|| page.address.clone(), |it| it.address.clone());
+        let at = match &whole {
+            Some(it) => it.address.clone(),
+            None if far_page::is(&address) => address,
+            None => page.address.clone(),
+        };
         page.whole = whole.map(|it| it.is);
         if let Some(pages) = &web.pages {
             let profile = if page.mine { nova_pages::Profile::Mine } else { AGENTS };
@@ -729,7 +757,20 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let counts = seen(nova).open.values().filter_map(wishes::since).map(|at| at + wishes::SEEN);
     let counts = counts.filter(|at| *at > clock).reduce(f64::min);
     let glances = earlier(behind::turn(nova), does::turn(nova, |it| shown.contains(&it)));
+    let came = |it: &&ThingId| nova.desk.thing(**it).is_some() && !seen(nova).open[*it].wants.is_empty();
+    for thing in seen(nova).open.keys().filter(came).copied().collect::<Vec<_>>() {
+        let Some(page) = page_mut(nova, thing) else { continue };
+        let (id, wants) = (page.id, std::mem::take(&mut page.wants));
+        wants.into_iter().zip(id.into_iter().cycle()).for_each(|(it, id)| files::far::wants(nova, thing, id, it));
+    }
+    let open = seen(nova).open.iter().map(|(it, page)| (*it, page.id)).collect();
+    next = earlier(next, files::far::turn(nova, &open));
     earlier(earlier(earlier(next, counts), glances), remember(nova))
+}
+
+/// What a page wanted that lies beside it on another computer.
+pub fn far_gives(nova: &Nova, id: PageId, no: u64, got: Result<nova_pages::Part, nova_pages::Lacks>) {
+    seen(nova).pages.iter().for_each(|pages| pages.brings(id, no, got.clone()));
 }
 
 /// The system says it now, and the engine hears it now: the next turn of another window can come first.
@@ -797,16 +838,19 @@ pub fn goes_along(nova: &mut Nova, to: &mut Nova, things: &[ThingId]) {
 
 /// Pages between two windows, each with who has it until the other one takes it.
 #[derive(Default)]
-pub struct Along(Vec<(ThingId, Page, Option<Rc<Pages>>)>);
+pub struct Along(Vec<(ThingId, Page, Option<Rc<Pages>>, files::far::Goes)>);
 
 pub fn gives(nova: &mut Nova, to: &Post, things: &[ThingId]) -> Along {
     if seen(nova).keyboard.is_some_and(|it| things.contains(&it)) {
         nova.desk.page_has_keyboard(false);
     }
-    let from = web(nova);
     let mut all = vec![];
     for thing in things {
-        let Some(page) = from.open.remove(thing) else { continue };
+        let id = seen(nova).id(*thing);
+        let mut far = files::far::leaves(nova, *thing, id);
+        let from = web(nova);
+        let Some(mut page) = from.open.remove(thing) else { continue };
+        page.wants.append(&mut far.wants);
         from.keyboard.take_if(|it| it == thing);
         let has = page.id.and_then(|id| {
             from.goes.insert(id, to.clone());
@@ -814,14 +858,15 @@ pub fn gives(nova: &mut Nova, to: &Post, things: &[ThingId]) -> Along {
             let at = from.comes.iter().position(|it| it.0 == id);
             at.and_then(|at| from.comes.remove(at).1).or_else(|| from.pages.clone())
         });
-        all.push((*thing, page, has));
+        all.push((*thing, page, has, far));
     }
     Along(all)
 }
 
 pub fn receives(nova: &mut Nova, all: Along) {
-    let there = web(nova);
-    for (thing, page, has) in all.0 {
+    for (thing, page, has, far) in all.0 {
+        files::far::comes(nova, thing, far);
+        let there = web(nova);
         if let Some(id) = page.id {
             there.goes.remove(&id);
             there.comes.push((id, has));
@@ -908,7 +953,7 @@ fn remember(nova: &mut Nova) -> Option<f64> {
     let went: Vec<_> = seen(nova)
         .open
         .iter()
-        .filter(|(t, p)| other(p) && files::far::lies(nova, **t).is_none())
+        .filter(|(t, p)| other(p) && !files::far::is_copy(nova, **t))
         .map(|(t, p)| (*t, p.tell_at))
         .collect();
     for (thing, at) in went {
@@ -1112,6 +1157,15 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         small::hear(nova, id, &says);
         return loads::of_nobody(nova, says);
     };
+    // Of a page that was put away one sees what it looked like until it has drawn itself, or something needs to be seen.
+    if let Says::Drawn | Says::Died { .. } | Says::Asks(Some(_)) | Says::Wishes(Some(_)) | Says::Hangs(true) = &says {
+        nova.later(move |doc, nova| {
+            // With it goes the line that says what it is.
+            if glass::drawn(doc, thing) {
+                nova.post().send(|n| _ = web(n));
+            }
+        });
+    }
     if whole::hear(nova, thing, &says) {
         return;
     }
@@ -1147,6 +1201,27 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             _ => {}
         }
     }
+    if let Says::Wants(it) = says {
+        // It is still on its way into this window. Then it asks once it is here.
+        if nova.desk.thing(thing).is_none() || seen(nova).comes.iter().any(|it| it.0 == id) {
+            if let Some(page) = page_mut(nova, thing) {
+                page.wants.push(it);
+            }
+            return;
+        }
+        return files::far::wants(nova, thing, id, it);
+    }
+    // What the engine calls a page of another computer is nobody's word for it.
+    let says = match says {
+        Says::Address(at) => Says::Address(files::far::at(nova, thing, &at).unwrap_or(at)),
+        Says::Link { address, front } if far_page::is(&address) => {
+            if let Some(path) = files::far::named(nova, thing, &address) {
+                crate::press::in_a_tab(nova, Some(front), move |n| files::far::open(n, thing, path, true));
+            }
+            return;
+        }
+        says => says,
+    };
     if let Says::Gives(given) = says {
         return gives::gives(nova, thing, given);
     }
@@ -1317,6 +1392,11 @@ fn types_no_more(nova: &mut Nova, thing: ThingId) {
 /// An agent opened the address of a page that it has already. What is typed there stays.
 pub fn anew(nova: &mut Nova, thing: ThingId) {
     let Some(address) = address_of(nova, thing).map(|(address, _)| address.to_owned()) else { return };
+    let far = files::far::lies(nova, thing);
+    if far.is_none() && address.starts_with("file:") && !nova.desk.is_here(thing) {
+        return;
+    }
+    let address = far.unwrap_or(address);
     #[cfg(test)]
     web(nova).did(thing, format_args!("anew {address}"));
     seen(nova).with(thing, |pages, id| {

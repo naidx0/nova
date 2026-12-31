@@ -686,6 +686,8 @@ pub enum What {
     Started,
     Opened,
     Showed,
+    /// Another window of a program that the person lends whole.
+    Took,
     AskedYou,
     Remembered,
     Forgot,
@@ -769,6 +771,7 @@ impl Did {
             What::Started => ("Started", None),
             What::Opened => ("Opened", Some("Opening")),
             What::Showed => ("Showed", None),
+            What::Took => ("Took", None),
             What::AskedYou => ("Asked you:", None),
             What::Remembered => ("Remembered:", None),
             What::Forgot => ("Forgot:", None),
@@ -803,6 +806,15 @@ pub enum Own {
 pub const ROLE: MemoryId = MemoryId(Uuid::from_u128(0x6e6f_7661_0000_8000_8000_0000_0000_0001));
 pub const WANTS: MemoryId = MemoryId(Uuid::from_u128(0x6e6f_7661_0000_8000_8000_0000_0000_0002));
 pub const ROLE_LETTERS: usize = 80;
+/// So many letters a sentence that is remembered has at most.
+pub const SENTENCE_LETTERS: usize = 300;
+
+/// So many it has, in whatever writing, with one space between two words.
+pub fn sentence_letters(text: &str) -> usize {
+    let words = text.split_whitespace();
+    words.map(|it| it.chars().count() + 1).sum::<usize>().saturating_sub(1)
+}
+
 /// It is paid for with every turn.
 pub const WANTS_LETTERS: usize = 4_000;
 
@@ -835,6 +847,9 @@ pub struct Memory {
     /// Both could not be true, and this one had to go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<Box<Memory>>,
+    /// The person took back that this one was forgotten. What was counted of it is counted of the new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<MemoryId>,
 }
 
 /// How often sessions were given what is remembered, in the last four weeks. Of what was forgotten nothing is said.
@@ -842,6 +857,12 @@ pub struct Memory {
 pub struct Given {
     pub of: Vec<(MemoryId, u64)>,
     pub days: Vec<GivenDay>,
+    /// The agents of those sessions, by their id. An engine up to 0.0.11 does not say them.
+    #[serde(default)]
+    pub agents: Vec<(String, u64)>,
+    /// The first day that anything was counted, 0 when that is longer ago than these weeks. Before it nobody knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
 }
 
 /// All sentences of one folder together.
@@ -870,7 +891,22 @@ pub enum Came {
 impl Memory {
     pub fn new(id: MemoryId, text: String, folder: Option<String>, from: Option<ThingId>, now: Ms) -> Self {
         let (by, said, over, learned, came) = (None, None, None, false, Came::Here);
-        Self { id, rev: 0, text, folder, from, made: now, changed: now, used: now, by, said, learned, came, over }
+        Self {
+            id,
+            rev: 0,
+            text,
+            folder,
+            from,
+            made: now,
+            changed: now,
+            used: now,
+            by,
+            said,
+            learned,
+            came,
+            over,
+            was: None,
+        }
     }
 
     /// Only the writer advances past the word they saw, even on a stopped clock.

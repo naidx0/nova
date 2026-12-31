@@ -8,8 +8,8 @@ use nova_desk::words;
 use nova_model::Ms;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, Key, NodeId, Tag, ui};
 
-use super::{At, Field, Gone, Mine, Page, What, change, connected, skills, write, written};
-use crate::areas::{LONG, few_spare};
+use super::{At, Field, Gone, Mine, Page, What, change, connected, memory, skills, written};
+use crate::areas::few_spare;
 use crate::clock;
 use crate::float::Under;
 use crate::nova::Nova;
@@ -17,6 +17,8 @@ use crate::once::once;
 use crate::press::{Press, ends, hand, item, press, typing};
 use crate::start::Icon;
 
+/// Of more sentences than this only those near the sight are made. Three hundred that stood there whole were 24 MB.
+const MANY: usize = 30;
 /// The one field in which something is changed.
 pub const WORDS: &str = "centre-words";
 
@@ -115,6 +117,7 @@ pub fn id_of(at: At) -> String {
         At::Same(key) => format!("same-{key:x}"),
         At::Done(id) => format!("done-{id}"),
         At::Sentence(id) => format!("knows-{id}"),
+        At::Panel(key) => format!("panel-of-{key:x}"),
         At::Routine(id) => format!("itself-{id}"),
         At::Rule(id) => format!("rule-{id}"),
         At::Connected(row) => connected::id_of(row),
@@ -128,7 +131,6 @@ pub fn draw(doc: &mut Document, at: NodeId, page: &Page, row: At, it: &Item) -> 
     crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
     let (here, open) = (page.at == Some(row), page.open == Some(row));
     let picked = matches!(row, At::Agent(id) if page.picked.contains(&id));
-    let calls = it.calls;
     let heard = if it.about.is_empty() { it.title.clone() } else { format!("{}, {}", it.title, it.about) };
     let (mut all, mut button) = (NodeId::default(), None);
     let node = ui!(retain doc, at =>
@@ -140,9 +142,7 @@ pub fn draw(doc: &mut Document, at: NodeId, page: &Page, row: At, it: &Item) -> 
                 <div class="entry-head">
                     <button ref={&mut button} class="entry" aria-expanded={open.to_string()}
                         on:click={press(move |n| {
-                            let opens = change(n, |page, _| { page.toggle(row); page.open.is_some() });
-                            // A sentence is changed where it stands, and under it one reads where it comes from.
-                            if let (At::Sentence(id), true, false) = (row, opens, calls) { write(n, Field::Sentence(id)); }
+                            change(n, |page, _| page.toggle(row));
                         })}>
                         if !it.bare {
                             <span class="entry-sign">if let Some(sign) = &it.sign { <span>{|doc: &mut Document, at| sign(doc, at)}</span> }</span>
@@ -206,6 +206,17 @@ enum Line {
 /// The lines of the long list as it was drawn last.
 struct Lines(Rc<[Line]>);
 
+fn heads(doc: &mut Document, at: NodeId, page: &Page, name: &str) -> NodeId {
+    if page.only == Some(super::Only::Memory) {
+        return memory::head(doc, at, name);
+    }
+    ui!(retain doc, at => <h3 class="head centre-head">{name}</h3>)
+}
+
+fn goes(doc: &mut Document, at: NodeId, it: &Gone) -> NodeId {
+    if let What::Forgot(..) = it.what { memory::gone(doc, at, it) } else { undo_just(doc, at, it) }
+}
+
 /// The same as the groups of a short list, but only what is near the sight is made.
 fn long(
     doc: &mut Document,
@@ -230,11 +241,12 @@ fn long(
         }
         (key.finish(), u64::from(open(line)))
     });
+    // On its panel a sentence stands alone.
+    let high = if page.panel.is_some() { 34.0 } else { 62.0 };
     doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| match &lines[i] {
-        Line::Head(_) => 34.0,
-        Line::Gone(_) => 36.0,
-        line if open(line) => 120.0,
-        Line::Row(_) => 40.0,
+        Line::Head(_) => 80.0,
+        line if open(line) => high + 40.0,
+        Line::Row(_) | Line::Gone(_) => high,
     });
     few_spare(doc, list, lines.len());
     // The one that the keys are at is there, wherever one looks.
@@ -261,20 +273,27 @@ pub fn bind(
         let host = old.unwrap_or_else(|| doc.create(Tag::Div));
         let Some(line) = lines.get(i) else { return host };
         doc.add_class(host, if let Line::Head(_) = line { "centre-list-head" } else { "need-place" });
+        doc.toggle_class(host, "first", i == 0);
+        doc.set_attr(host, "style", pales(page, i, lines.len()));
         match line {
             Line::Head(name) => {
-                doc.toggle_class(host, "first", i == 0);
-                ui!(retain doc, host => <h3 class="head centre-head">{name}</h3>);
+                heads(doc, host, page, name);
             }
             Line::Row(row) => _ = one(doc, host, *row),
             Line::Gone(id) => {
                 if let Some(it) = page.gone.iter().find(|it| it.id == *id) {
-                    undo_just(doc, host, it);
+                    goes(doc, host, it);
                 }
             }
         }
         host
     });
+}
+
+/// On a panel that is open the sentences get paler towards the end, where those stand that are given least.
+fn pales(page: &Page, at: usize, many: usize) -> String {
+    let on = page.panel.is_some() && page.find.trim().is_empty() && many > 1;
+    if on { format!("--pale: {:.1}%", at as f32 * 100.0 / (many - 1) as f32) } else { String::new() }
 }
 
 /// The groups of a list with their headings, and where they stood those that just went out of it: no row any longer.
@@ -287,9 +306,7 @@ pub fn groups(
 ) -> NodeId {
     let mut all: Vec<(String, Vec<Result<At, &Gone>>)> =
         page.groups(&nova.desk).into_iter().map(|(name, rows)| (name, rows.into_iter().map(Ok).collect())).collect();
-    for it in
-        page.gone.iter().filter(|it| it.list == page.list && matches!(it.what, What::Settled(_) | What::Forgot(..)))
-    {
+    for it in page.gone.iter().filter(|it| it.shows(page) && matches!(it.what, What::Settled(_) | What::Forgot(..))) {
         match all.iter_mut().find(|(name, _)| *name == it.group) {
             Some((_, rows)) => rows.insert(it.above.min(rows.len()), Err(it)),
             // It was the last one there, and its place stays where it was.
@@ -297,19 +314,20 @@ pub fn groups(
         }
     }
     // Only what is remembered grows for years.
-    if page.only == Some(super::Only::Memory) && all.iter().map(|it| it.1.len()).sum::<usize>() > LONG {
+    let many = all.iter().map(|it| it.1.len()).sum::<usize>();
+    if page.only == Some(super::Only::Memory) && many > MANY {
         return ui!(retain doc, at => <div class="centre-groups"><div>{|doc: &mut Document, at| long(doc, at, page, &all, &one)}</div></div>);
     }
     ui!(retain doc, at =>
         <div class="centre-groups">
             for (name, rows) in all.iter(), key = name.clone() {
                 <section>
-                    if !name.is_empty() { <h3 class="head centre-head">{name}</h3> }
-                    for line in rows.iter(), key = line.map_or_else(|it| format!("gone-{}", it.id), id_of) {
-                        <div class="need-place" exit={ExitTransition::class("need-goes")}>
+                    if !name.is_empty() { {|doc: &mut Document, at| heads(doc, at, page, name)} }
+                    for (n, line) in rows.iter().enumerate(), key = line.map_or_else(|it| format!("gone-{}", it.id), id_of) {
+                        <div class="need-place" class:first={n == 0} style={pales(page, n, many)} exit={ExitTransition::class("need-goes")}>
                             {|doc: &mut Document, at| match line {
                                 Ok(row) => one(doc, at, *row),
-                                Err(it) => undo_just(doc, at, it),
+                                Err(it) => goes(doc, at, it),
                             }}
                         </div>
                     }

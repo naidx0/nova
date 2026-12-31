@@ -4122,7 +4122,7 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
     };
     assert_eq!([0, 1].map(|at| w.app.desk.told(t, at)), [None, Some(told)]);
     // What it changed stands right under its words, and this under that.
-    put(&mut w, call(Tool::Write, "send.ts", Some(Changes { files: 1, added: 1, removed: 0 })));
+    put(&mut w, call(Tool::Write, "send.md", Some(Changes { files: 1, added: 1, removed: 0 })));
     put(&mut w, words("Mended."));
     put(&mut w, Body::Ended(Ended { why: Why::Done, took: 7_000, ..Ended::default() }));
     let last = w.rows(t).len() - 1;
@@ -5328,7 +5328,7 @@ fn one_that_has_not_begun_says_on_its_page_what_the_list_says() {
         }),
     );
     w.all[0].write(vec![], vec![first]);
-    let busy = "Waits, its computer is busy";
+    let busy = "Waits for memory, 2 before it";
     w.all[0].change(t, |it| {
         (it.mark, it.waits, it.line) = (Mark::Working { work: Work::Think }, true, busy.into());
     });
@@ -15713,6 +15713,54 @@ fn a_computer_says_whether_it_is_this_one_awake_asleep_or_lets_nobody_in() {
     assert_eq!(says(d, Row::Computer(1)), (two, "This is not open to you.".into()), "it is not asleep");
 }
 
+#[test]
+fn which_nova_a_computer_has_is_known_also_when_it_is_away_and_told_only_when_it_is_another() {
+    use nova_desk::connected::{Connected, Row};
+    let hears = |d: &mut Desk, road: &str, name: &str, version: &str| {
+        let host = nova_model::Host {
+            id: HostId::new(),
+            name: name.into(),
+            system: "test".into(),
+            laptop: false,
+            made: None,
+            version: version.into(),
+        };
+        d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear(road, Down::Rows { rev: 1, rows: vec![], anew: true });
+        // All of its list is there when each question of the window has its answer.
+        for out in d.take() {
+            if let nova_desk::Out::Say { up: Up::Get { id, get: Get::Older { .. } }, .. } = out {
+                d.hear(road, Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
+            }
+        }
+    };
+    let says = |d: &Desk| Connected::default().stands(d, Row::Computer(1)).about;
+    for (theirs, told) in [
+        ("0.0.10", "awake"),
+        ("0.0.9", "awake, Nova 0.0.9 is older than here"),
+        ("0.0.11", "awake, Nova 0.0.11 is newer than here"),
+        ("next", "awake, Nova next is older than here"),
+    ] {
+        let mut one = Desk::open([], 0, [0; 16]);
+        one.link(HERE);
+        one.link("studio");
+        assert_eq!(one.computers()[1].version, None, "it was never here");
+        hears(&mut one, HERE, "Desk", "0.0.10");
+        hears(&mut one, "studio", "Studio", theirs);
+        assert_eq!(says(&one), told);
+        let kept: Vec<_> = one.lists().collect();
+        let again = Desk::open(kept, 0, [0; 16]);
+        let its = again.computers().into_iter().find(|it| it.name == "Studio").expect("it is still known");
+        assert_eq!((its.reach, its.version), (Reach::Away, Some(theirs)));
+        // It answers, and no longer in words that this one knows.
+        one.hear("studio", Down::Bye { words: nova_model::STRANGE.into() });
+        assert!(one.computers()[1].strange);
+        assert_eq!(says(&one), "its Nova and this one do not understand each other. Update both");
+        one.hear("studio", Down::Bye { words: nova_model::AWAY.into() });
+        assert!(!one.computers()[1].strange);
+    }
+}
+
 /// Its talk is there over whatever is open: what it says comes, counts as seen, and nothing in front changes for it.
 #[test]
 fn novas_talk_is_within_reach_over_everything_and_stands_beside_a_talk() {
@@ -16244,6 +16292,7 @@ fn what_runs_for_a_session_is_said_whole_and_stopped_by_its_name() {
         since: n as i64,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     w.app.desk.go(View::Thing(a));
     w.app.desk.hear(&road(0), Down::Jobs(vec![job(1, a, 0), job(2, a, 3000), job(3, b, 0)]));
@@ -16263,6 +16312,164 @@ fn what_runs_for_a_session_is_said_whole_and_stopped_by_its_name() {
     w.app.desk.turn_job(a, JobId(Uuid::from_u128(2)), true);
     let said = w.app.desk.take().into_iter().any(|out| matches!(out, Out::Say { up: Up::Do(it), .. } if matches!(&it.act, Act::Job { on: true, thing, .. } if *thing == a)));
     assert!(said);
+}
+
+fn model_server(n: u128, thing: ThingId, page: &str) -> nova_model::Job {
+    use nova_model::{Job, JobId, JobKind, JobState, Port};
+    Job {
+        id: JobId(Uuid::from_u128(n)),
+        thing,
+        kind: JobKind::Server,
+        words: "/usr/bin/vllm serve small".into(),
+        folder: String::new(),
+        call: None,
+        terminal: None,
+        ports: vec![Port { port: 8000 + n as u16, page: (!page.is_empty()).then(|| page.into()) }],
+        since: n as i64,
+        state: JobState::Runs,
+        settled: false,
+        idle: None,
+    }
+}
+
+/// How much each holds is asked only while somebody looks, one question at a time, and of each computer for its own.
+#[test]
+fn what_each_server_holds_is_asked_of_its_own_computer_and_only_when_somebody_looks() {
+    use nova_model::Weight;
+    let mut w = World::new(2);
+    let (a, b) = (w.thread(0, "a"), w.thread(1, "b"));
+    let asks = |w: &mut World| -> Vec<(String, u64)> {
+        let ask = |out| match out {
+            Out::Say { road, up: Up::Get { id, get: Get::Holds } } => Some((road, id)),
+            _ => None,
+        };
+        w.app.desk.take().into_iter().filter_map(ask).collect()
+    };
+    w.app.desk.ask_weights();
+    assert_eq!(asks(&mut w), [], "nothing runs");
+    let (one, other) = (model_server(1, a, "Model server"), model_server(2, b, ""));
+    w.app.desk.hear(&road(0), Down::Jobs(vec![one.clone()]));
+    assert_eq!(asks(&mut w), [], "nobody looks");
+    w.app.desk.hear(&road(1), Down::Jobs(vec![other.clone()]));
+    w.app.desk.ask_weights();
+    let both = asks(&mut w);
+    assert_eq!(both.iter().map(|it| it.0.as_str()).collect::<Vec<_>>(), [road(0), road(1)]);
+    w.app.desk.ask_weights();
+    assert_eq!(asks(&mut w), [], "both answers are still to come");
+    let desk = &mut w.app.desk;
+    let now = desk.now();
+    let says = |job: &nova_model::Job, mega, ago: Ms| Weight { job: job.id, mega, asked: now - ago };
+    let hears = |desk: &mut nova_desk::Desk, at: usize, all| {
+        desk.hear(&road(at), Down::Got { id: both[at].1, got: Ok(Got::Holds(all)) });
+    };
+    hears(desk, 0, vec![says(&one, 1_843, 3_600_000)]);
+    hears(desk, 1, vec![says(&other, 199, 3_600_000)]);
+    assert_eq!(
+        (desk.job_holds(&one).as_deref(), desk.job_holds(&other)),
+        (Some("1.8 GB"), None),
+        "a small one says nothing"
+    );
+    assert_eq!((desk.left_alone(&one), desk.left_alone(&other)), (Some(1_843), None));
+    // One that was asked for something five minutes ago is in use, however large it is.
+    desk.ask_weights();
+    let again = asks(&mut w);
+    let desk = &mut w.app.desk;
+    desk.hear(&road(0), Down::Got { id: again[0].1, got: Ok(Got::Holds(vec![says(&one, 1_843, 300_000)])) });
+    // And that computer is one from before this.
+    let old = nova_model::No { code: NoCode::Invalid, words: "Old".into() };
+    desk.hear(&road(1), Down::Got { id: again[1].1, got: Err(old) });
+    assert_eq!((desk.job_holds(&one).as_deref(), desk.left_alone(&one)), (Some("1.8 GB"), None));
+    assert_eq!(desk.job_holds(&other), None);
+}
+
+/// After Stop one can have it back for ten seconds. Then it is no more among what goes on.
+#[test]
+fn one_that_i_stopped_can_be_started_again_for_ten_seconds() {
+    use nova_model::{Job, JobState};
+    let mut w = World::new(1);
+    let a = w.thread(0, "a");
+    let (one, other) = (model_server(1, a, ""), model_server(2, a, ""));
+    let hears = |w: &mut World, state, other_state| {
+        let all = vec![Job { state, ..one.clone() }, Job { state: other_state, ..other.clone() }];
+        w.app.desk.hear(&road(0), Down::Jobs(all));
+    };
+    let ids = |w: &World| w.app.desk.jobs_running().iter().map(|it| it.id.0.as_u128()).collect::<Vec<_>>();
+    // Whoever stopped the other one did it elsewhere.
+    hears(&mut w, JobState::Runs, JobState::Stopped);
+    assert_eq!(ids(&w), [1]);
+    w.app.desk.turn_job(a, one.id, false);
+    hears(&mut w, JobState::Stopping, JobState::Stopped);
+    let now = w.app.desk.now();
+    // It took its time to end, and only then the ten seconds begin.
+    w.app.desk.time(now + 4_000);
+    hears(&mut w, JobState::Stopped, JobState::Stopped);
+    assert_eq!((ids(&w), w.app.desk.again_until()), (vec![1], Some(now + 14_000)));
+    w.app.desk.time(now + 13_999);
+    assert_eq!(ids(&w), [1]);
+    w.app.desk.take();
+    w.app.desk.time(now + 14_000);
+    assert_eq!((ids(&w), w.app.desk.again_until()), (vec![], None));
+    assert!(w.app.desk.take().iter().any(|it| matches!(it, Out::Show(Show::Tabs))), "and that is drawn");
+    // Started again it is one like the others.
+    w.app.desk.turn_job(a, one.id, true);
+    hears(&mut w, JobState::Runs, JobState::Stopped);
+    hears(&mut w, JobState::Stopped, JobState::Stopped);
+    assert_eq!(ids(&w), [], "it was stopped elsewhere this time");
+}
+
+/// Its helper works on another computer and left a server behind there. That computer says so, and Stop and Keep go to it.
+#[test]
+fn what_a_helper_on_another_computer_left_behind_is_named_here_and_stopped_there() {
+    let mut w = World::new(2);
+    let (a, helper) = (w.thread(0, "a"), w.thread(1, "helper"));
+    w.all[1].change(helper, |it| it.from = Some(a));
+    w.rest();
+    let one = nova_model::Job { idle: Some(1_843), ..model_server(1, helper, "Model server") };
+    w.app.desk.hear(&road(1), Down::Jobs(vec![one.clone()]));
+    let desk = &mut w.app.desk;
+    assert_eq!(desk.left_behind(a).map(|it| it.job.id), Some(one.id), "its session here says it");
+    assert_eq!(desk.left_behind(helper).map(|it| it.job.id), Some(one.id));
+    desk.take();
+    desk.turn_job(helper, one.id, false);
+    let to = |out| match out {
+        Out::Say { road, up: Up::Do(it) } => matches!(it.act, Act::Job { on: false, .. }).then_some(road),
+        _ => None,
+    };
+    assert_eq!(desk.take().into_iter().filter_map(to).collect::<Vec<_>>(), [road(1)]);
+    // That computer is away: nobody knows what runs there now, and nothing could be stopped.
+    w.away(1);
+    assert!(w.app.desk.left_behind(a).is_none());
+}
+
+/// The line over the box: the largest that was left behind for this session, also by who helps it.
+#[test]
+fn what_was_left_behind_is_named_in_its_session_with_the_largest_first() {
+    use nova_model::{Job, JobState};
+    let mut w = World::new(1);
+    let (a, b) = (w.thread(0, "a"), w.thread(0, "b"));
+    let helper = w.thread(0, "helper");
+    w.all[0].change(helper, |it| it.from = Some(a));
+    w.rest();
+    let idle = |n, thing, page: &str, mega| Job { idle: Some(mega), ..model_server(n, thing, page) };
+    let all = vec![idle(1, a, "", 1_100), idle(2, helper, "Model server", 1_843), model_server(3, b, "Shop")];
+    w.app.desk.hear(&road(0), Down::Jobs(all.clone()));
+    let desk = &mut w.app.desk;
+    let it = desk.left_behind(a).unwrap();
+    assert_eq!((it.job.id, it.name.as_str(), it.holds.as_str()), (all[1].id, "Model server", "1.8 GB"));
+    assert_eq!(desk.left_behind(helper).map(|it| it.job.id), Some(all[1].id));
+    assert!(desk.left_behind(b).is_none());
+    desk.keep_job(helper, all[1].id);
+    let said = desk.take().into_iter().any(|out| matches!(out, Out::Say { up: Up::Do(it), .. } if matches!(&it.act, Act::KeepJob { thing, job } if (*thing, *job) == (helper, all[1].id))));
+    assert!(said);
+    assert_eq!(desk.left_behind(a).map(|it| it.name), Some("vllm serve".into()), "at once, and the next one comes");
+    // Stopped from there it can be had back from there.
+    desk.turn_job(a, all[0].id, false);
+    let gone = vec![Job { state: JobState::Stopped, ..all[0].clone() }];
+    desk.hear(&road(0), Down::Jobs(gone));
+    assert_eq!(desk.left_behind(a).map(|it| it.job.state), Some(JobState::Stopped));
+    let now = desk.now();
+    desk.time(now + 10_000);
+    assert!(desk.left_behind(a).is_none());
 }
 
 /// The owner, 25 December: "let the agent use it headless, instead of being forced to watch agent activity".

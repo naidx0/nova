@@ -9,7 +9,7 @@ use stencil_ui::{Document, NodeId, ui};
 use super::{Page, change, connected, skills};
 use crate::first::round;
 use crate::nova::Nova;
-use crate::pages;
+use crate::pages::{self, crossing};
 use crate::press::press;
 use crate::start::Icon;
 
@@ -94,6 +94,9 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, sum: &Sum, page: Option<&P
     let lines = [through(d, sum), first(sum).filter(|_| !goes), there(d, many > 0)];
     // In the list one alone has its button in its row.
     let one = sum.lacks.first().filter(|_| sum.lacks.len() == 1 && page.is_none());
+    // Only what one can press, or what came just now.
+    let mut over = crossing::lines(nova);
+    over.retain(|it| it.knows && (it.next.is_some() || it.came));
     ui!(retain doc, at =>
         <div class="whole-in">
             <div class="whole-top">
@@ -105,6 +108,12 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, sum: &Sum, page: Option<&P
                 }
                 if page.is_none() { <button id="whole-close" class="icon" title="Close" aria-label="Close" on:click={press(closes)}><i:x/></button> }
             </div>
+            for (n, it) in over.iter().enumerate(), key = it.road.clone() {
+                <div class="whole-over">
+                    <p class="whole-line" role="status">{format!("From {}: {}", it.name, it.says)}</p>
+                    if let Some(next) = it.next { <button id={format!("over-{n}")} class="act" on:click={press({ let road = it.road.clone(); move |n| crossing::bring(n, &road) })}>{next}</button> }
+                </div>
+            }
             if goes { {|doc: &mut Document, at| round::draw(doc, at, nova)} }
             for line in lines.iter().flatten(), key = line.clone() { <p class="whole-line">{line}</p> }
             if many > 0 {

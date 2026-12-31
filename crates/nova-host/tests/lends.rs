@@ -54,7 +54,7 @@ fn tool(name: &str, given: serde_json::Value) -> String {
 }
 
 fn lent(to: ThingId, name: &str) -> Lent {
-    Lent { id: LentId::new(), to, name: name.into(), program: "Ledger".into(), tab: false, needs: None }
+    Lent { id: LentId::new(), to, name: name.into(), program: "Ledger".into(), tab: false, whole: false, needs: None }
 }
 
 fn answer(text: &str) -> PageAnswer {
@@ -300,6 +300,93 @@ async fn no_is_no_and_a_yes_from_somewhere_else_lends_nothing() {
     assert!(said[0].contains("Say which window"), "{said:?}");
 }
 
+/// The talk says of the answer what was lent, not less.
+#[tokio::test]
+async fn the_answered_question_says_whether_one_window_or_the_whole_program_was_lent() {
+    let mut p = Place::new(Engine::start).await;
+    let one = p.thread("Clerk").await;
+    let mut all = vec![];
+    for (n, (whole, says)) in
+        [(false, "Lend this window"), (true, "Lend Ledger for this session")].into_iter().enumerate()
+    {
+        let name = ["Invoices", "Budget"][n];
+        p.w.say(one, &tool("borrow", json!({"window": name}))).await;
+        p.w.until("the question", |w| w.asks(one).iter().any(|it| it.state == AskState::Open)).await;
+        let ask = p.w.asks(one).last().unwrap().id;
+        all.push(Lent { whole, ..lent(one, name) });
+        p.w.send(Up::Lent(all.clone()));
+        p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
+        p.w.until("a look", |w| w.windows.len() == n + 1).await;
+        let id = p.w.windows[n].id;
+        p.w.send(Up::Paged { id, answer: answer("1 field \"Sum\"") });
+        p.w.until("the end of the turn", |w| w.ends(one).len() == n + 1).await;
+        let AskKind::Choice { options, .. } = &p.w.asks(one)[n].kind else { panic!() };
+        assert_eq!(options[0].label, says);
+    }
+}
+
+/// The person lends its whole program, so another window of it comes with a line in the talk and no question.
+#[tokio::test]
+async fn another_window_of_a_program_that_is_lent_whole_comes_without_a_question() {
+    let mut p = Place::new(Engine::start).await;
+    let one = p.thread("Clerk").await;
+    let first = Lent { whole: true, ..lent(one, "Invoices") };
+    p.w.send(Up::Lent(vec![first.clone()]));
+    p.w.say(one, &tool("borrow", json!({"window": "Budget"}))).await;
+    p.w.until("the wish", |w| w.others.len() == 1).await;
+    let wish = p.w.others[0].clone();
+    assert_eq!((wish.to, &*wish.name), (one, "Budget"));
+    p.w.send(Up::Lent(vec![first.clone(), Lent { whole: true, ..lent(one, "Budget") }]));
+    p.w.send(Up::Paged { id: wish.id, answer: answer("") });
+    p.w.until("a look", |w| w.windows.len() == 1).await;
+    let id = p.w.windows[0].id;
+    p.w.send(Up::Paged { id, answer: answer("1 field \"Sum\"") });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 1).await;
+    assert!(p.w.asks(one).is_empty(), "nobody was asked");
+    assert!(p.w.words(one).last().unwrap().contains("1 field"), "{:?}", p.w.words(one));
+    let lines: Vec<_> =
+        p.w.all(one).filter_map(|i| if let Body::Did(d) = &i.body { Some((d.what, d.line())) } else { None }).collect();
+    assert_eq!(lines[0], (What::Took, "Took \"Budget\" of Ledger".into()), "{lines:?}");
+
+    // One that is not of that program: the person is asked as ever.
+    p.w.say(one, &tool("borrow", json!({"window": "Letters"}))).await;
+    p.w.until("the wish", |w| w.others.len() == 2).await;
+    let id = p.w.others[1].id;
+    p.w.send(Up::Paged { id, answer: PageAnswer { ok: false, ..answer("") } });
+    p.w.until("the question", |w| w.asks(one).len() == 1).await;
+    let labels = |ask: &Ask| {
+        let AskKind::Choice { options, .. } = &ask.kind else { panic!() };
+        options.iter().map(|it| it.label.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        labels(p.w.asks(one)[0]),
+        ["Lend this window", "Not now"],
+        "what is more is offered at the computer alone"
+    );
+}
+
+/// What a program opens of its own while an agent works in it comes along, and the agent and the talk hear of it.
+#[tokio::test]
+async fn a_new_window_of_a_program_that_is_lent_whole_comes_along_and_is_said() {
+    let mut p = Place::new(Engine::start).await;
+    let one = p.thread("Clerk").await;
+    let first = Lent { whole: true, ..lent(one, "Invoices") };
+    let new = Lent { whole: true, ..lent(one, "Save changes?") };
+    p.w.send(Up::Lent(vec![first.clone()]));
+    p.w.say(one, &tool("run", json!({"page": "Invoices", "program": "press('Close')"}))).await;
+    p.w.until("the call", |w| w.windows.len() == 1).await;
+    p.w.send(Up::Lent(vec![first, new.clone()]));
+    let id = p.w.windows[0].id;
+    p.w.send(Up::Paged { id, answer: answer("It is pressed") });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 1).await;
+    let said = p.w.words(one).last().unwrap().to_string();
+    assert!(said.contains("It is pressed") && said.contains("opened while you worked"), "{said}");
+    assert!(said.contains(&format!("{} window \"Save changes?\" of Ledger", short(new.id.0))), "{said}");
+    let lines: Vec<_> =
+        p.w.all(one).filter_map(|i| if let Body::Did(d) = &i.body { Some(d.line()) } else { None }).collect();
+    assert!(lines.contains(&"Took \"Save changes?\" of Ledger".into()), "{lines:?}");
+}
+
 /// Nobody is there: the question stays, and the yes comes as the next message, with what is lent.
 #[tokio::test]
 async fn a_late_yes_comes_as_the_next_message() {
@@ -313,7 +400,7 @@ async fn a_late_yes_comes_as_the_next_message() {
     p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
     p.w.until("its next turn", |w| w.ends(one).len() == 2).await;
     let log = told(p.folder.path()).join("\n");
-    assert!(log.contains("My answer: Lend it"), "{log}");
+    assert!(log.contains("My answer: Lend this window"), "{log}");
     assert!(log.contains(&format!("{} window \"Invoices\" of Ledger", short(it.id.0))), "{log}");
     // It asks for what it has.
     let said = p.does(one, &tool("borrow", json!({"window": "invoices"}))).await;

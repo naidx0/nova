@@ -162,7 +162,7 @@ async fn forty_are_ordered_and_six_work_at_once_in_order_and_none_twice() {
     let last = w.thing(all[39]);
     assert_eq!(
         (last.fares(last.touched), &*last.line, last.busy()),
-        (Fares::Waits, "Waits, its computer is busy", true)
+        (Fares::Waits, "Waits for room, 33 before it", true)
     );
     assert_eq!(last.part.as_deref(), Some("All of it"));
     while let Some((p, key)) = live.pop_front() {
@@ -319,6 +319,70 @@ async fn one_whose_plan_is_used_up_waits_for_that_and_the_others_go_past_it() {
     w.until("it is at work", |w| !w.thing(one).waits && w.thing(one).limit.is_none()).await;
 }
 
+/// The person looks at a helper that waits for its plan, and gives it to another agent there. That one has the order once. When
+/// it cannot begin the helper waits again, and whoever started it hears nothing of that.
+#[tokio::test]
+async fn a_helper_that_waits_for_its_plan_goes_on_with_another_agent_or_waits_again() {
+    for broken in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+        let _host = here(folder.path(), &[&a, &b], |_, _| Some(9));
+        let mut w = Window::open(folder.path());
+        let boss = Boss::new(&mut w, &mut programs).await;
+        let until = w.things[&boss.thing].touched + 3_600_000;
+        let span = Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(until) };
+        boss.p.tell(Event::Used(vec![span], String::new())).await;
+        boss.p.words("w", "I start them").await;
+        w.until("its words", |w| w.words(boss.thing) == ["I start them"]).await;
+        let one = boss.starts(&mut w, "one", "a").await;
+        let waits = |w: &Window| w.thing(one).waits && w.thing(one).limit == Some(AtLimit { until: Some(until) });
+        w.until("it waits", waits).await;
+        w.look_at(one).await;
+        b.broken.store(broken, std::sync::atomic::Ordering::SeqCst);
+        w.ok(Act::Switch { thing: one, pick: pick_of("b") }).await;
+        if broken {
+            w.until("why, and it waits again", |w| w.notes(one).len() == 1 && waits(w)).await;
+            w.wait(500).await;
+            assert!(waits(&w) && w.busy(one) && programs.none(), "{:?}", w.thing(one));
+            assert_eq!(w.thing(one).kind, Kind::Thread { pick: Some(pick_of("a")) });
+        } else {
+            let mut q = others.next().await;
+            let (name, key) = does(&mut q).await;
+            assert_eq!(name, "one");
+            q.words("w", "It is done.").await;
+            q.end(key, Why::Done).await;
+            w.until("it is over", |w| !w.busy(one)).await;
+            assert_eq!((programs.none(), others.none(), w.thing(one).limit), (true, true, None));
+        }
+    }
+}
+
+/// Its plan is said to be used up before it begins, and the person chose who goes on then.
+#[tokio::test]
+async fn a_helper_goes_on_by_itself_with_the_one_that_was_chosen_for_that() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = here(folder.path(), &[&a, &b], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    w.ok(Act::Account(DoAccount::Then { agent: "a".into(), to: Some(pick_of("b")) })).await;
+    let until = w.things[&boss.thing].touched + 3_600_000;
+    let span = Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(until) };
+    boss.p.tell(Event::Used(vec![span], String::new())).await;
+    boss.p.words("w", "I start them").await;
+    w.until("its words", |w| w.words(boss.thing) == ["I start them"]).await;
+    let one = boss.starts(&mut w, "one", "a").await;
+    w.look_at(one).await;
+    let mut q = others.next().await;
+    let (name, key) = does(&mut q).await;
+    assert_eq!(name, "one");
+    q.words("w", "It is done.").await;
+    q.end(key, Why::Done).await;
+    w.until("it is over", |w| !w.busy(one)).await;
+    assert_eq!((w.notes(one), w.thing(one).limit), (vec!["The plan of a is used up. b goes on."], None));
+    assert!(programs.none() && others.none());
+}
+
 #[tokio::test]
 async fn those_that_wait_are_still_in_line_after_the_engine_was_killed() {
     let folder = tempfile::tempdir().unwrap();
@@ -360,6 +424,250 @@ async fn those_that_wait_are_still_in_line_after_the_engine_was_killed() {
     order[..2].sort();
     assert_eq!(order, ["part 2", "part 3", "part 4"]);
     w.until("nobody waits", |w| waits(w) == 0).await;
+}
+
+/// A computer with four processors. This is said of it: so much of 16 GB is in use, and so much of all processors.
+fn full(used: f32, busy: f32) -> health::Load {
+    health::Load { busy, cores: 4, used, all: 16.0, net: [0.0; 2], disk: None }
+}
+
+/// The rule itself, on a computer that has no memory for another one.
+fn no_memory(room: &mut Room, at: usize) -> Option<usize> {
+    Some(room.fits_in(full(14.8, 0.2), at))
+}
+
+/// Two are at work, and these wait for memory, the first of them in front.
+async fn stand_in_line(
+    folder: &Path,
+    a: &Arc<Puppet>,
+    programs: &mut Programs,
+    names: &[&str],
+) -> (Here, Window, Boss, Vec<(Program, String)>, Vec<ThingId>) {
+    let host = here(folder, &[a], no_memory);
+    let mut w = Window::open(folder);
+    let boss = Boss::new(&mut w, programs).await;
+    let mut works = vec![];
+    for name in ["first", "second"] {
+        boss.starts(&mut w, name, "a").await;
+        let mut p = programs.next().await;
+        let (_, key) = does(&mut p).await;
+        works.push((p, key));
+    }
+    let mut all = vec![];
+    for name in names {
+        all.push(boss.starts(&mut w, name, "a").await);
+    }
+    w.until("they wait", |w| all.iter().all(|it| w.thing(*it).waits)).await;
+    (host, w, boss, works, all)
+}
+
+/// The next one, when it starts within a moment.
+async fn soon(programs: &mut Programs) -> Option<Program> {
+    tokio::time::timeout(Duration::from_millis(300), programs.next()).await.ok()
+}
+
+fn lines(w: &Window, all: &[ThingId]) -> Vec<String> {
+    all.iter().map(|it| w.thing(*it).line.clone()).collect()
+}
+
+const FOR_MEMORY: [&str; 4] = [
+    "Waits for memory",
+    "Waits for memory, 1 before it",
+    "Waits for memory, 2 before it",
+    "Waits for memory, 3 before it",
+];
+
+/// An agent that only rests gives its memory to one that waits for it, the longest rest first. Not one that somebody looks at.
+#[tokio::test]
+async fn whoever_rests_goes_before_one_that_waits_for_memory() {
+    static FREE: AtomicBool = AtomicBool::new(false);
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let fits =
+        |room: &mut Room, at: usize| Some(room.fits_in(full(if FREE.load(SeqCst) { 12.0 } else { 14.8 }, 0.2), at));
+    let _host = here(folder.path(), &[&a], fits);
+    let mut w = Window::open(folder.path());
+    let mut rest = vec![];
+    for n in 0..3 {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "A small thing").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, 1).await;
+        if n > 0 {
+            w.send(Up::Close { thing });
+        }
+        rest.push(p);
+    }
+    let boss = Boss::new(&mut w, &mut programs).await;
+    let mut works = vec![];
+    for name in ["first", "second"] {
+        boss.starts(&mut w, name, "a").await;
+        works.push(programs.next().await);
+    }
+    w.wait(300).await;
+    assert!(rest.iter().all(|it| !it.events.is_closed()), "nobody waits for memory yet");
+    let third = boss.starts(&mut w, "third", "a").await;
+    tokio::time::timeout(Duration::from_secs(4), rest[1].events.closed())
+        .await
+        .expect("the one that rested longest goes");
+    assert!(!rest[0].events.is_closed(), "somebody looks at that one");
+    assert!(!rest[2].events.is_closed(), "only one waits");
+    FREE.store(true, SeqCst);
+    let mut p = tokio::time::timeout(Duration::from_secs(4), programs.next()).await.expect("there is memory now");
+    assert_eq!(does(&mut p).await.0, "third");
+    w.until("it is at work", |w| !w.thing(third).waits).await;
+}
+
+/// What is missing and how many are before it. That changes with the computer, and at once when one of them is over.
+#[tokio::test]
+async fn the_line_says_what_is_missing_and_how_many_are_before_it() {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let fits = |room: &mut Room, at: usize| {
+        Some(room.fits_in(if BUSY.load(SeqCst) { full(4.0, 1.0) } else { full(14.8, 0.2) }, at))
+    };
+    let _host = here(folder.path(), &[&a], fits);
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    let (mut works, mut all) = (vec![], vec![]);
+    for n in 0..6 {
+        let id = boss.starts(&mut w, &format!("part {n}"), "a").await;
+        if n < 2 {
+            let mut p = programs.next().await;
+            let (_, key) = does(&mut p).await;
+            works.push((p, key));
+        } else {
+            all.push(id);
+        }
+    }
+    w.until("each says its place", |w| lines(w, &all) == FOR_MEMORY).await;
+    assert!(all.iter().all(|it| w.thing(*it).lacks == Some(Lacks::Memory)));
+    // One in the middle is stopped. Nobody waits for the next look at the computer.
+    let since = Instant::now();
+    w.ok(Act::Stop { thing: all.remove(1) }).await;
+    w.until("those behind it moved up", |w| lines(w, &all) == FOR_MEMORY[..3]).await;
+    assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+    w.ok(Act::Delete { id: all.remove(1) }).await;
+    w.until("and again", |w| lines(w, &all) == FOR_MEMORY[..2]).await;
+    assert!(since.elapsed() < Duration::from_secs(4), "{:?}", since.elapsed());
+    // Nobody ends now, and something else is missing.
+    BUSY.store(true, SeqCst);
+    let since = Instant::now();
+    w.until("it is the processor", |w| {
+        lines(w, &all) == ["Waits for the processor", "Waits for the processor, 1 before it"]
+    })
+    .await;
+    assert!(since.elapsed() < Duration::from_secs(6), "{:?}", since.elapsed());
+    assert!(all.iter().all(|it| w.thing(*it).lacks == Some(Lacks::Processor)));
+    // One is done, the first of them begins, and the other one is the first.
+    let (p, key) = works.remove(0);
+    p.end(key, Why::Done).await;
+    assert_eq!(does(&mut programs.next().await).await.0, "part 2");
+    w.until("the last one is the first", |w| w.thing(all[1]).line == "Waits for the processor").await;
+    let it = w.thing(all[0]);
+    assert_eq!((it.waits, it.lacks), (false, None));
+}
+
+/// Whoever waits for its plan is passed by, so it is not before anybody.
+#[tokio::test]
+async fn one_that_waits_for_its_plan_is_before_nobody_and_does_not_start_now() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = here(folder.path(), &[&a, &b], no_memory);
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    let until = w.things[&boss.thing].touched + 600_000;
+    let span = Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(until) };
+    boss.p.tell(Event::Used(vec![span], String::new())).await;
+    boss.p.words("w", "I start them").await;
+    w.until("its words", |w| w.words(boss.thing) == ["I start them"]).await;
+    let plan = boss.starts(&mut w, "plan", "a").await;
+    let mut work = vec![];
+    for name in ["one", "two"] {
+        boss.starts(&mut w, name, "b").await;
+        let mut p = others.next().await;
+        assert_eq!(does(&mut p).await.0, name);
+        work.push(p);
+    }
+    let next = boss.starts(&mut w, "three", "b").await;
+    w.until("it is the first", |w| w.thing(next).line == "Waits for memory").await;
+    let it = w.thing(plan);
+    assert_eq!((&*it.line, it.waits, it.lacks), ("Waits for the limit of its plan", true, None));
+    let no = w.act(Act::StartNow { thing: plan, at: None }).await;
+    assert!(matches!(&no, Outcome::No(no) if no.words == "Its plan is used up, so it would not come far."), "{no:?}");
+    assert!(w.thing(plan).waits && programs.none());
+}
+
+/// A person lets one begin. It goes past the two before it, and they wait on, each at its place. A second press is none.
+#[tokio::test]
+async fn a_person_starts_one_past_the_line_and_only_that_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let (_host, mut w, _boss, _works, mut all) =
+        stand_in_line(folder.path(), &a, &mut programs, &["one", "two", "three", "four"]).await;
+    let now = all.remove(2);
+    w.ok(Act::StartNow { thing: now, at: None }).await;
+    assert_eq!((w.thing(now).waits, w.thing(now).lacks, &*w.thing(now).line), (false, None, "Starting"));
+    let mut p = programs.next().await;
+    let (name, key) = does(&mut p).await;
+    assert_eq!(name, "three");
+    w.until("the others are where they were", |w| lines(w, &all) == FOR_MEMORY[..3]).await;
+    w.ok(Act::StartNow { thing: now, at: None }).await;
+    w.wait(300).await;
+    assert!(programs.none(), "one press, one begins");
+    p.end(key, Why::Done).await;
+    w.ended(now, 1).await;
+    w.wait(300).await;
+    assert!(programs.none() && waits(&w) == 3, "two are at work, and that is all there is room for");
+    assert_eq!(w.no(Act::StartNow { thing: now, at: None }).await, NoCode::Late, "nothing waits there");
+}
+
+/// Killed right behind the press, and again while it works: it begins each time, whatever there is room for. The others
+/// stand where they stood.
+#[tokio::test]
+async fn one_that_was_started_past_the_line_begins_after_a_kill_too() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let (host, mut w, boss, works, mut all) =
+        stand_in_line(folder.path(), &a, &mut programs, &["one", "two", "three"]).await;
+    w.until("each says its place", |w| lines(w, &all) == FOR_MEMORY[..3]).await;
+    w.ok(Act::StartNow { thing: all[2], at: None }).await;
+    let now = all.remove(2);
+    drop((host, works, boss));
+    while soon(&mut programs).await.is_some() {}
+    let host = here(folder.path(), &[&a], no_memory);
+    w.until("the host again", |w| w.starts.len() == 2).await;
+    let mut there = vec![];
+    let since = Instant::now();
+    while !there.iter().any(|(name, _): &(String, Program)| name == "three") {
+        assert!(since.elapsed() < LONG_ENOUGH, "{:?}", there.iter().map(|it| &it.0).collect::<Vec<_>>());
+        let mut p = programs.next().await;
+        there.push((does(&mut p).await.0, p));
+    }
+    w.until("it is at work", |w| !w.thing(now).waits && w.thing(now).did.is_some()).await;
+    // Those that were at work go on before them.
+    w.until("the others stand where they stood", |w| lines(w, &all) == FOR_MEMORY[..2]).await;
+    drop((host, there));
+    while soon(&mut programs).await.is_some() {}
+    // It was at work, and goes on with that once by itself. Nobody has to press again.
+    let _host = here(folder.path(), &[&a], no_memory);
+    w.until("the host again", |w| w.starts.len() == 3).await;
+    let mut there = vec![];
+    let goes_on = |w: &Window| {
+        w.all(now).any(|it| matches!(&it.body, Body::Said(it) if it.text.contains("go on") && it.sent == Sent::Taken))
+    };
+    let since = Instant::now();
+    while !goes_on(&w) {
+        assert!(since.elapsed() < LONG_ENOUGH && !w.thing(now).waits, "{}", w.thing(now).line);
+        w.wait(20).await;
+        while let Some(mut p) = soon(&mut programs).await {
+            does(&mut p).await;
+            there.push(p);
+        }
+    }
 }
 
 /// More words for one that still stands in line, and the engine is killed: it hears its order and then those, each once.
@@ -533,7 +841,7 @@ async fn one_that_waits_can_be_stopped_or_deleted_and_never_begins() {
     let (mut one, _two) = (programs.next().await, programs.next().await);
     w.until("three that wait", |w| waits(w) == 3).await;
     let said = boss.uses(&mut w, Want::Find { words: String::new() }).await;
-    assert_eq!(said.matches("waits, its computer is busy").count(), 3, "{said}");
+    assert_eq!(said.matches("waits for room").count(), 3, "{said}");
     w.ok(Act::Stop { thing: all[2] }).await;
     w.until("it is stopped", |w| !w.busy(all[2])).await;
     let it = w.thing(all[2]);

@@ -736,14 +736,14 @@ fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!((a.window.nova.here(), b.window.nova.note()), (Some(clerk), Some("Open on Desk now. Say yes there")));
-    a.until("it is asked there", |s| s.each(".question .pill") == ["Lend it", "Do not lend it"]);
+    a.until("it is asked there", |s| s.each(".question .pill") == ["Lend this window", "Not now"]);
     a.in_all_looks("yes-here");
     // It is on its way into its place, and until then a press there meets the talk behind it.
     a.run(600.0);
     a.press(".question .pill:not(.main)");
     a.until("it is answered there", |s| s.all(".question").is_empty());
     // The answer leaves that window only with a later picture than the one that shows it: first it is on the disk.
-    let on = |s: &Screen| s.all(".talk-relay").is_empty() && s.text().contains("Do not lend it");
+    let on = |s: &Screen| s.all(".talk-relay").is_empty() && s.text().contains("Not now");
     for _ in 0..200 {
         a.run(16.0);
         b.run(16.0);

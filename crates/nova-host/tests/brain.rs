@@ -461,7 +461,10 @@ async fn every_window_hears_who_waits_and_what_is_done_with_the_talk_is_done_wit
 /// the newer one, and the letter was named as waiting once more until the next look.
 #[tokio::test]
 async fn a_cleared_letter_is_not_named_as_waiting_by_a_look_that_began_before() {
-    use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
+    use std::{
+        cell::Cell,
+        sync::atomic::{AtomicU8, Ordering::SeqCst},
+    };
     /// 1: the next one that is about to say it stands still. 2: it does. 3: it goes on.
     static AT: AtomicU8 = AtomicU8::new(0);
     fn holds() {
@@ -489,6 +492,7 @@ async fn a_cleared_letter_is_not_named_as_waiting_by_a_look_that_began_before() 
     let Some(_) = mailbox(&mut s.w, &post).await else { return };
     s.asked(AskBrain::Now).await;
     other.w.until("who waits", |w| w.waits.iter().any(|it| it.title == "Friday")).await;
+    s.w.until("who waits", |w| w.waits.iter().any(|it| it.title == "Friday")).await;
     let talk = other.w.waits[0].id;
 
     nova_host::BEFORE_SAID.set(holds).unwrap();
@@ -505,9 +509,16 @@ async fn a_cleared_letter_is_not_named_as_waiting_by_a_look_that_began_before() 
     assert_eq!(AT.load(SeqCst), 2, "it is about to say who waits");
     other.asked(AskBrain::Do { talks: vec![talk], does: DoTalk::Done, how: How::default() }).await;
     AT.store(3, SeqCst);
-    s.w.until("the look", |w| w.got.len() > had).await;
-    // What was said before that answer came before it.
-    assert!(s.w.waits.is_empty(), "it was cleared: {:?}", s.w.waits);
+    // The look can be answered a moment before it is said that the letter was cleared. After that nobody names it again.
+    let (cleared, back) = (Cell::new(false), Cell::new(false));
+    s.w.until("the look, and that it was cleared", |w| {
+        let none = w.waits.is_empty();
+        back.set(back.get() || cleared.get() && !none);
+        cleared.set(cleared.get() || none);
+        w.got.len() > had && cleared.get()
+    })
+    .await;
+    assert!(!back.get(), "it was cleared: {:?}", s.w.waits);
 }
 
 /// Every window that shows the list asks for it again when that is said, on every computer of the person.

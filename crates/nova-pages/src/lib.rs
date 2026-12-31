@@ -7,7 +7,9 @@
 #![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, reason = "only a lent tab is there"))]
 
 pub mod chrome;
+mod crosses;
 pub mod extension;
+mod far;
 pub mod fresh;
 mod hand;
 #[cfg(target_os = "macos")]
@@ -41,6 +43,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+pub use crosses::Asking;
+pub use far::{Lacks, Part, Wants};
 #[cfg(target_os = "linux")]
 pub use lin::{Pages, Was, extends, hello_there};
 pub use log::Doing;
@@ -330,6 +334,9 @@ pub enum News {
     /// The person did something in it and it does not answer, or it does again. Loading it again ends what it is at.
     Hangs(bool),
     Asleep(bool),
+    /// It was put away and loads again, and now it has drawn itself where one stood on it. Until then `Pages::last` is what one
+    /// saw of it.
+    Drawn,
     /// Something in it is to be heard, or would be if it was not silenced.
     Sound {
         plays: bool,
@@ -390,6 +397,8 @@ pub enum News {
     AsPerson(bool),
     /// How far the person is where passwords for programs are made. `None`: they are not there, or not any more.
     Makes(Option<Making>),
+    /// A page that lies on another computer wants this of it. `Pages::brings` answers, whatever became of it.
+    Wants(Wants),
     /// The number of the app called Nova that stands on this page of Slack. It is no secret, and all that is read there.
     App(String),
 }

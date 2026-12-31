@@ -668,6 +668,9 @@ impl Scheduling {
 			f.ideal = ideal;
 			let deps = f.deps(frag, work.sh, image_set, slot_set);
 			graph.dependents(id, f);
+			// Nova: what has no letters looks the same with and without ClearType.
+			#[cfg(windows)]
+			let lcd = f.window.lcd == window.lcd || !frag.scene.has_letters();
 			let placed = !f.canvas.damage.full_redraw
 				&& f.hoists == hoists
 				&& f.version == frag.version
@@ -677,12 +680,12 @@ impl Scheduling {
 				&& f.px == px
 				&& f.window.at == window.at
 				&& cfg_select! {
-					windows => f.window.lcd == window.lcd,
+					windows => lcd,
 					_ => true,
 				}
 				&& f.complete;
 			#[cfg(windows)]
-			if f.window.lcd != window.lcd {
+			if !lcd {
 				f.canvas.damage.full_redraw = true;
 			}
 			let own = !placed || f.deps != deps || stale;

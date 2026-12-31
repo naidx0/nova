@@ -20,10 +20,10 @@ use std::{
 };
 use uuid::Uuid;
 
-/// What a thread is told of it at its start, in bytes.
+/// What a thread is told of it at its start, in letters.
 const MEMORY: usize = 1 << 10;
-const SENTENCE: usize = 300;
-/// So many go with a message, of so many bytes: the longest one has room.
+const SENTENCE: usize = nova_model::tools::SENTENCE_LETTERS;
+/// So many go with a message, of so many letters: the longest one has room.
 const FITS: usize = 3;
 const FIT: usize = SENTENCE + 20;
 /// So many a search finds, and none that fits so many times worse than the best.
@@ -414,8 +414,8 @@ fn tells(
     let (mut lines, mut new, mut given) = (vec![], HashSet::new(), vec![]);
     for memory in all {
         let line = format!("- {} ({})", plain(&memory.text), short(memory.id.0));
-        let doubt = if let Came::Found { file, .. } = &memory.came { DOUBT.len() + file.len() } else { 0 };
-        let size = line.len() + doubt + 1;
+        let doubt = if let Came::Found { file, .. } = &memory.came { DOUBT.len() + letters(file) } else { 0 };
+        let size = letters(&line) + doubt + 1;
         if size > room || lines.len() >= most {
             continue;
         }
@@ -547,10 +547,14 @@ pub fn folder(folder: &str) -> String {
     key(Path::new(folder))
 }
 
+fn letters(text: &str) -> usize {
+    text.chars().count()
+}
+
 /// One plain sentence.
 pub fn one_line(text: &str) -> Result<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.is_empty() || text.len() > SENTENCE {
+    if text.is_empty() || nova_model::tools::sentence_letters(&text) > SENTENCE {
         return refuse(NoCode::Invalid, "One plain sentence, please, of at most 300 letters.");
     }
     Ok(text)
@@ -568,7 +572,6 @@ pub fn sentence(text: &str) -> Result<String> {
 /// Better too careful: a sentence can be said in other words, a key that was written down cannot be taken back.
 pub fn secret(text: &str) -> bool {
     let low = text.to_lowercase();
-    const BEGIN: &str = "sk- sk_ pk_ ghp_ gho_ ghs_ github_pat_ glpat- xox akia aiza eyj hf_ npm_";
     const NAMES: &str = "password,passwort,passphrase,api key,api-key,apikey,secret key,access token,pin code";
     let says = NAMES.split(',').any(|name| {
         low.match_indices(name).any(|(at, _)| {
@@ -581,17 +584,29 @@ pub fn secret(text: &str) -> bool {
         let count = |is: fn(&char) -> bool| word.chars().filter(is).count();
         let (digits, small, big) =
             (count(char::is_ascii_digit), count(char::is_ascii_lowercase), count(char::is_ascii_uppercase));
-        let begins = word.len() >= 12 && BEGIN.split(' ').any(|b| word.to_lowercase().starts_with(b));
         let mixed = word.len() >= 16
             && digits >= 3
             && small + big >= 3
             && !word.contains(['/', '\\'])
             && (small > 0 && big > 0 || word.len() >= 24);
-        begins || mixed
+        begins(word) || mixed
     };
     let digits = text.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>();
     let card = digits.split(|c: char| !c.is_ascii_digit()).any(|n| (13..=19).contains(&n.len()));
     says || card || low.contains("-----begin") || text.split(split).any(looks)
+}
+
+/// It begins as the keys of known makers do.
+fn begins(word: &str) -> bool {
+    const BEGIN: &str = "sk- sk_ pk_ ghp_ gho_ ghs_ github_pat_ glpat- xox akia aiza eyj hf_ npm_";
+    word.len() >= 12 && BEGIN.split(' ').any(|b| word.to_lowercase().starts_with(b))
+}
+
+/// The same for a picture or a font, in which most words are none: only what nobody writes by chance.
+pub fn secret_in(bytes: &[u8]) -> bool {
+    let letters = |b: &u8| b.is_ascii_alphanumeric() || b"-_".contains(b);
+    let mut words = bytes.split(|b| !letters(b)).filter_map(|it| std::str::from_utf8(it).ok());
+    words.any(begins) || bytes.windows(10).any(|it| it.eq_ignore_ascii_case(b"-----begin"))
 }
 
 /// Whether two sentences share most of the words that matter.

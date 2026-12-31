@@ -1,6 +1,7 @@
 //! What stands in Nova about a window that is lent: a pane that shows it live, and under the picture one pill that says who
 //! has it.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use nova_desk::Show;
@@ -8,7 +9,7 @@ use nova_model::{Needs, ThingId};
 use nova_windows::{Holder, LentId};
 use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
 
-use super::{Lending, One, Stage, answers_it, choose, end, is_asked, let_mouse, tabs_of, take, windows_of};
+use super::{Lending, One, Stage, answers_it, choose, end, is_asked, let_mouse, stop, tabs_of, take, windows_of};
 use crate::areas::Area;
 use crate::news::News;
 use crate::nova::Nova;
@@ -17,7 +18,7 @@ use crate::start::Icon;
 
 pub const SHEET: Sheet = sheet!("windows.css");
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Does {
     Mouse,
     Halt,
@@ -43,7 +44,7 @@ impl Does {
             Self::Halt => let_mouse(nova, id, false),
             Self::Take => take(nova, id),
             Self::GoOn => answers_it(nova, id, Needs::Turn),
-            Self::Stop => end(nova, id),
+            Self::Stop => stop(nova, id),
         }
         // The button says something else now, and the next Enter must not press that.
         nova.focus_box();
@@ -51,16 +52,19 @@ impl Does {
 }
 
 /// Who has it, in one sentence, and the one thing to do about it. What it waits for stands in its question.
-fn state(one: &One) -> (&'static str, Does) {
-    match one.held {
+fn state(one: &One) -> (Cow<'static, str>, Does) {
+    let (says, does) = match one.held {
         _ if one.soon.is_some() => ("Sends or deletes in 3 seconds", Does::Halt),
         _ if one.mouse.is_some() => ("Needs your mouse", Does::Mouse),
         Holder::Agent(_) if one.small => ("Made small, so the picture stands still", Does::Take),
         Holder::Agent(_) => ("Nova uses this window", Does::Take),
         Holder::Person if one.turn.is_some() => ("Your turn here", Does::GoOn),
         Holder::Person => ("You have it", Does::GoOn),
+        _ if one.whole => return (format!("Nova may use all of {}", choose::short(&one.program)).into(), Does::Stop),
         _ => ("Nova may use this window", Does::Stop),
-    }
+    };
+    // Of a whole program one press ends all of it, also while an agent works there. Escape takes the one window.
+    (says.into(), if one.whole && does == Does::Take { Does::Stop } else { does })
 }
 
 /// A new tab has no pane yet, so what is lent there stands in its box, like a file that goes with the first words.

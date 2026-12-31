@@ -18,6 +18,16 @@
 .yes-along:hover { background: var(--under); }
 .yes-box { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--soft-on); color: var(--words); }
 .yes-box .ico { width: 13px; height: 13px; }
+/* Hundreds of things that go: their groups first, and what is in one rolls. The sheet is as high as the window lets it. */
+.yes-picks { width: 100%; max-height: min(320px, 50vh - 96px); margin-top: 14px; overflow-y: auto; text-align: left; }
+.yes-group-top { display: flex; align-items: center; gap: 4px; }
+.yes-group-top > .act { width: 60px; }
+.yes-picks .yes-along { flex: 1; width: 100%; min-width: 0; margin-top: 0; }
+.yes-picks .yes-box { flex: none; }
+.yes-pick-name { flex: 1 1 auto; min-width: 0; color: var(--words); text-align: left; }
+.yes-many { flex: none; color: var(--on-glass); }
+.yes-pick-under { flex: 0 1 auto; min-width: 0; max-width: 50%; color: var(--on-glass); font: var(--second); }
+.yes-group-in { padding-left: 26px; }
 .yes-ways { display: flex; justify-content: center; gap: 8px; margin-top: 20px; }
 .yes-along + .yes-ways { margin-top: 12px; }
 .yes-done { display: flex; align-items: center; justify-content: center; gap: 8px; font: var(--name); color: var(--words); animation: appears var(--comes) var(--lands); }
@@ -34,11 +44,11 @@ body > .pop.closing .mi.chosen { animation: none; }
 /* A menu of the kit. The kit writes the width of what was pressed on it as its least one, and only so this one wins. And no
    ring round it: the line that is chosen says where one is. */
 .pop { zoom: var(--larger); }
-.pop { --row-cur: var(--frost-held); --words3: var(--on-glass); --row-rests: var(--on-glass); --idle: var(--idle-on-glass); --glass-t3: var(--on-glass); --glass-t4: var(--idle); --t3: var(--row-rests); min-width: 280px !important; outline: 0; }
+.pop { --row-cur: var(--opens-held); --t2: var(--words); --words3: var(--on-glass); --row-rests: var(--on-glass); --idle: var(--idle-on-glass); --glass-t3: var(--on-glass); --glass-t4: var(--idle); --t3: var(--row-rests); --t4: #c9c9c9; min-width: 280px !important; outline: 0; }
 .pop .mi { gap: 8px; padding: 0 10px; transition: background-color var(--lets-go) var(--lands); }
-.pop .mi:is(:hover, .sel) { transition: none; }
+.pop .mi:is(:hover, .sel) { --t1: var(--row-light); --t2: var(--row-light); --t3: var(--row-light); transition: none; }
 /* The kit marks the line of the pointer and that of the keyboard alike. The one that the keyboard chose is a step stronger. */
-.pop .mi:hover { --row-cur: var(--frost-over); }
+.pop .mi:hover { --row-cur: var(--opens-over); }
 .pop .mi > :is(.mi-lead, .mi-ck) { margin-left: -2px; }
 /* How something stands keeps its colour there. */
 .pop .mi .mi-lead .mark:not(:has(.rests)) .ico { color: inherit; }

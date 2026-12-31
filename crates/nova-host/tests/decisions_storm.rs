@@ -74,9 +74,8 @@ struct Truth {
     words: Vec<(DecisionId, String)>,
     /// Cards: what the person decided last. Nothing after they took it back.
     chosen: HashMap<DecisionId, Option<u32>>,
-    /// Reviews that got new commits, and how they are called since. Who decides before the host has seen them decided
-    /// about the old ones.
-    moved: BTreeMap<DecisionId, String>,
+    /// What each card said when it was decided last, which names the commits, and whether that choice goes out to GitHub.
+    read: HashMap<DecisionId, (String, bool)>,
     answers: HashMap<AskId, Answer>,
     again: BTreeSet<ThingId>,
 }
@@ -87,10 +86,9 @@ impl Truth {
         assert!(count <= 1, "one card was decided twice: {it:?}");
         if count == 1 {
             self.chosen.insert(it.id, Some(choice));
-            if self.moved.get(&it.id).is_some_and(|now| it.title.contains(now)) {
-                self.moved.remove(&it.id);
-            }
-            if it.choices[choice as usize].label == "Merge" {
+            let way = &it.choices[choice as usize];
+            self.read.insert(it.id, (it.title.clone(), way.does == Does::Final));
+            if way.label == "Merge" {
                 *self.merges.entry(it.title.clone()).or_default() += 1;
             }
         }
@@ -122,21 +120,14 @@ async fn storm(seed: u64, steps: usize) {
             4 => {
                 count += 1;
                 let (sha, name, pick, good) = (count, ["asked", "mine"][luck.to(2)], luck.to(99), luck.to(3) > 0);
-                let mut moved = None;
                 github(at, |all| {
                     let all = nodes(all, name);
                     if !all.is_empty() {
                         let n = pick % all.len();
                         let id: usize = all[n]["id"].as_str().unwrap()[3..].parse().unwrap();
                         all[n] = pull(id, sha, good);
-                        moved = Some(id);
                     }
                 });
-                if let (Some(n), "asked") = (moved, name) {
-                    let mark = |d: &&Decision| d.url.as_deref() == Some(&url(n)) && d.title.starts_with("Look at");
-                    let now = format!("\"Pull {n} at {sha}\"");
-                    truth.moved.extend(w[one].decisions.iter().find(mark).map(|d| (d.id, now)));
-                }
             }
             5 => {
                 let (name, pick) = (["asked", "mine"][luck.to(2)], luck.to(99));
@@ -243,11 +234,14 @@ async fn storm(seed: u64, steps: usize) {
 
     // It gets quiet: everything answers again, and what is on its way arrives.
     let last = github(at, |all| all["does"] = "".into());
-    for w in &mut w {
-        w.until("nothing is on its way", |w| w.decisions.iter().all(|d| !d.busy)).await;
-        // The host looks there several times in this while.
-        w.wait(1_200).await;
-        w.until("nothing works", |w| !w.things.values().any(|t| matches!(t.mark, Mark::Working { .. }))).await;
+    // The host looks there several times in the first while. In the second the first window hears what came during the wait
+    // of the other one.
+    for ms in [1_200, 100] {
+        for w in &mut w {
+            w.until("nothing is on its way", |w| w.decisions.iter().all(|d| !d.busy)).await;
+            w.wait(ms).await;
+            w.until("nothing works", |w| !w.things.values().any(|t| matches!(t.mark, Mark::Working { .. }))).await;
+        }
     }
 
     // Both windows have the same before them.
@@ -310,12 +304,14 @@ async fn storm(seed: u64, steps: usize) {
             stands.insert(card.id);
             match (&card.state, truth.chosen.get(&card.id)) {
                 (Decided::Open, None | Some(None)) => {}
-                // It was refused there and came back, or there is something new to look at.
+                // It was refused there and came back, or a review got new commits since.
                 (Decided::Open, Some(Some(_))) => {
+                    let (read, goes) = &truth.read[&card.id];
                     // Words written on it afterwards take the place of why.
                     let wrote = truth.words.iter().any(|(id, _)| *id == card.id);
-                    let why = !card.came.is_empty() || card.title.starts_with("Merge") && wrote;
-                    assert!(why || truth.moved.contains_key(&card.id), "decided and not done: {card:?}");
+                    let refused = *goes && (wrote || !card.came.is_empty());
+                    let moved = name == "asked" && *read != card.title;
+                    assert!(refused || moved, "decided and not done: {read:?} {card:?}");
                 }
                 (Decided::Chosen { choice, .. }, Some(Some(by))) => assert_eq!(choice, by),
                 (Decided::Handled { how, undo: true, .. }, _) => {
