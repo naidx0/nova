@@ -259,6 +259,18 @@ fn a_new_window_of_a_program_that_is_lent_comes_along_and_one_of_another_program
     assert_eq!(names(&s), ["Stock list", "Save changes?", "Till one"]);
 }
 
+/// It opened after the yes and the agent asked for it by its name, before Nova saw that it is new.
+#[test]
+fn a_new_window_that_an_agent_borrows_by_name_is_lent_once() {
+    let (mut s, _) = start();
+    borrows(&mut s, "Stock list");
+    s.press(".question .pill:nth-child(2)");
+    s.until("it has it", |s| told(s).contains("lends it to you"));
+    lies_open(&mut s, vec![window(3, "Stock list", None), window(4, "Prices", None)]);
+    borrows_unasked(&mut s, "Prices");
+    assert_eq!(names(&s), ["Stock list", "Prices"]);
+}
+
 /// What stood on the button is lent and nothing else: the window that fits became one of another program meanwhile.
 #[test]
 fn a_press_lends_no_program_that_came_into_the_question_just_now() {
