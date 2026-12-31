@@ -234,15 +234,19 @@ impl Board {
         here || self.nobody.as_ref().is_none_or(|it| it.reaches(to))
     }
 
-    /// Whether the whole page may go there. One that a run of a routine has goes nowhere, by a redirect or by itself, where
-    /// the address says that something is done. `posts`: something is handed over.
-    pub fn may_go(&mut self, to: &str, posts: bool) -> bool {
+    /// Whether the whole page is kept from there. One that a run of a routine has goes nowhere, by a redirect or by itself,
+    /// where the address says that something is done. `posts`: something is handed over.
+    pub fn stops(&self, to: &str, posts: bool) -> bool {
         if !self.only_reads() {
-            return true;
+            return false;
         }
         let leads_out = !to.starts_with("about:") && !self.reaches(to);
         let plain = self.sought.as_ref().map_or_else(|| to.into(), |words| harmless::without(to, words));
-        if !posts && !leads_out && (to.starts_with("about:") || harmless::only_opens(&plain)) {
+        posts || leads_out || !to.starts_with("about:") && !harmless::only_opens(&plain)
+    }
+
+    pub fn may_go(&mut self, to: &str, posts: bool) -> bool {
+        if !self.stops(to, posts) {
             return true;
         }
         self.log.blocks(to, "nobody sits at this routine, and it only reads");

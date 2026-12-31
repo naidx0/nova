@@ -73,6 +73,9 @@ pub struct Own {
     pub main: RefCell<String>,
     /// Its loads wait for a word of `goes_there`.
     watched: Cell<bool>,
+    /// Where it was not let go, until the engine has given that up. A page that is closed before then lets the request go on, so
+    /// a run hears of it only afterwards.
+    stops: RefCell<Option<(String, bool)>>,
     /// What it was let do since this document came, each site in it with its own.
     pub given: RefCell<Vec<(String, May)>>,
     /// The person silenced it.
@@ -337,11 +340,12 @@ impl Page {
         let whole =
             what["frameId"].as_str().is_none_or(|it| self.main.borrow().is_empty() || *self.main.borrow() == it);
         let posts = request["method"] != "GET";
-        let may = !whole || self.shared.note(|board| board.may_go(request["url"].as_str().unwrap_or_default(), posts));
-        if may {
-            self.fire("", "Fetch.continueRequest", &json!({ "requestId": id }));
-        } else {
+        let to = request["url"].as_str().unwrap_or_default();
+        if whole && self.shared.board().stops(to, posts) {
             self.fire("", "Fetch.failRequest", &json!({ "requestId": id, "errorReason": "Aborted" }));
+            self.shared.note(|board| board.may_go(to, posts));
+        } else {
+            self.fire("", "Fetch.continueRequest", &json!({ "requestId": id }));
         }
     }
 
@@ -386,6 +390,10 @@ impl Page {
             let waits = self.opener.take().map(|o| o.1).into_iter().chain(self.dialog.take().map(|d| d.1));
             for wait in waits.chain(self.far.clear()) {
                 let _ = wait.Complete();
+            }
+            // What still waits would go on without us.
+            if self.watched.get() {
+                self.fire("", "Page.stopLoading", &json!({}));
             }
             if let Some(control) = self.control.take() {
                 control.stand_up();
@@ -1269,6 +1277,10 @@ impl Page {
                     let kind = ask(|k| args.cast::<ICoreWebView2NavigationStartingEventArgs3>()?.NavigationKind(k));
                     // Only what hands something over says of which kind that is.
                     let posts = ask(|p| args.RequestHeaders()?.Contains(w!("Content-Type"), p)).as_bool();
+                    if page.watched.get() && page.shared.board().stops(&address, posts) {
+                        *page.stops.borrow_mut() = Some((address, posts));
+                        return args.SetCancel(true);
+                    }
                     let was_there = kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
                     if !(was_there || page.beside(&address) && page.far_may(&address)) || !page.may_go(&address, posts)
                     {
@@ -1329,6 +1341,9 @@ impl Page {
                 Ok(())
             });
             on!(view, add_NavigationCompleted, NavigationCompletedEventHandler, |page, _, args| {
+                if let Some((address, posts)) = page.stops.take() {
+                    page.shared.note(|board| board.may_go(&address, posts));
+                }
                 if page.moving.get() {
                     return Ok(());
                 }

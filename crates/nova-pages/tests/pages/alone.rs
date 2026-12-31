@@ -185,7 +185,7 @@ fn a_page_that_goes_on_takes_no_run_along() {
         let its = w.pages.open_for(w.agent, true, ACCOUNT, &w.site.at(from));
         w.pages.only_reads(its);
         w.wait(Duration::from_secs(1));
-        let answer = runs(&w, its, "return 1", None);
+        let answer = runs(&w, its, "pause(2); return 1", None);
         assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", held, ""))), "{from}: {}", answer.text);
         w.pages.close(its);
     }

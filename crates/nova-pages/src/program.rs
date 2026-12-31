@@ -80,6 +80,8 @@ fn work(hand: &Rc<Hand>, want: &Want) -> (End, String) {
 pub fn answer(shared: &Shared, end: End) -> Answer {
     shared.note(|board| {
         board.run = 0;
+        // Kept from somewhere in its last moment: whoever wrote it hears that too.
+        let end = if end == End::Done && board.left.is_some() { End::Left } else { end };
         board.cut = Some(end);
         let mut text = std::mem::take(&mut board.lines).join("\n");
         if let Some(why) = why(end) {
