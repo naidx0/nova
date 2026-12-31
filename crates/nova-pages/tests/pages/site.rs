@@ -601,7 +601,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/orders" => page("<form method=post action=/answered><button>Send</button></form>"),
         "/answered" => page("<h1>Number 4711</h1>"),
         "/brings-on" => page("<a href=/answered>On</a>"),
-        "/makes" => page("<button onclick=\"location=URL.createObjectURL(new Blob(['<title>made</title><h1>Made here</h1>'],{type:'text/html'}))\">Make</button>"),
+        "/makes" => page("<button onclick=\"location=window.URL.createObjectURL(new Blob(['<title>made</title><h1>Made here</h1>'],{type:'text/html'}))\">Make</button>"),
         "/paper.pdf" => ("Content-Type: application/pdf\r\n".into(), PAPER.into()),
         "/uploads" => page("<label>Your file <input type=file id=it></label><button onclick=\"const f=document.createElement('input');f.type='file';const d=new DataTransfer();d.items.add(new File(['x'],'a.txt'));f.files=d.files;window.kept=f.files[0]\">Take</button><button onclick=\"const d=new DataTransfer();d.items.add(new File(['x'],'a.txt'));it.files=d.files\">Put</button>"),
         // A field in a part that nobody outside sees into, and an editor with a picture alone.
