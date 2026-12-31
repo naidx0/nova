@@ -44,6 +44,64 @@ fn heap() -> Option<Heap> {
     Some(Heap { used: all.cbAllocated, free: all.cbCommitted.saturating_sub(all.cbAllocated) })
 }
 
+/// What this program holds beside its heap, by what Windows knows of it: other heaps, which are those of the system and of the
+/// graphics, code that was made while it runs, as the driver of a card does, and the rest, pictures above all.
+#[cfg(windows)]
+fn beside() -> Vec<Weight> {
+    use std::collections::HashMap;
+    use windows::Win32::System::Memory::{
+        GetProcessHeap, GetProcessHeaps, HEAP_SUMMARY, HeapSummary, MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION,
+        PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_GUARD, VirtualQuery,
+    };
+    let (mut at, mut one) = (0_usize, MEMORY_BASIC_INFORMATION::default());
+    // Each piece that somebody asked for: how much of it is there, whether it is code, and whether it is the stack of a thread.
+    let mut pieces: HashMap<usize, (usize, bool, bool)> = HashMap::new();
+    // SAFETY: it only asks, and there is room for the answer.
+    while unsafe { VirtualQuery(Some(at as *const _), &raw mut one, size_of_val(&one)) } > 0 {
+        if one.State == MEM_COMMIT && one.Type == MEM_PRIVATE {
+            let is = pieces.entry(one.AllocationBase as usize).or_default();
+            is.0 += one.RegionSize;
+            is.1 |= one.Protect.0 & (PAGE_EXECUTE.0 | PAGE_EXECUTE_READ.0 | PAGE_EXECUTE_READWRITE.0) != 0;
+            is.2 |= one.Protect.0 & PAGE_GUARD.0 != 0;
+        }
+        let Some(next) = (one.BaseAddress as usize).checked_add(one.RegionSize) else { break };
+        at = next;
+    }
+    let mut heaps = vec![Default::default(); 256];
+    // SAFETY: it writes no more than there is room for, and says how many there are.
+    let many = unsafe { GetProcessHeaps(&mut heaps) } as usize;
+    heaps.truncate(many);
+    // SAFETY: the heap of this program lives as long as it does.
+    let ours = unsafe { GetProcessHeap() }.ok();
+    let holds = |heap: &_| {
+        let mut all = HEAP_SUMMARY { cb: size_of::<HEAP_SUMMARY>() as u32, ..HEAP_SUMMARY::default() };
+        // SAFETY: the summary is as large as it says. A heap that went away meanwhile says no.
+        let is = unsafe { HeapSummary(*heap, Default::default(), &raw mut all) }.ok().is_ok();
+        if is { all.cbCommitted } else { 0 }
+    };
+    let main = ours.as_ref().map_or(0, holds);
+    let others: Vec<usize> = heaps.iter().filter(|it| Some(**it) != ours).map(holds).collect();
+    let all = |what, which: fn(&(usize, bool, bool)) -> bool| {
+        let (many, bytes) = pieces.values().filter(|it| which(it)).fold((0, 0), |sum, it| (sum.0 + 1, sum.1 + it.0));
+        Weight { what, many, bytes }
+    };
+    let others = Weight { what: "other heaps", many: others.len(), bytes: others.iter().sum() };
+    let mut rest = all("memory that is in no heap", |it| !it.1 && !it.2);
+    rest.bytes = rest.bytes.saturating_sub(main + others.bytes);
+    vec![
+        others,
+        all("code that was made while it runs", |it| it.1),
+        all("room for work done side by side", |it| it.2 && !it.1),
+        rest,
+    ]
+}
+
+/// Elsewhere the heap of the system is all that is asked.
+#[cfg(not(windows))]
+fn beside() -> Vec<Weight> {
+    vec![]
+}
+
 /// The heap keeps the pages of what was given back, for the next that asks. After a day that is a third of it, and once nobody
 /// does anything the system can have them. It takes some milliseconds in which nobody else gets a new piece, so it is done
 /// beside the window, and never while somebody is at work or words come: see `pace::Rate::set`.
@@ -109,7 +167,7 @@ fn owners(doc: &Document, nova: &Nova) -> Vec<Weight> {
 }
 
 /// A line for each, and what none of them names.
-fn says(all: &[Weight], heap: Option<Heap>) -> String {
+fn says(all: &[Weight], heap: Option<Heap>, beside: &[Weight]) -> String {
     let mut to = String::new();
     let mut line = |bytes: usize, what: &str| _ = writeln!(to, "{:9.2} MB  {what}", bytes as f64 / MB);
     if let Some(it) = heap {
@@ -119,6 +177,7 @@ fn says(all: &[Weight], heap: Option<Heap>) -> String {
     all.iter().for_each(|it| line(it.bytes, &format!("{} ({})", it.what, it.many)));
     if let Some(it) = heap {
         line(it.used.saturating_sub(known), "what is not named here");
+        beside.iter().for_each(|it| line(it.bytes, &format!("beside the heap, {} ({})", it.what, it.many)));
         line(it.free, "given back, and still with Nova");
     }
     to
@@ -131,7 +190,7 @@ pub fn show(nova: &mut Nova) {
     nova.later(move |doc, nova| {
         let to = nova.data.join(FILE);
         let head = format!("Nova {}, {}\n\n", env!("CARGO_PKG_VERSION"), nova_setup::runs_on());
-        let wrote = std::fs::write(&to, head + &says(&owners(doc, nova), heap()));
+        let wrote = std::fs::write(&to, head + &says(&owners(doc, nova), heap(), &beside()));
         post.send(move |n: &mut Nova| {
             if let Err(why) = wrote {
                 return n.tell(format!("Nova cannot write into its folder: {why}"));
@@ -184,7 +243,7 @@ mod tests {
         use windows::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
         let of = |what: &str| super::beside().iter().find(|it| it.what == what).map_or(0, |it| it.bytes);
         let before = of("memory that is in no heap");
-        assert!(of("what threads work on") > 0, "this one has its own");
+        assert!(of("room for work done side by side") > 0, "this one has its own");
         // SAFETY: a new piece, that nobody else knows.
         let new = unsafe { VirtualAlloc(None, 40_000_000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
         assert!(!new.is_null());
