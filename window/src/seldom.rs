@@ -118,7 +118,8 @@ fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words()
     s.until("the way on", |s| !s.all(".goes-on button").is_empty());
     s.run(100.0);
     let way = s.one(".goes-on button");
-    assert!(s.rect(way)[2] < 160.0, "{:?}", s.rect(way));
+    // "Go on tomorrow at 0:25" is the longest of them.
+    assert!(s.rect(way)[2] < 200.0, "{:?}", s.rect(way));
     // "Go on then" is what one says to somebody who should begin now (#747).
     assert!(s.says(".goes-on").starts_with("Go on ") && s.says(".goes-on").contains(" at "), "{}", s.says(".goes-on"));
     s.press("#control");

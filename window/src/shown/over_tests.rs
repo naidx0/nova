@@ -542,7 +542,7 @@ fn the_ones_before_it_open_too_and_one_that_is_skipped_does_not() {
     s.key(Key::Enter, PLAIN);
     s.run(400.0);
     assert_eq!(open(&s), "Which library?");
-    s.press(".ask-body.is-open [data-does=\"skip\"]");
+    s.press(".over-card [data-does=\"skip\"]");
     s.run(400.0);
     s.window.nova.focus_box();
     s.run(48.0);

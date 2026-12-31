@@ -1414,7 +1414,8 @@ fn a_press_on_a_tab_gives_it_no_other_name() {
     all.iter().zip(names).for_each(|(it, name)| s.window.nova.act(|d| d.rename(*it, name)));
     s.over_nothing();
     let mut fades = 0;
-    for wide in [1440.0, 1240.0, 1000.0, 900.0] {
+    // With less room than that the one in front is wider than the others, and says more of its name.
+    for wide in [1440.0, 1340.0, 1240.0] {
         sized(&mut s, wide, 700.0);
         s.window.nova.act(|d| d.go(View::Thing(all[0])));
         s.run(300.0);

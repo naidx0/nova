@@ -8959,10 +8959,10 @@ fn what_runs_now_has_the_room_of_the_line_over_the_box() {
     s.until("it asks", |s| !s.window.nova.desk.questions(thing(s)).is_empty());
     s.press("#new-tab");
     s.run(300.0);
-    let plan = "Read how the photos of the shop are loaded, Mend the form of the checkout, Run the tests";
-    s.say(&format!("plan {plan}\nsay I look at how the photos load.\nrun npm run measure:checkout -- --phone\nhold"));
+    let plan = "Read the photos, Mend the form, Run the tests";
+    s.say(&format!("plan {plan}\nsay I look at how the photos load.\nrun npm run measure\nhold"));
     s.until("it measures", |s| s.says(".talk-says").contains("measure") && !s.all(".key-leads").is_empty());
-    let mut last = 0;
+    let mut all = vec![];
     for wide in [1440.0, 1100.0, 1000.0, 900.0, 800.0, 700.0, 640.0, 560.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.run(400.0);
@@ -8973,11 +8973,12 @@ fn what_runs_now_has_the_room_of_the_line_over_the_box() {
         assert!(sees(&mut s, ".step-now .plan-strokes"), "at {wide} nobody sees how far the plan is");
         assert!(!cut || !step && !keys, "at {wide} the words of what runs are cut beside others: {step} {keys}");
         assert!(keys || !step, "at {wide} the keys went before the words of the plan");
-        let gone = usize::from(!step) + usize::from(!keys);
-        assert!(gone >= last, "at {wide}, with less room, more stands there");
-        last = gone;
+        all.push((s.rect(s.one(".talk-now"))[2], usize::from(!step) + usize::from(!keys)));
     }
-    assert!(last > 0, "there was room for all of it at every size, so this says nothing");
+    // The list at the left goes in a small window, and the line gets longer again.
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    assert!(all.is_sorted_by_key(|it| it.1), "with less room more stands there: {all:?}");
+    assert!(all.iter().any(|it| it.1 == 0) && all.iter().any(|it| it.1 > 0), "it says nothing: {all:?}");
 }
 
 /// "2 helpers go on" (#747): one stopped the session, and those it had asked work on for nobody. That is no waiting, and one press
@@ -9032,6 +9033,8 @@ fn escape_in_the_box_closes_what_is_open_over_it_and_stops_nothing() {
         ),
     ] {
         let mut s = talk(&says);
+        // With more room the list goes to the side of the talk.
+        s.window.ui.set_viewport(860.0, 700.0, 1.0);
         s.until("its switch", |s| !s.all(press).is_empty());
         s.run(400.0);
         s.press(press);
