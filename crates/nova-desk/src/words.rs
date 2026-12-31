@@ -1062,6 +1062,11 @@ pub fn no_stop(away: &str) -> String {
     format!("{away}, so nothing there can be stopped now.")
 }
 
+/// The same of what would have begun there.
+pub fn no_start(away: &str) -> String {
+    format!("{away}, so nothing there can be started now.")
+}
+
 /// The same of what counts only at once.
 pub fn no_change(away: &str) -> String {
     format!("{away}, so nothing there was changed.")

@@ -14104,6 +14104,30 @@ fn an_answer_to_a_computer_that_is_away_says_when_it_goes_out() {
     assert_eq!(says(&w), (Some("Delete".into()), "Delete".into(), None));
 }
 
+/// While only its line is made anew the answer is on its way, and nobody says that it waits for a computer to be back.
+#[test]
+fn an_answer_does_not_say_that_its_computer_is_away_while_the_line_is_made() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "a");
+    let id = w.asks(0, t, "The photos?");
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    assert_eq!(w.app.desk.computers()[0].reach, Reach::Coming);
+    w.app.desk.answer(t, id, Answer::Picked(vec![1]));
+    w.act();
+    let note = |w: &World| {
+        let row = w.app.desk.row(t, 0).unwrap();
+        let Is::Ask(q) = &row.is else { panic!() };
+        q.note.clone()
+    };
+    assert_eq!(note(&w), None);
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+    w.act();
+    assert_eq!(note(&w), Some(words::waits_for(w.app.desk.computers()[0].name)), "now that is known");
+}
+
 #[test]
 fn what_a_newer_nova_made_is_one_line_that_says_so_and_is_kept() {
     let mut w = World::new(1);

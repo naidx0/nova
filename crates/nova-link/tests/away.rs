@@ -283,7 +283,7 @@ mod breaks {
 
 /// Another computer: that it is away has to be certain before anybody says so.
 mod unsure {
-    use nova_link::{AWAY, COMING, Later, Missed, Road, Stream, connect, until_known};
+    use nova_link::{AWAY, COMING, Later, Missed, Road, Stream, connect, connect_window, until_known};
     use nova_model::{Down, Get, Host, HostId, InFront, PROTOCOL, StartId, ThingId, Up};
     use std::{io, sync::Arc, time::Duration};
     use tokio::{
@@ -340,6 +340,11 @@ mod unsure {
     async fn welcomes_as(pipes: &mpsc::UnboundedSender<DuplexStream>, id: HostId) -> DuplexStream {
         let (mut pipe, stream) = duplex(4096);
         pipes.send(stream).expect("the window dials");
+        greets(&mut pipe, id).await;
+        pipe
+    }
+
+    async fn greets(pipe: &mut DuplexStream, id: HostId) {
         let n = pipe.read_u32_le().await.expect("hello");
         pipe.read_exact(&mut vec![0; n as usize]).await.expect("hello");
         let host =
@@ -348,7 +353,6 @@ mod unsure {
         let words = serde_json::to_vec(&words).expect("message");
         pipe.write_u32_le(words.len() as u32).await.expect("size");
         pipe.write_all(&words).await.expect("message");
-        pipe
     }
 
     /// The number of the next question that comes there.
@@ -387,32 +391,70 @@ mod unsure {
         assert!(down.is_empty());
     }
 
-    /// Somebody pressed there where a step leads to, and went on when that computer was away. Then its page does not come in
-    /// front hours later. After a break in which nobody was away it does, and what one wanted to know is asked for either way.
+    fn show() -> Get {
+        Get::Show { thing: ThingId::new(), what: InFront::Page(ThingId::new()) }
+    }
+
+    /// Somebody pressed there where a step leads to, and the line broke. With this computer without a net nobody ever knows
+    /// whether the other one is away, and hours later its page came in front there. How long a press counts only the window
+    /// knows, and it asks once more by itself. What one wanted to know is asked for in any case.
     #[tokio::test(start_paused = true)]
-    async fn what_was_to_come_in_front_there_is_over_once_it_is_away() {
+    async fn what_was_to_come_in_front_there_is_never_asked_again_by_the_link() {
         for away in [false, true] {
             let ((road, pipes, _dials), host) = (there(), HostId::new());
             let (up, mut down) = connect(road.clone(), "window");
             let mut pipe = welcomes_as(&pipes, host).await;
             assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
-            let show = Get::Show { thing: ThingId::new(), what: InFront::Page(ThingId::new()) };
-            for (id, get) in [(1, show), (2, Get::Agents)] {
+            for (id, get) in [(1, show()), (2, Get::Agents)] {
                 up.send(Up::Get { id, get }).expect("the link");
                 assert_eq!(asked(&mut pipe).await, id);
             }
             drop(pipe);
             assert_eq!(down.recv().await, says(COMING));
+            // The line is still being made.
+            up.send(Up::Get { id: 3, get: show() }).expect("the link");
+            sleep(Duration::from_secs(3_600)).await;
             if away {
                 road.gone.send_replace(true);
                 assert_eq!(down.recv().await, says(AWAY));
                 road.gone.send_replace(false);
             }
             let mut pipe = welcomes_as(&pipes, host).await;
-            if !away {
-                assert_eq!(asked(&mut pipe).await, 1, "nobody was away");
-            }
             assert_eq!(asked(&mut pipe).await, 2, "away: {away}");
+            assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+            up.send(Up::Get { id: 4, get: show() }).expect("the link");
+            assert_eq!(asked(&mut pipe).await, 4, "away: {away}");
+        }
+    }
+
+    /// The lid was closed while the first dial still ran, so the link had not even taken it. That was before the greeting too.
+    #[tokio::test(start_paused = true)]
+    async fn what_was_to_come_in_front_there_and_was_said_before_the_greeting_does_not_go_out_after_it() {
+        for first in [true, false] {
+            let ((road, pipes, _dials), host) = (there(), HostId::new());
+            let (mut up, mut down) = connect_window(road.clone(), "window", Arc::default());
+            let (mut pipe, stream) = duplex(4096);
+            pipes.send(stream).expect("the window dials");
+            if !first {
+                greets(&mut pipe, host).await;
+                assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+                up.welcomed();
+                drop(pipe);
+                assert_eq!(down.recv().await, says(COMING));
+                let (next, stream) = duplex(4096);
+                pipes.send(stream).expect("the window dials");
+                pipe = next;
+            }
+            // Its dial has come through, and the greeting has not.
+            sleep(Duration::from_secs(3)).await;
+            up.say(None, Up::Get { id: 1, get: show() });
+            up.say(None, Up::Get { id: 2, get: Get::Agents });
+            greets(&mut pipe, host).await;
+            assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+            up.welcomed();
+            assert_eq!(asked(&mut pipe).await, 2, "the first greeting: {first}");
+            up.say(None, Up::Get { id: 3, get: show() });
+            assert_eq!(asked(&mut pipe).await, 3, "the first greeting: {first}");
         }
     }
 

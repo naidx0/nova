@@ -9,6 +9,7 @@ use nova_model::{
     Why, Work, Workspace, WorkspaceId,
 };
 
+use crate::nova::WALL;
 use crate::tests::Screen;
 
 const ROAD: &str = "other";
@@ -203,6 +204,65 @@ fn a_press_waits_for_a_new_line_and_not_for_a_computer_that_is_away() {
     a.s.run(48.0);
     assert_eq!(a.note(), "Studio is away");
     assert_eq!(a.hears(id, Ok(Got::Shown(None))), "Studio is away", "nobody waits for it any more");
+}
+
+/// The lid was closed right after the press, or this computer had no net, so nobody knew whether Studio is away. Hours later the
+/// window came in front there, and nobody here had heard a word.
+#[test]
+fn a_press_counts_for_half_a_minute_and_then_it_is_over_and_says_so() {
+    for breaks_first in [false, true] {
+        for (greets_after, counts) in [(29_999, true), (30_000, false), (2 * 60 * 60_000, false)] {
+            let case = format!("the line broke first: {breaks_first}, a new one after {greets_after} ms");
+            let mut a = There::new();
+            let pressed = crate::nova::now();
+            WALL.set(Some(pressed));
+            let breaks = |a: &mut There| {
+                a.s.window.nova.hear(ROAD, vec![Down::Bye { words: nova_model::COMING.into() }]);
+                a.s.run(48.0);
+            };
+            if breaks_first {
+                breaks(&mut a);
+            }
+            a.press("Order form");
+            let first = a.asks().expect("Studio is asked").0;
+            if !breaks_first {
+                breaks(&mut a);
+            }
+            assert_eq!(a.note(), "", "{case}: nobody knows anything yet");
+            a.s.window.nova.asked.clear();
+            WALL.set(Some(pressed + greets_after));
+            let (host, start) = (a.host.clone(), StartId::new());
+            a.s.window.nova.hear(ROAD, vec![Down::Welcome { protocol: PROTOCOL, host, start, nova: ThingId::new() }]);
+            a.s.run(48.0);
+            if counts {
+                let (id, get) = a.asks().expect("the link says it no second time, so the window does");
+                assert_ne!(id, first, "{case}");
+                assert_eq!(get, Get::Show { thing: a.talk, what: InFront::Lent(a.lent) }, "{case}");
+                assert_eq!(a.hears(id, Ok(Got::Shown(None))), "In front on Studio now", "{case}");
+            } else {
+                assert_eq!((a.asks(), a.note()), (None, "Studio is not answering".into()), "{case}");
+            }
+        }
+    }
+    WALL.set(None);
+}
+
+/// Nothing comes over that line any more, and the window that waits is not asleep over it.
+#[test]
+fn a_press_without_an_answer_says_so_also_when_no_new_line_comes() {
+    let mut a = There::new();
+    let pressed = crate::nova::now();
+    WALL.set(Some(pressed));
+    a.press("Order form");
+    let at = a.s.window.nova.turn().expect("it wakes for that");
+    assert!(at <= a.s.window.nova.clock + 30.0, "{at}");
+    WALL.set(Some(pressed + 29_999));
+    a.s.run(48.0);
+    assert_eq!(a.note(), "");
+    WALL.set(Some(pressed + 30_000));
+    a.s.run(48.0);
+    assert_eq!(a.note(), "Studio is not answering");
+    WALL.set(None);
 }
 
 /// The wrong one: only a copy of the session is here, and this window has no way to the computer on which it worked.
