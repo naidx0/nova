@@ -230,6 +230,9 @@ impl Desk {
         }
         // The computer of its session decides, not the one on which it was.
         let Some(of) = self.thing(id).and_then(|it| it.from) else { return };
+        if !self.only_now(of) {
+            return;
+        }
         let new = ThingId(self.luck.id(self.now));
         self.leads.push(id);
         self.act(of.0, Act::GoOn { thing: id, new, on: Some(on) });
