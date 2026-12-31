@@ -451,6 +451,24 @@ mod unsure {
         };
         assert_eq!(until_known(&road, least, most, answers).await, Ok("back"));
     }
+
+    /// It was away when the question came, and calls while the first try is still on its way.
+    #[tokio::test(start_paused = true)]
+    async fn one_that_wakes_while_it_is_asked_is_away_no_more() {
+        let (least, most) = (Duration::from_secs(3), Duration::from_secs(45));
+        let (road, ..) = there();
+        road.gone.send_replace(true);
+        let wakes = async {
+            sleep(Duration::from_secs(1)).await;
+            road.gone.send_replace(false);
+        };
+        let slow = || async {
+            sleep(Duration::from_secs(5)).await;
+            Some("awake")
+        };
+        let (known, ()) = tokio::join!(until_known(&road, least, most, slow), wakes);
+        assert_eq!(known, Ok("awake"));
+    }
 }
 
 /// Whoever taps again and again while a slow relay works must still get there.

@@ -56,11 +56,16 @@ pub async fn until_known<T, F: Future<Output = Option<T>>>(
             () = thrice.notified() => {}
         }
     };
+    let away = async {
+        tokio::join!(road.gone(), enough);
+        // That can be from before it was asked, and it may have called since.
+        road.gone().await;
+    };
     let known = async {
         tokio::select! {
             biased;
             it = asks => Ok(it),
-            _ = async { tokio::join!(road.gone(), enough) } => Err(Missed::Away),
+            () = away => Err(Missed::Away),
         }
     };
     timeout(most, known).await.unwrap_or(Err(Missed::Unknown))
