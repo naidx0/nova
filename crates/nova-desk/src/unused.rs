@@ -68,6 +68,11 @@ impl Desk {
         self.hands.in_page = has;
     }
 
+    /// A page has it, and no window hears what is typed there.
+    pub fn is_in_page(&self) -> bool {
+        self.hands.in_page
+    }
+
     /// The window says which of its pages may not go now. All others sleep with nothing in them, or never loaded.
     pub fn pages_awake(&mut self, all: BTreeSet<ThingId>) {
         self.hands.awake = all;

@@ -302,6 +302,7 @@ impl Chat {
                     || it.starts_with("exit ")
                     || it.ends_with(" lines")
                     || it == "no output"
+                    || nova_model::shown_line(it) != it
             };
             let figure = if says_nothing(figure) { "" } else { figure };
             let open = opened(all[0]);

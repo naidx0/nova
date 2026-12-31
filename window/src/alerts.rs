@@ -139,7 +139,7 @@ fn wordless(nova: &Nova) -> Vec<(Need, bool)> {
 }
 
 /// How long nobody touched this computer.
-fn idle() -> nova_model::Ms {
+pub fn idle() -> nova_model::Ms {
     if cfg!(any(test, feature = "harness")) { 0 } else { nova_windows::idle() }
 }
 

@@ -152,12 +152,13 @@ const GIVES: f64 = 1.0;
 const FLOATS: f32 = 36.0;
 /// This far from the end a button leads there.
 const FAR: f32 = 120.0;
-/// So much under a line that was pressed is seen at the least: three lines of what it opened.
+/// So much under a line that was pressed is seen at the least: three lines of what it opened. And so much of a talk that holds
+/// its place.
 const SHOWS: f32 = 72.0;
 /// The air over the first thing in sight.
 const TOP: f32 = 12.0;
 /// Over so much of its upper edge the talk goes out of sight.
-const GONE: f32 = 24.0;
+pub const GONE: f32 = 24.0;
 
 /// So long is a row lit that one was led to: `--meant`.
 const MEANT: f64 = 1_600.0;
@@ -333,6 +334,8 @@ pub struct Talk {
     began: Option<usize>,
     /// The same, and how far down in it one stood, until it is laid out.
     back_to: Option<(RowId, f32)>,
+    /// That row was there in the picture before.
+    back_there: bool,
     /// The row on top and how far down in it one is, for who reads further up.
     stands: Option<(RowId, f32)>,
     writing: Option<RowId>,
@@ -346,8 +349,8 @@ pub struct Talk {
     after: (f32, Vec<RowId>),
     /// When a long thought that is over got lower last, and which.
     thought: (f64, Option<NodeId>),
-    /// From where on the steps stood in the last picture, and how many rows there were.
-    steps: (Option<u64>, usize),
+    /// From where on the steps stood in the last picture.
+    steps: Option<u64>,
     /// It glides, and when it moved last.
     glides: bool,
     /// The block that is over, and since when nobody is at it.
@@ -986,6 +989,7 @@ impl Area for Talk {
                 let stood = self.stood_at(nova).filter(|_| !looked_for);
                 let row = &stood.map_or(*row, |it| it.0);
                 self.back_to = stood.map(|it| (it.1, it.2));
+                self.back_there = false;
                 self.began = Some(*row).filter(|_| !looked_for);
                 self.eye.follows.set(false);
                 // The desk knows it, for it led there. So it hears when this is at the end again.
@@ -1065,9 +1069,13 @@ impl Area for Talk {
         if let Some((id, down)) = self.back_to {
             doc.rect(self.scroll);
             let row = nova.desk.row_ids(self.thing).position(|it| it.0 == id).filter(|_| !self.eye.follows.get());
-            if row.is_none_or(|row| doc.mounted_items(self.list).contains(&row)) {
+            // The first picture still takes a row for as high as it was guessed, and one can have stood further down in it.
+            let settled = |row| doc.mounted_items(self.list).contains(&row) && self.back_there;
+            if row.is_none_or(settled) {
                 self.back_to = None;
             }
+            self.back_there = row.is_some_and(|row| doc.mounted_items(self.list).contains(&row));
+            doc.wake_at(doc.now);
             if let Some(row) = row {
                 let y = doc.item_top(self.list, row) + down * nova.larger();
                 self.eye.y.set(y.clamp(0.0, doc.max_scroll(self.scroll).y));
@@ -1161,10 +1169,9 @@ impl Area for Talk {
         if let Some(it) = opened::fit(doc, self.list, part) {
             self.thought = (nova.clock, Some(it));
         }
-        // All that a turn did went into one line, and nothing is left where it stood.
-        let steps = (nova.desk.steps_from(self.thing), self.rows);
-        let was = std::mem::replace(&mut self.steps, steps);
-        let put_away = was.0 != steps.0 && steps.1 < was.1;
+        // All that a turn did went into one line, and nothing is left where it stood, whatever came in the same picture.
+        let steps = nova.desk.steps_from(self.thing);
+        let put_away = std::mem::replace(&mut self.steps, steps) != steps;
         let folds = self.folds(doc, nova) | self.closes(doc, nova, rect.y)
             || thought
             || nova.clock < self.leaves
@@ -1185,7 +1192,9 @@ impl Area for Talk {
         let begins = begins.map_or(f32::INFINITY, |it| (doc.offset_in(it, self.scroll).y - TOP * part).max(0.0));
         let held = (self.stood.min(begins) + under - 0.01).ceil();
         let lost = held - self.depth(doc);
-        if self.eye.follows.get() && self.at_once != f64::INFINITY && lost > 0.5 && folds && !put_away {
+        // Held where next to nothing of it is left it would be an empty page.
+        let stays = !put_away && doc.offset_in(self.end, self.scroll).y - (held - under) >= SHOWS * part;
+        if self.eye.follows.get() && self.at_once != f64::INFINITY && lost > 0.5 && folds && stays {
             // What it did went into its line, what it thought made room for words, or a card was answered. All over it stays
             // where it is, and what comes next takes that room.
             self.stood = held - under;
@@ -1276,7 +1285,8 @@ impl Area for Talk {
             self.lines = if crate::pace::at_once(doc) { vec![] } else { self.lines(doc) };
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
         }
-        let y = doc.node(self.scroll).scroll.y;
+        // Of a talk that got shorter this is still the old place, and held in the same picture it would be a page of nothing.
+        let y = doc.node(self.scroll).scroll.y.min(doc.max_scroll(self.scroll).y);
         let gone = (y / part).clamp(0.0, GONE);
         if self.gone != gone {
             self.gone = gone;

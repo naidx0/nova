@@ -46,6 +46,38 @@ pub fn pause() -> u64 {
     std::env::var("NOVA_ONE_BY_ONE").ok().map_or(0, |it| it.parse().expect("so many milliseconds"))
 }
 
+/// Seconds that the processors worked for this program so far, on all its threads. Where many tests run beside each other the
+/// clock on the wall also counts what the others do.
+#[cfg(target_os = "linux")]
+pub fn worked() -> f64 {
+    let all = std::fs::read_to_string("/proc/self/stat").unwrap();
+    // Its name comes before and can have spaces. A hundred of these are a second.
+    let all: Vec<_> = all.rsplit_once(')').unwrap().1.split_whitespace().collect();
+    all[11..13].iter().map(|it| it.parse::<f64>().unwrap() / 100.0).sum()
+}
+
+#[cfg(target_os = "macos")]
+pub fn worked() -> f64 {
+    let mut all = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: only these numbers are written, and zeros are numbers too.
+    let all = unsafe {
+        assert_eq!(libc::getrusage(libc::RUSAGE_SELF, all.as_mut_ptr()), 0);
+        all.assume_init()
+    };
+    [all.ru_utime, all.ru_stime].iter().map(|it| it.tv_sec as f64 + f64::from(it.tv_usec) / 1e6).sum()
+}
+
+#[cfg(windows)]
+pub fn worked() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let [mut began, mut ended, mut inside, mut ours] = [FILETIME::default(); 4];
+    // SAFETY: only these numbers are written.
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut began, &mut ended, &mut inside, &mut ours) }.unwrap();
+    let seconds = |it: FILETIME| ((u64::from(it.dwHighDateTime) << 32) + u64::from(it.dwLowDateTime)) as f64 / 1e7;
+    seconds(inside) + seconds(ours)
+}
+
 /// Not a test: this program again, as the one that gives an agent Nova's own tools.
 #[test]
 #[ignore = "the engine of a test starts it"]
@@ -950,6 +982,13 @@ impl Screen {
         at
     }
 
+    /// The next picture is made up to where the card would draw it: what that holds is there, and it is quick.
+    #[cfg(not(windows))]
+    pub fn scene(&mut self) {
+        let (gpu, renderer) = self.draws.get_or_insert_with(renders);
+        self.window.ui.scene(gpu, renderer);
+    }
+
     /// The folder of this name, in the sheet for the project.
     pub fn works_in(&mut self, name: &str) {
         let button = self.all("[id^=project-], #new-project")[0];
@@ -1272,6 +1311,32 @@ fn what_is_said_is_answered_in_the_talk() {
 fn the_kit_finds_all_its_colours_in_ours() {
     let missing: Vec<_> = missing_tokens(&THEME).iter().map(|it| it.name.clone()).collect();
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+/// The page of Memory went back to what it was, and its letters and the look of a panel in the hand stayed behind (#743, 42).
+#[test]
+fn every_size_of_letters_has_somebody_who_uses_it_and_so_has_all_that_is_in_the_hand() {
+    let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../DESIGN.md")).unwrap();
+    let front = page.split("---").nth(1).unwrap();
+    let lines = front.lines().skip_while(|it| *it != "typography:").skip(1).take_while(|it| it.starts_with(' '));
+    let names: Vec<_> = lines.filter_map(|it| it.trim().split_once(": ")).map(|it| it.0).collect();
+    assert!(names.len() > 10, "they were read: {names:?}");
+    let (sheets, code) = (files("css"), files("rs"));
+    let used = |name: &str| {
+        let var = format!("var(--{})", if name == "gauge" { "gauge-type" } else { name });
+        sheets.iter().chain(&code).any(|it| it.1.contains(&var))
+    };
+    assert_eq!(names.into_iter().filter(|it| !used(it)).collect::<Vec<_>>(), [""; 0]);
+    let moving = &sheets.iter().find(|it| it.0 == "moving.css").unwrap().1;
+    let rules = moving.split("*/").map(|it| it.split("/*").next().unwrap()).collect::<String>();
+    let of = rules.split('}').filter_map(|it| it.split('{').next());
+    let classes = of.flat_map(|it| it.split('.').skip(1)).filter_map(|it| {
+        it.split(|c: char| c != '-' && !c.is_alphanumeric()).next().filter(|it| it.starts_with(char::is_alphabetic))
+    });
+    let named = |it: &str| {
+        code.iter().any(|(_, code)| code.split(|c: char| c != '-' && !c.is_alphanumeric()).any(|word| word == it))
+    };
+    assert_eq!(classes.filter(|it| !named(it)).collect::<Vec<_>>(), [""; 0]);
 }
 
 /// DESIGN.md names a value and `tokens.css` has the same one.
@@ -2064,6 +2129,68 @@ fn letters_are_as_large_as_their_size_at_every_scale() {
     }
     println!("farthest {farthest:.2} dots");
     assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+}
+
+/// How many letters the window knows on Windows, and how many names in exact colours lead to them, over a day in short. A name
+/// takes some thirty bytes. Every second picture is drawn, as a window does it.
+#[test]
+#[ignore = "a measure"]
+fn what_the_names_of_letters_come_to() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let says = |s: &mut Screen, what: &str| {
+        s.image();
+        let holds = s.draws.as_ref().unwrap().1.memory(0);
+        println!(
+            "NAMES {what:32} {:6} names of {:5} letters, {:5} KB of pages",
+            holds.names,
+            holds.letters,
+            holds.glyphs >> 10
+        );
+    };
+    let draws = |s: &mut Screen, many: usize| {
+        for _ in 0..many {
+            s.frame();
+            s.frame();
+            s.image();
+        }
+    };
+    draws(&mut s, 10);
+    says(&mut s, "after the start");
+    for turn in 1..=4 {
+        s.say("stream 6");
+        s.until("it writes", |s| !s.window.nova.desk.running().is_empty());
+        while !s.window.nova.desk.running().is_empty() {
+            draws(&mut s, 1);
+        }
+        draws(&mut s, 20);
+        says(&mut s, &format!("after answer {turn} that streamed"));
+    }
+    for (turn, lang) in ["rust", "python", "typescript"].into_iter().enumerate() {
+        let code: String = (0..20).map(|n| format!("fn pays_{n}(it: u32) {{ return \"{n}\"; }} // {n}\\n")).collect();
+        s.say(&format!("say ```{lang}\\n{code}```"));
+        s.until("the code", |s| s.all(".answer pre").len() > turn);
+        draws(&mut s, 20);
+        says(&mut s, &format!("after code in {lang}"));
+    }
+    for round in 1..=3 {
+        for name in ["#new-tab", "#control", "#settings", ".model", ".session", ".tab"] {
+            for node in s.all(name).into_iter().take(3) {
+                let [x, y, w, h] = s.rect(node);
+                let (pointer, mods) = (Pointer::default(), Modifiers::default());
+                s.does(InputEvent::PointerMove { x: x + w / 2.0, y: y + h / 2.0, pointer, mods });
+                draws(&mut s, 12);
+            }
+        }
+        s.over_nothing();
+        draws(&mut s, 12);
+        says(&mut s, &format!("after round {round} of the pointer"));
+    }
+    for look in ["dusk", "night", "ultra", "black", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        draws(&mut s, 20);
+        says(&mut s, &format!("in {look}"));
+    }
 }
 
 /// Dragged to a screen of another scale, or with everything larger, and back: nothing cut for the one is drawn on the other.

@@ -23,7 +23,7 @@ use crate::signs::Signing;
 use crate::starts::{self, How};
 use crate::{
     Answer, Ask, Download, End, Holder, News, OUT_OF_SIGHT, PageId, Place, Profile, SMALL_OUT_OF_SIGHT, Stands, Start,
-    Told, Turn, Uuid, program,
+    Told, Turn, Uuid, Want, program,
 };
 
 pub type Done = Box<dyn FnOnce(Answer)>;
@@ -720,6 +720,7 @@ impl Inner {
             return done(refuse(End::Failed, "A program is still running on this page."));
         }
         page.by.set(Some(ask.by));
+        let looks = matches!(ask.want, Want::Look { .. });
         if self.makes(&page.at()) {
             return done(refuse(End::Maker, crate::signs::MAKER_IS_THEIRS));
         }
@@ -728,6 +729,7 @@ impl Inner {
         }
         let run = self.runs.get();
         self.runs.set(run + 1);
+        page.only_read.set(Some(looks && page.only_read.get() != Some(false)));
         let fresh = page.shared.note(|board| board.begin(run, Holder::Agent(ask.by)));
         *page.asked.borrow_mut() = Some((run, done));
         *accepted = Some(run);
@@ -906,9 +908,11 @@ impl Inner {
     pub fn slept(&self) {
         self.one_goes();
         let its = |page: &&Rc<Page>| !page.is_persons() && page.may_be_put_away();
-        let mut light: Vec<_> = self.pages.borrow().iter().filter(its).cloned().collect();
+        let of_agents: Vec<_> = self.pages.borrow().iter().filter(its).cloned().collect();
+        // Its agent has the words, and comes back to few of them: waiting for one is a second, and keeping one is 50 to 200 MB.
+        let (read, mut light): (Vec<_>, Vec<_>) = of_agents.into_iter().partition(|page| page.was_only_read());
+        read.iter().for_each(puts_away);
         let memory = (self.memory.get())();
-        // Those of agents.
         light.sort_by_key(|p| p.asleep.get());
         let room = memory.free == Free::Enough;
         let (most, heavy) = if room { (LIGHT_WITH_ROOM, WEIGH_WITH_ROOM) } else { (LIGHT, WEIGH) };
@@ -1006,6 +1010,8 @@ pub struct Page {
     pub person: Cell<bool>,
     /// When an agent began or ended something there last.
     worked: Cell<Option<Instant>>,
+    /// Its agent looked at it and did nothing there. None: it did not even look.
+    only_read: Cell<Option<bool>>,
     /// It was told to go on with the other sign-ins, so what loads now does not count.
     pub moving: Cell<bool>,
     /// It goes back, and where it was is not to be gone back to.
@@ -1074,6 +1080,7 @@ impl Page {
             by: Default::default(),
             person: Default::default(),
             worked: Default::default(),
+            only_read: Default::default(),
             moving: Default::default(),
             steps_back: Default::default(),
             signing: Default::default(),
@@ -1143,10 +1150,16 @@ impl Page {
     pub fn at_hand(&self) -> bool {
         self.busy()
             || self.lent()
+                && !self.was_only_read()
                 && self
                     .up
                     .upgrade()
                     .is_some_and(|inner| inner.of_one(self).iter().take(AT_HAND).any(|it| it.id == self.id))
+    }
+
+    /// All that its agent wanted of it are its words, and those it has. It is let go as soon as it sleeps.
+    fn was_only_read(&self) -> bool {
+        self.only_read.get() == Some(true) && !self.used_by_hand.get().1
     }
 
     /// Its view goes. The page itself stays and can start again.

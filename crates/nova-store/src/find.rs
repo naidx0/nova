@@ -47,6 +47,12 @@ impl Finder {
         Ok(Self(Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?))
     }
 
+    /// See `Store::rests`.
+    pub fn rests(&self) {
+        // What it cannot let go of now stays until the next time.
+        _ = self.0.release_memory();
+    }
+
     /// Every thread that holds all these words (the last one may be half typed), each once: those that have them in their
     /// name, then those in which they were said, what was used last first. How well each fits is not worked out: for the
     /// first letters that took longer than all the rest, and nobody looks for the best of his own talks but for the last.

@@ -134,7 +134,7 @@ pub use waits::Waits;
 pub use weighs::{Weight, written};
 
 use acts::Slip;
-use chat::Chat;
+use chat::{Chat, Keeps};
 use find::Looked;
 use held::Held;
 use list::List;
@@ -177,6 +177,8 @@ const CHATS: usize = 12;
 const IN_TABS: usize = 40;
 /// So long after the person left it a thread keeps all that came while it was open: who goes to and fro reads on.
 const LEFT: Ms = 60_000;
+/// And so long after it no more of it stays than what one sees when one comes back, and the engine has the rest.
+const RESTS: Ms = 300_000;
 
 /// What the app does, in this order.
 #[derive(Clone, Debug, PartialEq)]
@@ -470,6 +472,13 @@ impl Host {
     /// All of its list was read once, now or the last time.
     pub fn known(&self) -> bool {
         self.since.is_some() && !self.half
+    }
+
+    /// The session of one of the person's helpers can still be in what it has not said. Not in a room of somebody else, and
+    /// nobody waits for one that lets this window in no more.
+    fn may_say(&self) -> bool {
+        let closed = self.reach != Reach::Here && self.trouble == nova_model::CLOSED;
+        self.road.is_some() && !self.over && !self.room() && !self.refused() && !closed
     }
 
     /// The same, also while the news since then come in.
@@ -2043,7 +2052,7 @@ impl Desk {
     }
 
     /// Everything that is in front of the person.
-    fn in_sight(&self) -> Vec<View> {
+    pub(crate) fn in_sight(&self) -> Vec<View> {
         let mut all = self.places.in_front();
         let more: Vec<_> =
             self.reached.map(View::Thing).into_iter().chain(self.helpers_in_front().map(View::Thing)).collect();
@@ -3249,6 +3258,8 @@ impl Desk {
         let stopping = self.stopping(thing);
         let now = self.entry(thing).and_then(|e| match e.sign {
             Sign::Works(shape) => Some((shape, e.line)),
+            // It goes on by itself once its plan is open, and can be stopped until then.
+            Sign::Limit if self.thing(thing).is_some_and(Thing::waits_for_plan) => Some((Shape::Think, e.line)),
             // Its question counts no more.
             Sign::NeedsYou if stopping => Some((Shape::Think, String::new())),
             _ => None,
@@ -3635,6 +3646,19 @@ impl Desk {
         self.chat(thing).map_or((0, false), |it| it.lines_to_come(row))
     }
 
+    /// The same in words, and whether they are on their way.
+    pub fn lacks_lines(&self, thing: ThingId, row: RowId) -> Option<(String, bool)> {
+        let (lines, no) = Some(self.lines_to_come(thing, row)).filter(|it| it.0 > 0)?;
+        let host = &self.hosts[self.host_of(thing.0)?];
+        let here = host.reach == Reach::Here;
+        let why = match (here, no) {
+            (false, _) => format!("come when {} is back", host.called()),
+            (true, true) => "could not be read".into(),
+            (true, false) => "are on their way".into(),
+        };
+        Some((format!("{} {why}", words::many(lines, "more line", "more lines")), here && !no))
+    }
+
     /// The command that runs in a thread or what is thought there, and what it has printed until now.
     pub fn prints(&self, thing: ThingId) -> Option<(&str, &str)> {
         self.around(thing).now?;
@@ -3812,6 +3836,9 @@ impl Desk {
     /// The person went up in a talk to read there, or is at its end again. After a long break only the newest page of it
     /// comes. At the end that is what one sees, and who reads further up keeps the place until all between is there.
     pub fn reads_above(&mut self, thing: ThingId, above: bool) {
+        if above {
+            self.reads_no_more(thing);
+        }
         let chat = self.chats.iter_mut().find(|c| c.thing == thing);
         if chat.is_some_and(|c| c.reads(above)) {
             self.retype(thing);
@@ -3964,6 +3991,8 @@ impl Desk {
         match paper {
             Paper { stopping: true, .. } => Round::Stopping,
             _ if !empty => Round::Send,
+            // Nobody looks at what was said last before its plan opens, and that can be days.
+            Paper { stops: true, .. } if self.waits_for_plan(thing).is_some() => Round::Stop,
             _ if self.chat(thing).is_some_and(|chat| chat.said_last(paper.works)) => Round::Waits,
             Paper { stops: true, .. } => Round::Stop,
             _ => Round::Rests,
@@ -4083,7 +4112,9 @@ impl Desk {
         self.settle_acts();
         self.carry();
         self.carry_library();
-        if self.soon.as_ref().is_some_and(|(_, it, _)| self.places.tab_of(View::New(it.thing)).is_none()) {
+        let open =
+            |it: &Soon| [View::New(it.thing), View::Thing(it.thing)].iter().any(|it| self.places.tab_of(*it).is_some());
+        if self.soon.as_ref().is_some_and(|(_, it, _)| !open(it)) {
             self.not_soon();
         }
         // One that rests may begin again before anything ended in it.
@@ -4145,10 +4176,10 @@ impl Desk {
         for (thing, count) in cut {
             self.asks_older(thing, count, self.less);
         }
-        let slow = if self.less { self.chats.len() } else { 0 };
-        for at in 0..slow {
+        for at in 0..self.chats.len() {
             let thing = self.chats[at].thing;
-            if let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here)
+            if (self.less || self.chats[at].is_cut && sight.contains(&thing))
+                && let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here)
                 && let Some((before, count)) = self.chats[at].wants_whole()
             {
                 self.ask(h, Asked::Whole(thing), Get::Older { thing, before, count, light: false });
@@ -4181,7 +4212,7 @@ impl Desk {
             }
             if let Some((_, position)) = order.get_mut(&thing) {
                 *position = Some(at);
-                self.chats[at].left = None;
+                (self.chats[at].left, self.chats[at].keeps) = (None, Keeps::All);
             } else {
                 self.chats[at].trouble = None;
                 // Not while an answer is on its way: whoever comes back would get the end of it for a whole one.
@@ -4189,10 +4220,14 @@ impl Desk {
                     self.tell(self.host_of(thing.0).unwrap_or(0), Up::Close { thing });
                 }
                 self.chats[at].left.get_or_insert(self.now);
-                if self.lets_go_of(&self.chats[at]).is_some_and(|when| when <= self.now) {
+                while let Some((_, keeps)) = self.lets_go_of(&self.chats[at]).filter(|(when, _)| *when <= self.now) {
                     let mut chat = std::mem::take(&mut self.chats[at]);
-                    chat.lets_go(PAGE as usize, |it| self.thing(it).is_some_and(Thing::busy));
-                    chat.left = Some(Ms::MAX);
+                    if keeps == Keeps::End {
+                        chat.lets_go(PAGE as usize, |it| self.thing(it).is_some_and(Thing::busy));
+                    } else {
+                        chat.lies_still();
+                    }
+                    chat.keeps = keeps;
                     self.chats[at] = chat;
                 }
             }
@@ -4237,15 +4272,21 @@ impl Desk {
         }
     }
 
-    /// When a talk that nobody looks at lets go of its beginning. Not while its computer is away: nobody could bring it again.
-    fn lets_go_of(&self, chat: &Chat) -> Option<Ms> {
+    /// When a talk that nobody looks at lets go of its beginning and later of what no row says, and how much it keeps then.
+    /// Not while its computer is away: nobody could bring it again.
+    fn lets_go_of(&self, chat: &Chat) -> Option<(Ms, Keeps)> {
         let there = self.host_of(chat.thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here);
-        chat.left.filter(|_| there && !chat.open && !chat.has_hole() && chat.is_long(PAGE as usize))?.checked_add(LEFT)
+        let left = chat.left.filter(|_| there && !chat.open && !chat.has_hole())?;
+        match chat.keeps {
+            Keeps::All if chat.is_long(PAGE as usize) => Some((left + LEFT, Keeps::End)),
+            Keeps::All | Keeps::End if chat.loaded() => Some((left + RESTS, Keeps::Seen)),
+            _ => None,
+        }
     }
 
     /// When the first of them does.
     pub(crate) fn lets_go_next(&self) -> Option<Ms> {
-        self.chats.iter().filter_map(|it| self.lets_go_of(it)).min()
+        self.chats.iter().filter_map(|it| self.lets_go_of(it)).map(|(when, _)| when).min()
     }
 
     /// After a break the link asks again by itself, and has the answer when the list is there. What the person did in it

@@ -6,6 +6,7 @@ use crate::{
     logs::{self, Are, Logs},
     process::{LOOK, Process, Program, find, home_of, place_of, types},
     reads::{self, Read},
+    straight::{self, Reads},
     talk::{self, Desk, Speak, begun, key, text},
     words::{self, list},
 };
@@ -566,6 +567,10 @@ struct Used {
 impl Speak for Speaks {
     fn label(&self) -> &str {
         LABEL
+    }
+
+    fn pieces(&self) -> Option<Reads> {
+        Some(straight::omp)
     }
 
     fn open(&mut self, desk: &mut Desk) {
@@ -1195,8 +1200,8 @@ impl Speaks {
 
     /// The turn is over, and nothing in it is open any more.
     fn forget(&mut self) {
-        self.calls.clear();
-        self.streamed.clear();
+        // Not only emptied: they had room for every step of the longest turn.
+        (self.calls, self.streamed) = Default::default();
         self.helpers.retain(|_, helper| helper.call.state == CallState::Running || helper.asked);
     }
 

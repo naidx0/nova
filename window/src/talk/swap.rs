@@ -1,7 +1,7 @@
 //! Another model is chosen while one works: in the box who is at it, an arrow and who comes next. In the talk one quiet
 //! line where it changed.
 
-use nova_desk::words;
+use nova_desk::{Run, words};
 use nova_model::{ItemId, Pick, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
@@ -63,8 +63,29 @@ pub fn now(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeI
 pub fn line(doc: &mut Document, node: NodeId, nova: &Nova, (thing, id): (ThingId, ItemId), who: &Pick) -> NodeId {
     let it = nova.desk.speaker(thing, who);
     let (says, whole) = match nova.desk.run_from(thing, id, who) {
-        Some(run) => (run.brief, Some(format!("{}\n{}", run.says.join(", "), run.folder).trim_end().to_owned())),
+        Some(run) => (run.brief.clone(), Some(all_of(&run))),
         None => (it.name, None),
     };
     ui!(retain doc, node => <p class="speaks" title={whole}>{|doc: &mut Document, at| sign(doc, at, &it.agent)}<span class="fades">{says}</span></p>)
+}
+
+/// All of it, for the pointer.
+fn all_of(run: &Run) -> String {
+    format!("{}\n{}", run.says.join(", "), run.folder).trim_end().to_owned()
+}
+
+/// The same line over the first that a helper said or did in a run. Most rows have none, and no place for one.
+pub fn begins(doc: &mut Document, node: NodeId, all: &[Run]) {
+    let had = doc.children(node).iter().any(|it| doc.has_class(*it, "begins-here"));
+    if all.is_empty() && !had {
+        return;
+    }
+    let at = ui!(retain doc, node =>
+        <div class="begins-here">
+            for (n, it) in all.iter().enumerate(), key = n { <p class="speaks" title={all_of(it)}>{|doc: &mut Document, at| sign(doc, at, &it.agent)}<span class="fades">{&it.brief}</span></p> }
+        </div>
+    );
+    if let Some(first) = doc.children(node).first().copied().filter(|it| *it != at) {
+        doc.insert_before(node, at, Some(first));
+    }
 }

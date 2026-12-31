@@ -300,6 +300,73 @@ fn a_helper_on_another_computer_speaks_of_that_one() {
     assert_eq!(w.app.desk.new_sessions_begin_with(), begins);
 }
 
+/// Whether it can be told what the person lets agents do, its own program says, and not the one of the same name here.
+#[test]
+fn a_helper_on_another_computer_is_held_by_the_program_of_that_one() {
+    let mut w = World::new(2);
+    w.app = App::here(2, 1);
+    w.all.iter_mut().for_each(|it| it.agents = seven());
+    w.rest();
+    let t = w.thread(0, "a");
+    let own = w.thread(0, "b");
+    let pick = Pick { agent: "codex".into(), model: Some("gpt-6.2-sol".into()), effort: None };
+    let host = w.all[1].me.clone();
+    w.all[0].change(own, |it| it.kind = Kind::Thread { pick: Some(pick.clone()) });
+    w.all[0].change(t, |it| {
+        it.kind = Kind::Thread { pick: Some(pick.clone()) };
+        it.on = Some(Box::new(afar::On { host, nick: None, away: None, lost: false }));
+    });
+    w.rest();
+    for at in 0..2 {
+        let road = w.app.road(at);
+        w.app.desk.hear(&road, Down::Rights(Rights::Asks));
+    }
+    let mut held = |here: bool, there: bool| {
+        for (at, can) in [here, there].into_iter().enumerate() {
+            // Another one can, so its engine is one that tells.
+            w.all[at].agents[0].can.holds_asks = true;
+            w.all[at].agents[1].can.holds_asks = can;
+        }
+        w.app.desk.look_again();
+        w.rest();
+        let d = &w.app.desk;
+        let of = |it| (d.held_back(it).map(|it| it.2), d.rests(it, "codex"), d.ways_of(it));
+        (of(own), of(t))
+    };
+    let (goes, both) = (None, vec![Rights::Asks, Rights::All]);
+    let (rests, all) = (Some(Rights::Asks), vec![Rights::All]);
+    let (own, far) = held(false, true);
+    assert_eq!(own, (Some(Some(Rights::All)), rests, all.clone()));
+    assert_eq!(far, (None, goes, both.clone()), "it would answer there");
+    let (own, far) = held(true, false);
+    assert_eq!(own, (None, goes, both));
+    assert_eq!(far, (Some(None), rests, all), "and no press changes this computer for it");
+}
+
+/// What the program of this computer does says nothing of the one that answers on another.
+#[test]
+fn a_helper_on_another_computer_is_not_told_what_the_program_here_does_not_know() {
+    let mut w = World::new(2);
+    w.app = App::here(2, 1);
+    let slash = |writes: &str| Slash { writes: writes.into(), about: String::new() };
+    w.all.iter_mut().for_each(|it| (it.agents, it.slashes) = (seven(), vec![slash("/review")]));
+    w.rest();
+    let t = w.thread(0, "a");
+    w.all[0].change(t, |it| {
+        it.kind = Kind::Thread { pick: Some(Pick { agent: "codex".into(), model: None, effort: None }) };
+    });
+    w.app.desk.go(nova_desk::View::Thing(t));
+    w.app.now += 60_000;
+    w.rest();
+    w.app.desk.typed(t, "/");
+    w.rest();
+    assert!(w.app.desk.unknown(t, "/zzz").is_some());
+    let host = w.all[1].me.clone();
+    w.all[0].change(t, |it| it.on = Some(Box::new(afar::On { host, nick: None, away: None, lost: false })));
+    w.rest();
+    assert_eq!(w.app.desk.unknown(t, "/zzz"), None);
+}
+
 #[test]
 fn what_is_gone_is_the_first_of_those_used_last_and_says_why() {
     let mut all = seven();

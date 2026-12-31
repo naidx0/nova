@@ -1,6 +1,9 @@
 //! A command as it may stand in a talk, where somebody looks over a shoulder, films or shares a screen: without its keys. Who
 //! opens the step sees all of it. It is better too careful than to know each option of each program (#730).
 
+mod said;
+pub use said::{shown_line, shown_lines};
+
 /// The command as a person reads it in one line: its first line, without the way into its folder and into a log, and without
 /// what could be a key. Wherever a command stands without that somebody opened it, it stands so.
 pub fn shown_command(command: &str) -> String {

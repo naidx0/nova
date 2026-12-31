@@ -3,7 +3,7 @@
 //! is. What is sent are words that the agent reads as facts. The card, the bubble and every other window read them again
 //! (`nova_model::parts::Back`), so nothing else has to know what was answered.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -13,9 +13,10 @@ use nova_desk::{RowId, words};
 use nova_model::parts::{self, Back, Field, Form, How, Line, Number, One, Question, Told};
 use nova_model::rooms::May;
 use nova_model::{Body, ItemId, Sent, ThingId, Who, own_name};
+use serde::{Deserialize, Serialize};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::input::FieldIdentity;
-use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBlock, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBehavior, ScrollBlock, Sheet, sheet, ui};
 
 use super::picks::within;
 use crate::glide::{self, SLIDES};
@@ -38,19 +39,23 @@ const OPEN: &str = ".ask-body.is-open";
 /// Whose talk it stands in, in which answer, and which card of that it is.
 type Place = (ThingId, RowId, usize);
 
-/// What the person did with a card so far.
-#[derive(Clone, Default)]
+/// What the person did with a card so far. The desk keeps it beside the words of the box, for when Nova starts again.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Held {
     /// The question that is open, by its number.
     open: usize,
-    /// What they gave to each, as they typed it. None: nobody touched it, so it is as its agent guessed. Nothing in it:
-    /// skipped.
+    /// What they gave to each, as they typed it. None: nobody touched it, so it is as its agent guessed.
     given: Vec<Option<Vec<String>>>,
+    /// Of these nothing is sent. What was given to one stays, for who opens it again.
+    skipped: BTreeSet<usize>,
     /// They put it away, or opened it again after that.
     away: Option<bool>,
     /// The Monday in sight, when that is not the week of the day that is chosen.
+    #[serde(skip)]
     week: Option<NaiveDate>,
     /// The keyboard is in it.
+    #[serde(skip)]
     keys: Option<Keys>,
 }
 
@@ -101,8 +106,8 @@ struct Heard {
     here: bool,
 }
 
-/// The same for all cards of an answer, each with what it asks.
-pub struct All(Vec<(Form, Heard)>);
+/// The same for all cards of an answer, each with what it asks. And what is filled in and not sent, by the number of the card.
+pub struct All(Vec<(Form, Heard)>, HashMap<usize, Held>);
 
 impl Hash for All {
     fn hash<H: Hasher>(&self, state: &mut H) {
@@ -133,7 +138,8 @@ impl All {
             }
             (form, Heard { back: back.or(away), waits, past, may, here })
         });
-        Self(all.collect())
+        let held = nova.desk.in_cards(thing, id.item);
+        Self(all.collect(), held.filter_map(|(nth, is)| Some((nth, serde_json::from_str(is).ok()?))).collect())
     }
 }
 
@@ -156,6 +162,11 @@ impl Held {
         });
         Self { given: given.collect(), away: Some(false), ..Self::default() }
     }
+
+    /// Something of it would be lost.
+    fn counts(&self) -> bool {
+        !self.skipped.is_empty() || self.given.iter().any(Option::is_some)
+    }
 }
 
 impl Card {
@@ -172,15 +183,25 @@ impl Card {
         self.form.questions().nth(n)
     }
 
-    /// The person was at this one. None: it is as its agent guessed.
-    fn touched(&self, n: usize) -> Option<&Vec<String>> {
+    /// What the person gave to this one, skipped or not. None: it is as its agent guessed.
+    fn typed(&self, n: usize) -> Option<&Vec<String>> {
         self.held.given.get(n)?.as_ref()
+    }
+
+    /// They were at this one: something stands in it that is sent, or nothing.
+    fn touched(&self, n: usize) -> Option<bool> {
+        if self.held.skipped.contains(&n) { Some(false) } else { self.typed(n).map(|it| !it.is_empty()) }
     }
 
     /// The answers to this question as they would be sent now.
     fn given(&self, n: usize) -> Vec<String> {
+        if self.held.skipped.contains(&n) { vec![] } else { self.filled(n) }
+    }
+
+    /// What stands in it, skipped or not.
+    fn filled(&self, n: usize) -> Vec<String> {
         let Some(question) = self.question(n) else { return vec![] };
-        let Some(given) = self.touched(n) else { return question.field.guess() };
+        let Some(given) = self.typed(n) else { return question.field.guess() };
         match (&question.field, given.first()) {
             // What is no number is an answer all the same.
             (Field::Number(it), Some(words)) => vec![it.of(words).map_or_else(|| words.clone(), |is| it.says(is))],
@@ -215,7 +236,7 @@ impl Card {
 
     /// The day that is chosen in this one.
     fn day(&self, n: usize) -> Option<NaiveDate> {
-        self.given(n).first().and_then(|it| day_of(it))
+        self.filled(n).first().and_then(|it| day_of(it))
     }
 
     /// What stands at the end of its line.
@@ -376,8 +397,8 @@ fn sign(doc: &mut Document, at: NodeId, n: usize, done: bool) -> NodeId {
 }
 
 fn line(doc: &mut Document, at: NodeId, card: &Card, n: usize, question: &Question) -> NodeId {
-    let (is, touched) = (card.says(n, question), card.touched(n));
-    let (done, skipped) = (touched.is_some_and(|it| !it.is_empty()), touched.is_some_and(Vec::is_empty));
+    let is = card.says(n, question);
+    let (done, skipped) = (card.touched(n) == Some(true), card.touched(n) == Some(false));
     ui!(retain doc, at =>
         <button class="ask-line" class:is-done={done} class:is-skipped={skipped} aria-expanded="false" aria-label={format!("{}: {is}", question.name())}
             on:click={move |doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { goes_to(doc, ev.current, n) }}>
@@ -408,12 +429,12 @@ fn record(doc: &mut Document, at: NodeId, n: usize, question: &Question, told: &
 /// The open question. All of them lie on each other in it, so it is as high as the highest, whichever is seen.
 fn slot(doc: &mut Document, at: NodeId, card: &Card) -> NodeId {
     let open = card.held.open;
-    let done = |n: usize| card.touched(n).is_some_and(|it| !it.is_empty());
+    let done = |n: usize| card.touched(n) == Some(true);
     ui!(retain doc, at =>
         <div class="ask-slot" class:turns={card.came.is_some()}>
             <div class="ask-bodies">
                 for (n, question) in card.form.questions().enumerate().filter(|it| card.whole || it.0 == open), key = n {
-                    <div class="ask-body" class:is-open={n == open} class:is-done={done(n)} inert={n != open}>
+                    <div class="ask-body" class:is-open={n == open} class:is-done={done(n)} class:is-skipped={card.held.skipped.contains(&n)} inert={n != open}>
                         <div class="ask-top" class:has-turns={matches!(question.field, Field::Day { .. })}>
                             {|doc: &mut Document, at| sign(doc, at, n, done(n))}
                             <div><b class="ask-asks">{question.name()}</b>if !question.why.is_empty() { <span class="ask-why">{&question.why}</span> }</div>
@@ -435,9 +456,9 @@ fn slot(doc: &mut Document, at: NodeId, card: &Card) -> NodeId {
 /// What one answers it with.
 fn control(doc: &mut Document, at: NodeId, card: &Card, n: usize, question: &Question) -> NodeId {
     let name = marks::listed(&[question.name(), &question.why]);
-    let typed = card.touched(n).map(|it| it.first().map_or("", String::as_str));
+    let typed = card.typed(n).map(|it| it.first().map_or("", String::as_str));
     match &question.field {
-        Field::List { all, many } => list(doc, at, n, &name, (all, *many, question.takes_words()), &card.given(n)),
+        Field::List { all, many } => list(doc, at, n, &name, (all, *many, question.takes_words()), &card.filled(n)),
         Field::Number(it) => number(doc, at, n, &name, it, typed),
         Field::Day { .. } => week(doc, at, n, &name, card),
         Field::Words { hint, guess } => {
@@ -591,6 +612,7 @@ fn does(doc: &mut Document, at: NodeId, what: impl FnOnce(&mut Card)) {
     let Some(mut card) = doc.take_state::<Card>(at) else { return };
     what(&mut card);
     keeps(doc, &card);
+    notes(doc, &card);
     doc.set_state(at, card);
     shows(doc, at);
 }
@@ -603,12 +625,20 @@ fn keeps(doc: &mut Document, card: &Card) {
     doc.set_state(root, kept);
 }
 
+/// The same on the disk, beside the words of the box, for when Nova starts again.
+fn notes(doc: &mut Document, card: &Card) {
+    let Some((thing, id, nth)) = card.place else { return };
+    let is = card.held.counts().then(|| serde_json::to_string(&card.held).ok()).flatten();
+    soon(doc, move |n| n.act(|d| d.fills_card(thing, id.item, nth, is)));
+}
+
 /// None: it is as its agent guessed again.
 fn gives(doc: &mut Document, at: NodeId, n: usize, given: Option<Vec<String>>) {
     does(doc, at, |card| {
         if let Some(it) = card.held.given.get_mut(n) {
             *it = given;
         }
+        card.held.skipped.remove(&n);
     });
 }
 
@@ -628,6 +658,7 @@ fn opens(doc: &mut Document, at: NodeId, to: usize) {
         (card.came, card.opened) = (Some(card.held.open), true);
         card.held.open = to;
         card.held.week = None;
+        card.held.skipped.remove(&to);
     });
     let stood_at = |node: Option<NodeId>| stood.iter().find(|it| Some(it.0) == node).copied();
     let (Some((slot, was, high)), Some((_, stands, low))) = (stood_at(slot), stood_at(line)) else { return };
@@ -648,13 +679,18 @@ fn opens(doc: &mut Document, at: NodeId, to: usize) {
     }
 }
 
-/// What stands in the open one is taken, and the next one that nobody touched opens. Behind the last one comes Send.
+/// What stands in the open one is taken.
 fn on(doc: &mut Document, at: NodeId, given: Option<Vec<String>>) {
     let Some(card) = doc.state::<Card>(at) else { return };
     let n = card.held.open;
     // What was typed stays as it was typed.
-    let given = given.or_else(|| card.touched(n).cloned()).unwrap_or_else(|| card.given(n));
+    let given = given.or_else(|| card.typed(n).cloned()).unwrap_or_else(|| card.filled(n));
     gives(doc, at, n, Some(given));
+    leaves(doc, at);
+}
+
+/// The next one that nobody touched opens. Behind the last one comes Send.
+fn leaves(doc: &mut Document, at: NodeId) {
     match doc.state::<Card>(at).and_then(Card::next) {
         Some(next) => {
             opens(doc, at, next);
@@ -677,7 +713,8 @@ fn goes_on(doc: &mut Document, from: NodeId) {
 
 fn skips(doc: &mut Document, from: NodeId) {
     if let Some(at) = card_of(doc, from) {
-        on(doc, at, Some(vec![]));
+        does(doc, at, |card| _ = card.held.skipped.insert(card.held.open));
+        leaves(doc, at);
     }
 }
 
@@ -723,7 +760,7 @@ fn picks(doc: &mut Document, from: NodeId, nth: usize, goes: bool) {
     if !many {
         return if goes { on(doc, at, Some(vec![name])) } else { gives(doc, at, n, Some(vec![name])) };
     }
-    let mut given = card.given(n);
+    let mut given = card.filled(n);
     match given.iter().position(|it| *it == name) {
         Some(is) => _ = given.remove(is),
         None => given.push(name),
@@ -755,6 +792,7 @@ fn days(doc: &mut Document, at: NodeId, by: i64) {
         card.held.week = None;
         if let (Some(given), Some(to)) = (card.held.given.get_mut(n), to) {
             *given = Some(vec![to.to_string()]);
+            card.held.skipped.remove(&n);
         }
     });
     if let Some(day) = drawn_in(doc, at, &format!("{OPEN} .ask-day.on")) {
@@ -773,7 +811,7 @@ fn types(doc: &mut Document, ev: &Event, n: usize) {
         if let Some(keys) = &mut card.held.keys {
             keys.1 = caret;
         }
-        let ticked = card.given(n);
+        let ticked = card.filled(n);
         let mut given: Vec<_> = Some(text).filter(|it| !it.trim().is_empty()).into_iter().collect();
         let mut guessed = false;
         if let Some(Field::List { all, many }) = card.question(n).map(|it| &it.field) {
@@ -787,6 +825,7 @@ fn types(doc: &mut Document, ev: &Event, n: usize) {
         if let Some(it) = card.held.given.get_mut(n) {
             *it = (!guessed).then_some(given);
         }
+        card.held.skipped.remove(&n);
     });
 }
 
@@ -795,7 +834,7 @@ fn number_of(doc: &Document, at: NodeId) -> Option<(usize, Number, Option<f64>)>
     let card = doc.state::<Card>(at)?;
     let n = card.held.open;
     let Field::Number(all) = &card.question(n)?.field else { return None };
-    let is = card.touched(n).map_or(all.guess, |it| all.of(it.first()?));
+    let is = card.typed(n).map_or(all.guess, |it| all.of(it.first()?));
     Some((n, all.clone(), is))
 }
 
@@ -811,7 +850,7 @@ fn steps(doc: &mut Document, at: NodeId, by: i32, tenth: bool) {
 fn pulls(doc: &mut Document, ev: &mut Event, n: usize, down: bool) {
     let rail = ev.current;
     if down {
-        if ev.button != PointerButton::Primary {
+        if ev.button != PointerButton::Primary || !is_meant(doc, ev) {
             return;
         }
         taken(ev);
@@ -861,6 +900,10 @@ fn keys(doc: &mut Document, ev: &mut Event) {
     let mods = ev.mods;
     if mods.secondary || mods.alt || mods.shift || mods.primary && ev.key != Some(Key::Enter) {
         return;
+    }
+    // Held, it is for the question that was open when it went down.
+    if matches!(ev.key, Some(Key::Enter | Key::Escape)) && crate::keys::is_held(doc) {
+        return taken(ev);
     }
     if mods.primary {
         taken(ev);
@@ -927,7 +970,7 @@ fn keys(doc: &mut Document, ev: &mut Event) {
 fn sends(doc: &mut Document, from: NodeId) {
     let Some(at) = card_of(doc, from) else { return };
     let Some(card) = doc.state::<Card>(at).filter(|it| it.asks()) else { return };
-    let Some((thing, ..)) = card.place else { return };
+    let Some((thing, id, nth)) = card.place else { return };
     let (back, files) = card.back();
     let words = back.says();
     let Some((is, was)) = stood(doc, at) else { return };
@@ -936,7 +979,11 @@ fn sends(doc: &mut Document, from: NodeId) {
     }
     hand(doc, move |n| {
         talk::looks_at(n, thing, is, true);
-        n.act(|d| d.say_back(thing, &words, files));
+        n.act(|d| {
+            // First, so that the disk has it in one place at every moment.
+            d.fills_card(thing, id.item, nth, None);
+            d.say_back(thing, &words, files);
+        });
         n.focus_box();
         n.later(move |doc, _| draws_up(doc, at, was));
     });
@@ -1033,6 +1080,7 @@ pub fn comes_back(nova: &mut Nova, thing: ThingId, item: ItemId, given: (&str, &
         card.holds(&back, &files);
         card.held.away = Some(false);
         keeps(doc, &card);
+        notes(doc, &card);
         let root = doc.root();
         if let Some(kept) = doc.state_mut::<Kept>(root) {
             kept.wanted = Some((place, writes));
@@ -1052,14 +1100,25 @@ fn is_wanted(doc: &mut Document, at: NodeId) {
     let place = doc.state::<Card>(at).filter(|it| it.open() && !it.is_away()).and_then(|it| it.place);
     let root = doc.root();
     let wanted = doc.state_mut::<Kept>(root).and_then(|it| it.wanted.take_if(|it| Some(it.0) == place));
-    match wanted {
-        Some((_, true)) => _ = enters(doc, at),
-        Some((_, false)) => {
-            if let Some(slot) = drawn_in(doc, at, ".ask-slot") {
-                doc.scroll_into_view(slot, ScrollBlock::Nearest);
-            }
+    if let Some((_, writes)) = wanted {
+        if writes {
+            enters(doc, at);
         }
-        None => {}
+        comes_up(doc, at);
+    }
+}
+
+/// All of it stands in sight over the box, or where there is no room for that the question that is open. The box lies over the
+/// end of what one scrolls, and an answer can be higher than its window, with the card anywhere in it.
+fn comes_up(doc: &mut Document, at: NodeId) {
+    let Some(talk) = doc.closest(at, ".talk") else { return };
+    let [Some(scroll), Some(dock)] = [".talk-scroll", ".dock"].map(|it| drawn_in(doc, talk, it)) else { return };
+    let (top, end) = (doc.rect(scroll).raw().y + talk::GONE, doc.rect(dock).raw().y);
+    let all = [Some(at), drawn_in(doc, at, ".ask-slot")].map(|it| it.map(|it| doc.rect(it).raw()));
+    let Some(it) = all.into_iter().flatten().find(|it| it.h <= end - top) else { return };
+    let by = (it.y - top).min(0.0) + (it.y + it.h - end).max(0.0);
+    if by != 0.0 {
+        doc.scroll_to(scroll, 0.0, doc.node(scroll).scroll.y + by, ScrollBehavior::Auto);
     }
 }
 
@@ -1073,8 +1132,16 @@ fn has_keys(doc: &mut Document, ev: &Event, on: bool) {
     let keys = on.then(|| Keys(controls(doc, at).iter().position(|it| *it == ev.target), None));
     let Some(mut card) = doc.take_state::<Card>(at) else { return };
     card.held.keys = keys;
+    // The last one stays open when it is skipped. Who goes into it again wants it after all.
+    let back = matches!(keys, Some(Keys(Some(_), _))) && card.held.skipped.remove(&card.held.open);
     keeps(doc, &card);
+    if back {
+        notes(doc, &card);
+    }
     doc.set_state(at, card);
+    if back {
+        shows(doc, at);
+    }
 }
 
 /// The row of an answer was drawn, with all cards that are in it.
@@ -1082,7 +1149,14 @@ pub fn stands(doc: &mut Document, row: NodeId, (thing, id): (ThingId, RowId), mu
     for (nth, node) in within(doc, row, ".ask-card").into_iter().enumerate() {
         let Some(at) = doc.parent(node) else { continue };
         let place = (thing, id, nth);
-        let held = doc.state::<Kept>(doc.root()).and_then(|it| it.all.get(&place).cloned());
+        let mut held = doc.state::<Kept>(doc.root()).and_then(|it| it.all.get(&place).cloned());
+        // The desk has it from before Nova started, or from the window that this tab was in.
+        let filled = all.1.remove(&nth);
+        let was_filled = filled.is_some();
+        if let Some(it) = filled {
+            let Held { week, keys, .. } = held.unwrap_or_default();
+            held = Some(Held { week, keys, ..it });
+        }
         let Some(mut card) = doc.take_state::<Card>(at) else { continue };
         card.place = Some(place);
         // While it still comes there is less of it here than in the words of the row, and nobody answered that.
@@ -1096,6 +1170,9 @@ pub fn stands(doc: &mut Document, row: NodeId, (thing, id): (ThingId, RowId), mu
         if let Some((back, files)) = card.heard.back.clone().zip(card.heard.waits.clone()) {
             card.holds(&back, &files);
             keeps(doc, &card);
+        } else if was_filled && card.over().is_some() {
+            // Its agent has read it, so it stands in the talk for good.
+            soon(doc, move |n| n.act(|d| d.fills_card(thing, id.item, nth, None)));
         }
         let keys = card.held.keys.filter(|_| doc.focused().is_none());
         doc.set_state(at, card);

@@ -1,7 +1,7 @@
 //! What the agent may do in this session alone: a line behind its three dots. The box says nothing of it.
 
 use nova_desk::settings::{May, may, ways};
-use nova_model::{Kind, Rights, ThingId, of_account};
+use nova_model::{Kind, Rights, ThingId};
 use stencil_kit::MenuItem;
 
 use crate::control::may_one::icon;
@@ -36,7 +36,7 @@ fn opens(nova: &mut Nova, thing: ThingId, under: String) {
         if about.is_empty() { does } else { does.detail(about) }
     };
     // Only what its program can be told, and what holds already.
-    let can = d.pick_of(thing).map_or(vec![], |it| d.agent_ways(d.host_for(thing), of_account(&it.agent).0));
+    let can = d.ways_of(thing);
     let there = |it: Rights| can.contains(&it) || it == now || everywhere == Some(it);
     let all = ways(Some(now)).filter(|it| it.rights >= least && there(it.rights)).map(one).collect();
     nova.menu(Under::Node(under), "What agents may do in this session", all);

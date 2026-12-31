@@ -19,7 +19,7 @@ use stencil_ui::{Document, Event, ImageKey, NodeId, PaintCx, Painted, Tag, ui};
 
 use super::small::unpacked;
 use super::{AGENTS, Pixels, seat, seen, start, web, whole};
-use crate::lately::Lately;
+use crate::lately::{Kept, Lately};
 use crate::nova::Nova;
 use crate::press::{hand, made, made_in, open, soon};
 use crate::start::Icon;
@@ -87,6 +87,8 @@ impl Packed {
         Arc::new(Self { bytes, wide: wide / whole, high: high.clamp(24.0, MOST_HIGH) / whole })
     }
 }
+
+impl Kept for (Arc<Packed>, Option<Pixels>) {}
 
 #[derive(Clone)]
 struct Wants {

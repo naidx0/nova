@@ -753,6 +753,14 @@ impl Host {
             return;
         }
         self.look_now().await;
+        #[cfg(feature = "pretend")]
+        if self.folder.join("slow-look").exists() {
+            // As on a computer where very much runs, here until a test says so.
+            let _ = std::fs::write(self.folder.join("looks"), "");
+            while self.folder.join("slow-look").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
         for (thing, all) in away {
             // The look took a moment, and whoever said something there meanwhile wants it to go on.
             if !self.write(Keep::Soon, |w| goes_away(w, thing)).unwrap_or(false) {
