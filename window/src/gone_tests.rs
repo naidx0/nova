@@ -185,6 +185,42 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     lacks.end();
 }
 
+/// A session here has sent a helper to a computer that is away now. Its talk stands in the page of helpers beside the session, or
+/// by itself: over its box stands one line, and nothing at the foot.
+#[test]
+fn a_helper_that_is_looked_at_says_it_once_as_well() {
+    let (mut s, there, _) = studio(5 * 60_000);
+    let now = crate::nova::now();
+    let new = |space, name: &str| Thing {
+        mark: Mark::Seen,
+        ..Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, name.into(), now)
+    };
+    let here = Workspace::new(WorkspaceId::new(), "Till".into(), None, now);
+    let boss = new(here.id, "Prices");
+    let helper = Thing { from: Some(boss.id), ..new(s.window.nova.desk.thing(there).unwrap().workspace, "Honey") };
+    let (of, id) = (boss.id, helper.id);
+    let host = mac(s.window.nova.desk.host_on(ROAD).unwrap());
+    s.window.nova.act(|d| {
+        d.hear(HERE, Down::Rows { rev: 9_000, rows: vec![Row::Workspace(here), Row::Thing(boss)], anew: false });
+        d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear(ROAD, Down::Rows { rev: 10, rows: vec![Row::Thing(helper)], anew: false });
+        d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() });
+        d.go(View::Thing(of));
+        d.view_beside(of, View::Helpers(of));
+    });
+    s.run(400.0);
+    let says = |s: &Screen| (s.each(".talk-relay"), s.each(".foot-away"));
+    let (line, foot) = ("Studio is awayYour words wait here", "Mac Studio is away. Your words wait here");
+    // No talk of that computer is in sight in the list.
+    assert_eq!(says(&s), (vec![], vec![foot.to_owned()]), "in the list: {}", s.text());
+    s.window.nova.act(|d| d.looks_at_helper(of, Some(id)));
+    s.run(400.0);
+    assert_eq!(says(&s), (vec![line.to_owned()], vec![]), "in the page of helpers: {}", s.text());
+    s.window.nova.act(|d| d.go(View::Thing(id)));
+    s.run(400.0);
+    assert_eq!(says(&s), (vec![line.to_owned()], vec![]), "by itself: {}", s.text());
+}
+
 /// While it asks something the question has the place of that line, so the foot says who is away.
 #[test]
 fn a_question_that_is_open_leaves_it_to_the_foot() {
