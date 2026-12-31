@@ -256,9 +256,10 @@ impl Field {
     /// The same, unless one would write a secret into it.
     fn unless_secret(self, asks: &str, why: &str) -> Self {
         let wants = match &self {
-            Self::Words { hint, .. } => format!("{asks} {hint}"),
-            Self::Number(_) => asks.into(),
-            Self::File => format!("{asks} {why}"),
+            Self::Words { hint, .. } => format!("{asks} {hint} {why}"),
+            // Only one with so many digits has room for a PIN.
+            Self::Number(it) if it.high < 1e3 => asks.into(),
+            Self::Number(_) | Self::File => format!("{asks} {why}"),
             _ => return self,
         };
         if is_secret(&wants) { Self::Never } else { self }
@@ -404,9 +405,12 @@ impl Question {
         if self.asks.is_empty() { "?" } else { &self.asks }
     }
 
-    /// Whether one may say something else than what stands in its list.
+    /// Whether one may say something else than what stands in its list. Where that speaks of a password, a card or a key, own
+    /// words would be a field for one.
     pub fn takes_own(&self) -> bool {
-        true
+        let Field::List { all, .. } = &self.field else { return false };
+        let answers = all.iter().flat_map(|it| [&it.name, &it.note]);
+        !answers.chain([&self.asks, &self.why]).any(|it| is_secret(it))
     }
 
     fn told(&self, given: &[String]) -> Told {
@@ -433,10 +437,10 @@ impl Question {
         }
     }
 
-    /// The answers in what came back: those of its list, or the person's own words.
+    /// The answers in what came back: those of its list, and the person's own words behind them or instead.
     pub fn given(&self, is: &str) -> Vec<String> {
         let own = || Some(is.to_owned()).filter(|it| !it.is_empty()).into_iter().collect();
-        let Field::List { all, .. } = &self.field else { return own() };
+        let Field::List { all, many } = &self.field else { return own() };
         let by = self.between();
         // The name that ends at each place, and where it began. One can have all of another one in it.
         let mut names: Vec<Option<(usize, &str)>> = vec![None; is.len() + 1];
@@ -453,7 +457,9 @@ impl Question {
                 }
             }
         }
-        let (mut found, mut end) = (vec![], is.len());
+        let words = starts.into_iter().max().filter(|it| *many && *it > 0 && names[is.len()].is_none());
+        let mut found: Vec<_> = words.map(|it| is[it..].to_owned()).into_iter().collect();
+        let mut end = words.map_or(is.len(), |it| it - by.len());
         while let Some((start, name)) = names[end] {
             found.push(name.to_owned());
             let Some(before) = start.checked_sub(by.len()) else { break };

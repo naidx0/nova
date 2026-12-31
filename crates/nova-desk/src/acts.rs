@@ -3,6 +3,7 @@
 //! Until then what was asked is laid over what the host said, so it shows at once.
 
 use crate::services::asked;
+use crate::waits::is_from_card;
 use crate::{
     Desk, HERE, Out, Reach, Show,
     chat::{Chat, State, Typed},
@@ -929,8 +930,11 @@ impl Desk {
     }
 
     /// Words that were taken back go where they were written: the box of the session, that of the helper they are for, or
-    /// where one tells several.
+    /// where one tells several. A card of questions has its own already.
     fn back_to(&mut self, thing: ThingId, said: &str, files: &[String], chosen: &[Chosen]) {
+        if is_from_card(said) {
+            return;
+        }
         let Some((names, _)) = nova_model::to_helpers(said) else {
             let named = self.names_in(said, files);
             return self.slip(thing).give_back(said, files, &named, chosen);

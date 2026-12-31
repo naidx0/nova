@@ -4,6 +4,7 @@
 use nova_model::{Body, ItemId, Ms, Sent, ThingId, Who, own_words};
 
 use crate::acts::is_there;
+use crate::waits::is_from_card;
 use crate::{Desk, Over, Show, words};
 
 /// So long the second Escape stops.
@@ -17,10 +18,11 @@ pub const BOX_KEYS: &[(&str, &str)] = &[
     ("Up", "What you said before"),
 ];
 
-/// Of a message what the person typed. Nothing of one that a button said for them.
+/// Of a message what the person typed. Nothing of one that a button or a card said for them.
 fn typed(text: &str) -> &str {
     let text = words::answers(text).map_or(text, |it| it.1);
-    if [words::GO_ON, words::GO_ON_WINDOW, words::GO_ON_HELPER, words::LETS_GO_ON].contains(&text) {
+    let pressed = [words::GO_ON, words::GO_ON_WINDOW, words::GO_ON_HELPER, words::LETS_GO_ON];
+    if pressed.contains(&text) || is_from_card(text) {
         return "";
     }
     words::said_with(own_words(text)).0.trim()

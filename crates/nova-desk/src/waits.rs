@@ -3,6 +3,7 @@
 
 use nova_model::{
     Act, Body, DoWaiting, Item, ItemId, Ms, Pick, Sent, ThingId,
+    parts::Back,
     rooms::{Chosen, moves},
     waiting::{Held, SILENT, Words},
 };
@@ -12,6 +13,12 @@ use serde::{Deserialize, Serialize};
 use crate::acts::is_there;
 use crate::chat::{Chat, State};
 use crate::{Desk, Show, words};
+
+/// A card of questions said this. It has these words and knows only them as its answer, so they are changed there and nowhere
+/// else.
+pub(crate) fn is_from_card(words: &str) -> bool {
+    Back::read(words).is_some()
+}
 
 /// One line of them.
 #[derive(Clone, Debug, PartialEq)]
@@ -282,7 +289,8 @@ impl Desk {
     /// From the box to the last of them, and from each to the one before or behind it. False: there is none.
     pub fn edit_next(&mut self, thing: ThingId, down: bool) -> bool {
         let now = self.edits.get(&thing).map(|it| it.item);
-        let all: Vec<_> = self.said_waiting(thing).into_iter().filter(|it| it.changes).map(|it| it.item).collect();
+        let takes = |it: &Waits| it.changes && !is_from_card(it.text);
+        let all: Vec<_> = self.said_waiting(thing).into_iter().filter(takes).map(|it| it.item).collect();
         let at = now.and_then(|now| all.iter().position(|it| *it == now)).unwrap_or(all.len());
         let to = if down { Some(at + 1) } else { at.checked_sub(1) };
         to.and_then(|at| all.get(at)).is_some_and(|it| self.edit(thing, *it))
@@ -571,7 +579,7 @@ impl Desk {
         let all = self.said_waiting(thing);
         let at = all.iter().position(|it| it.item == item)?;
         let (one, before) = (&all[at], &all[at.checked_sub(1)?]);
-        let free = |it: &Waits| !it.there && it.changes && it.now && it.edit.is_none();
+        let free = |it: &Waits| !it.there && it.changes && it.now && it.edit.is_none() && !is_from_card(it.text);
         (free(one) && free(before) && one.pick == before.pick).then_some(before.item)
     }
 

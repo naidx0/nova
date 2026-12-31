@@ -136,8 +136,11 @@ fn pulls(doc: &mut Document, ev: &Event) {
 /// The person presses it, and writes in it.
 fn edit(nova: &mut Nova, thing: ThingId, item: ItemId) {
     // What was given to a card is changed in the card, and that one asks again as soon as this waits no more.
-    if nova.desk.said_waiting(thing).iter().any(|it| it.item == item && it.changes && Back::read(it.text).is_some()) {
-        return removes(nova, thing, item);
+    let all = nova.desk.said_waiting(thing);
+    let given = all.iter().find(|it| it.item == item && it.changes);
+    if let Some((back, files)) = given.and_then(|it| Some((Back::read(it.text)?, it.files.to_vec()))) {
+        removes(nova, thing, item);
+        return crate::shown::card::comes(nova, thing, back, files);
     }
     if nova.act(|d| d.edit(thing, item)) {
         writes(nova, thing);

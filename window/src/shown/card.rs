@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use chrono::{Datelike, Days, Duration, Local, NaiveDate};
-use nova_desk::{RowId, words};
+use nova_desk::{Is, RowId, words};
 use nova_model::parts::{Back, Field, Form, How, Line, Number, One, Question, Told};
 use nova_model::rooms::May;
 use nova_model::{Body, Sent, ThingId, Who, own_name};
@@ -21,7 +21,7 @@ use super::picks::within;
 use crate::glide::{self, SLIDES};
 use crate::marks;
 use crate::nova::Nova;
-use crate::press::{drawn_in, hand, taken};
+use crate::press::{drawn_in, hand, soon, taken};
 use crate::rove;
 use crate::start::Icon;
 use crate::talk::{self, one_file};
@@ -52,6 +52,8 @@ struct Held {
     week: Option<NaiveDate>,
     /// The keyboard is in it.
     keys: Option<Keys>,
+    /// What was said last, and is filled in since.
+    said: Option<Back>,
 }
 
 /// Which of the controls of the open question has the keyboard, and how many letters stand before the caret.
@@ -71,6 +73,8 @@ struct Card {
     held: Held,
     /// The line that the open one just closed into.
     came: Option<usize>,
+    /// The question that was open when the last press began.
+    began: usize,
 }
 
 /// How it stood before it was sent or put away: how high, and the rows under the open one, with how much higher they stand
@@ -85,6 +89,8 @@ struct Stood {
 #[derive(Clone, Default, Hash)]
 struct Heard {
     back: Option<Back>,
+    /// What the person gave to it last, with its files. When they took that back again it is no answer, and not lost.
+    gave: Option<(Back, Vec<String>)>,
     /// The person said something else since.
     past: bool,
     /// Who is at this window may ask its agent.
@@ -108,11 +114,11 @@ impl All {
         let may = nova.desk.room(thing).is_none_or(|it| it.may() == May::Ask);
         let here = !nova.desk.is_far(thing) && !nova.desk.thing(thing).is_some_and(|it| it.inside);
         let all = super::parts::forms(text).map(|form| {
-            let mut away = None;
-            let mut back = None;
+            let (mut away, mut back, mut gave) = (None, None, None);
             for (n, item) in nova.desk.below(thing, id.item).enumerate() {
                 let Body::Said(said) = &item.body else { continue };
-                if said.left_out || said.sent == Sent::TakenBack || !matches!(said.by, Who::Me | Who::Person(_)) {
+                let gone = said.left_out || said.sent == Sent::TakenBack;
+                if !matches!(said.by, Who::Me) && (gone || !matches!(said.by, Who::Person(_))) {
                     continue;
                 }
                 let Some(it) = Back::read(&said.text).filter(|it| form.hears(it)) else { continue };
@@ -123,19 +129,30 @@ impl All {
                 if again {
                     break;
                 }
-                if !it.not_now {
-                    back = Some(it);
-                    break;
+                if said.by == Who::Me && !it.not_now {
+                    gave = Some((it.clone(), said.files.clone()));
                 }
-                away = Some(it);
+                match (gone, it.not_now) {
+                    (true, _) => {}
+                    (_, true) => away = Some(it),
+                    _ => {
+                        back = Some(it);
+                        break;
+                    }
+                }
             }
-            (form, Heard { back: back.or(away), past, may, here })
+            (form, Heard { back: back.or(away), gave, past, may, here })
         });
         Self(all.collect())
     }
 }
 
 impl Card {
+    fn of(form: Form, whole: bool) -> Self {
+        let held = Held { given: vec![None; form.questions().count()], ..Held::default() };
+        Self { form: form.into(), whole, place: None, heard: Heard::default(), held, came: None, began: 0 }
+    }
+
     fn count(&self) -> usize {
         self.form.questions().count()
     }
@@ -158,6 +175,36 @@ impl Card {
             (Field::Number(it), Some(words)) => vec![it.of(words).map_or_else(|| words.clone(), |is| it.says(is))],
             _ => given.clone(),
         }
+    }
+
+    /// What would be sent now. The path of a file goes beside the words, and its name stands in them.
+    fn back(&self) -> (Back, Vec<String>) {
+        let mut files = vec![];
+        let given = self.form.questions().enumerate().map(|(n, question)| {
+            let given = self.given(n);
+            if question.field != Field::File {
+                return given;
+            }
+            let names = given.iter().map(|it| own_name(it).to_owned()).collect();
+            files.extend(given);
+            names
+        });
+        let given: Vec<_> = given.collect();
+        (self.form.back(&given), files)
+    }
+
+    /// What was said is filled in once, whichever window it was said in.
+    fn fills(&mut self) -> bool {
+        let Some((back, files)) = self.heard.gave.take_if(|it| self.held.said.as_ref() != Some(&it.0)) else {
+            return false;
+        };
+        // What was typed here stays as it was typed.
+        if self.back().0 != back {
+            let all = self.form.questions().zip(&back.lines);
+            self.held.given = all.map(|(question, told)| was_given(question, told, &files)).collect();
+        }
+        self.held.said = Some(back);
+        true
     }
 
     /// The day that is chosen in this one.
@@ -210,6 +257,18 @@ impl Card {
     }
 }
 
+/// How somebody gave this. None: it was as its agent guessed.
+fn was_given(question: &Question, told: &Told, files: &[String]) -> Option<Vec<String>> {
+    match (told.how, &question.field) {
+        (How::Guessed | How::Never, _) => None,
+        // Skipped, or nothing was guessed there.
+        (How::Open, field) => (!field.guess().is_empty()).then(Vec::new),
+        (_, Field::Number(all)) => Some(vec![all.of(&told.is).map_or_else(|| told.is.clone(), |is| bare(all, is))]),
+        (_, Field::File) => files.iter().find(|it| own_name(it) == told.is).map(|it| vec![it.clone()]),
+        _ => Some(question.given(&told.is)),
+    }
+}
+
 fn questions(n: usize) -> String {
     words::many(n, "question", "questions")
 }
@@ -243,9 +302,7 @@ fn reads(question: &Question, given: Vec<String>) -> String {
 
 /// `whole`: nothing more of it comes.
 pub fn draw(doc: &mut Document, at: NodeId, form: Form, whole: bool) -> NodeId {
-    let held = Held { given: vec![None; form.questions().count()], ..Held::default() };
-    let card = Card { form: form.into(), whole, place: None, heard: Heard::default(), held, came: None };
-    doc.set_state(at, card);
+    doc.set_state(at, Card::of(form, whole));
     shows(doc, at)
 }
 
@@ -329,7 +386,7 @@ fn line(doc: &mut Document, at: NodeId, card: &Card, n: usize, question: &Questi
     let (done, skipped) = (touched.is_some_and(|it| !it.is_empty()), touched.is_some_and(Vec::is_empty));
     ui!(retain doc, at =>
         <button class="ask-line" class:is-done={done} class:is-skipped={skipped} aria-expanded="false" aria-label={format!("{}: {is}", question.name())}
-            on:click={move |doc: &mut Document, ev: &mut Event| goes_to(doc, ev.current, n)}>
+            on:click={move |doc: &mut Document, ev: &mut Event| once(doc, ev, |doc, from| goes_to(doc, from, n))}>
             {|doc: &mut Document, at| sign(doc, at, n, done)}
             <b class="fades">{question.name()}</b>
             <span class="ask-is fades" class:is-nothing={card.given(n).is_empty()}>{&is}</span>
@@ -373,8 +430,8 @@ fn slot(doc: &mut Document, at: NodeId, card: &Card) -> NodeId {
             </div>
             <div class="ask-ways">
                 if card.open() {
-                    <button class="act bare" data-does="skip" title="Leave it open" on:click={|doc: &mut Document, ev: &mut Event| skips(doc, ev.current)}>"Skip"</button>
-                    if !card.whole || card.next().is_some() { <button class="act" data-does="next" on:click={|doc: &mut Document, ev: &mut Event| goes_on(doc, ev.current)}>"Next"</button> }
+                    <button class="act bare" data-does="skip" title="Leave it open" on:click={|doc: &mut Document, ev: &mut Event| once(doc, ev, skips)}>"Skip"</button>
+                    if !card.whole || card.next().is_some() { <button class="act" data-does="next" on:click={|doc: &mut Document, ev: &mut Event| once(doc, ev, goes_on)}>"Next"</button> }
                 }
             </div>
         </div>
@@ -386,7 +443,7 @@ fn control(doc: &mut Document, at: NodeId, card: &Card, n: usize, question: &Que
     let name = marks::listed(&[question.name(), &question.why]);
     let typed = card.touched(n).map(|it| it.first().map_or("", String::as_str));
     match &question.field {
-        Field::List { all, many } => list(doc, at, n, &name, all, *many, &card.given(n)),
+        Field::List { all, many } => list(doc, at, n, &name, all, *many, &card.given(n), question.takes_own()),
         Field::Number(it) => number(doc, at, n, &name, it, typed),
         Field::Day { .. } => week(doc, at, n, &name, card),
         Field::Words { hint, guess } => {
@@ -406,26 +463,39 @@ fn control(doc: &mut Document, at: NodeId, card: &Card, n: usize, question: &Que
     }
 }
 
-/// `given`: those that are chosen, and own words behind them.
-fn list(doc: &mut Document, at: NodeId, n: usize, name: &str, all: &[One], many: bool, given: &[String]) -> NodeId {
+/// `given`: those that are chosen, and own words behind them, where it takes some.
+fn list(
+    doc: &mut Document,
+    at: NodeId,
+    n: usize,
+    name: &str,
+    all: &[One],
+    many: bool,
+    given: &[String],
+    takes_own: bool,
+) -> NodeId {
     let on = |one: &One| given.contains(&one.name);
     let own = given.iter().find(|it| !all.iter().any(|one| one.name == **it)).map_or("", String::as_str);
     let front = all.iter().position(on).unwrap_or(0);
-    let mut field = NodeId::default();
+    let mut field = None;
     let node = ui!(retain doc, at =>
         <div class="ask-with ask-ones" class:is-many={many} role={if many { "group" } else { "radiogroup" }} aria-label={name}>
             for (i, one) in all.iter().enumerate(), key = i {
                 <button class="ask-one" class:on={on(one)} role={if many { "checkbox" } else { "radio" }} aria-checked={on(one).to_string()} tabindex={rove::stop(many || i == front)}
-                    on:click={move |doc: &mut Document, ev: &mut Event| picks(doc, ev.current, i, true)}>
+                    on:click={move |doc: &mut Document, ev: &mut Event| once(doc, ev, |doc, from| picks(doc, from, i, true))}>
                     <i class="ask-tick" aria-hidden="true">if on(one) { <i:{Icon::Check}/> } else if i < 9 { <span class="digits">{(i + 1).to_string()}</span> }</i>
                     <b>{&one.name}</b>if !one.note.is_empty() { <span class="ask-note">{&one.note}</span> }
                 </button>
             }
-            <input ref={&mut field} class="ask-own" class:on={!own.is_empty()} placeholder="Something else" aria-label={format!("Something else, {name}")}
-                on:input={move |doc: &mut Document, ev: &mut Event| types(doc, ev, n)}/>
+            if takes_own {
+                <input ref={field.insert(NodeId::default())} class="ask-own" class:on={!own.is_empty()} placeholder="Something else" aria-label={format!("Something else, {name}")}
+                    on:input={move |doc: &mut Document, ev: &mut Event| types(doc, ev, n)}/>
+            }
         </div>
     );
-    doc.sync_input_value(field, FieldIdentity::Stable, own);
+    if let Some(field) = field {
+        doc.sync_input_value(field, FieldIdentity::Stable, own);
+    }
     node
 }
 
@@ -490,7 +560,7 @@ fn week(doc: &mut Document, at: NodeId, n: usize, name: &str, card: &Card) -> No
             <div class="ask-days" role="radiogroup" aria-label={name}>
                 for (i, it) in days.iter().copied().enumerate(), key = i {
                     <button class="ask-day" class:on={Some(it) == chosen} class:is-today={it == today} role="radio" aria-checked={(Some(it) == chosen).to_string()} aria-label={it.format("%A %-d %B").to_string()} tabindex={rove::stop(i == front)}
-                        on:click={move |doc: &mut Document, ev: &mut Event| takes(doc, ev.current, it)}>
+                        on:click={move |doc: &mut Document, ev: &mut Event| once(doc, ev, |doc, from| takes(doc, from, it))}>
                         <span>{it.format("%a").to_string()}</span><b class="digits">{it.format("%-d").to_string()}</b>
                     </button>
                 }
@@ -502,7 +572,7 @@ fn week(doc: &mut Document, at: NodeId, n: usize, name: &str, card: &Card) -> No
 fn file(doc: &mut Document, at: NodeId, n: usize, path: Option<&str>) -> NodeId {
     ui!(retain doc, at =>
         <div class="ask-with ask-file">
-            <button class="act large" class:on={path.is_some()} data-does="choose-file" on:click={move |doc: &mut Document, ev: &mut Event| chooses(doc, ev.current, n)}>
+            <button class="act large" class:on={path.is_some()} data-does="choose-file" on:click={move |doc: &mut Document, ev: &mut Event| once(doc, ev, |doc, from| chooses(doc, from, n))}>
                 <i:{Icon::FileText}/><span class="fades">{path.map_or("Choose a file", own_name)}</span></button>
         </div>
     )
@@ -511,6 +581,24 @@ fn file(doc: &mut Document, at: NodeId, n: usize, path: Option<&str>) -> NodeId 
 /// What holds the card that this stands in, and has its state.
 fn card_of(doc: &Document, node: NodeId) -> Option<NodeId> {
     doc.closest(node, ".ask-card").and_then(|it| doc.parent(it))
+}
+
+/// Whether this press is for the question that is open. The second one of a double click is for the one that the first was for:
+/// when another one opened because of that, nobody has read it.
+fn counts(doc: &mut Document, ev: &Event) -> bool {
+    let card = card_of(doc, ev.current).and_then(|it| doc.state_mut::<Card>(it));
+    card.is_some_and(|it| {
+        if ev.clicks < 2 {
+            it.began = it.held.open;
+        }
+        it.began == it.held.open
+    })
+}
+
+fn once(doc: &mut Document, ev: &Event, does: impl FnOnce(&mut Document, NodeId)) {
+    if counts(doc, ev) {
+        does(doc, ev.current)
+    }
 }
 
 fn open(doc: &Document, at: NodeId) -> Option<usize> {
@@ -524,6 +612,10 @@ fn does(doc: &mut Document, at: NodeId, what: impl FnOnce(&mut Card)) {
     keeps(doc, &card);
     doc.set_state(at, card);
     shows(doc, at);
+}
+
+fn held(doc: &Document, place: Place) -> Option<Held> {
+    doc.state::<Kept>(doc.root()).and_then(|it| it.0.get(&place).cloned())
 }
 
 fn keeps(doc: &mut Document, card: &Card) {
@@ -742,7 +834,7 @@ fn steps(doc: &mut Document, at: NodeId, by: i32, tenth: bool) {
 fn pulls(doc: &mut Document, ev: &mut Event, n: usize, down: bool) {
     let rail = ev.current;
     if down {
-        if ev.button != PointerButton::Primary {
+        if ev.button != PointerButton::Primary || !counts(doc, ev) {
             return;
         }
         taken(ev);
@@ -768,6 +860,50 @@ fn at_place(doc: &Document, place: Place) -> Option<NodeId> {
     cards.into_iter().find(|it| doc.state::<Card>(*it).is_some_and(|it| it.place == Some(place)))
 }
 
+/// The person wants to change what they gave: its card comes into sight, wherever in the talk it stands, with all of that on it.
+/// Its row may never have been drawn here, and words that did not leave this window are nowhere else any more.
+pub fn comes(nova: &mut Nova, thing: ThingId, back: Back, files: Vec<String>) {
+    let hears = |at| {
+        let row = nova.desk.row(thing, at)?;
+        let Is::Words { text, .. } = row.is else { return None };
+        let (nth, form) = super::parts::forms(text).enumerate().find(|it| it.1.hears(&back))?;
+        Some(((thing, row.id, nth), form))
+    };
+    let Some((place, form)) = (0..nova.desk.rows(thing)).rev().find_map(hears) else { return };
+    nova.later(move |doc, _| {
+        let mut card = Card::of(form, true);
+        card.place = Some(place);
+        card.held = held(doc, place).unwrap_or(card.held);
+        card.heard.gave = Some((back, files));
+        if card.fills() {
+            keeps(doc, &card);
+        }
+        if !is_in_sight(doc, place) {
+            soon(doc, move |nova| nova.act(|d| d.go_to(thing, Some(place.1.item))));
+            // An answer can be higher than its window, with the card anywhere in it.
+            let root = doc.root();
+            doc.after_for(root, 100.0, move |doc| {
+                if !is_in_sight(doc, place)
+                    && let Some(it) = at_place(doc, place)
+                {
+                    doc.scroll_into_view(it, ScrollBlock::Center);
+                }
+            });
+        }
+    });
+}
+
+/// All of it, between the head of the talk and its box.
+fn is_in_sight(doc: &mut Document, place: Place) -> bool {
+    let Some(at) = at_place(doc, place) else { return false };
+    let talk = doc.closest(at, ".talk").into_iter();
+    let parts: Vec<_> =
+        talk.flat_map(|it| [".talk-scroll", ".dock"].map(|what| within(doc, it, what))).flatten().collect();
+    let [scroll, dock] = parts[..] else { return false };
+    let (card, scroll, dock) = (doc.rect(at).raw(), doc.rect(scroll).raw(), doc.rect(dock).raw());
+    card.y >= scroll.y && card.y + card.h <= dock.y
+}
+
 fn chooses(doc: &mut Document, from: NodeId, n: usize) {
     let Some(place) = card_of(doc, from).and_then(|it| doc.state::<Card>(it)?.place) else { return };
     hand(doc, move |nova| {
@@ -791,15 +927,19 @@ fn keys(doc: &mut Document, ev: &mut Event) {
     if mods.secondary || mods.alt || mods.shift || mods.primary && ev.key != Some(Key::Enter) {
         return;
     }
+    // Held, it is for one question as well.
+    if ev.repeat && matches!(ev.key, Some(Key::Enter | Key::Escape)) {
+        return taken(ev);
+    }
     if mods.primary {
         taken(ev);
         return sends(doc, target);
     }
-    let next = card.is_next();
     let is = |doc: &Document, what: &str| doc.closest(target, what).is_some();
+    let typed = |doc: &Document| doc.matches(target, "input, textarea") && !doc.input_value(target).trim().is_empty();
     match ev.key {
-        // Behind the last question one is out of it.
-        Some(Key::Escape) if is(doc, ".ask-foot") || !next && is(doc, ".ask-line") => {
+        // Only what is open is skipped, and nothing that was typed: from there one just goes back to the box.
+        Some(Key::Escape) if is(doc, ".ask-foot, .ask-line") || typed(doc) => {
             taken(ev);
             hand(doc, |n| n.focus_box());
         }
@@ -849,23 +989,13 @@ fn keys(doc: &mut Document, ev: &mut Event) {
     }
 }
 
-/// What was given goes to its agent. The path of a file goes beside the words, and its name stands in them.
+/// What was given goes to its agent.
 fn sends(doc: &mut Document, from: NodeId) {
     let Some(at) = card_of(doc, from) else { return };
     let Some(card) = doc.state::<Card>(at).filter(|it| it.asks()) else { return };
     let Some((thing, ..)) = card.place else { return };
-    let mut files = vec![];
-    let given = card.form.questions().enumerate().map(|(n, question)| {
-        let given = card.given(n);
-        if question.field != Field::File {
-            return given;
-        }
-        let names = given.iter().map(|it| own_name(it).to_owned()).collect();
-        files.extend(given);
-        names
-    });
-    let given: Vec<_> = given.collect();
-    let words = card.form.back(&given).says();
+    let (back, files) = card.back();
+    let words = back.says();
     let Some((is, was)) = stood(doc, at) else { return };
     if let Some(card) = doc.state_mut::<Card>(at) {
         card.came = Some(card.held.open);
@@ -972,7 +1102,7 @@ pub fn stands(doc: &mut Document, row: NodeId, (thing, id): (ThingId, RowId), mu
     for (nth, node) in within(doc, row, ".ask-card").into_iter().enumerate() {
         let Some(at) = doc.parent(node) else { continue };
         let place = (thing, id, nth);
-        let held = doc.state::<Kept>(doc.root()).and_then(|it| it.0.get(&place).cloned());
+        let held = held(doc, place);
         let Some(mut card) = doc.take_state::<Card>(at) else { continue };
         card.place = Some(place);
         // While it still comes there is less of it here than in the words of the row, and nobody answered that.
@@ -983,6 +1113,9 @@ pub fn stands(doc: &mut Document, row: NodeId, (thing, id): (ThingId, RowId), mu
         card.heard = heard.unwrap_or_default();
         card.held = held.unwrap_or(card.held);
         card.held.given.resize(card.form.questions().count(), None);
+        if card.whole && card.fills() {
+            keeps(doc, &card);
+        }
         let keys = card.held.keys.filter(|_| doc.focused().is_none());
         doc.set_state(at, card);
         shows(doc, at);
