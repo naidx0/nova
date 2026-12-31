@@ -1725,9 +1725,13 @@ fn a_chosen_model_answers_after_its_check_times_out() {
 
 /// Nobody is here, and Nova knows how one comes.
 fn nobody() -> Screen {
+    without("codex", "Codex")
+}
+
+fn without(agent: &str, label: &str) -> Screen {
     let s = Screen::with(|data| {
         std::fs::write(data.join("absent"), "").unwrap();
-        agents(data, &json!([{"name": "codex", "label": "Codex"}]));
+        agents(data, &json!([{"name": agent, "label": label}]));
     });
     waits_for_the_question(s)
 }
@@ -1873,17 +1877,17 @@ fn who_left_is_asked_again_when_something_is_to_go() {
 
 /// With Chrome and Edge, an installer that has an end, and nobody here. Gives the file that ends it.
 fn while_it_downloads() -> (Screen, std::path::PathBuf) {
-    while_one_downloads("codex")
+    while_one_downloads("codex", "Codex")
 }
 
-fn while_one_downloads(agent: &str) -> (Screen, std::path::PathBuf) {
+fn while_one_downloads(agent: &str, label: &str) -> (Screen, std::path::PathBuf) {
     use crate::pages::set_up_tests::{at_home, browser};
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     // An installer is pretended once for a whole program.
     static PLACE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     let go = PLACE.get_or_init(|| tempfile::tempdir().unwrap()).path().join("go");
     _ = std::fs::remove_file(&go);
-    let mut s = nobody();
+    let mut s = without(agent, label);
     nova_desk::known::pretend(&format!("until [ -f '{}' ]; do sleep 0.1; done; cat '{}'", go.display(), go.display()));
     at_home(&mut s, |home| {
         browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
@@ -1924,7 +1928,7 @@ fn is_through_as(s: &mut Screen, go: &Path, now: &Value, seen: impl Fn(&Screen) 
 #[test]
 fn opencode_that_came_without_a_model_says_so_under_the_question() {
     for signed_in in [Value::Null, json!(true)] {
-        let (mut s, go) = while_one_downloads("opencode");
+        let (mut s, go) = while_one_downloads("opencode", "OpenCode");
         let now = json!([{"name": "opencode", "label": "OpenCode", "version": "2.7.0", "signed_in": signed_in,
             "catalog_failed": true, "sign_in": "echo Welcome", "models": []}]);
         let seen = |s: &Screen| {
