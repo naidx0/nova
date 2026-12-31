@@ -759,6 +759,18 @@ impl Page {
         self.shot(NSBitmapImageFileType::JPEG, None, done);
     }
 
+    /// What it drew last is what one saw, and costs no new picture.
+    pub fn last_look(self: &Rc<Self>, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
+        let Some(inner) = self.up.upgrade() else { return done(None) };
+        // SAFETY: made on the main thread.
+        let how = unsafe {
+            let how = WKSnapshotConfiguration::new(inner.main);
+            how.setAfterScreenUpdates(false);
+            how
+        };
+        self.shot(NSBitmapImageFileType::JPEG, Some(&how), done);
+    }
+
     pub fn glance(self: &Rc<Self>, wide: u32, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
         let Some(inner) = self.up.upgrade() else { return done(None) };
         // SAFETY: made on the main thread. What it drew last is good enough and costs no new picture.
@@ -849,9 +861,14 @@ impl Page {
     }
 
     /// An agent need not wait for the rest.
-    pub fn has_words(&self) {
+    pub fn has_words(self: &Rc<Self>) {
         if !self.awaited.get() {
             self.shared.note(|board| board.loading = false);
+            // The engine brings the page itself back to its place, and no column of it.
+            match self.stands_again() {
+                Some(back) => self.evaluate(&back, |_| {}),
+                None => self.has_drawn(),
+            }
         }
     }
 
@@ -885,10 +902,6 @@ impl Page {
             self.shared.note(|board| board.loading = false);
             self.stays();
             self.waits_for_site();
-            // The engine brings the page itself back to its place, and no column of it.
-            if let Some(back) = self.stands_again() {
-                self.evaluate(&back, |_| {});
-            }
             self.tell(News::Loaded { ok: true });
             return self.look_for_icon();
         };

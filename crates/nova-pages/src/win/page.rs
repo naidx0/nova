@@ -526,6 +526,9 @@ impl Page {
                 return self.rest();
             }
         }
+        if self.looks_once_more() {
+            return;
+        }
         let page = self.same_profile();
         self.keep(move |small| {
             let Some(page) = page().filter(|page| !page.awake() && page.asleep.get().is_none()) else { return };
@@ -989,6 +992,16 @@ impl Page {
         });
     }
 
+    /// As large as it is in the window, and packed well: it is kept for a while.
+    pub fn last_look(self: &Rc<Self>, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
+        self.call(
+            "",
+            "Page.captureScreenshot",
+            &json!({ "format": "jpeg", "quality": 60 }),
+            Box::new(move |it| done(it.ok().and_then(|it| it["data"].as_str().map(crate::bytes)))),
+        );
+    }
+
     pub fn glance(self: &Rc<Self>, wide: u32, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
         let page = Rc::downgrade(self);
         self.call(
@@ -1200,8 +1213,9 @@ impl Page {
                 // The engine's own page about a failure; what failed is said at the end.
                 if !page.broken.get() {
                     page.shared.note(|board| board.loading = false);
-                    if let Some(back) = page.stands_again() {
-                        page.corner(&back, |_| {});
+                    match page.stands_again() {
+                        Some(back) => page.corner(&back, |_| {}),
+                        None => page.has_drawn(),
                     }
                 }
                 Ok(())

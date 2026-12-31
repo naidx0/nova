@@ -326,6 +326,9 @@ pub enum News {
     /// The person did something in it and it does not answer, or it does again. Loading it again ends what it is at.
     Hangs(bool),
     Asleep(bool),
+    /// It was put away and loads again, and now it has drawn itself where one stood on it. Until then `Pages::last` is what one
+    /// saw of it.
+    Drawn,
     /// Something in it is to be heard, or would be if it was not silenced.
     Sound {
         plays: bool,

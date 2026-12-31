@@ -142,6 +142,9 @@ impl Page {
         if view.hears_or_sees() || seen || loads {
             return self.rest();
         }
+        if self.looks_once_more() {
+            return;
+        }
         let page = self.same_profile();
         let plays = RcBlock::new(move |how: WKMediaPlaybackState| {
             let Some(page) = page().filter(|page| !page.awake()) else { return };

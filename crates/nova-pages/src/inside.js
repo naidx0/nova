@@ -593,15 +593,24 @@
       return { down: page().scrollTop, path, top: el.scrollTop };
     },
     // Back to there. The words of many a page come after it, so it goes on until they are there or a hand moves the page.
+    // The window shows what the page looked like until it stands there again, or for a second after its first words. One that
+    // has none after four seconds is empty.
     async returns({ down, path, top }) {
-      if (moved) return;
+      let drew = 0;
+      const drawn = () => { if (drew !== Infinity) globalThis.novaTyped?.("drawn"); drew = Infinity; };
+      const drawing = () => performance.getEntriesByName("first-contentful-paint").length;
+      if (moved) return drawn();
       const it = reads = {}, to = [[page, down]];
       if (path.length) to.push([() => path.reduce((el, n) => el?.children[n], document.documentElement), top]);
-      for (const end = performance.now() + 10000; reads === it && performance.now() < end; await new Promise((next) => setTimeout(next, 100))) {
+      const began = performance.now();
+      for (const end = began + 10000; reads === it && performance.now() < end; await new Promise((next) => setTimeout(next, 100))) {
         const left = to.filter(([el, top]) => top > 0 && Math.abs((el()?.scrollTop ?? 0) - top) > 1);
-        if (!left.length) break;
+        if (!drew && drawing()) drew = performance.now();
+        if (drew ? !left.length || performance.now() - drew > 1000 : performance.now() - began > 4000) drawn();
+        if (!left.length && drew) break;
         for (const [el, top] of left) if (el()) rolls(el(), top);
       }
+      drawn();
       if (reads === it) reads = null;
     },
     // Whether something that a hand wrote stands there still, also in a part that the site has put aside.

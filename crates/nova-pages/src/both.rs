@@ -44,6 +44,8 @@ const LONG_REST: Duration = Duration::from_secs(300);
 const LONG_REST_WITH_ROOM: Duration = Duration::from_secs(1_800);
 /// A page that was given a file may send it for this long.
 const SENDS: Duration = Duration::from_secs(3_600);
+/// So long the last picture of a page may take.
+const DRAWS: Duration = Duration::from_secs(2);
 /// So long a page has to say whether it lets go of its document. One that says nothing until then stays.
 const ANSWERS: Duration = Duration::from_secs(1);
 /// So many may sleep lightly, with everything still in memory. The rest are put away, the longest asleep first.
@@ -499,6 +501,11 @@ impl Pages {
         if self.with(id, |page| page.picture(says)).is_none() {
             fails(None);
         }
+    }
+
+    /// What one saw of it last, as JPEG, while it is put away. In memory only: mail can stand there.
+    pub fn last(&self, id: PageId) -> Option<Vec<u8>> {
+        self.0.page(id).filter(|page| page.away.get()).and_then(|page| page.last.borrow().clone())
     }
 
     /// What shows of the page now, as JPEG: quick, for the moment that something lies over it.
@@ -1061,6 +1068,11 @@ pub struct Page {
     pub from: RefCell<HashMap<PathBuf, String>>,
     /// The addresses it came by that its view does not know, or not any more, the last one first to go back to.
     pub older: RefCell<Vec<String>>,
+    /// What one saw of it last, and whether it was asked for since somebody was there.
+    last: RefCell<Option<Vec<u8>>>,
+    looked: Cell<bool>,
+    /// It loads again after it was put away, and has not drawn itself yet.
+    draws_again: Cell<bool>,
     /// Where one stood on it, in the words of Nova's corner.
     pub stood: Cell<Option<Value>>,
     /// What the site keeps for as long as this page lives, while the page may be put away.
@@ -1116,6 +1128,9 @@ impl Page {
             loads: Default::default(),
             from: Default::default(),
             older: Default::default(),
+            last: Default::default(),
+            looked: Default::default(),
+            draws_again: Default::default(),
             stood: Default::default(),
             storage: Default::default(),
             profile_epoch: Cell::new(0),
@@ -1380,6 +1395,7 @@ impl Page {
         self.profile_epoch.set(self.profile_epoch.get() + 1);
         self.storage.take();
         self.stood.take();
+        self.last.take();
         #[cfg(target_os = "macos")]
         self.state.take();
         #[cfg(windows)]
@@ -1401,6 +1417,30 @@ impl Page {
         ))
     }
 
+    /// Before a page of the person falls asleep, once: what one sees of it, for when it is put away and comes back. True: it goes
+    /// on to sleep when that is there, or when it takes too long.
+    pub fn looks_once_more(self: &Rc<Self>) -> bool {
+        if !self.is_persons() || self.lent() || self.placed() || !self.loads_again() || self.looked.replace(true) {
+            return false;
+        }
+        let page = self.same_profile();
+        self.last_look(Box::new(move |picture| {
+            if let Some(page) = page().filter(|page| !page.awake() && page.asleep.get().is_none()) {
+                *page.last.borrow_mut() = picture;
+                page.sleep();
+            }
+        }));
+        self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Rest, DRAWS));
+        true
+    }
+
+    /// The window need not show any more what it looked like.
+    pub fn has_drawn(&self) {
+        if self.draws_again.take() {
+            self.tell(News::Drawn);
+        }
+    }
+
     /// What brings somebody back to where they stood, once.
     pub fn stands_again(&self) -> Option<String> {
         self.stood.take().filter(|it| it["path"].is_array()).map(|it| format!("nova.returns({it}) && 0"))
@@ -1417,7 +1457,9 @@ impl Page {
         if slept || away {
             self.tell(News::Asleep(false));
         }
+        self.last.take();
         if away {
+            self.draws_again.set(true);
             return inner.start(self);
         }
         if slept {
@@ -1456,6 +1498,7 @@ impl Page {
         let before = self.typed.get().1;
         match what {
             "given" => self.given(),
+            "drawn" => self.has_drawn(),
             // The hand that wrote took all of it out again.
             "none" => self.typed.set((self.typed_inside.get(), before)),
             _ => {
@@ -1533,6 +1576,7 @@ impl Page {
     }
 
     fn is_used(&self) {
+        self.looked.set(false);
         self.used_by_hand.set((Instant::now(), true));
     }
 

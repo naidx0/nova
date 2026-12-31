@@ -52,12 +52,30 @@ fn a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back(
     goes(&w, page, "one page");
     w.wait(LONG * 2);
     assert!(last.iter().all(|it| !w.pages.is_away(*it)), "the three used last are there");
+    let last = w.pages.last(page).expect("what one saw of it");
+    assert!(last.starts_with(&[0xff, 0xd8]) && last.len() < 400_000, "a JPEG of {} bytes", last.len());
     w.clear();
     assert_eq!(w.does(page, r#"return read("css=#out")"#), who, "what the site keeps for this page");
+    assert!(w.pages.last(page).is_none(), "nobody keeps it any longer");
+    w.until("its first words", || w.heard(page, |n| *n == News::Drawn));
     assert!(w.heard(page, |n| *n == News::Asleep(false)) && w.heard(page, |n| matches!(n, News::Loaded { .. })));
     let sight = |look: &str| look.split("In sight: ").nth(1).and_then(|it| it.lines().next()).map(str::to_owned);
     assert!(sight(&was).is_some(), "{was}");
     w.until("the place where it was", || sight(&w.look(page, false)) == sight(&was));
+}
+
+#[cfg(windows)]
+#[test]
+fn what_one_saw_of_it_last_is_what_was_there() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let page = left(&w, "/loud", "");
+    three(&w);
+    goes(&w, page, "a page of one colour");
+    let last = w.pages.last(page).expect("what one saw of it");
+    let colour = w.colour_of(&last).expect("a colour");
+    let near = |at: u32, is: u32| (colour >> at & 255).abs_diff(is) < 12;
+    assert!(near(16, 255) && near(8, 0) && near(0, 255), "{colour:06x}");
 }
 
 /// Its words come late, and nothing else on it scrolls.
