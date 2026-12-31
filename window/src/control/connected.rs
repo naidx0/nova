@@ -600,6 +600,7 @@ pub fn plug_row(
     let read = if class == "row-of plug-row" { seen(about) } else { about.into() };
     let heard = [title, about, extra].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ");
     let (mut all, mut button) = (NodeId::default(), NodeId::default());
+    let computer = matches!(row, At::Connected(Row::This | Row::Computer(_) | Row::Way | Row::Phone(_) | Row::Offer));
     // With a time in it, it is said anew each time that this is another one.
     let label = silent.is_none().then_some(&heard);
     let node = ui!(retain doc, at =>
@@ -613,7 +614,7 @@ pub fn plug_row(
                         // What one can do with it stands at its end.
                         n.later(move |doc, _| if let Some(it) = doc.get_element_by_id(&row::id_of(row)) { crate::unroll::keeps(doc, it) });
                     })}>
-                    if let Some((of, icon)) = icon { <i class="plug-mark">{|doc: &mut Document, at| sign_of(doc, at, of, icon)}</i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
+                    if let Some((of, icon)) = icon { <i class="plug-mark" class:plug-computer={computer}>{|doc: &mut Document, at| sign_of(doc, at, of, icon)}</i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
                     <span class="plug-what">
                         <b class:fades={!open}>{title}</b>
                         if let Some(then) = silent { <span class:fades={!open}>{|doc: &mut Document, at| clock::tells(doc, at, then, |ms| seen(&words::silent(ms)))}</span> }
