@@ -18,6 +18,9 @@ mod flows;
 #[path = "../pages/hangs.rs"]
 mod hangs;
 #[cfg(target_os = "macos")]
+#[path = "../pages/keys.rs"]
+mod keys;
+#[cfg(target_os = "macos")]
 mod speed;
 #[cfg(target_os = "macos")]
 use flows::world;

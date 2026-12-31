@@ -315,7 +315,7 @@ impl Pages {
             leaves: RefCell::default(),
             pages: RefCell::default(),
             runs: Cell::new(1),
-            jobs: Arc::new(Jobs::new(wake)),
+            jobs: Arc::new(Jobs::of_a_window(wake)),
             ear: RefCell::new(None),
             pointer: mouse::Pointer::default(),
             keyboard: Cell::new(None),

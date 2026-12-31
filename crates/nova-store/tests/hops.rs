@@ -3,7 +3,6 @@
 
 use nova_model::*;
 use nova_store::{Chain, Keep, Store};
-use std::time::Instant;
 
 fn talk(w: &mut nova_store::Write, name: String, by: Option<ThingId>) -> ThingId {
     let id = ThingId::new();
@@ -25,11 +24,12 @@ fn said(by: Who, text: String) -> Body {
     })
 }
 
-/// Forty sessions, some of them two deep, each with two hundred messages and five times as much of everything else.
+/// Forty sessions, some of them two deep, each with forty messages and five times as much of everything else.
 #[test]
 fn two_hundred_of_forty_sessions_are_there_at_once_in_the_order_of_time() {
     let folder = tempfile::tempdir().unwrap();
-    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let file = folder.path().join("nova.db");
+    let mut store = Store::open(&file).unwrap();
     let ((boss, all), _) = store
         .write(Keep::Soon, |w| {
             let boss = talk(w, "Boss".into(), None);
@@ -40,15 +40,14 @@ fn two_hundred_of_forty_sessions_are_there_at_once_in_the_order_of_time() {
             Ok((boss, all))
         })
         .unwrap();
-    let long = "The receipt is kept before the till asks for money. ".repeat(30);
-    for n in 0..200 {
+    for n in 0..40 {
         store
             .write(Keep::Soon, |w| {
                 w.now += n * 1_000;
                 for (at, thing) in all.iter().enumerate() {
-                    w.add(*thing, ItemId::new(), None, said(Who::Agent(boss), format!("message {n} to {at}\n{long}")))?;
+                    w.add(*thing, ItemId::new(), None, said(Who::Agent(boss), format!("message {n} to {at}")))?;
                     // The words look like the mark of a message by an agent, and are none.
-                    let quote = format!(r#""by":{{"agent":"x"}} {long}"#);
+                    let quote = r#""by":{"agent":"x"}"#.to_owned();
                     w.add(*thing, ItemId::new(), None, said(Who::Me, quote.clone()))?;
                     for _ in 0..4 {
                         w.add(*thing, ItemId::new(), None, Body::Words { text: quote.clone(), done: true })?;
@@ -58,23 +57,21 @@ fn two_hundred_of_forty_sessions_are_there_at_once_in_the_order_of_time() {
             })
             .unwrap();
     }
+    // The oldest message of the last session cannot be read. No page here goes back that far, or it reads too much.
+    let spoils = "UPDATE items SET json = json || '!' WHERE json LIKE '%\"message 0 to 39\"%'";
+    assert_eq!(rusqlite::Connection::open(&file).unwrap().execute(spoils, []).unwrap(), 1);
     let finder = store.finder().unwrap();
-    let mut took = vec![];
     let mut before = None;
     let mut seen = std::collections::HashSet::new();
     for page in 0..5 {
-        let began = Instant::now();
         let (hops, older) = finder.hops(boss, before, 200).unwrap();
-        took.push(began.elapsed().as_millis());
         // Of those at the end that have the same place none is left behind.
         assert!(hops.len() >= 200 && hops[199..].iter().all(|it| it.n == hops[199].n) && older, "{}", hops.len());
         assert!(hops.windows(2).all(|two| two[0].n >= two[1].n && two[0].at >= two[1].at));
         assert!(hops.iter().all(|it| it.from == boss && !it.answer && seen.insert(it.id)), "one came twice");
-        assert!(hops[0].line.starts_with(&format!("message {} to ", 199 - page * 5)), "{}", hops[0].line);
+        assert!(hops[0].line.starts_with(&format!("message {} to ", 39 - page * 5)), "{}", hops[0].line);
         before = hops.last().map(|it| it.n);
     }
-    println!("200 of 40 sessions, page by page: {took:?} ms");
-    assert!(took.iter().all(|ms| *ms < 1_000), "{took:?}");
     // Only the work below it.
     assert!(finder.hops(all[0], None, 200).unwrap().0.iter().all(|it| it.to == all[0] || it.to == all[30]));
 }

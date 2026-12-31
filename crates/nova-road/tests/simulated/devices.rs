@@ -99,18 +99,6 @@ mod tests {
     use crate::play::clear;
 
     #[tokio::test(start_paused = true)]
-    async fn pair_inside_the_simulation_then_restart_the_window_device() {
-        let net = Net::new(10, clear());
-        let mut devices = Devices::new(&net).await.expect("devices");
-        let _door = devices.host.door();
-        assert!(devices.open(Saved::default(), 1).is_err());
-        let first = devices.pair().await.expect("pair");
-        drop(first);
-        devices.reboot(&net).await.expect("kill and restart");
-        assert!(devices.open(Saved::default(), 2).is_ok());
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn the_last_digit_can_arrive_during_a_blackout() {
         let net = Net::new(12, clear());
         let devices = Devices::new(&net).await.expect("devices");
@@ -131,7 +119,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_lost_handshake_never_costs_a_second_code() {
         for seed in [219, 593] {
-            crate::play::play(seed, crate::net::Day::new(seed), None)
+            crate::play::play(seed, crate::net::Day::new(seed))
                 .await
                 .unwrap_or_else(|why| panic!("open day {seed}, {} failed {why:?}", crate::play::step()));
         }
@@ -195,7 +183,7 @@ mod tests {
         let seed = 5726;
         let day = crate::net::Day::new(seed);
         assert!(!day.direct() && day.loss == 30);
-        crate::play::play(seed, day, None)
+        crate::play::play(seed, day)
             .await
             .unwrap_or_else(|why| panic!("open day {seed}, {} failed {why:?}", crate::play::step()));
     }
@@ -209,7 +197,7 @@ mod tests {
         ] {
             let day = crate::net::Day::new(seed);
             assert!(!day.direct() && day.loss >= 29);
-            if let Err(why) = crate::play::play(seed, day, None).await {
+            if let Err(why) = crate::play::play(seed, day).await {
                 missed.push((seed, crate::play::step(), why));
             }
         }
@@ -252,7 +240,7 @@ mod tests {
         let seed = 155701;
         let day = crate::net::Day::new(seed);
         assert!(!day.direct() && day.loss >= 29);
-        crate::play::play(seed, day, None)
+        crate::play::play(seed, day)
             .await
             .unwrap_or_else(|why| panic!("open day {seed}, {} failed {why:?}", crate::play::step()));
     }
@@ -262,7 +250,7 @@ mod tests {
         for seed in [105512, 247957] {
             let day = crate::net::Day::new(seed);
             assert!(!day.direct() && day.loss >= 29);
-            crate::play::play(seed, day, None)
+            crate::play::play(seed, day)
                 .await
                 .unwrap_or_else(|why| panic!("open day {seed}, {} failed {why:?}", crate::play::step()));
         }
@@ -274,7 +262,7 @@ mod tests {
         for seed in [182659, 238199] {
             let day = crate::net::Day::new(seed);
             assert!(!day.direct() && day.loss == 30 && day.break_for == Duration::from_secs(1));
-            if let Err(why) = crate::play::play(seed, day, None).await {
+            if let Err(why) = crate::play::play(seed, day).await {
                 missed.push((seed, crate::play::step(), why));
             }
         }

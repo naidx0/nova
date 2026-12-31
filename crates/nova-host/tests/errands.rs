@@ -463,15 +463,19 @@ async fn who_talks_to_a_busy_nova_is_heard_within_two_seconds() {
     let _host = Engine::start(at);
     let mut w = Window::open(at);
     let nova = nova(&mut w).await;
-    tell(&mut w, nova, "misses\nsleep 6000\nsay One").await;
+    tell(&mut w, nova, "misses\nhold\nsay One").await;
     w.until("it is at it", |w| w.busy(nova)).await;
     w.wait(100).await;
     let said = std::time::Instant::now();
     tell(&mut w, nova, "say Two").await;
     tell(&mut w, nova, "say Three").await;
+    let last = std::time::Instant::now();
     w.until("a word", |w| !w.words(nova).is_empty()).await;
     assert!(said.elapsed().as_millis() < 2_000, "{:?}", said.elapsed());
     assert_eq!(w.words(nova), ["Got both."]);
+    // Nova looks a second and a half after each of them, so its agent is silent until that is over for the last one.
+    w.wait(2_000u64.saturating_sub(last.elapsed().as_millis() as u64)).await;
+    fs::write(at.join("go"), "").unwrap();
     w.until("all of it", |w| w.words(nova).contains(&"Three")).await;
     assert_eq!(w.words(nova), ["Got both.", "One", "Two", "Three"], "once, and only while it was silent");
     assert!(!told(at).iter().any(|line| line.contains("Got both")), "its agent never said that");

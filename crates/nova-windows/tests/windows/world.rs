@@ -434,28 +434,3 @@ impl World {
         answer.text
     }
 }
-
-/// Every window that shows on the hidden desktop, for looking around by hand. Never on the real one: what is open there is
-/// nobody's business.
-pub fn all_windows() -> Vec<String> {
-    assert!(std::env::var_os("NOVA_HIDDEN").is_some(), "only on the hidden desktop");
-    unsafe extern "system" fn one(it: HWND, all: LPARAM) -> windows::core::BOOL {
-        let (mut class, mut room) = ([0; 100], Default::default());
-        // SAFETY: the list lives until the call below returns.
-        unsafe {
-            let length = GetClassNameW(it, &mut class) as usize;
-            let _ = GetWindowRect(it, &mut room);
-            if IsWindowVisible(it).as_bool() {
-                let owner = GetWindow(it, GW_OWNER).unwrap_or_default();
-                let words =
-                    format!("{it:?} {} owned by {owner:?} {room:?}", String::from_utf16_lossy(&class[..length]));
-                (*(all.0 as *mut Vec<String>)).push(words);
-            }
-        }
-        true.into()
-    }
-    let mut all: Vec<String> = vec![];
-    // SAFETY: the list lives until this returns.
-    let _ = unsafe { EnumWindows(Some(one), LPARAM(&raw mut all as isize)) };
-    all
-}

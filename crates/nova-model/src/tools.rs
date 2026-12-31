@@ -140,6 +140,9 @@ pub enum Want {
         /// Which part of the work it does, when many do one work.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<String>,
+        /// It only watches work somewhere else: the name of that computer or service.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        follows: Option<String>,
         /// The name of another computer of the person, to work there.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         computer: Option<String>,
