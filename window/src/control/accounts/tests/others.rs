@@ -1,0 +1,215 @@
+//! At the limit of a plan the same press leads to another agent that is signed in. With real engines, and agents that only
+//! pretend.
+
+use serde_json::{Value, json};
+use stencil_ui::PointerButton;
+
+use super::names;
+use crate::tests::Screen;
+
+const WAY: &str = ".pane.on .talk-does [id^=\"other-account-\"]";
+const AFTER: &str = ".pane.on .goes-on [id^=\"other-account-\"]";
+
+fn agent(name: &str, label: &str, signed_in: bool, models: &[&str]) -> Value {
+    let model = |name: &&str| json!({"name": name, "efforts": ["low", "medium", "high"], "usual": "medium"});
+    let models: Vec<_> = models.iter().map(model).collect();
+    let several = matches!(name, "claude" | "codex");
+    json!({"name": name, "label": label, "version": "1", "signed_in": signed_in, "models": models, "accounts": several})
+}
+
+/// Those of the seven with these names. The first one answers in new sessions.
+fn with(all: &[&str]) -> Screen {
+    let one = |name: &&str| match *name {
+        "claude" => agent(name, "Claude Code", true, &["Opus 5.6", "Sonnet 5.6"]),
+        "codex" => agent(name, "Codex", true, &["GPT-6.2 Sol", "GPT-6.1 Terra", "broken"]),
+        "antigravity" => agent(name, "Antigravity", true, &["Gemini 4 Neon"]),
+        "grok" => agent(name, "Grok Build", false, &["Grok 4.7"]),
+        "omp" => agent(name, "OMP", true, &["Kimi K3"]),
+        "devin" => agent(name, "Devin", true, &["SWE-2"]),
+        _ => agent(name, "OpenCode", true, &["Big Pickle"]),
+    };
+    let agents: Value = all.iter().map(one).collect();
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("agents.json"), agents.to_string()).unwrap();
+        std::fs::create_dir(data.join("accounts")).unwrap();
+    });
+    s.until("who is here", |s| s.window.nova.desk.agents_at(0).is_some_and(|it| it.len() > all.len()));
+    s.window.nova.act(|d| d.begin_with(0, all[0]));
+    s
+}
+
+fn plays(s: &Screen, all: &[(&str, &str)]) {
+    let all: serde_json::Map<_, _> = all.iter().map(|(said, does)| ((*said).into(), json!(does))).collect();
+    std::fs::write(s.folder().join("plays.json"), Value::Object(all).to_string()).unwrap();
+}
+
+/// A session with this model that says and does this, so that one has used it, and its plan is known.
+fn used(s: &mut Screen, model: &str, does: &str) {
+    s.press("#new-tab");
+    s.run(200.0);
+    let thing = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| {
+        d.choose_model(thing);
+        let at = d.choosing().unwrap().all.iter().position(|it| it.name == model).unwrap();
+        d.take_model(at);
+        d.close_models();
+    });
+    s.say(does);
+    s.until("it is done", |s| {
+        s.window.nova.here().is_some_and(|it| s.window.nova.desk.thing(it).is_some_and(|it| !it.busy()))
+    });
+}
+
+const ASKED: &str = "Put the new honey into the order form";
+const MORE: &str = "And a photo of the jar";
+const DONE: &str = "say The new honey is in the form.";
+
+/// Two messages of a session wait for the plan of Claude Code.
+fn waits(s: &mut Screen) {
+    used(s, "Opus 5.6", "say Nine fields are ready.");
+    plays(s, &[(ASKED, "limit 90"), (MORE, "limit 90")]);
+    s.say(ASKED);
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    s.say(MORE);
+    s.until("both", |s| s.says(".pane.on").contains(MORE));
+    s.run(300.0);
+}
+
+fn speaks(s: &Screen) -> Vec<String> {
+    s.each(".pane.on .row-speaks")
+}
+
+/// How often somebody was told these words of the person.
+fn told(s: &Screen, words: &str) -> usize {
+    let log = std::fs::read_to_string(s.folder().join("pretend.log")).unwrap();
+    log.lines().filter(|it| it.starts_with("say ") && it.contains(words)).count()
+}
+
+/// With one other agent the button names it, and the press does it. What waits goes there once, and one quiet line says who
+/// speaks.
+#[test]
+fn what_waits_at_a_limit_goes_on_with_the_other_agent_at_one_press() {
+    let mut s = with(&["claude", "codex"]);
+    used(&mut s, "GPT-6.1 Terra", "used 300 38 108\nsay Good");
+    waits(&mut s);
+    assert_eq!(s.each(WAY), ["Go on with Codex"]);
+    s.run(6_000.0);
+    assert!(speaks(&s).is_empty() && s.each(WAY).len() == 1, "nobody pressed");
+    let tip = s.window.ui.attr(s.one(WAY), "title").and_then(|it| it.text().map(|it| it.to_owned()));
+    assert_eq!(tip.as_deref(), Some("62% left"));
+    plays(&s, &[(ASKED, DONE), (MORE, "say The photo stands beside it.")]);
+    s.press(WAY);
+    s.until("both answers", |s| {
+        let all = s.each(".pane.on .answer");
+        all.len() == 3 && all[1].contains("in the form") && all[2].contains("photo stands")
+    });
+    s.run(500.0);
+    assert_eq!(speaks(&s), ["GPT-6.1 Terra"], "the model that was used last with it, and one line");
+    assert_eq!(
+        [ASKED, MORE].map(|it| s.each(".pane.on .row-mine").iter().filter(|row| row.contains(it)).count()),
+        [1, 1]
+    );
+    assert_eq!(
+        [ASKED, MORE].map(|it| told(&s, it)),
+        [2, 1],
+        "once by the plan that is used up, and once by the new one"
+    );
+    assert!(!s.says(".pane.on").contains("Plan opens") && s.all(WAY).is_empty());
+    let pick = s.window.nova.desk.pick_of(s.window.nova.here().unwrap()).unwrap();
+    assert_eq!((&*pick.agent, pick.model.as_deref()), ("codex", Some("GPT-6.1 Terra")));
+}
+
+/// Several others: those that are signed in and have something left, each with its sign and what is left where Nova knows it.
+#[test]
+fn with_several_other_agents_the_menu_has_those_that_can_go_on() {
+    let mut s = with(&["claude", "codex", "antigravity", "grok", "omp", "devin", "opencode"]);
+    used(&mut s, "GPT-6.2 Sol", "used 300 38 108\nsay Good");
+    used(&mut s, "Gemini 4 Neon", "used 300 100 108\nsay Good");
+    waits(&mut s);
+    assert_eq!(s.each(WAY), ["Go on with another agent"]);
+    s.press(WAY);
+    s.run(400.0);
+    assert_eq!(s.each(".agent-one b"), ["Codex", "OMP", "Devin", "OpenCode"], "one is used up and one is signed out");
+    assert_eq!(s.each(".agent-one .account-about"), ["62% left", "", "", ""]);
+    assert_eq!(s.all(".agent-one .ico").len(), 4, "each has its sign");
+    assert!(names(&s).is_empty(), "with one account nothing is said of accounts: {}", s.says(".accounts"));
+    plays(&s, &[(ASKED, DONE), (MORE, "say The photo stands beside it.")]);
+    s.press("#go-on-devin");
+    s.until("it goes on", |s| speaks(s) == ["SWE-2"] && s.all(".accounts").is_empty());
+    s.until("the end", |s| s.each(".pane.on .answer").len() == 3);
+}
+
+/// With another account as well both stand in one menu, first the accounts.
+#[test]
+fn the_other_agents_stand_under_the_accounts() {
+    let mut s = with(&["claude", "codex"]);
+    let new = || nova_model::DoAccount::New { agent: "claude".into(), account: "2".into() };
+    s.window.nova.act(|d| d.do_account(0, new()));
+    let mark = s.folder().join("accounts/claude-2");
+    s.until("its folder", |_| mark.exists());
+    std::fs::write(mark.join("in"), "").unwrap();
+    s.window.nova.act(|d| d.do_account(0, new()));
+    s.until("signed in", |s| {
+        s.window.nova.desk.accounts(0, "claude").and_then(|it| it.get("2")).is_some_and(|it| it.signed_in == Some(true))
+    });
+    waits(&mut s);
+    assert_eq!(s.each(WAY), ["Switch account"]);
+    s.press(WAY);
+    s.run(400.0);
+    assert_eq!(
+        (names(&s), s.each(".agent-one b")),
+        (vec!["Account 1".into(), "Account 2".into()], vec!["Codex".into()])
+    );
+    let [account, other] = ["#account-2", "#go-on-codex"].map(|it| s.rect(s.one(it))[1]);
+    assert!(account < other, "{account} {other}");
+    // Where nobody stands at a limit it is about accounts alone.
+    s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
+    s.run(300.0);
+    super::connected(&mut s);
+    let row = s.all("[id^=\"does-program-\"]").into_iter().find(|it| s.window.ui.text_content(*it) == "Switch account");
+    s.press_with(row.unwrap(), PointerButton::Primary);
+    s.run(300.0);
+    assert!(names(&s).len() == 2 && s.all(".agent-one").is_empty());
+}
+
+/// A turn that met the limit in the middle of its work: the task goes on, and the way stands at the line of the limit.
+#[test]
+fn a_task_that_the_limit_cut_off_goes_on_with_the_other_agent() {
+    let mut s = with(&["claude", "codex"]);
+    used(&mut s, "Opus 5.6", "say Ready.");
+    s.say("say The till charges twice\nlimit 60");
+    s.until("the way on", |s| s.each(AFTER) == ["Go on with Codex"]);
+    s.press(AFTER);
+    s.until("it goes on", |s| speaks(s) == ["GPT-6.2 Sol"]);
+    s.until("the end", |s| s.all(AFTER).is_empty() && !s.says(".pane.on").contains("limit is reached"));
+}
+
+/// The one that is chosen cannot begin: all waits again where it waited, and one line says why.
+#[test]
+fn when_the_other_agent_cannot_begin_all_waits_again_and_one_line_says_why() {
+    let mut s = with(&["claude", "codex"]);
+    used(&mut s, "GPT-6.2 Sol", "say Good");
+    waits(&mut s);
+    let thing = s.window.nova.here().unwrap();
+    // As if it had been signed out since.
+    let broken = nova_model::Pick { agent: "codex".into(), model: Some("broken".into()), effort: None };
+    s.window.nova.act(|d| d.pick(thing, broken));
+    s.run(200.0);
+    s.press(".pane.on .switch-now");
+    s.until("why", |s| s.says(".pane.on .talk").contains("Codex could not begin"));
+    s.until("it waits again", |s| s.says(".pane.on .talk-does").contains("Plan opens") && s.each(WAY).len() == 1);
+    s.run(1_000.0);
+    assert!(s.says(".pane.on .talk-does").contains("Plan opens") && speaks(&s).is_empty());
+    assert!(s.says(".pane.on").contains(ASKED) && s.says(".pane.on").contains(MORE));
+    assert_eq!(s.window.nova.desk.pick_of(thing).unwrap().agent, "claude");
+    assert_eq!([ASKED, MORE].map(|it| told(&s, it)), [1, 0], "nobody asked the first one again");
+}
+
+/// Nobody else is there, or nobody else can: nothing is offered.
+#[test]
+fn without_another_agent_that_can_nothing_is_offered() {
+    let mut s = with(&["claude", "grok"]);
+    waits(&mut s);
+    assert!(s.all(WAY).is_empty(), "{}", s.says(".pane.on .talk-does"));
+}

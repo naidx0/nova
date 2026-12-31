@@ -142,6 +142,34 @@ async fn another_model_of_the_same_program_goes_on_in_that_program() {
     assert!(t.of_a.none());
 }
 
+/// Some 300,000 tokens were said. What goes along has to fit a command line on Windows, so it is the beginning and the end,
+/// and whoever comes in reads there that the middle is missing and how to get it.
+#[tokio::test]
+async fn of_a_long_talk_the_new_one_hears_how_it_began_how_it_ended_and_where_the_rest_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = Here::tools(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(of("a", "opus")).await;
+    w.say(thing, "Build the till, and never touch the old prices.").await;
+    let mut p = of_a.next().await;
+    let (key, ..) = prompt(&mut p).await;
+    for n in 0..200 {
+        p.words(&format!("w{n}"), &format!("Part {n}. {}", "It adds up. ".repeat(500))).await;
+    }
+    p.words("last", "Only the receipt is missing.").await;
+    p.end(key, Why::Limit { until: None }).await;
+    w.until("the limit", |w| w.thing(thing).limit.is_some()).await;
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    let about = of_b.next().await.about;
+    let talk = &about[about.find("This is what was said").unwrap()..];
+    assert!(talk.contains("Person: Build the till, and never touch the old prices."), "how it began");
+    assert!(talk.ends_with("Only the receipt is missing."), "how it ended");
+    let own = &thing.to_string()[thing.to_string().len() - 6..];
+    assert!(talk.contains(&format!("read {own}")), "where the rest is");
+    assert!(talk.len() < 25 << 10, "{}", talk.len());
+}
+
 /// Before it began nothing can be ended, so it is chosen back without a trace.
 #[tokio::test]
 async fn chosen_back_in_time_nothing_happened() {
@@ -290,6 +318,47 @@ async fn at_its_limit_another_one_goes_on_with_the_task() {
     assert_eq!((handed_on(w, thing), speaks(w, thing)), (1, vec![&b]));
     assert_eq!((w.thing(thing).at_it.clone(), w.thing(thing).limit), (None, None));
     assert!(t.of_b.none() && t.of_a.none());
+}
+
+/// It stands at its limit again, with its hour and its card. The one before is not asked for that: it would only say it again.
+#[tokio::test]
+async fn at_its_limit_a_task_that_the_new_one_cannot_begin_stands_there_again() {
+    for starts in [false, true] {
+        let mut t = at_work().await;
+        let (w, thing) = (&mut t.w, t.thing);
+        let until = nova_store::now() + 3 * 3_600_000;
+        t.a.end(t.first, Why::Limit { until: Some(until) }).await;
+        let stands = |w: &Window| {
+            let it = w.thing(thing);
+            it.mark == Mark::Stopped && it.limit == Some(AtLimit { until: Some(until) }) && !it.waits
+        };
+        let open = |w: &Window| w.decisions.iter().filter(|it| it.state == Decided::Open).count();
+        w.until("the limit and its card", |w| stands(w) && open(w) == 1).await;
+        t.b.broken.store(!starts, std::sync::atomic::Ordering::SeqCst);
+        w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+        if starts {
+            let mut p = t.of_b.next().await;
+            let (key, ..) = prompt(&mut p).await;
+            p.end(key, Why::Limit { until: None }).await;
+        }
+        w.until("why", |w| w.notes(thing).len() == 1).await;
+        w.until("it stands there again", |w| stands(w) && open(w) == 1).await;
+        assert_eq!((chosen(w, thing), w.thing(thing).at_it.clone()), (of("a", "opus"), Some(of("a", "opus"))));
+        w.wait(300).await;
+        assert!(stands(w) && w.notes(thing).len() == 1 && speaks(w, thing).is_empty());
+        assert!(t.of_a.none() && t.of_b.none(), "nobody was asked again");
+        // The task is still there for whoever can.
+        t.b.broken.store(false, std::sync::atomic::Ordering::SeqCst);
+        w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+        let mut p = t.of_b.next().await;
+        let (key, text, _) = prompt(&mut p).await;
+        assert_eq!(text, TAKES_OVER);
+        p.words("w", "Now the window.").await;
+        p.end(key, Why::Done).await;
+        w.until("rest", |w| !w.busy(thing)).await;
+        assert_eq!((w.thing(thing).limit, open(w)), (None, 0));
+        assert!(t.of_a.none());
+    }
 }
 
 #[tokio::test]
