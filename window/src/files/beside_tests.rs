@@ -193,7 +193,7 @@ fn a_film_beside_a_page_far_away_comes_by_the_parts_that_are_played() {
     let page = studio.opens(&mut s, talk, "index.html");
     let part =
         |from: usize, to: usize| Ok(Part { size: size as u64, at: from as u64, bytes: long(to)[from..].to_vec() });
-    let mut film = |s: &mut Screen, from: usize, to: Option<usize>| {
+    let film = |s: &mut Screen, from: usize, to: Option<usize>| {
         studio.wants(s, page, "films/one.mp4", Some((from as u64, to.map(|it| it as u64))));
         studio.serves(s);
         let got = beside::gave(&mut s.window.nova).pop().unwrap().1;

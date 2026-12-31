@@ -31,10 +31,14 @@ const WIDE: usize = 8;
 const FILES: usize = 8;
 /// A line on which a piece takes longer has enough to do. Then fewer are asked for at once.
 const SLOW: Duration = Duration::from_millis(300);
-/// So many files beside a page are looked at again and again.
+/// So many files beside a page are looked at at once, again and again. So many of these places stay for styles and scripts,
+/// however many pictures there are.
 const WATCHES: usize = 10;
-/// Whoever writes one of these changes how the page looks: as for one that lies here. What is written most often comes first.
-const ENDS: [&str; 7] = ["css", "js", "json", "svg", "png", "jpg", "jpeg"];
+const WORDS: usize = 8;
+/// Whoever writes one of these changes how the page looks, whether it lies here or there. What is written most often comes
+/// first, and from `PICTURES` on the pictures.
+pub const ENDS: [&str; 8] = ["css", "js", "mjs", "json", "svg", "png", "jpg", "jpeg"];
+const PICTURES: usize = 4;
 /// So long something may be on its way before that is said, in seconds.
 const SAYS: f64 = 0.5;
 /// A file that is another one with each piece is being written all the time.
@@ -53,7 +57,7 @@ pub struct Beside {
     kept: HashMap<Key, Kept>,
     /// What each page has in it. It is loaded again when somebody writes one of these.
     has: HashMap<ThingId, HashMap<Key, Shown>>,
-    /// How often a piece was used, for the order among them.
+    /// Counts what was used and what was looked at, for the order among them.
     count: u64,
     /// So many pieces of one computer are on their way at once, where it is not the usual number.
     wide: HashMap<String, usize>,
@@ -87,7 +91,7 @@ impl Beside {
     /// The page has it in it like this now, or has none.
     fn shows(&mut self, thing: ThingId, key: Key, is: Option<Is>, at: f64) {
         if rank(&key.1).is_some() {
-            self.has.entry(thing).or_default().insert(key, Shown { is, other: None, at });
+            self.has.entry(thing).or_default().insert(key, Shown { is, other: None, at, looked: 0 });
         }
     }
 }
@@ -131,6 +135,8 @@ struct Shown {
     other: Option<Option<Is>>,
     /// Since when, in seconds of the window.
     at: f64,
+    /// When it was looked at last, by the count of all.
+    looked: u64,
 }
 
 /// What a page takes along into another window.
@@ -472,9 +478,23 @@ pub fn looks(nova: &mut Nova, thing: ThingId) {
         })
     };
     let Some(has) = here.has.get(&thing) else { return };
-    let mut all: Vec<_> = has.iter().filter(|it| beside(it.0)).map(|(key, it)| (rank(&key.1), it.at, key)).collect();
-    all.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)).then_with(|| a.2.1.cmp(&b.2.1)));
-    let all: Vec<_> = all.into_iter().take(WATCHES).map(|it| it.2.clone()).collect();
+    let mut all: Vec<_> = has.iter().filter(|it| beside(it.0)).map(|(key, it)| (rank(&key.1), it, key)).collect();
+    // One that was another a moment ago first, for it may stand still now. Then who waited longest, so that each has its turn.
+    all.sort_by(|a, b| {
+        let turn = |it: &Shown| (it.other.is_none(), it.looked);
+        let order = turn(a.1).cmp(&turn(b.1)).then(a.0.cmp(&b.0));
+        order.then_with(|| b.1.at.total_cmp(&a.1.at)).then_with(|| a.2.1.cmp(&b.2.1))
+    });
+    let (words, pictures): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| it.0 < Some(PICTURES));
+    let many = WATCHES - pictures.len().min(WATCHES - WORDS);
+    let all: Vec<_> = words.into_iter().take(many).chain(pictures).take(WATCHES).map(|it| it.2.clone()).collect();
+    let mine = mine(nova);
+    mine.count += 1;
+    let now = mine.count;
+    let has = mine.has.entry(thing).or_default();
+    for key in &all {
+        has.get_mut(key).into_iter().for_each(|it| it.looked = now);
+    }
     all.into_iter().for_each(|key| asks_for(nova, thing, key, u64::MAX, true));
 }
 
@@ -516,7 +536,7 @@ pub fn comes(nova: &mut Nova, thing: ThingId, mut it: Goes) {
     let (clock, mine) = (nova.clock, mine(nova));
     mine.places.extend(it.places);
     if !it.has.is_empty() {
-        it.has.values_mut().for_each(|it| it.at = clock);
+        it.has.values_mut().for_each(|it| (it.at, it.looked) = (clock, 0));
         mine.has.insert(thing, it.has);
     }
 }

@@ -4,13 +4,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use nova_desk::{Reach, View};
 use nova_model::files::{self, FileKind};
-use nova_model::{FilePiece, Get, Got as Answer, ItemId, Ms, No, NoCode, ThingId, Up, far_page};
+use nova_model::{FilePiece, Get, Got as Answer, ItemId, Kind, Ms, No, NoCode, ThingId, Up, far_page};
 
-use super::read::{self, Got, Reading, SIDE, Seen};
+use super::read::{self, Got, Reading, SIDE, Seen, Stamps};
 use super::{Files, beside, came, kind, path, shots};
 use crate::lately::{Kept, Lately};
 use crate::nova::{Nova, Post};
@@ -102,9 +102,8 @@ struct It {
     reads: bool,
     /// Where it really lies there.
     real: Option<String>,
-    /// As it was when it stood there as a page, and whether somebody wrote it since then.
-    page: Option<(Ms, u64)>,
-    again: bool,
+    /// It stands there as a page.
+    page: bool,
 }
 
 /// The engine of the browser reads files only. It has this one until the tab goes.
@@ -141,27 +140,29 @@ pub fn lies(nova: &Nova, thing: ThingId) -> Option<String> {
     if let Some(it) = &it.lies {
         return Some(files::file_url(&it.0.to_string_lossy()));
     }
-    // A page is no copy: what lies beside it belongs to it.
-    let at = path(nova, thing).filter(|at| it.page.is_some() && Path::new(&it.name) == at)?;
-    (kind(nova, thing, &at) == FileKind::Page).then(|| beside::lies(nova, thing, it.real.as_ref()?)).flatten()
+    // A page is no copy: what lies beside it belongs to it. And it comes back to where it was in itself.
+    let at = path(nova, thing).filter(|at| it.page && Path::new(&it.name) == at)?;
+    let Kind::Page { url, .. } = &nova.desk.thing(thing)?.kind else { return None };
+    let own =
+        (kind(nova, thing, &at) == FileKind::Page).then(|| beside::lies(nova, thing, it.real.as_ref()?)).flatten()?;
+    Some(own + behind(url))
+}
+
+/// What an address says behind the name of its file: `?tab=2`, `#prices`.
+fn behind(address: &str) -> &str {
+    address.find(['?', '#']).map_or("", |at| &address[at..])
 }
 
 pub use beside::{Goes, comes, leaves, named, turn, wants};
 
 /// What a page is called that the engine has at this address: by its file there.
 pub fn at(nova: &Nova, thing: ThingId, address: &str) -> Option<String> {
-    let after = address.find(['?', '#']).map_or("", |at| &address[at..]);
-    named(nova, thing, address).map(|it| files::file_url(&it) + after)
+    named(nova, thing, address).map(|it| files::file_url(&it) + behind(address))
 }
 
 /// A copy of it lies here for the engine, and where that lies is nobody's business.
 pub fn is_copy(nova: &Nova, thing: ThingId) -> bool {
     nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.lies.is_some())
-}
-
-/// Somebody wrote this page again since it stood there. Another one that a link led to is not that.
-pub fn is_again(nova: &Nova, thing: ThingId) -> bool {
-    nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.again)
 }
 
 fn ask(nova: &mut Nova, thing: ThingId, name: String, at: u64) -> Option<u64> {
@@ -438,7 +439,7 @@ fn takes(nova: &mut Nova, thing: ThingId, piece: &FilePiece) {
         return not(nova, thing, "Too large. Open it on its computer".into(), "Too large");
     }
     // A page has what lies in its folder, and that is the one in which it was opened.
-    let was = it.page.and(it.real.as_deref()).map(far_page::plain);
+    let was = it.real.as_deref().filter(|_| it.page).map(far_page::plain);
     let folder = was.as_deref().and_then(|it| it.rsplit_once('/')).map(|it| it.0);
     if folder.is_some_and(|it| far_page::below(it, &piece.path).is_none()) {
         it.shown = None;
@@ -472,6 +473,12 @@ fn has(nova: &Nova, thing: ThingId) -> bool {
         || files.open.get(&thing).is_some_and(|it| it.got.as_ref().is_some_and(|it| !it.is_tiny()))
 }
 
+/// How it stood there, as one keeps that of a file here.
+fn known(at: &Path, (written, size): (Ms, u64)) -> Stamps {
+    let written = u64::try_from(written).ok().and_then(|it| UNIX_EPOCH.checked_add(Duration::from_millis(it)));
+    Stamps::from([(at.to_owned(), Some((written.unwrap_or(UNIX_EPOCH), size)))])
+}
+
 /// Once for each state of it, and again when it is to be shown as something else or was let go.
 pub fn show(nova: &mut Nova, thing: ThingId) {
     let Some(at) = path(nova, thing) else { return };
@@ -489,12 +496,12 @@ pub fn show(nova: &mut Nova, thing: ThingId) {
         return;
     }
     (it.shown, it.no, it.reads) = (Some((kind, it.is)), None, kind != FileKind::Page);
-    let (began, bytes) = (Instant::now(), it.bytes.clone());
+    let (began, bytes, known) = (Instant::now(), it.bytes.clone(), known(&at, it.is));
     if kind == FileKind::Page {
-        it.again = it.page.replace(it.is).is_some_and(|was| was != it.is);
+        it.page = true;
         let (is, real) = (it.is, it.real.clone().unwrap_or_else(|| it.name.clone()));
         beside::has(nova, thing, &real, is, &bytes);
-        return came(nova, thing, &at, kind, Reading { began, known: HashMap::new(), got: Got::Page });
+        return came(nova, thing, &at, kind, Reading { began, known, got: Got::Page });
     }
     if seen {
         far.seen.put(it.name.clone(), (it.is, it.bytes.clone()), it.bytes.len(), now);
@@ -522,7 +529,7 @@ pub fn show(nova: &mut Nova, thing: ThingId) {
                 n.my::<Files>().far.all.retain(|id, it| *id != thing || Path::new(&it.name) != at);
             }
             let got = got.unwrap_or_else(Got::Not);
-            came(n, thing, &at, kind, Reading { began, known: HashMap::new(), got });
+            came(n, thing, &at, kind, Reading { began, known, got });
         });
     });
 }

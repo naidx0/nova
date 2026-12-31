@@ -106,6 +106,8 @@ struct Open {
     /// When it was read or one could see it last, in seconds of the window.
     seen: f64,
     known: Stamps,
+    /// How each file that the engine of the browser shows here stood when it got it last, with what lies beside it.
+    stood: HashMap<PathBuf, Stamps>,
     also: Arc<Mutex<Vec<PathBuf>>>,
     /// Without news: only the pane itself wants to know.
     place: Rc<RefCell<Place>>,
@@ -157,6 +159,11 @@ fn says_all(nova: &Nova, thing: ThingId) -> String {
     }
 }
 
+/// The engine of the browser shows it, and the window draws nothing of it.
+fn by_engine(kind: FileKind) -> bool {
+    matches!(kind, FileKind::Page | FileKind::Pdf | FileKind::Video | FileKind::Sound)
+}
+
 /// How it is shown now.
 fn kind(nova: &Nova, thing: ThingId, path: &Path) -> FileKind {
     let as_text = nova.see::<Files>().open.get(&thing).is_some_and(|it| it.as_text);
@@ -187,7 +194,6 @@ fn got(nova: &Nova, thing: ThingId) -> Option<&Got> {
 
 /// The window draws it, and no engine is asked for it.
 pub fn draws(nova: &Nova, thing: ThingId) -> bool {
-    let by_engine = |it| matches!(it, FileKind::Page | FileKind::Pdf | FileKind::Video | FileKind::Sound);
     path(nova, thing).is_some_and(|path| {
         !by_engine(kind(nova, thing, &path)) || !nova.desk.is_here(thing) && far::lies(nova, thing).is_none()
     })
@@ -293,7 +299,8 @@ fn rests(nova: &mut Nova) {
     let files = nova.my::<Files>();
     for thing in closed {
         if let Some(it) = files.open.remove(&thing).filter(|_| !settled.contains(&thing)) {
-            files.left.insert(thing, it.empty());
+            // Its page went from the engine too, and the next one begins with the file as it is then.
+            files.left.insert(thing, Open { stood: HashMap::new(), ..it.empty() });
         }
     }
     over.iter().for_each(|it| _ = files.left.remove(it));
@@ -310,7 +317,7 @@ fn came(nova: &mut Nova, thing: ThingId, at: &Path, of: FileKind, it: Reading) {
     if path(nova, thing).is_none_or(|it| it != at) || kind(nova, thing, at) != of {
         return;
     }
-    let (here, now, written) = (nova.desk.is_here(thing), nova.clock, far::is_again(nova, thing));
+    let (here, now) = (nova.desk.is_here(thing), nova.clock);
     let unsaved = match (of, &it.got) {
         (FileKind::Plug(plug), Got::Not(_)) if here => plugs::unsaved(nova, plug, thing),
         _ => None,
@@ -337,9 +344,11 @@ fn came(nova: &mut Nova, thing: ThingId, at: &Path, of: FileKind, it: Reading) {
         return;
     }
     open.lost = false;
-    // One that was gone meanwhile stands in the engine as it was before that.
-    let stood = matches!(open.got, Some(Got::Page | Got::Not(_)));
-    let again = stood && matches!(it.got, Got::Page) && (here || of != FileKind::Page || written);
+    // The engine has what it got last, whatever one sees meanwhile: the code of it, the next page, or that this one is gone.
+    // One of this computer that is not there it tried as well.
+    let has = matches!(it.got, Got::Page) || here && by_engine(of) && matches!(it.got, Got::Not(_));
+    let was = has.then(|| open.stood.insert(at.to_owned(), it.known.clone())).flatten();
+    let again = matches!(it.got, Got::Page) && was.is_some_and(|was| was != it.known);
     let made = of == FileKind::Blender && matches!(it.got, Got::Solid(_));
     (open.got, open.known, open.began, open.round) = (Some(it.got), it.known, Some(it.began), open.round + 1);
     open.seen = now;
