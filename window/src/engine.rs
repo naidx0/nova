@@ -45,7 +45,10 @@ impl Engine {
         }
         let now = Instant::now();
         begun.push((self.folder.clone(), now));
-        let log = std::fs::File::create(self.folder.join("engine.log"))?;
+        let log = self.folder.join("engine.log");
+        // The one before may have ended by itself, and only its last words say why.
+        _ = std::fs::rename(&log, self.folder.join("engine.before.log"));
+        let log = std::fs::File::create(log)?;
         let mut engine = Command::new(program);
         engine
             .arg("host")

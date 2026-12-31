@@ -44,11 +44,8 @@ pub(crate) fn parse(link: &str, digits: &str) -> io::Result<(EndpointId, Handle)
 }
 
 pub(crate) fn limits() -> QuicTransportConfigBuilder {
-    // A grant or a path check can be the only packet in flight on a lossy relay.
-    let mut acks = iroh::endpoint::AckFrequencyConfig::default();
-    acks.ack_eliciting_threshold(0u32.into());
+    // Without `ack_frequency_config`: with it the line fails once the other end has given up its last path (noq#807).
     QuicTransportConfig::builder()
-        .ack_frequency_config(Some(acks))
         .max_concurrent_bidi_streams(8u32.into())
         .max_concurrent_uni_streams(0u32.into())
         // An empty datagram asks QUIC for an acknowledgement without opening another stream.
