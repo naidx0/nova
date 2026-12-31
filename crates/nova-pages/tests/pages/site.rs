@@ -155,7 +155,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
     match path {
         heavy if heavy.starts_with("/heavy/") => heavy::answer(path, query, body, cookie, port),
         // A site that knows the address of a picture and of a page of the person's, and wants to have them.
-        "/takes" => {
+        "/steals" => {
             let (picture, its) = query.split_once('|').unwrap_or(query.split_once("%7C").unwrap_or_default());
             page(&format!(
                 r#"<script>const took = (it) => document.title = it; onmessage = (e) => took(e.data);
