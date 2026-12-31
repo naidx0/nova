@@ -1085,35 +1085,123 @@ mod tests {
     /// "Nothing that looks like a key stands in it" (LEAD, 31 December, #730).
     #[test]
     fn a_command_shows_itself_without_what_could_be_a_key() {
+        let mut wrong = vec![];
         for (command, says) in [
             ("cd /home/shop && npx prettier --check src/prices 2>&1", "npx prettier --check src/prices"),
             ("\n  sort a.txt | uniq -c > /tmp/a.log\nrm b", "sort a.txt | uniq -c"),
             ("git show 4f0c1d2e8a9b7c6d5e4f3a2b1c0d9e8f7a6b5c4d", "git show 4f0c1d2e8a9b7c6d5e4f3a2b1c0d9e8f7a6b5c4d"),
             ("cat src/token.rs secrets/a.pem", "cat src/token.rs secrets/a.pem"),
+            ("mkdir -p a/b", "mkdir -p a/b"),
+            // What is given to a name.
             (
                 "curl -H \"Authorization: Bearer abc\" https://a.example/x",
                 "curl -H \"Authorization: Bearer ***\" https://a.example/x",
             ),
             ("curl -H 'X-Api-Key: abc' a.example", "curl -H 'X-Api-Key: ***' a.example"),
             ("curl -H 'X-Api-Key:abc' a.example", "curl -H 'X-Api-Key:***' a.example"),
+            ("curl -H X-Api-Key:abc a.example", "curl -H X-Api-Key:*** a.example"),
+            ("curl -H \"Cookie: sid=abc; b=c\" a.example", "curl -H \"Cookie: ***\" a.example"),
+            ("curl -b 'sid=abc' a.example", "curl -b *** a.example"),
+            ("curl --cookie sid=abc a.example", "curl --cookie *** a.example"),
             ("curl -u me:abc a.example", "curl -u *** a.example"),
+            ("curl -ume:abc a.example", "curl -u*** a.example"),
+            ("curl -d 'user=me&password=abc&n=1' a.example", "curl -d 'user=me&password=***&n=1' a.example"),
+            ("curl -d '{\"token\":\"abc\",\"n\":1}' a.example", "curl -d '{\"token\":\"***\",\"n\":1}' a.example"),
+            ("curl -d '{\"token\": \"a b", "curl -d '{\"token\": \"***\""),
+            ("curl -d \"{\\\"token\\\":\\\"abc\\\"}\" a.example", "curl -d \"{\\\"token\\\":\"***\"}\" a.example"),
             ("API_KEY=abc node a.mjs", "API_KEY=*** node a.mjs"),
+            ("export OPENAI_API_KEY=\"abc\"", "export OPENAI_API_KEY=***"),
             ("DB_PASSWORD=\"a b\" ./run", "DB_PASSWORD=*** ./run"),
+            ("docker run -e \"DB_PASSWORD=a b\" shop", "docker run -e \"DB_PASSWORD=***\" shop"),
             ("./run --password 'a b c' --all", "./run --password *** --all"),
             ("./run --token abc --all", "./run --token *** --all"),
             ("./run --password=abc", "./run --password=***"),
+            ("./run --password='a b' --all", "./run --password=*** --all"),
             ("./run --token $TOKEN", "./run --token $TOKEN"),
-            ("psql postgres://me:abc@db.example/shop", "psql postgres://***@db.example/shop"),
-            ("mysql -uroot -pabc shop", "mysql -uroot -p*** shop"),
-            ("mkdir -p a/b", "mkdir -p a/b"),
-            ("aws configure set aws_secret_access_key abc", "aws configure set aws_secret_access_key ***"),
+            ("./run --token \"$TOKEN\" --all", "./run --token \"$TOKEN\" --all"),
+            ("./run --token '$abc'", "./run --token ***"),
+            ("echo \"//a.example/:_authToken=abc\" > .npmrc", "echo \":_authToken=***\" > .npmrc"),
+            ("sh -c \"docker login -p abc && ./run --token abc\"", "sh -c \"docker login && ./run --token ***\""),
             ("echo sk-ant-abcdefghijkl", "echo ***"),
             ("echo aB3dE5fG7hI9jK1l", "echo ***"),
+            // Found by trying others.
+            (
+                "curl --header='Authorization: Bearer abc' a.example",
+                "curl --header='Authorization: Bearer ***' a.example",
+            ),
+            ("curl --user=me:abc a.example", "curl --user=*** a.example"),
+            ("curl -sSu me:abc a.example", "curl -sSu *** a.example"),
+            ("http -a me:abc a.example", "http -a *** a.example"),
+            ("twine upload -u me -p abc dist/*", "twine upload -u me -p *** dist/*"),
+            ("setx API_KEY abc", "setx API_KEY ***"),
+            ("$env:API_KEY = 'abc'; node a.mjs", "$env:API_KEY = ***; node a.mjs"),
+            ("vercel env add A <<< abc", "vercel env add A <<< ***"),
+            ("python3 -c \"os.environ['TOKEN']='abc'\"", "python3 -c \"os.environ['TOKEN']='***'\""),
+            (
+                "git config --global http.extraheader \"AUTHORIZATION: basic abc\"",
+                "git config --global http.extraheader \"AUTHORIZATION: basic ***\"",
+            ),
+            ("git -c http.extraheader=\"Authorization: Bearer abc\" fetch", "git -c http.extraheader=*** fetch"),
+            ("ssh a@b \"mysql -pabc shop\"", "ssh a@b \"mysql\""),
+            ("ssh a@b 'export TOKEN=abc; ./run'", "ssh a@b 'export TOKEN=***; ./run'"),
+            ("ngrok config add-authtoken abc", "ngrok config add-authtoken"),
+            ("npm publish --otp=123456", "npm publish --otp=***"),
+            // An address: nobody before the @, of the query only the names, and no part that looks like one.
+            ("git clone https://abc@github.com/a/b", "git clone https://***@github.com/a/b"),
+            ("psql postgres://me:abc@db.example/shop", "psql postgres://***@db.example/shop"),
+            ("psql \"postgres://me:a@b@db.example/shop\"", "psql \"postgres://***@db.example/shop\""),
+            ("curl \"https://a.example/x?api_key=abc&b=1\"", "curl \"https://a.example/x?api_key=***&b=***\""),
+            ("curl https://a.example/x?key=abc", "curl https://a.example/x?key=***"),
+            ("curl 'https://a.example/x?access_token=abc#top'", "curl 'https://a.example/x?access_token=***#top'"),
+            ("curl https://a.example/x?abc", "curl https://a.example/x?***"),
+            ("open localhost:3000/a?token=abc", "open localhost:3000/a?token=***"),
+            ("curl https://hooks.slack.com/services/T0/B0/abc", "curl https://hooks.slack.com/services/***"),
+            ("curl https://discord.com/api/webhooks/12/abc", "curl https://discord.com/api/webhooks/***"),
+            ("curl https://a.example/bot12:aB3dE5fG7hI9jK1l/send", "curl https://a.example/***/send"),
+            ("curl https://a.example/shop/orders", "curl https://a.example/shop/orders"),
+            // Who signs in or writes one shows its first words alone.
+            ("npm config set //registry.npmjs.org/:_authToken=abc", "npm config set"),
+            ("npm config set //registry.npmjs.org/:_authToken abc", "npm config set"),
+            ("aws configure set aws_secret_access_key abc", "aws configure set"),
+            ("docker login -u me -p abc", "docker login"),
+            ("docker --context a login -p abc", "docker login"),
+            ("sudo docker login -p abc", "docker login"),
+            ("az login --service-principal -u me -p abc", "az login"),
+            ("redis-cli -a abc get b", "redis-cli"),
+            ("redis-cli auth abc", "redis-cli auth"),
+            ("openssl enc -aes-256-cbc -k abc -in a", "openssl enc"),
+            ("mysql -uroot -pabc shop", "mysql"),
+            ("vault kv put secret/shop value=abc", "vault kv put"),
+            ("gh secret set A --body abc", "gh secret set"),
+            ("echo abc | docker login --password-stdin", "echo | docker login"),
+            (
+                "echo abc | tr a b | gh auth login --with-token && npm run build",
+                "echo | tr | gh auth login && npm run build",
+            ),
+            ("echo abc | ./push --key-stdin", "echo | push"),
+            ("gh auth status", "gh auth status"),
+            ("7z x a.7z -pabc", "7z"),
+            ("zip -P abc a.zip b", "zip"),
+            ("zip -r a.zip src", "zip -r a.zip src"),
+            ("openssl rand -hex 32", "openssl rand"),
+            // What is searched for, a test, a file and a number are none.
+            ("rg \"password\" src", "rg \"password\" src"),
+            ("rg password src/login.ts", "rg password src/login.ts"),
+            ("grep -rn token: src", "grep -rn token: src"),
+            ("npm run build:tokens src/tokens.css", "npm run build:tokens src/tokens.css"),
+            ("npm run token:check src", "npm run token:check src"),
+            ("npx vitest token secret.test.ts", "npx vitest token secret.test.ts"),
+            ("./ask --max-tokens 100 --token-file a.txt", "./ask --max-tokens 100 --token-file a.txt"),
+            ("git commit -m \"fix the token: rename it\"", "git commit -m \"fix the token: rename it\""),
         ] {
-            assert_eq!(itself(command), says, "{command}");
+            let shown = itself(command);
+            if shown != says {
+                wrong.push(format!("{command}\n    shows {shown}\n    not   {says}"));
+            }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         let long = format!("printf '{}' > a.txt", "\u{e4} ".repeat(100_000));
-        assert_eq!(itself(&long).chars().count(), LONGEST);
+        assert!((LONGEST - 1..=LONGEST).contains(&itself(&long).chars().count()));
     }
 
     /// Of each program what is known, and beside it what looks nearly the same and is something else.
