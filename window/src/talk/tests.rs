@@ -10651,7 +10651,7 @@ fn long_turn(rounds: usize) -> String {
         );
         all += &format!("read src/a{n}.ts\nread src/b{n}.ts\nread src/c{n}.ts\nthink Hm.\n");
         all += &format!("ran rg \"charge(\" src/{n} => 6 places\nran npm test => 2 failed\nran npm test => 2 failed\n");
-        all += if n == 3 { "ran adb install app => 1 failed\n" } else { "" };
+        all += if n == 3 { "ran npm run e2e => 1 failed\n" } else { "" };
         all += &format!("edit src/pay{n}.ts one\\ntwo\\nthree\nran npm test => {} passed\n", 14 + n);
     }
     all + "say A second tap is ignored now, so nobody pays twice."

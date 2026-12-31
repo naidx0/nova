@@ -767,6 +767,10 @@ fn a_step_is_cut_to_its_last_lines_and_says_so() {
     let why = "line 37\n\nline 38\n\nline 39\n\nline 40";
     assert_eq!(cut(step(Tool::Run, CallState::Failed, "exit 1", &long)), (why.into(), 72));
     assert_eq!(cut(step(Tool::Run, CallState::Done, "2 failed", &long)), (why.into(), 72));
+    // Where only the output says that tests can have run, it stays: the end of a turn would say that none did.
+    let some = long.clone() + "12 passed\nTook 2 s";
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "82 lines", &some)), (some.clone(), 0));
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "12 passed", &some)), ("Took 2 s".into(), 81));
     // One long line stays what it is, and so do what still runs, what a helper said and what is short.
     let one = "a".repeat(5_000);
     assert_eq!(cut(step(Tool::Run, CallState::Done, "ok", &one)), (one.clone(), 0));
