@@ -387,6 +387,49 @@ const FOR_MEMORY: [&str; 4] = [
     "Waits for memory, 3 before it",
 ];
 
+/// An agent that only rests gives its memory to one that waits for it, the longest rest first. Not one that somebody looks at.
+#[tokio::test]
+async fn whoever_rests_goes_before_one_that_waits_for_memory() {
+    static FREE: AtomicBool = AtomicBool::new(false);
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let fits =
+        |room: &mut Room, at: usize| Some(room.fits_in(full(if FREE.load(SeqCst) { 14.4 } else { 14.8 }, 0.2), at));
+    let _host = here(folder.path(), &[&a], fits);
+    let mut w = Window::open(folder.path());
+    let mut rest = vec![];
+    for n in 0..3 {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "A small thing").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, 1).await;
+        if n > 0 {
+            w.send(Up::Close { thing });
+        }
+        rest.push(p);
+    }
+    let boss = Boss::new(&mut w, &mut programs).await;
+    let mut works = vec![];
+    for name in ["first", "second"] {
+        boss.starts(&mut w, name, "a").await;
+        works.push(programs.next().await);
+    }
+    w.wait(300).await;
+    assert!(rest.iter().all(|it| !it.events.is_closed()), "nobody waits for memory yet");
+    let third = boss.starts(&mut w, "third", "a").await;
+    tokio::time::timeout(Duration::from_secs(4), rest[1].events.closed())
+        .await
+        .expect("the one that rested longest goes");
+    assert!(!rest[0].events.is_closed(), "somebody looks at that one");
+    assert!(!rest[2].events.is_closed(), "only one waits");
+    FREE.store(true, SeqCst);
+    let mut p = tokio::time::timeout(Duration::from_secs(4), programs.next()).await.expect("there is memory now");
+    assert_eq!(does(&mut p).await.0, "third");
+    w.until("it is at work", |w| !w.thing(third).waits).await;
+}
+
 /// What is missing and how many are before it. That changes with the computer, and at once when one of them is over.
 #[tokio::test]
 async fn the_line_says_what_is_missing_and_how_many_are_before_it() {
