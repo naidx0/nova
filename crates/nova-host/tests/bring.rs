@@ -370,7 +370,8 @@ async fn a_kill_in_the_middle_leaves_the_whole_of_it_or_nothing() {
         w.wait(ms).await;
         engine.kill();
         let db = rusqlite::Connection::open(home.join("nova.db")).unwrap();
-        let count: i64 = db.query_row("SELECT count(*) FROM items", [], |r| r.get(0)).unwrap();
+        let its = "SELECT count(*) FROM items JOIN rows ON rows.key = items.key >> 32 WHERE rows.id = ?";
+        let count: i64 = db.query_row(its, [row.id.0], |r| r.get(0)).unwrap();
         let there: i64 = db.query_row("SELECT count(*) FROM rows WHERE id = ?", [row.id.0], |r| r.get(0)).unwrap();
         assert!([(0, 0), (4001, 1)].contains(&(count, there)), "after {ms} ms: {count} of 4001, {there}");
         drop(db);
@@ -382,6 +383,17 @@ async fn a_kill_in_the_middle_leaves_the_whole_of_it_or_nothing() {
     w.look_at(row.id).await;
     assert_eq!(w.all(row.id).map(|it| it.n).max(), Some(4001));
     assert_eq!(theirs(home), before);
+    // What the kills left half done goes from the file by itself.
+    let db = rusqlite::Connection::open(home.join("nova.db")).unwrap();
+    let end = Instant::now() + LONG_ENOUGH;
+    loop {
+        let count: i64 = db.query_row("SELECT count(*) FROM items", [], |r| r.get(0)).unwrap();
+        if count == 4001 {
+            break;
+        }
+        assert!(Instant::now() < end, "{count} of 4001 are in the file");
+        w.wait(50).await;
+    }
 }
 
 #[tokio::test]
@@ -617,28 +629,16 @@ async fn one_that_came_over_goes_on_in_a_copy() {
     }
 }
 
-/// Three hundred sessions come, and somebody types elsewhere. A log is read before the store is held, so nobody waits for more
-/// than one of them to be written down, and never for one to be read.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_line_elsewhere_does_not_wait_while_many_come() {
-    let folder = tempfile::tempdir().unwrap();
-    let home = folder.path();
-    // Much to read, and little to keep.
-    let result = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x".repeat(20_000)}]}});
-    for n in 0..300 {
-        let mut lines = vec![claude(home, &format!("s{n}"), &format!("Task {n}"))];
-        for _ in 0..20 {
-            lines.extend([result.clone(), answers("Done.")]);
-        }
-        log(home, &format!(".claude/projects/a/s{n}.jsonl"), &lines);
-    }
+/// Brings all that the list has while somebody types elsewhere. How long all of it took, and how long each of their lines waited,
+/// the shortest first.
+async fn types_meanwhile(home: &Path, many: usize) -> (Duration, Vec<Duration>) {
     let _engine = Engine::start(home);
     let mut w = Window::open(home);
     let mut other = Window::open(home);
     let project = WorkspaceId::new();
     other.ok(Act::MakeWorkspace { id: project, name: "Elsewhere".into(), folder: None }).await;
     let rows = looks(&mut w).await.rows;
-    assert_eq!(rows.len(), 300);
+    assert_eq!(rows.len(), many);
     let began = Instant::now();
     let all = tokio::spawn(async move {
         for row in &rows {
@@ -656,10 +656,41 @@ async fn a_line_elsewhere_does_not_wait_while_many_come() {
     all.await.unwrap();
     let took = began.elapsed();
     waits.sort();
-    let (middle, longest) = (waits[waits.len() / 2], *waits.last().unwrap());
-    eprintln!("300 came in {took:?}. {} lines elsewhere waited {middle:?}, at most {longest:?}", waits.len());
+    let (middle, longest) = (waits[waits.len() / 2], waits.last().unwrap());
+    eprintln!("{many} came in {took:?}. {} lines elsewhere waited {middle:?}, at most {longest:?}", waits.len());
+    (took, waits)
+}
+
+/// Three hundred sessions come, and somebody types elsewhere. A log is read before the store is held, so nobody waits for one
+/// to be read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_elsewhere_does_not_wait_while_many_come() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path();
+    // Much to read, and little to keep.
+    let result = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x".repeat(20_000)}]}});
+    for n in 0..300 {
+        let mut lines = vec![claude(home, &format!("s{n}"), &format!("Task {n}"))];
+        for _ in 0..20 {
+            lines.extend([result.clone(), answers("Done.")]);
+        }
+        log(home, &format!(".claude/projects/a/s{n}.jsonl"), &lines);
+    }
+    let (took, waits) = types_meanwhile(home, 300).await;
     // Compared with all of it in the same job, whatever machine this is.
-    assert!(waits.len() > 50 && longest < took / 10, "{longest:?} of {took:?}");
+    assert!(waits.len() > 50 && *waits.last().unwrap() < took / 10, "{:?} of {took:?}", waits.last());
+}
+
+/// And one that has gone on for months: it is written down in parts, and others have their turn between them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_elsewhere_does_not_wait_while_a_very_long_one_comes() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path();
+    let mut lines = vec![claude(home, "long", "Read me")];
+    lines.extend(std::iter::repeat_n(answers("an answer with some words in it"), 40_000));
+    log(home, ".claude/projects/a/long.jsonl", &lines);
+    let (took, waits) = types_meanwhile(home, 1).await;
+    assert!(*waits.last().unwrap() < took / 10, "{:?} of {took:?}", waits.last());
 }
 
 /// A session whose agent is at work, in a project of this folder.
@@ -696,7 +727,7 @@ async fn an_agent_that_asks_for_old_sessions_has_nothing_read() {
         let mut w = Window::open(home);
         let thing = session(&mut w, home).await;
         w.say(thing, ASKS).await;
-        w.ended(thing, 1).await;
+        w.until("the end of the turn", |w| w.ends(thing).len() == 1).await;
         assert!(w.words(thing)[0].contains("has not answered yet"), "{title:?}: {:?}", w.words(thing));
         let ask = serde_json::to_value(w.asks(thing)[0]).unwrap();
         assert_eq!(ask["wants"], "sessions", "{ask}");
@@ -716,7 +747,7 @@ async fn an_agent_that_asks_for_old_sessions_has_nothing_read() {
         (&kind["options"][0]["label"], &kind["options"][1]["label"]),
         (&json!("Choose sessions"), &json!("Not now"))
     );
-    assert_eq!(kind["options"][0]["note"], "checkout", "with these words the list opens");
+    assert_eq!(questions[0].2, "checkout", "with these words the list opens");
     assert_eq!([&questions[1], &questions[2]], [&questions[0]; 2]);
 }
 
@@ -742,7 +773,7 @@ async fn the_agent_hears_which_ones_came() {
         w.say(thing, ASKS).await;
         w.until("the question", |w| w.asks(thing).len() == 1).await;
         if !soon {
-            w.ended(thing, 1).await;
+            w.until("the end of the turn", |w| w.ends(thing).len() == 1).await;
         }
         let ask = w.asks(thing)[0].id;
         let rows = looks(&mut w).await.rows;
