@@ -171,11 +171,16 @@ impl Drop for House {
 }
 
 pub fn start(folder: &Path) -> (mpsc::Sender<Accepted>, Within) {
+    start_with(folder, None)
+}
+
+/// `newest`: what brings a newer version there.
+pub fn start_with(folder: &Path, newest: Option<nova_host::Brings>) -> (mpsc::Sender<Accepted>, Within) {
     let options = Options {
         folder: folder.into(),
         name: "The computer".into(),
         agents: nova_host::pretend_agents(folder),
-        limits: Limits { hold: Duration::from_millis(400), ..Limits::default() },
+        limits: Limits { hold: Duration::from_millis(400), newest, ..Limits::default() },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
         outside: vec![],
         keys: Some(Arc::new(PretendKeys { folder: folder.into(), all: Mutex::default() })),
