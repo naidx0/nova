@@ -6,6 +6,7 @@ use nova_model::{
     Came, Down, Given, GivenDay, Got, MemoryId, Moment, MomentBy, MomentChange, MomentId, MomentLine, Ms, SortedBy,
     ThingId,
 };
+use stencil_ui::css::Property;
 use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollPhase};
 
 use super::memory::{Studio, counted, hint, shop};
@@ -239,10 +240,11 @@ fn a_small_button_sorts_them_and_my_own_order_is_kept_beside_it() {
     to(&mut s, "Your order", mine);
 }
 
-/// "Used 41 times in four weeks, most on Friday", to who cannot see. The bars that said it went with the drawing of 29 December:
+/// "Given 41 times in four weeks, most on Friday", to who cannot see. It said "Used" until the lead: "A screen reader hears
+/// 'Used 41 times' where the page says 'Given'" (#731). The bars that said it went with the drawing of 29 December:
 /// "no count and no bar". Whoever sees reads it in "Use".
 #[test]
-fn a_panel_and_its_wave_say_in_words_how_often_it_was_used() {
+fn a_panel_and_its_wave_say_in_words_how_often_it_was_given() {
     let mut s = Screen::new();
     let mut studio = Studio::new(&s);
     let id = studio.knows("Short answers", 40 * DAY, |_| ());
@@ -258,7 +260,7 @@ fn a_panel_and_its_wave_say_in_words_how_often_it_was_used() {
         ..Given::default()
     };
     counted(&mut s, &given);
-    let says = "Used 41 times in four weeks, most on Friday";
+    let says = "Given 41 times in four weeks, most on Friday";
     let attr = |s: &Screen, node, what: &str| s.window.ui.attr(node, what).and_then(|it| Some(it.text()?.into_owned()));
     assert_eq!(attr(&s, s.one("#panel-0"), "aria-label").unwrap(), format!("You, 1 sentence. {says}"));
     assert_eq!(s.says(".knows-panels"), "YouShort answers", "and nothing of it on the panel");
@@ -1100,7 +1102,7 @@ fn use_of_nothing_says_so() {
     four(&mut s);
     s.press("#memory-use");
     s.run(200.0);
-    assert_eq!(s.says(".memory-used"), "No session was given anything since this is counted.");
+    assert_eq!(s.says(".memory-used"), "No session was given any of it yet.");
 }
 
 /// It opens from where the hand pressed it: its ground begins as large as the panel. By key and with less motion it is there.
@@ -1177,5 +1179,154 @@ fn use_says_from_when_it_counts() {
     s.press("#memory-use");
     s.run(200.0);
     let says = s.says(".memory-since");
-    assert!(says.starts_with("Counted since ") && says.ends_with(". Of before that nothing is known."), "{says}");
+    assert!(says.starts_with("Counted since ") && says.ends_with(". Before that nothing was counted."), "{says}");
+}
+
+/// Of ten or more nine show. "After the last one that I see" is there, and not behind all.
+#[test]
+fn a_panel_that_is_put_last_stays_in_sight() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    (0..12).for_each(|n| _ = of(&mut studio, &format!("Project {n:02}"), "Something"));
+    studio.comes(&mut s);
+    memory(&mut s);
+    s.until("nine", |s| s.each(NAMES).len() == 9);
+    s.window.ui.set_viewport(1440.0, 1400.0, 1.0);
+    s.run(400.0);
+    let was = s.each(NAMES);
+    let (from, to) = (middle(&mut s, &was[1]), middle(&mut s, &was[8]));
+    s.carries(from, to);
+    s.run(400.0);
+    lets_go(&mut s, to);
+    let mut now = was.clone();
+    let taken = now.remove(1);
+    now.push(taken.clone());
+    assert_eq!(s.each(NAMES), now);
+    // By key it goes no further than one sees either.
+    s.key(Key::Right, Modifiers { alt: true, ..Modifiers::default() });
+    s.run(400.0);
+    assert_eq!(s.each(NAMES), now);
+    s.press("#panels-more");
+    s.run(200.0);
+    assert_eq!(s.each(NAMES)[..9], now);
+    s.key(Key::Right, Modifiers { alt: true, ..Modifiers::default() });
+    s.run(400.0);
+    assert_eq!(s.each(NAMES)[9], taken);
+}
+
+/// "The keyboard is lost when a panel opens or closes": with Tab and Enter one is at the way back, and that leads to the panel.
+#[test]
+fn the_keyboard_stays_with_a_panel_that_opens_and_closes() {
+    let mut s = Screen::new();
+    four(&mut s);
+    let focused = |s: &Screen| s.window.ui.focused().map(|it| s.window.ui.text_content(it)).unwrap_or_default();
+    let order = s.each(NAMES);
+    while !s.window.ui.focused().is_some_and(|it| s.window.ui.matches(it, "#panel-2")) {
+        key(&mut s, Key::Tab);
+    }
+    key(&mut s, Key::Enter);
+    s.until("open", |s| !s.all("#panel-back").is_empty());
+    s.run(200.0);
+    assert_eq!(focused(&s), order[2], "at the way back");
+    key(&mut s, Key::Enter);
+    s.until("all of them", |s| s.each(NAMES).len() == 4);
+    s.run(200.0);
+    assert_eq!(s.says(".panel-place.here .panel-name"), order[2]);
+    key(&mut s, Key::Right);
+    s.run(100.0);
+    assert_eq!(s.says(".panel-place.here .panel-name"), order[3], "the arrows go on from there");
+    // By hand no panel is marked, and the arrows are for the page all the same.
+    s.press("#panel-0");
+    s.run(400.0);
+    s.press("#panel-back");
+    s.run(400.0);
+    assert!(s.all(".panel-place.here").is_empty());
+    key(&mut s, Key::Down);
+    s.run(100.0);
+    assert_eq!(s.says(".panel-place.here .panel-name"), order[0]);
+}
+
+/// The owner: "One has fading, a little bit better blacks." A panel goes from #1d1d1d to #171717, one that is open is #1b1b1b
+/// and the field on top #1c1c1c, all on a page of #111111. In the other looks it lies as far from what it was.
+#[test]
+fn the_blacks_are_those_of_the_drawing() {
+    use nova_desk::Ground;
+    let mut s = Screen::new();
+    drawn_then(&mut s, 0);
+    let looks = [
+        (Ground::Night, [0x1c, 0x1d, 0x17, 0x1b]),
+        (Ground::Ultra, [0x1c, 0x1d, 0x17, 0x1b]),
+        (Ground::Dusk, [0x2b, 0x2e, 0x28, 0x2c]),
+        (Ground::Black, [0x10, 0x15, 0x0f, 0x13]),
+    ];
+    let mut wrong = vec![];
+    for (look, are) in looks {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(400.0);
+        let at = |s: &mut Screen, what: &str, down: f32| {
+            let node = s.all(what)[0];
+            let [x, y, w, h] = s.rect(node);
+            let (image, scale) = (s.image(), s.window.ui.scale);
+            let y = if down < 0.0 { y + h + down } else { y + down };
+            image.pixel(((x + w - 14.0) * scale) as u32, (y * scale) as u32).rgb().r()
+        };
+        let mut is = vec![at(&mut s, "#remember", 6.0), at(&mut s, "#panel-0", 8.0), at(&mut s, "#panel-0", -8.0)];
+        s.press("#panel-0");
+        s.run(400.0);
+        is.push(at(&mut s, ".panel-ground", 14.0));
+        s.press("#panel-back");
+        // Under the pointer a panel is lighter.
+        let away = s.one(".rail-side");
+        s.over(away);
+        s.run(400.0);
+        if is.iter().zip(are).any(|(is, are)| is.abs_diff(are) > 1) {
+            wrong.push(format!("{look:?}: {is:x?}, not {are:x?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// "The sentences of an opened panel go out towards the end, the one that is given least is the palest, and still readable."
+#[test]
+fn the_sentences_of_an_open_panel_go_out_towards_the_end() {
+    use nova_desk::Ground;
+    let mut s = Screen::new();
+    drawn_then(&mut s, 0);
+    super::memory::panel(&mut s, "Tea shop");
+    let mut wrong = vec![];
+    for look in Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(400.0);
+        let ground = s.one(".panel-ground");
+        let colour = |s: &Screen, it, what| s.window.ui.node(it).style().computed.color(what).to_rgba8().rgb();
+        let ground = colour(&s, ground, Property::BackgroundColor);
+        let all: Vec<_> = s.all(".knows-says").into_iter().map(|it| colour(&s, it, Property::Color)).collect();
+        let reads: Vec<_> = all.iter().map(|it| it.contrast(ground)).collect();
+        if !reads.is_sorted_by(|a, b| a > b) || reads[8] < 4.5 {
+            wrong.push(format!("{look:?}: {reads:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // The one that somebody is at is as bright as the first.
+    s.press_with(s.all(".knows-says")[8], PointerButton::Primary);
+    s.run(300.0);
+    let bright = |s: &Screen, it| s.window.ui.node(it).style().computed.color(Property::Color);
+    assert_eq!(bright(&s, s.one("#centre-words")), bright(&s, s.all(".knows-says")[0]));
+}
+
+/// The smallest window has room for its sentences: the cards come after them there.
+#[test]
+fn in_the_smallest_window_the_sentences_have_the_room() {
+    let mut s = Screen::new();
+    drawn_then(&mut s, 0);
+    super::memory::panel(&mut s, "Tea shop");
+    answers(&mut s);
+    for high in [700.0, 760.0, 820.0] {
+        s.window.ui.set_viewport(480.0, high, 1.0);
+        s.run(400.0);
+        let first = s.rect(s.all(".knows")[0])[1];
+        let node = s.one(".moments");
+        let room = s.rect(node)[1].min(high) - first;
+        assert!(room >= 320.0, "{room} of {high}");
+    }
 }

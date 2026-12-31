@@ -80,7 +80,8 @@ fn what_waits_comes_first_and_then_all_others_by_use() {
     assert_eq!(shop.rows, [(new, 3), (mint, 2)]);
     let open: Vec<_> = w.app.desk.on_panel(&shop.of).iter().map(|it| it.id).collect();
     assert_eq!(open, [new, mint]);
-    assert_eq!([new, you, tide].map(|id| w.app.desk.given_times(id)), [3, 1, 9]);
+    let given: Vec<_> = w.app.desk.panels().iter().flat_map(|it| it.rows.clone()).collect();
+    assert!([(new, 3), (you, 1), (tide, 9)].iter().all(|it| given.contains(it)), "{given:?}");
     // All of it as words begins with what is new.
     assert_eq!(w.app.desk.remembers("")[1].0, Known::New);
 }
@@ -117,15 +118,15 @@ fn the_days_of_all_computers_count_together_and_are_asked_for_anew_when_somethin
     assert!(w.app.desk.given_due(), "another day, and the strip goes on by one");
 }
 
-/// Today is a Wednesday. The words name one day only when it has more than each other.
+/// Today is a Wednesday. The words name one day only when it has more than each other. They say "Given", as the page does.
 #[test]
 fn what_the_bars_are_is_said_in_words() {
     let day = |back, times| GivenDay { folder: None, day: TODAY - back, times };
     let all: [(Vec<GivenDay>, &str); 5] = [
-        (vec![day(0, 1), day(5, 20), day(12, 11), day(6, 9)], "Used 41 times in four weeks, most on Friday"),
-        (vec![day(27, 2)], "Used 2 times in four weeks, most on Thursday"),
-        (vec![day(0, 1)], "Used once in four weeks, on Wednesday"),
-        (vec![day(0, 2), day(1, 2)], "Used 4 times in four weeks"),
+        (vec![day(0, 1), day(5, 20), day(12, 11), day(6, 9)], "Given 41 times in four weeks, most on Friday"),
+        (vec![day(27, 2)], "Given 2 times in four weeks, most on Thursday"),
+        (vec![day(0, 1)], "Given once in four weeks, on Wednesday"),
+        (vec![day(0, 2), day(1, 2)], "Given 4 times in four weeks"),
         (vec![], ""),
     ];
     for (days, says) in all {

@@ -644,17 +644,40 @@ fn at_the_top_newer_things_come_at_once_when_no_pointer_is_there() {
     }
 }
 
-/// A program is no thing that a person looks for among what was made for them. A page is one.
+/// A program is no thing that a person looks for among what was made for them. A page is one. The owner since (#731): "Code"
+/// is a choice in the menu, "All" leaves it out as before, and Find finds it.
 #[test]
-fn code_is_not_in_it() {
+fn code_is_only_there_when_one_asks_for_it() {
     let (mut s, _) = talk();
     let mut all = things(&mut s, 4);
     for (it, name) in all.iter_mut().zip(["low.py", "till.html", "adds.js", "notes.txt"]) {
         (it.name, it.is) = (name.into(), Made::File(format!("file:///shop/{name}")));
     }
     library(&mut s, &all, 4);
-    assert_eq!(s.each(".piece-name"), ["till.html", "notes.txt"]);
-    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Page1", "Text1"]);
+    let names = |s: &Screen| s.each(".piece-name");
+    assert_eq!(names(&s), ["till.html", "notes.txt"]);
+    assert_eq!(menu(&mut s, "#made-kind"), ["All", "Code2", "Page1", "Text1"]);
+    takes(&mut s, "#made-kind", "Code");
+    assert_eq!(names(&s), ["low.py", "adds.js"]);
+    takes(&mut s, "#made-kind", "All");
+    assert_eq!(names(&s), ["till.html", "notes.txt"]);
+    s.press("#find-made");
+    s.types("low");
+    assert_eq!(names(&s), ["low.py"]);
+    (0..3).for_each(|_| s.backspace());
+    assert_eq!(names(&s), ["till.html", "notes.txt"]);
+}
+
+/// Of somebody who has nothing else it is said where it is.
+#[test]
+fn when_all_of_it_is_code_it_says_so() {
+    let (mut s, _) = talk();
+    let mut all = things(&mut s, 3);
+    all.iter_mut().for_each(|it| it.is = Made::File("file:///shop/low.py".into()));
+    knows(&mut s, &all, 3);
+    s.until("it says so", |s| s.says(".library").contains("Only code so far"));
+    takes(&mut s, "#made-kind", "Code");
+    assert_eq!(s.all(".piece").len(), 3);
 }
 
 /// One of each menu, each with its number, and what is chosen is the word of its menu. "All" leads back, and the order stays

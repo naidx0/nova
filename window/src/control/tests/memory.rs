@@ -9,6 +9,7 @@ use nova_model::{
 use stencil_ui::css::Property;
 
 use super::*;
+use crate::control::Field;
 use crate::pages::look_tests::{KNOWN, counted as counts, remembers};
 
 /// Those of the person and of two projects.
@@ -561,4 +562,169 @@ fn pictures_of_panels() {
             }
         }
     }
+}
+
+/// The other computer has other words for it since.
+fn says_there(s: &mut Screen, id: MemoryId, text: &str) {
+    let mut it = s.window.nova.desk.memory_of(id).unwrap().clone();
+    (it.text, it.rev, it.changed) = (text.into(), it.rev + 1, it.changed + 1);
+    s.window.nova.act(|d| d.hear("studio", Down::Rows { rev: it.rev, rows: vec![Row::Memory(it)], anew: false }));
+    s.run(100.0);
+}
+
+fn text(s: &Screen, id: MemoryId) -> String {
+    s.window.nova.desk.memory_of(id).unwrap().text.clone()
+}
+
+/// Who only looked at a sentence writes nothing over what came meanwhile, by a click elsewhere or by Enter.
+#[test]
+fn a_sentence_that_was_only_opened_keeps_the_newer_words() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let id = studio.knows("Tea is sold in tins", 3 * DAY, |_| ());
+    studio.comes(&mut s);
+    memory(&mut s);
+    reads(&mut s);
+    s.press(&format!("{} {SAYS}", row(id)));
+    says_there(&mut s, id, "Tea is sold in bags");
+    let other = s.one("#remember");
+    s.press_with(other, PointerButton::Primary);
+    s.run(200.0);
+    assert_eq!((text(&s, id), s.each(SAYS)), ("Tea is sold in bags".into(), vec!["Tea is sold in bags".into()]));
+    s.press(&format!("{} {SAYS}", row(id)));
+    says_there(&mut s, id, "Tea is sold loose");
+    key(&mut s, Key::Enter);
+    s.run(200.0);
+    assert_eq!(text(&s, id), "Tea is sold loose");
+}
+
+/// Both are written in a field of the same name.
+#[test]
+fn a_press_on_a_sentence_while_a_rule_is_changed_shows_the_sentence() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let id = studio.knows("Tea is sold in tins", 3 * DAY, |_| ());
+    studio.comes(&mut s);
+    s.window.nova.act(|d| d.add_rule(0, "Put newsletters away"));
+    memory(&mut s);
+    reads(&mut s);
+    s.until("a rule", |s| !s.all("[id^=\"rule-\"]").is_empty());
+    let rule = s.window.nova.desk.rules()[0].id;
+    super::super::write(&mut s.window.nova, Field::Rule(rule));
+    s.run(100.0);
+    assert_eq!(s.typed("#centre-words"), "Put newsletters away");
+    // By key it is one step from one to the other, and no click ends the first.
+    super::super::memory::opens(&mut s.window.nova, id, false);
+    s.run(100.0);
+    assert_eq!(s.typed("#centre-words"), "Tea is sold in tins");
+    key(&mut s, Key::Enter);
+    s.run(100.0);
+    assert_eq!(text(&s, id), "Tea is sold in tins");
+}
+
+/// With more than thirty the list is made in another way, and the field in it anew.
+#[test]
+fn a_list_that_gets_long_takes_no_word_from_who_writes_in_it() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let all: Vec<_> = (0..30).map(|n| studio.knows(&format!("Shelf {n} is dry"), 30 * DAY, |_| ())).collect();
+    studio.comes(&mut s);
+    memory(&mut s);
+    reads(&mut s);
+    s.press(&format!("{} {SAYS}", row(all[27])));
+    s.instead("Shelf 27 is w");
+    assert_eq!(s.typed("#centre-words"), "Shelf 27 is w");
+    assert!(s.all(".centre-list").is_empty());
+    let more = Memory { rev: 2, ..Memory::new(MemoryId::new(), "One more".into(), None, None, 1) };
+    s.window.nova.act(|d| d.hear("studio", Down::Rows { rev: 2, rows: vec![Row::Memory(more)], anew: false }));
+    s.until("a long list", |s| !s.all(".centre-list").is_empty());
+    s.run(200.0);
+    s.types("et");
+    assert_eq!(s.typed("#centre-words"), "Shelf 27 is wet");
+    key(&mut s, Key::Enter);
+    s.run(100.0);
+    assert_eq!(text(&s, all[27]), "Shelf 27 is wet");
+}
+
+/// "Whoever goes on elsewhere keeps what they wrote", also with a key: to a new tab, and to the settings.
+#[test]
+fn what_one_writes_is_kept_when_a_key_leads_away() {
+    for to in ['t', ','] {
+        let mut s = Screen::new();
+        let mut studio = Studio::new(&s);
+        let id = studio.knows("Tea is sold in tins", 3 * DAY, |_| ());
+        studio.comes(&mut s);
+        memory(&mut s);
+        reads(&mut s);
+        s.press(&format!("{} {SAYS}", row(id)));
+        s.instead("Tea is sold in bags");
+        super::ctrl(&mut s, Key::Char(to));
+        s.run(300.0);
+        assert_eq!(text(&s, id), "Tea is sold in bags", "by {to}");
+    }
+}
+
+/// "The field says it before, and the words that were typed stay in the field."
+#[test]
+fn a_sentence_that_is_too_long_says_so_and_stays_in_its_field() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let id = studio.knows("Tea is sold in tins", 3 * DAY, |_| ());
+    studio.comes(&mut s);
+    memory(&mut s);
+    reads(&mut s);
+    // So many letters in another writing are no more than in this one.
+    let (fits, long) = ("\u{8336}".repeat(300), "\u{8336}".repeat(301));
+    s.press(&format!("{} {SAYS}", row(id)));
+    s.instead(&long);
+    assert!(s.says(&row(id)).contains("301 of 300 letters"), "{}", s.says(&row(id)));
+    key(&mut s, Key::Enter);
+    s.run(200.0);
+    assert_eq!((s.typed("#centre-words"), &*text(&s, id)), (&*long, "Tea is sold in tins"));
+    // It is still there when one comes back to it.
+    super::ctrl(&mut s, Key::Char('t'));
+    s.run(300.0);
+    memory(&mut s);
+    s.run(300.0);
+    s.press(&format!("{} {SAYS}", row(id)));
+    assert_eq!(s.typed("#centre-words"), long);
+    s.instead(&fits);
+    key(&mut s, Key::Enter);
+    s.run(100.0);
+    assert_eq!(text(&s, id), fits);
+    // The same for a new one.
+    s.press("#remember");
+    s.types(&long);
+    assert!(s.says(".centre-none").contains("301 of 300 letters"), "{}", s.says(".centre-none"));
+    key(&mut s, Key::Enter);
+    s.run(200.0);
+    assert_eq!((s.typed("#remember"), s.window.nova.desk.memories().len()), (&*long, 1));
+}
+
+/// Only the engine knows what it never remembers, like a password. What it refused stands in its field again.
+#[test]
+fn what_the_engine_refuses_stands_in_its_field_again() {
+    let mut s = Screen::new();
+    memory(&mut s);
+    s.press("#remember");
+    s.types("The password is swordfish");
+    key(&mut s, Key::Enter);
+    s.until("it is back", |s| s.typed("#remember") == "The password is swordfish");
+    assert!(s.window.nova.desk.memories().is_empty());
+    s.instead("Tea is sold in tins");
+    key(&mut s, Key::Enter);
+    s.until("the engine has it", |s| s.window.nova.desk.memories().first().is_some_and(|it| it.rev > 0));
+    let id = s.window.nova.desk.memories()[0].id;
+    reads(&mut s);
+    s.press(&format!("{} {SAYS}", row(id)));
+    s.instead("The password is swordfish");
+    key(&mut s, Key::Enter);
+    s.until("it is back there", |s| {
+        s.all("#centre-words").len() == 1 && s.typed("#centre-words") == "The password is swordfish"
+    });
+    assert_eq!(text(&s, id), "Tea is sold in tins");
+    // Whoever goes elsewhere now is not asked again and again.
+    s.press("#remember");
+    s.run(400.0);
+    assert!(s.all("#centre-words").is_empty());
 }
