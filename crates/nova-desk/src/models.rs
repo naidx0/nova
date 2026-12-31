@@ -55,7 +55,7 @@ pub struct Model {
     pub full: String,
 }
 
-/// A program that one is signed in to, with all that it offers. Or one that waits under "Add".
+/// A program that one is signed in to, with all that it offers. Or one that waits under "Add an agent".
 #[derive(Clone, Debug, PartialEq)]
 pub struct Provider {
     /// Its place among the agents of its computer, as `Row::Agent` has it.
@@ -65,7 +65,7 @@ pub struct Provider {
     /// The account in use, when it has several.
     pub whose: String,
     /// What is in the way: it is signed out, not here, or does not say. And the one thing to do about that, where it can be done from
-    /// here. Of OMP it is always one more plan.
+    /// here.
     pub says: String,
     pub does: Option<(&'static str, Way)>,
 }
@@ -94,6 +94,7 @@ pub enum Move {
 /// The list while it is open.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Choosing {
+    /// The chat that it is for. Nobody's: it is for new sessions.
     pub thing: ThingId,
     /// For the message that is being changed there, and not for what comes.
     pub waits: bool,
@@ -125,7 +126,7 @@ pub struct Choosing {
     last: Vec<(usize, usize)>,
     /// The account in use, of each program that has several.
     pub providers: Vec<Provider>,
-    /// Those that nobody is signed in to, and those that are not here yet. They stand under the last line, "Add".
+    /// Those that nobody is signed in to, and those that are not here yet. They stand under the last line, "Add an agent".
     pub others: Vec<Provider>,
     /// That line is open.
     pub adds: bool,
@@ -192,13 +193,19 @@ pub(crate) fn first_of(agent: &AgentInfo) -> Pick {
     starting_with(agent, agent.models.first())
 }
 
-pub(crate) fn starting_with(agent: &AgentInfo, model: Option<&ModelInfo>) -> Pick {
+fn starting_with(agent: &AgentInfo, model: Option<&ModelInfo>) -> Pick {
     let effort = model.and_then(|m| m.efforts.get(m.efforts.len() / 2)).cloned();
     Pick { agent: agent.name.clone(), model: model.map(|m| m.id.clone()), effort }
 }
 
-pub(crate) fn start_models(agent: &AgentInfo, now: Ms) -> impl Iterator<Item = &ModelInfo> + Clone {
+fn start_models(agent: &AgentInfo, now: Ms) -> impl Iterator<Item = &ModelInfo> {
     agent.models.iter().filter(move |m| !agent.retires.iter().any(|r| r.model == m.id && r.at <= now))
+}
+
+/// The one with this id, also with an older name of it, unless it is gone.
+fn starts<'a>(agent: &'a AgentInfo, id: &str, now: Ms) -> Option<&'a ModelInfo> {
+    let is = ModelInfo::listed(&agent.models, agent.can.own_first, id)?;
+    start_models(agent, now).find(|it| it.id == is.id)
 }
 
 /// With the id that its model has in the list of this agent.
@@ -220,6 +227,11 @@ impl InList {
 }
 
 impl Choosing {
+    /// What is taken here new sessions begin with.
+    pub fn is_for_new(&self) -> bool {
+        self.thing == ThingId::default()
+    }
+
     /// The models in the list, from the top down.
     pub fn shown(&self) -> Vec<usize> {
         self.rows().into_iter().filter_map(InList::model).collect()
@@ -330,6 +342,18 @@ impl Choosing {
         let of = |i: usize| rows.iter().copied().find(|row| row.model() == Some(i));
         let lit = || of(self.lit.or(self.chosen)?);
         self.on.filter(|on| rows.contains(on)).or_else(lit)
+    }
+
+    /// Nothing comes after the line where the keys are, that way.
+    pub fn ends(&self, way: Move) -> bool {
+        let rows = self.rows();
+        let mut all = rows.iter().filter(|it| !matches!(it, InList::Head(_)));
+        let end = match way {
+            Move::Up => all.next(),
+            Move::Down => all.next_back(),
+            _ => return false,
+        };
+        end.is_some() && end == self.at().as_ref()
     }
 
     pub fn rows(&self) -> Vec<InList> {
@@ -452,7 +476,7 @@ impl Choosing {
             let it = self.providers.iter().find(|it| it.agent == m.agent)?;
             Some(it.whose.clone()).filter(|it| !it.is_empty())
         };
-        self.groups = Groups::new(&self.all, self.chosen, whose, |m| self.used[at(m)?], star);
+        self.groups = Groups::new(&self.all, whose, |m| self.used[at(m)?], star);
         self.titles = self.all.iter().map(|m| parts(&m.name).1.to_string()).collect();
         let above = (0..self.all.len()).filter(|i| self.groups.of[*i] == self.groups.stars);
         let twice: Vec<_> = above.map(|i| (i, self.title_alone(i))).collect();
@@ -543,6 +567,10 @@ impl Desk {
         self.taste.from_settings.extend(self.hosts.get(h).and_then(|host| host.id));
     }
 
+    fn is_from_settings(&self, h: usize) -> bool {
+        self.hosts[h].id.is_some_and(|it| self.taste.from_settings.contains(&it))
+    }
+
     /// The first one on a computer is the person's own, until they say another. True: it was the first.
     pub(crate) fn first_pick(&mut self, h: usize, pick: &Pick) -> bool {
         let first = self.last_pick(h).is_none();
@@ -562,16 +590,15 @@ impl Desk {
     /// Who answers in a new session on this computer.
     fn pick_for_new(&self, h: usize) -> Option<Pick> {
         if let Some(pick) = self.last_pick(h) {
-            if self.hosts[h].id.is_some_and(|it| self.taste.from_settings.contains(&it))
+            if self.is_from_settings(h)
                 && let Some(id) = &pick.model
             {
                 let agent = self.agents_at(h)?.iter().find(|it| it.name == pick.agent);
                 let Some(agent) = agent else {
                     return Some(Pick { agent: pick.agent.clone(), model: None, effort: None });
                 };
-                let mut available = start_models(agent, self.now);
-                let Some(model) = available.clone().find(|it| it.id == *id) else {
-                    return Some(starting_with(agent, available.next()));
+                let Some(model) = starts(agent, id, self.now) else {
+                    return Some(starting_with(agent, start_models(agent, self.now).next()));
                 };
                 let mut pick = pick.clone();
                 pick.effort = pick.effort.filter(|effort| model.efforts.contains(effort));
@@ -620,6 +647,20 @@ impl Desk {
         let Some(it) = self.agents_at(at).and_then(|all| all.iter().find(|a| a.name == agent)) else { return };
         self.remember_pick(at, &first_of(it));
         [Show::Control, Show::Tabs].into_iter().for_each(|it| self.show(it));
+    }
+
+    /// The model and its effort, as the settings say them.
+    pub fn new_sessions_begin_with(&self) -> Option<(String, String)> {
+        let at = connected::here(self)?;
+        let agent = self.agents_at(at)?.iter().find(|it| Some(&*it.name) == self.begins_with(at))?;
+        // One that went away comes back, and until then its agent takes another.
+        if let Some(id) = self.last_pick(at).and_then(|it| it.model.as_ref())
+            && self.is_from_settings(at)
+            && starts(agent, id, self.now).is_none()
+        {
+            return Some((format!("{} (unavailable)", model_name(id)), String::new()));
+        }
+        Some(self.pick_words(ThingId::default()))
     }
 
     /// The agent that new sessions begin with on this computer.
@@ -786,16 +827,10 @@ impl Desk {
         }
         let h = self.models_on(thing).unwrap_or(usize::MAX);
         let one = |(at, it): (usize, &AgentInfo)| {
-            // Whether it could be newer is nothing for here, as long as it works.
-            let says = match it.is() {
-                Is::Wrong => "has not answered yet".into(),
-                _ => String::new(),
-            };
-            let does = match says.is_empty() {
-                _ if h != self.home() => None,
-                true => known::takes_others(&it.name).then_some(("Add a plan", Way::Uses(at))),
-                false => connected::of_agent(self, at, Row::Agent(at)).does,
-            };
+            // Whether it could be newer, or take one more plan, is nothing for here, as long as it works.
+            let wrong = it.is() == Is::Wrong;
+            let says = if wrong { "has not answered yet".into() } else { String::new() };
+            let does = connected::of_agent(self, at, Row::Agent(at)).does.filter(|_| wrong && h == self.home());
             let whose = self.account_in_use(h, &it.name).unwrap_or_default().to_owned();
             Provider { at, agent: it.name.clone(), label: it.label.clone(), whose, says, does }
         };
@@ -884,6 +919,11 @@ impl Desk {
     /// Opens the models inside the box. What is typed stays.
     pub fn choose_model(&mut self, thing: ThingId) {
         self.choose_model_of(thing, false);
+    }
+
+    /// The same list for what new sessions begin with on the computer that one sits at.
+    pub fn choose_model_for_new(&mut self) {
+        self.choose_model(ThingId::default());
     }
 
     /// `waits`: of the message that is being changed.
@@ -1056,7 +1096,7 @@ impl Desk {
         self.show(Show::Models);
     }
 
-    /// A press on "Add": all that one cannot use yet stands under it, or goes.
+    /// A press on "Add an agent": all that one cannot use yet stands under it, or goes.
     pub fn open_others(&mut self) {
         if let Some(c) = &mut self.choosing {
             c.adds = !c.adds;
@@ -1093,7 +1133,8 @@ impl Desk {
             c.effort = step.unwrap_or(c.effort);
         });
         // Its session stands still because it has none that answers: with this one the engine goes on.
-        let Some((id, pick)) = self.choosing.as_ref().filter(|c| !c.waits).and_then(|c| Some((c.thing, c.pick()?)))
+        let Some((id, pick)) =
+            self.choosing.as_ref().filter(|c| !c.waits && !c.is_for_new()).and_then(|c| Some((c.thing, c.pick()?)))
         else {
             return;
         };
@@ -1119,6 +1160,10 @@ impl Desk {
         change(c);
         if let (true, thing, Some(pick)) = (c.waits, c.thing, c.pick()) {
             self.edited(thing, |it| it.pick = Some(pick));
+        } else if let (true, Some(pick)) = (c.is_for_new(), c.pick()) {
+            self.remember_startup(self.home(), &pick);
+            [Show::Control, Show::Tabs].into_iter().for_each(|it| self.show(it));
+            self.show_boxes();
         } else if let (thing, Some(pick)) = (c.thing, c.pick()) {
             self.pick(thing, pick);
             // A message may have waited for this press.

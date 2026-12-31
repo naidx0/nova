@@ -1314,9 +1314,8 @@ a.named:hover { background: var(--pressed); }
 .lines .models-provider { position: sticky; top: 0; z-index: 1; }
 .lines .models-its.covered { mask-image: linear-gradient(to bottom, transparent var(--covered), #000 calc(var(--covered) + 24px)); }
 .models-all .models-unlisted { gap: 0; height: 26px; cursor: default; }
-.models-effort { flex: none; margin-left: 8px; color: var(--words3); }
-/* Beside the chart it is narrow. The slider says the effort, and its own line has the star. */
-.both .model-row:has(.models-new) :is(.models-effort, .model-star) { display: none; }
+/* Beside the chart it is narrow. Its own line has the star. */
+.both .model-row:has(.models-new) .model-star { display: none; }
 /* Under the list, and in sight as soon as that opens. What it opens has a place of its own that scrolls. */
 .models-adds { flex: none; margin-top: 2px; }
 .models-adds + .hard { margin-top: 4px; }
@@ -1333,7 +1332,7 @@ a.named:hover { background: var(--pressed); }
 .model-one:has(> .models-mark) { padding-left: 0; }
 .models-mark { flex: none; width: 16px; height: 16px; margin-right: 10px; color: var(--words); }
 .models-all .row.models-provider { height: 32px; padding: 0; gap: 0; }
-/* What one cannot use yet, under "Add". */
+/* What one cannot use yet, under "Add an agent". */
 :is(.models-all, .models-adds) .row.models-other { height: 32px; padding: 0 0 0 10px; gap: 0; }
 .models-other b { flex: none; font: var(--name); color: var(--words2); }
 .models-press { flex: none; display: flex; }

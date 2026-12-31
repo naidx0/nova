@@ -250,14 +250,20 @@ impl Nova {
         if self.desk.over() == Over::Nothing && self.see::<Mine>().0.is_none() {
             self.focus_box();
         }
-        if was.is_some_and(|open| open.name == yes::NAME) {
-            yes::gone(self);
+        match was.map(|open| open.name) {
+            Some(yes::NAME) => yes::gone(self),
+            Some(crate::talk::MODELS) => self.act(nova_desk::Desk::close_models),
+            _ => {}
         }
     }
 
     pub fn is_open(&self, name: &str) -> bool {
         // The small window is that glass itself.
         self.small && name == crate::reach::NAME || self.see::<Mine>().0.as_ref().is_some_and(|open| open.name == name)
+    }
+
+    pub fn is_open_over(&self, name: &str) -> bool {
+        self.see::<Top>().0.as_ref().is_some_and(|open| open.name == name)
     }
 
     pub fn is_open_at(&self, name: &str, under: &Under) -> bool {

@@ -3428,13 +3428,7 @@ fn pictures_of_skills_that_come_and_go() {
 fn general_says_who_begins_whether_it_calls_and_where_the_work_lies() {
     let mut s = Screen::new();
     s.press("#settings");
-    s.until("who begins", |s| s.says("#begins-with") == "Pretend");
-    to_row(&mut s, "#begins-with");
-    s.press("#begins-with");
-    s.run(200.0);
-    assert_eq!(s.says(".pop:not(.closing) .mi.on"), "Pretend");
-    s.choose("Pretend");
-    s.run(200.0);
+    s.until("who begins", |s| s.says("#begins-with") == "fineHigh");
     assert!(s.says(".settings-page").contains(&*s.folder().to_string_lossy()), "{}", s.says(".settings-page"));
     assert_eq!(s.all("#show-work").len(), 1);
     assert!(s.window.nova.desk.calls());
@@ -3445,8 +3439,9 @@ fn general_says_who_begins_whether_it_calls_and_where_the_work_lies() {
     assert!(!s.window.nova.desk.calls(), "it stays as one left it");
 }
 
+/// The list of the box is there with an agent that has two models, too.
 #[test]
-fn general_picks_a_default_model_for_new_sessions() {
+fn general_takes_the_model_of_new_sessions_from_the_list_of_the_box() {
     let mut s = Screen::with(|data| {
         let mut agents = made_up("2.1.300", true);
         agents[1]["models"] = json!(["Codex First", "Codex Second"]);
@@ -3456,23 +3451,13 @@ fn general_picks_a_default_model_for_new_sessions() {
     s.until("who begins", |s| !s.all("#begins-with").is_empty());
     to_row(&mut s, "#begins-with");
     s.press("#begins-with");
-    s.choose("Codex");
-    s.until("the default model", |s| s.says("#default-model") == "Codex First");
-    to_row(&mut s, "#default-model");
-    s.press("#default-model");
-    s.run(200.0);
-    s.shot("default-model-menu-night");
-    s.choose("Codex Second");
-    s.until("Codex with its selected model", |s| {
-        s.says("#begins-with") == "Codex" && s.says("#default-model") == "Codex Second"
-    });
-    s.shot("default-model-selected-night");
-    assert!(s.window.nova.act(|d| d.set("frame", "dusk")));
-    to_row(&mut s, "#default-model");
-    s.shot("default-model-selected-dusk");
+    s.run(300.0);
+    let second = s.all(".model-one").into_iter().find(|it| s.window.ui.text_content(*it) == "Codex Second");
+    s.press_with(second.unwrap(), PointerButton::Primary);
+    s.until("its name", |s| s.says("#begins-with").starts_with("Codex Second"));
     let mut s = s.again();
     s.press("#settings");
-    s.until("the choice after reopening", |s| s.says("#default-model") == "Codex Second");
+    s.until("the choice after reopening", |s| s.says("#begins-with").starts_with("Codex Second"));
 }
 
 /// What a switch costs is told to who points at it.

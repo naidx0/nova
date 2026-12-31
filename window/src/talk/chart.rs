@@ -462,7 +462,7 @@ mod tests {
         })
     }
 
-    /// Beside the chart it is narrow: the line with the press keeps its whole name, and the slider says the effort.
+    /// Beside the chart it is narrow: the line with the press keeps its whole name.
     #[test]
     fn the_line_with_the_press_for_new_chats_keeps_its_whole_name_beside_the_chart() {
         let mut s = opens(30);
@@ -474,8 +474,7 @@ mod tests {
         s.run(400.0);
         let first = s.all(".both .model-row")[0];
         assert!(s.window.ui.text_content(first).ends_with("Use for new chats"), "{}", s.window.ui.text_content(first));
-        let (name, effort) = (s.part(first, ".models-name"), s.part(first, ".models-effort"));
-        assert_eq!(s.rect(effort)[2], 0.0, "the effort takes the room of the name");
+        let name = s.part(first, ".models-name");
         assert!(s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5, "its name is cut");
     }
 

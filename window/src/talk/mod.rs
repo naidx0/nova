@@ -47,7 +47,7 @@ mod models_tests;
 mod names;
 #[cfg(test)]
 mod names_tests;
-pub use models::{Models, TALL, open as choose_model, turn as who_answers};
+pub use models::{Models, NAME as MODELS, TALL, open as choose_model, open_for_new, turn as who_answers};
 #[cfg(test)]
 mod afar_tests;
 pub mod may;

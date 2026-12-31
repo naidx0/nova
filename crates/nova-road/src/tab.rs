@@ -889,10 +889,7 @@ fn choosing(desk: &Desk) -> Option<Value> {
                 json!({"head":if says.is_empty() { name.clone() } else { format!("{name}, {says}") }})
             }
             InList::Last(n) => {
-                let effort = it
-                    .effort_of_last(n)
-                    .map_or_else(String::new, |step| format!(", {}", words::effort(&it.all[n].efforts[step])));
-                json!({"n":n, "name":it.all[n].name, "last":true, "title":it.title_alone(n) + &effort, "on":it.chosen == Some(n)})
+                json!({"n":n, "name":it.all[n].name, "last":true, "title":it.title_alone(n), "on":it.chosen == Some(n)})
             }
             InList::Model(n) => {
                 let title = if alike.contains(&n) { &*it.all[n].name } else { it.title(n) };

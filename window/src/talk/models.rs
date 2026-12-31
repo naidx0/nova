@@ -4,9 +4,10 @@
 use nova_desk::connected::{Does, Row};
 use nova_desk::{Choosing, Desk, Did, InList, Move, Provider, Show, words};
 use nova_model::{Rights, ThingId};
+use stencil_ui::css::Property;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 
-use super::{chart, slider};
+use super::{chart, glide, slider};
 use crate::areas::Area;
 use crate::control::connected;
 use crate::first;
@@ -14,12 +15,12 @@ use crate::float::Under;
 use crate::marks;
 use crate::news::News;
 use crate::nova::Nova;
-use crate::press::{drawn, hand, press, taken, typing};
+use crate::press::{drawn, drawn_in, hand, press, taken, typing};
 use crate::reach;
 use crate::start::Icon;
 use crate::unroll::rolls;
 
-const NAME: &str = "Models";
+pub const NAME: &str = "Models";
 /// As in the sheet of styles: the names alone, and with the chart.
 const WIDE: f32 = 560.0;
 const BOTH: f32 = 704.0;
@@ -39,17 +40,30 @@ pub fn open(nova: &mut Nova, thing: ThingId) {
     if reach::chooses(nova, thing) {
         return;
     }
-    nova.my::<chart::Over>().0 = None;
-    let charts = nova.roomy && nova.tall && nova.desk.has_chart();
-    let wide = if !charts {
-        WIDE
-    } else if nova.desk.uses_index() {
-        INDEX
-    } else {
-        BOTH
-    };
+    let (charts, wide) = room(nova);
     let under = Under::Above { place: format!("paper-{thing}"), pressed: format!("model-{thing}"), wide };
     nova.sheet(under, NAME, move |_, at, _| Box::new(Models { charts, short: false, ..Models::new(at) }));
+}
+
+/// The same list over the settings, from the line with this id: what new sessions begin with.
+pub fn open_for_new(nova: &mut Nova, id: &str) {
+    nova.act(Desk::choose_model_for_new);
+    nova.my::<From>().0 = id.into();
+    let (charts, wide) = room(nova);
+    let under = Under::Above { place: id.into(), pressed: id.into(), wide };
+    nova.sheet_over(under, NAME, move |_, at, _| Box::new(Models { charts, short: false, ..Models::new(at) }));
+}
+
+/// Whether the chart stands beside the names, and how wide both are.
+fn room(nova: &mut Nova) -> (bool, f32) {
+    nova.my::<chart::Over>().0 = None;
+    let charts = nova.roomy && nova.tall && nova.desk.has_chart();
+    let wide = match (charts, nova.desk.uses_index()) {
+        (false, _) => WIDE,
+        (true, true) => INDEX,
+        (true, false) => BOTH,
+    };
+    (charts, wide)
 }
 
 /// The same for the message that is being changed at the box.
@@ -63,6 +77,10 @@ pub fn open_waiting(nova: &mut Nova, thing: ThingId) {
 /// So much of what a provider offers is under its line.
 struct Covers(f32);
 
+/// The line that opened the list for new sessions: in the settings, or in a talk where an agent changed it.
+#[derive(Default)]
+struct From(String);
+
 /// The talk whose message waits for a press in the list.
 #[derive(Default)]
 struct Asks(Option<ThingId>);
@@ -70,6 +88,10 @@ struct Asks(Option<ThingId>);
 /// Before each picture. When the first agent does not answer, the list comes by itself, and goes once somebody has the
 /// message. Whoever closes it before that finds it in the box.
 pub fn turn(nova: &mut Nova) {
+    // The person chooses for new sessions just now.
+    if nova.is_open_over(NAME) {
+        return;
+    }
     let asks = nova.desk.asks_who();
     if nova.see::<Asks>().0 == asks {
         return;
@@ -92,6 +114,10 @@ pub struct Models {
     list: NodeId,
     /// The one that was brought in sight last, and nothing before the first picture.
     seen: Option<Option<InList>>,
+    /// All lines of the picture before.
+    rows: Vec<InList>,
+    /// The keys went on, and the list goes there.
+    goes: Option<Goes>,
     /// The highest that the list was in a window of this size. It gets no lower, or the field would go away under the hands.
     high: (f32, f32),
     /// The room of the chart's field.
@@ -108,6 +134,8 @@ impl Models {
             field: NodeId::default(),
             list: NodeId::default(),
             seen: None,
+            rows: vec![],
+            goes: None,
             high: (0.0, 0.0),
             room: None,
             dots_in: NodeId::default(),
@@ -129,7 +157,7 @@ impl Models {
         if self.seen.is_none() || self.charts || self.high.0 != doc.viewport.h || !self.is_whole(doc, nova.larger()) {
             return;
         }
-        // "Add" goes, too, while one types: its line and the 2 over it, without the 4 that the effort then has more.
+        // "Add an agent" goes, too, while one types: its line and the 2 over it, without the 4 that the effort then has more.
         let add = drawn(doc, ".models-adds").map_or(0.0, |it| doc.box_size(it).h / nova.larger() - 2.0);
         let high = doc.box_size(self.list).h / nova.larger() + add;
         if high > self.high.1 + 0.5 {
@@ -182,7 +210,7 @@ impl Area for Models {
                 }
             }
         }
-        // "Add" does not scroll with them: it stands under the list as soon as that opens.
+        // "Add an agent" does not scroll with them: it stands under the list as soon as that opens.
         let add = all.pop_if(|it| it.0 == InList::Add);
         let index = nova.desk.uses_index();
         let dots = if index || self.charts { nova.desk.chart() } else { vec![] };
@@ -298,8 +326,16 @@ impl Area for Models {
             let name = doc.text_content(one);
             if cut { doc.set_attr(one, "title", name) } else { doc.remove_attr(one, "title") }
         }
-        let lit = c.at();
-        if self.seen != Some(lit) {
+        let (lit, rows) = (c.at(), c.rows());
+        let same = std::mem::replace(&mut self.rows, rows) == self.rows;
+        if self.seen.is_some_and(|seen| seen != lit) && same {
+            // Only the keys went on.
+            self.seen = Some(lit);
+            crate::unroll::lets_go(doc);
+            let place = if drawn(doc, ".models-others .row.on").is_some() { ".models-others" } else { ".models-all" };
+            self.goes = Goes::to(self.goes.take(), doc, place);
+        } else if self.seen != Some(lit) {
+            self.goes = None;
             let first = self.seen.replace(lit).is_none();
             if let Some(row) = drawn(doc, ".models-others .row.on") {
                 if let Some(place) = doc.closest(row, ".models-others") {
@@ -331,6 +367,7 @@ impl Area for Models {
                 }
             }
         }
+        self.goes = self.goes.take().and_then(|it| it.on(doc));
         // Where more comes under the last line it fades out there.
         let (list, last) = (doc.rect(self.list).raw(), doc.children(self.list).last().copied());
         let more = last.map(|it| doc.rect(it).raw()).is_some_and(|it| it.y + it.h > list.y + list.h + 1.0);
@@ -350,6 +387,57 @@ impl Area for Models {
                 doc.style(its).var("--covered", &format!("{under}px"));
             }
         }
+    }
+}
+
+/// On the way to the line that has the keys: where it goes to, how fast it is, where it stood last and when.
+struct Goes {
+    list: NodeId,
+    to: f32,
+    speed: f64,
+    stood: f32,
+    last: Option<f64>,
+}
+
+impl Goes {
+    /// The line that has the keys comes in sight in this place. At once the whole list jumped with each line, so it glides
+    /// there. While it is on the way the next line counts from where it goes to, and it keeps its speed.
+    fn to(was: Option<Self>, doc: &mut Document, place: &str) -> Option<Self> {
+        let list = drawn(doc, place)?;
+        let row = drawn_in(doc, list, ".row.on")?;
+        // The line of the open provider holds on top. Where it belongs its part begins.
+        let part = doc.closest(row, ".models-part").filter(|_| doc.has_class(row, "models-provider"));
+        let (it, room, at) = (doc.rect(part.unwrap_or(row)).raw(), doc.rect(list).raw(), doc.node(list).scroll.y);
+        let zoom = doc.current_zoom(list);
+        let (y, h, high) = ((it.y - room.y) / zoom + at, doc.box_size(row).h / zoom, room.h / zoom);
+        let style = &doc.node(list).style().computed;
+        let [over, under] = [Property::ScrollPaddingTop, Property::ScrollPaddingBottom].map(|it| style.px(it, high));
+        let was = was.filter(|it| it.list == list);
+        let from = was.as_ref().map_or(at, |it| it.to);
+        let to = from.min(y - over).max(y + h + under - high).clamp(0.0, doc.max_scroll(list).y);
+        let (speed, last) = was.map_or((0.0, None), |it| (it.speed, it.last));
+        // The other way it sets out anew.
+        let speed = if (to - at) * (from - at) > 0.0 { speed } else { 0.0 };
+        Some(Self { list, to, speed, stood: at, last })
+    }
+
+    /// With each picture. Nothing: it is there, or a hand scrolls the list.
+    fn on(mut self, doc: &mut Document) -> Option<Self> {
+        if !doc.is_attached(self.list) || (doc.node(self.list).scroll.y - self.stood).abs() > 0.5 {
+            return None;
+        }
+        // One that stood still sets out with a small step, and one that is late catches up.
+        let since = self.last.replace(doc.now).map_or(0.008, |last| ((doc.now - last) / 1000.0).clamp(0.0, 0.1));
+        let way = self.to - self.stood;
+        let left = if crate::pace::at_once(doc) { 0.0 } else { glide(way.abs(), &mut self.speed, since) };
+        let there = left <= 0.5;
+        self.stood = if there { self.to } else { self.to - left.copysign(way) };
+        doc.set_scroll(self.list, 0.0, self.stood);
+        self.stood = doc.node(self.list).scroll.y;
+        (!there).then(|| {
+            doc.wake_at(doc.now);
+            self
+        })
     }
 }
 
@@ -405,7 +493,6 @@ fn result(
 ) -> NodeId {
     ui!(retain doc, at =>
         <div class="model-result" title={format!("{}{}", c.title(i), did.says)} on:click={press(goes)}>
-            if let Some(effort) = did.effort.and_then(|step| c.all[i].efforts.get(step)) { <span>{words::effort(effort)}</span> }
             <span class="model-index digits">{if charts { did.score.to_string() } else { format!("AA {}", did.score) }}</span>
         </div>
     )
@@ -433,15 +520,14 @@ fn row_of(
 ) -> NodeId {
     let model = |doc: &mut Document, at: NodeId, i: usize, title: &str, mark: Option<Icon>| {
         let last = matches!(row, InList::Last(_));
-        // One used last comes back with the effort that it had.
-        let effort = c.effort_of_last(i).filter(|_| last).map(|step| words::effort(&c.all[i].efforts[step]));
+        // One used last comes back with the effort that it had, which the slider says.
         let goes = move |n: &mut Nova| if last { takes_last(n, i) } else { takes(n, i) };
         ui!(retain doc, at =>
             <div class="row model-row" class:on={on} class:over={beside.over == Some(i)}
                 on:pointerenter={move |doc: &mut Document, _: &mut Event| chart::over(doc, i, true)}
                 on:pointerleave={move |doc: &mut Document, _: &mut Event| chart::over(doc, i, false)}>
                 <button class="model-one" tabindex="-1" role="option" aria-selected={(c.chosen == Some(i)).to_string()}
-                    on:click={press(goes)}>if let Some(mark) = mark { <i:{mark} class="models-mark"/> }<span class="fades models-name">{title}</span>if let Some(effort) = &effort { <span class="models-effort">{effort}</span> }if !c.note(i).is_empty() { <span class="fades models-retires">{c.note(i)}</span> }</button>
+                    on:click={press(goes)}>if let Some(mark) = mark { <i:{mark} class="models-mark"/> }<span class="fades models-name">{title}</span>if !c.note(i).is_empty() { <span class="fades models-retires">{c.note(i)}</span> }</button>
                 if beside.for_new == Some(row) { <button class="act bare models-new" tabindex="-1" on:click={press(|n| n.act(Desk::use_for_new))}>{words::FOR_NEW}</button> }
                 if let Some(did) = beside.scores[i] { {|doc: &mut Document, at| result(doc, at, c, i, did, beside.charts, goes)} }
                 {|doc: &mut Document, at| star(doc, at, c, i)}
@@ -483,13 +569,13 @@ fn row_of(
             let it = c.unlisted.as_ref().unwrap_or(&empty);
             ui!(retain doc, at =>
                 <div class="row models-unlisted" class:on={on || c.at().is_none()} role="option" aria-selected="true">
-                    <i:{marks::agent(&it.agent)} class="models-mark"/><span class="fades models-name">{&it.name}</span><span class="models-effort">{&it.effort}</span>
+                    <i:{marks::agent(&it.agent)} class="models-mark"/><span class="fades models-name">{&it.name}</span>
                     if !it.says.is_empty() { <span class="fades models-retires">{&it.says}</span> }
                 </div>
             )
         }
         InList::Add => ui!(retain doc, at =>
-            <button class="row models-add" class:on={on} tabindex="-1" aria-expanded={c.adds.to_string()} on:click={press(|n| n.act(Desk::open_others))}><i:plus/><span class="fades">"Add"</span></button>
+            <button class="row models-add" class:on={on} tabindex="-1" aria-expanded={c.adds.to_string()} on:click={press(|n| n.act(Desk::open_others))}><i:plus/><span class="fades">"Add an agent"</span></button>
         ),
         InList::Other(n) => {
             let it = &c.others[n];
@@ -525,10 +611,14 @@ fn does(doc: &mut Document, at: NodeId, thing: ThingId, it: &Provider) -> NodeId
 /// The press on it.
 fn goes_on(nova: &mut Nova, thing: ThingId, it: &Provider) {
     let Some((_, does)) = &it.does else { return };
-    nova.shut();
+    let for_new = thing == ThingId::default();
+    shuts(nova);
     match does {
         // This list has gone, so the next one hangs from where it did.
-        Does::Uses(_) => first::offers(nova, &it.agent, Under::Node(format!("model-{thing}"))),
+        Does::Uses(_) => {
+            let from = if for_new { nova.see::<From>().0.clone() } else { format!("model-{thing}") };
+            first::offers(nova, &it.agent, Under::Node(from))
+        }
         does => connected::act(nova, Row::Agent(it.at), does),
     }
 }
@@ -556,8 +646,13 @@ fn keys(doc: &mut Document, ev: &mut Event) {
         Some(Key::Enter) => Move::Enter,
         _ => return,
     };
+    // Held, it stops at the first line and at the last one.
+    let held = ev.repeat;
     taken(ev);
     hand(doc, move |n| {
+        if held && n.desk.choosing().is_some_and(|c| c.ends(does)) {
+            return;
+        }
         let other = |c: &Choosing| {
             if let Some(InList::Other(i)) = c.at() { Some((c.thing, c.others[i].clone())) } else { None }
         };
@@ -572,8 +667,13 @@ fn keys(doc: &mut Document, ev: &mut Event) {
 /// Nothing is chosen here any more, so the sheet goes, too.
 fn goes(nova: &mut Nova) {
     if nova.desk.choosing().is_none() && !reach::chose(nova) {
-        nova.shut();
+        shuts(nova);
     }
+}
+
+/// Over the settings it goes alone.
+fn shuts(nova: &mut Nova) {
+    if nova.is_open_over(NAME) { nova.shut_over() } else { nova.shut() }
 }
 
 fn takes_last(nova: &mut Nova, i: usize) {
