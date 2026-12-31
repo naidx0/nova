@@ -11,6 +11,7 @@ jobs:
     outputs: { jobs: "${{ steps.it.outputs.jobs }}", issue: "${{ steps.it.outputs.issue }}" }
     steps:
       - uses: actions/checkout@v5
+      - run: git --version; python3 --version; time python3 tools/cloud/test_cloud.py
       - id: it
         run: git log -1 --format=%B | python3 tools/cloud/asks.py >> "$GITHUB_OUTPUT"
   t:
