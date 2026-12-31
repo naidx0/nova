@@ -10,7 +10,7 @@ use stencil_window::system::OpenDialog;
 
 use super::ask::{self, Asked};
 use super::crew::{self, Crew};
-use super::{given, goal, going::Going, helps, names, prints, sees, swap, voice, waits};
+use super::{given, goal, going::Going, helps, left, names, prints, sees, swap, voice, waits};
 use crate::control::beside;
 use crate::float::Under;
 use crate::keys::here;
@@ -434,6 +434,12 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
             </div>
         );
     }
+    // Something wants the person here already, or a line says why nothing goes on: a computer that is away, a plan that is used
+    // up, no room. That is enough.
+    let stands = nova.desk.stands_at(thing).is_some()
+        || nova.desk.no_plan_at(thing).is_some()
+        || nova.desk.thing(thing).is_some_and(|it| it.waits);
+    let wants = asks || stands || nova.desk.waits_for(thing).is_some() || !nova.desk.said_waiting(thing).is_empty();
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
     let plan = nova.desk.waits_for_plan(thing).filter(|_| now.is_some());
@@ -531,6 +537,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let held = doc.focused().filter(|it| doc.get_element_by_id(&crew::switch(thing)) == Some(*it));
     let row = ui!(retain doc, at =>
         <div class="box-above" on:pointerenter={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, None)} on:pointerleave={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, Some(false))}>
+            if !wants { {|doc: &mut Document, at| left::draw(doc, at, nova, thing)} }
             if there || inbox {
                 <div class="over-view glass" class:over-alone={!there} class:over-wide={inbox} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
                     <div class="over-in">

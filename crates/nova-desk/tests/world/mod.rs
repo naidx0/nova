@@ -711,6 +711,7 @@ impl Engine {
                     Get::Running => Got::Running(vec![]),
                     Get::Spent { .. } => Got::Spent(self.spent.clone()),
                     Get::Logged { .. } => Got::Logged(self.logged.clone()),
+                    Get::Holds => Got::Holds(vec![]),
                     Get::Takes { .. } => Got::Takes(self.takes.clone()),
                     Get::Held => Got::Held(Default::default()),
                     Get::Prints { .. } => Got::Prints { text: String::new(), had: 0, over: true },

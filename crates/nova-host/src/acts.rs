@@ -548,7 +548,7 @@ pub fn perform(
             crate::commands::stop(w, call.0, true)?;
             return Ok(Some((*thing, Order::StopCall(*call))));
         }
-        Act::Job { thing, .. } => {
+        Act::Job { thing, .. } | Act::KeepJob { thing, .. } => {
             thing_of(w, *thing)?;
         }
         Act::End { thing } => {

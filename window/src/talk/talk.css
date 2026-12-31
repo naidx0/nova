@@ -739,6 +739,15 @@
 .over-slot > .over-sheet { border-radius: 0; background: none; backdrop-filter: none; box-shadow: none; }
 @starting-style { .over-crew, .over-slot > .over-sheet { opacity: 0; transform: none; } }
 :is(.over-crew, .over-slot > .over-sheet).bye { opacity: 0; transition-duration: var(--goes); }
+/* What was left behind: a quiet line of its own, with two words for it. Only its name gives room. */
+.left-behind { display: flex; align-items: center; gap: 4px; height: 28px; margin: 0 40px 8px 12px; font: var(--work); color: var(--words3); white-space: nowrap; pointer-events: auto; transition: opacity var(--comes) var(--lands); }
+.left-behind.bye { opacity: 0; transition-duration: var(--goes); }
+@starting-style { .left-behind { opacity: 0; } }
+.behind-in { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.behind-says { flex: 0 1 auto; min-width: 0; display: flex; margin: 0 6px 0 0; white-space: pre; }
+.behind-name { min-width: 0; margin-right: -14px; }
+.behind-rest { flex: none; }
+@container pane (max-width: 560px) { .left-behind { margin: 0 30px 8px 12px; } }
 /* Keep the controls under the pointer when a list opens above them. */
 .talk-now { --to-talk: -28px; display: flex; align-items: center; gap: 16px; position: relative; height: 28px; margin: 0 40px 8px; font: var(--work); color: var(--words2); white-space: nowrap; }
 .talk-now .over-signs { margin-right: -8px; }
@@ -838,7 +847,9 @@
 .going-go .ico { flex: none; width: 15px; height: 15px; color: var(--words3); }
 .row > .going-name { flex: 0 1 auto; }
 .row > .going-says { flex: 1 1 0; min-width: 40%; color: var(--words3); }
-.going-go .helper-time { margin-left: auto; }
+.going-go .helper-time, .going-holds { margin-left: auto; }
+.going-holds { flex: none; color: var(--words2); font: var(--second); }
+.going-holds + .helper-time { margin-left: 0; }
 .going-line.calls-you :is(.ico, .going-says) { color: var(--ask-words); }
 .going-line:has(.act) .going-go { padding-right: 112px; }
 .going-end { position: absolute; top: 2px; right: 4px; }

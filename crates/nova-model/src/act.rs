@@ -189,6 +189,11 @@ pub enum Act {
         job: JobId,
         on: bool,
     },
+    /// What `Job::idle` says of this one was read, and it goes on. It is not said of it again.
+    KeepJob {
+        thing: ThingId,
+        job: JobId,
+    },
     /// It was told to stop and does not: its program is ended. The talk stays and can go on.
     End {
         thing: ThingId,

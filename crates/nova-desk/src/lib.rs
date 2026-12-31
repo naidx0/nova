@@ -114,6 +114,7 @@ pub use groups::{Group, Left, Lines, SIZES};
 pub use hints::{Help, Hint, Near};
 pub use holds::GoesOn;
 pub use hops::{Among, Arrived, Job, Passed, Talk, Trace};
+pub use jobs::{LeftBehind, holds, job_name};
 pub use keys::{Command, KEYS, Key, command};
 pub use line::{Meter, Number, is_full, load_meters, load_words, percent, size, speed};
 pub use list::{Computer, Entry, Look, Need, Open, Project, Sentence, WaitsFor};
@@ -416,6 +417,8 @@ pub(crate) struct Host {
     /// How often sessions were given there what is remembered, once it has said so, and how it stood when that was asked for.
     given: Option<nova_model::Given>,
     given_of: Option<panels::Stood>,
+    /// What each job there holds, as long as somebody looks.
+    weights: jobs::Weights,
     /// What Nova and its errands made there, once it has said so, and how it stood with them when that was asked for.
     library: Option<Vec<nova_model::Piece>>,
     library_of: Option<(usize, Ms)>,
@@ -528,6 +531,8 @@ enum Asked {
     Logged,
     /// What takes that computer, or with true its disk.
     Takes(bool),
+    /// What each job holds there.
+    Holds,
     Library,
     /// How often sessions were given what is remembered.
     Given,
@@ -710,6 +715,8 @@ pub struct Desk {
     tidied: Option<holds::Tidied>,
     /// What goes on in what was closed just now, until the person was told.
     going_on: Option<holds::GoesOn>,
+    /// The jobs that were stopped here, and when each was gone.
+    jobs_stopped: HashMap<nova_model::JobId, Option<Ms>>,
     /// The main agent's talk lies over the window, whatever is in front.
     reached: Option<ThingId>,
     folds: folds::Folds,
@@ -986,6 +993,7 @@ impl Desk {
     /// The time now. Say it before anything else that happened.
     pub fn time(&mut self, now: Ms) {
         self.now = now;
+        self.again_is_over();
         self.comes_back();
         self.tell_edits();
         self.escape_over(None);
@@ -1843,6 +1851,9 @@ impl Desk {
                 }
                 *self.hosts[h].takes.of(disk) = Some((self.now, all));
                 self.show(Show::Takes);
+            }
+            (Asked::Holds, got) => {
+                self.heard_weights(h, if let Ok(Got::Holds(all)) = got { all } else { vec![] });
             }
             (Asked::Came(of), got) => self.came_came(h, id, of, got),
             (Asked::Library, Ok(Got::Library(all))) => {

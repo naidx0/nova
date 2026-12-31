@@ -32,6 +32,7 @@ mod inside;
 mod jobs;
 mod leads;
 mod leave;
+mod left;
 mod library;
 pub mod load;
 mod logs;
@@ -417,6 +418,7 @@ struct Host {
     /// A window shows how busy this computer is.
     looked_at: Notify,
     takes: takes::Seen,
+    holding: left::Holding,
     /// Nova is at something, so a thread that rests may matter to that.
     errands: AtomicBool,
     /// Held as long as anything here can still write.
@@ -697,6 +699,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         brought: door::Brought::default(),
         looked_at: Notify::new(),
         takes: takes::Seen::default(),
+        holding: left::Holding::default(),
         servers: servers::Servers::new(keys, limits.servers),
         outside: other.as_ref().and_then(|door| door.outside()),
         errands: AtomicBool::new(true),
@@ -1569,7 +1572,8 @@ impl Host {
         }
         let agent_is_here = |name: &str| self.agents.iter().any(|a| a.name() == name);
         // Before the lock: whoever looks at what runs holds these two the other way round.
-        let over = matches!(it.act, Act::Job { thing, job, .. } if !self.has_job(thing, job));
+        let over =
+            matches!(it.act, Act::Job { thing, job, .. } | Act::KeepJob { thing, job } if !self.has_job(thing, job));
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
@@ -1641,6 +1645,7 @@ impl Host {
                     match it.act {
                         Act::Job { thing, job, .. } if job.0 == thing.0 => self.ends_command(thing),
                         Act::Job { job, on, .. } => self.job(job, on),
+                        Act::KeepJob { job, .. } => self.keeps_job(job),
                         Act::Settle { .. } | Act::With { .. } | Act::Batch { .. } => self.look_at_jobs(),
                         Act::Tidy { .. } => self.unused.chosen.notify_one(),
                         _ => {}
@@ -1732,6 +1737,7 @@ impl Host {
                 | Get::Plans
                 | Get::Paces
                 | Get::Running
+                | Get::Holds
                 | Get::Spent { .. }
                 | Get::Logged { .. }
                 | Get::Takes { .. }
@@ -1882,6 +1888,7 @@ impl Host {
                 give(got.map(Got::Paces).map_err(failed));
             }
             Get::Running => self.spawn(async move { give(Ok(Got::Running(host.running().await))) }),
+            Get::Holds => _ = tokio::task::spawn_blocking(move || give(Ok(Got::Holds(host.holds())))),
             Get::Spent { since } => {
                 tokio::task::spawn_blocking(move || {
                     // Its own way into the file: a search meanwhile does not wait for it.

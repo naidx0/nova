@@ -971,6 +971,8 @@ impl Nova {
             self.act(|d| d.letters_turn());
         }
         let letters = self.desk.letters_due().map(|at| self.clock + (at - now()).max(0) as f64 / 1000.0);
+        // One that was stopped can be started again until then.
+        let again = self.desk.again_until().map(|at| self.clock + (at - now()).max(0) as f64 / 1000.0);
         foot::turn(self);
         alerts::turn(self);
         talk::sends(self);
@@ -1041,7 +1043,7 @@ impl Nova {
         let stands = crate::press::turn(self);
         self.lets_go = self.lets_go.filter(|at| self.clock < *at);
         let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters];
-        let all = all.into_iter().chain([self.lets_go]).flatten();
+        let all = all.into_iter().chain([self.lets_go, again]).flatten();
         self.flow.wakes(crate::start::LATER).into_iter().chain(all).reduce(f64::min)
     }
 

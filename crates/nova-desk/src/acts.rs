@@ -245,6 +245,7 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::Batch { does: DoBatch::Stop, .. }
             | Act::StopCall { .. }
             | Act::Job { .. }
+            | Act::KeepJob { .. }
             | Act::SendNow { .. }
             | Act::Switch { .. }
             | Act::End { .. }
