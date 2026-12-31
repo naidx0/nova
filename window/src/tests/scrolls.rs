@@ -111,7 +111,7 @@ fn the_page_keys_go_through_a_talk() {
     let mut s = long(3, 0);
     let talk = s.one(".pane.on .talk-scroll");
     let at = |s: &Screen| s.window.ui.node(talk).scroll.y;
-    let (high, end) = (s.rect(talk)[3], s.window.ui.max_scroll(talk).y);
+    let high = s.rect(talk)[3];
     let press = |s: &mut Screen, key, times: usize| {
         for _ in 0..times {
             s.key(key, Modifiers::default());
@@ -135,7 +135,9 @@ fn the_page_keys_go_through_a_talk() {
         press(&mut s, Key::Home, 1);
         assert_eq!(at(&s), 0.0, "to its beginning");
         press(&mut s, Key::End, 1);
-        assert!(at(&s) >= end - 1.0, "and to its end");
+        // What was not seen yet is taken for higher or lower than it is, and the end with it.
+        let end = s.window.ui.max_scroll(talk).y;
+        assert!(at(&s) >= end - 1.0, "and to its end: {} of {end}", at(&s));
         assert_eq!(s.window.ui.focused().is_some(), boxed, "who writes still writes");
     }
     // In words Home and End are the caret's, and with a page one still looks something up.
@@ -154,14 +156,14 @@ fn the_page_keys_go_through_a_talk() {
 }
 
 /// `NOVA_PICTURES=<folder> cargo nextest run --run-ignored all -E 'test(how_a_long_talk_scrolls)'` writes the table there.
-/// Each hand goes as before that and as it is now. `NOVA_TURNS=28`: of 50 steps each. `NOVA_OTHERS=4`, `NOVA_SECONDS=12`, `NOVA_ONLY=wheel`.
+/// Each hand goes as before that and as it is now. `NOVA_TURNS=16`: of 50 steps each. `NOVA_OTHERS=4`, `NOVA_SECONDS=8`, `NOVA_ONLY=wheel`.
 #[test]
 #[ignore = "a measurement"]
 fn how_a_long_talk_scrolls() {
     let set = |name: &str, or: &str| std::env::var(name).unwrap_or(or.into());
     let number = |name, or| set(name, or).parse::<usize>().unwrap();
     let (turns, others, seconds, only) =
-        (number("NOVA_TURNS", "28"), number("NOVA_OTHERS", "4"), number("NOVA_SECONDS", "12"), set("NOVA_ONLY", ""));
+        (number("NOVA_TURNS", "16"), number("NOVA_OTHERS", "4"), number("NOVA_SECONDS", "8"), set("NOVA_ONLY", ""));
     let mut s = long(turns, others);
     let mut table = "| The hand | pictures a second | worked out, ms: middle, 19 of 20, worst | drawn, ms: middle, 19 of 20, worst | from the hand to the picture, ms: middle, 19 of 20, worst | of so many worked on for more than 8 ms, 16.7 ms | points gone |\n|---|---|---|---|---|---|---|\n".to_owned();
     let both = HANDS.into_iter().filter(|it| it.0.contains(&only)).flat_map(|it| [(it, true), (it, false)]);
