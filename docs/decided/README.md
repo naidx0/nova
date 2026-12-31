@@ -3,6 +3,16 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 98. What pops up has the glass of 0.0.10, the settings keep theirs
+
+**Decided**, 31 December 2026. 0.0.10 on a Mac beside 0.0.11, over words and over a picture
+
+> 0.0.10 is good for glasas on pop ups, just not settings, otherwise stuff looks good, reviewing the copy live as well right now on my coputers to see whats up
+
+**So:** The menus, the lists at / and @, the list of models and whatever else opens over something take the clear glass that 0.0.10 had on a Mac, now on both systems. The settings keep the deep glass of 0.0.11. The rest of 0.0.11 looks good.
+
+**Where it stands:** The cloud builds it, with a pair of pictures for the owner.
+
 ## 97. The sign of what one installs inside Nova
 
 **Asked for**, 31 December 2026. The queue for 0.0.12
@@ -21,7 +31,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Every account with what is left of it in one place, and the session goes on elsewhere with one press. Another agent may take over by itself where one has said so once. **By itself to a second plan of the same maker is not built before it was asked once more:** OpenAI forbids to "circumvent any rate limits or restrictions" (terms of 1 January 2026), Anthropic does not permit that a program routes requests through plans for its users, rule 6 of this repository says no, and what is at stake is the account of the person. With keys that are paid by use it is allowed.
 
-**Where it stands:** Another agent by itself, once one ticked it, is being built. Whether Nova goes to a second plan of the same maker by itself was asked on 31 December and is open.
+**Where it stands:** Another agent by itself, once one ticked it, is being built. Whether Nova goes to a second plan of the same maker by itself was asked on 31 December and is open: the first question was not clear ("what do you mean use nova for switching accounts?"), so it is asked again in plain words.
 
 ## 95. The glass of the cards at the foot, of / and of @ stays
 
@@ -31,7 +41,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** I read "photo cards" as the cards at the footer. There and in the lists that open at / and @ the glass of 0.0.10 is right and stays.
 
-**Where it stands:** Nothing to change. Whoever touches the glass lays those three beside 0.0.10 first.
+**Where it stands:** Sharpened by 98: the same glass for everything that pops up.
 
 ## 94. Memory opens with the cards of 29 December
 
@@ -273,7 +283,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** It counts as mended when it holds in the real list with hundreds of helpers, on both computers, after a restart and after an update. Until then it is open.
 
-**Where it stands:** #662 and #674: proof with a copy of a list as large as the owner's.
+**Where it stands:** #662 and #674. It holds since the update to 0.0.11 on 31 December: the lists of both computers, taken after it, show no helper in "Settled", also while one computer is away and when a window begins from nothing.
 
 ![Helpers in "Settled" are a fault](pictures/73-settled.png)
 
