@@ -25,7 +25,9 @@ use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerB
 use super::tests::{page, says};
 use crate::control::{self, List};
 use crate::nova::WALL;
+use crate::talk::proof_tests::{Last, hears_work};
 use crate::tests::Screen;
+use crate::windows::tests::{lies_open, window};
 
 const LOOKS: [&str; 2] = ["night", "black"];
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
@@ -43,7 +45,11 @@ struct Look {
 
 /// The same way in every look and size, each time in a window of its own: a menu that is open closes with another size.
 fn each(entry: &'static str, makes: impl Fn() -> Screen, walks: impl Fn(&mut Look)) {
-    for look in LOOKS {
+    each_of(&LOOKS, entry, makes, walks);
+}
+
+fn each_of(looks: &[&'static str], entry: &'static str, makes: impl Fn() -> Screen, walks: impl Fn(&mut Look)) {
+    for look in looks {
         for (wide, high) in SIZES {
             let mut s = makes();
             s.window.nova.act(|d| _ = d.set("frame", look));
@@ -563,34 +569,83 @@ fn a_password_manager_that_needs_its_program() {
     });
 }
 
+/// Chrome and Edge are here too. Their programs are not, so they have no sign.
+fn with_browsers(s: &mut Screen) {
+    let home = s.window.nova.data.join("home");
+    let browsers = if cfg!(target_os = "macos") {
+        ["Library/Application Support/Google/Chrome", "Library/Application Support/Microsoft Edge"]
+    } else {
+        ["AppData/Local/Google/Chrome/User Data", "AppData/Local/Microsoft/Edge/User Data"]
+    };
+    for it in browsers {
+        std::fs::create_dir_all(home.join(it).join("Default")).unwrap();
+        std::fs::write(home.join(it).join("Default/Bookmarks"), "{}").unwrap();
+    }
+    std::fs::create_dir_all(home.join("programs")).unwrap();
+    for it in ["Chrome", "Edge"] {
+        std::fs::write(home.join("programs").join(it), "").unwrap();
+    }
+    super::web(&mut s.window.nova).brings.home = Some(home);
+}
+
+const JARS: &str = "How many jars are left in the stock list?";
+const ORDERS: &str = "Put this month's orders into the stock list.";
+
+/// A session about the shop, and two windows of one program beside Nova.
+fn two_windows() -> Screen {
+    let hello = "Is the order form ready for the spring?";
+    let borrow = |window| format!("call borrow {}", json!({"window": window, "why": "The numbers are only there."}));
+    let does = [
+        (hello, "say It is. All nine fields work on a phone, too.".to_owned()),
+        (JARS, borrow("Stock list") + "\nsay There are 412 jars left."),
+        (ORDERS, borrow("Order form") + "\nwait"),
+    ];
+    let does: serde_json::Map<_, _> = does.into_iter().map(|(said, does)| (said.into(), json!(does))).collect();
+    let mut s = Screen::with(|data| std::fs::write(data.join("plays.json"), Value::Object(does).to_string()).unwrap());
+    s.say(hello);
+    s.until("an answer", |s| s.says(".answer").contains("nine fields"));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    lies_open(&mut s, vec![window(1, "Order form", None), window(3, "Stock list", None)]);
+    s
+}
+
+/// 35: an agent needs two windows of one program.
+#[test]
+#[ignore = "pictures to look at"]
+fn two_windows_of_one_program() {
+    each("35-program", two_windows, |it| {
+        it.s.say(JARS);
+        it.s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+        it.shot("1-question");
+        // The version before has no word for the whole program.
+        let whole = it.s.says(".question .pill").contains("session");
+        assert!(it.press(&[if whole { ".question .pill:nth-child(2)" } else { ".question .pill" }]));
+        it.s.until("it has it", |s| s.text().contains("412 jars left"));
+        it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
+        it.shot("2-lent");
+        it.s.run(1100.0);
+        it.s.say(ORDERS);
+        it.s.until("it has it or asks", |s| {
+            !s.all(".question .pill").is_empty() || s.text().contains("Took \"Order form\" of Shop")
+        });
+        it.shot("3-another");
+    });
+}
+
 /// 7: somebody is new here, with two other browsers.
 #[test]
 #[ignore = "pictures to look at"]
 fn setting_up_this_computer() {
     let makes = || {
         let mut s = starts(|_| ());
-        let home = s.window.nova.data.join("home");
-        let browsers = if cfg!(target_os = "macos") {
-            ["Library/Application Support/Google/Chrome", "Library/Application Support/Microsoft Edge"]
-        } else {
-            ["AppData/Local/Google/Chrome/User Data", "AppData/Local/Microsoft/Edge/User Data"]
-        };
-        for it in browsers {
-            std::fs::create_dir_all(home.join(it).join("Default")).unwrap();
-            std::fs::write(home.join(it).join("Default/Bookmarks"), "{}").unwrap();
-        }
-        std::fs::create_dir_all(home.join("programs")).unwrap();
-        // Their programs are not here, so they have no sign.
-        for it in ["Chrome", "Edge"] {
-            std::fs::write(home.join("programs").join(it), "").unwrap();
-        }
-        super::web(&mut s.window.nova).brings.home = Some(home);
+        with_browsers(&mut s);
         s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
         s
     };
     each("07-set-up", makes, |it| {
         it.shot("1-new-tab");
-        assert!(it.press(&["#bring-first"]));
+        // Nova 0.0.10 offered it here. Since then a new tab stays empty, and the gear leads to the page that has it.
+        assert!(it.press(&["#bring-first", "#settings"]));
         it.shot("2-new-tab-menu");
         it.escape();
         it.opens(List::Connected);
@@ -599,6 +654,41 @@ fn setting_up_this_computer() {
         assert!(it.press(&["#setup-here", "#bring-over"]));
         it.shot("4-connections-menu");
     });
+}
+
+/// 86: what one press on the gear shows to who has nothing yet, and to who has an agent and their bookmarks.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_settings_of_who_sets_up_nova() {
+    let new = || {
+        let mut s = Screen::with(|data| {
+            let all = six();
+            let bare = all.as_array().unwrap().iter().map(|it| json!({"name": it["name"], "label": it["label"]}));
+            agents(data, &bare.collect());
+        });
+        with_browsers(&mut s);
+        s.until("the question", |s| !s.all(".minute-plan").is_empty());
+        s
+    };
+    let half = || {
+        let mut s = starts(|_| ());
+        // They came over once.
+        super::web(&mut s.window.nova).brings = super::brings::Brings::read(&[("brought-over".into(), b"1".to_vec())]);
+        with_browsers(&mut s);
+        for (address, title) in [("https://news.example/", "News"), ("https://recipes.example/", "Recipes")] {
+            _ = super::web(&mut s.window.nova).known.marks(address, title, true);
+        }
+        s
+    };
+    let opens = |it: &mut Look, moment: &str| {
+        // Nova looks at the disk two seconds after it began.
+        it.s.run(3000.0);
+        assert!(it.press(&["#settings"]));
+        it.s.run(1500.0);
+        it.shot(moment);
+    };
+    each("86-set-up", new, |it| opens(it, "1-new"));
+    each("86-set-up", half, |it| opens(it, "2-half"));
 }
 
 fn skill(base: &Path, name: &str, about: &str) {
@@ -1382,6 +1472,137 @@ fn what_nova_remembers() {
     });
 }
 
+/// 39: three helpers are at work and two wait, for this computer has no memory left. The talk of their session, all of them
+/// over the box and beside it, each with the pointer on one that waits, and the talk of that one. Desk has room.
+#[test]
+#[ignore = "pictures"]
+fn a_helper_that_waits_for_room() {
+    let names = ["Honey at six shops", "Labels for the jars", "Letter to the beekeeper", "Prices of last year", "Jars"];
+    let does = ["Reading the page of Feldberg", "Running npm test", "Editing letter.md"];
+    let makes = || {
+        let mut s = starts(|_| ());
+        talks(&mut s);
+        crate::talk::tests::job(&mut s, 5, 0);
+        s
+    };
+    let desk = HostId(uuid::Uuid::from_u128(39));
+    // Where one could begin is asked of the engine, which knows nothing of these.
+    let answers = |s: &mut Screen| {
+        // Before the engine can say no.
+        for _ in 0..20 {
+            let asks =
+                |it: &nova_model::Up| serde_json::to_value(it).is_ok_and(|it| it["get"]["get"]["places"].is_string());
+            if s.window.nova.asked.iter().any(asks) {
+                break;
+            }
+            s.frame();
+        }
+        let asked: Vec<Value> = s.window.nova.asked.drain(..).filter_map(|it| serde_json::to_value(it).ok()).collect();
+        for it in asked.iter().filter(|it| it["get"]["get"]["places"].is_string()) {
+            let place = json!([{"host": desk, "name": "Desk"}]);
+            let got = json!({"got": {"id": it["get"]["id"], "got": {"Ok": {"places": place}}}});
+            if let Ok(got) = serde_json::from_value(got) {
+                s.window.nova.act(|d| d.hear(HERE, got));
+            }
+        }
+        s.run(100.0);
+    };
+    each("39-waits", makes, |it| {
+        let of = it.s.window.nova.here().unwrap();
+        let now = crate::nova::now();
+        let mut all: Vec<Thing> = it.s.window.nova.desk.things().filter(|it| it.from == Some(of)).cloned().collect();
+        all.sort_by_key(|it| it.id);
+        let rev = all[0].rev + 1_000;
+        for (n, one) in all.iter_mut().enumerate() {
+            let pick = nova_model::Pick { agent: "claude".into(), model: None, effort: None };
+            (one.rev, one.name, one.made) = (rev, names[n].into(), now - (4 - n as i64) * 10_000 - MINUTE);
+            (one.kind, one.answers, one.touched) = (Kind::Thread { pick: Some(pick) }, None, now);
+            if let Some(does) = does.get(n) {
+                one.line = (*does).into();
+                continue;
+            }
+            *one = with(one.clone(), json!({"waits": true, "lacks": "memory"}));
+            // What the engine of each version says.
+            one.line = match (serde_json::to_value(&*one).unwrap()["lacks"].is_null(), n) {
+                (true, _) => "Waits, its computer is busy",
+                (_, 3) => "Waits for memory",
+                _ => "Waits for memory, 1 before it",
+            }
+            .into();
+            one.mark = Mark::Working { work: Work::Think };
+        }
+        let last = all[4].id;
+        let host = Host {
+            id: desk,
+            name: "Desk".into(),
+            system: "windows".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        let rows = all.into_iter().map(Row::Thing).collect();
+        it.s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev, rows, anew: false }));
+        // With each new line to Desk it is asked again, and sometimes the engine is quicker with its no.
+        let knows = |it: &mut Look| {
+            for _ in 0..12 {
+                let (host, start, nova) = (host.clone(), StartId::new(), ThingId::new());
+                it.s.window.nova.asked.clear();
+                it.s.window.nova.act(|d| {
+                    d.link("ssh:desk");
+                    d.hear("ssh:desk", Down::Welcome { protocol: PROTOCOL, host, start, nova });
+                    d.hear("ssh:desk", Down::Rows { rev: 1, rows: vec![], anew: true });
+                });
+                answers(&mut it.s);
+                if !it.s.all("[data-does=\"elsewhere\"]").is_empty() {
+                    break;
+                }
+            }
+        };
+        knows(it);
+        it.shot("1-talk");
+        let points = |it: &mut Look, all: &str| {
+            let at = it.s.all(all).into_iter().rfind(|at| it.s.rect(*at)[2] > 0.0);
+            at.into_iter().for_each(|at| it.s.over(at));
+        };
+        points(it, ".who-helps .helps");
+        it.shot("2-talk-pointed");
+        it.s.over_nothing();
+
+        let id = crate::talk::crew::switch(of);
+        if it.press(&[&format!("[id=\"{id}\"]")]) {
+            knows(it);
+            points(it, ".crew-list .helps");
+            it.shot("3-over");
+            it.escape();
+        }
+        crate::helpers::sees(&mut it.s.window.nova, of);
+        it.s.run(400.0);
+        knows(it);
+        it.s.over_nothing();
+        it.shot("4-page");
+        points(it, ".helpers-row");
+        it.shot("5-page-pointed");
+
+        it.s.window.nova.act(|d| d.go(View::Thing(last)));
+        let mut items = talk(last, rev, now - MINUTE, "How many jars are left in the cellar?", "");
+        if let Down::Items { items, .. } = &mut items {
+            items.truncate(1);
+            if let Body::Said(said) = &mut items[0].body {
+                said.sent = Sent::Waiting;
+            }
+        }
+        for _ in 0..8 {
+            it.s.window.nova.act(|d| d.hear(HERE, items.clone()));
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            it.s.run(100.0);
+            answers(&mut it.s);
+        }
+        knows(it);
+        it.s.over_nothing();
+        it.shot("6-own");
+    });
+}
+
 /// Sixty pictures a second by a clock of its own, so a busy computer changes nothing. With `ffmpeg` it is a film, else the
 /// pictures lie there by their numbers, for `ffmpeg -framerate 60 -i <name>-%04d.png -pix_fmt yuv420p <name>.mp4`.
 pub struct Film {
@@ -1498,6 +1719,7 @@ fn left(n: u128, thing: ThingId, words: &str, port: Option<(u16, &str)>) -> Job 
         since: crate::nova::now() - 3 * MINUTE * n as i64,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     }
 }
 
@@ -1511,6 +1733,7 @@ fn beside(s: &mut Screen, all: &[Beside]) {
         port: port.map(|(port, page)| Port { port, page: Some(page.into()) }),
         since: crate::nova::now() - 12 * MINUTE,
         terminal: terminal.map(|it| ThingId(uuid::Uuid::from_u128(it))),
+        mega: 0,
     };
     crate::fresh::going::pretends(&mut s.window.nova, all.iter().map(one).collect());
 }
@@ -1562,6 +1785,71 @@ fn what_runs_now_under_a_new_tab() {
         if it.press(&[".now-on-more"]) {
             it.s.over_nothing();
             it.shot("13-all");
+        }
+    });
+}
+
+/// 38: a model server of 1.8 GB that ran for four hours with two small ones beside it: under a new tab, in the side of its
+/// session, and over the box of it. The version before says none of the numbers.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_stays_running() {
+    const HOUR: i64 = 3_600_000;
+    let scene = || {
+        let mut s = Screen::new();
+        s.say("called Words for the shop\nsay The model runs at **localhost:8000**, and the shop at **localhost:5173**. I leave both on for you.");
+        s.until("it rests", |s| {
+            s.says(".answer").contains("The model runs") && s.window.nova.desk.running().is_empty()
+        });
+        let talk = s.window.nova.here().unwrap();
+        let hours = |job: Job| Job { since: crate::nova::now() - 4 * HOUR, ..job };
+        let model = Job {
+            words: "vllm serve small".into(),
+            idle: Some(1_843),
+            ..hours(left(1, talk, "", Some((8000, "Model server"))))
+        };
+        let jobs = vec![
+            hours(left(2, talk, "npm run dev", Some((5173, "Shop")))),
+            hours(left(3, talk, "npm run docs", Some((4000, "Docs of the shop")))),
+            model,
+        ];
+        (s, talk, jobs)
+    };
+    let hears = |s: &mut Screen, jobs: &[Job]| {
+        let now = crate::nova::now();
+        let one = |(job, mega): (&Job, u32)| nova_model::Weight { job: job.id, mega, asked: now - 4 * HOUR };
+        let weighs = jobs.iter().zip([90, 240, 1_843]).map(one).collect();
+        s.window.nova.act(|d| {
+            d.hear(HERE, Down::Jobs(jobs.to_vec()));
+            d.pretends_weights(weighs);
+        });
+        s.run(700.0);
+    };
+    let session = || {
+        let (mut s, _, jobs) = scene();
+        hears(&mut s, &jobs);
+        s
+    };
+    let tab = || {
+        let (mut s, _, jobs) = scene();
+        s.key(Key::Char('t'), CTRL);
+        beside(&mut s, &[("garden", Some((4321, "Garden")), None)]);
+        hears(&mut s, &jobs);
+        s
+    };
+    each("38-stays-running", session, |it| {
+        it.shot("session");
+        if it.press(&["[id^=runs-on-]"]) {
+            it.s.run(400.0);
+            it.shot("list");
+        }
+    });
+    each("38-stays-running", tab, |it| {
+        it.shot("tab");
+        if let Some(row) = it.s.all(".now-on .run-line").first().copied() {
+            it.s.over(row);
+            it.s.run(300.0);
+            it.shot("tab-hand");
         }
     });
 }
@@ -2115,6 +2403,27 @@ fn film_of_tabs_that_nobody_used() {
     WALL.set(None);
 }
 
+/// 745: the head of the settings, in all four looks and three widths.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_head_of_the_settings() {
+    for look in ["night", "ultra", "dusk", "black"] {
+        for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)] {
+            let mut s = starts(|_| ());
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.over_nothing();
+            s.run(600.0);
+            let mut it = Look { s, entry: "745-ribbon", look, wide };
+            it.opens(List::General);
+            crate::ribbon::tests::comes(&mut it.s);
+            it.shot("1-settings");
+            it.to(&["#show-work"]);
+            it.shot("2-settings-end");
+        }
+    }
+}
+
 /// Memory, the Library and Nova's own page, as they stood in 0.0.10: the owner took back what they had become (42 and 82). Laid
 /// beside those of that version they differ in nothing.
 #[test]
@@ -2239,4 +2548,59 @@ fn novas_own_page_as_it_was() {
         it.press(&["#nova-library"]);
         it.shot("5-library");
     });
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn what_proves_work_on_code() {
+    for (name, last) in
+        [("passed", Last::Passed), ("failed", Last::Failed), ("before", Last::Before), ("never", Last::Never)]
+    {
+        let makes = || {
+            let mut s = starts(|_| ());
+            let of = talks(&mut s);
+            hears_work(&mut s, of, last);
+            s
+        };
+        each_of(&["dusk", "night", "ultra", "black"], "61-proof", makes, |it| {
+            it.shot(&format!("{name}-1-closed"));
+            if !matches!(last, Last::Passed | Last::Failed) {
+                return;
+            }
+            // Before 0.0.12 there was none of these, and the names of the files stood there.
+            for (n, what) in ["tests", "numbers", "lines"].into_iter().enumerate() {
+                if it.press(&[&format!(".proof-{what}")]) {
+                    it.shot(&format!("{name}-{}-{what}", n + 2));
+                }
+            }
+        });
+    }
+}
+
+/// 35: the person lends a whole program, and its next window comes without a question.
+#[test]
+#[ignore = "a film"]
+fn film_of_a_program_that_is_lent() {
+    let mut s = two_windows();
+    s.say(JARS);
+    s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+    let mut film = Film::new("35-program-film", s);
+    film.rolls(700.0);
+    let whole = film.s.all(".question .pill")[1];
+    film.taps(whole);
+    let comes = |film: &mut Film, words: &str| {
+        for _ in 0..30 {
+            if film.s.text().contains(words) {
+                break;
+            }
+            film.rolls(50.0);
+        }
+        assert!(film.s.text().contains(words), "{}", film.s.text());
+    };
+    comes(&mut film, "412 jars left");
+    film.rolls(1100.0);
+    film.s.say(ORDERS);
+    comes(&mut film, "Took \"Order form\" of Shop");
+    film.rolls(1300.0);
+    film.ends();
 }

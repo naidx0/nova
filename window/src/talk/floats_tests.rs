@@ -704,7 +704,6 @@ fn what_stands_at_the_box_is_read_over_a_white_picture() {
 
 /// Read the actual row colours over a picture, including the highlight under the chosen row.
 #[test]
-#[cfg(target_os = "macos")]
 fn clear_glass_menu_words_are_read_over_a_white_image() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("white.png");
@@ -742,6 +741,55 @@ fn clear_glass_menu_words_are_read_over_a_white_image() {
             check(&mut s, what);
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same for a menu of the kit: its words and its keys, at rest, under the pointer and on the line that the keyboard chose.
+#[test]
+fn the_words_of_a_menu_are_read_over_a_white_image() {
+    let (mut wrong, mut said) = (vec![], String::new());
+    for look in nova_desk::Ground::ALL {
+        let mut s = middle("");
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.window.ui.add_sheet("white", ".talk { background: white; } .talk > * { visibility: hidden; }");
+        s.run(400.0);
+        s.press("button[id^=\"more-\"]");
+        s.run(400.0);
+        let rows = s.all(".pop .mi");
+        let [x, y, w, h] = s.rect(rows[0]);
+        let paper = |s: &mut Screen, row: NodeId| {
+            let [x, y, _, h] = s.rect(row);
+            grounds(s, ".none", &[(x + 4.0, y + h / 2.0)])[0].rgb()
+        };
+        for state in ["rests", "under the pointer", "chosen by key"] {
+            match state {
+                "rests" => s.over_nothing(),
+                "under the pointer" => s.over(rows[0]),
+                _ => {
+                    s.over_nothing();
+                    s.key(Key::Down, Modifiers::default());
+                }
+            }
+            s.run(300.0);
+            let row = s.all(".pop .mi.sel").first().copied().unwrap_or(rows[0]);
+            let paper = paper(&mut s, row);
+            let keys = s.window.ui.query_all_in(row, ".sub, .sub .kbd").unwrap();
+            for (what, node) in [("words", Some(row)), ("keys", keys.last().copied())] {
+                let Some(node) = node else { continue };
+                let ink = s.window.ui.node(node).style().computed.color(Property::Color).to_rgba8().rgb();
+                let is = ink.contrast(paper);
+                said.push_str(&format!("{look:?}, {state}, {what}: {is:.2}, {ink:?} on {paper:?}\n"));
+                if is < 4.5 {
+                    wrong.push(format!("{look:?}, {state}, {what}: {ink:?} on {paper:?} has {is:.2}"));
+                }
+            }
+        }
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        let behind = grounds(&mut s, ".none", &[(x + w / 4.0, y + h / 2.0)])[0];
+        assert!(behind.0[..3].iter().all(|it| *it > 220), "the picture lies behind the menu: {behind:?}");
+    }
+    crate::tests::notes("menu", &said);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
