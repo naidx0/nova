@@ -1222,10 +1222,13 @@ impl Area for Talk {
         let since = if self.glides { since.min(0.1) } else { 0.008 };
         // From far away only the last bit of the way is seen.
         let left = (end - y).min(rect.h);
+        // What waits is not taken from under the hand or the keyboard: the new words come in over it at once.
+        let near = |it: NodeId| doc.hovered_within(it).is_some() || doc.focused_within(it).is_some();
         // A diagram that gets its height is nothing new to go to: who reads the end sees it stand.
         let left = if nova.clock - self.at_once.max(nova.pressed) < SOON && nova.clock >= self.softly
             || crate::pace::at_once(doc)
             || rows::draws(doc, self.list)
+            || self.waits.is_some_and(near)
         {
             0.0
         } else {

@@ -123,12 +123,12 @@ fn pulls(doc: &mut Document, ev: &Event) {
         doc.deny_click();
         doc.set_pointer_capture(list);
     }
-    // Those in the turn stand on top, and nothing goes before them.
-    let lines = doc.query_all_in(list, ".waits-moves").unwrap_or_default();
-    let above = lines.into_iter().filter(|it| {
-        let r = doc.rect(*it).raw();
-        r.y + r.h <= ev.y
-    });
+    // Those in the turn stand on top, and nothing goes before them. The one in the hand counts for none, and the others where
+    // they will stand and not where they glide: else two that differ in height change their places again and again.
+    let held = doc.get_element_by_id(&line_id(item)).and_then(|it| doc.closest(it, ".waits-line"));
+    let hand = ev.y - doc.rect(list).raw().y;
+    let others = doc.query_all_in(list, ".waits-moves").unwrap_or_default().into_iter().filter(|it| Some(*it) != held);
+    let above = others.filter(|it| doc.offset_in(*it, list).y + doc.rect(*it).raw().h / 2.0 <= hand);
     let to = above.count();
     soon(doc, move |n| n.act(|d| d.place_waiting(thing, item, to)));
 }
