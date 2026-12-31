@@ -337,7 +337,7 @@ impl Look {
         };
         let tied: Vec<u32> = groups.into_iter().filter(tied).collect();
         let ours = |group: &u32| self.procs.iter().any(|it| it.group == *group && session(it.id) == session(0));
-        tied.iter().all(ours).then_some(vec![])
+        tied.iter().all(ours).then_some(tied)
     }
 
     /// Windows has no such groups.
@@ -373,7 +373,7 @@ pub(crate) fn sets_the_clock(by: i64) {
 
 /// What tells it from a later one with its number for as long as the computer runs, whoever sets its clock meanwhile.
 pub(crate) fn ticks(id: u32) -> Option<i64> {
-    system::birth(id).filter(|it| *it != 0)
+    system::ticks(id).filter(|it| *it != 0)
 }
 
 /// The file of this program.
@@ -919,7 +919,7 @@ mod unix {
 
     pub fn stands(id: u32, own: i64, on: bool) -> bool {
         // SAFETY: as above.
-        born(id) == Some(own) && unsafe { libc::kill(id as i32, if on { libc::SIGSTOP } else { libc::SIGCONT }) } == 0
+        ticks(id) == Some(own) && unsafe { libc::kill(id as i32, if on { libc::SIGSTOP } else { libc::SIGCONT }) } == 0
     }
 }
 

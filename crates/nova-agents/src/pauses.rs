@@ -28,17 +28,16 @@ const TURN: Ms = 10_000;
 /// While somebody waits there is a look every two seconds. Longer: the computer slept.
 const SLEPT: Ms = 30_000;
 /// Without an answer for so long all go on.
-const ANSWERS: Duration = Duration::from_secs(3_600);
+const ANSWERS: Duration = Duration::from_secs(2);
 /// And when the engine says nothing for so long: it cannot read who runs for whom.
-const SILENT: Duration = Duration::from_secs(3_600);
+const SILENT: Duration = Duration::from_secs(10);
 /// A program that began a moment ago has not started any other yet, and waits for nobody.
 const YOUNG: Ms = 2_000;
 
 /// Compilers and linkers, by the names of their files. What only starts one of them holds nothing. The one of Swift and that
 /// of Visual Studio are not here: others wait for what they make for all projects together, and nobody sees when. Below
 /// `rustdoc` run tests, and one that measures time would fail.
-const COMPILE: [&str; 15] = [
-    "rustdoc",
+const COMPILE: [&str; 14] = [
     "rustc",
     "clippy-driver",
     "cc1",
@@ -160,7 +159,7 @@ impl Pauses {
                 *one = Stands { still: false, since: at };
             }
         }
-        let stood: HashMap<Name, Ms> = self.stood.keys().map(|name| (*name, 0)).collect();
+        let stood: HashMap<Name, Ms> = self.stood.iter().map(|(name, it)| (*name, it.long)).collect();
         let long = |it: &Build| stood.get(&it.of).copied().unwrap_or(0);
         let needed = builds.iter().filter(|it| it.needed).count();
         let places = places(most, needed);
@@ -392,7 +391,7 @@ fn sees(look: &Look, all: &[&Ran], folder: impl Fn(u32) -> Option<PathBuf>) -> S
     let commands = all.iter().filter_map(|it| name(it.root.id)).collect();
     let builds: Vec<(&Ran, Vec<Proc>)> = builds(all, runs::file);
     // What went on by itself is nobody's command any more: a server that an agent's build started works for the person too.
-    let hangs = |it: &&(&Ran, Vec<Proc>)| !it.1.is_empty();
+    let hangs = |it: &&(&Ran, Vec<Proc>)| look.hangs_on(&it.1[0], std::process::id());
     let builds: Vec<_> = builds.iter().filter(hangs).collect();
     let waiting = if builds.is_empty() { vec![] } else { waiting(look, &folder) };
     let one = |(ran, all): &(&Ran, Vec<Proc>)| {
@@ -409,7 +408,7 @@ fn sees(look: &Look, all: &[&Ran], folder: impl Fn(u32) -> Option<PathBuf>) -> S
 /// So many of those that nobody waits for go on. What others wait for goes on whatever the number is, and could take all
 /// places for as long as a build is long.
 fn places(most: usize, needed: usize) -> usize {
-    most.saturating_sub(needed)
+    most.saturating_sub(needed).max(most.div_ceil(4))
 }
 
 /// So many go on from now on. While memory is short half of the compilers, at least two, for a single one that takes long
@@ -955,12 +954,14 @@ mod tests {
     }
 
     /// What a session runs, from all that this computer runs.
+    #[cfg(unix)]
     fn of_session(session: Uuid) -> (Look, Vec<Ran>) {
         let look = Look::now();
         let all = runs::all_in(&look).into_iter().filter(|it| it.session == session).collect();
         (look.below(std::process::id()), all)
     }
 
+    #[cfg(unix)]
     fn pause_all(pauses: &mut Pauses, session: Uuid, at: Ms) -> usize {
         let (look, all) = of_session(session);
         pauses.look(true, &sees(&look, &all.iter().collect::<Vec<_>>(), |_| None), 1, at)
@@ -977,13 +978,13 @@ mod tests {
     /// A shell with a group of its own and in the session of this test, that starts these: each a pretended program under the
     /// name before the colon, which starts the one behind it.
     #[cfg(unix)]
-    fn shell(folder: &Path, session: Uuid, line: &str) -> Child {
+    fn shell(folder: &Path, session: Uuid, line: &str) -> Shell {
         shell_in(folder, session, line, false)
     }
 
     /// `own`: in a session of its own too.
     #[cfg(unix)]
-    fn shell_in(folder: &Path, session: Uuid, line: &str, own: bool) -> Child {
+    fn shell_in(folder: &Path, session: Uuid, line: &str, own: bool) -> Shell {
         use std::os::unix::process::CommandExt as _;
         for name in ["cargo", "rustc", "sccache"] {
             if !folder.join(name).exists() {
@@ -1004,12 +1005,33 @@ mod tests {
         } else {
             it.process_group(0);
         }
-        it.spawn().unwrap()
+        Shell(it.spawn().unwrap())
+    }
+
+    #[cfg(unix)]
+    struct Shell(Child);
+
+    #[cfg(unix)]
+    impl Shell {
+        fn signals(&self, what: i32) {
+            // SAFETY: only signals the group that this test made.
+            unsafe { libc::kill(-(self.0.id() as i32), what) };
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Shell {
+        fn drop(&mut self) {
+            self.signals(libc::SIGKILL);
+            _ = self.0.wait();
+        }
     }
 
     /// Ends all of a session with the end of a test.
+    #[cfg(unix)]
     struct Ends(Uuid);
 
+    #[cfg(unix)]
     impl Drop for Ends {
         fn drop(&mut self) {
             of_session(self.0).1.iter().for_each(|it| _ = runs::stop(it));
@@ -1045,7 +1067,7 @@ mod tests {
         let _shell = shell(folder.path(), session, "(starts own cargo rustc) & wait");
         until("the compiler of the command", || writes(&folder.path().join("own.child")));
         let mut left = shell(folder.path(), session, "(starts server sccache rustc) & true");
-        left.wait().unwrap();
+        left.0.wait().unwrap();
         until("the compiler of the server", || writes(&folder.path().join("server.child")));
         until("both are seen", || of_session(session).1.iter().map(|it| it.all.len()).sum::<usize>() >= 5);
         let mut pauses = Pauses::default();
@@ -1063,21 +1085,17 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let session = Uuid::now_v7();
         let _ends = Ends(session);
-        let mut first = shell(folder.path(), session, "(starts a cargo rustc) & wait");
+        let first = shell(folder.path(), session, "(starts a cargo rustc) & wait");
         until("the first", || writes(&folder.path().join("a.child")));
         let mut second = shell_in(folder.path(), session, "(starts b cargo rustc) & wait", true);
         until("the second", || writes(&folder.path().join("b.child")));
         let mut pauses = Pauses::default();
         assert_eq!(pause_all(&mut pauses, session, 0), 1);
         assert!(!writes(&folder.path().join("b.child")), "the youngest");
-        // SAFETY: only signals the group that this test made.
-        unsafe { libc::kill(-(second.id() as i32), libc::SIGTERM) };
-        second.wait().unwrap();
+        second.signals(libc::SIGTERM);
+        second.0.wait().unwrap();
         pause_all(&mut pauses, session, 2_000);
-        until("nothing is left of it", || of_session(session).1.iter().all(|it| it.root.group == first.id()));
-        // SAFETY: as above.
-        unsafe { libc::kill(-(first.id() as i32), libc::SIGKILL) };
-        first.wait().unwrap();
+        until("nothing is left of it", || of_session(session).1.iter().all(|it| it.root.group == first.0.id()));
     }
 
     /// `cargo build & sleep 1`: the shell ends, and its group stands alone with one that pauses. Then the system sends SIGHUP
@@ -1097,7 +1115,7 @@ mod tests {
         assert_eq!(pause_all(&mut pauses, session, 0), 1);
         assert!(!writes(&folder.path().join("b.child")), "the youngest");
         fs::write(folder.path().join("over"), "").unwrap();
-        second.wait().unwrap();
+        second.0.wait().unwrap();
         sleep(Duration::from_millis(200));
         pause_all(&mut pauses, session, 2_000);
         until("it goes on without its shell", || writes(&folder.path().join("b.child")));
