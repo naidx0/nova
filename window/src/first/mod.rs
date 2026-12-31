@@ -482,10 +482,19 @@ fn signed(nova: &mut Nova) {
 /// The one press: the agent comes to this computer, then its sign-in begins by itself, and when it can answer the terminal
 /// goes and the box has the keyboard.
 fn bring(nova: &mut Nova, page: ThingId, it: Could) {
+<<<<<<< the-base
     if it.here && it.asks_what() {
         nova.my::<Minute>().chooses = true;
         return;
     }
+||||||| 8ce786ddd7
+=======
+    if it.retry.is_some() {
+        let at = nova.desk.host_for(page);
+        nova.act(|d| d.check(at, Part::Agent(it.agent)));
+        return;
+    }
+>>>>>>> as-it-was
     looks(nova);
     // It may have been taken out of Nova before.
     if let Some(here) = nova_desk::connected::here(&nova.desk).filter(|_| !it.here) {
@@ -667,6 +676,15 @@ fn goes_on(nova: &mut Nova) {
     }
     let over =
         if it.failed.is_some() { it.over } else { terminal::rests(nova, terminal).then(|| it.over.unwrap_or(clock)) };
+    if next.retry.is_some() {
+        // Keep any waiting words and the installer until the retry succeeds.
+        if it.over != over
+            && let Some(it) = &mut nova.my::<Minute>().brings
+        {
+            it.over = over;
+        }
+        return;
+    }
     // What is typed before that would answer the questions of its installer.
     if next.here && !it.signs && over.is_some() {
         let brings = nova.my::<Minute>().brings.as_mut();
@@ -866,16 +884,37 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
     let steps = |next: &Could, details, why| Stands::Press {
         details,
         why,
+<<<<<<< the-base
         says: format!("Sign in to {}", next.to()),
         press: "Sign in",
+||||||| 8ce786ddd7
+        says: if next.key { format!("{} needs a key", next.name) } else { format!("Sign in to {}", next.name) },
+        press: signs(next),
+=======
+        says: if let Some(why) = next.retry {
+            format!("{} {why}", next.name)
+        } else if next.key {
+            format!("{} needs a key", next.name)
+        } else {
+            format!("Sign in to {}", next.name)
+        },
+        press: signs(next),
+>>>>>>> as-it-was
         next: next.clone(),
     };
     Some(match brings {
+<<<<<<< the-base
         // Whoever has to answer its installer sees that first.
         Some((it, next)) if next.asks_what() && (next.here || !it.details && it.failed.is_none()) => {
             Stands::Uses { since: (!next.here).then_some(it.since), next }
         }
         Some((it, next)) if it.failed.is_some() && next.here => steps(&next, Some(it.details), it.failed.clone()),
+||||||| 8ce786ddd7
+        Some((it, next)) if it.failed.is_some() && next.here => steps(next, Some(it.details), it.failed.clone()),
+=======
+        Some((it, next)) if next.retry.is_some() && it.over.is_some() => steps(next, Some(it.details), None),
+        Some((it, next)) if it.failed.is_some() && next.here => steps(next, Some(it.details), it.failed.clone()),
+>>>>>>> as-it-was
         Some((it, next)) if it.failed.is_some() => Stands::Press {
             details: Some(it.details),
             why: it.failed.clone(),

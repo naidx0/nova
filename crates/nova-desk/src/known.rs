@@ -30,8 +30,8 @@ enum Asks {
     Always,
 }
 
-/// The first six are what the first minute asks for, in this order.
-pub const KNOWN: [Known; 7] = [
+/// The first minute offers these in order, up to Copilot which waits to be added.
+pub const KNOWN: [Known; 8] = [
     // https://code.claude.com/docs/en/setup and https://code.claude.com/docs/en/cli-reference.
     Known {
         agent: "claude",
@@ -93,6 +93,16 @@ pub const KNOWN: [Known; 7] = [
         signs_in: "omp login",
         asks: Asks::Nothing,
     },
+    // https://github.com/anomalyco/opencode/tree/v2.7.0 and https://opencode.ai/docs/cli/acp
+    Known {
+        agent: "opencode",
+        label: "OpenCode",
+        plan: "Free models",
+        windows: "npm.cmd install -g @opencode/cli@latest",
+        unix: "npm install -g @opencode/cli@latest",
+        signs_in: "opencode auth login",
+        asks: Asks::ToSignIn,
+    },
     // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference.
     Known {
         agent: "copilot",
@@ -107,7 +117,7 @@ pub const KNOWN: [Known; 7] = [
 
 /// The answers to the first question.
 pub fn first_six() -> impl Iterator<Item = &'static Known> {
-    KNOWN.iter().take(6)
+    KNOWN.iter().take_while(|it| it.agent != "copilot")
 }
 
 /// What one pays for, where the name of the agent does not say it already.
@@ -121,6 +131,7 @@ pub fn under(agent: &str) -> &'static str {
     known(agent).map_or("", |it| if it.plan == it.label { "Cognition" } else { it.plan })
 }
 
+<<<<<<< the-base
 /// How much its installer loads, where that is so much that one waits for it.
 pub fn loads(agent: &str) -> &'static str {
     if agent == "omp" { "About 400 MB" } else { "" }
@@ -128,6 +139,18 @@ pub fn loads(agent: &str) -> &'static str {
 
 /// It takes the plans of others, so one says which.
 pub fn takes_others(agent: &str) -> bool {
+||||||| 8ce786ddd7
+/// It has no sign-in of its own, and works with a key.
+pub fn wants_key(agent: &str) -> bool {
+=======
+/// Which provider offers models before sign-in. A configured provider can also have paid models.
+pub fn free_models(agent: &str) -> Option<&'static str> {
+    (agent == "opencode").then_some("opencode/")
+}
+
+/// It has no sign-in of its own, and works with a key.
+pub fn wants_key(agent: &str) -> bool {
+>>>>>>> as-it-was
     known(agent).is_some_and(|it| it.plan.is_empty())
 }
 
@@ -233,12 +256,18 @@ pub fn known(agent: &str) -> Option<&'static Known> {
     KNOWN.iter().find(|k| k.agent == agent)
 }
 
+<<<<<<< the-base
 /// As people call it, also while no computer has it.
 pub fn label(agent: &str) -> Option<&'static str> {
     known(agent).map(|it| it.label).or_else(|| (agent == "opencode").then_some("OpenCode"))
 }
 
 /// Where one gets an agent that no installer of its maker brings everywhere: OpenCode has none for Windows.
+||||||| 8ce786ddd7
+/// Where one gets an agent that no installer of its maker brings everywhere: OpenCode has none for Windows.
+=======
+/// Where to get the program if its installer cannot run here.
+>>>>>>> as-it-was
 pub fn page(agent: &str) -> Option<&'static str> {
     match agent {
         "opencode" => Some("https://opencode.ai/docs/"),
@@ -259,12 +288,12 @@ pub fn signs_out(agent: &AgentInfo) -> Option<String> {
     there.rsplit_once("login").map(|(before, after)| format!("{before}logout{after}"))
 }
 
-/// Its own command to become newer. All of them call it `update`, and it is typed as the sign-in is: with the whole path
-/// where a terminal does not know the program.
+/// Keep the path and quotes of the sign-in when a terminal does not know the program.
 pub fn updates(agent: &AgentInfo) -> Option<String> {
     let (program, login) = known(&agent.name)?.signs_in.split_once(' ')?;
     let own = signs_in(agent);
-    Some(format!("{}update", own.strip_suffix(login).map_or_else(|| format!("{program} "), Into::into)))
+    let verb = if agent.name == "opencode" { "upgrade" } else { "update" };
+    Some(format!("{}{verb}", own.strip_suffix(login).map_or_else(|| format!("{program} "), Into::into)))
 }
 
 /// The sign-in to GitHub with what it would ask first: which GitHub, how Git talks to it, and that it leaves the keys of the
@@ -330,11 +359,11 @@ mod tests {
         }
     }
 
-    /// Four of the six had no way to become newer or to sign out, and two of them could not be brought at all.
+    /// OpenCode now appears at first launch too. Its maker calls the update command upgrade.
     #[test]
-    fn each_of_the_six_is_brought_signed_in_updated_and_signed_out_with_its_makers_own_words() {
-        let six: Vec<_> = first_six().map(|it| it.agent).collect();
-        assert_eq!(six, ["claude", "codex", "antigravity", "grok", "devin", "omp"]);
+    fn first_agents_including_opencode_use_their_makers_words() {
+        let first: Vec<_> = first_six().map(|it| it.agent).collect();
+        assert_eq!(first, ["claude", "codex", "antigravity", "grok", "devin", "omp", "opencode"]);
         for (agent, sign_in, update, sign_out) in [
             ("claude", "claude auth login", "claude update", Some("claude auth logout")),
             ("codex", "codex login", "codex update", Some("codex logout")),
@@ -342,6 +371,7 @@ mod tests {
             ("grok", "grok login", "grok update", Some("grok logout")),
             ("devin", "devin auth login", "devin update", Some("devin auth logout")),
             ("omp", "omp login", "omp update", None),
+            ("opencode", "opencode auth login", "opencode upgrade", None),
         ] {
             let mut info = AgentInfo { name: agent.into(), ..AgentInfo::default() };
             info.can.signs_out = sign_out.is_some();
@@ -354,6 +384,7 @@ mod tests {
         }
     }
 
+<<<<<<< the-base
     fn model(id: &str, label: &str) -> nova_model::ModelInfo {
         nova_model::ModelInfo { id: id.into(), label: label.into(), efforts: vec![], usual: None, is: None }
     }
@@ -426,6 +457,26 @@ mod tests {
         assert!(said.contains("the bar: SilentlyContinue"), "{line}: {said} {}", String::from_utf8_lossy(&out.stderr));
     }
 
+||||||| 8ce786ddd7
+=======
+    #[test]
+    fn opencode_can_be_installed_and_used_before_a_provider_is_connected() {
+        let it = known("opencode").unwrap();
+        assert_eq!(it.unix, "npm install -g @opencode/cli@latest");
+        assert_eq!(it.windows, "npm.cmd install -g @opencode/cli@latest");
+        assert_eq!(under("opencode"), "Free models");
+        assert!(!wants_key("opencode") && !asks("opencode", false));
+        assert!(asks("opencode", true));
+        assert_eq!(page("opencode"), Some("https://opencode.ai/docs/"));
+        let info = AgentInfo {
+            name: "opencode".into(),
+            sign_in: "'/My tools/opencode' auth login".into(),
+            ..Default::default()
+        };
+        assert_eq!(updates(&info).as_deref(), Some("'/My tools/opencode' upgrade"));
+    }
+
+>>>>>>> as-it-was
     /// The terminal in which it runs is folded, and what Nova types next is the sign-in.
     #[cfg(unix)]
     #[test]

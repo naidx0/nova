@@ -141,7 +141,7 @@ pub fn models(agents: &[AgentInfo]) -> Vec<Model> {
             computer: 0,
             agent: agent.name.clone(),
             program: agent.label.clone(),
-            signed_in: agent.version.is_some() && agent.signed_in != Some(false),
+            signed_in: agent.version.is_some() && !agent.catalog_failed && agent.signed_in != Some(false),
             id,
             name: if name.is_empty() { agent.label.clone() } else { name.into() },
             efforts: efforts.to_vec(),
@@ -389,6 +389,7 @@ pub(crate) fn offered(all: &[AgentInfo], pick: &Pick) -> bool {
     all.iter().any(|it| {
         it.name == pick.agent
             && it.version.is_some()
+            && !it.catalog_failed
             && it.signed_in != Some(false)
             && as_listed(Some(it), pick).model.is_none_or(|id| {
                 it.models
@@ -437,7 +438,10 @@ impl Desk {
         Some(first_of(match health::first(agents) {
             First::Is(it) => it,
             First::Waits(_) => return None,
-            First::Nobody => agents.iter().find(|a| a.version.is_some()).or(agents.first())?,
+            First::Nobody => {
+                let mut others = agents.iter().filter(|a| !a.catalog_failed);
+                others.clone().find(|a| a.version.is_some()).or_else(|| others.next())?
+            }
         }))
     }
 
@@ -630,6 +634,7 @@ impl Desk {
             // Whether it could be newer is nothing for here, as long as it works.
             let says = match it.is() {
                 Is::SignedOut => "not signed in".into(),
+                Is::Wrong if it.catalog_failed => "could not load models".into(),
                 Is::Wrong => "has not answered yet".into(),
                 _ => String::new(),
             };
@@ -639,8 +644,34 @@ impl Desk {
                 false => connected::of_agent(self, at, Row::Agent(at)).does,
             };
             let whose = self.account_in_use(h, &it.name).unwrap_or_default().to_owned();
+<<<<<<< the-base
             let usable = it.signed_in != Some(false);
             Provider { computer: h, at, agent: it.name.clone(), label: it.label.clone(), whose, usable, says, does }
+||||||| 8ce786ddd7
+            let usable = it.signed_in != Some(false);
+            Provider {
+                computer: h,
+                at,
+                agent: it.name.clone(),
+                label: it.label.clone(),
+                whose,
+                usable,
+                says,
+                does: does.flatten(),
+            }
+=======
+            let usable = !it.catalog_failed && it.signed_in != Some(false);
+            Provider {
+                computer: h,
+                at,
+                agent: it.name.clone(),
+                label: it.label.clone(),
+                whose,
+                usable,
+                says,
+                does: does.flatten(),
+            }
+>>>>>>> as-it-was
         };
         let of = |h: usize| {
             let all = self.hosts.get(h).map_or(&[][..], |it| &it.agents).iter().enumerate();

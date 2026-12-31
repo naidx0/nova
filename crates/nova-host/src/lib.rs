@@ -291,6 +291,11 @@ enum By {
     Update,
 }
 
+struct Catalog {
+    at: Instant,
+    all: Vec<nova_model::ModelInfo>,
+}
+
 struct Last {
     at: Instant,
     signed_in: Option<bool>,
@@ -316,7 +321,7 @@ struct Host {
     swarm: swarm::Swarm,
     core: Mutex<Core>,
     /// The models that each agent named when it was last asked. Read while the core is held, so never the other way round.
-    models: Mutex<HashMap<String, Vec<nova_model::ModelInfo>>>,
+    models: Mutex<HashMap<String, Catalog>>,
     /// The version that each had then.
     versions: Mutex<HashMap<String, String>>,
     /// What each said last, with the sign-in that is in use: what Nova does by itself starts no program to hear it again.
@@ -1921,12 +1926,28 @@ impl Host {
     async fn asks_itself(self: &Arc<Self>, agent: &dyn Agent, by: By) -> AgentInfo {
         let programs = self.core().programs;
         let sign_in = agent.help().sign_in.unwrap_or_default();
+        let began = Instant::now();
         match timeout(LOOK, agent.look()).await {
             Ok(info) => {
                 let listed = if info.models.is_empty() { Listed::Unknown } else { Listed::Program };
                 let mut info = self.with_said(agent, AgentInfo { listed, ..info }, by, programs).await;
                 info.can = nova_agents::can(agent, info.can);
-                lock(&self.models).insert(agent.name().into(), info.models.clone());
+                let same = agent.efforts_one_at_a_time()
+                    && info.version.as_ref().is_some_and(|v| lock(&self.versions).get(agent.name()) == Some(v));
+                {
+                    let mut known = lock(&self.models);
+                    let old = known.get(agent.name());
+                    if let Some(newer) = old.filter(|it| agent.efforts_one_at_a_time() && it.at > began) {
+                        // A talk opened after this look began and has already named its models.
+                        info.models.clone_from(&newer.all);
+                    } else {
+                        if same && let Some(old) = old {
+                            let selected = info.models.first().map(|it| it.id.clone());
+                            said::learned(&mut info.models, &old.all, selected.as_deref());
+                        }
+                        known.insert(agent.name().into(), Catalog { at: began, all: info.models.clone() });
+                    }
+                }
                 lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());
                 {
                     let (mut core, name) = (self.core(), agent.name());

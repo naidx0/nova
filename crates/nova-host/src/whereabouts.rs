@@ -94,7 +94,7 @@ impl Host {
         let agent = of_account(&pick.agent).0;
         let model = pick.model.as_deref().map(|id| {
             let models = lock(&self.models);
-            let is = models.get(agent).and_then(|all| all.iter().find(|it| it.id == id));
+            let is = models.get(agent).and_then(|it| it.all.iter().find(|it| it.id == id));
             plain(is.map_or(id, |it| &it.label))
         });
         let mut who = model.map(|it| format!("{it} of ")).unwrap_or_default() + &plain(&self.label_of(&pick.agent));

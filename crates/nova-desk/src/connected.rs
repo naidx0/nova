@@ -691,10 +691,17 @@ pub fn signed_in(d: &Desk, at: usize) -> bool {
 pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
     let Some(it) = agent(d, at) else { return Stands::default() };
     let is = asked(d, row).map_or(it.is(), |(_, came)| came.is);
+<<<<<<< the-base
     let signs_in = || match known::takes_others(&it.name) {
         true => Some(("Choose", Does::Uses(at))),
         false => Some(("Sign in", Does::Run(known::signs_in(it)))),
     };
+||||||| 8ce786ddd7
+    let signs_in = || Some(("Sign in", Does::Run(known::signs_in(it))));
+=======
+    let signs_in = || Some(("Sign in", Does::Run(known::signs_in(it))));
+    let free = known::free_models(&it.name);
+>>>>>>> as-it-was
     let (is, about, does) = match is {
         Is::Unused => {
             let own = known::first_six().any(|six| six.agent == it.name);
@@ -715,6 +722,18 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good if let Some(all) = here(d).and_then(|h| d.accounts_in_short(h, &it.name)) => {
             (GOOD, format!("signed in, {all}"), None)
         }
+        Is::Good
+            if let Some(provider) = free
+                && it.signed_in.is_none()
+                && !it.models.is_empty() =>
+        {
+            let free = it
+                .models
+                .iter()
+                .filter_map(|it| it.id.strip_prefix(provider))
+                .any(|name| name == "free" || name.ends_with("-free"));
+            (GOOD, if free { "free models available" } else { "models available" }.into(), signs_in())
+        }
         // Only a talk says it, and nobody asked for one yet. The first message does as well.
         Is::Good if it.signed_in.is_none() && !it.says_who && asked(d, row).is_none() => {
             (IDLE, "not checked yet".into(), Some(("Check", Does::Look)))
@@ -723,7 +742,10 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
         Is::SignedOut if known::takes_others(&it.name) => (BAD, "has nothing to use yet".into(), signs_in()),
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
-        Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "asking it".into(), None),
+        Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") && !it.catalog_failed => {
+            (IDLE, "asking it".into(), None)
+        }
+        Is::Wrong if free.is_some() => (BAD, "could not load models".into(), Some(LOOK)),
         Is::Wrong => (BAD, "does not say if you are signed in".into(), signs_in()),
         Is::Missing => {
             let known = known::known(&it.name);
@@ -733,7 +755,14 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
                 (None, None) => ("Choose the program", Does::Program(at)),
             };
             let with = match known {
+<<<<<<< the-base
                 Some(it) if it.plan.is_empty() => ", takes all your plans".into(),
+||||||| 8ce786ddd7
+                Some(it) if it.plan.is_empty() => ", takes a key of yours".into(),
+=======
+                Some(_) if free.is_some() => ", includes free models".into(),
+                Some(it) if it.plan.is_empty() => ", takes a key of yours".into(),
+>>>>>>> as-it-was
                 Some(it) => format!(", goes with a {} plan", it.plan),
                 None => String::new(),
             };

@@ -302,7 +302,13 @@ impl Agent for MadeUp {
             }
             let text = |key: &str| it[key].as_str().map(str::to_owned);
             let is = self.works.is();
+<<<<<<< the-base
             // A name, or `{"name", "label", "efforts", "usual"}`.
+||||||| 8ce786ddd7
+            // A name, or `{"name", "efforts", "usual"}`.
+=======
+            // A name, or `{"name", "efforts", "usual", "is"}`.
+>>>>>>> as-it-was
             let model = |it: &Value| {
                 let name = it.as_str().or(it["name"].as_str())?;
                 let efforts =
@@ -312,7 +318,7 @@ impl Agent for MadeUp {
                     label: it["label"].as_str().unwrap_or(name).into(),
                     efforts,
                     usual: it["usual"].as_str().map(Into::into),
-                    is: None,
+                    is: it["is"].as_str().map(Into::into),
                 })
             };
             let models = it["models"].as_array().map(|all| all.iter().filter_map(model).collect());
@@ -328,6 +334,7 @@ impl Agent for MadeUp {
                 version: text("version").filter(|_| !nova_agents::process::is_out(&self.program)),
                 signed_in: it["signed_in"].as_bool(),
                 says_who: it["says_who"] != false,
+                catalog_failed: it["catalog_failed"] == true,
                 waits: it["waits"] == true,
                 // Never the real one.
                 sign_in: text("sign_in").unwrap_or_else(|| "echo Welcome".into()),
@@ -407,7 +414,7 @@ impl Agent for MadeUp {
             }
             // As one of the protocol tells it, before it ends.
             let (events, heard) = mpsc::channel(4);
-            let _ = events.send(Event::Who { signed_in: false, models: vec![] }).await;
+            let _ = events.send(Event::Who { signed_in: Some(false), models: vec![], selected: None }).await;
             if let Some(gone) = session.events.recv().await {
                 let _ = events.send(gone).await;
             }

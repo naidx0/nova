@@ -25,8 +25,10 @@ pub struct Could {
     pub name: String,
     /// The plan that it needs, where its name does not say it.
     pub plan: &'static str,
-    /// It is on this computer, and nobody is signed in.
+    /// It is on this computer.
     pub here: bool,
+    /// Ask the installed program for its models again, without a terminal.
+    pub retry: Option<&'static str>,
     /// Its next step asks something in the terminal.
     pub talks: bool,
     /// What it is to use, once the person has said it (`takes_others`).
@@ -57,7 +59,8 @@ impl Could {
 }
 
 fn answers(agent: &AgentInfo) -> bool {
-    !matches!(agent.is(), Is::Missing | Is::SignedOut)
+    // A slow check says nothing about whether a chosen model can answer.
+    !agent.catalog_failed && !matches!(agent.is(), Is::Missing | Is::SignedOut)
 }
 
 fn comes(it: &Known) -> Could {
@@ -66,8 +69,17 @@ fn comes(it: &Known) -> Could {
         name: it.label.into(),
         plan: under(it.agent),
         here: false,
+<<<<<<< the-base
         talks: signs_in_itself(it.agent),
         uses: None,
+||||||| 8ce786ddd7
+        talks: asks(it.agent, false),
+        key: wants_key(it.agent),
+=======
+        retry: None,
+        talks: asks(it.agent, false),
+        key: wants_key(it.agent),
+>>>>>>> as-it-was
         command: it.installs(),
     }
 }
@@ -81,12 +93,33 @@ fn could(it: &AgentInfo) -> Option<Could> {
             name: it.label.clone(),
             plan: under(&it.name),
             here: true,
+<<<<<<< the-base
             talks: signs_in_itself(&it.name),
             uses: None,
+||||||| 8ce786ddd7
+            talks: asks(&it.name, true),
+            key: wants_key(&it.name),
+=======
+            retry: None,
+            talks: asks(&it.name, true),
+            key: wants_key(&it.name),
+>>>>>>> as-it-was
             command: signs_in(it),
         });
     }
-    own.map(comes)
+    if it.is() == Is::Wrong {
+        return Some(Could {
+            agent: it.name.clone(),
+            name: it.label.clone(),
+            plan: if it.catalog_failed { "Models did not load" } else { "Did not answer" },
+            here: true,
+            retry: Some(if it.catalog_failed { "could not load its models" } else { "did not answer" }),
+            talks: false,
+            key: false,
+            command: String::new(),
+        });
+    }
+    own.filter(|_| it.is() == Is::Missing).map(comes)
 }
 
 /// Why an installer or a sign-in came to nothing, as far as one can tell it from what the program said.
@@ -217,6 +250,16 @@ fn answered(line: &str) -> Option<Fails> {
 
 /// What a person reads when an installer ended and its agent is not here. What it said itself is one press away.
 pub fn did_not_install(name: &str, said: &[String]) -> String {
+    if name == "OpenCode"
+        && said.iter().any(|line| {
+            let line = line.to_ascii_lowercase();
+            ["command not found: npm", "npm: command not found", "npm: not found", "'npm.cmd' is not recognized"]
+                .iter()
+                .any(|why| line.contains(why))
+        })
+    {
+        return "Without npm, get OpenCode at opencode.ai/docs/".into();
+    }
     Fails::of(said).map_or_else(|| format!("The installer of {name} stopped"), |it| it.says().into())
 }
 
@@ -334,6 +377,22 @@ mod tests {
     }
 
     #[test]
+    fn opencode_needs_npm_only_for_its_installer() {
+        for line in [
+            "zsh: command not found: npm",
+            "/bin/sh: 1: npm: not found",
+            "bash: npm: command not found",
+            "npm.cmd : The term 'npm.cmd' is not recognized as the name of a cmdlet",
+            "'npm.cmd' is not recognized as an internal or external command",
+        ] {
+            let said = [line.to_owned()];
+            assert_eq!(did_not_install("OpenCode", &said), "Without npm, get OpenCode at opencode.ai/docs/", "{line}");
+            assert_eq!(did_not_install("Other", &said), "The installer of Other stopped");
+        }
+        assert_eq!(did_not_install("OpenCode", &["npm error EACCES".into()]), "Your account may not install it");
+    }
+
+    #[test]
     fn what_was_said_last_decides_and_nothing_is_made_up() {
         let of = |said: &[&str]| Fails::of(&said.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>());
         let tried = ["Failed to connect, trying again", "Unpacking", "tar: No space left on device"];
@@ -348,6 +407,26 @@ mod tests {
     }
 }
 
+<<<<<<< the-base
+||||||| 8ce786ddd7
+/// What the button for its sign-in says.
+pub fn signs(it: &Could) -> &'static str {
+    if it.key { "Add a key" } else { "Sign in" }
+}
+
+=======
+/// What the button for its sign-in says.
+pub fn signs(it: &Could) -> &'static str {
+    if it.retry.is_some() {
+        "Try again"
+    } else if it.key {
+        "Add a key"
+    } else {
+        "Sign in"
+    }
+}
+
+>>>>>>> as-it-was
 impl Desk {
     /// Nobody can answer here yet, and that is known.
     pub fn nobody(&self, thing: ThingId) -> bool {
@@ -396,6 +475,7 @@ impl Desk {
             (true, true) if takes_others(&agent.name) => "has nothing to use yet".into(),
             (true, true) => "is not signed in".into(),
             (true, false) => format!("is not signed in on {place}"),
+            (false, _) if agent.catalog_failed && agent.is() == Is::Wrong => "could not load its models".into(),
             (false, _) => format!("is not on {place}"),
         };
         let press = next.as_ref().map_or("Choose another", |it| match it.here {
@@ -449,7 +529,6 @@ impl Desk {
     /// The same for one that somebody is bringing here, until it can answer.
     pub fn brings(&self, thing: ThingId, agent: &str) -> Option<Could> {
         match self.agents(thing)?.iter().find(|it| it.name == agent) {
-            Some(it) if answers(it) => None,
             Some(it) => could(it),
             None => known(agent).map(comes),
         }
@@ -458,15 +537,14 @@ impl Desk {
     /// Who could answer here, while nobody can. None: they are on another computer, and have to be brought to it there.
     pub fn could(&self, thing: ThingId) -> Option<Vec<Could>> {
         let all = self.agents(thing).filter(|_| self.nobody(thing) && self.at_hand(thing))?;
-        let out = |name: &str| all.iter().find(|it| it.name == name && it.is() == Is::SignedOut);
+        let installed = |it: &AgentInfo| matches!(it.is(), Is::SignedOut | Is::Wrong);
+        let out = |name: &str| all.iter().find(|it| it.name == name && installed(it));
         // An engine without a driver for Devin could bring it and never start it.
         let ours = first_six().filter(|it| it.agent != "devin" || all.iter().any(|one| one.name == it.agent));
         let ours = ours.map(|it| out(it.agent).and_then(could).unwrap_or_else(|| comes(it)));
         // The question does not name them, but they are here.
-        let others = all
-            .iter()
-            .filter(|it| first_six().all(|one| one.agent != it.name) && it.is() == Is::SignedOut)
-            .filter_map(could);
+        let others =
+            all.iter().filter(|it| first_six().all(|one| one.agent != it.name) && installed(it)).filter_map(could);
         Some(ours.chain(others).collect())
     }
 

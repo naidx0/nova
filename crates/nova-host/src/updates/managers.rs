@@ -66,19 +66,28 @@ pub struct Put {
 impl Put {
     /// The program that Nova starts under this name. `key`: whose it is.
     pub fn here(key: &str, name: &Path) -> Option<Self> {
-        Self::of(&process::find(name)?.file()?).or_else(|| Self::by_its_maker(key, process::way(name)?))
+        // Even behind an npm wrapper, OpenCode chooses how to upgrade the program it starts.
+        let file = process::find(name)?.file()?;
+        if key != "opencode"
+            && let Some(put) = Self::of(&file)
+        {
+            return Some(put);
+        }
+        if !makers::put_it(key, &file) {
+            return None;
+        }
+        Some(Self { file: process::way(name)?, folder: file, name: key.into(), has: String::new(), by: By::Maker })
     }
 
     /// One whose change did not come to its end. Nothing may lead to it any more. `keep`: what `notes` was told.
     pub fn again(key: &str, file: &Path, keep: &Path) -> Option<Self> {
         let theirs =
             || Self { file: file.into(), folder: file.into(), name: key.into(), has: String::new(), by: By::Maker };
-        Self::of(file).or_else(|| before::has_kept(keep).then(theirs))
+        if before::has_kept(keep) { Some(theirs()) } else { Self::of(file) }
     }
 
-    fn by_its_maker(key: &str, way: PathBuf) -> Option<Self> {
-        let folder = files::real(&way).ok().filter(|it| makers::put_it(key, it))?;
-        Some(Self { file: way, folder, name: key.into(), has: String::new(), by: By::Maker })
+    fn verb(&self) -> &'static str {
+        if self.name == "opencode" { "upgrade" } else { "update" }
     }
 
     /// It becomes the new one while it is fetched, and nobody can say when.
@@ -193,7 +202,7 @@ impl Put {
                 let Some(it) = process::find(&self.file) else {
                     return Took::Failed("It is not there any more.".into());
                 };
-                let done = it.quietly().tells(&["update"], &std::env::temp_dir(), &env, MAKES).await;
+                let done = it.quietly().tells(&[self.verb()], &std::env::temp_dir(), &env, MAKES).await;
                 return done.map_or_else(why, |_| Took::New);
             }
             By::Brew => ("brew", &["fetch", "--cask", &self.name][..]),
@@ -254,7 +263,7 @@ impl Put {
             By::Npm(_) => format!("sudo npm install --global {name}@{version}"),
             By::Brew => format!("brew upgrade --cask {name}"),
             By::Scoop => format!("scoop update {name}"),
-            By::Maker => process::typed(&self.file, "update"),
+            By::Maker => process::typed(&self.file, self.verb()),
         }
     }
 }
@@ -300,4 +309,42 @@ async fn copies(from: &Path, to: &Path) -> Result<(), String> {
         &[if cfg!(target_os = "macos") { "-Rcp" } else { "-Rp" }, &from.to_string_lossy(), &to.to_string_lossy()],
     )
     .await
+}
+
+#[test]
+fn opencode_upgrades_the_binary_behind_its_npm_wrapper_and_can_recover() {
+    let root = tempfile::tempdir().expect("fresh npm root");
+    let program = root.path().join("node_modules/@opencode/cli/bin/opencode.exe");
+    let way = root.path().join("opencode.cmd");
+    let keep = root.path().join("before");
+    std::fs::create_dir_all(program.parent().expect("bin")).expect("bin");
+    std::fs::write(&way, r#""%dp0%\node_modules/@opencode/cli/bin/opencode.exe" %*"#).expect("wrapper");
+    std::fs::write(&program, "first").expect("program");
+    let manifest = root.path().join("node_modules/@opencode/cli/package.json");
+    let original = r#"{"name":"@opencode/cli","version":"2.6.7"}"#;
+    std::fs::write(&manifest, original).expect("manifest");
+    let direct = Put::here("opencode", &way).expect("npm wrapper");
+    assert!(direct.at_once() && matches!(direct.says(), Some(Says::Maker("opencode"))));
+    assert!(direct.command("2.7.0").ends_with(" upgrade"));
+    assert_eq!(direct.folder, files::real(&program).expect("original"));
+    before::keeps(&way, &direct.folder, &keep).expect("keep");
+    std::fs::write(&program, "second").expect("upgrade");
+    let saved = Put::again("opencode", &program, &keep).expect("saved");
+    assert!(saved.at_once());
+    before::back(&keep).expect("restore");
+    assert_eq!(std::fs::read(&program).expect("version"), b"first");
+    // npm may have removed the package and its launcher when the upgrade was interrupted.
+    std::fs::remove_file(&program).expect("removed binary");
+    std::fs::remove_file(&way).expect("removed launcher");
+    std::fs::remove_file(&manifest).expect("removed package");
+    let saved = Put::again("opencode", &way, &keep).expect("repair after a restart");
+    assert!(saved.at_once());
+    before::back(&keep).expect("restore after interruption");
+    let found = Put::here("opencode", &way).expect("the original command still works");
+    assert_eq!(found.folder, direct.folder);
+    assert_eq!(std::fs::read(&found.folder).expect("original program"), b"first");
+    assert_eq!(std::fs::read_to_string(&manifest).expect("manifest"), original);
+    let other = root.path().join("opencode.exe");
+    std::fs::write(&other, "unknown").expect("manual");
+    assert!(Put::here("opencode", &other).is_none());
 }

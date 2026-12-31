@@ -1318,6 +1318,7 @@ fn pictures_of_the_first_ten_minutes() {
     s.window.nova.act(|d| nova.into_iter().for_each(|it| d.go(nova_desk::View::Thing(it))));
     shows(&mut s, "f-nova");
 }
+<<<<<<< the-base
 
 #[test]
 fn setup_here_does_not_need_a_local_agent_or_sign_in() {
@@ -1353,3 +1354,158 @@ fn setup_here_anchors_the_menu_to_its_own_pane() {
     let id = |at| s.window.ui.attr(at, "id").unwrap().text().unwrap().into_owned();
     assert_ne!(id(both[0]), id(both[1]));
 }
+||||||| 8ce786ddd7
+=======
+
+#[test]
+fn a_failed_opencode_list_on_the_first_page_can_be_tried_again_without_a_terminal() {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(
+            data,
+            &json!([{"name":"opencode", "label":"OpenCode", "version":"2.7.0",
+            "catalog_failed":true, "models":[]}]),
+        );
+    });
+    s.until("the first question", |s| !minute(s).is_empty());
+    assert_eq!(minute(&s), ["OpenCode could not load its models", "Try again", "Another plan"]);
+    let no_terminal =
+        |s: &Screen| !s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
+    agents(
+        s.folder(),
+        &json!([{"name":"opencode", "label":"OpenCode", "version":"2.7.0",
+        "says_who":false, "models":["opencode/free"]}]),
+    );
+    s.press("#could-opencode");
+    assert!(no_terminal(&s));
+    s.until("the available model", |s| {
+        s.window
+            .nova
+            .desk
+            .agents_at(0)
+            .unwrap_or_default()
+            .iter()
+            .any(|it| it.name == "opencode" && it.models.iter().any(|model| model.id == "opencode/free"))
+    });
+    assert!(minute(&s).is_empty());
+    assert!(no_terminal(&s));
+}
+
+#[test]
+fn an_installed_opencode_that_did_not_answer_can_be_retried_from_the_first_page() {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &json!([{"name":"opencode","label":"opencode","version":"","says_who":true,"models":[]}]));
+    });
+    s.until("OpenCode on the first page", |s| {
+        s.window.nova.desk.agents_at(0).is_some_and(|it| it.iter().any(|a| a.name == "opencode" && a.silent()))
+    });
+    s.run(250.0);
+    // A slow check alone must never replace the box with the first question.
+    assert!(minute(&s).is_empty() && s.all("#could-opencode").is_empty(), "{}", s.text());
+    assert!(s.seen(s.one(".box"))[3] > 0.0);
+    let page = s.window.nova.here().unwrap();
+    let retry = s.window.nova.desk.brings(page, "opencode").unwrap();
+    assert!(retry.here && retry.command.is_empty());
+    assert_eq!(nova_desk::first::signs(&retry), "Try again");
+    agents(
+        s.folder(),
+        &json!([{"name":"opencode","label":"OpenCode","version":"2.7.0","says_who":false,"models":["opencode/free"]}]),
+    );
+    super::bring(&mut s.window.nova, page, retry);
+    s.until("the list after retry", |s| {
+        s.window.nova.desk.agents_at(0).unwrap_or_default().iter().any(|a| a.name == "opencode" && !a.models.is_empty())
+    });
+    assert!(minute(&s).is_empty());
+    assert!(!s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. })));
+}
+
+#[test]
+fn an_unchanged_retry_does_not_draw_the_panes_again() {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(
+            data,
+            &json!([{"name":"opencode","label":"OpenCode","version":"2.7.0","catalog_failed":true,"models":[]}]),
+        );
+    });
+    s.until("the retry", |s| minute(s).iter().any(|text| text == "Try again"));
+    let n = &mut s.window.nova;
+    let page = n.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    let terminal = nova_model::ThingId::new();
+    n.my::<super::Minute>().brings = Some(super::Brings {
+        agent: "opencode".into(),
+        page,
+        terminal,
+        since: 0,
+        signs: false,
+        over: Some(1.0),
+        failed: Some("still waiting".into()),
+        asks: None,
+        details: false,
+    });
+    assert!(n.desk.brings(page, "opencode").is_some());
+    assert!(super::changed(&n.take_news()));
+    super::goes_on(n);
+    assert!(!super::changed(&n.take_news()));
+    assert_eq!(n.see::<super::Minute>().brings.as_ref().unwrap().over, Some(1.0));
+}
+
+fn the_model_stays(pending: bool) {
+    for (agent, model) in [("claude", "opus"), ("codex", "sol"), ("opencode", "opencode/free")] {
+        let mut s = Screen::with(|data| {
+            // A suspended look, or the answer of Host::says_nothing once its time ran out.
+            agents(
+                data,
+                &json!([{"name":agent,"hangs":pending,"version":"","says_who":true,
+                "models":[], "sign_in":"echo checked"}]),
+            );
+        });
+        let clear = |s: &Screen| {
+            assert!(!s.text().contains("did not answer"), "{agent}: {}", s.text());
+            assert!(s.all(".cannot").is_empty() && minute(s).is_empty(), "{agent}");
+        };
+        s.until("the silent agent", |s| {
+            clear(s);
+            s.window
+                .nova
+                .desk
+                .agents_at(0)
+                .unwrap_or_default()
+                .iter()
+                .any(|a| a.name == agent && a.silent() && (a.sign_in == "echo checked") != pending)
+        });
+        let tab = s.window.nova.here().unwrap();
+        let pick = nova_model::Pick { agent: agent.into(), model: Some(model.into()), effort: None };
+        s.window.nova.act(|d| {
+            d.pick(tab, pick.clone());
+            d.typed(tab, "say First");
+        });
+        for words in ["First", "Second"] {
+            if words == "Second" {
+                s.window.nova.act(|d| d.typed(tab, "say Second"));
+            }
+            s.frame();
+            clear(&s);
+            assert_eq!(s.says(".box .model-name"), model, "{agent}");
+            crate::talk::send(&mut s.window.nova, tab, None);
+            s.until("the model answers", |s| {
+                clear(s);
+                assert_eq!(s.says(".box .model-name"), model, "{agent}");
+                s.says(".answer").contains(words) && !s.window.nova.desk.paper(tab).works
+            });
+            assert_eq!(s.window.nova.desk.pick_of(tab).as_ref(), Some(&pick));
+        }
+    }
+}
+
+#[test]
+fn a_chosen_model_answers_while_the_first_check_is_still_running() {
+    the_model_stays(true);
+}
+
+#[test]
+fn a_chosen_model_answers_after_its_check_times_out() {
+    the_model_stays(false);
+}
+>>>>>>> as-it-was

@@ -167,6 +167,7 @@ const all = win ? {
   grok: [() => ".grok/bin/grok.exe"],
   devin: [() => "AppData/Local/devin/cli/bin/devin.exe"],
   omp: [() => "AppData/Local/omp/omp.exe"],
+  opencode: [() => "npm/node_modules/@opencode/cli/bin/opencode.exe"],
 } : {
   claude: [(v) => `.local/share/claude/versions/${v}`, [".local/bin/claude", (v) => `../share/claude/versions/${v}`]],
   codex: [(v) => `.codex/packages/standalone/releases/${v}/bin/codex`, [".codex/packages/standalone/current", (v) => `releases/${v}`], [".local/bin/codex", () => "../../.codex/packages/standalone/current/bin/codex"]],
@@ -174,13 +175,15 @@ const all = win ? {
   grok: [(v) => `.grok/downloads/agent-host-${v}`, [".grok/bin/grok", (v) => `../downloads/agent-host-${v}`]],
   devin: [(v) => `.local/share/devin/cli/_versions/${v}/bin/devin`, [".local/share/devin/cli/_versions/current", (v) => v], [".local/bin/devin", () => "../share/devin/cli/_versions/current/bin/devin"]],
   omp: [() => ".local/bin/omp"],
+  opencode: [() => "npm/node_modules/@opencode/cli/bin/opencode"],
 };
 // Windows takes away none that runs, but gives it another name.
 const goes = (it) => win ? fs.renameSync(it, `${it}.${Date.now()}`) : fs.rmSync(it);
 exports.puts = (agent, version, before) => {
   const how = JSON.parse(fs.readFileSync(path.join(__dirname, "how"))), [file, ...links] = all[agent];
   const text = fs.readFileSync(path.join(__dirname, "agent.js"), "utf8").replace('require("./package.json")', JSON.stringify({ version })).replace("HOW", JSON.stringify(how[version] ?? ""));
-  const word = `if (process.argv[2] === "update") { require(${JSON.stringify(__filename)}).update(${JSON.stringify(agent)}, version); process.exit(0); }
+  const verb = agent === "opencode" ? "upgrade" : "update";
+  const word = `if (process.argv[2] === "${verb}") { require(${JSON.stringify(__filename)}).update(${JSON.stringify(agent)}, version); process.exit(0); }
 `;
   const notes = `fs.appendFileSync(${JSON.stringify(path.join(__dirname, "starts"))}, process.argv.slice(2).join(" ") + "\\n");`;
   const lines = text.split("\n"), its = at(file(version)), code = [...lines.slice(0, 3), notes, word, ...lines.slice(3)];
@@ -197,7 +200,7 @@ exports.puts = (agent, version, before) => {
   if (before && before !== version && file(before) !== file(version)) goes(at(file(before)));
 };
 exports.update = (agent, has) => {
-  fs.appendFileSync(path.join(__dirname, "asked"), `${agent} update
+  fs.appendFileSync(path.join(__dirname, "asked"), `${agent} ${process.argv[2]}
 `);
   const how = JSON.parse(fs.readFileSync(path.join(__dirname, "how")));
   if (how.stops) {
@@ -1018,6 +1021,54 @@ async fn switched_off_it_looks_once_a_day_says_what_there_is_and_touches_nothing
     w.send(Up::Get { id: 8, get: Get::Check(health::Part::Agent("made".into())) });
     there.stays("1.1.0").await;
     assert_eq!((there.looks.load(SeqCst), w.thing(id).renews), (had, false));
+}
+
+const OPENCODE: Six = (
+    "opencode",
+    ["npm/node_modules/@opencode/cli/bin/opencode", "npm/node_modules/@opencode/cli/bin/opencode.exe"],
+    r#"{"name":"@opencode/cli","version":"VERSION"}"#,
+);
+
+/// A second launcher on the path can give the same answer while the first is gone.
+#[tokio::test]
+async fn another_copy_of_opencode_cannot_stand_in_for_an_interrupted_upgrade() {
+    let (mut there, way) = There::by_its_maker(OPENCODE, &json!({"newest": "1.1.0", "stops": true}));
+    let other = there.at(if cfg!(windows) { "other.exe" } else { "other" });
+    fs::copy(&way, &other).unwrap();
+    let other = other.display().to_string();
+    let w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+    for _ in 0..400 {
+        if !Path::new(&way).exists() {
+            break;
+        }
+        sleep(Duration::from_millis(25)).await;
+    }
+    let kept = there.at("nova/before/opencode");
+    assert!(!Path::new(&way).exists() && kept.is_dir());
+    drop(w);
+    there.runs.clear();
+    *there.offers.lock().unwrap() = json!({"makers": ""});
+    let _w = there.fresh("nova", Duration::ZERO, &other, &[]).await;
+    until_gone(&kept).await;
+    assert_eq!(says(&other), "made 1.0.0");
+    assert_eq!(says(&way), "made 1.0.0");
+}
+
+/// Even in node_modules OpenCode chooses how to replace itself.
+#[tokio::test]
+async fn npm_opencode_runs_upgrade_and_keeps_the_old_one_if_it_fails() {
+    for (how, expected) in [("", "1.1.0"), ("gone", "1.0.0")] {
+        let (mut there, way) = There::by_its_maker(OPENCODE, &json!({"newest":"1.1.0","1.1.0":how}));
+        let mut w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        w.until("OpenCode finished upgrading", |w| {
+            !there.asked().is_empty() && w.renewals.last().is_some_and(|it| !it.renewing)
+        })
+        .await;
+        assert_eq!(there.asked(), ["opencode upgrade"]);
+        let said = Command::new(&way).arg("--version").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), format!("made {expected}"));
+        assert_eq!(w.renewals.last().unwrap().models[0].id, format!("model of {expected}"));
+    }
 }
 
 /// Each of the six by the installer of its own maker: until now Nova only looked on.

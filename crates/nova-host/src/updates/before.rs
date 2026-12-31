@@ -1,6 +1,7 @@
 //! How a program was before its maker's own word changed it. So Nova lets the program do that, and keeps what was there until the
 //! new one has answered.
 
+use nova_agents::updates::Package;
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -18,6 +19,8 @@ struct Before {
     links: Vec<(PathBuf, PathBuf)>,
     file: PathBuf,
     is: Is,
+    #[serde(default)]
+    package: Vec<PathBuf>,
 }
 
 /// By that one sees whether a file is still the same.
@@ -62,7 +65,24 @@ pub fn keeps(way: &Path, file: &Path, keep: &Path) -> io::Result<()> {
     let _ = fs::remove_file(beside(file, BAD));
     fs::create_dir_all(keep)?;
     fs::copy(file, keep.join(COPY))?;
-    let before = Before { links: links(way), file: file.into(), is: is(file)? };
+    // A maker can ask npm to replace the package, including its regular Windows launcher.
+    let mut package = vec![];
+    if let Some(installed) = Package::of(file) {
+        let manifest = installed.folder().join("package.json");
+        let launcher = (way.extension().is_some_and(|ext| ext == "cmd") && way != file).then_some(way);
+        for path in [Some(manifest.as_path()), launcher].into_iter().flatten() {
+            match fs::symlink_metadata(path) {
+                Ok(meta) if meta.is_file() => {
+                    fs::copy(path, keep.join(package.len().to_string()))?;
+                    package.push(path.to_owned());
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    let before = Before { links: links(way), file: file.into(), is: is(file)?, package };
     // Without this note there is nothing to go back to, so it comes last.
     fs::write(keep.join(NOTE), serde_json::to_vec(&before)?)
 }
@@ -75,24 +95,32 @@ pub fn has_kept(keep: &Path) -> bool {
 pub fn back(keep: &Path) -> io::Result<()> {
     let before: Before = serde_json::from_slice(&fs::read(keep.join(NOTE))?)?;
     if is(&before.file).ok() != Some(before.is) {
-        let (new, bad) = (beside(&before.file, BACK), beside(&before.file, BAD));
-        fs::create_dir_all(before.file.parent().unwrap_or(&before.file))?;
-        fs::copy(keep.join(COPY), &new)?;
-        // Windows lets nobody write over a program that runs, but it can have another name.
-        let moved = before.file.exists() && fs::rename(&before.file, &bad).is_ok();
-        if let Err(why) = fs::rename(&new, &before.file) {
-            if moved {
-                fs::rename(&bad, &before.file)?;
-            }
-            return Err(why);
-        }
-        let _ = fs::remove_file(&bad);
+        restore(&before.file, &keep.join(COPY))?;
+    }
+    for (n, path) in before.package.iter().enumerate() {
+        restore(path, &keep.join(n.to_string()))?;
     }
     for (link, to) in &before.links {
         if fs::read_link(link).ok().as_ref() != Some(to) {
             leads(link, to)?;
         }
     }
+    Ok(())
+}
+
+fn restore(file: &Path, copy: &Path) -> io::Result<()> {
+    let (new, bad) = (beside(file, BACK), beside(file, BAD));
+    fs::create_dir_all(file.parent().unwrap_or(file))?;
+    fs::copy(copy, &new)?;
+    // Windows lets nobody write over a program that runs, but it can have another name.
+    let moved = file.exists() && fs::rename(file, &bad).is_ok();
+    if let Err(why) = fs::rename(&new, file) {
+        if moved {
+            fs::rename(&bad, file)?;
+        }
+        return Err(why);
+    }
+    let _ = fs::remove_file(&bad);
     Ok(())
 }
 

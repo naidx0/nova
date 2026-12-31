@@ -2660,17 +2660,39 @@ impl Host {
                 Some(project) => self.project(w, &me, project)?,
             };
             let Kind::Thread { pick: usual } = &me.thing.kind else { return refuse(NoCode::Invalid, "Only a session can start one.") };
+<<<<<<< the-base
             let usual = usual.clone();
             let (agent, model, effort) = self.names((given(agent), given(model), given(effort)))?;
             let effort = effort.map(|it| it.to_lowercase());
+||||||| 8ce786ddd7
+            let usual = usual.clone();
+            let agent = agent.filter(|a| !a.trim().is_empty());
+=======
+            let usual = usual.as_ref();
+            let agent = agent.filter(|a| !a.trim().is_empty());
+>>>>>>> as-it-was
             let named = agent.is_some();
             let pick = match (agent, usual) {
                 // Another agent has other models.
-                (Some(agent), usual) if usual.as_ref().is_none_or(|u| u.agent != agent) => Pick { agent, model, effort },
-                (_, Some(usual)) => Pick { model: model.or(usual.model), effort: effort.or(usual.effort), agent: usual.agent },
+                (Some(agent), usual) if usual.is_none_or(|u| u.agent != agent) => Pick { agent, model, effort },
+                (_, Some(usual)) => Pick { model: model.or_else(|| usual.model.clone()), effort, agent: usual.agent.clone() },
                 (_, None) => return refuse(NoCode::Invalid, "Say which agent."),
             };
+<<<<<<< the-base
             let pick = self.meant(pick, named)?;
+||||||| 8ce786ddd7
+            if !self.has(&pick.agent) {
+                let all: Vec<_> = self.agents.iter().map(|a| a.name()).collect();
+                return refuse(NoCode::Invalid, format!("There is no agent {} here. There are: {}.", plain(&pick.agent), all.join(", ")));
+            }
+            let pick = self.meant(pick, named)?;
+=======
+            if !self.has(&pick.agent) {
+                let all: Vec<_> = self.agents.iter().map(|a| a.name()).collect();
+                return refuse(NoCode::Invalid, format!("There is no agent {} here. There are: {}.", plain(&pick.agent), all.join(", ")));
+            }
+            let pick = self.meant_for(pick, named, usual)?;
+>>>>>>> as-it-was
             let name = words::helper(w, me.thing.id, name.as_deref(), &text)?;
             if let Some(path) = &folder {
                 if copy {
@@ -3214,16 +3236,41 @@ impl Host {
     /// The model that whoever chose this meant, before anything starts with it. `named`: the agent was, too. Else it can
     /// be a model of another one.
     pub fn meant(&self, pick: Pick, named: bool) -> Result<Pick> {
+        self.meant_for(pick, named, None)
+    }
+
+    fn meant_for(&self, pick: Pick, named: bool, parent: Option<&Pick>) -> Result<Pick> {
         let models = crate::lock(&self.models);
+<<<<<<< the-base
         let Some(all) = models.get(&pick.agent).filter(|all| !all.is_empty()) else { return Ok(pick) };
         let own_first = self.agents.iter().any(|it| it.name() == pick.agent && it.own_first());
         let pick = ModelInfo::as_listed(all, own_first, pick);
         let Some(model) = &pick.model else { return Ok(pick) };
+||||||| 8ce786ddd7
+        let (Some(model), Some(all)) = (&pick.model, models.get(&pick.agent).filter(|all| !all.is_empty())) else {
+            return Ok(pick);
+        };
+=======
+        let all = models.get(&pick.agent).map(|it| it.all.as_slice()).unwrap_or_default();
+        // Resolve the model and any explicit effort first, against the same list.
+        let chosen = |mut it: Pick| {
+            if it.effort.is_none()
+                && let Some(parent) = parent.filter(|p| p.agent == it.agent)
+            {
+                it.effort = ModelInfo::inherited_effort(all, parent, &it);
+            }
+            Ok(it)
+        };
+        let Some(model) = pick.model.as_ref().filter(|_| !all.is_empty()) else { return chosen(pick) };
+>>>>>>> as-it-was
         if let Some(it) = ModelInfo::meant(all, pick.clone()) {
-            return Ok(it);
+            return chosen(it);
+        }
+        if all.iter().any(|it| it.is.as_ref() == Some(model)) {
+            return chosen(pick);
         }
         let others = || self.agents.iter().map(|it| it.name()).filter(|name| *name != pick.agent);
-        let other = |name: &str| ModelInfo::meant(models.get(name)?, Pick { agent: name.into(), ..pick.clone() });
+        let other = |name: &str| ModelInfo::meant(&models.get(name)?.all, Pick { agent: name.into(), ..pick.clone() });
         if let Some(it) = others().filter(|_| !named).find_map(other) {
             return Ok(it);
         }
@@ -3233,7 +3280,7 @@ impl Host {
         // Claude Code calls one "haiku" and takes its whole name as well.
         let lower = model.to_lowercase();
         if all.iter().any(|it| lower.split('-').any(|part| part == it.id)) {
-            return Ok(pick);
+            return chosen(pick);
         }
         let all: Vec<_> = all.iter().map(picks::with_efforts).collect();
         refuse(NoCode::Invalid, format!("{} has no model {}. It has: {}.", pick.agent, plain(model), all.join("; ")))

@@ -365,6 +365,7 @@ impl Host {
         let (stuck, renew) = if says { (known.stuck, known.renew) } else { Default::default() };
         Renewal {
             agent: agent.into(),
+            check_sign_in: false,
             version: version.into(),
             models: vec![],
             newer: if later(&known.newer, version) { known.newer } else { String::new() },
@@ -377,16 +378,24 @@ impl Host {
 
     /// The windows hear how it is with the program of this agent, and which models it names now.
     pub(crate) fn tells_renewal(self: &Arc<Self>, agent: &str) {
+        self.tells_change(agent, false);
+    }
+
+    pub(crate) fn tells_change(self: &Arc<Self>, agent: &str, check_sign_in: bool) {
         let known = self.renewed(agent);
         let said = crate::lock(&self.versions).get(agent).cloned().unwrap_or_default();
         // A bad one says nothing of itself, and no window may go on showing that it is on its way.
         let version = if said.is_empty() { known.version.clone() } else { said };
-        if version.is_empty() {
+        if version.is_empty() && !check_sign_in {
             return;
         }
         let it = self.how_newer(agent, known, &version);
-        let models = crate::lock(&self.models).get(agent).cloned().unwrap_or_default();
-        self.core().send(&Down::Renewal(Renewal { models, ..it }), |w| w.watches && w.guest.is_none());
+        let models = crate::lock(&self.models).get(agent).map(|it| it.all.clone()).unwrap_or_default();
+        let mut core = self.core();
+        if check_sign_in {
+            core.windows.values_mut().for_each(|w| w.look = None);
+        }
+        core.send(&Down::Renewal(Renewal { models, check_sign_in, ..it }), |w| w.watches && w.guest.is_none());
     }
 
     /// The person wants the newer one.
@@ -448,6 +457,9 @@ impl Host {
         let Some(_work) = self.core().working() else { return false };
         let Known { open: Some(file), was, bad, .. } = self.renewed(key) else { return false };
         let agent = self.agents.iter().find(|it| it.name() == key).cloned();
+        // An interrupted npm upgrade can leave a different copy next on the path.
+        let maker = before::has_kept(&self.keeps(key));
+        let program = if maker { file.as_path() } else { program };
         // Nothing is moved under whoever works with it, and nothing is started beside them.
         let whose = agent.is_some() && was.is_some() && process::find(program).is_some();
         if whose && used(key, program, &file).await {
@@ -474,7 +486,14 @@ impl Host {
             if busy(&put.folder).await {
                 return true;
             }
-            if !back(&put, &name_of(program), &self.keeps(key)).await || !says(program, "").await {
+            if !back(&put, &name_of(program), &self.keeps(key)).await {
+                return false;
+            }
+            let restored = match &was {
+                Some(was) if maker && !was.version.is_empty() => is_at(program, &was.version).await,
+                _ => says(program, "").await,
+            };
+            if !restored {
                 return false;
             }
         }
@@ -815,6 +834,11 @@ impl Host {
         was: &Was,
         came: bool,
     ) -> Option<Result<String, Took>> {
+        // The model check runs through the configured agent, which might now start a different installation.
+        let chosen = agent.program()?;
+        if chosen != program && process::way(chosen).as_deref() != Some(program) {
+            return None;
+        }
         let there = came || self.reaches_maker(agent.name()).await;
         // Else what the one before said is taken for its own, once it said nothing in a talk.
         crate::lock(&self.mute).remove(agent.name());
@@ -847,6 +871,10 @@ impl Host {
         let mut took = put.fetches(&name_of(program), want).await;
         let _alone = (gate.quiet().await, gate.starts.write().await);
         let Some(_work) = self.core().working() else { return Took::Busy };
+        let program = put.file.as_path();
+        if took == Took::New && !program.is_file() {
+            took = Took::Bad("It does not start in its place.".into());
+        }
         if took == Took::New {
             took = match self.weighs(agent, program, &was, true).await {
                 None => return Took::Failed(NOT_JUDGED.into()),
@@ -864,20 +892,28 @@ impl Host {
         let stands = match took {
             Took::New => true,
             Took::Bad(_) => false,
+            _ if !was.version.is_empty() => is_at(program, &was.version).await,
             _ => says(program, "").await,
         };
         // Whoever began meanwhile may work with the new one. What was tried of it just now is nobody.
-        if let Took::Bad(_) = took {
+        if !stands {
             runs::gone().await;
             if used(key, program, &put.folder).await {
                 self.mends_soon(key, program);
                 return took;
             }
+            if !back(put, &name_of(program), &keep).await {
+                return took;
+            }
+            // A restored file alone does not prove that the original command still starts.
+            let restored =
+                if was.version.is_empty() { says(program, "").await } else { is_at(program, &was.version).await };
+            if !restored {
+                return took;
+            }
         }
-        if stands || back(put, &name_of(program), &keep).await {
-            let _ = std::fs::remove_dir_all(keep);
-            self.knows(key, |known| (known.open, known.was) = (None, None));
-        }
+        let _ = std::fs::remove_dir_all(keep);
+        self.knows(key, |known| (known.open, known.was) = (None, None));
         took
     }
 
