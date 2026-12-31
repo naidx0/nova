@@ -397,6 +397,11 @@ pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
 /// What it does now stands in the talk where one sees it.
 pub(super) struct StepSeen(pub bool);
 
+/// The line over the box.
+pub fn line_of(thing: ThingId) -> String {
+    format!("talk-now-{thing}")
+}
+
 /// What came of its turn until now, a number and a word each: "6 read", "2 changed", "+19 \u{2212}10", "3 commands", "46 passed".
 fn tallied(it: nova_desk::Tally) -> Vec<(&'static str, String, String)> {
     let one = |is, n: usize, what: &str| (n > 0).then(|| (is, n.to_string(), what.to_owned()));
@@ -499,6 +504,10 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let away =
         nova.desk.absent_from(thing).filter(|it| !it.engine || nova.desk.thing(thing).is_some_and(|it| it.busy()));
     let leads = leads(nova, thing);
+    // It waits for room, and that a person can change.
+    let starts = nova.desk.starts_now(thing).and_then(|_| nova.desk.helper(thing));
+    // Nobody works meanwhile, so it stands still with the sign that it has in every list.
+    let room = nova.desk.thing(thing).is_some_and(|it| it.waits && it.lacks.is_some());
     let there = leads.is_some()
         || away.as_ref().map_or(now.is_some(), |it| it.engine)
         || doing.is_some()
@@ -534,7 +543,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                 </div>
             }
             if there {
-                <div class="talk-now" class:only-signs={bare}>
+                <div id={line_of(thing)} class="talk-now" class:only-signs={bare}>
                     if let Some(it) = away.as_ref().filter(|it| it.engine) {
                         <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::still(doc, at)}<span class="talk-since">{|doc: &mut Document, at| clock::short(doc, at, it.seen)}</span><span class="fades">{it.says()}</span></div>
                     } else if let Some((since, says)) = now.as_ref().filter(|_| !helps.is_empty()) {
@@ -546,6 +555,8 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 on:click={press(move |n| prints::open(n, thing, None))}>
                                 if plan.is_some() {
                                     {|doc: &mut Document, at| marks::draw(doc, at, Sign::Limit, Icon::Limit)}
+                                } else if room {
+                                    {|doc: &mut Document, at| marks::draw(doc, at, Sign::Waits, Icon::Waits)}
                                 } else {
                                     {|doc: &mut Document, at| signs::now(doc, at, does)}
                                     <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
@@ -555,7 +566,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 if let Some((until, ahead)) = plan.filter(|_| !nova.desk.asks_stop(thing)) {
                                     <span class="talk-says rests fades">{|doc: &mut Document, at| { let hour = until - (until + ahead).rem_euclid(3_600_000); clock::tells(doc, at, hour, move |ms| words::plan_opens(until, hour + ms, ahead)) }}</span>
                                 } else {
-                                    <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)} class:told-command={nova.desk.is_command(thing, &says)}>
+                                    <span ref={&mut shining} class="talk-says fades" class:rests={room} class:brief={words::is_its_own(&says)} class:told-command={nova.desk.is_command(thing, &says)}>
                                         if let Some(until) = until {
                                             {|doc: &mut Document, at| { let says = says.clone(); clock::until(doc, at, until, move |ms| words::tries_in(&says, ms)) }}
                                         } else { {says} }
@@ -580,6 +591,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             for (is, n, what) in came, key = is { <span class={is}>if !n.is_empty() { {|doc: &mut Document, at| crate::count::bare(doc, at, &n)} }<span>{what}</span></span> }
                         </span>
                     }
+                    if let Some(it) = &starts { {|doc: &mut Document, at| crew::starts(doc, at, thing, it, "own")} }
                     if let Some(it) = goal { {|doc: &mut Document, at| goal::line(doc, at, thing, it)} }
                     if let Some(it) = &doing {
                         <button id={line.clone()} class="step-now" aria-label={it.heard()} on:click={press({

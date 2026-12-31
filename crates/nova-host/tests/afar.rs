@@ -39,6 +39,7 @@ mod ran;
 mod services;
 mod sources;
 mod waits;
+mod waits_for_room;
 
 /// The way from the first computer to the second. It can be cut, and mended.
 struct Wire {
@@ -277,6 +278,7 @@ fn engine(
     name: &str,
     outside: Arc<dyn Outside>,
     more: &[Arc<dyn nova_agents::Agent>],
+    helpers: fn(&mut nova_host::load::Room, usize) -> Option<usize>,
 ) -> (mpsc::Sender<Accepted>, Within) {
     let mut agents = agents(folder);
     agents.extend(more.iter().cloned());
@@ -291,7 +293,7 @@ fn engine(
             room: 0,
             // Both computers are this one, and what else it works on says nothing about them: with all of its processors
             // busy the sixth helper of a storm did not begin.
-            helpers: |_, _| Some(9),
+            helpers,
             ..Limits::default()
         },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
@@ -380,7 +382,8 @@ impl Two {
     fn starts(&mut self, which: usize) {
         let wire = self.wire.clone();
         let outside: Arc<dyn Outside> = if which == 0 { Arc::new(Paired(wire)) } else { Arc::new(LetsIn(wire)) };
-        let (door, host) = engine(self.folders[which].path(), &self.names[which], outside, &self.more[which]);
+        let helpers = [waits_for_room::here, waits_for_room::there][which];
+        let (door, host) = engine(self.folders[which].path(), &self.names[which], outside, &self.more[which], helpers);
         if which == 1 {
             *self.wire.door.lock().unwrap() = Some(door);
         } else {
@@ -1017,7 +1020,7 @@ async fn at_rest_nothing_goes_round() {
     const SOME: Duration = Duration::from_secs(5);
     let rounds = || nova_host::ROUNDS.each_ref().map(|it| it.load(SeqCst));
     let folder = tempfile::tempdir().unwrap();
-    let (_door, alone) = engine(folder.path(), "Alone", Arc::new(Nobody), &[]);
+    let (_door, alone) = engine(folder.path(), "Alone", Arc::new(Nobody), &[], waits_for_room::here);
     let seat = house::here(folder.path()).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let before = rounds();

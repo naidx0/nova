@@ -22,6 +22,13 @@ pub struct Do {
     pub act: Act,
 }
 
+/// Where another one begins in the place of one that waits. The window makes the id, as for `Make`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartAt {
+    pub new: ThingId,
+    pub on: crate::HostId,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
@@ -162,6 +169,14 @@ pub enum Act {
         /// As in `Settle`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<Ms>,
+    },
+    /// A helper that waits until there is room begins at once, before all others. There is no tool for it: only a person
+    /// decides that.
+    StartNow {
+        thing: ThingId,
+        /// Another one begins with the same order on this computer, and this one steps aside. Nothing: it begins itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<StartAt>,
     },
     /// Ends one command that runs, in a turn or behind it, and nothing else. The agent goes on.
     StopCall {

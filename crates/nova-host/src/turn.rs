@@ -1765,7 +1765,7 @@ impl Worker {
         let (mut looks, mut ran) = (Instant::now(), true);
         let enough = |all: &Vec<ThingId>| {
             let most = if host.is_short() { READY_WHERE_SHORT.min(host.limits.ready) } else { host.limits.ready };
-            all.iter().rev().skip(most).any(|it| *it == thing)
+            all.iter().rev().skip(most).any(|it| *it == thing) || host.swarm.is_to_go(thing)
         };
         // Somebody may still write to one that was started early.
         let mut tight =
@@ -1967,7 +1967,8 @@ impl Worker {
                 () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if idle => {
                     looks = self.goes_if_free(&mut ran).await;
                 }
-                // Enough others came to rest after it, or it rested long enough where memory is short, and nobody looks at it.
+                // Nobody looks at it, and enough others came to rest after it, one that waits needs its memory, or it rested
+                // long enough where memory is short.
                 () = async {
                     loop {
                         let (all, over) = (enough(&ready.borrow_and_update()), tight <= Instant::now());
@@ -4205,7 +4206,7 @@ impl Host {
         Ok(nova_agents::told(&**agent, health::rights_with(w, thing, Some(name))?, guarded) == has)
     }
 
-    fn shows(&self, thing: ThingId) -> bool {
+    pub(crate) fn shows(&self, thing: ThingId) -> bool {
         self.core().windows.values().any(|it| it.open.contains(&thing))
     }
 

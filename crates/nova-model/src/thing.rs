@@ -64,6 +64,17 @@ pub enum Fares {
     Done,
 }
 
+/// What a computer has too little of for one more helper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lacks {
+    Memory,
+    Processor,
+    /// Nobody measured what, or a newer version has a word for it.
+    #[serde(other)]
+    Room,
+}
+
 /// Anything a person can open. The row the list shows; what is inside is its items.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Thing {
@@ -159,6 +170,9 @@ pub struct Thing {
     /// It is ordered, and its computer has no room for it yet: nothing of it runs. An older version sees it at work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// Then what is missing. Nothing: its plan is used up, or an older version said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lacks: Option<Lacks>,
     /// The part of the work that this helper was started for, as whoever started it calls it. Those of one part stand
     /// together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -542,6 +556,7 @@ impl Thing {
             asks_may: false,
             pinned: false,
             waits: false,
+            lacks: None,
             part: None,
             batch: None,
             did: None,

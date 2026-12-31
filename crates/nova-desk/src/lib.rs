@@ -584,6 +584,7 @@ pub struct Desk {
     given: HashMap<String, (usize, String)>,
     /// Where the work of those in sight can go on, as the engine says, with how all stood when it was asked.
     goes_to: HashMap<ThingId, ((u64, Vec<Reach>), Option<Vec<nova_model::Place>>)>,
+    rooms: relay::Rooms,
     /// Of those that work on another computer: which one has the session that sent them, how far it knows them to be, and since
     /// when it hears nothing from there.
     sent_far: HashMap<ThingId, (usize, nova_model::Relay, Option<Ms>)>,
@@ -3408,6 +3409,8 @@ impl Desk {
             it.who = place;
             self.filled(it);
             it.away = away.clone().filter(|_| it.took.is_none());
+            it.starts = it.thing.and_then(|id| self.starts_now(id));
+            it.elsewhere = it.thing.filter(|_| it.starts.is_some()).and_then(|id| self.goes_on_with(id));
         }
         all.sort_by_key(|h| (h.thing != Some(thing), !h.asks, !h.waits(), h.since, h.thing));
         all
@@ -3442,6 +3445,7 @@ impl Desk {
         self.filled(&mut it);
         it.away = self.absent_from(id).filter(|_| it.took.is_none());
         it.elsewhere = self.goes_on_with(id);
+        it.starts = self.starts_now(id);
         Some(it)
     }
 

@@ -118,9 +118,10 @@ fn act_kind(act: &Act) -> usize {
         Act::TakeBackMoment { .. } => 72,
         Act::Batch { .. } => 73,
         Act::Board { .. } => 74,
+        Act::StartNow { .. } => 75,
     }
 }
-const ACTS: usize = 75;
+const ACTS: usize = 76;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -246,6 +247,10 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         70 => Act::GoOn { thing, new: ThingId::new(), on: None },
+        75 => {
+            let at = StartAt { new: ThingId::new(), on: HostId(id) };
+            Act::StartNow { thing, at: (luck.to(2) == 0).then_some(at) }
+        }
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
         29 => Act::StopCall { thing, call: ItemId(id) },

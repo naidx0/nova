@@ -266,6 +266,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             };
             return send(act(Act::Batch { batch: BatchId::new(), things: vec![thing], does, at: None }), missing);
         }
+        // It waits for no room.
+        StartNow => return send(act(Act::StartNow { thing: work.thread, at: None }), late),
         StopCall => desk.stop_call(thread(), item()),
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),
