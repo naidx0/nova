@@ -6603,6 +6603,44 @@ fn soon(w: &World) -> Vec<Option<(ThingId, String)>> {
     w.app.ups.iter().filter_map(said).map(|it| it.map(|it| (it.thing, it.pick.agent))).collect()
 }
 
+/// Its program went while nobody looked, and began only at Enter. Now it hears of it with the first letters, as in a new tab.
+#[test]
+fn the_agent_of_a_session_comes_back_with_the_first_letters() {
+    let mut w = World::new(1);
+    w.all[0].agents = agents();
+    w.app.die();
+    w.rest();
+    let old = w.thread(0, "a");
+    w.app.desk.go(View::Thing(old));
+    w.act();
+    assert_eq!(soon(&w), [], "one only looks at it");
+    for text in ["G", "Go", "Go on"] {
+        w.app.desk.typed(old, text);
+        w.app.now += 5_000;
+        w.act();
+    }
+    let who = w.app.desk.pick_of(old).unwrap().agent;
+    let it = Some((old, who));
+    assert_eq!(soon(&w), std::slice::from_ref(&it), "said once");
+    w.app.now += 30_000;
+    w.act();
+    w.app.desk.typed(old, "Go on with");
+    w.act();
+    assert_eq!(soon(&w), [it.clone(), it.clone()], "somebody still writes");
+    let said = w.app.ups.len();
+    w.app.desk.send(old, None);
+    w.rest();
+    assert!(w.app.ups[said..].iter().all(|up| !matches!(up, Up::Soon(_))), "its message says it all");
+    // Its tab is closed with words in the box.
+    w.app.now += 30_000;
+    w.app.desk.typed(old, "And");
+    w.act();
+    let count = soon(&w).len();
+    w.press("Ctrl+w");
+    w.act();
+    assert_eq!(soon(&w)[count..], [None]);
+}
+
 /// The first word of a new talk took twice as long as that of one that goes on: its program had to start first.
 #[test]
 fn the_agent_of_a_new_tab_starts_with_the_first_letters() {
@@ -6610,8 +6648,7 @@ fn the_agent_of_a_new_tab_starts_with_the_first_letters() {
     w.all[0].agents = agents();
     w.app.die();
     w.rest();
-    let old = w.thread(0, "a");
-    w.app.desk.typed(old, "Go on");
+    w.thread(0, "a");
     let t = w.app.desk.new_tab(Strip::Agent);
     w.act();
     assert_eq!(soon(&w), [], "nobody writes in a new tab");

@@ -33,6 +33,8 @@ type Lives = Arc<Mutex<Vec<Life>>>;
 struct Counted {
     name: String,
     says_left: bool,
+    hears_anew: bool,
+    waits_unseen: bool,
     lives: Lives,
 }
 
@@ -43,6 +45,14 @@ impl Agent for Counted {
 
     fn says_what_it_left(&self) -> bool {
         self.says_left
+    }
+
+    fn hears_anew(&self) -> bool {
+        self.hears_anew
+    }
+
+    fn waits_unseen(&self) -> bool {
+        self.waits_unseen
     }
 
     fn holds(&self, _: Rights) -> bool {
@@ -96,7 +106,8 @@ fn seven(lives: &Lives) -> Vec<Arc<dyn Agent>> {
     let all = nova_agents::agents(vec![]).into_iter().filter(|it| it.name() != "copilot");
     let one = |it: Arc<dyn Agent>| {
         let (name, says_left) = (it.name().to_owned(), it.says_what_it_left());
-        Arc::new(Counted { name, says_left, lives: lives.clone() }) as Arc<dyn Agent>
+        let (hears_anew, waits_unseen) = (it.hears_anew(), it.waits_unseen());
+        Arc::new(Counted { name, says_left, hears_anew, waits_unseen, lives: lives.clone() }) as Arc<dyn Agent>
     };
     all.map(one).collect()
 }
@@ -367,6 +378,81 @@ async fn what_the_system_cannot_see_keeps_an_agent_as_before() {
     w.wait(1_000).await;
     let there: Vec<_> = all.iter().take(stays).map(|p| !p.events.is_closed()).collect();
     assert_eq!(there, vec![true; stays]);
+}
+
+/// What an agent says still goes on in it, a timer that it set, a browser that it holds open: that ended after ten minutes,
+/// because the system knows none of them. What is over, or was stopped, keeps nobody longer than before.
+#[tokio::test]
+async fn a_timer_a_helper_and_a_browser_keep_their_agent_also_through_a_long_rest() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(200), wakes: ms(200), again: ms(200), idle: ms(600), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let other = |name: &str| Tool::Other(name.into());
+    let (running, done) = (CallState::Running, CallState::Done);
+    let all = [
+        (other("schedule"), done, Why::Done, true),
+        (other("Set a timer"), done, Why::Done, true),
+        (other("Chrome"), done, Why::Done, true),
+        (Tool::Agent, running, Why::Done, true),
+        (other("watch"), running, Why::Done, true),
+        (Tool::Agent, done, Why::Done, false),
+        (other("weather"), done, Why::Done, false),
+        (other("watch"), running, Why::Stopped, false),
+    ];
+    let mut there = vec![];
+    for (tool, state, why, stays) in all {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go on").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        let is = format!("{tool:?} {state:?} {why:?}");
+        p.tell(Event::Call { part: "c".into(), call: Call { tool, state, ..Call::default() } }).await;
+        p.end(key, why).await;
+        w.ended(thing, 1).await;
+        w.send(Up::Close { thing });
+        there.push((is, p, stays));
+    }
+    w.wait(2_500).await;
+    let is: Vec<_> = there.iter().map(|(is, p, _)| (&**is, !p.events.is_closed())).collect();
+    assert_eq!(is, there.iter().map(|(is, _, stays)| (&**is, *stays)).collect::<Vec<_>>());
+}
+
+/// Two minutes out of sight, where it was ten. Windows lets nobody rename a folder in which a program works, so one there.
+#[test]
+fn out_of_sight_an_agent_rests_for_two_minutes() {
+    assert_eq!(Limits::default().unseen, Duration::from_secs(if cfg!(windows) { 60 } else { 120 }));
+}
+
+/// Each of the seven, as their drivers are: gone after its rest, and back with its own talk before the person sends.
+#[tokio::test]
+async fn each_of_the_seven_is_back_before_one_sends() {
+    let folder = tempfile::tempdir().unwrap();
+    let lives = Lives::default();
+    let agents = seven(&lives);
+    let names: Vec<String> = agents.iter().map(|it| it.name().to_owned()).collect();
+    let limits = Limits { unseen: Duration::from_millis(200), spare: || true, ..Limits::default() };
+    let _host = here(folder.path(), agents, limits);
+    let mut w = Window::open(folder.path());
+    let begun = |agent: &str| lives.lock().unwrap().iter().filter(|it| it.agent == agent).count();
+    let there = |agent: &str| lives.lock().unwrap().iter().any(|it| it.agent == agent && it.gone.is_none());
+    for agent in &names {
+        let thing = w.thread_with(pick_of(agent)).await;
+        w.say(thing, "what is this").await;
+        w.ended(thing, 1).await;
+        w.send(Up::Close { thing });
+        w.until("it goes", |_| !there(agent)).await;
+        w.look_at(thing).await;
+        let workspace = w.things[&thing].workspace;
+        w.send(Up::Soon(Some(Soon { thing, workspace, pick: pick_of(agent) })));
+        w.until(&format!("{agent} is back"), |_| there(agent)).await;
+        w.say(thing, "and this").await;
+        w.ended(thing, 2).await;
+        assert_eq!((begun(agent), w.words(thing).len()), (2, 2), "{agent}");
+        assert!(lives.lock().unwrap().iter().rfind(|it| it.agent == *agent).unwrap().resumed, "{agent} forgot it");
+    }
 }
 
 /// It speaks as OpenCode does, starts the servers that it is given, and each of those starts another a while later, as `npx`
