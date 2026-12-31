@@ -115,6 +115,29 @@ mod tests {
 
     use crate::tests::Screen;
 
+    /// After a day a third of the heap was given back and still lay with the window, in pages that nobody had anything in.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_was_given_back_goes_to_the_system_once_the_window_rests() {
+        let own = || {
+            let all = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap();
+            let of = all.lines().filter_map(|it| it.strip_prefix("Private_Dirty:")).next().unwrap();
+            of.trim().trim_end_matches(" kB").parse::<usize>().unwrap() / 1000
+        };
+        let mut s = Screen::new();
+        s.run(1000.0);
+        // Small pieces, and the last one stays: all below it goes to the system only when somebody says so.
+        let mut all: Vec<_> = (0..400_000).map(|n| vec![n as u8; 200]).collect();
+        let last = all.pop();
+        drop(all);
+        let before = own();
+        s.run(5_000.0);
+        assert!(own() + 20 > before, "not while somebody works: {before} MB, then {}", own());
+        s.run(30_000.0);
+        s.until("it goes", |_| own() + 60 < before);
+        drop(last);
+    }
+
     /// Somebody whose Nova takes a lot finds this, and sends the file that opens.
     #[test]
     fn what_takes_the_memory_is_in_a_file_that_opens_and_names_nobody() {
