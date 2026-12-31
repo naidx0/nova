@@ -5,7 +5,7 @@ use nova_desk::{Line, Now, RowId, Uses};
 use nova_model::{Changes, ThingId, Tool};
 use stencil_ui::{Document, Event, ExitTransition, NodeId, ui};
 
-use super::rows::{lines, unfold};
+use super::rows::{lacks, lines, unfold};
 use super::{sees, thinks};
 use crate::nova::Nova;
 use crate::start::Icon;
@@ -222,6 +222,7 @@ pub fn step(
             }
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="told-came" class:thought={it.thought}>
+                    if let Some(lacks) = lacks(nova, thing, id, it) { <p>{lacks}</p> }
                     if it.thought { {|doc: &mut Document, at| thinks::says(doc, at, nova, thing, out, None)} } else if none { <p>"Nothing came out of it"</p> } else { <pre class="scrolls">{out}</pre> }
                 </div>
             ))}

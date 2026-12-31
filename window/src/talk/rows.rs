@@ -797,6 +797,12 @@ pub fn is_thought(doc: &Document, node: NodeId) -> bool {
     doc.state::<Shown>(node).is_some_and(|it| it.thought)
 }
 
+/// What an open step says of its lines that are not here, when they do not come by themselves in a moment.
+pub(super) fn lacks(nova: &Nova, thing: ThingId, id: RowId, it: &Line) -> Option<String> {
+    let lacks = nova.desk.lacks_lines(thing, id).filter(|_| it.open)?;
+    (!lacks.1).then_some(lacks.0)
+}
+
 /// The words of a row, as they stand there.
 pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
     let some = |all: &[&str]| all.iter().filter(|it| !it.is_empty()).copied().collect::<Vec<_>>().join(" ");
@@ -807,7 +813,9 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             let changes = it.changes.map_or_else(String::new, |it| words::lines(it.added, it.removed));
             let line = some(&[it.verb, &it.thing, &changes, it.came().unwrap_or_default()]);
             if it.open && !it.out.is_empty() {
-                format!("{line}\n{}", it.out.trim_end())
+                // Nobody takes the end of it for the whole.
+                let lacks = nova.desk.lacks_lines(thing, row.id).map(|it| it.0 + "\n").unwrap_or_default();
+                format!("{line}\n{lacks}{}", it.out.trim_end())
             } else {
                 [&[&*line], &*it.last].concat().join("\n")
             }
@@ -1765,6 +1773,7 @@ fn work(
             if !bare && !is_shot { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="gave" class:thought={it.thought} class:to-agent={told}>
                     if let Some(about) = about { <pre class="gave-of">{about}</pre> }
+                    if let Some(lacks) = lacks(nova, thing, id, it) { <p class="gave-none">{lacks}</p> }
                     if changed {
                         <div class="gave-out scrolls">
                             for (i, line) in came.lines().enumerate(), key = i { <pre class={part(line)}>{line}</pre> }
