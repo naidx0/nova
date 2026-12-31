@@ -139,8 +139,8 @@ struct Line {
     on: Option<RanOn>,
     /// As what, when that was more than one.
     ran: Option<String>,
-    /// All of it, for the hover.
-    how: String,
+    /// How it ran: for the pointer, and all of it for who hears it.
+    how: [String; 2],
 }
 
 pub struct Page {
@@ -205,7 +205,7 @@ impl Page {
                 let (agent, model) = nova.desk.agent_and_model(to).unwrap_or_default();
                 let on = nova.desk.where_it_ran(to).filter(|_| place.is_none());
                 let (fares, ran) = (it.fares(nova.desk.now()), nova.desk.ran_as(to));
-                let how = how::words(&nova.desk.how_it_ran(to));
+                let how = [how::briefly(&nova.desk, to), how::whole(&nova.desk, to)];
                 Some(Line { to, fares, word: nova.desk.word_of(&it), it, agent, model, on, ran, how })
             })
             .collect();
@@ -304,21 +304,19 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
     let word = if gone.is_some() { "" } else { one.word };
     let on = one.on.as_ref().filter(|_| gone.is_none()).map_or("", |it| &it.says);
     let mut title = if it.whole.is_empty() { it.does.clone() } else { it.whole.clone() };
-    if let Some(ran) = &one.ran {
-        title = format!("{title}\n{ran}");
-    }
-    title += &one.how;
+    let [brief, whole] = &one.how;
+    title += brief;
     let node = ui!(retain doc, at =>
-        <button id={line_id(to)} class={format!("helpers-line {class}")} style={how::letters(&it.does)} title={title} on:click={opens(move |n| shows(n, of, to))}>
+        <button id={line_id(to)} class={format!("helpers-line {class}")} style={how::letters(&it.does, one.on.as_ref())} title={title} on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
-            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span></span>
+            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="model-words">{&one.model}</span></span>
             if let Some(on) = &one.on { {|doc: &mut Document, at| how::on(doc, at, on, gone)} }
             <span class="helpers-word">if let Some(it) = gone.filter(|_| !named) { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else { {word} }</span>
             <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
         </button>
     );
-    signs::hears_gone(doc, node, marks::listed(&[&it.does, ran, on, word]), gone);
+    signs::hears_gone(doc, node, marks::listed(&[&it.does, ran, on, word, whole]), gone);
     node
 }
 

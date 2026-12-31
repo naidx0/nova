@@ -25,6 +25,7 @@
 .says-where .helpers-line:focus-visible { grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(var(--line-signs), 1.25fr) min(20px + var(--line-nick), 20px + var(--line-rest) - var(--line-name) - var(--line-signs)) var(--line-word) var(--line-time); }
 @container pane (max-width: 520px) { .says-where .helpers-line { --line-word: 66px; --line-time: 42px; --line-gap: 8px; } }
 @container pane (max-width: 440px) { .helpers-line { --line-word: 66px; --line-time: 42px; --line-gap: 8px; } }
+.helpers-list:not(.names-computers) .helpers-line:focus-visible { --line-nick: calc(var(--nick-is) * .49em + 10px); }
 .helpers-list:not(.names-computers) .helpers-line:focus-visible .helpers-on { flex-direction: row-reverse; padding-right: 4px; }
 /* A name that has no room beside its sign goes under it, where nobody sees it. */
 .helpers-on { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 8px; min-width: 0; height: 22px; padding: 3px 0; overflow: hidden; color: var(--words3); }
@@ -32,9 +33,10 @@
 .helpers-where { margin: 0; padding: 0 10px 6px 36px; font: var(--second); color: var(--words3); }
 .helpers-line:hover { background: var(--soft); }
 .helpers-name { min-width: 0; font: var(--name); color: var(--words); }
-.helpers-line .helpers-model { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.helpers-model > .ico { flex: none; width: 14px; height: 14px; }
-.helpers-model > .fades { flex: 1; min-width: 0; }
+/* Its words are whole, or they go under its sign as those of the computer do. */
+.helpers-line .helpers-model { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 7px; min-width: 0; height: 18px; overflow: hidden; }
+.helpers-model > .ico { flex: none; width: 14px; height: 14px; margin: 2px 0; }
+.helpers-model > .model-words { flex: none; line-height: 18px; white-space: nowrap; }
 .helpers-line.calls-you .helpers-word { color: var(--ask-words); }
 .helpers-line.broke .helpers-word { color: var(--stopped); }
 #helpers-stop { display: block; margin: 6px 0 0 26px; }

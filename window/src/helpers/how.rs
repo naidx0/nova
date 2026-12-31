@@ -14,9 +14,22 @@ pub const SHEET: Sheet = sheet!("how.css");
 /// A name of more letters is longer than what stands under each other begins behind.
 const LONG: usize = 28;
 
-/// All of it for a hover, each time in a line of its own.
-pub fn words(how: &[(Vec<String>, String)]) -> String {
-    how.iter().map(|(says, _)| format!("\n{}", says.join(", "))).collect()
+/// So many runs are told under the pointer. Its page has them all.
+const TOLD: usize = 3;
+
+/// For the pointer over a line of the list: a short line for each run, the newest ones in the order in which they ran.
+pub fn briefly(d: &Desk, id: ThingId) -> String {
+    let how = How::of(d, id);
+    let before = how.runs.len().saturating_sub(TOLD);
+    let runs = how.runs[before..].iter().map(|it| it.brief.clone());
+    let more = (before > 0).then(|| format!("and {before} before"));
+    let all = how.follows.map(|it| it.says).into_iter().chain(how.says).chain(runs).chain(more);
+    all.map(|it| format!("\n{it}")).collect()
+}
+
+/// All of it, for who hears the line.
+pub fn whole(d: &Desk, id: ThingId) -> String {
+    d.how_it_ran(id).into_iter().map(|it| it.0.join(", ")).collect::<Vec<_>>().join(". ")
 }
 
 /// How many letters of the usual width it is as long as. Capitals are wider, and some letters much wider.
@@ -67,8 +80,9 @@ impl Columns {
 }
 
 /// Of one line. A name that is longer than all others takes the room in its own line alone.
-pub fn letters(name: &str) -> String {
-    format!("--name-is: {}", wide(name))
+/// The room for the name of its computer is counted by itself where only that line has it.
+pub fn letters(name: &str, on: Option<&RanOn>) -> String {
+    format!("--name-is: {}; --nick-is: {}", wide(name), on.map_or(0, |it| wide(&it.nick)))
 }
 
 /// Where it ran, in its line. Its name stands behind the sign while there is room for the whole of it, and always while the

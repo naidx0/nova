@@ -1,7 +1,7 @@
 //! Whose talk stands in the place of the list of all who help a session. The person chooses, and nobody else.
 
 use crate::{Desk, HERE, Helper, Show, View, usage, words};
-use nova_model::{Fares, Host, Kind, Lies, Mark, Ms, Ran, Thing, ThingId, Work, computer, of_account};
+use nova_model::{Fares, Host, Kind, Lies, Mark, Ms, Ran, Rights, Thing, ThingId, Work, computer, of_account};
 
 const DAY: Ms = 86_400_000;
 const CLOUD: &str = "Cloud";
@@ -37,14 +37,16 @@ pub struct Run {
     pub on: Option<RanOn>,
     /// The branch, or else the folder: whether it is a branch, and its name.
     pub place: Option<(bool, String)>,
-    pub may: Option<nova_model::Rights>,
+    pub may: Option<Rights>,
     pub began: Ms,
     /// The day of that for short, when it was not today: "Wed", "23 Dec". And the time.
     pub day: String,
     pub hour: String,
     /// Nothing while it goes on.
     pub took: Option<Ms>,
-    /// All of it in words, for who rests the pointer there or hears it.
+    /// In a few words, for the pointer over a list: only what its signs do not say.
+    pub brief: String,
+    /// All of it in words, for who hears it, and on its page for the pointer too.
     pub says: Vec<String>,
     pub folder: String,
 }
@@ -236,6 +238,8 @@ impl Desk {
             let with = if agent == model { program } else { model };
             let (day, hour) = self.day_and_hour(it.made);
             let took = over.map(|end| (end - it.made).max(0));
+            let brief = [Some(format!("{with} in the cloud")), took.and_then(words::took_them)];
+            let brief = brief.into_iter().flatten().collect::<Vec<_>>().join(", ");
             return vec![Run {
                 agent,
                 with,
@@ -244,6 +248,7 @@ impl Desk {
                 day,
                 hour,
                 took,
+                brief,
                 says,
                 ..Run::default()
             }];
@@ -289,16 +294,34 @@ impl Desk {
                 None => (false, short.to_owned()),
             });
             let (day, hour) = self.day_and_hour(ran.at);
+            let took = until.or(over).map(|end| (end - ran.at).max(0));
+            let model = self.model_of(id, ran);
+            let effort = ran.pick.effort.as_deref().map(words::capital);
+            // Its own copy says nothing without its branch, and neither does an id.
+            let lies_in = match (&place, ran.lies) {
+                (Some((true, branch)), _) => Some(format!("on {branch}")),
+                (Some((false, name)), lies) if lies != Some(Lies::Copy) && name != words::NO_PROJECT => {
+                    Some(format!("in {name}"))
+                }
+                _ => None,
+            };
+            let may = ran.rights.and_then(|it| match it {
+                Rights::All => Some("may do everything".to_owned()),
+                Rights::Reads => Some(it.says().to_owned()),
+                Rights::Auto | Rights::Asks => None,
+            });
+            let brief = [Some(format!("{model} on {}", on.says)), lies_in, may, took.and_then(words::took_them)];
             Run {
                 agent: of_account(&ran.pick.agent).0.to_owned(),
-                with: self.model_of(id, ran),
+                with: std::iter::once(model).chain(effort).collect::<Vec<_>>().join(", "),
                 on: Some(on),
                 place,
                 may: ran.rights,
                 began: ran.at,
                 day,
                 hour,
-                took: until.or(over).map(|end| (end - ran.at).max(0)),
+                took,
+                brief: brief.into_iter().flatten().collect::<Vec<_>>().join(", "),
                 says,
                 folder: ran.folder.clone(),
             }
@@ -320,12 +343,10 @@ impl Desk {
         (short, words::hour(wall))
     }
 
-    /// The model and the effort, and its program when nobody knows the model.
+    /// The model, and its program when nobody knows the model.
     fn model_of(&self, id: ThingId, ran: &Ran) -> String {
         let model = ran.model.as_ref().or(ran.pick.model.as_ref()).map(|it| self.model_called(id, it));
-        let effort = ran.pick.effort.as_deref().map(words::capital);
-        let model = model.unwrap_or_else(|| self.agent_called(id, &ran.pick.agent));
-        std::iter::once(model).chain(effort).collect::<Vec<_>>().join(", ")
+        model.unwrap_or_else(|| self.agent_called(id, &ran.pick.agent))
     }
 
     /// Its program, the model and the effort.
