@@ -261,10 +261,38 @@ impl Look {
 }
 
 impl Look {
+    /// All but this program, who started it, what it started itself, and those that are `known`.
+    pub fn others(&self, known: &HashSet<u32>) -> Vec<Proc> {
+        let me = std::process::id();
+        let own: HashSet<u32> = below(&self.procs, |id| id == me).iter().map(|it| it.id).collect();
+        let by = |id: u32| self.procs.iter().find(|it| it.id == id).map(|it| it.parent);
+        let over: HashSet<u32> = std::iter::successors(Some(me), |id| by(*id)).take(64).collect();
+        let other = |it: &&Proc| !over.contains(&it.id) && !own.contains(&it.id) && !known.contains(&it.id);
+        self.procs.iter().filter(other).copied().collect()
+    }
+
+    /// Where this one listens, the lowest first.
+    pub fn ports(&self, id: u32) -> Vec<u16> {
+        let mut all = self.doors().of(id);
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     /// Whether the system answered. It names this program, too.
     pub fn is_whole(&self) -> bool {
         self.procs.iter().any(|it| it.id == std::process::id())
     }
+}
+
+/// The file of this program.
+pub fn file(id: u32) -> Option<String> {
+    system::file(id)
+}
+
+/// What it was started with. Keys may stand there: whoever reads it says nothing of it.
+pub fn line(id: u32) -> Vec<String> {
+    system::line(id)
 }
 
 /// All that runs for sessions now.

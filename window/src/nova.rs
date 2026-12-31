@@ -798,6 +798,7 @@ impl Nova {
                 Down::Got { id, got } if id > devices::MINE => devices::hear(self, road, id, got),
                 Down::Got { id, got } if id > rooms::MINE => rooms::hear(self, id, got),
                 Down::Got { id, got } if id > changes::MINE => changes::got(self, id, got),
+                Down::Got { id, got } if id > crate::fresh::going::MINE => crate::fresh::going::hear(self, id, got),
                 Down::Done { id, outcome } if changes::did(self, id) => changes::done(self, id, outcome),
                 Down::Window(ask) => windows::asked(self, road, ask),
                 // Whoever waits for it knows it by its number: a page or a window.
@@ -906,6 +907,7 @@ impl Nova {
         files::comes(self);
         talk::who_answers(self);
         let looks = first::turn(self);
+        let going = crate::fresh::going::turn(self);
         let shell = terminal::turn(self);
         changes::turn(self);
         let writes = plans::turn(self);
@@ -983,7 +985,7 @@ impl Nova {
         }
         let note = self.note.as_ref().map(|(_, until)| *until);
         let write = drafts::turn(self);
-        let all = [note, write, shell, writes, looks, comes, page, lent, digits, voice, calls, held, letters];
+        let all = [note, write, shell, writes, looks, going, comes, page, lent, digits, voice, calls, held, letters];
         self.flow.wakes(crate::start::LATER).into_iter().chain(all.into_iter().flatten()).reduce(f64::min)
     }
 

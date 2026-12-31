@@ -318,6 +318,7 @@ fn get_kind(get: &Get) -> usize {
         Get::Runs { .. } => 28,
         Get::Seen { .. } => 29,
         Get::Renew(_) => 30,
+        Get::Running => 31,
     }
 }
 const GETS: usize = 32;
@@ -341,6 +342,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         31 => Get::SkillWays(WorkspaceId(id)),
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
+        31 => Get::Running,
         13 => Get::Paces,
         14 => Get::Bring { id, name: "note.txt".into(), at: 0, piece: "VGVh".into(), last: true },
         15 => Get::Folders(String::new()),

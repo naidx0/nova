@@ -722,6 +722,9 @@ pub fn in_front(nova: &mut Nova, on: bool) {
         web.here.looked = None;
     }
     web.pages.iter().for_each(|pages| pages.in_front(on));
+    if on {
+        crate::fresh::going::anew(nova);
+    }
 }
 
 /// The engine hears which pages are pinned, and which stand beside a talk that is out of sight.
