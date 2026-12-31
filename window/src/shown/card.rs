@@ -1099,8 +1099,17 @@ pub fn comes_back(nova: &mut Nova, thing: ThingId, item: ItemId, given: (&str, &
     true
 }
 
-/// It asks again, and somebody waits for that.
+/// It asks again, and somebody waits for that. Whoever draws it for the first time does so before it has a place in the talk: then
+/// it is looked at once more when it has one.
 fn is_wanted(doc: &mut Document, at: NodeId) {
+    if !doc.is_attached(at) {
+        doc.after_for(at, 0.0, move |doc| {
+            if doc.is_attached(at) {
+                is_wanted(doc, at);
+            }
+        });
+        return;
+    }
     let place = doc.state::<Card>(at).filter(|it| it.open() && !it.is_away()).and_then(|it| it.place);
     let root = doc.root();
     let wanted = doc.state_mut::<Kept>(root).and_then(|it| it.wanted.take_if(|it| Some(it.0) == place));
