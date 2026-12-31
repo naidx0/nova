@@ -838,9 +838,9 @@ pub fn is_thought(doc: &Document, node: NodeId) -> bool {
     doc.state::<Shown>(node).is_some_and(|it| it.thought)
 }
 
-/// What an open step says of its lines that are not here, when they do not come by themselves in a moment.
-pub(super) fn lacks(nova: &Nova, thing: ThingId, id: RowId, it: &Line) -> Option<String> {
-    let lacks = nova.desk.lacks_lines(thing, id).filter(|_| it.open)?;
+/// What is said of the lines of a step that are not here, when they do not come by themselves in a moment.
+pub(super) fn lacks(nova: &Nova, thing: ThingId, id: RowId) -> Option<String> {
+    let lacks = nova.desk.lacks_lines(thing, id)?;
     (!lacks.1).then_some(lacks.0)
 }
 
@@ -897,7 +897,9 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
         Is::Thinks { text, .. } => text.to_string(),
         Is::Service { name, says, figure, .. } => some(&[name, says, figure]),
         Is::Change { path, out, changes, .. } => {
-            format!("{} {}\n{out}", plugs::called(path), words::lines(changes.added, changes.removed))
+            // Nobody takes the end of it for the whole.
+            let lacks = nova.desk.lacks_lines(thing, row.id).map(|it| it.0 + "\n").unwrap_or_default();
+            format!("{} {}\n{lacks}{out}", plugs::called(path), words::lines(changes.added, changes.removed))
         }
         Is::Quiet { says, figure, .. } => some(&[says, figure]),
         Is::Saw(all) => all.iter().map(|it| crate::files::shot_called(nova, it)).collect::<Vec<_>>().join("\n"),
@@ -1077,7 +1079,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = fold(doc, node, thing, id, if shown.messenger || about.is_empty() { &took } else { about }, about, open)
         }
         Is::Rest { kinds, about, open, .. } => _ = rest(doc, node, nova, (thing, id), &kinds, about, open),
-        Is::Live { it, .. } => opened::live(doc, node, (thing, id), it),
+        Is::Live { it, .. } => opened::live(doc, node, (thing, id), it, lacks(nova, thing, id)),
         Is::Head { says, works, wrong, figure, changes, open } => {
             let says = nova.desk.by_name(thing, &words::citations(says, false)).into_owned();
             _ = opened::head(doc, node, nova, (thing, id), &says, [works, wrong, open], (figure, changes))
@@ -1865,7 +1867,7 @@ fn work(
                 <div class="gave" class:thought={it.thought} class:to-agent={told}>
                     if let Some(path) = wrote.clone() { {|doc: &mut Document, at| there::file(doc, at, thing, path)} }
                     else if let Some(about) = about { <pre class="gave-of">{about}</pre> }
-                    if let Some(lacks) = lacks(nova, thing, id, it) { <p class="gave-none">{lacks}</p> }
+                    if let Some(lacks) = lacks(nova, thing, id).filter(|_| it.open) { <p class="gave-none">{lacks}</p> }
                     if changed {
                         <div class="gave-out scrolls">
                             for (i, line) in came.lines().enumerate(), key = i { <pre class={part(line)}>{line}</pre> }

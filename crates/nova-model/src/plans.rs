@@ -245,6 +245,13 @@ pub enum DoPlan {
         step: StepId,
         times: u32,
     },
+    /// The person puts this version of it away, or takes that back: see `Plan::version`. It is kept with the session, and
+    /// not in the plan, whose number stays: by that a window of 0.0.10 knows what was put away in it.
+    PutOff {
+        thing: ThingId,
+        version: Uuid,
+        away: bool,
+    },
     /// Its thread hears the words that stand there now.
     Tell {
         thing: ThingId,
@@ -326,6 +333,7 @@ impl DoPlan {
             | Self::Remove { thing }
             | Self::Keep { thing }
             | Self::Again { thing, .. }
+            | Self::PutOff { thing, .. }
             | Self::Tell { thing, .. }
             | Self::Wish { thing, .. } => *thing,
         }
@@ -546,10 +554,34 @@ impl Plan {
 
     /// Edits made offline have no host revision yet. Bind the press to the work, including its order and rules.
     pub fn start(&self) -> DoPlan {
-        let Self { id, thing, title, why, steps, at_once, together, starts, project, rev: _, made: _, gone: _ } = self;
+        DoPlan::Begin { thing: self.thing, times: self.starts, seen: self.work() }
+    }
+
+    fn work(&self) -> Uuid {
+        let Self { id, title, why, steps, at_once, together, project, thing: _, starts: _, rev: _, made: _, gone: _ } =
+            self;
         let work = serde_json::to_vec(&(title, why, steps, at_once, together, project));
-        let seen = work.map(|bytes| Uuid::new_v5(&id.0, &bytes)).unwrap_or_default();
-        DoPlan::Begin { thing: *thing, times: *starts, seen }
+        work.map(|bytes| Uuid::new_v5(&id.0, &bytes)).unwrap_or_default()
+    }
+
+    /// What is offered: this work, before this start. Whatever is written in it or begun makes it another one.
+    pub fn version(&self) -> Uuid {
+        Uuid::new_v5(&self.work(), &self.starts.to_le_bytes())
+    }
+
+    /// The person put it away as it is now.
+    pub fn is_put_off(&self, home: &crate::Thing) -> bool {
+        home.plan_off.is_some_and(|it| it == self.version())
+    }
+
+    /// What is kept with its session after such a press. One that comes late is about another version and changes nothing, so
+    /// Start wins, whoever was first.
+    pub fn puts_off(&self, home: &mut crate::Thing, version: Uuid, away: bool) {
+        if away && version == self.version() {
+            home.plan_off = Some(version);
+        } else if !away && home.plan_off == Some(version) {
+            home.plan_off = None;
+        }
     }
 
     fn mark_due(&mut self) {
@@ -591,7 +623,7 @@ impl Plan {
     /// The change as a whole, or nothing of it.
     pub fn does(&mut self, act: &DoPlan) -> Done {
         let mut to = self.clone();
-        if !matches!(act, DoPlan::Remove { .. } | DoPlan::Keep { .. } | DoPlan::Stop { .. }) {
+        if !matches!(act, DoPlan::Remove { .. } | DoPlan::Keep { .. } | DoPlan::Stop { .. } | DoPlan::PutOff { .. }) {
             to = to.open()?;
         }
         to.change(act)?;
@@ -604,7 +636,7 @@ impl Plan {
 
     fn change(&mut self, act: &DoPlan) -> Done {
         match act {
-            DoPlan::Take { .. } | DoPlan::Tell { .. } => {}
+            DoPlan::Take { .. } | DoPlan::Tell { .. } | DoPlan::PutOff { .. } => {}
             DoPlan::Title { title, .. } => {
                 if title.len() > TITLE {
                     return Err("This is too long for a title.");
@@ -1100,5 +1132,37 @@ mod tests {
         assert_eq!(words(&one), ["Find out", "Mend it"]);
         assert_eq!((&one.steps[0].state, &one.steps[1].state), (&State::Done, &State::Todo));
         assert!(!one.begun() && one.can_start());
+    }
+
+    /// A Nova of 0.0.10 passes over what is new in a session, and its engine refuses the press by a word of its own.
+    #[test]
+    fn what_was_put_away_is_known_by_its_version_and_strange_to_no_older_nova() {
+        let it = plan(&["Measure", "Compare"]);
+        let mut home = crate::Thing::new(
+            it.thing,
+            crate::WorkspaceId::new(),
+            crate::Kind::Thread { pick: None },
+            "Live bench".into(),
+            1,
+        );
+        let before = serde_json::to_value(&home).unwrap();
+        assert!(before.get("plan_off").is_none(), "nothing is said where nothing was put away");
+        it.puts_off(&mut home, it.version(), true);
+        assert!(it.is_put_off(&home));
+        let mut same = it.clone();
+        same.rev += 9;
+        assert!(same.is_put_off(&home), "it is the same work");
+        let mut other = it.clone();
+        other.steps[0].words = "Measure twice".into();
+        assert!(!other.is_put_off(&home));
+        let mut begun = it.clone();
+        begun.does(&it.start()).unwrap();
+        begun.does(&DoPlan::Stop { thing: it.thing, step: None }).unwrap();
+        assert!(begun.waits() && !begun.is_put_off(&home), "started and stopped, it is offered again");
+        home = serde_json::from_value(before).unwrap();
+        assert_eq!(home.plan_off, None);
+        let act = crate::Act::Plan(DoPlan::PutOff { thing: it.thing, version: it.version(), away: true });
+        let said = serde_json::to_string(&act).unwrap();
+        assert_eq!(serde_json::from_str::<crate::Act>(&said).unwrap(), act);
     }
 }
