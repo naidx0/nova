@@ -5283,9 +5283,9 @@ fn one_that_has_not_begun_says_on_its_page_what_the_list_says() {
     assert_eq!(w.app.desk.at_work(t).map(|it| it.1).as_deref(), Some(busy));
 }
 
-/// In Nova the list says it. In another program one hears only of work that one had a reason to go away from.
+/// One hears in another program only of work that one had a reason to go away from.
 #[test]
-fn what_is_done_reaches_only_who_is_away_and_only_when_it_took_long() {
+fn what_is_done_comes_over_another_program_only_when_it_took_long() {
     use nova_desk::notice::About;
     let mut w = World::new(1);
     w.app.die();
@@ -5296,13 +5296,13 @@ fn what_is_done_reaches_only_who_is_away_and_only_when_it_took_long() {
             it.times.last = vec![times::Stretch { from: 1_000, until: Some(1_000 + took), waits: false }];
         });
         w.rest();
-        [false, true].map(|away| w.app.desk.comes_over(About::Done(t), away))
+        w.app.desk.comes_over(About::Done(t))
     };
-    assert_eq!(reaches(&mut w, 20_000), [false, false]);
-    assert_eq!(reaches(&mut w, 90_000), [false, true]);
-    assert_eq!([false, true].map(|away| w.app.desk.comes_over(About::Need(Need::Asks(t)), away)), [true, true]);
+    assert!(!reaches(&mut w, 20_000));
+    assert!(reaches(&mut w, 90_000));
+    assert!(w.app.desk.comes_over(About::Need(Need::Asks(t))));
     w.app.desk.call_for_all_or_not();
-    assert_eq!(reaches(&mut w, 20_000), [true, true]);
+    assert!(reaches(&mut w, 20_000));
 }
 
 /// Most programs read it only when their command has ended. So the line names that one, once it is clear that it does not
@@ -8118,6 +8118,34 @@ fn a_computer_that_is_away_is_told_in_one_sentence() {
     // One that answers and lets nobody in has said why.
     w.app.desk.hear(&road(1), Down::Bye { words: "It is not open to you.".into() });
     assert_eq!(w.app.desk.absent_from(t).unwrap().tells(0), "Desktop 2 is away. It is not open to you");
+}
+
+/// Each kind asks where the person is, once, and says whether that is in Nova.
+#[test]
+fn whatever_calls_asks_first_where_the_person_is() {
+    let mut w = World::new(2);
+    let both = [w.thread(1, "The letter"), w.thread(0, "The till")];
+    w.app = App::here(2, 0);
+    w.rest();
+    assert_eq!((w.app.desk.came_unasked(), w.app.desk.asks_who_tells(0, true)), (false, None), "nothing came");
+    for (t, on) in both.into_iter().zip([1, 0]) {
+        w.all[on].change(t, |it| it.mark = Mark::Asks);
+        w.rest();
+        let of = nova_desk::notice::About::Need(nova_desk::Need::Asks(t));
+        let it = w.app.desk.tells().into_iter().find(|it| it.0 == of).unwrap();
+        assert_eq!((w.app.desk.tells_here(it), w.app.desk.came_unasked()), (None, true));
+        w.app.desk.take();
+        w.app.desk.asks_who_tells(7, true);
+        let asked = |out: &Out| match out {
+            Out::Say {
+                up: Up::Get { get: Get::Inbox(nova_model::brain::AskBrain::Tells { idle, front, .. }), .. },
+                ..
+            } => Some((*idle, *front)),
+            _ => None,
+        };
+        assert_eq!(w.app.desk.take().iter().filter_map(asked).collect::<Vec<_>>(), [(7, true)]);
+        assert!(!w.app.desk.came_unasked());
+    }
 }
 
 /// Who only reads in a room of somebody else sends nothing, so nothing of theirs waits.

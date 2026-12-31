@@ -4,7 +4,6 @@
 
 use std::rc::Rc;
 
-use nova_desk::notice::About;
 use stencil_math::Vec2;
 use stencil_ui::{Document, NodeId};
 
@@ -29,10 +28,6 @@ pub trait Taken {
     /// The same for another window of Nova, which has a desk of its own. Nothing: it stays in this one.
     fn parcel(&self) -> Option<Parcel> {
         None
-    }
-    /// This line of the Inbox is it, or in it.
-    fn is(&self, _: About) -> bool {
-        false
     }
 }
 

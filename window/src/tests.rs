@@ -4116,3 +4116,37 @@ fn the_head_of_the_front_script_names_only_what_is_here() {
         assert!(top.join(word).exists(), "{word}");
     }
 }
+
+/// The note comes while one holds something.
+#[test]
+fn what_is_in_the_hand_lies_over_a_note() {
+    use stencil_ui::{InputEvent, Pointer};
+    let mut s = Screen::new();
+    s.say("say Here");
+    s.until("one is in a talk", |s| s.says(".answer").contains("Here"));
+    s.run(100.0);
+    let from = s.middle(s.one(".tab.on"));
+    let mut words_at = |s: &mut Screen, to: (f32, f32)| {
+        let (pointer, mods) = (Pointer::default(), Modifiers::default());
+        s.does(InputEvent::PointerMove { x: to.0, y: to.1, pointer, mods });
+        s.run(100.0);
+        let node = s.one(".carried .grows");
+        let [x, y, w, h] = s.rect(node);
+        let image = s.image();
+        let bright = |x: u32, y: u32| image.pixels[(y * image.width + x) as usize].0[0] > 170;
+        let (x, y) = (x.round() as u32, y.round() as u32);
+        (0..h as u32)
+            .flat_map(|b| (0..w as u32).map(move |a| (a, b)))
+            .map(|(a, b)| bright(x + a, y + b))
+            .collect::<Vec<_>>()
+    };
+    s.carries(from, (600.0, 500.0));
+    let page = words_at(&mut s, (601.0, 500.0));
+    s.window.nova.tell("Something that is good to know while one holds a tab");
+    s.run(700.0);
+    let [x, y, w, h] = s.rect(s.one(".note"));
+    let card = words_at(&mut s, ((x + w / 2.0).round(), (y + h / 2.0).round()));
+    let all = page.iter().filter(|it| **it).count();
+    let seen = page.iter().zip(&card).filter(|(page, card)| **page && **card).count();
+    assert!(all > 30 && seen * 10 >= all * 9, "{seen} of {all} points of its words are seen");
+}

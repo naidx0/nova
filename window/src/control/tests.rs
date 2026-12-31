@@ -5997,3 +5997,62 @@ fn setup_here_keeps_the_project_of_a_listed_service() {
     b.run(400.);
     assert!(!b.says(&row).contains("Sign in here too"));
 }
+
+/// A question whose answer the computer refused: it knows nothing of it. One is in another talk when that comes back.
+fn refused(s: &mut Screen) {
+    use nova_model::{Ask, AskId, AskKind, AskState, Body, Choice, Down, Item, ItemId, Mark, Row, Thing, Wants};
+    s.press("#new-tab");
+    s.say("say One");
+    s.until("an answer", |s| s.says(".answer").contains("One"));
+    let there = s.window.nova.here().unwrap();
+    s.until("one has seen it done", |s| s.window.nova.desk.thing(there).is_some_and(|it| it.mark == Mark::Seen));
+    s.press("#new-tab");
+    s.say("say Here");
+    s.until("one is in a talk", |s| s.says(".answer").contains("Here"));
+    let hears = |s: &mut Screen, it: Down| s.window.nova.act(|d| d.hear(nova_desk::HERE, it));
+    let it = Thing { mark: Mark::Asks, ..s.window.nova.desk.thing(there).unwrap().clone() };
+    hears(s, Down::Rows { rev: 0, rows: vec![Row::Thing(it)], anew: false });
+    let id = AskId(uuid::Uuid::from_u128(7));
+    let one = |it: &str| Choice { label: it.into(), note: String::new() };
+    let kind = AskKind::Choice { options: vec![one("The giver"), one("Who returns it")], many: false, free: true };
+    let text = "Who gets the money back when a gift is returned?".into();
+    let (why, state) = (String::new(), AskState::Open);
+    let ask =
+        Ask { id, kind, text, why, window: None, needs: None, would: None, helper: None, wants: Wants::Word, state };
+    let at = s.window.nova.desk.now();
+    let body = Body::Ask(ask);
+    let item = Item { id: ItemId(id.0), thing: there, n: 900, rev: 900, at, run: None, stands: None, body };
+    hears(s, Down::Items { thing: there, rev: 900, items: vec![item], older: None, anew: false });
+    let of = nova_desk::notice::About::Need(nova_desk::Need::Asks(there));
+    s.until("its words", |s| s.window.nova.desk.notice(of).is_some_and(|it| it.answers.len() > 1));
+    let it = s.window.nova.desk.notice(of).unwrap();
+    super::inbox::replies(&mut s.window.nova, of, it.leads, &it.answers[0]);
+    s.until("it was refused", |s| {
+        s.window.nova.desk.card(nova_desk::Need::Asks(there), None).is_some_and(|it| !it.came.is_empty())
+    });
+    s.run(700.0);
+}
+
+/// Its line in the Inbox says why it is there again, and what one opens from there says it in its place.
+#[test]
+fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
+    let mut s = Screen::new();
+    refused(&mut s);
+    let says = nova_desk::words::CHOOSE_AGAIN;
+    let whole = |s: &Screen| s.says(".window");
+    assert!(!whole(&s).contains("did not arrive"), "nothing lies over the work: {}", whole(&s));
+    // The Inbox is a table now: its line says it, and what one opens from there says it in its place.
+    s.press("#control");
+    s.run(500.0);
+    assert_eq!(s.says(".mail-waits .mail-about"), says, "{}", s.says(".mail-list"));
+    assert_eq!(whole(&s).matches(says).count(), 1, "{}", whole(&s));
+    s.press(".mail-waits");
+    s.run(500.0);
+    assert_eq!(s.says(".need-came"), says);
+    assert_eq!(whole(&s).matches("did not arrive").count(), 1, "{}", whole(&s));
+    assert!(s.all(".need-undo").is_empty(), "nothing says that it is answered: {}", whole(&s));
+    let asks = s.window.nova.desk.needs()[0];
+    let asks = s.window.nova.desk.session_of(asks).unwrap().id;
+    let done = s.window.nova.desk.done_lately();
+    assert!(!done.iter().any(|it| it.1 == nova_desk::Done::Thing(asks)), "it is not done: {done:?}");
+}
