@@ -3129,6 +3129,39 @@ mod tests {
         assert!(chat.listed().is_empty());
     }
 
+    #[test]
+    fn a_follow_up_waits_after_an_older_message_is_resent_or_reordered() {
+        for resend in [true, false] {
+            let mut chat = Chat::new(ThingId(id(0)), false);
+            let mut rows = if resend {
+                vec![item(1, 1, Some(1), said(Sent::NotSent)), item(2, 1, Some(1), Body::Ended(Ended::default()))]
+            } else {
+                vec![item(1, 1, Some(1), said(Sent::Taken)), item(2, 1, None, said(Sent::Waiting))]
+            };
+            let first = if resend { 1 } else { 2 };
+            rows.push(item(3, 1, Some(2), said(Sent::Taken)));
+            if resend {
+                rows.push(item(4, 1, Some(2), Body::Words { text: "One".into(), done: true }));
+            } else {
+                rows.push(item(4, 1, Some(1), Body::Ended(Ended::default())));
+            }
+            rows.push(item(5, 1, Some(2), Body::Words { text: "Done".into(), done: true }));
+            rows.push(item(6, 1, Some(2), Body::Ended(Ended::default())));
+            chat.take(rows);
+            chat.take(vec![item(first, 2, Some(3), said(Sent::Starting))]);
+            let next = item(7, 1, None, said(Sent::Waiting));
+            chat.take(vec![next.clone()]);
+            assert_eq!(chat.listed(), &[next.id], "resent: {resend}");
+            assert_eq!(chat.goes, None);
+            chat.take(vec![
+                item(first, 3, Some(3), said(Sent::Unsure)),
+                item(8, 1, Some(3), Body::Ended(Ended::default())),
+            ]);
+            chat.take(vec![item(7, 2, Some(4), said(Sent::Starting))]);
+            assert!(chat.listed().is_empty());
+        }
+    }
+
     /// Entries come, change and are asked for from further up, all by chance. `refresh` compares itself with the slow way.
     #[test]
     fn who_came_late_is_the_same_as_for_one_who_goes_through_the_whole_talk() {
