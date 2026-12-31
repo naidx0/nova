@@ -11,7 +11,7 @@ use stencil_canvas::doc::Doc;
 use stencil_canvas::editor::{Batch, Command, Editor, Make, Measure, ScriptError, StyleEdit, Tool};
 use stencil_canvas::geom::DRect;
 use stencil_canvas::model::{
-    Align, Change, Color, Form, Id, Ids, Kind, Op, Shape, Swatch, Text, TextStyle, VAlign, ZIndex,
+    Align, BoldSpans, Change, Color, Form, Id, Ids, Kind, Op, Shape, Swatch, Text, TextStyle, VAlign, ZIndex,
 };
 use stencil_canvas::text::layout;
 use stencil_canvas::view::{CanvasView, MenuCommand};
@@ -638,7 +638,8 @@ pub fn tidies(doc: &mut Document, view: &CanvasView, hand: &Hand) -> bool {
                     None => {
                         let style =
                             TextStyle { color: LINE, align: Align::Start, valign: VAlign::Top, ..TextStyle::default() };
-                        let text = Text { text: unused(all), w: 1.0, h: 1.0, style, autosize: true };
+                        let (text, bold) = (unused(all), BoldSpans::NONE);
+                        let text = Text { text, w: 1.0, h: 1.0, style, bold, autosize: true };
                         let index = ZIndex::between(Some(&edge.index), None);
                         // Every window that finds it so gives it the same.
                         let id = Ids::new(frame.id.0).mint();
@@ -649,7 +650,7 @@ pub fn tidies(doc: &mut Document, view: &CanvasView, hand: &Hand) -> bool {
                 let Kind::Text(words) = &mut is.kind else { return None };
                 let size = {
                     words.style.size = NAME;
-                    layout(&mut doc.fonts, &words.text, &words.style, look, None)
+                    layout(&mut doc.fonts, words.styled(), look, None)
                 };
                 (words.w, words.h) = (size.width.max(1.0), size.height.max(1.0));
                 (is.x, is.y) = (edge.x, edge.y - words.h - OVER);

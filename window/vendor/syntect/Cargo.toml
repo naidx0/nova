@@ -1,4 +1,4 @@
-# syntect 5.3.0 as StencilKit has it at b95936d41, but for what README.md says.
+# syntect 5.3.0 as StencilKit has it at 17a8e817a (1.0.8), but for what README.md says.
 
 [package]
 edition = "2021"

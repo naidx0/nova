@@ -1,6 +1,6 @@
 # stencil-gfx
 
-`lib/gfx` of [StencilKit](https://github.com/stencil-hq/tern) (MIT, Stencil Labs, Inc.) at b95936d41, without its examples
+`lib/gfx` of [StencilKit](https://github.com/stencil-hq/tern) (MIT, Stencil Labs, Inc.) at 17a8e817a (1.0.8), without its examples
 and its `tests` folder, but for the one file there that the unit tests need. `locales` and `build.rs` are as they are there.
 `Cargo.toml` names its dependencies itself, because it is no part of the kit's workspace here.
 
@@ -12,14 +12,15 @@ it can go to a newer kit, or to them.
 - Textures of a megabyte and more that nothing uses go after a second, also in a window that draws only now and then (`LARGE` in `canvas.rs`).
 - The picture of a window that stands still, and a part that shows whole, are as large as what they hold (`frame_dims` in `canvas.rs`, `window_of` in `canvas/fragments.rs`).
 - Glass weighs its colours on the small picture that the blur leaves (`flush_backdrops` in `plan/effects.rs`).
+- Glass that lets what lies behind it be seen has a filter of its own (`ClearGlass` in `scene.rs`, `plan/effects.rs` and `shaders/filter.wgsl`).
+- A path read from the atlas has the same dots as one that is drawn (`whole_samples` in `shaders/prim.wgsl`). The kit has paths there only on Linux without a card, and on Adreno.
 - The rim of a box says how its pixels are laid on also where it covers nothing, and a letter that stands still is read in the middle of its own dots (`shaders/prim.wgsl`). On Windows without a graphics card a ring lost its foot on an odd row, and a digit changed beside one that rolled.
 - A window draws into the very surface that it shows, and has no picture of its own beside that (`canvas/onto.rs`, on a Mac).
   What that one lacks is drawn, for a copy makes the driver hold memory for copies. So what it draws into is BGRA there
   (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other.
 - What lies over a window changes together with a picture of it (`gpu/d3d11/beside.rs`, on Windows).
 - What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
-- The names of Windows' letters go by the tones that those know, and go with their page, as the kit does it itself from 94792a0ae on
-  (`subpixel` in `atlas.rs`). They went by the exact colour, and stayed. `Memory` says how many letters and names there are.
+- `Memory` says how many letters there are, and how many names lead to those of Windows (`counts` in `atlas.rs`).
 - The textures for letters grow with them on Direct3D 11 too, where they had their full size from the first letter on (`Sheet::new` in `atlas.rs`).
 
 Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with

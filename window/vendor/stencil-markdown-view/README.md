@@ -1,6 +1,6 @@
 # stencil-markdown-view, with one change
 
-`lib/markdown-view` of [StencilKit](https://github.com/stencil-hq/tern) (MIT, Stencil Labs, Inc.) at b95936d41, without its
+`lib/markdown-view` of [StencilKit](https://github.com/stencil-hq/tern) (MIT, Stencil Labs, Inc.) at 17a8e817a (1.0.8), without its
 tests.
 
 The kit gives each number, name, bracket and sign in a line of code an element of its own. In an answer Nova draws nearly

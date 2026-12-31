@@ -8,7 +8,7 @@ use stencil_kit::{Atoms, MenuItem};
 use stencil_ui::css::HighlightName;
 use stencil_ui::placement::Side;
 use stencil_ui::top_layer::{Anchor, AnchorPlacement, InputTrap, LayerTier};
-use stencil_ui::{Document, Event, FieldBehavior, FieldHighlight, Key, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, Event, FieldBehavior, Key, NodeId, ScrollBlock, TextHighlight, ui};
 
 use crate::clock;
 use crate::nova::Nova;
@@ -113,7 +113,7 @@ pub fn looks(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
     let still = caret == input.anchor() && input.preedit().is_none() && here;
     let chips = nova.desk.chips(thing, &text);
     if Atoms::of(doc, field).iter().map(|it| &it.range).ne(&chips) {
-        let run = |range| FieldHighlight { range, highlight: HighlightName::new("chip") };
+        let run = |range| TextHighlight { range, highlight: HighlightName::new("chip") };
         let all: Vec<_> = chips.into_iter().map(run).collect();
         doc.field_behavior_mut::<Atoms>(field).into_iter().for_each(|it| it.restore(Some(Box::new(all.clone()))));
     }

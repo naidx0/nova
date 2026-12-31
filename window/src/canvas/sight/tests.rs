@@ -9,7 +9,7 @@ use nova_model::{Down, FilePiece, Get, Got, No, NoCode, Up};
 use serde_json::{Value, json};
 use stencil_canvas::editor::{Command, End, Make, StyleEdit};
 use stencil_canvas::export;
-use stencil_canvas::model::{Align, Form};
+use stencil_canvas::model::{Align, Form, Styled};
 use stencil_canvas::text::LINE_HEIGHT;
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton, ScrollPhase};
 
@@ -138,9 +138,10 @@ fn from_afar_one_sees_names_and_close_up_all_of_it() {
         let shape = { its(&s).borrow().far.doc.shape(*id).unwrap().clone() };
         let room = geom::text_box(&shape).unwrap();
         let label = names::label(&shape.kind).unwrap();
-        let laid = layout(&mut s.window.ui.fonts, &label.text, &label.style, Look::Clean, Some(room.w));
-        let longest =
-            name.split(' ').map(|word| layout(&mut s.window.ui.fonts, word, &label.style, Look::Clean, None).width);
+        let laid = layout(&mut s.window.ui.fonts, label.styled(), Look::Clean, Some(room.w));
+        let mut wide =
+            |word| layout(&mut s.window.ui.fonts, Styled::plain(word, &label.style), Look::Clean, None).width;
+        let longest = name.split(' ').map(&mut wide);
         let longest = longest.fold(0.0, f64::max);
         assert!(laid.height <= room.h && longest <= room.w, "{name}: {} of {room:?}, and {lies:?}", laid.height);
         sizes.push(high);
@@ -954,12 +955,7 @@ fn an_agent_says_what_a_thing_is_called_and_what_there_is_about_it() {
         (&*format!("Till\n{}", about.trim()), Align::Start, true)
     );
     let room = geom::text_box(&shape).unwrap();
-    let needs = names::AsSeen(&mut Letters(&mut s.window.ui.fonts)).measure(
-        &label.text,
-        &label.style,
-        Look::Clean,
-        Some(room.w),
-    );
+    let needs = names::AsSeen(&mut Letters(&mut s.window.ui.fonts)).measure(label.styled(), Look::Clean, Some(room.w));
     assert!(needs.y <= room.h + 0.5 && room.h - needs.y < 40.0, "as high as its words need: {needs} in {room:?}");
     assert_eq!(lies.w, 240.0);
     drawn_by_agent(&mut s, thing, json!([{"change": id.to_string(), "about": "Cash only"}]));
@@ -997,7 +993,7 @@ fn by_hand_is_a_choice_of_the_drawing() {
         for it in all {
             let (label, room) = (names::label(&it.kind).unwrap(), geom::text_box(&it).unwrap());
             let mut fonts = Letters(&mut s.window.ui.fonts);
-            let needs = names::AsSeen(&mut fonts).measure(&label.text, &label.style, to, Some(room.w));
+            let needs = names::AsSeen(&mut fonts).measure(label.styled(), to, Some(room.w));
             assert!(needs.y <= room.h + 0.5, "{}: {needs} in {room:?}", label.text);
         }
         if to == Look::Sketch {

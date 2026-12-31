@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use stencil_canvas::editor::{Measure, StyleEdit};
 use stencil_canvas::geom::{self, DRect};
-use stencil_canvas::model::{Align, Form, Id, Kind, Label, Look, Shape, Text, TextStyle, VAlign};
+use stencil_canvas::model::{Align, BoldSpans, Form, Id, Kind, Label, Look, Shape, Styled, Text, TextStyle, VAlign};
 use stencil_canvas::text::{LINE_HEIGHT, MIN_SIZE};
 use stencil_canvas::theme;
 use stencil_math::DVec2;
@@ -169,7 +169,7 @@ fn measured(
     m: &mut dyn Measure,
 ) -> (f64, f64, DVec2) {
     let [a, b] = set(style);
-    let (a, b) = (m.measure(name, &a, look, wide), m.measure(rest, &b, look, wide));
+    let (a, b) = (m.measure(Styled::plain(name, &a), look, wide), m.measure(Styled::plain(rest, &b), look, wide));
     let begins = a.y + BETWEEN * f64::from(style.size);
     (a.y, begins, DVec2::new(a.x.max(b.x), begins + b.y))
 }
@@ -178,10 +178,10 @@ fn measured(
 pub struct AsSeen<'a>(pub &'a mut dyn Measure);
 
 impl Measure for AsSeen<'_> {
-    fn measure(&mut self, text: &str, style: &TextStyle, look: Look, wide: Option<f64>) -> DVec2 {
-        match halves(text, style) {
-            Some(both) => measured(both, style, look, wide, self.0).2,
-            None => self.0.measure(text, style, look, wide),
+    fn measure(&mut self, text: Styled<'_>, look: Look, wide: Option<f64>) -> DVec2 {
+        match halves(text.text, text.style) {
+            Some(both) => measured(both, text.style, look, wide, self.0).2,
+            None => self.0.measure(text, look, wide),
         }
     }
 }
@@ -230,7 +230,7 @@ pub fn pieces(it: &Shape, laid: &Laid) -> Vec<Shape> {
     let mut all = vec![bare];
     for ((id, text), (style, lies)) in texts(it.id).into_iter().zip([name, rest]).zip(laid.0) {
         let at = DVec2::new(it.x, it.y) + DVec2::from_angle(it.rotation).rotate(lies.origin());
-        let text = Text { text: text.into(), w: lies.w, h: lies.h, style, autosize: false };
+        let text = Text { text: text.into(), w: lies.w, h: lies.h, style, bold: BoldSpans::NONE, autosize: false };
         let of = Shape::new(id, it.index.clone(), Kind::Text(text));
         all.push(Shape { parent: it.parent, x: at.x, y: at.y, rotation: it.rotation, opacity: it.opacity, ..of });
     }
@@ -269,7 +269,10 @@ impl Widths {
         const SIZE: f32 = 100.0;
         let style = TextStyle { size: SIZE, bold: true, ..TextStyle::default() };
         let mut one = |it: char| {
-            *self.0.entry(it).or_insert_with(|| m.measure(&it.to_string(), &style, look, None).x / f64::from(SIZE))
+            *self
+                .0
+                .entry(it)
+                .or_insert_with(|| m.measure(Styled::plain(&it.to_string(), &style), look, None).x / f64::from(SIZE))
         };
         word.chars().map(&mut one).sum()
     }
@@ -408,7 +411,7 @@ mod tests {
                 it => panic!("{it:?}"),
             }
         }
-        Label { text: it.text.clone(), style }
+        Label::new(it.text.clone(), style)
     }
 
     #[test]
@@ -442,7 +445,7 @@ mod tests {
         assert_eq!(again, first, "and back again it is as it was");
         assert_eq!(then(None, None, Some(28.0)).style.size, 28.0);
         // What was there before stays as it looks.
-        let old = Label { text: "Pay".into(), style: TextStyle::default() };
+        let old = Label::new("Pay".into(), TextStyle::default());
         let next = after(Some(&old), &written(Some(Form::Rect), Some(&old), Some("Pay by card"), None, None));
         assert_eq!(next, Label { text: "Pay by card".into(), ..old.clone() });
         let next = after(Some(&old), &written(Some(Form::Rect), Some(&old), None, Some("By card"), None));
