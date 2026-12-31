@@ -308,12 +308,13 @@ async fn a_stop_for_a_step_names_the_try_that_one_saw() {
     let now = press(&w, Some(step));
     w.ok(now).await;
     w.until("the step stopped", |w| matches!(w.plans[&id].steps[0].state, State::Stopped(_))).await;
-    // All of it, started once more.
-    w.ok(does(DoPlan::Again { thing, step, times: 1 })).await;
-    let start = {
-        w.until("it can be started", |w| w.plans[&id].can_start()).await;
-        w.plans[&id].start()
-    };
+    // All of it, started once more for one step that is new.
+    let five = StepId::new();
+    let new = Set::New { words: "Five".into(), after: Some(step) };
+    w.ok(does(DoPlan::Step { thing, step: five, set: new })).await;
+    w.ok(does(DoPlan::Step { thing, step: five, set: Set::Needs(Some(vec![])) })).await;
+    w.until("it can be started", |w| w.plans[&id].can_start()).await;
+    let start = w.plans[&id].start();
     w.ok(does(start)).await;
     w.until("it was started twice", |w| w.plans[&id].starts == 2).await;
     assert_eq!(says(&w.act(all).await), again);

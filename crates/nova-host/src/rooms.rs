@@ -756,7 +756,7 @@ pub fn allows(store: &mut Store, me: PersonId, act: &Act) -> bool {
                 grant.cutoff(*thing).is_some() && files.is_empty() && grant.may >= May::Write
             }
             Act::Seen { id: thing } => grant.cutoff(*thing).is_some(),
-            Act::Stop { thing } | Act::StopCall { thing, .. } => {
+            Act::Stop { thing } | Act::StopCall { thing, .. } | Act::Halt { thing, now: false, .. } => {
                 grant.cutoff(*thing).is_some() && grant.may >= May::Ask
             }
             Act::Answer { ask, .. } => {

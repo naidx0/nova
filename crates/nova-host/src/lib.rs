@@ -1564,6 +1564,7 @@ impl Host {
         let agent_is_here = |name: &str| self.agents.iter().any(|a| a.name() == name);
         // Before the lock: whoever looks at what runs holds these two the other way round.
         let over = matches!(it.act, Act::Job { thing, job, .. } if !self.has_job(thing, job));
+        let other = matches!(it.act, Act::Job { job, on: false, since: Some(seen), .. } if self.began_since(job, seen));
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
@@ -1578,6 +1579,7 @@ impl Host {
         match core.store.act(it, |w| match guest {
             Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here),
             None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
+            None if other => tools::refuse(NoCode::Late, nova_model::BEGAN_SINCE),
             None => {
                 if let Act::Say { thing, text, .. } = &it.act {
                     goals::wished(self, w, *thing, text)?;

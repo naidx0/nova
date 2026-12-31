@@ -705,6 +705,12 @@ impl Thing {
         self.waits && self.limit.is_some() && matches!(self.mark, Mark::Working { .. })
     }
 
+    /// New work begins here. The first number is any, because it tells a guest how much was done before they came.
+    pub fn next_task(&mut self) {
+        let next = || 1 + ThingId::new().0.as_u128() as u32 / 2;
+        self.task = self.task.checked_add(1).filter(|it| *it > 1).unwrap_or_else(next);
+    }
+
     /// The press on Stop, or on "End now", for the work that this row shows.
     pub fn halt(&self, now: bool) -> crate::Act {
         match (self.id, self.task) {

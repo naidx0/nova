@@ -693,9 +693,12 @@ impl Plan {
                     self.mark_due();
                 }
             }
-            DoPlan::Stop { step, .. } => {
+            DoPlan::Stop { step, seen, .. } => {
                 if let Some(step) = step {
                     self.place(*step)?;
+                }
+                if seen.is_some_and(|seen| seen != self.run(*step)) {
+                    return Err(crate::BEGAN_SINCE);
                 }
                 for step in self.steps.iter_mut().filter(|it| step.is_none_or(|only| only == it.id)) {
                     step.due = false;

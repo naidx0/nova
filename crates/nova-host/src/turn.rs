@@ -648,6 +648,7 @@ fn end_turn(
     if why == Why::Done && w.thing(thing)?.as_ref().is_some_and(errands::is_nova) {
         errands::turn_ends(w, thing, turn.run, turn.at)?;
     }
+    let queued = waits;
     waits |= tools::over(w, thing)?;
     let own = tools::waiting(w, thing)?;
     let Some(mut thing) = w.thing(thing)? else { return Ok(()) };
@@ -657,6 +658,11 @@ fn end_turn(
     thing.at_it = thing.at_it.filter(|_| thing.limit.is_some());
     if waits {
         thing.mark = Mark::Working { work: Work::Think };
+    }
+    // A message that stood behind it is new work. The same task with another agent is not, nor the same message once more, nor
+    // the next turn of a goal.
+    if queued && !hands_on && (!by_itself || why == Why::CutOff) && !goals::is_on(&thing) {
+        thing.next_task();
     }
     if hands_on || by_itself && !at_limit {
         thing.line = words::STARTING.into();
@@ -2751,7 +2757,12 @@ impl Worker {
                 if !tools::asks(w, self.thing)? {
                     showing(&mut it, w.now, Mark::Working { work: Work::Think }, Some(words::WAITS.into()));
                 }
-                w.put_thing(it)?;
+                if own {
+                    // Something that it left has ended, or it wanted to look again: nobody gave it anything new.
+                    crate::acts::by_itself(w, self.thing, |w| w.put_thing(it))?;
+                } else {
+                    w.put_thing(it)?;
+                }
             }
             Ok(true)
         });

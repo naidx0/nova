@@ -412,10 +412,17 @@ fn works_on(is: &ToDo) -> bool {
     }
 }
 
+/// The work that this one was at when its computer said so last. Nothing: that one does not count.
+fn task(it: &Far) -> Option<u32> {
+    it.row.as_ref().map(|it| it.task).filter(|it| *it > 0)
+}
+
 /// It is stopped there before anything that waits is done. `turn`: only a turn, and nothing that it left.
-fn wants_stop(w: &mut Write, host: HostId, thing: ThingId, turn: bool) -> Result<()> {
-    let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
-    wants(w, host, thing, ToDo::Stop { thing, instead: waits, all: false, turn })
+fn wants_stop(w: &mut Write, it: &Far, thing: ThingId, turn: bool) -> Result<()> {
+    let waits: Vec<_> = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
+    // One of these can be at work there already, and the Stop is for that too.
+    let task = task(it).filter(|_| waits.is_empty());
+    wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: false, turn, task })
 }
 
 /// It stops there with all that it started there, also when it rests itself. False: it works here.
@@ -426,7 +433,7 @@ pub fn stops_all(w: &mut Write, thing: ThingId) -> Result<bool> {
     }
     if shut(&it).is_none() {
         let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
-        wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: true, turn: false })?;
+        wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: true, turn: false, task: None })?;
         keeps(w, thing, &it)?;
     }
     Ok(true)
@@ -544,6 +551,7 @@ fn about(w: &Write, act: &Act) -> Result<Option<ThingId>> {
         | Act::StopCall { thing, .. }
         | Act::Job { thing, .. }
         | Act::End { thing }
+        | Act::Halt { thing, .. }
         | Act::Shorten { thing }
         | Act::Switch { thing, .. }
         | Act::Copy { thing, .. }
@@ -622,7 +630,10 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
             if !busy && guest {
                 return refuse(NoCode::Forbidden, crate::rooms::NOT_THEIRS);
             }
-            wants_stop(w, it.on.host.id, thing, guest)?;
+            wants_stop(w, &it, thing, guest)?;
+        }
+        Act::End { .. } if let Some(task) = task(&it) => {
+            wants(w, it.on.host.id, thing, ToDo::Act(Box::new(Act::Halt { thing, task, now: true })))?;
         }
         _ => there(w)?,
     }
@@ -733,7 +744,7 @@ pub fn at_it(w: &Write, thing: ThingId, item: ItemId) -> Result<bool> {
 /// The step of a plan that it does is to stop.
 pub fn stops(w: &mut Write, thing: ThingId) -> Result<()> {
     let Some(it) = far(w, thing)?.filter(|it| shut(it).is_none()) else { return Ok(()) };
-    wants_stop(w, it.on.host.id, thing, false)?;
+    wants_stop(w, &it, thing, false)?;
     keeps(w, thing, &it)
 }
 
@@ -1944,7 +1955,7 @@ impl Host {
             _ => None,
         };
         let done = match it.is {
-            ToDo::Stop { thing, instead, all, turn } => {
+            ToDo::Stop { thing, instead, all, turn, task } => {
                 let runs = self.write(Keep::Disk, |w| {
                     // What came on another line can still stand behind this one. It is not done any more.
                     for id in instead {
@@ -1953,7 +1964,10 @@ impl Host {
                         }
                     }
                     let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
-                    let runs = mine && w.thing(thing)?.is_some_and(|it| it.busy() || !turn && !it.commands.is_empty());
+                    let same = |it: &Thing| it.task == 0 || task.is_none_or(|task| it.task == task);
+                    let runs = mine
+                        && w.thing(thing)?
+                            .is_some_and(|it| same(&it) && (it.busy() || !turn && !it.commands.is_empty()));
                     if !runs && !all {
                         // It rests already, which is what was wanted. When this comes again it is not about what came after.
                         w.keep(&kind, id, Some(&Outcome::Ok))?;

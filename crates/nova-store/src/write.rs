@@ -81,6 +81,10 @@ impl Write<'_> {
         // Both are said only of one that works, whoever ends that.
         thing.waits &= matches!(thing.mark, nova_model::Mark::Working { .. });
         thing.did = thing.did.filter(|_| matches!(thing.mark, nova_model::Mark::Working { .. }) && !thing.waits);
+        // Of one that works elsewhere that computer counts.
+        if thing.on.is_none() && thing.busy() && before.as_ref().is_none_or(|it| !it.busy() && it.task == thing.task) {
+            thing.next_task();
+        }
         // Windows only hear of what is different.
         if let Some(before) = &before {
             thing.rev = before.rev;

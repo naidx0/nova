@@ -319,7 +319,7 @@ fn deliver(w: &mut Write, wait: Wait, text: &str) -> Result<crate::acts::Then> {
         hold(w, owner, text)?;
         return Ok(None);
     }
-    crate::acts::next(w, owner, ItemId::new(), text, Who::Agent(owner))
+    crate::acts::by_itself(w, owner, |w| crate::acts::next(w, owner, ItemId::new(), text, Who::Agent(owner)))
 }
 
 fn is_helper(w: &Write, id: Uuid) -> Result<bool> {
