@@ -799,6 +799,13 @@ impl Page {
             how.setAfterScreenUpdates(false);
             how
         };
+        // Its width is said in points, and the picture has the dots of the screen.
+        let scale = inner.window.backingScaleFactor();
+        let by = self.sat.get().map_or(1.0, |(wide, high)| crate::rests::fits(wide * scale, high * scale));
+        if let Some((wide, _)) = self.sat.get().filter(|_| by < 1.0) {
+            // SAFETY: as above.
+            unsafe { how.setSnapshotWidth(Some(&NSNumber::new_f64(wide * by))) };
+        }
         // For Nova it sleeps on.
         let (Some(view), Some((width, height))) = (self.resumed(), self.sat.get()) else {
             return self.shot_of(self.resumed(), NSBitmapImageFileType::JPEG, Some(&how), done);
@@ -934,6 +941,7 @@ impl Page {
         self.up.upgrade().iter().for_each(|inner| inner.at_the_door(self));
         self.typed.set((false, self.typed.get().0 && self.sent.get()));
         self.begins_anew(self.sent.get());
+        self.has_document();
         self.hand.docs.borrow_mut().clear();
         self.promised_nothing();
         // What was there before stays until the page draws, so nothing flashes. From here on a site that says nothing

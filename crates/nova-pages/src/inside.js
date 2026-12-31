@@ -87,6 +87,18 @@
   // What stands in a closed part of a page nobody sees, so it counts as some. And a picture is something, too.
   const left = (el) => "value" in el ? el.value || el.defaultValue
     : !el.isContentEditable || (el.textContent || "").trim() || el.querySelector?.("img, picture, svg, video, audio, canvas, object, embed");
+  // What is chosen, and how the page had it before a hand came. Of those that go round together one lets go of another.
+  const chosen = (el) => el?.localName === "select" ? [...el.options].map((it) => it.selected).join()
+    : el?.localName !== "input" ? undefined : /^(checkbox|radio)$/.test(el.type) ? el.checked : /^(color|range)$/.test(el.type) ? el.value : undefined;
+  const together = (el) => el.type !== "radio" || !el.name ? [el]
+    : [...(el.form?.elements ?? el.getRootNode().querySelectorAll("input"))].filter((it) => it.type === "radio" && it.name === el.name);
+  const had = new WeakMap();
+  const comes = (e) => {
+    const at = inner(e), el = at.closest?.("label")?.control ?? at.closest?.("select") ?? at;
+    if (e.isTrusted && chosen(el) !== undefined) for (const it of together(el)) if (!had.has(it)) had.set(it, chosen(it));
+  };
+  for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, comes, true);
+  const other = (el) => together(el).some((it) => !had.has(it) || had.get(it) !== chosen(it));
   // What was typed would be lost if the page were put away. A frame cannot say that nothing is left: another one may have some.
   const marks = (el, some) => {
     touched[some ? "add" : "delete"](el);
@@ -97,7 +109,8 @@
   };
   addEventListener("input", (e) => {
     if (isSecret(inner(e)) && e.isTrusted && !keys && !isCard(inner(e))) persons.add(inner(e));
-    if (e.isTrusted || touched.has(inner(e))) marks(inner(e), !e.isTrusted || left(inner(e)));
+    const el = inner(e), choice = chosen(el) !== undefined, it = choice ? together(el)[0] : el;
+    if (e.isTrusted || touched.has(it)) marks(it, !e.isTrusted || (choice ? other(el) : left(el)));
   }, true);
   // An editor of a site may take the key and write the letter itself, and then there is no input.
   const isWritten = (el) => el.isContentEditable || el.localName === "textarea"

@@ -126,16 +126,27 @@ pub fn weight(said: u64, asleep: Duration) -> Option<u64> {
 /// The window reads no picture that is wider or higher.
 const SIDE: f64 = 4096.0;
 
+/// So many bytes all of those pictures may have: a hundred tabs on Windows, thirty on a large screen of a Mac.
+const LOOKS: usize = 16 << 20;
+
 /// How much smaller a picture of so many dots is taken.
 pub fn fits(wide: f64, high: f64) -> f64 {
-    _ = (wide, high, SIDE);
-    1.0
+    // The engine takes each part of a dot for a whole one.
+    let most = wide.max(high);
+    if most <= SIDE { 1.0 } else { (SIDE - 1.0) / most }
 }
 
 /// Of what one saw last, all tabs together: which go. `all`: since when, and how many bytes.
 pub fn too_many(all: &[(Instant, usize)]) -> Vec<usize> {
-    _ = all;
-    vec![]
+    let mut left: usize = all.iter().map(|it| it.1).sum();
+    let mut oldest: Vec<_> = (0..all.len()).collect();
+    oldest.sort_by_key(|at| all[*at].0);
+    oldest.retain(|at| {
+        let goes = left > LOOKS;
+        left -= if goes { all[*at].1 } else { 0 };
+        goes
+    });
+    oldest
 }
 
 #[cfg(test)]

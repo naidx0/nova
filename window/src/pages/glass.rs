@@ -189,7 +189,7 @@ pub fn fit(doc: &mut Document, nova: &crate::nova::Nova) {
 /// place. False: it cannot be shown.
 pub fn was(doc: &mut Document, node: NodeId, picture: &[u8]) -> bool {
     let Some(dots) = pixels(picture).map(|it| Arc::unwrap_or_clone(it.0)).filter(|it| it.width > 0) else {
-        return true;
+        return false;
     };
     let high = dots.height as f32 / dots.width as f32;
     let key = doc.add_image_for(node, dots);
@@ -202,14 +202,14 @@ pub fn shows_before(doc: &Document, node: NodeId) -> bool {
     doc.painted::<Hole>(node).is_some_and(|it| it.before.is_some())
 }
 
-/// It is there itself, or something is that one has to see.
-pub fn drawn(doc: &mut Document, thing: ThingId) {
+/// It is there itself, or something is that one has to see. True: one saw what it looked like until now.
+pub fn drawn(doc: &mut Document, thing: ThingId) -> bool {
     let hole =
         doc.get_element_by_id(&view::node_id(thing)).and_then(|node| Some((node, doc.painted::<Hole>(node)?.before?)));
-    if let Some((node, (key, _))) = hole {
-        doc.update_painted::<Hole, _>(node, |it| it.before = None);
-        doc.remove_image(key);
-    }
+    let Some((node, (key, _))) = hole else { return false };
+    doc.update_painted::<Hole, _>(node, |it| it.before = None);
+    doc.remove_image(key);
+    true
 }
 
 #[cfg(test)]

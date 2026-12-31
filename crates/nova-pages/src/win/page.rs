@@ -1228,10 +1228,35 @@ impl Page {
 
     /// As large as it is in the window, and packed well: it is kept for a while.
     pub fn last_look(self: &Rc<Self>, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
+        let mut room = RECT::default();
+        // SAFETY: a live controller on its own thread, and there is room for the answer.
+        self.with(|c| drop(unsafe { c.controller.Bounds(&raw mut room) }));
+        let by = crate::rests::fits(f64::from(room.right - room.left), f64::from(room.bottom - room.top));
+        if by == 1.0 {
+            return self.looks_like(&json!({ "format": "jpeg", "quality": 60 }), done);
+        }
+        let page = Rc::downgrade(self);
+        self.call(
+            "",
+            "Page.getLayoutMetrics",
+            &json!({}),
+            Box::new(move |is| {
+                let is = is.unwrap_or_default();
+                let n = |name: &str| is["cssVisualViewport"][name].as_f64().unwrap_or_default();
+                let Some(page) = page.upgrade().filter(|_| n("clientWidth") > 0.0) else { return done(None) };
+                let clip = json!({
+                    "x": n("pageX"), "y": n("pageY"), "width": n("clientWidth"), "height": n("clientHeight"), "scale": by,
+                });
+                page.looks_like(&json!({ "format": "jpeg", "quality": 60, "clip": clip }), done);
+            }),
+        );
+    }
+
+    fn looks_like(&self, how: &Value, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
         self.call(
             "",
             "Page.captureScreenshot",
-            &json!({ "format": "jpeg", "quality": 60 }),
+            how,
             Box::new(move |it| {
                 if cfg!(debug_assertions)
                     && let Err(why) = &it
@@ -1453,6 +1478,9 @@ impl Page {
                 page.went_beyond();
                 page.typed.set((false, page.typed.get().0));
                 page.begins_anew(page.posts.get());
+                if !page.broken.get() {
+                    page.has_document();
+                }
                 page.no_form();
                 page.forgets_wishes();
                 page.signals("");
