@@ -441,6 +441,41 @@ mod tests {
         );
     }
 
+    /// The times of its files and of its steps are those of the program, however it writes them.
+    #[test]
+    fn what_tests_builds_or_installs_measures_nothing_of_the_work() {
+        let of = |command: &str, before: &str, after: &str| {
+            says(&[ran(1, command, before), wrote(2, "pay.ts"), ran(3, command, after)], &Ended::default())
+        };
+        for (command, line) in [
+            ("npx vitest run", " ✓ src/till.test.ts (4 tests) # ms"),
+            ("npm test", "PASS src/till.test.ts (# ms)"),
+            ("go test ./...", "ok  \tshop/till\t#s"),
+            ("npm run test:e2e", "till # ms"),
+            ("uv run pytest --durations=3", "#s call tests/till.py::test_week"),
+            ("cd web && npm run build", "dist/till.js # kB"),
+            ("npm ci", "added 9 packages in # s"),
+            ("./gradlew build", "till # ms"),
+            ("cargo build --timings", "till # s"),
+            ("npm run bench && npm test", "till # ms"),
+        ] {
+            let line = |n: &str| line.replace('#', n);
+            assert_eq!(of(command, &line("12"), &line("15")), [""; 0], "{command}");
+        }
+        // What came of it says that it ran tests, whatever its name is.
+        let run = |n, ms: u32| {
+            let mut it = ran(n, "./all.sh", &format!("till {ms} ms"));
+            if let Body::Call(call) = &mut it.body {
+                call.result = "48 passed".into();
+            }
+            it
+        };
+        assert_eq!(says(&[run(1, 12), wrote(2, "pay.ts"), run(3, 15)], &Ended::default()), [""; 0]);
+        for command in ["npm run bench", "cargo bench", "python3 week.py", "go run ./cmd/week", "make bench"] {
+            assert_eq!(of(command, "week 12 ms", "week 15 ms"), ["week 12 to 15 ms"], "{command}");
+        }
+    }
+
     #[test]
     fn the_four_largest_changes_come_first() {
         let lines = |all: [u32; 6]| {

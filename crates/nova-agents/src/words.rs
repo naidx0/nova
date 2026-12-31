@@ -1002,6 +1002,79 @@ mod tests {
         assert_eq!(ran("the exam was passed", Some(0)), "1 line");
     }
 
+    /// Lines as these programs print them. "47 passed" under "1 failed" is not all of it.
+    #[test]
+    fn a_failure_that_was_counted_is_not_lost_under_a_later_count() {
+        for (program, out, says) in [
+            (
+                "playwright",
+                "  1 failed\n    [chromium] › till.spec.ts:9:1 › rounds ───\n  47 passed (12.3s)",
+                "1 failed, 47 passed",
+            ),
+            ("playwright", "  1 flaky\n  2 timed out\n  3 skipped\n  40 passed (31.0s)", "2 failed, 40 passed"),
+            (
+                "pytest",
+                "ERROR tests/till.py - ImportError: no tax\n==== 3 passed, 1 error in 0.50s ====",
+                "1 failed, 3 passed",
+            ),
+            ("pytest", "==== 1 failed, 8 passed, 2 warnings, 2 errors in 1.02s ====", "3 failed, 8 passed"),
+            ("pytest", "!!!! Interrupted: 1 error during collection !!!!\n==== 1 error in 0.12s ====", "1 failed"),
+            (
+                "vitest",
+                " Test Files  1 failed | 2 passed (3)\n      Tests  9 passed (9)\n   Duration  1.20s",
+                "1 failed, 9 passed",
+            ),
+            (
+                "vitest",
+                " Test Files  2 passed (2)\n      Tests  9 passed (9)\n     Errors  1 error",
+                "1 failed, 9 passed",
+            ),
+            (
+                "vitest",
+                " Test Files  1 failed | 1 passed (2)\n      Tests  2 failed | 7 passed (9)",
+                "2 failed, 7 passed",
+            ),
+            (
+                "jest",
+                "Test Suites: 1 failed, 2 passed, 3 total\nTests:       12 passed, 12 total",
+                "1 failed, 12 passed",
+            ),
+            ("mocha", "  12 passing (40ms)\n  2 failing\n\n  1) till rounds:", "2 failed, 12 passed"),
+            ("two", "Tests: 2 failed, 3 passed, 5 total\n\nTests: 9 passed, 9 total", "2 failed, 9 passed"),
+            (
+                "nextest",
+                "     Summary [   1.2s] 9 tests run: 7 passed, 1 failed, 1 timed out, 0 skipped",
+                "2 failed, 7 passed",
+            ),
+            (
+                "cargo",
+                "test result: FAILED. 7 passed; 1 failed; 0 ignored\n\ntest result: ok. 4 passed; 0 failed",
+                "1 failed, 11 passed",
+            ),
+        ] {
+            assert_eq!(ran(out, Some(0)), says, "{program}: {out}");
+        }
+        // The name of a test is no count.
+        let names =
+            " ✓ 2 failed payments are shown\n ✓ says 3 errors\n Test Files  1 passed (1)\n      Tests  2 passed (2)";
+        assert_eq!(ran(names, Some(0)), "2 passed");
+    }
+
+    #[test]
+    fn where_no_test_was_found_that_is_said() {
+        for out in [
+            "?   \tshop\t[no test files]\n?   \tshop/till\t[no test files]",
+            "ok  \tshop\t0.01s [no tests to run]",
+            "No tests found, exiting with code 0",
+            "No test files found, exiting with code 0",
+            "collected 0 items\n\n==== no tests ran in 0.01s ====",
+        ] {
+            assert_eq!(ran(out, Some(0)), "no tests", "{out}");
+        }
+        assert_eq!(ran("ok  \tshop\t0.01s\n?   \tshop/till\t[no test files]", Some(0)), "2 lines", "some ran");
+        assert_eq!(ran("running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 9 filtered out", Some(0)), "0 passed");
+    }
+
     #[test]
     fn changed_lines_are_counted() {
         assert_eq!(patch("@@ -1,2 +1,3 @@\n one\n-two\n+three\n+four\n"), Changes { files: 1, added: 2, removed: 1 });

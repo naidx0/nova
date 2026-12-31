@@ -46,6 +46,13 @@ impl Turn {
         self.call(Tool::Run, target, if bad { CallState::Failed } else { CallState::Done }, result, out)
     }
 
+    /// Such a command, of which only this says that it went well.
+    fn shown(&mut self, proven: Proven, target: &str, result: &str) -> &mut Self {
+        let (target, result, state) = (target.into(), result.into(), CallState::Done);
+        let tool = Tool::Run;
+        self.put(Body::Call(Call { tool, target, state, result, proven, took: Some(1_200), ..Call::default() }))
+    }
+
     fn wrote(&mut self, target: &str, added: u32, removed: u32, out: &str) -> &mut Self {
         let changes = Some(Changes { files: 1, added, removed });
         let (tool, target, out, state) = (Tool::Write, target.into(), out.into(), CallState::Done);
@@ -144,7 +151,17 @@ fn code_that_changed_without_a_test_says_so() {
     );
     assert_eq!((it.added, it.removed, it.files), (3, 1, 1));
     // Where some can have run, nobody says that none did.
-    for (target, result) in [("./run-tests.sh", "9 lines"), ("bash all.sh", "12 passed")] {
+    for (target, result) in [
+        ("./run-tests.sh", "9 lines"),
+        ("bash all.sh", "12 passed"),
+        ("npx cypress run", "9 lines"),
+        ("./gradlew build", "9 lines"),
+        ("npm run ci", "9 lines"),
+        ("tox", "9 lines"),
+        ("make", "9 lines"),
+        ("python3 all.py", "9 lines"),
+        ("for it in a b; do npm test; done", "9 lines"),
+    ] {
         let mut t = Turn::new();
         t.wrote("src/till.ts", 3, 1, "").ran(target, result, "").ends();
         assert_eq!(t.tests(), None, "{target}");
@@ -199,8 +216,19 @@ fn a_run_that_was_cut_off_or_hides_its_end_proves_nothing() {
     t.wrote("src/till.ts", 3, 1, "").ran("cargo test | tail -3", "3 lines", "").ends();
     assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
     let mut t = Turn::new();
-    t.wrote("src/till.ts", 3, 1, "").ran("cargo test | tail -3", "9 passed", "").ends();
+    t.wrote("src/till.ts", 3, 1, "").shown(Proven::Count, "cargo test | tail -3", "9 passed").ends();
     assert_eq!(t.tests(), is(Stand::Passed, "9 tests passed"), "it says so itself");
+    // What stood over that is cut away, and can have said that one failed.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("npx playwright test | tail -1", "9 passed", "").ends();
+    assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
+    // Only some of its lines were picked out, or its agent only says that it is over.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").shown(Proven::Count, "cargo test | grep passed", "9 passed").ends();
+    assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").shown(Proven::Nothing, "cargo test", "9 lines").ends();
+    assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
 }
 
 #[test]
@@ -286,6 +314,132 @@ fn files_that_are_no_code_are_work_on_code_when_something_was_tried_with_them() 
     let mut t = Turn::new();
     t.ran("npm test", "48 passed", "").ends();
     assert_eq!(t.proof(), None);
+}
+
+/// Of those that have a name of their own, and of what stands before them.
+#[test]
+fn what_people_type_for_their_tests_is_known() {
+    for target in [
+        "uv run pytest",
+        "uv run pytest -q tests/till.py",
+        "poetry run pytest",
+        "./gradlew test",
+        "./mvnw test",
+        "cargo fmt && cargo test",
+        "cd shop && cargo fmt --all && cargo test",
+        "bundle exec rspec",
+    ] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran(target, "9 passed", "").ends();
+        assert_eq!(t.tests(), is(Stand::Passed, "9 tests passed"), "{target}");
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran(target, "exit 1", "").ends();
+        assert_eq!(t.tests(), is(Stand::Failed, "The tests failed"), "{target}");
+    }
+}
+
+/// "npm run test" passes, and "npm run test:e2e" is another thing that only begins with the same letters.
+#[test]
+fn a_failure_is_put_right_only_by_the_same_tests_or_by_more_of_them() {
+    let of = |bad: &str, good: &str| {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran(bad, "1 failed", "").ran(good, "48 passed", "").ends();
+        t.tests()
+    };
+    for (bad, good) in [
+        ("npm run test:e2e", "npm run test"),
+        ("cargo test -p till", "cargo test -p shop"),
+        ("cargo test", "cargo test -p shop"),
+        ("cargo test -- --ignored", "cargo test"),
+        ("go test ./...", "go test"),
+        ("cd web && npm test", "cd shop && npm test"),
+        ("npm test -- a", "npm test -- ab"),
+    ] {
+        assert_eq!(of(bad, good), is(Stand::Failed, "1 test failed"), "{bad}, then {good}");
+    }
+    for (bad, good) in [
+        ("npm test", "npm test"),
+        ("npm test -- a", "npm test"),
+        ("cargo test -p till", "cargo test"),
+        ("npm test 2>&1 | tail -20", "npm test"),
+        ("cd web && npm test -- a", "cd web && npm test"),
+        ("cargo test", "cargo fmt && cargo test"),
+    ] {
+        assert_eq!(of(bad, good), is(Stand::Passed, "48 tests passed"), "{bad}, then {good}");
+    }
+}
+
+/// Tests can be in it, it failed, and nobody knows whether it was they.
+#[test]
+fn where_something_with_tests_in_it_failed_nothing_is_said() {
+    for bad in ["npm run lint && npm run test:e2e", "./run-tests.sh", "npx cypress run", "./gradlew build"] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ran(bad, "exit 1", "").ends();
+        assert_eq!(t.tests(), None, "{bad} after it");
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran(bad, "exit 1", "").ran("npm test", "48 passed", "").ends();
+        assert_eq!(t.tests(), None, "{bad} before it");
+        // The same went well since.
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran(bad, "exit 1", "").ran(bad, "9 lines", "").ran(
+            "npm test",
+            "48 passed",
+            "",
+        );
+        assert_eq!(t.ends().tests(), is(Stand::Passed, "48 tests passed"), "{bad} twice");
+    }
+    // What runs no tests can fail as it likes.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ran("npm run lint", "exit 1", "").ends();
+    assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"));
+}
+
+/// Another agent worked in the same folder, or git did not come back: what a command changed after the tests nobody knows.
+#[test]
+fn where_nobody_knows_what_changed_nothing_is_green() {
+    let mut t = Turn::new();
+    t.ended.seen = Some(false);
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ends();
+    assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
+    assert_eq!(t.opens_tests().rest, "48 passed. Nova could not see whether something changed after them");
+    let mut t = Turn::new();
+    t.ended.seen = Some(true);
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ends();
+    assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"));
+    // What is known stays.
+    let mut t = Turn::new();
+    t.ended.seen = Some(false);
+    t.ran("npm test", "48 passed", "").wrote("src/till.ts", 3, 1, "").ends();
+    assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
+}
+
+#[test]
+fn where_there_was_no_test_none_ran() {
+    for (target, result) in [("cargo test nosuch", "0 passed"), ("go test ./...", "no tests")] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran(target, result, "").ends();
+        assert_eq!(t.tests(), is(Stand::Never, "No tests ran"), "{target}");
+        // It takes nothing from the run before it.
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ran(target, result, "").ends();
+        assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"), "{target}");
+    }
+    // It broke before it came to the first one.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").call(Tool::Run, "cargo test", CallState::Failed, "0 passed", "").ends();
+    assert_eq!(t.tests(), is(Stand::Failed, "The tests failed"));
+}
+
+/// Ends that were kept before still have such numbers.
+#[test]
+fn a_number_of_what_tests_or_builds_is_none() {
+    let of = |target: &str| {
+        let mut t = Turn::new();
+        t.ran(target, "1 line", "").wrote("a.ts", 1, 0, "").ran(target, "1 line", "");
+        t.ended.numbers = vec![Measured { command: target.into(), ..week("12", "15", [1, 3]) }];
+        t.ends().proof().unwrap().numbers.len()
+    };
+    assert_eq!([of("npm run bench"), of("npx vitest run"), of("npm run build")], [1, 0, 0]);
 }
 
 /// The words of an output count only when the command ran tests. One that reads an old log ran none, whatever stands in it.
