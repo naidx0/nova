@@ -69,6 +69,9 @@ fn a_follow_up_stays_queued_when_the_start_is_on_an_older_page() {
     one.run = Some(RunId(w.all[0].id()));
     let end = w.all[0].item(t, previous, Body::Ended(Ended::default()));
     w.all[0].write(vec![], vec![end, one]);
+    w.all[0].change(t, |it| {
+        it.at_it = Some(Pick { agent: "pretend".into(), model: None, effort: None });
+    });
     w.rest();
     w.app.desk.typed(t, "Two.");
     w.app.desk.send(t, None);
@@ -85,9 +88,46 @@ fn a_follow_up_stays_queued_when_the_start_is_on_an_older_page() {
     assert_eq!(says(&w, t), ["Two."], "after reopening");
     assert_eq!(of(&w, t, "Two."), two);
     assert_eq!(talk(&w, t), 0);
-    w.all[0].change(t, |it| it.mark = Mark::Idle);
+    let active = w.app.desk.thing(t).unwrap().clone();
+    w.all[0].change(t, |it| {
+        it.mark = Mark::Idle;
+        it.at_it = None;
+    });
     w.rest();
     assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1), "the session stopped working");
+    w.all[0].change(t, |it| {
+        it.mark = active.mark;
+        it.at_it = active.at_it;
+    });
+    w.rest();
+    assert_eq!(says(&w, t), ["Two."]);
+    w.app.desk.stop(t);
+    w.act();
+    w.rest();
+    assert_eq!(w.app.desk.paper(t).text, "Two.", "Stop returns the queued words");
+}
+
+#[test]
+fn a_first_message_on_an_older_page_is_not_queued_while_the_agent_starts() {
+    let (mut w, t) = at_work(&[]);
+    let run = w.all[0].file.items[&t][0].run;
+    let end = w.all[0].item(t, run, Body::Ended(Ended::default()));
+    w.all[0].write(vec![], vec![end]);
+    w.all[0].change(t, |it| it.mark = Mark::Idle);
+    w.all[0].page = 1;
+    w.app.die();
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    w.rest();
+    w.app.desk.typed(t, "Begin.");
+    w.app.desk.send(t, None);
+    assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1));
+    w.act();
+    // The host marks the session busy before a program claims this message.
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Think });
+    w.rest();
+    assert!(w.app.desk.thing(t).unwrap().busy());
+    assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1), "waiting for the program");
 }
 
 /// The first message of a turn never was in the list.
