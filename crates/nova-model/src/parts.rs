@@ -9,6 +9,9 @@ use crate::rooms::AGENT;
 /// More lines than that nobody answers. What comes after them stands there as words.
 pub(crate) const MOST: usize = 40;
 
+/// A number with more digits than that is none, and a step that small would be nothing.
+const DIGITS: usize = 40;
+
 /// The language of a fence with several things that only the person can say.
 pub const ASKS: &str = "ask";
 
@@ -688,6 +691,9 @@ pub(crate) fn numbers(all: &[&str]) -> Option<(Vec<Amount>, Writes)> {
         let long = rest.find(|it: char| !(it.is_ascii_digit() || it == ',' || it == '.')).unwrap_or(rest.len());
         let (digits, after) = rest.split_at(long);
         let digits = digits.trim_end_matches([',', '.']);
+        if digits.len() > DIGITS && digits.bytes().filter(u8::is_ascii_digit).count() > DIGITS {
+            return None;
+        }
         let (less, before) =
             before.strip_suffix('-').or(before.strip_prefix('-')).map_or((false, before), |it| (true, it));
         let unit = (before.trim(), after.trim());
