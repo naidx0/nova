@@ -427,6 +427,40 @@ pub fn came(nova: &mut Nova, address: &str, door: Option<String>, marks: Vec<Str
     changed(nova);
 }
 
+/// They are signed in at these too, all of them at once.
+#[cfg(target_os = "macos")]
+pub(super) fn all_came(nova: &mut Nova, came: Vec<nova_pages::signins::Came>) {
+    let all = &mut web(nova).signed.all;
+    for new in came {
+        let at = all.iter().position(|it| it.site == new.site).unwrap_or_else(|| {
+            all.push(Site { site: new.site.clone(), ..Site::default() });
+            all.len() - 1
+        });
+        (all[at].address, all[at].marks, all[at].signed) = (new.address, new.marks, true);
+    }
+    changed(nova);
+}
+
+/// What came was taken out again: the sign-ins at these sites, and these names with their passwords.
+#[cfg(target_os = "macos")]
+pub(super) fn all_go(nova: &mut Nova, sites: &[String], kept: &[(String, String)]) {
+    let logins = logins(nova);
+    let mut why = None;
+    for (door, name) in kept {
+        why = logins.forget(door, name).err().or(why);
+    }
+    let signed = &mut web(nova).signed;
+    signed.names.clear();
+    for it in &mut signed.all {
+        it.signed &= !sites.contains(&it.site);
+        it.doors.retain(|door| {
+            !kept.iter().any(|it| it.0 == *door) || logins.names(door).map_or(true, |names| !names.is_empty())
+        });
+    }
+    changed(nova);
+    why.into_iter().for_each(|why| nova.tell(why));
+}
+
 /// Something is kept at these now.
 pub(super) fn doors(nova: &mut Nova, doors: Vec<String>) {
     let signed = &mut web(nova).signed;

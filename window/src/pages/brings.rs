@@ -44,6 +44,8 @@ pub(super) struct Brings {
     /// The file with passwords that came over and still lies there, and the one of the time before.
     pub left: Option<set_up::Left>,
     pub left_before: Option<set_up::Left>,
+    #[cfg(target_os = "macos")]
+    pub signs: super::sign_ins::SignsIn,
     /// Whose browsers these are, where they put what one downloads, and what Nova asked them for, in a test.
     #[cfg(test)]
     pub home: Option<PathBuf>,
@@ -261,14 +263,17 @@ pub fn ends(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 pub fn imported(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let known = &seen(nova).known;
     let (many, gone) = (known.imported(), known.has_forgotten());
-    ui!(retain doc, at =>
+    let line = ui!(retain doc, at =>
         <div>if many > 0 || gone {
             <div class="settings-line"><span>"Imported history"</span>
                 if many > 0 { <button id="forget-imported" class="act" aria-label="Remove imported history" on:click={press(forgets)}>"Remove"</button> }
                 else { <button id="remember-imported" class="act" aria-label="Undo, Remove imported history" on:click={press(remembers)}>{nova_desk::words::UNDO}</button> }
             </div>
         }</div>
-    )
+    );
+    #[cfg(target_os = "macos")]
+    super::sign_ins::undo(doc, at, nova);
+    line
 }
 
 fn remembers(nova: &mut Nova) {

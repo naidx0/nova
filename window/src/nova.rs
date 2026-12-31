@@ -248,6 +248,11 @@ impl Nova {
         let lies = lies(&data, small, no);
         let kept = lies.read().map_err(|why| trouble(&data, &why))?;
         files::far::clear(&data, small, no);
+        // Only the first window: another one can open while something is read there.
+        #[cfg(target_os = "macos")]
+        if !small && no == 1 {
+            nova_pages::signins::clears(&data);
+        }
         let mut own = Own::default();
         own.my::<pages::Web>().knows(&kept);
         own.my::<crate::talk::Watched>().knows(&kept);
