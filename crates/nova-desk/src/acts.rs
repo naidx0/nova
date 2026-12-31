@@ -1543,6 +1543,15 @@ impl Desk {
         }
     }
 
+    /// What they wrote to be remembered and an engine did not take, each once.
+    pub fn takes_not_known(&mut self) -> Vec<(MemoryId, String)> {
+        std::mem::take(&mut self.not_known)
+    }
+
+    pub fn has_not_known(&self) -> bool {
+        !self.not_known.is_empty()
+    }
+
     pub fn memory_of(&self, id: MemoryId) -> Option<&Memory> {
         self.sentence(id).map(|it| it.1)
     }
@@ -1556,7 +1565,7 @@ impl Desk {
     /// Takes that back: it is there as it was, under another name, because what is gone stays gone.
     pub fn recall(&mut self, computer: usize, it: Memory) -> MemoryId {
         let id = MemoryId(self.luck.id(self.now));
-        self.act_on_sentence(computer, id, Act::Recall(Box::new(Memory { id, ..it })));
+        self.act_on_sentence(computer, id, Act::Recall(Box::new(Memory { id, was: Some(it.id), ..it })));
         id
     }
 
@@ -2098,6 +2107,12 @@ impl Desk {
                 }
                 let act = slip.acts.remove(at).act;
                 let lost = plans::words_in(&act);
+                if let Act::Remember { id, text, .. } = &act
+                    && ![nova_model::tools::ROLE, nova_model::tools::WANTS].contains(id)
+                {
+                    self.not_known.push((*id, text.clone()));
+                    self.show(Show::Control);
+                }
                 self.acts.remove(&id);
                 if let Act::Waiting { does, .. } = act {
                     // What this window says beside that somebody writes is no news to them.

@@ -594,9 +594,9 @@ impl Host {
             return given;
         }
         let kept = self.change(|w| {
-            let mut alone = vec![];
             // Whoever waits for its plan is passed by, so it is before nobody.
             let mut before = 0;
+            let mut alone = vec![];
             for (item, thing, until) in waits {
                 let is = w.thing(thing)?.filter(Thing::busy);
                 // Somebody stopped it, or took its message back.
@@ -613,11 +613,11 @@ impl Host {
                     it.lacks = until.is_none().then_some(lacks);
                     it.line = until.map_or_else(|| words::waits_for(lacks, before), |_| words::WAITS_LIMIT.into());
                 })?;
-                before += usize::from(until.is_none());
                 if until.is_some() && self.goes_on_alone(w, thing, &plans)? {
                     self.swarm.all().line.remove(&item);
                     alone.push(thing);
                 }
+                before += usize::from(until.is_none());
             }
             for thing in &given {
                 w.change_thing(*thing, |it| {

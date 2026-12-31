@@ -32,7 +32,7 @@ pub fn is_held(doc: &Document) -> bool {
     doc.state::<Held>(doc.root()).is_some_and(|it| it.0)
 }
 
-/// From the box: once nothing is left that it closes, Escape is for the agent there.
+/// From the box: once nothing is left that it closes, Escape is for the agent there, or closes the empty half of a split.
 pub fn escapes(doc: &mut Document, thing: ThingId) {
     doc.set_state(doc.root(), Escapes(thing));
 }
@@ -107,7 +107,11 @@ pub fn listen(doc: &mut Document) {
                     control::front(n);
                 }
                 if let Some(Escapes(thing)) = stops {
-                    n.act(|d| d.escape_in_box(thing));
+                    if n.act(|d| d.leaves_half(thing)) {
+                        n.focus_box();
+                    } else {
+                        n.act(|d| d.escape_in_box(thing));
+                    }
                 }
             });
         }

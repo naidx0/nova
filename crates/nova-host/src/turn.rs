@@ -3412,8 +3412,8 @@ impl Worker {
                 _ = all.reads_more(&engine, &mut work, thing, run, at);
                 let numbers = engine.finds().and_then(|it| measured(&it, thing, run, at, &so_far)).unwrap_or_default();
                 all.looks(&folder);
-                let (made, sites) = made::all(&told, &folder, t.at);
-                let seen = made.iter().filter_map(|url| library::look(url)).collect();
+                let (made, sites, code) = made::all(&told, &folder, t.at);
+                let seen = made.iter().chain(&code).filter_map(|url| library::look(url)).collect();
                 (all, made, sites, seen, work, numbers)
             };
             if let Ok((all, made, sites, all_seen, work, numbers)) = spawn_blocking(looks).await {
