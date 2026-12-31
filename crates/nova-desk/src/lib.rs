@@ -1167,10 +1167,8 @@ impl Desk {
                 (host.since, host.changed) = (host.start.map(|it| Since::heard(it, host.since, rev, anew)), true);
                 host.half |= !host.there;
                 self.told = true;
-                let off = |row: &Said| {
-                    matches!(row, Said::Thing(it) if self.thing(it.id).is_some_and(|had| had.plan_off != it.plan_off))
-                };
-                let off = rows.iter().any(off);
+                let off = |it: &Thing| self.thing(it.id).is_some_and(|had| had.plan_off != it.plan_off);
+                let off = rows.iter().any(|row| matches!(row, Said::Thing(it) if off(it)));
                 rows.into_iter().for_each(|row| self.row_in(h, row, changed));
                 self.list_heard(h);
                 // Whoever kills the window has read that it is put away: the next one does not ask about it again.
