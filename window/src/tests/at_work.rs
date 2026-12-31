@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use nova_model::{Body, Down};
 use stencil_ui::gfx::Image;
+use stencil_ui::{InputEvent, Modifiers, Pointer, ScrollPhase};
 use stencil_window::perf::thread_cpu_ms;
 
 use super::{Screen, notes};
@@ -136,6 +137,62 @@ pub fn agents(s: &mut Screen, many: usize, last: &str) {
     }
     s.until("all at work", |s| s.window.nova.desk.running().len() == many);
     s.window.ui.blur();
+}
+
+/// One turn of the wheel over the talk in front, up for a while and then down again.
+pub fn turns_the_wheel(s: &mut Screen, nth: usize) {
+    let talk = s.one(".pane.on .talk-scroll");
+    let (x, y) = s.middle(talk);
+    let dy = if nth / 40 % 2 == 0 { -24.0 } else { 24.0 };
+    let phase = ScrollPhase::default();
+    let mods = Modifiers::default();
+    s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods });
+}
+
+/// To give signs to the system the one who shows the pictures waits, a refresh or more. Somebody who scrolls or writes at that
+/// moment would see it. Who only moves the pointer would not.
+#[test]
+fn while_a_hand_is_at_work_no_sign_goes_to_the_system() {
+    let mut s = Screen::new();
+    let mut lends = Some(played(&mut s));
+    agents(&mut s, 1, "wait\n");
+    let has = |lends: &Option<Lends>| !lends.as_ref().unwrap().out.is_empty();
+    // The pictures of the letters come from a thread of their own.
+    let until_has = |s: &mut Screen, lends: &mut Option<Lends>| {
+        let begins = s.now;
+        while !has(lends) {
+            assert!(s.now - begins < 20_000.0, "the hand rests, and the system never got them");
+            seen(s, lends, 0.1, false);
+        }
+    };
+    let hands: [(&str, bool, fn(&mut Screen, usize)); 3] = [
+        ("scrolls", false, turns_the_wheel),
+        ("writes", false, |s, _| s.does(InputEvent::Text("a".into()))),
+        ("moves the pointer", true, |s, nth| {
+            let (x, y, pointer, mods) = (700.0 + nth as f32, 300.0, Pointer::default(), Modifiers::default());
+            s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        }),
+    ];
+    for (what, goes, hand) in hands {
+        until_has(&mut s, &mut lends);
+        if what == "writes" {
+            s.press(".pane.on .field");
+            seen(&mut s, &mut lends, 0.5, false);
+        }
+        // Whatever takes them back.
+        s.window.rate.far = true;
+        seen(&mut s, &mut lends, 0.05, false);
+        assert!(!has(&lends));
+        s.window.rate.far = false;
+        let mut went = false;
+        for nth in 0..45 {
+            hand(&mut s, nth);
+            seen(&mut s, &mut lends, 0.016, false);
+            went |= has(&lends);
+        }
+        assert_eq!(went, goes, "while somebody {what}");
+    }
+    until_has(&mut s, &mut lends);
 }
 
 /// An agent that works on one step, and nothing else happens. The number that goes up beside it is one picture a second.

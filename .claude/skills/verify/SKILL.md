@@ -66,6 +66,8 @@ Look: windows:window:test(a_name_of_a_test_that_writes_pictures)
 
 `Look:` runs also what is `#[ignore]`d and keeps what the test writes into `NOVA_PICTURES` as `pictures-<n>` of the run. Fetch them, **open each one**, and compare it with the sentence in the issue: 860 and 1440 wide and the smallest window, Night, Dusk, Black frame, Ultra black, at rest, under the pointer, empty, with a very long name, with a hundred. Write what you saw, one line for each. A picture that nobody opened is no evidence.
 
+**Before and after**: `window/src/look_tests.rs` builds in the last version too, and draws the same data after the same presses in both. A change that a person sees gets its test there, by the number that it has in the list for the owner. For the version before, put the file and its line in `window/src/pages/mod.rs` onto that version's tag, run `look_tests::` in both, and compare the names with `diff <(ls new) <(ls old)`.
+
 GitHub's Windows has no graphics card. How a movement feels, a real glass and a Mac are for the lead: `MAC: <filter>`.
 
 ## When a run is red
