@@ -537,6 +537,30 @@ fn what_one_writes_while_the_agent_comes_goes_as_soon_as_it_is_there() {
     s.until("the first answer, without another press", |s| s.says(".answer").contains("One"));
 }
 
+/// The same for an idea that one presses. It goes once, and as it stands there.
+#[test]
+fn an_idea_that_one_presses_while_the_agent_comes_goes_as_soon_as_it_is_there() {
+    let words = "Make a page with a tea timer";
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(data, &json!([{"name": "codex", "label": "Codex"}]));
+    });
+    s.until("the question", |s| !s.all(".minute-plan").is_empty());
+    assert!(s.all(".idea").is_empty(), "nobody is on the way who could do it");
+    s.press("#could-codex");
+    s.until("it comes", |s| s.all(".idea").len() == 4);
+    s.press("#idea-1");
+    s.run(200.0);
+    assert_eq!(s.says(".box .agents-come"), "Goes when Codex is ready");
+    assert!(!s.log().contains(words));
+    let folder = s.folder().to_owned();
+    agents(&folder, &codex(true));
+    s.window.window_focus(true);
+    s.until("it goes", |s| s.says(".said") == words);
+    s.run(1000.0);
+    assert_eq!(s.all(".said").len(), 1, "once");
+}
+
 /// A link of Nova needs no agent, so it does not wait for one.
 #[test]
 fn a_link_of_nova_does_not_wait_for_the_agent_that_comes() {
