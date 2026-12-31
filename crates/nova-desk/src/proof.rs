@@ -348,16 +348,27 @@ impl Chat {
     }
 
     /// Whether these tests can be those of another folder than the one that the work was in: the command says so, its shell went
-    /// somewhere before, or its program says a folder in which not all of the changes lie.
+    /// somewhere before, or its program says one that is not over all that the steps wrote.
     fn is_elsewhere(&self, end: &Item, run: &Item) -> bool {
-        let at = call(run).map_or("", |it| &*it.at);
-        let outside = |i: &Item| {
-            let lies = call(i).filter(|it| it.tool == Tool::Write).map_or("", |it| &*it.at);
-            command::is_whole(lies) && !lies.starts_with(at)
+        if self.kept.get(run).elsewhere || self.kept.can_stand_elsewhere(run) {
+            return true;
+        }
+        let at = call(run).map_or("", |it| it.at.trim_end_matches(['/', '\\']));
+        if at.is_empty() {
+            return false;
+        }
+        let below = |path: &str| path.strip_prefix(at).is_some_and(|it| it.starts_with(['/', '\\']));
+        // A file says its whole path, and its name in the folder of the work. What stands before that name is this folder.
+        let fits = |it: &Call| {
+            let all = proof::each_file(it).unwrap_or_default();
+            let name = all.first().map_or(&*it.target, |it| it.0);
+            let folder = it.at.strip_suffix(name).map(|it| it.trim_end_matches(['/', '\\']));
+            below(&it.at)
+                && folder.is_none_or(|it| it == at || below(it))
+                && !all.iter().any(|it| command::is_whole(it.0))
         };
-        self.kept.get(run).elsewhere
-            || self.kept.can_stand_elsewhere(run)
-            || command::is_whole(at) && self.steps_of(end).any(outside)
+        let mut wrote = self.steps_of(end).filter_map(call).filter(|it| it.tool == Tool::Write).peekable();
+        wrote.peek().is_none() || !wrote.all(fits)
     }
 
     /// Its words or what came of it speak of tests, and it is not known as a run of some.

@@ -404,6 +404,12 @@ fn without_a_count_the_tests_only_ran() {
         ("npx jest", "Tests: 9 passed, 9 total\nerror Command failed with exit code 1."),
         ("npx jest", "FAIL src/week.test.ts\n  the worker ran out of memory\nTests: 9 passed, 9 total"),
         ("npx jest", "Tests: 9 passed, 9 total\nexit 1\nTests: 9 passed, 9 total"),
+        ("pytest", "Error: the worker is gone\n9 passed in 0.12s"),
+        ("pytest; echo $?", "9 passed in 0.12s\n1"),
+        (
+            "npx jest | tail -20",
+            "Error: the worker is gone\nTest Suites: 1 passed, 1 total\nTests:       9 passed, 9 total",
+        ),
         ("npm test; echo $?", "Tests: 9 passed, 9 total\n1"),
         ("npm test; echo \"rc=$?\"", "Tests: 9 passed, 9 total\nrc=1"),
     ] {
@@ -476,7 +482,8 @@ fn what_writes_in_a_command_that_looks_is_seen() {
         "ls; (cd src && rm week.ts)",
         "if true; then rm src/week.ts; fi",
         "cat <(rm src/week.ts)",
-        "echo \\\"; rm src/week.ts; echo \\\"",
+        // To a shell of Windows the first string ends at the backslash.
+        r#"ls "src\" ; rm src/week.ts ; echo "x\""#,
         "npx jest && npx prettier --write src",
         "npx jest; npx prettier --write src",
         "npx jest || python3 fix.py",
