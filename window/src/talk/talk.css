@@ -687,6 +687,12 @@
   content: ""; position: absolute; z-index: -1; left: -16px; right: var(--to-bar, -16px); top: max(-22px, -9999%); bottom: max(var(--goes-on, -30px), -9999%); pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--out-1) 5px, var(--out-2) 11px, var(--out-3) 16px, var(--out-4) 21px, var(--out-5) 25px, var(--page) 28px, var(--page) calc(100% - var(--softly, 22px)), transparent);
 }
+/* With no line there it goes out before what comes instead: the box itself, a question or what is open over it. No line of words is
+   cut in half there. It ends 3 within, where the round corner is over, and the last words of the talk stand 24 above it. */
+.box-above:not(:has(> :is(.talk-now, .looks-now)))::before, .box-above:has(> .over-view.open)::before {
+  content: ""; position: absolute; z-index: -1; left: -16px; right: var(--to-bar, -16px); top: -20px; height: 23px; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--out-1) 4px, var(--out-2) 8px, var(--out-3) 13px, var(--out-4) 18px, var(--out-5) 22px, var(--page) 25px);
+}
 /* A solid box shows nothing of it. */
 @media (prefers-reduced-transparency: reduce) { .over-lines, .box-above { --goes-on: 0px; --softly: 0px; } }
 /* In a narrow pane the bar one scrolls with is within that. */
