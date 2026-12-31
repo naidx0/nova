@@ -44,6 +44,8 @@ pub use row::{Entry, can, switch, switch_line};
 #[cfg(test)]
 mod cookbook;
 pub mod settings;
+#[cfg(test)]
+mod settings_tests;
 mod sifts;
 mod skills;
 pub mod table;
