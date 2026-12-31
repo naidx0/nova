@@ -44,6 +44,45 @@ fn heap() -> Option<Heap> {
     Some(Heap { used: all.cbAllocated, free: all.cbCommitted.saturating_sub(all.cbAllocated) })
 }
 
+/// The heap keeps the pages of what was given back, for the next that asks. After a day that is a third of it, and once nobody
+/// does anything the system can have them. It takes some milliseconds in which nobody else gets a new piece, so it is done
+/// beside the window, and never while somebody is at work or words come: see `pace::Rate::set`.
+pub fn gives_back() {
+    // Without a thread it is done the next time.
+    _ = std::thread::Builder::new().name("gives back".into()).spawn(|| {
+        #[cfg(target_os = "linux")]
+        // SAFETY: it only tells the system which pages are free.
+        unsafe {
+            libc::malloc_trim(0);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+            }
+            // SAFETY: no zone means all of them, and no goal as much as there is.
+            unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+        }
+        #[cfg(windows)]
+        {
+            use windows::Win32::System::Memory::{
+                GetProcessHeap, HEAP_FLAGS, HeapCompact, HeapOptimizeResources, HeapSetInformation,
+            };
+            // `HEAP_OPTIMIZE_RESOURCES_INFORMATION`: its version, and nothing else asked.
+            let how = [1_u32, 0];
+            // SAFETY: no heap means all of them, and what is handed over is as large as it says. The heap of this program lives
+            // as long as it does.
+            unsafe {
+                // An older Windows does not know the first, and then only the second does something.
+                _ = HeapSetInformation(None, HeapOptimizeResources, Some((&raw const how).cast()), size_of_val(&how));
+                if let Ok(heap) = GetProcessHeap() {
+                    HeapCompact(heap, HEAP_FLAGS(0));
+                }
+            }
+        }
+    });
+}
+
 /// All that stands in the window now, seen or not, without what the kit works out for it.
 fn pieces(doc: &Document) -> Weight {
     let one = |it: &Node| {

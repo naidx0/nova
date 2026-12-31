@@ -33,6 +33,8 @@ const AT_WORK: f64 = 300.0;
 /// Nobody did for so long that the window rests. Nova's face goes still as late as that.
 const RESTS_AFTER: f64 = 30_000.0;
 struct Rests;
+/// While it does, what was given back goes to the system this often: a minute after nobody looks a talk lets go of its beginning.
+const GIVES: f64 = 60_000.0;
 
 /// How far the pictures of what only shows life lie apart, in milliseconds.
 struct Apart(f64);
@@ -163,6 +165,8 @@ pub struct Rate {
     measured: Option<Instant>,
     /// When a person did something last.
     hand: Option<f64>,
+    /// When the system got back last what nobody uses, since the window rests.
+    gave: Option<f64>,
     /// The system's number of this window, where the kit does not say itself that nobody can see it.
     pub window: isize,
     pub covered: Option<fn(isize) -> bool>,
@@ -194,7 +198,12 @@ impl Rate {
         }
         if ui.now - self.hand.unwrap_or(0.0) >= RESTS_AFTER {
             ui.set_state(root, Rests);
+            if self.gave.is_none_or(|at| ui.now - at >= GIVES) && !flows(ui) {
+                self.gave = Some(ui.now);
+                crate::weighs::gives_back();
+            }
         } else {
+            self.gave = None;
             ui.take_state::<Rests>(root);
         }
         if self.plays {
