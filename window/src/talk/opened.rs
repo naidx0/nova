@@ -2,7 +2,7 @@
 //! the newest step that says something. Over: a sentence for each thing that it set out to do, what it thought, the services it used,
 //! the lines it changed, and one quiet line for all else. Raw commands lie only behind that, in one block.
 
-use nova_desk::{Line, Now, OPENS, OpenPlace, RowId, Uses, words};
+use nova_desk::{CARD, Line, Now, OpenPlace, RowId, Uses, words};
 use nova_model::{Changes, ThingId, Tool};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, NodeId, ui};
@@ -71,12 +71,12 @@ fn wall(doc: &mut Document) -> nova_model::Ms {
 
 /// A time by the clock of the document. That of its computer may be another one than ours.
 fn here(at: nova_model::Ms, now: f64, wall: nova_model::Ms) -> f64 {
-    now + ((at - wall) as f64).clamp(-LATELY, OPENS as f64)
+    now + ((at - wall) as f64).clamp(-LATELY, CARD as f64)
 }
 
 /// From when on one has time to read what it says.
 fn opens(it: &Now, now: f64, wall: nova_model::Ms) -> f64 {
-    here(it.since + OPENS, now, wall)
+    here(it.since + CARD, now, wall)
 }
 
 /// From when on what a step says is under it, and until when, by the clock of the document. `was`: as it was until now.
@@ -89,8 +89,6 @@ fn under(it: &Now, was: Option<[f64; 2]>, now: f64, wall: nova_model::Ms) -> [f6
     let from = was.map_or_else(|| opens(it, now, wall), |it| it[0]);
     let from = if from.is_finite() { from } else { opens(it, now, wall) };
     match it.under {
-        // What went wrong stays until the same goes well.
-        _ if it.broken => [from, f64::INFINITY],
         OpenPlace::Yes => [from, f64::INFINITY],
         // It goes on to the next one in the moment in which it opens there. One that is only just opening then goes back: else it
         // would push down the line that came under it.
@@ -182,8 +180,17 @@ pub fn joined(doc: &mut Document, list: NodeId, by: f32) {
 /// It came just now, and not with the talk.
 fn comes(doc: &mut Document, node: NodeId, came: bool) {
     if came && let Some(line) = doc.children(node).first().copied() {
-        doc.add_class(line, "told-comes");
+        let turn = doc.state::<Turn>(doc.root()).is_some_and(|it| it.0 == doc.now);
+        doc.add_class(line, if turn { "told-turns" } else { "told-comes" });
     }
+}
+
+/// In this picture the one before it went into the line over both. The next one takes its place, and nothing moves for that.
+struct Turn(f64);
+
+pub fn takes_turn(doc: &mut Document) {
+    let (root, now) = (doc.root(), doc.now);
+    doc.set_state(root, Turn(now));
 }
 
 fn icon(it: &Now) -> Icon {
@@ -249,7 +256,7 @@ fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now)) -> NodeId {
             else { <span class="fades told-what">{before}if !it.code.is_empty() { <span class="told-command">{&it.code}</span> }{after}</span> }
             if opens { <span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span> }
             <span class="told-figure digits">
-                if it.runs { <span class="told-long">{|doc: &mut Document, at| clock::short(doc, at, it.since)}</span> }
+                if it.runs { <span class="told-long">{|doc: &mut Document, at| clock::step(doc, at, it.since)}</span> }
                 if let Some(c) = changes { {|doc: &mut Document, at| lines(doc, at, c.added, c.removed)} }
                 if !it.wrong.is_empty() { <span class="told-result told-wrong">{&it.wrong}</span> } else if !came.is_empty() { <span class="told-result">{came}</span> }
                 if !it.took.is_empty() { <span class="told-took">{&it.took}</span> }

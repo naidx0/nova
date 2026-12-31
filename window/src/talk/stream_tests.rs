@@ -145,10 +145,20 @@ fn a_step_that_failed_is_red_at_its_end_for_good() {
     assert_eq!(red(&t, ".told-cross .ico"), red(&t, ".told-cross"), "and so is the sign before it");
     t.does(read("src/till.ts"));
     t.puts(words("I look why."), 0);
-    assert_eq!(t.s.each(".told-says pre"), ["two fail"], "nothing put it right yet");
+    // Done is done: a line, also when it failed (99, #743).
+    assert_eq!(
+        (t.s.each(".told-now .told-wrong"), t.s.all(".told-says").len()),
+        (vec!["2 failed".to_owned()], 0),
+        "{}",
+        t.s.text()
+    );
     t.does(ran("npm test", "48 passed"));
-    assert_eq!(t.s.each(".told-now .told-wrong"), ["2 failed"], "{}", t.s.text());
-    assert!(t.s.all(".told-says").is_empty(), "the same went well");
+    assert_eq!(
+        (t.s.all(".told-now .told-wrong").len(), t.s.all(".told-chapter.wrong").len()),
+        (0, 0),
+        "{}",
+        t.s.text()
+    );
     let last = t.steps().pop().unwrap();
     assert_eq!(t.part(last, ".told-figure > .told-result"), "48 passed");
 }
@@ -375,7 +385,8 @@ fn every_step_stands_there_and_only_those_in_sight_are_built() {
     for n in 1..=9 {
         t.does(call(Tool::Write, &format!("src/part-{n}.ts"), CallState::Done, ""));
     }
-    assert_eq!((t.steps().len(), t.s.all(".told-quiet").len()), (9, 0), "{}", t.s.text());
+    // "9 steps before", and the last three stand (99, #743).
+    assert_eq!((t.steps().len(), t.s.each(".told-quiet")), (3, vec!["6 steps before".to_owned()]), "{}", t.s.text());
     let had = t.s.window.nova.desk.rows(thing(&t.s));
     for n in 10..=400 {
         t.n += 1;
@@ -387,9 +398,12 @@ fn every_step_stands_there_and_only_those_in_sight_are_built() {
         );
     }
     t.s.run(1_200.0);
-    assert_eq!(t.s.window.nova.desk.rows(thing(&t.s)), had + 391);
+    assert_eq!(t.s.window.nova.desk.rows(thing(&t.s)), had);
+    assert!(t.s.text().contains("part-400.ts") && t.s.text().contains("397 steps before"), "{}", t.s.text());
+    t.s.press(".told-quiet");
+    t.s.run(1_200.0);
+    assert_eq!(t.s.window.nova.desk.rows(thing(&t.s)), had + 397, "a press shows each of them");
     assert!(t.steps().len() < 90, "{} are built", t.steps().len());
-    assert!(t.s.text().contains("part-400.ts"), "one sees the newest");
 }
 
 /// "Thoughts stream whole, quiet and grey, in their place between the steps" (#730). One that is over stays to the dot, and a long
@@ -461,6 +475,10 @@ fn the_row_over_the_box_never_says_again_what_one_sees() {
     }
     t.does(call(Tool::Read, "src/till.ts", CallState::Running, ""));
     assert_eq!(row(&t), "I look");
+    t.s.press(".told-quiet");
+    t.s.run(900.0);
+    t.s.wheel(".talk-scroll", 3_000.0);
+    t.s.run(900.0);
     t.s.wheel(".talk-scroll", -300.0);
     t.s.run(900.0);
     assert_eq!(row(&t), "Reading till.ts", "out of sight it is said there");

@@ -233,6 +233,15 @@ fn a_command_stands_there_as_it_was_typed_only_in_the_letters_of_code() {
             puts(&mut s, all.clone(), 50 + n as u64)
         }
         s.run(900.0);
+        // What is done is folded, and what one opened stays open (99, #743).
+        for it in s.all(":is(.told-chapter, .told-quiet)[aria-expanded=\"false\"]") {
+            s.window.ui.click(it);
+            s.run(300.0);
+        }
+        for it in s.all(".told-quiet[aria-expanded=\"false\"]") {
+            s.window.ui.click(it);
+            s.run(300.0);
+        }
         assert_eq!(raw(&s, &all), [""; 0], "after {n} steps");
         // Each call has its row, or is said in one with those of its kind (LEAD, 30 December, #730): none is missing, none twice.
         let calls = all.iter().filter(|it| matches!(it, Body::Call(_))).count();
@@ -321,12 +330,12 @@ fn a_turn_that_failed_is_red_when_it_is_shut_and_has_one_cross() {
     hears(&mut s, a_turn_that_failed());
     super::tests::later(&mut s);
     s.run(600.0);
-    assert_eq!(s.each(".told-quiet"), ["Ran the tests2 failed"], "{}", s.text());
+    assert_eq!(s.each(".row-fold .told-wrong"), ["2 failed"], "{}", s.text());
     let red = |s: &Screen, it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
-    let (wrong, says) = (s.one(".told-quiet.wrong .told-result"), s.one(".took"));
+    let (wrong, says) = (s.one(".row-fold .told-wrong"), s.one(".took"));
     assert_ne!(red(&s, wrong), red(&s, says));
     super::tests::opens_work(&mut s);
-    let crosses = s.all(".told-cross").len();
+    let crosses = s.all(".talk-row:not(.row-fold) .told-cross").len();
     assert_eq!((crosses, s.all(".told-step.wrong").len()), (1, 1), "{}", s.text());
     assert!(s.each(".told-head")[1].ends_with("2 failed"), "{:?}", s.each(".told-head"));
     assert_eq!(s.all(".told-head.wrong").len(), 1, "a search without a result did not fail");
@@ -341,11 +350,18 @@ fn the_figures_of_an_opened_turn_end_at_one_edge() {
     for wide in SIZES {
         s.window.ui.set_viewport(wide, 4_000.0, 1.0);
         s.run(400.0);
-        let mut ends = |what: &str| -> Vec<f32> {
+        let ends = |s: &mut Screen, what: &str| -> Vec<f32> {
             let all = s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 20.0);
             all.map(|it| it[0] + it[2]).collect()
         };
-        let (heads, lines) = (ends(".told-head .told-figure"), ends(".told-quiet .told-figure"));
+        // What came of a part stands beside it as long as it is shut (99, #743).
+        let heads = ends(&mut s, ".told-head .told-figure");
+        super::tests::opens_parts(&mut s);
+        let lines = ends(&mut s, ".told-quiet .told-figure");
+        for it in s.all(".told-head[aria-expanded=\"true\"]") {
+            s.window.ui.click(it);
+            s.run(100.0);
+        }
         assert!(!heads.is_empty() && lines.len() > 2, "{heads:?} {lines:?}");
         assert!(heads.iter().chain(&lines).all(|it| (it - heads[0]).abs() < 0.6), "{wide}: {heads:?} and {lines:?}");
     }

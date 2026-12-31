@@ -34,7 +34,12 @@ fn what_was_read_stands_at_its_line_while_it_works_and_after() {
             .filter_map(|it| if let Is::Live { reads, .. } = it { Some(kept(reads)) } else { None })
             .collect()
     };
+    // The line that counts opens into them (99, #743), and until then the newest has its own.
     let own = [vec![three[0].to_owned()], vec![], vec![three[1].into()], vec![three[2].into()]];
+    assert_eq!(small(&w), own[3..]);
+    let line = w.app.desk.row_ids(t).next().unwrap().0;
+    w.app.desk.unfold(t, line);
+    w.rest();
     assert_eq!(small(&w), own, "each at its step");
     let word = w.all[0].item(t, run, Body::Words { text: "I see.".into(), done: true });
     w.all[0].write(vec![], vec![word]);
@@ -80,6 +85,9 @@ fn what_a_tool_gave_stands_at_its_line_too() {
     w.all[0].write(vec![], items);
     let word = w.all[0].item(t, run, Body::Words { text: "I see.".into(), done: true });
     w.all[0].write(vec![], vec![word]);
+    w.rest();
+    let line = w.app.desk.row_ids(t).next().unwrap().0;
+    w.app.desk.unfold(t, line);
     w.rest();
     let rows = w.rows(t);
     let small = rows.iter().filter_map(|it| if let Is::Live { reads, .. } = it { Some(reads) } else { None });

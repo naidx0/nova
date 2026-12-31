@@ -18,13 +18,30 @@ history.addEventListener("scroll", () => {
     if (history.scrollTop < 600) older?.()
 }, {passive:true})
 down.onclick = end
-/** The desk hears whether somebody reads further up: then it keeps that place when much was missed. */
-let stands, tell
+for (const name of ["touchstart", "touchend", "touchcancel"]) history.addEventListener(name, event => {
+    fingers = event.touches.length
+    places()
+}, {passive:true})
+document.addEventListener("selectionchange", () => places())
+/** The desk hears whether somebody reads further up: then it keeps that place when much was missed. It hears too whether a
+ * finger or a choice of words is in the talk, for nothing folds under it, and when a turn is over since a second. */
+let stands, tell, fingers = 0, over
 export const placed = to => tell = to
+const chosen = () => {
+    const it = document.getSelection()
+    return !!it && !it.isCollapsed && history.contains(it.anchorNode)
+}
 function places() {
     const thread = shownNow?.current, above = !bottom
-    if (!thread || stands?.thread === thread && stands.above === above) return
-    stands = {thread, above}
+    if (!thread) return
+    const shown = shownNow.rows.length > 0, held = fingers > 0 || chosen(), [from, next] = shownNow.over ?? []
+    if (over?.thread !== thread || over.from !== from) {
+        clearTimeout(over?.timer)
+        over = {thread, from, since:Date.now(), timer:from == null || next ? 0 : setTimeout(places, 1000)}
+    }
+    const rests = from == null || above || held || !next && Date.now() - over.since < 990 ? undefined : from
+    if (stands?.thread === thread && stands.above === above && stands.held === held && stands.rests === rests && stands.shown === shown) return
+    stands = {thread, above, held, rests, shown}
     tell?.(stands)
 }
 export function fit() {
@@ -239,7 +256,7 @@ function reads(row, press, thread) {
 
 // What stands for others: work that stands together, a chapter, steps of a kind, or how many more there are.
 function line(row, press, thread) {
-    const item = node("div", row.wrong ? "step wrong" : "step"), head = button("", () => press("unfold", {thread, row:row.id}))
+    const item = node("div", (row.head ? "head " : "") + (row.wrong ? "step wrong" : "step")), head = button("", () => press("unfold", {thread, row:row.id}))
     if (row.bare) head.disabled = true
     else head.ariaExpanded = String(row.open)
     if (row.sign) head.append(signs(row.sign))
@@ -438,10 +455,9 @@ function draw(row, old, view, press, open) {
     if (row.files && !("by" in row)) return files(row, press, view)
     if (row.shared) return shared(row, view, press)
     if (row.fold) {
-        const fold = button(row.fold, () => press("unfold", {thread, row:row.id}), "worked")
+        const fold = button("", () => press("unfold", {thread, row:row.id}), row.wrong ? "worked wrong" : "worked")
         fold.ariaExpanded = String(row.open)
-        fold.setAttribute("aria-description", row.about)
-        fold.append(icon("open", "arrow"))
+        fold.append(row.wrong ? signs("cross") : "", node("span", "clip", row.fold), icon("open", "arrow"), node("span", "came", row.result))
         return fold
     }
     if (row.asked) {

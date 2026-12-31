@@ -687,7 +687,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         |i: Option<usize>| i.and_then(|i| nova.desk.row(thing, i)).is_some_and(|it| kind(&it.is) == "row-answer");
     let joins = |i| around.messenger && kind(&row.is) == "row-answer" && speaks(i);
     let folded = |i: usize| match nova.desk.row(thing, i).map(|it| (it.id, it.is)) {
-        Some((id, Is::Fold { took, about, open })) => Some(Worked { id, says: words::worked(took), about, open }),
+        Some((id, Is::Fold { took, about, open, .. })) => Some(Worked { id, says: words::worked(took), about, open }),
         _ => None,
     };
     // In Nova's own talk that line is in this one. Elsewhere it stands over the answer.
@@ -887,11 +887,11 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             let job = nova.desk.job(thing, row.id, *open);
             some(&[&job.name, &job.says()])
         }
-        Is::Fold { took, about, .. } => {
+        Is::Fold { took, about, failed, .. } => {
             if about.is_empty() {
                 words::worked(*took)
             } else {
-                (*about).into()
+                some(&[about, failed])
             }
         }
         Is::Rest { about, .. } => (*about).into(),
@@ -1088,10 +1088,18 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Chapter { name, wrong, services, figure, changes, open } => {
             _ = opened::chapter(doc, node, (thing, id), ([name, figure], services), changes, wrong, open)
         }
-        Is::Fold { took, about, open } => {
+        Is::Fold { took, about, failed, open } => {
             // How long it took stands under its last words. In Nova's own talk this line is there.
             let took = words::worked(took);
-            _ = fold(doc, node, thing, id, if shown.messenger || about.is_empty() { &took } else { about }, about, open)
+            _ = fold(
+                doc,
+                node,
+                thing,
+                id,
+                if shown.messenger || about.is_empty() { &took } else { about },
+                [about, failed],
+                open,
+            )
         }
         Is::Rest { kinds, about, open, .. } => _ = rest(doc, node, nova, (thing, id), &kinds, about, open),
         Is::Live { it, .. } => opened::live(doc, node, (thing, id), it, lacks(nova, thing, id)),
@@ -1200,7 +1208,7 @@ fn under(
                 <i:{Icon::Copy14}/><i:{Icon::Check12}/>
             </button>
             <span class="told-ago" title={clock_time(it.at)}>{|doc: &mut Document, at| clock::ago(doc, at, it.at)}</span>
-            if let Some(it) = below { <div>{|doc: &mut Document, at| fold(doc, at, thing, it.id, &it.says, it.about, it.open)}</div> }
+            if let Some(it) = below { <div>{|doc: &mut Document, at| fold(doc, at, thing, it.id, &it.says, [it.about, ""], it.open)}</div> }
             if worked.is_none() { <span class="told-took">{|doc: &mut Document, at| crate::count::draw(doc, at, &words::counts(it.took.max(1_000)))}</span> }
             if let Some(it) = pages { <span class="read-in">{|doc: &mut Document, at| super::sources::pages(doc, at, nova, thing, it)}</span> }
             if let Some(words) = words::used(it.wrote, it.read) { <span class="told-by">{words}</span> }
@@ -1692,11 +1700,24 @@ pub fn unfold(doc: &mut Document, ev: &mut Event, thing: ThingId, id: RowId) {
 }
 
 /// All that a turn did before its last words. Under the pointer it says what that was.
-fn fold(doc: &mut Document, node: NodeId, thing: ThingId, id: RowId, says: &str, about: &str, open: bool) -> NodeId {
+/// All that a turn did, in one line. What failed in it and nobody put right stands there, too, in red.
+fn fold(
+    doc: &mut Document,
+    node: NodeId,
+    thing: ThingId,
+    id: RowId,
+    says: &str,
+    [about, failed]: [&str; 2],
+    open: bool,
+) -> NodeId {
+    let named = [says, if says == about { "" } else { about }, failed];
+    let named = named.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". ");
     ui!(retain doc, node =>
-        <button class="took digits" class:open={open} title={about} aria-expanded={open.to_string()} aria-label={if says == about { about.to_owned() } else { format!("{says}. {about}") }}
+        <button class="took digits" class:open={open} title={about} aria-expanded={open.to_string()} aria-label={named}
             on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
+            if !failed.is_empty() { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }
             {says}<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
+            if !failed.is_empty() { <span class="told-result told-wrong">{failed}</span> }
         </button>
     )
 }

@@ -85,9 +85,10 @@ fn forty_files_read_are_one_line_that_opens_into_each_of_them() {
     assert_eq!(t.s.each(".told-out").len(), 1, "of that one and no other");
 }
 
-/// "What failed is never bunched away: stands for itself, open and red, until the same goes well."
+/// "What failed and nobody put right is folded too, with its red sign and 1 failed in the line" (99, #743). Until then it stood for
+/// itself, open and red.
 #[test]
-fn of_forty_mixed_steps_the_one_that_failed_never_goes_away() {
+fn of_forty_mixed_steps_the_one_that_failed_is_always_said() {
     let mut t = Told::new();
     for n in 0..40 {
         match n % 4 {
@@ -106,7 +107,17 @@ fn of_forty_mixed_steps_the_one_that_failed_never_goes_away() {
             let all = desk.talk(super::tests::thing(&t.s));
             let red = all.filter_map(|it| if let nova_desk::Is::Live { it, .. } = it.is { Some(it) } else { None });
             let red: Vec<_> = red.filter(|it| it.broken).map(|it| (it.did.clone(), it.many, it.last.len())).collect();
-            assert_eq!(red, [("Ran the tests".to_owned(), 1, 1)], "after step {n}");
+            // Among the last three it has its own line, and after that the line over them says it (99, #743).
+            let all = desk.talk(super::tests::thing(&t.s));
+            let line = all.filter_map(|it| match it.is {
+                nova_desk::Is::Quiet { wrong: true, figure, .. } => Some(figure.to_owned()),
+                _ => None,
+            });
+            let (line, stands) = (line.collect::<Vec<_>>(), red.iter().map(|it| &*it.0).collect::<Vec<_>>());
+            assert!(
+                stands == ["Ran the tests"] && line.is_empty() || stands.is_empty() && line == ["1 failed"],
+                "after step {n}: {red:?} {line:?}"
+            );
         }
     }
 }
@@ -219,6 +230,8 @@ fn before_every_head_is_the_same_distance() {
     t.does(ran("node scripts/list.mjs --all", ""));
     t.puts(words("Under a command."), 0);
     steps(&mut t);
+    t.s.run(600.0);
+    super::tests::opens_parts(&mut t.s);
     t.s.run(600.0);
     // From the middle of the line above it to the middle of its own: letters of another size have another box.
     let mut lines: Vec<(f32, bool)> = vec![];
