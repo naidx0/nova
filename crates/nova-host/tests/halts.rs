@@ -4,7 +4,7 @@
 use crate::desk;
 
 use desk::{puppet::*, *};
-use nova_agents::{Event, Tell};
+use nova_agents::Tell;
 use nova_host::Limits;
 use nova_link::{Later, Local, Road, Stream};
 use nova_model::{plans::*, *};

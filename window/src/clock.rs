@@ -101,6 +101,13 @@ pub fn tells(doc: &mut Document, at: NodeId, then: Ms, says: impl Fn(Ms) -> Stri
     node
 }
 
+/// Until when a plan is at its limit, and how far the hours of the person are ahead. These words change at midnight and in the last
+/// minute, so they are looked at on the hours of the person.
+pub fn plan_opens(doc: &mut Document, at: NodeId, (until, ahead): (Ms, Ms)) -> NodeId {
+    let hour = until - (until + ahead).rem_euclid(HOUR);
+    tells(doc, at, hour, move |ms| words::plan_opens(until, hour + ms, ahead))
+}
+
 /// The same for what is only heard or stands under the pointer: this attribute of a node that has it from here alone.
 pub fn names(
     doc: &mut Document,
@@ -303,9 +310,9 @@ struct Passes {
 
 /// Those that change so close to each other do it in one picture. Nobody is told the wrong time for longer than that.
 const TOGETHER: Ms = 10_000;
-/// The same in a window that nobody touched for a while. One picture alone takes 90 MB for a moment, and ten sessions in the
-/// list can ask for ten of them in a minute. With the first touch all are right.
-const AT_REST: Ms = 30_000;
+/// The same in a window that nobody touched for a while: one picture a minute, for all. One alone takes 90 MB for a moment, and ten
+/// sessions in the list can ask for ten of them. With the first touch all are right.
+const AT_REST: Ms = MINUTE;
 
 fn timed(doc: &mut Document, at: NodeId, then: Ms, says: fn(Ms) -> String) -> NodeId {
     // Something without a beginning says no time.
