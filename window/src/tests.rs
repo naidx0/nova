@@ -3510,7 +3510,6 @@ fn there_is_one_line_in_the_window_and_no_other() {
     // The edge of a switch that is off is as that of the empty box: a lighter ground looks switched on.
     // A ribbon is a picture, and in the drawing that was chosen it has an edge inside: on Ultra black its ground is nearly that of the sheet.
     let may = [
-        "inset 0 0 0 1px rgb(255 255 255 / 8%)",
         "1.5px solid var(--send)",
         "var(--box-rim)",
         "var(--ask)",
@@ -3534,7 +3533,9 @@ fn there_is_one_line_in_the_window_and_no_other() {
                     }
                     _ => false,
                 };
-                if line && !may.iter().any(|it| one.1.contains(it)) {
+                let ribbon = head.trim().split(' ').any(|it| it == ".ribbon")
+                    && one.1 == "inset 0 0 0 1px rgb(255 255 255 / 8%)";
+                if line && !ribbon && !may.iter().any(|it| one.1.contains(it)) {
                     bad.push(format!("{area}: {} {{ {}: {} }}", head.trim(), one.0, one.1));
                 }
             }
