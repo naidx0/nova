@@ -65,10 +65,9 @@ impl Desk {
 
     /// What was typed there goes along, and the box here is empty.
     fn lifts_slip(&mut self, thing: ThingId) -> Option<(Uuid, Option<HostId>, Option<String>, Slip)> {
-        let slip = self
-            .slips
-            .get(&thing.0)
-            .filter(|it| !it.is_empty() || it.waits_to_go() || it.acts.iter().any(|a| !a.done))?;
+        let slip = self.slips.get(&thing.0).filter(|it| {
+            !it.is_empty() || !it.cards.is_empty() || it.waits_to_go() || it.acts.iter().any(|a| !a.done)
+        })?;
         let host = self.hosts.get(slip.h);
         let (host, road) = (host.and_then(|it| it.id), host.and_then(|it| it.road.clone()));
         // How a box stands to what its computer keeps is this window's own.
@@ -83,6 +82,7 @@ impl Desk {
                 ..Slip::default()
             };
         }
+        self.slip(thing).cards.clear();
         self.keep_slip(thing.0, false);
         Some((thing.0, host, road, goes))
     }
@@ -117,11 +117,15 @@ impl Desk {
                 self.show(crate::Show::Chat(thing));
             }
         }
-        for (about, host, road, came) in it.slips {
+        for (about, host, road, mut came) in it.slips {
             let h = self.host_of(about).unwrap_or_else(|| self.host_at(host, road));
             self.seq = came.acts.iter().map(|it| it.seq).fold(self.seq, u64::max);
             self.acts.extend(came.acts.iter().map(|it| (it.id, about)));
             let slip = self.slips.entry(about).or_insert_with(|| Slip { h, ..Slip::default() });
+            // The hand was last at those that come.
+            let mut cards = std::mem::take(&mut came.cards);
+            let here = std::mem::take(&mut slip.cards).into_iter();
+            cards.extend(here.filter(|it| !cards.iter().any(|new| (new.0, new.1) == (it.0, it.1))).collect::<Vec<_>>());
             let known = slip.acts.iter().map(|it| it.id).collect::<Vec<_>>();
             slip.acts.extend(came.acts.iter().filter(|it| !known.contains(&it.id)).cloned());
             if slip.is_empty() {
@@ -142,6 +146,7 @@ impl Desk {
                 slip.named.extend(came.named);
                 slip.notes.extend(came.notes);
             }
+            slip.cards = cards;
             // At once: they go from the disk of the other window only when they are on this one.
             self.keep_slip(about, true);
             self.overlay(about);
@@ -228,6 +233,24 @@ mod tests {
         other.land(moved);
         assert_eq!(other.in_tabs().iter().filter(|it| **it == View::Usage).count(), 1);
         assert!(one.lift(99).is_none());
+    }
+
+    /// It lies beside the words of the box, so it goes where these go. The hand was last at what comes.
+    #[test]
+    fn what_is_filled_into_a_card_goes_along_with_its_tab() {
+        let (mut one, mut other) = (window(1), window(2));
+        let thing = one.new_tab(Strip::Agent);
+        let (item, more) = (nova_model::ItemId::new(), nova_model::ItemId::new());
+        one.fills_card(thing, item, 0, Some("mine".into()));
+        other.fills_card(thing, item, 0, Some("older".into()));
+        other.fills_card(thing, more, 1, Some("its own".into()));
+        other.land(one.lift(one.places.now.unwrap()).unwrap());
+        assert_eq!(other.in_cards(thing, item).collect::<Vec<_>>(), [(0, "mine")]);
+        assert_eq!(other.in_cards(thing, more).collect::<Vec<_>>(), [(1, "its own")]);
+        assert_eq!(one.in_cards(thing, item).count(), 0);
+        assert_eq!(other.paper(thing).text, "", "and it is nothing that stands in the box");
+        other.fills_card(thing, item, 0, None);
+        assert_eq!(other.in_cards(thing, item).count(), 0);
     }
 
     #[test]
