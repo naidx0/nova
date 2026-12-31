@@ -106,6 +106,13 @@ fn holds(what: &str, is: &[usize], most: &[usize]) {
     }
 }
 
+/// Letters of what an agent hears first, as if it ran on this computer: a longer name is no more that Nova says.
+fn anywhere(told: &str) -> usize {
+    const HERE: &str = "You run in Nova on ";
+    let cut = told.split_once(HERE).and_then(|(before, it)| Some((before, it.split_once("), as ")?.1)));
+    cut.map_or(told.len(), |(before, after)| format!("{before}{HERE}Mac mini (macOS), as {after}").len())
+}
+
 fn letters(tools: &[Value]) -> usize {
     tools.iter().map(|it| it.to_string().len() + 1).sum()
 }
@@ -148,7 +155,7 @@ impl Place {
         let list = letters(&tools.list().await);
         let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
         p.tell(Event::Began(Some(key.clone()))).await;
-        let holds = list + p.about.len() + text.len();
+        let holds = list + anywhere(&p.about) + anywhere(&text);
         Talk {
             thing,
             p,
