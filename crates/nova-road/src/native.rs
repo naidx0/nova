@@ -245,6 +245,24 @@ impl Device {
         true
     }
 
+    /// It is in a network again, after sleep or somewhere else. The other ones still go to where it was, and what is open here
+    /// may be dead: nobody would know before the next question on it.
+    pub async fn comes_back(&self) {
+        let mut all = JoinSet::new();
+        for peer in self.devices().unwrap_or_default() {
+            let device = self.clone();
+            all.spawn(async move { drop(device.access.wake_readers(peer.id).await) });
+        }
+        // With another line to the relay they hear it over that one.
+        if !self.look().await {
+            for id in self.access.own_windows().unwrap_or_default() {
+                let device = self.clone();
+                all.spawn(async move { drop(device.tells(id, wire::AWAKE).await) });
+            }
+        }
+        all.join_all().await;
+    }
+
     /// The way to the relay can go while the addresses here stay as they are: the router is there, the internet is not. The
     /// kit then asks less and less often, and nobody finds this computer until it does. While there is a line this waits.
     async fn stays_found(&self) {
@@ -351,7 +369,7 @@ impl Device {
                     // Another network, or the same one again after the lid was closed. Without any there is nothing to ask.
                     Ok(addr) = network.updated() => if std::mem::replace(&mut before, addr.clone()) != addr && !addr.addrs.is_empty() {
                         let device = device.clone();
-                        announcements.spawn(async move { timeout(ANSWERS, async { device.look().await; Ok(()) }).await });
+                        announcements.spawn(async move { timeout(ANSWERS, async { device.comes_back().await; Ok(()) }).await });
                     },
                     Some(_) = known.join_next(), if !known.is_empty()=>{}
                     Some(done) = waiting.join_next(), if !waiting.is_empty()=>{
@@ -446,7 +464,6 @@ impl Device {
                 let id = peer.remote_id();
                 if self.devices()?.iter().any(|p| p.id == id && p.outgoing) {
                     self.access.wake_readers(id).await?;
-                    let _ = self.access.anew.send(id);
                 }
                 return Err(refused(()));
             }

@@ -153,7 +153,6 @@ impl Book {
         self.requested
     }
 
-    /// The connections to this device that are good, the newest first.
     /// Any of the lines to it, when none of them goes the way that the kit has chosen. It chooses only once for all of them, and
     /// after the line with that way was closed it stays with it, as long as there is another one.
     fn astray(&self, id: EndpointId) -> Option<Connection> {
@@ -163,6 +162,7 @@ impl Book {
         first.filter(|_| !all.any(|line| line.paths().iter().any(|path| path.is_selected())))
     }
 
+    /// The connections to this device that are good, the newest first.
     fn good(&self, id: EndpointId) -> impl Iterator<Item = Arc<Live>> {
         self.live.iter().rev().filter_map(Weak::upgrade).filter(move |live| {
             live.peer.remote_id() == id && live.check().is_ok() && live.peer.close_reason().is_none()
@@ -272,8 +272,8 @@ impl Access {
         all.filter(|line| !direct(line)).for_each(|line| line.close(0u32.into(), b""));
     }
 
-    /// It says that it is there, so it may be there anew, at another address. Each line to it from before has to answer now, or
-    /// it goes. Also one that it had opened itself: nobody reads on that and waits.
+    /// It may be there anew, or this computer is. Each line to it from before has to answer now, or it goes. Also one that it
+    /// had opened itself: nobody reads on that and waits. Then a call to it that is on its way begins once more.
     pub async fn wake_readers(&self, id: EndpointId) -> io::Result<()> {
         let mut unread = vec![];
         {
@@ -297,6 +297,7 @@ impl Access {
             });
         }
         asked.join_all().await;
+        let _ = self.anew.send(id);
         Ok(())
     }
 

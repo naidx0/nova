@@ -178,7 +178,7 @@ async fn back_after(line: Line, rests: u64, away: Away) -> Vec<Option<Duration>>
     if away.how == End::Sleeps {
         // The kit says so when a real network is back. Of a made-up one it knows nothing.
         let device = hosts[at].host.device.clone();
-        tokio::spawn(async move { device.look().await });
+        tokio::spawn(async move { device.comes_back().await });
     }
     // What is new on each of them says whether the line is alive: one that broke for nobody has no new welcome.
     let mut news = vec![];
