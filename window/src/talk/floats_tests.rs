@@ -124,19 +124,20 @@ fn round_the_box_the_talk_goes_on_softly_and_nothing_there_is_solid() {
             s.until("its step", |s| !s.all(".step-now").is_empty());
         }
         s.window.ui.set_viewport(900.0, 700.0, 2.0);
-        let answer = s.one(".answer");
         for look in nova_desk::Ground::ALL {
             s.window.nova.act(|d| _ = d.set("frame", look.key()));
             let page = crate::start::page_ground(look);
-            for (over, bare) in [("white", BLANK), ("words", "")] {
-                s.window.ui.set_style(answer, if over == "white" { "background: white" } else { "" });
+            // A picture that is as wide as the words and all white, and the words themselves.
+            let white = ".answer { visibility: visible; background: white; } .answer * { visibility: hidden; }";
+            for (over, bare) in [("white", white), ("words", "")] {
                 let foot = ".foot-under-box > * { visibility: hidden; }";
                 s.window.ui.replace_sheet("bare", &format!("{BARE}{bare}{foot}"));
                 s.run(500.0);
-                let ([x, y, w, h], [_, top, _, high]) = (s.rect(s.one(".box")), s.rect(s.one(".talk-scroll")));
+                let ([x, y, w, h], [left, top, wide, high]) = (s.rect(s.one(".box")), s.rect(s.one(".talk-scroll")));
                 let (image, below) = (s.image(), y + h + 1.0);
+                // From one side of the pane to the other. Its line at the left is 1, and at the right is the bar one scrolls with.
                 let along = |at: f32| -> Vec<u8> {
-                    let dots = (((x - 30.0) * 2.0) as u32)..(((x + w + 14.0) * 2.0) as u32);
+                    let dots = (((left + 2.0) * 2.0) as u32)..(((left + wide - 12.0) * 2.0) as u32);
                     dots.map(|n| image.pixel(n, (at * 2.0) as u32).0[0]).collect()
                 };
                 let mut lines = vec![("under it", below + 6.0)];
@@ -898,7 +899,8 @@ fn novas_talk_goes_on_behind_its_box_too() {
         s.window.ui.set_style(row, "background: white");
         let paper = s.window.ui.query_all_in(s.one(".messenger"), ".box").unwrap()[0];
         let [x, y, _, h] = s.rect(paper);
-        let at = grounds(&mut s, ".messenger .talk-row", &[(x + 60.0, y - 22.0), (x - 3.0, y + 12.0)]);
+        // Before the soft ground over the box begins, and beside it between that and the one under it.
+        let at = grounds(&mut s, ".messenger .talk-row", &[(x + 60.0, y - 22.0), (x - 3.0, y + h / 2.0)]);
         assert!(at.iter().all(|it| it.0[0] > 110), "beside {beside}: {at:?}");
         assert!(is_over(&mut s, x + 60.0, y + h / 2.0, ".box"));
         assert!(read(&mut s, ".messenger .model") >= 4.5, "beside {beside}");
