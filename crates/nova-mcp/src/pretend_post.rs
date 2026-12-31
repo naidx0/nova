@@ -412,7 +412,8 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
             write!(wire, "* CAPABILITY IMAP4rev1{more}\r\n{tag} OK those\r\n")?;
         } else if what == "IDLE" && !lock(post).silent {
             write!(wire, "+ idling\r\n")?;
-            wire.set_read_timeout(Some(Duration::from_millis(10)))?;
+            // On Windows only the handle that is read keeps to it, and not another one of the same line.
+            lines.get_ref().set_read_timeout(Some(Duration::from_millis(10)))?;
             let is = || {
                 let post = lock(post);
                 (post.letters.len(), post.marked.clone())
@@ -438,7 +439,7 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
                 }
                 had = now;
             }
-            wire.set_read_timeout(None)?;
+            lines.get_ref().set_read_timeout(None)?;
             write!(wire, "{tag} OK done\r\n")?;
         } else if let Some((which, name)) =
             what.strip_prefix("UID SEARCH UID ").and_then(|it| it.split_once(" X-GM-RAW \"category:"))
