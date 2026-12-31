@@ -1,7 +1,7 @@
 //! The box: one calm surface with the words and below them what goes with them. Above it only words float.
 
 use nova_desk::went::{Lies, about_of};
-use nova_desk::{Computer, Leads, Round, Shape, View, words};
+use nova_desk::{Computer, Leads, Round, Shape, Sign, View, words};
 use nova_model::{Along, Answer, AskId, How, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
@@ -16,8 +16,9 @@ use crate::float::Under;
 use crate::keys::here;
 use crate::left::change::guest;
 use crate::nova::{Nova, box_id};
-use crate::press::{drawn, focus, hand, item, open, opens, press};
+use crate::press::{drawn, focus, hand, in_box, item, open, opens, press};
 use crate::signs;
+use crate::signs::boxed::Of;
 use crate::start::Icon;
 use crate::{
     clock, control, float, foot, fresh, gives, helpers, marks, over, pages, plans, plugs, reach, rooms, shown, windows,
@@ -56,6 +57,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let answers = own_words.map(|it| it.0);
     let hint = own_words.map_or(paper.hint, |it| it.1);
     let new = nova.desk.thing(thing).is_none();
+    let seen = doc.state::<StepSeen>(dock).is_some_and(|it| it.0);
     let over = rooms::shut(nova, thing);
     let reads = over || nova.desk.room(thing).is_some_and(|room| room.may() == May::Read);
     let hint = if over { rooms::ENDED } else { hint };
@@ -95,25 +97,31 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         return looks_on(doc, dock, nova, thing, asked);
     }
     let footer = !new && !said;
+    let whole = new && !asked.open() && crate::control::whole::on_page(nova, thing);
     ui!(retain doc, dock =>
         <div class="dock-in" class:talk-footer={footer} class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if !new && !said { float::asks(doc, ev, foot::chooses) }}>
         if first.is_none() && crate::files::kept::of(nova, thing).is_some() { {|doc: &mut Document, at| crate::files::kept::pill(doc, at, nova, thing)} }
-        if let Some(it) = &first { <div class="minute">{|doc: &mut Document, at| crate::first::draw(doc, at, nova, thing, it)}</div>
+        if let Some(it) = &first { if whole { <div class="minute-whole">{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }
+            <div class="minute">{|doc: &mut Document, at| crate::first::draw(doc, at, nova, thing, it)}</div>
             <div class="minute-kinds">{|doc: &mut Document, at| fresh::kinds(doc, at, nova, thing)}</div> }
-        {|doc: &mut Document, at| windows::lines(doc, at, nova, thing)}
-        if !asked.open() { <div>{|doc: &mut Document, at| crate::drafts::line(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| plugs::line(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| super::lacks::draw(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| super::settled::draw(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| super::held::draw(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| super::retired::draw(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| crate::over::rights::line(doc, at, nova, thing)}</div> }
-        if !asked.open() { <div>{|doc: &mut Document, at| crate::first::wrong(doc, at, nova, thing)}</div> }
-        {|doc: &mut Document, at| above(doc, at, nova, thing, asked)}
+        <div class="over-lines">
+            {|doc: &mut Document, at| windows::lines(doc, at, nova, thing)}
+            if !asked.open() {
+                {|doc: &mut Document, at| crate::drafts::line(doc, at, nova, thing)}
+                {|doc: &mut Document, at| plugs::line(doc, at, nova, thing)}
+                {|doc: &mut Document, at| super::lacks::draw(doc, at, nova, thing)}
+                {|doc: &mut Document, at| super::settled::draw(doc, at, nova, thing)}
+                {|doc: &mut Document, at| super::relay::draw(doc, at, nova, thing)}
+                {|doc: &mut Document, at| super::held::draw(doc, at, nova, thing)}
+                {|doc: &mut Document, at| super::retired::draw(doc, at, nova, thing)}
+                {|doc: &mut Document, at| crate::over::rights::line(doc, at, nova, thing)}
+                {|doc: &mut Document, at| crate::first::wrong(doc, at, nova, thing)}
+            }
+        </div>
+        {|doc: &mut Document, at| above(doc, at, nova, thing, asked, seen)}
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>
-            {|doc: &mut Document, at| waits::draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
         </div>
         <div id={format!("paper-{thing}")} class="box glass" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
@@ -187,7 +195,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         // A question over an empty field: its answers are next.
                         let stands = doc.state::<Answers>(ev.current).and_then(|it| it.stands);
                         let empty = doc.input_value(ev.current).is_empty();
-                        if stands.filter(|_| empty).is_some_and(|id| ask::enter(doc, id)) || empty && focus(doc, &plans::start_id(thing)) || helps::take(doc, ev.current, thing) {
+                        if stands.filter(|_| empty).is_some_and(|id| ask::enter(doc, id)) || empty && (shown::card::enter(doc, ev.current) || focus(doc, &plans::start_id(thing))) || helps::take(doc, ev.current, thing) {
                             ev.prevent();
                         } else if new && !page && !empty {
                             // Nothing is offered behind the caret, so it turns between the web and an agent.
@@ -324,11 +332,15 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             if nova.desk.nobody(thing) && !page {
                 <p class="nobody-there">"Sign in to an agent there first"</p>
             }
+            if whole { <div>{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }
             <div id={format!("under-{thing}")}>{|doc: &mut Document, at| fresh::draw(doc, at, nova, thing)}</div>
         }
         </div>
     );
     doc.sync_input_value(field, FieldIdentity::Stable, paper.text);
+    if let Some(talk) = doc.closest(dock, ".talk") {
+        doc.toggle_class(talk, "box-has-words", !paper.text.trim().is_empty());
+    }
     doc.set_state(field, Answers { stands: asked.id(), own: answers });
     helps::keep(doc, field, nova, thing, next);
     names::keep(doc, field, names, grounds);
@@ -382,9 +394,28 @@ pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
     (nova.desk.front() == View::Thing(thing)).then(|| nova.desk.key_leads()).flatten()
 }
 
+/// What it does now stands in the talk where one sees it.
+pub(super) struct StepSeen(pub bool);
+
+/// What came of its turn until now, a number and a word each: "6 read", "2 changed", "+19 \u{2212}10", "3 commands", "46 passed".
+fn tallied(it: nova_desk::Tally) -> Vec<(&'static str, String, String)> {
+    let one = |is, n: usize, what: &str| (n > 0).then(|| (is, n.to_string(), what.to_owned()));
+    let lines = Some(it.lines).filter(|it| it.0 + it.1 > 0);
+    [
+        one("came-read", it.read, "read"),
+        one("came-files", it.changed, "changed"),
+        lines.map(|it| ("came-lines", words::lines(it.0, it.1).replace('-', "\u{2212}"), String::new())),
+        one("came-ran", it.commands, if it.commands == 1 { "command" } else { "commands" }),
+        one("came-tests", it.passed, "passed"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// One line without a ground: what it does this moment, the step of the plan it is at, and at the right end a sign for who
 /// helps, for pages and for commands that run on. Nothing to say: nothing there.
-fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> NodeId {
+fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked, seen: bool) -> NodeId {
     // The Inbox, unless something else was opened in the same place meanwhile.
     let inbox = beside::is_over(nova, thing) && !nova.is_open_in_box(thing);
     let asks = asked.open() || plans::stands(nova, thing).is_some();
@@ -400,9 +431,10 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     }
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
+    let plan = nova.desk.waits_for_plan(thing).filter(|_| now.is_some());
+    let switches = nova.desk.switches_at(thing).filter(|_| plan.is_some());
     let now = now.map(|(since, says)| match sees::doing(nova, thing) {
-        // The talk says what it does, and here stands how long.
-        _ if nova.desk.is_at_now(thing) && !words::is_its_own(&says) => (since, words::AT_WORK.to_owned()),
+        _ if plan.is_some() => (since, says),
         Some(does) if !words::is_its_own(&says) => (since, does.to_owned()),
         _ => (since, says),
     });
@@ -444,13 +476,31 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     } else {
         now
     };
-    // What one sends waits, whatever it did last. That the engine is gone the foot says.
+    // How many run at once no row says, and "Could not stop it" is about the command that this line names.
+    // Nor that it waits, for those who help or until its plan opens.
+    let own =
+        runs.len() > 1 || one.is_some_and(|it| it.3) || plan.is_some() || !nova.desk.waits_for_help(thing).is_empty();
+    // What one sees in the talk is not said a second time under it: there stands what all of it is for, and how long that takes.
+    let now = now.map(|(since, says)| {
+        let quiet = [words::WRITES, words::WAITS, words::LOOKS, words::STOPS_NEXT].contains(&&*says)
+            || words::tries(&says)
+            || words::is_silent(&says);
+        let seen = seen && !quiet && !own;
+        // Whatever it says, the time is that of the turn: a clock that began again with each step would jump.
+        match nova.desk.chapter(thing) {
+            Some((Some(name), began)) if seen => (began, name),
+            Some((None, began)) if seen && says != words::THINKING => (began, words::AT_WORK.into()),
+            Some((_, began)) => (began, says),
+            None => (since, says),
+        }
+    });
+    let came = nova.desk.tally(thing).filter(|_| now.is_some()).map(tallied).unwrap_or_default();
+    // That a computer is away says the line over this one (`relay`), and that the engine is gone the foot.
     let away =
         nova.desk.absent_from(thing).filter(|it| !it.engine || nova.desk.thing(thing).is_some_and(|it| it.busy()));
     let leads = leads(nova, thing);
     let there = leads.is_some()
-        || away.is_some()
-        || now.is_some()
+        || away.as_ref().map_or(now.is_some(), |it| it.engine)
         || doing.is_some()
         || goal.is_some()
         || crew.is_some()
@@ -464,13 +514,16 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         .filter(|_| away.is_none() && now.is_some())
         .map_or_else(Vec::new, |_| nova.desk.waits_for_help(thing));
     let alone = crew.as_ref().is_some_and(|it| !it.says_more());
+    // At Nova nothing may stand there but the signs, and then the talk goes on beside them.
+    let bare =
+        nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none();
     let mut shining = None;
     // Keep the keyboard with the switch when it moves between the line and the sign.
     let held = doc.focused().filter(|it| doc.get_element_by_id(&crew::switch(thing)) == Some(*it));
     let row = ui!(retain doc, at =>
         <div class="box-above" on:pointerenter={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, None)} on:pointerleave={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, Some(false))}>
             if there || inbox {
-                <div class="over-view glass" class:over-alone={!there} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
+                <div class="over-view glass" class:over-alone={!there} class:over-wide={inbox} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
                     <div class="over-in">
                         for it in watched.into_iter(), key = 0 { <div class="over-crew" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| it.glass(doc, at, nova, thing)}</div> }
                         // The right button is for its lines. Else the box asks too, at the same place, and that closes their menu.
@@ -481,25 +534,32 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                 </div>
             }
             if there {
-                <div class="talk-now" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none()}>
-                    if let Some(it) = away.as_ref().filter(|it| !it.engine) {
-                        <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::gone(doc, at, it, true)}if it.waits { <span class="fades">{words::WAITS_HERE}</span> }</div>
-                    } else if let Some(it) = &away {
+                <div class="talk-now" class:only-signs={bare}>
+                    if let Some(it) = away.as_ref().filter(|it| it.engine) {
                         <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::still(doc, at)}<span class="talk-since">{|doc: &mut Document, at| clock::short(doc, at, it.seen)}</span><span class="fades">{it.says()}</span></div>
                     } else if let Some((since, says)) = now.as_ref().filter(|_| !helps.is_empty()) {
                         {|doc: &mut Document, at| crew::waits(doc, at, nova, thing, &helps, (*since, says), alone)}
-                    } else if let Some((since, says)) = now {
+                    } else if let Some((since, says)) = now.filter(|_| away.is_none()) {
                         <div class="talk-does" role="status" aria-label={says.clone()}>
                             <button id={prints::button(thing)} class="talk-runs" disabled={!printed}
                                 aria-label={if printed { format!("{says}. {}", prints::NAME) } else { says.clone() }}
                                 on:click={press(move |n| prints::open(n, thing, None))}>
-                                {|doc: &mut Document, at| signs::now(doc, at, does)}
-                                <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
-                                <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)}>
-                                    if let Some(until) = until {
-                                        {|doc: &mut Document, at| { let says = says.clone(); clock::until(doc, at, until, move |ms| words::tries_in(&says, ms)) }}
-                                    } else { {says} }
-                                </span>
+                                if plan.is_some() {
+                                    {|doc: &mut Document, at| marks::draw(doc, at, Sign::Limit, Icon::Limit)}
+                                } else {
+                                    {|doc: &mut Document, at| signs::now(doc, at, does)}
+                                    <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
+                                }
+                                // Nobody works at a limit, and that can be so for hours.
+                                if let Some((until, ahead)) = plan.filter(|_| !nova.desk.asks_stop(thing)) {
+                                    <span class="talk-says rests fades">{|doc: &mut Document, at| clock::until(doc, at, until, move |ms| words::plan_opens(until, until + ms, ahead))}</span>
+                                } else {
+                                    <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)} class:told-command={nova.desk.is_command(thing, &says)}>
+                                        if let Some(until) = until {
+                                            {|doc: &mut Document, at| { let says = says.clone(); clock::until(doc, at, until, move |ms| words::tries_in(&says, ms)) }}
+                                        } else { {says} }
+                                    </span>
+                                }
                                 if let Some(heard) = heard { <span class="talk-quiet">{|doc: &mut Document, at| clock::quiet(doc, at, heard, false)}</span> }
                                 if printed { <span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span> }
                             </button>
@@ -507,9 +567,18 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 {|doc: &mut Document, at| prints::stop(doc, at, thing, call, is, true)}
                                 if stays { {|doc: &mut Document, at| prints::stays(doc, at, thing)} }
                             }
+                            // It goes by itself, and at once with another account.
+                            if let Some((h, agent)) = switches { <button id={format!("other-account-{thing}")} class="act bare goes-over" on:click={press(move |n| {
+                                control::accounts::open(n, h, agent.clone(), Under::Node(format!("other-account-{thing}")), Some(thing));
+                            })}>{control::accounts::SWITCH}</button> }
                         </div>
                     }
                     <span class="with-grows"></span>
+                    if !came.is_empty() {
+                        <span class="talk-came digits" aria-label={came.iter().map(|it| format!("{} {}", it.1, it.2)).collect::<Vec<_>>().join(", ")}>
+                            for (is, n, what) in came, key = is { <span class={is}>if !n.is_empty() { {|doc: &mut Document, at| crate::count::bare(doc, at, &n)} }<span>{what}</span></span> }
+                        </span>
+                    }
                     if let Some(it) = goal { {|doc: &mut Document, at| goal::line(doc, at, thing, it)} }
                     if let Some(it) = &doing {
                         <button id={line.clone()} class="step-now" aria-label={it.heard()} on:click={press({
@@ -532,7 +601,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                         </button>
                     }
                     if crew.is_some() && (helps.is_empty() || !alone) || !going.is_empty() {
-                        <div class="over-signs">
+                        <div class="over-signs" class:glass={bare} class:clear={bare}>
                             if let Some(it) = crew.as_ref().filter(|_| helps.is_empty() || !alone) { {|doc: &mut Document, at| it.sign(doc, at, nova, thing, helps.is_empty())} }
                             {|doc: &mut Document, at| going.signs(doc, at, nova, thing)}
                         </div>
@@ -652,19 +721,25 @@ fn tells(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
 /// What can come into this talk.
 fn plus(nova: &mut Nova, thing: ThingId) {
     let mut all = vec![
-        item(Icon::Paperclip, "Add files", move |n| add(n, thing)),
-        item(Icon::Goal, if nova.desk.plan(thing).is_some() { "Open the plan" } else { "Write a plan" }, move |n| {
-            plans::open(n, thing)
-        }),
-        item(Icon::Plug, control::plus::NAME, move |n| control::plus::open(n, thing)),
+        in_box(Some(Of::Files), item(Icon::Paperclip, "Add files", move |n| add(n, thing))),
+        in_box(
+            Some(Of::Agents),
+            item(
+                Icon::Goal,
+                if nova.desk.plan(thing).is_some() { "Open the plan" } else { "Write a plan" },
+                move |n| plans::open(n, thing),
+            ),
+        ),
+        in_box(Some(Of::Web), item(Icon::Plug, control::plus::NAME, move |n| control::plus::open(n, thing))),
     ];
     // Nova's own talk stands on glass or in the small window, where nothing stands beside it.
     if !nova.small && nova.desk.nova() != Some(thing) && nova.desk.has_room_beside() {
         let begins = |n: &mut Nova| n.act_then_type(|d| d.begin_beside(None));
-        all.push(item(Icon::Split, crate::panes::BESIDE_IT, begins).keys(&here("Ctrl+D")));
+        all.push(in_box(Some(Of::Agents), item(Icon::Split, crate::panes::BESIDE_IT, begins).keys(&here("Ctrl+D"))));
     }
     if windows::offers(nova) {
-        all.insert(1, item(Icon::Monitor, windows::NAME, move |n| windows::choose(n, thing, None)));
+        let shows = item(Icon::Monitor, windows::NAME, move |n| windows::choose(n, thing, None));
+        all.insert(1, in_box(Some(Of::Computers), shows));
     }
     let able = names::lines(nova, thing);
     if !able.is_empty() {

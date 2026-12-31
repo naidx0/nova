@@ -39,7 +39,9 @@ impl Painted for Dots {
         }
         let held = under::holds(cx);
         let breath = if still { breathes(cx, held) } else { 1.0 };
-        for ([x, y], half, light) in dots(if still { STILL } else { held.unwrap_or(cx.now) / 1000.0 }, SIZE) {
+        for ([x, y], half, light) in
+            dots(if still { STILL } else { held.unwrap_or(crate::pace::clock(cx.doc)) / 1000.0 }, SIZE)
+        {
             let [x, y] = [rect.x + (x - half) as f32, rect.y + (y - half) as f32];
             let wide = 2.0 * half as f32;
             cx.scene.fill(
@@ -50,7 +52,7 @@ impl Painted for Dots {
         }
         if !still && !cx.doc.occluded() && held.is_none() {
             // They only get brighter and darker, so 30 a second are enough, in the same pictures as the cells.
-            let step = crate::pace::apart(cx.doc) * 2.0;
+            let step = crate::pace::signs(cx.doc);
             cx.request_frame_at((((cx.now + EARLY) / step).floor() + 1.0) * step - EARLY);
         }
     }

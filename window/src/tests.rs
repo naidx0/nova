@@ -16,8 +16,10 @@ use crate::start::{THEME, Window};
 
 mod at_work;
 mod flows;
+mod places;
 #[cfg(windows)]
 mod real;
+mod scrolls;
 
 /// Milliseconds between two pictures.
 const FRAME: f64 = 16.0;
@@ -37,6 +39,43 @@ pub fn engine(data: &TempDir) {
     let folder = data.path().to_string_lossy().into_owned();
     let tools = ["--exact", "--ignored", "tests::the_tools_of_an_agent"].map(|word| format!("--first={word}"));
     std::thread::spawn(move || nova_host::program([folder, "--pretend".into()].into_iter().chain(tools)));
+}
+
+/// `NOVA_ONE_BY_ONE=8 cargo nextest run ...`: in all these tests, as with `Screen::one_by_one`.
+pub fn pause() -> u64 {
+    std::env::var("NOVA_ONE_BY_ONE").ok().map_or(0, |it| it.parse().expect("so many milliseconds"))
+}
+
+/// Seconds that the processors worked for this program so far, on all its threads. Where many tests run beside each other the
+/// clock on the wall also counts what the others do.
+#[cfg(target_os = "linux")]
+pub fn worked() -> f64 {
+    let all = std::fs::read_to_string("/proc/self/stat").unwrap();
+    // Its name comes before and can have spaces. A hundred of these are a second.
+    let all: Vec<_> = all.rsplit_once(')').unwrap().1.split_whitespace().collect();
+    all[11..13].iter().map(|it| it.parse::<f64>().unwrap() / 100.0).sum()
+}
+
+#[cfg(target_os = "macos")]
+pub fn worked() -> f64 {
+    let mut all = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: only these numbers are written, and zeros are numbers too.
+    let all = unsafe {
+        assert_eq!(libc::getrusage(libc::RUSAGE_SELF, all.as_mut_ptr()), 0);
+        all.assume_init()
+    };
+    [all.ru_utime, all.ru_stime].iter().map(|it| it.tv_sec as f64 + f64::from(it.tv_usec) / 1e6).sum()
+}
+
+#[cfg(windows)]
+pub fn worked() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let [mut began, mut ended, mut inside, mut ours] = [FILETIME::default(); 4];
+    // SAFETY: only these numbers are written.
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut began, &mut ended, &mut inside, &mut ours) }.unwrap();
+    let seconds = |it: FILETIME| ((u64::from(it.dwHighDateTime) << 32) + u64::from(it.dwLowDateTime)) as f64 / 1e7;
+    seconds(inside) + seconds(ours)
 }
 
 /// Not a test: this program again, as the one that gives an agent Nova's own tools.
@@ -223,6 +262,12 @@ impl Screen {
         Self::with(|_| ())
     }
 
+    /// What the engine says comes one word after the other from now on, with so many milliseconds between two of them, as over a
+    /// slow line. Here it comes in heaps, and what stands between two words of a heap is in no picture. A person sees it.
+    pub fn one_by_one(&self, ms: u64) {
+        self.window.nova.one_by_one.store(ms, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// What its engine keeps.
     pub fn folder(&self) -> &std::path::Path {
         self.data.path()
@@ -386,6 +431,18 @@ impl Screen {
         }
     }
 
+    /// What the engine says comes in while next to no time goes by in here. So what moves for it begins with all of it, however
+    /// busy the machine is.
+    pub fn comes(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !so(self) {
+            assert!(Instant::now() < end, "never: {what}\n{}", self.text());
+            self.pictures.invalidate();
+            self.frame_at(self.now + 0.001);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// How much of it one sees, while its edge is on its way.
     pub fn seen(&self, node: NodeId) -> [f32; 4] {
         let r = crate::glide::seen(&self.window.ui, node);
@@ -444,8 +501,31 @@ impl Screen {
 
     pub fn press_with(&mut self, node: NodeId, button: PointerButton) {
         self.opens_first(node);
+        self.sees_first(node);
         let (x, y) = self.middle(node);
         self.press_at(x, y, button);
+    }
+
+    /// Nobody presses what comes under the pointer before it is there (`not-yet` in look.css).
+    fn sees_first(&mut self, node: NodeId) {
+        use stencil_ui::css::{Keyword, Property};
+        let ui = &self.window.ui;
+        let hidden = ui.node(node).style().computed.is(Property::PointerEvents, Keyword::None);
+        if hidden && ui.attr(node, "disabled").is_none() {
+            self.over(node);
+            self.run(300.0);
+        }
+    }
+
+    /// A finger, which is over nothing before it touches: how long it stays there.
+    pub fn taps(&mut self, node: NodeId, ms: f64) {
+        let (x, y) = self.middle(node);
+        let pointer = Pointer { kind: stencil_ui::PointerType::Touch, id: 7, pressure: 0.5, ..Pointer::default() };
+        let (button, mods) = (PointerButton::Primary, Modifiers::default());
+        self.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+        self.run(ms);
+        self.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        self.frame();
     }
 
     /// Whatever is there.
@@ -455,6 +535,7 @@ impl Screen {
 
     pub fn press_modified(&mut self, node: NodeId, button: PointerButton, mods: Modifiers) {
         self.opens_first(node);
+        self.sees_first(node);
         let (x, y) = self.middle(node);
         self.press_at_with(x, y, button, mods);
     }
@@ -470,6 +551,8 @@ impl Screen {
 
     /// A press on one that helps says what it did last, and leads to its page from there.
     pub fn goes_to(&mut self, helper: NodeId) {
+        // Its line is there a moment before its session is, and can be pressed from then on.
+        self.until("it can be pressed", |s| s.window.ui.attr(helper, "disabled").is_none());
         self.press_with(helper, PointerButton::Primary);
     }
 
@@ -841,6 +924,14 @@ impl Screen {
         }
     }
 
+    /// In each of the four looks, narrow and wide.
+    pub fn in_all_looks(&mut self, name: &str) {
+        for look in nova_desk::Ground::ALL.into_iter().filter(|_| std::env::var_os("NOVA_PICTURES").is_some()) {
+            self.window.nova.act(|d| d.set("frame", look.key()));
+            self.shots(&format!("{name}-{}", look.key()), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+        }
+    }
+
     /// At rest and without the name of this computer. `NOVA_LOOK`: another look over ours, to choose between several without
     /// building each.
     pub fn still(&mut self, name: &str) {
@@ -874,6 +965,21 @@ impl Screen {
     pub fn image(&mut self) -> stencil_ui::gfx::Image {
         let (gpu, renderer) = self.draws.get_or_insert_with(renders);
         drawn(&mut self.window.ui, gpu, renderer)
+    }
+
+    /// The first sign of this line, where it lies on the screen. It stands on the ground of the line, and in no box of its own.
+    pub fn bare_sign(&mut self, line: NodeId) -> [f32; 4] {
+        let says = self.window.ui.text_content(line);
+        let all = self.window.ui.query_all_in(line, ".ico, .site-mark, .plug-site-icon").unwrap();
+        let at = self.rect(*all.first().unwrap_or_else(|| panic!("no sign: {says}")));
+        let (image, scale) = (self.image(), self.window.ui.scale);
+        let dot = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb().0;
+        for y in [at[1] - 2.0, at[1] + at[3] / 2.0, at[1] + at[3] + 1.0] {
+            let (near, far) = (dot(at[0] - 3.0, y), dot(at[0] - 8.0, y));
+            let apart: i32 = (0..3).map(|c| i32::from(near[c].abs_diff(far[c]))).sum();
+            assert!(apart < 10, "{says}: something lies behind its sign, {near:?} beside {far:?}");
+        }
+        at
     }
 
     /// The folder of this name, in the sheet for the project.
@@ -1200,6 +1306,32 @@ fn the_kit_finds_all_its_colours_in_ours() {
     assert!(missing.is_empty(), "{missing:?}");
 }
 
+/// The page of Memory went back to what it was, and its letters and the look of a panel in the hand stayed behind (#743, 42).
+#[test]
+fn every_size_of_letters_has_somebody_who_uses_it_and_so_has_all_that_is_in_the_hand() {
+    let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../DESIGN.md")).unwrap();
+    let front = page.split("---").nth(1).unwrap();
+    let lines = front.lines().skip_while(|it| *it != "typography:").skip(1).take_while(|it| it.starts_with(' '));
+    let names: Vec<_> = lines.filter_map(|it| it.trim().split_once(": ")).map(|it| it.0).collect();
+    assert!(names.len() > 10, "they were read: {names:?}");
+    let (sheets, code) = (files("css"), files("rs"));
+    let used = |name: &str| {
+        let var = format!("var(--{})", if name == "gauge" { "gauge-type" } else { name });
+        sheets.iter().chain(&code).any(|it| it.1.contains(&var))
+    };
+    assert_eq!(names.into_iter().filter(|it| !used(it)).collect::<Vec<_>>(), [""; 0]);
+    let moving = &sheets.iter().find(|it| it.0 == "moving.css").unwrap().1;
+    let rules = moving.split("*/").map(|it| it.split("/*").next().unwrap()).collect::<String>();
+    let of = rules.split('}').filter_map(|it| it.split('{').next());
+    let classes = of.flat_map(|it| it.split('.').skip(1)).filter_map(|it| {
+        it.split(|c: char| c != '-' && !c.is_alphanumeric()).next().filter(|it| it.starts_with(char::is_alphabetic))
+    });
+    let named = |it: &str| {
+        code.iter().any(|(_, code)| code.split(|c: char| c != '-' && !c.is_alphanumeric()).any(|word| word == it))
+    };
+    assert_eq!(classes.filter(|it| !named(it)).collect::<Vec<_>>(), [""; 0]);
+}
+
 /// DESIGN.md names a value and `tokens.css` has the same one.
 #[test]
 fn tokens_are_those_of_the_brand_page() {
@@ -1342,6 +1474,54 @@ fn no_sheet_writes_a_time_of_its_own() {
     assert!(own.is_empty(), "{own:?}");
 }
 
+/// What stands behind the last blank of each selector that shows something under the pointer.
+fn comes_under_the_pointer(sheet: &str) -> Vec<String> {
+    let rules = sheet.split('}').filter_map(|it| it.rsplit_once('{'));
+    let shows = rules.filter(|(_, does)| does.split(';').any(|it| it.trim() == "opacity: 1"));
+    let mut all = vec![];
+    for (of, _) in shows {
+        // A comma inside of brackets parts no selectors.
+        let mut deep = 0;
+        let parts = of.split(|c: char| {
+            deep += i32::from(c == '(') - i32::from(c == ')');
+            c == ',' && deep == 0
+        });
+        // A drawn part of the thing itself comes, and the thing was there.
+        for part in parts.filter(|it| it.contains(":hover") && !it.contains("::")) {
+            let last = part.rsplit(":hover").next().unwrap_or_default();
+            all.extend(last.rsplit_once('.').map(|(_, it)| {
+                let ends = it.find(|c: char| !c.is_alphanumeric() && c != '-').unwrap_or(it.len());
+                it[..ends].to_owned()
+            }));
+        }
+    }
+    all
+}
+
+/// A press on what nobody saw did something: a finger at the end of a session settled it. What comes only under the pointer
+/// says beside its `opacity: 0` that it is no place to press until then.
+#[test]
+fn what_comes_only_under_the_pointer_is_no_place_to_press_before() {
+    // They are signs in a button, or say something, and are none themselves.
+    // The computer that begins its line stays when the others go: "alone".
+    const SIGNS: [&str; 7] = ["arrow", "over-down", "made-beside", "mail-sign", "reach-grip", "told", "alone"];
+    let (mut found, mut takes) = (0, vec![]);
+    for (name, sheet) in files("css") {
+        for it in comes_under_the_pointer(&sheet).into_iter().filter(|it| !SIGNS.contains(&it.as_str())) {
+            found += 1;
+            let hides = |rule: &str| {
+                let Some((of, does)) = rule.rsplit_once('{') else { return false };
+                of.contains(&format!(".{it}")) && does.contains("pointer-events: none")
+            };
+            if !sheet.split('}').any(hides) {
+                takes.push(format!("{name}: .{it}"));
+            }
+        }
+    }
+    assert!(takes.is_empty(), "hidden, and they take a press: {takes:?}");
+    assert!(found > 15, "they were found: {found}");
+}
+
 /// `item(Icon::Pencil, "Rename", ..)` in the source: the picture and the words of each line of a menu that always says the same.
 fn lines_of_menus(source: &str) -> Vec<(&str, &str)> {
     let lines = source.split("(Icon::").skip(1).filter_map(|it| {
@@ -1387,9 +1567,9 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 #[test]
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
-    const OWN: &str = " told-file told-head told-line told-quiet told-service account-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
-        given-picture goes helper helpers-line hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
-        part-colour part-day part-hour part-only part-open part-pick pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
+    const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
+        given-picture goes helper helpers-line hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address \
+        part-colour part-day part-hour part-only part-open part-pick piece-one pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
             && !OWN.contains(&format!(" {} ", class.split(' ').next().unwrap()))
@@ -1587,7 +1767,7 @@ fn twenty_signs(s: &mut Screen) {
 
 /// Only what the window asks for itself, for so many seconds, drawn where something is new: how often it woke, how often it was
 /// drawn, milliseconds of the processor, and those of them that drawing took, each for one second. `away`: the system itself says that nobody sees it.
-fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 4] {
+pub fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 4] {
     let (end, from, mut woke, mut drawn) = (s.now + seconds * 1000.0, used(), 0, 0);
     let mut draws = 0.0;
     while let Some(at) = s.window.ui.next_timer_due().filter(|at| *at < end) {
@@ -2135,9 +2315,10 @@ fn the_light_of_a_talk_has_its_place_in_every_picture_and_then_rests() {
             s.frame_at(now);
             true
         };
-        // The next pass starts left of the line. Rounding at the far edge is not a start.
+        // The next pass starts left of the line. Rounding at the far edge is not a start, and neither is a picture that comes
+        // by a hair before it.
         let until = s.now + LINE;
-        while place(&s, ".edge-light") >= 0.0 {
+        while place(&s, ".edge-light") >= 0.0 || !crate::clock::shoots(&s.window.ui) {
             assert!(s.now < until, "{screen}: the line never started");
             shows(&mut s);
         }
@@ -2432,7 +2613,7 @@ fn behind_other_windows_and_at_rest_nothing_wakes_it_and_what_comes_is_drawn() {
     // Its engine says so in real time. Pictures come there only with news and with a look: one after the other would be
     // something that moves.
     let end = Instant::now() + Duration::from_secs(20);
-    while !s.says(".talk-scroll").contains("You stopped it.") || s.window.nova.desk.due().is_some() {
+    while !s.says(".talk-scroll").contains("Stopped after") || s.window.nova.desk.due().is_some() {
         assert!(Instant::now() < end, "the end of it is not drawn: {}", s.text());
         std::thread::sleep(Duration::from_millis(20));
         s.pictures.invalidate();
@@ -2532,7 +2713,7 @@ fn stop_is_one_press_and_the_box_keeps_the_keyboard() {
     s.until("the button stops", |s| s.window.nova.desk.paper(here).stops);
     s.press(".send");
     s.until("it stopped", |s| !s.window.nova.desk.paper(here).stops);
-    s.until("the note", |s| s.says(".talk-scroll").contains("You stopped it."));
+    s.until("the note", |s| s.says(".talk-scroll").contains("Stopped after"));
     let row = s.says(".session");
     assert!(!row.contains("Error") && s.all(".session.wrong").is_empty(), "nothing went wrong: {row}");
     s.types("next");
@@ -3743,10 +3924,25 @@ fn the_letters_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
 fn what_the_glass_costs() {
     let long =
         "The till takes the order once now, and a second press while it is on its way does nothing.\\n\\n".repeat(60);
-    for (name, solid) in [("glass", ""), ("solid", ".box { backdrop-filter: none; }"), ("glass again", "")] {
+    // The strip that ends the talk above the row, and the mask that would do the same.
+    let bare = ".talk .box-above::before { display: none; }";
+    let mask =
+        format!("{bare} .talk .talk-scroll {{ mask-image: linear-gradient(to bottom, #000 80%, transparent 84%); }}");
+    let slab = ".talk .box-above::before { display: none; } .talk .talk-now { background: var(--page); }";
+    // The last two are what is drawn without a graphics card, now and in 0.0.10.
+    for (name, solid, sheet) in [
+        ("glass", false, ""),
+        ("glass without the strip", false, bare),
+        ("glass with a mask for the strip", false, &*mask),
+        ("solid", true, ""),
+        ("solid as in 0.0.10", true, slab),
+        ("solid again", true, ""),
+        ("solid as in 0.0.10 again", true, slab),
+    ] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-        s.window.ui.add_sheet("solid", solid);
+        s.window.lost.software = solid;
+        s.window.ui.add_sheet("other", sheet);
         s.say(&format!("say {long}\nhold"));
         s.until("it holds", |s| s.says(".answer").len() > 4000 && s.all(".talk-now").len() == 1);
         s.run(600.0);
@@ -3992,4 +4188,38 @@ fn the_head_of_the_front_script_names_only_what_is_here() {
     for word in words.filter(|it| it.contains('/') || it.ends_with(".py")) {
         assert!(top.join(word).exists(), "{word}");
     }
+}
+
+/// The note comes while one holds something.
+#[test]
+fn what_is_in_the_hand_lies_over_a_note() {
+    use stencil_ui::{InputEvent, Pointer};
+    let mut s = Screen::new();
+    s.say("say Here");
+    s.until("one is in a talk", |s| s.says(".answer").contains("Here"));
+    s.run(100.0);
+    let from = s.middle(s.one(".tab.on"));
+    let mut words_at = |s: &mut Screen, to: (f32, f32)| {
+        let (pointer, mods) = (Pointer::default(), Modifiers::default());
+        s.does(InputEvent::PointerMove { x: to.0, y: to.1, pointer, mods });
+        s.run(100.0);
+        let node = s.one(".carried .grows");
+        let [x, y, w, h] = s.rect(node);
+        let image = s.image();
+        let bright = |x: u32, y: u32| image.pixels[(y * image.width + x) as usize].0[0] > 170;
+        let (x, y) = (x.round() as u32, y.round() as u32);
+        (0..h as u32)
+            .flat_map(|b| (0..w as u32).map(move |a| (a, b)))
+            .map(|(a, b)| bright(x + a, y + b))
+            .collect::<Vec<_>>()
+    };
+    s.carries(from, (600.0, 500.0));
+    let page = words_at(&mut s, (601.0, 500.0));
+    s.window.nova.tell("Something that is good to know while one holds a tab");
+    s.run(700.0);
+    let [x, y, w, h] = s.rect(s.one(".note"));
+    let card = words_at(&mut s, ((x + w / 2.0).round(), (y + h / 2.0).round()));
+    let all = page.iter().filter(|it| **it).count();
+    let seen = page.iter().zip(&card).filter(|(page, card)| **page && **card).count();
+    assert!(all > 30 && seen * 10 >= all * 9, "{seen} of {all} points of its words are seen");
 }

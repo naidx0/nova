@@ -12,6 +12,7 @@ pub struct Orchard {
     at: String,
     /// It throws out everybody who was let in before.
     forgets: AtomicBool,
+    holds: AtomicBool,
     calls: Mutex<Vec<String>>,
     looks: AtomicUsize,
 }
@@ -53,11 +54,17 @@ impl Orchard {
         let site = Arc::new(Self {
             at: format!("http://{}", door.local_addr().unwrap()),
             forgets: AtomicBool::default(),
+            holds: AtomicBool::default(),
             calls: Mutex::default(),
             looks: AtomicUsize::default(),
         });
         let it = Arc::clone(&site);
-        serve(door, move |path, bearer, body| it.answer(path, bearer, body));
+        serve(door, move |path, bearer, body| {
+            while it.holds.load(SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            it.answer(path, bearer, body)
+        });
         site
     }
 
@@ -68,6 +75,11 @@ impl Orchard {
     /// Whom it let in has to come again, and nobody is let in until it is told not to.
     pub fn forgets(&self, all: bool) {
         self.forgets.store(all, SeqCst);
+    }
+
+    /// It answers nobody until it is told to.
+    pub fn holds(&self, all: bool) {
+        self.holds.store(all, SeqCst);
     }
 
     /// The tools that were used, one after the other.

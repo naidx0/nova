@@ -8,6 +8,7 @@ and its `tests` folder, but for the one file there that the unit tests need. `lo
 it can go to a newer kit, or to them.
 
 - A window at rest keeps the surface on the screen and lets go of the others after five seconds (`gpu/metal/pool.rs`, on a Mac).
+- What measures when a frame was shown does not keep its surface (`Watch` in `gpu/metal/pool.rs`, on a Mac).
 - Textures of a megabyte and more that nothing uses go after a second, also in a window that draws only now and then (`LARGE` in `canvas.rs`).
 - The picture of a window that stands still, and a part that shows whole, are as large as what they hold (`frame_dims` in `canvas.rs`, `window_of` in `canvas/fragments.rs`).
 - Glass weighs its colours on the small picture that the blur leaves (`flush_backdrops` in `plan/effects.rs`).

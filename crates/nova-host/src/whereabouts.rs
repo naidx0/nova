@@ -117,9 +117,8 @@ impl Host {
         devices.truncate(DEVICES);
         // By name, or the order would change with each word that comes from one of them.
         devices.sort_by_key(|it| (&it.name, &it.id));
-        let devices = devices
-            .iter()
-            .map(|it| format!("{} ({})", plain(&it.name), if it.here { "connected" } else { "closed" }));
+        let devices =
+            devices.iter().map(|it| format!("{} ({})", plain(&it.name), if it.here { "connected" } else { "closed" }));
         let devices = devices.collect::<Vec<_>>().join(", ");
         drop(core);
         let inbox = self.inbox.open_to_agents().iter().map(|it| plain(it)).collect::<Vec<_>>();

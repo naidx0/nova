@@ -98,6 +98,8 @@ pub struct Window {
     changes_look: Option<f64>,
     /// The last picture was for nobody.
     away: bool,
+    /// Something went on since the last picture that nobody was to see.
+    unseen: bool,
     /// When the last picture was.
     shown: Option<Instant>,
     /// The kit has the graphics card, so nothing of ours holds it any more.
@@ -113,6 +115,10 @@ pub struct Window {
     pub less: fn(bool) -> bool,
     /// The system says less movement, for the person or for a session alone.
     says_less: bool,
+    /// The system says less transparency.
+    says_solid: bool,
+    /// All glass is solid now, see `solid`.
+    solid: bool,
     /// Nova's sign in the bar of the system.
     menus: stencil_window::Menus,
     /// What the line about updates in the Mac's menu was made for.
@@ -425,6 +431,12 @@ impl Window {
         self.stands = Stands::of(folder);
     }
 
+    /// Glass is solid for who wants that, and where a blur costs more than it is worth: the processor draws it, or each picture
+    /// goes over a line to another computer.
+    fn solid(&self) -> bool {
+        self.says_solid || self.lost.software || self.rate.far
+    }
+
     pub fn of(nova: Nova) -> Self {
         crate::pages::tells();
         crate::signs::letters::tells();
@@ -469,6 +481,7 @@ impl Window {
             ground: None,
             changes_look: None,
             away: false,
+            unseen: false,
             shown: None,
             #[cfg(windows)]
             has_card: false,
@@ -476,6 +489,8 @@ impl Window {
             // A test does not go by how this computer is set.
             less: if cfg!(test) { |system| system } else { nova_first::less_motion },
             says_less: false,
+            says_solid: false,
+            solid: false,
             asked: None,
             waits: false,
             menus: if small { over::sign() } else { stencil_window::Menus::default() },
@@ -545,6 +560,7 @@ impl Window {
         if !news.is_empty() {
             crate::signs::knows(&mut self.ui, &self.nova.desk);
             self.areas.iter_mut().for_each(|area| area.draw(&mut self.ui, &self.nova, &news));
+            press::goes(&mut self.ui, &self.nova);
         }
         for does in self.nova.take_later() {
             does(&mut self.ui, &self.nova);
@@ -624,6 +640,7 @@ impl Doc for Window {
         self.nova.turn();
         // An agent does not wait until somebody looks.
         if self.nova.undrawn {
+            self.unseen = true;
             plugs::hurries(&self.nova);
             self.does();
         }
@@ -643,14 +660,23 @@ impl Doc for Window {
         if self.says_less {
             self.ui.set_reduced_motion((self.less)(true));
         }
+        crate::glide::goes_on(&mut self.ui);
         self.rate.set(&mut self.ui);
+        let solid = self.solid();
+        if std::mem::replace(&mut self.solid, solid) != solid {
+            self.ui.set_reduced_transparency(solid);
+        }
         self.drawing = true;
         self.nova.clock = self.ui.now / 1000.0;
+        if self.rate.touched(&self.ui) {
+            self.nova.desk.hands_are_here();
+        }
         let desk = &self.nova.desk;
         let hidden = self.rate.hidden(&mut self.ui, || !desk.all_at_work().is_empty());
         // The kit stops what runs by itself only on a Mac.
         self.ui.toggle_class(self.root, "unseen", hidden);
         self.ui.toggle_class(self.root, "no-light", self.rate.slow(self.ui.now));
+        let uncovered = self.nova.unseen && !self.rate.behind;
         (self.nova.unseen, self.nova.undrawn) = (self.rate.behind, hidden);
         self.nova.rests = crate::pace::rests(&self.ui);
         if self.nova.unseen {
@@ -680,8 +706,14 @@ impl Doc for Window {
             self.refresh();
             return false;
         }
+        self.nova.returns = std::mem::take(&mut self.unseen);
         #[cfg(feature = "harness")]
         crate::replay::plays(&mut self.ui, &mut self.nova);
+        // Include engine mail already waiting when the first visible turn catches up.
+        if uncovered {
+            talk::uncovered(&mut self.ui);
+            self.rate.came |= self.nova.listen();
+        }
         // What one press does can bring the next.
         for _ in 0..4 {
             let pressed = self.pressed();
@@ -805,7 +837,14 @@ impl Doc for Window {
             dark_frame(self.rate.window);
         }
         self.says_less = system.reduce_motion;
-        stencil_ui::Preferences { dark: true, reduce_motion: (self.less)(system.reduce_motion), ..system }
+        self.says_solid = system.reduce_transparency;
+        self.solid = self.solid();
+        stencil_ui::Preferences {
+            dark: true,
+            reduce_motion: (self.less)(system.reduce_motion),
+            reduce_transparency: self.solid,
+            ..system
+        }
     }
 
     fn sync(&mut self, host: &mut Host) {

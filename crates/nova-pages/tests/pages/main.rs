@@ -688,6 +688,8 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
         w.until("this page to sleep", || asleep(*id));
     }
     assert!([kept, typed].iter().chain(&others).all(|id| asleep(*id)));
+    assert!(w.pages.loses_nothing(kept) && others.iter().all(|id| w.pages.loses_nothing(*id)));
+    assert!(!w.pages.loses_nothing(typed), "words that were not sent");
     let loads = |id| w.news.borrow().iter().filter(|(p, n)| *p == id && matches!(n, News::Loaded { .. })).count();
     let (was, was_typed) = (loads(kept), loads(typed));
     assert_eq!(w.does(typed, r#"return read("Note")"#), "do not lose this");
@@ -697,6 +699,28 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
     let look = w.look(kept, false);
     assert!(look.contains("In sight: 1280 to 2080"), "{look}");
     w.does(kept, "back(); waitFor('Red fish')");
+}
+
+/// With memory enough for all, so that nothing else ends its program.
+#[test]
+fn a_page_whose_tab_went_by_itself_ends_its_program_and_keeps_its_way_back() {
+    let (_data, w) = world();
+    w.pages.has_memory(world::roomy);
+    let page = w.open_as(Profile::Mine, "/words");
+    w.pages.go(page, &w.site.at("/keeps"));
+    w.until("the second one", || w.heard(page, |n| matches!(n, News::CanGo { back: true, .. })));
+    w.pages.put_away(page);
+    assert!(!w.pages.loses_nothing(page), "it is awake");
+    w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
+    w.pages.put_away(page);
+    // It was the only page, so with it goes all of the engine.
+    w.until("the end of its program", || w.engine_processes().is_empty());
+    w.clear();
+    let room = Room::new(w.window);
+    w.pages.place(page, room.place([0, 0, 700, 500], 1.0, false));
+    w.until("the page to load", || w.heard(page, |n| matches!(n, News::Loaded { ok: true })));
+    w.pages.back(page);
+    w.until("the one before", || w.heard(page, |n| *n == News::Title("/words".into())));
 }
 
 /// With each that falls asleep there is one too many, and the engine's word of it is what puts another away.
@@ -1009,6 +1033,45 @@ fn when_the_system_runs_out_one_tab_goes_before_it_is_asked_again() {
     assert_eq!(loads.iter().filter(|it| **it).count(), 1, "which of them had to load again: {loads:?}");
 }
 
+/// Windows can say no in a bad moment, and then the page stayed awake for as long once more.
+#[test]
+fn a_page_that_windows_does_not_let_sleep_yet_is_asked_again_shortly_after() {
+    let (_data, w) = world();
+    let page = w.open("/me");
+    SAYS_NO.set(1);
+    w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
+    assert_eq!(SAYS_NO.get(), 0, "nothing was in its way");
+}
+
+/// Now and then the engine does not say that a page is loaded, though it is whole. Then its sign turned for good, and an
+/// agent that opened it waited for that.
+#[test]
+fn a_page_whose_end_the_engine_does_not_say_is_loaded_all_the_same() {
+    let (_data, w) = world();
+    LOSES_THE_END.set(1);
+    let page = w.open("/me");
+    assert_eq!(LOSES_THE_END.get(), 0, "its end was said");
+    // The next one says it itself, and neither says it twice.
+    w.clear();
+    w.pages.go(page, &w.site.at("/count"));
+    w.until("the next one", || w.heard(page, |n| matches!(n, News::Loaded { ok: true })));
+    w.wait(Duration::from_secs(7));
+    let ends = w.news.borrow().iter().filter(|it| matches!(it.1, News::Loaded { .. })).count();
+    assert_eq!(ends, 1, "{:?}", w.news.borrow());
+}
+
+/// One that has begun and is not whole yet says so only at its end.
+#[test]
+fn a_page_that_takes_long_is_not_loaded_before_it_is_whole() {
+    let (_data, w) = world();
+    let from = std::time::Instant::now();
+    let page = w.opens(Profile::Mine, &w.site.at("/late-picture"));
+    w.until("its end", || w.heard(page, |n| matches!(n, News::Loaded { .. })));
+    assert!(from.elapsed() > Duration::from_secs(8), "after {:?}", from.elapsed());
+    let said = w.pages.at(page);
+    assert!(said.is_some_and(|it| it.ends_with("/late-picture")));
+}
+
 /// It was the next one to go, and is the one used last now.
 #[test]
 fn a_tab_one_comes_back_to_goes_no_more() {
@@ -1185,6 +1248,158 @@ fn the_windows_own_mouse_goes_to_the_page_under_it() {
     w.wait(Duration::from_millis(500));
     w.pages.under_pointer(Some(page));
     assert_eq!(read("n"), "0", "one from before is nothing for the page");
+}
+
+/// Fingers on a touchpad come as many small turns of a wheel. All of them arrive, and as one even movement: told to go by just as
+/// much at once, over `Input.dispatchMouseEvent`, the page came with every tenth picture late and in steps of up to 82 points.
+#[test]
+fn a_page_goes_with_the_fingers_on_a_touchpad() {
+    // As on every computer with a person at it: a server has all movement switched off.
+    // SAFETY: each test has its process for itself, and its engine has not begun.
+    unsafe { std::env::set_var("NOVA_PAGES_SWITCHES", "--enable-smooth-scrolling") };
+    let (_data, w) = world();
+    let room = Room::new(w.window);
+    let page = w.open_as(Profile::Mine, "/chat?still&alone&tells");
+    w.pages.under_pointer(Some(page));
+    let mut faults = vec![];
+    for (scale, zoom) in [(1.0, 1.0), (1.5, 1.0), (1.0, 1.25)] {
+        w.pages.place(page, room.place([40, 60, 900, 640], scale, false));
+        w.pages.zoom(page, zoom);
+        w.wait(Duration::from_millis(1500));
+        w.clear();
+        let (at, many, begins) = ((400, 400), 200, std::time::Instant::now());
+        w.sends(WM_MOUSEMOVE, 0, at);
+        w.wait(Duration::from_millis(200));
+        for n in 1..=many {
+            w.sends(WM_MOUSEWHEEL, 14 << 16, w.on_screen(at));
+            w.wait(Duration::from_millis(200 + 8 * n).saturating_sub(begins.elapsed()));
+        }
+        let told = || {
+            let news = w.news.borrow();
+            news.iter().find_map(|(_, it)| match it {
+                News::Title(it) => it.strip_prefix("scrolled ").map(str::to_owned),
+                _ => None,
+            })
+        };
+        w.until("the page to say how it went", || told().is_some());
+        let told = told().expect("what it says");
+        let is: serde_json::Value = serde_json::from_str(&told).expect("numbers");
+        let n = |it: &serde_json::Value| it.as_f64().expect("a number") * zoom;
+        // A notch is three lines of 100 / 3, on every page and at every size.
+        let (asks, went, step) = (many as f64 * 14.0 / 120.0 * 100.0, n(&is["went"]), n(&is["step"][1]));
+        println!("scale {scale}, zoom {zoom}: asked {asks:.0}, went {went:.0}, steps of up to {step:.0}; {told}");
+        // In 19 of 20 pictures it goes by two turns, 47 points, and a slow computer leaves one out now and then.
+        if (went - asks).abs() > 3.0 || step > 50.0 {
+            faults.push(format!("scale {scale}, zoom {zoom}: {went:.0} of {asks:.0}, steps of up to {step:.0}"));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
+/// The window drew itself anew for each turn of the wheel over a page, 250 times in four seconds, and the page waited for it.
+#[test]
+fn a_wheel_over_a_page_is_the_pages_alone() {
+    let (_data, w) = world();
+    let room = Room::new(w.window);
+    let page = w.open_as(Profile::Mine, "/tall");
+    w.pages.place(page, room.place([100, 50, 700, 500], 1.0, false));
+    let at = (300, 300);
+    let wheel = |by: i32| w.sends(WM_MOUSEWHEEL, (by as usize & 0xffff) << 16, w.on_screen(at));
+    w.sends(WM_MOUSEMOVE, 0, at);
+    w.pages.under_pointer(Some(page));
+    w.wait(Duration::from_millis(400));
+    world::wheels();
+    for _ in 0..10 {
+        wheel(-120);
+    }
+    assert_eq!(world::wheels(), 0, "the window has nothing to do with it");
+    // The pointer went on, and the window has not said yet what lies there.
+    w.sends(WM_MOUSEMOVE, 0, (20, 20));
+    wheel(-120);
+    assert_eq!(world::wheels(), 1, "it may be the window's");
+    w.pages.under_pointer(None);
+    w.wait(Duration::from_millis(400));
+    wheel(-120);
+    assert_eq!(world::wheels(), 1, "nothing of a page lies there");
+}
+
+/// By its thumb, as in every browser, from its end up to where one lets go.
+#[test]
+fn the_bar_of_a_page_goes_with_the_hand() {
+    let (_data, w) = world();
+    let room = Room::new(w.window);
+    let page = w.open_as(Profile::Mine, "/chat?still&alone&tells=place");
+    w.pages.under_pointer(Some(page));
+    let stands = || {
+        let news = w.news.borrow();
+        news.iter().rev().find_map(|(_, it)| match it {
+            News::Title(it) => it.strip_prefix("stands ").map(str::to_owned),
+            _ => None,
+        })
+    };
+    let mut faults = vec![];
+    for scale in [1.0, 1.5] {
+        w.pages.place(page, room.place([40, 60, 900, 640], scale, false));
+        w.wait(Duration::from_millis(1000));
+        // To its end.
+        w.sends(WM_MOUSEMOVE, 0, (400, 400));
+        w.clear();
+        for _ in 0..40 {
+            w.sends(WM_MOUSEWHEEL, (-12_000_i32 as usize & 0xffff) << 16, w.on_screen((400, 400)));
+        }
+        w.wait(Duration::from_millis(1500));
+        let from = stands();
+        // The bar is 14 wide and its thumb at least 40 high.
+        let of = |it: f64| (it * scale) as i32;
+        let (x, low) = (40 + 900 - of(7.0), 60 + 640 - of(20.0));
+        w.sends(WM_MOUSEMOVE, 0, (x, low));
+        w.sends(WM_LBUTTONDOWN, 1, (x, low));
+        w.clear();
+        for n in 1..=30 {
+            w.sends(WM_MOUSEMOVE, 1, (x, low - 10 * n));
+            w.wait(Duration::from_millis(16));
+        }
+        w.sends(WM_LBUTTONUP, 0, (x, low - 300));
+        w.wait(Duration::from_millis(600));
+        let to = stands();
+        let part = to.as_ref().and_then(|it| {
+            let mut it = it.split(' ').filter_map(|it| it.parse::<f64>().ok());
+            Some(it.next()? / it.next()?)
+        });
+        println!("scale {scale}: from {from:?} to {to:?}");
+        // The thumb went 300 of its 600 dots.
+        if !part.is_some_and(|it| (0.4..0.6).contains(&it)) {
+            faults.push(format!("scale {scale}: from {from:?} to {to:?}"));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
+/// The bar of a page is pulled, or words are marked in it: the window drew itself anew for each step of the hand.
+#[test]
+fn what_is_pulled_in_a_page_is_the_pages_alone() {
+    let (_data, w) = world();
+    let room = Room::new(w.window);
+    let page = w.open_as(Profile::Mine, "/tall");
+    w.pages.place(page, room.place([100, 50, 700, 500], 1.0, false));
+    w.sends(WM_MOUSEMOVE, 0, (300, 300));
+    w.pages.under_pointer(Some(page));
+    w.wait(Duration::from_millis(400));
+    let pulls = || (0..10).for_each(|n| w.sends(WM_MOUSEMOVE, 1, (300, 310 + 5 * n)));
+    w.sends(WM_LBUTTONDOWN, 1, (300, 300));
+    world::moves();
+    pulls();
+    assert_eq!(world::moves(), 0, "the window has nothing to do with it");
+    w.sends(WM_LBUTTONUP, 0, (300, 355));
+    w.sends(WM_MOUSEMOVE, 0, (300, 356));
+    assert_eq!(world::moves(), 1, "the hand is free again");
+    // What is taken in the window and pulled across the page stays the window's.
+    w.pages.under_pointer(None);
+    w.sends(WM_LBUTTONDOWN, 1, (20, 20));
+    w.pages.under_pointer(Some(page));
+    pulls();
+    assert_eq!(world::moves(), 10, "it is the window's");
+    w.sends(WM_LBUTTONUP, 0, (300, 355));
 }
 
 #[test]

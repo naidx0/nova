@@ -156,7 +156,7 @@ pub fn back(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     let came = nova.desk.came_by(thing).is_some();
     ui!(retain doc, at =>
         <div class="came-place">
-            if came { <button class="glass act came-back" on:click={press(|n| n.act(|d| d.back_to_letters()))}><i:{Icon::ArrowLeft}/>"Back to the messages"</button> }
+            if came { <button class="glass clear act came-back" on:click={press(|n| n.act(|d| d.back_to_letters()))}><i:{Icon::ArrowLeft}/>"Back to the messages"</button> }
         </div>
     )
 }

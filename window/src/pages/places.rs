@@ -103,6 +103,10 @@ fn letter(address: &str) -> String {
     first.map_or_else(|| "?".into(), |it| it.to_uppercase().collect())
 }
 
+pub(super) fn has_any(nova: &Nova) -> bool {
+    !all(nova).is_empty()
+}
+
 /// `side`: beside a talk, where nothing is offered but them.
 pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, side: bool) -> NodeId {
     let all = all(nova);
@@ -111,7 +115,7 @@ pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, side: bo
     let begins = !side && alone && brings::first(nova) && crate::first::minute(nova, thing).is_none();
     let adds = (!side && alone && !super::begins(nova, thing)).then(|| nova.desk.takes_more(thing)).flatten();
     // Without any there is nothing to choose from, unless that is what was chosen.
-    let row = !all.is_empty() || seen(nova).without != Without::default();
+    let row = (!all.is_empty() || seen(nova).without != Without::default()) && !super::set_up::holds_sites(nova);
     let more = format!("sites-more-{thing}");
     ui!(retain doc, at =>
         <div class="sites">

@@ -42,3 +42,9 @@ pub struct Awake;
 pub fn awake() -> Option<Awake> {
     None
 }
+
+/// This clock stands still while the computer sleeps, on a Mac as on Linux.
+pub fn awake_for() -> std::time::Duration {
+    static FROM: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    FROM.elapsed()
+}

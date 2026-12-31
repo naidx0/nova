@@ -394,13 +394,17 @@ def all_of_it(folder):
     window = Window()
     window.opens(server, thread)
     window.acts(act, id)
-    # What stood behind work that was cut off is not lost, and does not go by itself either: the person says so.
-    waits = lambda: [it for it in window.decisions.values() if it["state"] == "open" and it["title"] == "Your message was not sent"]
-    it = until("a word of what was not sent", waits, 60)[0]
-    is_so(told("say after the start") == "0", "it did not go by itself")
-    window.does({"decide": {"decision": it["id"], "choice": "Send it again", "asked": it["made"]}})
-    until("the answer", lambda: "after the start" in window.words())
+    # What stood behind work that was cut off was never sent, so it goes by itself, once. One of which nobody knows whether
+    # it was read still asks the person: `handed_over_without_a_sign_it_is_not_sure_and_not_sent_again` in `nova-host`.
+    until("the answer", lambda: "after the start" in window.words(), 60)
+    until("a word on the one that was sent twice", lambda: id in window.done)
+    is_so(window.done[id] == "ok", f"it is the same one: {window.done[id]}")
+    # Whoever would send it again does so at once.
+    time.sleep(2)
+    asks = [it["title"] for it in window.decisions.values() if it["state"] == "open"]
+    is_so(asks == [], f"nobody has to press: {asks}")
     is_so(window.words()[: len(before)] == before, f"nothing is lost: {window.words()} after {before}")
+    is_so(window.words()[-2:] == ["last words", "after the start"], f"it stands in its order: {window.words()}")
     is_so(len(set(window.words())) == len(window.words()) and "never" not in window.words(), f"nothing is there twice: {window.words()}")
     is_so((told("say last words"), told("say after the start")) == ("1", "1"), "nothing is sent twice")
 

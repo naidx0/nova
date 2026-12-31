@@ -10,6 +10,8 @@ mod came;
 mod compare;
 use crate::desk;
 use crate::house;
+#[path = "servers/crosses.rs"]
+mod crosses;
 #[path = "servers/linear.rs"]
 mod linear;
 #[path = "servers/pressed.rs"]
@@ -44,7 +46,7 @@ const SECRET: &str = "s3cret-0123456789";
 
 /// What the person pastes, and what it left behind.
 pub(crate) struct Shop {
-    at: tempfile::TempDir,
+    pub(crate) at: tempfile::TempDir,
 }
 
 impl Shop {

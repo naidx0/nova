@@ -244,7 +244,7 @@ impl Bar {
                     </div>
                 }
                 if seen.lost {
-                    <button class="glass act canvas-back" class:canvas-under={!seen.low} on:click={Press::clone(&on(thing, |doc, view| _ = sight::shows_all(doc, view)))}>"Back to the drawing"</button>
+                    <button class="glass clear act canvas-back" class:canvas-under={!seen.low} on:click={Press::clone(&on(thing, |doc, view| _ = sight::shows_all(doc, view)))}>"Back to the drawing"</button>
                 }
                 if let Some([back, again]) = seen.steps {
                     <div class="glass canvas-steps" class:canvas-high={!seen.low} role="toolbar" aria-label="Steps" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
