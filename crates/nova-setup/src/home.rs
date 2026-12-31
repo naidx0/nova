@@ -214,7 +214,7 @@ impl Home {
         Ok(now)
     }
 
-    fn write(&self, now: &Now) -> io::Result<()> {
+    pub(crate) fn write(&self, now: &Now) -> io::Result<()> {
         step();
         now.write(&self.file("now"))
     }
@@ -587,7 +587,7 @@ impl Home {
     }
 
     /// Versions that nobody can come back to go, except one that still runs: the engine changes later than the window.
-    fn sweep(&self, now: &Now) {
+    pub(crate) fn sweep(&self, now: &Now) {
         let _ = (fs::remove_file(self.file(system::GOES)), fs::remove_file(self.comes()));
         self.tidies();
         let mut runs = None;

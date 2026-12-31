@@ -1011,6 +1011,36 @@ fn plays(s: &mut Screen, mut reel: Reel, mut each: impl FnMut(&mut Screen, f64))
     WALL.set(None);
 }
 
+/// "It was really good, 0.09, 0.010, about how fast it came out, how the tool calls appeared" (the owner of 0.0.11, 31 December).
+/// In this very turn 0.0.10 slid the page three times, and 0.0.11 nineteen: a line for each step and each thought, and each of
+/// them pushed all of it up. What is over goes into one line, so the page stands still while its agent works.
+#[test]
+fn the_page_stands_still_while_its_agent_works() {
+    for by in [By::Claude, By::Codex, By::Omp] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1100.0, 760.0, 1.0);
+        s.window.rate.screen = 60.0;
+        let reel = story(&mut s, by, false);
+        let when = |what: &str| reel.all.iter().find(|it| it.1 == what).unwrap().0;
+        let work = when("thought begins")..when("answer begins");
+        let (mut was, mut moves, mut slides, mut pictures) = (None, false, 0, 0);
+        plays(&mut s, reel, |s, at| {
+            if work.contains(&at) {
+                let y = s.window.ui.node(s.one(".talk-scroll")).scroll.y;
+                let now = was.replace(y).is_some_and(|was: f32| (was - y).abs() > 0.01);
+                slides += usize::from(now && !moves);
+                pictures += usize::from(now);
+                moves = now;
+            }
+        });
+        let motion = pictures as f64 / 60.0;
+        assert!(
+            slides <= 6 && motion <= 2.5,
+            "{by:?}: the page slides {slides} times, {motion:.1} s of them in motion"
+        );
+    }
+}
+
 /// "The turn as a test that holds the order and the place of every row from its first picture to the end of the turn, and that no
 /// row ever goes over another one" (LEAD, 30 December, #730). A thought, a search, a file, tests that fail, the change, tests that
 /// pass, an answer. Each row stands from its first picture on, in the order in which they came, under the one before it, and what

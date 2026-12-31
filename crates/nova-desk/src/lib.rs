@@ -61,6 +61,7 @@ mod numbered;
 mod own;
 mod places;
 mod plans;
+mod proof;
 pub mod relay;
 mod roads;
 mod rooms;
@@ -129,6 +130,7 @@ pub use notice::Notice;
 pub use numbered::{Common, Order, RowNumber, RowStands};
 pub use places::{Area, Divider, Fact, Held as Hold, Onto, Pane, PaneId, Side, Stood, Strip, Tab, TabId, View};
 pub use plans::{Doing, Far, Under, far, goes, plan_says};
+pub use proof::{Changed, Proof, Ran as TestRun, Shows as Proves, Stand, Tests};
 pub use row::{Close, End, Is, Line, Message, Question, Reads, Row, Shot, Told};
 pub use servers::Added;
 pub use short::{command as command_name, name as short_name, one as one_word};
@@ -377,6 +379,8 @@ pub(crate) struct Host {
     pub laptop: bool,
     /// What it says that it is. Nothing from an older version.
     pub made: Option<nova_model::computer::Kind>,
+    /// The Nova that ran there when it was last here.
+    pub version: String,
     system: String,
     /// Its main agent.
     nova: Option<ThingId>,
@@ -771,6 +775,7 @@ struct Last {
     name: String,
     laptop: bool,
     made: Option<nova_model::computer::Kind>,
+    version: String,
     system: String,
     nova: Option<ThingId>,
     seen: Ms,
@@ -967,7 +972,7 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last { id, road, name, laptop, made, system, nova, seen, agents, github, plugins, .. } = last;
+        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, plugins, .. } = last;
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -975,6 +980,7 @@ impl Desk {
             name,
             laptop,
             made,
+            version,
             system,
             nova,
             seen,
@@ -1132,8 +1138,10 @@ impl Desk {
             // Pages are not in here: whoever has them hears that before.
             Down::Welcome { .. }
             | Down::Bye { .. }
+            | Down::ComesNewest
             | Down::Page(_)
             | Down::Window(_)
+            | Down::Another(_)
             | Down::PageCut { .. }
             | Down::ShowLent { .. }
             | Down::Freely(_)
@@ -1349,6 +1357,7 @@ impl Desk {
         let it = &mut self.hosts[h];
         (it.id, it.name, it.laptop, it.made, it.system, it.nova) =
             (Some(host.id), host.name, host.laptop, host.made, host.system, Some(nova));
+        it.version = host.version;
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
         (it.start, it.there) = (Some(start), false);
         it.told.clear();
@@ -3691,7 +3700,9 @@ impl Desk {
         let read = spent.input.zip(spent.cached).map(|(all, cached)| all.saturating_sub(cached));
         let model = it.model.as_ref().map(|model| self.model_called(thing, model));
         let done = it.why == nova_model::Why::Done;
-        let ended = Some(end).filter(|end| done && chat.worked(end)).and_then(|end| chat.outcome(end));
+        // What proves its work stands in that line instead.
+        let plain = done && self.proof(thing, row).is_none();
+        let ended = Some(end).filter(|end| plain && chat.worked(end)).and_then(|end| chat.outcome(end));
         Some(Told {
             at: end.at,
             took: chat.took(end),
@@ -3711,6 +3722,18 @@ impl Desk {
         let (end, it) = chat.ended_with(row)?;
         let id = RowId { item: end.id, part: Part::Read };
         Some((chat::read_for(it)?, id, chat.is_open(id)))
+    }
+
+    /// What proves the work on code that ends with this row.
+    pub fn proof(&self, thing: ThingId, row: usize) -> Option<&Proof> {
+        self.proof_at(thing, self.chat(thing)?.rows().get(row)?.id)
+    }
+
+    pub fn proof_at(&self, thing: ThingId, row: RowId) -> Option<&Proof> {
+        match self.chat(thing)?.made(row)? {
+            chat::Made::Files(_, proof) => proof.as_deref(),
+            _ => None,
+        }
     }
 
     /// The files that stand as made under the turn that ends here.
@@ -4173,6 +4196,7 @@ impl Desk {
             name: host.name.clone(),
             laptop: host.laptop,
             made: host.made,
+            version: host.version.clone(),
             system: host.system.clone(),
             nova: host.nova,
             seen: host.seen,

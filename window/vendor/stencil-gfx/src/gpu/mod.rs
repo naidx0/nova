@@ -587,7 +587,7 @@ impl<B: Backend> Device<B> {
 		}
 		Pipeline {
 			raw,
-			#[cfg(all(test, windows))]
+			#[cfg(test)]
 			serial: PIPELINE_SERIAL.fetch_add(1, Ordering::Relaxed),
 			layout: desc.layout.id,
 			shapes,
@@ -1101,14 +1101,14 @@ pub struct Layout<B: Backend = Native> {
 
 /// Tests distinguish a pipeline built before a frame from one the frame
 /// built itself, even when other devices are compiling concurrently.
-#[cfg(all(test, windows))]
+#[cfg(test)]
 pub(crate) static PIPELINE_SERIAL: AtomicU32 = AtomicU32::new(0);
 
 /// A render pipeline. Cloning shares it.
 #[derive(Clone, Debug)]
 pub struct Pipeline<B: Backend = Native> {
 	raw:               Option<B::Pipeline>,
-	#[cfg(all(test, windows))]
+	#[cfg(test)]
 	pub(crate) serial: u32,
 	/// [`Layout::id`] of its layout.
 	layout:            u32,
