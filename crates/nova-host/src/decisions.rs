@@ -204,6 +204,11 @@ fn behind(w: &Write, id: DecisionId) -> Result<Behind> {
     Ok(w.kept(BEHIND, id.0)?.unwrap_or_default())
 }
 
+/// Somebody decided it once and took that back.
+pub(crate) fn was_taken_back(w: &Write, id: DecisionId) -> Result<bool> {
+    Ok(behind(w, id)?.hands_off)
+}
+
 fn errand(w: &mut Write, id: Uuid, it: &Errand) -> Result<()> {
     w.keep(ERRAND, id, Some(it))
 }

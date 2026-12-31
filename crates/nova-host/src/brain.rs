@@ -94,9 +94,9 @@ pub struct Inbox {
     /// How far it was read for letters of servers that are no mailbox, while there was none.
     no_letters: Mutex<String>,
     /// The open cards of services by the page that they are about, as the last look had them.
-    cards: Mutex<HashMap<String, (DecisionId, String)>>,
+    cards: Mutex<Option<HashMap<String, (DecisionId, String)>>>,
     /// The open cards of letters by what the letter is called, the oldest first, as the last look had them.
-    letters: Mutex<Vec<(String, DecisionId)>>,
+    letters: Mutex<Option<Vec<(String, DecisionId)>>>,
     /// What waits for the person, as every window of theirs was told last.
     waits: Mutex<Vec<Talk>>,
     /// How far the Inbox had turned when they were told, and the open cards of letters then.
@@ -287,8 +287,9 @@ impl Inbox {
         let cards = crate::lock(&self.cards);
         for talk in talks {
             let service = talk.url.as_deref().filter(|_| matches!(talk.kind, Kind::Service | Kind::Message));
-            talk.card =
-                service.and_then(|url| Some(cards.get(page(url))?.0)).or_else(|| letters.get(&talk.id).copied());
+            talk.card = service
+                .and_then(|url| Some(cards.as_ref()?.get(page(url))?.0))
+                .or_else(|| letters.get(&talk.id).copied());
         }
     }
 
@@ -297,7 +298,7 @@ impl Inbox {
         let mut all = b.waiting()?;
         self.carded(letters, &mut all);
         let cards = crate::lock(&self.cards);
-        let asked = |url: &str| cards.get(page(url)).is_some_and(|it| it.1 == "github");
+        let asked = |url: &str| cards.as_ref().and_then(|it| it.get(page(url))).is_some_and(|it| it.1 == "github");
         all.retain(|it| !it.url.as_deref().is_some_and(asked));
         Ok(all)
     }
@@ -670,9 +671,18 @@ impl Host {
             .filter(|it| it.source == "github" || SERVICES.iter().any(|s| s.name() == it.source))
             .filter_map(|it| Some((page(it.url.as_deref()?).to_owned(), (it.id, it.source.clone()))))
             .collect();
-        let was = std::mem::replace(&mut *crate::lock(&self.inbox.cards), open.clone());
+        // The first look after a start knows of no change.
+        let had = crate::lock(&self.inbox.cards).replace(open.clone());
+        let was = had.as_ref().unwrap_or(&open);
         for (url, (_, source)) in was.iter().filter(|it| !open.contains_key(it.0)) {
             self.inbox.with(|b| b.decided(source, url)).map_err(why)?;
+        }
+        for (url, (id, source)) in open.iter().filter(|it| !was.contains_key(it.0)) {
+            let back =
+                self.core().store.write(Keep::Soon, |w| crate::decisions::was_taken_back(w, *id)).map_err(lost)?;
+            if back.0 {
+                self.inbox.with(|b| b.taken_back(source, url)).map_err(why)?;
+            }
         }
         let posts = self.core().store.write(Keep::Soon, |w| w.servers()).map_err(lost)?.0;
         let others: BTreeSet<_> = posts.iter().filter(|it| is_other_post(it)).map(|it| it.id).collect();
@@ -915,7 +925,10 @@ impl Host {
 
     /// A letter stands as a card and in its talk. What the person did with the card is done there, too.
     fn letter_cards(self: &Arc<Self>) -> Vec<(String, DecisionId)> {
-        let was = crate::lock(&self.inbox.letters).clone();
+        let had = crate::lock(&self.inbox.letters).clone();
+        // The first look after a start knows of no change.
+        let first = had.is_none();
+        let was = had.unwrap_or_default();
         let done = |state: &Decided| matches!(state, Decided::Chosen { .. } | Decided::Handled { .. });
         let Ok(mut open) = self.standing(&self.core()) else { return was };
         let read = self.write(Keep::Soon, |w| {
@@ -930,11 +943,21 @@ impl Host {
                     over.push(ext.clone());
                 }
             }
-            Ok((open, over))
+            let mut back = vec![];
+            for (ext, id) in open.iter().filter(|it| !first && !was.contains(it)) {
+                if crate::decisions::was_taken_back(w, *id)? {
+                    back.push(ext.clone());
+                }
+            }
+            Ok((open, over, back))
         });
-        let Ok((open, over)) = read else { return was };
-        if self.inbox.with(|b| over.iter().try_for_each(|it| b.letter_done(it))).is_ok() {
-            crate::lock(&self.inbox.letters).clone_from(&open);
+        let Ok((open, over, back)) = read else { return was };
+        let says = self.inbox.with(|b| {
+            over.iter().try_for_each(|it| b.letter_done(it))?;
+            back.iter().try_for_each(|it| b.letter_back(it))
+        });
+        if says.is_ok() {
+            *crate::lock(&self.inbox.letters) = Some(open.clone());
         }
         open
     }
