@@ -274,7 +274,7 @@ export function inbox(view, open, press) {
     keep(el("cards"), rows)
     const item = place(key), at = item?.getBoundingClientRect()
     if (top != null && at) el("control").scrollTop += at.top - top
-    const large = el("cards").querySelector(".card:not(.fits)")
+    const large = el("cards").querySelector(".card:not(.notice,.fits)")
     if (large) one_row(large)
     large?.classList.add("fits")
     if (item?.matches(".card")) item.scrollIntoView({block:"nearest"})
