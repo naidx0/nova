@@ -2624,3 +2624,74 @@ fn film_of_a_program_that_is_lent() {
     film.rolls(1300.0);
     film.ends();
 }
+
+/// 47: somebody splits the view, and wants one of the open tabs beside their session.
+#[test]
+#[ignore = "pictures to look at"]
+fn who_splits_the_view_is_offered_the_open_tabs() {
+    let says_all = |s: &mut Screen| {
+        let at = crate::nova::now() - 200 * MINUTE;
+        let all = [
+            (
+                0,
+                "What do we ask for a jar at the market?",
+                "**7 euros**, and 13 for two. The other stalls ask 6.50 to 8.",
+            ),
+            (1, "Are the labels for the lids at the printer?", "Yes, 400 of them. They come on Thursday."),
+        ];
+        s.window.nova.act(|d| {
+            all.into_iter().for_each(|(n, asked, answer)| d.hear(HERE, talk(old(n), 5001, at, asked, answer)))
+        });
+        s.run(400.0);
+    };
+    let talks = || {
+        let mut s = forgotten();
+        s.window.nova.act(|d| d.go(View::Thing(old(0))));
+        s.run(400.0);
+        says_all(&mut s);
+        s
+    };
+    // The place of `over_nothing` lies on one of the lines here.
+    let splits = |it: &mut Look| {
+        it.s.key(Key::Char('d'), CTRL);
+        let (x, y) = (it.wide - 12.0, it.s.window.ui.viewport.h - 60.0);
+        it.s.does(InputEvent::PointerMove { x, y, pointer: Pointer::default(), mods: PLAIN });
+        it.s.run(700.0);
+    };
+    each("47-split", talks, |it| {
+        splits(it);
+        it.shot("1-splits");
+        it.s.types("labels");
+        it.s.run(400.0);
+        it.shot("2-looks-for-one");
+    });
+    let with_page = || {
+        let mut s = forgotten();
+        page(&mut s);
+        says(&mut s, News::Address("https://orders.example/today".into()));
+        says(&mut s, News::Title("Orders of today".into()));
+        says(&mut s, News::Loaded { ok: true });
+        s.window.nova.act(|d| d.go(View::Thing(old(0))));
+        s.run(400.0);
+        says_all(&mut s);
+        s
+    };
+    each("47-page", with_page, |it| {
+        splits(it);
+        it.shot("1-splits");
+    });
+    each("47-comes", talks, |it| {
+        splits(it);
+        // In the version before the same session stands under the box.
+        let all = it.s.all(".pane.on .goes");
+        let row = all.into_iter().find(|row| it.s.window.ui.text_content(*row).starts_with("Labels for the lids"));
+        if let Some(row) = row {
+            it.s.press_with(row, PointerButton::Primary);
+        }
+        it.s.run(400.0);
+        says_all(&mut it.s);
+        it.s.over_nothing();
+        it.shot("1-pressed");
+    });
+    WALL.set(None);
+}

@@ -486,7 +486,7 @@ impl Screen {
     }
 
     /// Nobody presses what is not in sight yet: where its place opens just now, one waits until it is there.
-    fn opens_first(&mut self, node: NodeId) {
+    pub fn opens_first(&mut self, node: NodeId) {
         // A pane beside another one comes from its edge. A busy machine draws few pictures until what is in it is known.
         for _ in 0..40 {
             let Some(pane) = self.window.ui.closest(node, ".pane") else { break };

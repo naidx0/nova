@@ -1000,6 +1000,8 @@ impl Server {
     fn start(tools: &Tools) -> std::io::Result<Self> {
         let mut command = Command::new(&tools.program);
         command.args(&tools.args).envs(tools.env.iter().cloned()).kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
         // Read by a thread of its own. On Windows Tokio reads such a pipe on one of its threads for blocking work, and while
         // one of those is at work a paused clock stands still: with a program that waits it would stand for ever.
         let (out, into) = std::io::pipe()?;
@@ -2106,4 +2108,15 @@ impl Drop for Within {
     fn drop(&mut self) {
         self.end();
     }
+}
+
+/// As the program of a real agent leads one. Otherwise the mark of its session leads another engine on this computer up to
+/// whoever holds this one, and that is ended with the work of a session of the same id: a test, by the test beside it.
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn what_brings_the_tools_leads_a_group_of_its_own() {
+    let server = Server::start(&Tools { program: "/bin/cat".into(), args: vec![], env: vec![] }).unwrap();
+    let id = server._child.id().unwrap() as i32;
+    // SAFETY: it takes a number and gives one.
+    assert_eq!(unsafe { libc::getpgid(id) }, id);
 }

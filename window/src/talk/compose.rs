@@ -121,6 +121,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             }
         </div>
         {|doc: &mut Document, at| above(doc, at, nova, thing, asked, seen)}
+        if new && !page && !asked.open() && first.is_none() { <div>{|doc: &mut Document, at| fresh::half::draw(doc, at, nova, thing)}</div> }
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
@@ -231,7 +232,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                             hand(doc, move |n| waits::from_box(n, thing, down));
                         }
                     }
-                    if ev.key == Some(Key::Escape) && alone && !new {
+                    if ev.key == Some(Key::Escape) && alone && !page {
                         crate::keys::escapes(doc, thing);
                     }
                     // In a new tab they go through what Enter could do, and out of an empty box to what is under it.
@@ -239,10 +240,14 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         pages::without(doc, ev.current);
                     }
                     if let Some(Key::Down | Key::Up) = ev.key && alone && new && helps::at_end(doc, ev.current) {
-                        let (down, first) = (ev.key == Some(Key::Down), drawn(doc, ".pane.on .fresh .goes"));
+                        let (down, first) = (ev.key == Some(Key::Down), drawn(doc, ".pane.on .fresh .others .goes"));
                         let lit = drawn(doc, ".pane.on .fresh .goes.at");
                         if lit.is_none() {
                             if down && fresh::enters(doc, ev.current) {
+                                ev.prevent();
+                            }
+                            // Over the box stand the tabs that can come into this half.
+                            if !down && doc.input_value(ev.current).is_empty() && fresh::half::enters(doc, ev.current) {
                                 ev.prevent();
                             }
                         } else if down

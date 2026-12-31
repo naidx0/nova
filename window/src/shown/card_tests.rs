@@ -674,6 +674,40 @@ fn a_card_whose_answer_is_taken_back_comes_into_sight_as_a_whole() {
     }
 }
 
+/// Its engine can be quicker than the next picture, and then its row is drawn for the first time with a card that asks already.
+/// It comes into sight all the same, and is written in at once.
+#[test]
+fn a_card_that_asks_again_before_it_is_drawn_comes_into_sight_as_well() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    let (card, more) = (EASTER.replace('\n', "\\n"), "More.\\n\\n".repeat(90));
+    s.say(&format!("say {more}{card}\nhold\nsay {more}The end.\nhold later"));
+    s.until("it asks and works", |s| !s.all(SEND).is_empty());
+    s.run(300.0);
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    s.press(SEND);
+    s.until("it waits over the box", |s| !s.all(".waits-line").is_empty());
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it wrote on", |s| s.each(".answer").iter().any(|it| it.ends_with("The end.")));
+    s.run(600.0);
+    assert!(s.all(".ask-card").is_empty(), "it is far away");
+    let of = thing(&s);
+    let (item, text) = s.window.nova.desk.said_waiting(of).first().map(|it| (it.item, it.text.to_owned())).unwrap();
+    s.window.nova.act(|d| d.remove(of, item));
+    s.until("its engine knows it", |s| {
+        s.all(".waits-line").is_empty() && s.window.nova.desk.said_waiting(of).is_empty()
+    });
+    assert!(super::card::comes_back(&mut s.window.nova, of, item, (&text, &[]), true));
+    s.until("it asks again", |s| !s.all(SEND).is_empty());
+    s.run(800.0);
+    let ([_, y, _, high], [_, top, ..]) = (s.rect(s.one(".ask-card")), s.rect(s.one(".talk-scroll")));
+    let end = s.rect(s.one(".dock"))[1];
+    assert!(y >= top && y + high <= end, "{y} and {high} high, between {top} and {end}");
+    assert!(
+        s.window.ui.focused().is_some_and(|it| s.window.ui.closest(it, ".ask-card").is_some()),
+        "one goes on in it"
+    );
+}
+
 /// Its agent asks the very same again while the answer still waits. That is one question: neither card asks it again, and taken
 /// back the answer is in both. The first one stood there open, as if nothing had been said, and the answer was in the other.
 #[test]
