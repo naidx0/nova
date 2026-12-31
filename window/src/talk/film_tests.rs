@@ -1083,7 +1083,8 @@ fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
         let says = s.each(".told-what").join(", ");
         let twice = says.matches("tests of the receipt").count();
         assert_eq!((twice, s.each(".told-wrong")), (2, vec!["1 failed".to_owned()]), "each run is a row: {says}");
-        assert!(s.says(".told-end").starts_with("Done in"), "{}", s.text());
+        // The line that proves its work stands where "Done in" did (decided 61).
+        assert!(s.says(".proof-three").starts_with("48 tests passed"), "{}", s.text());
         // The person goes on: all of it goes into its line, and nothing over that line moves down for it.
         super::looks(&mut s.window.nova, thing, None);
         s.run(1000.0);
