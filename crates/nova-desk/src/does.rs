@@ -19,6 +19,8 @@ pub enum Doable {
     Go(Where),
     /// A new issue where Nova is made.
     Broke,
+    /// What of Nova takes how much memory, in a file.
+    Weighs,
     /// Which version this is, and whether there is a newer one.
     Updates,
 }
@@ -49,6 +51,9 @@ pub struct CanDo {
 
 /// The name of `Doable::Broke`, in the search and in the settings.
 pub const BROKE: &str = "Tell us what broke on GitHub";
+
+/// The name of `Doable::Weighs`.
+const WEIGHS: &str = "What Nova keeps in memory";
 
 /// They say nothing about what is meant.
 const QUIET: [&str; 14] =
@@ -207,6 +212,7 @@ impl Desk {
                     |fit| (fit, CanDo { does: Doable::Broke, name: BROKE.into(), end: String::new(), is_key: false });
                 fit.map(can)
             })
+            .chain(plain(Doable::Weighs, WEIGHS, "ram size large heavy slow what takes uses much"))
             .chain(plain(Doable::Updates, "Updates of Nova", "version newest check release changelog what is new"))
             .chain(plain(Doable::Terminal, "New terminal", "shell console command open"))
             .chain(

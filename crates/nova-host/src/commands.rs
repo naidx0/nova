@@ -210,6 +210,11 @@ pub fn forget(w: &mut Write, thing: ThingId) -> Result<()> {
     Ok(())
 }
 
+/// Every session that waits for a command.
+pub fn owners(w: &Write) -> Result<Vec<ThingId>> {
+    Ok(w.all_kept::<Wait>(OPEN)?.into_iter().map(|it| it.1.owner).collect())
+}
+
 /// What this session left running and waits for, or is about to end: its calls, and terminals that are to wake it. No server.
 pub fn left(w: &Write, owner: ThingId) -> Result<Vec<Uuid>> {
     let all = w.all_kept::<Wait>(OPEN)?;

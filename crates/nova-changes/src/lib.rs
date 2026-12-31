@@ -186,6 +186,11 @@ impl Shelf {
     pub fn rests(&self, after: Duration) -> bool {
         self.looks.rests(after)
     }
+
+    /// How many looks stay for whoever reads on in them, and how many bytes those have.
+    pub fn holds(&self) -> (usize, usize) {
+        self.looks.holds()
+    }
 }
 
 /// One repository, or a folder without one.

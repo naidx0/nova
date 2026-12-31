@@ -158,7 +158,7 @@ const SHOWS: f32 = 72.0;
 /// The air over the first thing in sight.
 const TOP: f32 = 12.0;
 /// Over so much of its upper edge the talk goes out of sight.
-const GONE: f32 = 24.0;
+pub const GONE: f32 = 24.0;
 
 /// So long is a row lit that one was led to: `--meant`.
 const MEANT: f64 = 1_600.0;
@@ -334,6 +334,8 @@ pub struct Talk {
     began: Option<usize>,
     /// The same, and how far down in it one stood, until it is laid out.
     back_to: Option<(RowId, f32)>,
+    /// That row was there in the picture before.
+    back_there: bool,
     /// The row on top and how far down in it one is, for who reads further up.
     stands: Option<(RowId, f32)>,
     writing: Option<RowId>,
@@ -987,6 +989,7 @@ impl Area for Talk {
                 let stood = self.stood_at(nova).filter(|_| !looked_for);
                 let row = &stood.map_or(*row, |it| it.0);
                 self.back_to = stood.map(|it| (it.1, it.2));
+                self.back_there = false;
                 self.began = Some(*row).filter(|_| !looked_for);
                 self.eye.follows.set(false);
                 // The desk knows it, for it led there. So it hears when this is at the end again.
@@ -1066,9 +1069,13 @@ impl Area for Talk {
         if let Some((id, down)) = self.back_to {
             doc.rect(self.scroll);
             let row = nova.desk.row_ids(self.thing).position(|it| it.0 == id).filter(|_| !self.eye.follows.get());
-            if row.is_none_or(|row| doc.mounted_items(self.list).contains(&row)) {
+            // The first picture still takes a row for as high as it was guessed, and one can have stood further down in it.
+            let settled = |row| doc.mounted_items(self.list).contains(&row) && self.back_there;
+            if row.is_none_or(settled) {
                 self.back_to = None;
             }
+            self.back_there = row.is_some_and(|row| doc.mounted_items(self.list).contains(&row));
+            doc.wake_at(doc.now);
             if let Some(row) = row {
                 let y = doc.item_top(self.list, row) + down * nova.larger();
                 self.eye.y.set(y.clamp(0.0, doc.max_scroll(self.scroll).y));

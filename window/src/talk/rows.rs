@@ -48,6 +48,8 @@ impl Around {
 /// What a drawn row shows, so that one that looks the same is not drawn again.
 #[derive(Clone, Copy, PartialEq)]
 struct Shown {
+    /// The runs of a helper that began here.
+    runs: u64,
     /// Which tools that a message names lead somewhere.
     leads: u64,
     id: RowId,
@@ -697,7 +699,15 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let asks = blocks && shown::parts::may_ask(words);
     let heard = asks.then(|| heard(nova, thing, i)).flatten();
     let cards = asks.then(|| shown::card::All::of(nova, thing, row.id, words, heard.is_some()));
+    let runs = nova.desk.runs_at(thing, i);
     let shown = Shown {
+        runs: if runs.is_empty() {
+            0
+        } else {
+            let mut hash = DefaultHasher::new();
+            runs.iter().for_each(|it| (&it.brief, &it.says, &it.folder).hash(&mut hash));
+            hash.finish() | 1
+        },
         id: row.id,
         heard: cards.as_ref().map(|cards| {
             let mut hash = DefaultHasher::new();
@@ -792,6 +802,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-whole", whole);
     doc.toggle_class(node, "row-newest", shown.told == Some(true));
     draw(doc, node, nova, thing, row, shown, told.map(|it| (it, below)));
+    swap::begins(doc, node, &runs);
     if let Some(cards) = cards {
         let kept = nova.see::<shown::picks::Kept>().of(thing, shown.id);
         shown::picks::stands(doc, node, (thing, shown.id), heard, kept, whole);
@@ -827,6 +838,12 @@ pub fn is_thought(doc: &Document, node: NodeId) -> bool {
     doc.state::<Shown>(node).is_some_and(|it| it.thought)
 }
 
+/// What an open step says of its lines that are not here, when they do not come by themselves in a moment.
+pub(super) fn lacks(nova: &Nova, thing: ThingId, id: RowId, it: &Line) -> Option<String> {
+    let lacks = nova.desk.lacks_lines(thing, id).filter(|_| it.open)?;
+    (!lacks.1).then_some(lacks.0)
+}
+
 /// The words of a row, as they stand there.
 pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
     let some = |all: &[&str]| all.iter().filter(|it| !it.is_empty()).copied().collect::<Vec<_>>().join(" ");
@@ -837,9 +854,11 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             let changes = it.changes.map_or_else(String::new, |it| words::lines(it.added, it.removed));
             let line = some(&[it.verb, &it.thing, &changes, it.came().unwrap_or_default()]);
             if it.open && !it.out.is_empty() {
-                format!("{line}\n{}", it.out.trim_end())
+                // Nobody takes the end of it for the whole.
+                let lacks = nova.desk.lacks_lines(thing, row.id).map(|it| it.0 + "\n").unwrap_or_default();
+                format!("{line}\n{lacks}{}", it.out.trim_end())
             } else {
-                [&[&*line], &*it.last].concat().join("\n")
+                std::iter::once(&line).chain(&it.last).map(|it| &**it).collect::<Vec<_>>().join("\n")
             }
         }
         Is::Passed { all, open } => {
@@ -1840,12 +1859,13 @@ fn work(
                     }
                 </div>
             } else if !it.last.is_empty() {
-                <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{*line}</pre> }</div>
+                <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{line}</pre> }</div>
             }
             if !bare && !is_shot { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="gave" class:thought={it.thought} class:to-agent={told}>
                     if let Some(path) = wrote.clone() { {|doc: &mut Document, at| there::file(doc, at, thing, path)} }
                     else if let Some(about) = about { <pre class="gave-of">{about}</pre> }
+                    if let Some(lacks) = lacks(nova, thing, id, it) { <p class="gave-none">{lacks}</p> }
                     if changed {
                         <div class="gave-out scrolls">
                             for (i, line) in came.lines().enumerate(), key = i { <pre class={part(line)}>{line}</pre> }

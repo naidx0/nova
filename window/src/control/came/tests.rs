@@ -4183,8 +4183,26 @@ fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
 /// The second press at once came to the next letter, which had moved there, and opened it. Its own Clear is meant as well.
 #[test]
 fn two_are_cleared_with_two_presses_in_one_place() {
-    let post = tempfile::tempdir().unwrap();
-    let mut s = with_letters(post.path());
+    // None that asks: such a line says "Cleared" in its place, and then nothing moves there.
+    let mut s = Screen::with(|data| {
+        let (mut brain, now) = (Brain::open(&data.join("brain.db")).unwrap(), crate::nova::now());
+        brain.feed("ada", Kind::Mail, "ada@example.com", "").unwrap();
+        brain.looked("ada", now, "").unwrap();
+        for (n, title) in ["Your order has shipped", "The paper is here"].into_iter().enumerate() {
+            let one = Came {
+                ext: n.to_string(),
+                talk: n.to_string(),
+                title: title.into(),
+                handle: format!("{n}@example.com"),
+                name: "The shop".into(),
+                at: now - 60_000,
+                text: "It lies at the door.".into(),
+                asks: Some(false),
+                ..Came::default()
+            };
+            brain.put("ada", &[one], None, now).unwrap();
+        }
+    });
     opens(&mut s);
     s.until("the letters", |s| s.all(".mail-one").len() == 2);
     let row = s.all(".mail-row:has(.mail-one)")[0];

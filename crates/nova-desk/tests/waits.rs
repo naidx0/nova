@@ -301,13 +301,14 @@ fn the_arrow_goes_through_them() {
 }
 
 /// What was given to a card is changed in the card, and its lines are nothing that a person writes. The arrow passes over them,
-/// and taken back they come into no box: from its agent, with a stop, and while its computer is away. When the card is not here
-/// nothing else has them, so then they do.
+/// and taken back they come into no box but into the card: from its agent, with a stop, and while its computer is away. When the
+/// card is not here nothing else has them, so then they do.
 #[test]
 fn what_was_given_to_a_card_comes_into_no_box() {
     let card = "```ask\ntitle Before I begin\nWhich boxes? | any of Small, *Family\nOrder until | a day\n```";
     let lines = "Before I begin\nWhich boxes? | Small | changed\nOrder until | | left open";
     let (mut w, t) = at_work(&["One."]);
+    w.app.desk.draws_cards();
     let one = of(&w, t, "One.");
     let gives = |w: &mut World| {
         w.app.desk.say_back(t, lines, vec![]);
@@ -324,6 +325,7 @@ fn what_was_given_to_a_card_comes_into_no_box() {
     w.all[0].add(t, Body::Words { text: card.into(), done: true });
     w.rest();
     let given = gives(&mut w);
+    assert_eq!(w.app.desk.joins(t, given), None, "in one message with other words its card would not know it");
     assert!(w.app.desk.edit_next(t, false));
     assert_eq!(w.app.desk.edits(t).map(|it| it.0), Some(one), "the arrow passes over it");
     assert!(!w.app.desk.edit_next(t, true));
@@ -332,11 +334,21 @@ fn what_was_given_to_a_card_comes_into_no_box() {
     w.act();
     w.rest();
     assert_eq!((says(&w, t), w.app.desk.paper(t).text), (vec!["One.".into()], ""));
+    // Its window sends what is in the card, or changes it, and then it is as that says.
+    let is_card = |it: &&Item| matches!(&it.body, Body::Words { text, .. } if text == card);
+    let row = w.all[0].file.items[&t].iter().find(is_card).unwrap().id;
+    let in_card = |w: &mut World| {
+        let all: Vec<_> = w.app.desk.in_cards(t, row).map(|(nth, is)| (nth, is.contains("Small"))).collect();
+        w.app.desk.fills_card(t, row, 0, None);
+        all
+    };
+    assert_eq!(in_card(&mut w), [(0, true)]);
     gives(&mut w);
     w.app.desk.stop(t);
     w.act();
     w.rest();
     assert_eq!((says(&w, t).len(), w.app.desk.paper(t).text), (0, "One."), "what one wrote is back, and only that");
+    assert_eq!(in_card(&mut w), [(0, true)], "after a stop");
     w.app.desk.typed(t, "");
     w.app.cut(&mut w.all, 0);
     w.app.desk.say_back(t, lines, vec![]);
@@ -344,6 +356,7 @@ fn what_was_given_to_a_card_comes_into_no_box() {
     let given = of(&w, t, lines);
     w.app.desk.take_back(t, given);
     assert_eq!((says(&w, t).len(), w.app.desk.paper(t).text), (0, ""));
+    assert_eq!(in_card(&mut w), [(0, true)], "it never left");
 }
 
 /// Its computer is away and has not heard of it: it is changed right here, and goes as it is now.

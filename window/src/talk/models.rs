@@ -189,11 +189,7 @@ impl Area for Models {
             rows.retain(|it| !matches!(it, InList::Head(_)));
         }
         // An agent that cannot be told what the person lets agents do says so before it is chosen.
-        let home = nova.desk.host_for(c.thing);
-        let rests = |agent: &str| {
-            let agent = nova_model::of_account(agent).0;
-            nova.desk.agent_may(home, agent).filter(|_| nova.desk.unheld(home, agent).is_some())
-        };
+        let rests = |agent: &str| nova.desk.rests(c.thing, agent);
         // What a provider offers stands in its line and comes and goes with it.
         let mut all: Vec<(InList, Vec<InList>)> = vec![];
         for row in rows {

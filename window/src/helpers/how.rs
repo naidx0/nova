@@ -6,8 +6,8 @@ use stencil_ui::{Document, NodeId, ui};
 
 use crate::{clock, signs};
 
-/// A name of more letters is longer than what stands under each other begins behind.
-const LONG: usize = 28;
+/// A name that is wider is longer than what stands under each other begins behind.
+const LONG: usize = 1372;
 
 /// So many runs are told under the pointer.
 const TOLD: usize = 3;
@@ -36,17 +36,21 @@ pub fn whole(d: &Desk, id: ThingId) -> String {
     d.how_it_ran(id).into_iter().map(|it| it.0.join(", ")).collect::<Vec<_>>().join(". ")
 }
 
-/// How many letters of the usual width it is as long as. Capitals are wider, and some letters much wider.
+/// How wide it is, in hundredths of the size of its letters: as Geist draws them at the weight of a name, by kinds.
 fn wide(text: &str) -> usize {
     let one = |it: char| match it {
-        'W' | 'M' | 'w' | 'm' => 17,
-        it if it.is_uppercase() => 13,
-        _ => 10,
+        'i' | 'j' | 'l' | 'I' | ' ' | '.' | ',' | '\'' | ':' | '(' | ')' => 28,
+        'f' | 'r' | 't' | '-' => 41,
+        'a' | 'c' | 'e' | 's' | 'v' | 'y' | 'z' => 57,
+        'W' | 'M' | 'w' | 'm' => 90,
+        it if it.is_uppercase() => 70,
+        it if it.is_ascii_lowercase() => 60,
+        _ => 64,
     };
-    text.chars().map(one).sum::<usize>().div_ceil(10)
+    text.chars().map(one).sum()
 }
 
-/// How many letters the longest name, model and computer of the list have. What gives way for a name is counted from these, so
+/// How wide the longest name, model and computer of the list are. What gives way for a name is counted from these, so
 /// that it does in every line at the same place.
 pub fn columns<'a>(all: impl Iterator<Item = (&'a str, &'a str, Option<&'a RanOn>)>) -> String {
     let long = |all: [usize; 3], (name, model, on): (&str, &str, Option<&RanOn>)| {

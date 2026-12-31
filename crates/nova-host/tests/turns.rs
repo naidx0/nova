@@ -1342,7 +1342,7 @@ async fn what_goes_wrong_is_said_with_the_name_that_a_person_knows() {
                 let (tell, _) = tokio::sync::mpsc::channel(1);
                 let (into, events) = tokio::sync::mpsc::channel(1);
                 into.send(Event::Gone(Why::CutOff)).await.unwrap();
-                Session { tell, events }
+                Session { tell, events, straight: Default::default() }
             })
         }
     }

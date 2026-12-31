@@ -262,6 +262,39 @@ async fn answers(p: &mut Program) -> String {
     text
 }
 
+/// It waits for its plan out of sight, and its program goes meanwhile. The message stays, and so does one that is typed and
+/// sent there later. Both go once, to one program that knows the talk.
+#[tokio::test]
+async fn what_waits_at_a_limit_stays_when_its_program_goes_out_of_sight() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let limits = Limits { unseen: ms(300), spare: || true, tick: ms(1_000), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    let until = nova_store::now() + 3 * HOUR;
+    let one = refused(&mut w, &mut p, thing, "I am back", until).await;
+    w.send(Up::Close { thing });
+    p.gone().await;
+    w.look_at(thing).await;
+    let workspace = w.thing(thing).workspace;
+    w.send(Up::Soon(Some(Soon { thing, workspace, pick: pick_of("a") })));
+    w.wait(300).await;
+    let two = w.say(thing, "and this").await;
+    w.wait(300).await;
+    assert!(stands_until(&w, thing, until) && programs.none(), "nothing begins before the plan opens");
+    assert_eq!([one, two].map(|it| w.sent(it)), [Some(Sent::Waiting); 2]);
+    nova_store::AHEAD.fetch_add(3 * HOUR, Relaxed);
+    let mut p = programs.next().await;
+    assert_eq!(p.resume.as_deref(), Some("a-talk"));
+    for text in ["I am back", "and this"] {
+        assert!(answers(&mut p).await.ends_with(text));
+    }
+    w.ended(thing, 4).await;
+    w.wait(300).await;
+    assert!(programs.none() && no_message(&mut p));
+}
+
 /// It says until when, needs no press, and goes once: also when the computer slept over that time. One that is written
 /// meanwhile goes after it.
 #[tokio::test]
