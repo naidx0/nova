@@ -78,11 +78,6 @@ pub fn worked() -> f64 {
     seconds(inside) + seconds(ours)
 }
 
-/// `NOVA_ONE_BY_ONE=8 cargo nextest run ...`: in all these tests, as with `Screen::one_by_one`.
-pub fn pause() -> u64 {
-    std::env::var("NOVA_ONE_BY_ONE").ok().map_or(0, |it| it.parse().expect("so many milliseconds"))
-}
-
 /// Not a test: this program again, as the one that gives an agent Nova's own tools.
 #[test]
 #[ignore = "the engine of a test starts it"]
