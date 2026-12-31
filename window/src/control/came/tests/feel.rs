@@ -160,6 +160,19 @@ fn a_group_that_opened_for_a_hand_closes_when_nothing_went_there() {
     }
 }
 
+/// Somebody closed it by another way while the hand was full, and nothing opens because of that.
+#[test]
+fn a_group_that_somebody_else_closed_meanwhile_stays_closed() {
+    let mut s = many(6, |n| (n > 2).then(|| "Pier".into()));
+    over_the_group(&mut s);
+    s.run(700.0);
+    assert!(is_open(&s, "Pier"));
+    s.window.nova.act(|d| d.fold_group("Pier"));
+    s.key(Key::Escape, Modifiers::default());
+    s.run(400.0);
+    assert!(!is_open(&s, "Pier"));
+}
+
 /// A press that moves less than five points is a press.
 #[test]
 fn a_hand_that_shakes_does_not_take_anything() {

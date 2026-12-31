@@ -215,6 +215,49 @@ fn what_nobody_takes_goes_back_to_where_it_was() {
     }
 }
 
+/// One reads it before one lets go, also where a tab or a session gets another place.
+#[test]
+fn what_gets_another_place_says_where_too() {
+    let (mut s, all) = sessions(&["Till", "Receipt"]);
+    s.window.nova.act(|d| _ = d.make_group("Harbour"));
+    s.run(400.0);
+    let tab = tab_of(&s, all[0]);
+    let from = s.middle(tab);
+    let [x, y, w, h] = s.rect(s.one(".pane.on"));
+    let group = s.window.ui.get_element_by_id("group-Harbour").unwrap();
+    s.carries(from, (x + w * 0.9, y + h * 0.5));
+    assert_eq!(s.says(".gives-to"), "Open beside");
+    // Over its box it would be given to it.
+    moves_to(&mut s, (x + w * 0.5, y + h * 0.78));
+    assert_eq!(s.says(".gives-to"), "Open below");
+    moves_to(&mut s, (x + w * 0.5, y + h * 0.05));
+    assert_eq!(s.says(".gives-to"), "Open above");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(400.0);
+    let row = row_of(&s, all[0]);
+    let (from, to) = (s.middle(row), s.middle(group));
+    s.carries(from, to);
+    assert_eq!(s.says(".gives-to"), "Into Harbour");
+    s.key(Key::Escape, Modifiers::default());
+}
+
+/// In a window without room for the list, that lies over the page. A session goes from there beside another one, and one sees
+/// both and not the list.
+#[test]
+fn in_a_narrow_window_the_list_goes_when_a_session_was_put_beside_another() {
+    let (mut s, all) = sessions(&["Till", "Receipt"]);
+    s.window.ui.set_viewport(480.0, 900.0, 1.0);
+    s.run(600.0);
+    s.press("#fold");
+    s.run(400.0);
+    let row = row_of(&s, all[0]);
+    let from = s.middle(row);
+    s.pulls(from, (440.0, 450.0));
+    s.run(400.0);
+    assert_eq!(s.window.nova.desk.tab().unwrap().panes().len(), 2);
+    assert!(s.window.nova.desk.front() == View::Thing(all[0]) && s.sees(".session").is_empty());
+}
+
 /// Somebody else put the session away for good while one holds something over it.
 #[test]
 fn a_session_that_goes_under_the_hand_gets_nothing() {
