@@ -620,6 +620,25 @@ fn a_turn_of_two_hundred_steps_is_two_rows_and_weighs_little() {
     assert!(rows == 2 && bytes < 400_000, "{rows} rows, {bytes} bytes");
 }
 
+/// A step that somebody opened stays where it is, and the line that counts those after it opens under it (99, #743). It went over that
+/// step with the press, away from under the pointer.
+#[test]
+fn the_line_that_counts_opens_where_it_stands_under_a_step_that_is_open() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    w.press("Read pay.rs");
+    w.does(ran("npm test"));
+    w.does(read("src/till.rs"));
+    let place = |w: &Works| w.sees().iter().position(|it| it.contains("Ran the tests")).unwrap();
+    let was = w.sees();
+    assert!(was[0].contains("pay.rs") && place(&w) > 0, "{was:#?}");
+    let line = was[place(&w)].clone();
+    w.press(&line);
+    assert!(w.sees()[0].contains("pay.rs") && w.sees().len() > was.len(), "{:#?}", w.sees());
+    w.press(&line);
+    assert_eq!(w.sees(), was);
+}
+
 /// Who was sent takes the place of the step before, and works on over the next ones: that step is done all the same (99, #743).
 #[test]
 fn a_step_before_a_helper_that_works_is_in_the_line_that_counts() {

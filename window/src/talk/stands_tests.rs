@@ -65,6 +65,20 @@ fn lines(t: &mut Told) -> Vec<NodeId> {
         .collect()
 }
 
+/// `DBG="storm 3, step 29, did 3"` says where each row is in the pictures of that step.
+fn dump(t: &mut Told, when: &str, what: &str) {
+    if !std::env::var("DBG").is_ok_and(|it| it == when) {
+        return;
+    }
+    let all = t.s.all(".talk-row");
+    let row = |it| {
+        let ([_, y, _, high], says) = (t.s.rect(it), t.s.window.ui.text_content(it));
+        format!("{y:.0}+{high:.0} {}", says.chars().take(30).collect::<String>())
+    };
+    let rows: Vec<_> = all.into_iter().map(row).collect();
+    eprintln!("DBG {what}: {}", rows.join(" | "));
+}
+
 /// Presses it and follows it for 40 pictures. Its largest way, and how much of what it opened may be out of sight.
 fn presses(t: &mut Told, line: NodeId, worst: &mut Worst, when: &str) {
     let [_, was, _, high] = t.s.rect(line);
@@ -72,8 +86,10 @@ fn presses(t: &mut Told, line: NodeId, worst: &mut Worst, when: &str) {
     let row = t.s.window.ui.closest(line, ".talk-row").and_then(|it| line_of(&t.s.window.ui, it));
     let says = t.s.window.ui.text_content(line);
     let mut ways = vec![];
+    dump(t, when, "before");
     t.s.press_with(line, PointerButton::Primary);
     for picture in 0..40 {
+        dump(t, when, &picture.to_string());
         // Its row can be drawn anew for that, and is the same one all the same.
         let same =
             t.s.all(".talk-row")
@@ -189,25 +205,11 @@ fn storm(seed: u64, worst: &mut Worst) {
                         hears(&mut t, super::film_tests::said("And now the next thing."));
                     }
                 }
-                let dump = |t: &mut Told, what: &str| {
-                    if std::env::var("DBG").is_ok_and(|it| it == when) {
-                        let rows: Vec<_> =
-                            t.s.all(".talk-row")
-                                .into_iter()
-                                .map(|it| {
-                                    (t.s.rect(it), t.s.window.ui.text_content(it).chars().take(30).collect::<String>())
-                                })
-                                .filter(|it| it.0[1] > -400.0)
-                                .map(|it| format!("{:.0}+{:.0} {}", it.0[1], it.0[3], it.1))
-                                .collect();
-                        eprintln!("DBG {what}: {}", rows.join(" | "));
-                    }
-                };
-                dump(&mut t, "before");
+                dump(&mut t, &when, "before");
                 for picture in 0..40 {
                     t.s.frame();
                     if picture < 14 {
-                        dump(&mut t, &format!("{picture}"));
+                        dump(&mut t, &when, &picture.to_string());
                     }
                     if let Some((node, was)) = stood.filter(|it| above && t.s.window.ui.is_attached(it.0)) {
                         let by = (t.s.rect(node)[1] - was).abs();
@@ -239,7 +241,9 @@ fn storm(seed: u64, worst: &mut Worst) {
                 t.s.run(600.0);
             }
             10 => {
-                opened = false;
+                // Who opened a line at the very end and turns the wheel there moves nothing, and still reads what they opened.
+                let scroll = t.s.one(".talk-scroll");
+                opened &= t.s.window.ui.max_scroll(scroll).y - t.s.window.ui.node(scroll).scroll.y < 1.0;
                 t.s.wheel(".talk-scroll", 100_000.0);
                 t.s.run(600.0);
             }
