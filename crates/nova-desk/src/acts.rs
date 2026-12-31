@@ -362,7 +362,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Settle { settled, at: pressed, .. }, Row::Thing(thing)) => {
             thing.pressed(*settled, Thing::pressed_at(*pressed, at))
         }
-        (Act::Seen { .. }, Row::Thing(thing)) => thing.read(true),
+        (Act::Seen { .. }, Row::Thing(thing)) if thing.mark == Mark::Fresh => thing.mark = Mark::Seen,
         (Act::With { to, .. }, Row::Thing(thing)) => thing.with = *to,
         // Something of it may still run: then the computer says no.
         (Act::Copy { take: true, .. }, Row::Thing(Thing { background: Some(_), .. })) => {}

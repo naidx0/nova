@@ -449,16 +449,6 @@ fn ranks(all: &mut [(Uuid, Kept)]) {
     });
 }
 
-/// What this press alone makes of a row. The other computer says that it did it a moment before the row itself comes anew.
-fn pressed(row: &mut Thing, act: &Act, now: Ms) {
-    match act {
-        Act::Settle { settled, at, .. } => row.pressed(*settled, Thing::pressed_at(*at, now)),
-        Act::Seen { .. } => row.read(true),
-        Act::Unseen { .. } => row.read(false),
-        _ => {}
-    }
-}
-
 /// Its row as it stands here: as it came, with what the person chose here, and what is still on its way there.
 fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
     let Some(mine) = w.thing(thing)? else { return Ok(()) };
@@ -508,7 +498,8 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             ToDo::Rights { rights, .. } => old = rights > far.rights,
             ToDo::Act(act) => match *act {
                 Act::Say { .. } => goes |= !left.contains(&id),
-                act => pressed(&mut row, &act, w.now),
+                Act::Settle { settled, at, .. } => row.pressed(settled, Thing::pressed_at(at, w.now)),
+                _ => {}
             },
             _ => {}
         }
@@ -967,7 +958,7 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
             Act::Pick { pick, .. } | Act::Switch { pick, .. } if pick.agent.is_empty() => {
                 has_changed(w, thing, id, pick)?;
             }
-            act => it.row.iter_mut().for_each(|row| pressed(row, act, w.now)),
+            _ => {}
         },
         _ => {}
     }
