@@ -1,6 +1,26 @@
 # Answers one can use
 
-For #735. Nothing of the app is changed by this. In each pair the left side is the app of today, cut out of its own pictures. The right side is drawn, in Nova's own letters and colours, with the same words and the same hand.
+For #735.
+
+## The card in the app
+
+The flow of A in the card of B, as the owner chose it. Two films of the real window with the real engine, only the agent pretends: [wide](card/wide.mp4) and at [400](card/400.mp4). First by hand, then by key.
+
+One question is open, the others say in one line what is filled in. Answered, it closes into its line and the next one opens in the same movement. The card stays as high as it is, so nothing else in the talk moves. Any line opens again. "Send" is there from the first moment, "Skip" at each question, "Not now" at the card.
+
+| Key | |
+|---|---|
+| Tab, from the empty box | into the open question |
+| 1 to 9, arrows | choose |
+| Enter | takes it and goes on |
+| Escape | skips |
+| Ctrl or Cmd with Enter | sends, from anywhere in it |
+
+It is of the frosted kind of #729, by its values and without the blur: behind it there is only the empty page.
+
+## The drawings before it
+
+In each pair the left side is the app of that day, cut out of its own pictures. The right side is drawn, in Nova's own letters and colours, with the same words and the same hand.
 
 - [today.png](today.png): all that an answer can hold today, each beside the same answer on the phone.
 - [phone.png](phone.png): two answers on the phone, today and as they could be.
