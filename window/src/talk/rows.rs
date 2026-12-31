@@ -850,7 +850,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             if it.open && !it.out.is_empty() {
                 format!("{line}\n{}", it.out.trim_end())
             } else {
-                [&[&*line], &*it.last].concat().join("\n")
+                std::iter::once(&line).chain(&it.last).map(|it| &**it).collect::<Vec<_>>().join("\n")
             }
         }
         Is::Passed { all, open } => {
@@ -1851,7 +1851,7 @@ fn work(
                     }
                 </div>
             } else if !it.last.is_empty() {
-                <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{*line}</pre> }</div>
+                <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{line}</pre> }</div>
             }
             if !bare && !is_shot { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="gave" class:thought={it.thought} class:to-agent={told}>

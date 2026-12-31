@@ -12,7 +12,7 @@ use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, Point
 use crate::start::Icon;
 use crate::tests::Screen;
 
-fn talk(words: &str) -> Screen {
+pub(super) fn talk(words: &str) -> Screen {
     let mut s = Screen::new();
     s.say(words);
     s
