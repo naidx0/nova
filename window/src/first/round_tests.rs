@@ -67,7 +67,7 @@ impl Makers {
         std::fs::write(at.join("signs"), signs).unwrap();
         // The line that brings the program of GitHub signs in to it, too.
         std::fs::write(at.join("gh.new"), json!({"does": "well", "data": {}}).to_string()).unwrap();
-        let github = "if [ \"$1\" = github ]; then mv gh.new ../gh.json; exit; fi; ";
+        let github = "if [ \"$1\" = github ]; then [ ! -e gh.asks ] || { printf 'Open github.com now?'; read it; touch gh.heard; }; mv gh.new ../gh.json; exit; fi; ";
         let brings = format!("cd '{}'; touch \"$1.came\"; {github}cp \"$1.out\" \"$1.is\"; {joins}\n", at.display());
         std::fs::write(at.join("brings"), brings).unwrap();
         nova_desk::known::pretend(&format!("sh '{}' {{agent}}", file("brings")));
@@ -452,10 +452,13 @@ fn the_page_of_a_service_waits_while_somebody_writes_and_does_not_take_the_keybo
     b.window.nova.focus_box();
     b.run(400.0);
     let talk = b.window.nova.here().unwrap();
+    site.holds(true);
     makers.yes("codex");
     waits(&mut b, "the service", |s| s.says(ROUND).contains("Sign in to") && !s.says(ROUND).contains("Codex"));
-    for _ in 0..20 {
+    assert_ne!(b.window.nova.desk.front(), page, "it has not answered yet");
+    for n in 0..20 {
         b.types("word ");
+        site.holds(n == 0);
         b.run(200.0);
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert_ne!(b.window.nova.desk.front(), page, "somebody writes");
@@ -464,6 +467,9 @@ fn the_page_of_a_service_waits_while_somebody_writes_and_does_not_take_the_keybo
     waits(&mut b, "its page", |s| s.window.nova.desk.front() == page);
     b.run(400.0);
     assert!(!crate::pages::allow::has_keys(&b.window.nova), "an Enter would be for that page");
+    b.press(".page-lies");
+    b.run(100.0);
+    assert!(crate::pages::allow::has_keys(&b.window.nova), "one press and one types in it");
     a.run(16.0);
 }
 
@@ -484,6 +490,27 @@ fn a_terminal_that_comes_by_itself_does_not_take_the_keyboard() {
     assert!(typed(&b), "one press and one types in it");
     makers.yes("devin");
     waits(&mut b, "the end", |s| s.all(ROUND).is_empty());
+    a.run(16.0);
+}
+
+/// GitHub asks before it opens the browser. Its terminal comes to the front for that, and nobody gives it by accident.
+#[test]
+fn the_terminal_of_github_comes_by_itself_without_the_keyboard() {
+    let (mut a, mut b, makers) = two(&[("github", "GitHub")], &[("grok", "Grok Build", Is::Out)], None);
+    b.until("GitHub of the Desk", |s| s.says("#whole").contains("2 need a sign-in"));
+    std::fs::write(makers.at.join("gh.asks"), "").unwrap();
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("grok.began"));
+    makers.yes("grok");
+    waits(&mut b, "its terminal", |s| s.window.nova.desk.over() == nova_desk::Over::Nothing);
+    b.run(600.0);
+    b.key(Key::Enter, Modifiers::default());
+    b.run(600.0);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(!makers.has("gh.heard"), "that Enter was meant for something else");
+    b.press(".term");
+    b.key(Key::Enter, Modifiers::default());
+    waits(&mut b, "the end", |s| makers.has("gh.heard") && s.all(ROUND).is_empty());
     a.run(16.0);
 }
 
