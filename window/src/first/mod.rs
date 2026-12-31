@@ -22,7 +22,7 @@ use crate::{clock, control, marks, pages, signs, talk, terminal};
 pub mod change;
 pub mod round;
 #[cfg(test)]
-mod round_tests;
+pub mod round_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

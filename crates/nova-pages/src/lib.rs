@@ -7,6 +7,7 @@
 #![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, reason = "only a lent tab is there"))]
 
 pub mod chrome;
+mod crosses;
 pub mod extension;
 pub mod fresh;
 mod hand;
@@ -39,6 +40,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+pub use crosses::Asking;
 #[cfg(target_os = "linux")]
 pub use lin::{Pages, Was, extends, hello_there};
 pub use log::Doing;

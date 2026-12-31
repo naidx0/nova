@@ -40,6 +40,13 @@ impl Key {
         Self(made(signed, &[b"nova.sites.v1 key"]))
     }
 
+    /// For one time: nobody can make it anew, and it is gone with this.
+    pub fn once() -> Option<Self> {
+        let mut any = Zeroizing::new([0; HALF]);
+        getrandom::fill(&mut *any).ok()?;
+        Some(Self::of(&*any))
+    }
+
     pub fn lock(&self) -> Lock {
         Lock(MontgomeryPoint::mul_base_clamped(*self.0).0)
     }
