@@ -446,7 +446,7 @@ fn posed() -> Screen {
     s.say("between\nsay The till takes each order once now. I am looking at the letters that came since Monday.\nhold");
     s.until("it works", |s| s.says(".answer").contains("The till"));
     s.say("Use the till of the shop and not the one of the bakery");
-    s.until("it is with the agent", |s| s.says(".waits-note").contains("Sent, not read yet"));
+    s.until("it is with the agent", |s| s.says(".waits-note") == "Sent");
     let it = thing(&s);
     for text in [
         "Then write the letter to the oven maker",

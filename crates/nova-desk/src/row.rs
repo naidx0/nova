@@ -735,16 +735,17 @@ impl Chat {
                 let newest = all.iter().rev().find(|i| crate::chat::has_picture(i)).or(all.last())?;
                 is(newest, self.thing, false, wall)
             }
+            Some(Made::Ends(end, worked)) => {
+                let Body::Ended(ended) = &item.body else { return None };
+                let why = words::end(&ended.why, wall.now, wall.ahead).unwrap_or_default();
+                match end.clone() {
+                    Some(end) if end.is == End::Stopped && !worked => Is::End(end.says),
+                    Some(end) => Is::Over(end, why),
+                    None => Is::Over(Close { is: End::Limit, says: why, tests: String::new() }, String::new()),
+                }
+            }
             None => match &item.body {
                 Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(ended),
-                Body::Ended(ended) if ended.why != Why::Done => {
-                    let why = words::end(&ended.why, wall.now, wall.ahead).unwrap_or_default();
-                    match self.outcome(item) {
-                        Some(end) if end.is == End::Stopped && !self.worked(item) => Is::End(end.says),
-                        Some(end) => Is::Over(end, why),
-                        None => Is::Over(Close { is: End::Limit, says: why, tests: String::new() }, String::new()),
-                    }
-                }
                 _ => {
                     let talks = self.talks_at(item, self.is_open(slot.id));
                     talks.unwrap_or_else(|| is(item, self.thing, sending(item), wall))

@@ -451,9 +451,10 @@ fn a_run_is_one_quiet_line_in_the_talk_where_it_began() {
         (then + 1_000, Body::Speaks(all[1].pick.clone())),
         (then + 2_000, words("The receipt does, too.")),
     ];
-    says(&mut s, who[0], bodies);
     away(&mut s);
+    // Its own computer tells its talk once more when somebody opens it.
     chooses(&mut s, "Part 1");
+    says(&mut s, who[0], bodies);
     assert_eq!(s.each(".helpers-talk .speaks"), ["Sonnet 5.6 on DESKTOP, on fix/rounding"]);
     let line = s.one(".helpers-talk .speaks");
     let over = title(&s, line);

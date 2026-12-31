@@ -97,7 +97,7 @@ fn words_into_the_work_stand_there_at_once_and_where_they_were_read() {
     assert!(s.all(".reads-late").is_empty());
     pictures(&mut s, "1-typed");
     s.key(Key::Enter, Modifiers::default());
-    s.until("it is there", |s| waits(s) == ["And buy the bread / Sent, not read yet"]);
+    s.until("it is there", |s| waits(s) == ["And buy the bread / Sent"]);
     assert_eq!(s.says(".talk-scroll").matches("And buy the bread").count(), 1, "it is in one place");
     pictures(&mut s, "2-there");
     s.press(".waits-says");
@@ -109,7 +109,7 @@ fn words_into_the_work_stand_there_at_once_and_where_they_were_read() {
     s.types(" and the milk");
     assert_eq!(s.typed(".box .field"), "", "the box is another place");
     s.key(Key::Enter, Modifiers::default());
-    s.until("it is there again", |s| waits(s) == ["And buy the bread and the milk / Sent, not read yet"]);
+    s.until("it is there again", |s| waits(s) == ["And buy the bread and the milk / Sent"]);
     // The window says so before the program has it, and one that is done by then reads it as its next turn.
     s.until("its program has it", |s| s.log().contains("has And buy the bread and the milk"));
     std::fs::write(s.folder().join("go"), "").unwrap();
@@ -140,7 +140,7 @@ fn an_agent_that_has_the_words_is_told_to_leave_them_out() {
     };
     for (at, text) in ["And buy the bread", "And the milk", "And the eggs"].into_iter().enumerate() {
         s.say(text);
-        s.until("it is there", |s| waits(s).iter().filter(|it| it.ends_with("Sent, not read yet")).count() == at + 1);
+        s.until("it is there", |s| waits(s).iter().filter(|it| it.ends_with(" / Sent")).count() == at + 1);
     }
     pictures(&mut s, "7-three-unread");
     let line = s.all(".waits-says")[0];
@@ -172,7 +172,7 @@ fn whoever_reads_further_up_sees_nothing_move_when_words_are_read() {
     let mut s = talk(&format!("between\nsay {}\nhold\ntype 60\nsay Done.", lines.join("\\n\\n")));
     s.until("it works", |s| s.says(".answer").contains("Line 79"));
     s.say("And the milk");
-    s.until("it is there", |s| waits(s) == ["And the milk / Sent, not read yet"]);
+    s.until("it is there", |s| waits(s) == ["And the milk / Sent"]);
     s.run(600.0);
     s.wheel(".talk-scroll", -900.0);
     s.run(900.0);

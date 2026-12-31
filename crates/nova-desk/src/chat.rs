@@ -336,6 +336,8 @@ pub(crate) enum Made {
         away: bool,
         open: bool,
     },
+    /// How the turn ended that did not end well, and whether anything was done in it: an older page can tell more of that.
+    Ends(Option<Close>, bool),
 }
 
 /// A message that the host has not taken yet.
@@ -2238,7 +2240,10 @@ impl Chat {
                     && ended.steered.is_none()
                     && !(ended.why == Why::Stopped && self.a_no_ended(n))
                 {
-                    new.push(slot(n, END + 1, item.id, Part::Item, same(n)));
+                    let id = RowId { item: item.id, part: Part::Item };
+                    let ends = Made::Ends(self.outcome(item), self.worked(item));
+                    new.push(slot(n, END + 1, item.id, Part::Item, same(n) && made.get(&id) == Some(&ends)));
+                    now_made.push((id, ends));
                 }
                 let saw = if closed { self.saw(item) } else { vec![] };
                 if !saw.is_empty() {

@@ -49,7 +49,7 @@ fn escape_asks_and_a_second_one_soon_after_it_stops() {
     let mut s = at_work();
     let line = |s: &Screen| s.says(".talk-now").contains("Esc again to stop");
     s.say("say Unread");
-    s.until("it is in the turn", |s| s.says(".waits-note").contains("Sent, not read yet"));
+    s.until("it is in the turn", |s| s.says(".waits-note") == "Sent");
     // What is open goes first, and that asks nothing.
     s.press(".model");
     s.until("the models", |s| !s.all(".models").is_empty());
