@@ -66,16 +66,20 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
         self.all.get(key).is_some_and(|one| !one.tiny)
     }
 
-    /// It was read. Those that nobody asked for the longest make room for it, and are given back.
+    /// It was read. Of the whole ones those that nobody asked for the longest make room for it, and are given back.
     pub fn put(&mut self, key: K, it: V, weighs: usize, now: f64) -> Vec<K> {
         let asked = Cell::new(self.asked(now));
         self.all.insert(key, One { it, weighs, asked, tiny: false });
+        let whole = |it: &(&K, &One<V>)| !it.1.tiny;
+        let mut many = self.all.iter().filter(whole).count();
         let mut weigh: usize = self.all.values().map(|one| one.weighs).sum();
         let mut gone = vec![];
-        while self.all.len() > MANY.max(1) || weigh > BYTES && self.all.len() > 1 {
-            let first = self.all.iter().min_by_key(|(_, one)| one.asked.get().0).map(|(key, _)| key.clone());
+        while many > MANY.max(1) || weigh > BYTES && many > 1 {
+            let first = self.all.iter().filter(whole).min_by_key(|(_, one)| one.asked.get().0);
+            let first = first.map(|(key, _)| key.clone());
             let Some(first) = first else { break };
             weigh -= self.all.remove(&first).map_or(0, |one| one.weighs);
+            many -= 1;
             gone.push(first);
         }
         gone
