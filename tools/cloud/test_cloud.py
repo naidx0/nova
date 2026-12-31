@@ -1,5 +1,5 @@
 """Tests of the tools in this folder, without a network: `python3 tools/cloud/test_cloud.py`. git is real, in a folder of its own, and GitHub is a pretended `gh`."""
-import json, os, pathlib, stat, subprocess, sys, tempfile, unittest
+import concurrent.futures, json, os, pathlib, stat, subprocess, sys, tempfile, unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -105,7 +105,7 @@ class Land(unittest.TestCase):
     def ran(self, branch, end="success", jobs=None, logs=None):
         """What GitHub would say of the newest run of a branch."""
         head = self.far_head(branch); asked = asks.jobs(git(self.far, "log", "-1", "--format=%B", head))
-        names = {it["name"]: end for it in asked} | (jobs or {}); n = 1000 + sum(map(ord, branch))
+        names = {it["name"]: "success" if jobs else end for it in asked} | (jobs or {}); n = 1000 + sum(map(ord, branch))
         return {f"head_sha={head}": {"workflow_runs": [{"id": n, "head_sha": head, "head_branch": branch, "status": "completed", "conclusion": end, "html_url": f"run/{n}"}]},
                 f"runs/{n}/jobs": {"jobs": [{"id": n * 100 + k, "name": name, "status": "completed", "conclusion": c} for k, (name, c) in enumerate([("asks", "success"), *names.items()])]},
                 **{f"jobs/{n * 100 + k}/logs": (logs or {}).get(name, "") for k, name in enumerate(["asks", *names])}}
@@ -201,4 +201,11 @@ class Ready(unittest.TestCase):
         self.assertEqual(set(got), {"naid/a", "naid/b", "naid/c"}); self.assertEqual((got["naid/a"].seen, got["naid/a"].yes), (True, None)); self.assertEqual((got["naid/b"].head, got["naid/b"].yes), ("2234567", "entry 5")); self.assertEqual((got["naid/c"].head, got["naid/c"].seen), ("4234567", False))
 
 
-if __name__ == "__main__": unittest.main()
+if __name__ == "__main__":
+    # Side by side: each has a folder of its own and mostly waits for git.
+    def one(it): r = unittest.TestResult(); it.run(r); return it, r
+    flat = [it for part in unittest.defaultTestLoader.loadTestsFromName("__main__") for it in part if not sys.argv[1:] or any(a in it.id() for a in sys.argv[1:])]
+    with concurrent.futures.ThreadPoolExecutor(6) as ex: ended = list(ex.map(one, flat))
+    bad = [(it.id(), why) for it, r in ended for _, why in r.failures + r.errors]
+    for name, why in bad: print(f"RED {name}\n{why}")
+    print(f"{len(ended)} tests, {len(bad)} red"); sys.exit(1 if bad or not ended else 0)

@@ -27,6 +27,7 @@ Nova is a native Rust desktop app for Mac and Windows in which a person and thei
   Test: windows:window:test(some_name)
   ```
   The filter is that of `cargo nextest -E`, without `'`. Without a filter it is all. Without a `Test:` line nothing runs. The result comes as a comment that begins with `TESTS:` into that issue, and with exit codes and reds by name into the run itself.
+- A line without a filter, `Test: windows:engine`, is cut in pieces, each on a machine of its own, and there a red test gets one more try. `came and went` in the comment names what was red first and then green: that is no fault of your piece, but twice in the list it needs somebody. `windows:engine:all()` is the same in one job, `linux:engine:none()` only builds.
 - `Times: 20` beside them runs each of those tests twenty times, and the comment counts how often each was red. So you see whether one is steady.
 - `Look: linux:window:test(some_name)`, or `windows`, runs tests that make pictures (`NOVA_PICTURES` in `window/src`), also those that otherwise only run when they are asked for, and keeps the pictures with the run for a week, as `pictures-<n>`. Look at them before you ask for a reader: `gh api repos/naidx0/nova/actions/runs/<run>/artifacts`, then `gh api repos/naidx0/nova/actions/artifacts/<id>/zip > pictures.zip`.
 - `Test: windows:start:<commit> --budget` builds that commit and yours, starts them by turns in one job and is red when the first or the true picture takes longer than before. `--why` instead of `--budget` tells what the time goes into (`window/tests/starts.py`).
@@ -43,6 +44,13 @@ Before `DONE:`, and when you read somebody's piece, use the skill `verify` (`.cl
 - Read it before each new part and before you say that you are done.
 - Write there: `PLAN:` once, after reading and before building (what you found with file and line, what you will do, what you leave). `DONE:` with branch, head, what a person can do now in one sentence, red and green with their runs, and what is not proven. `STUCK:` when only the lead can decide. Never a line that only says you are busy. When you cannot write there, keep `BOARD.md` on your branch in the same way.
 - After `DONE:` two readers who did not build it read the change. What they find comes as `LEAD:`.
+
+## How a piece gets into the base
+One program joins all that is ready, has that tree tested once as a whole, and moves the base to exactly that commit: `python3 tools/cloud/land.py`. Only the lead who joins runs it. It pushes nothing without `--push`, moves the base only with `--move-the-base`, and its last line says what to do next.
+- It reads the newest `READY:` line of each branch: `READY: naid/a-branch 1234567 nobody sees it`, or `READY: naid/a-branch 1234567 seen, approved: entry 13`. What a person sees needs the yes, named in a comment that begins with `LEAD:`. Without one of the two the piece stays out, and so does one that changes a style sheet or a sign and says that nobody sees it.
+- When the tree is red it asks only the red tests, of each piece alone and of the base, and names who it is.
+- A clash that the preview branch solved is solved the same way. Any other clash stays out until its builder has merged the base.
+- Its own tests, and those of the other tools there: `python3 tools/cloud/test_cloud.py`.
 
 ## What never happens
 - This session may offer tools of the owner's other services (mail, files, calendar, tickets, messages). Use none of them, not even to read. Your tools are this repository, its issue, the shell and public web pages.
