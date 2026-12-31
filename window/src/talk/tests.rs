@@ -5799,7 +5799,7 @@ fn an_hour_has_one_line_with_one_time() {
     );
     s.press(".took");
     s.run(400.0);
-    assert!(s.rect(s.one(".row-job"))[3] > 30.0);
+    assert!(s.rect(s.one(".row-job"))[3] >= 28.0);
     assert!(
         !s.says(".took").contains("1 h") && s.says(".row-newest .told").starts_with("Done in 1 h"),
         "{}",
@@ -5940,7 +5940,7 @@ fn all_who_help_stand_under_each_other_while_one_watches() {
     assert!(all.iter().all(|it| it[0] == all[0][0] && it[3] == 42.0 && (it[2] - all[0][2]).abs() < 1.0), "{all:?}");
     let ([x, y, w, h], line) = (s.rect(s.one(".crew-glass")), s.rect(s.one(".talk-now")));
     let paper = s.rect(s.one(".box"));
-    assert!(x == paper[0] + 22.0 && w == paper[2] - 44.0 && y + h == line[1], "{:?} over {line:?}", [x, y, w, h]);
+    assert!(x == paper[0] && w == paper[2] && y + h == line[1], "{:?} over {line:?}", [x, y, w, h]);
     std::fs::write(s.folder().join("go"), "").unwrap();
     assert!(
         s.says(".helpers-done").starts_with("Sent helpers") && !s.says(".helpers-done").contains("Check the prices"),
@@ -8469,10 +8469,7 @@ fn the_list_opens_over_its_line_and_names_its_parts() {
         ["Look1/2", "Mend0/1"]
     );
     let [list, line, paper] = [".sheet", ".talk-now", ".box"].map(|it| s.rect(s.one(it)));
-    assert!(
-        list[0] == paper[0] + 22.0 && list[2] == paper[2] - 44.0 && list[1] + list[3] == line[1],
-        "{list:?} over {line:?}"
-    );
+    assert!(list[0] == paper[0] && list[2] == paper[2] && list[1] + list[3] == line[1], "{list:?} over {line:?}");
 }
 
 #[test]

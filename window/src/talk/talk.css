@@ -32,7 +32,7 @@
 .told { --count-room: 0; position: absolute; left: 23px; right: 28px; padding-left: 5px; bottom: calc(var(--below, 0px) + var(--own, 0px) + var(--stays, 0px) - 27px); display: flex; align-items: center; gap: 10px; height: 26px; font: var(--second); color: var(--step); white-space: nowrap; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity var(--goes) var(--lands); }
 .row-newest .told, .told:focus-within { --told: auto; opacity: 1; }
 /* Beside what stands in it the words over it are chosen. */
-.talk-row:not(.row-ended) > div > .answer { padding-bottom: 12px; margin-bottom: -12px; }
+.row-answer.row-told > div > .answer { padding-bottom: 12px; margin-bottom: -12px; }
 .told > * { pointer-events: var(--told, none); }
 .told-by { opacity: var(--points, 0); }
 /* Copy and the time lie in the room under an answer. Where an old one keeps them in sight, what comes next stands as far from them. */
