@@ -282,8 +282,10 @@ fn pictures_of_what_came_over() {
             b.window.nova.act(|d| _ = d.set("frame", look));
             b.window.ui.set_viewport(wide, high, 2.0);
             b.run(600.0);
+            let (many, pressed) = (b.says("#carry-yes"), std::time::Instant::now());
             reach(&mut b, "#carry-yes");
             b.until("all of it", |s| s.window.nova.desk.carrying().is_some_and(|it| it.is == Is::Came));
+            eprintln!("{many}: {} ms after the press", pressed.elapsed().as_millis());
             b.over_nothing();
             b.run(700.0);
             b.still(&format!("40-bring-over-4-came-{look}-{wide}"));

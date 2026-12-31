@@ -4,7 +4,7 @@ use super::*;
 use crate::servers::{Shop, add};
 use nova_model::{
     carry::{Arrived, AskCarry, Beside, Carried, Carries, Carry, Coming, FromCarry, GotCarry, Ticked},
-    servers::{AskServer, Plugin, Works},
+    servers::{AskServer, DoServer, Plugin, Works},
 };
 use std::fs;
 
@@ -261,13 +261,35 @@ async fn nothing_that_is_here_is_overwritten() {
 /// The yes is for what stood there. What is another one by then does not come.
 #[tokio::test]
 async fn what_changed_over_there_since_one_looked_does_not_come() {
-    let (it, mut near, _far) = Two::new().await;
-    let folder = skill(it.folders[1].path(), "notes", "Take notes");
+    let (it, mut near, mut far) = Two::new().await;
+    let there = it.folders[1].path();
+    let folder = skill(there, "notes", "Take notes");
+    let nova = env!("CARGO_BIN_EXE_nova-host");
+    let (shops, bundles) = ([Shop::new(), Shop::new()], [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()]);
+    let text =
+        |shop: &Shop| json!({"mcpServers": {"shop": {"command": nova, "args": ["pretend-server", shop.at.path()]}}});
+    add(there, &text(&shops[0]).to_string()).await.unwrap();
+    until(&mut far, "the service", |s| servers(s).contains_key("shop")).await;
+    let tea = plugs(&mut far, bundles[0].path(), "tea", nova).await;
     let all = looks(&mut near).await;
+    assert_eq!(all.len(), 3, "{all:#?}");
+
+    // The same names, and each of them starts or says something else now.
     fs::write(folder.join("more.md"), "And then this.").unwrap();
+    far.does(Act::Server(DoServer::Drop { id: servers(&far)["shop"].id })).await;
+    add(there, &text(&shops[1]).to_string()).await.unwrap();
+    gets(&mut far, Get::Server(AskServer::RemovePlugin { id: tea.id })).await.unwrap();
+    fs::create_dir_all(bundles[1].path().join("skills/more")).unwrap();
+    fs::write(bundles[1].path().join("skills/more/SKILL.md"), "---\nname: more\ndescription: M\n---\nM.\n").unwrap();
+    plugs(&mut far, bundles[1].path(), "tea", nova).await;
+
     let came = brings(&mut near, ticks(&all)).await;
-    assert_eq!(came[0].why.as_deref(), Some("It changed on Desk since you looked"));
-    assert!(!it.folders[0].path().join(".agents/skills/notes").exists());
+    assert_eq!(came.len(), 3);
+    for one in &came {
+        assert_eq!(one.why.as_deref(), Some("It changed on Desk since you looked"), "{one:?}");
+    }
+    assert!(!it.folders[0].path().join(".agents/skills/notes").exists() && plugins(&mut near).await.is_empty());
+    assert!(servers(&near).is_empty(), "{:?}", servers(&near));
     // What nobody has there is no reason to stop either.
     let gone = Ticked { kind: Carries::Skill, key: "../../secrets".into(), stamp: all[0].it.stamp };
     assert!(brings(&mut near, vec![gone]).await[0].why.is_some());
