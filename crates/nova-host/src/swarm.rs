@@ -302,9 +302,8 @@ impl Host {
         let plans = self.core().plans.clone();
         let mut rests = self.ready.borrow().clone();
         rests.retain(|it| !self.shows(*it));
-        let mut asks = false;
         let mut told = Given(&self.swarm, vec![]);
-        let (waits, lacks): (Vec<_>, _) = {
+        let (waits, lacks, asks): (Vec<_>, _, _) = {
             // Whoever started it may have another account by now.
             let line: Vec<_> = self.swarm.all().line.iter().map(|(item, it)| (*item, it.clone())).collect();
             let line = self.write(Keep::Soon, |w| {
@@ -322,8 +321,7 @@ impl Host {
             let lacks = all.room.lacks(all.works.len());
             let many = waits.iter().filter(|it| it.2.is_none() && lacks == Lacks::Memory).count();
             all.asks_to_go(many, &rests);
-            asks = !all.goes.is_empty();
-            (waits, lacks)
+            (waits, lacks, !all.goes.is_empty())
         };
         if asks {
             self.ready.send_modify(|_| {});
