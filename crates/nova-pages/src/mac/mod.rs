@@ -348,6 +348,7 @@ impl Inner {
             likes.setElementFullscreenEnabled(true);
             // Only a press opens a window.
             likes.setJavaScriptCanOpenWindowsAutomatically(false);
+            holds_its_place(&likes);
             Ok(how)
         }
     }
@@ -383,16 +384,34 @@ fn shuts(how: &WKWebViewConfiguration) -> Result<(), String> {
         }
         let _: () = msg_send![&*likes, _setPeerConnectionEnabled: false];
         let _: () = msg_send![&*likes, _setDNSPrefetchingEnabled: false];
+        turns(&likes, &OFF, false);
+    }
+    Ok(())
+}
+
+/// What one reads stays where it is when something above it turns out higher, as in every other browser. Before Safari 27 the
+/// engine has that and leaves it off, and in a long talk one was thrown down by hundreds of points for each turn of the wheel.
+/// A site that holds its place itself says so with `overflow-anchor`, here as there.
+fn holds_its_place(likes: &WKPreferences) {
+    if likes.respondsToSelector(sel!(_setEnabled:forFeature:)) {
+        // SAFETY: it was just asked.
+        unsafe { turns(likes, &["CSSScrollAnchoringEnabled"], true) };
+    }
+}
+
+/// # Safety
+/// On the main thread, and only where the engine knows `_setEnabled:forFeature:`.
+unsafe fn turns(likes: &WKPreferences, which: &[&str], on: bool) {
+    // SAFETY: as above. It has given the list since it takes the other call.
+    unsafe {
         let all: Retained<NSArray<AnyObject>> = msg_send![WKPreferences::class(), _features];
         for it in all.iter() {
             let name: Retained<NSString> = msg_send![&*it, key];
-            let name = name.to_string();
-            if OFF.iter().any(|it| *it == name) {
-                let _: () = msg_send![&*likes, _setEnabled: false, forFeature: &*it];
+            if which.contains(&&*name.to_string()) {
+                let _: () = msg_send![likes, _setEnabled: on, forFeature: &*it];
             }
         }
     }
-    Ok(())
 }
 
 /// Once, on the main thread, also while a menu is open or something is dragged.

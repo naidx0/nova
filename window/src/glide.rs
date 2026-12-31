@@ -24,7 +24,7 @@ const LANDS: TimingFunction = TimingFunction::CubicBezier(0.23, 1.0, 0.32, 1.0);
 const COMES: f64 = 90.0;
 const GOES: f64 = 60.0;
 /// `--unrolls`. What folds goes as fast as it came, wherever it is.
-const UNROLLS: f64 = 160.0;
+pub const UNROLLS: f64 = 160.0;
 /// `--slides`: what takes another place goes there as the cards over the foot do. Panes, tabs, the lines at the left.
 pub const SLIDES: f64 = crate::rove::SLIDES;
 

@@ -265,6 +265,8 @@ pub struct Talk {
     pressed: Option<(NodeId, f32)>,
     /// How the rows stood when it was pressed, until they stand still again.
     lines: Vec<Row>,
+    /// Those that were sent off in this picture, and where they were taken to end.
+    sent: (f64, Vec<Row>),
     /// The air under the last row, as if nothing were drawn larger: as high as the box, and more after that got lower, until
     /// something new stands in it.
     air: f32,
@@ -449,7 +451,7 @@ impl Talk {
     /// unrolls in a row makes room by itself. `rect`: what one sees of the talk.
     fn unfolds(&mut self, doc: &mut Document, rect: [f32; 2]) {
         if self.lines.is_empty() {
-            return;
+            return self.ends_elsewhere(doc);
         }
         let now = self.lines(doc);
         let was = std::mem::take(&mut self.lines);
@@ -474,6 +476,27 @@ impl Talk {
         // How high it is what came is known in the next picture only.
         if self.pressed.is_some() {
             self.lines = now;
+        } else {
+            self.sent = (doc.now, now.into_iter().filter(|it| was.iter().any(|old| old.0 == it.0)).collect());
+        }
+    }
+
+    /// How high a new row is was guessed when those under it were sent off, and in the same picture it is known: they still
+    /// begin where one saw them.
+    fn ends_elsewhere(&mut self, doc: &mut Document) {
+        if self.sent.0 != doc.now {
+            return self.sent.1.clear();
+        }
+        if self.sent.1.is_empty() {
+            return;
+        }
+        for (id, node, y, _) in self.lines(doc) {
+            if let Some(it) = self.sent.1.iter_mut().find(|it| it.0 == id)
+                && (it.2 - y).abs() > 0.1
+            {
+                crate::glide::goes(doc, node, Vec2::new(0.0, it.2 - y), crate::glide::UNROLLS);
+                it.2 = y;
+            }
         }
     }
 
