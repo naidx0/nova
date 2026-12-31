@@ -955,6 +955,8 @@ impl Server {
     fn start(tools: &Tools) -> std::io::Result<Self> {
         let mut command = Command::new(&tools.program);
         command.args(&tools.args).envs(tools.env.iter().cloned()).kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
         // Read by a thread of its own. On Windows Tokio reads such a pipe on one of its threads for blocking work, and while
         // one of those is at work a paused clock stands still: with a program that waits it would stand for ever.
         let (out, into) = std::io::pipe()?;
