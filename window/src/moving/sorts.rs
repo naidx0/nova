@@ -15,6 +15,8 @@ use crate::press::hand;
 
 /// Whoever can be put elsewhere says its name here. What stands among them without one stays where it is.
 const NAMED: &str = "[data-place]";
+/// What its own style says besides where it is painted.
+const SHAPE: &str = "data-shape";
 /// So near the ends of the page it scrolls, and so far in each picture.
 const END: (f32, f32) = (48.0, 12.0);
 /// It is in the hand, and over all others.
@@ -42,6 +44,12 @@ struct Up {
 
 fn name_of(doc: &Document, node: NodeId) -> Option<String> {
     Some(doc.attr(node, "data-place")?.text()?.into_owned())
+}
+
+/// It is painted there, and is as wide as it was.
+fn painted(doc: &mut Document, node: NodeId, transform: &str) {
+    let shape = doc.attr(node, SHAPE).and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
+    doc.set_style(node, format!("{shape}; {transform}"));
 }
 
 /// All of them as they are laid out, whatever is painted elsewhere just now.
@@ -94,7 +102,7 @@ impl Sorts {
             if now == was && up.off.contains_key(node) {
                 continue;
             }
-            doc.set_style(*node, format!("transform: translate({}px, {}px)", now.x / zoom, now.y / zoom));
+            painted(doc, *node, &format!("transform: translate({}px, {}px)", now.x / zoom, now.y / zoom));
             if n != held && now != was && !calm {
                 glide::goes(doc, *node, was - now, SLIDES);
             }
@@ -168,7 +176,7 @@ fn rests(doc: &mut Document, among: NodeId, seen: &HashMap<String, Vec2>, held: 
     // Their new order is laid out before anybody asks where they stand.
     doc.rect(root);
     for (node, name, r) in places(doc, among) {
-        doc.set_style(node, "");
+        painted(doc, node, "");
         let by = seen.get(&name).map_or(Vec2::ZERO, |it| *it - corner(r));
         if by != Vec2::ZERO && !doc.reduced_motion {
             glide::goes(doc, node, by, SLIDES);

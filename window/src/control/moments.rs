@@ -1,33 +1,29 @@
-//! Beside the sentences of an open panel: when they came, as cards that lie on each other, the newest in front. A press on one
-//! behind it or an arrow goes through them, and what was done there is taken back line by line, or all of it.
+//! Beside the sentences of an open panel: when they came, as cards that lie on each other, the newest in front. The
+//! wheel, an arrow or a press on one behind it goes through them, and what was done there is taken back line by line, or all of it.
 
 use nova_desk::{Desk, whence::Known, words};
 use nova_model::{Moment, MomentBy, MomentChange, MomentLine, ThingId};
-use stencil_ui::{Document, ExitTransition, NodeId, ui};
+use stencil_ui::{Document, Event, EventKind, ExitTransition, NodeId, ui};
 
 use super::row;
 use super::{Mine, Page, change, visit, wall};
 use crate::clock;
 use crate::nova::Nova;
-use crate::press::{self, press};
+use crate::press::{self, hand, press, taken};
 use crate::start::Icon;
 
 /// So many lie behind the first one.
-const BEHIND: usize = 4;
-/// Of each of them one sees so much.
-const STEP: usize = 40;
+const BEHIND: usize = 5;
+/// So far the wheel turns for the next one.
+const FAR: f32 = 60.0;
 
 /// Those of the panel that is open.
 #[derive(Default)]
 pub struct Moments {
     /// What its sentences are about. It stays when the last of them is taken back, or nobody could undo that.
     of: Vec<Option<String>>,
-    /// Only what came in the last days.
-    fresh: bool,
     /// So many are newer than the one in front.
     front: usize,
-    /// In a narrow window they show, too.
-    whole: bool,
 }
 
 impl Moments {
@@ -39,13 +35,11 @@ impl Moments {
         let mut folders: Vec<_> = d.on_panel(of).iter().map(|it| it.folder.clone()).collect();
         folders.sort();
         folders.dedup();
-        Self { of: folders, fresh: *of == Known::New, ..Self::default() }
+        Self { of: folders, front: 0 }
     }
 
     fn all<'a>(&self, d: &'a Desk) -> Vec<(usize, &'a Moment)> {
-        let mut all = d.moments(&self.of);
-        all.retain(|(_, it)| !self.fresh || d.lately(it.at));
-        all
+        d.moments(&self.of)
     }
 
     /// They have a place beside the sentences. It is kept until every computer has said what it knows.
@@ -74,40 +68,74 @@ pub fn goes(nova: &mut Nova, by: isize) {
     }
 }
 
-/// What shows them where they have no room beside the sentences.
-pub fn opens(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
-    let whole = page.moments.whole;
-    let turns = |n: &mut Nova| change(n, |page, _| page.moments.whole = !page.moments.whole);
-    ui!(retain doc, at => <button id="panel-when" class="act bare" aria-expanded={whole.to_string()} on:click={press(turns)}>"When it came"</button>)
-}
-
 pub fn draw(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
     let it = &page.moments;
     let all = it.all(d);
-    let front = it.front.min(all.len().saturating_sub(1));
+    let last = all.len().saturating_sub(1);
+    let front = it.front.min(last);
     let some: Vec<_> = all.into_iter().enumerate().skip(front).take(BEHIND + 1).collect();
     let deep = some.len().saturating_sub(1);
     let place = |n: usize| {
         let behind = n - front;
-        let (y, small, part) = ((deep - behind) * STEP, 1.0 - behind as f32 * 0.03, 20 - behind * 2);
+        let (y, small, light) = (deep - behind, 1.0 - behind as f32 * 0.047, 80 - behind * 16);
         format!(
-            "transform: translateY({y}px) scale({small:.2}); background: color-mix(in srgb, var(--of) {part}%, var(--page))"
+            "transform: translateY(calc({y} * var(--step))) scale({small:.3}); background: color-mix(in srgb, var(--picked) {light}%, var(--kind))"
         )
     };
-    ui!(retain doc, at =>
-        // Beside the sentences it is always whole, and over them it unrolls.
-        <aside class="moments-room rolls" class:opens={it.whole} aria-label="When it came"><div class="rolled">
-        <div class="moments" style={format!("padding-bottom: {}px", deep * STEP)}>
+    // Its card gets narrower, and its words stay as large as they are.
+    let large = |n: usize| {
+        let small = 1.0 - (n - front) as f32 * 0.047;
+        format!("width: {:.1}%; transform: scale({:.3})", small * 100.0, 1.0 / small)
+    };
+    let mut stack = NodeId::default();
+    let node = ui!(retain doc, at =>
+        <div ref={&mut stack} class="moments" style={format!("padding-bottom: calc({deep} * var(--step))")}>
             // The oldest first: what comes later lies over it.
             for (n, (h, it)) in some.into_iter().rev(), key = it.id.to_string() {
                 <article class="moment" class:first={n == front} style={place(n)} exit={ExitTransition::class("bye")}>
                     if n == front { {|doc: &mut Document, at| first(doc, at, d, h, it, front)} } else {
-                        <button class="moment-head" data-n={n.to_string()} tabindex="-1" on:click={press(move |nova| goes(nova, n as isize - front as isize))}>{|doc: &mut Document, at| head(doc, at, d, it)}</button>
+                        <button class="moment-head" data-n={n.to_string()} tabindex="-1" style={large(n)} on:click={press(move |nova| goes(nova, n as isize - front as isize))}>{|doc: &mut Document, at| head(doc, at, d, it)}</button>
                     }
                 </article>
             }
-        </div></div></aside>
-    )
+        </div>
+    );
+    let turned = doc.take_state::<Turned>(stack);
+    if turned.is_none() {
+        doc.on_event(stack, EventKind::Wheel, move |doc, ev| turns(doc, ev, stack));
+    }
+    doc.set_state(stack, Turned { far: turned.map_or(0.0, |it| it.far), newer: front > 0, older: front < last });
+    node
+}
+
+/// How far the wheel turned since the last card went, and where there are more.
+struct Turned {
+    far: f32,
+    newer: bool,
+    older: bool,
+}
+
+fn turns(doc: &mut Document, ev: &mut Event, stack: NodeId) {
+    let by = ev.delta.y;
+    // The lines of a long one go on under the wheel first.
+    let lines = doc.query_all_in(stack, ".moment-did").ok().and_then(|it| it.first().copied());
+    let inside = lines.is_some_and(|it| {
+        let (now, end) = (doc.node(it).scroll.y, doc.max_scroll(it).y);
+        doc.closest(ev.target, ".moment-did").is_some() && if by > 0.0 { now + 1.0 < end } else { now > 1.0 }
+    });
+    let Some(it) = doc.state_mut::<Turned>(stack) else { return };
+    // With no card in that direction the page goes on.
+    if inside || ev.delta.x.abs() > by.abs() || !(if by > 0.0 { it.older } else { it.newer }) {
+        return;
+    }
+    // Turned back, it begins anew.
+    it.far = if it.far * by < 0.0 { by } else { it.far + by };
+    let far = it.far;
+    if far.abs() >= FAR {
+        it.far = 0.0;
+        hand(doc, move |n| goes(n, if far > 0.0 { 1 } else { -1 }));
+    }
+    taken(ev);
 }
 
 /// The day, and who it was. Of a session that is gone nothing is said.
@@ -130,11 +158,11 @@ fn session(d: &Desk, id: ThingId) -> Option<&str> {
     d.thing(id).map(|it| it.name.as_str()).filter(|it| !it.is_empty())
 }
 
-/// What was done when it was no new sentence, the words that it had, and those that it has.
+/// What was done, the words that it had, and those that it has.
 fn says(it: &MomentChange) -> (&str, &str, &str) {
     match it {
-        MomentChange::Added { text, .. } => ("", "", text),
-        MomentChange::Changed { was, text, .. } => ("", was, text),
+        MomentChange::Added { text, .. } => ("New", "", text),
+        MomentChange::Changed { was, text, .. } => ("Changed", was, text),
         MomentChange::Gone { text, .. } => ("Forgotten", "", text),
         MomentChange::Unknown(_) => ("", "", words::NEWER_ITEM),
     }
@@ -166,8 +194,8 @@ fn first(doc: &mut Document, at: NodeId, d: &Desk, h: usize, it: &Moment, front:
             <ul class="moment-did scrolls">
                 for (n, line) in it.did.iter().map(|it| (it.n, it)), key = n {
                     <li class:moment-gone={line.back}>
+                        <em>{says(&line.change).0}</em>
                         <span>
-                            if !says(&line.change).0.is_empty() { <em>{says(&line.change).0}</em> }
                             if !says(&line.change).1.is_empty() { <span class="moment-was">{says(&line.change).1}</span> }
                             <span class="moment-words">{says(&line.change).2}</span>
                         </span>
@@ -175,16 +203,16 @@ fn first(doc: &mut Document, at: NodeId, d: &Desk, h: usize, it: &Moment, front:
                             if line.back {
                                 if left > 0 || back > 1 { <button class="act bare moment-again" data-does="again" aria-label={format!("{} {}", words::UNDO, says(&line.change).2)} on:click={press(move |nova| nova.act(|d| d.take_back_moment(h, id, Some(n), true)))}>{words::UNDO}</button> }
                             } else if left > 1 || back > 0 {
-                                <button class="icon small moment-goes" data-does="back" title="Take back" aria-label={format!("Take back: {}", says(&line.change).2)} on:click={press(move |nova| nova.act(|d| d.take_back_moment(h, id, Some(n), false)))}><i:x/></button>
+                                <button class="icon small moment-goes" data-does="back" title="Remove" aria-label={format!("Remove: {}", says(&line.change).2)} on:click={press(move |nova| nova.act(|d| d.take_back_moment(h, id, Some(n), false)))}><i:x/></button>
                             }
                         }
                     </li>
                 }
             </ul>
             if left > 0 {
-                <button id="moment-all" class="act bare" on:click={press(move |n| n.act(|d| d.take_back_moment(h, id, None, false)))}>{if left > 1 { format!("Take back all {left}") } else { "Take back".into() }}</button>
+                <button id="moment-all" class="act" title={if left > 1 { "All of it" } else { "" }} on:click={press(move |n| n.act(|d| d.take_back_moment(h, id, None, false)))}>"Remove"</button>
             } else if back > 0 {
-                <button id="moment-all" class="act bare" on:click={press(move |n| n.act(|d| d.take_back_moment(h, id, None, true)))}>{words::UNDO}</button>
+                <button id="moment-all" class="act" on:click={press(move |n| n.act(|d| d.take_back_moment(h, id, None, true)))}>{words::UNDO}</button>
             }
         </div>
     )

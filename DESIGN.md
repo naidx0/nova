@@ -56,7 +56,6 @@ typography:
   foot: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
   gauge: { fontFamily: "Geist", fontSize: "11.5px", fontWeight: 400, lineHeight: "14px", fontFeature: "'tnum' 1" }
   hello: { fontFamily: "Geist", fontSize: "25px", fontWeight: 500, lineHeight: "32px" }
-  knows: { fontFamily: "Geist", fontSize: "18px", fontWeight: 400, lineHeight: "27px" }
   code: { fontFamily: "Geist Mono", fontSize: "13px", fontWeight: 400, lineHeight: "22px" }
 rounded:
   strip: "8px"
@@ -115,7 +114,15 @@ The foot of the window and the line under the box are words and numbers: the com
 
 ## Memory
 
-What is remembered is a page to read and no list. It begins with what is new this week, then "You", then each project, and what waits for the person's yes stands over that for as long as there is something. Each sentence is large (`knows`), and one quiet line under it (`interface`) says where it comes from and who had it last. The names in that line lead there and are a step brighter. What the engine does not know is left out, never called unknown. The names of the groups are `hello`, and there is no fourth size. One measure of about 68 letters, no cards and no lines: 4 between a sentence and its line, 28 to the next one, 64 before a group. A press turns a sentence into a field with the same letters in the same place, and one that is forgotten leaves its place as high as it was for ten seconds, with the way back in it. "Forget" comes with the pointer or the keys, beside the measure where there is room. What Nova decides and what agents may do stand far below, without a plate, because those are ways and no memory.
+What Nova knows is shown in three ways, and a switch beside the field turns them: "Picture", "Words" and "Use". There is no color on any of them.
+
+As a picture there is a panel for each thing that it is about. What waits for the person's yes stands first for as long as there is something, with "Keep" and "Forget" beside each sentence. After it comes what sessions were given most, and that is widest: two in the first row, three in the second, four in all after them, 304, 238 and 164 high, 10 apart. In a pane under 860 there are two beside each other, under 520 one. A panel has its name (`name`) and its sentences, what was given most first: the first one is `hello` in the first row and `title` in all others, the rest are `talk`. What was given five times in four weeks is `words`, the rest `words2`. The lower end fades. There is no sign, no number and no bar. Nine stand there, and "12 more" under them. The person can put them in an order of their own, by hand or with Alt and an arrow.
+
+One that is pressed opens over the page: its ground grows from where it was pressed, and the words come with it. There each sentence is a line. Pressed, it is a field with the same letters in the same place, and under it unrolls where it comes from and who had it last (`interface`). The names in that line lead there and are a step brighter. What the engine does not know is left out, never called unknown. "Forget" comes with the pointer or the keys. One that is forgotten leaves its place as high as it was for ten seconds, with the way back in it. At the right, at the lower end, lie the cards of when the sentences came, the newest in front and up to five behind it. The wheel, an arrow or a press goes through them, and "Remove" takes back what came. In a narrow pane the sentences go under them.
+
+As words it is a page to read: what waits, what is new this week, "You", then each project. One measure, the names are `title`, and under each sentence stands where it comes from. As use there is a wave for each name over four weeks, all by one measure, and under them the agents that had it. Where the counting began within these weeks it says since when, so that an empty wave is not read as "never used".
+
+What Nova decides and what agents may do stand far below, without a plate, because those are ways and no memory.
 
 ## Pages in an answer
 

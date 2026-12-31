@@ -161,7 +161,8 @@ impl Finder {
             }
         }
         let day = |((folder, day), times)| GivenDay { folder, day, times };
-        Ok(Given { of, days: days.into_iter().map(day).collect(), agents: agents.into_iter().collect() })
+        let since = self.0.query_row("SELECT min(day) FROM given", [], |r| r.get(0))?;
+        Ok(Given { of, days: days.into_iter().map(day).collect(), agents: agents.into_iter().collect(), since })
     }
 }
 

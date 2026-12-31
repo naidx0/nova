@@ -241,10 +241,12 @@ fn long(
         }
         (key.finish(), u64::from(open(line)))
     });
+    // On its panel a sentence stands alone.
+    let high = if page.panel.is_some() { 34.0 } else { 62.0 };
     doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| match &lines[i] {
-        Line::Head(_) => 96.0,
-        line if open(line) => 140.0,
-        Line::Row(_) | Line::Gone(_) => 80.0,
+        Line::Head(_) => 80.0,
+        line if open(line) => high + 40.0,
+        Line::Row(_) | Line::Gone(_) => high,
     });
     few_spare(doc, list, lines.len());
     // The one that the keys are at is there, wherever one looks.
@@ -271,9 +273,9 @@ pub fn bind(
         let host = old.unwrap_or_else(|| doc.create(Tag::Div));
         let Some(line) = lines.get(i) else { return host };
         doc.add_class(host, if let Line::Head(_) = line { "centre-list-head" } else { "need-place" });
+        doc.toggle_class(host, "first", i == 0);
         match line {
             Line::Head(name) => {
-                doc.toggle_class(host, "first", i == 0);
                 heads(doc, host, page, name);
             }
             Line::Row(row) => _ = one(doc, host, *row),
@@ -313,8 +315,8 @@ pub fn groups(
             for (name, rows) in all.iter(), key = name.clone() {
                 <section>
                     if !name.is_empty() { {|doc: &mut Document, at| heads(doc, at, page, name)} }
-                    for line in rows.iter(), key = line.map_or_else(|it| format!("gone-{}", it.id), id_of) {
-                        <div class="need-place" exit={ExitTransition::class("need-goes")}>
+                    for (n, line) in rows.iter().enumerate(), key = line.map_or_else(|it| format!("gone-{}", it.id), id_of) {
+                        <div class="need-place" class:first={n == 0} exit={ExitTransition::class("need-goes")}>
                             {|doc: &mut Document, at| match line {
                                 Ok(row) => one(doc, at, *row),
                                 Err(it) => goes(doc, at, it),

@@ -845,6 +845,9 @@ pub struct Given {
     /// The agents of those sessions, by their id. An engine up to 0.0.11 does not say them.
     #[serde(default)]
     pub agents: Vec<(String, u64)>,
+    /// The first day that anything was counted, 0 when that is longer ago than these weeks. Before it nobody knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
 }
 
 /// All sentences of one folder together.

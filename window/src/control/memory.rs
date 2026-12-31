@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use nova_desk::{
     Desk, Sentence,
+    table::MemoryAs,
     whence::{Known, WAITS, WAITS_WHY, Whence},
     words,
 };
@@ -19,10 +20,14 @@ use super::{At, Field, Gone, Page, change, visit, wall, write, written};
 use crate::clock;
 use crate::nova::Nova;
 use crate::press::{self, ends, hand, press, typing};
+use crate::rove::several;
+
+/// A window that is no wider has no room for all that the field is for.
+const NARROW: f32 = 640.0;
 
 /// Everything here in its groups, from top to bottom, as far as every typed word is in it.
 pub fn groups(d: &Desk, find: &str, panel: Option<&Known>) -> Vec<(String, Vec<At>)> {
-    if find.trim().is_empty() {
+    if find.trim().is_empty() && (panel.is_some() || d.memory_as() != MemoryAs::Words) {
         // The panel says already what it is about.
         let its = |of: &Known| (String::new(), d.on_panel(of).iter().map(|it| At::Sentence(it.id)).collect());
         return panel.map(its).into_iter().collect();
@@ -55,10 +60,31 @@ fn remember(nova: &mut Nova, words: &str) {
     }
 }
 
+/// The field, and as what one sees it.
+fn top(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
+    let types = |n: &mut Nova, text: &str| change(n, |page, _| page.find = text.into());
+    let turns = |n: &mut Nova, to| {
+        change(n, |page, d| {
+            page.shuts();
+            (page.panel, page.stood, page.at) = (None, 0.0, None);
+            d.show_memory_as(to);
+        });
+    };
+    // There is no room for all of it, and the button beside it needs its own.
+    let name = if doc.viewport.w < NARROW { "Find" } else { "Find, or say what to remember" };
+    ui!(retain doc, at =>
+        <div class="knows-finds"><div class="centre-new">{|doc: &mut Document, at|
+            Entry { id: "remember", name, begins: &page.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(remember), leave: None }.draw(doc, at)
+        }</div>
+        {|doc: &mut Document, at| several(doc, at, "Seen as", "several", panels::WAYS.map(|(it, id, says)| (id.into(), says.into(), it)), nova.desk.memory_as(), turns)}</div>
+    )
+}
+
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let typed = !page.find.trim().is_empty();
-    let mut all = if typed { vec![] } else { panels::all(&nova.desk) };
-    let none = if typed { nova.desk.remembers(&page.find).is_empty() } else { all.is_empty() };
+    let (typed, seen) = (!page.find.trim().is_empty(), nova.desk.memory_as());
+    let lists = typed || seen == MemoryAs::Words;
+    let mut all = if lists { vec![] } else { panels::all(&nova.desk) };
+    let none = if lists { nova.desk.remembers(&page.find).is_empty() } else { all.is_empty() };
     let gone = page.gone.iter().any(|it| it.shows(page));
     let words = match () {
         () if none && typed => "Nothing like it. Enter remembers it.",
@@ -67,17 +93,30 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
         }
         () => "",
     };
-    let types = |n: &mut Nova, text: &str| change(n, |page, _| page.find = text.into());
-    ui!(retain doc, at =>
+    let node = ui!(retain doc, at =>
         <div>
-            <div class="knows-finds"><div class="centre-new">{|doc: &mut Document, at|
-                Entry { id: "remember", name: "Find, or say what to remember", begins: &page.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(remember), leave: None }.draw(doc, at)
-            }</div>if panels::can_sort(page, &all) { <div>{|doc: &mut Document, at| panels::by(doc, at, nova)}</div> }</div>
+            {|doc: &mut Document, at| top(doc, at, nova, page)}
             if !words.is_empty() { <p class="centre-none">{words}</p> }
-            if typed { <div class="knows-page">{|doc: &mut Document, at| rows(doc, at, nova, page)}</div> } else if let Some(of) = &page.panel { {|doc: &mut Document, at| panels::opened(doc, at, nova, page, of, &all)} } else { {|doc: &mut Document, at| panels::draw(doc, at, nova, page, std::mem::take(&mut all))} }
+            <div>{|doc: &mut Document, at| match &page.panel {
+                _ if lists => ui!(retain doc, at => <div class="knows-page">{|doc: &mut Document, at| rows(doc, at, nova, page)}</div>),
+                Some(of) => panels::opened(doc, at, nova, page, of),
+                None if seen == MemoryAs::Use && !words.is_empty() => at,
+                None if seen == MemoryAs::Use => panels::uses(doc, at, nova, std::mem::take(&mut all)),
+                None => panels::draw(doc, at, nova, page, std::mem::take(&mut all)),
+            }}</div>
         </div>
-    )
+    );
+    let now = Turned(seen, page.panel.clone());
+    if doc.state::<Turned>(node).is_some_and(|was| *was != now) {
+        crate::glide::turned(doc);
+    }
+    doc.set_state(node, now);
+    node
 }
+
+/// As what it was seen, and which panel was open.
+#[derive(PartialEq)]
+struct Turned(MemoryAs, Option<Known>);
 
 pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     drawn(doc, at, nova, page, row_of(nova, page))
@@ -108,31 +147,35 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
     let (id, d) = (it.id, &nova.desk);
     let row = At::Sentence(id);
     let (here, open, waits) = (page.at == Some(row), page.open == Some(row), !it.counts());
+    // Open, the page is its sentences. Where one of them comes from it says once it is pressed, and what waits says it at once.
+    let quiet = !waits && page.panel.is_some() && page.find.trim().is_empty();
     // Under the name of its project nobody needs to be told which one it is.
-    let apart = waits || page.panel.as_ref().is_none_or(|it| *it == Known::New);
-    let project = it.folder.as_deref().filter(|_| apart).map(|folder| d.project_name(folder));
+    let told = waits || d.came_lately(it) || !page.find.trim().is_empty();
+    let project = it.folder.as_deref().filter(|_| told && !quiet).map(|folder| d.project_name(folder));
     let mut line = d.whence(it, project);
     if open {
         line.push(Whence::Words(format!(" {}", kept(d, it)).trim_end().into()));
     }
     let (says, ways_of) = if open { more(d, it) } else { Default::default() };
     let forget = move |n: &mut Nova| change(n, |page, d| page.forget(d, id));
+    let from = |doc: &mut Document, at| ui!(retain doc, at => <p class="knows-from">for (n, part) in line.iter().enumerate(), key = n { <span>{|doc: &mut Document, at| tells(doc, at, page, id, part)}</span> }</p>);
+    let unrolls = open && quiet || !says.is_empty() || !ways_of.is_empty();
     ui!(retain doc, at =>
-        <div id={row::id_of(row)} class="knows" class:here={here} class:open={open} class:knows-waits={waits} role="group" aria-label={it.text.clone()}>
-            if page.field == Some(Field::Sentence(id)) {
-                {|doc: &mut Document, at| field(doc, at, id, &it.text)}
-            } else {
-                <button class="knows-says" aria-expanded={open.to_string()} on:click={press(move |n| opens(n, id, waits))}>{&it.text}</button>
-            }
-            <div class="knows-under">
-                <p class="knows-from">for (n, part) in line.iter().enumerate(), key = n { <span>{|doc: &mut Document, at| tells(doc, at, page, id, part)}</span> }</p>
+        <div id={row::id_of(row)} class="knows" class:here={here} class:open={open} class:knows-waits={waits} class:on-panel={quiet} class:often={!quiet || panels::often(d, id)} role="group" aria-label={it.text.clone()}>
+            <div class="knows-line">
+                if page.field == Some(Field::Sentence(id)) {
+                    {|doc: &mut Document, at| field(doc, at, id, &it.text)}
+                } else {
+                    <button class="knows-says" aria-expanded={open.to_string()} on:click={press(move |n| opens(n, id, waits))}>{&it.text}</button>
+                }
                 <div class="knows-acts">
                     if waits { <button class="act pill" data-does="keep" on:click={{ let text = it.text.clone(); press(move |n| n.act(|d| d.reword(id, &text))) }}>"Keep"</button> }
                     <button class="act bare" data-does="forget" title="Forget, Delete" aria-label={format!("Forget: {}", it.text)} on:click={press(forget)}>"Forget"</button>
                 </div>
             </div>
-            {|doc: &mut Document, at| crate::unroll::rolls(doc, at, !says.is_empty() || !ways_of.is_empty(), |doc, at| ui!(retain doc, at =>
-                <div class="knows-more">if !says.is_empty() { <p>{&says}</p> }<div>{|doc: &mut Document, at| ways(doc, at, &ways_of)}</div></div>
+            if !quiet { {|doc: &mut Document, at| from(doc, at)} }
+            {|doc: &mut Document, at| crate::unroll::rolls(doc, at, unrolls, |doc, at| ui!(retain doc, at =>
+                <div class="knows-more">if quiet { {|doc: &mut Document, at| from(doc, at)} }if !says.is_empty() { <p>{&says}</p> }if !ways_of.is_empty() { <div>{|doc: &mut Document, at| ways(doc, at, &ways_of)}</div> }</div>
             ))}
         </div>
     )
@@ -248,12 +291,12 @@ fn more(d: &Desk, it: &Sentence) -> (String, Vec<row::Way>) {
 /// Where it stood that was just forgotten, as high as before: the way back.
 pub fn gone(doc: &mut Document, at: NodeId, it: &Gone) -> NodeId {
     let id = it.id;
+    let quiet = it.of.as_ref().is_some_and(|of| *of != Known::Waits) && it.find.trim().is_empty();
     ui!(retain doc, at =>
-        <div class="knows knows-gone" role="group" aria-label={format!("Forgotten: {}", it.title)}>
-            <p class="knows-says">{&it.title}</p>
-            <div class="knows-under"><p class="knows-from">"Forgotten."</p>
-                <div class="knows-acts"><button class="act bare need-undo" aria-label={format!("{} {}", words::UNDO, it.title)} on:click={press(move |n| change(n, |page, d| page.undo(d, id)))}>{words::UNDO}<kbd>"Z"</kbd></button></div>
-            </div>
+        <div class="knows knows-gone" class:on-panel={quiet} role="group" aria-label={format!("Forgotten: {}", it.title)}>
+            <div class="knows-line"><p class="knows-says">{&it.title}</p>
+                <div class="knows-acts"><button class="act bare need-undo" aria-label={format!("{} {}", words::UNDO, it.title)} on:click={press(move |n| change(n, |page, d| page.undo(d, id)))}>{words::UNDO}<kbd>"Z"</kbd></button></div></div>
+            if !quiet { <p class="knows-from">"Forgotten"</p> }
         </div>
     )
 }

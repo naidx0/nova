@@ -1,19 +1,19 @@
 /* The one way numbers over time are drawn. */
 .plot-sides { padding-right: 58px; }
 .plot-field { position: relative; height: var(--high); outline: 0; }
-.plot-floor { position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--soft-on); }
+.plot-floor { mask-image: var(--plot-fades, none); position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--soft-on); }
 .plot-across { position: absolute; left: 0; right: 0; height: 1px; background: var(--under); }
 .plot-across span { position: absolute; left: calc(100% + 12px); top: -7px; font: var(--gauge-type); color: var(--words3); white-space: nowrap; }
 /* A line at the upper edge is as thick as elsewhere. */
-.plot-inks { position: absolute; inset: -3px 0; overflow: hidden; }
-.plot-ink { position: absolute; left: 0; top: 3px; width: 100%; height: calc(100% - 6px); overflow: visible; }
+.plot-inks { mask-image: var(--plot-fades, none); position: absolute; inset: -3px 0; overflow: hidden; }
+.plot-ink { mask-image: var(--plot-sinks, none); position: absolute; left: 0; top: 3px; width: 100%; height: calc(100% - 6px); overflow: visible; }
 .plot-moves { transform-origin: 1000px 100px; transition: transform var(--unrolls) var(--lands), opacity var(--unrolls) var(--lands); }
 .plot-ink.was .plot-moves { opacity: 0; transform: scale(var(--across), var(--up)); }
 @starting-style { .plot-moves { opacity: 0; transform: scale(var(--across), var(--up)); } }
 .plot-line { fill: none; stroke: var(--words); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .plot-line.own { stroke: currentColor; stroke-width: 1.25; stroke-opacity: 0.75; }
 .plot-line.part { fill: var(--words); fill-opacity: 0.2; stroke: none; }
-.plot-ground { fill: var(--words); fill-opacity: 0.06; stroke: none; }
+.plot-ground { fill: var(--words); fill-opacity: var(--plot-ground, 0.06); stroke: none; }
 
 .plot-at { position: absolute; inset: 0; transform: translateX(calc(var(--x, 0) * 100%)); pointer-events: none; }
 /* Each by itself, as one of them is a glass. */

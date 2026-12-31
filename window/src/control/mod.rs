@@ -57,7 +57,7 @@ use std::rc::Rc;
 use nova_desk::came::{Id, One};
 use nova_desk::connected::{Connected, Gets, Row, Signs};
 use nova_desk::notice::About;
-use nova_desk::table::Sifted;
+use nova_desk::table::{MemoryAs, Sifted};
 use nova_desk::through::{Go, Then, Through, Writes};
 use nova_desk::whence::Known;
 use nova_desk::works::{Sum, Want};
@@ -245,6 +245,10 @@ pub struct Page {
     /// Of what Nova knows this has the page.
     panel: Option<Known>,
     moments: moments::Moments,
+    /// The place on the screen that it opens from.
+    grows: Cell<Option<[f32; 4]>>,
+    /// Also those after the first ones stand there.
+    all_panels: bool,
     /// So far down one was among all of them when that one opened.
     stood: f32,
     /// Agents that something is done with together.
@@ -485,8 +489,8 @@ impl Page {
             return rows.collect();
         }
         // The rules stand under what is remembered.
-        let whole = self.panel.is_none() && self.find.trim().is_empty();
-        let panels = whole.then(|| panels::places(d)).into_iter().flatten();
+        let whole = self.panel.is_none() && self.find.trim().is_empty() && d.memory_as() == MemoryAs::Picture;
+        let panels = whole.then(|| panels::places(d, self.all_panels)).into_iter().flatten();
         panels.chain(rows).chain(d.rules().into_iter().map(|it| At::Rule(it.id))).collect()
     }
 
@@ -561,7 +565,7 @@ impl Page {
         let (group, after, above) = groups.iter().enumerate().find_map(place).unwrap_or_default();
         self.count += 1;
         let until = d.now() + if let What::Forgot(..) = what { UNDO_SENTENCE } else { UNDO };
-        let waits = self.panel.is_none() && self.find.trim().is_empty();
+        let waits = self.panel.is_none() && self.find.trim().is_empty() && d.memory_as() == MemoryAs::Picture;
         let of = self.panel.clone().or(waits.then_some(Known::Waits));
         let find = self.find.clone();
         self.gone.push(Gone {
@@ -1689,6 +1693,9 @@ impl Area for Control {
                 self.chosen = Some((on, wide));
                 doc.scroll_into_view(on, ScrollBlock::Nearest);
             }
+        }
+        if matches!(self.is, Is::Inbox) {
+            panels::fits(doc, self.at, &nova.see::<Mine>().0.borrow());
         }
         if matches!(self.is, Is::Inbox)
             && let Some(list) = self.lines.filter(|list| doc.is_attached(*list))

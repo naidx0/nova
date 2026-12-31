@@ -85,6 +85,13 @@ impl Desk {
         all
     }
 
+    /// The first day that anything was counted, on any of the computers. Nothing when all of these weeks are.
+    pub fn counted_since(&self) -> Option<i64> {
+        let first = |it: &Given| it.since.or_else(|| it.days.iter().map(|it| it.day).min());
+        let since = self.counted().filter_map(first).min()?;
+        (since > day_of(self.now, self.ahead) + 1 - DAYS as i64).then_some(since)
+    }
+
     /// What it is about. Each folder is asked for its name once.
     fn known<'a>(&'a self, it: &Sentence<'a>, names: &mut HashMap<&'a str, &'a str>) -> Known {
         match it.folder_words() {
