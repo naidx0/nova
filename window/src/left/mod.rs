@@ -744,8 +744,6 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let wants = nova_model::first_line(wants).trim();
     let wants = Some(wants).filter(|it| turn && !it.is_empty() && ![state, stands, entry.name].contains(it));
     let stands = if turn || sign == Sign::Waits { "" } else { stands };
-    // With one line that sign is at the end, for what was at work.
-    let at_end = gone.filter(|_| lines == Lines::One && entry.seen.is_some() && !turn);
     let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
     let word = if gone.is_some() && word == words::AWAY { "" } else { word };
     // What it asks and what went wrong say that themselves.
@@ -759,6 +757,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let said = place == Place::Group && nova.desk.thing(id).is_some_and(|it| it.group.is_none());
     let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
     // With nothing before it the computer begins its line.
+    let two = gone.is_some_and(|it| nova.desk.looks_like_another(it));
     let alone = says.is_empty() && wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
     // Nobody pressed that, and the day stands behind it for the eye.
@@ -777,6 +776,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let key = if place == Place::Group { format!("in-{id}") } else { format!("side-{id}") };
     // It can be in two places, and its name is written in one of them.
     let naming = nova.see::<Mine>().naming == Some(Named::Session(id)) && key == line_of(nova, id);
+    // That sign has a place of its own, which nothing takes from it. With three lines it is the one of the computer.
+    let sleeps = gone.filter(|_| lines != Lines::Three && !tile);
     // It is not theirs to sort whose session it is not.
     let own = !change::guest(nova, id);
     // A terminal without a session is only closed, and opens again.
@@ -797,22 +798,24 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
         ui!(retain doc, at =>
             <span class="end" class:digits={stands.is_empty()}>
                 if sign == Sign::Limit && entry.until.is_some() { {|doc: &mut Document, at| pages::End::of(&entry).draw(doc, at)} }
-                else if let Some(it) = at_end { {|doc: &mut Document, at| signs::gone(doc, at, it, false)} }
                 else if !stands.is_empty() { {stands} }
                 else if let Some(then) = by_itself { {|doc: &mut Document, at| went(doc, at, nova, then)} }
                 else if let Some(since) = entry.since { {|doc: &mut Document, at| clock::short(doc, at, since)} }
-                else { {|doc: &mut Document, at| clock::brief(doc, at, rests)} }
+                else { {|doc: &mut Document, at| clock::brief(doc, at, entry.seen.unwrap_or(rests))} }
             </span>
         )
     };
     let far = |doc: &mut Document, at: NodeId, alone: bool| {
         ui!(retain doc, at => <span class="far" class:alone={alone}>
-            if let Some(it) = gone { {|doc: &mut Document, at| signs::gone(doc, at, it, false)} }
-            else { <i:{marks::computer(entry.made)}/><span class="far-name">{&entry.nick}</span> }
+            if let Some(it) = gone {
+                if lines == Lines::Three { {|doc: &mut Document, at| signs::asleep(doc, at, it.made)} }
+                // Its sign alone does not say which of two that look the same it is, and a second line is never empty.
+                if two || alone && lines == Lines::Two { <span class="far-name">{&it.nick}</span> }
+            } else { <i:{marks::computer(entry.made)}/><span class="far-name">{&entry.nick}</span> }
         </span>)
     };
     let row = ui!(retain doc, at =>
-        <div class={format!("session {light}")} class:two-lines={lines == Lines::Two && !tile} class:on={here} class:naming-it={naming}
+        <div class={format!("session {light}")} class:two-lines={lines == Lines::Two && !tile} class:sleeps={sleeps.is_some()} class:on={here} class:naming-it={naming}
             on:pointerenter={move |doc: &mut Document, _: &mut Event| {
                 let on = of.clone();
                 soon(doc, move |n| card::over(n, id, on));
@@ -888,6 +891,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     </span>
                 }
                 }
+                if let Some(it) = sleeps { <span class="moon">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</span> }
             </button>
             if pages::listens(nova, Some(id)) { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(id))} }
             if own && !naming && !tile {

@@ -163,6 +163,11 @@
 .far > .ico { flex: none; }
 .far-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .works-in .grows { margin-right: 0; }
+/* The sign of a computer that is away ends 14 before the row, on the line of the name, and the time 12 before it. */
+.moon { position: absolute; right: 14px; top: calc(var(--high) / 2 - 9px); height: 18px; display: grid; place-items: center; color: var(--quiet); }
+.two-lines .moon { top: calc(var(--high) / 2 - 20px); }
+.moon .gone-is { margin: 0; }
+.sleeps .first { padding-right: 26px; }
 .where-it-works { display: flex; gap: 6px; min-width: 0; }
 /* It has faded away before what stands behind it. */
 .where-it-works > .fades { margin-right: 0; }
@@ -197,11 +202,14 @@
 /* Or for who comes there by key. A press leaves the keyboard there too, and that is no reason to keep them. */
 .session:hover .can, .can:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .session:hover:has(.can) .first, .session:has(.can :focus-visible) .first { mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 58px)); }
+/* The sign of a computer that is away stays, and they stand before it. */
+.sleeps .can { right: 34px; }
+.sleeps:hover:has(.can) .first, .sleeps:has(.can :focus-visible) .first { mask-image: linear-gradient(to right, #000 calc(100% - 100px), transparent calc(100% - 86px)); }
 /* Half a sign says nothing, so that one goes whole. */
 .session:hover:has(.can) .first .unsent, .session:has(.can :focus-visible) .first .unsent { opacity: 0; }
 /* What is in the hand cannot press them, and it covers nothing of the name that one reads. */
 .hand-full .session:hover .can:not(:has(:focus-visible)) { opacity: 0; }
-.hand-full .session:hover:has(.can) .first { mask-image: none; }
+.hand-full .session.session:hover:has(.can) .first { mask-image: none; }
 .hand-full .session:hover:has(.can) .first .unsent { opacity: 1; }
 .naming { flex: 1; width: 100%; min-width: 0; color: var(--row-light); }
 .renames { display: flex; width: 300px; padding: 10px 14px; font: var(--name); }

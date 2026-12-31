@@ -85,6 +85,12 @@ impl Desk {
         Some(it)
     }
 
+    /// Whether another computer that is away has the same sign.
+    pub fn looks_like_another(&self, it: &Absent) -> bool {
+        let same = |h: &usize| self.absent(*h).is_some_and(|other| !other.engine && other.made == it.made);
+        (0..self.hosts.len()).filter(same).any(|h| self.nick(h) != it.nick)
+    }
+
     /// Or that is at the end of this road.
     pub fn absent_at(&self, road: &str) -> Option<Absent> {
         self.absent(self.hosts.iter().position(|it| it.road.as_deref() == Some(road))?)
