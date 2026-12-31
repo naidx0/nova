@@ -61,12 +61,15 @@ pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool
     let mut before = if looks { Some(s.image()) } else { None };
     let mut it = Seen::default();
     while s.now - begins < seconds * 1000.0 {
-        let ahead = s.now + APART - begins - from.elapsed().as_secs_f64() * 1000.0;
-        std::thread::sleep(std::time::Duration::from_secs_f64(ahead.max(0.0) / 1000.0));
+        let ahead = |s: &Screen| s.now - begins - from.elapsed().as_secs_f64() * 1000.0;
+        // The screen goes on while a picture takes longer than one of it. Without that a slow computer caught up afterwards,
+        // with pictures that came sooner than the clocks at the wall.
+        let next = s.now + APART * (-ahead(s) / APART).ceil().max(1.0);
+        std::thread::sleep(std::time::Duration::from_secs_f64((next - s.now + ahead(s)).max(0.0) / 1000.0));
         let used = thread_cpu_ms();
-        it.woke += f64::from(s.window.ui.next_timer_due().is_some_and(|at| at <= s.now + APART));
+        it.woke += f64::from(s.window.ui.next_timer_due().is_some_and(|at| at <= next));
         s.pictures.invalidate();
-        s.goes_to_picture(s.now + APART);
+        s.goes_to_picture(next);
         lends.iter_mut().for_each(|it| _ = it.looks(&mut s.window.ui));
         if !s.window.ui.needs_paint() || s.window.ui.occluded() {
             continue;
