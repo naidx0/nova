@@ -304,6 +304,12 @@ class Land(unittest.TestCase):
         for steps in ((), (("Set up job", "success"),)): said = says(*steps); self.assertNotIn("the machine", said); self.assertIn("linux window 3 broke off, and nobody knows where", said)
 
     BUILD = "error[E0425]: cannot find\nerror: could not compile `nova-a` (lib) due to 1 previous error\n"
+    def test_a_run_that_somebody_stopped_is_not_begun_again_unasked(self):
+        self.up(("a", {"a.txt": "x\n"}), ("b", {"b.txt": "x\n"})); red = self.ran("naid/land-1", "failure", {"linux engine 1": "failure"}, {"linux engine 1": self.RED})
+        self.pretend(self.ran("naid/land-1", "cancelled")); said = self.land("look", "1", "--push")[1]; self.assertIn("naid/land-1 at", said); self.assertIn("is stopped", said); self.assertRegex(said.splitlines()[-1], "^NEXT: ask who stopped it and why, then gh run rerun .* --failed"); self.assertEqual(self.far_head("naid/land-1-0"), "")
+        before = self.far_head(self.BASE); self.assertNotEqual(self.land("move", "1", "--move-the-base")[0], 0); self.assertEqual(self.far_head(self.BASE), before)
+        self.pretend(red); self.land("look", "1", "--push"); self.pretend(red | self.ran("naid/land-1-0") | self.ran("naid/land-1-1", "cancelled") | self.ran("naid/land-1-2")); said = self.land("look", "1")[1]; self.assertIn("naid/land-1-1 is stopped", said); self.assertRegex(said.splitlines()[-1], "^NEXT: ask who stopped it")
+
     def test_a_job_that_broke_off_is_run_again_before_anybody_is_asked(self):
         self.up(("a", {"a.txt": "x\n"}), ("b", {"b.txt": "x\n"})); whole = self.ran("naid/land-1", "failure", {"linux engine 1": "failure", "linux engine 2": "failure"}, {"linux engine 1": self.RED, "linux engine 2": self.BROKE})
         self.pretend(whole); said = self.land("look", "1", "--push")[1]; self.assertIn("talk::real_red", said); self.assertRegex(said.splitlines()[-1], "^NEXT: gh run rerun .* --failed"); self.assertEqual(self.far_head("naid/land-1-0"), "")
