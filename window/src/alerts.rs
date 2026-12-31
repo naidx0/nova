@@ -545,6 +545,66 @@ mod tests {
         }
     }
 
+    /// Another session goes on with this as soon as `lets` lets it, and one is in a talk of one's own by then.
+    fn beside(s: &mut Screen, words: &str) -> nova_model::ThingId {
+        s.press("#new-tab");
+        s.say(&format!("hold\n{words}"));
+        let there = s.window.nova.here().unwrap();
+        s.press("#new-tab");
+        s.say("say Here");
+        s.until("one is in a talk", |s| s.says(".answer").contains("Here"));
+        let here = s.window.nova.here().unwrap();
+        s.until("it rests", |s| s.window.nova.desk.thing(here).is_some_and(|it| it.mark == nova_model::Mark::Seen));
+        there
+    }
+
+    fn lets(s: &Screen) {
+        std::fs::write(s.folder().join("go"), "").unwrap();
+    }
+
+    /// While Nova is in front nothing lies down over what one does there. The session has its sign in the list, and where
+    /// the list is shut its button has it. What needs the person is counted at the Inbox.
+    #[test]
+    fn in_nova_nothing_comes_over_the_work_and_the_sign_is_there() {
+        let kinds = [("choose A, B\nwait", "needs", 1), ("say The prices are rounded.", "done", 0)];
+        for (words, sign, many) in kinds {
+            for (wide, slim) in [(1440.0, false), (1440.0, true), (480.0, false)] {
+                let mut s = Screen::new();
+                s.window.nova.act(Desk::call_for_all_or_not);
+                let there = beside(&mut s, words);
+                s.window.nova.act(|d| d.make_slim(slim));
+                s.window.ui.set_viewport(wide, 900.0, 1.0);
+                s.run(600.0);
+                assert_eq!(s.all("#fold .mark").len(), 0, "nothing came yet");
+                lets(&s);
+                s.until("it came", |s| s.window.nova.desk.tells().len() == 1);
+                s.run(1_000.0);
+                let at = format!("{words}, {wide}, slim: {slim}");
+                assert_eq!((s.all(".call").len(), sent(&mut s)), (0, vec![]), "{at}: nothing lies over the work");
+                assert_eq!(s.window.nova.desk.needs().len(), many);
+                assert_eq!(s.all("#control .many").len(), many, "{at}: the number at the Inbox");
+                let its = if wide > 480.0 {
+                    let line =
+                        ["side", "in"].iter().find_map(|it| s.window.ui.get_element_by_id(&format!("{it}-{there}")));
+                    s.window.ui.closest(line.unwrap(), ".session").unwrap()
+                } else {
+                    s.one("#fold")
+                };
+                assert_eq!(s.window.ui.query_all_in(its, &format!(".{sign}")).unwrap().len(), 1, "{at}: its sign");
+                if wide < 1440.0 {
+                    let heard =
+                        s.window.ui.attr(s.one("#fold"), "aria-label").and_then(|it| Some(it.text()?.to_string()));
+                    let says = if many > 0 { "Sessions, Needs you" } else { "Sessions, Done, new" };
+                    assert_eq!(heard.as_deref(), Some(says));
+                    // One looks there, and it is gone.
+                    s.window.nova.act(|d| d.go(View::Thing(there)));
+                    s.run(400.0);
+                    assert_eq!(s.all("#fold .done").len(), 0);
+                }
+            }
+        }
+    }
+
     /// The person has two computers and is at one of them. Whatever came, only that one says it, and when they are in Nova
     /// there it says nothing either. The other one has it in its list, as always.
     #[test]
