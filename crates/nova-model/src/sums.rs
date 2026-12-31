@@ -438,7 +438,7 @@ fn has(text: &[char], name: &[char]) -> bool {
 }
 
 /// A sentence in its pieces: words, and what stands in braces.
-fn pieces(line: &str) -> Vec<(bool, &str)> {
+pub(crate) fn pieces(line: &str) -> Vec<(bool, &str)> {
     let (mut all, mut rest) = (vec![], line);
     while let Some((from, long)) = rest.find('{').and_then(|from| Some((from, rest[from..].find('}')?))) {
         all.extend([(false, &rest[..from]), (true, &rest[from + 1..from + long])]);
