@@ -4180,7 +4180,7 @@ impl Desk {
             let thing = self.chats[at].thing;
             if (self.less || self.chats[at].is_cut && sight.contains(&thing))
                 && let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here)
-                && let Some((before, count)) = self.chats[at].wants_whole()
+                && let Some((before, count)) = self.chats[at].wants_whole(self.less)
             {
                 self.ask(h, Asked::Whole(thing), Get::Older { thing, before, count, light: false });
             }

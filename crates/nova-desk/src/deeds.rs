@@ -28,6 +28,8 @@ pub enum Uses {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Now {
     pub id: ItemId,
+    /// The place of the step whose words stand under it.
+    pub n: u64,
     pub sign: Uses,
     /// The service that it uses for that.
     pub who: String,
@@ -261,6 +263,7 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
     let (many, shows, took) = (1, false, String::new());
     Some(Now {
         id: item.id,
+        n: item.n,
         sign,
         who,
         says,
