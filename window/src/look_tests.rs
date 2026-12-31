@@ -14,8 +14,8 @@ use std::process::{Command, Stdio};
 use nova_brain::{Brain, Came};
 use nova_desk::{HERE, Lines, Strip, View};
 use nova_model::{
-    Body, Decided, Decision, DecisionId, Down, Ended, Host, HostId, Item, ItemId, Kind, Mark, Ms, PROTOCOL, Row, Said,
-    Sent, StartId, Thing, ThingId, Who, Work, Workspace, WorkspaceId,
+    Body, Decided, Decision, DecisionId, Down, Ended, Host, HostId, Item, ItemId, Kind, Mark, Memory, MemoryId, Ms,
+    PROTOCOL, Row, Said, Sent, StartId, Thing, ThingId, Who, Work, Workspace, WorkspaceId,
 };
 use nova_pages::{Form, News};
 use serde_json::{Value, json};
@@ -581,6 +581,166 @@ fn a_computer_that_is_away() {
         it.shot("2-new-tab");
         it.opens(List::Connected);
         it.shot("3-connections");
+    });
+}
+
+/// What a person who works in six projects can have said or an agent noted in some months. All of it is made up.
+pub const KNOWN: [(&str, usize); 55] = [
+    ("Answers short, and in the order of what matters most to me", 0),
+    ("When the till and the bank do not agree, look at the slips of that day first, and only then at the code", 1),
+    ("Never deploy on a Friday after three", 0),
+    ("Prices are whole cents everywhere, and rounding happens once, at the end of the receipt", 1),
+    ("The word is \u{201c}guest\u{201d}, not \u{201c}customer\u{201d}", 0),
+    ("Tests of the harbour map need the tide table from the folder data, else they are red for no fault", 2),
+    ("Ask before you add a dependency", 0),
+    ("The printer in the shop takes 42 letters in a line", 1),
+    ("Dates in letters to guests are written out, like 3 May", 0),
+    ("The map is drawn north up, also on the phone", 2),
+    ("Commit messages in English, comments too", 0),
+    ("Tea comes in tins of 100 grams, and a tin is one piece in the stock", 1),
+    ("I read on a phone in the evening, so begin with one sentence that says it all", 0),
+    ("The ferry times change on the first Sunday of April and the last one of October", 2),
+    ("Show me two versions when it is about how something looks", 0),
+    ("Refunds go back the way the money came, cash to cash and card to card", 1),
+    ("No exclamation marks in anything a guest reads", 0),
+    ("Depths are in metres below the lowest tide", 2),
+    ("The old receipts stay as they were printed, even where they were wrong", 1),
+    ("When you are not sure, say how sure you are", 0),
+    ("The shop opens at nine, so nothing restarts between nine and six", 1),
+    ("Write the test before the fix", 0),
+    ("Boats longer than 14 metres lie at the outer pier", 2),
+    ("My calendar is in Oslo time", 0),
+    ("Cards are charged when the tea is packed, not when it is ordered", 1),
+    ("Numbers with a space for the thousands", 0),
+    ("The lamp at the harbour entrance is red on the left when you come in", 2),
+    ("The stock is counted on the last evening of the month", 1),
+    ("I would rather have less that works than more that nearly does", 0),
+    ("Names of berths begin with the letter of the pier", 2),
+    ("The first page loads without a picture above the text", 1),
+    ("Pull requests stay under 300 lines", 0),
+    ("Wind is shown in metres a second, with gusts behind it in brackets", 2),
+    ("The key for the test shop is in the safe, never in the code", 1),
+    ("Call me when something costs money", 0),
+    ("Guests from last year get their old berth first", 2),
+    ("Gift cards never run out", 1),
+    ("In a table the numbers stand right", 0),
+    ("The queue at the till may never wait for the network", 1),
+    ("Say what you left out", 0),
+    ("One colour for all that can be pressed, and no other thing has it", 3),
+    ("The page has to be readable in the train, with one bar", 3),
+    ("Every picture says in words what is on it", 3),
+    ("No window that asks for an address", 3),
+    ("Train rather than plane, and a seat at the window", 4),
+    ("Dinner at seven, and one evening without a plan", 4),
+    ("The hotel near the harbour, not the one at the station", 4),
+    ("Three sentences, and the last one says how long it steeps", 5),
+    ("Never the same region twice in a row", 5),
+    ("The picture is taken by daylight, with the tin in it", 5),
+    ("The year begins in July", 6),
+    ("Net first, tax behind it, both with two places", 6),
+    ("What has no receipt gets a note with the date", 6),
+    ("Rent is of the shop, power of both", 6),
+    ("The adviser gets it as a table, never as a picture", 6),
+];
+/// What each of them is about: the person, or one of these.
+const ABOUT: [Option<&str>; 7] = [
+    None,
+    Some("/work/shop"),
+    Some("/work/Harbour map"),
+    Some("/work/New website"),
+    Some("/work/Trip to Oslo"),
+    Some("/work/Tea of the month"),
+    Some("/work/Bookkeeping"),
+];
+const DAY: Ms = 24 * 60 * MINUTE;
+
+/// Another computer of the person knows all of it, and one more that waits for a yes. Gives how often its sessions were
+/// given each, which only a newer Nova asks for, so it is written as it goes over the wire.
+pub fn remembers(s: &mut Screen) -> Value {
+    const ROAD: &str = "studio";
+    let (now, space) = (s.window.nova.desk.now(), WorkspaceId::new());
+    let mut shop = Workspace::new(space, "Shop".into(), Some("/work/shop".into()), 1);
+    shop.rev = 1;
+    let mut rows = vec![Row::Workspace(shop)];
+    let names = ["The till", "Receipt one cent off", "Tide table for April", "A page for the tea of the month"];
+    let all = names.map(|name| {
+        let mut it = Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, name.into(), now - 40 * DAY);
+        (it.rev, it.settled) = (1, true);
+        let id = it.id;
+        rows.push(Row::Thing(it));
+        id
+    });
+    let mut of = vec![];
+    for (n, (text, about)) in KNOWN.iter().enumerate() {
+        let ago = if n % 11 == 1 { (n as Ms + 1) * 270 * MINUTE } else { (9 + 3 * n as Ms) * DAY };
+        let folder = ABOUT[*about].map(Into::into);
+        let mut it = Memory::new(MemoryId::new(), (*text).into(), folder, None, now - ago);
+        (it.rev, it.used, it.by) = (1, now - ago / 9, Some(all[(n + 1) % 4]));
+        (it.from, it.learned) = if n % 4 == 3 { (None, false) } else { (Some(all[n % 3]), n % 4 != 1) };
+        of.push(json!([it.id, (97 * (n + 3) % 41) * 3 / (about + 2)]));
+        rows.push(Row::Memory(it));
+    }
+    let german = "Guests who write in German get their answer in German";
+    let mut it =
+        Memory::new(MemoryId::new(), german.into(), Some("/work/shop".into()), Some(all[1]), now - 26 * 60 * MINUTE);
+    (it.rev, it.came) = (1, nova_model::Came::Outside { what: "a letter of a guest".into(), instead: None });
+    rows.push(Row::Memory(it));
+    let host = Host {
+        id: HostId::new(),
+        name: "Studio".into(),
+        system: "macos".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
+    s.window.nova.act(|d| {
+        d.link(ROAD);
+        d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear(ROAD, Down::Rows { rev: 1, rows, anew: true });
+    });
+    let ahead = i64::from(chrono::Local::now().offset().local_minus_utc()) * 1_000;
+    let today = (now + ahead).div_euclid(DAY);
+    let mut days = vec![];
+    for (of, folder) in ABOUT.iter().enumerate() {
+        for day in 0..28_i64 {
+            // Less at the end of a week, and each in its own weeks.
+            let work = [5, 6, 4, 7, 5, 1, 0][(day % 7) as usize];
+            let wave = ((day as f64 / (3.0 + of as f64) + of as f64).sin() + 1.1) * 3.0;
+            let times = (f64::from(work) * wave) as u64 / (of as u64 / 2 + 1);
+            days.extend((times > 0).then(|| json!({"folder": folder, "day": today - 27 + day, "times": times})));
+        }
+    }
+    json!({"given": {"of": of, "days": days}})
+}
+
+/// The page is there, and that computer says how often it was. A Nova that never asks for it hears nothing.
+pub fn counted(s: &mut Screen, given: &Value) {
+    control::to(&mut s.window.nova, nova_desk::Where::Memory);
+    s.until("what it knows", |s| !s.all("#remember").is_empty());
+    s.run(200.0);
+    if let Ok(got) = serde_json::from_value::<nova_model::Got>(given.clone()) {
+        s.window.nova.act(|d| (1..5_000).for_each(|id| d.hear("studio", Down::Got { id, got: Ok(got.clone()) })));
+        s.run(200.0);
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn what_nova_remembers() {
+    let given = std::cell::RefCell::new(Value::Null);
+    let makes = || {
+        let mut s = starts(|_| ());
+        *given.borrow_mut() = remembers(&mut s);
+        s
+    };
+    each("11-memory", makes, |it| {
+        counted(&mut it.s, &given.borrow());
+        it.shot("top");
+        // What is about the person: its panel, or its first sentence.
+        let you = [".of-you .panel-opens", "[id^=\"knows-\"] button"];
+        it.to(&you);
+        it.press(&you);
+        it.shot("open");
     });
 }
 
