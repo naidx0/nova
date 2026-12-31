@@ -21,9 +21,8 @@ const MINUTE: Ms = 60_000;
 
 /// As a program for that writes it: who said what, and when.
 fn vtt(all: &[(Ms, &str, &str)]) -> String {
-    let clock = |ms: Ms| {
-        format!("{:02}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1_000 % 60, ms % 1_000)
-    };
+    let clock =
+        |ms: Ms| format!("{:02}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1_000 % 60, ms % 1_000);
     let one = |(at, who, says): &(Ms, &str, &str)| {
         format!("{} --> {}\n<v {who}>{says}</v>\n\n", clock(*at), clock(at + 4_000))
     };
@@ -206,6 +205,30 @@ async fn a_meeting_is_there_once_also_after_a_restart_with_another_name_and_in_t
     assert_eq!((all[0].id, all[0].stand), (first.id, Stand::Seen), "it is the one that was read");
     assert_eq!(all[0].met.as_ref().and_then(|it| it.long), Some(41 * MINUTE), "the one with the times counts");
     assert_eq!(s.words(first.id).await.len(), 4);
+}
+
+/// Some programs know one name only. Each meeting is there, and the one before keeps its words.
+#[tokio::test]
+async fn a_meeting_that_is_written_over_the_one_before_is_another_one() {
+    let (folder, notes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let _host = quick(folder.path());
+    let mut s = Place::open(folder.path(), notes.path()).await;
+    let file = notes.path().join("Transcript.vtt");
+    fs::write(&file, harvest()).unwrap();
+    let first = s.comes(Which::Open, |all| all.len() == 1).await.remove(0);
+    s.does(first.id, DoTalk::Done).await;
+    // The name of the next one has the words of this one now.
+    fs::rename(&file, notes.path().join("Harvest.vtt")).unwrap();
+    let other = [
+        (0, "Dan Oduya", "The till was open the whole night."),
+        (9 * MINUTE, "Ada Byron", "Then we need another lock before Monday."),
+    ];
+    fs::write(&file, vtt(&other)).unwrap();
+    let it = s.comes(Which::Open, |all| all.len() == 1).await.remove(0);
+    assert_eq!((it.stand, it.many, names(&it)), (Stand::New, 2, vec!["Dan Oduya", "Ada Byron"]));
+    let done = s.comes(Which::Done, |all| all.len() == 1).await.remove(0);
+    assert_eq!((done.id, done.many), (first.id, 4));
+    assert!(s.words(first.id).await[0].text.contains("plums"));
 }
 
 /// What another computer calls it, so that a window with both shows it once.

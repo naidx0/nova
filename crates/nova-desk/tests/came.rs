@@ -8,9 +8,7 @@ use nova_desk::notice::About;
 use nova_desk::table::State;
 use nova_desk::went::Lies;
 use nova_desk::{HERE, Out, Show};
-use nova_model::brain::{
-    AskBrain, DoFeed, DoTalk, Entry, GotBrain, How, Kind, Met, Moved, Same, Stand, Stream, Talk,
-};
+use nova_model::brain::{AskBrain, DoFeed, DoTalk, Entry, GotBrain, How, Kind, Met, Moved, Same, Stand, Stream, Talk};
 use nova_model::servers::{Reach, Server, Works};
 use nova_model::{
     AgentInfo, Along, Body, Down, FROM_INBOX, Get, Got, HostId, Kind as Of, Letter, Row, ServerId, Thing, ThingId, Up,
