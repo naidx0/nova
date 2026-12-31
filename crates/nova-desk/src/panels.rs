@@ -104,10 +104,22 @@ impl Desk {
                 panel.days[day] += it.times;
             }
         }
-        all.sort_by_key(|it| {
-            let first = [Known::Waits, Known::New, Known::You].iter().position(|of| *of == it.of).unwrap_or(3);
-            (first, Reverse(it.used))
-        });
+        let sorted = self.sorted().cloned().unwrap_or_default();
+        // The two on top stay on top.
+        let top = |it: &Panel| [Known::Waits, Known::New].iter().position(|of| *of == it.of).unwrap_or(2);
+        all.sort_by_cached_key(|it| (top(it), Reverse(it.used), it.of != Known::You));
+        match sorted.by {
+            SortedBy::Used => {}
+            SortedBy::Newest => all.sort_by_cached_key(|it| {
+                (top(it), Reverse(it.rows.iter().filter_map(|id| self.sentence_of(*id)).map(|it| it.made).max()))
+            }),
+            SortedBy::Name => all.sort_by_cached_key(|it| (top(it), it.of.name().to_lowercase())),
+            // What came since the person put them stands behind them.
+            SortedBy::Hand => all.sort_by_cached_key(|it| {
+                let at = it.of.place().and_then(|name| sorted.hand.iter().position(|it| it == name));
+                (top(it), at.unwrap_or(usize::MAX))
+            }),
+        }
         all
     }
 
@@ -117,7 +129,11 @@ impl Desk {
     }
 
     fn sorts(&mut self, by: SortedBy, hand: Vec<String>) {
-        let _ = (by, hand);
+        let at = self.now.max(self.sorted().map_or(0, |it| it.at + 1));
+        let panels = Sorted { by, hand, at };
+        for id in self.own_novas().map(|(_, it)| it.id).collect::<Vec<_>>() {
+            self.act(id.0, Act::Panels { id, panels: panels.clone() });
+        }
     }
 
     /// How the person put them once is kept, and they can go back to it.
@@ -152,6 +168,11 @@ impl Desk {
 
     /// A computer that was away while the person put them gets the later order once it is back.
     pub(crate) fn carry_panels(&mut self) {
+        let Some(panels) = self.sorted().cloned() else { return };
+        let old = |it: &Thing| it.panels.as_ref().is_none_or(|old| old.at < panels.at);
+        let lacks: Vec<_> =
+            self.own_novas().filter(|(h, it)| self.hosts[*h].listed() && old(it)).map(|(_, it)| it.id).collect();
+        lacks.into_iter().for_each(|id| self.act(id.0, Act::Panels { id, panels: panels.clone() }));
     }
 
     /// The sentences of one of them, the newest first.

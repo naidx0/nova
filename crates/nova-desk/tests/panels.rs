@@ -223,17 +223,32 @@ fn the_two_on_top_stay_there_and_what_comes_later_stands_behind_what_i_put() {
 fn as_i_put_them_they_stand_on_all_my_computers() {
     let mut w = sorted();
     puts(&mut w, Known::You, Some(project("shop")));
-    let kept = |w: &World, at: usize| w.all[at].things().into_iter().find_map(|it| it.panels);
+    let kept = |w: &World, at: usize| {
+        w.all[at].file.rows.values().find_map(|it| if let Fact::Thing(it) = &it.1 { it.panels.clone() } else { None })
+    };
     let hand = |it: Option<Sorted>| it.map(|it| it.hand).unwrap_or_default();
     assert_eq!(hand(kept(&w, 0)), ["", "shop", "Aprons", "harbour"]);
     assert_eq!(kept(&w, 1), kept(&w, 0));
+    // It is off, and the window comes back to it only with what follows.
     w.app.cut(&mut w.all, 1);
-    puts(&mut w, project("harbour"), Some(Known::You));
-    assert_eq!(hand(kept(&w, 0)), ["harbour", "", "shop", "Aprons"]);
-    assert_eq!(hand(kept(&w, 1)), ["", "shop", "Aprons", "harbour"], "it is away");
-    w.app.link_anew(&mut w.all, 1);
+    w.app.now += 1_000;
+    w.app.desk.time(w.app.now);
+    w.app.desk.put_panel(&project("harbour"), Some(&Known::You));
+    assert_eq!(hand(kept(&w, 1)), ["", "shop", "Aprons", "harbour"]);
     w.rest();
+    assert_eq!(hand(kept(&w, 0)), ["harbour", "", "shop", "Aprons"]);
     assert_eq!(kept(&w, 1), kept(&w, 0));
+    // Another window put them, and that one knows nothing of the computer that was off.
+    for newer in [0, 1] {
+        w.app.cut(&mut w.all, 1 - newer);
+        w.app.now += 1_000;
+        let (at, name) = (w.app.now, format!("newer on {newer}"));
+        let nova = w.all[newer].me.id;
+        let panels = Sorted { by: SortedBy::Hand, hand: vec![name.clone()], at };
+        w.all[newer].change(nova_model::ThingId(nova.0), |it| it.panels = Some(panels));
+        w.rest();
+        assert_eq!([0, 1].map(|at| hand(kept(&w, at))), [vec![name.clone()], vec![name]]);
+    }
 }
 
 /// The projects of a computer that is away are not there, and still they have their place.

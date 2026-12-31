@@ -206,7 +206,17 @@ pub fn perform(
             }
         }
         Act::Panels { id, panels } => {
-            let _ = (id, panels, PANELS);
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only Nova has these panels.");
+            }
+            if panels.hand.len() > PANELS || panels.hand.iter().any(|name| name.len() > 1_000) {
+                return refuse(NoCode::Invalid, "That is more than there can be.");
+            }
+            let thing = thing_of(w, *id)?;
+            // As with the face: one that was put earlier can come later.
+            if thing.panels.as_ref().is_none_or(|old| old.at <= panels.at) {
+                w.put_thing(Thing { panels: Some(panels.clone()), ..thing })?;
+            }
         }
         Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,
         Act::Pick { id, pick } => {
