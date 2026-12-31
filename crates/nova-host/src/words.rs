@@ -3,7 +3,7 @@
 use crate::turn::{LEFT, WITH_IT};
 use nova_model::{
     AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, Sent, TRIES, Thing, ThingId, Tool, Who,
-    Why, Work, by_name, command, first_line, first_name, given_name, own_name, plain_line,
+    Why, Work, by_name, first_line, first_name, given_name, own_name, plain_line,
     tools::{What, short},
 };
 pub use nova_model::{NEW, clip};
@@ -83,7 +83,7 @@ pub const AT_WORK: &str = "At work";
 pub fn doing(call: &Call) -> (Work, String) {
     let target = match &call.tool {
         Tool::Read | Tool::Write => own_name(first_line(&call.target)).to_owned(),
-        Tool::Run => command(&call.target),
+        Tool::Run => nova_model::shown_command(&call.target),
         Tool::Web => first_line(&call.target).into(),
         Tool::Agent => nova_model::short_job(first_line(&call.target)),
         _ => by_name(first_line(&call.target)),
@@ -275,5 +275,22 @@ pub fn text_size(body: &Body) -> usize {
         Body::Speaks(_) => 0,
         Body::Ended(ended) => ended.wrote.iter().map(|file| file.path.len() + 40).sum(),
         Body::Unknown(odd) => odd.to_string().len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nova_model::{Call, CallState, Tool};
+
+    /// The list, the helpers and whoever goes on with the work read this line, and nobody opened anything for it (#730).
+    #[test]
+    fn the_line_of_a_session_shows_no_key_of_its_command() {
+        let does = |target: &str| {
+            super::doing(&Call { tool: Tool::Run, state: CallState::Running, target: target.into(), ..Call::default() })
+                .1
+        };
+        assert_eq!(does("cd shop && ./run --token abc"), "Running ./run --token ***");
+        assert_eq!(does("docker login -u me -p abc"), "Running docker login");
+        assert_eq!(does("npm test"), "Running npm test");
     }
 }

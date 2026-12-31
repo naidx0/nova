@@ -2691,6 +2691,29 @@ fn pictures_of_a_calm_list() {
     }
 }
 
+/// The card of each session that is there: each says how it stands in words of its own (#730). `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_cards_beside_the_list() {
+    let mut s = real();
+    s.window.ui.set_viewport(900.0, 900.0, 2.0);
+    for ground in ["night", "ultra"] {
+        s.window.nova.act(|d| _ = d.set("frame", ground));
+        s.run(600.0);
+        let many = s.all(".session .name").len();
+        assert!(many > 5, "{many} sessions are there");
+        for n in 0..many {
+            let name = s.all(".session .name")[n];
+            s.over(name);
+            s.until("its card", |s| !s.says("#about").is_empty());
+            s.run(400.0);
+            s.shot(&format!("card-{ground}-{n:02}"));
+            s.over_nothing();
+            s.run(600.0);
+        }
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`: a group, a session that is done with and without the pointer on the list, a menu and a sheet,
 /// 120 pictures for each second.
 #[test]

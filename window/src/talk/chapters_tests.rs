@@ -298,7 +298,7 @@ fn pictures_of_commands() {
         t.does(ran("npx prettier --check src/prices", ""));
         t.does(ran("npx prettier --check src/prices", "2 files"));
         t.puts(words("I ask the shop."), 0);
-        let keys = "curl -H \"Authorization: Bearer abc\" https://shop.example/orders?from=2026-12-01&to=2026-12-31&with=receipts";
+        let keys = "curl -H \"Authorization: Bearer abc\" \"https://shop.example/orders?from=2026-12-01&to=2026-12-31&with=receipts\"";
         t.does(ran(keys, "200"));
         t.puts(words("Now all of them."), 0);
         for part in ["till", "prices", "letters", "receipts", "baskets", "export"] {
