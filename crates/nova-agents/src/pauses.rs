@@ -370,6 +370,33 @@ mod tests {
         assert_eq!(who(&all)[1..], [true; 3], "there is room again");
     }
 
+    /// One that waits for its input, or for something else that never comes, is the oldest one day.
+    #[test]
+    fn behind_one_that_never_ends_the_others_do_not_wait_for_ever() {
+        let folder = tempfile::tempdir().unwrap();
+        let all: Vec<_> = (0..3)
+            .map(|n| {
+                sleep(Duration::from_millis(30));
+                Runs::new(folder.path(), "rustc", n)
+            })
+            .collect();
+        let ran = builds(&all.iter().collect::<Vec<_>>());
+        let ran: Vec<&Ran> = ran.iter().collect();
+        let (mut pauses, now) = (Pauses::default(), Instant::now());
+        let after = |seconds| now + Duration::from_secs(seconds);
+        assert_eq!(pauses.look(true, &ran, 2, now), 2);
+        assert_eq!(pauses.look(true, &ran, 2, after(55)), 2);
+        assert_eq!(pauses.look(true, &ran, 2, after(65)), 1, "for a minute none came to its end");
+        assert_eq!(who(&all), [true, true, false]);
+        // That one ends, and the next has its place at once.
+        let left = [ran[0], ran[2]];
+        assert_eq!(pauses.look(true, &left, 2, after(100)), 0);
+        assert!(all[2].goes_on());
+        // While they do come to their end it stays as it is.
+        assert_eq!(pauses.look(true, &ran, 2, after(110)), 1);
+        assert_eq!(pauses.look(true, &ran, 2, after(155)), 1);
+    }
+
     #[test]
     fn one_that_is_no_command_of_an_agent_any_more_goes_on_and_so_do_all_with_the_end_of_it() {
         let folder = tempfile::tempdir().unwrap();
