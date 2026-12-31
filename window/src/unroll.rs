@@ -90,7 +90,7 @@ mod tests {
         ("talk/crew.rs", 2, "a sheet"),
         ("talk/going.rs", 1, "a sheet that gets higher: glide"),
         ("talk/head.rs", 1, "a menu"),
-        ("talk/models.rs", 2, "rolls, and a sheet"),
+        ("talk/models.rs", 3, "rolls, and a sheet"),
         ("talk/passed.rs", 2, "rolls"),
         ("talk/opened.rs", 6, "rolls, and rows that come: Talk::unfolds"),
         ("talk/rows.rs", 7, "rolls, and rows that come: Talk::unfolds"),
