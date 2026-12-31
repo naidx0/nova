@@ -147,6 +147,8 @@ pub struct Connected {
     pub every: bool,
     /// Somebody wants GitHub, whose program is not here yet.
     pub github: bool,
+    /// These computers were asked for GitHub, or are now.
+    hubs: Vec<usize>,
     pub gets: Gets,
     /// Why an agent that was asked for did not come, by its name.
     pub failed: std::collections::HashMap<String, String>,
@@ -221,14 +223,17 @@ pub fn asking(d: &Desk, row: Row) -> bool {
     part(d, row).is_some_and(|(at, part)| d.checking(at, &part))
 }
 
+fn on(d: &Desk) -> Vec<usize> {
+    d.own_computers().iter().filter(|(_, it)| it.reach == Reach::Here).map(|it| it.0).collect()
+}
+
 /// GitHub also at the other computers of the person that are on.
 pub fn ask(d: &mut Desk, row: Row) {
     if let Some((at, part)) = part(d, row) {
         d.check(at, part);
     }
     if row == Row::GitHub && here(d).is_some() {
-        let on = d.own_computers().into_iter().filter(|(_, it)| it.reach == Reach::Here).map(|it| it.0);
-        on.collect::<Vec<_>>().into_iter().for_each(|at| d.check(at, Part::Github));
+        on(d).into_iter().for_each(|at| d.check(at, Part::Github));
     }
 }
 
@@ -634,6 +639,17 @@ impl Connected {
         all.join("\n")
     }
 
+    /// A computer is on that nobody asked for GitHub yet.
+    pub fn lacks_github(&self, d: &Desk) -> bool {
+        on(d).iter().any(|at| !self.hubs.contains(at))
+    }
+
+    /// For who counts without the list.
+    pub fn asks_github(&mut self, d: &mut Desk) {
+        self.hubs = on(d);
+        ask(d, Row::GitHub);
+    }
+
     /// Before each view while the list is in front. `open`: the row whose second line shows. `clock`:
     /// the seconds as the pictures of the window count them.
     pub fn turn(&mut self, d: &Desk, open: Option<Row>, clock: f64) -> Turn {
@@ -642,6 +658,11 @@ impl Connected {
             self.asks = Some(clock + SOON);
         }
         let mut asks: Vec<_> = self.asks.take_if(|at| clock >= *at).map(|_| Row::GitHub).into_iter().collect();
+        // Also one that comes while the list is open.
+        if !asks.is_empty() || self.asks.is_none() && self.lacks_github(d) {
+            self.hubs = on(d);
+            asks = vec![Row::GitHub];
+        }
         // Each comes to its place among those that are there already, and those stay.
         self.same = works::Same::new(d);
         let ups = std::mem::take(&mut self.ups);
@@ -724,7 +745,8 @@ impl Connected {
     /// A sign-in or an install that was begun here may be on its way in its terminal.
     pub fn waiting(&self, d: &Desk) -> impl Iterator<Item = Row> {
         // Its row comes only when the list shows, and the list has gone for its terminal.
-        let github = (self.github && !self.rows.contains(&Row::GitHub)).then_some(Row::GitHub);
+        let github = self.github || self.gets == Gets::Runs;
+        let github = (github && !self.rows.contains(&Row::GitHub)).then_some(Row::GitHub);
         self.rows.iter().copied().chain(github).filter(move |row| {
             let it = self.alone(d, *row);
             let gets = matches!(it.does, Some((_, Does::Page(_))));

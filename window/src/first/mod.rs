@@ -242,6 +242,7 @@ fn github_goes_on(nova: &mut Nova) {
 /// The person typed in this terminal, so what was to run there runs in another one.
 pub fn moves(nova: &mut Nova, from: ThingId, to: ThingId) {
     change::moves(nova, from, to);
+    round::moves(nova, from, to);
     let it = nova.my::<Minute>();
     let all = it.signs.iter_mut().map(|it| &mut it.terminal);
     let all =
@@ -785,6 +786,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     read_there(nova);
     github_goes_on(nova);
     not_signed_out(nova);
+    control::whole::turn(nova);
     let round = round::turn(nova);
     signed(nova);
     change::turn(nova);

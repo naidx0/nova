@@ -869,14 +869,13 @@
 }
 /* How this computer stands beside the others, in numbers: on top of the three groups, and once on its first page. */
 .plug-places { --lifts: var(--raised); }
-.whole { margin: 14px 0 4px; }
+.whole-place { margin: 14px 0 4px; }
 .whole-in { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .whole-top { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; }
-.whole-sums { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 0; font: var(--name); color: var(--words); }
+.whole-sums { flex: 1; min-width: 0; margin: 0; font: var(--name); color: var(--words); }
 .whole-line { margin: 0; font: var(--second); color: var(--words3); }
-.whole .need-quiet { margin-left: -10px; }
+.whole-place .need-quiet { margin-left: -10px; }
 .whole-card { max-width: 540px; margin: 22px auto 0; padding: 12px 12px 14px 18px; border-radius: var(--r-sheet); background: var(--kind); animation: appears var(--changes) var(--lands); text-align: left; }
-.minute-whole { margin-bottom: 28px; }
 /* All sign-ins, one after the other. The words may break, the ways to skip and to stop do not move for that. */
 .round { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; font: var(--interface); color: var(--words2); }
 .round-says { flex: 1; min-width: 0; overflow-wrap: anywhere; }

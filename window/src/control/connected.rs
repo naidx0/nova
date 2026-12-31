@@ -491,7 +491,10 @@ pub(super) fn group(
         let it = page.connected.stands(&nova.desk, **row);
         it.bad && it.does.is_some()
     };
-    let only = all.iter().filter(calls).nth(1).is_none();
+    // The press for all of them stands over the list and is the main one.
+    let of_all =
+        || crate::first::round::of_all(nova) || page.connected.sum(&nova.desk).is_some_and(|it| it.lacks.len() > 1);
+    let only = all.iter().filter(calls).nth(1).is_none() && !of_all();
     // Under the first of them, and never again once it has an answer.
     let news = |row: &Row| matches!(page.connected.stands(&nova.desk, *row).does, Some((_, Does::Renew(_))));
     let asks = all.iter().copied().find(|row| row.group() == 1 && nova.desk.asks_about_updates() && news(row));
@@ -718,6 +721,9 @@ pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row:
     // GitHub is no server, and says there only that it is signed in.
     let about =
         known.filter(|_| good && ours && server.is_none()).map_or_else(|| it.about.clone(), |it| it.what.into());
+    // The head over it says so already, and its button.
+    let said = works::several(d) && place_of.at == works::Where::SignIn && about.eq_ignore_ascii_case("not signed in");
+    let about = if said { String::new() } else { about };
     let waits = asking(d, row)
         || matches!(row, Row::Agent(at) if agent(d, at).is_some_and(|it| it.renewing || page.connected.signs.contains_key(&it.name)))
         || row == Row::GitHub && it.idle && page.connected.gets == Gets::Runs

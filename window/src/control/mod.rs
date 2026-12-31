@@ -1229,6 +1229,10 @@ pub fn sum(nova: &Nova) -> Option<Sum> {
     nova.see::<Mine>().0.borrow().connected.sum(&nova.desk)
 }
 
+fn lacks_github(nova: &Nova) -> bool {
+    nova.see::<Mine>().0.borrow().connected.lacks_github(&nova.desk)
+}
+
 /// How far the sign-in to this agent is, for its row.
 pub fn signs(nova: &mut Nova, agent: &str, it: Option<Signs>) {
     if signs_of(nova, agent) != it {

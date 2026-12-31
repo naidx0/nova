@@ -102,16 +102,23 @@ fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Mem
             let agents = nova_host::pretend_agents(&path);
             let mut words = ["--exact", "--ignored", "tests::the_tools_of_an_agent", "mcp"].map(String::from).to_vec();
             words.push(path.display().to_string());
-            let options = Options {
+            let options = || Options {
                 folder: path.clone(),
-                name,
+                name: name.clone(),
                 limits: Limits::default(),
-                agents,
-                tools: Some((std::env::current_exe().unwrap(), words)),
+                agents: agents.clone(),
+                tools: Some((std::env::current_exe().unwrap(), words.clone())),
                 outside: vec![],
                 keys: Some(Arc::new(PretendKeys { folder: path.clone(), all: Mutex::default() })),
             };
-            nova_host::run_with_door(options, Some(device.managed(&path))).await
+            let mut its = options();
+            // It looks at a GitHub only where a test puts one: `gh.json`, or one that its installer will bring.
+            if ["gh.json", "makers/gh.new"].iter().any(|it| path.join(it).is_file()) {
+                let mut all = options();
+                nova_host::pretends(&mut all, false);
+                its.outside = all.outside;
+            }
+            nova_host::run_with_door(its, Some(device.managed(&path))).await
         })
     });
 }

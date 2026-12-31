@@ -1034,12 +1034,14 @@ fn a_guest_sees_nothing_of_what_works_where() {
     assert!(two.b.all(".plug-places").is_empty(), "one computer of their own: {says}");
     for word in [
         "Works here",
+        "works here",
+        "work here",
         "Needs the other",
         "Needs another",
         "Works while",
         "Works through",
         "Sign in to all",
-        "Sign in here:",
+        "a sign-in",
         "Desk",
     ] {
         assert!(!says.contains(word), "{word} in {says}");
