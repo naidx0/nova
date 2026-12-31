@@ -29,9 +29,9 @@ pub fn step() -> &'static str {
     STEP.get()
 }
 
-type Engine = JoinHandle<std::result::Result<(), String>>;
+pub type Engine = JoinHandle<std::result::Result<(), String>>;
 
-fn start(dir: &Path, devices: &Devices) -> Engine {
+pub fn start(dir: &Path, devices: &Devices) -> Engine {
     let options = Options {
         folder: dir.into(),
         name: "score".into(),
@@ -44,7 +44,7 @@ fn start(dir: &Path, devices: &Devices) -> Engine {
     tokio::spawn(nova_host::run_with_door(options, Some(Box::new(devices.host.door()))))
 }
 
-async fn kill(task: Engine) {
+pub async fn kill(task: Engine) {
     task.abort();
     let _ = task.await;
     yield_now().await;
@@ -56,7 +56,7 @@ async fn local(dir: &Path) -> Result<Window> {
     Ok(window)
 }
 
-fn check_log(dir: &Path, scripts: &[&str]) -> Result<()> {
+pub fn check_log(dir: &Path, scripts: &[&str]) -> Result<()> {
     let log = std::fs::read_to_string(dir.join("pretend.log")).map_err(|_| Gate::Lost)?;
     let lines: Vec<_> = log.lines().filter_map(|l| l.strip_prefix("say ")).collect();
     if lines.len() > scripts.len() {
