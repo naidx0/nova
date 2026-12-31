@@ -157,6 +157,13 @@ fn a_number_in_a_sentence_is_pulled_and_typed_too() {
     s.key(Key::Escape, PLAIN);
     s.frame();
     assert_eq!(stands(&s), WITH_30, "as it was when one began");
+    // Pulled, too, wherever one was before.
+    field(&mut s, 1);
+    holds(&mut s, (x, y), &[(x + 60.0, y)], |_| ());
+    assert!(stands(&s).starts_with("42 45"), "{}", stands(&s));
+    s.key(Key::Escape, PLAIN);
+    s.frame();
+    assert_eq!(stands(&s), WITH_30);
     // It is as high as its line and moves nothing in it.
     let line = s.one(".sum-says");
     let [_, _, _, high] = s.rect(line);
