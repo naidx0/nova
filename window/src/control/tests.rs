@@ -3201,6 +3201,59 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     assert_eq!(skill_names(&b), ["notes"]);
 }
 
+/// The switches above belong to projects of both computers. Bringing one back is no way to switch it on.
+#[test]
+fn the_switch_of_a_project_there_stands_as_it_stood_when_the_skill_is_back() {
+    let (_a, mut b, _) = notes_on_two();
+    opened(&mut b, "notes");
+    b.until("what one can do", |s| s.each(ON_EACH) == FROM_BOTH);
+    let stand = |s: &Screen| -> Vec<(String, String)> {
+        let all = s.all(".skill.open [role=switch]").into_iter();
+        let mut all: Vec<_> =
+            all.map(|it| (attribute(s, it, "aria-label"), attribute(s, it, "aria-checked"))).collect();
+        all.sort();
+        all
+    };
+    let on: Vec<String> = stand(&b).into_iter().map(|it| it.1).collect();
+    assert_eq!(on, ["true", "true"]);
+    let of_the_desk = |s: &Screen| {
+        let line =
+            s.all(".skill.open .connected-line").into_iter().find(|it| s.window.ui.text_content(*it) == "In Till");
+        line.map(|it| s.part(it, "[role=switch]"))
+    };
+    let switch = of_the_desk(&b).unwrap();
+    b.press_with(switch, PointerButton::Primary);
+    b.until("off there", |s| of_the_desk(s).is_some_and(|it| attribute(s, it, "aria-checked") == "false"));
+    b.run(400.0);
+    let stood = stand(&b);
+    assert_eq!(stood.iter().filter(|it| it.1 == "true").count(), 1, "{stood:?}");
+    removes(&mut b, "Desk");
+    b.until("it is gone there", |s| s.each(ON_EACH) == ["This computerRemove", "DeskRemovedBring backZ"]);
+    b.until("and so is its switch", |s| of_the_desk(s).is_none());
+    b.press(".skill.open .need-undo");
+    b.until("it is back", |s| s.each(ON_EACH) == FROM_BOTH && of_the_desk(s).is_some());
+    assert_eq!(stand(&b), stood);
+}
+
+/// What unrolls is cut at its edge. The sign in front of a skill hangs left of the words, and stays whole.
+#[test]
+fn the_signs_of_the_skills_are_whole_when_they_have_unrolled() {
+    let (_a, mut b, _) = notes_on_two();
+    for wide in WIDE {
+        b.window.ui.set_viewport(wide, 1400.0, 1.0);
+        b.run(400.0);
+        let (row, place) = (
+            skill_row(&b, "notes"),
+            b.all(".rolls").into_iter().find(|it| !b.window.ui.query_all_in(*it, "#whole-skills").unwrap().is_empty()),
+        );
+        let sign = b.part(row, ".ico");
+        let ([cut, _, all, _], [left, _, w, _]) = (b.rect(place.unwrap()), b.rect(sign));
+        assert!(w > 0.0 && cut <= left && left + w <= cut + all, "at {wide}: {left} and {w} in {cut} and {all}");
+        let [left, _, w, _] = b.rect(row);
+        assert!(cut <= left && left + w <= cut + all, "its ground at {wide}: {left} and {w} in {cut} and {all}");
+    }
+}
+
 /// Nobody waits for a press that does nothing.
 #[test]
 fn from_a_computer_that_is_away_nothing_is_removed_or_brought_back_and_the_row_says_so() {
