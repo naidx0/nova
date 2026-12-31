@@ -236,6 +236,22 @@ fn fragment(version: u64, id: FragmentId) -> Arc<Fragment> {
 	Arc::new(Fragment { id, version, size: Size::new(40.0, 30.0), origin: Vec2::ZERO, scene })
 }
 
+/// Nova: round dots stand so far apart that one sees each of them: the gap is three times the dot.
+#[test]
+fn round_dots_stand_three_widths_apart() {
+	let gpu = test_gpu::device().unwrap();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+	let round = [crate::LineStyle::Dotted; 4];
+	let widths = stencil_math::Insets { top: 2.0, right: 2.0, bottom: 2.0, left: 2.0 };
+	scene.border(Rect::new(0.0, 0.0, 160.0, 40.0), Radii::all(0.0), widths, [Rgba::WHITE; 4], round);
+	let mut renderer = Renderer::new(&gpu);
+	let image = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 160, 40, 1.0, Rgba::BLACK);
+	// Along the top, without its corners.
+	let lit: Vec<bool> = image.pixels[8..152].iter().map(|it| format!("{it:?}") != format!("{:?}", image.pixels[160 * 20 + 80])).collect();
+	let dots = lit.windows(2).filter(|it| !it[0] && it[1]).count();
+	assert!((17..=19).contains(&dots), "{dots} dots in 144 px: {lit:?}");
+}
+
 fn frame(renderer: &mut Renderer, gpu: &Gpu, scene: &Scene) -> crate::FrameTimings {
 	renderer.render_offscreen(gpu, scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 	renderer.frame_timings()
