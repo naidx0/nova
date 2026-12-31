@@ -651,7 +651,8 @@ def main():
             return rest(programs, ask.seconds, ask.rest.split(","))
         if ask.scrolls:
             import scrolls_windows
-            return scrolls_windows.scrolls(programs, ask.rounds, room, out)
+            # A round takes four minutes and a half, and the job 90 with both builds: twenty never came to their table.
+            return scrolls_windows.scrolls(programs, min(ask.rounds, 12), room, out)
         if ask.holds:
             for it in programs:
                 print(f"\n== {it.name}")
