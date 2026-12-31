@@ -564,6 +564,12 @@ impl Desk {
         self.away(h) || it.on.as_ref().is_some_and(|on| on.away.is_some())
     }
 
+    /// How it stands, without all that `entry` says besides.
+    pub fn sign_of(&self, id: ThingId) -> Option<Sign> {
+        let (thing, h) = (self.thing(id)?, self.rows.get(&id.0)?.h);
+        Some(self.sign(thing, self.nobody_hears(thing, h)))
+    }
+
     /// The other computer on which it works, when what stands here is a copy.
     pub(crate) fn works_on<'a>(&'a self, it: &'a Thing) -> Option<FarOn<'a>> {
         let on = it.on.as_deref()?;

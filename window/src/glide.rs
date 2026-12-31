@@ -434,6 +434,16 @@ pub fn slide(doc: &mut Document, list: NodeId, was: &Lines, now: &Lines) {
             kids(doc, *line).into_iter().for_each(|it| rests(doc, it));
         }
     }
+    // One that grew has its new words at once, and the next line, which was right under it, uncovers them.
+    for ((name, line, y), below) in now.iter().zip(now.iter().skip(1)) {
+        let Some(at) = was.iter().position(|it| it.0 == *name) else { continue };
+        let Some(under) = was.get(at + 1).filter(|it| it.0 == below.0) else { continue };
+        let grew = (below.2 - y) - (under.2 - was[at].2);
+        if let Some(its) = kids(doc, *line).first().copied().filter(|_| grew > LEAST) {
+            let high = doc.box_size(its).h;
+            closes(doc, its, 0.0, [grew - high, -high]);
+        }
+    }
     passes(doc, was, now);
     along(doc, was, now, None);
 }

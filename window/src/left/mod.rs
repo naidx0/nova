@@ -45,8 +45,10 @@ pub struct Mine {
     naming: Option<Named>,
     /// The list came over the window for that, and goes with it.
     came: bool,
-    /// How high the row of a session is, where that is not what the lines say.
+    /// With two lines: how high each row stood when the pointer came into the list. It stays like that until it leaves.
     highs: HashMap<ThingId, u32>,
+    /// How high the rows with a question were laid out last.
+    asks: HashMap<ThingId, u32>,
 }
 
 /// With more lines than this only those in sight are drawn.
@@ -199,17 +201,80 @@ fn tall(nova: &Nova) -> (u32, f32) {
     if slim(nova) { (36, 4.0) } else { (wide_row(nova), 2.0) }
 }
 
-/// The same where it has its name.
+/// The same where it has its name. With two lines that is one that rests, as most do.
 fn wide_row(nova: &Nova) -> u32 {
-    [36, 56, 76][nova.desk.lines() as usize]
+    [36, 36, 76][nova.desk.lines() as usize]
+}
+
+/// With two lines a row is as high as what it has to say.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Says {
+    /// Its name.
+    One,
+    /// Where it works, for whom it waits, or what came.
+    Two,
+    /// What it asks, on one or two lines.
+    Whole,
+}
+
+/// The height of the second, and of the third as long as nobody measured it.
+const TWO: u32 = 58;
+
+/// What the row of this one says with two lines when nothing holds it.
+fn has(nova: &Nova, id: ThingId) -> Says {
+    let Some(sign) = nova.desk.sign_of(id) else { return Says::One };
+    let twins = || nova.desk.absent_from(id).is_some_and(|it| !it.engine && nova.desk.looks_like_another(&it));
+    match marks::stands(nova, id, sign) {
+        Sign::NeedsYou => Says::Whole,
+        Sign::Works(_) | Sign::Waits | Sign::New | Sign::Stopped => Says::Two,
+        // The name of its computer has that line, because the sign alone does not say which of the two it is.
+        _ if twins() => Says::Two,
+        _ => Says::One,
+    }
+}
+
+/// The same with the pointer in the list, and how high the row is. None: as high as what is in it.
+fn breathes(nova: &Nova, id: ThingId) -> (Says, Option<u32>) {
+    let own = has(nova, id);
+    match nova.see::<Mine>().highs.get(&id) {
+        Some(36) => (Says::One, Some(36)),
+        Some(was) => (own, Some(*was)),
+        None => (own, [Some(36), Some(TWO), None][own as usize]),
+    }
 }
 
 /// How high the row of this one is, and the air to the next. In the slim list all are tiles.
-fn high(nova: &Nova, id: ThingId) -> (u32, f32) {
+fn high(nova: &Nova, id: ThingId) -> (Option<u32>, f32) {
     let (tall, gap) = tall(nova);
-    let own = nova.see::<Mine>().highs.get(&id).copied().filter(|_| !slim(nova));
-    (own.unwrap_or(tall), gap)
+    let own = if nova.desk.lines() == Lines::Two && !slim(nova) { breathes(nova, id).1 } else { Some(tall) };
+    (own, gap)
 }
+
+/// The pointer came into the list or left it: until then no row changes its place or its height.
+fn holds(nova: &mut Nova, held: bool) {
+    let mine = nova.see::<Mine>();
+    if held && mine.highs.is_empty() && nova.desk.lines() == Lines::Two {
+        let all = nova.desk.left().iter();
+        let all = all.filter_map(|it| if let Line::One(id) | Line::In(id) = it { Some(*id) } else { None });
+        let stood = |id| high(nova, id).0.or_else(|| mine.asks.get(&id).copied()).unwrap_or(TWO);
+        nova.quiet::<Mine>().highs = all.map(|id| (id, stood(id))).collect();
+    } else if !held {
+        let another = |(id, was): (&ThingId, &u32)| match has(nova, *id) {
+            // Only the kit knows how high that is.
+            Says::Whole => true,
+            says => [36, TWO][says as usize] != *was,
+        };
+        if mine.highs.iter().any(another) {
+            nova.my::<Mine>().highs.clear();
+        } else {
+            nova.quiet::<Mine>().highs.clear();
+        }
+    }
+    nova.act(|d| d.hold(held));
+}
+
+/// A row whose height nobody knows before it is laid out, and who stands in it.
+struct AsHigh(ThingId);
 
 /// A press in it leads somewhere: that is in front now, so it goes.
 fn leads(nova: &mut Nova, does: impl FnOnce(&mut Desk)) {
@@ -285,7 +350,7 @@ impl Area for Left {
                 if here {
                 {|doc: &mut Document, at| reach::tile(doc, at, nova)}
                 <div class="list scrolls soft-end" on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}
-                    on:pointerenter={|doc: &mut Document, ev: &mut Event| crate::press::stands(doc, ev, |n, held| n.act(|d| d.hold(held)))}
+                    on:pointerenter={|doc: &mut Document, ev: &mut Event| crate::press::stands(doc, ev, holds)}
                     on:pointerleave={|doc: &mut Document, ev: &mut Event| leaves(doc, ev)}>
                     if matches!(lines.first(), Some(Line::One(_))) { <p class="head pins"><span>"Pinned"</span></p> }
                     if lines.len() > MOST {
@@ -358,6 +423,14 @@ impl Area for Left {
         }
         if let Some(list) = self.rest.filter(|list| doc.items_pending(*list)) {
             bind_settled(doc, list, nova, &nova.desk.put_by());
+        }
+        let asks: Vec<_> = crate::press::made_in::<AsHigh>(doc, self.at)
+            .into_iter()
+            .filter_map(|row| Some((doc.state::<AsHigh>(row)?.0, doc.box_size(row).h.round() as u32)))
+            .filter(|(id, high)| nova.see::<Mine>().asks.get(id) != Some(high))
+            .collect();
+        if !asks.is_empty() {
+            soon(doc, move |n| n.quiet::<Mine>().asks.extend(asks));
         }
         if let Some(was) = self.stood.take() {
             doc.rect(self.at);
@@ -464,11 +537,20 @@ fn draw_line(doc: &mut Document, at: NodeId, nova: &Nova, line: Line) -> NodeId 
         Line::Default { asks, open, .. } => first(doc, at, nova, asks, nova.desk.in_default(), open),
         Line::One(id) | Line::In(id) => {
             // Most are as high as the list says, and a row that says so itself costs a look at its rules for each picture.
-            match high(nova, id).0 {
-                own if own != tall(nova).0 => _ = doc.style(at).var("--tall", &own.to_string()),
-                _ => _ = doc.style(at).clear_var("--tall"),
+            let own = high(nova, id).0;
+            match own.filter(|it| *it != tall(nova).0) {
+                Some(own) => _ = doc.style(at).var("--tall", &own.to_string()),
+                None => _ = doc.style(at).clear_var("--tall"),
             }
-            one(doc, at, nova, id, if let Line::One(_) = line { Place::Default } else { Place::Group })
+            doc.toggle_class(at, "as-high", own.is_none());
+            let row = one(doc, at, nova, id, if let Line::One(_) = line { Place::Default } else { Place::Group });
+            if own.is_none() {
+                doc.set_state(row, AsHigh(id));
+                crate::press::made::<AsHigh>(doc, row);
+            } else {
+                doc.take_state::<AsHigh>(row);
+            }
+            row
         }
         Line::Group(g) => nova.desk.group(g).map_or(at, |g| group(doc, at, nova, g)),
         Line::More(more) => rest(doc, at, nova, "more-default", more, Desk::more_default),
@@ -478,26 +560,25 @@ fn draw_line(doc: &mut Document, at: NodeId, nova: &Nova, line: Line) -> NodeId 
 
 fn visible(doc: &mut Document, host: NodeId, nova: &Nova, lines: &[Line]) -> NodeId {
     let list = ui!(retain doc, host => <div class="left-lines"></div>);
-    let keys = lines.iter().map(|line| {
+    // Each is asked once. With two thousand of them that is what a change costs.
+    let high = |line: &Line| if let Line::One(id) | Line::In(id) = line { Some(high(nova, *id)) } else { None };
+    let highs: Vec<_> = lines.iter().map(high).collect();
+    let keys = lines.iter().zip(&highs).map(|(line, high)| {
         let mut hash = DefaultHasher::new();
-        let height = match line {
-            Line::One(id) | Line::In(id) => {
+        let height = match high {
+            Some(high) => {
                 line.hash(&mut hash);
-                high(nova, *id).0
+                high.0.unwrap_or_default()
             }
-            _ => {
+            None => {
                 key(nova, *line).hash(&mut hash);
                 0
             }
         };
         (hash.finish(), u64::from(height))
     });
-    doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| match lines[i] {
-        Line::One(id) | Line::In(id) => {
-            let (height, gap) = high(nova, id);
-            height as f32 + gap
-        }
-        _ => 40.0,
+    doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| {
+        highs[i].map_or(40.0, |(height, gap)| height.unwrap_or(TWO) as f32 + gap)
     });
     doc.set_item_overscan(list, 2);
     let naming = nova.see::<Mine>().naming.as_ref().and_then(|name| {
@@ -754,6 +835,10 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let Some(entry) = nova.desk.entry(id) else { return at };
     let (lines, settled) = (nova.desk.lines(), place == Place::Settled);
     let tile = slim(nova) && !settled;
+    // With two lines each says as much as it has to say, and what is settled only its name.
+    let breathes = lines == Lines::Two && !tile;
+    let (as_much, tall) = if breathes && !settled { self::breathes(nova, id) } else { (Says::One, None) };
+    let lines = if breathes && as_much == Says::One { Lines::One } else { lines };
     let sign = marks::stands(nova, id, entry.sign);
     // Its colour in the list, and at its end the sign and the word.
     let ((light, picture), stands) = (marks::looks(sign), entry.stands(sign));
@@ -806,14 +891,16 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     // In the order it is read, and what the line leaves out.
     let helpers = nova.desk.who_helps(id);
     // With two lines the second one is for what is asked, for what went wrong or for the last words, when there is such a thing.
-    let helped = !settled && !tile && !(lines == Lines::Two && turn);
+    let helped = !settled && !tile && !(breathes && turn);
     let helps = if helped { nova.desk.crew(id) } else { vec![] };
     let counts = !helps.is_empty();
     // The head of its folder says that name for all in it, and to be in no project is nothing to say.
     let said = place == Place::Group && nova.desk.thing(id).is_some_and(|it| it.group.is_none());
     let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
-    // With nothing before it the computer begins its line.
+    // With nothing before it the computer begins its line. Whoever waits or has something to say has the line for that.
     let two = gone.is_some_and(|it| nova.desk.looks_like_another(it));
+    let works_there = two || sign != Sign::Waits && wants.is_none();
+    let whole_asks = wants.filter(|_| as_much == Says::Whole && !two);
     let alone = says.is_empty() && wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
     // Nobody pressed that, and the day stands behind it for the eye.
@@ -871,7 +958,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
         </span>)
     };
     let row = ui!(retain doc, at =>
-        <div class={format!("session {light}")} class:two-lines={lines == Lines::Two && !tile} class:sleeps={sleeps.is_some()} class:on={here} class:naming-it={naming}
+        <div class={format!("session {light}")} class:from-top={lines != Lines::Three && !tile} class:sleeps={sleeps.is_some()} class:on={here} class:naming-it={naming}
             on:pointerenter={move |doc: &mut Document, _: &mut Event| {
                 let on = of.clone();
                 soon(doc, move |n| card::over(n, id, on));
@@ -924,13 +1011,15 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     else {
                         <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name grows fades" class:from-right={marks::from_right(entry.name)} class:parted={!ends.is_empty()}>if ends.is_empty() { {entry.name} } else { <span ref={&mut part} class="name-begins">{begins}</span><span class="name-ends">{ends}</span> }</span>
                         if !with.is_empty() { <i:{Icon::Users} class="shared-with"/> }
-                        if lines == Lines::One && !word.is_empty() { <span class="how">{if sign == Sign::Waits { "Waits" } else { word }}</span> }
-                        if let Some(it) = lies.as_ref().filter(|_| lines == Lines::One) { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
+                        if lines == Lines::One && !breathes && !word.is_empty() { <span class="how">{if sign == Sign::Waits { "Waits" } else { word }}</span> }
+                        if let Some(it) = lies.as_ref().filter(|_| lines == Lines::One || whole_asks.is_some()) { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                         if counts && lines == Lines::One { {|doc: &mut Document, at| crew(doc, at, &helps, gone.is_some())} }
                         if lines != Lines::Three { {|doc: &mut Document, at| end(doc, at)} }
                     }
                 </span>
-                if lines == Lines::Two {
+                if let Some(asks) = whole_asks {
+                    <span class="wants asks-whole" class:cut={tall.is_some_and(|it| it <= TWO)}>{asks}</span>
+                } else if lines == Lines::Two {
                     <span class="works-in">
                         if !alone { <span class="grows where-it-works">
                             if !says.is_empty() { <span class="how" class:fades={sign == Sign::Waits}>{says}</span> }
@@ -941,9 +1030,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                         </span> }
                         if let Some(it) = lies.as_ref().filter(|_| !alone) { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                         if counts { {|doc: &mut Document, at| crew(doc, at, &helps, gone.is_some())} }
-                        {|doc: &mut Document, at| far(doc, at, alone)}
-                        if by_itself.is_some() { <span class="grows"></span><span class="itself">{words::BY_ITSELF}</span> }
-                        if let Some(it) = lies.as_ref().filter(|_| alone) { if by_itself.is_none() { <span class="grows"></span> } {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
+                        if works_there { {|doc: &mut Document, at| far(doc, at, alone)} }
+                        if let Some(it) = lies.as_ref().filter(|_| alone) { <span class="grows"></span> {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                     </span>
                 }
                 if lines == Lines::Three {

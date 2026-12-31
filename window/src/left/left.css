@@ -42,7 +42,7 @@
 .first-head:hover .count, .first-head:has(.over:focus-visible) .count { opacity: 0; }
 
 /* The one line of the window, here and in the strip. Under it are the pages of the browser. */
-.pages-part { flex: none; height: 1px; margin: 10px 12px 8px; background: var(--one-line); }
+.pages-part { flex: none; height: 1px; margin: 10px 12px 8px; background: var(--from-top); }
 /* They have the room that the sessions leave. Where both have too little, 40vh are theirs and the rest is for the sessions. */
 .opened-all { flex: 0 1000000 auto; min-height: min(40vh, var(--pages) * 36px); scroll-padding: 36px 0; }
 .opened { position: relative; height: 36px; border-radius: var(--r-row); color: var(--words2); font: var(--row-still); }
@@ -79,8 +79,13 @@
 .session.on { background: var(--chosen); }
 .what { display: flex; flex-direction: column; justify-content: center; gap: 5px; width: 100%; height: 100%; padding: 0 12px 0 28px; border-radius: var(--r-row); }
 .what:has(.at-foot) { gap: 4px; }
-/* How it stands, in the room before the words and in the middle of all lines. With three that is the line of the title. */
+/* With two lines a row is as high as what it says. The name, its sign and what one can do stand at the top of it, so none of
+   them moves when it grows. */
+.line.as-high, .as-high > .session, .as-high .what { height: auto; }
+.from-top .what { justify-content: flex-start; padding-top: 9px; padding-bottom: 9px; }
+/* How it stands, in the room before the words, beside the name. With three lines that is in the middle of the row. */
 .stands { position: absolute; left: 7px; top: calc(50% - 7px); width: 14px; height: 14px; color: var(--words2); }
+.from-top .stands { top: 11px; }
 .stands .ico { width: 14px; height: 14px; }
 /* Each line of the list `holds`, so this is for all, and what follows has its own colour. */
 .holds .stands { color: var(--step); }
@@ -163,8 +168,7 @@
 .far-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .works-in .grows { margin-right: 0; }
 /* The sign of a computer that is away ends 14 before the row, on the line of the name, and the time 12 before it. */
-.moon { position: absolute; right: 14px; top: calc(var(--high) / 2 - 9px); height: 18px; display: grid; place-items: center; color: var(--quiet); }
-.two-lines .moon { top: calc(var(--high) / 2 - 20px); }
+.moon { position: absolute; right: 14px; top: 9px; height: 18px; display: grid; place-items: center; color: var(--quiet); }
 .moon .gone-is { margin: 0; }
 .sleeps .first { padding-right: 26px; }
 .where-it-works { display: flex; gap: 6px; min-width: 0; }
@@ -183,7 +187,9 @@
 .itself { flex: none; white-space: nowrap; }
 .works-in:has(.itself) .far { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
 .wants { color: var(--words); }
-.asks .wants { color: var(--ask); }
+.asks .wants { color: var(--ask-words); }
+.asks-whole { flex: none; font: var(--row-second); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.asks-whole.cut { -webkit-line-clamp: 1; }
 .wrong .wants { color: var(--stopped); }
 /* Nor has anything beside a word for how it stands. */
 @container sessions (max-width: 255px) { .how ~ :is(.wants, .fades) { display: none; } }
@@ -198,7 +204,7 @@
 /* Under the pointer what one can do comes at the end of the line with the name, which has faded away before that. What stands
    over it and under it stays as it is. */
 .session .can { position: absolute; right: 6px; top: calc(var(--high) / 2 - 14px); display: flex; pointer-events: none; opacity: 0; }
-.two-lines .can { top: calc(var(--high) / 2 - 25px); }
+.from-top .can { top: 4px; }
 /* Or for who comes there by key. A press leaves the keyboard there too, and that is no reason to keep them. */
 .session:hover .can, .can:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .session:hover:has(.can) .first, .session:has(.can :focus-visible) .first { mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 58px)); }

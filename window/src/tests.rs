@@ -3125,9 +3125,8 @@ fn a_session_says_as_much_as_one_wants() {
         (high, count(".works-in"))
     };
     let both = |s: &mut Screen| (looks(s, "Say In a project"), looks(s, "Say Done with it"));
-    // One without a project once said what it does in that place, and nobody saw where any of them works. The heights leave
-    // air between the lines.
-    assert_eq!(both(&mut s), ((56.0, 1), (56.0, 1)), "where each works, also without a project");
+    // Two lines are chosen, and one that rests has nothing to say in the second (decided 88).
+    assert_eq!(both(&mut s), ((36.0, 0), (36.0, 0)));
     assert!(!s.says(".left").contains("No project"), "{}", s.says(".left"));
     // How much a line says is chosen in Settings, and no more in the menu of the list as well.
     for (choose, placed, nowhere) in [("1", (36.0, 0), (36.0, 0)), ("3", (76.0, 2), (76.0, 2))] {
