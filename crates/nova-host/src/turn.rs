@@ -1254,6 +1254,13 @@ pub fn never_sent(w: &mut Write, thing: ThingId, why: &Why) -> Result<()> {
     not_sent(w, item, &pick, why)
 }
 
+/// The same with this one.
+pub fn is_not_sent(w: &mut Write, item: Item, why: &Why) -> Result<()> {
+    let Body::Said(Said { pick: Some(pick), .. }) = &item.body else { return Ok(()) };
+    let pick = accounts::resolve(w, item.thing, pick)?;
+    not_sent(w, item, &pick, why)
+}
+
 /// Changes the thread's row, if it is still there.
 fn show(w: &mut Write, thing: ThingId, mark: Mark, line: Option<String>) -> Result<()> {
     if matches!(mark, Mark::Working { .. }) && tools::asks(w, thing)? {
@@ -2775,6 +2782,7 @@ impl Worker {
                 }
             }
             w.set_turn(self.thing, Some(&turn))?;
+            tools::wakes(w, self.thing)?;
             let who = message.as_ref().map(|(.., pick)| pick).or(self.live.as_ref().map(|live| &live.pick)).cloned();
             // What is known of its memory is about the one before.
             let before = w.kept::<Pick>(SPOKE, self.thing.0)?;

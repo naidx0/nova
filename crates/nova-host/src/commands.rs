@@ -273,6 +273,17 @@ pub(crate) fn hold(w: &mut Write, owner: ThingId, text: &str) -> Result<()> {
     w.keep(HELD, owner.0, Some(&held))
 }
 
+/// Those that begin so are not to be said any more.
+pub(crate) fn lets_go(w: &mut Write, owner: ThingId, begins: &str) -> Result<()> {
+    let Some(mut held) = w.kept::<Held>(HELD, owner.0)? else { return Ok(()) };
+    let gone = |it: &String| it.starts_with(begins);
+    if let Some((_, count)) = &mut held.offered {
+        *count -= held.lines.iter().take(*count).filter(|it| gone(it)).count();
+    }
+    held.lines.retain(|it| !gone(it));
+    w.keep(HELD, owner.0, (!held.lines.is_empty()).then_some(&held))
+}
+
 /// Preparing a prompt is not a receipt. Stop may still get there first.
 pub fn append(w: &mut Write, owner: ThingId, item: ItemId, text: &mut String) -> Result<()> {
     if let Some(mut held) = w.kept::<Held>(HELD, owner.0)? {

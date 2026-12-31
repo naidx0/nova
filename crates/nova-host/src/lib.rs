@@ -2171,6 +2171,8 @@ impl Host {
         let mut core = self.core();
         let plans = core.plans.clone();
         let ((busy, orders), news) = core.store.write(Keep::Disk, |w| {
+            again::starts(w, end)?;
+            tools::sleep_after(w, end == there::End::LongAgo)?;
             let mut busy = w.busy()?;
             let far = tools::afar::all(w)?;
             busy.retain(|it| !far.contains(it));
