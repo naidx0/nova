@@ -184,7 +184,8 @@ async fn no_password_key_or_sign_in_goes_over_the_line_between_computers() {
     let has = |s: &Seat| s.heard.iter().any(|it| matches!(it, Down::Rows { rows, .. } if rows.iter().any(signed_out)));
     far.until("it is signed out", has).await;
 
-    let heard = heard.lock().unwrap();
+    // A copy: whoever reads along wants the lock with the next word, and the last line here waits for one.
+    let heard = heard.lock().unwrap().clone();
     let holds = |words: &str| heard.windows(words.len()).any(|it| it == words.as_bytes());
     assert!(holds("Secret project") && holds("The key is right"), "this reads what goes over the line");
     let secrets = [KEY, PASSWORD, HOOK].into_iter().chain(site.secrets().map(String::as_str));
