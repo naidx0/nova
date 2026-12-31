@@ -6,7 +6,7 @@
 use nova_desk::Ground;
 use stencil_ui::NodeId;
 
-use super::card_tests::EASTER;
+use super::card_tests::{AGREES, EASTER};
 use crate::pages::look_tests::Film;
 use crate::talk::tests::thing;
 use crate::tests::Screen;
@@ -32,8 +32,15 @@ fn played(plays: &serde_json::Value) -> Screen {
 }
 
 fn asks_for(words: &str, steps: &str, seen: &str) -> Screen {
-    let mut s =
-        played(&serde_json::json!({ words: steps, "Look at the prices too": "say They are the same as last year." }));
+    // What the two answers of the film come to.
+    let gives = AGREES
+        .replace("Small, Family | as you guessed", "Small | changed")
+        .replace("2027-03-20 | as you guessed", "2027-03-16 | changed");
+    let mut s = played(&serde_json::json!({
+        words: steps,
+        "Look at the prices too": "say They are the same as last year.",
+        gives: "say Good: only the small box, and orders until Tuesday 16 March. I build the page now.",
+    }));
     s.say(words);
     s.until("its work", |s| s.text().contains(seen));
     s.run(900.0);
@@ -237,6 +244,7 @@ fn film(look: Ground, wide: u16, high: u16) {
     let send = film.s.one(".over-card [data-does=send-card]");
     film.taps(send);
     film.rolls(1800.0);
+    assert!(film.s.text().contains("only the small box"), "{}", film.s.text());
     film.is_whole();
 }
 
