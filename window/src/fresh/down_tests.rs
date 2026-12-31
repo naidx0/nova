@@ -6,24 +6,24 @@ use stencil_ui::{Key, Modifiers, NodeId, PointerButton, ScrollBehavior};
 use crate::nova::box_id;
 use crate::tests::{Screen, dots};
 
-const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+pub const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 const CTRL: Modifiers = Modifiers { primary: true, ..PLAIN };
-const PAGE: &str = ".pane.on .fresh .dock";
+pub const PAGE: &str = ".pane.on .fresh .dock";
 /// What stays free over the box once it is at the upper edge.
 const EDGE: f32 = 12.0;
 
-fn name(n: usize) -> String {
+pub fn name(n: usize) -> String {
     format!("Session {n:05}")
 }
 
 /// Somebody with so many sessions, the newest first, of whom every third is settled, and a new tab in front.
-fn with(many: usize) -> Screen {
+pub fn with(many: usize) -> Screen {
     let mut s = begins();
     hears(&mut s, many);
     s
 }
 
-fn begins() -> Screen {
+pub fn begins() -> Screen {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.until("agents", |s| s.all(".agents-come").is_empty());
@@ -31,7 +31,7 @@ fn begins() -> Screen {
 }
 
 /// So many sessions in a project that the engine does not know, and a new tab.
-fn hears(s: &mut Screen, many: usize) {
+pub fn hears(s: &mut Screen, many: usize) {
     let now = s.window.nova.desk.now();
     let mut space = Workspace::new(WorkspaceId::new(), "Shop".into(), None, now);
     space.rev = 1;
@@ -48,11 +48,11 @@ fn hears(s: &mut Screen, many: usize) {
     s.run(400.0);
 }
 
-fn names(s: &Screen) -> Vec<String> {
+pub fn names(s: &Screen) -> Vec<String> {
     s.each(&format!("{PAGE} .goes-first")).into_iter().filter(|it| it.starts_with("Session")).collect()
 }
 
-fn down(s: &Screen) -> f32 {
+pub fn down(s: &Screen) -> f32 {
     s.window.ui.node(s.one(PAGE)).scroll.y
 }
 
@@ -62,10 +62,18 @@ fn to(s: &mut Screen, y: f32) {
     s.run(100.0);
 }
 
-fn at(s: &mut Screen, what: &str) -> [f32; 4] {
+pub fn at(s: &mut Screen, what: &str) -> [f32; 4] {
     let it = s.one(what);
     let r = s.window.ui.rect_now(it).raw();
     [r.x, r.y, r.w, r.h]
+}
+
+/// The one press for all of them, where not all stand there.
+pub fn all_of_them(s: &mut Screen) {
+    if let [more] = s.all(".pane.on .fresh .all-sessions")[..] {
+        s.press_with(more, PointerButton::Primary);
+        s.run(800.0);
+    }
 }
 
 /// What is in front is closed, and there is a new tab.
@@ -93,11 +101,11 @@ fn over_the_box(s: &mut Screen) -> f32 {
     at(s, ".pane.on .fresh .box")[1] - at(s, PAGE)[1]
 }
 
-fn has_the_keys(s: &Screen) -> NodeId {
+pub fn has_the_keys(s: &Screen) -> NodeId {
     s.window.ui.focused().expect("something has the keyboard")
 }
 
-fn is_in_the_box(s: &Screen) -> bool {
+pub fn is_in_the_box(s: &Screen) -> bool {
     has_the_keys(s) == s.one(&format!("#{}", box_id(s.window.nova.here().unwrap())))
 }
 
@@ -179,7 +187,7 @@ fn one_types_at_any_moment_and_is_back_where_one_was() {
 }
 
 /// The engine says that this one works now, that it asks, or that it is done. Nothing else about it changes.
-fn marks(s: &mut Screen, n: usize, mark: Mark) {
+pub fn marks(s: &mut Screen, n: usize, mark: Mark) {
     s.window.nova.act(|d| {
         let id = d.threads().iter().chain(d.settled()).copied().find(|id| d.thing(*id).unwrap().name == name(n));
         let mut it = d.thing(id.expect("that session")).unwrap().clone();
