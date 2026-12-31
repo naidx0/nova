@@ -22,6 +22,8 @@ const LIMIT: usize = 1024;
 
 /// Refused the first OPEN, or taken away since.
 pub(crate) const NO_ENTRY: u32 = 2;
+/// Said with a no to whoever pairs: only the link is at fault. An older device hears the plain no.
+pub(crate) const SPENT: &[u8] = b"spent";
 
 pub(crate) fn why(peer: &Connection, error: io::Error) -> io::Error {
     if let Some(ConnectionError::ApplicationClosed(close)) = peer.close_reason()

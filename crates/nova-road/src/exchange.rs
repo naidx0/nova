@@ -2,6 +2,7 @@
 use iroh::{EndpointId, endpoint::Connection};
 use opaque_ke::{
     CipherSuite, ClientLogin, ClientLoginFinishParameters, CredentialResponse, Ristretto255, TripleDh, argon2::Argon2,
+    errors::ProtocolError,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use opaque_ke::{
@@ -149,7 +150,10 @@ impl Client {
     pub fn prove(self, digits: &[u8], bytes: &[u8], context: &Binding) -> io::Result<Vec<u8>> {
         let answer = CredentialResponse::deserialize(bytes).map_err(refused)?;
         let params = ClientLoginFinishParameters { context: Some(&context[..]), ..Default::default() };
-        let proof = self.0.finish(&mut UnwrapErr(SysRng), digits, answer, params).map_err(refused)?;
+        let proof = self.0.finish(&mut UnwrapErr(SysRng), digits, answer, params).map_err(|error| match error {
+            ProtocolError::InvalidLoginError => io::Error::from(Unpaired::Digits),
+            other => refused(other),
+        })?;
         Ok(proof.message.serialize().to_vec())
     }
 }
