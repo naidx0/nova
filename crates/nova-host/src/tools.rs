@@ -1445,8 +1445,8 @@ impl Host {
                         look.await?
                     };
                     let words = data(&format!("page {}", title(&other)), &seen.text);
-                    let words = self.passes.guided(proof, words, GUIDE);
-                    Ok(words + &self.read_there(thing, proof, ItemId(id), &seen.read))
+                    self.read_there(thing, &seen.read);
+                    Ok(self.passes.guided(proof, words, GUIDE))
                 }
                 Kind::Terminal { .. } => {
                     let words = self.read_terminal(other.id);
@@ -1531,10 +1531,7 @@ impl Host {
                     },
                 )
             }
-            Is::File(me, folders) => match self.sources(thing)?.filter(|_| what.trim() == "sources") {
-                Some(all) => Ok(all),
-                None => self.text_of((proof, now), (me, folders), what, from).await,
-            },
+            Is::File(me, folders) => self.text_of((proof, now), (me, folders), what, from).await,
         }
     }
 
@@ -1607,9 +1604,8 @@ impl Host {
             return refuse(NoCode::Failed, "Nova was started again meanwhile. Read the page to see how far this got.");
         }
         let done = self.on_page(thing, proof, (id, id), &page, PageWant::Run { program, folder }).await?;
-        let read = self.read_there(thing, proof, ItemId(id), &done.read);
-        let (text, pictures) = ran(&format!("page {}", title(&page)), done);
-        Ok((text + &read, pictures))
+        self.read_there(thing, &done.read);
+        Ok(ran(&format!("page {}", title(&page)), done))
     }
 
     /// The steps of an agent on the drawing that it names, or on the one of its session.

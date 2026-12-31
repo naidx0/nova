@@ -129,20 +129,6 @@ A chart says only what is true. A bar is as high as the number on it, whether th
 
 Look at a change with the twelve pages in `crates/nova-pages/tests/pages/kit`: `NOVA_PICTURES=<folder>` and the tests `the_twelve_pages` write each in all four looks at 400, 860 and 1440. New parts belong into one of them, and into `crates/nova-host/src/page-kit.md`, which an agent reads when it asks `show` for a page.
 
-## An answer with its sources
-
-An agent writes `[s3]` behind what it has from the third page that was read, and `[s1 vs s3]` where two say the opposite. **In the answer one sees nothing of that.** It is as high as the same answer without a source, and stands the same.
-
-In the line that every answer ends with (copy, how long ago, how long it took) stands one small thing more: the signs of up to three sites, one a little over the other, and `3 pages`. When two of them say the opposite: `3 pages, 2 disagree`. As quiet as the rest of that line. A page with the text of another one counts with that.
-
-**A statement shows its number while one points at it**, or while the number has the keys: small, raised, quiet, without a ground. It has no room of its own, so it lies over the line and nothing moves for it. A press opens that page. A number that is no source leads nowhere and says why under the pointer, `Not there`, or `Not read by Nova` when there is no such page. Never a wrong page.
-
-**One press on `3 pages`** lists them under the line: sign, title, site, a line each. The numbers stand in the words as long. Two that disagree stand next to each other and say so, each with the day that the page gives itself, for Nova does not know which is right. What could not be read, and what an agent looked up with a tool of its own, is one quiet line at the end, and one press says which. On the phone it is the same, with a tap in place of the pointer.
-
-Who hears the window hears of each number which page that is, with nothing opened.
-
-Nova writes all of this down itself ([sources.rs](crates/nova-model/src/sources.rs)). An address is shown without what could be a key in it, and neither an address nor a word of a page goes into a log or an error. The pictures: `pictures_of_an_answer_with_its_sources` in `window/src/talk/sources_tests.rs`.
-
 ## Questions in an answer
 
 What an agent asks at once is one card in its answer: a fence `ask`, a question a line, with what it guessed filled in. One question is open. It lies on a lighter tone and has its control. The others are a line of 36 each, with what is filled in now at the end. The card is as high as its highest question asks for, whichever is open, so nothing else in the talk moves while one answers. "Send" is there from the first moment on, "Skip" at each question and "Not now" at the card. Only the card that the person is asked now has a white button.

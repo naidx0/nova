@@ -2,7 +2,6 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::sees::World;
-use nova_desk::*;
 use nova_model::{
     Body, Ended, RunId, ThingId, Why,
     sources::{Own, Page, Read, Unread},

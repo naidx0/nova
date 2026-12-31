@@ -74,7 +74,6 @@ pub mod settings;
 mod short;
 pub mod skills;
 pub mod sorts;
-pub mod sources;
 mod steers;
 mod story;
 pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
@@ -125,7 +124,7 @@ pub use notice::Notice;
 pub use numbered::{Common, Order, RowNumber, RowStands};
 pub use places::{Area, Divider, Fact, Held as Hold, Onto, Pane, PaneId, Side, Stood, Strip, Tab, TabId, View};
 pub use plans::{Doing, Far, Under, far, goes, plan_says};
-pub use row::{Close, End, Is, Line, Message, Pages, Question, Reads, Row, Shot, Told};
+pub use row::{Close, End, Is, Line, Message, Question, Reads, Row, Shot, Told};
 pub use servers::Added;
 pub use short::{command as command_name, name as short_name, one as one_word};
 pub use steers::BOX_KEYS;
@@ -3464,40 +3463,8 @@ impl Desk {
         Some((it.name.clone(), self.who(it)))
     }
 
-    /// What was read for the turn that this is in, once it is over.
-    pub fn read_for(&self, thing: ThingId, item: ItemId) -> Option<&nova_model::sources::Read> {
-        self.chat(thing)?.read_in(item)?
-    }
-
-    /// Whether the list of what was read for that turn is open. Then the numbers stand in its words, too.
-    pub fn shows_sources(&self, thing: ThingId, item: ItemId) -> bool {
-        self.chat(thing).is_some_and(|it| it.shows_sources(item))
-    }
-
-    /// The names of sources in what the agent wrote, as small numbers that one can press: see `sources::named`.
-    pub fn with_sources<'a>(&self, thing: ThingId, item: ItemId, text: &'a str) -> std::borrow::Cow<'a, str> {
-        // Most answers name none, and then nobody looks for the end of the turn.
-        sources::numbers(text, || self.chat(thing)?.read_in(item), sources::to_press)
-    }
-
-    /// The same as links to the pages themselves.
-    pub fn with_links<'a>(&self, thing: ThingId, item: ItemId, text: &'a str) -> std::borrow::Cow<'a, str> {
-        sources::numbers(text, || self.chat(thing)?.read_in(item), sources::to_read)
-    }
-
-    /// The page behind the number of a source.
-    pub fn source(&self, thing: ThingId, n: u32) -> Option<&nova_model::sources::Page> {
-        self.chat(thing)?.source(n)
-    }
-
-    /// The words as a person sees them, without the numbers of sources, for whoever takes some of them elsewhere.
-    pub fn words_copy(&self, thing: ThingId, item: ItemId, text: &str, live: bool) -> String {
-        self.answer_copy(thing, item, &sources::numbers(text, || None, |_, _| String::new()), live)
-    }
-
-    pub fn answer_copy(&self, thing: ThingId, item: ItemId, text: &str, live: bool) -> String {
-        let read = self.chat(thing).and_then(|it| it.read_in(item)).flatten();
-        words::answer_copy(text, live, read, |id| self.helper_name(thing, id))
+    pub fn answer_copy(&self, thing: ThingId, text: &str, live: bool) -> String {
+        words::answer_copy(text, live, |id| self.helper_name(thing, id))
     }
 
     /// Where it works, when whoever sent it is on another computer.
@@ -3574,7 +3541,7 @@ impl Desk {
     }
 
     /// Under the last words of a turn: when it ended, how long it took, what it wrote and read, and who gave it.
-    pub fn told(&self, thing: ThingId, row: usize) -> Option<Told<'_>> {
+    pub fn told(&self, thing: ThingId, row: usize) -> Option<Told> {
         let chat = self.chat(thing)?;
         let (end, it) = chat.ended_with(row)?;
         let spent = it.spent.unwrap_or_default();
@@ -3589,7 +3556,6 @@ impl Desk {
             model,
             newest: chat.last_end() == Some(end.id),
             folded: chat.folded(end.n),
-            pages: chat::read_for(it).map(|read| Pages { read, id: RowId { item: end.id, part: Part::Read } }),
             end: Some(chat.outcome(end)).filter(|_| it.why == nova_model::Why::Done).flatten(),
         })
     }
@@ -3604,11 +3570,7 @@ impl Desk {
 
     /// The whole answer that ends with this item, as its agent wrote it.
     pub fn whole_answer(&self, thing: ThingId, ends: ItemId) -> Option<String> {
-        let chat = self.chat(thing)?;
-        let all = chat.whole_answer(ends, |text| self.answer_copy(thing, ends, text, false))?;
-        // Its numbers say nothing where it is taken to.
-        let named = chat.whole_answer(ends, str::to_owned).unwrap_or_default();
-        Some(all + &sources::listed(&named, chat.read_in(ends).flatten()))
+        self.chat(thing)?.whole_answer(ends, |text| self.answer_copy(thing, text, false))
     }
 
     /// The commands that run in the turn, each of which can be ended by itself. Those of a helper end with who asked for it.
