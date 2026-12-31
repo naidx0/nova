@@ -197,7 +197,7 @@ fn a_card_in_a_room_is_answered_by_whoever_may_ask_its_agent() {
     two.go("and is done", |t| t.a.window.nova.desk.running().is_empty());
     // The same for a choice of one thing.
     two.a.say("@agent say ```choice\\nThe blue one\\nThe green one\\n```");
-    two.there("a choice", |s| !s.all(".part-pick:not([disabled])").is_empty());
+    two.there("a choice, and no more of it comes", |s| !s.all(".part-asks:not(.still-comes) .part-pick").is_empty());
     // It comes up from behind the box, and nobody presses it there.
     two.b.run(600.0);
     let blue = two.b.all(".part-pick")[0];
@@ -274,6 +274,18 @@ fn the_enter_behind_the_digits_is_no_name() {
     b.key(Key::Enter, Modifiers::default());
     two.here("the sheet says who came", |s| s.says(".room-person").contains("Ada"));
     assert!(two.b.all("#room-named").is_empty());
+    // Who gives none goes without one: with "Not now", and with Escape.
+    let not_now: fn(&mut Screen) = |s| s.press("#room-cancel");
+    for leaves in [not_now, escape] {
+        let mut two = Two::new();
+        let (link, digits) = two.offer(&[]);
+        joins_with(&mut two.b, &link, &digits);
+        two.there("it asks for a name", |s| !s.all("#room-named").is_empty());
+        two.b.run(200.0);
+        leaves(&mut two.b);
+        two.b.run(400.0);
+        assert!(two.b.all("#room-named").is_empty(), "it lets them go");
+    }
 }
 
 /// The letter of the boat over the first session of the list, and let go.

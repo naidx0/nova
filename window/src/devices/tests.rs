@@ -684,11 +684,13 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
 
     // Its session has each part once.
     b.window.nova.act(|d| d.go(nova_desk::View::Thing(boss)));
-    b.until("what came of it", |s| s.text().contains("Now there is all: Five, Six"));
+    // The list at the side has its last words before the talk does.
+    let last = |s: &Screen| s.each(".row-answer").pop().unwrap_or_default();
+    b.until("what came of it", |s| last(s).contains("Now there is all: Five, Six"));
     b.run(1_000.0);
     b.shots("relay-session", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
     // Before that it heard of the stop, with what was said last.
-    let said = b.each(".row-answer").pop().unwrap();
+    let said = last(&b);
     assert_eq!(said.matches("costs 4 euros").count(), 1, "{said}");
     assert!(!said.contains("Five costs"), "{said}");
 }

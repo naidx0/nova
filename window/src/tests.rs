@@ -519,6 +519,8 @@ impl Screen {
 
     /// A press on one that helps says what it did last, and leads to its page from there.
     pub fn goes_to(&mut self, helper: NodeId) {
+        // Its line is there a moment before its session is, and can be pressed from then on.
+        self.until("it can be pressed", |s| s.window.ui.attr(helper, "disabled").is_none());
         self.press_with(helper, PointerButton::Primary);
     }
 
