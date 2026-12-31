@@ -2,7 +2,7 @@
 //! thinks. Where there is room a chart stands beside them. What stands in the list, and where, the desk knows.
 
 use nova_desk::connected::{Does, Row};
-use nova_desk::{Choosing, Desk, Did, InList, Move, Show, words};
+use nova_desk::{Choosing, Desk, Did, InList, Move, Provider, Show, words};
 use nova_model::{Rights, ThingId};
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 
@@ -173,6 +173,7 @@ impl Area for Models {
                 {
                     its.push(row);
                 }
+                Some((InList::Add, its)) => its.push(row),
                 _ => {
                     all.push((row, vec![]));
                     behind(c, &mut all);
@@ -222,7 +223,7 @@ impl Area for Models {
                 <div ref={&mut self.list} class="models-all scrolls" role="listbox" aria-label="Models"
                     // Who opens a provider goes on typing.
                     on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}>
-                    if all.iter().all(|it| matches!(it.0, InList::Head(_) | InList::Unlisted | InList::Add | InList::Away(_) | InList::Asleep(_))) {
+                    if all.iter().all(|it| matches!(it.0, InList::Head(_) | InList::Unlisted)) {
                         <p class="models-none" role="status">{if let Some(lacks) = &c.lacks {
                             lacks.clone()
                         } else if c.waits_for_list || c.find.is_empty() && nova.here().is_some_and(|it| nova.desk.looks_for_agents(it)) {
@@ -249,6 +250,7 @@ impl Area for Models {
                                     </div>
                                 ))}
                             }
+                            if *row == InList::Add { {|doc: &mut Document, at| more(doc, at, its)} }
                         </div>
                     }
                 </div>
@@ -289,8 +291,10 @@ impl Area for Models {
             if let Some(row) = drawn(doc, ".models-all .row.on") {
                 let block = if first { ScrollBlock::Center } else { ScrollBlock::Nearest };
                 // One that was opened comes with what it offers, and is on top when that is more than there is room for.
-                let opened = if let Some(InList::Provider(n)) = lit { Some(n) } else { None };
-                let opened = opened.filter(|n| c.is_open(*n) && c.find.is_empty());
+                let opened = lit.filter(|it| match it {
+                    InList::Provider(n) => c.is_open(*n) && c.find.is_empty(),
+                    it => *it == InList::Add && c.adds,
+                });
                 if matches!(lit, Some(InList::More(_))) {
                     // What was over it goes, and it stays in sight.
                     crate::unroll::keeps(doc, row);
@@ -298,11 +302,12 @@ impl Area for Models {
                     crate::unroll::lets_go(doc);
                 }
                 match doc.closest(row, ".models-part").zip(opened) {
-                    Some((part, n)) => {
+                    Some((part, line)) => {
                         let room = doc.box_size(self.list).h / nova.larger();
-                        let its = c.rows().into_iter().skip_while(|it| *it != InList::Provider(n)).skip(1);
-                        let its = its.take_while(|it| !matches!(it, InList::Provider(_))).count();
-                        let fits = LINE + its as f32 * EACH < room - 2.0 * LINE;
+                        let its = c.rows().into_iter().skip_while(|it| *it != line).skip(1);
+                        let its = its.take_while(|it| !matches!(it, InList::Provider(_) | InList::Add)).count();
+                        let fits =
+                            LINE + its as f32 * (if line == InList::Add { LINE } else { EACH }) < room - 2.0 * LINE;
                         crate::unroll::keeps_at(
                             doc,
                             part,
@@ -430,7 +435,7 @@ fn row_of(
         ),
         InList::Provider(n) => {
             let it = &c.providers[n];
-            let (open, many) = (c.is_open(n) && it.usable, c.offers(n));
+            let (open, many) = (c.is_open(n), c.offers(n));
             let says = if !it.says.is_empty() {
                 it.says.clone()
             } else if let Some(it) = rests(&it.agent) {
@@ -438,24 +443,15 @@ fn row_of(
             } else {
                 String::new()
             };
-            let does = it.does.clone();
-            let (place, agent, thing) = (it.at, it.agent.clone(), c.thing);
             ui!(retain doc, at =>
                 <div class="row models-provider" class:on={on} class:open={open}>
                     <button class="models-opens" tabindex="-1" aria-expanded={open.to_string()} on:click={press(move |n_| n_.act(|d| d.open_provider(n)))}>
                         <i:{marks::agent(&it.agent)} class="models-mark"/>
                         <b>{&it.label}</b>
                         <span class="fades models-whose">{if says.is_empty() { &it.whose } else { &says }}</span>
-                        if it.usable { <span class="models-many digits">{many.to_string()}</span><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span> }
+                        <span class="models-many digits">{many.to_string()}</span><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
                     </button>
-                    if let Some((words, does)) = does { <button class="act bare models-does" on:click={press(move |n| {
-                        n.shut();
-                        match &does {
-                            // This list has gone, so the next one hangs from where it did.
-                            Does::Uses(_) => first::offers(n, &agent, Under::Node(format!("model-{thing}"))),
-                            it => connected::act(n, Row::Agent(place), it),
-                        }
-                    })}>{words}</button> }
+                    {|doc: &mut Document, at| does(doc, at, c.thing, it)}
                 </div>
             )
         }
@@ -470,24 +466,18 @@ fn row_of(
                 </div>
             )
         }
-        InList::Away(i) => {
-            let it = &c.asleep[i];
-            ui!(retain doc, at =>
-                <p class="head models-of models-away" title={format!("{} is away", it.nick)}><i:{marks::computer(it.made)}/><span class="fades">{&it.nick}</span></p>
-            )
-        }
-        InList::Asleep(i) => {
-            let it = &c.asleep[i];
-            ui!(retain doc, at =>
-                <button class="row models-asleep" class:on={on} tabindex="-1" role="option" aria-selected="false" aria-disabled="true" on:click={press(move |n| n.act(|d| d.ask_asleep(i)))}>
-                    <i:{marks::agent(&it.agent)} class="models-mark"/><span class="fades models-name">{&it.label}</span>
-                    <span class="fades models-needs" role="status">{c.needs(i)}</span>
-                </button>
-            )
-        }
         InList::Add => ui!(retain doc, at =>
-            <button class="row models-add" class:on={on} tabindex="-1" on:click={press(adds)}><i:plus/><span class="fades">"Add a plan"</span></button>
+            <button class="row models-add" class:on={on} tabindex="-1" aria-expanded={c.adds.to_string()} on:click={press(|n| n.act(Desk::open_others))}><i:plus/><span class="fades">"Add"</span></button>
         ),
+        InList::Other(n) => {
+            let it = &c.others[n];
+            ui!(retain doc, at =>
+                <div class="row models-other" class:on={on}>
+                    <i:{marks::agent(&it.agent)} class="models-mark"/><b>{&it.label}</b><span class="fades models-whose">{&it.says}</span>
+                    {|doc: &mut Document, at| does(doc, at, c.thing, it)}
+                </div>
+            )
+        }
         InList::Last(i) => model(doc, at, i, &c.title_alone(i), Some(marks::agent(&c.all[i].agent))),
         InList::Model(i) => {
             model(doc, at, i, if beside.alike.contains(&i) { &c.all[i].name } else { c.title(i) }, None)
@@ -498,6 +488,26 @@ fn row_of(
                 <span class="arrow"><i:{Icon::ChevronDown12} class="small"/></span><span class="models-more-says">{c.more(group)}</span>
             </button>
         ),
+    }
+}
+
+/// What stands on the line of an agent: the one thing to do about it.
+fn does(doc: &mut Document, at: NodeId, thing: ThingId, it: &Provider) -> NodeId {
+    let says = it.does.as_ref().map(|it| it.0);
+    let it = it.clone();
+    ui!(retain doc, at =>
+        <div class="models-press">if let Some(says) = says { <button class="act bare models-does" tabindex="-1" on:click={press(move |n| goes_on(n, thing, &it))}>{says}</button> }</div>
+    )
+}
+
+/// The press on it.
+fn goes_on(nova: &mut Nova, thing: ThingId, it: &Provider) {
+    let Some((_, does)) = &it.does else { return };
+    nova.shut();
+    match does {
+        // This list has gone, so the next one hangs from where it did.
+        Does::Uses(_) => first::offers(nova, &it.agent, Under::Node(format!("model-{thing}"))),
+        does => connected::act(nova, Row::Agent(it.at), does),
     }
 }
 
@@ -526,8 +536,11 @@ fn keys(doc: &mut Document, ev: &mut Event) {
     };
     taken(ev);
     hand(doc, move |n| {
-        if does == Move::Enter && n.desk.choosing().and_then(Choosing::at) == Some(InList::Add) {
-            return adds(n);
+        let other = |c: &Choosing| {
+            if let Some(InList::Other(i)) = c.at() { Some((c.thing, c.others[i].clone())) } else { None }
+        };
+        if let Some((thing, it)) = n.desk.choosing().and_then(other).filter(|_| does == Move::Enter) {
+            return goes_on(n, thing, &it);
         }
         n.act(|d| d.move_model(does));
         goes(n);
@@ -539,12 +552,6 @@ fn goes(nova: &mut Nova) {
     if nova.desk.choosing().is_none() && !reach::chose(nova) {
         nova.shut();
     }
-}
-
-/// To all agents: the program of a maker, or OMP for the plans of several.
-fn adds(nova: &mut Nova) {
-    nova.shut();
-    connected::all_agents(nova);
 }
 
 fn takes_last(nova: &mut Nova, i: usize) {

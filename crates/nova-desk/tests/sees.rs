@@ -12270,12 +12270,12 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
             InList::Model(i) => Some(c.title(i).to_owned()),
             InList::More(group) => Some(c.more(group)),
             InList::Head(_) | InList::Unlisted => None,
-            InList::Add | InList::Away(_) | InList::Asleep(_) => None,
+            InList::Add | InList::Other(_) => None,
         };
         c.rows().into_iter().filter_map(line).collect::<Vec<_>>()
     };
     let lines = |w: &World| says(w).into_iter().filter(|it| it.contains(':')).collect::<Vec<_>>();
-    let all = ["Claude Code: ", "Codex: ", "Antigravity: ", "Grok Build: not signed in", "OMP: ", "Devin: "];
+    let all = ["Claude Code: ", "Codex: ", "Antigravity: ", "OMP: ", "Devin: "];
     assert_eq!(lines(&w), all);
     let of = |w: &World, name: &str| says(w).iter().filter(|it| it.starts_with(name) && !it.contains(':')).count();
     assert!(of(&w, "Codex") > 0, "the one of the chosen model is open: {:?}", says(&w));
@@ -12286,16 +12286,16 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
     // By keys: up from the first of the last one to its line, which opens it, and the other is a line again.
     w.app.desk.move_model(Move::Up);
     let mut presses = 1;
-    while w.app.desk.choosing().unwrap().at() != Some(InList::Provider(5)) {
+    while w.app.desk.choosing().unwrap().at() != Some(InList::Provider(4)) {
         w.app.desk.move_model(Move::Up);
         presses += 1;
         assert!(presses < 40, "never at the last line");
     }
     w.app.desk.move_model(Move::Enter);
     assert!(of(&w, "Devin") > 0 && of(&w, "Codex") == 0, "{:?}", says(&w));
-    // One that is signed out has nothing to open.
-    w.app.desk.open_provider(3);
-    assert!(of(&w, "Grok") == 0 && of(&w, "Devin") > 0);
+    // One that is signed out is none of them, and stands under the last line.
+    let c = w.app.desk.choosing().unwrap();
+    assert_eq!(c.others.iter().map(|it| &*it.label).collect::<Vec<_>>(), ["Grok Build"]);
 
     // The words look through all of them, by the model and by its provider.
     for (text, name, many) in [("omp 7", "OMP 7", 1), ("devin", "Devin", 20), ("20", "20", 1)] {
@@ -12378,13 +12378,13 @@ fn decided_an_opened_provider_shows_four_models_and_then_show_more() {
     assert!(again.contains(&c.title(c.chosen.unwrap()).to_owned()), "{again:?}");
 
     // What was used last is among the four of its provider.
-    w.app.desk.open_provider(4);
-    assert!(says(&w, 4).contains(&"OMP 14".into()), "{:?}", says(&w, 4));
+    w.app.desk.open_provider(3);
+    assert!(says(&w, 3).contains(&"OMP 14".into()), "{:?}", says(&w, 3));
     // A line for one alone would take its place.
     w.app.desk.open_provider(0);
     assert_eq!(says(&w, 0).last().unwrap(), "Show 2 more");
-    w.app.desk.open_provider(5);
-    let five = says(&w, 5).into_iter().filter(|it| it != "Add").collect::<Vec<_>>();
+    w.app.desk.open_provider(4);
+    let five = says(&w, 4).into_iter().filter(|it| it != "Add").collect::<Vec<_>>();
     assert_eq!((five.len(), five.iter().any(|it| it.starts_with("Show"))), (5, false));
     // The words look through all of them.
     w.app.desk.find_model("codex");

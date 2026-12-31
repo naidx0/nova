@@ -987,6 +987,13 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
     };
     let screen = timeout(Duration::from_secs(20), wrong(&mut phone)).await.expect("what is wrong");
     assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on that computer"), &own));
+    // Nobody signs in from the phone, so what waits under "Add" only says where.
+    let chat = screen["current"].clone();
+    phone.press(json!({"action":"models","thread":chat}));
+    let says = |phone: &mut Window| phone.screen()["choosing"]["rows"].to_string().contains("OpenCode, sign in there");
+    assert!(!says(&mut phone));
+    phone.desk.open_others();
+    assert!(says(&mut phone), "{}", phone.screen()["choosing"]["rows"]);
 }
 
 /// The rows on top of the list, as the phone presses them: the one of this chat first, and then one used last, which brings

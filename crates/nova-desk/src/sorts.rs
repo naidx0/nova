@@ -115,7 +115,7 @@ impl Groups {
         let mut order: Vec<usize> = (0..all.len()).collect();
         let turn = |g: usize| if g < stars { 2 } else { g - stars };
         order.sort_by_key(|i| (turn(of[*i]), of[*i], under[*i], first[*i]));
-        order.retain(|i| all[*i].signed_in || chosen == Some(*i));
+        order.retain(|i| all[*i].signed_in);
         Self { all: groups, of, under, order, stars }
     }
 }
