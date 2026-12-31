@@ -7,6 +7,7 @@ use super::yes::Asked;
 use crate::nova::Nova;
 use crate::press::press;
 use crate::start::Icon;
+use crate::unroll::rolls;
 
 #[derive(Clone, Default)]
 pub struct Picks(pub Vec<Group>);
@@ -70,19 +71,23 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, picks: &Picks, still: bool) -
                         <button id={format!("yes-show-{g}")} class="act bare" aria-expanded={group.open.to_string()} on:click={press(move |n| changes(n, g, |it| it.open = !it.open))}>
                             {if group.open { "Hide" } else { "Show" }}</button>
                     </div>
-                    if group.open {
-                        <div class="yes-group-in">
-                            for (n, pick) in group.all.iter().enumerate(), key = n {
-                                <button id={format!("yes-pick-{g}-{n}")} class="yes-along" role="checkbox" disabled={still} aria-checked={pick.on.to_string()}
-                                    on:click={press(move |nova| changes(nova, g, |it| if let Some(it) = it.all.get_mut(n) { it.on = !it.on }))}>
-                                    {|doc: &mut Document, at| tick(doc, at, pick.on)}
-                                    <span class="yes-pick-name fades">{&pick.name}</span>
-                                    <span class="yes-pick-under fades">{&pick.under}</span>
-                                </button>
-                            }
-                        </div>
-                    }
+                    {|doc: &mut Document, at| rolls(doc, at, group.open, |doc, at| within(doc, at, g, group, still))}
                 </div>
+            }
+        </div>
+    )
+}
+
+fn within(doc: &mut Document, at: NodeId, g: usize, group: &Group, still: bool) -> NodeId {
+    ui!(retain doc, at =>
+        <div class="yes-group-in">
+            for (n, pick) in group.all.iter().enumerate(), key = n {
+                <button id={format!("yes-pick-{g}-{n}")} class="yes-along" role="checkbox" disabled={still} aria-checked={pick.on.to_string()}
+                    on:click={press(move |nova| changes(nova, g, |it| if let Some(it) = it.all.get_mut(n) { it.on = !it.on }))}>
+                    {|doc: &mut Document, at| tick(doc, at, pick.on)}
+                    <span class="yes-pick-name fades">{&pick.name}</span>
+                    <span class="yes-pick-under fades">{&pick.under}</span>
+                </button>
             }
         </div>
     )
