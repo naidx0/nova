@@ -305,6 +305,18 @@ fn what_the_person_forgets_leaves_no_word_and_what_an_agent_forgot_can_come_back
     for file in all.iter().filter_map(|it| std::fs::read(it).ok()) {
         assert!(!file.windows(5).any(|it| it == b"Plums"), "not in the file either");
     }
+    // What finds words has them in small letters and in parts, so it is asked which it knows.
+    let db = rusqlite::Connection::open(&file).unwrap();
+    let all = "SELECT name FROM sqlite_schema WHERE sql LIKE 'CREATE VIRTUAL TABLE % USING fts5 %'";
+    let all: Vec<String> =
+        db.prepare(all).unwrap().query_map([], |row| row.get(0)).unwrap().map(|it| it.unwrap()).collect();
+    assert!(all.len() >= 3, "{all:?}");
+    for index in all {
+        db.execute_batch(&format!("CREATE VIRTUAL TABLE temp.knows_{index} USING fts5vocab('main', '{index}', 'row')"))
+            .unwrap();
+        let sql = format!("SELECT count(*) FROM temp.knows_{index} WHERE term LIKE 'plum%'");
+        assert_eq!(db.query_row(&sql, [], |row| row.get::<_, i64>(0)).unwrap(), 0, "in {index}");
+    }
 }
 
 /// A store of a version that knew of no moments, and one whose moments are old.

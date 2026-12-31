@@ -329,3 +329,68 @@ fn one_word_in_ten_thousand_is_found_at_once() {
         assert!(took.iter().all(|it| it.as_millis() < 10), "{took:?}");
     }
 }
+
+/// Every text of this repository, cut into 2,000 files of 20 KB, as words that differ as much as those of real work.
+/// `cargo test --release -p nova-store --test library -- --ignored --nocapture how_large`
+#[test]
+#[ignore = "a measure"]
+fn how_large_the_index_of_the_words_in_files_gets() {
+    let mut texts = String::new();
+    let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))];
+    while let Some(folder) = folders.pop() {
+        let mut all: Vec<_> = std::fs::read_dir(folder).unwrap().map(|it| it.unwrap()).collect();
+        all.sort_by_key(|it| it.file_name());
+        for it in all {
+            let (path, name) = (it.path(), it.file_name().to_string_lossy().into_owned());
+            if it.file_type().unwrap().is_dir() {
+                if !name.starts_with('.') && name != "target" && name != "node_modules" {
+                    folders.push(path);
+                }
+            } else if [".rs", ".md", ".css", ".py"].iter().any(|end| name.ends_with(end)) {
+                texts += &String::from_utf8_lossy(&std::fs::read(path).unwrap());
+            }
+        }
+    }
+    let letters: Vec<char> = texts.chars().collect();
+    let files: Vec<String> = letters.chunks_exact(20_000).cycle().take(2_000).map(|it| it.iter().collect()).collect();
+    eprintln!("{} different ones of 2000", files.len().min(letters.len() / 20_000));
+    for most in [20_000, 10_000, 8_000, 4_000] {
+        let (folder, mut store) = place();
+        let size = |store: Store| {
+            drop(store);
+            let db = rusqlite::Connection::open(folder.path().join("nova.db")).unwrap();
+            db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+            let own = db.query_row("SELECT coalesce(sum(length(block)), 0) FROM made_in_data", [], |row| row.get(0));
+            (std::fs::metadata(folder.path().join("nova.db")).unwrap().len(), own.unwrap())
+        };
+        store
+            .write(Keep::Soon, |w| {
+                (0..2_000).try_for_each(|n| w.makes(&n.to_string(), new(&format!("{n}.md"), "A line", n)))
+            })
+            .unwrap();
+        let (was, _): (u64, i64) = size(store);
+        let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+        let cut: Vec<String> = files.iter().map(|it| it.chars().take(most).collect()).collect();
+        let (began, mut longest) = (Instant::now(), std::time::Duration::ZERO);
+        // As many at a time as after an update.
+        for (n, all) in cut.chunks(200).enumerate() {
+            let one = Instant::now();
+            store
+                .write(Keep::Soon, |w| {
+                    let mut names = (n * 200..).map(|n| at_shop(&format!("{n}.md")));
+                    all.iter().try_for_each(|words| w.reads(&names.next().unwrap(), words))
+                })
+                .unwrap();
+            longest = longest.max(one.elapsed());
+        }
+        let took = began.elapsed();
+        let finds = Instant::now();
+        let found = store.finder().unwrap().searches_made("sentence memory", NOVA, 50, |_| true).unwrap().len();
+        let finds = finds.elapsed();
+        let (now, own) = size(store);
+        let (more, own) = ((now - was) as f64 / 1e6, own as f64 / 1e6);
+        eprintln!(
+            "{most} letters: {more:.1} MB, {own:.1} of it the words, filled in {took:.1?}, at most {longest:.0?} at once, {found} found in {finds:.1?}"
+        );
+    }
+}
