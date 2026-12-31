@@ -785,6 +785,63 @@ async fn what_a_talk_of_the_account_before_says_of_its_plan_is_not_said_of_the_o
     w.until("more of the same", |w| percent(w) == Some(18)).await;
 }
 
+/// Found by a reader, 31 December. Somebody else signs in outside Nova while an old session still works with the account before,
+/// and that one meets the limit of its plan. Every session of that agent waited until then, for days, though the plan of who is in
+/// now was hardly used.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_of_the_account_before_holds_up_nobody_who_works_with_the_one_that_is_in_now() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), mark: Some(mail as u16), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let old = w.thread_with(pick_of("a")).await;
+    w.say(old, "go").await;
+    let mut before = programs.next().await;
+    before.answer("Done").await;
+    says_whose_it_is(&mut w, &before, 71).await;
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(3));
+    let new = w.thread_with(pick_of("a")).await;
+    w.say(new, "go").await;
+    let mut now = programs.next().await;
+    now.answer("Done").await;
+    w.until("that of who is in now", |w| percent(w) == Some(3)).await;
+
+    let item = w.say(old, "go on").await;
+    let key = before.begin().await;
+    before.end(key, Why::Limit { until: Some(nova_store::now() + 3 * 86_400_000) }).await;
+    // It goes once more at once, to a program that begins with the sign-in of now, and the talk says nothing of a limit.
+    let mut after = programs.next().await;
+    assert_eq!(after.resume.as_deref(), Some("a-talk"));
+    after.answer("Here.").await;
+    w.until("the answer", |w| w.words(old).last() == Some(&"Here.") && !w.busy(old)).await;
+    let says_so = |w: &Window| {
+        w.all(old).any(|it| matches!(&it.body, Body::Ended(it) if it.why != Why::Done && it.goes_on.is_none()))
+    };
+    let row = w.thing(old);
+    assert!(w.sent(item) == Some(Sent::Taken) && !row.waits && row.limit.is_none() && !says_so(&w), "{row:?}");
+    before.gone().await;
+    // Nor does anybody else wait.
+    w.say(new, "go on").await;
+    now.answer("Done").await;
+    w.ended(new, 2).await;
+
+    // The limit of who is in now counts as ever.
+    let until = nova_store::now() + 3 * 86_400_000;
+    w.say(new, "once more").await;
+    let key = now.begin().await;
+    now.end(key, Why::Limit { until: Some(until) }).await;
+    let stands =
+        |w: &Window, thing| w.thing(thing).waits && w.thing(thing).limit == Some(AtLimit { until: Some(until) });
+    w.until("it waits", |w| stands(w, new)).await;
+    w.say(old, "once more").await;
+    w.until("so does the other one", |w| stands(w, old)).await;
+    assert!(programs.none());
+}
+
 /// What a program that goes on with a talk says of the plan before anything else, as Claude Code does. It is known a moment later
 /// whose that is, so it waits for that. Until 31 December the plan was asked once more for each such start, with a program of its
 /// own.
