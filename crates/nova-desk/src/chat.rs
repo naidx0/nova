@@ -846,19 +846,24 @@ impl Chat {
     }
 
     /// The newest card with questions, when its agent went on with work behind it and the person has begun nothing else since:
-    /// in which answer it is, which card of that, and the words of that. It is read from the talk alone, so every window and
-    /// every new start sees the same. A thought is no work: who only waits for the answer thinks first.
+    /// in which answer it is, which card of that, and the words of that. Or the one that they answered last, when that came back
+    /// before its agent heard it: nothing leads there. It is read from the talk alone, so every window and every new start sees
+    /// the same. A thought is no work: who only waits for the answer thinks first.
     pub(crate) fn loose(&self) -> Option<(ItemId, usize, &str)> {
-        let (mut works, mut spoke) = (false, false);
+        let (mut works, mut spoke, mut waits, mut back) = (false, false, false, None);
         for item in self.newest() {
             match &item.body {
+                Body::Said(_) if back.is_none() && !spoke && !waits && was_taken_back(item) => back = self.card_of(item),
                 Body::Said(said) if said.left_out || said.sent == Sent::TakenBack => {}
-                Body::Said(said) => spoke |= matches!(said.by, Who::Me | Who::Person(_)),
-                // What was said into a turn begins none.
-                Body::Ended(_) if spoke => return None,
+                Body::Said(said) if matches!(said.by, Who::Me | Who::Person(_)) => {
+                    if is_unread(item) { waits = true } else { spoke = true }
+                }
+                // What was said into a turn begins none, and at a limit it waits for hours before it does.
+                Body::Ended(it) if spoke || waits && !matches!(it.why, Why::Limit { .. }) => return back,
                 Body::Words { text, done: true } => {
                     if let Some(nth) = parts::forms(text).count().checked_sub(1) {
-                        return works.then_some((item.id, nth, text));
+                        // As the last word there it is in sight.
+                        return works.then_some((item.id, nth, &**text)).or(back.filter(|it| it.0 != item.id));
                     }
                 }
                 Body::Call(_) => works = true,
@@ -866,7 +871,17 @@ impl Chat {
                 _ => {}
             }
         }
-        None
+        back
+    }
+
+    /// The card that this message of the person answers, as `loose` tells of it.
+    fn card_of(&self, item: &Item) -> Option<(ItemId, usize, &str)> {
+        let Body::Said(said) = &item.body else { return None };
+        let (back, last) = (parts::Back::read(&said.text)?, self.stands_under(item.id));
+        self.newest().filter(|it| it.n <= last).find_map(|it| {
+            let Body::Words { text, done: true } = &it.body else { return None };
+            Some((it.id, parts::forms(text).position(|form| form.hears(&back))?, &**text))
+        })
     }
 
     /// Everything that stands under this one, also what is beyond a hole or on its way to its computer. What was said into the
