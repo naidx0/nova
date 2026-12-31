@@ -211,6 +211,8 @@ pub const ENGINE: &str = "Nova's engine";
 /// In the note of an older engine, after the name of the agent.
 pub const RESTED: &str = " had nothing to do for a while, so Nova ended its program.";
 pub const ENGINE_AWAY: &str = "Nova's engine is not answering";
+/// In the place of a talk that is not here yet.
+pub const SHOWS_LATER: &str = "The conversation shows when it is back";
 pub const COMPUTER_AWAY: &str = "Its computer is away";
 /// The computer did not take what they chose, and a question is open.
 pub const CHOOSE_AGAIN: &str = "That did not arrive. Choose again";
@@ -994,6 +996,9 @@ pub fn not_sent(why: &str) -> String {
 }
 
 pub const AWAY: &str = "Away";
+/// What that means, and the same as short as it stands at the box.
+pub const WAITS_FOR_IT: &str = "What you send waits here until it is back";
+pub const WAITS_HERE: &str = "Your words wait here";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {

@@ -4,7 +4,7 @@
 //! waits at the bottom, and the order is made again when the pointer leaves. Tabs never move by themselves.
 
 use crate::{
-    Desk, HERE, Reach, SWARM, Shape, Show, Sign,
+    Absent, Desk, HERE, Reach, SWARM, Shape, Show, Sign,
     chat::Chat,
     has_items,
     held::put_away,
@@ -137,6 +137,8 @@ pub struct Entry<'a> {
     /// When something came last. How long ago that is changes by itself, so whoever shows it counts.
     pub touched: Ms,
     pub away: bool,
+    /// Which computer that is, for its sign.
+    pub absent: Option<Absent>,
     /// It worked when its computer was seen last, which was then, and nobody knows whether it still does.
     pub seen: Option<Ms>,
     /// The project or the folder that its agent works in, by its name.
@@ -587,6 +589,7 @@ impl Desk {
             sign,
             touched: thing.touched,
             away,
+            absent: self.absent_from(id),
             seen: (away && matches!(thing.mark, Mark::Working { .. })).then_some(seen),
             project,
             computer,

@@ -34,8 +34,6 @@ pub struct Window {
     pub agents: bool,
     pub pieces: BTreeMap<(ItemId, u64), Instant>,
     pub offsets: Vec<(ItemId, u64)>,
-    pub broken: Option<Gate>,
-    hold: Option<Down>,
     pub required: Option<(ThingId, &'static str)>,
     pub said: Vec<String>,
     pub byes: usize,
@@ -59,8 +57,6 @@ impl Window {
             agents: false,
             pieces: BTreeMap::new(),
             offsets: vec![],
-            broken: None,
-            hold: None,
             required: None,
             said: vec![],
             byes: 0,
@@ -138,21 +134,6 @@ impl Window {
 
     pub async fn step(&mut self) -> Result<()> {
         let down = self.down.recv().await.ok_or(Gate::Lost)?;
-        if matches!(down, Down::Grow { .. }) {
-            if let Some(first) = self.hold.take() {
-                self.hear(down)?;
-                return self.hear(first);
-            }
-            match self.broken.take() {
-                Some(Gate::Lost) => return Ok(()),
-                Some(Gate::Doubled) => self.hear(down.clone())?,
-                Some(Gate::Order) => {
-                    self.hold = Some(down);
-                    return Ok(());
-                }
-                other => self.broken = other,
-            }
-        }
         self.hear(down)
     }
 
@@ -168,7 +149,6 @@ impl Window {
             eprintln!("down {} bytes {key} {count}", value.to_string().len());
         }
         let was_here = self.here();
-        let welcome = matches!(down, Down::Welcome { .. });
         match &down {
             Down::Bye { .. } => {
                 self.byes += 1;
@@ -193,9 +173,8 @@ impl Window {
             _ => {}
         }
         self.desk.hear("road", down);
-        let shows_here = self.here() || (welcome && self.broken == Some(Gate::Stale));
         if !was_here
-            && shows_here
+            && self.here()
             && let Some((thing, name)) = self.required
             && !self.desk.thing(thing).is_some_and(|t| t.name == name)
         {

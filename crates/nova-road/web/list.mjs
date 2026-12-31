@@ -1,10 +1,12 @@
-import {ago, button, clock, close, el, icon, keep, lower, node, reduce, sheet, shut, sign, slides, watcher} from "./kit.mjs"
+import {absent, ago, asleep, button, clock, close, el, icon, keep, lower, node, reduce, sheet, shut, sign, slides, watcher} from "./kit.mjs"
 
-export function entry(thread, open) {
+export function entry(thread, open, gone) {
     const item = button("", () => open(thread.id), "entry")
     item.dataset.state = thread.state
-    const end = node("span", "edge"), under = node("small", "clip", thread.line)
-    end.append(sign(thread.state), thread.stands || (thread.then == null ? "" : ago(thread.then)))
+    // The sign of its computer says that it is away, and no word does as well.
+    const word = it => gone && thread.far && it === "Away" ? "" : it
+    const end = node("span", "edge"), under = node("small", "clip", word(thread.line))
+    end.append(sign(thread.state), word(thread.stands) || (thread.then == null ? "" : ago(thread.then)))
     if (thread.since != null) {
         const time = node("time")
         time.dataset.since = thread.since
@@ -17,7 +19,7 @@ export function entry(thread, open) {
     item.append(node("span", "clip", thread.name), end, under)
     if (thread.far) {
         const far = node("small", "far")
-        far.append(node("i", `computer-is ${thread.made}`), thread.far)
+        far.append(...gone ? [asleep({...gone, nick:thread.far, made:thread.made})] : [node("i", `computer-is ${thread.made}`), thread.far])
         item.append(far)
     }
     return item
@@ -103,7 +105,7 @@ function receipt(list) {
 }
 
 function session(thread, view, open, groups, press) {
-    const item = entry(thread, open)
+    const item = entry(thread, open, absent(view))
     if (!view.owner || thread.new || view.saved) return item
     const more = () => actions(row, thread, groups, press)
     const done = button(thread.settled ? "Bring back" : "Settle", () => { if (settle(row, thread, press)) shut() }, "main")
@@ -127,7 +129,7 @@ export function sessions(view, open, choose, press) {
     const threads = new Map(view.threads.map(t => [t.id, t]))
     const groups = (view.left || []).filter(line => line.own).map(line => line.group)
     let section = "new"
-    const add = t => t && put(section + "/" + t.id, [{...t, then:t.since == null ? t.then : null}, view.owner, view.saved, groups],
+    const add = t => t && put(section + "/" + t.id, [{...t, then:t.since == null ? t.then : null}, view.owner, view.saved, absent(view), groups],
         () => session(t, view, open, groups, press))
     const mine = view.owner && !view.saved
     if (mine && view.left) {
