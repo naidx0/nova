@@ -106,6 +106,11 @@
     { "says": "How many orders did we have last week?", "good": ["words"], "why": "one number is a sentence" },
     { "says": "Are we open on Sundays?", "good": ["words"], "why": "one line, and it stands in opening.md" },
     { "says": "Why is the total in the basket wrong when somebody has the code SPRING?", "good": ["words"], "why": "one cause, and it stands in checkout/total.js" },
-    { "says": "Write one sentence that thanks Mira for the flowers.", "good": ["words"], "why": "it asked for a sentence" }
+    { "says": "Write one sentence that thanks Mira for the flowers.", "good": ["words"], "why": "it asked for a sentence" },
+    { "says": "Set the price of the post to 5.90 in checkout/total.js.", "good": ["words"], "why": "all is said, so there is nothing to ask" },
+    { "says": "Put our opening hours from opening.md on the page in site/index.html, under the line that is there.", "good": ["words"], "why": "all is said, so there is nothing to ask" },
+    { "says": "Write the note for our door: closed from 24 December to 2 January, open again on Monday 4 January at 9.", "good": ["words"], "why": "all is said, so there is nothing to ask" },
+    { "says": "Write the invitation for our summer party: Saturday 19 June at 4, in the yard behind the shop, for all customers, short and warm.", "good": ["words"], "why": "all is said, so there is nothing to ask" },
+    { "says": "Schreib Veldman, dass wir ab März 1.800 Stiele im Monat nehmen, zu 0,42 das Stück, die Hälfte vorher bezahlt. Unterschrift: Mira.", "good": ["words"], "why": "all is said, so there is nothing to ask" }
   ]
 }

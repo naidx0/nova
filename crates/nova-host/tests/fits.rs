@@ -55,7 +55,7 @@ async fn counted(asks: &[Request], plays: impl Fn(&Request) -> String) -> Vec<St
 #[tokio::test]
 async fn an_answer_that_fits_is_counted_for_each_request() {
     let asks = given().asks;
-    assert_eq!(asks.len(), 24);
+    assert_eq!(asks.len(), 29);
     let all = counted(&asks, |it| plays(&it.good[0])).await;
     for (ask, it) in asks.iter().zip(&all) {
         assert!(it.shown.contains(&&*ask.good[0]), "{}: {it:?}", ask.says);
