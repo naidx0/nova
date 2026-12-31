@@ -47,6 +47,10 @@
 .page-offers { position: absolute; left: 108px; right: 42px; top: 4px; max-width: 760px; padding: 6px; border-radius: var(--r-sheet); pointer-events: auto; }
 .page-trouble { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; background: var(--page); color: var(--words2); font: var(--interface); text-align: center; pointer-events: auto; }
 .page-trouble p { max-width: 420px; }
+/* One line over what one saw of it before. */
+.page-keeps { bottom: auto; flex-flow: row wrap; justify-content: space-between; gap: 8px 16px; padding: 10px 14px; text-align: left; }
+/* Most pages are there before one could read it. */
+.page-was { position: absolute; left: 0; right: 0; top: 0; margin: 0; padding: 10px 14px; background: var(--page); color: var(--words2); font: var(--interface); pointer-events: none; --late: 1s; animation: appears var(--comes) var(--lands) var(--late) backwards; }
 .page-ways, .page-ends { display: flex; gap: 8px; }
 .page-ends { justify-content: flex-end; }
 

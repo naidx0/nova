@@ -7,6 +7,7 @@ mod plays;
 mod rights;
 mod see;
 mod show;
+mod start;
 #[cfg(test)]
 mod tests;
 mod watch;
@@ -39,6 +40,7 @@ pub use rights::{
 };
 pub use see::open;
 pub use show::moves;
+pub use start::{installed, is_of, starts};
 pub use watch::{Watch, is_locked};
 
 pub fn picture(line: Line) -> Result<Vec<u8>, String> {
