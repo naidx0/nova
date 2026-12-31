@@ -324,6 +324,7 @@ fn what_was_given_to_a_card_comes_into_no_box() {
     w.all[0].add(t, Body::Words { text: card.into(), done: true });
     w.rest();
     let given = gives(&mut w);
+    assert_eq!(w.app.desk.joins(t, given), None, "in one message with other words its card would not know it");
     assert!(w.app.desk.edit_next(t, false));
     assert_eq!(w.app.desk.edits(t).map(|it| it.0), Some(one), "the arrow passes over it");
     assert!(!w.app.desk.edit_next(t, true));

@@ -1784,7 +1784,11 @@ fn how_a_helper_ran() {
         let all = NAMES.into_iter().zip(more);
         let all = all.map(|(name, more)| and(s.window.nova.desk.thing(named(&s, name)).unwrap(), &more)).collect();
         rows(&mut s, all);
-        let one = named(&s, NAMES[0]);
+        s
+    };
+    // What it said in both runs. Its computer tells the talk anew when somebody opens it, so it is heard behind that.
+    let tells = |s: &mut Screen| {
+        let one = named(s, NAMES[0]);
         let asked = "Find every place that rounds a price, and let all of them ask the same one.";
         let first = "`receipt.ts` rounds every line, and `till.ts` rounds the sum. Both ask `total` in `money.ts` now.";
         let items = talk(one, 60, crate::nova::now() - 18 * MINUTE, asked, first);
@@ -1808,7 +1812,6 @@ fn how_a_helper_ran() {
         }));
         s.window.nova.act(|d| d.hear(HERE, Down::Items { thing: one, rev: 60, items, older: Some(false), anew: true }));
         s.run(400.0);
-        s
     };
     each("20-helper", makes, |it| {
         let of = it.s.window.nova.here().unwrap();
@@ -1829,6 +1832,10 @@ fn how_a_helper_ran() {
             }
             it.s.press_with(one, PointerButton::Primary);
             it.leaves();
+            if moment == "3-ran-twice" {
+                it.s.run(400.0);
+                tells(&mut it.s);
+            }
             it.shot(moment);
             assert!(it.press(&[".helpers-back"]));
             it.s.run(400.0);
@@ -2106,4 +2113,130 @@ fn film_of_tabs_that_nobody_used() {
     film.rolls(1500.0);
     film.ends();
     WALL.set(None);
+}
+
+/// Memory, the Library and Nova's own page, as they stood in 0.0.10: the owner took back what they had become (42 and 82). Laid
+/// beside those of that version they differ in nothing.
+#[test]
+#[ignore = "pictures to look at"]
+fn memory_as_it_was() {
+    let makes = || {
+        let mut s = starts(|_| ());
+        let given = remembers(&mut s);
+        counted(&mut s, &given);
+        s
+    };
+    each("42-memory", makes, |it| {
+        it.shot("1-top");
+        it.s.over(it.s.all("[id^=\"knows-\"]")[1]);
+        it.shot("2-over");
+        it.s.over_nothing();
+        it.press(&["[id^=\"knows-\"] .entry"]);
+        it.shot("3-open");
+        it.press(&["[data-does=\"change\"]"]);
+        it.shot("4-changes");
+        it.escape();
+        it.press(&["[data-does=\"forget\"]"]);
+        it.s.over_nothing();
+        it.shot("5-forgotten");
+        // That was alone in its group. The next one is one of many.
+        it.s.run(6_000.0);
+        let one = it.s.all("[id^=\"knows-\"] .entry")[3];
+        it.s.press_with(one, PointerButton::Primary);
+        it.s.run(500.0);
+        it.press(&["[data-does=\"forget\"]"]);
+        it.s.over_nothing();
+        it.shot("5-one-of-many");
+        it.s.run(6_000.0);
+        it.to(&["section[aria-label=\"What agents may do\"]"]);
+        it.shot("6-ways");
+        it.to(&["#remember"]);
+        it.press(&["#remember"]);
+        it.s.types("harbour");
+        it.shot("7-found");
+    });
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn the_library_as_it_was() {
+    let makes = || {
+        let mut s = Screen::new();
+        for (name, words) in [
+            (
+                "What sold",
+                r#"quiet autumn.md # What sold in October\n\nGreen tea sells best, 214 cups a day.\n
+quiet front.svg <svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='80' height='80' fill='#38506e'/><circle cx='40' cy='40' r='20' fill='#d9b36c'/></svg>
+say The [report](autumn.md) and a [front](front.svg) for it."#,
+            ),
+            (
+                "The till",
+                r#"quiet prices.csv Tea,Cup,Pot\nGreen,38,120\nBlack,34,105
+quiet till.html <title>The till on one page</title><h1 style='font:700 60px sans-serif'>Till</h1>
+tool show {"as": "bar", "title": "Cups by day", "columns": ["Day", "Cups"], "rows": [["Mon", 214], ["Tue", 198]]}
+tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900]]}
+say All in [the prices](prices.csv) and [the till](till.html)."#,
+            ),
+        ] {
+            if name != "What sold" {
+                s.press("#new-tab");
+                s.run(500.0);
+            }
+            s.say(words);
+            s.until("it rests", |s| !s.window.nova.desk.paper(s.window.nova.here().unwrap()).works);
+            if name == "What sold" {
+                s.say("quiet autumn.md # What sold in October and November\\n\\nGreen tea still sells best.\\n\nsay November is in the [report](autumn.md).");
+                s.until("it rests", |s| !s.window.nova.desk.paper(s.window.nova.here().unwrap()).works);
+            }
+            let it = s.window.nova.here().unwrap();
+            s.window.nova.act(|d| d.rename(it, name));
+        }
+        control::to(&mut s.window.nova, nova_desk::Where::Library);
+        s.until("all", |s| s.all(".library .piece").len() == 6);
+        s.run(1_500.0);
+        s
+    };
+    each("42-library", makes, |it| {
+        it.shot("1-all");
+        let first = it.s.all(".piece")[0];
+        it.s.over(first);
+        it.shot("2-over");
+        it.s.over_nothing();
+        it.press(&[".piece-older"]);
+        it.shot("3-older");
+        it.press(&["#made-kind"]);
+        it.shot("4-kinds");
+        it.s.choose("Table");
+        it.shot("5-tables");
+        it.press(&["#find-made"]);
+        it.s.types("nothing of the kind");
+        it.shot("6-nothing");
+    });
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn novas_own_page_as_it_was() {
+    let makes = || {
+        let mut s = starts(|_| ());
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+        control::to(&mut s.window.nova, nova_desk::Where::Routines);
+        s.until("its routines", |s| !s.all("#routines").is_empty());
+        s
+    };
+    each("82-routines", makes, |it| {
+        it.shot("1-none");
+        it.press(&["#new-routine"]);
+        it.shot("2-new");
+        it.escape();
+        control::to(&mut it.s.window.nova, nova_desk::Where::Routines);
+        it.s.run(500.0);
+        assert!(it.s.window.nova.act(|d| d.add_routine("Every day at 17: count what was sold")));
+        it.s.until("the engine has it", |s| s.window.nova.desk.routines().first().is_some_and(|it| it.rev > 0));
+        it.shot("3-one");
+        it.press(&["[id^=\"itself-\"] .entry"]);
+        it.shot("4-open");
+        it.press(&["#nova-library"]);
+        it.shot("5-library");
+    });
 }

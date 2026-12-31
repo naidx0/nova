@@ -2593,3 +2593,20 @@ async fn what_the_person_sent_is_there_on_the_phone_too() {
     let places = page.split_once("id=\"counts\"").unwrap().1.split_once("</div>").unwrap().0;
     assert!(places.contains("<button>Sent<"), "{places}");
 }
+
+/// What runs stands there without its key, in the turn and behind it.
+#[tokio::test]
+async fn a_command_that_runs_shows_no_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 72);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    let says = "behind serve --token made-up-9f8e7d => Ready\nrun deploy --token made-up-9f8e7d\nhold";
+    phone.press(json!({"action":"edit","thread":id,"text":says}));
+    phone.press(json!({"action":"send","thread":id}));
+    let of = |v: &Value, what: &str| v["runs"][what][0]["is"].as_str().unwrap_or_default().to_owned();
+    let screen = phone.until("both", |v| !of(v, "front").is_empty() && !of(v, "behind").is_empty()).await;
+    assert_eq!([of(&screen, "front"), of(&screen, "behind")], ["deploy --token ***", "serve --token ***"]);
+}

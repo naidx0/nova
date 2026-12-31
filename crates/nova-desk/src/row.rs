@@ -206,7 +206,7 @@ pub struct Line<'a> {
     /// What came out of it: what a command said, the lines of a change, or what it thought.
     pub out: Cow<'a, str>,
     /// The end of what a command said that failed, in a turn that is over.
-    pub last: Vec<&'a str>,
+    pub last: Vec<String>,
     /// How often, when that is more than once before it said something. The rest is from the last time.
     pub times: usize,
     pub changes: Option<Changes>,
@@ -291,9 +291,10 @@ impl<'a> Line<'a> {
             || self.out.trim().is_empty() && (self.thought || self.did.is_some() && !self.live && !more())
     }
 
-    /// What came of it, in a word or two. "2 failed" and "exit 1" say that it failed, and more.
+    /// What came of it, in a word or two. "2 failed" and "exit 1" say that it failed, and more. One with a key is not said.
     pub fn came(&self) -> Option<&'a str> {
         let says = Some(self.result.trim()).filter(|it| self.changes.is_none() && !it.is_empty() && !it.contains('\n'));
+        let says = says.filter(|it| it.starts_with(&nova_model::shown_line(it)));
         says.filter(|it| it.contains(words::FAILED) || self.wrong.is_some() && it.starts_with("exit "))
             .or(self.wrong)
             .or(says)
@@ -593,8 +594,9 @@ fn in_story<'a>(line: &mut Line<'a>, item: &'a Item, over: bool) {
             if over && call.tool == Tool::Run && !line.open {
                 // What its line says already is not said again.
                 let says = |it: &&str| !it.trim().is_empty() && it.trim() != line.result.trim();
-                line.last = call.out.lines().rev().map(str::trim_end).filter(says).take(LAST).collect();
-                line.last.reverse();
+                let mut last: Vec<_> = call.out.lines().rev().map(str::trim_end).filter(says).take(LAST).collect();
+                last.reverse();
+                line.last = nova_model::shown_lines(&call.out, last);
             }
         }
         _ => {}

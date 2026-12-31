@@ -221,6 +221,22 @@ pub struct Window {
     pub received: Option<usize>,
     /// What came of terminals.
     pub screens: usize,
+    /// What came for the talks, one line each, in its order.
+    pub told: Vec<String>,
+}
+
+/// What one sees of it, without what no two runs have in common.
+fn tells(item: &Item) -> String {
+    let is = match &item.body {
+        Body::Words { text, done } => format!("words {text:?} {done}"),
+        Body::Thought { text, took } => format!("thought {text:?} {}", took.is_some()),
+        Body::Call(it) => format!("call {:?} {} {:?} {}", it.tool, it.target, it.state, it.result),
+        Body::Ask(it) => format!("ask {} {:?}", it.text, it.state),
+        Body::Said(it) => format!("said {} {:?}", it.text, it.sent),
+        Body::Ended(it) => format!("ended {:?}", it.why),
+        _ => "else".into(),
+    };
+    format!("{} {is}", item.n)
 }
 
 impl Window {
@@ -284,6 +300,7 @@ impl Window {
             grown: 0,
             received: None,
             screens: 0,
+            told: vec![],
         }
     }
 
@@ -365,6 +382,7 @@ impl Window {
                     all.clear();
                 }
                 for item in items {
+                    self.told.push(tells(&item));
                     let old = all.insert(item.n, item.clone());
                     assert!(old.is_none_or(|o| o.id == item.id), "an item lost its place");
                 }
@@ -376,6 +394,7 @@ impl Window {
                     panic!("words for something without words")
                 };
                 assert_eq!(old.len() as u64, at, "words that do not fit");
+                self.told.push(format!("{} goes on {text:?}", item.n));
                 old.push_str(&text);
                 self.grown += 1;
             }

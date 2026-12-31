@@ -668,6 +668,7 @@ impl Engine {
                     Get::Spent { .. } => Got::Spent(self.spent.clone()),
                     Get::Logged { .. } => Got::Logged(self.logged.clone()),
                     Get::Takes { .. } => Got::Takes(self.takes.clone()),
+                    Get::Held => Got::Held(Default::default()),
                     Get::Prints { .. } => Got::Prints { text: String::new(), had: 0, over: true },
                     Get::Library => Got::Library(self.made.iter().take(LIBRARY).cloned().collect()),
                     Get::Given => match &self.times {

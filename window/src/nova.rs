@@ -130,6 +130,8 @@ pub struct Nova {
     dialogs: Vec<(OpenDialog, Chosen)>,
     saves: Vec<(SaveDialog, Chosen)>,
     note: Option<(String, f64)>,
+    /// When what nobody looks at since the last change of tabs lets go of what can be had again. A picture is made for it.
+    lets_go: Option<f64>,
     /// Over whose pane it stands. Without one, or when that is not in sight, over the pane in front.
     note_at: Option<ThingId>,
     /// What can be done about what the note says, and its word.
@@ -305,6 +307,7 @@ impl Nova {
             dialogs: vec![],
             saves: vec![],
             note: None,
+            lets_go: None,
             note_at: None,
             way: None,
             warning: None,
@@ -388,6 +391,11 @@ impl Nova {
             n.desk.time(now());
             n.desk.end_going_on(&it);
         });
+    }
+
+    /// What came by itself is in front now. It gets the keyboard with a press there and not before, for Enter is a yes in there.
+    pub fn no_keys(&mut self) {
+        self.later(|doc, _| doc.blur());
     }
 
     /// The same, and what is typed next goes into the box in front.
@@ -994,6 +1002,7 @@ impl Nova {
                             self.wants(road);
                         }
                         changes::lets_go(self);
+                        self.lets_go = Some(self.clock + crate::lately::STAYS + 1.0);
                         crate::over::holds(self);
                     }
                     self.news.add(show);
@@ -1028,8 +1037,10 @@ impl Nova {
         let note = self.note.as_ref().map(|(_, until)| *until);
         let write = drafts::turn(self);
         let stands = crate::press::turn(self);
+        self.lets_go = self.lets_go.filter(|at| self.clock < *at);
         let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters];
-        self.flow.wakes(crate::start::LATER).into_iter().chain(all.into_iter().flatten()).reduce(f64::min)
+        let all = all.into_iter().chain([self.lets_go]).flatten();
+        self.flow.wakes(crate::start::LATER).into_iter().chain(all).reduce(f64::min)
     }
 
     pub fn take_news(&mut self) -> News {

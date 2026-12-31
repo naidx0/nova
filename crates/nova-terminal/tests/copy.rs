@@ -113,3 +113,40 @@ fn words_are_found_wherever_they_stand() {
     assert_eq!(find("resume"), (vec![(3, 2, 8)], false), "a letter made of two");
     assert_eq!(find("äpfel"), (vec![(4, 0, 5)], false));
 }
+
+/// A server that says something all day filled the window with a hundred thousand rows, which only the engine needs.
+#[test]
+fn who_follows_the_end_keeps_as_many_rows_as_who_reads_further_up() {
+    let mut screen = Screen::new(SIZE, RunId::new(), 0);
+    let (mut copy, mut seen) = (Copy::new(SIZE, true, uuid::Uuid::nil()), Seen::default());
+    let has = |copy: &Copy| {
+        let now = copy.now.as_ref().unwrap();
+        (now.first..now.top).filter(|n| copy.row(*n).is_some()).count()
+    };
+    for n in 0..5_000 {
+        screen.take(format!("GET /orders/{n} 200\r\nand it took {n} ms\r\n").as_bytes());
+        copy.hear(TerminalDown::Frame(Box::new(screen.frame(&mut seen).unwrap())));
+        copy.trim(copy.now.as_ref().unwrap().top);
+    }
+    assert!((5_000..=6_000).contains(&has(&copy)), "{}", has(&copy));
+    assert_eq!(shown(&copy), rows(&mut screen));
+    // Whoever goes up asks for what went.
+    assert!(copy.row(100).is_none());
+    let Some(TerminalUp::Past { from, count }) = copy.want(100..106) else { panic!("nothing is asked") };
+    let era = copy.now.as_ref().unwrap().era;
+    copy.hear(TerminalDown::Past { asked: from, era, rows: screen.past(from, count as usize) });
+    assert_eq!(copy.row(100).unwrap().row.text, "GET /orders/50 200".into());
+
+    // Nobody looks at it: what they come back to stays, and that is all.
+    let top = copy.now.as_ref().unwrap().top;
+    copy.rests(100);
+    assert_eq!(
+        (has(&copy), copy.row(100).is_some(), copy.row(105).is_some()),
+        (7, true, true),
+        "six rows and the one that is half in sight"
+    );
+    assert_eq!(shown(&copy), rows(&mut screen));
+    copy.rests(top);
+    assert_eq!(has(&copy), 0);
+    assert_eq!(shown(&copy), rows(&mut screen));
+}

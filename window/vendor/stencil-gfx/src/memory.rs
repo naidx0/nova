@@ -80,6 +80,11 @@ pub struct Memory {
 	pub recycler:    u64,
 	/// Glyph atlas textures.
 	pub glyphs:      u64,
+	/// Nova: letters with a place in those textures, or known to have no ink.
+	pub letters:     usize,
+	/// Nova: names of `ClearType` letters, one for each letter and ink. Not
+	/// on the card, but in what the program holds. Windows alone has any.
+	pub names:       usize,
 	/// Uploaded images (pictures, deferred rasters, captured frames).
 	pub images:      u64,
 	/// Freed image textures kept for reuse.

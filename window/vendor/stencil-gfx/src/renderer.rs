@@ -4146,6 +4146,8 @@ impl Renderer {
 			hidden,
 			recycler: self.sh.recycler.bytes(),
 			glyphs: self.sh.atlas.bytes(),
+			letters: self.sh.atlas.counts()[0],
+			names: self.sh.atlas.counts()[1],
 			images: self.sh.images.values().map(ImageEntry::bytes).sum(),
 			free_images: self.sh.free_images.bytes,
 			largest: each,

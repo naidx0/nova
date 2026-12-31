@@ -520,10 +520,15 @@ fn what_a_careless_site_shows_is_hidden_in_words_and_pictures() {
     h.w.until("the page to be mine", || h.w.heard(page, |n| *n == News::AsPerson(true)));
     h.w.clear();
     h.keys_go(page, "name");
-    // The engine of Windows lets a page tell Nova something a few milliseconds after it began, and nobody writes before they
-    // see it.
+    // The engine of Windows lets a page tell Nova something a few milliseconds after it began, and drops a key that comes
+    // before the page was drawn: then the password stood behind the name. Nobody writes before they see it, and the picture
+    // that came before this one is an empty one, of the page that went.
     #[cfg(windows)]
-    h.w.until("a picture of it", || h.w.heard(page, |n| matches!(n, News::Seen { .. })));
+    {
+        let here = h.w.news.borrow().len();
+        let drawn = |(id, news): &(PageId, News)| *id == page && matches!(news, News::Seen { .. });
+        h.w.until("a picture of it", || h.w.news.borrow()[here..].iter().any(drawn));
+    }
     h.writes(page, "ada", PASS);
     h.w.until("the next page", || h.at(page, "p="));
     assert!(!h.at(page, PASS), "the window writes addresses down");

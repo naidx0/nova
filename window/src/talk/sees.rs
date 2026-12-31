@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use nova_desk::{Is, Line, RowId, Shot, View};
+use nova_desk::{Is, Line, RowId, Shot, View, Weight};
 use nova_model::{ItemId, Kind, Mark, ThingId, What};
 use stencil_image::Limits;
 use stencil_kit::drag::{Arm, Axis};
@@ -17,7 +17,7 @@ use stencil_ui::{
 
 use super::rows::unfold;
 use crate::files::{Drawn, Seen, far, fine};
-use crate::lately::Lately;
+use crate::lately::{Kept, Lately};
 use crate::nova::Nova;
 use crate::press::{open, opens, soon};
 use crate::start::Icon;
@@ -337,6 +337,12 @@ struct Read(
     HashSet<String>,
 );
 
+impl Kept for Option<Seen> {
+    fn tiny(&self) -> Option<Self> {
+        self.as_ref()?.tiny().map(Some)
+    }
+}
+
 /// What stands in this place comes from another computer, and is asked for by the step it belongs to.
 struct Wants(ItemId);
 
@@ -542,7 +548,12 @@ fn read(doc: &mut Document, stage: NodeId, nova: &Nova, path: (String, usize)) {
     }
     let cache = nova.see::<Read>();
     if let Some(Some(seen)) = cache.0.get(&path, nova.clock) {
-        return paint(doc, stage, &name, seen);
+        if cache.0.contains_key(&path) {
+            return paint(doc, stage, &name, seen);
+        }
+        if doc.painted::<Drawing>(stage).is_none() {
+            paint(doc, stage, &format!("a tiny {name}"), seen);
+        }
     }
     // One of another computer is asked for once it is in sight.
     if doc.state::<Wants>(stage).is_some() || !cache.1.borrow_mut().insert(path.clone()) {
@@ -578,7 +589,7 @@ pub fn asks(doc: &mut Document, nova: &Nova, thing: ThingId, scroll: NodeId) {
         // What is on its way for another place comes for this one too.
         let comes = |place: usize| {
             let it = (path.0.clone(), place);
-            place != path.1 && cache.1.borrow().contains(&it) && cache.0.get(&it, nova.clock).is_none()
+            place != path.1 && cache.1.borrow().contains(&it) && !cache.0.contains_key(&it)
         };
         if !seen || has || (0..PLACES.len()).any(comes) || !cache.1.borrow_mut().insert(path.clone()) {
             continue;
@@ -589,6 +600,16 @@ pub fn asks(doc: &mut Document, nova: &Nova, thing: ThingId, scroll: NodeId) {
             return;
         }
     }
+}
+
+/// Whether one that is here by now is still made small, on a thread of its own.
+#[cfg(test)]
+pub fn makes_small(nova: &Nova) -> bool {
+    let (Read(had, all, none, large), far) = (nova.see::<Read>(), far::asked(nova));
+    let over = |it: &(String, usize)| {
+        had.get(it, nova.clock).is_some() || none.borrow().contains_key(&it.0) || large.contains(&it.0)
+    };
+    all.borrow().iter().any(|it| !over(it) && !far.iter().any(|(_, path)| *path == it.0))
 }
 
 /// It did not come, and is asked for again when somebody sees its place.
@@ -620,6 +641,11 @@ pub fn came_small(nova: &Nova, (path, asked): (String, usize), bytes: Vec<u8>) {
         let all: Vec<_> = [asked].into_iter().chain(rests).map(|at| (at, in_place(it.clone(), at, fine))).collect();
         post.send(move |n| all.into_iter().for_each(|(at, seen)| was_read(n, (path.clone(), at), Some(seen))));
     });
+}
+
+pub fn weighs(nova: &Nova) -> Weight {
+    let (many, bytes) = nova.see::<Read>().0.weighs();
+    Weight { what: "pictures that agents looked at", many, bytes }
 }
 
 pub fn was_read(nova: &mut Nova, path: (String, usize), seen: Option<Seen>) {

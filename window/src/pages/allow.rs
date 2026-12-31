@@ -14,6 +14,7 @@ use stencil_ui::{Document, Event, NodeId, ui};
 use super::{Web, keys, known, loads, seat, seen, start, view, web};
 use crate::areas::Area;
 use crate::control::{self, connect};
+use crate::first;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{hand, press, soon};
@@ -43,6 +44,8 @@ struct Allow {
     waited: bool,
     /// What lay over the tabs where it was pressed.
     over: Over,
+    /// Nobody pressed for it, and since when it is there. It gets the keyboard with a press, or when somebody comes back to it.
+    itself: Option<f64>,
 }
 
 struct One {
@@ -81,6 +84,18 @@ pub(super) fn front(nova: &Nova) -> Option<ServerId> {
     if let View::Allow(id) = nova.desk.front() { Some(id) } else { None }
 }
 
+/// A test has pages here from now on.
+#[cfg(test)]
+pub fn pretends(nova: &mut Nova) {
+    web(nova).allows.pretends = Some(100);
+}
+
+/// Keys go to such a page now.
+#[cfg(test)]
+pub fn has_keys(nova: &Nova) -> bool {
+    seen(nova).allows.keyboard.is_some()
+}
+
 #[cfg(test)]
 pub(super) fn visit_of(nova: &Nova, id: ServerId) -> String {
     allow(nova, id).expect("its page").visit.clone()
@@ -96,13 +111,17 @@ pub fn opens(nova: &mut Nova, id: ServerId, visit: &str) -> bool {
         return false;
     }
     let Some(page) = makes(nova, visit) else { return false };
+    let itself = first::round::began_itself(nova, id).then_some(nova.clock);
     let over = nova.act(|d| d.opens_allow(id));
-    let it =
-        Allow { visit: visit.into(), back: way_back(visit), pages: vec![One::new(page, visit)], waited: false, over };
+    let pages = vec![One::new(page, visit)];
+    let it = Allow { visit: visit.into(), back: way_back(visit), pages, waited: false, over, itself };
     if let Some(old) = web(nova).allows.all.insert(id, it) {
         closes(nova, old);
     }
     nova.focus_box();
+    if itself.is_some() {
+        nova.no_keys();
+    }
     true
 }
 
@@ -123,6 +142,12 @@ fn closes(nova: &mut Nova, it: Allow) {
 pub fn turn(nova: &mut Nova) {
     if seen(nova).allows.all.is_empty() {
         return;
+    }
+    let here = front(nova);
+    if seen(nova).allows.all.iter().any(|(id, it)| it.itself.is_some_and(|at| nova.down > at || here != Some(*id))) {
+        let down = nova.down;
+        let all = web(nova).allows.all.iter_mut();
+        all.for_each(|(id, it)| it.itself = it.itself.filter(|at| down <= *at && here == Some(*id)));
     }
     let ids: Vec<_> = seen(nova).allows.all.keys().copied().collect();
     for id in ids {
@@ -211,7 +236,10 @@ pub fn hear(nova: &mut Nova, id: PageId, says: &Says) -> bool {
             nova.later(move |doc, _| view::shaped(doc, &node_id(id), shape));
         }
         #[cfg(target_os = "macos")]
-        Says::Focus(true) => pressed(nova, server),
+        Says::Focus(true) => {
+            web(nova).allows.all.get_mut(&server).into_iter().for_each(|it| it.itself = None);
+            pressed(nova, server)
+        }
         Says::Download { .. } => loads::of_nobody(nova, says.clone()),
         Says::Address(_)
         | Says::Loading
@@ -283,7 +311,8 @@ fn top(nova: &Nova, id: ServerId) -> Option<&One> {
 
 /// The page in front and its place, when it is what one types in.
 pub(super) fn types(doc: &Document, nova: &Nova) -> Option<(PageId, NodeId)> {
-    let page = top(nova, front(nova)?).filter(|it| it.asks.is_none() && it.trouble.is_none() && !it.done)?;
+    let its = allow(nova, front(nova)?).filter(|it| it.itself.is_none())?;
+    let page = its.pages.last().filter(|it| it.asks.is_none() && it.trouble.is_none() && !it.done)?;
     Some((page.id, doc.get_element_by_id(&node_id(page.id))?))
 }
 

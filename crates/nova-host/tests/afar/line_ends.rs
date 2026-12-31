@@ -338,3 +338,63 @@ async fn one_that_began_again_later_is_stopped_too() {
     it.wire.paired.store(false, SeqCst);
     until_row(&mut far, there, "it is stopped there", |it| matches!(it.stands(0), Fares::Stopped { .. })).await;
 }
+
+/// The pairing goes while something runs there behind the turn that left it. That ends as well, and nobody goes on with what
+/// came of it. `words`: how the helper there comes to it, given what runs. `who`: whose it is.
+#[cfg(unix)]
+async fn ends_whole(who: &str, words: impl Fn(&str) -> String, is: impl Fn(&Thing) -> bool) {
+    let (it, mut near, mut far) = two().await;
+    let file = |name: &str| it.work.path().join(name);
+    let runs = format!(
+        "$ touch {}; until test -f {}; do sleep 0.1; done; touch {}",
+        file("runs").display(),
+        file("may-end").display(),
+        file("ended").display()
+    );
+    asks(&mut near, it.boss, &starts("Tests", &words(&tool("open", json!({"what": runs, "wake": true}))))).await;
+    let root = helper(&mut far, it.boss, "Tests").await.id;
+    let named = |s: &Seat| rows(s).into_values().find(|it| it.name == who && it.is_thread()).map(|it| it.id);
+    until(&mut far, "whose it is", |s| named(s).is_some()).await;
+    let there = named(&far).unwrap();
+    until_row(&mut far, there, "it stands as it should", is).await;
+    until_row(&mut near, root, "it is known here", |it| !it.line.starts_with("On its way")).await;
+    let begun = std::time::Instant::now();
+    while !file("runs").exists() {
+        assert!(begun.elapsed() < LONG_ENOUGH, "it never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    it.wire.paired.store(false, SeqCst);
+    until_row(&mut far, there, "nothing of it is left", |it| !it.busy() && !it.waits()).await;
+    far.open(there);
+    quiet(&mut far).await;
+    let ends = |s: &Seat| {
+        s.items().iter().filter(|it| it.thing == there && matches!(it.body, Body::Said(_) | Body::Ended(_))).count()
+    };
+    let before = ends(&far);
+    std::fs::write(file("may-end"), "").unwrap();
+    quiet(&mut far).await;
+    assert!(!file("ended").exists(), "what it left ran on to its end");
+    assert_eq!((ends(&far), rows(&far)[&there].busy()), (before, false), "{:?}", far.talk());
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn what_rests_there_for_a_computer_that_is_taken_away_ends_whole() {
+    ends_whole("Tests", |runs| format!("{runs}\nsay Half of it"), |it| !it.busy() && !it.commands.is_empty()).await;
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn what_works_there_for_a_computer_that_is_taken_away_ends_whole() {
+    ends_whole("Tests", |runs| format!("{runs}\nhold"), Thing::busy).await;
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn what_was_started_there_for_a_computer_that_is_taken_away_ends_whole() {
+    let words = |runs: &str| {
+        let under = format!("{runs}\nsay Half of it");
+        format!("{}\nsay On it", tool("start", json!({"name": "Under", "words": under})))
+    };
+    ends_whole("Under", words, |it| !it.busy() && !it.commands.is_empty()).await;
+}

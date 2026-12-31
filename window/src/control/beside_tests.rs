@@ -662,13 +662,21 @@ fn a_letter_that_is_pulled_into_the_box_has_the_caret_beside_it() {
     }
 }
 
+/// From its four lines into the box. Something new waits from then on, but not before all of the mail was looked at, and a
+/// slow computer needs a moment for that.
+fn goes_to_the_box(s: &mut Screen, of: ThingId) {
+    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
+    s.press_with(field(s, of), PointerButton::Primary);
+    s.until("all of it was looked at", |s| s.window.nova.desk.is_all_looked());
+    s.run(100.0);
+}
+
 /// While one writes no line comes in, and one word at the head says how many wait.
 #[test]
 fn while_one_writes_nothing_moves_and_its_head_says_what_is_new() {
     let (mut s, of) = session();
     asks(&mut s);
-    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
-    s.press_with(field(&s, of), PointerButton::Primary);
+    goes_to_the_box(&mut s, of);
     s.types("I am");
     s.run(100.0);
     let before = s.each(".small .mail-title");
@@ -693,8 +701,7 @@ fn clear_all_leaves_what_is_only_said_to_be_new() {
         folder = Some(data.join("brain.db"));
     });
     asks(&mut s);
-    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
-    s.press_with(field(&s, of), PointerButton::Primary);
+    goes_to_the_box(&mut s, of);
     s.types("I am");
     s.run(400.0);
     let now = crate::nova::now();
@@ -724,9 +731,7 @@ fn clear_all_leaves_what_is_only_said_to_be_new() {
 fn the_whole_inbox_holds_nothing_back() {
     let (mut s, of) = session();
     asks(&mut s);
-    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
-    s.press_with(field(&s, of), PointerButton::Primary);
-    s.run(100.0);
+    goes_to_the_box(&mut s, of);
     asks_for_an_answer(&mut s);
     s.until("one is new", |s| s.each("#came-new") == ["1 new"]);
     s.press("#inbox-whole");

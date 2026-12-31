@@ -31,7 +31,7 @@
 use std::{
 	ptr::NonNull,
 	sync::{
-		Arc,
+		Arc, Weak,
 		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
 	time::{Duration, Instant},
@@ -89,16 +89,15 @@ unsafe impl Sync for Slot {}
 
 /// A published surface, watched until the window server releases it.
 struct Watch {
-	surface: CFRetained<IOSurfaceRef>,
+	/// Nova: the pool alone keeps it. [`Pool::observe`] runs once per refresh,
+	/// so a window at rest held each frame it showed for minutes, 30 MB for
+	/// one of 1800 by 1091 points.
+	slot:  Weak<Slot>,
 	/// Its frame's place among published frames (from 1).
-	frame:   u64,
+	frame: u64,
 	/// The window server took it: `IOSurfaceIsInUse` was seen true.
-	taken:   bool,
+	taken: bool,
 }
-
-// SAFETY: see `Slot`.
-#[expect(clippy::non_send_fields_in_send_ty, reason = "see the safety comment")]
-unsafe impl Send for Watch {}
 
 #[derive(Default)]
 struct State {
@@ -362,7 +361,7 @@ impl Pool {
 		if watch {
 			state
 				.watched
-				.push(Watch { surface: slot.surface.clone(), frame, taken: false });
+				.push(Watch { slot: Arc::downgrade(slot), frame, taken: false });
 		}
 	}
 
@@ -379,7 +378,11 @@ impl Pool {
 		}
 		let mut shown = None;
 		state.watched.retain_mut(|watch| {
-			if watch.surface.is_in_use() {
+			if watch
+				.slot
+				.upgrade()
+				.is_some_and(|slot| slot.surface.is_in_use())
+			{
 				watch.taken = true;
 				return true;
 			}
@@ -750,6 +753,29 @@ mod tests {
 		assert!(Arc::ptr_eq(&state.slots[0], state.front.as_ref().unwrap()));
 		drop(state);
 		assert!(pool.lease(&shared).unwrap().is_some(), "and the next frame has one");
+	}
+
+	/// Nova: while frames are measured, a window at rest keeps no more than
+	/// one that nobody measures. It draws no refresh that would account for
+	/// the frame it showed last, and each is as large as the window.
+	#[test]
+	fn a_frame_that_is_only_measured_does_not_keep_its_surface() {
+		let (pool, shared) = pool();
+		let _measured = pool.monitor.capture(false);
+		let (gone, front) = objc2::rc::autoreleasepool(|_| {
+			let [gone, front] = [(); 2].map(|()| {
+				let lease = pool.lease(&shared).unwrap().unwrap();
+				let id = lease.slot.surface.id();
+				lease.publish_nested();
+				id
+			});
+			let now = Instant::now() + crate::canvas::SPARE_AGE;
+			pool.state.lock().trim(now);
+			(gone, front)
+		});
+		CATransaction::flush();
+		assert!(IOSurfaceRef::lookup(front).is_some(), "the one on screen stays");
+		assert!(IOSurfaceRef::lookup(gone).is_none(), "the one before it goes");
 	}
 
 	/// The window accounts for the frames shown every refresh on the UI
