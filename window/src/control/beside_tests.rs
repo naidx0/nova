@@ -962,6 +962,97 @@ fn what_one_asks_nova_goes_along_and_escape_leads_back_to_the_letter() {
     assert_eq!(s.typed(".small #ask-came"), "What does");
 }
 
+/// The whole Inbox: the list stays in sight, and one goes from letter to letter in it.
+fn reads(s: &mut Screen, line: &str) {
+    s.press_with(s.one(line), PointerButton::Primary);
+    s.run(400.0);
+}
+
+/// One began to ask about a letter, looked at another one and came back: the words are in the field, and typing goes on
+/// behind them. They were kept, but the field stood empty, and the next letter wrote over them.
+#[test]
+fn what_one_asks_about_a_letter_is_there_again_after_another_letter() {
+    let mut s = Screen::with(|data| {
+        letters(data, &FOUR);
+        Brain::open(&data.join("brain.db")).unwrap().lets_agents("ada", true).unwrap();
+    });
+    sized(&mut s, 1440.0);
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    s.window.nova.act(|d| d.go(View::Control));
+    s.until("its lines", |s| s.all(".mail-list .mail-one").len() == 4);
+    let line = |s: &Screen, who: &str| {
+        let all = s.all(".mail-list .mail-one").into_iter();
+        let id = all.map(|it| (it, s.window.ui.text_content(it))).find(|it| it.1.contains(who)).unwrap().0;
+        format!("[id=\"{}\"]", s.window.ui.attr(id, "id").and_then(|it| it.text()).unwrap())
+    };
+    let (one, two) = (line(&s, "Ada"), line(&s, "Bo"));
+    reads(&mut s, &one);
+    s.press("#ask-came");
+    s.types("What does");
+    reads(&mut s, &two);
+    assert_eq!(s.typed("#ask-came"), "", "nothing of it stands under another letter");
+    s.press("#ask-came");
+    s.types("Which plums");
+    reads(&mut s, &one);
+    assert_eq!(s.typed("#ask-came"), "What does");
+    s.press("#ask-came");
+    s.key(Key::End, Modifiers::default());
+    s.types(" she want");
+    reads(&mut s, &two);
+    assert_eq!(s.typed("#ask-came"), "Which plums");
+    reads(&mut s, &one);
+    assert_eq!(s.typed("#ask-came"), "What does she want");
+}
+
+/// The same of own words to the questions of two agents.
+#[test]
+fn own_words_to_a_question_are_there_again_after_another_question() {
+    let mut s = Screen::new();
+    sized(&mut s, 1440.0);
+    let asks = |s: &mut Screen, what: &str| {
+        s.say(what);
+        s.until("a question", |s| !s.all(".question").is_empty());
+        let it = s.window.nova.here().unwrap();
+        s.press("#new-tab");
+        format!("[id=\"mail-need-{it}\"]")
+    };
+    let (one, two) = (asks(&mut s, "free Left, Right"), asks(&mut s, "free Up, Down"));
+    s.window.nova.act(|d| d.go(View::Control));
+    s.until("both", |s| s.all(".mail-list .mail-one").len() == 2);
+    for (line, words) in [(&one, "Neither"), (&two, "Sideways")] {
+        reads(&mut s, line);
+        assert_eq!(s.typed("#own-words"), "");
+        s.press("#own-words");
+        s.types(words);
+    }
+    for (line, words) in [(&one, "Neither"), (&two, "Sideways")] {
+        reads(&mut s, line);
+        assert_eq!(s.typed("#own-words"), words);
+    }
+}
+
+/// An answer that opens while one writes another one has its own words, and the first one keeps those that one typed.
+#[test]
+fn an_answer_that_opens_beside_another_one_has_its_own_words() {
+    let (mut s, _) = session();
+    let one = asks_for_an_answer(&mut s);
+    let two = asks_for_an_answer(&mut s);
+    s.window.nova.act(|d| d.go(View::Control));
+    s.run(400.0);
+    let writes = |s: &mut Screen, id: DecisionId| {
+        let is = super::table::Is::Asks(nova_desk::through::At::Need(nova_desk::Need::Decision(id)));
+        super::beside::answers(&mut s.window.nova, is);
+        s.run(400.0);
+        s.until("a field", |s| s.all("#centre-words").len() == 1);
+    };
+    for (id, had, words) in [(one, "", "Tuesday"), (two, "", "Monday"), (one, "Tuesday", ""), (two, "Monday", "")] {
+        writes(&mut s, id);
+        assert_eq!(s.typed("#centre-words"), had);
+        s.press("#centre-words");
+        s.types(words);
+    }
+}
+
 /// The caret and what is marked are counted in letters. In most languages some of them are more than one byte.
 #[test]
 fn what_is_marked_in_an_answer_is_marked_there_too_in_any_language() {
