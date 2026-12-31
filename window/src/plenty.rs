@@ -384,7 +384,7 @@ fn pictures_of_ten_agents() {
     connections(&mut s);
     for at in SIZES {
         size(&mut s, at);
-        to(&mut s, ".plugs [aria-label=\"Agents\"]");
+        to(&mut s, ".plugs [aria-label=\"Agents\"], .plugs [aria-label=\"Works here\"]");
         s.shots("plenty-agents", &[at], 400.0);
     }
 }
