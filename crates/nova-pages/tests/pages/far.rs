@@ -212,7 +212,6 @@ fn no_site_gets_a_file_of_a_page_far_away() {
     // It is there and can be had, by whom Nova sends to it. The site knows the whole address, which nobody tells it.
     let its = w.pages.open(Profile::Mine, &page);
     there.until(&w, "the page itself", || w.heard(its, |n| *n == News::Title("secret".into())));
-    let before = there.asked.borrow().len();
     let site = w.pages.open(Profile::Mine, &w.site.at(&format!("/reaches?{picture}|{page}")));
     // One that nobody looks at sleeps before it has tried all of it.
     w.looks(site);
@@ -221,7 +220,11 @@ fn no_site_gets_a_file_of_a_page_far_away() {
     there.until(&w, "a moment more", || std::time::Instant::now() > end);
     let secret = w.heard(site, |n| matches!(n, News::Title(it) if it.contains("secret") || it.contains("picture")));
     assert!(!secret, "{:?}", w.news.borrow());
-    assert_eq!(there.asked.borrow().len(), before, "nobody was even asked for it: {:?}", there.asked.borrow());
+    // Each says which page wants it. How many there are says nothing: Windows asks for the sign of the page that Nova opened
+    // itself, a moment after its title.
+    let of_others = |(page, n): &&(PageId, News)| *page != its && matches!(n, News::Wants(_));
+    let asked: Vec<_> = w.news.borrow().iter().filter(of_others).cloned().collect();
+    assert_eq!(asked, [], "nobody was even asked for it");
     assert!(!w.heard(site, |n| matches!(n, News::Link { .. } | News::Opened { .. })));
 }
 
