@@ -27,7 +27,8 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 `--parts`: where the memory lies, the window, the engine and the pages each by itself, see `parts_hold.py`.
-`--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
+`--grows`: what of the window itself grows with pages, step by step, see `parts_grow.py`.
+ `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
@@ -361,8 +362,8 @@ class Piece(ctypes.Structure):
     _fields_ = [("base", ctypes.c_ulonglong), ("whole", ctypes.c_ulonglong), ("first", ctypes.c_ulong), ("part", ctypes.c_ushort), ("size", ctypes.c_ulonglong), ("state", ctypes.c_ulong), ("may", ctypes.c_ulong), ("kind", ctypes.c_ulong)]
 
 
-def pieces(pid):
-    """What the program has for itself alone, in bytes by the piece that it asked the system for: how much, and what kind."""
+def pieces(pid, where=False):
+    """What the program has for itself alone, in bytes by the piece that it asked the system for: how much, and what kind. And `where`."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenProcess.restype = ctypes.c_void_p
     kernel.VirtualQueryEx.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p, ctypes.c_size_t]
@@ -378,7 +379,7 @@ def pieces(pid):
             if not one[0]:
                 begins, got = ctypes.create_string_buffer(48), ctypes.c_size_t()
                 kernel.ReadProcessMemory(it, piece.base, begins, 48, ctypes.byref(got))
-                one += [piece.first, begins.raw[:got.value]]
+                one += [piece.first, begins.raw[:got.value]] + [piece.whole] * where
             one[0] += piece.size
             # The page under a stack that says when it has to grow.
             if piece.may & 0x100: one[1] = "stack"
@@ -503,6 +504,7 @@ def main():
     ask.add_argument("--tools", action="store_true")
     ask.add_argument("--holds", action="store_true")
     ask.add_argument("--parts", action="store_true")
+    ask.add_argument("--grows", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -523,12 +525,15 @@ def main():
     if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
     print(f"{psutil.cpu_count()} processors, {psutil.virtual_memory().total >> 30} GB, rounds {ask.rounds}, " + ", ".join(f"{name} {exe.stat().st_size / 1e6:.1f} MB" for name, exe in zip(names, ask.exes)), flush=True)
     try:
-        if ask.rest:
-            from rests import rest
-            return rest(programs, ask.seconds, ask.rest.split(","))
+        if ask.grows:
+            import parts_grow, parts_hold
+            return parts_grow.main(programs[0], min(ask.rounds, 3), parts_hold.serves(), ask.exes[0])
         if ask.parts:
             import parts_hold
             return parts_hold.main(programs, min(ask.rounds, 3))
+        if ask.rest:
+            from rests import rest
+            return rest(programs, ask.seconds, ask.rest.split(","))
         if ask.holds:
             for it in programs:
                 print(f"\n== {it.name}")
