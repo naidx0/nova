@@ -351,7 +351,7 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
 /// What one can do stands on the line of the name, so the computer is read as before: also the widest name in the narrowest
 /// list.
 #[test]
-fn under_the_pointer_the_name_of_a_computer_is_never_cut() {
+fn under_the_pointer_the_name_of_a_computer_stays_as_it_is() {
     let mut s = Screen::new();
     two(&mut s);
     let name = "W".repeat(nova_model::NICK);
@@ -366,13 +366,17 @@ fn under_the_pointer_the_name_of_a_computer_is_never_cut() {
         let [x, _, w, _] = s.rect(s.one(".left"));
         assert_eq!(x + w, wide);
         let row = s.all(".session")[0];
+        let (line, far) = (s.part(row, ".works-in"), s.part(row, ".far.alone"));
+        let rests = s.rect(far);
         s.over(row);
         s.run(300.0);
-        let (line, far) = (s.part(row, ".works-in"), s.part(row, ".far.alone"));
-        let ([x, _, w, _], [from, _, long, _]) = (s.rect(line), s.rect(far));
-        let seen = s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
-        assert!(seen == 1.0 && from + long <= x + w, "{wide}: it ends at {}, its line at {}", from + long, x + w);
-        assert!(!fades(&s, line), "{wide}: its line fades");
+        let seen = s.window.ui.node(far).style().computed.number(Property::Opacity).unwrap_or(1.0);
+        assert!(
+            seen == 1.0 && !fades(&s, line),
+            "{wide}: it is seen at {seen}, and its line fades: {}",
+            fades(&s, line)
+        );
+        assert_eq!(s.rect(far), rests, "{wide}");
     }
 }
 
@@ -3333,11 +3337,17 @@ fn with_less_motion_no_name_at_work_has_a_light() {
 #[test]
 fn the_sign_of_a_computer_that_is_away_stays_under_the_pointer() {
     let mut s = Screen::new();
+    // All of them are in sight.
+    s.window.ui.set_viewport(1440.0, 2000.0, 1.0);
     list_of_a_day(&mut s);
     for lines in [Lines::One, Lines::Two, Lines::Three] {
         s.window.nova.act(|d| d.show_lines(lines));
         // One was at work there, one rests, and the last has a long name.
-        for name in ["Names for the new teas", "Photos for the catalogue", "Opening hours for the spring"] {
+        for name in [
+            "Names for the new teas and their labels",
+            "Photos for the catalogue",
+            "Opening hours for the spring and the summer holidays",
+        ] {
             s.over_nothing();
             s.run(400.0);
             let it = row(&s, name);
