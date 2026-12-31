@@ -3,10 +3,14 @@
 use crate::desk::Window;
 use nova_model::{tools::What, *};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
+    io::Write,
+    ops::Range,
     path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -44,8 +48,139 @@ pub struct Stood {
     pub letters: usize,
     pub took: Duration,
     /// Why there is no answer.
-    pub no: Option<String>,
+    pub no: Option<No>,
+    /// What its maker said to that.
+    said: String,
     pub text: String,
+}
+
+/// Why there is no answer, in the few words that one may print and keep. What a maker says can hold an account or an address.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum No {
+    Refused,
+    Limit,
+    Nothing,
+    SignedOut,
+    Other,
+}
+
+impl No {
+    fn of(said: &str) -> Self {
+        let low = said.to_lowercase();
+        let has = |all: &[&str]| all.iter().any(|it| low.contains(it));
+        // The number of an answer, and not one inside of the number of a request.
+        let is = |n: &str| low.split(|it: char| !it.is_ascii_alphanumeric()).any(|it| it == n);
+        if is("401") || has(&["sign in", "signed in", "log in", "logged in", "login", "unauthorized", "authenticat"]) {
+            Self::SignedOut
+        } else if is("429") || has(&["limit", "quota", "credit", "too many"]) {
+            Self::Limit
+        } else if is("403") || has(&["refus", "denied", "forbidden", "not allowed", "may not", "permission"]) {
+            Self::Refused
+        } else if has(&["not answer", "no answer", "timed out", "timeout"]) {
+            Self::Nothing
+        } else {
+            Self::Other
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Refused => "refused",
+            Self::Limit => "limit",
+            Self::Nothing => "no answer",
+            Self::SignedOut => "not signed in",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// What a maker said instead of an answer, for whoever sits at this computer and for nobody else.
+pub fn raw(file: &Path, n: usize, it: &Stood) -> std::io::Result<()> {
+    let mut open = fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    write!(open.create(true).append(true).open(file)?, "{n}\n{}\n{}\n", it.said, it.text)
+}
+
+/// What Nova tells its agents of their answers. Two versions are compared with one engine.
+pub struct Words {
+    /// As it stands over the table.
+    pub from: String,
+    all: Vec<(&'static str, String)>,
+}
+
+const OURS: [(&str, &str); 4] = [
+    ("nova-host/src/thread.md", include_str!("../../src/thread.md")),
+    ("nova-host/src/fences.md", include_str!("../../src/fences.md")),
+    ("nova-host/src/page-kit.md", include_str!("../../src/page-kit.md")),
+    ("nova-mcp/src/tools.json", include_str!("../../../nova-mcp/src/tools.json")),
+];
+
+fn name(place: &str) -> &str {
+    place.rsplit('/').next().unwrap_or(place)
+}
+
+impl Words {
+    pub fn ours() -> Self {
+        Self { from: "this build".into(), all: OURS.map(|(place, words)| (place, words.to_owned())).into() }
+    }
+
+    /// Those of a commit or a branch, or of a folder in which files of these names lie. What is not in there stays as it is.
+    pub fn of(it: &str) -> Result<Self, String> {
+        let mut all = Self::ours().all;
+        let folder = Path::new(it);
+        if folder.is_dir() {
+            for (place, words) in &mut all {
+                if let Ok(other) = fs::read_to_string(folder.join(name(place))) {
+                    *words = other;
+                }
+            }
+            return Ok(Self { from: "a folder".into(), all });
+        }
+        let commit = git(&["rev-parse", "--short", "--verify", "--end-of-options", &format!("{it}^{{commit}}")])
+            .ok_or_else(|| format!("{it} is no commit and no folder."))?;
+        for (place, words) in &mut all {
+            *words = git(&["show", &format!("{commit}:crates/{place}")])
+                .ok_or_else(|| format!("There is no {} in {it}.", name(place)))?;
+        }
+        Ok(Self { from: if it.starts_with(&commit) { commit } else { format!("{it}, {commit}") }, all })
+    }
+
+    /// From now on an engine on this folder gives them to every session that begins.
+    pub fn go(&self, folder: &Path) {
+        let to = folder.join("words");
+        fs::create_dir_all(&to).expect("a folder");
+        self.all.iter().for_each(|(place, words)| fs::write(to.join(name(place)), words).expect("a file"));
+    }
+
+    /// The same words have the same one, in whichever build.
+    pub fn mark(&self) -> String {
+        let mut all = Sha256::new();
+        self.all.iter().for_each(|(_, words)| all.update(words.trim_end()));
+        all.finalize()[..3].iter().map(|it| format!("{it:02x}")).collect()
+    }
+
+    /// The files in which these are others than those.
+    pub fn others(&self, than: &Self) -> Vec<&'static str> {
+        let both = self.all.iter().zip(&than.all);
+        both.filter(|(one, other)| one.1.trim_end() != other.1.trim_end()).map(|((place, _), _)| name(place)).collect()
+    }
+}
+
+/// What git says in the folder of this build.
+pub fn git(args: &[&str]) -> Option<String> {
+    let said = Command::new("git").current_dir(env!("CARGO_MANIFEST_DIR")).args(args).output().ok()?;
+    said.status.success().then(|| String::from_utf8_lossy(&said.stdout).trim_end().to_owned())
+}
+
+/// Which words go with which requests. Two versions take turns, four requests at a time and each of them first every other time,
+/// so an hour in which a maker is slow is one for both.
+pub fn turns(asks: usize, sets: usize) -> Vec<(usize, Range<usize>)> {
+    if sets < 2 {
+        return vec![(0, 0..asks)];
+    }
+    let parts = (0..asks).step_by(AT_ONCE).map(|at| at..asks.min(at + AT_ONCE));
+    parts.enumerate().flat_map(|(n, part)| [n % 2, 1 - n % 2].map(|set| (set, part.clone()))).collect()
 }
 
 pub fn given() -> Given {
@@ -60,6 +195,24 @@ impl Request {
         it.no.is_none()
             && it.shown.iter().any(fits)
             && (may_ask || it.asked == 0 && !it.shown.iter().any(|kind| ASKING.contains(kind)))
+    }
+
+    /// Kinds and numbers, and no word of an answer or of a maker.
+    pub fn line(&self, it: &Stood) -> String {
+        if let Some(no) = it.no {
+            return format!("no answer: {}", if it.said.is_empty() { no.word() } else { &it.said });
+        }
+        let (is, wants) = match self.is_met(it) {
+            true => ("fits ", String::new()),
+            false => ("wants", format!("  {}: {}", self.good.join(" or "), self.why)),
+        };
+        let asked = if it.asked > 0 { format!(", asked {}", it.asked) } else { String::new() };
+        format!("{is} {:>3} s {:>5} letters  {}{asked}{wants}", it.took.as_secs(), it.letters, it.shown.join(", "))
+    }
+
+    /// The answer, for who wants to read them. Of one that did not come only why: what stands there can be of its maker.
+    pub fn kept(&self, it: &Stood) -> String {
+        format!("> {}\n\n{}\n", self.says, it.text.trim_end())
     }
 }
 
@@ -131,10 +284,11 @@ fn stood(w: &Window, thing: ThingId) -> Stood {
                 What::Opened => Some("page"),
                 _ => None,
             }),
-            Body::Ended(Ended { why: Why::Failed(why), .. }) => it.no = Some(why.clone()),
-            Body::Ended(Ended { why: Why::Limit { .. }, .. }) => {
-                it.no = Some("the limit of the plan is reached".into())
+            Body::Ended(Ended { why: Why::Failed(why), .. }) => {
+                (it.no, it.said) = (Some(No::of(why)), why.clone());
             }
+            Body::Ended(Ended { why: Why::Limit { .. }, .. }) => it.no = Some(No::Limit),
+            Body::Ended(Ended { why: Why::CutOff, .. }) => it.no = Some(No::Nothing),
             _ => {}
         }
     }
@@ -203,7 +357,7 @@ pub async fn count(
             let mut it = stood(w, thing);
             it.took = began.elapsed();
             if w.ends(thing).is_empty() {
-                it.no = Some(format!("no end after {} s", LONGEST.as_secs()));
+                it.no = Some(No::Nothing);
             }
             _ = w.act(Act::Stop { thing }).await;
             if !tells(n, it) {

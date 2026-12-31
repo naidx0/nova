@@ -5,7 +5,7 @@
 mod count;
 
 use crate::desk::*;
-use count::{Request, Stood, drawn, given};
+use count::{No, Request, Stood, Words, drawn, given, raw, turns};
 use nova_model::Pick;
 use serde_json::json;
 
@@ -32,14 +32,18 @@ fn plays(kind: &str) -> String {
     }
 }
 
+/// An engine with a pretended agent that does this at each request.
+fn asked(folder: &std::path::Path, asks: &[Request], plays: impl Fn(&Request) -> String) -> (Engine, Window, Pick) {
+    let all: serde_json::Map<_, _> = asks.iter().map(|it| (it.says.clone(), plays(it).into())).collect();
+    std::fs::write(folder.join("plays.json"), serde_json::Value::from(all).to_string()).unwrap();
+    let pick = Pick { agent: "pretend".into(), model: None, effort: None };
+    (Engine::start(folder), Window::open(folder), pick)
+}
+
 async fn counted(asks: &[Request], plays: impl Fn(&Request) -> String) -> Vec<Stood> {
     let folder = tempfile::tempdir().unwrap();
-    let all: serde_json::Map<_, _> = asks.iter().map(|it| (it.says.clone(), plays(it).into())).collect();
-    std::fs::write(folder.path().join("plays.json"), serde_json::Value::from(all).to_string()).unwrap();
-    let _host = Engine::start(folder.path());
-    let mut w = Window::open(folder.path());
+    let (_host, mut w, pick) = asked(folder.path(), asks, plays);
     let mut all = vec![Stood::default(); asks.len()];
-    let pick = Pick { agent: "pretend".into(), model: None, effort: None };
     let keeps = |n: usize, it| {
         all[n] = it;
         true
@@ -75,9 +79,76 @@ async fn no_answer_is_never_one_that_fits() {
     let asks = given().asks;
     let all = counted(&asks[19..], |_| "fail It is not signed in.".into()).await;
     for (ask, it) in asks[19..].iter().zip(&all) {
-        assert_eq!((&*it.shown, it.no.as_deref()), (&[][..], Some("It is not signed in.")), "{}", ask.says);
+        assert_eq!((&*it.shown, it.no), (&[][..], Some(No::SignedOut)), "{}", ask.says);
         assert!(!ask.is_met(it), "{}: {it:?}", ask.says);
     }
+}
+
+/// What its maker says can hold an account or an address. What one sends around says why in one of a few words, and the rest
+/// stays on that computer.
+#[tokio::test]
+async fn what_a_maker_said_instead_of_an_answer_is_neither_printed_nor_kept() {
+    const SAID: [(&str, &str); 6] = [
+        ("fail API Error: 403 the account somebody@example.com may not use this model", "refused"),
+        ("fail Usage limit reached for somebody@example.com, it opens at 17:00", "limit"),
+        ("fail Please log in again as somebody@example.com", "not signed in"),
+        ("fail getaddrinfo ENOTFOUND api.example.com (org_0429, somebody@example.com)", "other"),
+        ("limit 40", "limit"),
+        ("die", "no answer"),
+    ];
+    let asks = &given().asks[..SAID.len()];
+    // Some write it into their answer too.
+    let says = |it: &Request| {
+        let at = asks.iter().position(|ask| ask.says == it.says).unwrap();
+        format!("say It is for somebody@example.com.\n{}", SAID[at].0)
+    };
+    let all = counted(asks, says).await;
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("raw.txt");
+    for ((ask, it), (said, why)) in asks.iter().zip(&all).zip(SAID) {
+        assert!(!ask.is_met(it), "{it:?}");
+        assert_eq!((&*ask.line(it), &*ask.kept(it)), (why, &*format!("> {}\n\n{why}\n", ask.says)), "{said}");
+        raw(&file, 1, it).unwrap();
+        let raw = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            raw.contains(said.strip_prefix("fail ").unwrap_or_default()) && raw.contains("It is for some"),
+            "{raw}"
+        );
+    }
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&file.metadata().unwrap().permissions()) & 0o777, 0o600);
+}
+
+/// One engine asks with the one and with the other version, four by four, so that nothing but the words is another.
+#[tokio::test]
+async fn two_versions_of_the_words_are_asked_by_turns_with_one_engine() {
+    assert_eq!(turns(24, 1), [(0, 0..24)]);
+    assert_eq!(turns(6, 2), [(0, 0..4), (1, 0..4), (1, 4..6), (0, 4..6)]);
+    let folder = tempfile::tempdir().unwrap();
+    let other = folder.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("fences.md"), "Others.\n").unwrap();
+    std::fs::write(other.join("thread.md"), "You are elsewhere.\n").unwrap();
+    let sets = [Words::of(other.to_str().unwrap()).unwrap(), Words::ours()];
+    assert_eq!(sets[0].others(&sets[1]), ["thread.md", "fences.md"]);
+    assert!(sets[0].mark() != sets[1].mark() && !sets[0].from.contains("other"), "{}", sets[0].from);
+    let asks = &given().asks[..6];
+    let (_host, mut w, pick) = asked(folder.path(), asks, |_| "tool show {}".into());
+    let mut seen = vec![];
+    for (n, (set, part)) in turns(6, 2).into_iter().enumerate() {
+        sets[set].go(folder.path());
+        let work = folder.path().join("work").join(n.to_string());
+        let tells = |_, it: Stood| {
+            seen.push((set, it.text.contains("Others."), it.text.contains("```numbers")));
+            true
+        };
+        count::count(&mut w, &work, &pick, &given(), &asks[part], tells).await;
+    }
+    assert_eq!(seen.len(), 12);
+    assert!(seen.iter().all(|it| [(0, true, false), (1, false, true)].contains(it)), "{seen:?}");
+    let first: Vec<_> = told(folder.path()).into_iter().filter(|it| it.starts_with("about ")).collect();
+    let others = first.iter().filter(|it| it.starts_with("about You are elsewhere. You are session")).count();
+    assert_eq!((others, first.len()), (6, 12), "{first:?}");
 }
 
 /// Who asks what stands in a file, and who asks one thing after the other, is counted as that.
