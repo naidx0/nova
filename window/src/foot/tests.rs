@@ -1255,6 +1255,61 @@ fn a_right_press_anywhere_on_the_line_chooses_what_it_shows_and_in_which_order()
     assert_eq!(s.all(".foot-list").len(), 1);
 }
 
+/// `NOVA_PICTURES=<folder>`, as below. The line that says that compilers wait, for the owner to look at.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_memory_while_compilers_wait() {
+    use nova_model::{
+        Down, Got,
+        health::{By, Takes},
+    };
+    let folder = std::path::PathBuf::from(std::env::var("NOVA_PICTURES").unwrap());
+    let mut s = Screen::new();
+    s.say("say The shop opens at nine.\nhold");
+    s.until("it works", |s| !s.all("#says-memory").is_empty() && !s.window.nova.desk.running().is_empty());
+    let works = s.window.nova.here().unwrap();
+    let hears = |s: &mut Screen| {
+        let load = |used| Load { busy: 0.9, cores: 10, used, all: 24.0, net: [0.0; 2], disk: Some([212.0, 494.0]) };
+        let clock = s.window.nova.clock;
+        s.window.nova.my::<Busy>().past.take();
+        for n in 0..31u8 {
+            let (at, used) = (clock - 300.0 + f64::from(n) * 10.0, 13.0 + f32::from(n.min(20)) * 0.435);
+            s.window.nova.see::<Busy>().note(nova_desk::HERE, at, load(used), Some([0.3, used - 11.4]));
+        }
+        let takes = |by, size| Takes { by, busy: size / 10.0, size };
+        let all =
+            vec![takes(By::Session(works), 9.3), takes(By::Nova, 0.4), takes(By::Pages, 0.6), takes(By::Waits(3), 0.0)];
+        // This computer says something else, and a number rolls for a while.
+        for _ in 0..60 {
+            s.window.nova.act(|d| d.ask_takes(nova_desk::HERE, false));
+            for id in s.window.nova.desk.asks_for_takes() {
+                s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Got { id, got: Ok(Got::Takes(all.clone())) }));
+            }
+            s.window.nova.my::<Busy>().all.insert(nova_desk::HERE.into(), (0.0, load(21.7)));
+            s.run(16.0);
+        }
+    };
+    for frame in ["night", "ultra"] {
+        s.window.nova.act(|d| _ = d.set("frame", frame));
+        s.window.ui.set_viewport(860.0, 640.0, 2.0);
+        s.run(400.0);
+        let it = s.one("#says-memory");
+        s.over(it);
+        s.run(500.0);
+        hears(&mut s);
+        s.picture(&folder.join(format!("wait-card-{frame}.png")));
+        assert!(s.says(".foot-card").contains("Wait for memory"), "{}", s.says(".foot-card"));
+        s.press("#says-memory");
+        s.run(1500.0);
+        hears(&mut s);
+        s.picture(&folder.join(format!("wait-sheet-{frame}.png")));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        s.over_nothing();
+        s.run(300.0);
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`, as below.
 #[test]
 #[ignore = "pictures to look at"]
