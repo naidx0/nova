@@ -387,6 +387,8 @@ fn the_first_page_after_pairing_has_it_as_a_card_until_it_is_closed() {
     let here = [("codex", "Codex", Is::Out), ("grok", "Grok Build", Is::Out)];
     let (mut a, mut b, makers) = two(&[("codex", "Codex")], &here, None);
     assert!(b.all("#whole-card").is_empty(), "the list has it already");
+    let main = |s: &Screen| s.each(".set .act.main");
+    assert_eq!(main(&b), ["Sign in to all"], "one press stands out, also beside the only row that wants a sign-in");
     b.press("#settings-close");
     b.run(400.0);
     let says = b.says("#whole-card");
