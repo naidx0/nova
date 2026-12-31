@@ -601,6 +601,20 @@ fn a_window_that_was_killed_offers_no_plan_that_was_put_away_before() {
         app.die();
         assert!(offers(app, home), "so is Undo");
     }
+
+    // Whoever was away when that was pressed heard of it while it came back, which is another way in.
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    other.cut(&mut w.all, 0);
+    other.act(&mut w.all);
+    other.flush();
+    w.app.desk.put_plan_off(home).unwrap();
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    assert!(!offers(&other, home));
+    other.flush();
+    other.die();
+    assert!(!offers(&other, home), "it is on the disk, too");
 }
 
 /// Whoever comes back with a press about an old version hides nothing that they have not seen.

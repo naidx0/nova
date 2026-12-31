@@ -1167,8 +1167,16 @@ impl Desk {
                 (host.since, host.changed) = (host.start.map(|it| Since::heard(it, host.since, rev, anew)), true);
                 host.half |= !host.there;
                 self.told = true;
+                let off = |row: &Said| {
+                    matches!(row, Said::Thing(it) if self.thing(it.id).is_some_and(|had| had.plan_off != it.plan_off))
+                };
+                let off = rows.iter().any(off);
                 rows.into_iter().for_each(|row| self.row_in(h, row, changed));
                 self.list_heard(h);
+                // Whoever kills the window has read that it is put away: the next one does not ask about it again.
+                if off && self.hosts[h].there {
+                    self.keep_host(h);
+                }
             }
             // Asked before it was known that another computer has it.
             Down::Items { thing, .. } | Down::NotOpen { thing, .. } | Down::Grow { thing, .. }
@@ -1386,8 +1394,8 @@ impl Desk {
             gone.sort_unstable();
             gone.into_iter().for_each(|id| self.put_host(id, h, None));
             self.hosts[h].changed = true;
-            self.keep_host(h);
         }
+        self.keep_host(h);
         // Even a partial list can have removed a thread. Only now can its draft enter the inbox.
         self.stale = true;
         self.drafts_listed(h);
@@ -4105,7 +4113,8 @@ impl Desk {
         }
     }
 
-    /// What is known of each computer now, as it is kept. On the disk is what it was when that was reached last.
+    /// What is known of each computer now, as it is kept. On the disk is what it was when that was reached last, or
+    /// when a plan was put away.
     pub fn lists(&self) -> impl Iterator<Item = (String, Vec<u8>)> {
         (0..self.hosts.len()).filter_map(|h| self.list(h))
     }
