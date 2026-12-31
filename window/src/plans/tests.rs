@@ -2114,6 +2114,7 @@ fn of_two_sessions_the_plan_that_was_pressed_is_seen() {
     shop.press(&format!("#doing-{next}"));
     shop.s.run(600.0);
     assert_eq!(plans_seen(&shop.s, &[shop.home, next]), [false, true], "the first and the pressed one");
+    assert_eq!(shop.s.all(".pane .dock-in").len(), 2, "both talks are still there");
 }
 
 /// The one that stands there keeps its place when the other session begins a plan, and the line of that one still leads to it.
@@ -2128,6 +2129,23 @@ fn of_two_sessions_the_line_of_the_one_without_room_leads_to_its_plan() {
     shop.press(&format!("#doing-{next}"));
     shop.s.run(600.0);
     assert!(plans_seen(&shop.s, &[next])[0] || shop.there(".plan-glass"), "a press that does nothing");
+}
+
+/// Two talks and two plans side by side: where they have room nobody has to go.
+#[test]
+fn two_sessions_with_a_plan_each_stand_together_as_soon_as_there_is_room() {
+    for wide in [1720.0, 1920.0] {
+        let mut shop = own_list();
+        at(&mut shop, wide);
+        shop.press(&format!("#doing-{}", shop.home));
+        shop.s.run(500.0);
+        let next = beside_another(&mut shop);
+        shop.press(&format!("#doing-{next}"));
+        shop.s.run(500.0);
+        assert_eq!(plans_seen(&shop.s, &[shop.home, next]), [true, true], "at {wide}");
+        let all: Vec<_> = shop.s.all("#panes > .pane").into_iter().map(|it| shop.s.rect(it)[2]).collect();
+        assert!(all.len() == 4 && all.iter().all(|it| *it > 320.0), "at {wide}: {all:?}");
+    }
 }
 
 /// Where both have room each is as narrow as a side gets.
