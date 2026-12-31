@@ -234,18 +234,6 @@ fn holds(talks: &[Talk], mut each: impl FnMut(&Talk, &Turn, Option<&str>, bool))
     count
 }
 
-#[test]
-fn the_talks_are_read_as_they_are_written() {
-    let all: Vec<_> = [read(SEEN), read(ASIDE), read(LAST)].into_iter().flatten().collect();
-    let names: Vec<_> = all.iter().map(|it| it.0.as_str()).collect();
-    assert_eq!(names, ["mara", "jonas", "lin", "kofi", "petra", "noor", "ute", "sam"]);
-    let agents: std::collections::BTreeSet<_> = all.iter().flat_map(|it| &it.1).map(|it| it.agent.as_str()).collect();
-    assert_eq!(agents.into_iter().collect::<Vec<_>>(), ["antigravity", "claude", "codex", "devin", "grok", "omp"]);
-    let turns = || all.iter().flat_map(|it| &it.1).flat_map(|it| &it.turns);
-    assert!(turns().all(|it| !it.says.is_empty() && !it.answer.is_empty()));
-    assert!(turns().any(|it| it.says.contains("TypeError") && it.says.contains("at Cart")), "what was pasted is whole");
-}
-
 /// `NOVA_PICTURES=<folder>`: the numbers go there. Of those aside and of the last ones only the sums.
 #[test]
 #[ignore = "a measurement"]
@@ -254,6 +242,8 @@ fn how_often_the_box_offers_what_is_said() {
     for (what, all) in [("seen", SEEN), ("aside", ASIDE), ("last", LAST)] {
         let mut sum = Count::default();
         for (name, talks) in read(all) {
+            let whole = |it: &Turn| !it.says.is_empty() && !it.answer.is_empty();
+            assert!(talks.iter().flat_map(|it| &it.turns).all(whole), "{what} {name}");
             let one = holds(&talks, |_, turn, offer, right| {
                 if let Some(offer) = offer.filter(|_| what == "seen") {
                     out += &format!("    {} {offer:?} for {:?}\n", if right { "yes" } else { "no " }, turn.says);

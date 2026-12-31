@@ -5,10 +5,12 @@ use nova_model::{Kind, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::Mine;
+use crate::clock;
 use crate::marks;
 use crate::moving;
 use crate::nova::Nova;
 use crate::press::soon;
+use crate::signs;
 use crate::start::Icon;
 
 /// The pointer lies still for so many seconds before it comes: one that goes through the list brings none.
@@ -89,6 +91,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                     {|doc: &mut Document, at| {
                         let waits = nova.desk.waits_for(it.id);
                         let does = waits.map_or(&*it.line, |it| it.text);
+                        let gone = it.absent.as_ref().filter(|it| !it.engine);
+                        let does = if gone.is_some() && does == words::AWAY { "" } else { does };
                         let does = if does.is_empty() { words::sign(it.sign) } else { does };
                         let model = match it.kind {
                             Kind::Thread { .. } => marks::listed(&{ let (model, effort) = nova.desk.pick_words(it.id); [model, effort, nova.desk.account_of(it.id).unwrap_or_default().to_owned()] }.each_ref().map(|w| &**w)),
@@ -104,6 +108,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         // Its sign says what a fact is, so none has a word for that. What the line beside it says is not said twice; letters say none of it.
                         let (project, on) = if nova.slim() || nova.desk.lines() == Lines::One { (it.project, it.on) } else { ("", "") };
                         let facts = [(Icon::Asks, wants), (Icon::Folder, project), (marks::computer(it.made), on), (maker, &*model), (Icon::Users, &*helpers), (Icon::Diff, &*wrote)];
+                        let on = if gone.is_some() { "" } else { on };
+                        let facts = facts.map(|(sign, says)| if says == it.on { (sign, on) } else { (sign, says) });
                         ui!(retain doc, at =>
                             <div>
                                 <p class="about-name">{it.name}</p>
@@ -113,6 +119,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                                     for (at, (sign, says)) in facts.into_iter().enumerate().filter(|(_, it)| !it.1.is_empty()), key = at {
                                         <p><span class="about-sign"><i:{sign}/></span><span class="about-says">{says}</span></p>
                                     }
+                                    if let Some(it) = gone { <p class="about-gone"><span class="about-sign">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</span><span class="about-says">{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.seen, move |ms| it.tells(ms)) }}</span></p> }
                                 </div>
                             </div>
                         )

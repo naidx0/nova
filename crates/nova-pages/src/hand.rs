@@ -2,6 +2,7 @@
 //! Every step ends with the thing done, or with a reason and nothing done.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,9 @@ use serde_json::{Value, json};
 
 use crate::line::{Job, Line, No, Session, Step, asks};
 use crate::log::Log;
-use crate::look::{Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short};
+use crate::look::{
+    Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short, shown_by_extensions,
+};
 use crate::reads::{did_not_come, reads};
 use crate::signs::is_door;
 use crate::{Holder, News, Turn};
@@ -756,6 +759,17 @@ impl Hand {
             Ok(now) if (now.x - spot.x).abs() < 1.0 && (now.y - spot.y).abs() < 1.0 => {}
             _ => return Err(moved()),
         }
+        // The names in a vault are the person's to press.
+        let mut asked = HashMap::new();
+        for (at, x, y) in &spot.chain {
+            let frame = &held.frames[*at];
+            if !asked.contains_key(&frame.session) {
+                asked.insert(&frame.session, shown_by_extensions(&self.line, &frame.session)?);
+            }
+            if asked[&frame.session].iter().any(|(id, room)| *id == frame.id && room.holds(*x, *y)) {
+                return Err(No::Why(format!("{NOTHING}: an extension of the person shows something there.")));
+            }
+        }
         self.before(held, self.arms(held, &spot))?;
         let begun = self.line.shared.board().begun;
         // Another page is on its way since it was found, and could stand there when the press comes. That one is waited for.
@@ -1012,6 +1026,14 @@ impl Hand {
         if copies && matches!(last, "c" | "x" | "v") {
             let why = "What is copied on this computer is the person's. Use read(what) and type(what, \"words\").";
             return Err(why.into());
+        }
+        for frame in frames(&self.line)? {
+            // Without what an extension shows it can only be a part of the site's own.
+            if evaluate(&self.line, &frame.session, frame.context, "nova.keysElsewhere()")? == true
+                && !shown_by_extensions(&self.line, &frame.session)?.is_empty()
+            {
+                return Err("No key was pressed: the keyboard is in what an extension of the person shows.".into());
+            }
         }
         let begun = self.line.shared.board().begun;
         self.keys(&[(name, None)])?;
@@ -1343,7 +1365,7 @@ impl Hand {
                 let _ = evaluate(&self.line, &frame.session, frame.context, &format!("nova.cover({on})"));
             }
         };
-        // Before and after: the page goes on meanwhile.
+        // This and the next, before and after: the page goes on meanwhile.
         let stands = || -> Step<bool> {
             let ask = |f: &Frame| evaluate(&self.line, &f.session, f.context, "nova.stands()");
             frames.iter().try_fold(false, |any, frame| Ok(any | (ask(frame)? != false)))
@@ -1353,10 +1375,25 @@ impl Hand {
             let says = |f: &Frame| evaluate(&self.line, &f.session, f.context, "nova.asksIn()");
             !all || frames.iter().any(|f| !says(f).is_ok_and(|it| it.as_str().is_some_and(|at| !is_door(at))))
         };
+        let extension = || {
+            let mut sessions: Vec<_> = frames.iter().map(|it| &it.session).collect();
+            sessions.sort_unstable();
+            sessions.dedup();
+            for it in sessions {
+                if !shown_by_extensions(&self.line, it)?.is_empty() {
+                    return Err(No::from(
+                        "There is no picture: an extension of the person shows something on this page. read() works.",
+                    ));
+                }
+            }
+            Ok(())
+        };
+        extension()?;
         cover(true);
         let (before, signed) = (stands(), signs_in());
         let shot = self.line.call("", "Page.captureScreenshot", params);
         let after = stands();
+        let came = extension();
         let sign_in = signs_in() || signed;
         self.line.record(|board| board.sign_in = Some(sign_in || board.sign_in == Some(true)));
         cover(false);
@@ -1366,6 +1403,7 @@ impl Hand {
                     .into(),
             );
         }
+        came?;
         Ok(shot?["data"].as_str().unwrap_or_default().to_owned())
     }
 

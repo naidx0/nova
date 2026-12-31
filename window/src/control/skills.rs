@@ -249,6 +249,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
         "row-of plug-row skill",
         false,
         Some((Icon::FileText, "")),
+        None,
         (name, description, note, note.unwrap_or_default()),
         None,
         (&[if switchable { &state } else { "" }, place], !on.is_empty() && note.is_none(), false),

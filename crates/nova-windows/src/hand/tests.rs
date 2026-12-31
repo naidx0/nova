@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::*;
@@ -136,12 +137,13 @@ impl Reach for Pretend {
 }
 
 fn start(program: &str, limit: Duration) -> (Arc<Shared>, Receiver<Answer>, Receiver<News>) {
-    start_with(program, limit, Default::default())
+    start_with(program, limit, Default::default()).0
 }
 
 type Heard = (Arc<Shared>, Receiver<Answer>, Receiver<News>);
 
-fn start_with(program: &str, limit: Duration, after: Arc<std::sync::Mutex<After>>) -> Heard {
+/// With the thread it runs on.
+fn start_with(program: &str, limit: Duration, after: Arc<std::sync::Mutex<After>>) -> (Heard, JoinHandle<()>) {
     let ((tell, news), (say, answer)) = (channel(), channel());
     let tell = std::sync::Mutex::new(tell);
     let hear = Arc::new(move |_, news| drop(tell.lock().unwrap().send(news)));
@@ -152,21 +154,21 @@ fn start_with(program: &str, limit: Duration, after: Arc<std::sync::Mutex<After>
     });
     let line = Line { shared: shared.clone(), run: 1 };
     let want = Want::Run { program: program.into() };
-    std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || {
         work(line.clone(), Pretend(line, after, None), "Shop".into(), "Shop program".into(), &want);
     });
-    (shared, answer, news)
+    ((shared, answer, news), worker)
 }
 
 const LONG: Duration = Duration::from_secs(20);
 
 /// In a window that has a button to send, up to the moment in which that is said.
-fn sends(program: &str) -> Heard {
+fn sends(program: &str) -> (Heard, JoinHandle<()>) {
     let program = format!("pause(0.2); {program}");
-    let all = start(&program, LONG);
+    let (all, worker) = start_with(&program, LONG, Default::default());
     all.0.note(|b| (b.warns, _) = (true, b.hidden.insert(vec![9])));
     assert!(soon(&all.2).contains("Send"), "{program}");
-    all
+    (all, worker)
 }
 
 /// What is said to be done in three seconds.
@@ -183,7 +185,7 @@ fn nothing_goes_out_while_the_three_seconds_run() {
     let ways = ["press('Send')", "key('Enter')", "menu('File > Send')", "warn('Send it'); key('Tab')"];
     let all = ways.map(|way| {
         std::thread::spawn(move || {
-            let (shared, answer, _) = sends(way);
+            let (shared, answer, _) = sends(way).0;
             let from = Instant::now();
             while from.elapsed() < Duration::from_millis(2_800) {
                 assert!(shared.board().lines.is_empty() && answer.try_recv().is_err(), "{way} did not wait");
@@ -203,11 +205,11 @@ fn stop_and_take_back_end_it_in_the_three_seconds_and_what_is_harmless_does_not_
         (|it| _ = it.hold(Holder::Person, End::Taken), "took the window"),
     ];
     for (stop, says) in stops {
-        let (shared, answer, _) = sends("press('Send')");
+        let ((shared, answer, _), worker) = sends("press('Send')");
         stop(&shared);
         let text = answer.recv_timeout(Duration::from_secs(1)).expect("at once").text;
         assert!(text.contains(says) && !text.contains("it is out"), "{text}");
-        std::thread::sleep(Duration::from_millis(3_200));
+        worker.join().unwrap();
         assert!(shared.board().lines.is_empty(), "and nothing after it");
     }
     let (shared, answer, news) = start("pause(0.2); press('Save'); key('Enter'); key('Delete', 'Save')", LONG);
@@ -301,7 +303,7 @@ fn a_yes_counts_only_for_what_is_still_there() {
         ("picture('Save'); mouse({ x: 20, y: 30 })", After::Picture, "looks different"),
     ] {
         let state = Arc::new(std::sync::Mutex::new(After::Nothing));
-        let (shared, answer, news) = start_with(program, LONG, state.clone());
+        let (shared, answer, news) = start_with(program, LONG, state.clone()).0;
         while !matches!(news.recv_timeout(Duration::from_secs(5)).expect("it asks"), News::Mouse(Some(_))) {}
         *state.lock().unwrap() = after;
         shared.note(|b| b.mouse = Some(true));
