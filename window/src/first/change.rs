@@ -10,7 +10,7 @@ use nova_desk::{View, known};
 use nova_model::health::Part;
 use nova_model::{ActId, AgentInfo, ThingId};
 
-use super::{AGAIN, back, go, looks};
+use super::{AGAIN, go, is_over, looks};
 use crate::float::{Ask, Yes};
 use crate::marks;
 use crate::nova::Nova;
@@ -302,7 +302,7 @@ pub(super) fn turn(nova: &mut Nova) {
     }
     if just {
         looks(nova);
-        back(nova);
+        is_over(nova);
     }
 }
 

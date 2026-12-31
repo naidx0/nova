@@ -42,7 +42,8 @@ impl Desk {
         self.check_now(at, part);
     }
 
-    pub(crate) fn check_now(&mut self, at: usize, part: Part) {
+    /// Something just changed there, so what is being asked already is about the time before, and so is its answer.
+    pub fn check_now(&mut self, at: usize, part: Part) {
         let id = if self.hosts[at].reach == Reach::Here {
             self.ask(at, Asked::Check(part.clone()), Get::Check(part.clone()))
         } else {
