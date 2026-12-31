@@ -136,6 +136,58 @@ fn a_card_waits_until_the_pointer_lies_still() {
     assert!(s.all("#about").is_empty(), "it only passes again");
 }
 
+/// Decided 88: who goes through the list by key has the card of each row at once, without a pointer.
+#[test]
+fn the_card_of_a_session_comes_with_the_keys_and_goes_with_escape() {
+    let mut s = Screen::new();
+    two(&mut s);
+    s.over_nothing();
+    let names = s.each(".session .name");
+    let (head, last) = (s.one("#default"), s.all(".session .what")[1]);
+    let key = |s: &mut Screen, key| {
+        s.key(key, Modifiers::default());
+        s.run(17.0);
+    };
+    let card = |s: &Screen| s.each(".about-name");
+    s.window.ui.focus(head);
+    key(&mut s, Key::Down);
+    assert_eq!(card(&s), names[..1]);
+    key(&mut s, Key::Down);
+    assert_eq!(card(&s), names[1..]);
+    let (row, about) = (s.rect(s.all(".session")[1]), s.rect(s.one("#about")));
+    assert_eq!(about[1], row[1], "beside its row");
+    // To pin and settle it is the same session.
+    key(&mut s, Key::Right);
+    assert_eq!(card(&s), names[1..]);
+    // Escape puts it away and leaves the keyboard where it is, and what happens to that session does not bring it back.
+    key(&mut s, Key::Left);
+    key(&mut s, Key::Escape);
+    s.run(600.0);
+    assert!(card(&s).is_empty() && s.window.ui.focused() == Some(last), "{:?}", card(&s));
+    let id = s.window.nova.desk.things().find(|it| attr(&s, last, "id") == format!("side-{}", it.id)).unwrap().id;
+    s.window.nova.act(|d| d.rename(id, "Plums".into()));
+    key(&mut s, Key::Right);
+    s.run(600.0);
+    assert!(card(&s).is_empty(), "{:?}", card(&s));
+    // The next one has its own. On a head there is none.
+    key(&mut s, Key::Left);
+    key(&mut s, Key::Up);
+    assert_eq!(card(&s), names[..1]);
+    key(&mut s, Key::Up);
+    s.run(600.0);
+    assert!(card(&s).is_empty(), "{:?}", card(&s));
+    // Who opens it has seen it, and so has who goes elsewhere.
+    key(&mut s, Key::Down);
+    key(&mut s, Key::Enter);
+    s.run(600.0);
+    assert!(card(&s).is_empty(), "{:?}", card(&s));
+    key(&mut s, Key::Down);
+    assert_eq!(card(&s), ["Plums"]);
+    s.press(".pane.on .field");
+    s.run(600.0);
+    assert!(card(&s).is_empty(), "{:?}", card(&s));
+}
+
 /// Decided 88: beside the list that lies over a narrow window it is as wide as there is room, and with less than 180 it does not
 /// come. The list has no more than two fifths of the window there, and 200 at least.
 #[test]
