@@ -492,7 +492,7 @@ mod tests {
     fn what_a_command_wrote_counts_as_a_change_too() {
         let bench = |n, ms: u32| ran(n, "npm run bench", &format!("week {ms} ms"));
         let by = |at| Ended {
-            wrote: vec![Wrote { path: "a.ts".into(), added: 1, removed: 0 }],
+            wrote: vec![Wrote { path: "a.ts".into(), added: 1, removed: 0, new: false }],
             changed_at: at,
             ..Ended::default()
         };
@@ -511,7 +511,10 @@ mod tests {
         assert_eq!(says(&[bench(1, 9), wrote(2, "Cargo.toml"), bench(3, 5)], &none), ["week 9 to 5 ms"]);
         let later = [bench(1, 9), wrote(2, "Cargo.toml"), bench(3, 5), wrote(4, "page.html")];
         assert_eq!(says(&later, &none), [""; 0], "before the last");
-        let by = Ended { wrote: vec![Wrote { path: "page.html".into(), added: 1, removed: 0 }], ..Ended::default() };
+        let by = Ended {
+            wrote: vec![Wrote { path: "page.html".into(), added: 1, removed: 0, new: false }],
+            ..Ended::default()
+        };
         let all = [bench(1, 9), ran(2, "npm run pages", ""), bench(3, 5)];
         assert_eq!(says(&all, &Ended { changed_at: Some(2_300), ..by.clone() }), ["week 9 to 5 ms"]);
         assert_eq!(says(&all, &Ended { changed_at: Some(4_000), ..by }), [""; 0], "it changed once more since");
