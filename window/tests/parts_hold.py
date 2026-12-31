@@ -25,6 +25,7 @@ With `--ways` one program goes a shorter way once for each word to the engine of
 import collections, functools, http.server, os, pathlib, random, statistics, struct, sys, threading, time, zlib
 
 import psutil
+from PIL import ImageStat
 
 from hidden import Control
 
@@ -174,7 +175,11 @@ def films(win, to, does):
     does()
     while (at := time.time() - began) < 3: shots.append((round(at * 1000), win.shot()))
     for at, shot in shots: shot.save(to / f"{at:04}.jpg", quality=85)
-    print(f"FILM {to.name}: {len(shots)} pictures", flush=True)
+    # The room of the page, without what stands around it. One colour alone is an empty one.
+    room = lambda it: it.convert("L").crop([int(it.size[n % 2] * part) for n, part in enumerate((0.3, 0.2, 0.95, 0.95))])
+    empty = [at for at, shot in shots if ImageStat.Stat(room(shot)).stddev[0] < 4]
+    there = next((at for at, _ in shots if empty and at > empty[-1]), 0)
+    print(f"FILM {to.name}: {len(shots)} pictures, empty in {len(empty)}" + (f" from {empty[0]} to {there} ms" if empty else ""), flush=True)
 
 
 def once(program, turn, port, way=None, page="page", film=None):
