@@ -621,6 +621,9 @@ pub struct Wrote {
     pub path: String,
     pub added: u32,
     pub removed: u32,
+    /// It was not there before that turn. One from an older version does not say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

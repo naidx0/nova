@@ -1475,7 +1475,7 @@ fn what_nova_remembers() {
 
 /// Sixty pictures a second by a clock of its own, so a busy computer changes nothing. With `ffmpeg` it is a film, else the
 /// pictures lie there by their numbers, for `ffmpeg -framerate 60 -i <name>-%04d.png -pix_fmt yuv420p <name>.mp4`.
-pub(super) struct Film {
+pub struct Film {
     pub s: Screen,
     name: String,
     n: usize,
