@@ -4,7 +4,7 @@
 use crate::{
     Host, foreign, lock, rooms,
     tools::{self, data, refuse},
-    words,
+    uses, words,
 };
 use nova_agents::transcript::{self, Transcript};
 use nova_model::{
@@ -35,9 +35,13 @@ const TOLD: usize = 20;
 
 /// No line of a log is held whole beyond this.
 const LINE: u64 = 4 << 20;
-/// So much of the begin and of the end of a log is read for the list.
+/// So much of the begin and of the end of a log is read for the list. A first line can be longer, with a picture in it, and
+/// until it is clear which session it is, more is read, but never beyond `LOOKS`.
 const HEAD: u64 = 64 << 10;
 const TAIL: u64 = 16 << 10;
+const LOOKS: u64 = 8 << 20;
+/// What is larger than this, unzipped, does not come: all of it would have to be held at once.
+const MOST: u64 = 200_000_000;
 
 /// Of a log: where it is, and how it was when it was read.
 #[derive(Clone)]
@@ -46,6 +50,9 @@ struct Log {
     changed: SystemTime,
     /// What it says itself.
     says: SessionRow,
+    /// Nobody spoke there but another agent.
+    helps: bool,
+    too_large: bool,
 }
 
 /// What was found when the person last looked.
@@ -103,55 +110,94 @@ fn opens(file: &mut File, size: u64, zipped: bool) -> io::Result<Box<dyn Read + 
     Ok(Box::new(ruzstd::decoding::StreamingDecoder::new(BufReader::new(bytes)).map_err(io::Error::other)?))
 }
 
+/// The most that a zipped one can hold, by the heads of its parts alone. One part is never larger than 128 KB.
+fn holds(file: &mut File) -> io::Result<u64> {
+    const PART: u64 = 128 << 10;
+    file.rewind()?;
+    let mut input = BufReader::new(file);
+    let mut head = [0; 5];
+    input.read_exact(&mut head)?;
+    let (says, alone) = (head[4], head[4] >> 5 & 1);
+    let size = [u64::from(alone), 2, 4, 8][usize::from(says >> 6)];
+    let name = [0, 1, 2, 4][usize::from(says & 3)];
+    io::copy(&mut input.by_ref().take(u64::from(1 - alone) + name + size), &mut io::sink())?;
+    let mut all = 0;
+    loop {
+        let mut part = [0; 4];
+        input.read_exact(&mut part[..3])?;
+        let part = u32::from_le_bytes(part);
+        let (kind, size) = (part >> 1 & 3, u64::from(part >> 3));
+        all += if kind == 2 { PART } else { size };
+        if part & 1 == 1 || all > MOST {
+            return Ok(all);
+        }
+        input.seek_relative(if kind == 1 { 1 } else { size as i64 })?;
+    }
+}
+
+/// Whether there is more in it than Nova brings. Only one that could be so is opened for that.
+fn is_too_large(file: &mut File, size: u64, zipped: bool) -> io::Result<bool> {
+    if !zipped {
+        return Ok(size > MOST);
+    }
+    Ok(holds(file)? > MOST && io::copy(&mut opens(file, size, true)?.take(MOST + 1), &mut io::sink())? > MOST)
+}
+
 /// What the list needs of it. Who it is stands at the begin, when it was at the end.
-fn glance(mut file: File, path: &Path, agent: &str, size: u64) -> Result<SessionRow> {
+fn glance(mut file: File, path: &Path, agent: &str, size: u64, changed: SystemTime) -> Result<Log> {
     let mut talk = Transcript::new(agent, path);
     let mut nothing = |_: Ms, _: Body| Ok::<_, nova_store::Error>(());
     let zipped = is_zipped(path);
-    let mut head = vec![];
+    let mut seen = 0;
+    let read = lines(opens(&mut file, size, zipped)?.take(LOOKS), |line, at| {
+        seen = at;
+        _ = talk.line(line, &mut nothing);
+        let row = &talk.row;
+        at < HEAD || [&row.session, &row.folder, &row.name].iter().any(|it| it.is_empty())
+    });
     // What a zipped one holds behind that may be cut off.
-    let read = opens(&mut file, size, zipped)?.take(HEAD).read_to_end(&mut head);
-    if head.is_empty() {
+    if seen == 0 {
         read?;
     }
-    let mut sees = |bytes: &[u8]| {
-        for line in bytes.split(|it| *it == b'\n').filter_map(|line| serde_json::from_slice(line).ok()) {
-            _ = talk.line(Some(&line), &mut nothing);
-        }
-    };
-    sees(&head);
-    if !zipped && size > HEAD {
-        // From the begin of a line on. One that began in the head was not whole there.
-        let rest = head.iter().rposition(|it| *it == b'\n').map_or(0, |at| at as u64 + 1);
-        let from = (size - TAIL.min(size)).max(rest);
+    let folder = talk.row.folder.clone();
+    if !zipped && size > seen {
+        // From the begin of a line on.
+        let from = (size - TAIL.min(size)).max(seen);
         file.seek(SeekFrom::Start(from.saturating_sub(1)))?;
         let mut tail = vec![];
-        file.take(size - from + 1).read_to_end(&mut tail)?;
+        file.by_ref().take(size - from + 1).read_to_end(&mut tail)?;
         let first = tail.iter().position(|it| *it == b'\n').map_or(tail.len(), |at| at + 1);
-        sees(&tail[first..]);
+        for line in tail[first..].split(|it| *it == b'\n').filter_map(|line| serde_json::from_slice(line).ok()) {
+            _ = talk.line(Some(&line), &mut nothing);
+        }
     }
     talk.end(&mut nothing)?;
-    whole(talk.row, size)
+    // The folder where it began, as whoever reads all of it finds it.
+    talk.row.folder = folder;
+    let too_large = is_too_large(&mut file, size, zipped)?;
+    Ok(Log { path: path.into(), changed, helps: talk.helps, says: whole(talk.row, size)?, too_large })
 }
 
-fn lines(input: impl Read, mut each: impl FnMut(Option<&serde_json::Value>) -> bool) -> io::Result<()> {
+/// Each line, and how much was read with it. Nothing: it is none that anybody could read.
+fn lines(input: impl Read, mut each: impl FnMut(Option<&serde_json::Value>, u64) -> bool) -> io::Result<()> {
     let mut input = BufReader::with_capacity(1 << 16, input);
-    let mut line = vec![];
+    let (mut line, mut all) = (vec![], 0);
     loop {
         line.clear();
         let n = input.by_ref().take(LINE).read_until(b'\n', &mut line)? as u64;
         if n == 0 {
             return Ok(());
         }
+        all += n;
         let cut = n == LINE && !line.ends_with(b"\n");
         if cut {
-            input.skip_until(b'\n')?;
+            all += input.skip_until(b'\n')? as u64;
         }
         if line.trim_ascii().is_empty() {
             continue;
         }
         let value = if cut { None } else { serde_json::from_slice(&line).ok() };
-        if !each(value.as_ref()) {
+        if !each(value.as_ref(), all) {
             return Ok(());
         }
     }
@@ -170,7 +216,7 @@ fn all(log: &Log) -> Result<Old> {
     let mut talk = Transcript::new(&log.says.agent, &log.path);
     // The events may begin long after what they say again.
     if talk.needs_events() {
-        lines(opens(&mut file, size, zipped)?, |line| {
+        lines(opens(&mut file, size, zipped)?, |line, _| {
             line.into_iter().for_each(|it| talk.event(it));
             talk.needs_events()
         })?;
@@ -180,14 +226,16 @@ fn all(log: &Log) -> Result<Old> {
         items.push((at, body));
         Ok(())
     };
-    lines(opens(&mut file, size, zipped)?, |line| {
+    lines(opens(&mut file, size, zipped)?, |line, _| {
         let Ok(()) = talk.line(line, &mut keep);
         true
     })?;
     let Ok(()) = talk.end(&mut keep);
     let unknown = talk.unknown;
     let row = whole(talk.row, size)?;
-    if (&row.session, &row.folder) != (&log.says.session, &log.says.folder) {
+    // Where its folder stands so far behind that the list did not get there, it says none and is only to be read.
+    let same = log.says.folder.is_empty() || row.folder == log.says.folder;
+    if row.session != log.says.session || !same {
         return changed();
     }
     Ok(Old::Read { items, unknown })
@@ -199,7 +247,8 @@ fn whole(row: SessionRow, size: u64) -> Result<SessionRow> {
     if !(1..=160).contains(&row.session.len()) || row.session.starts_with('-') || !row.session.bytes().all(plain) {
         return refuse(NoCode::Invalid, "This log does not say which session it is.");
     }
-    let name = if row.name.is_empty() { row.session.clone() } else { row.name };
+    let name = rooms::bare(&row.name);
+    let name = if name.trim().is_empty() { row.session.clone() } else { name };
     Ok(SessionRow { name, size, ..row })
 }
 
@@ -235,7 +284,9 @@ impl Found {
         for (agent, root, deep) in places {
             let mut todo = vec![(root, deep)];
             while let Some((folder, deep)) = todo.pop() {
-                for it in fs::read_dir(&folder).into_iter().flatten().flatten() {
+                let all = fs::read_dir(&folder);
+                unread += u32::from(all.as_ref().is_err_and(|e| e.kind() != io::ErrorKind::NotFound));
+                for it in all.into_iter().flatten().flatten() {
                     let (path, name) = (it.path(), it.file_name());
                     // A link says that it is one, and is not followed.
                     let Ok(kind) = it.file_type() else { continue };
@@ -257,8 +308,8 @@ impl Found {
                     if let Some(old) = was.remove(&path).filter(|it| (it.says.size, it.changed) == (is.len(), changed))
                     {
                         self.logs.insert(path, old);
-                    } else if let Ok(says) = glance(file, &path, agent, is.len()) {
-                        self.logs.insert(path.clone(), Log { path, changed, says });
+                    } else if let Ok(log) = glance(file, &path, agent, is.len(), changed) {
+                        self.logs.insert(path, log);
                     } else if is.len() > 0 {
                         unread += 1;
                     }
@@ -294,6 +345,11 @@ impl Host {
         if unread > 0 {
             issues.push(format!("{unread} of them could not be read."));
         }
+        match found.logs.values().filter(|it| it.too_large && !it.helps).count() {
+            0 => {}
+            1 => issues.push("1 of them is larger than 200 MB and does not come over.".into()),
+            n => issues.push(format!("{n} of them are larger than 200 MB and do not come over.")),
+        }
         let mut theirs = HashMap::new();
         for (file, second) in [("state.sqlite", false), ("statev2.sqlite", true)] {
             let file = home.join(".t3/userdata").join(file);
@@ -310,7 +366,8 @@ impl Host {
             }
         }
         let mut shown: HashMap<_, (SessionRow, Log)> = HashMap::new();
-        for log in found.logs.values().filter(|it| !known.contains_key(&it.says.session)) {
+        for log in found.logs.values().filter(|it| !it.helps && !it.too_large && !known.contains_key(&it.says.session))
+        {
             let key = (log.says.agent.clone(), log.says.session.clone());
             // A session can stand in several. The last one has all of it.
             let newer = |other: &Log| (other.says.end, &other.path) >= (log.says.end, &log.path);
@@ -322,7 +379,7 @@ impl Host {
             if let Some((title, folder)) = theirs.get(&key) {
                 row.t3 = true;
                 if !title.trim().is_empty() {
-                    row.name = words::clip(&words::line(title), 120);
+                    row.name = rooms::bare(&words::clip(&words::line(title), 120));
                 }
                 // It may have worked in a copy that is gone by now.
                 if !is_there(&row.folder) && is_there(folder) {
@@ -487,6 +544,7 @@ fn stands(w: &mut Write, act: &Act, old: Old) -> Result<()> {
         if it.settled {
             it.pressed(false, w.now);
             w.put_thing(it)?;
+            uses::used_now(w, *wanted)?;
         }
         return Ok(());
     }
@@ -511,7 +569,7 @@ fn stands(w: &mut Write, act: &Act, old: Old) -> Result<()> {
         None => {
             let project = WorkspaceId::new();
             let name = files::names(&row.folder).next().filter(|_| folder.is_some()).unwrap_or("Old sessions");
-            w.put_workspace(Workspace::new(project, words::clip(name, 160), folder.cloned(), w.now))?;
+            w.put_workspace(Workspace::new(project, words::clip(&rooms::bare(name), 160), folder.cloned(), w.now))?;
             project
         }
     };
@@ -520,6 +578,8 @@ fn stands(w: &mut Write, act: &Act, old: Old) -> Result<()> {
     let mut thing = Thing::new(*wanted, project, Kind::Thread { pick: Some(pick) }, row.name.clone(), now);
     (thing.made, thing.touched) = (when_there(w, row.start), when_there(w, row.end));
     w.put_thing(thing)?;
+    // The person wants it now, however old it is.
+    uses::used_now(w, *wanted)?;
     w.take_old(at, *wanted)?;
     w.set_renamed(*wanted)?;
     foreign::comes(w, *wanted, &format!("a session of {}", transcript::label(agent)))?;
