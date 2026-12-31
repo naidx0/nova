@@ -5117,9 +5117,23 @@ async fn limits_of(claude: &dyn Agent, folder: &Path) -> String {
     fs::read_to_string(folder.join("limits")).unwrap()
 }
 
+/// Whoever runs the tests may be an agent whose own limits are around it, and those would count as the person's.
+fn without_limits_around() {
+    for name in [
+        "BASH_MAX_TIMEOUT_MS",
+        "BASH_DEFAULT_TIMEOUT_MS",
+        "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS",
+        "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS",
+    ] {
+        // SAFETY: nextest gives each test a process of its own, and nothing else is begun yet.
+        unsafe { std::env::remove_var(name) };
+    }
+}
+
 /// Its own clock ended work that was fine, after 30 minutes or 2 hours. In front of the turn it stays as short as it was.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_of_claude_code_runs_for_a_day_and_holds_its_turn_for_ten_minutes() {
+    without_limits_around();
     let folder = Folder::new();
     let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude"));
     assert_eq!(limits_of(&*claude, &folder.0).await, "86400000 86400000 600000");
@@ -5128,6 +5142,7 @@ async fn a_command_of_claude_code_runs_for_a_day_and_holds_its_turn_for_ten_minu
 /// Wherever they set it: around Nova, in the settings of Claude Code, and in both files of the project.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_limit_that_the_person_set_for_claude_code_stays() {
+    without_limits_around();
     let (max, usual, behind) = ("BASH_MAX_TIMEOUT_MS", "BASH_DEFAULT_TIMEOUT_MS", "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS");
     for (name, value, left) in [
         // The program reads its settings itself, so Nova only has to be silent. Around Nova it is handed on.
