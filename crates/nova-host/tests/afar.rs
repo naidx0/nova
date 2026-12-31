@@ -84,7 +84,9 @@ struct Way2(Arc<Wire>);
 impl Road for Way2 {
     fn gone(&self) -> Later<'_, ()> {
         Box::pin(async {
-            while self.0.unsure.load(SeqCst) || self.0.up.load(SeqCst) {
+            // A Nova that ends says goodbye, and then that is certain too.
+            let there = || self.0.up.load(SeqCst) && self.0.door.lock().unwrap().is_some();
+            while self.0.unsure.load(SeqCst) || there() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
