@@ -79,7 +79,7 @@ mod waits;
 mod waits_tests;
 #[cfg(test)]
 mod walk_tests;
-pub use compose::{send, send_as, turn as sends};
+pub use compose::{send, send_as, sent, turn as sends};
 pub use given::{listen, one_file, paste, put};
 pub use links::follow;
 pub use rows::say;
@@ -299,6 +299,8 @@ pub struct Talk {
     leads: Option<nova_desk::Leads>,
     /// Where it stands.
     question: NodeId,
+    /// So high a card of questions stands over the box.
+    card: f32,
     /// The field and what stands behind its caret.
     field: NodeId,
     quiet: NodeId,
@@ -482,6 +484,17 @@ impl Talk {
 thread_local! { static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 impl Talk {
+    /// It came from the talk, or it went and what stands over it comes down onto the box.
+    fn over_card(&mut self, doc: &mut Document, high: f32) {
+        let was = std::mem::replace(&mut self.card, high);
+        crate::shown::card::lands(doc);
+        if high == 0.0 && was > 0.0 && self.at_once != f64::INFINITY && !crate::pace::at_once(doc) {
+            for node in doc.query_all_in(self.dock, ".over-lines, .box-above").unwrap_or_default() {
+                crate::glide::goes(doc, node, Vec2::new(0.0, -was), crate::glide::SLIDES);
+            }
+        }
+    }
+
     /// The rows from the last line of work on, as they are laid out.
     fn under(&self, doc: &Document) -> Vec<(NodeId, RowId, f32, f32)> {
         let children = doc.children(self.list);
@@ -1126,6 +1139,11 @@ impl Area for Talk {
         }
         // Also while it goes: what is said stands still under it.
         let question = doc.rect(self.question).raw().h;
+        // A card that waits there is as the box itself: the talk ends over it, and when it goes nothing of the talk comes down.
+        let card = doc.query_all_in(self.question, ".over-card:not(.card-goes)").unwrap_or_default();
+        let card = card.first().map_or(0.0, |it| doc.rect(*it).raw().h);
+        let question = question - card;
+        self.over_card(doc, card);
         // What is open over the line and what is kept lie over the last words too, and they can be scrolled clear of them.
         let [now, view] = self
             .view

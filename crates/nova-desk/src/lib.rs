@@ -3008,6 +3008,12 @@ impl Desk {
         })
     }
 
+    /// The card with questions that waits while its agent works on, in which answer that is, which card of it, and the words of
+    /// that answer. Whether it was answered stands `below` it.
+    pub fn loose(&self, thing: ThingId) -> Option<(ItemId, usize, &str)> {
+        self.chat(thing).filter(|_| !self.is_nova(thing))?.loose()
+    }
+
     /// What this thread waits to be told, oldest first. It can be answered with the thread open nowhere. Nothing while
     /// its computer has not said it yet, or is away and never did.
     pub fn questions(&self, thing: ThingId) -> Vec<Question<'_>> {

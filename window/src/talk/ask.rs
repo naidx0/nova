@@ -11,6 +11,7 @@ use super::goal;
 use crate::float::Under;
 use crate::nova::{Nova, box_id};
 use crate::press::{focus, opens, press};
+use crate::shown::card::Over;
 use crate::start::Icon;
 use crate::{helpers, plans, windows};
 
@@ -36,6 +37,8 @@ pub struct Asked {
     own: Option<Give>,
     /// When the last one went.
     gone: Option<f64>,
+    /// While its agent stands still for nothing: the card that it asked with and went on.
+    over: Option<Over>,
 }
 
 /// Whose questions stand at this box, and which. A helper within the program of its session asks through that.
@@ -62,6 +65,23 @@ impl Asked {
         self.shown.map(|it| it.id)
     }
 
+    /// The button of a card is the white one now. None: no card stands over the box.
+    pub fn card_is_next(&self) -> Option<bool> {
+        self.over.as_ref().map(Over::is_next)
+    }
+
+    /// That card, in its place over the box.
+    pub fn card(&self, doc: &mut Document, at: NodeId) -> NodeId {
+        let seen = self.over.as_ref().is_some_and(|it| it.was_seen(doc));
+        ui!(retain doc, at =>
+            <div class="over-cards">
+                for it in self.over.iter(), key = it.key() {
+                    <div class="over-card" class:was-seen={seen} exit={ExitTransition::class("card-goes")}>{|doc: &mut Document, at| it.draw(doc, at)}</div>
+                }
+            </div>
+        )
+    }
+
     /// What is typed in the box answers this one, and what the box says of it.
     pub fn own_words(&self) -> Option<(Give, &'static str)> {
         self.own.map(|it| (it, if it.free { words::OWN_WORDS } else { words::INSTEAD }))
@@ -83,6 +103,8 @@ impl Asked {
             return;
         }
         let (of, all) = asked(nova, thing);
+        let stops = !all.is_empty() || plans::stands(nova, thing).is_some();
+        self.over = if stops { None } else { Over::of(nova, thing) };
         if self.shown.map(Give::key) != all.first().map(|q| (of, q.id)) {
             if self.open() {
                 self.gone = Some(nova.clock);

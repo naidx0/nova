@@ -108,6 +108,18 @@ button.ask-line:hover { background: var(--under); }
 .ask-away { height: 44px; padding: 0 18px; border-radius: var(--r-box); }
 .ask-away:hover { background: var(--under); }
 
+/* While its agent works on it stands over the box, as wide as the words of the talk. What it came from is the page, so that is
+   what stands around it, and the lines over it go out into that as they do over the box. */
+.over-cards { position: relative; }
+.over-card { position: relative; padding: 0 12px 8px; transition: opacity var(--changes) var(--lands), transform var(--changes) var(--lands); }
+.over-card::before { content: ""; position: absolute; z-index: -1; top: -22px; left: -16px; right: -16px; bottom: -30px; background: linear-gradient(to bottom, transparent, var(--page) 28px, var(--page) calc(100% - 22px), transparent); pointer-events: none; }
+@starting-style { .over-card:not(.was-seen) { opacity: 0; transform: translateY(8px); } }
+.over-card.card-goes { position: absolute; left: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
+.over-card .ask-card { display: flex; flex-direction: column; max-height: calc(var(--third, 33vh) * 1.75); }
+.over-card .ask-ground { background: linear-gradient(var(--frost-fill, var(--kind)), var(--frost-fill, var(--kind))), var(--page); }
+.over-card .ask-list { flex: 0 1 auto; min-height: 0; }
+.over-card :is(.ask-head, .ask-foot) { flex: none; }
+
 /* What is said to it, in the bubble of the person. */
 /* Two columns, so that in a narrow bubble no line breaks in its own way. */
 .ask-back { display: grid; grid-template-columns: auto auto; justify-content: start; gap: 2px 16px; overflow-wrap: anywhere; }

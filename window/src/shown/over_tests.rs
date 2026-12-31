@@ -1,5 +1,6 @@
 //! A card of questions while its agent is at work: it stands over the box, and the work goes on behind it.
 
+use nova_desk::Ground;
 use stencil_ui::Key;
 
 use super::card_tests::{
@@ -15,18 +16,22 @@ const LINE: &str = ".talk-scroll .ask-away";
 
 /// The person says one word, and their agent does this. What they send is heard, and it works on.
 fn agent(steps: &str, files: &[&str]) -> Screen {
+    let mut s = with_agent(steps, files);
+    s.say("Easter");
+    s
+}
+
+fn with_agent(steps: &str, files: &[&str]) -> Screen {
     let plays = serde_json::json!({
         "Easter": steps,
         "Another": "say Another thing.",
         AGREES: "think Good",
         AWAY: "think So I go on",
     });
-    let mut s = Screen::with(|it| {
+    Screen::with(|it| {
         std::fs::write(it.join("plays.json"), plays.to_string()).unwrap();
         files.iter().for_each(|name| std::fs::write(it.join(name), "").unwrap());
-    });
-    s.say("Easter");
-    s
+    })
 }
 
 /// It asks this, and goes on so.
@@ -126,7 +131,7 @@ fn put_away_it_is_a_line_in_the_talk_that_opens_there() {
     assert_eq!(said(&mut s, NOT_NOW), AWAY);
     s.run(400.0);
     assert!(s.all(".over-card").is_empty() && is_in(&s, ".box"));
-    assert_eq!(s.says(LINE), "Before I beginNot now");
+    assert_eq!(s.says(LINE), "Before I begin5 questions");
     s.press(LINE);
     s.run(500.0);
     assert!(s.all(".over-card").is_empty() && s.all(".talk-scroll .ask-body.is-open").len() == 1);
@@ -163,7 +168,7 @@ fn a_question_that_stops_its_agent_goes_first_and_the_card_is_back_after_it() {
     s.until("a question", |s| s.all(".question .pill").len() == 2);
     s.run(500.0);
     assert!(s.all(".over-card").is_empty() && s.all(SEND).is_empty(), "one at a time");
-    s.press(".question .pill");
+    hit(&mut s, ".question .pill", 0);
     stands(&mut s);
     assert_eq!(s.typed(".over-card .ask-words"), "Happy Easter");
 }
@@ -239,7 +244,9 @@ fn nothing_jumps_when_its_agent_goes_on() {
         let at = |s: &Screen| {
             let card =
                 s.all(OVER).first().copied().or_else(|| s.all(".ask-card:not(.is-away)").first().copied()).unwrap();
-            [last(s), card].map(|it| s.window.ui.rect_now(it).raw().y)
+            // Its foot, for a long one gets lower on its way.
+            let foot = s.window.ui.rect_now(card).raw();
+            [s.window.ui.rect_now(last(s)).raw().y, foot.y + foot.h]
         };
         let was = at(&s);
         s.goes_on("go");
@@ -256,8 +263,8 @@ fn nothing_jumps_when_its_agent_goes_on() {
         assert!(way.windows(2).all(|it| it[1][0] <= it[0][0] + 0.6), "{size:?}: the words come down: {way:?}");
         let end = way.last().unwrap();
         assert!(
-            end[1] >= was[1] - 0.6 && end[1] - was[1] < 60.0,
-            "{size:?}: it was at {} and is at {}",
+            end[1] >= was[1] - 0.6 && end[1] - was[1] < 80.0,
+            "{size:?}: its foot was at {} and is at {}",
             was[1],
             end[1]
         );
@@ -275,4 +282,41 @@ fn one_button_is_white_while_it_works() {
     s.run(400.0);
     assert_eq!((s.all(".send.stops").len(), s.all(".send.send-below").len()), (1, 0));
     assert_eq!(s.window.nova.desk.running(), [thing(&s)]);
+}
+
+/// `NOVA_PICTURES=<folder>`: at rest, and picture by picture while its agent goes on.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_card_over_the_box() {
+    for ground in [Ground::Black, Ground::Night] {
+        for (wide, high) in [(860.0, 900.0), (400.0, 860.0), (1440.0, 900.0), (860.0, 560.0)] {
+            let name = format!("over-{}-{wide}x{high}", ground.key());
+            let card = format!("{WORDS}\n\n{EASTER}").replace('\n', "\\n");
+            let steps = "ran ls shop => 4 files\nread shop/orders.csv, shop/boxes.csv\nhold later\nran npm test => 48 passed\nsay The page is there. It has the pictures of last year for now, and the prices of the three boxes.";
+            let mut s = agent(&format!("say {card}\nhold\n{steps}"), &[]);
+            s.window.nova.act(|d| d.set("frame", ground.key()));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.until("it asks", |s| !s.all(SEND).is_empty());
+            s.over_nothing();
+            s.run(900.0);
+            s.shot(&format!("{name}-0-asks"));
+            s.goes_on("go");
+            for _ in 0..600 {
+                s.moment();
+                if !s.all(OVER).is_empty() {
+                    break;
+                }
+            }
+            for n in 0..if high == 900.0 && wide == 860.0 { 26 } else { 0 } {
+                s.shot(&format!("{name}-1-way-{n:02}"));
+                s.moment();
+            }
+            s.run(900.0);
+            s.shot(&format!("{name}-2-works"));
+            s.goes_on("later");
+            s.until("it is through", |s| s.window.nova.desk.running().is_empty());
+            s.run(900.0);
+            s.shot(&format!("{name}-3-through"));
+        }
+    }
 }

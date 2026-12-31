@@ -123,6 +123,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
+            {|doc: &mut Document, at| asked.card(doc, at)}
         </div>
         <div id={format!("paper-{thing}")} class="box glass" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
             // Enter on a button in it is no press on the paper: a menu that closes gives the keyboard back to that button.
@@ -324,7 +325,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 if paper.works && button == Round::Send {
                     <button class="icon mid with-tool" title={words::SEND} aria-label={words::SEND} on:click={press(move |n| send(n, thing, answers))}><i:arrow-up/></button>
                 }
-                {|doc: &mut Document, at| round(doc, at, thing, if paper.works && button == Round::Send { Round::Stop } else { button }, answers, button == Round::Rests && shown::picks::open(nova, thing))}
+                {|doc: &mut Document, at| round(doc, at, thing, if paper.works && button == Round::Send { Round::Stop } else { button }, answers, asked.card_is_next().unwrap_or(button == Round::Rests && shown::picks::open(nova, thing)) && button != Round::Send)}
             </div>}
         </div>
         if footer { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
@@ -820,7 +821,7 @@ fn along(nova: &Nova, thing: ThingId) -> Vec<Along> {
     if other || paper.text.trim_start().starts_with('/') { vec![] } else { plugs::along(nova, thing) }
 }
 
-pub(super) fn sent(nova: &mut Nova, thing: ThingId) {
+pub fn sent(nova: &mut Nova, thing: ThingId) {
     super::looks(nova, thing, None);
     nova.focus_box();
     over::sent(nova);
