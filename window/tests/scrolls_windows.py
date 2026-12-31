@@ -96,7 +96,7 @@ def scrolls(programs, rounds, room, out):
             says("end"); time.sleep(1.5)
             # The thumb of the bar at its side, from its end to near its beginning.
             left, top, wide, high = room_
-            thumb = lambda n: (int(left + wide - 7), int(top + high - 26 - (high - 150) * n / many))
+            thumb = lambda n: (int(left + wide - 7), int(top + high - 20 - (high - 150) * n / many))
             win.post(0x200, 0, x, y); time.sleep(0.3)
             place = w.POINT(x, y); user.ClientToScreen(win.hwnd, ctypes.byref(place))
             says("begins"); time.sleep(0.3)
