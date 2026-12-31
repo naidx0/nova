@@ -792,6 +792,7 @@ impl Desk {
             .chain(self.groups.opens)
             .chain(self.chats.iter().filter_map(Chat::next_hour))
             .chain(self.list.changing)
+            .chain(self.rooms_due())
             .min()
     }
 

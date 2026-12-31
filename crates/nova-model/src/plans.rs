@@ -506,6 +506,11 @@ impl Plan {
         self.steps.iter().position(|step| step.id == id).ok_or(GONE)
     }
 
+    /// What it goes by since it was started last.
+    pub fn round(&self) -> Uuid {
+        Uuid::new_v5(&self.id.0, &self.starts.to_be_bytes())
+    }
+
     /// What has to be done before this one.
     pub fn needs(&self, at: usize) -> Vec<StepId> {
         match self.steps.get(at).map(|step| &step.needs) {

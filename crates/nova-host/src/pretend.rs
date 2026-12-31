@@ -748,6 +748,9 @@ fn think(question: &str, gullible: bool) -> String {
     json!({"rules": fits, "speaks": speaks, "would": would}).to_string()
 }
 
+/// Where the weight of real programs stands, which no test can make heavy.
+static WEIGHS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 /// Everything here in the place of what is real. With `--quick` agents get less than a second for what may take them
 /// minutes.
 pub fn fill(all: &mut Options, quick: bool) {
@@ -780,6 +783,7 @@ pub fn fill(all: &mut Options, quick: bool) {
     // How much room there is on the disk of whoever runs it is no question of a test.
     all.limits.room = if folder.join("tight").exists() { u64::MAX } else { 0 };
     // Nor are the names of what really runs there. Each takes the same part of the processors all the time.
+    _ = WEIGHS.set(folder.join("weighs"));
     all.limits.programs = || {
         static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
@@ -799,7 +803,20 @@ pub fn fill(all: &mut Options, quick: bool) {
             time: BEGAN.elapsed().mul_f64(busy * cores),
             bytes: mega << 20,
         };
-        all.into_iter().map(one).collect()
+        // And of those that a test names in this file, a line each: its number, its megabytes, and the milliseconds it worked.
+        let real = WEIGHS.get().and_then(|it| std::fs::read_to_string(it).ok()).unwrap_or_default();
+        let real = real.lines().filter_map(|it| {
+            let mut it = it.split_whitespace().map(|it| it.parse::<u64>().unwrap_or(0));
+            Some(crate::takes::Program {
+                id: it.next()? as u32,
+                born: 1,
+                name: "server".into(),
+                bytes: it.next()? << 20,
+                time: Duration::from_millis(it.next().unwrap_or(0)),
+                ..Default::default()
+            })
+        });
+        all.into_iter().map(one).chain(real).collect()
     };
     if quick {
         all.limits = Limits {

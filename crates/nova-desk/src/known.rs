@@ -304,6 +304,11 @@ pub fn pretend(command: &str) {
 }
 
 impl Known {
+    /// An engine from before it lists the others and not this one.
+    pub fn is_new(&self) -> bool {
+        self.agent == "devin"
+    }
+
     /// The command that brings it to this computer.
     pub fn installs(&self) -> String {
         INSTEAD.get().map_or_else(|| self.own().to_owned(), |it| it.replace("{agent}", self.agent))

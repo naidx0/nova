@@ -854,7 +854,7 @@ fn before_an_agent_has_said_anything_the_page_says_so() {
     // The keys open it, too, also from the settings.
     s.press("#control");
     assert!(s.all(".usage").is_empty());
-    s.press("#settings");
+    s.general();
     s.key(Key::Char('U'), Modifiers { primary: true, shift: true, ..Modifiers::default() });
     s.run(48.0);
     assert_eq!(s.all(".usage").len(), 1);
