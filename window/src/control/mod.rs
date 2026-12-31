@@ -71,7 +71,9 @@ use nova_desk::works::{Sum, Want};
 use nova_desk::{Added, Desk, Over, Show, View};
 use nova_model::brain::{DoTalk, Look, Which};
 use nova_model::tools::{Deed, DoHere, Lead, Place};
-use nova_model::{DecisionId, HostId, Memory, MemoryId, Ms, RoutineId, RuleId, ServerId, ThingId, routines::DoRoutine};
+use nova_model::{
+    Decided, DecisionId, HostId, Memory, MemoryId, Ms, RoutineId, RuleId, ServerId, ThingId, routines::DoRoutine,
+};
 use stencil_ui::input::selection_text;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, sheet, ui};
 use uuid::Uuid;
@@ -301,6 +303,8 @@ pub struct Page {
     every_source: bool,
     /// What `through.hides` was made of, and until when it holds.
     hidden: Option<((u64, Option<DecisionId>, Option<Id>), Ms)>,
+    /// The question of a letter that is read, and its talk.
+    read_of: Option<(DecisionId, Id)>,
     gone: Vec<Gone>,
     count: u64,
     /// What is typed where one looks for a sentence.
@@ -346,7 +350,18 @@ impl Page {
         self.hides(d, clock);
         let Self { through, begun, .. } = self;
         through.owns(d, |it| begun.get(&inbox::own_of(it)).is_some_and(|it| !it.trim().is_empty()));
+        let read = self.card_read();
+        if let Some(id) = read {
+            let its = d.came().talks().find(|it| it.card == Some(id)).map(|it| it.id);
+            self.read_of = its.or(self.read_of.filter(|it| it.0 == id).map(|it| it.1)).map(|it| (id, it));
+        }
         let answered = self.through.turn(d);
+        // Somebody read it on their phone, so it is no question any more. It does not shut for that: it is its talk now.
+        if let Some((id, talk)) = self.read_of.filter(|it| read == Some(it.0) && self.card_read() != read)
+            && d.decision(id).is_some_and(|it| matches!(it.state, Decided::Passed { .. }))
+        {
+            self.stands(table::Is::Talk(talk), true);
+        }
         self.mail = self.list == List::Inbox && !matches!(self.only, Some(Only::Memory | Only::Library));
         let look = &d.came().look;
         self.plain = came::is_plain(look);

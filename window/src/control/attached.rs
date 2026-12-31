@@ -8,6 +8,7 @@ use nova_desk::words::{file_size, short_path};
 use nova_model::DecisionId;
 use nova_model::brain::Attached;
 use nova_model::files::FileKind;
+use stencil_image::Limits;
 use stencil_ui::{Document, NodeId, ui};
 
 use super::Mine;
@@ -58,12 +59,18 @@ pub fn turn(nova: &mut Nova) {
         return;
     }
     let Some((thing, path)) = nova.act(|d| d.takes_attached()) else { return };
-    if shows(&path) {
+    let here = nova.desk.is_here(thing);
+    let picture = FileKind::of(&path) == FileKind::Picture;
+    if shows(&path) && !(here && picture) {
         links::open_file(nova, thing, &path, true);
-    } else if nova.desk.is_here(thing) {
+    } else if here {
         let own = nova.pretend.then(|| nova.data.join("downloads"));
         let post = nova.post();
         std::thread::spawn(move || {
+            let shown = shows(&path);
+            if shown && !std::fs::read(&path).is_ok_and(|it| is_large(&it)) {
+                return post.send(move |n: &mut Nova| links::open_file(n, thing, &path, true));
+            }
             let name = |it: &Path| it.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let from = PathBuf::from(path);
             let none = || std::io::Error::other("there is no folder for downloads");
@@ -72,41 +79,78 @@ pub fn turn(nova: &mut Nova) {
                 Ok(it) => format!("{} is in {}.", name(&it), it.parent().map(name).unwrap_or_default()),
                 Err(why) => format!("{} could not be laid into the downloads: {why}", name(&from)),
             };
-            post.send(move |n: &mut Nova| n.tell(words));
+            let why = if shown { "This picture is too large to show here. " } else { "" };
+            post.send(move |n: &mut Nova| n.tell(format!("{why}{words}")));
         });
     } else {
         nova.tell(format!("It lies on the other computer, in {}", short_path(&path)));
     }
 }
 
+/// A small file can hold a picture that takes all of the memory. The largest one of a phone is under this.
+fn is_large(picture: &[u8]) -> bool {
+    let size = Limits::NONE.probe(picture);
+    size.is_some_and(|[wide, high]| u64::from(wide) * u64::from(high) > 50_000_000)
+}
+
+/// The shell of Windows does something of its own with these when it only shows their folder.
+const ACTS: [&str; 4] = ["lnk", "url", "scf", "local"];
+
 /// By its real name, or with a number behind that when another file has it. What lies there already is not laid there twice.
-/// The mark that it came from outside goes along.
+/// The mark that it came from outside goes along, and it gets its name when all of it is there.
 fn lays(from: &Path, folder: &Path) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     let part = |it: Option<&std::ffi::OsStr>| it.unwrap_or_default().to_string_lossy().into_owned();
     let (name, end) = (part(from.file_stem()), from.extension().map(|it| format!(".{}", part(Some(it)))));
-    let end = end.unwrap_or_default();
-    let mut to = folder.join(part(from.file_name()));
-    for n in 2.. {
-        match std::fs::File::create_new(&to) {
-            Ok(_) => break,
-            Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => {
-                if to.is_file() && std::fs::read(&to)? == std::fs::read(from)? {
-                    return Ok(to);
-                }
-                to = folder.join(format!("{name} ({n}){end}"));
-            }
-            Err(why) => return Err(why),
-        }
+    let mut end = end.unwrap_or_default();
+    if ACTS.iter().any(|it| end.to_lowercase().strip_prefix('.') == Some(it)) {
+        end += ".download";
     }
-    // What was cut off in the middle does not stay there under that name.
-    std::fs::copy(from, &to).inspect_err(|_| _ = std::fs::remove_file(&to))?;
-    Ok(to)
+    let half = folder.join(format!(".nova-{}.download", uuid::Uuid::new_v4()));
+    let laid = std::fs::copy(from, &half).and_then(|long| {
+        let mut to = folder.join(format!("{name}{end}"));
+        for n in 2.. {
+            if !to.try_exists()? {
+                match gets_name(&half, &to) {
+                    Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    done => return done.map(|()| to),
+                }
+            }
+            let there = std::fs::metadata(&to)?;
+            if there.is_file() && there.len() == long && std::fs::read(&to)? == std::fs::read(&half)? {
+                break;
+            }
+            to = folder.join(format!("{name} ({n}){end}"));
+        }
+        Ok(to)
+    });
+    // It has its name by now, or it is not wanted.
+    _ = std::fs::remove_file(&half);
+    laid
+}
+
+/// Never over another file. A disk that knows no second name for one, as that of a stick, gets it moved.
+fn gets_name(half: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(half, to) {
+        Err(why) if why.kind() != std::io::ErrorKind::AlreadyExists => std::fs::rename(half, to),
+        done => done,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{lays, shows};
+    use super::{is_large, lays, shows};
+
+    #[test]
+    fn a_picture_with_too_many_points_is_known_by_its_first_bytes() {
+        let of = |wide: u32, high: u32| {
+            let head = [&b"BM"[..], &[0; 8], &54_u32.to_le_bytes(), &40_u32.to_le_bytes()].concat();
+            let bits = [&wide.to_le_bytes()[..], &high.to_le_bytes(), &[1, 0, 24, 0], &[0; 24]].concat();
+            is_large(&[head, bits].concat())
+        };
+        assert!(of(14_000, 14_000) && of(10_000, 5_001));
+        assert!(!of(8_064, 6_048) && !is_large(b"no picture"));
+    }
 
     #[test]
     fn only_what_can_do_nothing_but_show_itself_opens() {
@@ -129,6 +173,28 @@ mod tests {
         ] {
             assert!(!shows(name), "{name}");
         }
+    }
+
+    #[test]
+    fn what_the_shell_of_windows_acts_upon_lies_there_under_a_name_that_it_leaves_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let to = folder.path().join("downloads");
+        for (name, lies) in [
+            ("offer.lnk", "offer.lnk.download"),
+            ("Offer.URL", "Offer.URL.download"),
+            ("offer.scf", "offer.scf.download"),
+            ("nova.exe.local", "nova.exe.local.download"),
+            ("offer.pdf.exe", "offer.pdf.exe"),
+            ("offer", "offer"),
+        ] {
+            let from = folder.path().join(name);
+            std::fs::write(&from, name).unwrap();
+            // Twice is once.
+            for _ in 0..2 {
+                assert_eq!(lays(&from, &to).unwrap(), to.join(lies));
+            }
+        }
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 6, "nothing half lies there");
     }
 
     /// Whoever looks into that folder meanwhile, a person or a program, finds half a file under a name that looks whole,
