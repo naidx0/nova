@@ -783,6 +783,43 @@ fn words_that_are_held_do_not_come_sooner_for_a_small_step_of_the_wall() {
     WALL.set(None);
 }
 
+/// The window is woken by the clock of its pictures, and a slow picture before that made it a few milliseconds early. What was
+/// held stood there then, and again with the second: two pictures for one.
+#[test]
+fn a_window_that_wakes_a_little_early_waits_for_its_second() {
+    let (mut s, _, place) = still();
+    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let says = |s: &Screen| s.window.ui.text_content(node);
+    let asked = |s: &Screen| s.window.ui.state::<Beat>(s.window.ui.root()).unwrap().asked.unwrap().0;
+    let second = crate::nova::now() / 1_000 * 1_000 + 5_000;
+    s.now += (second + 500 - crate::nova::now()) as f64;
+    WALL.set(Some(second + 500));
+    s.frame();
+    super::held(&mut s.window.ui, node, "two");
+    for early in [40, 12] {
+        let due = asked(&s);
+        WALL.set(Some(second + 1_000 - early));
+        s.frame_at(due.max(s.now + 1.0));
+        assert_eq!(says(&s), "one", "{early} ms before its second");
+    }
+    super::held(&mut s.window.ui, node, "three");
+    let due = asked(&s);
+    assert!(due - s.now <= 12.0, "it asks for what is left, and not for {} ms", due - s.now);
+    WALL.set(Some(second + 1_001));
+    s.frame_at(due);
+    assert_eq!(says(&s), "three");
+    // Where the wall does not go on at all, the clock of the pictures counts.
+    super::held(&mut s.window.ui, node, "four");
+    WALL.set(Some(second + 1_980));
+    s.frame();
+    for _ in 0..3 {
+        let due = asked(&s);
+        s.frame_at(due.max(s.now + 1.0));
+    }
+    assert_eq!(says(&s), "four");
+    WALL.set(None);
+}
+
 /// One that is gone is forgotten with the next that changes.
 #[test]
 fn a_row_that_went_wakes_nobody() {
