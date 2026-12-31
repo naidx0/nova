@@ -6107,7 +6107,11 @@ fn all_who_help_stand_under_each_other_beside_the_talk() {
     // Who failed waits for the person and is first.
     let sent: Vec<_> = [2, 0, 1, 3, 5, 6, 7, 8, 4].map(|it| format!("Look at h{it}.rs")).into();
     assert_eq!(names(&s), sent);
-    assert_eq!([0, 8].map(|it| s.each(".helpers-word")[it].clone()), ["Failed", "Done"]);
+    // Who is done has the green check and says how long ago that was, and no word beside it.
+    let last = s.all(".helpers-line")[8];
+    assert_eq!((s.each(".helpers-word").len(), s.each(".helpers-word")[0].as_str()), (8, "Failed"));
+    assert!(s.window.ui.query_all_in(last, ".helpers-word").unwrap().is_empty());
+    assert_eq!(s.window.ui.query_all_in(last, ".helper-sign .done").unwrap().len(), 1);
     assert_eq!(s.each(".helpers-line.broke .helpers-word"), ["Failed"]);
     let opens = |s: &mut Screen, name: &str| {
         let at = names(s).iter().position(|it| it.contains(name)).unwrap();

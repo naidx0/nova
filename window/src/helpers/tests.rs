@@ -78,8 +78,9 @@ fn away(s: &mut Screen) {
     s.frame();
 }
 
-/// A press on the line with this name, wherever it stands.
+/// A press on the line with this name, wherever it stands, once the lines have come to their places.
 fn chooses(s: &mut Screen, name: &str) {
+    s.run(600.0);
     let at = names(s).iter().position(|it| it == name).unwrap();
     s.press_with(s.all(".helpers-line")[at], PointerButton::Primary);
     s.run(300.0);
@@ -335,7 +336,7 @@ fn after_a_switch_both_models_stand_there_in_order() {
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
     let (_, who) = parts(&mut s, 2);
     let all = || ["claude-opus-5-6", "claude-sonnet-5-6"].map(|it| ran("DESKTOP", it)).to_vec();
-    turns(&mut s, &who[..1], 700, |it| it.ran = all());
+    turns(&mut s, &who[..1], 700, |it| (it.ran, it.answers) = (all(), all().pop().map(|it| it.pick)));
     away(&mut s);
     let line = s.all(".helpers-line")[0];
     assert_eq!(s.each(".helpers-line .helpers-model")[0], "Sonnet 5.6");
@@ -360,6 +361,7 @@ fn names_are_whole_and_what_gives_way_goes_as_a_whole() {
         done(it);
         it.name = NAMES[n].into();
         it.ran = vec![ran("Office PC", "claude-sonnet-5-6")];
+        it.answers = Some(it.ran[0].pick.clone());
         (it.follows, it.cloud) = ((n == 1).then(|| "Office PC".into()), n == 2);
     };
     for (n, id) in who.iter().enumerate() {
@@ -594,13 +596,18 @@ fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
     let (_, who) = parts(&mut s, 5);
     away(&mut s);
     let agree = |s: &Screen| {
-        let words = s.each(".helpers-word");
+        // What is done has the green check, and no word beside that.
+        let word = |line| {
+            let word = s.window.ui.query_all_in(line, ".helpers-word").unwrap();
+            word.first().map(|it| s.window.ui.text_content(*it)).unwrap_or_default()
+        };
+        let words: Vec<_> = s.all(".helpers-line").into_iter().map(word).collect();
         let mut lines = std::collections::BTreeMap::new();
         for it in &words {
             let part = match it.as_str() {
                 "Needs you" => "needs you",
                 "Waits" => "wait",
-                "Done" => "done",
+                "" => "done",
                 "Failed" => "failed",
                 "Stopped" => "stopped",
                 "Set aside" => "set aside",
