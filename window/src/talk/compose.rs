@@ -454,8 +454,10 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     // Of a goal that goes on the list of its agent is only a part.
     let doing = nova.desk.doing(thing).filter(|_| goal.is_none());
     let offer = nova.desk.plan(thing).filter(|it| it.waits());
+    // Its page says it all, and only the person starts it.
     let doing =
-        doing.filter(|it| !it.page || offer.is_none_or(|p| plans::offered(nova, p) && !nova.desk.is_guest(thing)));
+        doing.filter(|it| !it.page || offer.is_none() || !plans::beside(nova, thing) && !nova.desk.is_guest(thing));
+    let off = offer.filter(|it| plans::put_off(nova, it) && !plans::beside(nova, thing) && !nova.desk.is_guest(thing));
     let (crew, going) = (Crew::of(nova, thing), Going::of(doc, nova, thing));
     let page = doing.as_ref().is_some_and(|it| it.page);
     let waits = page && offer.is_some();
@@ -600,7 +602,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                     }
                     if let Some(it) = &starts { {|doc: &mut Document, at| crew::starts(doc, at, thing, it, "own")} }
                     if let Some(it) = goal { {|doc: &mut Document, at| goal::line(doc, at, thing, it)} }
-                    if let Some(it) = &doing {
+                    if let Some(it) = off {
+                        {|doc: &mut Document, at| plans::way(doc, at, it, line.clone())}
+                    } else if let Some(it) = &doing {
                         <button id={line.clone()} class="step-now" aria-label={it.heard()} on:click={press({
                             let line = line.clone();
                             move |n| if page { plans::open(n, thing) } else { plans::list(n, thing, line.clone()) }

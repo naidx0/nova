@@ -1299,6 +1299,18 @@ impl Engine {
                 lines.filter(|it| line.is_none_or(|n| n == it.n)).for_each(|it| it.back = !again);
                 Outcome::Ok
             }
+            Act::Plan(plans::DoPlan::PutOff { .. }) if self.room => no(NoCode::Forbidden),
+            Act::Plan(plans::DoPlan::PutOff { .. }) if self.old => no(NoCode::Invalid),
+            Act::Plan(plans::DoPlan::PutOff { thing: home, version, away }) => {
+                match (row(&self.file, PlanId::of(home).0), thing(&self.file, home)) {
+                    (Some(Fact::Plan(plan)), Some(mut home)) => {
+                        plan.puts_off(&mut home, version, away);
+                        self.put(home);
+                        Outcome::Ok
+                    }
+                    _ => no(NoCode::Missing),
+                }
+            }
             Act::Plan(it) => {
                 let mut plan = match row(&self.file, PlanId::of(it.thing()).0) {
                     Some(Fact::Plan(plan)) => plan,

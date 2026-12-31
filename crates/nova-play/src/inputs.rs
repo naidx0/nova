@@ -708,9 +708,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let old = nova_model::plans::DoPlan::Start { thing: thread(), times: 0 };
             return send(act(Act::Plan(old)), late);
         }
-        PlanTake | PlanTitle | PlanWhy | PlanRules | PlanBegin | PlanStop | PlanRemove | PlanKeep | PlanAgain
-        | PlanTell | PlanWish | StepNew | StepWords | StepDoneWhen | StepNeeds | StepBy | StepFolder | StepAfter
-        | StepDone | StepGone => desk.do_plan(slot.plan.clone().expect("a plan for this press")),
+        PlanTake | PlanTitle | PlanWhy | PlanRules | PlanBegin | PlanStop | PlanRemove | PlanKeep | PlanPutOff
+        | PlanAgain | PlanTell | PlanWish | StepNew | StepWords | StepDoneWhen | StepNeeds | StepBy | StepFolder
+        | StepAfter | StepDone | StepGone => desk.do_plan(slot.plan.clone().expect("a plan for this press")),
         Draft => {
             return send(
                 act(Act::Draft(DoDraft {
@@ -756,6 +756,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         // Which plugins are here another computer of the person hears, and nothing of what they run (#727).
         AskServerPlugins => return send(get(Get::Server(AskServer::Plugins)), None),
+        // It says which and how often, and nothing of the services themselves.
+        AskServerUses => return send(get(Get::Server(AskServer::Uses)), None),
         AskServerRemovePlugin => {
             return send(get(Get::Server(AskServer::RemovePlugin { id: Uuid::now_v7() })), Some(NoCode::Forbidden));
         }

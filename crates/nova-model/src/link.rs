@@ -710,6 +710,7 @@ pub enum Got {
     Added(Vec<ServerId>),
     Plugins(Vec<crate::servers::Plugin>),
     Carry(crate::carry::GotCarry),
+    ServerUses(crate::ServerUses),
     Visit(Visit),
     Shared(String),
     /// Never more than 20,000.

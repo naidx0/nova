@@ -255,7 +255,7 @@ impl Guest {
                     crate::commands::hide(&mut t);
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
-                    t.only = None;
+                    (t.only, t.plan_off) = (None, None);
                     // Which other session of the owner it took over from, and how far its work is.
                     t.relay = nova_model::Relay::default();
                     // On which computer it ran, in which folder and as whom before.
@@ -495,6 +495,7 @@ mod tests {
             }],
             on: Some(Box::new(another())),
             cloud: true,
+            plan_off: Some(uuid::Uuid::new_v4()),
             follows: Some("The early secret".into()),
             batch: Some(nova_model::BatchId::new()),
             commands: vec!["the early secret".into()],
@@ -515,13 +516,13 @@ mod tests {
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, renews, browser,
-            differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch,
+            differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
         assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
         assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
-        assert_eq!((settled_at, caller, ran, batch), (None, None, vec![], None));
+        assert_eq!((settled_at, caller, ran, batch, plan_off), (None, None, vec![], None, None));
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));

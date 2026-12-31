@@ -781,7 +781,7 @@ impl Chat {
     /// Nobody has looked at it for long: of steps that are over only what their rows say stays, and all of those that somebody
     /// has open. The engine sends the last page whole when one is back, and what lies further up once it is opened.
     pub(crate) fn lies_still(&mut self) {
-        let open: HashSet<u64> = self.unfolded.iter().flat_map(|id| self.told_in(*id)).collect();
+        let open: HashSet<u64> = self.opened().chain(self.stands_open()).collect();
         let mut cut = vec![];
         for item in self.items.iter_mut().filter(|it| !open.contains(&it.n)) {
             let was = is_cut_by(item);
@@ -792,6 +792,8 @@ impl Chat {
         }
         self.is_cut |= !cut.is_empty();
         self.changed(&cut, false);
+        let over = self.items.iter().rev().find(|i| is_end(i)).map_or(0, |end| end.n).min(self.stands);
+        self.kept.rests(self.items.iter().take_while(|i| i.n < over));
     }
 
     /// What it let go of was not all that lies before its first item.
@@ -1061,6 +1063,20 @@ impl Chat {
         }
     }
 
+    /// The same of all that somebody opened.
+    fn opened(&self) -> impl Iterator<Item = u64> {
+        self.unfolded.iter().flat_map(|id| self.told_in(*id))
+    }
+
+    /// And of what shows its lines without a press: the files that changed most in a chapter, and the newest step of a turn.
+    fn stands_open(&self) -> impl Iterator<Item = u64> {
+        self.made.values().flat_map(|made| match made {
+            Made::Change { places, .. } => places.clone(),
+            Made::Live(it) if !it.last.is_empty() => vec![it.n],
+            _ => vec![],
+        })
+    }
+
     /// So many lines of what this row tells are not here, and whether some of them could not be had.
     pub(crate) fn lines_to_come(&self, id: RowId) -> (usize, bool) {
         let cut = self.told_in(id).into_iter().filter_map(|n| self.at(n)).filter(|i| is_cut_by(i) > 0);
@@ -1068,13 +1084,13 @@ impl Chat {
     }
 
     /// The steps that somebody has open and of which only the end is here: those before this place, and how many. The newest
-    /// come first, and a few that lie together in one question.
-    pub(crate) fn wants_whole(&mut self) -> Option<(u64, u32)> {
-        if !self.fetches.is_empty() || !self.loaded() || self.unfolded.is_empty() {
+    /// come first, and a few that lie together in one question. `less`: only what somebody pressed.
+    pub(crate) fn wants_whole(&mut self, less: bool) -> Option<(u64, u32)> {
+        if !self.fetches.is_empty() || !self.loaded() {
             return None;
         }
         let wants = |n: &u64| self.at(*n).is_some_and(|i| is_cut_by(i) > 0 && !self.refused.contains(&i.id));
-        let all = self.unfolded.iter().flat_map(|id| self.told_in(*id));
+        let all = self.opened().chain(self.stands_open().filter(|_| !less));
         let mut all: Vec<_> = all.filter(wants).collect();
         all.sort_unstable();
         let last = *all.last()?;

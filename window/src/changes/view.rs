@@ -1092,6 +1092,7 @@ fn foot(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool) 
                     <button id={id("back")} class="act bare" aria-label={back.clone()} on:click={press(move |n| bring_back(n, thing))}>"Bring back"</button>
                 </div>
             }
+            if let Some(lacks) = &pane.lacks { <p class="glass floats ch-lacks" role="status">{lacks}</p> }
             if bar.is_some() || trouble.is_some() {
                 <div class="ch-bar">
                     if let Some(trouble) = trouble { <p class="ch-trouble" role="alert">{trouble}</p> }
