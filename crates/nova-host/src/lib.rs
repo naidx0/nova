@@ -7,6 +7,7 @@ mod accounts;
 mod acts;
 mod app;
 mod awake;
+mod batches;
 mod brain;
 mod browser;
 mod can;
@@ -15,7 +16,6 @@ mod commands;
 mod copies;
 mod decisions;
 mod door;
-mod batches;
 mod drafts;
 mod errands;
 mod follows;
@@ -1473,9 +1473,12 @@ impl Host {
             return rooms::refused();
         }
         match core.store.act(it, |w| match guest {
-            Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here),
+            Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here).map(Vec::from_iter),
             None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
             None => {
+                if let Act::Batch { batch, things, does, at } = &it.act {
+                    return batches::press(w, (*batch, things, *does), *at, self.nova, agent_is_here);
+                }
                 if let Act::Say { thing, text, .. } = &it.act {
                     goals::wished(self, w, *thing, text)?;
                 }
@@ -1489,11 +1492,11 @@ impl Host {
                 if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
                     door::holds_back(w)?;
                 }
-                Ok(then)
+                Ok(Vec::from_iter(then))
             }
         }) {
             Ok((outcome, done)) => {
-                if let Some((order, news)) = done {
+                if let Some((orders, news)) = done {
                     if let Act::Program { agent, .. } = &it.act {
                         self.program_chosen(&mut core, agent);
                         core.programs += 1;
@@ -1516,7 +1519,7 @@ impl Host {
                     }
                     match it.act {
                         Act::Job { job, on, .. } => self.job(job, on),
-                        Act::Settle { .. } | Act::With { .. } => self.look_at_jobs(),
+                        Act::Settle { .. } | Act::With { .. } | Act::Batch { .. } => self.look_at_jobs(),
                         _ => {}
                     }
                     if let Act::Say { thing, .. } = it.act
@@ -1524,7 +1527,7 @@ impl Host {
                     {
                         self.has_heard();
                     }
-                    if let Some((thing, order)) = order {
+                    for (thing, order) in orders {
                         self.order(&mut core, thing, order);
                     }
                     self.after(&mut core, news);

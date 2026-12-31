@@ -1,12 +1,12 @@
 //! The helpers that one session started for one message. Each names its batch in the write that makes it, so nobody guesses
 //! later. A helper of a helper names none: it is in the batch of the one on top.
 
-use crate::{foreign, plans, words};
+use crate::{acts, foreign, plans, tools::refuse, turn::Order, words};
 use nova_model::{
-    Batch, BatchId, Body, Item, ItemId, Said, StartedBy, Thing, ThingId, Who, goals::Stage, own_words, plain_line,
-    plans::Plan,
+    Act, Batch, BatchId, Body, DoBatch, Item, ItemId, Ms, NoCode, Said, StartedBy, Thing, ThingId, Who, goals::Stage,
+    own_words, plain_line, plans::Plan,
 };
-use nova_store::{Result, Write};
+use nova_store::{Error, Result, Write};
 use uuid::Uuid;
 
 /// Under this name the store keeps for a session which message it is at, or was at last.
@@ -94,4 +94,83 @@ fn opens(w: &mut Write, of: ThingId, what: Uuid, by: Option<StartedBy>) -> Resul
 /// The session is deleted, and nobody can look at them any more.
 pub fn deleted(w: &mut Write, session: ThingId) -> Result<()> {
     w.batches()?.into_iter().filter(|it| it.of == session).try_for_each(|it| w.delete_batch(it.id))
+}
+
+/// One press. All of it is in the write of its act: after a kill either every one of these is so, or none.
+pub fn press(
+    w: &mut Write,
+    (batch, things, does): (BatchId, &[ThingId], DoBatch),
+    at: Option<Ms>,
+    nova: ThingId,
+    agent_is_here: impl Fn(&str) -> bool,
+) -> Result<Vec<(ThingId, Order)>> {
+    let Some(mut it) = w.batch(batch)? else { return refuse(NoCode::Missing, "These helpers are not there any more.") };
+    let mut orders = vec![];
+    let mut act = |w: &mut Write, act: Act| match acts::perform(w, &act, Who::Me, nova, true, &agent_is_here) {
+        Ok(then) => {
+            orders.extend(then);
+            Ok(true)
+        }
+        // It ended by itself in that moment, say. That is no reason to leave the others at it.
+        Err(Error::No(_)) => Ok(false),
+        Err(e) => Err(e),
+    };
+    // Whoever started another one is first, so that it does not go on with what comes of that.
+    let mut its = vec![];
+    for id in things {
+        if let Some(row) = w.thing(*id)?.filter(Thing::is_thread)
+            && is_in(w, &row, batch)?
+        {
+            its.push((w.chain(*id)?.depth, row));
+        }
+    }
+    its.sort_by_key(|(depth, _)| *depth);
+    match does {
+        DoBatch::Stop => {
+            let mut any = false;
+            for (_, row) in its {
+                any |= match (row.inside, row.from, row.call) {
+                    (true, Some(thing), Some(call)) => row.busy() && act(w, Act::StopCall { thing, call })?,
+                    (true, ..) => false,
+                    _ => act(w, Act::Stop { thing: row.id })?,
+                };
+            }
+            if !any {
+                return refuse(NoCode::Late, "Nothing is running here.");
+            }
+        }
+        DoBatch::PutAway => {
+            for (_, row) in its.into_iter().filter(|(_, row)| row.inside || !row.settled) {
+                if row.inside || act(w, Act::Settle { id: row.id, settled: true, at })? {
+                    it.away.retain(|id| *id != row.id);
+                    it.away.push(row.id);
+                }
+            }
+            w.put_batch(it)?;
+        }
+        DoBatch::BringBack => {
+            for id in std::mem::take(&mut it.away) {
+                // One that was spoken to is back already.
+                if w.thing(id)?.is_some_and(|row| row.settled && !row.inside) {
+                    act(w, Act::Settle { id, settled: false, at })?;
+                }
+            }
+            w.put_batch(it)?;
+        }
+    }
+    Ok(orders)
+}
+
+/// Whether it was started for this message, by whoever.
+fn is_in(w: &Write, helper: &Thing, batch: BatchId) -> Result<bool> {
+    let mut top = helper.clone();
+    // No chain is longer. Two that name each other would be one without an end.
+    for _ in 0..8 {
+        if top.batch.is_some() {
+            break;
+        }
+        let Some(above) = top.from.map(|id| w.thing(id)).transpose()?.flatten() else { break };
+        top = above;
+    }
+    Ok(top.batch == Some(batch))
 }

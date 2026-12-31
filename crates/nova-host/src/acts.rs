@@ -660,7 +660,7 @@ pub fn perform(
                 }
             }
         }
-        // See `Host::act`, `Host::do_door` and `Host::do_changes`.
+        // See `batches::press`, `Host::act`, `Host::do_door` and `Host::do_changes`.
         Act::Unknown(_)
         | Act::Batch { .. }
         | Act::Door(_)
