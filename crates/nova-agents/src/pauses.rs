@@ -13,7 +13,10 @@ use std::{
 
 /// So long it takes until one sees what the last change brought. Where programs come and go there are several looks in it.
 const STEP: Ms = 2_000;
-/// So long one goes on before another has its place, and stands still before it asks for one.
+/// Whoever stood so long has the place of another. Most are done before, and give theirs away by themselves. Sooner it would
+/// only bring all of them into the memory: then four builds held as much as without any pause.
+const LONG: Ms = 30_000;
+/// And so long one goes on at least.
 const TURN: Ms = 10_000;
 /// While somebody waits there is a look every two seconds. Longer: the computer slept.
 const SLEPT: Ms = 30_000;
@@ -146,10 +149,11 @@ impl Pauses {
             waits.next().into_iter().for_each(|it| turn(it, false));
         }
         // The youngest first, where they began together.
-        let had = |it: &Name| at - self.known[it].since >= TURN;
-        let mut over: Vec<Name> = goes.iter().rev().filter(|it| !it.needed).map(|it| it.name()).filter(had).collect();
+        let since = |it: &Name| at - self.known[it].since;
+        let mut over: Vec<Name> =
+            goes.iter().rev().filter(|it| !it.needed).map(|it| it.name()).filter(|it| since(it) >= TURN).collect();
         over.sort_by_key(|it| self.known[it].since);
-        let pairs: Vec<_> = over.into_iter().zip(waits.filter(had)).collect();
+        let pairs: Vec<_> = over.into_iter().zip(waits.filter(|it| since(it) >= LONG)).collect();
         for (over, next) in pairs {
             self.known.insert(over, Stands { still: true, since: at });
             self.known.insert(next, Stands { still: false, since: at });
@@ -189,16 +193,15 @@ impl Drop for Pauses {
     }
 }
 
-/// So many go on from now on. While memory is short first as many as there are cores, or half of the builds where those are
-/// fewer, and then half of that with each step. At a quarter of the cores it ends, and at two, or a single one that takes long
-/// would hold up all others. Once there is room it is twice as many with each step, until nobody waits.
+/// So many go on from now on. While memory is short half of the compilers, at least two, for a single one that takes long
+/// would hold up all others, and never more than there are cores. It does not get fewer again when some are done: then cores
+/// would stand empty. Once there is room it is twice as many with each step, until nobody waits.
 fn next(most: Option<usize>, short: bool, many: usize, cores: usize) -> Option<usize> {
-    let least = (cores / 4).max(2).min(cores);
     match most {
-        Some(it) if short => Some((it / 2).max(least)),
-        None if short && many > 0 => Some(if many > cores { cores } else { many.div_ceil(2).max(least) }),
-        None => None,
+        Some(it) if short => Some(it.max(many.div_ceil(2)).min(cores)),
         Some(it) => Some(it * 2).filter(|it| *it < many),
+        None if short && many > 0 => Some(many.div_ceil(2).max(2).min(cores)),
+        None => None,
     }
 }
 
@@ -548,7 +551,7 @@ mod tests {
 
         // The oldest is done, and who stood longest has its place.
         assert_eq!(look(&mut pauses, true, &ran[1..], 4, STEP + 100), 1);
-        assert_eq!(who(&all)[1..], [true, true, false, true]);
+        assert_eq!(who(&all)[1..], [true, true, true, false]);
 
         assert_eq!(look(&mut pauses, false, &ran[1..], 4, 2 * STEP), 0);
         assert_eq!(who(&all)[1..], [true; 4], "there is room again");
@@ -575,8 +578,9 @@ mod tests {
                 }
             }
         }
-        // Sooner it would only bring all of them into the memory, and most are done before.
-        assert!((30_000..=34_000).contains(&longest), "one stood still for {longest} ms");
+        // Half a minute, and ten seconds more for the third of three that wait for two places. Sooner it would only bring all
+        // of them into the memory, and most are done before.
+        assert!((30_000..=40_000).contains(&longest), "one stood still for {longest} ms");
         assert!(went.iter().all(|it| (30_000..=60_000).contains(it)), "each has its share: {went:?}");
         let says: Vec<bool> = all.iter().map(|it| !pauses.stands(it.child.id())).collect();
         assert_eq!(who(&all), says, "and so it is");
