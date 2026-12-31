@@ -33,7 +33,12 @@ function cells(kind, t) {
         return [x + .5, y + .5, half, light]
     })
 }
-export function atwork(canvas, t, kind, size, ink) {
+/** The next picture: each one of the screen, or with less motion eight a second. */
+export const later = (draws, calm) => calm ? setTimeout(() => draws(performance.now()), 125) : requestAnimationFrame(draws)
+/** Calm: it stays in its place and only gets brighter and darker, as the window does it. */
+export function atwork(canvas, t, kind, size, ink, calm) {
+    const breath = calm && kind !== "waits" ? .5 + .5 * soft(.5 + .5 * Math.cos(t / 2.4 * 2 * Math.PI)) : 1
+    if (calm) t = .6
     const wide = Math.round(size * Math.min(3, devicePixelRatio || 1)), x = canvas.getContext("2d")
     if (canvas.width !== wide) {
         canvas.width = canvas.height = wide
@@ -42,7 +47,7 @@ export function atwork(canvas, t, kind, size, ink) {
     x.clearRect(0, 0, wide, wide)
     x.fillStyle = `rgb(${ink})`
     for (const [a, b, half, light] of kind === "ring" || kind === "waits" ? ring(t, kind === "waits") : cells(kind, t)) {
-        x.globalAlpha = light
+        x.globalAlpha = light * breath
         x.beginPath()
         for (let i = 0; i < 6; i++) x.lineTo((a + half * Math.sin(i * Math.PI / 3)) * wide, (b - half * Math.cos(i * Math.PI / 3)) * wide)
         x.fill()
