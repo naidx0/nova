@@ -946,7 +946,9 @@ fn the_ring_comes_out_of_the_dot_and_goes_out_in_its_place() {
         s.window.ui.set_viewport(1200.0, 800.0, 2.0);
         s.asks_first();
         s.say("say Good");
-        s.until("it rests", |s| !s.all(".session.read .stands .idle").is_empty());
+        // One that is new has the dot for a moment before it begins as well.
+        s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+        s.until("its dot", |s| !s.all(".session.read .stands .idle").is_empty());
         s.run(600.0);
         s.window.ui.reduced_motion = calm;
         s.types("hold on\nask rm -r old");

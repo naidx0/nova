@@ -486,6 +486,7 @@ fn the_light_comes_in_the_pictures_of_the_line() {
             let mut place = || {
                 let it = doc.create(stencil_ui::Tag::Div);
                 doc.append(at, it);
+                doc.set_style(it, "display: flex");
                 it
             };
             let places = [place(), place()];
