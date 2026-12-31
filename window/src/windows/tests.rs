@@ -3,7 +3,7 @@
 
 use nova_desk::View;
 use nova_model::ThingId;
-use nova_windows::{Holder, News, Open, WindowId};
+use nova_windows::{Holder, News, Open, Program, WindowId};
 use stencil_ui::{Key, Modifiers};
 use uuid::Uuid;
 
@@ -11,7 +11,14 @@ use super::{Lending, hears, seen};
 use crate::tests::Screen;
 
 pub fn window(id: usize, name: &str, no: Option<&'static str>) -> Open {
-    Open { id: WindowId(id), name: name.into(), program: "Shop".into(), size: (600, 400), no }
+    Open {
+        id: WindowId(id),
+        name: name.into(),
+        program: "Shop".into(),
+        of: Some(Program { process: 7, since: 1 }),
+        size: (600, 400),
+        no,
+    }
 }
 
 /// One thread, and windows of another program, of which one cannot be lent.
@@ -118,14 +125,14 @@ fn a_yes_lends_the_window_that_an_agent_means() {
     let (mut s, thing) = start();
     let asks = |s: &mut Screen, window: &str| {
         s.say(&format!("tool borrow {{\"window\":\"{window}\",\"why\":\"The numbers are only there.\"}}"));
-        s.until("it asks", |s| !s.all(".question .pill.main").is_empty() && !s.all(".meant").is_empty());
+        s.until("it asks", |s| !s.all(".question .pill.likely").is_empty() && !s.all(".meant").is_empty());
         // A question that follows another within a second ignores a second press for 350 ms.
         s.run(400.0);
     };
     asks(&mut s, "stock");
     assert_eq!(s.says(".meant"), "Stock list, Shop");
     assert!(names(&s).is_empty(), "nothing is lent by asking");
-    s.press(".question .pill:not(.main)");
+    s.press(".question .pill:nth-child(3)");
     s.until("it hears the no", |s| told(s).contains("Do without that window"));
     assert!(names(&s).is_empty());
 
@@ -133,7 +140,7 @@ fn a_yes_lends_the_window_that_an_agent_means() {
     // One that comes within a second after the last does not take a press at once: that could be a double one.
     s.run(1100.0);
     asks(&mut s, "stock");
-    s.press(".question .pill.main");
+    s.press(".question .pill.likely");
     s.until("it has it", |s| told(s).contains("lends it to you"));
     assert_eq!(names(&s), ["Stock list"]);
 
@@ -142,17 +149,156 @@ fn a_yes_lends_the_window_that_an_agent_means() {
     s.run(1100.0);
     asks(&mut s, "warehouse");
     assert_eq!(s.says(".meant"), "Which one is not clear. You choose it next.");
-    s.press(".question .pill.main");
+    s.press(".question .pill.likely");
     s.run(300.0);
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     assert!(s.all(".lend-sheet").is_empty() && s.all(".question").len() == 1, "the question still stands");
-    s.press(".question .pill.main");
+    s.press(".question .pill.likely");
     s.run(300.0);
     s.press("#window-0");
     s.until("it has that one", |s| told(s).contains("Order form"));
     assert_eq!(names(&s), ["Stock list", "Order form"]);
     assert!(shown(&s, thing) && s.window.nova.desk.front() == View::Thing(thing), "and the keyboard stays in the box");
+}
+
+/// An agent asks for a window, and the question stands there.
+fn borrows(s: &mut Screen, window: &str) {
+    rests(s);
+    s.say(&format!("tool borrow {{\"window\":\"{window}\"}}"));
+    s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+    s.run(400.0);
+}
+
+/// Nothing is asked and nobody works. A question that follows another within a second takes no press at once.
+fn rests(s: &mut Screen) {
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
+    s.run(1100.0);
+}
+
+fn borrows_unasked(s: &mut Screen, window: &str) {
+    rests(s);
+    s.say(&format!("tool borrow {{\"window\":\"{window}\"}}"));
+    s.until("it has it without a question", |s| {
+        told(s).contains("lends you its whole program") && told(s).contains(window)
+    });
+}
+
+#[test]
+fn a_yes_for_a_program_lends_its_other_windows_without_a_question_until_it_is_taken_back() {
+    let (mut s, _) = start();
+    let mut all = seen(&s.window.nova).pretend.clone();
+    // It says the same of itself and is another one.
+    all.push(Open { of: Some(Program { process: 7, since: 2 }), ..window(4, "Price tags", None) });
+    all.push(Open {
+        of: Some(Program { process: 9, since: 1 }),
+        program: "Paper".into(),
+        ..window(5, "Letters", None)
+    });
+    lies_open(&mut s, all);
+    borrows(&mut s, "Stock list");
+    assert_eq!(s.says(".question .pill"), "Lend this window\nLend Shop for this session\nNot now");
+    s.press(".question .pill:nth-child(2)");
+    s.until("it has it", |s| told(s).contains("lends it to you"));
+    assert_eq!(names(&s), ["Stock list"]);
+    assert_eq!(s.says(".lent-program"), "All windows of Shop for this sessionTake back");
+
+    did(&mut s);
+    borrows_unasked(&mut s, "Order form");
+    assert_eq!(names(&s), ["Stock list", "Order form"]);
+    assert!(did(&mut s).contains(&"warns"), "nobody chose this one by hand, so what it sends waits a moment");
+    assert_eq!(s.all(".lent-program").len(), 1, "it is said once");
+    assert!(s.text().contains("Took \"Order form\" of Shop"), "the talk says so: {}", s.text());
+
+    // One that only says that it is the same program, and another one.
+    for other in ["Price tags", "Letters"] {
+        borrows(&mut s, other);
+        s.press(".question .pill:nth-child(3)");
+        s.until("it hears the no", |s| told(s).contains("Do without that window"));
+    }
+
+    rests(&mut s);
+    did(&mut s);
+    s.press(".lent-program button");
+    s.run(300.0);
+    assert_eq!(did(&mut s), ["end", "end"], "its windows go with it");
+    assert!(s.all(".lent-program").is_empty());
+}
+
+/// What stood on the button is lent and nothing else: the window that fits became one of another program meanwhile.
+#[test]
+fn a_press_lends_no_program_that_came_into_the_question_just_now() {
+    for (button, now, says) in [
+        (2, "Paper", "Lend Paper for this session"),
+        (1, "Paper", "Lend this window"),
+        // Another one that calls itself the same.
+        (2, "Shop", "Lend Shop for this session"),
+    ] {
+        let (mut s, _) = start();
+        borrows(&mut s, "Stock list");
+        let other =
+            Open { of: Some(Program { process: 9, since: 1 }), program: now.into(), ..window(8, "Stock list", None) };
+        lies_open(&mut s, vec![other]);
+        // While the button goes down it is looked at anew.
+        s.window.nova.my::<Lending>().fits_at = 0.0;
+        s.press(&format!(".question .pill:nth-child({button})"));
+        s.run(100.0);
+        assert!(names(&s).is_empty(), "{says} was not read");
+        assert!(s.says(".question .pill").contains(says), "the question stands with the new one");
+        s.run(400.0);
+        s.press(&format!(".question .pill:nth-child({button})"));
+        s.until("it has it", |s| told(s).contains("lends it to you"));
+        assert_eq!(names(&s), ["Stock list"]);
+    }
+}
+
+#[test]
+fn whoever_stops_lending_one_window_of_a_program_is_asked_again() {
+    let (mut s, _) = start();
+    borrows(&mut s, "Stock list");
+    s.press(".question .pill:nth-child(2)");
+    s.until("it has it", |s| told(s).contains("lends it to you"));
+    s.until("it may use it", |s| s.says(".lent-pill").contains("Stop lending"));
+    s.press(".lent-pill button");
+    s.run(300.0);
+    assert!(s.all(".lent-program").is_empty());
+    borrows(&mut s, "Order form");
+    assert_eq!(names(&s).iter().filter(|it| *it == "Order form").count(), 0);
+}
+
+#[test]
+fn a_yes_for_a_program_ends_with_its_session_and_is_for_no_other_one() {
+    let (mut s, thing) = start();
+    borrows(&mut s, "Stock list");
+    s.press(".question .pill:nth-child(2)");
+    s.until("it has it", |s| told(s).contains("lends it to you"));
+    rests(&mut s);
+    s.press("#new-tab");
+    borrows(&mut s, "Order form");
+    s.press(".question .pill:nth-child(3)");
+    s.until("it hears the no", |s| told(s).contains("Do without that window"));
+    rests(&mut s);
+    // Put away and taken out again it is asked anew.
+    s.window.nova.act(|d| d.settle(thing, true));
+    s.run(300.0);
+    s.window.nova.act(|d| d.settle(thing, false));
+    s.window.nova.act_then_type(|d| d.go(View::Thing(thing)));
+    s.run(300.0);
+    borrows(&mut s, "Order form");
+}
+
+/// A browser, a terminal and the like are lent one window at a time.
+#[test]
+fn where_only_single_windows_are_lent_nothing_offers_the_whole_program() {
+    let (mut s, _) = start();
+    lies_open(&mut s, vec![Open { of: None, ..window(1, "Clock", None) }]);
+    borrows(&mut s, "Clock");
+    assert_eq!(s.says(".question .pill"), "Lend this window\nNot now");
+    // Nor where it is not clear which window it is.
+    s.press(".question .pill:nth-child(2)");
+    s.until("it hears the no", |s| told(s).contains("Do without that window"));
+    borrows(&mut s, "warehouse");
+    assert_eq!(s.says(".question .pill"), "Lend this window\nNot now");
 }
 
 #[test]
@@ -178,6 +324,8 @@ fn one_pill_under_the_picture_says_who_has_it_and_what_one_can_do() {
     assert_eq!(s.says(".lent-pill"), "Needs your mouseLet it press");
     s.until("its row says so", |s| s.all(".session.asks").len() == 1);
     assert_eq!(did(&mut s), Vec::<&str>::new());
+    // A question that follows another within a second ignores a press for 350 ms.
+    s.run(400.0);
     s.press(".question .pill.main");
     s.until("the mouse is lent", |s| seen(&s.window.nova).did == ["mouse"]);
     s.until("its question goes", |s| s.all(".question").is_empty() && s.all(".session.asks").is_empty());
@@ -1205,9 +1353,9 @@ fn what_only_the_person_can_do_in_a_tab_is_asked_once() {
 fn a_tab_answers_the_question_that_one_chooses_for() {
     let (mut s, thing) = start();
     s.say("tool borrow {\"window\":\"warehouse\",\"why\":\"The numbers are only there.\"}");
-    s.until("it asks", |s| !s.all(".question .pill.main").is_empty() && !s.all(".meant").is_empty());
+    s.until("it asks", |s| !s.all(".question .pill.likely").is_empty() && !s.all(".meant").is_empty());
     s.run(400.0);
-    s.press(".question .pill.main");
+    s.press(".question .pill.likely");
     s.run(300.0);
     assert_eq!(s.all(".lend-sheet").len(), 1);
     let _said = tab(&mut s, 1, "Warehouse");

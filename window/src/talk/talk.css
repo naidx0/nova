@@ -633,6 +633,67 @@
 .row-made, .row-files { padding-bottom: 24px; }
 .changed { position: relative; top: -2px; display: flex; align-items: center; gap: 14px; width: max-content; max-width: 100%; height: 28px; font: var(--work); color: var(--words2); }
 .one-file { min-width: 0; display: flex; align-items: center; gap: 8px; }
+/* What proves work on code: the one line at its end. It breaks between two of the three and never inside one. What is told of the
+   answer has the room that is left, and of that only Copy and the time never go. */
+.row-files.row-proves { padding-bottom: 20px; }
+.proof-line { display: flex; align-items: flex-start; gap: 22px; font: var(--work); color: var(--words2); }
+.proof-three { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 22px; }
+.proof-one { position: relative; flex: none; max-width: 100%; display: flex; align-items: center; gap: 8px; height: 28px; white-space: nowrap; }
+button.proof-one:hover, .proof-one.open { color: var(--words); }
+.proof-one.quiet { color: var(--words3); }
+button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
+.proof-one.wrong, .proof-bad { color: var(--stopped); }
+.proof-one:focus-visible, .proof-file:focus-visible { outline-offset: 3px; border-radius: 4px; }
+.proof-one .lines { gap: 5px; }
+/* It comes into the air behind the words, so nothing goes aside for it. */
+.proof-one .arrow { position: absolute; left: 100%; top: 9px; margin-left: 6px; display: grid; place-items: center; width: 9px; height: 9px; color: var(--words3); opacity: 0; transition: transform var(--unrolls) var(--lands), opacity var(--goes) var(--lands); }
+.proof-one .arrow .ico { width: 9px; height: 9px; }
+.proof-one:is(:hover, :focus-visible, .open) .arrow { opacity: 1; }
+.proof-one.open .arrow { transform: rotate(90deg); }
+.proof-sign { flex: none; position: relative; width: 16px; height: 16px; display: grid; place-items: center; color: var(--words3); }
+.proof-sign .ico { width: 16px; height: 16px; }
+.proof-sign .proof-good { color: var(--good); }
+.proof-sign .proof-bad { color: var(--stopped); }
+.proof-dash { width: 8px; height: 1.6px; border-radius: 1px; background: currentColor; }
+.proof-two i { position: absolute; left: 2px; bottom: 2px; width: 5px; height: 12px; border-radius: 1px; background: var(--at-rest); }
+.proof-two i:last-child { left: 9px; height: 5px; background: var(--ask); }
+/* From the right edge on, and what does not fit goes to a line that nobody sees, each of them whole. */
+.told.beside { position: static; flex: 1 1 0; min-width: 118px; flex-flow: row-reverse wrap; align-content: flex-start; gap: 0 10px; height: 28px; padding: 0; overflow: hidden; }
+.told.beside > * { flex: none; order: 2; height: 28px; line-height: 28px; }
+.told.beside > .told-copy { order: 1; margin: 0; }
+.told.beside > .told-ago { order: 0; }
+.told.beside > .told-took { opacity: var(--points, 0); }
+.proof-box { margin-top: 8px; padding: 12px 16px; border-radius: 12px; background: var(--raised); font: var(--work); line-height: 20px; color: var(--words); user-select: text; }
+.proof-box p { margin: 0; }
+.proof-ran { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+.proof-ran code { min-width: 0; font: var(--output-type); color: var(--words3); overflow-wrap: anywhere; white-space: pre-wrap; }
+.proof-ran:last-child { margin-bottom: 0; }
+.proof-box .proof-was { flex: none; font: var(--second); line-height: 20px; color: var(--words3); }
+.proof-test { display: flex; align-items: flex-start; gap: 12px; padding: 4px 0; }
+.proof-test .proof-sign { margin-top: 2px; }
+.proof-name { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.proof-rest { padding: 4px 0; color: var(--words3); }
+.proof-rest.beside { padding-left: 28px; }
+.proof-by + .proof-by { margin-top: 12px; }
+.proof-number { display: flex; gap: 12px; padding: 7px 0; }
+.proof-number .proof-name { flex: 0 0 150px; padding-top: 2px; }
+.proof-bars { flex: 1 1 0; min-width: 0; }
+.proof-bar { display: flex; align-items: center; gap: 10px; height: 24px; font: var(--second); color: var(--words3); }
+.proof-bar > :first-child { flex: 0 0 44px; }
+.proof-room { flex: 1 1 0; min-width: 0; }
+.proof-room i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--at-rest); }
+.proof-bar.now i { background: var(--ask); }
+.proof-value { flex: none; min-width: 74px; text-align: right; }
+.proof-bar.now .proof-value { font-weight: 500; color: var(--words); }
+.proof-file { width: 100%; display: flex; align-items: center; gap: 12px; height: 30px; }
+.proof-file .fades { flex: 1 1 0; min-width: 0; text-decoration: underline; text-decoration-color: var(--words3); }
+.proof-file:hover .fades { color: var(--words); text-decoration-color: var(--words); }
+.proof-file .lines { gap: 5px; }
+.proof-code { margin: 2px 0 8px 28px; border-radius: 8px; overflow: hidden; }
+.proof-code pre { min-height: 20px; margin: 0; padding: 0 10px; font: var(--output-type); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--words3); }
+.proof-code .told-more { background: var(--ok-tint); color: var(--words); }
+.proof-code .told-less { background: var(--bad-tint); color: var(--words); }
+@container pane (max-width: 560px) { .proof-number { display: block; } .proof-number .proof-name { display: block; } .proof-code { margin-left: 0; } }
 .more-files { flex: none; color: var(--words3); }
 .changed .fades { margin-right: -14px; }
 /* As many files as the line has room for: some stand there only in a wide talk, and how many are left is said for both. */
@@ -641,7 +702,7 @@
 .goes-on { display: flex; flex-wrap: wrap; gap: 8px; }
 .changed .lines { gap: 6px; }
 .row-plan:has(.card:not(.away)) { padding-top: 6px; padding-bottom: 18px; }
-.card { padding: 14px; display: grid; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }
+.card { display: inline-grid; max-width: 100%; padding: 14px 18px 14px 14px; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }
 .card.away { display: none; }
 .card-name { display: flex; align-items: baseline; gap: 7px; font: var(--asked); }
 .card-name span { font: var(--interface); color: var(--words3); }
@@ -784,6 +845,15 @@
 .over-slot > .over-sheet { border-radius: 0; background: none; backdrop-filter: none; box-shadow: none; }
 @starting-style { .over-crew, .over-slot > .over-sheet { opacity: 0; transform: none; } }
 :is(.over-crew, .over-slot > .over-sheet).bye { opacity: 0; transition-duration: var(--goes); }
+/* What was left behind: a quiet line of its own, with two words for it. Only its name gives room. */
+.left-behind { display: flex; align-items: center; gap: 4px; height: 28px; margin: 0 40px 8px 12px; font: var(--work); color: var(--words3); white-space: nowrap; pointer-events: auto; transition: opacity var(--comes) var(--lands); }
+.left-behind.bye { opacity: 0; transition-duration: var(--goes); }
+@starting-style { .left-behind { opacity: 0; } }
+.behind-in { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.behind-says { flex: 0 1 auto; min-width: 0; display: flex; margin: 0 6px 0 0; white-space: pre; }
+.behind-name { min-width: 0; margin-right: -14px; }
+.behind-rest { flex: none; }
+@container pane (max-width: 560px) { .left-behind { margin: 0 30px 8px 12px; } }
 /* Keep the controls under the pointer when a list opens above them. */
 .talk-now { --to-talk: -28px; display: flex; align-items: center; gap: 16px; position: relative; height: 28px; margin: 0 40px 8px; font: var(--work); color: var(--words2); white-space: nowrap; }
 .talk-now .over-signs { margin-right: -8px; }
@@ -883,7 +953,9 @@
 .going-go .ico { flex: none; width: 15px; height: 15px; color: var(--words3); }
 .row > .going-name { flex: 0 1 auto; }
 .row > .going-says { flex: 1 1 0; min-width: 40%; color: var(--words3); }
-.going-go .helper-time { margin-left: auto; }
+.going-go .helper-time, .going-holds { margin-left: auto; }
+.going-holds { flex: none; color: var(--words2); font: var(--second); }
+.going-holds + .helper-time { margin-left: 0; }
 .going-line.calls-you :is(.ico, .going-says) { color: var(--ask-words); }
 .going-line:has(.act) .going-go { padding-right: 112px; }
 .going-end { position: absolute; top: 2px; right: 4px; }
@@ -964,6 +1036,50 @@
 .helper-acts.goes-on { flex-wrap: nowrap; }
 .helper-acts .icon { width: 20px; height: 20px; }
 .who-helps .helps:has(.goes-on) .helper-time { display: none; }
+/* What one can do for one that waits, and before that what it means. In a list it comes with the pointer. */
+.helper-starts { flex: none; display: flex; align-items: center; gap: 6px; }
+.helper-starts .act { height: 20px; }
+/* In a list the computer is a sign alone, where its words would lie over the name, and in the smallest window too. */
+.helper-starts [data-does="elsewhere"] .ico { display: none; }
+.who-helps .helper-starts [data-does="elsewhere"] { padding: 0 6px; }
+.who-helps .helper-starts [data-does="elsewhere"] > span { display: none; }
+.who-helps .helper-starts [data-does="elsewhere"] .ico { display: block; }
+@container pane (max-width: 760px) {
+  .starts-in-list [data-does="elsewhere"] { padding: 0 6px; }
+  .starts-in-list [data-does="elsewhere"] > span { display: none; }
+  .starts-in-list [data-does="elsewhere"] .ico { display: block; }
+}
+.starts-cost { margin-right: 2px; font: var(--second); color: var(--words3); white-space: nowrap; }
+.helps > .helper-starts { position: absolute; top: 0; right: 0; height: 32px; margin-right: 36px; opacity: 0; pointer-events: none; }
+.helps:has(.helper-starts):hover, .helps:has(.helper-starts :focus-visible) { display: flex; align-items: center; border-radius: 10px; background: var(--helper-over, var(--soft)); }
+.helps:hover > .helper-starts, .helps > .helper-starts:has(:focus-visible) { position: static; opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+.helps:has(.helper-starts):hover .helper, .helps:has(.helper-starts :focus-visible) .helper { flex: 1; width: auto; min-width: 0; background: none; }
+.who-helps .helps:has(.helper-starts):hover .helper-first .helper-name { max-width: none; }
+/* Of two lines both end before the presses. */
+.crew-list .helps > .helper-starts { height: 42px; }
+.crew-list .helps:has(.helper-starts):hover .helper { padding-right: 10px; }
+.crew-list .helps:has(.helper-end):has(.helper-starts):hover .helper-time { visibility: hidden; }
+/* Who that is and what a press means come first. The computer has its place in the other lists and in its own talk. */
+@container pane (max-width: 640px) {
+  .who-helps .helps:has(.helper-starts):hover .helper-first .helper-name { flex: 0 1 auto; }
+  .who-helps .helps:has(.helper-starts):hover .helper-now, .who-helps .helper-starts [data-does="elsewhere"] { display: none; }
+  .crew-list .helps > .helper-starts { flex-wrap: wrap; justify-content: flex-end; align-content: center; gap: 0 6px; width: 172px; }
+  .crew-list .starts-cost { flex: 0 0 100%; margin: 0; line-height: 18px; text-align: right; }
+}
+/* Over the box how long it waits gives way to what it waits for and what one can do. */
+.talk-now:has(.helper-starts) :is(.with-grows, .talk-since) { display: none; }
+.talk-now .helper-starts { margin: 0 -28px 0 auto; }
+/* Over the box a narrow window has them under the line: what is missing and what a press means are both said in full. */
+@container pane (max-width: 560px) {
+  .talk-now:has(.helper-starts) { flex-wrap: wrap; row-gap: 0; height: auto; }
+  .talk-now .helper-starts { flex: 0 0 calc(100% + 30px); justify-content: flex-end; height: 28px; margin-right: -30px; }
+  .talk-now .starts-cost { flex: 1; }
+  .talk-now .helper-starts .act { padding: 0 9px; }
+}
+@container pane (max-width: 440px) {
+  .talk-now .helper-starts [data-does="elsewhere"] > span { display: none; }
+  .talk-now .helper-starts [data-does="elsewhere"] .ico { display: block; }
+}
 /* How all of a swarm stand: a comb, in which each keeps its place. */
 .comb { position: relative; width: calc((var(--columns) + 0.5) * var(--wide)); height: calc(var(--wide) * 2.85); --wide: 16px; margin: 4px 10px 8px; }
 .comb-one { position: absolute; left: calc(var(--column) * var(--wide)); top: calc(var(--row) * var(--wide) * 0.87); width: var(--wide); height: calc(var(--wide) * 1.1); display: grid; place-items: center; border-radius: var(--r-chip); color: var(--who); }
@@ -1203,6 +1319,7 @@ a.named:hover { background: var(--pressed); }
 
 /* A question comes out of the box, over it. The talk behind it stays where it is. */
 .question-place:empty { display: none; }
+.question-place.glass { --pop-fill: var(--question-fill); --pop-filter: var(--question-filter); }
 .box-asks > .edge-place { display: none; }
 .question { display: grid; grid-template-rows: 1fr; animation: question-comes var(--changes) var(--lands); transition: grid-template-rows var(--comes) var(--lands), opacity var(--goes) var(--lands); }
 .question.question-goes { grid-template-rows: 0fr; pointer-events: none; opacity: 0; }
@@ -1216,8 +1333,8 @@ a.named:hover { background: var(--pressed); }
 @container pane (max-height: 440px) { .question-words { max-height: 92px; } }
 .asked { display: flex; gap: 10px; font: var(--asked); }
 .asked span { min-width: 0; overflow-wrap: anywhere; }
-.asked .question-more { flex: none; margin-left: auto; font: var(--second); line-height: 1lh; color: var(--on-surface); }
-.act.question-of { max-width: 40%; height: 20px; margin-left: auto; padding: 0 6px; font: var(--second); color: var(--on-surface); }
+.asked .question-more { flex: none; margin-left: auto; font: var(--second); line-height: 1lh; color: var(--on-glass); }
+.act.question-of { max-width: 40%; height: 20px; margin-left: auto; padding: 0 6px; font: var(--second); color: var(--on-glass); }
 .question-of + .question-more { margin-left: 0; }
 .asked .needs { flex: none; height: 1lh; }
 /* A plan stands there as a question does, with its steps. */

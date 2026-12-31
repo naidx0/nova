@@ -201,6 +201,7 @@ fn roads(nova: &mut Nova) {
             nova.unlink(&road);
         }
     }
+    crate::setup::knows(nova, &control, &mine.iter().map(ToString::to_string).collect::<Vec<_>>());
     for id in mine {
         let road = id.to_string();
         if !nova.roads().contains(&road) {

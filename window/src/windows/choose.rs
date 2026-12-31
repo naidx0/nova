@@ -9,7 +9,7 @@ use nova_model::{Answer, AskId, ThingId};
 use nova_windows::{Open, meant as means};
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{Lending, Picture, asks, blind, lend, lending, open, seen, tab};
+use super::{Lending, Picture, asks, blind, lend, lend_as, lending, open, seen, tab};
 use crate::areas::Area;
 use crate::float::Under;
 use crate::news::News;
@@ -18,6 +18,13 @@ use crate::press::{drawn_in, press};
 use crate::start::Icon;
 
 pub const NAME: &str = if could() { "Lend a window" } else { "Lend a tab of Chrome" };
+/// The answer that stands only here, at the computer where the window is: every window of its program, whose number follows.
+/// No engine hears it.
+const WHOLE: u32 = u32::MAX;
+/// A press this soon after the question began to mean another window was for the one before, in seconds.
+const JUST: f64 = 0.35;
+/// Longer names of programs are cut in an answer.
+const PROGRAM: usize = 28;
 /// Seconds between two looks at which window a question means, while one can see it.
 const AGAIN: f64 = 1.0;
 
@@ -136,10 +143,25 @@ fn pick(nova: &mut Nova, n: usize) {
 pub fn answers(nova: &mut Nova, thing: ThingId, ask: AskId, answer: &Answer) -> bool {
     let asks = nova.desk.questions(thing).iter().any(|q| q.id == ask && q.window.is_some());
     // The question goes with the window: one that is lent already is a yes that was given.
-    if !asks || *answer != Answer::Picked(vec![0]) {
+    let whole = if let Answer::Picked(it) = answer
+        && let [WHOLE, process] = it[..]
+    {
+        Some(process)
+    } else {
+        None
+    };
+    if !asks || whole.is_none() && *answer != Answer::Picked(vec![0]) {
         return true;
     }
+    if seen(nova).turned.get(&ask).is_some_and(|at| nova.clock - at < JUST) {
+        return false;
+    }
     match seen(nova).fits.get(&ask).cloned().flatten() {
+        Some(open) if whole.is_some() && open.of.map(|it| it.process) == whole => {
+            lend_as(nova, &open, thing, Some(ask), true);
+        }
+        // It is another one than stood on the button, so the question stays.
+        _ if whole.is_some() => {}
         Some(open) => lend(nova, &open, thing, Some(ask)),
         None => choose(nova, thing, Some(ask)),
     }
@@ -155,6 +177,13 @@ pub fn meant(nova: &Nova, q: &Question) -> Option<String> {
     })
 }
 
+/// What lends every window of its program. Nothing where only single windows are lent.
+pub fn whole(nova: &Nova, q: &Question) -> Option<(String, Answer)> {
+    let open = seen(nova).fits.get(&q.id)?.as_ref().filter(|_| q.window.is_some())?;
+    let says = format!("Lend {} for this session", nova_model::clip(&open.program, PROGRAM));
+    Some((says, Answer::Picked(vec![WHOLE, open.of?.process])))
+}
+
 /// Which windows the questions in sight mean. Looked at again while one can see them: windows come and go.
 pub(super) fn look(nova: &mut Nova) -> Option<f64> {
     let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
@@ -166,6 +195,7 @@ pub(super) fn look(nova: &mut Nova) -> Option<f64> {
     if asks.is_empty() {
         if !seen(nova).fits.is_empty() {
             lending(nova).fits.clear();
+            lending(nova).turned.clear();
         }
         return None;
     }
@@ -176,8 +206,12 @@ pub(super) fn look(nova: &mut Nova) -> Option<f64> {
     }
     let all = open(nova);
     let now: HashMap<_, _> = asks.into_iter().map(|(id, words)| (id, means(&all, &words).cloned())).collect();
-    let next = nova.clock + AGAIN;
+    let (clock, next) = (nova.clock, nova.clock + AGAIN);
     let it = lending(nova);
+    let is = |it: &Option<Open>| it.as_ref().map(|it| (it.id, it.of));
+    for (id, _) in now.iter().filter(|(id, now)| it.fits.get(id).is_some_and(|old| is(old) != is(now))) {
+        it.turned.insert(*id, clock);
+    }
     (it.fits, it.fits_at) = (now, next);
     Some(next)
 }

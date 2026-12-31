@@ -1947,7 +1947,7 @@ fn pictures_of_one_yes_for_my_sign_ins() {
             s.run(2_500.0);
             s.still(&format!("sign-ins-question-{name}-{wide}"));
             s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "everywhere"));
-            s.press("#settings");
+            s.general();
             s.run(2_500.0);
             let row = s.one("#sign-ins-everywhere");
             s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
@@ -2478,8 +2478,6 @@ fn what_i_marked_in_another_browser_is_on_the_first_new_page() {
     s.press("#bring-over");
     s.run(300.0);
     let line = format!("#set-{}", from.to_lowercase());
-    s.press(&line);
-    s.until("it counts", |s| s.says(&line).contains("1 bookmark"));
     assert!(!seen(&s.window.nova).known.is_marked("https://bread.example/loaf"), "nothing before I say so");
     s.press(&line);
     s.until("the tick", |s| !s.all(".set-tick").is_empty());
@@ -2784,40 +2782,20 @@ fn an_archive_without_passwords_goes_to_the_agent_and_the_words_wait_for_it() {
     assert!(!seen(&s.window.nova).known.is_marked("https://bread.example/"));
 }
 
-/// Somebody new does not look for it in the settings.
+/// The file that a browser saved goes the same way as ever, and what comes stands on a new tab.
 #[test]
-fn a_new_tab_offers_what_i_have_in_another_browser_until_it_came_or_i_close_the_line() {
-    let new_tab = |s: &mut Screen| {
-        s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
-        s.run(300.0);
-    };
-    let begun = || {
-        let mut s = Screen::new();
-        page(&mut s);
-        new_tab(&mut s);
-        assert_eq!(s.all("#bring-first").len(), 1);
-        s
-    };
-    let is_kept = |s: &mut Screen| {
-        let file = s.window.nova.data.join("window/brought-over");
-        s.until("it is written down", |_| file.exists());
-        new_tab(s);
-        assert!(s.all("#bring-first").is_empty());
-    };
-    let mut s = begun();
-    s.press("#bring-never");
-    s.run(300.0);
-    assert!(s.all("#bring-first").is_empty());
-    is_kept(&mut s);
-    // Its own menu, and what comes stands in its place.
-    let mut s = begun();
+fn bookmarks_out_of_a_file_stand_on_a_new_tab() {
+    let mut s = Screen::new();
+    page(&mut s);
     let file = s.window.nova.data.join("bookmarks.html");
     std::fs::write(
         &file,
         "<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF=\"https://bread.example/\">Loaf</A></DL>",
     )
     .unwrap();
-    s.press("#bring-first");
+    s.press("#connections");
+    s.run(400.0);
+    s.press("#setup-here");
     s.run(300.0);
     s.press("#set-file");
     let (_, then) = s.window.nova.take_dialogs().pop().expect("a window for files");
@@ -2826,16 +2804,11 @@ fn a_new_tab_offers_what_i_have_in_another_browser_until_it_came_or_i_close_the_
     s.run(300.0);
     assert_eq!((s.says(".yes-title"), s.all("#yes-along").len()), ("Bring in your bookmarks?".into(), 0));
     says_yes(&mut s);
+    let kept = s.window.nova.data.join("window/brought-over");
+    s.until("it is written down", |_| kept.exists());
+    s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
+    s.run(600.0);
     assert_eq!(s.all(".pane.on .site").len(), 1);
-    assert!(s.all("#bring-first").is_empty());
-    is_kept(&mut s);
-    // Who has been to many pages has settled in.
-    let mut s = begun();
-    let many =
-        |n| nova_pages::others::Page { address: format!("https://site{n}.example/"), times: 1, ..Default::default() };
-    web(&mut s.window.nova).known.brought((0..20).map(many).collect(), 0);
-    new_tab(&mut s);
-    assert!(s.all("#bring-first").is_empty());
 }
 
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`.
@@ -2854,7 +2827,9 @@ fn pictures_of_what_comes_from_another_browser() {
         s.shot(&format!("bring-first-narrow-{frame}"));
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         s.run(300.0);
-        s.press("#bring-first");
+        s.press("#connections");
+        s.run(400.0);
+        s.press("#setup-here");
         s.run(400.0);
         s.shot(&format!("bring-first-menu-{frame}"));
         s.key(Key::Escape, PLAIN);
@@ -5280,9 +5255,10 @@ fn what_lies_on_the_glass_is_read_over_a_white_picture_too() {
     assert!(quiet >= 4.5, "quiet words over white: {quiet}");
     for (ground, behind) in [("black", 0.0), ("rgb(90 90 90)", 90.0)] {
         let (is, _) = over(&mut s, ground);
-        // What opens is frosted on both systems (#729), "a bit more transparent" than at first: `--frost-colour`.
-        let frost = 0.62 * 48.0 + 0.38 * 0.42 * behind;
-        assert!((f32::from(is) - frost).abs() < 3.0, "{ground} comes through as {is}, not as {frost}");
+        // What opens is as clear on both systems as 0.0.10 had it on a Mac.
+        let y = behind / 255.0;
+        let clear = 255.0 * (0.035 + 0.965 * (0.045 + 0.295 * y * (1.3 - 0.3 * y)));
+        assert!((f32::from(is) - clear).abs() < 3.0, "{ground} comes through as {is}, not as {clear}");
     }
 }
 
@@ -5444,7 +5420,7 @@ fn after_a_sign_in_one_is_where_one_wanted_to_and_not_at_the_start() {
 }
 
 #[test]
-fn setup_here_finds_saved_passwords_and_pairs_a_computer_from_a_new_tab() {
+fn setup_here_finds_saved_passwords_and_pairs_a_computer() {
     for (look, width) in [("dusk", 480.), ("night", 1000.)] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(width, 830., 1.);
@@ -5454,8 +5430,9 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer_from_a_new_tab() {
             let _ = d.new_tab(Strip::Agent);
         });
         s.run(400.);
-        assert!(s.says("#bring-first").contains("Set up this computer"));
-        s.press("#bring-first");
+        s.press("#connections");
+        s.run(400.);
+        s.press("#setup-here");
         s.run(400.);
         s.shot(&format!("setup-menu-{look}"));
         // Without a browser there is only the file that one has.
@@ -5464,7 +5441,7 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer_from_a_new_tab() {
         let (_, then) = s.window.nova.take_dialogs().pop().expect("choose the export");
         then(&mut s.window.nova, vec![]);
         s.run(400.);
-        assert!(s.all(ASKS).is_empty() && !s.all("#bring-first").is_empty());
+        assert!(s.all(ASKS).is_empty() && !s.all(".set-up").is_empty());
         s.press("#set-computer");
         s.until("it asks for the link", |s| !s.all("#join-link").is_empty());
         s.run(500.);
@@ -5505,12 +5482,10 @@ fn setup_here_reads_no_profile_before_i_press_and_says_what_stays_in_chrome() {
     let all = serde_json::json!({"roots":{"bookmark_bar":{"children":[leaf]}}});
     // What is written only now comes, so nobody read it before.
     std::fs::write(bookmarks, all.to_string()).unwrap();
-    s.press("#set-chrome");
-    s.until("preview after consent", |s| s.says("#set-chrome").contains("1 bookmark"));
-    assert!(s.says("#set-chrome").contains("Sites ask you to sign in again"));
     assert!(!seen(&s.window.nova).known.is_marked("https://orchard.example/"));
     s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
+    assert!(s.says("#set-chrome").contains("Sites ask you to sign in again"));
     assert!(seen(&s.window.nova).known.is_marked("https://orchard.example/"));
 }
 
@@ -5538,7 +5513,9 @@ fn photos_of_setting_up_this_computer() {
             s.window.ui.set_viewport(wide, high, 2.0);
             s.run(600.0);
             s.shot(&format!("set-up-{frame}-{wide}"));
-            s.press("#bring-first");
+            s.press("#connections");
+            s.run(400.0);
+            s.press("#setup-here");
             s.run(400.0);
             s.shot(&format!("set-up-{frame}-{wide}-menu"));
             s.key(Key::Escape, PLAIN);

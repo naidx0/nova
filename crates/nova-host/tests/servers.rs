@@ -163,7 +163,7 @@ fn files(at: &Path) -> Vec<PathBuf> {
     all.flat_map(|path| if path.is_dir() { files(&path) } else { vec![path] }).collect()
 }
 
-fn holds(at: &Path, words: &str) -> Vec<PathBuf> {
+pub fn holds(at: &Path, words: &str) -> Vec<PathBuf> {
     let has = |path: &PathBuf| fs::read(path).is_ok_and(|all| all.windows(words.len()).any(|w| w == words.as_bytes()));
     files(at).into_iter().filter(has).collect()
 }

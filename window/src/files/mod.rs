@@ -2,6 +2,9 @@
 //! `file:` address, so that an agent's hand on a page works on it too. What the engine of the browser shows best it shows
 //! (pages, PDF, video, sound). The rest the window draws itself. A file that was written again shows again.
 
+mod beside;
+#[cfg(test)]
+mod beside_tests;
 mod card;
 mod draws;
 pub mod far;
@@ -103,6 +106,8 @@ struct Open {
     /// When it was read or one could see it last, in seconds of the window.
     seen: f64,
     known: Stamps,
+    /// How each file that the engine of the browser shows here stood when it got it last, with what lies beside it.
+    stood: HashMap<PathBuf, Stamps>,
     also: Arc<Mutex<Vec<PathBuf>>>,
     /// Without news: only the pane itself wants to know.
     place: Rc<RefCell<Place>>,
@@ -154,12 +159,17 @@ fn says_all(nova: &Nova, thing: ThingId) -> String {
     }
 }
 
+/// The engine of the browser shows it, and the window draws nothing of it.
+fn by_engine(kind: FileKind) -> bool {
+    matches!(kind, FileKind::Page | FileKind::Pdf | FileKind::Video | FileKind::Sound)
+}
+
 /// How it is shown now.
 fn kind(nova: &Nova, thing: ThingId, path: &Path) -> FileKind {
     let as_text = nova.see::<Files>().open.get(&thing).is_some_and(|it| it.as_text);
     match FileKind::of(&path.to_string_lossy()) {
-        // Without what lies beside it a page is only half of one.
-        FileKind::Page if !nova.desk.is_here(thing) => FileKind::Text,
+        // Nothing hidden is a page's to have, so one that is hidden itself could not stand there.
+        FileKind::Page if !nova.desk.is_here(thing) && !beside::can(&path.to_string_lossy()) => FileKind::Text,
         _ if as_text => FileKind::Text,
         kind => kind,
     }
@@ -184,7 +194,6 @@ fn got(nova: &Nova, thing: ThingId) -> Option<&Got> {
 
 /// The window draws it, and no engine is asked for it.
 pub fn draws(nova: &Nova, thing: ThingId) -> bool {
-    let by_engine = |it| matches!(it, FileKind::Page | FileKind::Pdf | FileKind::Video | FileKind::Sound);
     path(nova, thing).is_some_and(|path| {
         !by_engine(kind(nova, thing, &path)) || !nova.desk.is_here(thing) && far::lies(nova, thing).is_none()
     })
@@ -290,7 +299,8 @@ fn rests(nova: &mut Nova) {
     let files = nova.my::<Files>();
     for thing in closed {
         if let Some(it) = files.open.remove(&thing).filter(|_| !settled.contains(&thing)) {
-            files.left.insert(thing, it.empty());
+            // Its page went from the engine too, and the next one begins with the file as it is then.
+            files.left.insert(thing, Open { stood: HashMap::new(), ..it.empty() });
         }
     }
     over.iter().for_each(|it| _ = files.left.remove(it));
@@ -334,7 +344,11 @@ fn came(nova: &mut Nova, thing: ThingId, at: &Path, of: FileKind, it: Reading) {
         return;
     }
     open.lost = false;
-    let again = matches!((&open.got, &it.got), (Some(Got::Page), Got::Page));
+    // The engine has what it got last, whatever one sees meanwhile: the code of it, the next page, or that this one is gone.
+    // One of this computer that is not there it tried as well.
+    let has = matches!(it.got, Got::Page) || here && by_engine(of) && matches!(it.got, Got::Not(_));
+    let was = has.then(|| open.stood.insert(at.to_owned(), it.known.clone())).flatten();
+    let again = matches!(it.got, Got::Page) && was.is_some_and(|was| was != it.known);
     let made = of == FileKind::Blender && matches!(it.got, Got::Solid(_));
     (open.got, open.known, open.began, open.round) = (Some(it.got), it.known, Some(it.began), open.round + 1);
     open.seen = now;
@@ -441,7 +455,10 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
         shots::says_from(nova, talk, shot).unwrap_or_else(|| shots::called(nova, shot).into())
     });
     let (is_read, file) = (read.is_some(), read.unwrap_or(kept));
-    let (is, far) = (FileKind::of(&file.to_string_lossy()), far::on(nova, thing));
+    let (is, far) = (
+        FileKind::of(&file.to_string_lossy()),
+        beside::says(nova, thing, FileKind::of(&file.to_string_lossy()) == FileKind::Page),
+    );
     let name = nova.desk.file_called(&file.to_string_lossy()).to_owned();
     let as_text = nova.see::<Files>().open.get(&thing).is_some_and(|it| it.as_text);
     // Its tab has its name already, so here stands where it lies. A folder that Nova made for it is no place anybody knows.
@@ -478,9 +495,9 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
             <span class="file-icon" title={is.word()}><i:{icon}/></span>
             <b class="fades" title={if is_read { file.to_string_lossy().into_owned() } else { says::short_path(&file.to_string_lossy()) }}>{says}</b>
             if let Some(it) = &folder { <span class="file-lies fades">{it}</span> }
-            if let Some(it) = &far { <span class="file-kind">{format!("on {it}")}</span> }
+            if let Some(it) = &far { <span class="file-kind">{it}</span> }
             <span class="file-gap"></span>
-            if matches!(is, FileKind::Markdown | FileKind::Table) || is == FileKind::Page && far.is_none() {
+            if matches!(is, FileKind::Markdown | FileKind::Table | FileKind::Page) {
                 <button class="icon file-turns" title={looks} aria-label={looks} on:click={press(move |n| turn(n, thing))}><i:{if as_text { Icon::View } else { Icon::Code }}/></button>
             }
             if let Some((pane, full)) = pane {

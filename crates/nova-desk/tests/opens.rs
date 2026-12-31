@@ -859,6 +859,7 @@ fn what_goes_on_after_its_tab_is_closed_is_said_once_and_can_be_stopped() {
         since: 1,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     s.app.desk.hear(&road(0), Down::Jobs(vec![job.clone()]));
     s.desk().shut_tool(View::Thing(terminal));

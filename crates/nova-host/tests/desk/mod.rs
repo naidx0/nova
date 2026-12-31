@@ -178,6 +178,7 @@ pub struct Window {
     pub servers: BTreeMap<ServerId, Server>,
     pub plans: BTreeMap<PlanId, plans::Plan>,
     pub drafts: BTreeMap<DraftId, Draft>,
+    pub batches: BTreeMap<BatchId, Batch>,
     pub items: HashMap<ThingId, BTreeMap<u64, Item>>,
     /// The main agent, as the host names it.
     pub nova: Option<ThingId>,
@@ -187,6 +188,7 @@ pub struct Window {
     pub windows: Vec<WindowAsk>,
     /// The windows that are to come in front, with the question that waits for it.
     pub shows: Vec<(uuid::Uuid, LentId)>,
+    pub others: Vec<Another>,
     /// What Nova does here.
     pub heres: Vec<tools::DoHere>,
     pub sets: Vec<tools::SetHere>,
@@ -273,11 +275,13 @@ impl Window {
             servers: BTreeMap::new(),
             plans: BTreeMap::new(),
             drafts: BTreeMap::new(),
+            batches: BTreeMap::new(),
             items: HashMap::new(),
             done: vec![],
             pages: vec![],
             windows: vec![],
             shows: vec![],
+            others: vec![],
             heres: vec![],
             sets: vec![],
             answered: HashSet::new(),
@@ -333,6 +337,7 @@ impl Window {
                     self.servers.clear();
                     self.plans.clear();
                     self.drafts.clear();
+                    self.batches.clear();
                     self.gone.clear();
                 }
                 for row in rows {
@@ -345,6 +350,7 @@ impl Window {
                         }
                         Row::Room(_) => {}
                         Row::Gone(Gone::Thing(thing)) => {
+                            self.batches.remove(&BatchId(thing.0));
                             self.things.remove(&thing);
                             self.gone.insert(thing);
                         }
@@ -369,6 +375,7 @@ impl Window {
                         Row::Gone(Gone::Plan(id)) => drop(self.plans.remove(&id)),
                         Row::Draft(it) => drop(self.drafts.insert(it.id, it)),
                         Row::Gone(Gone::Draft(id)) => drop(self.drafts.remove(&id)),
+                        Row::Batch(it) => drop(self.batches.insert(it.id, it)),
                         Row::Gone(Gone::Routine(id)) => drop(self.routines.remove(&id)),
                         Row::Rule(rule) => drop(self.rules.insert(rule.id, rule)),
                         Row::Gone(Gone::Rule(id)) => drop(self.rules.remove(&id)),
@@ -406,13 +413,14 @@ impl Window {
             Down::Terminal { .. } => self.screens += 1,
             Down::Rights(it) => self.rights = Some(it),
             Down::Plans(it) => self.used = it,
-            Down::Devices(_) | Down::Door(_) | Down::Busy(_) | Down::Does { .. } => {}
+            Down::ComesNewest | Down::Devices(_) | Down::Door(_) | Down::Busy(_) | Down::Does { .. } => {}
             Down::Jobs(it) => self.jobs = it,
             Down::Renewal(it) => self.renewals.push(it),
             Down::Waits(it) => (self.waits, self.waits_said) = (it, self.waits_said + 1),
             Down::Page(ask) => self.pages.push(ask),
             Down::Window(ask) => self.windows.push(ask),
             Down::ShowLent { id, lent } => self.shows.push((id, lent)),
+            Down::Another(it) => self.others.push(it),
             Down::Here(it) => self.heres.push(it),
             Down::Again { page } => self.again.push(page),
             Down::SetHere(it) => self.sets.push(it),

@@ -11,7 +11,7 @@ pub mod larges;
 pub mod rights;
 mod sees;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use std::cell::RefCell;
 use std::time::Duration;

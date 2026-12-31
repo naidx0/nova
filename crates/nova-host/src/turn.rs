@@ -19,11 +19,13 @@ use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER, Item,
     ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
-    Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
+    Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account,
+    proof::{self, Measured},
+    says_nothing,
     times::BEAT,
     tools::{NAMED, is_for},
 };
-use nova_store::{Error, Keep, News, Result, Turn, Write, now};
+use nova_store::{Error, Finder, Keep, News, Result, Turn, Write, now};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -148,6 +150,8 @@ pub struct Worker {
     over: bool,
     /// Messages waited for their plan as the turn began that runs now, so its end says nothing of them.
     stood: bool,
+    /// What was done for the answer to the question that it is at.
+    work: sources::Work,
 }
 
 struct Steering {
@@ -694,6 +698,22 @@ fn end_turn(
     }
 }
 
+/// Of a turn with more commands and changes than this nothing is said of what it measured.
+const MANY: usize = 5_000;
+
+/// What the commands of this turn measured before and after it changed the code. `since`: when it began. All of it is read, or
+/// the first change could be one from its middle, and beside the writer, for a turn of hours has thousands of rows.
+fn measured(finder: &Finder, thing: ThingId, run: RunId, since: Ms, ended: &Ended) -> Result<Vec<Measured>> {
+    let mut items = vec![];
+    finder.changed(thing, 0, since, |item| {
+        let counts = matches!(&item.body, Body::Call(it) if matches!(it.tool, Tool::Run | Tool::Write));
+        if counts && item.run == Some(run) && items.len() <= MANY {
+            items.push(item);
+        }
+    })?;
+    Ok(if items.len() > MANY { vec![] } else { proof::measured(items.iter(), ended) })
+}
+
 /// What the agent left running has ended with its program. It may have promised to come back when that is done.
 /// `over`: what is to be said of that, and whether the session stands there for it.
 fn left_ended(w: &mut Write, thing: ThingId, over: Option<(&str, bool)>) -> Result<()> {
@@ -916,6 +936,7 @@ fn claim(w: &mut Write, mut item: Item, run: RunId, into: bool) -> Result<bool> 
     }
     item.run = Some(run);
     item.stands = into.then_some(item.n);
+    crate::batches::took(w, &item)?;
     w.put_item(item)?;
     Ok(true)
 }
@@ -1339,6 +1360,7 @@ impl Worker {
                 ahead: false,
                 over: false,
                 stood: false,
+                work: sources::Work::default(),
             },
         )
     }
@@ -1871,7 +1893,7 @@ impl Worker {
         let (mut looks, mut ran) = (Instant::now(), true);
         let enough = |all: &Vec<ThingId>| {
             let most = if host.is_short() { READY_WHERE_SHORT.min(host.limits.ready) } else { host.limits.ready };
-            all.iter().rev().skip(most).any(|it| *it == thing)
+            all.iter().rev().skip(most).any(|it| *it == thing) || host.swarm.is_to_go(thing)
         };
         // Somebody may still write to one that was started early.
         let mut tight =
@@ -2084,7 +2106,8 @@ impl Worker {
                 () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if makes_room => {
                     looks = self.goes_if_free(&mut ran).await;
                 }
-                // Enough others came to rest after it, or it rested long enough where memory is short, and nobody looks at it.
+                // Nobody looks at it, and enough others came to rest after it, one that waits needs its memory, or it rested
+                // long enough where memory is short.
                 () = async {
                     loop {
                         let (all, over) = (enough(&ready.borrow_and_update()), tight <= Instant::now());
@@ -3240,7 +3263,7 @@ impl Worker {
             pieces.ends();
         }
         if let Some(diary) = t.diary.take() {
-            ended.wrote = diary.ends().await;
+            (ended.wrote, ended.changed_at) = diary.ends().await;
         }
         let mut seen: Vec<library::Seen> = vec![];
         let mut rows = None;
@@ -3251,15 +3274,21 @@ impl Worker {
         if let Ok((mut all, mut told)) = host.write(Keep::Soon, looks_back) {
             told.changed |= !ended.wrote.is_empty();
             rows = Some(all.clone());
+            let (thing, run, at, mut work) = (self.thing, t.run, t.at, std::mem::take(&mut self.work));
+            let (engine, so_far) = (host.clone(), ended.clone());
             let looks = move || {
+                // Without these nothing says where the answer comes from and what was measured, and the turn ends all the same.
+                _ = all.reads_more(&engine, &mut work, thing, run, at);
+                let numbers = engine.finds().and_then(|it| measured(&it, thing, run, at, &so_far)).unwrap_or_default();
                 all.looks(&folder);
                 let (made, sites) = made::all(&told, &folder, t.at);
                 let seen = made.iter().filter_map(|url| library::look(url)).collect();
-                (all, made, sites, seen)
+                (all, made, sites, seen, work, numbers)
             };
-            if let Ok((all, made, sites, all_seen)) = spawn_blocking(looks).await {
-                (ended.made, ended.sites, seen) = (made, sites, all_seen);
+            if let Ok((all, made, sites, all_seen, work, numbers)) = spawn_blocking(looks).await {
+                (ended.made, ended.sites, seen, ended.numbers) = (made, sites, all_seen, numbers);
                 rows = Some(all);
+                self.work = work;
             }
         }
         if let (Why::Done, Some(Spent { output: Some(tokens), .. })) = (&ended.why, ended.spent) {
@@ -3494,9 +3523,13 @@ impl Worker {
                 let Some((item, run)) = t.message else { return Ok(Some(why)) };
                 host.plan_after(&t.agent);
                 let ended = t.ended(why);
+                let (its, at) = (t.run, t.at);
+                let last = host.write(Keep::Soon, |w| w.newest(thing, 0, sources::BACK))?;
+                let mut rows = sources::rows(&last, its);
+                _ = rows.reads_more(&host, &mut self.work, thing, its, at);
                 t.turns(Runs::Nothing, run);
                 let stops = host.write(Keep::Soon, |w| {
-                    end_turn(w, thing, ended, Some(item), None, None, None)?;
+                    end_turn(w, thing, ended, Some(item), None, None, Some(&rows))?;
                     w.set_turn(thing, Some(&t.turn()))?;
                     stopping(w, run)
                 })?;
@@ -4359,7 +4392,7 @@ impl Host {
         Ok(nova_agents::told(&**agent, health::rights_with(w, thing, Some(name))?, guarded) == has)
     }
 
-    fn shows(&self, thing: ThingId) -> bool {
+    pub(crate) fn shows(&self, thing: ThingId) -> bool {
         self.core().windows.values().any(|it| it.open.contains(&thing))
     }
 
@@ -4650,6 +4683,43 @@ mod tests {
         };
         let item = store.write(Keep::Soon, think).unwrap().0.unwrap();
         assert!(matches!(item.body, Body::Thought { took: Some(0), .. }), "{item:?}");
+    }
+
+    /// Its first command ran thousands of steps before its last one. One that ran in the turn before is not of this one.
+    #[test]
+    fn what_a_turn_of_hours_measured_first_is_set_beside_what_it_measured_last() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+        let (thing, run) = (ThingId::new(), RunId::new());
+        let step = |tool, target: &str, out: &str| {
+            let (target, out, took) = (target.into(), out.into(), Some(1));
+            Body::Call(Call { tool, target, out, took, state: CallState::Done, ..Call::default() })
+        };
+        let print = |out| step(Tool::Run, "node print.js", out);
+        let write = |store: &mut Store, run, all: Vec<Body>| {
+            let adds =
+                |w: &mut Write| all.into_iter().try_for_each(|it| w.add(thing, ItemId::new(), Some(run), it).map(drop));
+            store.write(Keep::Soon, adds).unwrap();
+        };
+        let kind = Kind::Thread { pick: None };
+        let row = Thing::new(thing, WorkspaceId::new(), kind, "One".into(), 1);
+        store.write(Keep::Soon, |w| w.put_thing(row)).unwrap();
+        write(&mut store, RunId::new(), vec![print("Print a week 9000 ms")]);
+        write(&mut store, run, vec![print("Print a week 1840 ms"), step(Tool::Write, "src/pay.ts", "")]);
+        write(
+            &mut store,
+            run,
+            (0..6_000).map(|n| step(Tool::Read, &format!("src/{n}.ts"), "One line of it.")).collect(),
+        );
+        write(&mut store, run, vec![print("Print a week 410 ms")]);
+        let says = |store: &Store| {
+            let all = measured(&store.finder().unwrap(), thing, run, 0, &Ended::default()).unwrap();
+            all.into_iter().map(|it| (it.before, it.after)).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&store), [("1840".into(), "410".into())]);
+        // With more than can be held at once nothing is said, and not something that may be wrong.
+        write(&mut store, run, (0..MANY).map(|_| print("Print a week 400 ms")).collect());
+        assert_eq!(says(&store), []);
     }
 
     /// Sessions as the engine moves them, without programs. Each message to one that rests is a turn of it.

@@ -262,6 +262,11 @@ impl Nova {
         self.small && name == crate::reach::NAME || self.see::<Mine>().0.as_ref().is_some_and(|open| open.name == name)
     }
 
+    /// Something lies over the talk: the settings, the search, a sheet or a question.
+    pub fn is_covered(&self) -> bool {
+        self.desk.over() != Over::Nothing || self.see::<Mine>().0.is_some() || self.see::<Top>().0.is_some()
+    }
+
     pub fn is_open_over(&self, name: &str) -> bool {
         self.see::<Top>().0.as_ref().is_some_and(|open| open.name == name)
     }

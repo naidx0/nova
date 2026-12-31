@@ -9,6 +9,10 @@
 .kind { height: 32px; color: var(--words3); }
 .kind:hover { color: var(--words); }
 .lasts { padding-top: 12px; }
+/* As the lines of sessions, and a little higher: there are only four, and each is a whole sentence. */
+.ideas { display: grid; gap: 2px; padding-top: 14px; --goes-rests: var(--words2); }
+.idea { height: auto; min-height: 44px; padding: 8px 12px; font: var(--name); }
+.idea-goes { flex: none; margin-left: auto; color: var(--words3); }
 /* The row belongs to the box over it, 16 away from what one reads there, and the list is a group of its own, 24 further. */
 .others > :is(.kinds, .sites) + .ways { margin-top: 16px; }
 .begins-behind { display: flex; justify-content: center; gap: 8px; margin: 12px 0 0; font: var(--second); color: var(--words3); }
@@ -20,9 +24,16 @@
 .run-line.run-over .run-goes > button { color: var(--words3); }
 .run-goes.run-still > button { cursor: default; }
 /* What one can do lies over the time, so that nothing gives way for it. */
-.run-does { position: absolute; right: 8px; top: 6px; pointer-events: none; opacity: 0; background: var(--raised); }
-.run-line:hover .run-does, .run-does:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
-.run-line:hover:has(.run-does) .run-goes > button > span:last-child { opacity: 0; }
+.run-ways { position: absolute; right: 8px; top: 6px; display: flex; gap: 2px; pointer-events: none; opacity: 0; background: var(--raised); }
+.run-line:hover .run-ways, .run-ways:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+:is(.run-line:hover:has(.run-does), .run-line:has(.run-ways :focus-visible)) { --when-seen: 0; }
+/* The words lie on the line itself, and it is as high as they are. They stand there also without the pointer. */
+.run-ways.run-again { top: 4px; right: 4px; pointer-events: auto; opacity: 1; background: none; animation: none; }
+/* How much, for how long and where, each under the one before. */
+.now-on { --when-wide: 44px; }
+.goes-holds, .goes-for { flex: none; color: var(--words3); font: var(--second); }
+.goes-holds { color: var(--words2); }
+.goes-for { opacity: var(--when-seen, 1); transition: opacity var(--row) var(--lands); }
 .made-last { max-width: 180px; }
 .made-line:not(.made-whole) { flex-wrap: nowrap; }
 /* The signs of the lists are drawn at the edge of their place, 2 further in than those of the row. */

@@ -16,9 +16,9 @@ use std::time::Duration;
 use nova_chrome::Tab;
 use nova_desk::{Desk, View, words};
 use nova_model::{
-    Answer, AskId, AskState, Lent, LentNeeds, Mark, Needs, PageAnswer, ThingId, Up, WindowAsk, WindowWant,
+    Another, Answer, AskId, AskState, Lent, LentNeeds, Mark, Needs, PageAnswer, ThingId, Up, WindowAsk, WindowWant,
 };
-use nova_windows::{Ask, End, Holder, LentId, News, Open, Right, Want, Windows};
+use nova_windows::{Ask, End, Holder, LentId, News, Open, Program, Right, Want, Windows};
 use uuid::Uuid;
 
 use crate::nova::{HERE, Nova};
@@ -27,7 +27,7 @@ use crate::start::FACES;
 use crate::talk::sees;
 use picture::{Picture, Stage};
 
-pub use choose::{NAME, answers, choose, meant, offers};
+pub use choose::{NAME, answers, choose, meant, offers, whole};
 pub use tab::{carry, forget, knows};
 pub use view::{Pane, SHEET, chips, lines};
 
@@ -40,6 +40,8 @@ pub struct Lending {
     /// The window that a yes to a question lends. None when it is not clear.
     fits: HashMap<AskId, Option<Open>>,
     fits_at: f64,
+    /// When a question that stood there began to mean another window.
+    turned: HashMap<AskId, f64>,
     /// What agents wait for, and in which window.
     asked: HashMap<Uuid, (LentId, u64)>,
     /// What each engine knows of.
@@ -82,6 +84,10 @@ struct One {
     at: At,
     name: String,
     program: String,
+    of: Option<Program>,
+    /// The person lends every window of its program to this thread. It stands with each of them and nowhere else, so it is
+    /// over with the last one, with the session and with this Nova.
+    whole: bool,
     held: Holder,
     /// Returns whose already posted tab news has yet to drain.
     returning: usize,
@@ -112,6 +118,8 @@ impl One {
             at,
             name: name.into(),
             program: program.into(),
+            of: None,
+            whole: false,
             held: Holder::Nobody,
             returning: 0,
             works: false,
@@ -351,13 +359,78 @@ fn begin(nova: &mut Nova, window: nova_windows::WindowId) -> Result<LentId, Stri
 
 /// Lends it to this thread. When a question waited for that, this is the answer.
 fn lend(nova: &mut Nova, window: &Open, to: ThingId, ask: Option<AskId>) {
+    lend_as(nova, window, to, ask, is_whole(nova, to, window.of));
+}
+
+/// `whole`: and every other window of its program until this session is over.
+fn lend_as(nova: &mut Nova, window: &Open, to: ThingId, ask: Option<AskId>, whole: bool) {
     let id = match begin(nova, window.id) {
         Ok(id) => id,
         Err(why) => return nova.tell(why),
     };
-    let at = At::Window(window.id, Rc::new(Stage::new(windows(nova), id, nova.window)));
-    lent_now(nova, One::new(id, to, at, &window.name, &window.program), ask);
+    if whole {
+        its_program(nova, to, window.of, |one| one.whole = true);
+    }
+    let one = made(nova, id, window, to, whole);
+    lent_now(nova, one, ask);
     nova.focus_box();
+}
+
+fn made(nova: &mut Nova, id: LentId, window: &Open, to: ThingId, whole: bool) -> One {
+    let at = At::Window(window.id, Rc::new(Stage::new(windows(nova), id, nova.window)));
+    One { of: window.of, whole, ..One::new(id, to, at, &window.name, &window.program) }
+}
+
+fn is_whole(nova: &Nova, to: ThingId, of: Option<Program>) -> bool {
+    of.is_some() && windows_of(nova, to).any(|it| it.whole && it.of == of)
+}
+
+/// Each window of this program that the thread has.
+fn its_program(nova: &mut Nova, to: ThingId, of: Option<Program>, does: impl FnMut(&mut One)) {
+    if of.is_some() {
+        lending(nova).lent.iter_mut().filter(|it| it.to == to && it.of == of).for_each(does);
+    }
+}
+
+/// The person takes a whole program back.
+fn take_program(nova: &mut Nova, to: ThingId, of: Program) {
+    let mut all = vec![];
+    its_program(nova, to, Some(of), |one| {
+        one.whole = false;
+        all.push(one.id);
+    });
+    all.into_iter().for_each(|id| end(nova, id));
+}
+
+/// Whoever stops lending one window does not have it asked away again by the yes for its program.
+fn stop(nova: &mut Nova, id: LentId) {
+    if let Some((to, of)) = seen(nova).lent.iter().find(|it| it.id == id).map(|it| (it.to, it.of)) {
+        its_program(nova, to, of, |one| one.whole = false);
+    }
+    end(nova, id);
+}
+
+/// An agent wants another window of a program that is lent whole.
+pub fn another(nova: &mut Nova, road: &str, it: &Another) {
+    let ok = nova.road_for(it.to) == Some(road) && takes(nova, it.to, &it.name);
+    nova.ask_road(road, Up::Paged { id: it.id, answer: PageAnswer { ok, ..Default::default() } });
+}
+
+/// It has it without a question when it is one of that program, and one more fits.
+fn takes(nova: &mut Nova, to: ThingId, words: &str) -> bool {
+    let mut all = open(nova);
+    all.retain(|it| seen(nova).lent.iter().all(|one| one.window() != Some(it.id)));
+    let fits = nova_windows::meant(&all, words).filter(|it| is_whole(nova, to, it.of));
+    let many = seen(nova).lent.iter().filter(|it| it.window().is_some()).count();
+    let Some(window) = fits.filter(|_| many < nova_windows::MOST) else { return false };
+    let Ok(id) = begin(nova, window.id) else { return false };
+    // Nobody chose this one by hand, so what it sends or deletes for good waits a moment for the person.
+    #[cfg(test)]
+    lending(nova).did.push("warns");
+    windows(nova).warns(id);
+    let one = made(nova, id, window, to, true);
+    lent_now(nova, one, None);
+    true
 }
 
 /// From over a program: Nova may work in this one until it has answered.
@@ -642,7 +715,7 @@ fn tell_lent(nova: &mut Nova) {
         let Some(road) = nova.road_for(one.to) else { continue };
         let (name, program) = (one.name.clone(), one.program.clone());
         let (id, tab, needs) = (nova_model::LentId(one.id.0), one.tab().is_some(), one.needs.clone());
-        let lent = Lent { id, to: one.to, name, program, tab, needs };
+        let lent = Lent { id, to: one.to, name, program, tab, whole: one.whole, needs };
         now.entry(road.to_owned()).or_default().push(lent);
     }
     let all: Vec<Lent> = now.values().flatten().cloned().collect();
@@ -699,7 +772,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             (one.works, one.known, one.between) = (now, known || new, Between::Neither);
         }
         if over {
-            end(nova, id);
+            stop(nova, id);
         } else if let Some((what, yes)) = answer {
             answered(nova, id, what, yes);
         } else if free {

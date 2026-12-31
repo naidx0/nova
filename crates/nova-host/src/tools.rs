@@ -5,7 +5,7 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
-    Core, Host, acts, bring, can, copies, decisions, door, errands, foreign, goals, health,
+    Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
     library, memory, opened, own, picks, plans, rooms, routines,
     show::show,
@@ -2288,7 +2288,7 @@ impl Host {
         &self,
         who: WindowCall<'_>,
         window: u64,
-        ask: nova_model::WindowAsk,
+        (id, ask): (Uuid, Down),
     ) -> Result<(nova_link::Line, oneshot::Receiver<PageAnswer>)> {
         let mut core = self.core();
         let (wanted, _) = core.store.write(Keep::Soon, |w| self.wanted(w, who))?;
@@ -2299,8 +2299,8 @@ impl Host {
         let Some(w) = core.windows.get(&window) else {
             return refuse(NoCode::Missing, "The person does not lend this window any more. Ask with borrow.");
         };
-        let answer = self.hands.wait(ask.id, window, None);
-        crate::say(&w.line, &Down::Window(ask));
+        let answer = self.hands.wait(id, window, None);
+        crate::say(&w.line, &ask);
         Ok((w.line.clone(), answer))
     }
 
@@ -2705,6 +2705,7 @@ impl Host {
             }
             let mut there = Thing {
                 from: (!alone).then_some(me.thing.id),
+                batch: if alone { None } else { batches::joins(w, &me.thing)? },
                 part: given(part).map(|it| words::clip(&it, 60)),
                 follows: watches(follows),
                 copy: copy.then(|| self.copied(w, new, workspace)).transpose()?,
@@ -3333,6 +3334,7 @@ impl Host {
         if news.rows.is_empty() && news.items.is_empty() {
             return;
         }
+        self.swarm.hears(&news.rows);
         #[cfg(feature = "pretend")]
         if let Some(record) = crate::WRITTEN.get() {
             for row in &news.rows {
@@ -4556,6 +4558,11 @@ fn settle(w: &mut Write, upon: ThingId) -> Result<Vec<ThingId>> {
 
 pub fn latest_end(w: &Write, thing: ThingId) -> Result<Option<Item>> {
     Ok(w.newest(thing, 0, 20)?.into_iter().find(|it| matches!(it.body, Body::Ended(_))))
+}
+
+/// Whether this message is there because the turn before it broke, and its helper goes on by itself.
+pub fn is_tried_again(w: &Write, item: ItemId) -> Result<bool> {
+    Ok(w.kept::<bool>(AGAIN, item.0)?.is_some())
 }
 
 /// Dropping the last child wait can make this end eligible for recovery in the same write.

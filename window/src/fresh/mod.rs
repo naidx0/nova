@@ -27,6 +27,7 @@ mod down_tests;
 pub mod going;
 #[cfg(test)]
 mod going_tests;
+pub mod ideas;
 pub mod runs;
 #[cfg(test)]
 mod tests;
@@ -302,6 +303,7 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                 {|doc: &mut Document, at| pages::sites(doc, at, nova, thing, false)}
             }
             if ways.is_empty() && side.is_none() && !web {
+                if ideas::there(nova, thing) { {|doc: &mut Document, at| ideas::draw(doc, at)} }
                 if pages::has_sessions(nova) { {|doc: &mut Document, at| going::draw(doc, at, nova, thing)} }
                 if !lately.is_empty() {
                     <div class="lasts" role="group" aria-label="Go on with"

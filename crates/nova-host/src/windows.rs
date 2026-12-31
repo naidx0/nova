@@ -7,8 +7,8 @@ use crate::{
     words,
 };
 use nova_model::{
-    Ask, AskId, AskKind, AskState, Body, Choice, Down, InFront, ItemId, Kind, Lent, LentId, LentNeeds, Mark, Needs,
-    NoCode, PageAnswer, ThingId, Wants, What, WindowAsk, WindowWant, Work,
+    Another, Ask, AskId, AskKind, AskState, Body, Choice, Down, InFront, ItemId, Kind, Lent, LentId, LentNeeds, Mark,
+    Needs, NoCode, PageAnswer, ThingId, Wants, What, WindowAsk, WindowWant, Work,
     tools::{Deed, Did, DoHere, LENT, short},
 };
 use nova_store::{Keep, Result, Write};
@@ -23,6 +23,10 @@ use uuid::Uuid;
 const GUIDE: &str = include_str!("window.md");
 /// Stands between what somebody says to a thread and the windows it may use. The pretend agent knows it by these words.
 pub const LENDS: &str = "The person lends you now, to read and to run:";
+/// What a person can say to an agent that wants a window. The window of Nova where it is offers its whole program between
+/// them: that is said nowhere else, and lends this one too.
+const LEND: &str = "Lend this window";
+const NOT_NOW: &str = "Not now";
 /// How long the first look at one that was just lent may take.
 const FIRST: Duration = Duration::from_secs(3);
 /// How long one waits for a window to come in front.
@@ -284,15 +288,29 @@ impl Host {
             return Ok(self.yours(who, "You have it already.", it).await);
         }
         let before: Vec<_> = self.lends.of(thing).into_iter().map(|(_, it)| it.id).collect();
+        if self.lends_unasked(who, &window).await?
+            && let Some(it) = self.new_one(thing, &before)
+        {
+            self.write(Keep::Soon, |w| {
+                let me = self.me(w, thing)?;
+                let says = format!("\"{}\" of {}", it.1.name, it.1.program);
+                tools::put_did(w, &me, ItemId::new(), tools::step(What::Took, None, words::line(&says)))
+            })?;
+            return Ok(self.yours(who, "The person lends you its whole program, so you have it.", it).await);
+        }
         let choice = |label: &str| Choice { label: label.into(), note: String::new() };
-        let kind =
-            AskKind::Choice { options: vec![choice("Lend it"), choice("Do not lend it")], many: false, free: false };
+        let kind = AskKind::Choice { options: vec![choice(LEND), choice(NOT_NOW)], many: false, free: false };
         let text = format!("May I use the window \"{}\"?", plain(&window));
         let come = self.question(thing, id, kind, text, why.to_owned(), Some(window), Wants::Leave).await?;
-        let new = self.lends.of(thing).into_iter().rev().find(|(_, it)| !before.contains(&it.id));
+        let new = self.new_one(thing, &before);
         Ok(match (come, new) {
+            (Held::Came(_), Some(it)) if it.1.whole => {
+                let says = "The person lends it to you, and every other window of its program in this session. Borrow \
+                            those by name, and nobody is asked.";
+                self.yours(who, says, it).await
+            }
             (Held::Came(_), Some(it)) => self.yours(who, "The person lends it to you.", it).await,
-            (Held::Came(words), None) if words.ends_with("Lend it") => {
+            (Held::Came(words), None) if words.ends_with(LEND) => {
                 "The person said yes, but not at the computer where the window is, so it is not lent yet. Ask them to \
                  press Lend a window there, and end your turn."
                     .into()
@@ -300,6 +318,24 @@ impl Host {
             (Held::Came(words), None) => format!("{words}. Do without that window."),
             (come, _) => come.words(),
         })
+    }
+
+    fn new_one(&self, thing: ThingId, before: &[LentId]) -> Option<(u64, Lent)> {
+        self.lends.of(thing).into_iter().rev().find(|(_, it)| !before.contains(&it.id))
+    }
+
+    /// Whether the window of Nova that lends a whole program to this thread lends this one of it too. When it does not, or
+    /// does not answer, the person is asked as ever.
+    async fn lends_unasked(self: &Arc<Self>, who: WindowCall<'_>, name: &str) -> Result<bool> {
+        let Some((window, _)) = self.lends.of(who.thing).into_iter().find(|(_, it)| it.whole) else {
+            return Ok(false);
+        };
+        let id = Uuid::now_v7();
+        let ask = Down::Another(Another { id, to: who.thing, name: name.into() });
+        let Ok((line, answer)) = self.ask_window(who, window, (id, ask)) else { return Ok(false) };
+        let (hand, call) = ((who.thing, who.proof, id), Some((who.call, who.started)));
+        let answer = self.by_hand(hand, call, (window, &line, answer), FIRST, "It was closed.").await;
+        Ok(answer.is_ok_and(|it| it.ok))
     }
 
     /// With what stands in it: whoever has one reads it next, and that is one turn of a model less. One that hangs or is
@@ -376,7 +412,7 @@ impl Host {
         let (limit, wait) =
             most.map_or((patience, patience + MORE_TIME), |most| (patience.min(most), patience.min(most)));
         let ask = WindowAsk { id, lent: lent.id, limit: limit.as_millis() as u32, want };
-        let (line, answer) = self.ask_window(who, window, ask)?;
+        let (line, answer) = self.ask_window(who, window, (id, Down::Window(ask)))?;
         let words = "The window of Nova that lends this was closed in the middle.";
         self.by_hand((thing, proof, id), Some((call, started)), (window, &line, answer), wait, words).await
     }

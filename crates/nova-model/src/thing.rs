@@ -64,6 +64,17 @@ pub enum Fares {
     Done,
 }
 
+/// What a computer has too little of for one more helper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lacks {
+    Memory,
+    Processor,
+    /// Nobody measured what, or a newer version has a word for it.
+    #[serde(other)]
+    Room,
+}
+
 /// Anything a person can open. The row the list shows; what is inside is its items.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Thing {
@@ -159,10 +170,17 @@ pub struct Thing {
     /// It is ordered, and its computer has no room for it yet: nothing of it runs. An older version sees it at work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// Then what is missing. Nothing: its plan is used up, or an older version said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lacks: Option<Lacks>,
     /// The part of the work that this helper was started for, as whoever started it calls it. Those of one part stand
     /// together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// The helpers that were started for the same message. One that a helper started does not say it: it belongs to the batch
+    /// of that one. An engine from before 0.0.12 does not say it either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<crate::BatchId>,
     /// While it works: when its program last did or said something. Told a few times a minute at most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub did: Option<Ms>,
@@ -241,6 +259,9 @@ pub struct Thing {
     /// On Nova itself: in which order the person wants the panels of what is known. Nothing: as they come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panels: Option<Sorted>,
+    /// On Nova itself: whether the helpers of a session are shown as a board. Nothing: as a list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<Board>,
     /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
@@ -371,6 +392,17 @@ impl Browser {
 
 fn nothing(count: &u32) -> bool {
     *count == 0
+}
+
+/// How the helpers of every session are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Board {
+    /// In columns. Otherwise as a list.
+    #[serde(default)]
+    pub on: bool,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
 }
 
 /// The colour and the shape of Nova's face, by name. A window that does not know one of them draws that as it came.
@@ -528,7 +560,9 @@ impl Thing {
             asks_may: false,
             pinned: false,
             waits: false,
+            lacks: None,
             part: None,
+            batch: None,
             did: None,
             again: None,
             caller: None,
@@ -554,6 +588,7 @@ impl Thing {
             tidied: false,
             by_itself: false,
             panels: None,
+            board: None,
             unnamed: false,
             renews: false,
             browser: Browser::Nova,
@@ -667,6 +702,25 @@ impl Thing {
             Mark::Idle | Mark::Seen if self.line == STOPPED => Fares::Stopped { failed: false },
             Mark::Idle | Mark::Fresh | Mark::Seen => Fares::Done,
         }
+    }
+
+    /// It works no more, and nothing that it left is still waited for.
+    pub fn over(&self) -> bool {
+        !self.busy() && self.fares(Ms::MIN) != Fares::Waits
+    }
+
+    /// When its last work ended. Its engine has written that down for each of them, also when nobody was there to see it.
+    /// Nothing: it is not over, it never worked, or nobody wrote it down.
+    pub fn ended(&self) -> Option<Ms> {
+        self.times.last.last().filter(|_| self.over())?.until
+    }
+
+    /// How long it was at work, all its stretches together and also the one that goes on. What it waited for the person is not
+    /// in it. Nothing: it never began, or nobody wrote it down.
+    pub fn worked(&self, now: Ms) -> Option<Ms> {
+        let over: Ms = self.times.hours.iter().map(|it| it.1).sum();
+        let goes = self.times.last.last().filter(|it| it.until.is_none() && !it.waits).map(|it| (now - it.from).max(0));
+        (goes.is_some() || over > 0 || !self.times.last.is_empty()).then(|| over + goes.unwrap_or_default())
     }
 
     /// From then on it is quiet, unless something comes of it. Nothing: a step of it runs, or it does not work.

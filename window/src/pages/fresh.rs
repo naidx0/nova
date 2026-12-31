@@ -145,13 +145,17 @@ pub fn leads(
     end: End,
     does: Press,
 ) -> NodeId {
+    let (holds, since, end) =
+        if let End::Runs(holds, since, last) = end { (holds, since, *last) } else { (None, None, end) };
     let word = if let End::Says(it) = &end { Some(&**it) } else { None };
     let (none, key) = (word == Some(""), matches!(word, Some("Enter" | "Tab" | "Down")));
     ui!(retain doc, at =>
-        <button class="goes" class:at={lit} aria-label={listed(&[first, second])} on:click={Press::clone(&does)}>
+        <button class="goes" class:at={lit} aria-label={listed(&[first, second, holds.as_deref().unwrap_or_default()])} on:click={Press::clone(&does)}>
             {|doc: &mut Document, at| picture(doc, at)}
             <span class="fades goes-first">{first}</span>
             <span class="fades goes-second">{second}</span>
+            if let Some(holds) = &holds { <span class="goes-holds digits">{holds}</span> }
+            if let Some(since) = since { <span class="goes-for digits">{|doc: &mut Document, at| clock::brief(doc, at, since)}</span> }
             if !none { <span class="goes-when digits" class:goes-key={key}>{|doc: &mut Document, at| end.clone().draw(doc, at)}</span> }
         </button>
     )
@@ -168,6 +172,8 @@ pub enum End<'a> {
     Until(Ms, String),
     /// Its computer is away.
     Gone(Absent),
+    /// Of what runs: how much it holds, since when when that does not stand at the end, and what does.
+    Runs(Option<String>, Option<Ms>, Box<Self>),
 }
 
 impl<'a> End<'a> {
@@ -194,6 +200,7 @@ impl<'a> End<'a> {
             Self::Ago(then) => clock::brief(doc, at, then),
             Self::Until(then, says) => clock::tells(doc, at, then, move |ms| words::limit(ms, &says)),
             Self::Gone(who) => signs::gone(doc, at, &who, true),
+            Self::Runs(.., last) => last.draw(doc, at),
         }
     }
 
@@ -210,6 +217,7 @@ impl<'a> End<'a> {
                 words::limit(ms, &says)
             }
             Self::Gone(who) => who.tells(now() - who.seen),
+            Self::Runs(.., last) => last.once(),
         }
     }
 
@@ -220,6 +228,7 @@ impl<'a> End<'a> {
             Self::Ago(then) => (then, Box::new(words::ago)),
             Self::Until(then, says) => (then, Box::new(move |ms| words::limit(ms, &says))),
             Self::Gone(who) => (who.seen, Box::new(move |ms| who.tells(ms))),
+            Self::Runs(.., last) => return last.names(doc, node, before),
         };
         clock::names(doc, node, "aria-label", then, move |ms| listed(&[&before, &says(ms)]));
     }

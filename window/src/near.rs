@@ -221,7 +221,15 @@ fn every_day_things_are_two_presses_away() {
             },
             terminal,
         ),
-        ("a file and the changes", |d| d.press(".changed"), |d| d.front() == View::Changes(d.talk)),
+        (
+            "a file and the changes",
+            |d| {
+                d.press(".proof-lines");
+                d.s.run(300.0);
+                d.press(".proof-file");
+            },
+            |d| d.front() == View::Changes(d.talk),
+        ),
         (
             "the plan",
             |d| {

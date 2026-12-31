@@ -4,10 +4,10 @@
 use std::collections::HashSet;
 
 use nova_desk::{HERE, Need, View, words};
-use nova_model::{Get, Got, Job, JobId, JobState, No, Port, Running, ThingId, Up};
+use nova_model::{Get, Got, Job, JobId, JobState, Ms, No, Port, Running, ThingId, Up};
 use stencil_ui::{Document, Event, NodeId, ui};
 
-use super::runs::{drawn, goes};
+use super::runs::{Does, drawn, goes, turns};
 
 use crate::nova::Nova;
 use crate::pages::{self, End, Hit, Is};
@@ -106,6 +106,8 @@ pub struct Going {
     asked: u64,
     out: bool,
     at: Option<f64>,
+    /// When it was asked how much each holds.
+    weighed: Option<f64>,
     /// When the first question may go out: whoever presses Nova waits for the first picture, and not for this.
     begins: Option<f64>,
     held: Option<Held>,
@@ -119,16 +121,38 @@ fn in_sight(nova: &Nova) -> Vec<ThingId> {
     if !pages::has_sessions(nova) {
         return vec![];
     }
+    shown(nova).into_iter().filter(|new| super::beside(nova, *new).is_none()).collect()
+}
+
+/// All new tabs in front that show a list of what runs, also that of one session.
+fn shown(nova: &Nova) -> Vec<ThingId> {
     let new = |view: View| if let View::New(new) = view { Some(new) } else { None };
     let all = nova.desk.tab().into_iter().flat_map(|tab| tab.panes()).filter_map(|it| new(it.view));
-    let shown = |new: &ThingId| {
-        super::beside(nova, *new).is_none() && !pages::begins(nova, *new) && super::ways(nova, *new).is_empty()
-    };
+    let shown = |new: &ThingId| !pages::begins(nova, *new) && super::ways(nova, *new).is_empty();
     all.filter(shown).collect()
 }
 
 /// Looks at the computer only while somebody sees it. Gives when the next look is due.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
+    [others(nova), weighs(nova)].into_iter().flatten().reduce(f64::min)
+}
+
+/// How much each holds, wherever a list of them is in sight: here, in the side of a session or over its box.
+fn weighs(nova: &mut Nova) -> Option<f64> {
+    if nova.unseen || shown(nova).is_empty() && !nova.is_open(crate::talk::going::NAME) {
+        return None;
+    }
+    let (clock, pause) = (nova.clock, if nova.rests { RESTS } else { EVERY });
+    let due = nova.see::<Going>().weighed.map_or(0.0, |at| at + pause);
+    if clock < due {
+        return Some(due);
+    }
+    nova.quiet::<Going>().weighed = Some(clock);
+    nova.act(|d| d.ask_weights());
+    Some(clock + pause)
+}
+
+fn others(nova: &mut Nova) -> Option<f64> {
     let seen = in_sight(nova);
     // A press took that new tab away from under the pointer, which then never left it.
     if nova.see::<Going>().held.as_ref().is_some_and(|it| !seen.contains(&it.new)) {
@@ -161,7 +185,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
 /// What went on a minute ago is nothing for whoever comes back.
 pub fn anew(nova: &mut Nova) {
     if !nova.see::<Going>().out {
-        nova.quiet::<Going>().at = None;
+        let it = nova.quiet::<Going>();
+        (it.at, it.weighed) = (None, None);
     }
 }
 
@@ -219,7 +244,9 @@ fn live(nova: &Nova) -> Vec<(Id, One)> {
     let own = |it: &&Running| it.port.as_ref().is_none_or(|it| !taken.contains(&it.port));
     let others = nova.see::<Going>().others.iter().filter(own).cloned().map(One::Other);
     let mut rest: Vec<_> = jobs.into_iter().chain(others).collect();
-    rest.sort_by_key(|it| it.ports().is_empty());
+    // What holds much and nobody uses is what one looks for here, the largest first.
+    let alone = |it: &One| if let One::Job(it) = it { d.left_alone(it) } else { None };
+    rest.sort_by_key(|it| (std::cmp::Reverse(alone(it)), it.ports().is_empty()));
     // A terminal keeps its row whatever turns out to run in it. Two can run in one, and the second has its own.
     let mut seen = HashSet::new();
     let known = |it: One| {
@@ -417,13 +444,23 @@ fn job(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, it: &Job, ther
         .map_or(String::new(), |talk| from(talk.name, talk.computer.filter(|_| !nova.desk.is_here(it.thing))));
     // The page of another computer is on that one: from here the address leads to something else.
     let opens_it = shown.filter(|_| there && it.state == JobState::Runs && nova.desk.is_here(it.thing));
-    let (talk, id, call) = (it.thing, it.id, it.call);
+    let (talk, call) = (it.thing, it.call);
     let to = opens_it.map(|port| page(new, port, &name)).or_else(|| shell(nova, new, it.terminal));
     let to = to.unwrap_or_else(|| opens(move |n: &mut Nova| n.act(|d| d.go_to(talk, call))));
-    let stops =
-        (there && it.state == JobState::Runs).then(|| (false, press(move |n| n.act(|d| d.turn_job(talk, id, false)))));
-    let end = end(there, it.state == JobState::Stopping, port, it.since);
-    drawn(doc, at, (&it.words, !there), icon(port), [&name, &second], end, Some(to), stops)
+    let again = there && nova.desk.starts_again(it);
+    let mut does = vec![];
+    if there && it.state == JobState::Runs {
+        let to = opens(move |n: &mut Nova| n.act(|d| d.go_to(talk, call)));
+        does.extend((!second.is_empty()).then(|| Does::goes_there(second.clone(), to)));
+    }
+    if there && it.state != JobState::Stopping {
+        does.push(turns(it, again));
+    }
+    let end = match it.state {
+        JobState::Stopped if there => End::says(""),
+        state => end(there, state == JobState::Stopping, port, it.since, nova.desk.job_holds(it)),
+    };
+    drawn(doc, at, (&it.words, !there || again), icon(port), [&name, &second], end, Some(to), does)
 }
 
 fn other(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, it: &Running, there: bool) -> NodeId {
@@ -433,20 +470,21 @@ fn other(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, it: &Running
     let to = port.filter(|_| there).map(|port| page(new, port, &name)).or_else(|| shell(nova, new, it.terminal));
     // Nova ends only what was started in it.
     let stops = it.terminal.filter(|_| there);
-    let stops = stops.map(|id| (false, press(move |n| n.act(|d| d.turn_job(id, JobId(id.0), false)))));
-    drawn(doc, at, (&name, !there), icon(port), [&name, second], end(there, false, port, it.since), to, stops)
+    let stops = stops.map(|id| Does::stops(press(move |n| n.act(|d| d.turn_job(id, JobId(id.0), false)))));
+    let end = end(there, false, port, it.since, nova_desk::holds(it.mega));
+    drawn(doc, at, (&name, !there), icon(port), [&name, second], end, to, stops.into_iter().collect())
 }
 
 fn icon(port: Option<&Port>) -> Icon {
     if port.is_some() { Icon::Globe } else { Icon::Terminal }
 }
 
-/// How it stands with it, else its port, else since when.
-fn end(there: bool, stops: bool, port: Option<&Port>, since: nova_model::Ms) -> End<'static> {
+/// How it stands with it, else how much it holds, for how long it runs, and its port at the end.
+fn end(there: bool, stops: bool, port: Option<&Port>, since: Ms, holds: Option<String>) -> End<'static> {
     match port {
         _ if !there => End::says("Ended"),
         _ if stops => End::says("Stopping"),
-        Some(it) => End::says(it.port.to_string()),
-        None => End::Ago(since),
+        Some(it) => End::Runs(holds, Some(since), Box::new(End::says(it.port.to_string()))),
+        None => End::Runs(holds, None, Box::new(End::Ago(since))),
     }
 }

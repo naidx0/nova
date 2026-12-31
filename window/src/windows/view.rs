@@ -5,10 +5,12 @@ use std::rc::Rc;
 
 use nova_desk::Show;
 use nova_model::{Needs, ThingId};
-use nova_windows::{Holder, LentId};
+use nova_windows::{Holder, LentId, Program};
 use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
 
-use super::{Lending, One, Stage, answers_it, choose, end, is_asked, let_mouse, tabs_of, take, windows_of};
+use super::{
+    Lending, One, Stage, answers_it, choose, end, is_asked, let_mouse, stop, tabs_of, take, take_program, windows_of,
+};
 use crate::areas::Area;
 use crate::news::News;
 use crate::nova::Nova;
@@ -43,7 +45,7 @@ impl Does {
             Self::Halt => let_mouse(nova, id, false),
             Self::Take => take(nova, id),
             Self::GoOn => answers_it(nova, id, Needs::Turn),
-            Self::Stop => end(nova, id),
+            Self::Stop => stop(nova, id),
         }
         // The button says something else now, and the next Enter must not press that.
         nova.focus_box();
@@ -131,10 +133,27 @@ impl Area for Pane {
             return;
         }
         let its: Vec<&One> = windows_of(nova, thread).collect();
+        let mut whole: Vec<(Program, &String)> = vec![];
+        for one in its.iter().filter(|it| it.whole) {
+            if let Some(of) = one.of.filter(|of| whole.iter().all(|it| it.0 != *of)) {
+                whole.push((of, &one.program));
+            }
+        }
         let mut places = vec![NodeId::default(); its.len()];
         let rooms = &mut places;
         ui!(retain doc, self.at =>
             <div class="lent-in">
+                <div class="lent-programs">
+                    for (of, name) in whole, key = of.process {
+                        <div class="lent-program">
+                            <span class="fades" title={name.clone()}>"All windows of "{name}" for this session"</span>
+                            <button class="act bare" aria-label={format!("Take back {name}")} on:click={press(move |n| {
+                                take_program(n, thread, of);
+                                n.focus_box();
+                            })}>"Take back"</button>
+                        </div>
+                    }
+                </div>
                 if its.is_empty() {
                     <div class="lent-none">
                         <p>"No window is lent here."</p>

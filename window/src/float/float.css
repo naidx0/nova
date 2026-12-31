@@ -34,11 +34,11 @@ body > .pop.closing .mi.chosen { animation: none; }
 /* A menu of the kit. The kit writes the width of what was pressed on it as its least one, and only so this one wins. And no
    ring round it: the line that is chosen says where one is. */
 .pop { zoom: var(--larger); }
-.pop { --row-cur: var(--frost-held); --words3: var(--on-glass); --row-rests: var(--on-glass); --idle: var(--idle-on-glass); --glass-t3: var(--on-glass); --glass-t4: var(--idle); --t3: var(--row-rests); min-width: 280px !important; outline: 0; }
+.pop { --row-cur: var(--opens-held); --t2: var(--words); --words3: var(--on-glass); --row-rests: var(--on-glass); --idle: var(--idle-on-glass); --glass-t3: var(--on-glass); --glass-t4: var(--idle); --t3: var(--row-rests); --t4: #c9c9c9; min-width: 280px !important; outline: 0; }
 .pop .mi { gap: 8px; padding: 0 10px; transition: background-color var(--lets-go) var(--lands); }
-.pop .mi:is(:hover, .sel) { transition: none; }
+.pop .mi:is(:hover, .sel) { --t1: var(--row-light); --t2: var(--row-light); --t3: var(--row-light); transition: none; }
 /* The kit marks the line of the pointer and that of the keyboard alike. The one that the keyboard chose is a step stronger. */
-.pop .mi:hover { --row-cur: var(--frost-over); }
+.pop .mi:hover { --row-cur: var(--opens-over); }
 .pop .mi > :is(.mi-lead, .mi-ck) { margin-left: -2px; }
 /* How something stands keeps its colour there. */
 .pop .mi .mi-lead .mark:not(:has(.rests)) .ico { color: inherit; }

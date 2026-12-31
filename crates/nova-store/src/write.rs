@@ -84,6 +84,7 @@ impl Write<'_> {
         thing.was_settled(before.as_ref(), self.now);
         // Both are said only of one that works, whoever ends that.
         thing.waits &= matches!(thing.mark, nova_model::Mark::Working { .. });
+        thing.lacks = thing.lacks.filter(|_| thing.waits);
         thing.did = thing.did.filter(|_| matches!(thing.mark, nova_model::Mark::Working { .. }) && !thing.waits);
         // Windows only hear of what is different.
         if let Some(before) = &before {

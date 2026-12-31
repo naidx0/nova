@@ -1,6 +1,7 @@
 //! A question of the agent. It is a part of the box, over the field, and moves neither the field nor the talk. An answer is
 //! one press, and words of one's own are typed in the field, but never those that were on their way there before it asked.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use nova_desk::{Question, words};
@@ -185,11 +186,16 @@ impl Asked {
 }
 
 /// The answers that are one press: what each says, why, and what it is.
-fn gives<'a>(q: &'a Question) -> Vec<(&'a str, &'a str, Answer)> {
-    if q.wants.is_none() {
-        return (0..).zip(q.choices).map(|(i, it)| (&*it.label, &*it.note, Answer::Picked(vec![i]))).collect();
+fn gives<'a>(nova: &Nova, q: &'a Question) -> Vec<(Cow<'a, str>, &'a str, Answer)> {
+    if q.wants.is_some() {
+        return vec![(words::ALLOW.into(), "", Answer::Allow), (words::DENY.into(), "", Answer::Deny)];
     }
-    vec![(words::ALLOW, "", Answer::Allow), (words::DENY, "", Answer::Deny)]
+    let picked = |i| Answer::Picked(vec![i]);
+    let mut all: Vec<_> = (0..).zip(q.choices).map(|(i, it)| (Cow::from(&*it.label), &*it.note, picked(i))).collect();
+    if let Some((says, is)) = windows::whole(nova, q) {
+        all.insert(1.min(all.len()), (says.into(), "", is));
+    }
+    all
 }
 
 /// Whether its answers have numbers. To allow something is pressed or written out: a digit typed by habit runs nothing.
@@ -200,7 +206,7 @@ fn has_numbers(nova: &Nova, thing: ThingId, q: &Question) -> bool {
 /// The answer that is typed as it is called, or by its number. It lights up, and Enter gives it: not the digit itself, because
 /// "21:30 is better" begins with one too. Where the answers are numbers themselves only their names count.
 fn typed(nova: &Nova, thing: ThingId, to: ThingId, q: &Question) -> Option<Answer> {
-    let (text, mut all) = (nova.desk.paper(to).text.trim().to_lowercase(), gives(q));
+    let (text, mut all) = (nova.desk.paper(to).text.trim().to_lowercase(), gives(nova, q));
     if text.is_empty() || q.many || q.wants.is_some() && nova.desk.nova() != Some(thing) {
         return None;
     }
@@ -301,7 +307,7 @@ impl Give {
 fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question, own: bool) -> NodeId {
     let (id, many, leave_to, messenger) = (q.id, q.many, q.wants.is_some(), nova.desk.nova() == Some(give.thing));
     let ticks = nova.see::<Mine>().ticks.get(&id).cloned().unwrap_or_default();
-    let all = gives(q);
+    let all = gives(nova, q);
     let numbers = has_numbers(nova, give.thing, q);
     let lit = if own { typed(nova, give.thing, give.to, q) } else { None };
     // Words in the box go instead of what stands here, so nothing looks as if Enter gave it.
@@ -309,14 +315,14 @@ fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question
     let long = |says: &str| says.chars().count();
     let short = all.iter().all(|(says, why, _)| why.is_empty() && long(says) <= SHORT);
     let line =
-        leave_to || short && all.iter().map(|it| long(it.0) + AROUND).sum::<usize>() <= LINE[usize::from(messenger)];
+        leave_to || short && all.iter().map(|it| long(&it.0) + AROUND).sum::<usize>() <= LINE[usize::from(messenger)];
     let two = leave_to || all.len() == 2 && !many && line;
     ui!(retain doc, at =>
         <div id={answers_id(id)} class="question-answers" on:keydown={move |doc: &mut Document, ev: &mut Event| leave(doc, ev, give.to)}>
             <div class="answers scrolls" class:soft-end={!line} class:line={line} class:two={two} class:writes-own={writes}>
                 for (i, (says, why, is)) in (0..).zip(all), key = i {
                     <button class="act pill" class:main={two && i == 0} class:likely={!many && i == 0} class:lit-one={lit.as_ref() == Some(&is)} class:on={ticks.contains(&i)} role={if many { "checkbox" } else { "button" }}
-                        aria-checked={many.then(|| ticks.contains(&i).to_string())} title={leave_to.then_some(says)}
+                        aria-checked={many.then(|| ticks.contains(&i).to_string())} title={leave_to.then_some(&*says)}
                         on:click={press(move |n| {
                             if !many { return give.answer(n, is.clone()); }
                             let ticks = n.my::<Mine>().ticks.entry(id).or_default();

@@ -7,10 +7,12 @@ mod accounts;
 mod acts;
 mod app;
 mod awake;
+mod batches;
 mod brain;
 mod bring;
 mod browser;
 mod can;
+mod carry;
 mod changes;
 mod commands;
 mod copies;
@@ -32,12 +34,14 @@ mod inside;
 mod jobs;
 mod leads;
 mod leave;
+mod left;
 mod library;
 pub mod load;
 mod logs;
 mod loops;
 mod made;
 mod memory;
+mod newest;
 mod opened;
 mod own;
 mod picks;
@@ -115,10 +119,11 @@ pub use brain::BEFORE_SAID;
 pub use decisions::Source;
 #[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
+pub use newest::Brings;
 pub use nova_model::CLOSED;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
-pub use program::{CHECK, program, program_with_door};
+pub use program::{CHECK, program, program_with, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;
 #[cfg(feature = "pretend")]
@@ -199,6 +204,8 @@ pub struct Limits {
     pub mail: Duration,
     /// With the servers that agents use.
     pub servers: Patience,
+    /// The program that brings this computer to the newest Nova, when it can do that by itself.
+    pub newest: Option<Brings>,
     /// How long a use of a skill or a service is only in memory, at most.
     pub uses: Duration,
     /// For one part to say how it stands.
@@ -279,6 +286,7 @@ impl Default for Limits {
             mail: Duration::from_secs(120),
             // The first start of one often fetches it from the network.
             servers: Patience { start: 60_000, silent: 300_000 },
+            newest: None,
             uses: Duration::from_secs(60),
             check: health::PATIENCE,
             looks: Duration::from_secs(10),
@@ -405,6 +413,8 @@ struct Host {
     outside: Option<Arc<dyn nova_link::Outside>>,
     /// A window waits for this engine to leave: see `leave`.
     wanted: watch::Sender<bool>,
+    /// How far this computer is on its way to the newest Nova.
+    newest: newest::Bringing,
     /// Whose programs are there without work, the longest first. Told also when a window looks at something else.
     ready: watch::Sender<Vec<ThingId>>,
     /// Memory was short at the last look, see `feels`.
@@ -426,6 +436,7 @@ struct Host {
     /// A window shows how busy this computer is.
     looked_at: Notify,
     takes: takes::Seen,
+    holding: left::Holding,
     /// Nova is at something, so a thread that rests may matter to that.
     errands: AtomicBool,
     /// Held as long as anything here can still write.
@@ -695,6 +706,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         changes: changes::Changes::new(&folder, private),
         copying: Mutex::default(),
         wanted: watch::Sender::new(false),
+        newest: Default::default(),
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
@@ -709,6 +721,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         brought: door::Brought::default(),
         looked_at: Notify::new(),
         takes: takes::Seen::default(),
+        holding: left::Holding::default(),
         servers: servers::Servers::new(keys, limits.servers),
         outside: other.as_ref().and_then(|door| door.outside()),
         errands: AtomicBool::new(true),
@@ -738,6 +751,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(loops::keeps(host.clone(), "meetings", brain::hears));
     running.spawn(brain::sorts_old(host.clone()));
+    running.spawn(loops::keeps(host.clone(), "helpers from before", batches::from_before));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
     for which in decisions::SERVICES {
         outside.push(Arc::new(decisions::Service::new(Arc::downgrade(&host), limits.mail, which)));
@@ -993,8 +1007,15 @@ async fn first(
         if let Ok(request) = serde_json::from_slice::<nova_model::servers::Across>(&first) {
             return host.serve_tools(request, ear, line, active).await;
         }
+        if let Ok(what) = serde_json::from_slice::<nova_model::carry::Carry>(&first) {
+            return host.serves_carry(what, ear, line, active).await;
+        }
         if let Ok(nova_model::afar::Between::Helpers(what)) = serde_json::from_slice(&first) {
             return host.serve_helpers(what, ear, line, (from.1.as_deref().unwrap_or_default(), active)).await;
+        }
+        // Before any question of versions, so that two that no longer understand each other still get to the same one.
+        if let Ok(ask) = serde_json::from_slice::<nova_model::Newest>(&first) {
+            return host.asked_for_newest(ask, ear, line, (from.1.as_deref().unwrap_or_default(), active)).await;
         }
     }
     if let Ok(hello) = serde_json::from_slice(&first) {
@@ -1015,9 +1036,7 @@ async fn listen(
         return;
     }
     if protocol != PROTOCOL {
-        let words = "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If \
-                     it does not, close Nova everywhere and open it again.";
-        line.end(Out::words(&Down::Bye { words: words.into() }).ok());
+        line.end(Out::words(&Down::Bye { words: nova_model::STRANGE.into() }).ok());
         return std::future::pending().await;
     }
     let guest = match guest {
@@ -1087,7 +1106,8 @@ async fn listen(
             say_ahead(line, &Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
             continue;
         }
-        if matches!(up, Up::Watch { .. }) {
+        let watches = matches!(up, Up::Watch { .. });
+        if watches {
             line.listed().await;
         }
         if person.is_none_or(|who| guest::pass(host, id, who, line, &up))
@@ -1095,6 +1115,9 @@ async fn listen(
         {
             line.end(Out::words(&Down::Bye { words: e.to_string() }).ok());
             return std::future::pending().await;
+        }
+        if watches {
+            host.hands_newest(Some(id));
         }
         line.room().await;
     }
@@ -1536,6 +1559,7 @@ impl Host {
             Up::Offers(offers) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.offers = offers),
             Up::Soon(soon) => self.soon(id, soon),
             Up::Uses(uses) => self.used_in(id, &uses),
+            Up::Newest(far) => self.heard_newest(id, far),
             Up::Prints(prints) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.quiet = !prints),
             Up::Hello { .. } => {}
         }
@@ -1587,7 +1611,8 @@ impl Host {
         }
         let agent_is_here = |name: &str| self.agents.iter().any(|a| a.name() == name);
         // Before the lock: whoever looks at what runs holds these two the other way round.
-        let over = matches!(it.act, Act::Job { thing, job, .. } if !self.has_job(thing, job));
+        let over =
+            matches!(it.act, Act::Job { thing, job, .. } | Act::KeepJob { thing, job } if !self.has_job(thing, job));
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
@@ -1601,8 +1626,7 @@ impl Host {
             Some(Ok(bring::Old::Lies { at, .. })) => Some(bring::Lies(self.clone(), *at)),
             _ => None,
         };
-        // An act gives one order, and here there are several: what ends, and what begins.
-        let mut more = vec![];
+        let mut begins = false;
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1610,9 +1634,12 @@ impl Host {
             return rooms::refused();
         }
         match core.store.act(it, |w| match guest {
-            Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here),
+            Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here).map(Vec::from_iter),
             None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
             None => {
+                if let Act::Batch { batch, things, does, at } = &it.act {
+                    return batches::press(w, (*batch, things, *does), *at, self.nova, agent_is_here);
+                }
                 if let Act::Say { thing, text, .. } = &it.act {
                     goals::wished(self, w, *thing, text)?;
                 }
@@ -1623,24 +1650,32 @@ impl Host {
                     _ => {}
                 }
                 if let Act::GoOn { thing, new, on } = it.act {
-                    more = tools::relay::goes_on(w, self, (thing, new, on))?;
-                    return Ok(None);
+                    return tools::relay::goes_on(w, self, (thing, new, on));
+                }
+                if let Act::StartNow { thing, at } = it.act {
+                    if let Some(at) = at {
+                        return tools::relay::begins_at(w, self, thing, at);
+                    }
+                    if !tools::afar::is_far(w, thing)? {
+                        begins = swarm::starts_now(w, thing)?;
+                        return Ok(vec![]);
+                    }
                 }
                 if matches!(it.act, Act::Bring { .. }) {
                     let Some(read) = read.take() else { return tools::refuse(NoCode::Forbidden, bring::ELSEWHERE) };
                     bring::comes(w, &it.act, read?)?;
-                    return Ok(None);
+                    return Ok(vec![]);
                 }
                 tools::relay::refuses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
                 if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
                     door::holds_back(w)?;
                 }
-                Ok(then)
+                Ok(Vec::from_iter(then))
             }
         }) {
             Ok((outcome, done)) => {
-                if let Some((order, news)) = done {
+                if let Some((mut orders, news)) = done {
                     if let Act::Program { agent, .. } = &it.act {
                         self.program_chosen(&mut core, agent);
                         core.programs += 1;
@@ -1664,7 +1699,8 @@ impl Host {
                     match it.act {
                         Act::Job { thing, job, .. } if job.0 == thing.0 => self.ends_command(thing),
                         Act::Job { job, on, .. } => self.job(job, on),
-                        Act::Settle { .. } | Act::With { .. } => self.look_at_jobs(),
+                        Act::KeepJob { job, .. } => self.keeps_job(job),
+                        Act::Settle { .. } | Act::With { .. } | Act::Batch { .. } => self.look_at_jobs(),
                         Act::Tidy { .. } => self.unused.chosen.notify_one(),
                         _ => {}
                     }
@@ -1673,11 +1709,15 @@ impl Host {
                     {
                         self.has_heard();
                     }
-                    for (thing, order) in more.into_iter().chain(order) {
+                    if let (Act::StartNow { thing, .. }, true) = (&it.act, begins) {
+                        self.swarm.begins(*thing);
+                        orders.push((*thing, Order::Look));
+                    }
+                    for (thing, order) in orders {
                         self.order(&mut core, thing, order);
                     }
                     self.after(&mut core, news);
-                    if matches!(it.act, Act::GoOn { .. }) {
+                    if matches!(it.act, Act::GoOn { .. } | Act::StartNow { .. }) {
                         self.answers.notify_waiters();
                     }
                     if let Act::Answer { ask, answer } = &it.act {
@@ -1694,7 +1734,13 @@ impl Host {
                 }
                 outcome
             }
-            Err(e) => Outcome::No(failed(e)),
+            Err(e) => {
+                // It may have stepped out of the line already. It asks for a place again, unless it has one.
+                if let Act::StartNow { thing, at: Some(_) } = it.act {
+                    self.order(&mut core, thing, Order::Look);
+                }
+                Outcome::No(failed(e))
+            }
         }
     }
 
@@ -1745,6 +1791,7 @@ impl Host {
                 | Get::Plans
                 | Get::Paces
                 | Get::Running
+                | Get::Holds
                 | Get::Spent { .. }
                 | Get::Logged { .. }
                 | Get::Takes { .. }
@@ -1783,6 +1830,8 @@ impl Host {
                 let got = items.map(|mut items| {
                     // A guest gets nothing of that at all.
                     if light && guest.is_none() {
+                        // Of these only the last line stays, and a number can stand in any.
+                        nova_model::proof::fill(&mut items);
                         items.iter_mut().for_each(Item::cut);
                     }
                     // The window asks on from the last one it gets.
@@ -1850,6 +1899,14 @@ impl Host {
                     give(Err(no(NoCode::Forbidden, "Open Nova on the computer that has this service.")));
                 }
             }
+            Get::Carry(ask) => {
+                // It says what comes onto this computer, so only a window of it may.
+                let own = self.core().windows.get(&window).is_some_and(|w| w.guest.is_none() && w.device.is_none());
+                if !own {
+                    return give(Err(no(NoCode::Forbidden, "Open Nova on that computer itself.")));
+                }
+                self.spawn(async move { give(host.asked_to_carry(ask).await.map(Got::Carry)) });
+            }
             Get::Check(part) => self.spawn(async move {
                 // Only a person asks here. What an agent asks for must not bring up a question of the system.
                 if let nova_model::health::Part::Server(id) = part {
@@ -1898,6 +1955,7 @@ impl Host {
                 give(got.map(Got::Paces).map_err(failed));
             }
             Get::Running => self.spawn(async move { give(Ok(Got::Running(host.running().await))) }),
+            Get::Holds => _ = tokio::task::spawn_blocking(move || give(Ok(Got::Holds(host.holds())))),
             Get::Spent { since } => {
                 tokio::task::spawn_blocking(move || {
                     // Its own way into the file: a search meanwhile does not wait for it.

@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Owned, PWSTR, w};
 
 use crate::line::{Line, No, Step};
-use crate::{Open, Room, WindowId};
+use crate::{Open, Program, Room, WindowId, one_by_one};
 
 impl From<RECT> for Room {
     fn from(r: RECT) -> Self {
@@ -39,7 +39,27 @@ pub fn open() -> Vec<Open> {
 pub fn about(it: HWND) -> Open {
     let room = room(it);
     let no = is_above_us(it).then_some("It runs with admin rights, so Nova cannot reach it.");
-    Open { id: WindowId(it.0 as usize), name: name(it), program: program(it), size: (room.wide(), room.high()), no }
+    let size = (room.wide(), room.high());
+    Open { id: WindowId(it.0 as usize), name: name(it), program: program(it), of: runs(it), size, no }
+}
+
+/// What a console shows belongs by its number to whatever runs in it, and the apps of the Store stand in windows of one
+/// program of Windows: there the kind of the window tells.
+fn runs(it: HWND) -> Option<Program> {
+    let process = process(it);
+    let path = path(process)?;
+    let kind = ["ApplicationFrameWindow", "ConsoleWindowClass"].contains(&class(it).as_str());
+    if kind || one_by_one(path.rsplit(['\\', '/']).next()?) {
+        return None;
+    }
+    let mut times = [FILETIME::default(); 4];
+    let [made, ended, kernel, user] = &mut times;
+    // SAFETY: opens a process to ask when it began, and closes it.
+    unsafe {
+        let it = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?);
+        GetProcessTimes(*it, made, ended, kernel, user).ok()?;
+    }
+    Some(Program { process, since: u64::from(made.dwHighDateTime) << 32 | u64::from(made.dwLowDateTime) })
 }
 
 /// It may more than we do, so Windows keeps us out of it.
