@@ -23,6 +23,7 @@ use crate::areas::Area;
 use crate::control::connect;
 use crate::devices;
 use crate::float::{Ask, Under};
+use crate::marks;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::press;
@@ -548,7 +549,7 @@ impl Area for Glass {
                             row(doc, at, &format!("set-session-{n}"), |doc, at| boxed(doc, at, Of::Computers, sign), &name, End::Says(String::new()), move |n| leaves(n, |n| does(n)))
                         }}</div>
                     }
-                    <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-computer", |doc, at| boxed(doc, at, Of::Computers, Icon::Macbook), "Another computer", End::Says(String::new()), |n| leaves(n, devices::join))}</div>
+                    <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-computer", |doc, at| boxed(doc, at, Of::Computers, marks::computer(Default::default())), "Another computer", End::Says(String::new()), |n| leaves(n, devices::join))}</div>
                     <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-service", |doc, at| boxed(doc, at, Of::Web, Icon::Plug), "A service", End::Says(String::new()), |n| leaves(n, connect::begin))}</div>
                     <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-plugin", |doc, at| boxed(doc, at, Of::Agents, Icon::Puzzle), "A plugin", End::Says("From a folder".into()), |n| leaves(n, connect::plugin_folder))}</div>
                 }

@@ -79,7 +79,7 @@ mod tests {
         Icon::Globe,
         Icon::FileText,
         Icon::Plug,
-        Icon::Macbook,
+        Icon::Phone,
         Icon::Cell,
         Icon::Memories,
         Icon::Settings,
