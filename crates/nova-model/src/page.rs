@@ -66,6 +66,9 @@ pub struct PageAnswer {
     /// What it did on a drawing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drew: Option<crate::tools::Drew>,
+    /// The pages of the web that it read there, in their order. An older window does not say it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read: Vec<crate::sources::Seen>,
 }
 
 /// What the person says to a thread that comes to a site where they are signed in.

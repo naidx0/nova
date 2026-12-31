@@ -3358,7 +3358,7 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
         s.says(".row-hops .gave .pl-reads").contains("Please leave the other shops"),
         "it reads as words, not as output"
     );
-    assert_eq!(s.says(".hop-every"), "1 message");
+    s.until("how many there are", |s| s.says(".hop-every") == "1 message");
     let (line, whole) = (s.one(".row-hops .work-head"), s.one(".row-hops .gave"));
     let ([_, y, _, h], [_, under, ..]) = (s.rect(line), s.rect(whole));
     let seen = s.window.ui.node(whole).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
@@ -6437,6 +6437,8 @@ fn what_several_were_told_comes_back_to_their_session() {
         let all = s.window.nova.desk.helpers_of(home).into_iter().filter(|it| it.took.is_none());
         all.filter_map(|it| it.thing).collect::<Vec<_>>()
     };
+    // Their lines come first, and then their own talks.
+    s.until("the four that work", |s| works(s).len() == 4);
     let to = works(&s);
     s.window.nova.act(|d| d.say_to_all(&to, "Leave out the tea"));
     s.until("its session has them", |s| {
@@ -6487,9 +6489,11 @@ fn where_there_is_no_room_the_names_give_way_and_never_the_number() {
 fn words_to_a_helper_that_are_taken_back_go_into_its_box() {
     let mut s = talk(&format!("{}wait", many(2).1));
     s.watch();
-    s.until("two work", |s| s.all(".helps").len() == 2);
     let home = thing(&s);
-    let helper = s.window.nova.desk.helping(home).into_iter().find(|it| it.does.contains("h1")).unwrap().thing.unwrap();
+    let its = |s: &Screen| s.window.nova.desk.helping(home).into_iter().find(|it| it.does.contains("h1"))?.thing;
+    // Their lines come first, and then their own talks.
+    s.until("two work", |s| s.all(".helps").len() == 2 && its(s).is_some());
+    let helper = its(&s).unwrap();
     s.until("it has its row", |s| s.window.nova.desk.thing(helper).is_some());
     s.window.nova.act(|d| d.say(helper, "Leave out the tea"));
     s.until("it waits", |s| s.each(".row-mine .arrives") == ["Waits for its turnSend nowTake back"]);
@@ -6851,9 +6855,11 @@ fn words_to_a_helper_answer_no_question_of_its_session() {
     let mut s =
         asked(&format!("{}hold\nask rm old.txt\nwait", asks(&["a Explore | Check the prices | Read all of them."])));
     s.watch();
-    s.until("one works", |s| s.all(".helps").len() == 1);
+    // Its line comes first, and then its own talk.
+    let its = |s: &Screen| s.window.nova.desk.helping(thing(s)).first().and_then(|it| it.thing);
+    s.until("one works", |s| s.all(".helps").len() == 1 && its(s).is_some());
     let session = thing(&s);
-    let helper = s.window.nova.desk.helping(session)[0].thing.unwrap();
+    let helper = its(&s).unwrap();
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it asks", |s| !s.all(".question").is_empty());
     s.window.nova.act(|d| d.look_beside(session, helper));
@@ -7613,7 +7619,7 @@ fn pictures_of_activity() {
         many(5, &|n| format!("read src/pay/{n}.ts\n"))
     );
     let mut s = talk(&format!("{first}{second}{third}say The rows are drawn once now, and the tests pass."));
-    s.until("it builds", |s| s.says(".talk-says").contains("npm run build"));
+    s.until("it builds", |s| s.window.nova.desk.commands(thing(s)).len() == 1 && s.says(".talk-says") == "At work");
     s.run(1500.0);
     s.shots("activity", &[(900.0, 900.0), (1440.0, 900.0)], 500.0);
     std::fs::write(s.folder().join("go"), "").unwrap();
@@ -7623,8 +7629,8 @@ fn pictures_of_activity() {
     s.until("it is put away", |s| !s.all(".took").is_empty());
     s.press(".took");
     s.shots("activity-over", &[(900.0, 900.0), (1440.0, 900.0)], 500.0);
-    let all = s.all(".row-chapter .work-line");
-    s.press_with(all[1], PointerButton::Primary);
+    let first = s.all(".row-chapter .told-head[aria-expanded=\"false\"]")[0];
+    s.press_with(first, PointerButton::Primary);
     s.shots("activity-over-open", &[(900.0, 900.0), (1440.0, 900.0)], 500.0);
 }
 
@@ -8262,15 +8268,13 @@ fn beside_a_long_command_one_still_reads_what_waits() {
 #[ignore = "pictures to look at"]
 fn pictures_of_what_runs_and_what_waits() {
     for wide in [1440.0, 640.0] {
-        let mut s = talk(
-            "say I look at the tests first, then I change how an order is sent.\nread src/pay.ts\nrun npm test => 3 of 9 passed\nhold",
-        );
+        let mut s = talk("say I look at the tests first, then I change how an order is sent.\nwait");
         s.window.ui.set_viewport(wide, 900.0, 2.0);
-        s.until("it runs", |s| runs(s, 1, "Running the tests"));
-        s.types("And write it down in the docs");
-        let it = thing(&s);
-        s.window.nova.act(|d| d.send(it, None));
-        s.until("it waits", |s| s.says(".waits-note").contains("After this step"));
+        s.until("it works", |s| s.says(".answer").contains("I look at the tests"));
+        // The pretended agent takes what one sends into its turn, so only what the engine says can wait.
+        s.live(500.0, |_, _| ());
+        waits_for(&mut s, "npm test", "And write it down in the docs");
+        assert_eq!(s.says(".waits-note"), "After this step");
         s.run(600.0);
         s.still(&format!("waits-{wide}"));
         let mut s = talk("say I start the server and try it.\nwait");
@@ -10106,7 +10110,9 @@ fn a_page_that_waits_for_the_person_says_so_over_its_picture() {
     let mut s = talk("say I look into it.\nchoose Yes, No\nwait");
     s.until("it asks", |s| !s.all(".question").is_empty());
     looks_at(&mut s, "Orders", &[""]);
-    assert_eq!((s.says(".sees-does.asks"), s.all(".sees-does .needs .ico").len()), ("Needs you".into(), 1));
+    s.until("the page says so", |s| {
+        s.says(".sees-does.asks") == "Needs you" && s.all(".sees-does .needs .ico").len() == 1
+    });
 }
 
 /// Not a check of looks: `NOVA_PICTURES=<folder>` gets how it begins, works, waits and is done, and two at once.
@@ -10507,9 +10513,9 @@ fn pictures_of_an_opened_turn() {
     comes_back(&mut s);
     s.press(".took");
     s.run(400.0);
-    for (name, press) in [("opened", None), ("chapter", Some(1)), ("step", Some(3))] {
-        if let Some(at) = press {
-            let line = s.all(".work-line")[at];
+    for (name, press) in [("opened", None), ("chapter", Some(".told-head")), ("step", Some(".told-quiet"))] {
+        if let Some(what) = press {
+            let line = s.all(&format!("{what}[aria-expanded=\"false\"]"))[0];
             s.press_with(line, PointerButton::Primary);
             s.run(400.0);
         }

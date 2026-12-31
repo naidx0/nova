@@ -1,6 +1,7 @@
 //! Whose an address is.
 
 use std::cmp::Ordering;
+use std::net::{IpAddr, Ipv4Addr};
 
 use crate::files::file_path;
 
@@ -74,6 +75,42 @@ pub fn is_top(end: &str) -> bool {
 pub fn place_of(address: &str) -> String {
     let whole = || address.split('#').next().unwrap_or_default().to_owned();
     site_of(address).or_else(|| file_path(address)).unwrap_or_else(whole)
+}
+
+/// On this computer or in its own network. What cannot be read counts as there.
+pub fn is_near(address: &str) -> bool {
+    let Some((scheme, rest)) = address.split_once("://") else { return false };
+    if !scheme.to_ascii_lowercase().starts_with("http") {
+        return false;
+    }
+    let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default().rsplit('@').next().unwrap_or_default();
+    let host = match host.strip_prefix('[') {
+        Some(six) => six.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => near_ip(ip),
+        Ok(IpAddr::V6(ip)) => {
+            ip.to_ipv4().is_some_and(near_ip)
+                || ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+        }
+        Err(_) => {
+            let last = host.rsplit('.').next().unwrap_or_default();
+            // A number that is written in another way is an address too.
+            !host.contains('.')
+                || last.starts_with(|it: char| it.is_ascii_digit())
+                || ["local", "localhost", "internal", "lan", "home", "arpa"].contains(&last)
+        }
+    }
+}
+
+fn near_ip(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    ip.is_private() || ip.is_loopback() || ip.is_link_local() || a == 0 || a >= 224 || a == 100 && b & 0xc0 == 64
 }
 
 #[cfg(test)]
