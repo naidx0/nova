@@ -11,7 +11,7 @@ use stencil_ui::{Document, Event, NodeId, PointerButton, ui};
 
 use super::hits::{Hit, Is, named};
 use super::known::{Visit, bare, site};
-use super::{brings, fresh, icon, kept, near, seen, web};
+use super::{fresh, icon, kept, near, seen, web};
 use crate::float::{self, Under};
 use crate::nova::Nova;
 use crate::press::{choice, item, opens, press, soon};

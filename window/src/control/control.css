@@ -37,9 +37,9 @@
 .card-plan:hover { background: var(--soft-on); }
 .card-plan > svg { width: 24px; height: 24px; margin-bottom: 6px; }
 .card-plan-name { font: var(--name); }
-.card-wide .idea { background: var(--under); }
-.card-wide .ideas { gap: 6px; padding-top: 0; }
-.card-wide .idea:hover { background: var(--soft-on); }
+.card-ideas > * > button { background: var(--under); }
+.card-ideas > * { gap: 6px; padding-top: 0; }
+.card-ideas > * > button:hover { background: var(--soft-on); }
 .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(196px, 100%), 1fr)); gap: 12px; }
 .card-grid:empty { display: none; }
 .card-small { position: relative; display: flex; flex-direction: column; min-height: 112px; padding: 14px; border-radius: var(--r-pane); background: var(--fill-1); }
@@ -51,7 +51,7 @@
 .card-signs { display: flex; gap: 10px; height: 20px; margin-bottom: 8px; }
 .card-signs svg { width: 20px; height: 20px; }
 .card-browser { display: grid; place-items: center; width: 20px; height: 20px; }
-:is(.card-browser, .card-row-sign) > :is(.ico, .site-mark, svg) { display: block; width: 20px; height: 20px; }
+:is(.card-browser, .card-row-sign) > * { display: block; width: 20px; height: 20px; }
 .card-title { font: var(--name); }
 .card-line { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 28px; margin-top: auto; }
 .card-says { color: var(--words3); font: var(--second); }

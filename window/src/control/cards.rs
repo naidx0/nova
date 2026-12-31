@@ -84,11 +84,17 @@ pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
         (it.seen, it.chosen, it.others) = (seen, None, false);
     }
     let it = nova.see::<Cards>();
-    let steps = Steps::new(&it.kept, |step| how(nova, step));
+    // Whoever closed the line that offered it in an older Nova said "Not now".
+    let mut kept = it.kept.clone();
+    if pages::came(nova) == pages::Came::Asked {
+        kept.later(Step::Bookmarks);
+    }
+    let steps = Steps::new(&kept, |step| how(nova, step));
     if it.steps != steps {
         nova.my::<Cards>().steps = steps;
     }
-    seen.then_some(clock + AGAIN)
+    let it = nova.see::<Cards>();
+    if seen { Some(clock + AGAIN) } else { it.looked.is_none().then(|| it.begun.unwrap_or(clock) + AFTER) }
 }
 
 fn agents(nova: &Nova) -> Option<&[nova_model::AgentInfo]> {
@@ -296,6 +302,8 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let next = steps.next(mine.chosen);
     // The plans stand there, and whoever has none of them finds the others in the list.
     let all = agent(nova).1.is_none() || mine.others;
+    // Without an agent Nova does nothing, unless they work on another computer.
+    let elsewhere = steps.how(Step::Agent) == How::Open && nova.desk.own_computers().len() > 1;
     let small = ALL.into_iter().filter(|it| Some(*it) != next && steps.how(*it) != How::Not);
     ui!(retain doc, at =>
         <div class="cards">
@@ -304,8 +312,8 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     <h3 class="card-head">{asks(nova, step)}</h3>
                     {|doc: &mut Document, at| wide(doc, at, nova, step)}
                     <div class="card-ends">
-                        if step == Step::Agent { if all { <button id="card-else" class="act bare" on:click={press(super::connected::all_agents)}>"Something else"</button> } }
-                        else { <button id="card-later" class="act bare" on:click={press(move |n| later(n, step))}>"Not now"</button> }
+                        if step == Step::Agent && all { <button id="card-else" class="act bare" on:click={press(super::connected::all_agents)}>"Something else"</button> }
+                        if step != Step::Agent || elsewhere { <button id="card-later" class="act bare" on:click={press(move |n| later(n, step))}>"Not now"</button> }
                     </div>
                 </section>
             }
@@ -411,7 +419,9 @@ fn wide(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
         Step::Phone => {
             row(doc, at, icon(Icon::Phone), "Your phone", "Its camera reads a picture here", Some(step), false)
         }
-        Step::Work => fresh::ideas::draw(doc, at),
+        Step::Work => {
+            ui!(retain doc, at => <div class="card-ideas">{|doc: &mut Document, at| fresh::ideas::draw(doc, at)}</div>)
+        }
     }
 }
 

@@ -232,7 +232,8 @@ pub(super) fn button(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     )
 }
 
-/// How it stands with what is in other browsers: it came, or the person was asked once and nothing did.
+/// How it stands with what is in other browsers: it came, or nothing did and there is no asking for it, for the person said
+/// so or has settled in here without.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Came {
     Not,
@@ -245,6 +246,7 @@ pub fn came(nova: &Nova) -> Came {
     match web.brings.done {
         true if web.known.has_marks() || web.known.imported() > 0 => Came::Yes,
         true => Came::Asked,
+        false if !web.known.is_new() => Came::Asked,
         false => Came::Not,
     }
 }
