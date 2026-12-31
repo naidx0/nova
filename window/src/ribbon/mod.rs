@@ -128,8 +128,8 @@ fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
 }
 
 /// The kit makes the program in the picture that wants it first, and the window stands still for that: on GitHub's computers for
-/// 0.3 to 0.4 s, also with all that was made ahead. In the first pictures of a sheet one would see it stop on its way, so the first
-/// ribbon of all comes after that, and its place has its plain ground until then.
+/// 0.2 to 0.7 s, and on a Mac no less after setup made it ahead (`what_the_first_ribbon_takes`). In the first pictures of a sheet one
+/// would see it stop on its way, so the first ribbon of all comes after that, and its place has its plain ground until then.
 fn has_come(cx: &PaintCx<'_>) -> bool {
     if KNOWN.load(Relaxed) {
         return true;
