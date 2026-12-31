@@ -122,6 +122,24 @@ fn all_that_hangs_on_a_number_changes_in_the_same_picture() {
     assert_eq!(told(&s).len(), 1, "nothing goes to its agent by itself");
 }
 
+/// Let go it stays, wherever the pointer goes then: over a rail, a number in a sentence, or a bar.
+#[test]
+fn what_one_let_go_stays() {
+    use stencil_ui::{InputEvent, Pointer};
+    for (text, what) in [(PARTY, ".part-number .ask-run"), (PARTY, ".sum-chip"), (POTS, ".sum-bar[role=slider]")] {
+        let mut s = asked(text);
+        let node = s.all(what)[0];
+        let (x, y) = s.middle(node);
+        holds(&mut s, (x, y), &[(x + 9.0, y - 9.0), (x + 20.0, y - 20.0)], |_| ());
+        let is = stands(&s);
+        for by in [15.0, 5.0, -10.0, -30.0] {
+            s.does(InputEvent::PointerMove { x: x + by, y: y + by / 9.0, pointer: Pointer::default(), mods: PLAIN });
+            s.frame();
+            assert_eq!(stands(&s), is, "{what}");
+        }
+    }
+}
+
 /// In the middle of a sentence: pulled sideways, 240 points are the whole way, and it begins after three. A press alone is for
 /// who wants to type.
 #[test]
@@ -474,7 +492,9 @@ fn fifty_answers_with_numbers_stand_quickly_and_cost_nothing() {
         let scroll = s.one(".talk-scroll");
         for (n, frame) in all.iter_mut().enumerate() {
             let begun = std::time::Instant::now();
-            s.window.ui.set_scroll(scroll, 0.0, n as f32 * 40.0);
+            // From where it is: what comes into sight is as high as it is, and moves the rest.
+            let y = if n == 0 { 0.0 } else { s.window.ui.node(scroll).scroll.y + 40.0 };
+            s.window.ui.set_scroll(scroll, 0.0, y);
             s.frame();
             *frame = begun.elapsed().min(*frame);
         }

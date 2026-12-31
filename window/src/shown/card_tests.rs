@@ -1074,6 +1074,10 @@ fn a_number_is_pulled_stepped_or_typed() {
     s.pulls((knob, y + h / 2.0), (x + w + 80.0, y + h / 2.0));
     s.run(200.0);
     assert_eq!(is(&s), "130", "it ends where it ends");
+    let (x, y, pointer) = (x + w / 2.0, y + h / 2.0, stencil_ui::Pointer::default());
+    s.does(InputEvent::PointerMove { x, y, pointer, mods: PLAIN });
+    s.run(48.0);
+    assert_eq!(is(&s), "130", "let go it stays, wherever the pointer goes then");
     s.instead("7000");
     s.key(Key::Enter, PLAIN);
     s.run(200.0);
