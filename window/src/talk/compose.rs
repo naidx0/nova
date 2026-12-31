@@ -187,7 +187,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         // A question over an empty field: its answers are next.
                         let stands = doc.state::<Answers>(ev.current).and_then(|it| it.stands);
                         let empty = doc.input_value(ev.current).is_empty();
-                        if stands.filter(|_| empty).is_some_and(|id| ask::enter(doc, id)) || empty && focus(doc, &plans::start_id(thing)) || helps::take(doc, ev.current, thing) {
+                        if stands.filter(|_| empty).is_some_and(|id| ask::enter(doc, id)) || empty && (shown::card::enter(doc, ev.current) || focus(doc, &plans::start_id(thing))) || helps::take(doc, ev.current, thing) {
                             ev.prevent();
                         } else if new && !page && !empty {
                             // Nothing is offered behind the caret, so it turns between the web and an agent.
@@ -319,6 +319,9 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         </div>
     );
     doc.sync_input_value(field, FieldIdentity::Stable, paper.text);
+    if let Some(talk) = doc.closest(dock, ".talk") {
+        doc.toggle_class(talk, "box-has-words", !paper.text.trim().is_empty());
+    }
     doc.set_state(field, Answers { stands: asked.id(), own: answers });
     helps::keep(doc, field, nova, thing, next);
     names::keep(doc, field, names, grounds);

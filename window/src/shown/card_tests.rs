@@ -580,18 +580,21 @@ fn what_was_answered_is_there_on_every_window() {
     assert_eq!((s.all(".ask-card").len(), s.all(SEND).len()), (2, 1));
 }
 
-/// Only the person answers. The same words of another agent are what it said, and the card still waits.
+/// Only the person answers. The same words of another agent are what it said, and what the person took back again was never
+/// an answer: the card still waits.
 #[test]
-fn no_agent_answers_for_the_person() {
+fn only_what_the_person_says_and_leaves_there_is_an_answer() {
+    use nova_model::{Said, Sent, ThingId, Who};
     let mut s = answer("Good");
-    let mut from = |by: nova_model::Who| {
+    let mut waits = |by: Who, sent: Sent| {
         let Body::Said(said) = says_it(AGREES) else { panic!() };
-        hears(&mut s, [wrote(EASTER), Body::Said(nova_model::Said { by, ..said })]);
+        hears(&mut s, [wrote(EASTER), Body::Said(Said { by, sent, ..said })]);
         s.run(300.0);
         s.all(SEND).len()
     };
-    assert_eq!(from(nova_model::Who::Agent(nova_model::ThingId::new())), 1);
-    assert_eq!(from(nova_model::Who::Me), 0);
+    assert_eq!(waits(Who::Agent(ThingId::new()), Sent::Taken), 1);
+    assert_eq!(waits(Who::Me, Sent::TakenBack), 1);
+    assert_eq!(waits(Who::Me, Sent::Taken), 0);
 }
 
 /// Scrolled away and back, narrower, and while more of the answer comes: which question is open and what was given stays, also

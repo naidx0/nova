@@ -76,6 +76,43 @@ pub struct Number {
     /// Its unit: a sign before it, or words behind it.
     pub before: String,
     pub after: String,
+    pub writes: Writes,
+}
+
+/// How its agent writes numbers: `1,240.5`, `1.240,5` or `1240.5`, and `12 %` or `12%`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Writes {
+    /// What stands between thousands, when anything does.
+    pub parts: Option<char>,
+    pub point: char,
+    /// There is room before the unit.
+    pub apart: bool,
+}
+
+impl Default for Writes {
+    fn default() -> Self {
+        Self { parts: None, point: '.', apart: false }
+    }
+}
+
+impl Writes {
+    /// So many digits behind the point.
+    pub fn number(&self, is: f64, behind: usize) -> String {
+        let plain = format!("{:.behind$}", is.abs());
+        let (whole, rest) = plain.split_once('.').unwrap_or((&plain, ""));
+        let mut out = String::new();
+        // What is nothing once it is rounded has no sign.
+        out.extend((is < 0.0 && plain.contains(|it| ('1'..='9').contains(&it))).then_some('-'));
+        for (n, digit) in whole.chars().enumerate() {
+            out.extend(self.parts.filter(|_| n > 0 && (whole.len() - n) % 3 == 0));
+            out.push(digit);
+        }
+        if !rest.is_empty() {
+            out.push(self.point);
+            out += rest;
+        }
+        out
+    }
 }
 
 impl Form {
@@ -142,16 +179,21 @@ impl Field {
         Self::List { all: all.into_iter().map(|(guess, words)| One::read(&words, guess)).collect(), many }
     }
 
-    /// It names one thing, or a day with what was guessed.
+    /// It names one thing, or a day or words with what was guessed.
     fn alone(all: &[(bool, String)]) -> Option<Self> {
         let is = |it: &str, word: &str| it.eq_ignore_ascii_case(word);
         Some(match all {
             [] => Self::Words { hint: String::new(), guess: String::new() },
             [(false, it)] if is(it, "words") => Self::Words { hint: String::new(), guess: String::new() },
+            [(false, it), (true, guess)] if is(it, "words") => {
+                Self::Words { hint: String::new(), guess: guess.clone() }
+            }
             [(false, it)] if is(it, "a file") => Self::File,
             [(false, it)] if is(it, "a day") => Self::Day { guess: None },
             [(false, it), (_, day)] if is(it, "a day") && is_day(day) => Self::Day { guess: Some(day.clone()) },
-            [(false, it), (_, guess)] if is(it, "a day") => Self::Words { hint: it.clone(), guess: guess.clone() },
+            [(false, it), (_, guess)] if is(it, "a day") || is(it, "a file") => {
+                Self::Words { hint: it.clone(), guess: guess.clone() }
+            }
             _ => return None,
         })
     }
@@ -164,12 +206,12 @@ impl Field {
         };
         let (low, rest) = range.split_once(" to ")?;
         let (high, by) = rest.split_once(" by ").map_or((rest, None), |(high, by)| (high, Some(by)));
-        let ends = numbers(&[low, high])?;
-        let (low, high) = (&ends[0], &ends[1]);
-        let by = match by {
-            Some(by) => numbers(&[by])?.remove(0),
-            None => Amount { behind: low.behind.max(high.behind), ..Amount::default() },
-        };
+        let all: Vec<_> = [Some(low), Some(high), by, guess.map(String::as_str)].into_iter().flatten().collect();
+        let (mut all, writes) = numbers(&all)?;
+        let is = guess.and_then(|_| all.pop());
+        let by = by.and_then(|_| all.pop());
+        let [low, high] = <[Amount; 2]>::try_from(all).ok()?;
+        let by = by.unwrap_or(Amount { behind: low.behind.max(high.behind), ..Amount::default() });
         let behind = low.behind.max(high.behind).max(by.behind);
         let step = if by.is > 0.0 { by.is } else { format!("1e-{behind}").parse().ok()? };
         let same = |one: &str, other: &str| one.is_empty() || other.is_empty() || one == other;
@@ -179,35 +221,17 @@ impl Field {
         let first = |all: [&String; 3]| all.into_iter().find(|it| !it.is_empty()).cloned().unwrap_or_default();
         let (before, after) =
             (first([&low.before, &high.before, &by.before]), first([&high.after, &low.after, &by.after]));
-        let Some(guess) = guess else {
-            return Some(Self::Number(Number {
-                low: low.is,
-                high: high.is,
-                by: step,
-                guess: None,
-                behind,
-                before,
-                after,
-            }));
-        };
-        let is = numbers(&[guess]).map(|mut it| it.remove(0));
-        match is.filter(|it| same(&it.before, &before) && same(&it.after, &after)) {
-            Some(it) if (low.is..=high.is).contains(&it.is) => {
-                let behind = behind.max(it.behind);
-                Some(Self::Number(Number {
-                    low: low.is,
-                    high: high.is,
-                    by: step,
-                    guess: Some(it.is),
-                    behind,
-                    before,
-                    after,
-                }))
-            }
-            // It cannot hold that, and it is not lost.
-            Some(_) => Some(Self::Words { hint: range.clone(), guess: guess.clone() }),
-            None => None,
+        let mut number = Number { low: low.is, high: high.is, by: step, guess: None, behind, before, after, writes };
+        let Some((guess, is)) = guess.zip(is) else { return Some(Self::Number(number)) };
+        if !same(&is.before, &number.before) || !same(&is.after, &number.after) {
+            return None;
         }
+        if !(low.is..=high.is).contains(&is.is) {
+            // It cannot hold that, and it is not lost.
+            return Some(Self::Words { hint: range.clone(), guess: guess.clone() });
+        }
+        (number.guess, number.behind) = (Some(is.is), behind.max(is.behind));
+        Some(Self::Number(number))
     }
 
     /// One thing alone, or in another language what is a day or a number here, with what was guessed.
@@ -219,7 +243,7 @@ impl Field {
             [(false, hint), (true, guess)]
                 if is_day(guess) && counts(hint) == 0 && hint.split_whitespace().count() < 4
                     || counts(hint) > 1
-                        && numbers(&[guess]).is_some_and(|it| it[0].after.is_empty())
+                        && numbers(&[guess]).is_some_and(|it| it.0[0].after.is_empty())
                         && counts(guess) == 1 =>
             {
                 (hint.clone(), guess.clone())
@@ -267,30 +291,51 @@ impl One {
 impl Number {
     /// With its unit, and no more digits than it needs.
     pub fn says(&self, is: f64) -> String {
-        let (sign, digits) = (if is < 0.0 { "-" } else { "" }, format!("{:.*}", self.behind, is.abs()));
-        let words = self.after.chars().any(char::is_alphabetic);
-        format!("{sign}{}{digits}{}{}", self.before, if words { " " } else { "" }, self.after)
+        let digits = self.writes.number(is, self.behind);
+        let (sign, digits) = digits.strip_prefix('-').map_or(("", &*digits), |it| ("-", it));
+        let apart = !self.after.is_empty() && self.writes.apart || self.after.contains(char::is_alphabetic);
+        format!("{sign}{}{digits}{}{}", self.before, if apart { " " } else { "" }, self.after)
     }
 
     /// What a person typed, within its ends. Nothing: that is none of its numbers.
-    pub fn of(&self, _words: &str) -> Option<f64> {
-        None
+    pub fn of(&self, words: &str) -> Option<f64> {
+        let it = numbers(&[words])?.0.remove(0);
+        let same = |one: &str, other: &str| one.is_empty() || one == other;
+        if !same(&it.before, &self.before) || !same(&it.after, &self.after) {
+            return None;
+        }
+        let fits = |it: &f64| (self.low..=self.high).contains(it);
+        // `1.125` is more than a thousand, and where that is too much it is a little more than one.
+        let digits: String = words.chars().filter(|it| it.is_ascii_digit() || ",.-".contains(*it)).collect();
+        let point = || digits.replace(',', ".").parse().ok().filter(fits);
+        let is = Some(it.is).filter(fits).or_else(point).unwrap_or(it.is);
+        Some(is.clamp(self.low, self.high))
     }
 
-    /// So many steps further, and never past its ends.
-    pub fn step(&self, is: f64, _by: i32) -> f64 {
-        is
+    /// So many steps further, and never past its ends. From between two steps it goes to the next one.
+    pub fn step(&self, is: f64, by: i32) -> f64 {
+        let at = (is - self.low) / self.by;
+        let on = (at - at.round()).abs() < 1e-6;
+        let from = match by > 0 {
+            _ if on => at.round(),
+            true => at.floor(),
+            false => at.ceil(),
+        };
+        (self.low + (from + f64::from(by)) * self.by).clamp(self.low, self.high)
     }
 
     /// The step that lies next to this.
     pub fn near(&self, is: f64) -> f64 {
-        is
+        if is >= self.high {
+            return self.high;
+        }
+        (self.low + ((is - self.low) / self.by).round() * self.by).clamp(self.low, self.high)
     }
 }
 
 /// What the person gave to a card of questions. It goes to the agent as words, a line for each question, and whoever draws the
 /// card reads it out of these words again. So nothing else has to go along, and who knows nothing of cards reads it as well.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct Back {
     pub title: String,
     /// They put the card away, and nothing was answered.
@@ -299,14 +344,14 @@ pub struct Back {
 }
 
 /// `Order until | 2027-03-18 | changed`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Told {
     pub asks: String,
     pub is: String,
     pub how: How,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum How {
     Guessed,
     Changed,
@@ -355,7 +400,7 @@ fn uncalled(words: &str) -> &str {
 
 impl Question {
     /// One that asks without a word has to be called something.
-    fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         if self.asks.is_empty() { "?" } else { &self.asks }
     }
 
@@ -429,6 +474,10 @@ impl Back {
 
     /// Nothing: these are words of a person like any others.
     pub fn read(words: &str) -> Option<Self> {
+        // Every message is asked, a whole page that somebody pasted too, and its end tells enough of nearly all of them.
+        if !HOWS.iter().map(|it| it.1).chain([NOT_NOW]).any(|it| words.trim_end().ends_with(it)) {
+            return None;
+        }
         let mut lines: Vec<String> = vec![];
         for line in uncalled(words.trim()).lines() {
             match (line.strip_prefix(GOES_ON), lines.last_mut()) {
@@ -575,9 +624,10 @@ struct Amount {
     after: String,
 }
 
-/// All of them read alike: whether a comma parts thousands or stands for the point shows only beside the others.
-fn numbers(all: &[&str]) -> Option<Vec<Amount>> {
-    let mut parts = vec![];
+/// All of them read alike, and how they are written: whether a comma parts thousands or stands for the point shows only beside
+/// the others.
+fn numbers(all: &[&str]) -> Option<(Vec<Amount>, Writes)> {
+    let (mut parts, mut apart) = (vec![], false);
     for words in all {
         let words = words.trim();
         let at = words.find(|it: char| it.is_ascii_digit())?;
@@ -598,6 +648,7 @@ fn numbers(all: &[&str]) -> Option<Vec<Amount>> {
         if unit.1.chars().count() > 20 {
             return None;
         }
+        apart |= !unit.1.is_empty() && after.starts_with(char::is_whitespace);
         parts.push((less, digits, unit));
     }
     // Three digits behind each of them and something before it: thousands.
@@ -609,24 +660,31 @@ fn numbers(all: &[&str]) -> Option<Vec<Amount>> {
             more.peek().is_none() || !first.starts_with('0') && more.all(|it| it.len() == 3)
         })
     };
-    let (comma, point) = (thousands(','), thousands('.'));
-    let amount = |(less, digits, (before, after)): (bool, &str, (&str, &str))| {
-        let digits = match (comma, point) {
-            (true, false) => digits.replace(',', ""),
-            (false, true) => digits.replace('.', "").replace(',', "."),
-            (true, true) if digits.contains(',') && digits.contains('.') => {
-                // Whichever comes last is the point.
-                let last = if digits.rfind(',') > digits.rfind('.') { ',' } else { '.' };
-                digits.chars().filter(|it| it.is_ascii_digit() || *it == last).collect::<String>().replace(',', ".")
-            }
-            (true, true) => digits.replace([',', '.'], ""),
-            (false, false) => digits.replace(',', "."),
+    let (comma, dot) = (thousands(','), thousands('.'));
+    let (mut parted, mut commas) = (false, false);
+    let mut amount = |(less, digits, (before, after)): (bool, &str, (&str, &str))| {
+        // Whichever comes last is the point, and one sign alone that could part thousands does that.
+        let last = if digits.rfind(',') > digits.rfind('.') { ',' } else { '.' };
+        let both = digits.contains(',') && digits.contains('.');
+        let point = match (comma, dot) {
+            (true, false) => Some('.'),
+            (false, true) => Some(','),
+            (true, true) => both.then_some(last),
+            (false, false) if both => return None,
+            (false, false) => Some(last),
         };
+        let parts = |it: char| !it.is_ascii_digit() && Some(it) != point;
+        parted |= digits.contains(parts);
+        commas |= point.map_or(digits.contains('.'), |it| it == ',' && digits.contains(it));
+        let digits: String = digits.chars().filter(|it| !parts(*it)).collect::<String>().replace(',', ".");
         let is: f64 = digits.parse().ok().filter(|it: &f64| *it < 1e15)?;
         let behind = digits.split_once('.').map_or(0, |it| it.1.len());
         Some(Amount { is: if less { -is } else { is }, behind, before: before.into(), after: after.into() })
     };
-    parts.into_iter().map(amount).collect()
+    let all = parts.into_iter().map(&mut amount).collect::<Option<Vec<_>>>()?;
+    parted |= all.iter().any(|it| it.is.abs() >= 1e4);
+    let (sign, point) = if commas { ('.', ',') } else { (',', '.') };
+    Some((all, Writes { parts: parted.then_some(sign), point, apart }))
 }
 
 /// In the languages that people write most. A card that one prints and a key message are none of these.

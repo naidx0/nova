@@ -102,3 +102,15 @@ A page has the ground of the talk, no frame, and no place of its own that scroll
 A chart says only what is true. A bar is as high as the number on it, whether that is `1.2k`, `(50)` or `12,5 %`. Numbers of more than one kind have no height in common, so they stand there as a small table. A gap stays a gap. A line has its lowest and highest value at its side. Where something is cut, one quiet line below says so: `400 of 1000`. Sides are `inline-start` and `inline-end`, so a page from right to left needs no rule of its own.
 
 Look at a change with the twelve pages in `crates/nova-pages/tests/pages/kit`: `NOVA_PICTURES=<folder>` and the tests `the_twelve_pages` write each in all four looks at 400, 860 and 1440. New parts belong into one of them, and into `crates/nova-host/src/page-kit.md`, which an agent reads when it asks `show` for a page.
+
+## Questions in an answer
+
+What an agent asks at once is one card in its answer: a fence `ask`, a question a line, with what it guessed filled in. One question is open. It lies on a lighter tone and has its control. The others are a line of 36 each, with what is filled in now at the end. The card is as high as its highest question asks for, whichever is open, so nothing else in the talk moves while one answers. "Send" is there from the first moment on, "Skip" at each question and "Not now" at the card. Only the card that the person is asked now has a white button.
+
+Blue is what is chosen and what counts, and nothing else on the card has a color. A cell stands for a question: a line around its number while it waits, a blue one while it is open, and full with a tick once it is answered.
+
+Sent, the open question closes into its line. The lines under it, the edge of the card and all that stands under that go up as one, in 160 ms, by hand and by key. What is left is a record. The bubble of the person says only what is not as it was guessed, question and answer in two columns. Put away, the card is one line, 44 high, and a press opens it again.
+
+What is sent are words that an agent reads as facts, and every window reads from the same words what was answered (`nova_model::parts::Back`). A yes that gives a right and a purchase are never asked for in it, and there is no field for a password, a card or a key.
+
+Look at a change with `pictures_of_the_card`, `pictures_of_a_card_that_is_long` and `film_of_the_card` in [card_tests.rs](window/src/shown/card_tests.rs).

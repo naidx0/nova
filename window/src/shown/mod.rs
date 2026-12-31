@@ -2,6 +2,7 @@
 //! steps, colours.
 //! Agents write them as Markdown, so whoever does not draw them has their words.
 
+pub mod card;
 #[cfg(test)]
 pub mod card_tests;
 pub mod chart;
