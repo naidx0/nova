@@ -6441,8 +6441,9 @@ fn reader3_only_an_effort_keeps_the_model_of_whoever_has_the_default() {
     let (ok, says) = w.nova_does(Deed::Model, Some(chat), None, "low");
     let is = w.app.desk.pick_words(chat);
     assert!(ok && is == (was.0.clone(), "Low".into()), "it was {was:?}, and is {is:?}: {says}");
-    // And in the settings.
+    // And in the settings, where it is no model that went away.
     assert!(w.app.desk.set("begins-with", "low"));
+    assert_eq!(w.app.desk.new_sessions_begin_with(), Some((was.0.clone(), "Low".into())));
     let new = begins_a_chat(&mut w).0;
     assert_eq!(w.app.desk.pick_words(new), (was.0, "Low".into()));
 }
@@ -6549,8 +6550,74 @@ fn what_i_choose_in_the_settings_is_for_new_chats_and_leaves_the_others() {
     }
 }
 
+/// What one takes in the list that the settings open, which is the list of the box.
+fn takes_for_new(d: &mut Desk, agent: &str, n: usize, step: usize) {
+    d.choose_model_for_new();
+    let is = |it: &nova_desk::Model| it.id == of(agent, n, "").model;
+    let at = d.choosing().unwrap().all.iter().position(is).unwrap();
+    d.take_model(at);
+    d.take_effort(step);
+    d.close_models();
+}
+
+/// 59: "It should be literally the exact same one that should persist for when you choose a model that new chats start with."
 #[test]
-fn settings_default_model_is_local_and_used_for_new_sessions_after_reopening() {
+fn the_settings_choose_the_model_of_new_sessions_in_the_list_of_the_box() {
+    for agent in all_seven().iter().map(|it| &*it.name) {
+        let mut w = with_seven();
+        w.app.desk.begin_with(0, "codex");
+        let begun = chat_with(&mut w, false);
+        let there = chooses(&mut w, begun, "grok", 1);
+        let new = begins_a_chat(&mut w).0;
+        let d = &mut w.app.desk;
+        d.choose_model(new);
+        let of_box = d.choosing().unwrap().clone();
+        d.choose_model_for_new();
+        let c = d.choosing().unwrap();
+        assert!(c.is_for_new() && !of_box.is_for_new());
+        assert_eq!(
+            (c.rows(), &c.all, &c.providers, c.chosen, c.effort),
+            (of_box.rows(), &of_box.all, &of_box.providers, of_box.chosen, of_box.effort)
+        );
+        d.close_models();
+        w.act();
+
+        w.app.shows.clear();
+        takes_for_new(&mut w.app.desk, agent, 1, 0);
+        w.act();
+        assert!([Show::Tabs, Show::Control].iter().all(|it| w.app.shows.contains(it)), "{agent}: not drawn");
+        assert_eq!(w.app.desk.for_new(), None, "{agent}: nothing to say of it");
+        for tomorrow in [false, true] {
+            if tomorrow {
+                w.app.close_and_open(&mut w.all);
+                w.rest();
+            }
+            assert_eq!(begins_a_chat(&mut w).1, of(agent, 1, "low"), "{agent}, tomorrow: {tomorrow}");
+            assert_eq!(w.app.desk.pick_of(begun).as_ref(), Some(&there), "{agent}, tomorrow: {tomorrow}");
+            let says = w.app.desk.pick_words(ThingId::default());
+            let (name, effort) = w.app.desk.new_sessions_begin_with().unwrap();
+            assert_eq!((&name, &effort), (&says.0, &"Low".to_owned()), "{agent}, tomorrow: {tomorrow}");
+        }
+    }
+}
+
+/// One line, and no second one for the model.
+#[test]
+fn one_line_of_the_settings_says_what_new_sessions_begin_with() {
+    let mut w = with_seven();
+    w.app.desk.begin_with(0, "codex");
+    let its: Vec<_> = w.app.desk.settings().into_iter().filter(|it| it.head == "Agents").map(|it| it.name).collect();
+    assert_eq!(
+        its.iter().filter(|it| it.contains("odel") || it.contains("egin")).collect::<Vec<_>>(),
+        [&"New sessions begin with"]
+    );
+    assert_eq!(w.app.desk.setting("default-model").map(|it| it.name), None);
+    // Also with the first model of its program, which was the name of the program alone.
+    assert_eq!(w.app.desk.new_sessions_begin_with(), Some(("Codex 0".into(), "High".into())));
+}
+
+#[test]
+fn the_model_of_new_sessions_is_local_and_comes_back_when_it_was_away() {
     let mut w = World::new(2);
     w.all.iter_mut().for_each(|it| it.agents = all_seven());
     w.app = App::here(2, 0);
@@ -6561,17 +6628,12 @@ fn settings_default_model_is_local_and_used_for_new_sessions_after_reopening() {
     let manual = chat_with(&mut w, false);
     let chosen = chooses(&mut w, manual, "grok", 1);
 
-    let setting = w.app.desk.setting("default-model").expect("Settings offers a default model");
-    let choice = |label: &str| setting.all.iter().find(|it| it.1 == label).unwrap().0.clone();
-    assert_eq!(setting.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>(), ["Codex 0", "Codex 1"]);
-    assert!(!w.app.desk.set("default-model", "Claude Code 1"));
-    assert!(w.app.desk.set("default-model", &choice("Codex 1")));
+    takes_for_new(&mut w.app.desk, "codex", 1, 1);
     w.rest();
     w.app.close_and_open(&mut w.all);
     w.rest();
 
-    let setting = w.app.desk.setting("default-model").unwrap();
-    assert_eq!(setting.says(&setting.now), "Codex 1");
+    assert_eq!(w.app.desk.new_sessions_begin_with().unwrap().0, "Codex 1");
     let (new, pick) = begins_a_chat(&mut w);
     assert_eq!((pick.agent.as_str(), pick.model.as_deref()), ("codex", Some("codex-1")));
     w.app.desk.typed(new, "Hello");
@@ -6588,10 +6650,7 @@ fn settings_default_model_is_local_and_used_for_new_sessions_after_reopening() {
     let removed = w.all[0].agents[codex].models.pop().unwrap();
     w.app.desk.look_again();
     w.rest();
-    let setting = w.app.desk.setting("default-model").unwrap();
-    assert_eq!(setting.all.len(), 1);
-    assert!(setting.says(&setting.now).contains("unavailable"));
-    assert!(!w.app.desk.set("default-model", &choice("Codex 1")));
+    assert!(w.app.desk.new_sessions_begin_with().unwrap().0.contains("unavailable"));
     let local = w.page_in(w.all[0].spaces()[0]);
     assert_eq!(w.app.desk.pick_of(local), Some(of("codex", 0, "high")));
     assert_eq!(w.app.desk.pick_of(new), Some(pick.clone()));
@@ -8803,7 +8862,11 @@ fn a_line_that_names_an_hour_is_another_one_once_that_is_over() {
     w.act();
     let one = Show::Rows { thing: t, splice: Splice { at: 0, gone: 1, new: 1 } };
     assert!(w.app.shows.contains(&one), "it is drawn again: {:?}", w.app.shows);
-    assert!(matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."), "{:?}", w.rows(t));
+    assert!(
+        matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."),
+        "{:?}",
+        w.rows(t)
+    );
     assert_eq!(w.app.desk.due(), None);
 }
 

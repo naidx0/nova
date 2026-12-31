@@ -1278,7 +1278,7 @@ fn omp(models: &[&str]) -> AgentInfo {
 
 /// Signed out it asked for a key although it takes every plan, and signed in it did not say which ones it uses.
 #[test]
-fn omp_says_which_plans_it_uses_and_each_list_of_it_offers_one_more() {
+fn omp_says_which_plans_it_uses_and_the_list_offers_only_what_it_needs() {
     use nova_desk::connected::{Connected, Does, Row as ConnRow};
     let mut w = World::new();
     w.app = App::here(1, 1);
@@ -1305,7 +1305,7 @@ fn omp_says_which_plans_it_uses_and_each_list_of_it_offers_one_more() {
         // One that runs on this computer.
         (&["ollama/qwen"], "uses Ollama"),
     ] {
-        assert_eq!(row(models), (says.into(), false, more("Add a plan"), None));
+        assert_eq!(row(models), (says.into(), false, None, None));
     }
 }
 

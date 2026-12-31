@@ -987,7 +987,7 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
     };
     let screen = timeout(Duration::from_secs(20), wrong(&mut phone)).await.expect("what is wrong");
     assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on that computer"), &own));
-    // Nobody signs in from the phone, so what waits under "Add" only says where.
+    // Nobody signs in from the phone, so what waits under "Add an agent" only says where.
     let chat = screen["current"].clone();
     phone.press(json!({"action":"models","thread":chat}));
     let says = |phone: &mut Window| phone.screen()["choosing"]["rows"].to_string().contains("OpenCode, sign in there");
@@ -1058,11 +1058,11 @@ async fn a_press_on_the_phone_brings_one_used_last_back_with_its_effort() {
     let chat = phone.screen()["current"].clone();
     phone.press(json!({"action":"models","thread":chat}));
     let rows = phone.screen()["choosing"]["rows"].clone();
-    assert_eq!((&rows[0]["head"], &rows[1]["title"]), (&json!("Last used"), &json!("claude-opus-5-6, High")));
-    let last = row(&mut phone, "gpt-6.2-luna, Codex, Low");
+    assert_eq!((&rows[0]["head"], &rows[1]["title"]), (&json!("Last used"), &json!("claude-opus-5-6")));
+    let last = row(&mut phone, "gpt-6.2-luna, Codex");
     assert_eq!(last["last"], true);
     // Somebody tries it with more effort first and goes back: the line used last still means what it says.
-    let opus = row(&mut phone, "claude-opus-5-6, High");
+    let opus = row(&mut phone, "claude-opus-5-6");
     press(&mut phone, &luna);
     phone.press(json!({"action":"effort","step":1}));
     assert_eq!(phone.screen()["model"], json!(["gpt-6.2-luna", "High"]));

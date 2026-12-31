@@ -358,7 +358,21 @@ fn ten_makers_are_ten_lines_and_the_keys_go_through_all_of_them() {
     assert!(steps.iter().all(|it| seen.contains(it)), "{seen:?} of {steps:?}");
 }
 
-/// Those under "Add", with what is in the way and what the press on it says.
+/// 58: OMP takes one more plan at any time, and that is nothing for the list. It stands in the settings, as a newer one does.
+#[test]
+fn no_agent_that_works_has_a_press_in_the_list() {
+    let mut all = seven();
+    all.iter_mut().for_each(|it| it.newer = "99.0.0".into());
+    let mut w = here(all);
+    let t = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.choose_model(t);
+    let c = w.app.desk.choosing().unwrap();
+    assert!(c.providers.iter().any(|it| it.agent == "omp"));
+    let presses: Vec<_> = c.providers.iter().filter_map(|it| Some((&it.label, it.does.as_ref()?.0))).collect();
+    assert_eq!(presses, []);
+}
+
+/// Those under "Add an agent", with what is in the way and what the press on it says.
 fn others(d: &Desk) -> Vec<(String, String, &'static str)> {
     let c = d.choosing().unwrap();
     let one = |it| match it {
