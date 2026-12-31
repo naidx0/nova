@@ -7555,12 +7555,13 @@ fn what_failed_and_is_put_right_moves_nothing_over_it() {
 }
 
 /// The same while its place closes and the end is still on its way: the talk was held at a part of a pixel then, its end lies on
-/// whole ones, and all lines went up and down by one in turns. Which part it is goes by the time between two pictures.
+/// whole ones, and all lines went up and down by one in turns. Which part it is goes by the time between two pictures: with these
+/// three it came down each time.
 #[test]
 fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
     let long = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
     let mut wrong = vec![];
-    for step in [7.0, 9.0, 10.0, 11.0, 13.0, 16.0] {
+    for step in [12.0, 14.0, 17.0] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1000.0, 900.0, 1.0);
         s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
@@ -7568,7 +7569,9 @@ fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
         s.run(1500.0);
         let red = s.all(".told-does")[5];
         std::fs::write(s.folder().join("go"), "").unwrap();
-        s.until("it is green", |s| s.text().contains("all of it stands where"));
+        // The words after the last step need a moment to come as well.
+        let from = std::time::Instant::now();
+        s.comes("the last step", |s| s.all(".told-now").len() == 9 && from.elapsed().as_millis() > 500);
         let mut way = vec![s.rect(red)[1]];
         for _ in 0..90 {
             s.frame_at(s.now + step);

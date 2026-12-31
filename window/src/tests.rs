@@ -388,6 +388,18 @@ impl Screen {
         }
     }
 
+    /// What the engine says comes in while next to no time goes by in here. So what moves for it begins with all of it, however
+    /// busy the machine is.
+    pub fn comes(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !so(self) {
+            assert!(Instant::now() < end, "never: {what}\n{}", self.text());
+            self.pictures.invalidate();
+            self.frame_at(self.now + 0.001);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// How much of it one sees, while its edge is on its way.
     pub fn seen(&self, node: NodeId) -> [f32; 4] {
         let r = crate::glide::seen(&self.window.ui, node);
