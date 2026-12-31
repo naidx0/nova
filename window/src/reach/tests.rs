@@ -1476,3 +1476,25 @@ fn pictures_of_nova_at_work() {
     s.window.nova.act(|_| ());
     both(&mut s, "novas-back");
 }
+
+/// With an errand open its tile said "1 thing under way" while its own next message waited for its plan, and nowhere until when.
+#[test]
+fn at_the_limit_of_its_plan_its_tile_says_so_also_with_an_errand_open() {
+    let mut s = screen();
+    place(&mut s);
+    // One about which Nova asked something: it stays open, and nobody works on it.
+    let what = "Taxes".to_owned();
+    let (id, state) = (nova_model::ErrandId::new(), nova_model::Stands::AtIt);
+    let it = nova_model::Errand { id, rev: 1, what, thing: None, state, made: 1, touched: 1 };
+    s.window.nova.act(|d| {
+        let rows = vec![nova_model::Row::Errand(it)];
+        d.hear(nova_desk::HERE, nova_model::Down::Rows { rev: 0, rows, anew: false });
+    });
+    s.run(300.0);
+    assert_eq!(s.says(".nova-says"), "1 thing under way");
+    s.say("limit 95");
+    s.until("it waits", |s| s.window.nova.desk.waits_for_plan(nova(s)).is_some());
+    s.run(300.0);
+    assert_eq!(s.says(".nova-says"), "Waits for the limit of its plan");
+    assert!(s.says(".nova-time").starts_with("Until "), "the hour, as in the list: {}", s.says(".nova-time"));
+}

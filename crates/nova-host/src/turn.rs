@@ -148,6 +148,8 @@ pub struct Worker {
     over: bool,
     /// Messages waited for their plan as the turn began that runs now, so its end says nothing of them.
     stood: bool,
+    /// What was done for the answer to the question that it is at.
+    work: sources::Work,
 }
 
 struct Steering {
@@ -916,6 +918,7 @@ fn claim(w: &mut Write, mut item: Item, run: RunId, into: bool) -> Result<bool> 
     }
     item.run = Some(run);
     item.stands = into.then_some(item.n);
+    crate::batches::took(w, &item)?;
     w.put_item(item)?;
     Ok(true)
 }
@@ -1332,6 +1335,7 @@ impl Worker {
                 ahead: false,
                 over: false,
                 stood: false,
+                work: sources::Work::default(),
             },
         )
     }
@@ -1864,7 +1868,7 @@ impl Worker {
         let (mut looks, mut ran) = (Instant::now(), true);
         let enough = |all: &Vec<ThingId>| {
             let most = if host.is_short() { READY_WHERE_SHORT.min(host.limits.ready) } else { host.limits.ready };
-            all.iter().rev().skip(most).any(|it| *it == thing)
+            all.iter().rev().skip(most).any(|it| *it == thing) || host.swarm.is_to_go(thing)
         };
         // Somebody may still write to one that was started early.
         let mut tight =
@@ -2077,7 +2081,8 @@ impl Worker {
                 () = async { drop(wanted.wait_for(|wanted| *wanted).await) }, if makes_room => {
                     looks = self.goes_if_free(&mut ran).await;
                 }
-                // Enough others came to rest after it, or it rested long enough where memory is short, and nobody looks at it.
+                // Nobody looks at it, and enough others came to rest after it, one that waits needs its memory, or it rested
+                // long enough where memory is short.
                 () = async {
                     loop {
                         let (all, over) = (enough(&ready.borrow_and_update()), tight <= Instant::now());
@@ -3222,15 +3227,24 @@ impl Worker {
             let items = w.newest(self.thing, 0, sources::BACK)?;
             Ok((sources::rows(&items, t.run), made::told(w, items, t.run)?))
         };
-        if let Ok((all, mut told)) = host.write(Keep::Soon, looks_back) {
-            rows = Some(all);
+        if let Ok((mut all, mut told)) = host.write(Keep::Soon, looks_back) {
             told.changed |= !ended.wrote.is_empty();
+            rows = Some(all.clone());
+            let (thing, run, at, mut work) = (self.thing, t.run, t.at, std::mem::take(&mut self.work));
+            let engine = host.clone();
             let looks = move || {
-                let (all, sites, code) = made::all(&told, &folder, t.at);
-                let seen = all.iter().chain(&code).filter_map(|url| library::look(url)).collect();
-                (all, sites, seen)
+                // Without it nothing says where the answer comes from, and the turn ends all the same.
+                _ = all.reads_more(&engine, &mut work, thing, run, at);
+                all.looks(&folder);
+                let (made, sites, code) = made::all(&told, &folder, t.at);
+                let seen = made.iter().chain(&code).filter_map(|url| library::look(url)).collect();
+                (all, made, sites, seen, work)
             };
-            (ended.made, ended.sites, seen) = spawn_blocking(looks).await.unwrap_or_default();
+            if let Ok((all, made, sites, all_seen, work)) = spawn_blocking(looks).await {
+                (ended.made, ended.sites, seen) = (made, sites, all_seen);
+                rows = Some(all);
+                self.work = work;
+            }
         }
         if let (Why::Done, Some(Spent { output: Some(tokens), .. })) = (&ended.why, ended.spent) {
             let ms = t.writes.0.as_millis() as u64;
@@ -3458,9 +3472,13 @@ impl Worker {
                 let Some((item, run)) = t.message else { return Ok(Some(why)) };
                 host.plan_after(&t.agent);
                 let ended = t.ended(why);
+                let (its, at) = (t.run, t.at);
+                let last = host.write(Keep::Soon, |w| w.newest(thing, 0, sources::BACK))?;
+                let mut rows = sources::rows(&last, its);
+                _ = rows.reads_more(&host, &mut self.work, thing, its, at);
                 t.turns(Runs::Nothing, run);
                 let stops = host.write(Keep::Soon, |w| {
-                    end_turn(w, thing, ended, Some(item), None, None, None)?;
+                    end_turn(w, thing, ended, Some(item), None, None, Some(&rows))?;
                     w.set_turn(thing, Some(&t.turn()))?;
                     stopping(w, run)
                 })?;
@@ -4320,7 +4338,7 @@ impl Host {
         Ok(nova_agents::told(&**agent, health::rights_with(w, thing, Some(name))?, guarded) == has)
     }
 
-    fn shows(&self, thing: ThingId) -> bool {
+    pub(crate) fn shows(&self, thing: ThingId) -> bool {
         self.core().windows.values().any(|it| it.open.contains(&thing))
     }
 
