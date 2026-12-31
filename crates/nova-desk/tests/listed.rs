@@ -329,7 +329,8 @@ fn says(d: &Desk, all: &[ThingId]) -> Vec<String> {
         let end = d.name_and_end(it, entry.name).1;
         let works = d.crew(it).iter().filter(|it| it.1 == Fares::Works).count();
         assert_eq!(works, d.helpers(it) as usize, "a sign for each that works");
-        says.push(format!("{entry:?} {end:?} waits {} helped by {} {}", d.waits(it), d.helpers(it), d.who_helps(it)));
+        says.push(format!("{entry:?} waits {} helped by {} {}", d.waits(it), d.helpers(it), d.who_helps(it)));
+        says.push(format!("end of {it}: {end:?}"));
     }
     says
 }
@@ -543,8 +544,9 @@ fn after_each_event_of_a_storm_the_lists_are_those_made_from_nothing() {
                 fresh.act();
                 // When it asks a computer again follows from when it began.
                 let new = says(&fresh.desk, &all);
-                // Who was shown stays shown until the next start (decided 88), so one that was there before may show more.
-                let kept = |it: &str| ["due", "left", "groups"].iter().any(|kind| it.starts_with(kind));
+                // Who was shown stays shown until the next start (decided 88), so one that was there before may show more. In which
+                // letters two names differ is said of those that show.
+                let kept = |it: &str| ["due", "left", "groups", "end of"].iter().any(|kind| it.starts_with(kind));
                 for (is, new) in is.iter().zip(&new).filter(|it| !kept(it.0)) {
                     assert_eq!(is, new, "a new window, NOVA_SEED={seed} NOVA_ROUNDS=1, step {step}, after {what}");
                 }
