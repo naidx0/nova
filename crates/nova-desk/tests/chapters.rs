@@ -430,3 +430,79 @@ fn a_head_says_what_failed_in_it() {
     w.does(call(Tool::Run, "npm test", "46 passed"));
     assert_eq!(w.sees()[0], "[over, shut] I run the tests.", "the same went well since");
 }
+
+/// What stands in sight without a press holds no key, whichever kind of step says it. Who opens it reads all.
+#[test]
+fn what_a_step_says_without_a_press_holds_no_key() {
+    let key = "made-up-9f8e7d";
+    let said = [
+        (ran("cat .env"), format!("PORT=3000\nSHOP_API_KEY={key}\n"), ["PORT=3000", "SHOP_API_KEY=***"]),
+        (
+            changed(".env", 2, 0),
+            format!("@@ 1\n+PORT=3000\n+SHOP_API_KEY={key}\n"),
+            ["+PORT=3000", "+SHOP_API_KEY=***"],
+        ),
+        (
+            call(Tool::Search, "SHOP", "2 matches"),
+            format!(".env:1:PORT=3000\n.env:2:SHOP_API_KEY={key}\n"),
+            [".env:1:PORT=3000", ".env:2:SHOP_API_KEY=***"],
+        ),
+    ];
+    for (call, out, shown) in said {
+        let mut w = Works::new();
+        let what = call.target.clone();
+        w.does(Call { out: out.clone(), ..call });
+        let now = |w: &Works| {
+            let Is::Live { it, .. } = w.0.app.desk.row(w.1, 0).unwrap().is else { panic!("{what}") };
+            (it.last.clone(), it.open.clone().map(|it| it.out))
+        };
+        assert_eq!(now(&w), (shown.map(String::from).to_vec(), None), "{what}");
+        let id = w.0.app.desk.row(w.1, 0).unwrap().id;
+        w.0.app.desk.unfold(w.1, id);
+        w.0.act();
+        assert_eq!(now(&w).1.as_deref(), Some(out.trim_end()), "{what}: who opens it reads all");
+    }
+}
+
+/// So does what comes in colours: that line has none then, and the others keep theirs.
+#[test]
+fn a_line_in_colours_holds_no_key_either() {
+    let mut w = Works::new();
+    let (out, inked) = ("all fine\nSHOP_API_KEY=made-up-9f8e7d", ["^2all fine^0", "SHOP_API_KEY=^3made-up-9f8e7d^0"]);
+    let inked = inked.map(|it| it.replace('^', "\u{1b}")).to_vec();
+    w.does(Call { out: out.into(), inked: inked.clone(), ..ran("printenv") });
+    let Is::Live { it, .. } = w.0.app.desk.row(w.1, 0).unwrap().is else { panic!("a step") };
+    assert_eq!(it.last, ["all fine", "SHOP_API_KEY=***"]);
+    assert_eq!(it.inked, [&*inked[0], "SHOP_API_KEY=***"]);
+}
+
+/// Neither does the word at the end of a line, nor the last lines of what failed in a turn that is over.
+#[test]
+fn what_came_of_a_step_and_why_it_failed_hold_no_key() {
+    let mut w = Works::new();
+    let key = "made-up-9f8e7d";
+    w.does(call(Tool::Run, "npm run token", &format!("token: {key}")));
+    assert_eq!(w.sees(), ["npm run token"]);
+    let out = format!("no such user\nSHOP_API_KEY={key}\n");
+    w.does(Call { state: CallState::Failed, out, ..call(Tool::Run, "make", "exit 1") });
+    w.says("It has no user yet.");
+    w.over();
+    // The next time one looks all of it is behind one line. A press on each that is shut, until both steps are there.
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    for _ in 0..3 {
+        let desk = &mut w.0.app.desk;
+        let shut = |is: &Is| matches!(is, Is::Fold { open: false, .. } | Is::Quiet { open: false, .. });
+        let rows = (0..desk.rows(w.1)).filter_map(|at| desk.row(w.1, at));
+        let ids: Vec<_> = rows.filter(|row| shut(&row.is)).map(|row| row.id).collect();
+        ids.into_iter().for_each(|id| desk.unfold(w.1, id));
+        w.0.act();
+    }
+    let desk = &w.0.app.desk;
+    let steps: Vec<_> = (0..desk.rows(w.1))
+        .filter_map(|at| if let Is::Work(it) = desk.row(w.1, at)?.is { Some(it) } else { None })
+        .map(|it| (it.thing.clone(), it.came().map(str::to_owned), it.last.join("|")))
+        .collect();
+    let failed = ("make".to_owned(), Some("exit 1".to_owned()), "no such user|SHOP_API_KEY=***".to_owned());
+    assert_eq!(steps, [failed, ("npm run token".into(), None, String::new())]);
+}

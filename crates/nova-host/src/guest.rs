@@ -720,6 +720,25 @@ mod tests {
         }
     }
 
+    /// Its key does not leave the computer of the owner. What else has one is no command and comes as it is.
+    #[test]
+    fn gate_a_guest_never_reads_the_key_in_a_command() {
+        use nova_model::{Call, CallState, Tool};
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let typed = "curl -H 'Authorization: Bearer made-up-9f8e7d' https://shop.example/orders";
+        for (n, state) in [CallState::Running, CallState::Done, CallState::Failed].into_iter().enumerate() {
+            let result = "Command failed: deploy --token made-up-9f8e7d".into();
+            let call = Call { tool: Tool::Run, target: typed.into(), result, state, ..Call::default() };
+            let (n, body) = (n as u64 + 2, Body::Call(call));
+            let item = Item { id: ItemId::new(), thing, n, rev: n, at: 0, run: None, stands: None, body };
+            let (_, items) = guest.items(vec![item]);
+            let Body::Call(call) = &items[0].body else { panic!("a call") };
+            assert_eq!(call.target, nova_model::shown_command(typed));
+            assert!(!format!("{call:?}").contains("made-up"), "{call:?}");
+        }
+    }
+
     /// Which computers the owner has, and where in them something lies, also when Nova says it to the session itself.
     #[test]
     fn gate_a_guest_never_reads_on_which_computer_a_helper_worked() {

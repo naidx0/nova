@@ -532,3 +532,42 @@ fn what_a_program_prints_has_its_colours() {
         (vec!["one".into(), "two".into()], vec!["tw".to_owned()])
     );
 }
+
+/// What a reader of the screen hears of the cross holds no key either.
+#[test]
+fn the_cross_of_a_command_says_no_key() {
+    let mut s = super::tests::talk("run deploy --token made-up-9f8e7d => On its way\nhold\nsay Done.");
+    s.until("it runs", |s| s.all(".talk-does .line-stop").len() == 1);
+    let says = |s: &Screen, at: &str| {
+        s.window.ui.attr(s.one(at), "aria-label").and_then(|it| it.text()).unwrap_or_default().to_string()
+    };
+    assert_eq!(says(&s, ".talk-does .line-stop"), "Stop deploy --token ***");
+    s.press(".talk-runs");
+    s.until("what it says", |s| s.all(".prints-head .line-stop").len() == 1);
+    assert_eq!(says(&s, ".prints-head .line-stop"), "Stop deploy --token ***");
+}
+
+/// Until the new lines come up, the old ones stand there as they were, with their own colours.
+#[test]
+fn a_step_that_joins_a_line_brings_its_colours_with_its_words() {
+    let mut t = Told::new();
+    let says =
+        |out: &str, ink: &str| Call { out: out.into(), inked: vec![ink.replace('^', "\u{1b}")], ..ran("make", "") };
+    for n in 0..2 {
+        t.does(says(&format!("old {n}"), &format!("^2old {n}^0")));
+    }
+    t.s.run(1_000.0);
+    assert_eq!((t.s.each(".told-says pre"), t.s.each(".ink-green")), (vec!["old 1".to_owned()], vec!["old 1".into()]));
+    t.n += 1;
+    t.hears(ItemId::new(), t.n, Body::Call(says("new", "^1new^0")), 0);
+    let mut seen = vec![];
+    for _ in 0..40 {
+        t.s.run(16.0);
+        let it = (t.s.each(".told-says pre").concat(), t.s.each(".ink-green").concat(), t.s.each(".ink-red").concat());
+        if seen.last() != Some(&it) {
+            seen.push(it);
+        }
+    }
+    let of = |says: &str, green: &str, red: &str| (says.to_owned(), green.to_owned(), red.to_owned());
+    assert_eq!(seen, [of("old 1", "old 1", ""), of("new", "", "new")]);
+}
