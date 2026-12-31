@@ -96,8 +96,12 @@ pub struct Puppet {
     pub broken: AtomicBool,
     /// It cannot open an old talk, and begins a new one gladly.
     pub lost: AtomicBool,
+    /// The result of the next and following looks, when the test changes it between prompts.
+    pub info: Mutex<Option<AgentInfo>>,
     /// How long it takes to say what it can do.
     look: Duration,
+    pub looking: tokio::sync::Notify,
+    pub answer: tokio::sync::Mutex<()>,
     /// How long it takes to start, in ms; how many start now, and how many did at most.
     pub slow: AtomicU64,
     pub starts: AtomicU64,
@@ -148,7 +152,10 @@ impl Puppet {
             name,
             broken,
             lost,
+            info: Mutex::default(),
             look,
+            looking: Default::default(),
+            answer: Default::default(),
             slow,
             starts,
             most,
@@ -199,8 +206,18 @@ impl Agent for Puppet {
         !self.leaves_a_trace.load(SeqCst)
     }
 
+    fn opens_without_sign_in(&self) -> bool {
+        self.name == "opencode"
+    }
+
+    fn efforts_one_at_a_time(&self) -> bool {
+        self.name == "opencode"
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
+            self.looking.notify_one();
+            let _answer = self.answer.lock().await;
             sleep(self.look).await;
             let can = Can {
                 steer: true,
@@ -214,6 +231,9 @@ impl Agent for Puppet {
                 pictures: false,
                 ..Can::default()
             };
+            if let Some(info) = self.info.lock().unwrap().clone() {
+                return AgentInfo { can, ..info };
+            }
             let (name, label) = (self.name.into(), self.name.into());
             AgentInfo {
                 name,
