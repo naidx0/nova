@@ -325,6 +325,57 @@ fn the_line_above_the_box_says_the_title_until_start_and_then_the_step_that_need
     assert!(world.app.desk.doing(world.home).is_none(), "nothing to say, nothing there");
 }
 
+/// "Even though that one is done it is just like a plan": over the box stands only what goes on (125).
+#[test]
+fn a_plan_that_rests_says_how_much_is_left_and_not_the_name_of_a_step() {
+    let mut world = World::new(&["Change the hours", "Change the page", "Tell the staff"]);
+    let mut plan = world.kept();
+    plan.steps.iter_mut().for_each(|step| step.due = true);
+    plan.steps[0].state = State::Done;
+    plan.steps[1].state = State::Works;
+    world.says(plan.clone());
+    assert_eq!(world.app.desk.doing(world.home).unwrap().says, "Change the page", "it is at work");
+
+    plan.steps[1].state = State::Done;
+    plan.steps[2].due = false;
+    world.says(plan.clone());
+    let doing = world.app.desk.doing(world.home).unwrap();
+    assert_eq!((&*doing.says, doing.heard()), ("1 step left", "1 step left, a plan of 3 steps".into()));
+    plan.steps[1].state = State::Todo;
+    plan.steps[1].due = false;
+    world.says(plan.clone());
+    assert_eq!(world.app.desk.doing(world.home).unwrap().says, "2 steps left");
+
+    plan.steps[1].state = State::Stopped("No page".into());
+    world.says(plan);
+    assert_eq!(world.app.desk.doing(world.home).unwrap().says, "Change the page", "what stopped has its name");
+}
+
+fn list(states: &[StepState]) -> Body {
+    let step =
+        |(at, state): (usize, &StepState)| nova_model::Step { text: format!("Step {at}"), state: *state, at: None };
+    let steps = states.iter().enumerate().map(step).collect();
+    Body::Plan(nova_model::Plan { phases: vec![Phase { name: String::new(), steps }] })
+}
+
+/// The line goes with the last tick, also while the agent still writes its answer. The list itself is kept.
+#[test]
+fn a_list_of_which_all_is_done_is_no_longer_what_goes_on() {
+    let mut world = World::new(&[]);
+    world.all[0].change(world.home, |it| it.mark = Mark::Working { work: Work::Think });
+    for (states, there) in [
+        ([StepState::Done, StepState::Now], true),
+        ([StepState::Done, StepState::Todo], true),
+        ([StepState::Done, StepState::Done], false),
+    ] {
+        world.all[0].add(world.home, list(&states));
+        world.rest();
+        let (doing, kept) = (world.app.desk.doing(world.home), world.app.desk.list_of(world.home));
+        assert_eq!(doing.is_some(), there, "{states:?}");
+        assert_eq!(kept.unwrap().steps.len(), 2, "{states:?}");
+    }
+}
+
 #[test]
 fn a_step_says_in_plain_words_what_holds_it_and_what_came_of_it() {
     let mut world = World::new(&["Change the hours", "Change the page", "Tell the staff", "Check it all"]);

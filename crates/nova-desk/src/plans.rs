@@ -44,6 +44,24 @@ impl<'a> Doing<'a> {
         (!steps.is_empty()).then_some(Self { steps, at, says, page: true, parts: vec![] })
     }
 
+    fn of_list(list: &'a nova_model::Plan) -> Option<Self> {
+        let one = |step: &nova_model::Step| match step.state {
+            StepState::Done => Far::Done,
+            StepState::Now => Far::Works,
+            StepState::Todo => Far::ToCome,
+        };
+        let begins = list.phases.iter().scan(0, |at, part| Some(std::mem::replace(at, *at + part.steps.len())));
+        let named = begins.zip(&list.phases).filter(|(_, part)| !part.name.is_empty() && !part.steps.is_empty());
+        let parts = named.map(|(from, part)| (from, &*part.name)).collect();
+        let steps: Vec<_> = list.phases.iter().flat_map(|p| &p.steps).map(|it| (one(it), called(&it.text))).collect();
+        // Between two steps it is at the next one.
+        let done = steps.iter().filter(|(far, _)| *far == Far::Done).count();
+        let now = steps.iter().position(|(far, _)| *far == Far::Works);
+        let at = now.unwrap_or(done.min(steps.len().saturating_sub(1)));
+        let says = steps.get(at)?.1.clone();
+        Some(Self { steps, at, says, page: false, parts })
+    }
+
     /// How far each step is, those around the one it is at when there are many.
     pub fn circles(&self) -> impl Iterator<Item = Far> {
         let from = self.at.saturating_sub(MOST / 2).min(self.steps.len().saturating_sub(MOST));
@@ -158,22 +176,12 @@ impl Desk {
         if let Some(it) = self.plan(thing).filter(|it| !it.over()).and_then(Doing::of) {
             return Some(it);
         }
-        let (_, list) = self.plan_now(thing)?;
-        let one = |step: &'_ nova_model::Step| match step.state {
-            StepState::Done => Far::Done,
-            StepState::Now => Far::Works,
-            StepState::Todo => Far::ToCome,
-        };
-        let begins = list.phases.iter().scan(0, |at, part| Some(std::mem::replace(at, *at + part.steps.len())));
-        let named = begins.zip(&list.phases).filter(|(_, part)| !part.name.is_empty() && !part.steps.is_empty());
-        let parts = named.map(|(from, part)| (from, &*part.name)).collect();
-        let steps: Vec<_> = list.phases.iter().flat_map(|p| &p.steps).map(|it| (one(it), called(&it.text))).collect();
-        // Between two steps it is at the next one.
-        let done = steps.iter().filter(|(far, _)| *far == Far::Done).count();
-        let now = steps.iter().position(|(far, _)| *far == Far::Works);
-        let at = now.unwrap_or(done.min(steps.len().saturating_sub(1)));
-        let says = steps.get(at)?.1.clone();
-        Some(Doing { steps, at, says, page: false, parts })
+        Doing::of_list(self.plan_now(thing)?.1)
+    }
+
+    /// The list that the agent keeps for itself, also when all of it is done.
+    pub fn list_of(&self, thing: ThingId) -> Option<Doing<'_>> {
+        Doing::of_list(self.own_list(thing)?.1)
     }
 
     /// What stands quietly under a step, when there is more to say than its words.
