@@ -516,6 +516,15 @@ pub(crate) async fn enter<F: Future<Output = io::Result<()>>>(
 mod tests {
     use super::*;
 
+    /// Where that is set, the line fails as soon as the other end has given up its last path, and the whole engine ends with
+    /// it: https://github.com/n0-computer/noq/issues/807
+    #[test]
+    fn nobody_is_asked_to_acknowledge_more_often() {
+        let quiet = |it: QuicTransportConfigBuilder| format!("{:?}", it.build()).contains("ack_frequency_config: None");
+        assert!(!quiet(limits().ack_frequency_config(Some(Default::default()))), "this look finds nothing");
+        assert!(quiet(limits()));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_silent_relay_holds_up_nobody() {
         let asks = |all: &'static [(u64, bool)]| {

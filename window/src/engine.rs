@@ -168,4 +168,15 @@ mod tests {
         assert_eq!((large.is_ok(), small.is_ok()), (true, true), "{large:?} {small:?}");
         assert_eq!(std::fs::read_to_string(&begun).unwrap(), "one\n");
     }
+
+    /// An engine that ended by itself is there again within a second, and what it said last is the only trace of why.
+    #[test]
+    fn what_the_engine_before_said_last_is_kept() {
+        let data = tempfile::tempdir().unwrap();
+        let said = |name: &str| std::fs::read_to_string(data.path().join(name)).unwrap_or_default();
+        std::fs::write(data.path().join("engine.log"), "why it ended\n").unwrap();
+        let engine = Engine::of(data.path(), Some("/usr/bin/true".into()), true).unwrap();
+        assert!(engine.start().unwrap().is_some());
+        assert_eq!((said("engine.before.log").as_str(), said("engine.log").as_str()), ("why it ended\n", ""));
+    }
 }
