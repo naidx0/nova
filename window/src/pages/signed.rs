@@ -503,6 +503,11 @@ pub fn looks_at(nova: &mut Nova, address: &str) {
     });
 }
 
+/// A password lies here for somewhere.
+pub fn keeps_any(nova: &Nova) -> bool {
+    seen(nova).signed.all.iter().any(|it| !it.doors.is_empty())
+}
+
 /// All that Connections shows of them, by name. What is signed out, keeps nothing and may nothing is no row.
 pub fn sites(nova: &Nova) -> Vec<Site> {
     let signed = &seen(nova).signed;

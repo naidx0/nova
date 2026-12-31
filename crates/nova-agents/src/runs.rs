@@ -2,6 +2,7 @@
 //! Everything an agent starts carries the session's mark in its environment, and gives it on to what it starts itself. So it
 //! is found also when whoever started it has ended, or when the engine has, and nothing else is ever taken for it.
 
+pub use crate::serves::{Line, lines};
 use crate::{process::Tree, serves::Doors};
 use nova_model::files;
 use std::{
@@ -83,6 +84,14 @@ impl Ran {
     pub fn says(&self, command: &str) -> bool {
         let command = bare(command);
         !command.is_empty() && bare(&self.line.join(" ")).contains(&command)
+    }
+
+    /// Whether somebody has a line open to where it listens. `lines`: those of all its programs and of `me`, who only looks
+    /// after it. What its own programs say to each other is nobody's question.
+    pub fn is_used(&self, lines: &[Line], me: u32) -> bool {
+        let its = |id: u32| self.all.iter().any(|it| it.id == id);
+        let within = |port: u16| lines.iter().any(|it| (it.id == me || its(it.id)) && it.own == port);
+        lines.iter().any(|it| its(it.id) && self.ports.contains(&it.own) && !within(it.far))
     }
 
     /// How long it runs, when the system says it.
@@ -315,6 +324,11 @@ impl Look {
         all.sort_unstable();
         all.dedup();
         all
+    }
+
+    /// This one and all that it started.
+    pub fn whole(&self, id: u32) -> Vec<u32> {
+        std::iter::once(id).chain(below(&self.procs, |it| it == id).iter().map(|it| it.id)).collect()
     }
 
     /// Whether the system answered. It names this program, too.

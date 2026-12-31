@@ -1086,6 +1086,7 @@ fn others_and_all_close_from_the_menu_of_a_tab_and_undo_has_them_back() {
         since: 1,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     s.window.nova.act(|d| {
         d.look_beside(talk, id);
