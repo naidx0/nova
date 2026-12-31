@@ -438,8 +438,13 @@ mod unsure {
         // Known for long. It can be back since, so it is asked all the same.
         road.gone.send_replace(true);
         let begun = Instant::now();
-        assert_eq!(until_known(&road, least, most, || async { None::<()> }).await, Err(Missed::Away));
+        let silent = std::future::pending::<Option<()>>;
+        assert_eq!(until_known(&road, least, most, silent).await, Err(Missed::Away));
         assert_eq!(begun.elapsed().as_secs(), least.as_secs());
+        // Where every try fails at once three of them do.
+        let begun = Instant::now();
+        assert_eq!(until_known(&road, least, most, || async { None::<()> }).await, Err(Missed::Away));
+        assert!(begun.elapsed() < Duration::from_secs(1), "after {:?}", begun.elapsed());
         let answers = || async {
             sleep(Duration::from_secs(1)).await;
             Some("back")

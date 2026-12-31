@@ -33,6 +33,7 @@ mod models;
 mod people;
 mod programs;
 mod ran;
+mod services;
 mod sources;
 mod waits;
 
@@ -54,6 +55,8 @@ struct Wire {
     /// It is paired and answers nobody.
     twin_sleeps: AtomicBool,
     twin_dialed: AtomicUsize,
+    /// Nobody knows whether the second one is away, or its line only broke.
+    unsure: AtomicBool,
 }
 
 impl Wire {
@@ -75,6 +78,14 @@ impl Wire {
 struct Way2(Arc<Wire>);
 
 impl Road for Way2 {
+    fn gone(&self) -> Later<'_, ()> {
+        Box::pin(async {
+            while self.0.unsure.load(SeqCst) || self.0.up.load(SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+    }
+
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
         Box::pin(async {
             let away = || io::Error::from(io::ErrorKind::NotConnected);
@@ -306,6 +317,7 @@ impl Two {
             to_twin: Mutex::default(),
             twin_sleeps: AtomicBool::new(false),
             twin_dialed: AtomicUsize::new(0),
+            unsure: AtomicBool::new(false),
         });
         let mut it = Self {
             folders,
@@ -717,6 +729,34 @@ async fn a_computer_that_is_away_starts_nothing() {
     assert_eq!(helpers(&near, it.boss).len(), 1);
 }
 
+/// Its line only broke, and nobody knows whether it is away. Then nobody says so, and what an agent wants there waits for it.
+#[tokio::test]
+async fn a_computer_that_is_only_not_reached_is_not_called_away_and_what_is_wanted_waits() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Once", "say Once")).await;
+    let there = helper(&mut far, it.boss, "Once").await.id;
+    until(&mut near, "it was there once", |s| came(s, it.boss).len() == 1).await;
+    it.wire.unsure.store(true, SeqCst);
+    it.wire.cut();
+    asks(&mut near, it.boss, &starts("Later", "say Later")).await;
+    // Longer than one is asked whether it is there.
+    let _ = timeout(Duration::from_secs(4), async { while near.hear().await.is_ok() {} }).await;
+    let on = |s: &Seat| rows(s)[&there].on.as_ref().unwrap().away;
+    assert_eq!(on(&near), None, "nobody knows that");
+    assert!(!answers(&near).contains("nothing was started"), "{}", answers(&near));
+    it.wire.mend();
+    helper(&mut far, it.boss, "Later").await;
+    until(&mut near, "it was done", |s| came(s, it.boss).len() == 2).await;
+    assert_eq!(helpers(&near, it.boss).len(), 2, "once");
+    // The same break, and now it is certain.
+    it.wire.cut();
+    let _ = timeout(Duration::from_millis(500), async { while near.hear().await.is_ok() {} }).await;
+    assert_eq!(on(&near), None);
+    it.wire.unsure.store(false, SeqCst);
+    until(&mut near, "it is away", |s| on(s).is_some()).await;
+}
+
 /// Nova there becomes an older one, which hangs up on these words, while a helper works. Its row here is not called done and
 /// nothing more is started. When the newer one is back, what came of it is here, once.
 #[tokio::test]
@@ -810,6 +850,9 @@ async fn find_says_which_computers_there_are() {
     it.wire.cut();
     asks(&mut near, it.boss, &tool("find", json!({"words": "Computers"}))).await;
     until(&mut near, "away", |s| answers(s).contains("Desk | away, last heard ")).await;
+    it.wire.unsure.store(true, SeqCst);
+    asks(&mut near, it.boss, &tool("find", json!({"words": "COMPUTERS"}))).await;
+    until(&mut near, "nobody knows", |s| answers(s).contains("Desk | not reached yet, last heard ")).await;
 }
 
 /// A step of a plan is done there, and the plan here goes on with what it says of it.
@@ -931,7 +974,7 @@ async fn one_that_was_never_heard_may_be_the_one_that_is_meant() {
     near.open(it.boss);
     it.wire.cut();
     asks(&mut near, it.boss, &starts("Count", "say One")).await;
-    until(&mut near, "why not", |s| answers(s).contains("It may be the one that is away")).await;
+    until(&mut near, "why not", |s| answers(s).contains("It may be the one that was never reached")).await;
     assert!(answers(&near).contains("Nothing was started"), "{}", answers(&near));
     assert!(helpers(&near, it.boss).is_empty());
 }
