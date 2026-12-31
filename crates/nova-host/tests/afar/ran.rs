@@ -2,6 +2,7 @@
 
 use super::{people::guest, *};
 use nova_desk::{Desk, HERE};
+use nova_model::{RoutineId, routines::DoRoutine};
 
 /// A window that got all that this one heard, at the computer itself.
 fn window(seat: &Seat) -> Desk {
@@ -115,6 +116,29 @@ async fn a_guest_hears_nothing_of_where_a_helper_elsewhere_ran() {
     for hidden in ["\"ran\"", "\"on\":{", &row.ran[0].host.id.to_string(), &row.ran[0].folder] {
         assert!(!wire.contains(hidden), "{hidden} in {wire}");
     }
+}
+
+/// What a run of a routine starts works on the computer where the run does. A step of a plan that it wrote says so too.
+#[tokio::test]
+async fn a_helper_of_a_run_works_where_the_run_does() {
+    let (it, mut near, far) = Two::new().await;
+    let id = RoutineId::new();
+    let text = format!("Every day: {}\nsay Over", starts("There", "say One"));
+    near.does(Act::Routine(DoRoutine::Put { id, text, project: Some(it.space), name: None })).await;
+    near.does(Act::Routine(DoRoutine::Now { id })).await;
+    let run = |s: &Seat| rows(s).into_values().find(|it| it.routine == Some(id) && !it.busy());
+    until(&mut near, "the run is over", |s| run(s).is_some_and(|it| it.line == "Over")).await;
+    let run = run(&near).unwrap().id;
+    let says = "Helpers of a routine work only on the computer where it runs.";
+    assert!(it.told(0).contains(says), "{}", it.told(0));
+    let steps = json!([{"words": "say Counting", "helper": true, "computer": "Desk"}]);
+    asks(&mut near, run, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+    until(&mut near, "its plan", |s| plan(s).is_some()).await;
+    until_row(&mut near, run, "its turn is over", |it| !it.busy()).await;
+    near.does(Act::Plan(plan(&near).unwrap().start())).await;
+    until(&mut near, "it stopped", |s| matches!(plan(s).unwrap().steps[0].state, plans::State::Stopped(_))).await;
+    assert_eq!(plan(&near).unwrap().steps[0].state, plans::State::Stopped(says.into()));
+    assert!(helpers(&near, run).is_empty() && !rows(&far).values().any(|it| it.name == "There"));
 }
 
 /// The window takes the row of the computer where it works, so that one says the batch too. A guest hears of none.
