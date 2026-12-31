@@ -86,6 +86,9 @@
 /* What opens is a word of its sentence in the pale blue, with the sign of what it is. No line ends between the two: what stands there is a space that does not break. */
 .answer .md .link-to { color: var(--link); font: inherit; cursor: pointer; }
 .answer .md .link-to.did-line { color: var(--words3); cursor: default; text-decoration: none; }
+.answer .md .link-to.cites { display: inline-block; position: relative; vertical-align: 5px; font: var(--count); font-variant-numeric: tabular-nums; color: var(--words3); }
+.answer .md .link-to.cites:hover { color: var(--words); text-decoration: none; }
+.answer .md .link-to.cites::after { content: ""; position: absolute; inset: -4px -3px -6px; }
 .answer .md .link-to.offered { padding: 3px 10px; border-radius: var(--r-pill); background: var(--soft); color: var(--words); }
 .answer .md .link-to.offered:hover { background: var(--soft-on); text-decoration: none; }
 .answer .md .link-to:hover { text-decoration: underline; text-decoration-color: currentColor; }
@@ -603,6 +606,26 @@
 /* Bright is only what is said to the person. */
 .thought .answer .md :is(h1, h2, h3, h4, .titled, .leads, strong, em, code:not(.link-to)) { color: inherit; }
 
+/* Where an answer comes from: how many pages in its last line, and under that which. Shut the list has no room. */
+.act.bare.read-pages { height: 22px; padding: 0; border-radius: 4px; font: inherit; color: inherit; }
+.act.bare.read-pages:is(:hover, [aria-expanded="true"]) { color: var(--words); background: none; }
+.read-pages:focus-visible { outline-offset: -1px; }
+.read-signs { display: flex; }
+.read-signs > * + * { margin-left: -4px; }
+.read-sign { flex: none; display: block; width: 14px; height: 14px; border-radius: 4px; }
+.read-signs .read-sign { box-shadow: 0 0 0 1px var(--page); background: var(--page); }
+.read-sign > :is(.ico, svg) { display: block; width: 14px; height: 14px; }
+.row-lists .told { pointer-events: auto; opacity: 1; }
+.row-told + .talk-row.row-read { padding-top: 0; }
+.row-read + .talk-row:not(.row-turns) { padding-top: 12px; }
+.read-all { max-height: 360px; margin: 0 -12px; padding: 2px 12px 10px; }
+.act.bare.read-line { display: flex; align-items: center; justify-content: flex-start; gap: 0; width: 100%; min-width: 0; height: 28px; padding: 0; font: var(--work); color: var(--words2); text-align: left; }
+.act.bare.read-line:is(:hover, [aria-expanded="true"]) { color: var(--words); background: none; }
+.read-one .read-sign { margin-right: 9px; color: var(--words3); }
+.act.bare > .read-name { flex: 0 1 auto; margin-right: 0; padding-right: 7px; mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent); }
+.read-site { flex: none; max-width: 38%; padding-left: 10px; color: var(--words3); font: var(--second); }
+.act.bare.read-rest, .act.bare.read-no, .read-own { color: var(--words3); }
+.read-own { height: 24px; margin: 0; font: var(--work); line-height: 24px; }
 .row-made { padding-top: 4px; }
 /* A file belongs to the answer directly above it. Keep one gap between them. */
 .row-answer.before-files { padding-bottom: 4px; }
@@ -1246,6 +1269,7 @@ a.named:hover { background: var(--pressed); }
 .messenger .row-told { padding-bottom: 24px; }
 /* What belongs to one question is nearer than the next one. The line that comes under the pointer has its room above. */
 .messenger .talk-row.row-turns, .messenger .row-told + .talk-row:not(.row-turns) { padding-top: 0; }
+.messenger .row-read + .talk-row:not(.row-turns) { padding-top: 0; }
 .messenger .told { left: calc(var(--row-side, 28px) + 9px); height: 20px; }
 .messenger .told-copy { width: 20px; height: 20px; margin: 0 -4px; }
 .messenger .told-copy .ico { width: 12px; height: 12px; }

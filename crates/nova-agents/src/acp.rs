@@ -1688,6 +1688,14 @@ fn is_said(call: &Value, told: &Call) -> bool {
     }
 }
 
+/// Whether this is a look at the web by its name and by what it was given, whatever kind the program calls it.
+fn is_web(call: &Value, own: &str) -> bool {
+    let names = [own, text(&call["_meta"]["x.ai/tool"]["name"])];
+    let plain = |name: &str| name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    ["query", "url"].iter().any(|it| call["rawInput"][it].is_string())
+        && names.iter().map(|it| plain(it)).any(|it| it.starts_with("websearch") || it.starts_with("webfetch"))
+}
+
 /// A call in Nova's words, from what the program said about it so far.
 fn describe(call: &Value, desk: &Desk) -> Call {
     let named = text(&call["_meta"]["cognition.ai/inferenceToolName"]);
@@ -1708,6 +1716,7 @@ fn describe(call: &Value, desk: &Desk) -> Call {
     let (tool, target) = served.unwrap_or_else(|| match text(&call["kind"]) {
         "read" => (Tool::Read, file()),
         "edit" | "delete" | "move" => (Tool::Write, file()),
+        "search" | "think" | "other" | "" if is_web(call, own) => (Tool::Web, line(&["url", "query"])),
         "search" => (Tool::Search, line(&["pattern", "query"])),
         "execute" => (Tool::Run, first(&["command"]).unwrap_or(title).trim().into()),
         "fetch" => (Tool::Web, line(&["url", "query"])),

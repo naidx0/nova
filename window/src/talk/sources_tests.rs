@@ -232,7 +232,7 @@ fn the_keys_alone_reach_the_list() {
     let none = Modifiers::default();
     s.window.ui.focus(*s.all(".row-mine button, .row-mine").last().unwrap());
     let has = |s: &Screen, class: &str| s.window.ui.focused().is_some_and(|it| s.window.ui.has_class(it, class));
-    for _ in 0..20 {
+    for _ in 0..60 {
         if !has(&s, "read-pages") {
             s.key(Key::Tab, none);
             s.run(200.0);
@@ -277,13 +277,15 @@ fn a_number_that_an_agent_wrote_for_a_page_is_small_and_leads_there() {
     let text = "It costs 4 euros [1](https://harbour.example/ferry)[[2]](https://town.example/prices), as [S1] says. See [the town](https://town.example/).";
     let mut s = answered(text, None);
     let small = s.all(".answer .cites");
-    assert_eq!(s.each(".answer .cites"), ["1", "2"]);
+    assert_eq!(s.each(".answer .cites"), ["1", "[2]"], "as it was written");
     assert!(s.says(".row-newest .answer").contains("as [S1] says. See the town."), "{}", s.text());
     let line = s.rect(s.one(".row-newest .answer p"))[3];
     assert_eq!(line, 24.0, "the line is as high as any other");
     let word = *s.all(".answer .link-to:not(.cites)").last().unwrap();
-    assert!(s.rect(small[0])[3] < s.rect(word)[3], "smaller than a word");
-    assert_eq!(s.window.ui.children(small[0]).len(), 1, "it has no sign before it");
+    let [number, word] = [small[0], word].map(|it| s.rect(it));
+    assert!(number[3] < word[3], "smaller than a word");
+    assert!(number[1] + number[3] < word[1] + word[3] - 4.0, "and raised: {number:?} {word:?}");
+    assert!(s.all(".answer .cites .link-sign").is_empty(), "it has no sign before it");
     s.press_with(small[1], PointerButton::Primary);
     s.until("the page", |s| pages(s).iter().any(|it| it == "https://town.example/prices"));
 }
@@ -298,6 +300,7 @@ fn pictures_of_where_an_answer_comes_from() {
     {
         let mut s = super::tests::talk("say Good");
         s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+        crate::nova::WALL.set(Some(60_000));
         signs(&mut s, &SIGNS);
         comes(&mut s, text, Some(read));
         for open in [false, true] {
@@ -312,5 +315,6 @@ fn pictures_of_where_an_answer_comes_from() {
                 s.shots(&name, &[(1440.0, 900.0), (860.0, 700.0), (480.0, 800.0)], 500.0);
             }
         }
+        crate::nova::WALL.set(None);
     }
 }

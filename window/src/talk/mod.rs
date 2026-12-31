@@ -95,6 +95,7 @@ mod passed_tests;
 #[cfg(test)]
 mod plain_tests;
 mod slider;
+mod sources;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]
@@ -203,6 +204,7 @@ fn guess(nova: &Nova, thing: ThingId, i: usize) -> f32 {
         // A thought alone rolls up to its line by itself: `Talk::rolls`.
         Some(Is::Work(it)) if !it.open && it.reads.is_empty() && (inside || !it.thought) => line,
         Some(Is::Made(ended)) => crate::files::row_height(ended),
+        Some(Is::Read { open: false, .. }) => 0.0,
         Some(Is::Saw(_)) => 80.0,
         // It stands in the box.
         Some(Is::Ask(it)) if it.open => 0.0,

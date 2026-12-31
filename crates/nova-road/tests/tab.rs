@@ -1816,7 +1816,11 @@ async fn an_answer_from_the_web_says_on_the_phone_which_pages_it_comes_from() {
     assert!(none.iter().all(|it| it["pages"].is_null()), "work on code has no such line: {none:?}");
     let rows = hears(&mut phone, 901, read(true));
     let line = rows.last().unwrap().clone();
-    assert_eq!((&line["pages"], &line["open"], &line["all"]), (&json!("2 pages"), &json!(false), &Value::Null), "{rows:?}");
+    assert_eq!(
+        (&line["pages"], &line["open"], &line["all"]),
+        (&json!("2 pages"), &json!(false), &Value::Null),
+        "{rows:?}"
+    );
     phone.press(json!({"action":"unfold","thread":thread,"row":line["id"]}));
     let line = phone.screen()["rows"].as_array().unwrap().last().unwrap().clone();
     let all = json!([
