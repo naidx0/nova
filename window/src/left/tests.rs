@@ -135,6 +135,34 @@ fn a_card_waits_until_the_pointer_lies_still() {
     assert!(s.all("#about").is_empty(), "it only passes again");
 }
 
+/// The session in front asks something and goes to the top of the list, so another line comes under a hand that lies still where
+/// one pressed. Nobody pointed at that one, so no card of it opens over the question. The next move of the hand brings it (#747).
+#[test]
+fn a_line_that_comes_under_a_still_pointer_opens_no_card() {
+    let mut s = Screen::new();
+    s.asks_first();
+    for name in ["Honey", "Bread"] {
+        s.press("#new-tab");
+        s.say(&format!("say {name}\nhold {name}\nask ls"));
+        s.until("it works", |s| s.says(".answer").contains(name));
+    }
+    s.run(400.0);
+    let says = |s: &Screen, at: usize| s.window.ui.text_content(s.all(".session")[at]);
+    let [front, other] = if says(&s, 1).contains("Honey") { ["Honey", "Bread"] } else { ["Bread", "Honey"] };
+    let line = s.all(".session")[1];
+    let (x, y) = s.middle(line);
+    s.press_with(line, PointerButton::Primary);
+    s.run(400.0);
+    std::fs::write(s.folder().join(front), "").unwrap();
+    s.until("it asks and is the first", |s| !s.all(".question").is_empty() && says(s, 0).contains(front));
+    s.run(1500.0);
+    assert!(s.all("#about").is_empty(), "nobody pointed at it: {}", s.says("#about"));
+    let mods = Modifiers::default();
+    s.does(stencil_ui::InputEvent::PointerMove { x: x + 3.0, y, pointer: Default::default(), mods });
+    s.run(500.0);
+    assert!(s.says(".about-name").contains(other), "now somebody points at it: {}", s.says("#about"));
+}
+
 #[test]
 fn a_card_that_has_no_room_below_stands_higher() {
     let mut s = Screen::new();
