@@ -395,6 +395,8 @@ pub(crate) struct Host {
     half: bool,
     /// The list is read from the beginning, and this is what was in it so far. The rest is void when all of it is there.
     named: Option<HashSet<Uuid>>,
+    /// How far its clock is ahead of this one.
+    fast: Ms,
     /// The link was told to watch the list.
     watching: bool,
     /// The answer to this question comes when all of the list is there.
@@ -1155,6 +1157,7 @@ impl Desk {
                 let answer = answer.unwrap_or_else(|text| nova_model::PageAnswer { text, ..Default::default() });
                 self.tell(h, Up::Paged { id: it.id, answer });
             }
+            Down::Clock(says) => self.heard_clock(h, says),
             Down::Again { page } => self.opened_again(page),
             // Whoever draws the line has these.
             Down::Busy(_) => {}
@@ -1538,7 +1541,8 @@ impl Desk {
                 let inside = |it: &Thing| it.inside && matches!(it.mark, nova_model::Mark::Working { .. });
                 let word = a.touched != b.touched;
                 let order = word && !(inside(&a) && inside(&b))
-                    || (a.settled, a.settled_at, a.pinned, a.from) != (b.settled, b.settled_at, b.pinned, b.from);
+                    || (a.settled, a.settled_at, a.pinned, a.from, a.moment)
+                        != (b.settled, b.settled_at, b.pinned, b.from, b.moment);
                 // Even a rename alone can change the initials and the ends of similar names in the list.
                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
                 // Whether it waits for a place, and whether what it changed waits for the person.
@@ -1704,7 +1708,9 @@ impl Desk {
                 }
                 if let Some(Said::Thing(t)) = &new {
                     let host = &self.hosts[h];
-                    self.newer.hears(t, self.now, host.listed() && host.named.is_none());
+                    if old.is_none() && host.listed() && host.named.is_none() {
+                        self.newer.hears(t);
+                    }
                     // Its tab can be from before it was made.
                     self.places.begun(t.id, None);
                     self.show(Show::Thing(thing));

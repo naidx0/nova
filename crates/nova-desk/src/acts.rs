@@ -376,6 +376,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Say { text, files, pick, .. }, Row::Thing(thing)) => {
             thing.settled = false;
             thing.touched = thing.touched.max(at);
+            thing.moment = thing.moment.max(Some(at));
             if thing.name == words::NEW_THREAD {
                 thing.called_after(text, files);
             }

@@ -907,13 +907,17 @@ impl Desk {
 
     /// The pointer came over the list or left it, or a menu of one of its rows opened or closed.
     pub fn hold(&mut self, hold: bool) {
+        let before = self.stands_still();
         self.list.hold = hold;
+        self.keeps_places(before);
         self.stale = true;
     }
 
     /// Something is in the hand of the person now, or not any more. The pointer over the list counts for itself.
     pub fn in_hand(&mut self, held: bool) {
+        let before = self.stands_still();
         self.list.hand = held;
+        self.keeps_places(before);
         self.stale = true;
     }
 

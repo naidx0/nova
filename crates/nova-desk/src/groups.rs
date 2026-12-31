@@ -1,10 +1,11 @@
 //! The list at the left, in which each session stands once. On top and in no group what the person pinned. Then groups
 //! that fold. The first is Default. Who has a place there goes by how it stands: who waits for them, then who works, what just
-//! ended and what is open, then what was used last. Who is there stays, whatever happens to it, until one is begun
+//! ended and what is open, then whose last moment with the person was the last. Who is there stays, whatever happens to it, until one is begun
 //! or the person shows less. Behind it their own groups. What is too old for Default stands behind those, by the folder it
 //! works in.
 //!
-//! In which order they stand says only when they were begun, the newest on top. So nothing that happens to one moves it.
+//! In which order they stand says only when they had their last moment with the person, the newest on top: that one wrote there,
+//! or was asked something (decided 131). So nothing that an agent does by itself moves one.
 //!
 //! Only sessions stand here. What stands beside another session is found in that one, so is a helper as long as the one
 //! it helps is here, and both make that one wait when they need the person. A page or a terminal by itself is a tab.
@@ -112,38 +113,25 @@ pub(crate) struct Groups {
     pub(crate) opens: Option<Ms>,
 }
 
-/// What was begun while the list stood. A clock elsewhere can be ahead or behind, so the time that a session has says neither
-/// that it is new nor where it stands (decided 88).
+/// What the list knows beside the rows themselves.
 #[derive(Default)]
 pub(crate) struct Newer {
-    /// When this list first heard of it. Only of those: what was there before stands where the time says that it was made.
-    at: HashMap<ThingId, Ms>,
-    /// The last of these times. The clock of this computer can be set back.
-    last: Ms,
     /// Nobody has looked yet who has a place beside it.
     begun: HashSet<ThingId>,
+    /// Where each stood when the pointer or the keyboard came into the list. Until both are away nothing goes from there.
+    stood: HashMap<ThingId, (Ms, Ms, ThingId)>,
 }
 
 impl Newer {
-    /// `begun`: just now, and not in a list that is read as a whole.
-    pub(crate) fn hears(&mut self, it: &Thing, now: Ms, begun: bool) {
-        if !it.is_thread() || !begun && it.made <= now || self.at.contains_key(&it.id) {
-            return;
-        }
-        self.last = self.last.max(now);
-        self.at.insert(it.id, self.last);
-        if begun {
+    /// Just now, and not in a list that is read as a whole.
+    pub(crate) fn hears(&mut self, it: &Thing) {
+        if it.is_thread() {
             self.begun.insert(it.id);
         }
     }
 
     pub(crate) fn forget(&mut self, id: ThingId) {
-        self.at.remove(&id);
         self.begun.remove(&id);
-    }
-
-    fn place(&self, it: &Thing) -> (Ms, Ms, ThingId) {
-        (self.at.get(&it.id).copied().unwrap_or(it.made), it.made, it.id)
     }
 }
 
@@ -467,6 +455,30 @@ impl Desk {
         open
     }
 
+    /// Something begins or ends to keep the list as it is.
+    pub(crate) fn keeps_places(&mut self, before: bool) {
+        self.newer.stood = match self.stands_still() {
+            true if before => return,
+            true => self.rows.awake().filter(|it| it.is_thread()).map(|it| (it.id, self.last_with_me(it))).collect(),
+            false => HashMap::new(),
+        };
+    }
+
+    /// How far the clock of a computer is ahead of this one. Two seconds are only the way that its word had to go.
+    pub(crate) fn heard_clock(&mut self, h: usize, says: Ms) {
+        let fast = Some(says - self.now).filter(|it| it.abs() > 2_000 && self.now > 0).unwrap_or(0);
+        if (fast - self.hosts[h].fast).abs() > 2_000 {
+            (self.hosts[h].fast, self.stale) = (fast, true);
+        }
+    }
+
+    /// Its last moment with the person (decided 131). The engine says it, so all lists have one order, and by one clock.
+    fn last_with_me(&self, it: &Thing) -> (Ms, Ms, ThingId) {
+        let (moment, made, id) = it.stands_at();
+        let fast = self.host_of(id.0).map_or(0, |h| self.hosts[h].fast);
+        (moment - fast, made - fast, id)
+    }
+
     pub(crate) fn regroup(&mut self) {
         let open = self.remember_sections();
         let here = |id: ThingId| self.thing(id).is_some_and(|t| !t.settled || t.mark == Mark::Asks);
@@ -551,9 +563,9 @@ impl Desk {
         // While the pointer is over it, everything stays where it is.
         let hold = self.stands_still();
         let stood: HashSet<Left> = self.groups.lines.iter().copied().collect();
-        let place = |t: &Thing| Reverse(self.newer.place(t));
+        let place = |t: &Thing| Reverse(self.newer.stood.get(&t.id).copied().unwrap_or_else(|| self.last_with_me(t)));
         // Who comes first to a place there. Of those the newer session at equal times, even before it has a tab.
-        let needs_it = |(t, sign): &Stands<'_>, tabs: bool| (rank(t, *sign, tabs), Reverse((t.touched, t.id)));
+        let needs_it = |(t, sign): &Stands<'_>, tabs: bool| (rank(t, *sign, tabs), place(t));
         all.sort_unstable_by_key(|it| needs_it(it, false));
         let works = |(t, sign): &&Stands<'_>| {
             matches!(sign, Sign::Works(_)) && self.host_of(t.id.0).is_some_and(|h| !self.nobody_hears(t, h))
@@ -680,7 +692,7 @@ impl Desk {
         let is_own = |name: &str| kept.contains(name);
         let mut groups: Vec<_> = groups.into_iter().collect();
         groups.sort_by_cached_key(|(name, things)| {
-            let day = things.iter().map(|(t, _)| t.touched).max().unwrap_or(0) / DAY;
+            let day = things.iter().map(|(t, _)| self.last_with_me(t).0).max().unwrap_or(0) / DAY;
             let was = was.get(name).copied().unwrap_or(usize::MAX);
             let day = if is_own(name) { 0 } else { day };
             (if hold { was } else { 0 }, !is_own(name), Reverse(day), name.to_lowercase())

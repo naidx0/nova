@@ -11079,9 +11079,10 @@ fn who_asks_failed_is_done_works_waits_or_is_at_its_limit_has_a_place_before_new
     assert_eq!(list, [&["Default 1 1", "  read11", "  read10"], &old[..], &["+Shop 10"]].concat(), "{list:?}");
 }
 
-/// Decided 88: "Rows do not jump. A new one comes on top, and what is there stays where it is."
+/// Decided 88: "Rows do not jump. A new one comes on top, and what is there stays where it is." And 131: only one that asks the
+/// person something, or in which they write, goes up, and no answer puts it down again.
 #[test]
-fn a_row_keeps_its_place_whatever_happens_to_it_and_a_new_one_is_on_top() {
+fn a_row_keeps_its_place_whatever_its_agent_does_and_a_new_one_is_on_top() {
     let mut w = World::new(1);
     let shop = w.all[0].spaces()[0];
     let new = |w: &mut World, name: &str| {
@@ -11104,8 +11105,7 @@ fn a_row_keeps_its_place_whatever_happens_to_it_and_a_new_one_is_on_top() {
     for id in [all[0], all[2]] {
         for (says, mark) in [
             ("it works", WORKS),
-            ("it asks", Mark::Asks),
-            ("it goes on", WORKS),
+            ("it uses its tools", WORKS),
             ("it failed", Mark::Stopped),
             ("it is done", Mark::Fresh),
             ("it is read", Mark::Seen),
@@ -11129,12 +11129,27 @@ fn a_row_keeps_its_place_whatever_happens_to_it_and_a_new_one_is_on_top() {
     new(&mut w, "e");
     w.rest();
     assert_eq!(places(&w), ["e", "d", "c", "b", "a"]);
+    for (id, goes) in [(all[2], ["c", "e", "d", "b", "a"]), (all[0], ["c", "e", "d", "a", "b"])] {
+        for mark in [Mark::Asks, WORKS, Mark::Fresh, Mark::Seen] {
+            w.all[0].now += 60_000;
+            w.all[0].change(id, |t| t.mark = mark);
+            w.rest();
+            assert_eq!(places(&w), goes, "it asked, and now {mark:?}: {:?}", left(&w));
+        }
+    }
+    w.all[0].now += 60_000;
+    w.app.now = w.all[0].now;
+    w.app.desk.go(View::Thing(all[3]));
+    w.app.desk.typed(all[3], "Go on");
+    w.app.desk.send(all[3], None);
+    w.rest();
+    assert_eq!(places(&w), ["d", "c", "e", "a", "b"], "they wrote there: {:?}", left(&w));
     // It was put away and comes back: to where it stood.
     for settled in [true, false] {
         w.app.desk.settle(all[2], settled);
         w.rest();
     }
-    assert_eq!(places(&w), ["e", "d", "c", "b", "a"]);
+    assert_eq!(places(&w), ["d", "c", "e", "a", "b"]);
 }
 
 /// Nine sessions in one project, and all of them have a place: as many as Default shows, and one that had one before.
@@ -11146,8 +11161,8 @@ fn nine_with_a_place(w: &mut World) -> Vec<ThingId> {
         w.all[0].thread(shop, &format!("s{i}"))
     };
     let all: Vec<_> = (0..9).map(|i| new(w, i)).collect();
-    // The first one needed the person, so it got its place. That it was read since takes it from nobody.
-    w.all[0].change(all[0], |t| t.mark = Mark::Asks);
+    // The first one failed, so it got its place. That it was read since takes it from nobody.
+    w.all[0].change(all[0], |t| t.mark = Mark::Stopped);
     w.rest();
     anew(w);
     w.all[0].change(all[0], |t| t.mark = Mark::Seen);
@@ -11168,12 +11183,12 @@ fn work_in_the_newest_of_all_takes_no_place_from_another() {
         w.all[0].now += 1000;
         let newest = w.all[0].thread(shop, "newest");
         w.all[0].change(newest, |t| {
-            t.touched = 1;
+            (t.touched, t.moment) = (1, Some(1));
             t.settle(brought_back);
         });
         w.rest();
         anew(&mut w);
-        w.all[0].change(all[0], |t| t.mark = Mark::Asks);
+        w.all[0].change(all[0], |t| t.mark = Mark::Stopped);
         w.rest();
         assert!(!w.app.desk.is_default(newest), "{:?}", left(&w));
         if brought_back {
@@ -11224,8 +11239,8 @@ fn what_is_taken_back_stands_where_it_stood_also_with_more_than_eight() {
     }
 }
 
-/// The clock of another computer goes ahead or is behind. A new session is on top all the same, whoever has it, and the list
-/// does not grow for that.
+/// The clock of another computer goes ahead or is behind, and it says so. A new session is on top all the same, whoever has it,
+/// and the list does not grow for that. A window that is opened then has the same order.
 #[test]
 fn a_new_session_is_on_top_whatever_the_clock_of_its_computer_says() {
     const HOUR: i64 = 3_600_000;
@@ -11240,7 +11255,9 @@ fn a_new_session_is_on_top_whatever_the_clock_of_its_computer_says() {
             w.rest();
             id
         };
-        w.all[1].now += off;
+        w.app.now = w.all[0].now;
+        w.all[1].now = w.all[0].now + off;
+        w.away(1);
         w.rest();
         new(&mut w, 0, "first");
         for n in 0..12 {
@@ -11306,8 +11323,7 @@ fn what_is_new_waits_until_the_pointer_leaves_the_list() {
     // The pointer leaves, and all of them stand where they belong.
     w.app.desk.hold(false);
     w.rest();
-    assert_eq!(left(&w)[1..4], ["  mine", "  begun", "  s8"], "{:?}", left(&w));
-    assert!(left(&w).contains(&"  old0!".into()), "{:?}", left(&w));
+    assert_eq!(left(&w)[1..5], ["  mine", "  old0!", "  begun", "  s8"], "{:?}", left(&w));
     let at = left(&w).iter().position(|it| it.starts_with("Launch")).unwrap();
     assert_eq!(left(&w)[at + 1..at + 5], ["    beside", "    s7", "    s1", "    s0"], "{:?}", left(&w));
     assert!(w.app.desk.is_default(begun));
@@ -11397,18 +11413,19 @@ fn who_was_shown_stays_shown_until_the_person_shows_less() {
     w.rest();
     let newest = ["  s13", "  s12", "  s11", "  s10", "  s09", "  s08", "  s07", "  s06"];
     assert_eq!(left(&w)[1..], [&newest[..], &["6 more"]].concat(), "{:?}", left(&w));
+    w.all[0].now += 1000;
     w.all[0].change(all[2], |t| t.mark = Mark::Asks);
     w.rest();
-    assert_eq!(left(&w)[9..], ["  s02!", "5 more"], "{:?}", left(&w));
+    assert_eq!(left(&w)[1..], [&["  s02!"], &newest[..], &["5 more"]].concat(), "{:?}", left(&w));
     w.all[0].change(all[2], |t| t.mark = Mark::Seen);
     w.rest();
-    assert_eq!(left(&w)[1..], [&newest[..], &["  s02", "5 more"]].concat(), "{:?}", left(&w));
+    assert_eq!(left(&w)[1..], [&["  s02"], &newest[..], &["5 more"]].concat(), "{:?}", left(&w));
     // All of them, and then less.
     for _ in 0..2 {
         w.app.desk.more_default();
         w.act();
     }
-    assert_eq!(left(&w)[1..], [&newest[..], &["6 more"]].concat(), "{:?}", left(&w));
+    assert_eq!(left(&w)[1..], [&["  s02"], &newest[..7], &["6 more"]].concat(), "{:?}", left(&w));
 }
 
 /// What is done is the person's turn. Forty of them do not hide the thirteen that work: the newest five have a place, and the
@@ -15587,7 +15604,7 @@ fn nothing_moves_at_the_left_while_the_pointer_is_over_it() {
     let shop = w.all[0].spaces()[0];
     let all: Vec<_> = (0..10).map(|i| w.all[0].thread(shop, &format!("s{i}"))).collect();
     for (i, id) in all.iter().enumerate() {
-        w.all[0].change(*id, |t| t.touched = 1_000_000 + i as Ms * 1000);
+        w.all[0].change(*id, |t| t.moment = Some(1_000_000 + i as Ms * 1000));
     }
     w.app.desk.fold_group("Shop");
     w.rest();
@@ -15597,14 +15614,13 @@ fn nothing_moves_at_the_left_while_the_pointer_is_over_it() {
     let before = left(&w);
     w.app.desk.hold(true);
     // The last one of the folder, and one in Default.
-    w.all[0].change(all[0], |t| t.touched += 2_000_000);
-    w.all[0].change(all[5], |t| t.touched += 1_000_000);
+    w.all[0].change(all[0], |t| t.moment = Some(4_000_000));
+    w.all[0].change(all[5], |t| t.moment = Some(3_000_000));
     w.rest();
     assert_eq!(left(&w), before);
     w.app.desk.hold(false);
     w.act();
-    assert_eq!(first(&w), ("  s9".into(), "    s1".into()), "only the one that was used has a place above now");
-    assert_eq!(left(&w)[9..11], ["  s0", "Shop 1"], "{:?}", left(&w));
+    assert_eq!(left(&w)[1..4], ["  s0", "  s5", "  s9"], "they wrote there: {:?}", left(&w));
 }
 
 #[test]
