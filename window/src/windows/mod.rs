@@ -3,6 +3,7 @@
 //! person sees and presses in Nova.
 
 mod choose;
+mod opening;
 mod picture;
 mod tab;
 #[cfg(test)]
@@ -27,7 +28,7 @@ use crate::start::FACES;
 use crate::talk::sees;
 use picture::{Picture, Stage};
 
-pub use choose::{NAME, answers, choose, meant, offers, whole};
+pub use choose::{NAME, answers, choose, is_opening, meant, offers, opens_first, whole};
 pub use tab::{carry, forget, knows};
 pub use view::{Pane, SHEET, chips, lines};
 
@@ -40,6 +41,7 @@ pub struct Lending {
     /// The window that a yes to a question lends. None when it is not clear.
     fits: HashMap<AskId, Option<Open>>,
     fits_at: f64,
+    opening: opening::Opening,
     /// When a question that stood there began to mean another window.
     turned: HashMap<AskId, f64>,
     /// What agents wait for, and in which window.
@@ -830,5 +832,6 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     if seen(nova).choice.is_some() && !nova.is_open(choose::NAME) {
         lending(nova).choice = None;
     }
-    choose::look(nova)
+    let (next, opens) = (choose::look(nova), opening::turn(nova));
+    [next, opens].into_iter().flatten().reduce(f64::min)
 }

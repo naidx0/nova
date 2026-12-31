@@ -27,7 +27,7 @@ use crate::control::{self, List};
 use crate::nova::WALL;
 use crate::talk::proof_tests::{Last, hears_work};
 use crate::tests::Screen;
-use crate::windows::tests::{lies_open, window};
+use crate::windows::tests::{all_gone, installed, lies_open, of, window};
 
 const LOOKS: [&str; 2] = ["night", "black"];
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
@@ -589,6 +589,7 @@ fn with_browsers(s: &mut Screen) {
 }
 
 const JARS: &str = "How many jars are left in the stock list?";
+const BOOKS: &str = "Is the rent for December in the books?";
 const CLOSE: &str = "Is the stock list closed for this year?";
 const ORDERS: &str = "Put this month's orders into the stock list.";
 
@@ -600,6 +601,7 @@ fn two_windows() -> Screen {
         (hello, "say It is. All nine fields work on a phone, too.".to_owned()),
         (JARS, borrow("Stock list") + "\nsay There are 412 jars left."),
         (ORDERS, borrow("Order form") + "\nwait"),
+        (BOOKS, borrow("Excel") + "\nsay Yes, the rent is paid."),
         (CLOSE, "call read {\"what\":\"Stock list\"}\nwait".to_owned()),
     ];
     let does: serde_json::Map<_, _> = does.into_iter().map(|(said, does)| (said.into(), json!(does))).collect();
@@ -609,6 +611,38 @@ fn two_windows() -> Screen {
     s.until("it rests", |s| s.window.nova.desk.running().is_empty());
     lies_open(&mut s, vec![window(1, "Order form", None), window(3, "Stock list", None)]);
     s
+}
+
+/// 101: a program is lent, used and taken back.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_program_is_lent_and_taken_back() {
+    let makes = || {
+        let mut s = two_windows();
+        let mut all = vec![window(1, "Order form", None), window(3, "Stock list", None)];
+        all.iter_mut().for_each(|it| it.program = "Excel".into());
+        lies_open(&mut s, all);
+        s
+    };
+    each("101-program", makes, |it| {
+        it.s.say(JARS);
+        it.s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+        it.shot("1-question");
+        assert!(it.press(&[".question .pill:nth-child(2)"]));
+        it.s.until("it has it", |s| s.text().contains("412 jars left"));
+        it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
+        it.s.run(1100.0);
+        // The machine that draws this shows no other programs, and that is no part of it.
+        it.press(&[".lacks button:last-child"]);
+        it.s.over_nothing();
+        it.shot("2-lent");
+        if it.press(&[".lent-program .act"]) {
+            all_gone(&mut it.s);
+            it.s.over_nothing();
+            it.s.run(1100.0);
+            it.shot("3-taken-back");
+        }
+    });
 }
 
 /// 35: an agent needs two windows of one program.
@@ -649,6 +683,30 @@ fn a_window_that_a_lent_program_opens() {
         it.s.say(CLOSE);
         it.s.until("it worked there", |s| s.log().contains("tool read"));
         it.shot("1-opened");
+    });
+}
+
+/// 35, third step: an agent needs a program that is not open.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_program_that_opens_after_the_question() {
+    let made = || {
+        let mut s = two_windows();
+        installed(&mut s, "Excel", true);
+        s
+    };
+    each("35-start", made, |it| {
+        it.s.say(BOOKS);
+        it.s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+        it.s.run(600.0);
+        it.shot("1-question");
+        assert!(it.press(&[".question .pill:nth-child(2)"]));
+        it.s.run(300.0);
+        it.shot("2-opens");
+        lies_open(&mut it.s, vec![of(22, "Book of 2026", "Excel", 30)]);
+        it.s.until("it has it", |s| s.text().contains("Nova may use this window") || s.text().contains("rent is paid"));
+        it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
+        it.shot("3-lent");
     });
 }
 
@@ -1288,8 +1346,8 @@ fn a_helper_that_goes_on_elsewhere() {
         let ask = json!({"ask": {
             "id": uuid::Uuid::from_u128(77),
             "kind": {"choice": {"options": [
-                {"label": "Lend it", "note": ""},
-                {"label": "Do not lend it", "note": ""},
+                {"label": "Lend this window", "note": ""},
+                {"label": "Not now", "note": ""},
             ], "many": false, "free": false}},
             "text": "May I use the window \"Invoices\"?",
             "why": "The numbers of last week are only in there.",
