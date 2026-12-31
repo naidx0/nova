@@ -69,6 +69,8 @@ pub struct Own {
     pub waited: Cell<u8>,
     /// The document whose icon was asked for, and where it named some.
     icon: RefCell<Option<(u64, Vec<String>)>>,
+    /// The script that brings back what the site kept.
+    gives: RefCell<Option<Retained<WKUserScript>>>,
     /// What stands there came as the answer to something that was sent. Loading it again would send that twice.
     sent: Cell<bool>,
     /// The person silenced it.
@@ -190,8 +192,12 @@ impl Page {
             if self.address.borrow().as_deref().is_some_and(crate::shut::is_shut) {
                 hears.addUserScript(&script(crate::shut::TAKEN, false, &WKContentWorld::pageWorld(main), main));
             }
-            if let Some(back) = self.storage_back() {
-                hears.addUserScript(&script(&back, true, &inner.world, main));
+            // One that could not be taken out again would give it to every document after the first one.
+            let once = hears.respondsToSelector(sel!(_removeUserScript:));
+            if let Some(back) = once.then(|| self.storage_back()).flatten() {
+                let back = script(&format!("{back}; globalThis.novaTyped?.('back')"), true, &inner.world, main);
+                hears.addUserScript(&back);
+                *self.gives.borrow_mut() = Some(back);
             }
         }
         let view = Sheet::new(self, room, how, main);
@@ -238,6 +244,16 @@ impl Page {
         }
         self.rest();
         view
+    }
+
+    /// The others stay as they are.
+    pub fn gives_no_more(&self) {
+        if let (Some(it), Some(view)) = (self.gives.take(), self.view()) {
+            // SAFETY: `start` looked whether it is there. Live objects on their own thread.
+            super::safely(|| unsafe {
+                let _: () = msg_send![&*view.controller(), _removeUserScript: &*it];
+            });
+        }
     }
 
     /// Nothing of the engine's reaches the page after this. `loading` as in `empties`.

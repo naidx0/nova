@@ -16,7 +16,7 @@ use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{DefinedClass, msg_send, sel};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSNumber, NSURL, ns_string};
-use objc2_web_kit::{WKFullscreenState, WKMediaCaptureState, WKWebView, WKWebsiteDataStore};
+use objc2_web_kit::{WKFullscreenState, WKMediaCaptureState, WKUserContentController, WKWebView, WKWebsiteDataStore};
 
 use super::both::Page;
 use super::pane::Tracking;
@@ -111,6 +111,11 @@ impl Still {
 
     pub fn store(&self) -> Retained<WKWebsiteDataStore> {
         unsafe { self.0.configuration().websiteDataStore() }
+    }
+
+    /// What its documents get, and whom they tell.
+    pub fn controller(&self) -> Retained<WKUserContentController> {
+        unsafe { self.0.configuration().userContentController() }
     }
 
     /// The program that draws it.

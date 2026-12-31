@@ -153,7 +153,7 @@ impl In {
 }
 
 /// All pages of all windows.
-fn all_pages() -> Vec<Rc<Page>> {
+pub fn all_pages() -> Vec<Rc<Page>> {
     ALL.with_borrow_mut(|all| {
         all.retain(|page| page.strong_count() > 0);
         all.iter()
@@ -1118,6 +1118,10 @@ pub struct Page {
     pub stood: Cell<Option<Value>>,
     /// What the site keeps for as long as this page lives, while the page may be put away.
     pub storage: RefCell<Option<Value>>,
+    /// The same, on its way back to the first document after it was put away.
+    giving: RefCell<Option<Value>>,
+    /// How often all of that was let go of. An answer that was asked for before that is none any more.
+    pub let_go: Cell<u32>,
     profile_epoch: Cell<u64>,
     own: Own,
 }
@@ -1182,6 +1186,8 @@ impl Page {
             draws_again: Default::default(),
             stood: Default::default(),
             storage: Default::default(),
+            giving: Default::default(),
+            let_go: Default::default(),
             profile_epoch: Cell::new(0),
             own: Own::default(),
         }
@@ -1448,24 +1454,37 @@ impl Page {
 
     pub fn changed_profile(&self) {
         self.profile_epoch.set(self.profile_epoch.get() + 1);
+        self.lets_go_of_what_it_kept();
+        #[cfg(windows)]
+        self.forget_position();
+    }
+
+    /// Nothing that Nova kept of it for its way back is its own any more.
+    pub fn lets_go_of_what_it_kept(&self) {
+        self.let_go.set(self.let_go.get() + 1);
         self.storage.take();
         self.stood.take();
         self.last.take();
         #[cfg(target_os = "macos")]
         self.state.take();
-        #[cfg(windows)]
-        self.forget_position();
+        self.gave_back();
     }
 
     /// `found`: `origin` and `all`, as the page has them.
     pub fn keeps(&self, found: Value) {
+        if self.giving.borrow().is_some() {
+            // It never came back, so what it had before is still what counts.
+            return;
+        }
         let any = found["all"].as_object().is_some_and(|all| !all.is_empty());
         *self.storage.borrow_mut() = any.then_some(found);
     }
 
-    /// The script that gives it back to the site, once.
+    /// The script that gives it back to the site. It goes when the first document has it: from then on what stands there is the
+    /// site's alone, also when that is nothing.
     pub fn storage_back(&self) -> Option<String> {
         let kept = self.storage.take()?;
+        *self.giving.borrow_mut() = Some(kept.clone());
         Some(format!(
             "(({{ origin, all }}) => {{ if (origin === location.origin && !sessionStorage.length) \
              for (const [k, v] of Object.entries(all)) sessionStorage.setItem(k, v) }})({kept})"
@@ -1482,13 +1501,13 @@ impl Page {
     /// again, and the site hears that and takes it for somebody who looks.
     #[cfg(windows)]
     pub fn looks_once_more(self: &Rc<Self>) {
-        let (page, at) = (self.same_profile(), self.address.borrow().clone());
+        let (page, at, kept) = (self.same_profile(), self.address.borrow().clone(), self.let_go.get());
         let turn = self.looks.get() + 1;
         self.looks.set(turn);
         self.last_look(Box::new(move |picture| {
             // One that came back and left again meanwhile has another on its way.
             if let Some(page) = page().filter(|page| page.looks.get() == turn && !page.placed()) {
-                *page.last.borrow_mut() = at.zip(picture);
+                *page.last.borrow_mut() = at.zip(picture).filter(|_| page.let_go.get() == kept);
                 page.goes_out_of_sight();
             }
         }));
@@ -1503,14 +1522,28 @@ impl Page {
             return false;
         }
         self.answers_within(DRAWS);
-        let (page, at) = (self.same_profile(), self.address.borrow().clone());
+        let (page, at, kept) = (self.same_profile(), self.address.borrow().clone(), self.let_go.get());
         self.last_look(Box::new(move |picture| {
             if let Some(page) = page().filter(|page| page.may_be_put_away()) {
-                *page.last.borrow_mut() = at.zip(picture);
+                *page.last.borrow_mut() = at.zip(picture).filter(|_| page.let_go.get() == kept);
                 page.answers_within(Duration::ZERO);
             }
         }));
         true
+    }
+
+    /// The first document has it.
+    pub fn gave_back(&self) {
+        if self.giving.take().is_some() {
+            self.gives_no_more();
+        }
+    }
+
+    /// Its view goes, and none came there that it could be given to.
+    pub fn takes_back(&self) {
+        if let Some(it) = self.giving.take() {
+            *self.storage.borrow_mut() = Some(it);
+        }
     }
 
     /// The first words of its document are there. It says itself when it stands where it stood.
@@ -1594,6 +1627,7 @@ impl Page {
         match what {
             "given" => self.given(),
             "drawn" => self.has_drawn(),
+            "back" => self.gave_back(),
             // The hand that wrote took all of it out again.
             "none" => self.typed.set((self.typed_inside.get(), before)),
             _ => {

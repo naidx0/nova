@@ -59,6 +59,8 @@ pub struct Own {
     pub last: Cell<bool>,
     /// Where the file lies that it shows. A page that shows none has an empty one.
     folder: RefCell<String>,
+    /// The name that the engine gave to the script which brings back what the site kept.
+    gives: RefCell<Option<String>>,
     /// It asked for its control and has none yet.
     starting: Cell<bool>,
     control: RefCell<Option<Rc<Control>>>,
@@ -237,8 +239,15 @@ impl Page {
             control.controller.SetZoomFactor(self.zoom.get())?;
         }
         self.attach("");
+        self.gives.take();
         if let Some(source) = self.storage_back() {
-            self.fire("", "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": source }));
+            let page = Rc::downgrade(self);
+            let made = move |made: std::result::Result<Value, String>| {
+                if let (Some(page), Ok(made)) = (page.upgrade(), made) {
+                    *page.gives.borrow_mut() = made["identifier"].as_str().map(str::to_owned);
+                }
+            };
+            self.call("", "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": source }), Box::new(made));
         }
         if self.lent() {
             self.lend(true);
@@ -258,6 +267,12 @@ impl Page {
             }),
         );
         Ok(())
+    }
+
+    pub fn gives_no_more(&self) {
+        if let Some(it) = self.gives.take() {
+            self.fire("", "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": it }));
+        }
     }
 
     pub fn begin(self: &Rc<Self>) {
@@ -686,7 +701,7 @@ impl Page {
                 *page.past.borrow_mut() = past;
             }),
         );
-        let page = self.same_profile();
+        let (page, kept) = (self.same_profile(), self.let_go.get());
         let ask =
             "({ origin: location.origin, all: { ...sessionStorage }, small: !!document.pictureInPictureElement })";
         self.call(
@@ -697,10 +712,13 @@ impl Page {
                 let found = found.map(|mut found| found["result"]["value"].take()).unwrap_or_default();
                 let small = found["small"] == true;
                 let Some(page) = page() else { return then(small) };
-                page.keeps(found);
+                if page.let_go.get() == kept {
+                    page.keeps(found);
+                }
                 let its = page.same_profile();
                 page.corner("nova.place()", move |place| {
-                    its().iter().for_each(|page| page.stood.set(Some(place.clone())));
+                    let its = its().filter(|page| page.let_go.get() == kept);
+                    its.iter().for_each(|page| page.stood.set(Some(place.clone())));
                     then(small);
                 });
             }),
@@ -765,6 +783,7 @@ impl Page {
     /// Ends the program that draws it. It stays where it is and loads again when someone wants it, or now if someone does.
     pub fn ends(self: &Rc<Self>) {
         self.away.set(true);
+        self.takes_back();
         self.older.borrow_mut().extend(self.past.take());
         self.shut();
         if self.awake() {
@@ -1327,6 +1346,9 @@ impl Page {
             });
             on!(view, add_ContentLoading, ContentLoadingEventHandler, |page, _, args| {
                 page.broken.set(args.is_some_and(|a| ask(|b| a.IsErrorPage(b)).as_bool()));
+                if !page.broken.get() {
+                    page.gave_back();
+                }
                 page.typed.set((false, page.typed.get().0));
                 page.forgets_files();
                 page.no_form();

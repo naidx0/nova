@@ -157,7 +157,7 @@ impl Page {
 
     /// Remembers what a page would lose when it is put away, then lets it sleep.
     fn keep(self: &Rc<Self>) {
-        let page = self.same_profile();
+        let (page, kept) = (self.same_profile(), self.let_go.get());
         // A field that the site emptied was sent, or its editor keeps the words elsewhere. Nobody can tell, so a page of the
         // person stays. An agent goes on to the next thing when it sent something.
         let unsaved = if self.lent() { "globalThis.nova?.unsaved()" } else { "true" };
@@ -175,8 +175,10 @@ impl Page {
             if page.lent() && page.typed.get().0 {
                 return page.rest();
             }
-            page.stood.set(Some(found["place"].clone()));
-            page.keeps(found);
+            if page.let_go.get() == kept {
+                page.stood.set(Some(found["place"].clone()));
+                page.keeps(found);
+            }
             // From here on the engine takes nothing but the end of it.
             page.asleep.set(Some(Instant::now()));
             if page.lent() {
@@ -248,6 +250,7 @@ impl Page {
         let Some(view) = self.view() else { return };
         *self.state.borrow_mut() = view.state();
         self.away.set(true);
+        self.takes_back();
         self.shut();
     }
 
