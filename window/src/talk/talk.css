@@ -699,7 +699,8 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 /* As many files as the line has room for: some stand there only in a wide talk, and how many are left is said for both. */
 .if-narrow { display: none; }
 @container pane (max-width: 700px) { .if-wide { display: none; } .if-narrow { display: inline; } }
-.goes-on { display: flex; flex-wrap: wrap; gap: 8px; }
+.goes-on { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.goes-on-says { color: var(--words2); }
 .changed .lines { gap: 6px; }
 .row-plan:has(.card:not(.away)) { padding-top: 6px; padding-bottom: 18px; }
 .card { display: inline-grid; max-width: 100%; padding: 14px 18px 14px 14px; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }

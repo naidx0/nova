@@ -982,17 +982,36 @@ pub fn used_ago(at: Ms, now: Ms, ahead: Ms) -> String {
     }
 }
 
-/// When a plan goes on: the hour, which one can plan with, and of one that is days away the days.
-pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
+/// The hour, which one can plan with, and of what is days away the days.
+fn when(until: Ms, now: Ms, ahead: Ms) -> String {
     let (wall, day) = (until + ahead, 24 * HOUR);
     let time = hour(wall);
     match wall.div_euclid(day) - (now + ahead).div_euclid(day) {
-        _ if until <= now => "It is open again.".into(),
-        0 => format!("It opens again at {time}."),
-        1 => format!("It opens again tomorrow at {time}."),
-        days => format!("It opens again in {days} days."),
+        0 => format!("at {time}"),
+        1 => format!("tomorrow at {time}"),
+        days => format!("in {days} days"),
     }
 }
+
+/// When a plan goes on.
+pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
+    if until <= now { "It is open again.".into() } else { format!("It opens again {}.", when(until, now, ahead)) }
+}
+
+/// The way on that a session has at the limit of its plan. The computer calls it so and does not know the hour of who reads it.
+pub const GO_ON_THEN: &str = "Go on then";
+
+pub fn goes_on_when(until: Ms, now: Ms, ahead: Ms) -> String {
+    if until <= now { "Go on now".into() } else { format!("Go on {}", when(until, now, ahead)) }
+}
+
+/// Once that was pressed.
+pub fn goes_on_itself(until: Ms, now: Ms, ahead: Ms) -> String {
+    if until <= now { "It goes on".into() } else { format!("It goes on by itself {}", when(until, now, ahead)) }
+}
+
+/// Takes that back.
+pub const DO_NOT: &str = "Do not";
 
 /// Over a message that waits for that, and goes by itself then.
 pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {

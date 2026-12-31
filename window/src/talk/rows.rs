@@ -2125,7 +2125,9 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     let ways = helps.and_then(|it| nova.desk.card(it, None)).map_or_else(Vec::new, |it| it.answers);
     // The message itself has that button.
     let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
-    let past = helps.and_then(|_| control::accounts::Past::of(nova, thing));
+    // It goes on by itself at that hour. Another agent or account could still go on at once.
+    let later = if helps.is_none() { nova.desk.goes_on_later(thing) } else { None };
+    let past = (helps.is_some() || later.is_some()).then(|| control::accounts::Past::of(nova, thing)).flatten();
     // What signs in is typed at this computer.
     let no_plan = nova.desk.no_plan_at(thing).filter(|it| nova_desk::connected::here(&nova.desk) == Some(it.0));
     ui!(retain doc, at =>
@@ -2140,7 +2142,11 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
         }
         if let Some(it) = gone { <div class="talk-row"><p class="ended talk-later">{words::shows_when(&it.nick)}</p></div> }
         else if let Some(why) = trouble { <div class="talk-row">{|doc: &mut Document, at| ended(doc, at, &why)}</div> }
-        if !ways.is_empty() { <div class="talk-row goes-on">
+        if !ways.is_empty() || later.is_some() { <div class="talk-row goes-on">
+            if let Some((id, says)) = later {
+                <span class="goes-on-says" role="status">{says}</span>
+                <button id="goes-not" class="act" on:click={press(move |n| n.act_then_type(|d| d.undo(id)))}>{words::DO_NOT}</button>
+            }
             if let Some((at, agent)) = no_plan { <button id={format!("another-account-{thing}")} class="act" on:click={{
                 let agent = agent.clone();
                 press(move |n| control::accounts::another(n, at, agent.clone(), thing, format!("another-account-{thing}")))

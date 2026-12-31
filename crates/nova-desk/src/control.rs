@@ -3,7 +3,7 @@
 //! **Away** begins when the window leaves the front, or closes. Who comes back within ten minutes was not away: what
 //! was done since they really left goes on showing.
 
-use crate::{Desk, Sentence, Show, card::says_chosen, list::Need, usage, words};
+use crate::{Desk, Sentence, Show, list::Need, usage, words};
 use nova_model::{
     Act, AskId, Decided, Decision, DecisionId, DoControl, Does, Mark, Ms, Row, Rule, RuleId, Thing, ThingId, Way,
     routines::Came, times::HOUR,
@@ -171,7 +171,7 @@ impl Desk {
     pub fn decided(&self, id: DecisionId) -> String {
         let Some(it) = self.decision(id) else { return String::new() };
         match &it.state {
-            Decided::Chosen { choice, .. } => it.choices.get(*choice as usize).map(|way| says_chosen(it, &way.label)),
+            Decided::Chosen { choice, .. } => it.choices.get(*choice as usize).map(|way| self.chosen(it, &way.label)),
             Decided::Handled { how, .. } => Some(how.clone()),
             _ => None,
         }
