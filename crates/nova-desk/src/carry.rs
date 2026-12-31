@@ -13,7 +13,7 @@ use crate::{
     words,
 };
 use nova_model::{
-    Get, Got, HostId, Ms, No, Server, ServerId, SkillId,
+    Get, Got, HostId, Ms, No, Server, ServerId, SkillId, begins_large,
     carry::{Arrived, AskCarry, Beside, Carried, Carries, Coming, GotCarry, Ticked},
     servers::{AskServer, DoServer, Login, NO_KEY, WANTS_KEY, Works},
 };
@@ -145,6 +145,39 @@ pub struct Under<'a> {
     /// So many of them can come.
     pub missing: usize,
     pub lines: Vec<&'a Line>,
+}
+
+impl Under<'_> {
+    /// All of them in one sight: the names of what can come, and how many cannot. Then what came, and what is left to do.
+    pub fn says(&self) -> String {
+        if self.lines.iter().any(|it| it.came.is_some()) {
+            let came = || self.lines.iter().filter(|it| it.came == Some(Ok(())));
+            let of = |is: fn(&Carried) -> bool| came().filter(|it| is(&it.it)).map(|it| it.it.name.clone()).collect();
+            let (keys, signs): (Vec<_>, Vec<_>) = (of(|it| !it.wants.is_empty()), of(|it| it.signs_in));
+            let mut all = vec![words::and(came().map(|it| it.it.name.clone()).collect())];
+            all.extend((!keys.is_empty()).then(|| {
+                format!(
+                    "{} {} here",
+                    words::and(keys.clone()),
+                    if keys.len() == 1 { "needs its key" } else { "need their keys" }
+                )
+            }));
+            all.extend((!signs.is_empty()).then(|| format!("Sign in to {} here", words::and(signs))));
+            all.retain(|it| !it.is_empty());
+            return all.join(". ");
+        }
+        let names: Vec<_> = self.lines.iter().filter(|it| it.can()).map(|it| it.it.name.clone()).collect();
+        let different = self.lines.iter().filter(|it| matches!(it.beside, Beside::Other(_))).count();
+        let stays = self.lines.len() - names.len() - different;
+        let mut all = vec![];
+        all.extend((!names.is_empty()).then(|| words::and(names)));
+        all.extend(
+            (different > 0)
+                .then(|| format!("{different} {} different here", if different == 1 { "is" } else { "are" })),
+        );
+        all.extend((stays > 0).then(|| format!("{stays} cannot come")));
+        all.join(". ")
+    }
 }
 
 /// What one of the other computers has, on the page of that computer.
@@ -385,31 +418,31 @@ impl Desk {
         } else {
             ""
         };
-        let of = |to: &str| self.setting(&it.key).map_or_else(String::new, |own| own.says(to).to_owned());
+        let when = |at: Option<Ms>| at.map_or(String::new(), |at| format!(" changed {}", since(self.now - at)));
+        // Both, each with its time.
+        let sets = |to: &str, own: Option<Ms>, other: Option<Ms>| {
+            let (own, other) = (when(own), when(other));
+            let comma = |it: String| if it.is_empty() { it } else { format!(",{it}") };
+            let setting = self.setting(&it.key);
+            let of = |to: &str| setting.as_ref().map_or_else(String::new, |own| begins_large(own.says(to)));
+            let now = setting.as_ref().map(|it| it.now.clone()).unwrap_or_default();
+            format!("Here: {}{}. {from}: {}{}.", of(&now), comma(own), of(to), comma(other))
+        };
         match (&line.came, &line.beside) {
             (Some(Err(why)), _) | (None, Beside::Stays(why)) => why.clone(),
             (Some(Ok(())), _) if it.signs_in => "Sign in here".into(),
             (Some(Ok(())), _) => after.into(),
-            (None, Beside::Other(at)) => {
-                let when = |at: Option<Ms>| at.map_or(String::new(), |at| format!(" changed {}", since(self.now - at)));
-                let (own, other) = (when(*at), when(it.at));
-                let own = if own.is_empty() { own } else { format!(",{own}") };
-                match (it.value.as_deref(), other.is_empty()) {
-                    (Some(to), _) => {
-                        let now = self.setting(&it.key).map_or_else(String::new, |own| own.now);
-                        let other = if other.is_empty() { other } else { format!(",{other}") };
-                        format!("{} here{own}. {} on {from}{other}.", of(&now), of(to))
-                    }
-                    (None, false) => format!("Different here{own}. On {from}{other}."),
-                    (None, true) => format!("Different here{own}."),
+            (None, Beside::Other(at)) => match (&it.value, when(*at), when(it.at)) {
+                (Some(to), ..) => sets(to, *at, it.at),
+                (None, own, other) => {
+                    let own = if own.is_empty() { own } else { format!(",{own}") };
+                    let other = if other.is_empty() { other } else { format!(" On {from}{other}.") };
+                    format!("Different here{own}.{other}")
                 }
-            }
+            },
             (None, _) => match it.value.as_deref() {
                 Some(to) if opens(&it.key, to) => "Agents may do more with it, so it is not ticked".into(),
-                Some(to) => {
-                    let now = self.setting(&it.key).map_or_else(String::new, |own| own.now);
-                    format!("{} here, {} on {from}", of(&now), of(to))
-                }
+                Some(to) => sets(to, None, None),
                 None if after.is_empty() => nova_model::first_line(&it.about).into(),
                 None => after.into(),
             },
