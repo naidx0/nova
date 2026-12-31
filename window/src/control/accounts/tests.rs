@@ -267,6 +267,29 @@ fn what_waits_at_a_limit_goes_at_once_with_the_account_that_is_chosen_there() {
     }
 }
 
+/// It can stand there for hours, and nobody works. So its talk has the sign of the list, and the window draws nothing.
+#[test]
+fn at_its_limit_nothing_moves() {
+    let mut s = several();
+    s.run(200.0);
+    plays(&s, "limit 1430");
+    s.press("#new-tab");
+    s.say("First");
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    s.run(1_000.0);
+    s.still("at-its-limit");
+    assert!(!crate::signs::at_work(&s.window.ui), "a sign says that somebody works");
+    assert_eq!(s.all(".pane.on .talk-does .held .ico").len(), 1, "the sign that it has in the list");
+    // Nova's face looks about for half a minute.
+    crate::tests::asked(&mut s, 35_000.0);
+    let moves = (0..250).filter(|_| {
+        s.frame();
+        s.window.ui.animating()
+    });
+    assert_eq!(moves.count(), 0, "of 250 pictures");
+    assert!(!s.window.rate.at_work());
+}
+
 /// Each says it for itself, and with one account nothing is said of accounts.
 #[test]
 fn two_sessions_whose_messages_wait_both_say_until_when() {

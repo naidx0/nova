@@ -1,7 +1,7 @@
 //! The box: one calm surface with the words and below them what goes with them. Above it only words float.
 
 use nova_desk::went::{Lies, about_of};
-use nova_desk::{Computer, Leads, Round, Shape, View, words};
+use nova_desk::{Computer, Leads, Round, Shape, Sign, View, words};
 use nova_model::{Along, Answer, AskId, How, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
@@ -544,15 +544,22 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             <button id={prints::button(thing)} class="talk-runs" disabled={!printed}
                                 aria-label={if printed { format!("{says}. {}", prints::NAME) } else { says.clone() }}
                                 on:click={press(move |n| prints::open(n, thing, None))}>
-                                {|doc: &mut Document, at| signs::now(doc, at, does)}
-                                if plan.is_none() { <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span> }
-                                <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)} class:told-command={nova.desk.is_command(thing, &says)}>
-                                    if let Some((until, ahead)) = plan.filter(|_| !nova.desk.asks_stop(thing)) {
-                                        {|doc: &mut Document, at| clock::until(doc, at, until, move |ms| words::plan_opens(until, until + ms, ahead))}
-                                    } else if let Some(until) = until {
-                                        {|doc: &mut Document, at| { let says = says.clone(); clock::until(doc, at, until, move |ms| words::tries_in(&says, ms)) }}
-                                    } else { {says} }
-                                </span>
+                                if plan.is_some() {
+                                    {|doc: &mut Document, at| marks::draw(doc, at, Sign::Limit, Icon::Limit)}
+                                } else {
+                                    {|doc: &mut Document, at| signs::now(doc, at, does)}
+                                    <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
+                                }
+                                // Nobody works at a limit, and that can be so for hours.
+                                if let Some((until, ahead)) = plan.filter(|_| !nova.desk.asks_stop(thing)) {
+                                    <span class="talk-says rests fades">{|doc: &mut Document, at| clock::until(doc, at, until, move |ms| words::plan_opens(until, until + ms, ahead))}</span>
+                                } else {
+                                    <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)} class:told-command={nova.desk.is_command(thing, &says)}>
+                                        if let Some(until) = until {
+                                            {|doc: &mut Document, at| { let says = says.clone(); clock::until(doc, at, until, move |ms| words::tries_in(&says, ms)) }}
+                                        } else { {says} }
+                                    </span>
+                                }
                                 if let Some(heard) = heard { <span class="talk-quiet">{|doc: &mut Document, at| clock::quiet(doc, at, heard, false)}</span> }
                                 if printed { <span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span> }
                             </button>

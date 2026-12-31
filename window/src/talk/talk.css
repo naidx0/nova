@@ -793,6 +793,7 @@
 .talk-does:has(.line-stop) .talk-runs:not(:has(.arrow)) { margin-right: 11px; }
 .talk-says.brief { --light-end: 264px; }
 .typing-says .talk-says, .talk-runs .talk-says { --calm: var(--row-rests); --light: #fff; }
+.talk-runs .talk-says.rests { color: var(--calm); background: none; animation: none; }
 .talk-runs:not([disabled]):hover { color: var(--words); }
 .talk-runs .arrow { display: grid; place-items: center; flex: none; width: 9px; height: 9px; color: var(--words3); transform: rotate(-90deg); }
 .talk-runs .arrow .ico { width: 9px; height: 9px; }
