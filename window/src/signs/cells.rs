@@ -109,9 +109,9 @@ pub struct Line {
 
 /// Once round, in seconds.
 pub const LAP: f64 = 1.25;
-/// Pictures a second of the light where we paint it: no more than the Comb asked for that turned before it. Whatever else
-/// brings a picture shows it as it is then.
-const ARCS: f64 = 12.0;
+/// Milliseconds that a picture of the light stays at least where we paint it: so it asks for no more than the Comb that turned
+/// before it. Whatever else brings a picture shows it as it is then.
+const ARCS: f64 = 1000.0 / 12.0;
 /// So many milliseconds a sign takes to come out of the dot. The system has none before that (`lent::CALM`).
 pub const COMES: f64 = 250.0;
 /// Half the dot of a session at rest, in the width of a sign.
@@ -166,7 +166,9 @@ impl Painted for Ring {
             cell(cx, it, ink);
         }
         if !calm && !cx.doc.occluded() && held.is_none() {
-            let apart = crate::pace::signs(cx.doc).max(1000.0 / ARCS);
+            // Every third of the pictures that the other signs have, or it wakes the window between them.
+            let signs = crate::pace::signs(cx.doc);
+            let apart = signs * (ARCS / signs - 1e-3).ceil().max(1.0);
             cx.request_frame_at(next(t, apart / 1000.0) * 1000.0 - EARLY);
         }
     }

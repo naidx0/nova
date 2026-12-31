@@ -92,7 +92,7 @@ function times() {
     // No longer than a timer can be.
     timer = setTimeout(times, Math.min(next, 86_400_000))
 }
-function drawMark(canvas, time = 0) {
+function drawMark(canvas, time = performance.now()) {
     const size = Number(canvas.dataset.size)
     const ink = [245,245,245]
     if (canvas.dataset.busy) atwork(canvas, time / 1000, canvas.dataset.busy, size, ink, reduce.matches)
@@ -101,7 +101,8 @@ function drawMark(canvas, time = 0) {
 function tick(time) {
     frame = undefined
     if (document.hidden || !visible.size) return
-    for (const canvas of visible) drawMark(canvas, time)
+    // What is away is seen, too, and is no canvas.
+    for (const canvas of visible) if (canvas.dataset.busy) drawMark(canvas, time)
     frame = later(tick, reduce.matches)
 }
 export const watcher = new IntersectionObserver(entries => {
