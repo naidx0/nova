@@ -1470,6 +1470,10 @@ fn the_model_stays(pending: bool) {
     for (agent, model) in [("claude", "opus"), ("codex", "sol"), ("opencode", "opencode/free")] {
         let mut s = Screen::with(|data| {
             // A suspended look, or the answer of Host::says_nothing once its time ran out.
+            if !pending {
+                // With one that is ready the engine does not wait for this one, and what it says of it is not from its look.
+                std::fs::write(data.join("signed-out"), "").unwrap();
+            }
             agents(
                 data,
                 &json!([{"name":agent,"hangs":pending,"version":"","says_who":true,
