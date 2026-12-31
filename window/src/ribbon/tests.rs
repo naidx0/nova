@@ -57,6 +57,8 @@ impl Alone {
     fn new() -> Self {
         let gpu = crate::tests::gpu();
         <Ribbon as Plugin>::register();
+        // None of these is the first of all, which waits.
+        super::knows();
         let mut ui = Document::new();
         let body = ui.body();
         ui.set_style(body, "margin: 0; background: #000");
@@ -167,6 +169,7 @@ fn keeps(name: &str, image: &Image) {
 #[cfg_attr(not(windows), expect(dead_code, reason = "for the test of the finished shaders"))]
 pub fn has_its_colours() {
     <Ribbon as Plugin>::register();
+    super::knows();
     let gpu = Gpu::new().unwrap();
     let mut it = Alone { ui: Document::new(), draws: Renderer::new(&gpu), gpu };
     it.lays("files", "", [96, 96]);

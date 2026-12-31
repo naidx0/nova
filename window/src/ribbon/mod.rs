@@ -10,7 +10,7 @@
 pub mod numbers;
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{LazyLock, Once};
@@ -27,7 +27,8 @@ pub mod tests;
 pub const GROUND: u32 = 0x0b0b0c;
 /// A head that is narrower has its words below, so many px above the lower edge.
 const NARROW: (f64, f64) = (520.0, 64.0);
-/// A window that is pulled larger draws it anew for each size. So long after the last one it is drawn finely, in ms.
+/// A window that is pulled larger draws it anew for each size. So long after the last one it is drawn finely, in ms. The first
+/// ribbon of all waits as long, until what it lies in has come: see [`has_come`].
 const RESTS: f64 = 200.0;
 
 /// The program for the graphics card. The kit builds it when it is made known, and that takes time: see `Ribbon::register`.
@@ -38,12 +39,16 @@ static KIND: LazyLock<gfx::PaintKind> = LazyLock::new(|| {
         encode: Some(encode),
     })
 });
+/// Its program is wanted, or there already.
+static KNOWN: AtomicBool = AtomicBool::new(false);
 /// No graphics card draws, the processor does.
 static SLOW: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// Of the last few ribbons: how large each was, and since when.
     static SIZES: RefCell<Vec<(NodeId, [u32; 2], f64)>> = const { RefCell::new(vec![]) };
+    /// The first ribbon of all, and since when it waits.
+    static FIRST: Cell<Option<(NodeId, f64)>> = const { Cell::new(None) };
 }
 
 pub struct Ribbon;
@@ -63,6 +68,7 @@ impl Plugin for Ribbon {
 
 /// Its program is wanted now: by whoever makes all of them ahead.
 pub fn knows() {
+    KNOWN.store(true, Relaxed);
     LazyLock::force(&KIND);
 }
 
@@ -93,6 +99,9 @@ fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
     if at.is_empty() {
         return;
     }
+    if !has_come(cx) {
+        return;
+    }
     let (wide, high) = (f64::from(at.w), f64::from(at.h));
     let words = match args.get(1) {
         Some(Value::Str(it)) if &**it == "beside" && wide < NARROW.0 => Words::Below(NARROW.1),
@@ -116,6 +125,23 @@ fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
     cx.retained(0, version.finish(), cx.content, |cx| {
         cx.scene.fill(cx.content.raw(), gfx::Radii::ZERO, &filled(&rows));
     });
+}
+
+/// The kit makes the program in the picture that wants it first, and the window stands still for that: on GitHub's computers for
+/// 0.3 to 0.4 s, also with all that was made ahead. In the first pictures of a sheet one would see it stop on its way, so the first
+/// ribbon of all comes after that, and its place has its plain ground until then.
+fn has_come(cx: &PaintCx<'_>) -> bool {
+    if KNOWN.load(Relaxed) {
+        return true;
+    }
+    let since = FIRST.get().filter(|it| it.0 == cx.node).map_or(cx.now, |it| it.1);
+    FIRST.set(Some((cx.node, since)));
+    if cx.now - since < RESTS {
+        cx.request_frame_at(since + RESTS);
+        return false;
+    }
+    knows();
+    true
 }
 
 fn filled(rows: &[[f32; 4]; 14]) -> gfx::Paint {
