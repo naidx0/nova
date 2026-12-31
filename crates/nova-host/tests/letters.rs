@@ -305,6 +305,72 @@ async fn a_letter_goes_on_to_somebody_else_with_its_words_and_its_files() {
     assert!(letter.in_reply_to().is_none(), "it is the beginning of another talk");
 }
 
+#[tokio::test]
+async fn a_letter_is_begun_also_while_its_mailbox_does_not_answer_and_the_names_come_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let talk = s.talk("The proof").await.id;
+    post.goes_away(true);
+    let all = s.begins(Begins::All, Some(talk)).await;
+    assert_eq!((all.says.to.len(), &*all.says.subject), (0, "Re: The proof"));
+    assert!(all.wrong.contains("does not answer"), "{all:?}");
+    let on = s.begins(Begins::Forward, Some(talk)).await;
+    assert!(on.says.text.contains("Can you look at page two?") && !on.comes && on.files.is_empty(), "{on:?}");
+    assert!(on.wrong.contains("files"), "{on:?}");
+    // What one writes is kept, and one person can be named by hand.
+    let says = Says { text: "Dear both".into(), ..all.says.clone() };
+    s.does(DoLetter::Keep { id: all.id, says }).await.unwrap();
+    let says = Says { to: vec!["dan@example.com".into()], text: format!("Look.{}", on.says.text), ..on.says.clone() };
+    s.does(DoLetter::Keep { id: on.id, says: says.clone() }).await.unwrap();
+    assert_eq!(s.letter(all.id).await.unwrap().says.text, "Dear both");
+
+    post.goes_away(false);
+    for it in [&all, &on] {
+        let again = DoLetter::Begin { id: it.id, feed: it.feed.clone(), begins: it.begins, talk: Some(talk) };
+        s.does(again).await.unwrap();
+    }
+    let all = s.letter(all.id).await.unwrap();
+    assert_eq!(all.says.to, ["Ada Byron <ada@example.com>", "Bo Ek <bo@example.com>"]);
+    assert_eq!((&*all.says.cc, &*all.says.text), (&["Cleo Marsh <cleo@example.com>".to_owned()][..], "Dear both"));
+    assert_eq!((&*all.wrong, &*all.before), ("", &["proof@example.com".to_owned()][..]));
+    let on = s.comes(on.id, |it| !it.files.is_empty()).await;
+    assert_eq!((on.says, &*on.wrong, on.comes), (says, "", false));
+}
+
+#[tokio::test]
+async fn a_forward_whose_files_were_coming_when_nova_ended_says_so_and_can_go() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    fs::write(folder.path().join("kept-keys"), "{}").unwrap();
+    let host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let talk = s.talk("The proof").await.id;
+    let it = s.begins(Begins::Forward, Some(talk)).await;
+    let it = s.comes(it.id, |it| !it.comes).await;
+    let (feed, asks) = (s.feed.clone(), s.asks);
+    drop(s);
+    drop(host);
+    // So it lay there as long as they were on their way.
+    let half = Wrote { files: vec![], comes: true, ..it.clone() };
+    nova_brain::Brain::open(&folder.path().join("brain.db")).unwrap().keeps_letter(&half).unwrap();
+
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk { w: Window::open(folder.path()), asks, feed };
+    let there = s.letter(it.id).await.unwrap();
+    assert!(!there.comes && there.wrong.contains("files of this letter are not here"), "{there:?}");
+    s.w.until("it works", |w| w.servers.values().any(|it| it.works == Works::Yes)).await;
+    // They can still come, and without them it goes, too.
+    let again = DoLetter::Begin { id: it.id, feed: it.feed.clone(), begins: it.begins, talk: Some(talk) };
+    s.does(again).await.unwrap();
+    let there = s.comes(it.id, |it| !it.files.is_empty()).await;
+    assert_eq!((&*there.wrong, there.files.len()), ("", 1));
+    let says = Says { to: vec!["dan@example.com".into()], ..there.says };
+    s.does(DoLetter::Send { id: it.id, says }).await.unwrap();
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+}
+
 /// Every file below it that has these words.
 fn having(folder: &Path, words: &str) -> Vec<String> {
     let mut all = vec![];
