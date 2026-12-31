@@ -65,8 +65,8 @@ const WANTED: Duration = Duration::from_secs(45);
 /// So long one that hangs up each time is asked again.
 const HANGS_UP: Duration = Duration::from_millis(1500);
 const DIAL: Duration = Duration::from_secs(10);
-/// After so many lines on which not a word came it is taken for one that says none.
-const HUNG: usize = 3;
+/// After so many lines in a row on which not a word came the rows say so.
+const MUTE: usize = 3;
 /// Rest between two tries to reach one, the last again and again.
 const RESTS: [u64; 6] = [200, 500, 1_000, 2_000, 5_000, 15_000];
 /// Changes that come together go together.
@@ -110,6 +110,9 @@ struct Far {
     /// It was stopped while it worked there, and another one goes on. That computer is heard until it says that it ended.
     #[serde(default)]
     ends: bool,
+    /// That computer takes each call and says nothing, as an older Nova does. So it is awake, and nobody calls it away.
+    #[serde(default)]
+    mute: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -517,6 +520,9 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             row.line = format!("On its way to {}", called(&far.on));
         }
         row.settled = false;
+    }
+    if far.mute && far.on.away.is_none() && row.busy() {
+        row.line = format!("{} says nothing of it. Its Nova may be older", called(&far.on));
     }
     // It goes on as it was allowed to before, and the person should know that.
     if old && far.on.away.is_some() {
@@ -1297,7 +1303,7 @@ impl Host {
 
     /// Keeps a line to that computer for as long as something is wanted from there.
     async fn line(self: Arc<Self>, to: HostId) -> HostId {
-        let (mut tries, mut hung) = (0, 0);
+        let (mut tries, mut mute) = (0, 0);
         // Since when nobody got there, and what ends once it is certain that it is away.
         let mut gone: Proof = None;
         loop {
@@ -1311,13 +1317,15 @@ impl Host {
                     });
                     return to;
                 }
-                Over::Broke(true) => (tries, hung) = (0, 0),
-                Over::Broke(false) if gone.is_some() => hung = 0,
-                // One that is reached and says nothing each time is an older Nova. Nobody hears of the helpers there.
+                Over::Broke(true) => (tries, mute) = (0, 0),
+                Over::Broke(false) if gone.is_some() => mute = 0,
                 Over::Broke(false) => {
-                    hung += 1;
-                    if hung == HUNG {
-                        self.is_away(to, now());
+                    mute += 1;
+                    if mute == MUTE {
+                        let _ = self.write(Keep::Soon, |w| {
+                            let known = |it: &Far| it.mute && it.on.away.is_none();
+                            each(w, to, |it| (!known(it)).then(|| (it.mute, it.on.away) = (true, None)))
+                        });
                     }
                 }
             }
@@ -1425,7 +1433,7 @@ impl Host {
             let name = names(w, &self.me)?.remove(&to).unwrap_or_default();
             let on =
                 On { host: nova_model::Host { name, ..host.clone() }, nick: nick.clone(), away: None, lost: false };
-            each(w, to, |it| (it.on != on).then(|| it.on = on.clone()))?;
+            each(w, to, |it| (it.mute || it.on != on).then(|| (it.on, it.mute) = (on.clone(), false)))?;
             says_names(w, &self.me)
         })
         .ok()?;
@@ -3264,6 +3272,7 @@ fn stands_there(w: &mut Write, home: &Home, it: &Begin) -> Result<()> {
         unknown: false,
         same: None,
         ends: false,
+        mute: false,
     };
     w.keep(FAR, it.new.0, Some(&far))?;
     w.put_thing(there)?;
