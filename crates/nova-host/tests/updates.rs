@@ -30,6 +30,7 @@ const LATER: Duration = Duration::from_secs(600);
 
 /// Says its version, and speaks the protocol of agents. What a version does otherwise stands in `HOW`. Its `usage` takes until
 /// a file is there. A message `ran X` is for a command that has ended, and `runs X` for one that goes on until there is that file.
+/// At `timer` it sets one.
 const AGENT: &str = r#"#!/usr/bin/env node
 const { version } = require("./package.json"), how = HOW;
 const fs = require("fs"), its = process.argv[1], [word, until] = process.argv.slice(2);
@@ -61,6 +62,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", async (
   if (how === "old" && !text.startsWith("hold ")) return say({ id, error: { code: 1, message: "The 'x' model requires a newer version of Made. Please upgrade to the latest version and try again." } });
   if (does === "runs") require("child_process").spawn(run[0], run.slice(1), { detached: true, stdio: "ignore", windowsHide: true }).unref();
   if (does === "runs" || does === "ran") say({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "c" + heard, title: "a command", kind: "execute", status: "completed", rawInput: { command: run.join(" ") } } } });
+  if (does === "timer") say({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "c" + heard, title: "Set a timer", kind: "other", status: "completed", rawInput: {} } } });
   const reply = version + " heard " + (text === "times" ? heard : text) + (word ? " as " + word : "");
   say({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } } } });
   while (text.startsWith("hold ") && !fs.existsSync(text.slice(5))) await new Promise(resolve => setTimeout(resolve, 20));
@@ -1695,6 +1697,17 @@ async fn a_command_that_a_session_left_running_is_not_ended_for_an_update() {
     there.until_there("go.done").await;
     // By itself, and long before anybody looks for newer ones again.
     there.until("1.1.0").await;
+}
+
+/// Nothing runs, and yet somebody counts on it: "look again in an hour".
+#[tokio::test]
+async fn a_timer_of_an_agent_is_not_ended_for_an_update() {
+    let mut there = There::new("", &[("1.1.0", 30, "")]);
+    let (mut w, thread) = rests_after(&mut there, "timer").await;
+    let words = "Version 1.1.0 comes as soon as nothing works with this one.";
+    w.until("it says why not now", |w| w.renewals.last().is_some_and(|it| it.stuck == words)).await;
+    there.stays("1.0.0").await;
+    assert_eq!(w.notes(thread), Vec::<String>::new());
 }
 
 /// The same when the disk does not give the step that says for whom the command runs.

@@ -20,7 +20,8 @@ function step(it, n, ...rest) {
     item.dataset.state = it.state
     // One that is to come has its number, as in the window.
     const state = it.state === "stopped" ? node("span", "stopped") : it.state === "needs you" ? sign("asks") :
-        it.state === "done" ? icon("check") : it.state === "proposed" ? icon("plus") : it.state === "at work" ? logo(14, "run") : node("span", "", n)
+        it.state === "done" ? icon("check") : it.state === "proposed" ? icon("plus") : it.state === "at work" ? logo(14, "run") :
+        it.state === "waits for its plan" ? sign("limit") : node("span", "", n)
     const place = node("span", "sign")
     place.append(state)
     if (it.state) {

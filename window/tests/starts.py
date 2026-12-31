@@ -23,6 +23,8 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
 `--holds`: instead of all that, a day in short: sessions come and go, many words stream, and what the window has in memory at each moment, by whom.
+`--floor`: what Nova holds above the empty page that the makers of the kit measure, both built and measured in the same job, red when
+ that is more than 30 MB, a minute after the start and in use.
 `--day`: a whole day (`whole_day.py`), what the window holds in each part of it by owner, and red when more than 30 MB of it stay.
  Windows writes down who asked for what is still there. What its stand-in for a graphics card holds (`d3d10warp.dll`) is said by
  itself and is not in the 30: who has a card has none of it.
@@ -471,6 +473,52 @@ def holds(program, kind, rounds=3, many=10):
     finally: ends(win.at)
 
 
+def kits_page(room):
+    """The program by which the makers of the kit measure an empty page (`bench/perf`, `startup`), built from the kit that Nova has."""
+    rev = re.search(r'stencil-ui = .*rev = "(.{7})', pathlib.Path(__file__).parents[1].joinpath("Cargo.toml").read_text())[1]
+    home = pathlib.Path(os.environ.get("CARGO_HOME") or pathlib.Path.home() / ".cargo")
+    kit = next((home / "git/checkouts").glob(f"tern-*/{rev}"))
+    # Its lock file is written anew by a build, and cargo's own folder is not ours.
+    at = room / "kit"
+    for it in ("lib", "vendor", "bench", ".cargo"): shutil.copytree(kit / it, at / it)
+    for it in ("Cargo.toml", "rust-toolchain.toml"): shutil.copy(kit / it, at)
+    subprocess.run(["cargo", "build", "--release", "-q", "-p", "ui-bench", "--target-dir", str(at / "target")], cwd=at / "bench", check=True)
+    return at / "target/release/ui-bench-stencil.exe"
+
+
+def floor(programs, room, rounds=3):
+    """In MB that each asked for, a minute after its start: the kit's page, Nova that nobody touched, and Nova with four talks opened."""
+    page, rows = kits_page(room), collections.OrderedDict()
+    for turn in range(rounds):
+        at = room / f"page-{turn}"; at.mkdir()
+        win = Window([str(page), "--case", "startup", "--idle-ms", "3600000"], at / "log.txt")
+        try:
+            time.sleep(60)
+            rows.setdefault("the kit's empty page", []).append(psutil.Process(win.pid).memory_info().private / 1e6)
+        finally: win.end()
+        if "first_frame" not in (said := (at / "log.txt").read_text(errors="replace")): raise SystemExit(f"the kit's page drew nothing: {said[-600:]}")
+        for it in programs:
+            for used in (False, True):
+                kind = f"floor-{turn}-{used}"
+                win = it.start(kind); born = time.time()
+                try:
+                    line = Control(win.port)
+                    for n in range(4 * used):
+                        words = f"say **Part {n}** " + "\\n\\n".join(f"Part {it} of what was said, with words enough to fill a line or two." for it in range(40))
+                        for word in ('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), 'click ".pane.on .send"'):
+                            if not (said := line(word)).get("ok"): raise SystemExit(f"{word}: {said}")
+                            time.sleep(0.4)
+                        time.sleep(2)
+                    time.sleep(max(0, born + 60 - time.time()))
+                    rows.setdefault(f"{it.name}, {'in use' if used else 'at rest'}", []).append(psutil.Process(win.pid).memory_info().private / 1e6)
+                finally: ends(win.at)
+        print("FLOOR", turn, {name: round(all_[-1], 1) for name, all_ in rows.items()}, flush=True)
+    page = middle(rows["the kit's empty page"])
+    for name, all_ in rows.items(): print(f"FLOOR {name:24} {middle(all_):6.1f} MB, {middle(all_) - page:+6.1f} beside the kit's")
+    over = {name: middle(all_) - page for name, all_ in rows.items() if name.startswith("this") and middle(all_) - page > MORE}
+    if over: raise SystemExit(f"more than {MORE} MB above the kit's empty page: " + ", ".join(f"{name} {mb:.0f}" for name, mb in over.items()))
+
+
 def day(program, rest, out):
     """The day of `whole_day.py` in the real window, and what is left of it. In MB, by the system's count of what is its own."""
     import whole_day
@@ -555,6 +603,7 @@ def main():
     ask.add_argument("--holds", action="store_true")
     ask.add_argument("--parts", action="store_true")
     ask.add_argument("--day", action="store_true")
+    ask.add_argument("--floor", action="store_true")
     ask.add_argument("--afar", action="store_true", help="how it is seen over Remote Desktop (afar.py)")
     ask.add_argument("--grows", action="store_true")
     ask.add_argument("--scrolls", action="store_true")
@@ -592,6 +641,7 @@ def main():
         if ask.parts:
             import parts_hold
             return parts_hold.main(programs, min(ask.rounds, 3))
+        if ask.floor: return floor(programs, room, min(ask.rounds, 3))
         if ask.day:
             left = [day(it, 300, out) for it in programs]
             if left[0] > MORE: raise SystemExit(f"THE DAY LEFT {left[0]:.0f} MB, and {MORE} are the most")

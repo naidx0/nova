@@ -18,8 +18,9 @@ mod windows_keys;
 use crate::{
     Host,
     acts::Then,
+    counts,
     decisions::{self, Which, clean, offers_mail},
-    door, foreign, health, loops, rooms, tools,
+    door, foreign, health, loops, rooms, tools, turn,
 };
 pub(crate) use nova_keys::NO_ROOM as NO_STORE;
 use nova_mcp::{
@@ -170,8 +171,10 @@ pub struct Servers {
     /// Serializes adding servers so a replayed paste cannot create duplicates before the first commits.
     adds: tokio::sync::Mutex<()>,
     lines: once::Lines,
-    /// Whether one keeps something for a session, of those that spoke since this engine runs. How it is asked goes by that.
+    /// Whether one keeps something for a session, of those that spoke since this engine runs.
     alone: Mutex<HashMap<ServerId, bool>>,
+    /// Whether each knows only an older version, so nobody asks it for the newest first.
+    old: Mutex<HashMap<ServerId, bool>>,
 }
 
 impl Servers {
@@ -187,6 +190,7 @@ impl Servers {
             grants: Mutex::default(),
             lines: once::Lines::default(),
             alone: Mutex::default(),
+            old: Mutex::default(),
         }
     }
 
@@ -286,6 +290,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
                 sign_in::forget(w, id)?
             }
             crate::decisions::mailbox_goes(w, id)?;
+            counts::server_goes(w, id)?;
             w.delete_server(id)?;
             return Ok(None);
         }
@@ -342,6 +347,10 @@ impl Host {
             AskServer::Install { folder, id, selected } => self.install(folder, id, selected).await,
             AskServer::RemovePlugin { id } => self.remove_plugin(id).await,
             AskServer::Plugins => self.plugins(),
+            AskServer::Uses => {
+                self.writes_uses();
+                self.write(Keep::Soon, |w| counts::servers(w)).map(Got::ServerUses).map_err(crate::failed)
+            }
             AskServer::Preview { folder } => self.preview(folder).await.map(|p| Got::Plugins(vec![p])),
             AskServer::List { proof } => self.direct_tools(&proof).await.map(Got::DirectTools).map_err(crate::failed),
             AskServer::SignIn { server } => self.sign_in(server).await.map(Got::Visit),

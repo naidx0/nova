@@ -717,7 +717,7 @@ fn what_it_did_is_told_in_full_and_put_away_when_it_is_done() {
     assert!(matches!(&w.rows(t)[4], Is::Live { it, .. } if it.open.is_some()));
 
     add(&mut w, ended(Why::Done));
-    let card = nova_desk::File { path: "src/send.ts".into(), added: 40, removed: 17 };
+    let card = nova_desk::File { path: "src/send.ts".into(), added: 40, removed: 17, new: false };
     let away = |open| Is::Fold { took: 9_000, about: "Ran the tests, edited send.ts, read 2 files", open };
     let broken = Is::Quiet { says: "Ran the tests", figure: "failed", wrong: true, reads: vec![], open: false };
     let last = Is::Words { text: "Six times smaller.", live: false };
@@ -4609,7 +4609,7 @@ fn what_a_command_wrote_stands_under_the_answer_like_what_a_step_wrote() {
     let mut w = World::new(1);
     let t = w.thread(0, "Prices");
     let run = Some(RunId(w.all[0].id()));
-    let file = |path: &str, added, removed| nova_desk::File { path: path.into(), added, removed };
+    let file = |path: &str, added, removed| nova_desk::File { path: path.into(), added, removed, new: false };
     let mut add = |body| {
         let item = w.all[0].item(t, run, body);
         w.all[0].write(vec![], vec![item]);
@@ -4628,7 +4628,7 @@ fn what_a_command_wrote_stands_under_the_answer_like_what_a_step_wrote() {
         ..Call::default()
     }));
     add(Body::Words { text: "Done.".into(), done: true });
-    let wrote = vec![Wrote { path: "prices.txt".into(), added: 1, removed: 2 }];
+    let wrote = vec![Wrote { path: "prices.txt".into(), added: 1, removed: 2, new: false }];
     add(Body::Ended(Ended { why: Why::Done, took: 9_000, wrote, ..Ended::default() }));
     let rows = w.rows(t);
     assert_eq!(rows.last(), Some(&Is::Files(&[file("shop/a.txt", 3, 0), file("prices.txt", 1, 2)])), "{rows:?}");
@@ -4640,7 +4640,7 @@ fn what_came_out_of_a_turn_stands_right_under_its_last_words() {
     let t = w.thread(0, "Report");
     let run = Some(RunId(w.all[0].id()));
     let made = vec!["file:///shop/report.md".to_owned(), "http://localhost:3000/".to_owned()];
-    let wrote = vec![Wrote { path: "report.md".into(), added: 9, removed: 0 }];
+    let wrote = vec![Wrote { path: "report.md".into(), added: 9, removed: 0, new: false }];
     for body in [
         call(Tool::Read, "a.ts", None),
         Body::Words { text: "It is in report.md.".into(), done: true },
@@ -4702,7 +4702,7 @@ fn one_server_is_one_thing_and_what_runs_stands_before_what_one_reads() {
 fn what_came_out_says_how_many_lines_this_turn_changed_in_it() {
     let mut w = World::new(1);
     let t = w.thread(0, "Report");
-    let wrote = |path: &str, added, removed| Wrote { path: path.into(), added, removed };
+    let wrote = |path: &str, added, removed| Wrote { path: path.into(), added, removed, new: false };
     let ended = Ended {
         made: ["report.md", "old/report.md", "shop.png"].map(|it| format!("file:///shop/{it}")).to_vec(),
         wrote: vec![
@@ -6896,6 +6896,46 @@ fn the_agent_of_a_session_comes_back_with_the_first_letters() {
     w.press("Ctrl+w");
     w.act();
     assert_eq!(soon(&w)[count..], [None]);
+}
+
+/// Two talks that stand in no tab: that of a helper in the place of the list, and Nova's on the glass. There each letter said it
+/// and took it back, so its agent began and ended with each.
+#[test]
+fn the_agent_of_a_talk_without_a_tab_is_asked_for_once_too() {
+    let mut w = World::new(1);
+    w.all[0].agents = agents();
+    w.app.die();
+    w.rest();
+    let nova = w.all[0].make_nova();
+    let t = w.thread(0, "The letter");
+    let helper = w.thread_behind("Till");
+    let its = Kind::Thread { pick: Some(Pick { agent: "codex".into(), model: None, effort: None }) };
+    w.all[0].change(helper, |it| (it.from, it.mark, it.kind) = (Some(t), Mark::Seen, its.clone()));
+    w.all[0].change(nova, |it| it.kind = its.clone());
+    w.rest();
+    w.app.desk.go(View::Thing(t));
+    w.app.desk.view_beside(t, View::Helpers(t));
+    w.app.desk.looks_at_helper(t, Some(helper));
+    w.rest();
+    let types = |w: &mut World, it: ThingId| {
+        let count = soon(w).len();
+        for text in ["G", "Go", "Go on"] {
+            w.app.desk.typed(it, text);
+            w.act();
+        }
+        soon(w).split_off(count)
+    };
+    assert_eq!(types(&mut w, helper), [Some((helper, "codex".to_owned()))]);
+    let count = soon(&w).len();
+    w.app.desk.looks_at_helper(t, None);
+    w.act();
+    assert_eq!(soon(&w)[count..], [None], "one looks at the list again");
+    w.app.desk.reach(true);
+    w.rest();
+    assert_eq!(types(&mut w, nova), [Some((nova, "codex".to_owned()))]);
+    w.app.desk.reach(false);
+    w.act();
+    assert_eq!(soon(&w).last(), Some(&None), "it is put away");
 }
 
 /// A file that is dropped into the box is a beginning, too. A draft from before is none, whatever is looked at or chosen.
@@ -9761,6 +9801,36 @@ fn a_helper_waits_for_no_room_and_for_no_computer_that_lets_nobody_in() {
         w.act();
         assert_eq!((w.app.desk.put_by(), w.app.desk.many_put_by()), (vec![helper], 1), "{room} {bye:?}");
     }
+}
+
+/// The same moment for helpers that are not settled. After a start each stood in the list like a session of the person, until the
+/// computer of its session had said what it has. One that asks stands there all the same: nothing that needs the person waits.
+#[test]
+fn an_open_helper_stands_in_the_list_by_itself_only_once_its_session_is_gone() {
+    let mut w = World::new(2);
+    let boss = w.thread(0, "boss");
+    let [helper, deep, asks, pinned, own] = ["helper", "deep", "asks", "pinned", "own"].map(|it| w.thread(1, it));
+    for (id, from) in [(helper, boss), (deep, helper), (asks, boss), (pinned, boss)] {
+        w.all[1].change(id, |it| {
+            (it.from, it.mark, it.pinned) = (Some(from), Mark::Working { work: Work::Think }, id == pinned);
+        });
+    }
+    w.asks(1, asks, "Which one?");
+    close_all(&mut w);
+    let stands = |w: &World| {
+        let one = |it: &Left| if let Left::One(id) = it { Some(*id) } else { None };
+        w.app.desk.left().iter().filter_map(one).collect::<BTreeSet<_>>()
+    };
+    assert_eq!(stands(&w), [boss, own].into());
+    begins_without_lists(&mut w);
+    hears_only(&mut w, 1);
+    assert_eq!(stands(&w), [asks, pinned, own].into(), "nobody knows yet what the other computer has");
+    w.rest();
+    assert_eq!(stands(&w), [boss, own].into());
+    w.all[0].delete(boss);
+    w.rest();
+    let now = stands(&w);
+    assert!(now.contains(&helper) && !now.contains(&deep), "it has no other place, and its own helper stands under it");
 }
 
 /// As large as the list of somebody who has many at work: helpers of helpers, at both computers, half of them settled.
@@ -13547,6 +13617,23 @@ fn a_talk_out_of_sight_for_five_minutes_keeps_what_its_rows_say_and_has_the_rest
     }
 }
 
+/// The line that a step had while it was new is worked out from the step, and nobody sees it once its turn was put away.
+#[test]
+fn what_is_known_of_the_steps_of_a_talk_goes_with_a_rest_too() {
+    let (mut w, t, other) = talk_that_says_much();
+    let known = |w: &World| w.app.desk.weighs().iter().find(|it| it.what == "rows of talks").unwrap().bytes;
+    let all = format!("{:?}", w.rows(t));
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    // It was 58,000 for these thirty steps.
+    assert!(known(&w) < 30_000, "{} bytes", known(&w));
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    assert_eq!(format!("{:?}", w.rows(t)), all);
+}
+
 /// What somebody has open stands there whole in the first picture.
 #[test]
 fn what_is_open_in_a_talk_stays_whole_while_nobody_looks_at_it() {
@@ -13648,6 +13735,111 @@ fn a_step_whose_rest_cannot_come_says_so_and_has_it_when_its_computer_is_back() 
     w.rest();
     assert!(is_open(&w) && w.app.desk.command(t, far).unwrap().1.contains("part 0.0 line 100"));
     assert_eq!(lacks(&w), None);
+}
+
+/// Two turns that changed a file in many lines each. The second goes on, and `last` is its newest step.
+fn talk_that_changes(last: Call) -> (World, ThingId, ThingId) {
+    let mut w = World::new(1);
+    let (other, t) = (w.thread(0, "Other"), w.thread(0, "Changes"));
+    let out = (0..60).map(|n| format!("+line {n} of it\n")).collect::<String>();
+    let changed = Call {
+        tool: Tool::Write,
+        target: "src/pay.rs".into(),
+        state: CallState::Done,
+        changes: Some(nova_model::Changes { files: 1, added: 60, removed: 0 }),
+        out,
+        ..Call::default()
+    };
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let first = [i_say("Change it"), Body::Call(changed), words("It is changed."), Body::Ended(Ended::default())];
+    for turn in [first.to_vec(), vec![i_say("And now"), Body::Call(last)]] {
+        let run = Some(RunId(w.all[0].id()));
+        for body in turn {
+            let item = w.all[0].item(t, run, body);
+            w.all[0].write(vec![], vec![item]);
+            w.rest();
+        }
+    }
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    (w, t, other)
+}
+
+/// A chapter shows what changed in a file though nobody pressed its row, so that is open too.
+#[test]
+fn the_lines_of_a_changed_file_that_a_turn_shows_by_itself_are_there_after_a_rest() {
+    let shows = |w: &World, t| {
+        let of =
+            |it: &Is| if let Is::Change { out, open, .. } = it { Some((out.lines().count(), *open)) } else { None };
+        w.rows(t).iter().filter_map(of).collect::<Vec<_>>()
+    };
+    let opens = |w: &mut World, t: ThingId| {
+        let changed = w.all[0].file.items[&t][1].id;
+        for part in [Part::Fold, Part::Rest] {
+            w.app.desk.unfold(t, RowId { item: changed, part });
+            w.act();
+        }
+        RowId { item: changed, part: Part::Kind }
+    };
+    // The turn is open while nobody looks, or somebody opens it afterwards.
+    for before in [true, false] {
+        let (mut w, t, other) = talk_that_changes(Call::default());
+        if before {
+            opens(&mut w, t);
+            assert_eq!(shows(&w, t), [(60, false)]);
+        }
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        w.app.now += 301_000;
+        w.rest();
+        w.app.desk.go(View::Thing(t));
+        w.act();
+        if before {
+            assert_eq!(shows(&w, t), [(60, false)], "in the first picture");
+        } else {
+            w.away(0);
+            let row = opens(&mut w, t);
+            assert_eq!(shows(&w, t), [(1, false)]);
+            let lacks = w.app.desk.lacks_lines(t, row);
+            assert_eq!(lacks, Some(("59 more lines come when PC 0 is back".into(), false)));
+            w.app.link_anew(&mut w.all, 0);
+        }
+        w.rest();
+        assert_eq!(shows(&w, t), [(60, false)], "open before: {before}");
+    }
+}
+
+/// What stands under the newest step of a turn that goes on stands there without a press as well.
+#[test]
+fn what_stands_under_the_newest_step_is_the_same_after_a_rest() {
+    let out = |sign: &str| (0..60).map(|n| format!("{sign}line {n} of it\n")).collect::<String>();
+    let done = |tool, target: &str, sign| {
+        let changes = (tool == Tool::Write).then_some(nova_model::Changes { files: 1, added: 60, removed: 0 });
+        Call { tool, target: target.into(), state: CallState::Done, out: out(sign), changes, ..Call::default() }
+    };
+    for last in [
+        done(Tool::Run, "npm test", ""),
+        done(Tool::Search, "sum_of", "src/pay.rs:"),
+        done(Tool::Write, "src/order.rs", "+"),
+        Call { result: "exit 1".into(), state: CallState::Failed, ..done(Tool::Run, "npm run build", "") },
+    ] {
+        let (mut w, t, other) = talk_that_changes(last);
+        let shows = |w: &World| {
+            let of = |it: &Is| if let Is::Live { it, .. } = it { Some((it.last.clone(), it.more)) } else { None };
+            w.rows(t).iter().filter_map(of).collect::<Vec<_>>()
+        };
+        let all = shows(&w);
+        assert!(all.len() == 1 && all[0].0.len() == 5, "{all:?}");
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        w.app.now += 301_000;
+        w.rest();
+        w.app.desk.go(View::Thing(t));
+        w.act();
+        assert_eq!(shows(&w), all, "in the first picture");
+        w.rest();
+        assert_eq!(shows(&w), all);
+    }
 }
 
 /// Nobody could bring it again.

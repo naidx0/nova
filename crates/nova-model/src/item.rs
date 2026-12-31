@@ -260,6 +260,9 @@ pub struct Call {
     /// Its program gave a command no more than a title, so nobody can find what it started by its words.
     #[serde(skip)]
     pub titled: bool,
+    /// It opened a browser within its agent's program, which stays open after it, or it closed that one.
+    #[serde(skip)]
+    pub holds: Option<bool>,
     /// The session of the helper that this call started, once it has said or done something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<ThingId>,
@@ -273,6 +276,9 @@ pub struct Call {
     /// What it saw outside of Nova: a picture file on the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// The skill that its agent called with this, by the name that its program uses. Only the engine gets it.
+    #[serde(skip)]
+    pub skill: String,
     /// The same as its program gave it, in base64. Only the engine gets it: it keeps the file.
     #[serde(skip)]
     pub saw: String,
@@ -615,6 +621,9 @@ pub struct Wrote {
     pub path: String,
     pub added: u32,
     pub removed: u32,
+    /// It was not there before that turn. One from an older version does not say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
