@@ -133,10 +133,12 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     s.run(400.0);
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
-    // Away it is one sign with its short name, in the place of its computer's name, and neither a word nor a second one.
+    // Away it is one sign in the place of its computer's name, and neither a word nor a second one. Who it is one hears.
     let line = s.window.ui.closest(s.one(".helpers-on .gone"), ".helpers-line").unwrap();
     let says = s.window.ui.text_content(line);
-    assert!(says.contains("Part 2") && says.contains("Mini") && !says.contains("Away"), "{says}");
+    assert!(says.contains("Part 2") && !says.contains("Mini") && !says.contains("Away"), "{says}");
+    let heard = s.window.ui.attr(line, "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
+    assert!(heard.as_deref().is_some_and(|it| it.contains("Mini is away")), "{heard:?}");
     assert!(s.all(".helpers-line .helper-on").is_empty(), "{says}");
     assert_eq!(s.all(".helpers-line .gone").len(), 1);
     s.shot("a-helper-away");

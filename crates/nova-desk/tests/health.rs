@@ -553,9 +553,8 @@ fn a_session_says_where_it_is_whichever_is_in_front() {
     let one = w.all[0].thread(shop, "Pay twice");
     w.all[0].change(one, |it| it.branch = Some("fix/pay".into()));
     w.rest();
-    let says = |w: &World, thing| {
-        w.app.desk.numbers_of(thing).into_iter().map(|it| (it.words, it.heard)).collect::<Vec<_>>()
-    };
+    let says =
+        |w: &World, thing| w.app.desk.numbers_of(thing).into_iter().map(|it| (it.words, it.heard)).collect::<Vec<_>>();
     let one_is = |words: &str, heard: &str| (words.to_owned(), heard.to_owned());
     let [shop, branch] = [one_is("Shop", "Works in Shop"), one_is("fix/pay", "On the branch fix/pay")];
     assert_eq!(says(&w, one), [shop.clone(), branch.clone()], "all work is where the person sits");
@@ -601,12 +600,21 @@ fn how_full_the_context_is_says_its_number_by_itself_from_seventy_percent_on() {
     assert_eq!(says(180_000), (Some(90), "90%".into(), true));
 }
 
-/// Each of these computers with one session: what stands beside its sign, and whether it has one.
-fn beside(names: &[&str]) -> (World, Vec<ThingId>, Vec<Option<String>>) {
+/// These computers, each with its own Nova.
+fn computers(names: &[&str]) -> World {
     let mut all: Vec<_> = names.iter().zip(7..).map(|(name, seed)| Engine::new(name, seed)).collect();
-    all.iter_mut().zip(1..).for_each(|(it, n)| it.me.id = HostId(uuid::Uuid::from_u128(n)));
+    for (it, n) in all.iter_mut().zip(1..) {
+        it.me.id = HostId(uuid::Uuid::from_u128(n));
+        it.make_nova();
+    }
     let mut w = World { app: App::new(names.len(), 1), all, rng: Rng(1) };
     w.rest();
+    w
+}
+
+/// Each of these computers with one session: what stands beside its sign, and whether it has one.
+fn beside(names: &[&str]) -> (World, Vec<ThingId>, Vec<Option<String>>) {
+    let mut w = computers(names);
     let begins = |it: &mut Engine| {
         let space = it.space("Shop");
         it.thread(space, "Pay twice")
@@ -631,7 +639,8 @@ fn a_name_stands_beside_the_sign_of_a_computer_only_where_two_look_the_same() {
     assert_eq!(says(&["DESKTOP-4F6G7H8", "DESKTOP-9K2L3M4"]), ["Desktop", "Desktop 2"]);
     // What the person says goes before all of that.
     let (mut w, all, _) = beside(&["MacBook Pro", "MacBook Air"]);
-    w.app.desk.call(1, "Train");
+    let at = w.app.desk.host_of(all[1].0).unwrap();
+    w.app.desk.call(at, "Train");
     w.rest();
     let says: Vec<_> = all.iter().map(|it| w.app.desk.machine_of(*it).unwrap().beside).collect();
     assert_eq!(says, ["Pro", "Train"]);
@@ -640,15 +649,29 @@ fn a_name_stands_beside_the_sign_of_a_computer_only_where_two_look_the_same() {
 /// Its own Nova is on each of them from the first moment, and is no work of the person there.
 #[test]
 fn a_second_computer_on_which_nothing_works_changes_nothing() {
-    let all = ["PC", "Mac mini"].iter().zip(7..).map(|(name, seed)| Engine::new(name, seed));
-    let mut all: Vec<_> = all.collect();
-    all.iter_mut().zip(1..).for_each(|(it, n)| it.me.id = HostId(uuid::Uuid::from_u128(n)));
-    let mut w = World { app: App::new(2, 1), all, rng: Rng(1) };
+    let mut w = computers(&["PC", "Mac mini"]);
     let shop = w.all[0].space("Shop");
     let one = w.all[0].thread(shop, "Pay twice");
     w.rest();
-    assert_eq!(w.app.desk.own_computers().len(), 2);
+    assert_eq!((w.app.desk.own_computers().len(), w.app.desk.own_novas().count()), (2, 2));
     assert_eq!(w.app.desk.machine_of(one), None);
+}
+
+/// A talk that is open draws the line under its box anew with the first session elsewhere.
+#[test]
+fn the_first_session_on_another_computer_is_news_for_what_is_open() {
+    let mut w = computers(&["PC", "Mac mini"]);
+    let [shop, site] = [0, 1].map(|at| w.all[at].space("Shop"));
+    let one = w.all[0].thread(shop, "Pay twice");
+    w.rest();
+    let news = |w: &mut World| std::mem::take(&mut w.app.shows).contains(&Show::Computers);
+    news(&mut w);
+    w.all[1].thread(site, "New page");
+    w.rest();
+    assert!(news(&mut w) && w.app.desk.machine_of(one).is_some(), "the first one");
+    w.all[1].thread(site, "Another page");
+    w.rest();
+    assert!(!news(&mut w), "a second one changes nothing");
 }
 
 /// One that is away has the same sign with its mark, and the same name beside it or none.
@@ -656,7 +679,6 @@ fn a_second_computer_on_which_nothing_works_changes_nothing() {
 fn a_computer_that_is_away_has_no_other_name_than_before() {
     let (mut w, all, _) = beside(&["PC", "Mac mini"]);
     w.app.cut(&mut w.all, 1);
-    w.rest();
     let it = w.app.desk.machine_of(all[1]).unwrap();
     assert_eq!((&*it.name, &*it.beside, it.made), ("Mac mini", "", computer::Kind::Mini));
     let gone = it.absent.expect("it is away");

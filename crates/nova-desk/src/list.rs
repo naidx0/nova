@@ -223,6 +223,8 @@ pub(crate) struct FarOn<'a> {
     pub laptop: bool,
     pub made: computer::Kind,
     pub nick: String,
+    /// What stands beside its sign.
+    pub beside: String,
 }
 
 impl List {
@@ -529,15 +531,13 @@ impl Desk {
         // As this window calls it, when it knows it too.
         if let Some(h) = self.hosts.iter().position(|it| it.id == Some(on.host.id)) {
             let Computer { name, laptop, made, .. } = self.computer(h);
-            return Some(FarOn { name, laptop, made, nick: self.nick(h) });
+            return Some(FarOn { name, laptop, made, nick: self.nick(h), beside: self.beside(h) });
         }
         let nova_model::Host { name, system, laptop, made, .. } = &on.host;
-        Some(FarOn {
-            name,
-            laptop: *laptop,
-            made: made.unwrap_or_else(|| computer::kind(name, *laptop)),
-            nick: on.nick.clone().unwrap_or_else(|| computer::word(name, system, *laptop)),
-        })
+        let made = made.unwrap_or_else(|| computer::kind(name, *laptop));
+        let nick = on.nick.clone().unwrap_or_else(|| computer::word(name, system, *laptop));
+        let beside = self.tells_from_others(None, name, made, &nick, on.nick.is_some());
+        Some(FarOn { name, laptop: *laptop, made, nick, beside })
     }
 
     pub fn entry(&self, id: ThingId) -> Option<Entry<'_>> {
@@ -577,9 +577,9 @@ impl Desk {
             None => words::sign(sign).into(),
         });
         let Computer { name, laptop, made, .. } = self.computer(h);
-        let its = || FarOn { name, laptop, made, nick: self.nick(h) };
+        let its = || (name, laptop, made, self.nick(h));
         let seen = thing.on.as_ref().and_then(|it| it.away).unwrap_or(self.hosts[h].seen);
-        let FarOn { name: on, laptop, made, nick } = far.unwrap_or_else(its);
+        let (on, laptop, made, nick) = far.map_or_else(its, |it| (it.name, it.laptop, it.made, it.nick));
         let name = &*thing.name;
         Some(Entry {
             id,
@@ -694,7 +694,7 @@ impl Desk {
         // Until it answered for the first time it has only the name of its road.
         let unknown = h.id.is_none() && h.road.as_deref() == Some(HERE);
         let name = if unknown { words::THIS_COMPUTER } else { &h.called };
-        let made = h.made.unwrap_or_else(|| computer::kind(&h.name, h.laptop));
+        let made = h.made();
         Computer { name, laptop: h.laptop, made, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
     }
 

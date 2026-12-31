@@ -2,12 +2,15 @@
 //! window hears how busy the computer is; what of it is said, and how, is decided here.
 
 use crate::{
-    Desk, HERE,
+    Desk,
     places::Fact,
     usage::{Limit, Plan},
     words,
 };
 use nova_model::{Ms, ThingId, health::Load};
+
+/// From so many of a hundred on how full it is stands there as a number, too. Until then its ring says it.
+const SAYS_ITSELF: u8 = 70;
 
 /// One of the numbers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -148,12 +151,8 @@ impl Desk {
     /// Where this session is and how full its context is: what stands under its box, from left to right.
     pub fn numbers_of(&self, thing: ThingId) -> Vec<Number> {
         let mut all: Vec<Number> = vec![];
-        let at = match self.thing(thing) {
-            Some(it) if it.on.is_some() => self.computer_for(thing),
-            _ => self.computer_at(self.road_of(thing).unwrap_or(HERE)),
-        };
-        if let Some(it) = at.filter(|it| !it.name.is_empty()) {
-            all.push(plain(Fact::Computers, "computers", it.name.into(), format!("Runs on {}", it.name)));
+        if let Some(it) = self.machine_of(thing) {
+            all.push(plain(Fact::Computers, "computers", it.beside, format!("Runs on {}", it.name)));
         }
         let Some(row) = self.thing(thing) else { return all };
         if let Some(folder) = self.entry(thing).map(|it| it.project).filter(|it| *it != words::NO_PROJECT) {
@@ -164,9 +163,10 @@ impl Desk {
             all.push(plain(Fact::Branch, "branch", branch.clone(), format!("On the branch {branch}")));
         }
         if let Some(it) = self.memory(thing) {
-            let context = plain(Fact::Talk, "context", String::new(), words::context(&it));
-            let parts = vec![("Context".into(), percent(it.part()))];
-            all.push(Number { nearly: it.part() >= it.mark().unwrap_or(0.85), parts, ..context });
+            let part = (it.part() * 100.0).round().clamp(0.0, 100.0) as u8;
+            let words = if part >= SAYS_ITSELF { format!("{part}%") } else { String::new() };
+            let context = plain(Fact::Talk, "context", words, words::context_is(&it));
+            all.push(Number { nearly: it.part() >= it.mark().unwrap_or(0.85), part: Some(part), ..context });
         }
         all.retain(|it| self.says(it.fact));
         all

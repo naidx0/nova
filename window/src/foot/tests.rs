@@ -1484,7 +1484,9 @@ fn session(s: &mut Screen, name: &str, branch: &str) -> nova_model::ThingId {
     s.say("full 16\nused 300 34 108\nsay There");
     let line = format!("#under-{thing}");
     s.until("all of its line", |s| {
-        s.all(&line).len() == 1 && s.says(&line).contains(branch) && s.context(&format!("#says-context-{thing}")) == "16%"
+        s.all(&line).len() == 1
+            && s.says(&line).contains(branch)
+            && s.context(&format!("#says-context-{thing}")) == "16%"
     });
     thing
 }
@@ -1549,8 +1551,12 @@ fn the_context_is_a_ring_that_says_its_number_from_seventy_percent_on() {
     let thing = session(&mut s, "shop", "main");
     let ring = format!("#says-context-{thing}");
     let title = |s: &Screen| s.window.ui.attr(s.one(&ring), "title").and_then(|it| it.text().map(|it| it.to_string()));
-    assert_eq!((&*s.says(&ring), s.all(&format!("{ring} .fills")).len()), ("", 1), "one ring, and no words");
+    assert_eq!((&*s.says(&ring), s.all(&format!("{ring} .full-ring")).len()), ("", 1), "one ring, and no words");
     assert_eq!(s.all(&format!("{ring} .ico")).len(), 1, "what it counts has its sign before it");
+    let [sign, fills] = [".ico", ".full-ring"].map(|it| s.rect(s.one(&format!("{ring} {it}"))));
+    assert_eq!(fills[2..], [14.0, 14.0]);
+    let middle = |it: [f32; 4]| it[1] + it[3] / 2.0;
+    assert!((middle(sign) - middle(fills)).abs() < 0.6, "on one line: {sign:?} and {fills:?}");
     assert!(title(&s).unwrap().starts_with("Context 16%, 32k of 200k"), "{:?}", title(&s));
     // Nobody rests a pointer there who has none: with the keys its words come beside it.
     let wide = |s: &mut Screen| s.rect(s.one(&ring))[2];
@@ -1562,6 +1568,7 @@ fn the_context_is_a_ring_that_says_its_number_from_seventy_percent_on() {
     s.run(100.0);
     let now = wide(&mut s);
     assert!(now > rests + 50.0, "with the keys it says its words: {now} and {rests}");
+    s.press(".pane.on textarea");
     s.say("full 74\nsay More");
     s.until("fuller", |s| s.context(&ring) == "74%");
     assert_eq!(s.says(&ring), "74%");

@@ -418,6 +418,11 @@ impl Host {
         self.nova.is_some_and(|nova| nova.0.is_nil())
     }
 
+    /// What it is, by what it says or by its name.
+    pub fn made(&self) -> nova_model::computer::Kind {
+        self.made.unwrap_or_else(|| nova_model::computer::kind(&self.name, self.laptop))
+    }
+
     /// Who has to come back before anything goes on there.
     pub fn called(&self) -> &str {
         if self.road.as_deref() == Some(HERE) { words::ENGINE } else { &self.name }
@@ -541,6 +546,8 @@ pub struct Desk {
     edits: BTreeMap<ThingId, waits::Edit>,
     /// Escape was pressed in its box, and when.
     escaped: Option<(ThingId, Ms)>,
+    /// Whether somebody worked on another computer when it was last looked: then each session says where it is.
+    elsewhere: bool,
     /// Where the key that goes through what waits led, and from where.
     led: Option<turns::Led>,
     /// What is sent from this new tab begins behind it, and the tab stays an empty one.
@@ -3814,6 +3821,10 @@ impl Desk {
         let still: Vec<ThingId> = self.stopped.keys().copied().filter(|it| self.stopping(*it)).collect();
         self.stopped.retain(|it, _| still.contains(it));
         self.told |= self.stale;
+        let elsewhere = self.works_elsewhere();
+        if std::mem::replace(&mut self.elsewhere, elsewhere) != elsewhere {
+            self.show(Show::Computers);
+        }
         if std::mem::take(&mut self.stale) {
             self.listed += 1;
             self.leaves_blank();

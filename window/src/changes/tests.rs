@@ -2095,9 +2095,6 @@ fn pictures_of_the_worst() {
     fs::write(work.join("\u{4ed8}\u{6b3e}.md"), "\u{4ed8}\u{6b3e}\u{4e00}\u{6b21} \u{1f469}\u{200d}\u{1f4bb}\n\ttab\n")
         .unwrap();
     fs::write(work.join("empty.txt"), "").unwrap();
-    // Two that look the same, so the name of this one stands there, too.
-    let made = s.window.nova.desk.computer_at(nova_desk::HERE).unwrap().made;
-    s.other_computer("Attic", made);
     s.press(".changed");
     s.until("the last turn", |s| quiet(s, thing));
     s.window.ui.set_viewport(1000.0, 800.0, 2.0);
@@ -2358,6 +2355,9 @@ fn a_long_branch_leaves_every_other_word_whole() {
     let (mut s, thing, _) = begin(|work| {
         git(work, &["switch", "-q", "-c", "feature/customers-who-press-twice-and-pay-only-once-even-offline"]);
     });
+    // Two that look the same, so the name of this one stands there, too.
+    let made = s.window.nova.desk.computer_at(nova_desk::HERE).unwrap().made;
+    s.other_computer("Attic", made);
     s.press(".changed");
     s.until("the last turn", |s| quiet(s, thing));
     presses(&mut s, "span", thing);

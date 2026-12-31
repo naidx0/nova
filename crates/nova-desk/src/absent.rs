@@ -49,7 +49,7 @@ impl Desk {
         let why = if [nova_model::AWAY, words::AWAY].contains(&trouble) { "" } else { trouble };
         Some(Absent {
             nick: self.nick(h),
-            beside: self.nick(h),
+            beside: self.beside(h),
             made: self.computer(h).made,
             seen: it.seen,
             engine: it.road.as_deref() == Some(HERE),
@@ -67,7 +67,7 @@ impl Desk {
             let it = self.thing(thing)?;
             let (seen, on) = it.on.as_ref()?.away.zip(self.works_on(it))?;
             return Some(Absent {
-                beside: on.nick.clone(),
+                beside: on.beside,
                 nick: on.nick,
                 made: on.made,
                 seen,

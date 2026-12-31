@@ -30,10 +30,14 @@
 /* The computer is the first to give way: its name is there whole or not at all, and then its sign says it. After it the branch
    gets shorter, and the folder stays as it is. */
 .foot-under-box > div:has(.says-computers) { flex-shrink: 1000; min-width: 28px; }
-.foot-under-box .says-computers { flex-wrap: wrap; align-content: flex-start; width: 100%; height: 28px; padding-block: 0; overflow: hidden; }
-.foot-under-box .says-computers > :not(.ico) { height: 28px; line-height: 28px; }
+.foot-under-box .says-computers { width: 100%; padding-block: 0; overflow: hidden; }
+.foot-under-box .says-computers .machine { flex-wrap: wrap; align-content: flex-start; width: 100%; height: 28px; overflow: hidden; }
+.foot-under-box .says-computers .fades { height: 28px; line-height: 28px; }
 /* Also when it stands there alone: 16 and twice 6 are the line. */
-.foot-under-box .says-computers > .ico { width: 16px; height: 16px; margin-block: 6px; }
+.foot-under-box .machine > .ico { width: 16px; height: 16px; margin-block: 6px; }
+/* What a sign means, for whoever goes by keys and rests no pointer on it. */
+.foot-under-box .foot-number[data-keys]:focus-visible::after { content: attr(data-keys); flex: none; color: var(--words2); }
+.foot-under-box .foot-number[data-keys]:focus-visible .fades { display: none; }
 .foot-under-box > div:has(.says-folder) { flex-shrink: 0; max-width: 45%; }
 .foot-under-box .fades { color: var(--words2); }
 /* `nova/main`: one thing in two parts, and the folder is the one that is read. */
@@ -57,7 +61,7 @@
 :is(.says-processor, .says-memory, .says-network) { --most: 2.1em; --count-room: 0; justify-content: center; min-width: calc(var(--most) + 36px); }
 .says-memory { --most: 3.2em; }
 .says-network { --most: 5.4em; }
-.foot-number.nearly em { color: var(--words); }
+.foot-number.nearly :is(em, .full-ring) { color: var(--words); }
 
 .foot-cards { position: absolute; }
 .foot-card { --count-room: 0; position: fixed; width: 256px; color: var(--on-glass); font: var(--second); pointer-events: none; }
