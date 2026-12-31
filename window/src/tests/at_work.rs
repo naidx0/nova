@@ -45,6 +45,8 @@ pub struct Seen {
     pub works: f64,
     pub draws: f64,
     pub why: BTreeMap<&'static str, f64>,
+    /// When each was drawn, by the clock on the wall.
+    pub at: Vec<i64>,
 }
 
 /// A window of a system that plays the signs, as `signs::lent::Signs` does it: with no picture of its own while it has them.
@@ -57,14 +59,15 @@ pub fn played(s: &mut Screen) -> Lends {
 /// picture was for, which reads all of them back.
 pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool) -> Seen {
     const APART: f64 = 1000.0 / 60.0;
-    let (from, begins) = (Instant::now(), s.now);
     let mut before = if looks { Some(s.image()) } else { None };
+    let (from, begins) = (Instant::now(), s.now);
     let mut it = Seen::default();
     while s.now - begins < seconds * 1000.0 {
         let ahead = |s: &Screen| s.now - begins - from.elapsed().as_secs_f64() * 1000.0;
         // The screen goes on while a picture takes longer than one of it. Without that a slow computer caught up afterwards,
-        // with pictures that came sooner than the clocks at the wall.
-        let next = s.now + APART * (-ahead(s) / APART).ceil().max(1.0);
+        // with pictures that came sooner than the clocks at the wall. Once in a while one takes a second beside other tests:
+        // nothing of what goes on in the window is over because of that.
+        let next = s.now + APART * (-ahead(s) / APART).ceil().clamp(1.0, 6.0);
         std::thread::sleep(std::time::Duration::from_secs_f64((next - s.now + ahead(s)).max(0.0) / 1000.0));
         let used = thread_cpu_ms();
         it.woke += f64::from(s.window.ui.next_timer_due().is_some_and(|at| at <= next));
@@ -79,6 +82,7 @@ pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool
         it.draws += thread_cpu_ms() - worked;
         it.works += worked - used;
         it.drawn += 1.0;
+        it.at.push(crate::nova::now());
         if let Some(was) = &mut before {
             let now = s.image();
             let why = differs(s, was, &now);
@@ -250,20 +254,21 @@ fn a_step_that_prints_a_thousand_lines_a_second_costs_no_more_pictures_than_one_
     let nothing = seen(&mut s, &mut lends, 4.0, false).drawn;
     prints(&mut s, 5);
     seen(&mut s, &mut lends, 1.5, false);
-    let (mut drawn, mut stood) = (0.0, std::collections::HashSet::new());
+    let (mut at, mut stood) = (vec![], std::collections::HashSet::new());
     let from = Instant::now();
     for tenth in 1..=40 {
         prints(&mut s, tenth * 100);
-        drawn += seen(&mut s, &mut lends, 0.1, false).drawn / 10.0;
+        at.append(&mut seen(&mut s, &mut lends, 0.1, false).at);
         stood.insert(s.says(".told-says"));
     }
     // The clock beside it is that of the computer, and one with too much to do needs longer for these four seconds.
-    drawn /= from.elapsed().as_secs_f64().max(4.0);
+    let drawn = at.len() as f64 / from.elapsed().as_secs_f64().max(4.0);
     println!("{nothing:.1} pictures a second, and {drawn:.1} while it prints: {stood:?}");
     assert!(stood.len() >= 4, "one sees it go on: {stood:?}");
     assert!(
         drawn <= 1.6 && drawn <= nothing + 0.3,
-        "{drawn:.1} pictures a second, and {nothing:.1} for one that prints nothing"
+        "{drawn:.1} pictures a second, and {nothing:.1} for one that prints nothing, at {:?}",
+        at.iter().map(|it| it % 100_000).collect::<Vec<_>>()
     );
 }
 
