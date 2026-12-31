@@ -3837,11 +3837,27 @@ fn every_value_that_a_sheet_asks_for_is_set() {
     assert!(bare.is_empty(), "nothing sets {bare:?}");
 }
 
-/// What a sheet draws, each by its whole name.
+/// What a sheet draws, each by its whole name. A comma in brackets is within one name.
 fn drawn_names(sheet: &str) -> Vec<String> {
     let rules = sheet.split("*/").map(|part| part.split("/*").next().unwrap_or("")).collect::<String>();
     let heads = rules.split('}').filter_map(|rule| rule.rsplit_once('{')).map(|(head, _)| head);
-    heads.flat_map(|head| head.rsplit('{').next().unwrap_or("").split(',')).map(|one| one.trim().to_owned()).collect()
+    let mut names = vec![];
+    for head in heads {
+        let mut deep = 0;
+        let ends = |it: char| {
+            deep += i32::from(it == '(') - i32::from(it == ')');
+            it == ',' && deep == 0
+        };
+        names.extend(head.rsplit('{').next().unwrap_or("").split(ends).map(|one| one.trim().to_owned()));
+    }
+    names
+}
+
+#[test]
+fn a_comma_in_brackets_begins_no_name() {
+    let sheet =
+        "/* .no, */ .hit:is(:hover, .on), .row > b { color: red } @media (x) { .hit:not(.a, :is(.b, .c)) { top: 0 } }";
+    assert_eq!(drawn_names(sheet), [".hit:is(:hover, .on)", ".row > b", ".hit:not(.a, :is(.b, .c))"]);
 }
 
 /// A name that two areas use looks in one as the other wants it: a question stood in the middle of its row once.
