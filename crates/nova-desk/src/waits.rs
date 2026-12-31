@@ -27,6 +27,8 @@ pub struct Waits<'a> {
     pub short: Option<&'static str>,
     /// It is in the turn already, and not read as far as anybody knows.
     pub there: bool,
+    /// It went into the work, so it stands there as one that was sent. The others wait for the end of it.
+    pub sent: bool,
     /// It can still be changed and taken away.
     pub changes: bool,
     /// "Send now".
@@ -133,6 +135,7 @@ impl Desk {
             note,
             short,
             there,
+            sent: there,
             changes,
             now: typed.is_none() && said.sent != Sent::NotSent && !sending && !gone && (!there || after.is_some()),
             edit,
