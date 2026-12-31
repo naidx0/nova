@@ -24,6 +24,8 @@ use crate::{control, marks, plugs, rove, setup, terminal};
 
 #[cfg(test)]
 mod down_tests;
+#[cfg(test)]
+mod going_photos;
 pub mod runs;
 #[cfg(test)]
 mod tests;
