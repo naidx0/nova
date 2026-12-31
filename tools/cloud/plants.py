@@ -4,17 +4,17 @@ TOOL = ".claude/skills/verify/tools/before-push.py"
 def sh(*words): return subprocess.run(words, check=True, capture_output=True, text=True).stdout.strip()
 def add(name, text):
     with open(name, "a", encoding="utf8") as file: file.write(text)
-def verb():
-    name = next(it for it in sh("git", "grep", "-l", "pub enum Verb", "--", "crates/nova-model/src").split())
+def word():
+    name = "crates/nova-model/src/tools.rs"
     text = open(name, encoding="utf8").read()
-    open(name, "w", encoding="utf8").write(re.sub(r"(pub enum Verb \{\n)", r"\1    /// Planted.\n    PlantedHere,\n", text, count=1))
+    open(name, "w", encoding="utf8").write(text.replace("pub enum Want {\n", "pub enum Want {\n    /// Planted.\n    PlantedHere,\n", 1))
 RED = "\n#[cfg(test)]\nmod planted {\n    #[test]\n    fn a_planted_one() {\n        assert_eq!(1, 2, \"planted\");\n    }\n}\n"
 CASES = [
     ("clean, in the engine and in the window", "feat(native): planted", lambda: (add("crates/nova-desk/src/lib.rs", "// Planted.\n"), add("window/src/main.rs", "// Planted.\n")), 0),
     ("clean, in the window alone", "feat(native): planted", lambda: add("window/src/talk/rows.rs", "// Planted.\n"), 0),
     ("clean, a sheet alone", "feat(native): planted", lambda: add("window/src/look.css", "\n/* Planted. */\n"), 0),
     ("clean, in one crate of the engine", "feat(native): planted", lambda: add("crates/nova-changes/src/lib.rs", "// Planted.\n"), 0),
-    ("a new word that another crate does not know", "feat(native): planted", verb, 1),
+    ("a new word that another crate does not know", "feat(native): planted", word, 1),
     ("an example that does not compile", "feat(native): planted", lambda: add("crates/nova-host/examples/held.rs", "fn planted() -> u32 { \"a\" }\n"), 1),
     ("does not compile on Windows alone", "feat(native): planted", lambda: add("window/src/main.rs", "#[cfg(windows)]\nfn planted() -> u32 {\n    \"a\"\n}\n"), 1),
     ("does not compile on a Mac alone", "feat(native): planted", lambda: add("window/src/main.rs", "#[cfg(target_os = \"macos\")]\nfn planted() -> u32 {\n    \"a\"\n}\n"), 1),
