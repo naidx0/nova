@@ -1140,6 +1140,7 @@ impl Desk {
             | Down::ComesNewest
             | Down::Page(_)
             | Down::Window(_)
+            | Down::Another(_)
             | Down::PageCut { .. }
             | Down::ShowLent { .. }
             | Down::Freely(_)

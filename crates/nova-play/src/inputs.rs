@@ -137,6 +137,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     name,
                     program: "Till".into(),
                     tab: false,
+                    whole: false,
                     needs: None,
                 }]),
                 None,

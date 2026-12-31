@@ -867,6 +867,7 @@ impl Nova {
                 Down::Done { id, outcome } if changes::did(self, id) => changes::done(self, id, outcome),
                 Down::Window(ask) => windows::asked(self, road, ask),
                 Down::ShowLent { id, lent } => windows::asked_for(self, road, id, lent),
+                Down::Another(it) => windows::another(self, road, &it),
                 // Whoever waits for it knows it by its number: a page or a window.
                 Down::PageCut { id } => {
                     rest.retain(|it| !matches!(it, Down::Page(ask) if ask.id == id));
