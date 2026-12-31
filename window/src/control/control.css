@@ -440,8 +440,8 @@
 .side-plate .piece-picture { order: 1; }
 .piece-acts { position: absolute; right: 6px; top: 0; height: 52px; display: flex; align-items: center; gap: 2px; }
 .side-plate .piece-acts { right: 60px; }
-.piece-acts > * { opacity: 0; }
-.piece:hover .piece-acts > *, .piece-acts > :focus-visible, .piece-older[aria-expanded="true"] { opacity: 1; }
+.piece-acts > * { opacity: 0; pointer-events: none; }
+.piece:hover .piece-acts > *, .piece-acts > :focus-visible, .piece-older[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
 .piece:not(.wide):hover .entry-words { padding-right: 32px; }
 /* In the Inbox: what is in it under its name, and at the right where from and when, until one can do something there. */
 .library-head { display: flex; align-items: center; gap: 4px; padding-bottom: 8px; }
@@ -454,7 +454,7 @@
 .piece-from { max-width: 200px; }
 .piece-when { min-width: 44px; text-align: right; }
 .piece.wide:hover .piece-one > :is(.piece-from, .piece-when), .piece.wide:has([aria-expanded="true"]) .piece-one > :is(.piece-from, .piece-when) { visibility: hidden; }
-.piece.wide:has([aria-expanded="true"]) .piece-acts > * { opacity: 1; }
+.piece.wide:has([aria-expanded="true"]) .piece-acts > * { opacity: 1; pointer-events: auto; }
 .library .entry-words { flex-direction: column; align-items: stretch; gap: 1px; }
 .library .entry-words > .fades { margin-right: 0; }
 .library .entry-title { font: var(--row-name); }

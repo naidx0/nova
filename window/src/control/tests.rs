@@ -4158,7 +4158,7 @@ fn each_part_of_the_inbox_shows_only_what_it_counts() {
     assert_eq!(calls, ["Needs you1"]);
     let (need, agent) = (format!("#mail-need-{one}"), format!("#agent-{works}"));
     let there = |s: &Screen| [&need, &agent, ".entry-done"].map(|it| s.all(it).len());
-    let learned = |s: &Screen| s.each(".panel-says").iter().any(|it| it.contains("Never on a Friday"));
+    let learned = |s: &Screen| s.each("[id^=knows-]").iter().any(|it| it.contains("Never on a Friday"));
     assert_eq!((there(&s), learned(&s)), ([1, 0, 0], false), "who works has a part of its own");
     for (n, want, knows) in [
         ('1', [1, 0, 0], false),
