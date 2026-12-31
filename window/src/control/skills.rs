@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::skills::Is;
-use nova_desk::works::{self, Place};
+use nova_desk::works;
 use nova_desk::{Absent, Desk, words};
 use nova_model::{Skill, SkillGoes, SkillGoneId, SkillId, SkillLink, WorkspaceId};
 use stencil_ui::{Document, NodeId, ui};
@@ -48,8 +48,6 @@ pub struct Went {
     name: String,
     host: Option<usize>,
     is: Is,
-    /// Every computer that has it or just had it.
-    around: Vec<usize>,
 }
 
 pub enum Row {
@@ -59,19 +57,8 @@ pub enum Row {
 }
 
 impl Row {
-    /// Under which head it stands. It keeps that until one leaves the page, wherever it was taken away.
-    pub fn place(&self, d: &Desk) -> Place {
-        match self {
-            Self::Here(it) => {
-                let went = it.went.iter().filter_map(|it| it.host);
-                works::among(d, &it.hosts.iter().copied().chain(went).collect::<Vec<_>>())
-            }
-            Self::Went(it) => works::among(d, &it.around),
-        }
-    }
-
     /// The keys can go to it.
-    pub fn key(&self) -> Option<u64> {
+    fn key(&self) -> Option<u64> {
         if let Self::Here(it) = self { Some(it.key) } else { None }
     }
 
@@ -106,6 +93,8 @@ pub struct Skills {
     /// Those to be looked at, by who may change something.
     pub wants: Vec<WorkspaceId>,
     all: bool,
+    /// Beside another computer they stand behind one line until one wants to see them.
+    open: bool,
     /// The link that one looks into, and for which project. Another word is typed, and nobody looks there any more.
     pub look: Option<(WorkspaceId, String)>,
 }
@@ -157,7 +146,7 @@ impl Skills {
                 if !self.now.contains(&it.id) && before.iter().all(|(_, old)| old.id != it.id) {
                     let is = d.skills_went().iter().find(|now| now.id == it.id).map_or(Is::Gone, |now| now.is);
                     let (key, name) = (key(id, &it.skill), it.name.clone());
-                    before.push((it.until, Went { id: it.id, project: id, key, name, host, is, around: vec![] }));
+                    before.push((it.until, Went { id: it.id, project: id, key, name, host, is }));
                 }
             }
             for skill in self.known.get(&id).into_iter().flatten() {
@@ -188,18 +177,13 @@ impl Skills {
             if host.is_some_and(|at| works::taken_back(d, at)) {
                 continue;
             }
-            let gone =
-                Went { id: it.id, project: it.project, key, name: it.name.clone(), host, is: it.is, around: vec![] };
+            let gone = Went { id: it.id, project: it.project, key, name: it.name.clone(), host, is: it.is };
             match rows.iter_mut().find(|it| it.key == key) {
                 // The list has it before its computer said so.
                 Some(row) if it.is == Is::Coming && host.is_none_or(|at| row.hosts.contains(&at)) => {}
                 Some(row) => row.went.push(gone),
                 None => went.push(gone),
             }
-        }
-        let around: Vec<_> = went.iter().filter_map(|it| Some((it.key, it.host?))).collect();
-        for it in &mut went {
-            it.around = around.iter().filter(|(key, _)| *key == it.key).map(|it| it.1).collect();
         }
         before.sort_by_key(|(until, it)| std::cmp::Reverse((*until, it.id)));
         self.before = before.into_iter().map(|it| it.1).collect();
@@ -235,6 +219,19 @@ impl Skills {
     pub fn shown(&self) -> &[Row] {
         // One more than that is not hidden behind a button.
         if self.all || self.rows.len() <= FEW + 1 { &self.rows } else { &self.rows[..FEW] }
+    }
+
+    /// Those that are there. What was taken away is none.
+    pub fn many(&self) -> usize {
+        self.rows.iter().filter_map(Row::key).count()
+    }
+
+    pub fn open(&self) -> bool {
+        self.open && !self.rows.is_empty()
+    }
+
+    pub fn opens(&mut self, open: bool) {
+        self.open = open;
     }
 
     pub fn any(&self) -> bool {

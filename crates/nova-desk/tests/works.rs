@@ -5,7 +5,7 @@
 use crate::world::{App, Engine, Rng};
 use nova_desk::{
     connected::{Connected, Does, Row as Line, Stands},
-    works::{self, Where},
+    works::{self, Want, Where},
 };
 use nova_model::{
     health::{Health, Is, Part},
@@ -193,6 +193,13 @@ impl Two {
         self.list.turn(&self.app.desk, None, 101.0);
     }
 
+    /// Whoever signed in is asked again, as the window does while a sign-in runs.
+    fn asks_again(&mut self, name: &str) {
+        self.app.desk.look_again();
+        self.app.desk.check(MAC, Part::Agent(name.into()));
+        self.rest();
+    }
+
     fn arrives(&mut self) {
         let roads = if self.never { DESK } else { self.all.len() };
         loop {
@@ -362,7 +369,11 @@ fn one_case(kind: Kind, here: Set, there: Set, how: Other) {
             "{case}"
         );
     } else if good_there {
-        let on = format!("Works while {nick} is on");
+        // An agent works over there, in a session of that computer. A service is used from here through it.
+        let on = match row {
+            Line::Server(_) => format!("Works through {nick}"),
+            _ => format!("Works while {nick} is on"),
+        };
         assert_eq!((it.about, it.away, it.bad, it.idle), (on, None, false, false), "{case}");
     } else if at == Where::SignIn && needs.is_some() && there == SignedOut {
         assert_eq!((it.about, it.bad), (format!("Signed out on {nick}"), false), "{case}");
@@ -417,7 +428,7 @@ fn of_several_computers_one_that_is_on_counts_first() {
     all.cut(DESK);
     assert_eq!(all.list.place(&all.app.desk, row).needs, Some(2));
     let nick = all.app.desk.nick(2);
-    assert_eq!(all.list.stands(&all.app.desk, row).about, format!("Works while {nick} is on"));
+    assert_eq!(all.list.stands(&all.app.desk, row).about, format!("Works through {nick}"));
 }
 
 /// A computer that comes or goes moved the rows away under the pointer.
@@ -715,4 +726,144 @@ fn what_was_lent_is_gone_with_the_pairing() {
         assert_eq!(d.own_computers().len(), 1 + usize::from(there), "it says why, until one removes it here too");
         assert_eq!(from_there(&mut two), 0);
     }
+}
+
+/// What one press can give this computer, as one reads it, and whether its program comes first.
+fn lacks(two: &Two) -> Vec<(String, bool)> {
+    let sum = two.list.sum(&two.app.desk).expect("there are two computers");
+    sum.lacks.into_iter().map(|it| (it.title, it.comes)).collect()
+}
+
+/// A plan stays with its computer: signed out here it is missing, also where the other one has it. Where even its program is
+/// not here that comes first, but only for a plan that the person uses over there.
+#[test]
+fn each_agent_that_one_can_sign_in_to_with_one_press_is_missing() {
+    for name in AGENTS {
+        for (here, there) in
+            [SignedOut, Missing].into_iter().flat_map(|it| [Good, SignedOut, Missing].map(|to| (it, to)))
+        {
+            let case = format!("{name}: {here:?} here, {there:?} there");
+            let mut two = Two::new(&["Mac", "Desk"]);
+            two.set(MAC, Kind::Agent(name), here);
+            two.set(DESK, Kind::Agent(name), there);
+            two.rest();
+            let label = nova_desk::known::label(name).unwrap().to_owned();
+            // OMP asks first which plan it is to use, and nothing brings OpenCode here.
+            let one = match (name, here) {
+                ("omp", _) => None,
+                (_, SignedOut) => Some((label, false)),
+                ("opencode", _) => None,
+                (_, Missing) if there == Good => Some((label, true)),
+                _ => None,
+            };
+            assert_eq!(lacks(&two), Vec::from_iter(one), "{case}");
+        }
+    }
+}
+
+#[test]
+fn what_works_through_the_other_computer_is_not_missing() {
+    for (kind, here, there, missing) in [
+        (Kind::Service, Missing, Good, false),
+        (Kind::Service, SignedOut, Good, false),
+        (Kind::Service, SignedOut, Missing, true),
+        (Kind::Service, Missing, SignedOut, true),
+        (Kind::Service, Broken, Missing, true),
+        (Kind::Service, Off, Missing, false),
+        (Kind::Mailbox, Missing, Good, false),
+        (Kind::Mailbox, Missing, Broken, true),
+        (Kind::Program, Missing, Good, false),
+        // It asks for a key, and its press takes one.
+        (Kind::Program, Broken, Missing, true),
+        (Kind::GitHub, SignedOut, Good, true),
+        (Kind::GitHub, SignedOut, Missing, true),
+    ] {
+        let case = format!("{kind:?}: {here:?} here, {there:?} there");
+        let mut two = Two::new(&["Mac", "Desk"]);
+        two.set(MAC, kind, here);
+        two.set(DESK, kind, there);
+        two.rest();
+        assert_eq!(lacks(&two).len(), usize::from(missing), "{case}: {:?}", lacks(&two));
+        let through = matches!(kind, Kind::Service | Kind::Program | Kind::Mailbox) && there == Good && here != Good;
+        let sum = two.list.sum(&two.app.desk).unwrap();
+        assert_eq!(sum.through, if through { vec![(DESK, 1)] } else { vec![] }, "{case}");
+    }
+}
+
+/// The same is said before the list was ever open, as on the first page of a new computer.
+#[test]
+fn the_sum_is_the_same_with_and_without_the_list() {
+    let mut two = Two::new(&["Mac", "Desk"]);
+    two.set(MAC, Kind::Agent("grok"), SignedOut);
+    two.set(DESK, Kind::Agent("codex"), Good);
+    two.set(DESK, Kind::Service, Good);
+    two.rest();
+    let sum = two.list.sum(&two.app.desk).unwrap();
+    assert_eq!((sum.here, sum.missing, &*sum.through), (1, 2, &[(DESK, 1)][..]));
+    let again = Connected::default().sum(&two.app.desk).unwrap();
+    assert_eq!(sum, again);
+    let alone = Two::new(&["Mac"]);
+    assert_eq!(alone.list.sum(&alone.app.desk), None, "one computer has nothing to sum up");
+}
+
+/// One is on its way: it is missing until it works, or the number would go down with the press.
+#[test]
+fn what_is_signed_in_to_right_now_still_counts() {
+    let mut two = Two::new(&["Mac", "Desk"]);
+    let id = two.set(MAC, Kind::Service, SignedOut).unwrap();
+    two.rest();
+    assert_eq!(two.list.sum(&two.app.desk).unwrap().missing, 1);
+    let waits = server(id, reach(Kind::Service).unwrap(), SignedOut);
+    two.all[MAC].write(vec![Row::Server(Server { login: Some(Login::Waiting), ..waits })], vec![]);
+    two.rest();
+    let sum = two.list.sum(&two.app.desk).unwrap();
+    assert_eq!((sum.missing, sum.lacks.len()), (1, 0), "nobody begins it a second time");
+}
+
+/// What the person signed in to goes up while they watch, also with the pointer on it. Everything else stays where it is.
+#[test]
+fn what_one_signed_in_to_goes_up_also_under_the_pointer() {
+    let mut two = Two::new(&["Mac", "Desk"]);
+    let there = two.set(DESK, Kind::Service, Good).unwrap();
+    two.set(MAC, Kind::Agent("codex"), SignedOut);
+    two.set(MAC, Kind::Agent("grok"), SignedOut);
+    two.rest();
+    two.list.still = true;
+    let here = two.set(MAC, Kind::Service, Good).unwrap();
+    two.set(MAC, Kind::Agent("codex"), Good);
+    two.set(MAC, Kind::Agent("grok"), Good);
+    two.asks_again("codex");
+    two.asks_again("grok");
+    let of = |two: &Two, name: &str| {
+        let at = two.all[MAC].agents.iter().position(|it| it.name == name).unwrap();
+        two.list.groups(&two.app.desk).into_iter().find(|it| it.1.contains(&Line::Agent(at))).unwrap().0
+    };
+    assert_eq!((of(&two, "codex"), of(&two, "grok")), (Where::SignIn, Where::SignIn));
+    for want in [Want::Agent("codex".into()), Want::Server(there)] {
+        assert!(works::is_in(&two.app.desk, &want), "{want:?}");
+        two.list.goes_up(&two.app.desk, &want);
+    }
+    two.rest();
+    assert_eq!((of(&two, "codex"), of(&two, "grok")), (Where::Here, Where::SignIn));
+    let rows = two.list.rows();
+    assert!(rows.contains(&Line::Server(here)) && !rows.contains(&Line::Server(there)), "{rows:?}");
+    assert_eq!(two.list.place(&two.app.desk, Line::Server(here)).at, Where::Here);
+}
+
+/// An agent that came here has another row than it had, and is the same one.
+#[test]
+fn one_that_is_wanted_is_found_again_after_it_came() {
+    let mut two = Two::new(&["Mac", "Desk"]);
+    two.set(DESK, Kind::Agent("codex"), Good);
+    two.rest();
+    let sum = two.list.sum(&two.app.desk).unwrap();
+    let want = sum.lacks[0].want.clone();
+    assert_eq!(want, Want::Agent("codex".into()));
+    assert!(!works::is_in(&two.app.desk, &want));
+    two.set(MAC, Kind::Agent("codex"), SignedOut);
+    two.rest();
+    assert!(!works::is_in(&two.app.desk, &want));
+    two.set(MAC, Kind::Agent("codex"), Good);
+    two.asks_again("codex");
+    assert!(works::is_in(&two.app.desk, &want));
 }

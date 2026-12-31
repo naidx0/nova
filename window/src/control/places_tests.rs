@@ -11,7 +11,7 @@ use crate::tests::Screen;
 use nova_model::servers::Works;
 
 /// What each computer says of its agents. `pretend` is on both.
-fn agents(data: &std::path::Path, all: &[(&str, &str, Option<bool>)]) {
+pub fn agents(data: &std::path::Path, all: &[(&str, &str, Option<bool>)]) {
     let one = |(name, label, signed_in): &(&str, &str, Option<bool>)| {
         let version = signed_in.map(|_| "1.0.0");
         json!({"name": name, "label": label, "version": version, "signed_in": signed_in, "says_who": true,
@@ -32,12 +32,12 @@ fn connects(s: &mut Screen, link: &str) {
 }
 
 /// The titles under this head, from top to bottom.
-fn under(s: &Screen, head: &str) -> Vec<String> {
+pub fn under(s: &Screen, head: &str) -> Vec<String> {
     let all = s.window.ui.query_all(&format!("#{head} .plug-what b")).unwrap();
     all.into_iter().map(|it| s.window.ui.text_content(it)).collect()
 }
 
-fn no(s: &mut Screen) {
+pub fn no(s: &mut Screen) {
     s.until("the question", |s| !s.all("#yes-no").is_empty());
     s.press("#yes-no");
     s.run(500.0);
@@ -77,7 +77,7 @@ fn two_and_engine(site: &Orchard, nobody: bool) -> (Screen, Screen, TurnsOff) {
 }
 
 /// With the link and the digits that the other one shows.
-fn joins(b: &mut Screen, a: &mut Screen) {
+pub fn joins(b: &mut Screen, a: &mut Screen) {
     let (link, digits) = shown(a);
     b.window.ui.scroll_into_view(b.one("#join"), stencil_ui::ScrollBlock::Center);
     b.run(300.0);
@@ -105,7 +105,7 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     assert!(codex.contains("Works while Desk is on") && codex.contains("Install here"), "{codex}");
     let orchard = b.window.nova.desk.servers()[0].id;
     let row = format!("#server-{orchard}");
-    assert!(b.says(&row).contains("Works while Desk is on") && b.says(&row).contains("Sign in here too"));
+    assert!(b.says(&row).contains("Works through Desk") && b.says(&row).contains("Sign in here too"));
     assert_eq!(b.all(&format!("{row} .plug-end svg")).len(), 1, "it works, so it has its tick");
     assert_eq!(under(&a, HERE).len(), 0, "the first one did not let it in, so it has one computer as before");
 
@@ -115,12 +115,12 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     b.run(64.0);
     assert_eq!(b.says(&format!("{row} .gone")), "Desk", "{}", b.says(&row));
     assert!(b.all(&format!("{row} .plug-end svg")).is_empty(), "what is away has no tick");
-    assert!(!b.says(&row).contains("Works while") && !b.says(&row).contains("is away"), "{}", b.says(&row));
+    assert!(!b.says(&row).contains("Works through") && !b.says(&row).contains("is away"), "{}", b.says(&row));
     let heard = b.window.ui.attr(b.one(&row), "aria-label").unwrap().text().unwrap().into_owned();
     assert!(heard.contains("Desk is away"), "{heard}");
     assert_eq!(under(&b, THERE).len(), 3);
 
-    // Signed in here it works here. The row stays under the pointer until that leaves.
+    // Signed in here it works here. Whoever signed in sees it go up at once, also with the pointer over it.
     let went = b.window.nova.went.len();
     b.window.ui.scroll_into_view(b.one(&row), stencil_ui::ScrollBlock::Center);
     b.run(300.0);
@@ -130,9 +130,7 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     b.until("its own", |s| s.window.nova.desk.servers().iter().filter(|it| it.works == Works::Yes).count() == 2);
     b.run(300.0);
     let is = |it: &String| it.starts_with("127");
-    assert!(under(&b, THERE).iter().any(is) && !under(&b, HERE).iter().any(is), "{}", b.says(".plugs"));
     assert!(!b.says(&row).contains("Sign in here"), "it is done: {}", b.says(&row));
-    b.over_nothing();
     b.until("it is under Works here, once", |s| under(s, HERE).iter().any(is) && !under(s, THERE).iter().any(is));
     a.run(16.0);
 }
@@ -211,11 +209,14 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     engine.off();
     b.until("it is away, everywhere in the list", |s| s.each(&format!("{row} .gone")).len() == 3);
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was, "nothing moves for that");
-    assert!(!b.says("#works-there").contains("Works while") && !chooses(&mut b), "{}", b.says(".plugs"));
+    assert!(!b.says("#works-there").contains("Works through") && !chooses(&mut b), "{}", b.says(".plugs"));
 
     engine.on();
     b.until("it is back", |s| s.all(&format!("{row} .gone")).is_empty());
-    b.until("and says so", |s| s.says("#works-there").matches("Works while Desk is on").count() == 3);
+    b.until("and says so", |s| {
+        let all = s.says("#works-there");
+        all.matches("Works while Desk is on").count() + all.matches("Works through Desk").count() == 3
+    });
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was);
     // Its models come right behind it.
     let begun = std::time::Instant::now();
@@ -280,13 +281,17 @@ fn a_plugin_and_a_skill_of_the_other_computer_are_there_with_its_name_and_withou
     joins(&mut b, &mut a);
     no(&mut b);
     b.until("the plugin and the skill", |s| {
-        let all = under(s, THERE);
-        all.contains(&"tea".into()) && all.contains(&"stock".into())
+        under(s, THERE).contains(&"tea".into()) && s.says("#whole").contains("Show 1 skill")
     });
     assert!(b.window.nova.desk.plugins.is_empty(), "nothing was installed here");
+    assert!(b.says("#whole").contains("rojects and skills need no sign-in"), "{}", b.says("#whole"));
+    assert!(b.all(".skill").is_empty(), "one line, and no row for each");
+    b.press("#skills-show");
+    b.run(300.0);
+    assert!(b.says("#whole-skills .plug-row").starts_with("stock"), "{}", b.says("#whole"));
     let row = b.all("#works-there .plug-row").into_iter().find(|it| b.window.ui.text_content(*it).starts_with("tea"));
     let row = row.unwrap();
-    assert!(b.window.ui.text_content(row).contains("Works while Desk is on"), "{}", b.says("#works-there"));
+    assert!(b.window.ui.text_content(row).contains("Works through Desk"), "{}", b.says("#works-there"));
     let entry = b.part(row, ".entry");
     b.press_with(entry, stencil_ui::PointerButton::Primary);
     b.run(500.0);
@@ -295,7 +300,12 @@ fn a_plugin_and_a_skill_of_the_other_computer_are_there_with_its_name_and_withou
     let road = b.window.nova.roads().into_iter().find(|it| it != nova_desk::HERE).unwrap();
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
-    assert_eq!(b.says("#works-there .gone"), "Desk\nDesk", "both stay, with its sign: {}", b.says(".plugs"));
+    assert_eq!(
+        b.says("#works-there .gone") + &b.says("#whole-skills .gone"),
+        "DeskDesk",
+        "both stay: {}",
+        b.says(".plugs")
+    );
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::NO_ENTRY.into() }));
     b.run(300.0);
     let all = b.says(".plugs");

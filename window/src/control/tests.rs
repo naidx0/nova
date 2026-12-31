@@ -3078,8 +3078,16 @@ fn notes_on_two() -> (Screen, Screen, String) {
     b.run(500.0);
     begins(&mut b, "Shop");
     settings(&mut b, "connected");
-    b.until("one of both", |s| !s.all(".skill").is_empty() && s.window.nova.desk.projects().len() >= 2);
+    shows_skills(&mut b);
     (a, b, road)
+}
+
+/// Beside another computer they stand behind one line.
+fn shows_skills(s: &mut Screen) {
+    s.until("their line", |s| !s.all("#skills-show").is_empty());
+    s.press("#skills-show");
+    s.until("the skills", |s| !s.all(".skill").is_empty());
+    s.run(400.0);
 }
 
 const FROM_BOTH: [&str; 2] = ["Remove from this computer", "Remove from Desk"];
@@ -3159,6 +3167,7 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     // Left and opened anew, it stands with the earlier ones, and says from which one it went.
     list(&mut b, "general");
     list(&mut b, "connected");
+    shows_skills(&mut b);
     b.until("earlier", |s| s.says("#skills-gone") == "Removed, 1");
     b.press("#skills-gone");
     assert_eq!(b.each(".skills-gone .need-chose"), ["Removed from this computer"]);

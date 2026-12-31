@@ -247,13 +247,22 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
         // One that was taken out of Nova before is wanted again.
         Does::Run(command) if let Row::Agent(at) = row => {
             let missing = agent(&nova.desk, at).filter(|it| it.is() == Is::Missing).map(|it| it.name.clone());
+            // Beside another computer it runs behind this list, and its row finds out by itself.
+            if first::round::takes(nova, row, does) {
+                return;
+            }
             if missing.is_some() {
                 uses(nova, at, None);
             }
             first::goes(nova, command, missing);
         }
+        Does::Run(_) if matches!(row, Row::Theirs { .. }) && first::round::takes(nova, row, does) => {}
         Does::Run(command) if row == Row::GitHub => first::github(nova, command),
         Does::Run(command) => first::go(nova, command),
+        Does::Terminal if let Row::Agent(at) = row => {
+            let name = agent(&nova.desk, at).map(|it| it.name.clone()).unwrap_or_default();
+            first::round::shows(nova, &name)
+        }
         Does::Terminal => first::shows_github(nova),
         Does::Back(at) => change(nova, |_, d| {
             if let Some(it) = agent(d, *at).cloned() {
@@ -343,6 +352,14 @@ fn uses(nova: &mut Nova, at: usize, file: Option<&str>) {
     });
 }
 
+/// The person wants it here. It may have been taken out of Nova before.
+pub fn is_wanted(nova: &mut Nova, row: Row, name: &str) {
+    if let Row::Agent(at) = row {
+        uses(nova, at, None);
+    }
+    nova.act(|d| d.take_in(name));
+}
+
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let all: Vec<_> =
         page.connected.rows().iter().copied().filter(|row| plugin_of(&nova.desk, *row).is_none()).collect();
@@ -404,7 +421,7 @@ pub(super) fn with_plugin(doc: &mut Document, at: NodeId, nova: &Nova, page: &Pa
     let own = d.plugins.iter().find(|it| it.id == id);
     let it = plug;
     let gone = places::away(d, plug.place);
-    let on = plug.place.needs.map(|at| format!("Works while {} is on", d.nick(at)));
+    let on = plug.place.needs.map(|at| format!("Works through {}", d.nick(at)));
     let servers: Vec<_> = it
         .servers
         .iter()
@@ -690,7 +707,11 @@ pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row:
     // What this computer says of its own part is not true of the other one's.
     let ours = places::is_here(d, place_of);
     let server = if let Row::Server(id) = row { d.server(id) } else { None };
-    let (new, just) = server.map_or((false, false), |it| (page.plugs.is_new(it.id), page.plugs.is_just(it.id)));
+    let (new, just) = match (server, row) {
+        (Some(it), _) => (page.plugs.is_new(it.id), page.plugs.is_just(it.id)),
+        (_, Row::Agent(at)) => (false, agent(d, at).is_some_and(|it| page.plugs.is_signed(&it.name))),
+        _ => (false, false),
+    };
     let mailbox = server.is_some_and(|it| it.reach.mailbox().is_some());
     let good = !it.bad && !it.idle;
     let title = known.filter(|_| !mailbox).map_or_else(|| it.title.clone(), |it| it.name.into());
@@ -698,7 +719,7 @@ pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row:
     let about =
         known.filter(|_| good && ours && server.is_none()).map_or_else(|| it.about.clone(), |it| it.what.into());
     let waits = asking(d, row)
-        || matches!(row, Row::Agent(at) if agent(d, at).is_some_and(|it| it.renewing))
+        || matches!(row, Row::Agent(at) if agent(d, at).is_some_and(|it| it.renewing || page.connected.signs.contains_key(&it.name)))
         || row == Row::GitHub && it.idle && page.connected.gets == Gets::Runs
         || server.is_some_and(|it| {
             it.on
@@ -721,7 +742,11 @@ pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row:
         (Some(it), _) if good && ours && !just && !mailbox => reach(d, it),
         // Of one alone that is no news.
         (_, Row::Agent(at))
-            if good && ours && begins(d, at) && agents(d).iter().filter(|it| it.version.is_some()).count() > 1 =>
+            if good
+                && ours
+                && !just
+                && begins(d, at)
+                && agents(d).iter().filter(|it| it.version.is_some()).count() > 1 =>
         {
             "Default agent".into()
         }

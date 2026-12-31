@@ -593,6 +593,11 @@ fn a_skill_on_two_computers() {
         }
         begins(&mut b, "shop");
         control::open(&mut b.window.nova, List::Connected);
+        // In the newest they stand behind one line.
+        b.until("the skills", |s| !s.all(".skill, #skills-show").is_empty());
+        if !b.all("#skills-show").is_empty() {
+            b.press("#skills-show");
+        }
         b.until("the skills of both", |s| {
             let all = s.each(".skill");
             ["letters", "shop-hours", "till-hours"].iter().all(|it| all.iter().any(|row| row.starts_with(it)))

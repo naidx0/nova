@@ -331,6 +331,8 @@ pub struct Float {
     from: Option<NodeId>,
     /// Where a note stands: the pane it is over, how high it is, and how far down.
     noted: Option<(Rect, f32, f32)>,
+    /// The line of all sign-ins stood there.
+    round: bool,
 }
 
 /// What a note must not lie over: whatever one presses or types into, a picture that the system draws over everything, and
@@ -465,7 +467,7 @@ impl Float {
     }
 
     pub fn new(window: NodeId) -> Self {
-        Self { window, sheet: None, top: None, hung: false, from: None, noted: None }
+        Self { window, sheet: None, top: None, hung: false, from: None, noted: None, round: false }
     }
 
     /// Over the foot of the window, under the pane that it is about or that is in front, where nothing is read. When the foot is full there, over that
@@ -586,7 +588,9 @@ impl Float {
 
 impl Area for Float {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
-        if news.any(|show| matches!(show, Show::Note(_))) {
+        let round = crate::first::round::is_alone(nova) && nova.note().is_none();
+        if news.any(|show| matches!(show, Show::Note(_))) || round || self.round {
+            self.round = round;
             let notes = ui!(retain doc, self.window =>
                 <div class="notes" role="status">
                     for words in nova.note().into_iter(), key = words.to_owned() {
@@ -601,6 +605,7 @@ impl Area for Float {
                             }
                         </p>
                     }
+                    if round { <div class="glass note stays note-round" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| crate::first::round::draw(doc, at, nova)}</div> }
                 </div>
             );
             // Over the settings, too.
@@ -650,7 +655,7 @@ impl Area for Float {
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
-        if nova.note().is_some() {
+        if nova.note().is_some() || self.round {
             self.place_note(doc, nova);
         }
         self.goes_along(doc, nova);
