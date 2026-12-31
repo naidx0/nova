@@ -33,6 +33,10 @@ impl Still {
         Self(view)
     }
 
+    pub fn is(&self, view: &WKWebView) -> bool {
+        std::ptr::eq::<WKWebView>(&**self.0, view)
+    }
+
     /// As a view among views: where it lies, how large it is, its window. Nothing of that is the engine's.
     pub fn seat(&self) -> &NSView {
         &self.0

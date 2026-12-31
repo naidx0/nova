@@ -134,6 +134,7 @@ fn runs(s: &mut Screen, of: ThingId, many: usize) {
         since: crate::nova::now() - 180_000 + n as i64,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     });
     let jobs = jobs.collect();
     s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(jobs)));

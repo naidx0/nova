@@ -5,6 +5,7 @@ mod agent;
 mod asks;
 mod away;
 mod extends;
+mod far;
 mod files;
 mod hangs;
 mod keys;
