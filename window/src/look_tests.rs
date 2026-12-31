@@ -449,9 +449,9 @@ fn setting_up_this_computer() {
             std::fs::write(home.join(it).join("Default/Bookmarks"), "{}").unwrap();
         }
         std::fs::create_dir_all(home.join("programs")).unwrap();
-        // Their signs are made up: a square of one colour.
-        for (it, colour) in [("Chrome", [201, 128, 60, 255]), ("Edge", [63, 143, 158, 255])] {
-            std::fs::write(home.join("programs").join(it), colour.repeat(48 * 48)).unwrap();
+        // Their programs are not here, so they have no sign.
+        for it in ["Chrome", "Edge"] {
+            std::fs::write(home.join("programs").join(it), "").unwrap();
         }
         super::web(&mut s.window.nova).brings.home = Some(home);
         s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
@@ -470,13 +470,21 @@ fn setting_up_this_computer() {
     });
 }
 
-/// 8: the signs and their boxes where things of many kinds stand together.
+/// 8: the signs where things of many kinds stand together.
 #[test]
 #[ignore = "pictures to look at"]
 fn the_signs_where_they_stand() {
     each(
         "08-signs",
-        || starts(letters),
+        || {
+            starts(|data| {
+                letters(data);
+                let at = data.join(".agents/skills/notes");
+                std::fs::create_dir_all(&at).unwrap();
+                std::fs::write(at.join("SKILL.md"), "---\nname: notes\ndescription: Take notes in one list.\n---\n")
+                    .unwrap();
+            })
+        },
         |it| {
             let id = it.s.window.nova.here().unwrap();
             assert!(it.press(&[&format!("#plus-{id}")]));
@@ -486,6 +494,11 @@ fn the_signs_where_they_stand() {
             it.shot("2-connections");
             it.to(&[".plug-row:last-child"]);
             it.shot("3-connections-on");
+            it.s.until("the skill", |s| s.all(".skill .entry").len() == 1);
+            it.to(&[".skill .entry"]);
+            assert!(it.press(&[".skill .entry"]));
+            it.s.over_nothing();
+            it.shot("7-skill");
             it.escape();
             it.opens(List::General);
             it.shot("4-settings");

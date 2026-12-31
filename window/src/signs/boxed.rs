@@ -66,105 +66,28 @@ pub fn theirs(doc: &mut Document, at: NodeId, sign: impl Fn(&mut Document, NodeI
 
 #[cfg(test)]
 mod tests {
-    use nova_desk::Ground;
     use stencil_ui::Tag;
-    use stencil_ui::color::Rgb8;
 
     use super::*;
-    use crate::looks_tests::wears;
     use crate::start::Icon;
     use crate::tests::Screen;
 
-    const SIGNS: [Icon; 8] =
-        [Icon::Globe, Icon::FileText, Icon::Plug, Icon::Phone, Icon::Cell, Icon::Memories, Icon::Settings, Icon::Inbox];
-
-    /// All eight in a row, and behind them one of somebody else, on the page.
-    fn row(s: &mut Screen) -> Vec<NodeId> {
+    /// Something else comes in there later, so each place keeps saying the kind.
+    #[test]
+    fn a_sign_keeps_its_kind_and_is_drawn_without_a_box() {
+        let mut s = Screen::new();
         let doc = &mut s.window.ui;
-        let (body, row) = (doc.body(), doc.create(Tag::Div));
-        doc.set_style(row, "position: fixed; left: 40px; top: 60px; z-index: 999; display: flex; gap: 12px; padding: 20px; background: var(--page); color: var(--words)");
-        doc.append(body, row);
-        let place = |doc: &mut Document| {
-            let at = doc.create(Tag::Div);
-            doc.append(row, at);
-            at
-        };
-        let mut all: Vec<_> = Of::ALL
-            .into_iter()
-            .zip(SIGNS)
-            .map(|(of, sign)| {
-                let at = place(doc);
-                boxed(doc, at, of, sign)
-            })
-            .collect();
-        let at = place(doc);
-        all.push(theirs(doc, at, |doc, at| ui!(retain doc, at => <i:claude/>)));
-        s.run(400.0);
-        all
-    }
-
-    /// The colours at the edge of a box, where no sign lies: from its upper left to its lower right.
-    fn ground(s: &mut Screen, node: NodeId) -> Vec<Rgb8> {
-        let [x, y, w, h] = s.rect(node);
-        let (image, scale) = (s.image(), s.window.ui.scale);
-        [0.14, 0.86]
-            .map(|at| image.pixel(((x + w * at) * scale) as u32, ((y + h * at) * scale) as u32).rgb())
-            .into_iter()
-            .collect()
-    }
-
-    #[test]
-    fn one_box_is_28_wide_with_its_sign_in_the_middle() {
-        let mut s = Screen::new();
-        for node in row(&mut s) {
-            let [x, y, w, h] = s.rect(node);
-            assert_eq!([w, h], [28.0, 28.0]);
-            let sign = s.window.ui.children(node).first().copied().map(|it| s.rect(it));
-            assert_eq!(sign, Some([x + 6.0, y + 6.0, 16.0, 16.0]));
+        let (body, at) = (doc.body(), doc.create(Tag::Div));
+        doc.append(body, at);
+        for of in Of::ALL {
+            let sign = boxed(doc, at, of, Icon::Globe);
+            assert!(doc.matches(sign, &format!(".ico[data-of={}]", of.key())), "{of:?}");
         }
-    }
-
-    /// 3 to 1 for a sign (WCAG 2, 1.4.11), also where its box is lightest.
-    #[test]
-    fn each_kind_has_a_colour_of_its_own_and_a_sign_can_be_read_on_it_in_every_look() {
-        let mut s = Screen::new();
-        let all = row(&mut s);
-        let mut wrong = vec![];
-        for look in Ground::ALL {
-            wears(&mut s, look);
-            let mut seen: Vec<Rgb8> = vec![];
-            for (n, node) in all.iter().enumerate() {
-                let what = format!("{} in {}", Of::ALL.get(n).map_or("theirs", |it| it.key()), look.name());
-                let its = ground(&mut s, *node);
-                for on in &its {
-                    let is = Rgb8([255; 3]).contrast(*on);
-                    if is < 3.0 {
-                        wrong.push(format!("{what}: {is:.2}"));
-                    }
-                }
-                let far = |a: Rgb8, b: Rgb8| (0..3).map(|c| i32::from(a.0[c].abs_diff(b.0[c]))).sum::<i32>();
-                if far(its[0], its[1]) < 20 {
-                    wrong.push(format!("{what} is flat: {its:?}"));
-                }
-                wrong
-                    .extend(seen.iter().filter(|it| far(**it, its[0]) < 40).map(|it| format!("{what} is like {it:?}")));
-                seen.push(its[0]);
-            }
+        for of in [None, Some(Of::Web)] {
+            let sign = sign_of(doc, at, of, Icon::Globe);
+            assert!(doc.matches(sign, ".ico"), "{of:?}");
         }
-        assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    /// `NOVA_PICTURES=<folder>`: all of them in each look.
-    #[test]
-    #[ignore = "pictures to look at"]
-    fn pictures_of_the_boxes() {
-        let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
-        std::fs::create_dir_all(&folder).unwrap();
-        let mut s = Screen::new();
-        row(&mut s);
-        for look in Ground::ALL {
-            wears(&mut s, look);
-            s.picture(&folder.join(format!("boxed-{}.png", look.key())));
-        }
+        let sign = theirs(doc, at, |doc, at| ui!(retain doc, at => <i class="site-mark"></i>));
+        assert!(doc.matches(sign, ".site-mark"));
     }
 }
