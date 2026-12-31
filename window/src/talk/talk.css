@@ -651,15 +651,14 @@
 @starting-style { .over-crew, .over-slot > .over-sheet { opacity: 0; transform: none; } }
 :is(.over-crew, .over-slot > .over-sheet).bye { opacity: 0; transition-duration: var(--goes); }
 /* What was left behind: a quiet line of its own, with two words for it. Only its name gives room. */
-.left-behind { display: flex; align-items: center; gap: 4px; height: 28px; margin: 0 40px 8px; background: var(--page); border-radius: var(--r-row); font: var(--work); color: var(--words3); white-space: nowrap; pointer-events: auto; transition: opacity var(--comes) var(--lands); }
+.left-behind { display: flex; align-items: center; gap: 4px; height: 28px; margin: 0 40px 8px 12px; font: var(--work); color: var(--words3); white-space: nowrap; pointer-events: auto; transition: opacity var(--comes) var(--lands); }
 .left-behind.bye { opacity: 0; transition-duration: var(--goes); }
 @starting-style { .left-behind { opacity: 0; } }
 .behind-in { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .behind-says { flex: 0 1 auto; min-width: 0; display: flex; margin: 0 6px 0 0; white-space: pre; }
 .behind-name { min-width: 0; margin-right: -14px; }
 .behind-rest { flex: none; }
-.talk-on-glass .left-behind { background: none; }
-@container pane (max-width: 560px) { .left-behind { margin: 0 30px 8px; } }
+@container pane (max-width: 560px) { .left-behind { margin: 0 30px 8px 12px; } }
 /* Keep the controls under the pointer when a list opens above them. */
 .talk-now { --to-talk: -28px; display: flex; align-items: center; gap: 16px; position: relative; height: 28px; margin: 0 40px 8px; font: var(--work); color: var(--words2); white-space: nowrap; }
 .talk-now .over-signs { margin-right: -8px; }

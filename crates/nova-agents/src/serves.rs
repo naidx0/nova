@@ -113,13 +113,19 @@ pub struct Line {
 pub fn lines(ids: &std::collections::HashSet<u32>) -> Vec<Line> {
     #[cfg(windows)]
     return win::lines().unwrap_or_default().into_iter().filter(|it| ids.contains(&it.id)).collect();
+    // The system goes through all lines of the computer for each time that they are read, and nearly all see the same.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut tables = std::collections::HashMap::new();
     #[cfg(not(windows))]
     ids.iter()
         .flat_map(|id| {
             #[cfg(target_os = "macos")]
             let all = mac::lines(*id).unwrap_or_default();
             #[cfg(not(target_os = "macos"))]
-            let all = sockets(*id, "01");
+            let all = {
+                let net = std::fs::read_link(format!("/proc/{id}/ns/net")).ok();
+                net.map(|net| of(*id, tables.entry(net).or_insert_with(|| table(*id, "01")))).unwrap_or_default()
+            };
             all.into_iter().map(|(own, far)| Line { id: *id, own, far })
         })
         .collect()
@@ -127,23 +133,33 @@ pub fn lines(ids: &std::collections::HashSet<u32>) -> Vec<Line> {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn linux(id: u32) -> Vec<u16> {
-    sockets(id, "0A").into_iter().map(|it| it.0).collect()
+    of(id, &table(id, "0A")).into_iter().map(|it| it.0).collect()
 }
 
-/// By the numbers of its open sockets: the ports of both ends of those that stand so.
+/// The TCP lines that this program could see and that stand so, whoever they belong to: each by the name of its socket, with
+/// the ports of both ends.
 #[cfg(not(any(windows, target_os = "macos")))]
-fn sockets(id: u32, stands: &str) -> Vec<(u16, u16)> {
-    let read = |name: &str| std::fs::read_to_string(format!("/proc/{id}/net/{name}")).unwrap_or_default();
-    let open = std::fs::read_dir(format!("/proc/{id}/fd")).into_iter().flatten().flatten();
-    let open: Vec<String> =
-        open.filter_map(|it| Some(std::fs::read_link(it.path()).ok()?.display().to_string())).collect();
+fn table(id: u32, stands: &str) -> Vec<(String, (u16, u16))> {
     let row = |line: &str| {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let is = *words.get(3)? == stands && open.contains(&format!("socket:[{}]", words.get(9)?));
         let port = |at: usize| u16::from_str_radix(words[at].rsplit(':').next()?, 16).ok();
-        is.then(|| Some((port(1)?, port(2)?)))?
+        let is = *words.get(3)? == stands;
+        is.then(|| Some((format!("socket:[{}]", words.get(9)?), (port(1)?, port(2)?))))?
     };
-    [read("tcp"), read("tcp6")].iter().flat_map(|it| it.lines().filter_map(row).collect::<Vec<_>>()).collect()
+    let read = |name| std::fs::read_to_string(format!("/proc/{id}/net/{name}")).unwrap_or_default();
+    ["tcp", "tcp6"].map(read).iter().flat_map(|it| it.lines().filter_map(row).collect::<Vec<_>>()).collect()
+}
+
+/// Those of them that this program has open.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn of(id: u32, table: &[(String, (u16, u16))]) -> Vec<(u16, u16)> {
+    if table.is_empty() {
+        return vec![];
+    }
+    let open = std::fs::read_dir(format!("/proc/{id}/fd")).into_iter().flatten().flatten();
+    let open: Vec<_> = open.filter_map(|it| std::fs::read_link(it.path()).ok()).collect();
+    let has = |name: &str| open.iter().any(|it| it.as_os_str() == name);
+    table.iter().filter(|it| has(&it.0)).map(|it| it.1).collect()
 }
 
 #[cfg(windows)]

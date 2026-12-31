@@ -5,11 +5,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nova_agents::runs::{self, Ran};
 use nova_model::{Job, JobId, Ms, Weight};
 use nova_store::Keep;
+use tokio::time::Instant;
 
 use crate::{Host, takes::Program};
 
