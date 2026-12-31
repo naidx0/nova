@@ -282,14 +282,17 @@ async fn what_ends_in_the_middle_leaves_nothing_behind() {
     // The window that asked is closed, and with it the only key that opens.
     let (_, _, _) = brings(&beside);
     let ask = question(&mut far, 2).await;
-    drop(beside);
+    // Whoever is only dropped here goes on sending, so it hangs up. The question goes with it and not after its four seconds.
+    let began = tokio::time::Instant::now();
+    beside.line.end(None);
     is_over(&mut far, ask.id).await;
+    assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
     assert_eq!(gets(&mut far, yes(&ask)).await.unwrap_err().code, NoCode::Missing);
 
     // Nova is closed there while it asks, and one that is not open asks nobody.
     let (_, _, id) = brings(&near);
     question(&mut far, 3).await;
-    drop(far);
+    far.line.end(None);
     assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk, and try again.");
     let (_, _, id) = brings(&near);
     assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk, and try again.");

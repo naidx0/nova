@@ -301,6 +301,8 @@ fn banks_and_mail_are_seen_first_and_hundreds_of_others_are_one_line() {
     seen.sort();
     assert_eq!(seen, ["mail.proton.me", "my-bank.example", "web.de", "www.paypal.com"]);
     assert!(s.says("#yes-group-1").contains("181"), "{}", s.says("#yes-picks"));
+    let ends: Vec<_> = s.all(".yes-many").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
+    assert!(ends.len() == 2 && (ends[0] - ends[1]).abs() < 0.5, "the numbers stand under each other: {ends:?}");
     // A key that nobody can seal for gets nothing, and the reason stands there.
     s.press("#yes");
     s.run(300.0);
