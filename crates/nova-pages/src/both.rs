@@ -41,8 +41,12 @@ const REST_IN_FRONT: Duration = Duration::from_secs(30);
 const LONG_REST: Duration = Duration::from_secs(300);
 /// The same while the computer has memory to spare. What they weigh together has its own limit.
 const LONG_REST_WITH_ROOM: Duration = Duration::from_secs(1_800);
-/// A page that was given a file may send it for this long.
-const SENDS: Duration = Duration::from_secs(3_600);
+/// A page that was given a file may send it for so many times as long as one of the bar stays loaded: an hour.
+const SENDS: u32 = 2;
+/// Without a connection nobody asks again before this whether there is one.
+const ASKS_WHETHER_ONLINE: Duration = Duration::from_secs(300);
+/// Whether a document is a paper: what was written into its fields, and where one was in it, nobody can ask it.
+pub const IS_PAPER: &str = "(document.contentType === 'application/pdf' || [...document.querySelectorAll('embed, object')].some((it) => it.type === 'application/pdf'))";
 /// So long the last picture of a page may take.
 pub const DRAWS: Duration = Duration::from_secs(5);
 /// So long a page has to say whether it lets go of its document. One that says nothing until then stays.
@@ -136,6 +140,8 @@ thread_local! {
     static ALL: RefCell<Vec<Weak<Page>>> = const { RefCell::new(vec![]) };
     /// When the last tab of the person was put away.
     static WENT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When a page said last that the computer has no connection.
+    static OFFLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// The window that a page is in.
@@ -914,6 +920,10 @@ impl Inner {
 
     /// The tab of the person that goes next, of those in all windows, for they share one memory. And how long it still waits.
     fn next(&self) -> Option<(Rc<Page>, Duration)> {
+        // Who sits in an aeroplane reads what they opened before.
+        if OFFLINE.get().is_some_and(|at| at.elapsed() < ASKS_WHETHER_ONLINE) {
+            return None;
+        }
         let all = all_pages();
         let programs: Vec<_> = all.iter().filter_map(|page| page.program()).collect();
         let mut tabs = all;
@@ -1089,6 +1099,12 @@ pub struct Page {
     pub typed_inside: Cell<bool>,
     /// When this document was given a file last, by hand or by an agent.
     given: Cell<Option<Instant>>,
+    /// Somebody pressed or typed in it, and that led to no other page.
+    did: Cell<bool>,
+    /// It came as the answer to something that was sent. Its address alone brings another one, or sends that twice.
+    answer: Cell<bool>,
+    /// See `IS_PAPER`, also of a part of it.
+    pub paper: Cell<bool>,
     glanced: Cell<Option<Instant>>,
     /// Its view is gone while it sleeps.
     pub away: Cell<bool>,
@@ -1169,6 +1185,9 @@ impl Page {
             holds_on: Default::default(),
             typed_inside: Default::default(),
             given: Default::default(),
+            did: Default::default(),
+            answer: Default::default(),
+            paper: Default::default(),
             glanced: Default::default(),
             away: Default::default(),
             deaths: Default::default(),
@@ -1281,8 +1300,14 @@ impl Page {
             board.clean(&address)
         });
         // Windows has no word for an address as long as that of a small page. It goes nowhere else, so it stays one.
+        let before = self.address.borrow().clone();
         let known = address.is_empty() && self.is_small()
             || self.address.replace(Some(address.clone())).as_ref() == Some(&address);
+        // Many a site goes from page to page in one document. What was done on the one before went with it.
+        let page_of = |it: &str| it.split('#').next().map(str::to_owned);
+        if before.as_deref().and_then(page_of) != page_of(&address) {
+            self.did.set(false);
+        }
         self.shuts_the_maker();
         // The engine of a Mac says it also when it is the same one.
         if cfg!(windows) || !known || self.shared.board().loading {
@@ -1628,6 +1653,8 @@ impl Page {
             "given" => self.given(),
             "drawn" => self.has_drawn(),
             "back" => self.gave_back(),
+            "did" => self.did.set(true),
+            "paper" => self.paper.set(true),
             // The hand that wrote took all of it out again.
             "none" => self.typed.set((self.typed_inside.get(), before)),
             _ => {
@@ -1637,15 +1664,19 @@ impl Page {
         }
     }
 
-    /// Another document is here, and with the one before went what it sent.
-    pub fn forgets_files(&self) {
+    /// Another document is here, and with the one before went what a hand did there and what it sent. `answer`: to something
+    /// that was sent.
+    pub fn begins_anew(&self, answer: bool) {
         self.typed_inside.set(false);
         self.given.set(None);
+        self.did.set(false);
+        self.paper.set(false);
+        self.answer.set(answer);
     }
 
     /// For how long a file that it was given keeps it awake.
     fn sends(&self) -> Option<Duration> {
-        SENDS.checked_sub(self.given.get()?.elapsed())
+        (self.up.upgrade()?.alone.get() * SENDS).checked_sub(self.given.get()?.elapsed())
     }
 
     /// A file is on its way down.
@@ -1665,7 +1696,7 @@ impl Page {
     /// One without an address waits for the person, and has nothing that it could load again. A small page of an answer
     /// would begin anew, and it stands where the person left it.
     pub fn loads_again(&self) -> bool {
-        self.address.borrow().as_deref().is_some_and(|it| !crate::shut::is_shut(it))
+        self.address.borrow().as_deref().is_some_and(rests::loads_again)
     }
 
     /// A page of the person is about to be put away. Both engines take silence for a yes, so it wakes first, with something that
@@ -1674,12 +1705,18 @@ impl Page {
         self.asks_to_go.set(true);
         self.answers_within(WAKES);
         let (page, since) = (self.same_profile(), self.asleep.get());
-        self.stirs(move || {
+        self.stirs(move |online| {
             let Some(page) = page().filter(|page| page.asks_to_go.get()) else { return };
             if page.holds_on.get() || page.awake() || page.asleep.get() != since {
                 // Too late, or somebody is there, or was.
                 page.asks_to_go.set(false);
                 return;
+            }
+            if !online {
+                OFFLINE.set(Some(Instant::now()));
+                page.asks_to_go.set(false);
+                page.up.upgrade().iter().for_each(|inner| inner.stop_timer(page.id, Timer::Gone));
+                return page.sleeps_on();
             }
             page.asked_at.set(Some(Instant::now()));
             page.answers_within(ANSWERS);
@@ -1722,6 +1759,10 @@ impl Page {
         self.loads_again()
             && self.asleep.get().is_some()
             && self.typed.get() == (false, false)
+            // As long as that document stands, also when it was sent long ago: nobody can tell whether all of it was.
+            && self.given.get().is_none()
+            && !self.answer.get()
+            && !self.paper.get()
             && !self.holds_on.get()
             && !self.awake()
     }
@@ -1760,6 +1801,7 @@ impl Page {
             tab: self.tab.get().map(|tab| (self.up.0.borrow().as_ptr() as usize, tab)),
             weighs: rests::weight(self.weighs(), asleep).map(|it| it / share.max(1)),
             stays: self.pinned.get() || self.placed(),
+            did: self.did.get(),
             aside: self.aside.get(),
         }
     }

@@ -57,6 +57,11 @@ fn what_waits_is_said_in_its_order() {
     assert_eq!(order.last().map(String::as_str), Some("nova 4711"), "{order:?}");
 }
 
+/// What Nova hears of words, without what else a hand did.
+fn of_words(does: &str) -> String {
+    order("", &format!("tells(); {does}")).into_iter().filter(|it| it != "typed did").collect::<Vec<_>>().join("|")
+}
+
 /// Only a page in which nothing was typed is put away, so Nova hears of the first letter, and when a hand took all of it out.
 #[test]
 fn nova_knows_whether_words_of_a_hand_stand_there() {
@@ -71,7 +76,7 @@ fn nova_knows_whether_words_of_a_hand_stand_there() {
         ("emptied by the site", format!(r#"{writes} name.value = ""; passes(9000);"#), "typed here"),
         ("in a frame", format!("globalThis.top = {{}}; {writes}{empties}"), "typed inside"),
     ] {
-        assert_eq!(order("", &format!("tells(); {does}")).join("|"), told, "{how}");
+        assert_eq!(of_words(&does), told, "{how}");
     }
 }
 
@@ -84,7 +89,7 @@ fn what_nobody_can_look_into_counts_as_written() {
         ("a picture alone", r#"paper.querySelector = () => ({}); happens("input", paper);"#.into(), "typed here"),
         ("an editor that is empty", r#"paper.querySelector = () => null; happens("input", paper);"#.into(), ""),
     ] {
-        assert_eq!(order("", &format!("tells(); {does}")).join("|"), told, "{how}");
+        assert_eq!(of_words(&does), told, "{how}");
     }
 }
 
@@ -122,7 +127,7 @@ fn a_letter_that_the_site_writes_itself_counts_as_typed() {
         ("on a box to tick", r#"key(element({ localName: "input", type: "checkbox" }), " ")"#, ""),
         ("by a script", r#"key(paper, "a", { isTrusted: false })"#, ""),
     ] {
-        assert_eq!(order("", &format!("tells(); {does}")).join("|"), told, "{how}");
+        assert_eq!(of_words(does), told, "{how}");
     }
 }
 

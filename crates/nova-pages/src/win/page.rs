@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, As
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 
-use super::both::{DRAWS, Page, Timer, lies_in};
+use super::both::{DRAWS, IS_PAPER, Page, Timer, lies_in};
 use super::{Chord, Engine, wishes};
 use crate::line::Board;
 use crate::signs::list_of;
@@ -41,6 +41,14 @@ const ASKS_WHETHER_THERE: Duration = Duration::from_secs(5);
 /// What a site counts on when it says nothing about its background.
 const PAPER: COREWEBVIEW2_COLOR = COREWEBVIEW2_COLOR { A: 255, R: 255, G: 255, B: 255 };
 
+/// A field for a file need not stand anywhere in a document, or stands in a part that nobody sees into. Then only who reads
+/// what was chosen shows that something was. The last two hand
+/// files over without a field.
+const TAKES_A_FILE: &str = "(() => { const seen = new WeakSet(), tells = (it) => { if (it?.length && !seen.has(it)) { seen.add(it); globalThis.novaTakes?.(''); } return it; };
+  const field = globalThis.HTMLInputElement?.prototype, files = field && Object.getOwnPropertyDescriptor(field, 'files'); if (!files?.get) return;
+  Object.defineProperty(field, 'files', { ...files, get: new Proxy(files.get, { apply: (does, on, args) => tells(Reflect.apply(does, on, args)) }) });
+  for (const name of ['showOpenFilePicker', 'showDirectoryPicker']) if (globalThis[name]) globalThis[name] = new Proxy(globalThis[name], { apply(does, on, args) {
+    const all = Reflect.apply(does, on, args); all.then((it) => tells([it].flat()), () => {}); return all } }) })()";
 /// Says when a site wants a passkey or a security key. This one has to stand in the page's own world.
 const ASKS_FOR_A_KEY: &str = "(() => { const all = globalThis.CredentialsContainer?.prototype; if (!all) return;
   for (const name of ['get', 'create']) all[name] = new Proxy(all[name], { apply(does, on, args) {
@@ -59,6 +67,8 @@ pub struct Own {
     pub last: Cell<bool>,
     /// Where the file lies that it shows. A page that shows none has an empty one.
     folder: RefCell<String>,
+    /// What it goes to now is the answer to something that is sent.
+    posts: Cell<bool>,
     /// The name that the engine gave to the script which brings back what the site kept.
     gives: RefCell<Option<String>>,
     /// It asked for its control and has none yet.
@@ -319,6 +329,11 @@ impl Page {
             "Page.addScriptToEvaluateOnNewDocument",
             &json!({ "source": ASKS_FOR_A_KEY, "runImmediately": true }),
         );
+        self.fire(
+            session,
+            "Page.addScriptToEvaluateOnNewDocument",
+            &json!({ "source": TAKES_A_FILE, "runImmediately": true }),
+        );
     }
 
     /// What was typed can stand in the next address, and on a busy computer that comes here before the word of it. The engine
@@ -347,6 +362,7 @@ impl Page {
             json!({ "name": "novaSigns", "executionContextName": "nova" }),
             json!({ "name": "novaLogs", "executionContextName": "nova" }),
             json!({ "name": "novaKey" }),
+            json!({ "name": "novaTakes" }),
         ] {
             self.fire(session, "Runtime.addBinding", &signal);
         }
@@ -702,8 +718,10 @@ impl Page {
             }),
         );
         let (page, kept) = (self.same_profile(), self.let_go.get());
-        let ask =
-            "({ origin: location.origin, all: { ...sessionStorage }, small: !!document.pictureInPictureElement })";
+        let ask = format!(
+            "({{ origin: location.origin, all: {{ ...sessionStorage }}, small: !!document.pictureInPictureElement, \
+             paper: {IS_PAPER} }})"
+        );
         self.call(
             "",
             "Runtime.evaluate",
@@ -712,6 +730,7 @@ impl Page {
                 let found = found.map(|mut found| found["result"]["value"].take()).unwrap_or_default();
                 let small = found["small"] == true;
                 let Some(page) = page() else { return then(small) };
+                page.paper.set(page.paper.get() || found["paper"] == true);
                 if page.let_go.get() == kept {
                     page.keeps(found);
                 }
@@ -741,12 +760,15 @@ impl Page {
         }
     }
 
-    /// `done` when it runs again, for this and for nothing else.
-    pub fn stirs(self: &Rc<Self>, done: impl FnOnce() + 'static) {
+    /// `done` when it runs again, for this and for nothing else, with whether the computer has a connection.
+    pub fn stirs(self: &Rc<Self>, done: impl FnOnce(bool) + 'static) {
         let Some(control) = self.control() else { return };
         // SAFETY: a live view on its own thread.
         let _ = unsafe { control.view.cast::<ICoreWebView2_3>().and_then(|view| view.Resume()) };
-        self.call("", "Runtime.evaluate", &json!({ "expression": "0" }), Box::new(move |_| done()));
+        let online = move |said: std::result::Result<Value, String>| {
+            done(said.unwrap_or_default()["result"]["value"] != json!(false));
+        };
+        self.call("", "Runtime.evaluate", &json!({ "expression": "navigator.onLine" }), Box::new(online));
     }
 
     /// It is sent away, and stopped at the door when its site lets it go.
@@ -758,10 +780,16 @@ impl Page {
     pub fn gone(self: &Rc<Self>) {
         if self.may_be_put_away() {
             self.ends();
-        } else if self.asleep.get().is_some()
+        } else {
+            self.sleeps_on();
+        }
+    }
+
+    /// It asked back or cannot go now, and sleeps on as it is.
+    pub fn sleeps_on(&self) {
+        if self.asleep.get().is_some()
             && let Some(control) = self.control().filter(|_| !self.awake())
         {
-            // It asked back, and sleeps on as it is.
             let ready = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
             // SAFETY: as above.
             unsafe {
@@ -1317,6 +1345,8 @@ impl Page {
                         page.stopped.set(true);
                         return args.SetCancel(true);
                     }
+                    // Only what is sent has a kind of its own.
+                    page.posts.set(ask(|has| args.RequestHeaders()?.Contains(w!("Content-Type"), has)).as_bool());
                     let kind = ask(|k| args.cast::<ICoreWebView2NavigationStartingEventArgs3>()?.NavigationKind(k));
                     let was_there = kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
                     if !(was_there || page.beside(&address)) || !page.may_go(&address) {
@@ -1350,7 +1380,7 @@ impl Page {
                     page.gave_back();
                 }
                 page.typed.set((false, page.typed.get().0));
-                page.forgets_files();
+                page.begins_anew(page.posts.get());
                 page.no_form();
                 page.forgets_wishes();
                 page.signals("");
@@ -1668,6 +1698,7 @@ impl Page {
             "Runtime.bindingCalled" if what["name"] == "novaTyped" => {
                 self.hears_of_words(what["payload"].as_str().unwrap_or_default());
             }
+            "Runtime.bindingCalled" if what["name"] == "novaTakes" => self.given(),
             // Only the page itself: what a frame in it asks for is another site's.
             "Runtime.bindingCalled" if what["name"] == "novaSigns" && session.is_empty() => {
                 self.signs(&serde_json::from_str(what["payload"].as_str().unwrap_or_default()).unwrap_or_default());

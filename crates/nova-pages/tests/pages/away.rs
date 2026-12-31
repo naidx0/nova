@@ -240,7 +240,7 @@ fn what_nobody_could_get_back_stays() {
     let (data, w) = crate::world();
     begins(&w);
     w.pages.downloads_into(&data.path().join("down"));
-    let stays = [
+    let mut stays = vec![
         ("one with words in a field", left(&w, "/count", r#"type("Note", "not sent")"#)),
         ("one that writes each letter itself", left(&w, "/writes", r#"press("Note"); key("a"); key("b")"#)),
         ("one that asks before one leaves it", left(&w, "/draws", r#"press("Draw")"#)),
@@ -249,7 +249,6 @@ fn what_nobody_could_get_back_stays() {
         ("the answer to a form", left(&w, "/orders", r#"press("Send"); return read("css=h1")"#)),
         ("one that a page made", left(&w, "/makes", r#"press("Make"); return read("css=h1")"#)),
         ("a paper", left(&w, "/paper.pdf", "")),
-        ("one with a file from a field that stands nowhere", left(&w, "/uploads", r#"press("Take")"#)),
         ("one with words in a part that is closed", left(&w, "/closed", r#"press("Write"); key("a")"#)),
         ("one with a picture in its editor", left(&w, "/pictures", r#"press("Picture")"#)),
         ("one that loads a file", left(&w, "/brings", r#"press("Get it")"#)),
@@ -264,6 +263,10 @@ fn what_nobody_could_get_back_stays() {
             page
         }),
     ];
+    // On a Mac the engine itself says what was chosen, and here nobody chooses.
+    if cfg!(windows) {
+        stays.push(("one with a file from a field that stands nowhere", left(&w, "/uploads", r#"press("Take")"#)));
+    }
     let plain = left(&w, "/count", r#"press("Add")"#);
     // What was typed and taken out again keeps nobody.
     let emptied = left(&w, "/count", r#"type("Note", "x"); type("Note", "")"#);

@@ -924,7 +924,7 @@ impl Page {
         self.no_form();
         self.up.upgrade().iter().for_each(|inner| inner.at_the_door(self));
         self.typed.set((false, self.typed.get().0 && self.sent.get()));
-        self.forgets_files();
+        self.begins_anew(self.sent.get());
         self.hand.docs.borrow_mut().clear();
         self.promised_nothing();
         // What was there before stays until the page draws, so nothing flashes. From here on a site that says nothing

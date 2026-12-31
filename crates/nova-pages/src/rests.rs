@@ -30,6 +30,8 @@ const ASIDE_WITH_LITTLE: Duration = Duration::from_secs(300);
 const SAID: Duration = Duration::from_secs(30);
 /// So long out of sight one of the bar is put away, except for those used last.
 pub const ALONE: Duration = Duration::from_secs(1_800);
+/// So many times as long where somebody did something: a seat, a day in a calendar or a film in the middle stands in no field.
+const DID: u32 = 4;
 const BREATH: Duration = Duration::from_secs(5);
 /// What measures cannot wait so long, and says how many seconds it gives.
 pub fn alone() -> Duration {
@@ -55,6 +57,8 @@ pub struct Slept {
     pub weighs: Option<u64>,
     /// It is pinned, or stands in the window though nobody sees that now.
     pub stays: bool,
+    /// A hand pressed or typed in what stands there now.
+    pub did: bool,
     /// Since when the talk beside which it stands is out of sight.
     pub aside: Option<Instant>,
 }
@@ -82,16 +86,27 @@ pub fn goes(tabs: &[Slept], memory: Memory, alone: Duration, now: Instant) -> Op
     }
     let asleep = tabs.iter().filter(|tab| tab.aside.is_none() && tab.asleep.is_some());
     let weigh: u64 = asleep.filter_map(|tab| tab.weighs).sum();
+    // Where only something was read goes before all others.
+    all.sort_by_key(|at| in_bar(at) && tabs[*at].did);
     all.into_iter().find(|at| {
         let tab = &tabs[*at];
         let Some(slept) = tab.asleep else { return false };
+        let alone = if tab.did { alone * DID } else { alone };
         if let Some(since) = tab.aside {
+            let rests = if tab.did { alone } else { rests };
             return !tab.stays && now.saturating_duration_since(since) >= rests;
         }
         // What played out of sight until now, or was read by an agent, was not alone.
         let long = now.saturating_duration_since(tab.used.max(slept)) >= alone;
         !tab.stays && (long || weigh > memory.all / 4) && !last.iter().any(|it| one_tab(*it, *at))
     })
+}
+
+/// Whether the same comes from its address again. What a page made itself (`blob:`, `data:`) has none, and `about:blank` has
+/// nothing.
+pub fn loads_again(address: &str) -> bool {
+    let begins = |with: &str| address.get(..with.len()).is_some_and(|it| it.eq_ignore_ascii_case(with));
+    ["https:", "http:", "file:"].into_iter().any(begins) && !crate::shut::is_shut(address)
 }
 
 /// How long the next one waits after the last one went. A system that runs out needs a moment to say that it has enough.
@@ -124,6 +139,7 @@ mod tests {
                 tab: None,
                 weighs: Some(300 << 20),
                 stays: false,
+                did: false,
                 aside: None,
             })
             .collect()
@@ -181,6 +197,42 @@ mod tests {
             all.iter_mut().for_each(|tab| tab.weighs = Some(1));
             assert_eq!(goes(&all, of(24, free), now).len(), 2, "{free:?}");
             assert_eq!(goes(&all[2..], of(24, free), now), [0usize; 0], "{free:?}");
+        }
+    }
+
+    /// A seat that somebody chose outlives a break. Where it is about memory it goes after those that were only read.
+    #[test]
+    fn where_somebody_did_something_it_waits_two_hours() {
+        let (now, hour) = (now(), Duration::from_secs(3_600));
+        for (long, gone) in
+            [(hour / 2, vec![0, 2]), (hour * 2 - Duration::from_secs(1), vec![0, 2]), (hour * 2, vec![0, 1, 2])]
+        {
+            let mut all = unseen(6, long, now);
+            all[1].did = true;
+            let mut goes = goes(&all, of(24, Free::Enough), now);
+            goes.sort_unstable();
+            assert_eq!(goes, gone, "{long:?}");
+        }
+        let mut all = unseen(6, Duration::from_secs(60), now);
+        all[0].did = true;
+        assert_eq!(goes(&all, of(4, Free::Enough), now), [1, 2, 0], "for memory");
+        // Beside a talk too.
+        let mut one = unseen(1, hour, now);
+        one[0].aside = Some(now - hour);
+        assert_eq!(goes(&one, of(24, Free::Enough), now), [0]);
+        one[0].did = true;
+        assert_eq!(goes(&one, of(24, Free::Enough), now), [0usize; 0]);
+        one[0].aside = Some(now - hour * 2);
+        assert_eq!(goes(&one, of(24, Free::Enough), now), [0]);
+    }
+
+    #[test]
+    fn only_what_has_an_address_of_its_own_loads_again() {
+        for there in ["https://example.org/a", "HTTP://example.org", "file:///tmp/a.html"] {
+            assert!(loads_again(there), "{there}");
+        }
+        for none in ["", "about:blank", "blob:https://example.org/4711", "data:text/html,a", "edge://settings", "h"] {
+            assert!(!loads_again(none), "{none}");
         }
     }
 

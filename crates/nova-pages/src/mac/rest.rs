@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use block2::RcBlock;
 use objc2_web_kit::{WKFullscreenState, WKMediaPlaybackState};
 
-use super::both::{Page, Timer};
+use super::both::{IS_PAPER, Page, Timer};
 use crate::times::{FIRST_SEEN, Worked};
 use crate::{End, Free, Memory, News};
 
@@ -162,7 +162,7 @@ impl Page {
         // person stays. An agent goes on to the next thing when it sent something.
         let unsaved = if self.lent() { "globalThis.nova?.unsaved()" } else { "true" };
         let ask = &format!(
-            "({{ origin: location.origin, all: {{ ...sessionStorage }}, unsaved: {unsaved}, place: globalThis.nova?.place() }})"
+            "({{ origin: location.origin, all: {{ ...sessionStorage }}, unsaved: {unsaved}, paper: {IS_PAPER}, place: globalThis.nova?.place() }})"
         );
         let Some(view) = self.roused() else { return };
         self.says_after(&view, SETTLES, ask, move |found| {
@@ -171,6 +171,7 @@ impl Page {
             if found["unsaved"] == false && !page.typed_inside.get() {
                 page.typed.set((false, page.typed.get().1));
             }
+            page.paper.set(page.paper.get() || found["paper"] == true);
             // The agent is in the middle of something there.
             if page.lent() && page.typed.get().0 {
                 return page.rest();
@@ -226,10 +227,10 @@ impl Page {
         }
     }
 
-    /// `done` when it runs again, for this and for nothing else.
-    pub fn stirs(self: &Rc<Self>, done: impl Fn() + 'static) {
+    /// `done` when it runs again, for this and for nothing else, with whether the computer has a connection.
+    pub fn stirs(self: &Rc<Self>, done: impl Fn(bool) + 'static) {
         if let Some(view) = self.resumed() {
-            self.says_after(&view, 0, "0", move |_| done());
+            self.says_after(&view, 0, "navigator.onLine", move |online| done(online != false));
         }
     }
 
@@ -240,8 +241,14 @@ impl Page {
     pub fn gone(self: &Rc<Self>) {
         if self.may_be_put_away() {
             self.leaves_its_view();
-        } else if self.asleep.get().is_some() && !self.awake() {
-            // It asked back, and sleeps on as it is.
+        } else {
+            self.sleeps_on();
+        }
+    }
+
+    /// It asked back or cannot go now, and sleeps on as it is.
+    pub fn sleeps_on(self: &Rc<Self>) {
+        if self.asleep.get().is_some() && !self.awake() {
             self.falls_asleep(|_| {});
         }
     }

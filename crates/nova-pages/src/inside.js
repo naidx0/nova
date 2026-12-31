@@ -84,7 +84,9 @@
   addEventListener("drop", (e) => { if (e.isTrusted) given(e.dataTransfer?.files); }, true);
   // The fields that a hand wrote into, the person's or an agent's. What a site writes into its own it can write again.
   const touched = new Set();
-  const left = (el) => "value" in el ? el.value || el.defaultValue : (el.textContent || "").trim();
+  // What stands in a closed part of a page nobody sees, so it counts as some. And a picture is something, too.
+  const left = (el) => "value" in el ? el.value || el.defaultValue
+    : !el.isContentEditable || (el.textContent || "").trim() || el.querySelector?.("img, picture, svg, video, audio, canvas, object, embed");
   // What was typed would be lost if the page were put away. A frame cannot say that nothing is left: another one may have some.
   const marks = (el, some) => {
     touched[some ? "add" : "delete"](el);
@@ -105,6 +107,20 @@
     if (e.isTrusted && e.key?.length === 1 && !e.metaKey && !!e.ctrlKey === !!(e.ctrlKey && e.altKey) && isWritten(inner(e))) marks(inner(e), true);
   }, true);
   addEventListener("paste", (e) => { if (e.isTrusted && isWritten(inner(e))) marks(inner(e), true); }, true);
+  // A page that was only read goes sooner than one in which a hand did something. The wheel only reads, and Ctrl leads out of
+  // the tab. One with a sound went or stopped because somebody wanted that, also by a key that no page hears of.
+  let did = null;
+  const does = (e) => {
+    const here = location.href.split("#")[0];
+    if (!e.isTrusted || did === here || !globalThis.novaTyped) return;
+    did = here;
+    novaTyped("did");
+  };
+  addEventListener("pointerdown", does, true);
+  addEventListener("keydown", (e) => { if (!e.ctrlKey && !e.metaKey && !/^(Alt|AltGraph|CapsLock|Control|Meta|Shift)$/.test(e.key)) does(e); }, true);
+  for (const kind of ["play", "pause"]) addEventListener(kind, (e) => { if (inner(e).muted === false) does(e); }, true);
+  // Of one in a frame nobody else can say it.
+  addEventListener("load", () => { if (document.contentType === "application/pdf") globalThis.novaTyped?.("paper"); });
   // The engine of a Mac stops a silent film that nobody sees, and does not go on with it when the page slept meanwhile.
   const stopped = new Set();
   addEventListener("pause", (e) => { if (document.hidden && inner(e).muted && !inner(e).ended) stopped.add(inner(e)); }, true);
