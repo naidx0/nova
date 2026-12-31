@@ -433,6 +433,7 @@ fn each_quiet_ink_is_read_over_white_on_what_opens() {
 fn a_question_at_the_box_has_the_ground_of_a_question_and_not_that_of_a_menu() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.asks_first();
     s.say("ask rm -r old");
     s.until("its question", |s| !s.all(".question-place .question").is_empty());
     s.run(600.0);
