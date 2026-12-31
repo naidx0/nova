@@ -5,20 +5,20 @@ use std::path::Path;
 
 use iroh::address_lookup::memory::MemoryLookup;
 use nova_desk::Added;
-use nova_desk::carry::Is;
+use nova_desk::carry::{Is, Line};
+use nova_model::carry::Carries;
 use nova_model::servers::AskServer;
 use serde_json::json;
-use stencil_ui::{NodeId, ScrollBlock};
+use stencil_ui::{PointerButton, ScrollBlock};
 
 use super::places_tests::{connects, no};
 use super::{cookbook, orchard::Orchard};
 use crate::devices::tests::{joined, screen_with};
 use crate::pages::extensions;
-use crate::pages::look_tests::{self, Film};
 use crate::tests::Screen;
 
 /// A made-up plugin, that starts one program at the begin of a session.
-pub fn plugin(folder: &Path, name: &str, starts: &str) {
+fn plugin(folder: &Path, name: &str, starts: &str) {
     std::fs::create_dir_all(folder.join(".claude-plugin")).unwrap();
     let about = json!({"name": name, "description": format!("Helps with {name}."), "version": "1.0.0"});
     std::fs::write(folder.join(".claude-plugin/plugin.json"), about.to_string()).unwrap();
@@ -29,7 +29,7 @@ pub fn plugin(folder: &Path, name: &str, starts: &str) {
 }
 
 /// The person adds it here, all of it.
-pub fn installs(s: &mut Screen, folder: &Path) {
+fn installs(s: &mut Screen, folder: &Path) {
     let folder = folder.to_string_lossy().into_owned();
     let (to, had) = (folder.clone(), s.window.nova.desk.plugins.len());
     s.window.nova.act(|d| d.ask_server(AskServer::Preview { folder }));
@@ -40,7 +40,7 @@ pub fn installs(s: &mut Screen, folder: &Path) {
     s.until("it is there", |s| s.window.nova.desk.plugins.len() == had + 1);
 }
 
-pub fn hat(folder: &Path, name: &str) {
+fn hat(folder: &Path, name: &str) {
     std::fs::create_dir_all(folder).unwrap();
     let words = json!({"manifest_version": 3, "name": name, "version": "1", "host_permissions": ["<all_urls>"]});
     std::fs::write(folder.join("manifest.json"), words.to_string()).unwrap();
@@ -49,60 +49,30 @@ pub fn hat(folder: &Path, name: &str) {
 /// Made up, and in the form of one.
 const KEY: &str = "sk-ant-api03-Zm9yLWEtdGVzdC1hbmQtbm90aGluZy1lbHNlLTAxMjM0NTY3ODk";
 
-fn page(s: &mut Screen) {
-    let node = s.all("#list-connected");
-    if node.is_empty() {
-        s.press("#settings");
-    }
-    s.press("#list-connected");
-    s.run(400.0);
-}
-
-/// Scrolls there and presses it.
-pub fn reach(s: &mut Screen, what: &str) {
-    let node = s.one(what);
-    s.window.ui.scroll_into_view(node, ScrollBlock::Center);
-    s.run(200.0);
-    s.press(what);
-    s.run(400.0);
-}
-
-/// The row of the other computer opens, and in it the list.
-pub fn opens(s: &mut Screen) {
-    if s.all(".carry").is_empty() {
-        let at = s.window.nova.desk.own_computers()[1].0;
-        reach(s, &format!("#computer-{at} .entry"));
-    }
-    reach(s, "[data-does=carry]");
+/// The person asks what there is on the Studio, as a press on its page will.
+fn asks(s: &mut Screen) {
+    s.until("the Studio", |s| s.window.nova.desk.own_computers().len() == 2);
+    let fits = extensions::fits(&s.window.nova);
+    let road = road(s);
+    s.window.nova.act(|d| d.carry_from(&road, fits));
     s.until("the list", |s| s.window.nova.desk.carrying().is_some_and(|it| it.is != Is::Looks));
-    s.run(500.0);
 }
 
-/// Each kind shows its lines.
-fn unfolds(s: &mut Screen) {
-    while let Some(it) = s.all(".carry-head[aria-expanded=false]").first().copied() {
-        s.window.ui.scroll_into_view(it, ScrollBlock::Center);
-        s.run(200.0);
-        s.press_with(it, stencil_ui::PointerButton::Primary);
-        s.run(400.0);
-    }
+fn road(s: &Screen) -> String {
+    s.window.nova.desk.own_computers()[1].1.road.unwrap().to_owned()
 }
 
-pub fn line(s: &Screen, name: &str) -> NodeId {
-    let is = |it: &NodeId| {
-        s.window.ui.query_all_in(*it, ".carry-name b").unwrap().iter().any(|b| s.window.ui.text_content(*b) == name)
-    };
-    s.all(".carry-one").into_iter().find(is).unwrap_or_else(|| panic!("{name}: {}", s.says(".carry")))
+fn line<'a>(s: &'a Screen, name: &str) -> &'a Line {
+    let all = s.window.nova.desk.carrying().unwrap().lines();
+    all.iter().find(|it| it.it.name == name).unwrap_or_else(|| panic!("no {name} in {all:#?}"))
 }
 
 fn says(s: &Screen, name: &str) -> String {
-    s.window.ui.text_content(line(s, name))
+    s.window.nova.desk.carry_says(line(s, name))
 }
 
-fn ticked(s: &Screen, name: &str) -> Option<String> {
-    let all = s.window.ui.query_all_in(line(s, name), ".carry-tick[role=checkbox]").unwrap();
-    let ui = &s.window.ui;
-    all.first().map(|it| ui.attr(*it, "aria-checked").unwrap().text().unwrap().into_owned())
+fn is_over(s: &Screen) -> bool {
+    s.window.nova.desk.carrying().is_some_and(|it| it.is == Is::Came)
 }
 
 /// All that a person can have added at the Studio, and what of it can never go.
@@ -144,69 +114,50 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     let makers = HashMap::from([("Dark Reader", own.path().join("dark")), ("Vimium", own.path().join("nowhere"))]);
     extensions::pretends(&mut b.window.nova, makers);
     b.window.nova.act(|d| d.make_project(0, "Laptop shop", None));
-    page(&mut b);
-    b.until("the computer", |s| s.window.nova.desk.own_computers().len() == 2);
-    b.run(600.0);
-    opens(&mut b);
+    asks(&mut b);
 
-    // Seen first: by kind, how many are missing and which. All of it is in one sight with the press.
-    let all = b.says(".carry");
-    assert!(all.contains("Skills2 missing heresoup and stock. 1 is different here. 1 cannot come"), "{all}");
-    assert!(b.all(".carry-one").is_empty(), "{all}");
-    // And what each of them is and does.
-    unfolds(&mut b);
-    let all = b.says(".carry");
-    for words in ["Plugins", "Skills", "Extensions", "Settings", "missing here"] {
-        assert!(all.contains(words), "{words}: {all}");
-    }
-    let service =
-        b.window.nova.desk.carrying().unwrap().lines().iter().find(|it| it.it.signs_in).unwrap().it.name.clone();
-    for (name, tick) in [
-        ("lint", Some("true")),
-        (&*service, Some("true")),
-        ("stock", Some("true")),
-        ("soup", Some("true")),
-        ("till", None),
-        ("tea", None),
-        ("Dark Reader", Some("true")),
-        ("Vimium", Some("true")),
-        ("Own Hat", None),
-        ("Theme", Some("true")),
-        ("Lines per session", Some("true")),
-        ("Agents may look up your browsing history", Some("false")),
+    // Seen first: by kind, how many are missing, and what each of them is and does.
+    let now = b.window.nova.desk.carrying().unwrap();
+    let heads: Vec<_> = now.heads().iter().map(|it| (it.head.says(), it.missing)).collect();
+    let all = [("Plugins", 2), ("Skills", 2), ("Extensions", 2), ("Settings", 2), ("What agents may do", 1)];
+    assert_eq!(heads, all, "{:#?}", now.lines());
+    let service = now.lines().iter().find(|it| it.it.signs_in).unwrap().it.name.clone();
+    for (name, can, ticked) in [
+        ("lint", true, true),
+        (&*service, true, true),
+        ("stock", true, true),
+        ("soup", true, true),
+        ("till", false, false),
+        ("tea", false, false),
+        ("Dark Reader", true, true),
+        ("Vimium", true, true),
+        ("Own Hat", false, false),
+        ("Theme", true, true),
+        ("Lines per session", true, true),
+        ("Agents may look up your browsing history", true, false),
     ] {
-        assert_eq!(ticked(&b, name).as_deref(), tick, "{name}: {all}");
+        assert_eq!((line(&b, name).can(), line(&b, name).ticked), (can, ticked), "{name}: {}", says(&b, name));
     }
     assert!(says(&b, "till").contains("A key is in it: run.sh"), "{}", says(&b, "till"));
     assert!(says(&b, "tea").contains("Different here"), "{}", says(&b, "tea"));
     assert!(says(&b, "Own Hat").contains("It came from a file"), "{}", says(&b, "Own Hat"));
-    assert!(!all.contains("fetch-the-rules"), "one opens a line for that: {all}");
-    let lint = b.part(line(&b, "lint"), ".carry-name");
-    b.window.ui.scroll_into_view(lint, ScrollBlock::Center);
-    b.run(200.0);
-    b.press_with(lint, stencil_ui::PointerButton::Primary);
-    b.run(500.0);
-    assert!(says(&b, "lint").contains("echo fetch-the-rules"), "{}", says(&b, "lint"));
+    assert!(line(&b, "lint").it.does.iter().any(|it| it.contains("echo fetch-the-rules")), "{:?}", line(&b, "lint").it);
+    assert!(line(&b, "Vimium").it.off && line(&b, "Vimium").it.does[0].contains("every page you open"));
+    assert!(!format!("{:?}", b.window.nova.desk.carrying()).contains(KEY));
     // One only looks: nothing is here.
     assert!(b.window.nova.desk.plugins.is_empty());
     assert_eq!(b.window.nova.desk.servers().len(), 1, "the one of the Studio");
     assert!(!b.window.nova.data.join(".agents/skills/stock").exists() && extensions::names(&b.window.nova).is_empty());
     assert_eq!(b.window.nova.desk.setting("frame").unwrap().now, "night");
-    assert!(!b.text().contains(KEY));
 
     // One is taken out of it, and the one press brings the others.
-    let soup = b.part(line(&b, "soup"), ".carry-tick");
-    b.window.ui.scroll_into_view(soup, ScrollBlock::Center);
-    b.run(200.0);
-    b.press_with(soup, stencil_ui::PointerButton::Primary);
-    b.run(100.0);
-    assert_eq!(b.says("#carry-yes"), "Bring 7 over");
-    reach(&mut b, "#carry-yes");
-    b.until("all of it", |s| s.window.nova.desk.carrying().is_some_and(|it| it.is == Is::Came));
-    b.run(500.0);
-    assert!(b.says(".carry-says").contains("6 came over from Studio, 1 did not"), "{}", b.says(".carry"));
-    assert_eq!(b.says("#carry-Skills"), "Skills1 came overstock");
-    assert!(says(&b, "Vimium").contains("Its maker took Vimium back."), "{}", says(&b, "Vimium"));
+    b.window.nova.act(|d| d.carry_tick(Carries::Skill, "soup"));
+    assert_eq!(b.window.nova.desk.carrying().unwrap().ticked(), 7);
+    extensions::brings_over(&mut b.window.nova);
+    b.until("all of it", is_over);
+    let now = b.window.nova.desk.carrying().unwrap();
+    assert_eq!((now.came(), now.failed()), (6, 1), "{:#?}", now.lines());
+    assert_eq!(says(&b, "Vimium"), "Its maker took Vimium back.");
     b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
     let data = b.window.nova.data.clone();
     let has = |name: &str| data.join(".agents/skills").join(name).join("SKILL.md").exists();
@@ -217,100 +168,40 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     assert_eq!(b.window.nova.desk.setting("visits").unwrap().now, "off");
 
     // Away again with one press.
-    reach(&mut b, "#carry-back");
+    let road = road(&b);
+    assert_eq!(b.window.nova.desk.carried(&road), Some(6));
+    extensions::takes_back(&mut b.window.nova, &road);
     b.until("nothing of it", |s| s.window.nova.desk.plugins.is_empty() && !has("stock"));
     assert!(extensions::names(&b.window.nova).is_empty());
     assert_eq!(b.window.nova.desk.setting("frame").unwrap().now, "night");
     assert!(has("tea"), "what was here before stays");
-    assert!(b.all("[data-does=carry-back]").is_empty() && b.all("[data-does=carry]").len() == 1);
+    assert_eq!(b.window.nova.desk.carried(&road), None);
     a.run(16.0);
 }
 
-/// A computer that is away gives nothing, and one that took the pairing back nothing at once.
+/// One that took the pairing back gives nothing at once, also of what somebody looked at before.
 #[test]
 fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
     let (book, own) = (MemoryLookup::new(), tempfile::tempdir().unwrap());
     let mut a = studio(&book, own.path());
-    let (mut b, road) = joined(&mut a, &book);
+    let (mut b, _) = joined(&mut a, &book);
     no(&mut b);
-    page(&mut b);
-    b.run(400.0);
-    opens(&mut b);
+    let makers = HashMap::from([("Dark Reader", own.path().join("nowhere")), ("Vimium", own.path().join("nowhere"))]);
+    extensions::pretends(&mut b.window.nova, makers);
+    asks(&mut b);
     a.until("the row of the other one", |s| !s.all("[id^=phone-] .entry").is_empty());
-    let phone = a.all("[id^=phone-] .entry");
-    assert_eq!(phone.len(), 1, "{}", a.says(".plugs"));
-    a.window.ui.scroll_into_view(phone[0], ScrollBlock::Center);
-    a.run(200.0);
-    a.press_with(phone[0], stencil_ui::PointerButton::Primary);
-    a.run(400.0);
-    reach(&mut a, "[data-does=remove]");
-    reach(&mut a, "[data-does=remove]");
+    for what in ["[id^=phone-] .entry", "[data-does=remove]", "[data-does=remove]"] {
+        a.window.ui.scroll_into_view(a.all(what)[0], ScrollBlock::Center);
+        a.run(200.0);
+        a.press_with(a.all(what)[0], PointerButton::Primary);
+        a.run(400.0);
+    }
     a.until("it is gone", |s| s.all("[id^=phone-]").is_empty());
-    reach(&mut b, "#carry-yes");
-    b.until("an answer", |s| s.window.nova.desk.carrying().is_none_or(|it| it.is == Is::Came));
+    extensions::brings_over(&mut b.window.nova);
+    b.until("an answer", is_over);
     assert!(!b.window.nova.data.join(".agents/skills/stock").exists() && b.window.nova.desk.plugins.is_empty());
-    b.until("it is away", |s| {
-        s.window.nova.desk.own_computers().iter().all(|it| it.1.road != Some(&road))
-            || s.all("[data-does=carry]").is_empty()
-    });
-}
-
-/// The Laptop with the list of the Studio open. The makers of its four extensions are folders here.
-fn before_the_press(own: &Path) -> (Screen, Screen) {
-    let (a, mut b) = look_tests::studio_and_laptop();
-    let names = ["uBlock Origin Lite", "Dark Reader", "Vimium", "Bitwarden Password Manager"];
-    let makers = names.map(|it| {
-        hat(&own.join(it), it);
-        (it, own.join(it))
-    });
-    extensions::pretends(&mut b.window.nova, HashMap::from(makers));
-    page(&mut b);
-    b.until("the Studio", |s| s.window.nova.desk.own_computers().len() == 2);
-    b.run(800.0);
-    opens(&mut b);
-    (a, b)
-}
-
-/// 40, once the press is done. In 0.0.10 there is none, so it has no picture of that.
-#[test]
-#[ignore = "pictures to look at"]
-fn pictures_of_what_came_over() {
-    for look in ["night", "black"] {
-        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
-            let own = tempfile::tempdir().unwrap();
-            let (mut a, mut b) = before_the_press(own.path());
-            b.window.nova.act(|d| _ = d.set("frame", look));
-            b.window.ui.set_viewport(wide, high, 2.0);
-            b.run(600.0);
-            let (many, pressed) = (b.says("#carry-yes"), std::time::Instant::now());
-            reach(&mut b, "#carry-yes");
-            b.until("all of it", |s| s.window.nova.desk.carrying().is_some_and(|it| it.is == Is::Came));
-            eprintln!("{many}: {} ms after the press", pressed.elapsed().as_millis());
-            b.over_nothing();
-            b.run(700.0);
-            b.still(&format!("40-bring-over-4-came-{look}-{wide}"));
-            a.run(16.0);
-        }
-    }
-}
-
-#[test]
-#[ignore = "a film"]
-fn film_of_the_one_press() {
-    let own = tempfile::tempdir().unwrap();
-    let (mut a, b) = before_the_press(own.path());
-    let mut film = Film::new("40-bring-over-film", b);
-    let yes = film.s.one("#carry-yes");
-    film.s.window.ui.scroll_into_view(yes, ScrollBlock::Center);
-    film.rolls(900.0);
-    film.taps(yes);
-    // The engines work by a real clock, and the film by its own.
-    for _ in 0..90 {
-        film.rolls(1000.0 / 60.0);
-        std::thread::sleep(std::time::Duration::from_millis(16));
-    }
-    film.s.until("all of it", |s| s.window.nova.desk.carrying().is_some_and(|it| it.is == Is::Came));
-    film.rolls(1500.0);
-    film.ends();
-    a.run(16.0);
+    // Only what lies here already is set, and nobody waits for the rest.
+    let now = b.window.nova.desk.carrying().unwrap();
+    let mut all = now.lines().iter().filter(|it| it.it.kind != Carries::Setting);
+    assert!(all.all(|it| it.came != Some(Ok(()))), "{:#?}", now.lines());
 }

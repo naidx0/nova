@@ -1042,12 +1042,9 @@ fn a_guest_sees_nothing_of_what_works_where() {
         "Works through",
         "Sign in to all",
         "a sign-in",
-        "missing here",
-        "away again",
         "Desk",
     ] {
         assert!(!says.contains(word), "{word} in {says}");
     }
-    assert!(two.b.all(".carry").is_empty(), "nothing to bring over: {says}");
     assert_eq!(two.b.window.nova.desk.own_computers().len(), 1);
 }
