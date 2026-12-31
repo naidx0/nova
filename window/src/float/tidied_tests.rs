@@ -187,8 +187,8 @@ fn the_line_lies_over_nothing_that_can_be_pressed() {
 }
 
 /// Somebody sits there for so many minutes, by the clocks of the window and of its engine, and says something in the
-/// session in front once a minute. `at`: how far both are ahead, in minutes.
-fn sits(s: &mut Screen, begun: i64, at: &mut i64, minutes: i64) {
+/// session in front once a minute. `at`: how far both are ahead, in minutes. `long`: what such a minute really takes at least.
+fn sits(s: &mut Screen, begun: i64, at: &mut i64, minutes: i64, long: u64) {
     for _ in 0..minutes {
         *at += 1;
         WALL.set(Some(begun + *at * 60_000));
@@ -197,7 +197,7 @@ fn sits(s: &mut Screen, begun: i64, at: &mut i64, minutes: i64) {
         s.run(100.0);
         s.until("it rests", |s| s.window.nova.desk.running().is_empty());
         // This engine looks each 200 ms. More than one of these minutes between two looks is a leap of its clock.
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(std::time::Duration::from_millis(long));
     }
 }
 
@@ -215,9 +215,9 @@ fn a_night(s: &mut Screen, many: usize, more: &str) -> (Vec<ThingId>, i64, i64) 
         all.push(s.window.nova.desk.front().thing().unwrap());
     }
     let (begun, mut at) = (now(), 0);
-    sits(s, begun, &mut at, 12);
+    sits(s, begun, &mut at, 12, 250);
     at += 13 * 60;
-    sits(s, begun, &mut at, 1);
+    sits(s, begun, &mut at, 1, 250);
     (all, begun, at)
 }
 
@@ -227,13 +227,14 @@ fn an_engine_puts_away_what_lay_there_for_a_night_and_brings_it_back() {
     let mut s = Screen::new();
     let (all, begun, mut at) = a_night(&mut s, 3, "");
     assert!(all.iter().all(|it| has_tab(&s, *it)), "in the morning all of it stands there");
-    // A busy computer may see several of these minutes as one leap of its clock, and then it waits anew.
+    // A busy computer sees several of these minutes as one leap of its clock, and then it waits anew. So they become longer
+    // until it keeps up.
     let away = |s: &Screen| all[..2].iter().all(|it| s.window.nova.desk.thing(*it).unwrap().settled);
-    for _ in 0..60 {
+    for long in [250, 500, 1_000, 2_000].into_iter().flat_map(|it| [it; 15]) {
         if away(&s) {
             break;
         }
-        sits(&mut s, begun, &mut at, 1);
+        sits(&mut s, begun, &mut at, 1, long);
     }
     assert!(away(&s), "they never went");
     // Whoever comes back sees what stood there first, and then hands have to rest.
@@ -454,7 +455,7 @@ fn what_twenty_sessions_hold() {
     let before = holds();
     println!("empty {begins:.1} MB, a night later with 21 sessions {before:.1} MB");
     // Three in each look, and the window takes three at once.
-    sits(&mut s, begun, &mut at, 30);
+    sits(&mut s, begun, &mut at, 30, 250);
     for _ in 0..20 {
         later(&mut s, 5_000);
     }
