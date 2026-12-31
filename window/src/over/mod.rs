@@ -27,7 +27,7 @@ use stencil_window::{
 use crate::areas::Area;
 use crate::news::News;
 use crate::nova::{Nova, Post, Start};
-use crate::pages::crossing;
+use crate::pages::{crossing, signed};
 use crate::press::{hand, soon};
 use crate::reach::{self, Reach};
 use crate::talk::voice;
@@ -560,6 +560,7 @@ pub fn shares(nova: &mut Nova, name: &str, bytes: &[u8]) {
         other.send(move |n| {
             let bytes = match &*name {
                 nova_desk::GAVE => crossing::gave_too(n, &bytes),
+                nova_desk::DOORS => signed::kept_too(n, &bytes),
                 _ => n.act(|d| d.hear_shared(&name, &bytes)),
             };
             n.keeps_too(name, bytes);

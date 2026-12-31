@@ -2,10 +2,10 @@
 //! page into the key store of the system and back, and never through here, but for one that is typed anew.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use nova_desk::{SignIns, Strip, View};
+use nova_desk::{DOORS, SignIns, Strip, View};
 use nova_model::{Kind, Profile, SiteMay, ThingId};
 use nova_pages::{
     Agents, Form, Hello, Holder, Keys, Logins, May, Offer, Opened, Secret, Start, hello, scheme, site_of,
@@ -99,6 +99,13 @@ impl Site {
 #[derive(Default)]
 pub struct Signed {
     pub(super) all: Vec<Site>,
+    /// Where any window of this computer kept something, see `DOORS`. Each has its own `all`, and more of them can be open.
+    /// One where nothing is left stays in here: the key store says so.
+    kept: BTreeSet<String>,
+    /// So many of them are on the disk. None are ever fewer.
+    on_disk: usize,
+    /// The others heard of them since this window opened.
+    told: bool,
     /// What the setting said when the browser heard of it last.
     uses: Option<(SignIns, BTreeMap<String, bool>)>,
     pub(super) logins: Option<Logins>,
@@ -154,7 +161,11 @@ impl Signed {
                 (it.site, it.agents, it.starts) = (site, false, vec![]);
             }
         }
-        Self { all, ..Self::default() }
+        let kept = kept.iter().find(|(name, _)| name == DOORS);
+        let mut kept: BTreeSet<_> = kept.and_then(|(_, bytes)| serde_json::from_slice(bytes).ok()).unwrap_or_default();
+        let on_disk = kept.len();
+        kept.extend(all.iter().flat_map(|it| it.doors.iter().cloned()));
+        Self { all, kept, on_disk, ..Self::default() }
     }
 
     /// As the system says without asking anybody. What Hello said itself is more than that.
@@ -407,6 +418,11 @@ fn tells(nova: &mut Nova) {
 
 fn changed(nova: &mut Nova) {
     tells(nova);
+    let signed = &mut web(nova).signed;
+    let had = signed.kept.len();
+    signed.kept.extend(signed.all.iter().flat_map(|it| it.doors.iter().cloned()));
+    signed.told &= signed.kept.len() == had;
+    tells_doors(nova);
     let bytes = serde_json::to_vec(&seen(nova).signed.all).ok();
     nova.keep(PIECE, bytes);
 }
@@ -446,9 +462,34 @@ pub fn came(nova: &mut Nova, address: &str, door: Option<String>, marks: Vec<Str
     changed(nova);
 }
 
-/// Where the forms stand for which something is kept.
+/// Where the forms stand for which something is kept, by any window of this computer.
 pub(super) fn kept_doors(nova: &Nova) -> Vec<String> {
-    seen(nova).signed.all.iter().flat_map(|it| it.doors.iter().cloned()).collect()
+    seen(nova).signed.kept.iter().cloned().collect()
+}
+
+/// The other windows hear of them, once for each time that there are more.
+pub(super) fn tells_doors(nova: &mut Nova) {
+    if seen(nova).signed.told {
+        return;
+    }
+    let signed = &mut web(nova).signed;
+    signed.told = true;
+    let bytes = serde_json::to_vec(&signed.kept).unwrap_or_default();
+    let new = signed.kept.len() > std::mem::replace(&mut signed.on_disk, signed.kept.len());
+    crate::over::shares(nova, DOORS, &bytes);
+    if new {
+        nova.keep(DOORS, Some(bytes));
+    }
+}
+
+/// Another window of this computer knows of these. One that knows of fewer hears the rest. Gives what is on the disk with it.
+pub fn kept_too(nova: &mut Nova, theirs: &[u8]) -> Vec<u8> {
+    let signed = &mut web(nova).signed;
+    let theirs: BTreeSet<String> = serde_json::from_slice(theirs).unwrap_or_default();
+    signed.told &= signed.kept.is_subset(&theirs);
+    signed.kept.extend(theirs);
+    tells_doors(nova);
+    serde_json::to_vec(&seen(nova).signed.kept).unwrap_or_default()
 }
 
 /// They are signed in at these too, all of them at once.

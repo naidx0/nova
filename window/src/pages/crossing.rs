@@ -245,6 +245,7 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
 
 /// Before each picture: who looks at this wants to know how many there are, and who closed the question said no.
 pub(super) fn turn(nova: &mut Nova) {
+    signed::tells_doors(nova);
     let shut = nova.see::<Crossing>().question.as_ref().filter(|it| !nova.asks_or_does(it.asks)).map(|it| it.id);
     if let Some(id) = shut {
         nova.my::<Crossing>().question = None;
