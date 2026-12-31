@@ -3036,6 +3036,12 @@ fn cost_of_scrolling_under_menus() {
     }
 }
 
+/// One begins that the person has not in front. Only that finds a place above those that are there (decided 88).
+fn another(s: &mut Screen, name: &str) {
+    let it = crate::crowd::begin(s, "Shop", Some(name), "say Hello");
+    s.until("the new one is done", |s| s.window.nova.desk.entry(it).is_some_and(|it| it.sign == Sign::New));
+}
+
 /// The list keeps its order while the pointer is on it. In a narrow window it closes under the pointer with the press on one
 /// of its lines, and where nothing moves, as over Remote Desktop, nobody hears then that the pointer left.
 #[test]
@@ -3066,8 +3072,9 @@ fn closes_under_the_pointer(less: bool) {
     s.types("say Once more");
     s.key(Key::Enter, Modifiers::default());
     s.until("it answers", |s| s.says(".answer").contains("Once more") && s.window.nova.desk.running().is_empty());
+    another(&mut s, "Third");
     opens(&mut s);
-    assert_eq!(rows(&s), ["Say The first", "Say The second"], "who spoke last is the first again, less motion: {less}");
+    assert_eq!(rows(&s), ["Third", "Say The second", "Say The first"], "the newest is the first, less motion: {less}");
 }
 
 /// A finger is over nothing before it touches. What comes under a pointer nobody saw, and it was pressed there all the same:
@@ -3150,7 +3157,7 @@ fn the_tick_takes_a_press_also_while_its_line_changes() {
 }
 
 /// Over Remote Desktop the pointer goes elsewhere and nothing says so. The list stood as it was for as long as nobody came
-/// back, and who had spoken last stood at the bottom.
+/// back, and one that had begun meanwhile did not stand on top.
 #[test]
 fn a_list_stands_still_for_a_pointer_only_as_long_as_that_moves() {
     use stencil_ui::InputEvent;
@@ -3161,8 +3168,9 @@ fn a_list_stands_still_for_a_pointer_only_as_long_as_that_moves() {
         let id = attr(s, s.part(s.all(".session")[at], ".what"), "id");
         s.window.nova.desk.things().map(|it| it.id).find(|it| id == format!("side-{it}")).unwrap()
     };
-    let (second, first) = (id(&s, 0), id(&s, 1));
-    assert_eq!(rows(&s), ["Say The second", "Say The first"]);
+    let first = id(&s, 1);
+    let was = ["Say The second", "Say The first"];
+    assert_eq!(rows(&s), was);
     let (x, y) = s.middle(s.all(".session")[1]);
     let moves = |s: &mut Screen, x: f32| {
         s.does(InputEvent::PointerMove { x, y, pointer: stencil_ui::Pointer::default(), mods: Modifiers::default() });
@@ -3170,28 +3178,30 @@ fn a_list_stands_still_for_a_pointer_only_as_long_as_that_moves() {
     };
     moves(&mut s, x);
     s.window.nova.act(|d| d.say(first, "say Once more"));
+    another(&mut s, "Third");
     for n in 0..400 {
         moves(&mut s, x + (n % 2) as f32);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert!(s.window.nova.desk.running().is_empty(), "it answered");
-    assert_eq!(rows(&s), ["Say The second", "Say The first"], "nothing moves away from a pointer that moves");
+    assert_eq!(rows(&s)[..2], was, "nothing moves away from a pointer that moves");
     s.run(1_800.0);
-    assert_eq!(rows(&s), ["Say The second", "Say The first"]);
+    assert_eq!(rows(&s)[..2], was);
     s.run(400.0);
-    assert_eq!(rows(&s), ["Say The first", "Say The second"], "it lies there and means nothing");
-    // It stands still again for one that moves on it, though what was read stands below and the other one spoke later.
+    let now = ["Third", "Say The second", "Say The first"];
+    assert_eq!(rows(&s), now, "it lies there and means nothing");
+    // It stands still again for one that moves on it.
     moves(&mut s, x);
-    s.window.nova.act(|d| d.say(second, "say Once more"));
+    another(&mut s, "Fourth");
     s.window.nova.act(|d| d.go(View::Thing(first)));
     for n in 0..400 {
         moves(&mut s, x + (n % 2) as f32);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert_eq!(rows(&s), ["Say The first", "Say The second"]);
+    assert_eq!(rows(&s)[..3], now);
     s.over_nothing();
     s.frame();
-    assert_eq!(rows(&s), ["Say The second", "Say The first"], "it left");
+    assert_eq!(rows(&s), ["Fourth", "Third", "Say The second", "Say The first"], "it left");
 }
 
 /// The second press at once came to the next line, which had moved there: it opened that session, and because it was the
@@ -3284,28 +3294,25 @@ fn the_list_stands_still_for_the_pointer_after_a_hand_and_for_no_empty_hand() {
     let to = s.middle(row);
     s.carries(from, to);
     answers(&mut s, first);
-    assert_eq!(rows(&s), was, "nothing changes its place under the hand");
+    another(&mut s, "Third");
+    assert_eq!(rows(&s)[..2], was, "nothing changes its place under the hand");
     let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
     s.does(InputEvent::PointerUp { x: to.0, y: to.1, button, pointer, mods });
     for n in 0..20 {
         s.does(InputEvent::PointerMove { x: to.0 + (n % 2) as f32, y: to.1, pointer, mods });
         s.frame();
-        assert_eq!(rows(&s), was, "nor under the pointer that is still there, {n}");
+        assert_eq!(rows(&s)[..2], was, "nor under the pointer that is still there, {n}");
     }
     assert_eq!(s.window.nova.desk.paper(first).files.len(), 1, "it was given");
     s.over_nothing();
     s.frame();
-    assert_eq!(rows(&s), ["Say The first", "Say The second"], "the pointer left");
+    assert_eq!(rows(&s), ["Third", "Say The second", "Say The first"], "the pointer left");
 
-    // Both are read and nothing lies in a box, so only who spoke last counts.
-    s.window.nova.act(|d| d.attach(first, vec![]));
-    s.window.nova.act(|d| d.go(View::Thing(first)));
-    s.run(48.0);
     s.window.nova.my::<Has>().0 = None;
     s.pulls(from, (900.0, 500.0));
     s.over_nothing();
-    answers(&mut s, second);
-    assert_eq!(rows(&s), was, "nothing was in that hand");
+    another(&mut s, "Fourth");
+    assert_eq!(rows(&s)[0], "Fourth", "nothing was in that hand");
 }
 
 /// What a pull takes from that place.

@@ -447,8 +447,8 @@ fn a_line_of_the_list_gives_its_place_away_in_one_movement() {
     }
 }
 
-/// One that is pinned, one that is not any more, and two that change places when a tab closes: for a moment both names were
-/// read at once.
+/// One that is pinned, and one that is not any more: for a moment both names were read at once. When a tab closes no line
+/// changes its place now (decided 88).
 #[test]
 fn a_line_goes_over_another_on_a_ground_of_its_own() {
     let mut s = six();
@@ -459,7 +459,7 @@ fn a_line_goes_over_another_on_a_ground_of_its_own() {
         let id = middle(s);
         s.window.nova.act(|d| d.pin(id, false));
     });
-    for (name, act) in [SCENES[2], SCENES[13], unpins] {
+    for (name, act) in [SCENES[13], unpins] {
         by_hand(&mut s);
         act(&mut s);
         s.pictures.invalidate();

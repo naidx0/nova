@@ -10701,17 +10701,17 @@ fn a_half_beside_a_page_can_become_anything_and_a_page_where_it_is() {
     assert_eq!((w.app.desk.tabs().len(), w.app.desk.front()), (1, View::New(page)));
 }
 
-/// The limit of a plan is no error. It is over what works only while the person can do something about it.
+/// The limit of a plan is no error. It has a place among those that work only while the person can do something about it.
 #[test]
-fn a_plan_at_its_limit_is_no_error_and_is_on_top_only_with_a_way_out() {
+fn a_plan_at_its_limit_is_no_error_and_has_a_place_only_with_a_way_out() {
     let mut w = World::new(1);
     let mut both = agents();
     both[1].signed_in = Some(false);
     w.all[0].agents = both;
     w.app.die();
     let shop = w.all[0].spaces()[0];
-    let [full, far, works] = ["Full", "Far", "Works"].map(|name| w.all[0].thread(shop, name));
-    w.all[0].change(works, |t| t.mark = WORKS);
+    let [full, far] = ["Full", "Far"].map(|name| w.all[0].thread(shop, name));
+    crowd(&mut w);
     let now = w.all[0].now;
     for (id, hours) in [(full, 2), (far, 50)] {
         w.all[0].change(id, |t| {
@@ -10723,8 +10723,11 @@ fn a_plan_at_its_limit_is_no_error_and_is_on_top_only_with_a_way_out() {
     (it.about, it.holds) = (Some((full, None)), true);
     w.all[0].write(vec![Fact::Decision(it)], vec![]);
     w.rest();
-    let place = |w: &World, name: &str| left(w).iter().position(|it| it.trim_start().starts_with(name)).unwrap();
-    assert!(place(&w, "Works") < place(&w, "Full"), "{:?}", left(&w));
+    let shows = |w: &mut World| {
+        anew(w);
+        ["Full", "Far"].map(|name| left(w).iter().any(|it| it.trim_start() == name))
+    };
+    assert_eq!(shows(&mut w), [false, false], "{:?}", left(&w));
     let says = |w: &World, id| w.app.desk.entry(id).map(|it| (it.sign, it.limit)).unwrap();
     let (sign, at) = says(&w, full);
     assert!(sign == Sign::Limit && at.as_ref().is_some_and(|it| it.contains(':')), "{at:?}");
@@ -10732,12 +10735,12 @@ fn a_plan_at_its_limit_is_no_error_and_is_on_top_only_with_a_way_out() {
     // Two hours later it is open again, and that is something to go on with.
     w.app.now = now + 3 * 3_600_000;
     w.act();
-    assert!(place(&w, "Full") < place(&w, "Works"), "{:?}", left(&w));
+    assert_eq!(shows(&mut w), [true, false], "{:?}", left(&w));
     // Another agent that is signed in is a way out at any time.
     w.all[0].agents = agents();
     w.app.desk.look_again();
     w.rest();
-    assert!(place(&w, "Far") < place(&w, "Works"), "{:?}", left(&w));
+    assert_eq!(shows(&mut w), [true, true], "{:?}", left(&w));
 }
 
 /// Nothing else has to happen in the list for that.
@@ -10774,45 +10777,48 @@ fn a_session_that_worked_on_a_computer_that_is_away_says_so_and_counts_nothing()
 
 /// Its program did not say when it opens. An agent that is signed in now is a way out all the same.
 #[test]
-fn a_limit_without_an_hour_is_on_top_as_soon_as_another_agent_is_there() {
+fn a_limit_without_an_hour_has_a_place_as_soon_as_another_agent_is_there() {
     let mut w = World::new(1);
     let mut both = agents();
     both[1].signed_in = Some(false);
     w.all[0].agents = both;
     w.app.die();
     let shop = w.all[0].spaces()[0];
-    let [full, works] = ["Full", "Works"].map(|name| w.all[0].thread(shop, name));
-    w.all[0].change(works, |t| t.mark = WORKS);
+    let full = w.all[0].thread(shop, "Full");
+    crowd(&mut w);
     w.all[0].change(full, |t| (t.mark, t.limit) = (Mark::Stopped, Some(AtLimit { until: None })));
     let (id, now) = (DecisionId(w.all[0].id()), w.all[0].now);
     let mut it = Decision::new(id, "trouble", "The plan's limit is reached", "", now);
     (it.about, it.holds) = (Some((full, None)), true);
     w.all[0].write(vec![Fact::Decision(it)], vec![]);
     w.rest();
-    let place = |w: &World, name: &str| left(w).iter().position(|it| it.trim_start().starts_with(name)).unwrap();
-    assert!(place(&w, "Works") < place(&w, "Full"), "{:?}", left(&w));
+    let shows = |w: &mut World| {
+        anew(w);
+        left(w).contains(&"  Full".into())
+    };
+    assert!(!shows(&mut w), "{:?}", left(&w));
     w.all[0].agents = agents();
     w.app.desk.look_again();
     w.rest();
-    assert!(place(&w, "Full") < place(&w, "Works"), "{:?}", left(&w));
+    assert!(shows(&mut w), "{:?}", left(&w));
     // That one has nothing left either.
     let span = Span { minutes: Some(300), model: String::new(), percent: 100, until: None };
     let used =
         Used { agent: agents()[1].name.clone(), at: now, spans: vec![span], plan: String::new(), ..Used::default() };
     w.app.desk.hear(&road(0), Down::Plans(vec![used]));
     w.act();
-    assert!(place(&w, "Works") < place(&w, "Full"), "{:?}", left(&w));
+    assert!(!shows(&mut w), "{:?}", left(&w));
     // Now the hour is known, and it passes.
     w.all[0].change(full, |t| t.limit = Some(AtLimit { until: Some(now + 3_600_000) }));
     w.rest();
     w.app.now = now + 2 * 3_600_000;
     w.act();
-    assert!(place(&w, "Full") < place(&w, "Works"), "{:?}", left(&w));
+    assert!(shows(&mut w), "{:?}", left(&w));
 }
 
-/// Older than all others, so that nothing but how it stands brings one up.
+/// Older than all others, so that nothing but how it stands gives one a place. Where it stands says when it was begun.
 #[test]
-fn an_error_stands_right_below_what_needs_the_person_and_a_limit_below_who_waits() {
+fn who_asks_failed_is_done_works_waits_or_is_at_its_limit_has_a_place_before_newer_ones_that_were_read() {
     let mut w = World::new(1);
     let shop = w.all[0].spaces()[0];
     let names = ["asks", "wrong", "works", "done", "holds", "limit"];
@@ -10836,14 +10842,105 @@ fn an_error_stands_right_below_what_needs_the_person_and_a_limit_below_who_waits
         });
     }
     w.rest();
+    anew(&mut w);
     let list = left(&w);
-    assert_eq!(list[..7], ["Default 1 1", "  asks!", "  wrong", "  done", "  works", "  holds", "  limit"], "{list:?}");
+    let old = ["  limit", "  holds", "  done", "  works", "  wrong", "  asks!"];
+    assert_eq!(list, [&["Default 1 1", "  read11", "  read10"], &old[..], &["+Shop 10"]].concat(), "{list:?}");
 }
 
-/// What is done is the person's turn and stands over what works. Forty of them do not hide the thirteen that work: the
-/// newest five are above, the others behind them. What stands still is over all.
+/// Decided 88: "Rows do not jump. A new one comes on top, and what is there stays where it is."
 #[test]
-fn who_stands_still_is_on_top_then_five_results_then_who_works_and_older_results_wait_behind_more() {
+fn a_row_keeps_its_place_whatever_happens_to_it_and_a_new_one_is_on_top() {
+    let mut w = World::new(1);
+    let shop = w.all[0].spaces()[0];
+    let new = |w: &mut World, name: &str| {
+        w.all[0].now += 1000;
+        w.all[0].thread(shop, name)
+    };
+    let all = ["a", "b", "c", "d"].map(|name| new(&mut w, name));
+    w.app.desk.focus(true);
+    w.rest();
+    w.app.desk.put_in_group(all[0], Some("Launch"));
+    w.app.desk.put_in_group(all[1], Some("Launch"));
+    w.app.desk.fold_group("Launch");
+    w.rest();
+    let names =
+        |w: &World| left(w).iter().map(|it| it.trim_start().trim_end_matches('!').to_owned()).collect::<Vec<_>>();
+    let places = |w: &World| names(w).into_iter().filter(|it| it.len() == 1).collect::<Vec<_>>();
+    // In Default and in a group of their own: the newest first.
+    assert_eq!(places(&w), ["d", "c", "b", "a"], "{:?}", left(&w));
+    let limit = nova_model::AtLimit { until: None };
+    for id in [all[0], all[2]] {
+        for (says, mark) in [
+            ("it works", WORKS),
+            ("it asks", Mark::Asks),
+            ("it goes on", WORKS),
+            ("it failed", Mark::Stopped),
+            ("it is done", Mark::Fresh),
+            ("it is read", Mark::Seen),
+        ] {
+            w.all[0].now += 60_000;
+            let now = w.all[0].now;
+            w.all[0].change(id, |t| (t.mark, t.touched) = (mark, now));
+            w.rest();
+            assert_eq!(places(&w), ["d", "c", "b", "a"], "{says}: {:?}", left(&w));
+        }
+        w.all[0].change(id, |t| (t.mark, t.limit) = (Mark::Stopped, Some(limit)));
+        w.rest();
+        assert_eq!(places(&w), ["d", "c", "b", "a"], "it is at its limit: {:?}", left(&w));
+        // Looking at it moves none either, and so does looking elsewhere.
+        for id in [id, all[3]] {
+            w.app.desk.go(View::Thing(id));
+            w.rest();
+            assert_eq!(places(&w), ["d", "c", "b", "a"], "somebody looks: {:?}", left(&w));
+        }
+    }
+    new(&mut w, "e");
+    w.rest();
+    assert_eq!(places(&w), ["e", "d", "c", "b", "a"]);
+    // It was put away and comes back: to where it stood.
+    for settled in [true, false] {
+        w.app.desk.settle(all[2], settled);
+        w.rest();
+    }
+    assert_eq!(places(&w), ["e", "d", "c", "b", "a"]);
+}
+
+/// Who asked was shown, though it is old. That somebody answered or read it is no reason to take its row away: it stays until
+/// the person says "Show less".
+#[test]
+fn who_was_shown_stays_shown_until_the_person_shows_less() {
+    let mut w = World::new(1);
+    let shop = w.all[0].spaces()[0];
+    let all: Vec<_> = (0..14)
+        .map(|i| {
+            w.all[0].now += 1000;
+            w.all[0].thread(shop, &format!("s{i:02}"))
+        })
+        .collect();
+    // None of them stands in a folder, so the others are behind "more".
+    w.app.desk.close_project(shop, true);
+    w.rest();
+    let newest = ["  s13", "  s12", "  s11", "  s10", "  s09", "  s08", "  s07", "  s06"];
+    assert_eq!(left(&w)[1..], [&newest[..], &["6 more"]].concat(), "{:?}", left(&w));
+    w.all[0].change(all[2], |t| t.mark = Mark::Asks);
+    w.rest();
+    assert_eq!(left(&w)[9..], ["  s02!", "5 more"], "{:?}", left(&w));
+    w.all[0].change(all[2], |t| t.mark = Mark::Seen);
+    w.rest();
+    assert_eq!(left(&w)[1..], [&newest[..], &["  s02", "5 more"]].concat(), "{:?}", left(&w));
+    // All of them, and then less.
+    for _ in 0..2 {
+        w.app.desk.more_default();
+        w.act();
+    }
+    assert_eq!(left(&w)[1..], [&newest[..], &["6 more"]].concat(), "{:?}", left(&w));
+}
+
+/// What is done is the person's turn. Forty of them do not hide the thirteen that work: the newest five have a place, and the
+/// others are behind "more". What stands still always has one.
+#[test]
+fn who_stands_still_five_results_and_who_works_have_a_place_and_older_results_wait_behind_more() {
     let mut w = World::new(1);
     let shop = w.all[0].spaces()[0];
     let all: Vec<_> = (0..56).map(|i| w.all[0].thread(shop, &format!("s{i:02}"))).collect();
@@ -10864,16 +10961,18 @@ fn who_stands_still_is_on_top_then_five_results_then_who_works_and_older_results
     (it.about, it.holds) = (Some((all[0], None)), true);
     w.all[0].write(vec![Fact::Decision(it)], vec![]);
     w.rest();
+    anew(&mut w);
     let list = left(&w);
-    assert_eq!(list[..4], ["Default 1 13", "  s15!", "  s00", "  s01"], "{list:?}");
-    assert_eq!((&*list[4], &*list[8]), ("  s55", "  s51"), "{list:?}");
-    assert_eq!((&*list[9], &*list[21], &*list[22]), ("  s14", "  s02", "35 more"), "{list:?}");
+    let results = (51..56).rev().map(|i| format!("  s{i}"));
+    let works = (0..15).rev().map(|i| format!("  s{i:02}"));
+    let all: Vec<_> = results.chain(["  s15!".into()]).chain(works).collect();
+    assert_eq!((&*list[0], &list[1..22], &*list[22]), ("Default 1 13", &all[..], "35 more"), "{list:?}");
 }
 
-/// A sign that is filled is the person's turn. Looking at a result leaves its row where it is, looking at the next one lets
-/// it go, and one that was read before does not come up because somebody looks at it.
+/// A sign that is filled is the person's turn. Looking at a result leaves its row where it is, and so does looking at the next
+/// one.
 #[test]
-fn a_result_nobody_has_read_stands_over_what_works_until_the_person_looks_elsewhere() {
+fn a_result_stands_where_it_stood_before_and_after_somebody_read_it() {
     let mut w = World::new(1);
     let all = ["read", "first", "second", "works"].map(|name| w.thread(0, name));
     let [read, first, second, works] = all;
@@ -10889,20 +10988,21 @@ fn a_result_nobody_has_read_stands_over_what_works_until_the_person_looks_elsewh
         w.rest();
         left(w)[1..].to_vec()
     };
-    assert_eq!(left(&w)[1..], ["  second", "  first", "  works", "  read"]);
-    assert_eq!(shows(&mut w, second), ["  second", "  first", "  works", "  read"]);
+    let stand = ["  works", "  second", "  first", "  read"];
+    assert_eq!(left(&w)[1..], stand);
+    assert_eq!(shows(&mut w, second), stand);
     assert_ne!(w.app.desk.entry(second).unwrap().sign, Sign::New, "it was read");
-    assert_eq!(shows(&mut w, first), ["  first", "  works", "  second", "  read"]);
-    assert_eq!(shows(&mut w, read), ["  works", "  second", "  first", "  read"]);
-    // Under the pointer a row stays, also when it is done.
+    assert_eq!(shows(&mut w, first), stand);
+    assert_eq!(shows(&mut w, read), stand);
+    // Also under the pointer, and after it.
     w.app.desk.hold(true);
     w.all[0].change(works, |t| t.mark = Mark::Fresh);
     w.all[0].change(first, |t| t.mark = WORKS);
     w.rest();
-    assert_eq!(left(&w)[1..], ["  works", "  second", "  first", "  read"]);
+    assert_eq!(left(&w)[1..], stand);
     w.app.desk.hold(false);
     w.rest();
-    assert_eq!(left(&w)[1..], ["  works", "  first", "  second", "  read"]);
+    assert_eq!(left(&w)[1..], stand);
 }
 
 /// By evening the strip was the list again. Eight were looked at and two were written in: three tabs.
@@ -13892,6 +13992,24 @@ fn left(w: &World) -> Vec<String> {
 
 const WORKS: Mark = Mark::Working { work: Work::Run };
 
+/// As at the next start: who has a place in Default is looked at anew.
+fn anew(w: &mut World) {
+    for _ in 0..2 {
+        w.app.desk.more_default();
+        w.act();
+    }
+}
+
+/// So many work and wait that somebody else needs a reason to have a place in Default.
+fn crowd(w: &mut World) {
+    let shop = w.all[0].spaces()[0];
+    for i in 0..12 {
+        let id = w.all[0].thread(shop, &format!("other{i}"));
+        let waits = Background { count: 1, names: vec!["cargo build".into()], serves: false };
+        w.all[0].change(id, |t| if i < 9 { t.mark = WORKS } else { t.background = Some(waits) });
+    }
+}
+
 /// Two that stand side by side are still two sessions, and only the one that asks says so.
 #[test]
 fn a_session_that_stands_beside_another_one_stays_in_the_list() {
@@ -13921,7 +14039,7 @@ fn a_session_that_stands_beside_another_one_stays_in_the_list() {
 }
 
 #[test]
-fn what_is_in_use_is_in_default_and_who_waits_stands_first() {
+fn what_is_in_use_is_in_default_and_the_newest_stands_first() {
     let mut w = World::new(2);
     let site = w.all[0].space("Website");
     let (a, b) = (w.thread(0, "a"), w.thread(1, "b"));
@@ -13931,13 +14049,13 @@ fn what_is_in_use_is_in_default_and_who_waits_stands_first() {
         w.all[at].change(id, |t| t.touched += later * 1000);
     }
     w.rest();
-    // The last used first, whatever computer it is on. Each stands once: a folder that has no others is not said again.
+    // The newest first, whatever computer it is on and whenever it was used. Each stands once: a folder that has no others is not said again.
     assert_eq!(left(&w), ["Default 0 0", "  b", "  c", "  a"]);
-    // Who waits comes first, then the others. Looking at one or closing it moves none while it works.
+    // The head says who waits, and nobody moves for it.
     w.all[0].change(a, |t| t.mark = Mark::Asks);
     w.all[1].change(b, |t| t.mark = WORKS);
     w.rest();
-    assert_eq!(left(&w)[..4], ["Default 1 1", "  a!", "  b", "  c"]);
+    assert_eq!(left(&w)[..4], ["Default 1 1", "  b", "  c", "  a!"]);
     // Default stays folded, and says who waits.
     w.app.desk.fold_default();
     w.act();
@@ -13959,6 +14077,7 @@ fn a_line_that_breaks_moves_nothing_in_the_list() {
         });
     }
     w.rest();
+    anew(&mut w);
     let before = left(&w);
     assert_eq!((&*before[0], &*before[9]), ("Default 0 2", "2 more"), "{before:?}");
     w.away(1);
@@ -13986,17 +14105,18 @@ fn what_is_older_than_the_eight_stands_in_its_folder_and_each_session_once() {
         w.all[0].change(*id, |t| t.touched = 1_000_000 + i as Ms * 1000);
     }
     w.rest();
+    anew(&mut w);
     assert_eq!(left(&w)[..3], ["Default 0 0", "  w1", "  w0"]);
     assert_eq!(left(&w)[9..], ["+Shop 3"]);
-    // Opened, it has only those that are not above. One that begins to work goes up, and another one takes its place.
+    // Opened, it has only those that are not above. One that begins to work gets a place above, and nobody loses theirs.
     w.app.desk.fold_group("Shop");
     w.act();
     assert_eq!(left(&w)[9..], ["Shop 3", "    s2", "    s1", "    s0"]);
     w.all[0].change(all[0], |t| t.mark = WORKS);
     w.rest();
     assert_eq!(
-        (&*left(&w)[1], &left(&w)[9..]),
-        ("  s0", &["Shop 3", "    s3", "    s2", "    s1"].map(String::from)[..])
+        (&*left(&w)[8], &left(&w)[9..]),
+        ("  s3", &["  s0", "Shop 2", "    s2", "    s1"].map(String::from)[..])
     );
     let ids: Vec<_> = w
         .app
@@ -14013,13 +14133,10 @@ fn what_is_older_than_the_eight_stands_in_its_folder_and_each_session_once() {
     w.app.desk.hold(true);
     w.all[0].change(all[1], |t| t.mark = WORKS);
     w.rest();
-    assert_eq!(left(&w)[9..], ["Shop 3, 0 1", "    s3", "    s2", "    s1"]);
+    assert_eq!(left(&w)[9..], ["  s0", "Shop 2, 0 1", "    s2", "    s1"]);
     w.app.desk.hold(false);
     w.rest();
-    assert_eq!(
-        (&*left(&w)[1], &left(&w)[9..]),
-        ("  s1", &["Shop 3", "    s4", "    s3", "    s2"].map(String::from)[..])
-    );
+    assert_eq!((&*left(&w)[8], &left(&w)[9..]), ("  s3", &["  s1", "  s0", "Shop 1", "    s2"].map(String::from)[..]));
     // Who looks for one that is folded away finds it.
     w.app.desk.fold_group("Shop");
     w.act();
@@ -14051,17 +14168,19 @@ fn what_a_person_pins_stands_over_all_groups_until_they_take_the_pin_out() {
     w.rest();
     assert_eq!(left(&w)[1], "  s9");
     // The oldest, which was not even among the eight. Not one that waits goes above it, and the head does not count it.
+    // That one stands where it stood.
     w.app.desk.pin(all[0], true);
     w.act();
     w.all[0].change(all[4], |t| t.mark = Mark::Asks);
     w.rest();
-    assert_eq!(left(&w)[..4], ["  s0", "Default 1 0", "  s4!", "  s9"]);
+    assert_eq!(left(&w)[..4], ["  s0", "Default 1 0", "  s9", "  s8"]);
+    assert_eq!(left(&w)[7], "  s4!");
     // Two of them stand as they were made: that one works or waits moves none.
     w.app.desk.pin(all[3], true);
     w.act();
     w.all[0].change(all[3], |t| t.mark = Mark::Asks);
     w.rest();
-    assert_eq!(left(&w)[..4], ["  s0", "  s3!", "Default 1 0", "  s4!"]);
+    assert_eq!(left(&w)[..4], ["  s0", "  s3!", "Default 1 0", "  s9"]);
     w.app.desk.pin(all[3], false);
     // In a group it is no longer, on this day and the next, and folding all of them leaves it there.
     w.app.desk.make_group("Launch");
@@ -14178,6 +14297,7 @@ fn a_hundred_folders_stay_a_short_list_and_all_thirteen_at_work_are_in_it() {
     }
     all[..13].iter().for_each(|id| w.all[0].change(*id, |t| t.mark = WORKS));
     w.rest();
+    anew(&mut w);
     let short = left(&w);
     // Those of the thirteen are above, so the folders begin behind them.
     assert_eq!((&*short[0], &*short[1], &*short[13], &*short[14]), ("Default 0 13", "  s12", "  s00", "+Folder 13 1"));
@@ -14668,6 +14788,7 @@ fn nothing_moves_at_the_left_while_the_pointer_is_over_it() {
     }
     w.app.desk.fold_group("Shop");
     w.rest();
+    anew(&mut w);
     let first = |w: &World| (left(w)[1].clone(), left(w).into_iter().find(|l| l.starts_with("    ")).unwrap());
     assert_eq!(first(&w), ("  s9".into(), "    s1".into()));
     let before = left(&w);
@@ -14679,7 +14800,8 @@ fn nothing_moves_at_the_left_while_the_pointer_is_over_it() {
     assert_eq!(left(&w), before);
     w.app.desk.hold(false);
     w.act();
-    assert_eq!(first(&w), ("  s0".into(), "    s2".into()), "the newest stands first again");
+    assert_eq!(first(&w), ("  s9".into(), "    s1".into()), "only the one that was used has a place above now");
+    assert_eq!(left(&w)[9..11], ["  s0", "Shop 1"], "{:?}", left(&w));
 }
 
 #[test]
@@ -14692,7 +14814,7 @@ fn a_press_on_pin_moves_the_line_at_once_also_under_the_pointer() {
         let ids = w.app.desk.left().iter().filter_map(|l| if let Left::One(id) = l { Some(*id) } else { None });
         (over, ids.collect::<Vec<_>>())
     };
-    assert_eq!(shown(&w), (0, vec![a, b]));
+    assert_eq!(shown(&w), (0, vec![b, a]));
     w.app.desk.hold(true);
     w.app.desk.pin(b, true);
     w.rest();
@@ -16741,7 +16863,11 @@ fn an_open_session_keeps_default_when_a_newer_one_arrives() {
     let tab = w.app.desk.tab().unwrap().id;
     w.app.desk.close_tab(tab);
     w.rest();
-    assert!(!w.app.desk.is_default(first));
+    assert!(w.app.desk.is_default(first), "that nobody has it open any more takes no row away");
+    w.all[0].now += 1000;
+    w.all[0].thread(shop, "the next");
+    w.rest();
+    assert!(!w.app.desk.is_default(first), "{:?}", left(&w));
 }
 
 fn website_stays(working: bool) {
@@ -17043,6 +17169,7 @@ fn open_part_in_front_has_a_visible_row_inside_the_limit() {
     for (front, back) in [(b, a), (a, b)] {
         w.app.desk.go(View::Thing(front));
         w.rest();
+        anew(&mut w);
         assert!(w.app.desk.is_default(front), "{:?}", left(&w));
         assert!(!w.app.desk.is_default(back));
         assert_eq!(left(&w)[10], "2 more");
@@ -17050,7 +17177,7 @@ fn open_part_in_front_has_a_visible_row_inside_the_limit() {
 }
 
 #[test]
-fn the_open_session_stands_first_in_a_named_group() {
+fn the_open_session_stands_in_a_named_group_where_it_stood() {
     let mut w = World::new(1);
     let shop = w.all[0].spaces()[0];
     let [a, b, c] = ["a", "b", "c"].map(|name| w.all[0].thread(shop, name));
@@ -17066,7 +17193,7 @@ fn the_open_session_stands_first_in_a_named_group() {
     assert_eq!(left(&w)[2..], ["    c", "    b", "    a"]);
     w.app.desk.go(View::Thing(a));
     w.rest();
-    assert_eq!(left(&w)[2..], ["    a", "    c", "    b"]);
+    assert_eq!(left(&w)[2..], ["    c", "    b", "    a"]);
 }
 
 #[test]
