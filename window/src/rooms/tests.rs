@@ -668,7 +668,8 @@ fn read_what_is_chosen_is_done_where_an_invitation_was_only_made() {
     two.offer(&["#may-ask"]);
     escape(&mut two.a);
     escape(&mut two.a);
-    assert!(two.a.window.nova.desk.room(thing).is_some_and(|it| it.alone()));
+    // The digits are there a moment before the session is known as one that can have guests.
+    two.a.until("it is alone", |s| s.window.nova.desk.room(thing).is_some_and(|it| it.alone()));
     assert!(settings(&mut two.a), "after it: {}", two.a.window.ui.input_value(two.a.one(&format!("#box-{thing}"))));
 }
 
