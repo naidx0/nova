@@ -524,6 +524,9 @@ fn the_terminal_of_github_stays_behind_for_who_went_somewhere_else() {
     waits(&mut b, "the first one", |_| makers.has("grok.began"));
     b.press("#settings-close");
     b.press("#whole-close");
+    b.window.nova.focus_box();
+    b.run(64.0);
+    b.types("half a word");
     b.run(400.0);
     let front = b.window.nova.desk.front();
     makers.yes("grok");
@@ -534,6 +537,7 @@ fn the_terminal_of_github_stays_behind_for_who_went_somewhere_else() {
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert_eq!(b.window.nova.desk.front(), front, "{}", b.text());
     }
+    assert_eq!(b.window.nova.desk.paper(front.thing().unwrap()).text, "half a word");
     assert!(b.says(ROUND).contains("Sign in to GitHub"), "{}", b.says(ROUND));
     b.press("#round-shows");
     b.until("its terminal", |s| !s.all(".term").is_empty());
