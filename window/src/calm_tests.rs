@@ -171,6 +171,20 @@ fn the_foot() {
         plans(s, [[93, 74], [12, 71]]);
         load(0.97, 23.2, 20.0);
         shot(s, "4-nearly-used-up");
+        let now = s.window.nova.desk.now();
+        let span = |model: &str, minutes: u32, percent| Span {
+            model: model.into(),
+            minutes: Some(minutes),
+            percent,
+            until: Some(now + i64::from(minutes) * 20_000),
+        };
+        let spans = vec![span("", 300, 34), span("", 10_080, 61), span("Opus", 10_080, 95)];
+        let plan = Used { agent: "claude".into(), at: now, spans, ..Used::default() };
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Plans(vec![plan])));
+        s.run(200.0);
+        let it = s.one("#says-plan-claude");
+        s.over(it);
+        shot(s, "5-one-model-nearly-used-up");
         LOAD.set(None);
     });
 }
