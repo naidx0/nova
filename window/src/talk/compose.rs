@@ -554,10 +554,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                     {|doc: &mut Document, at| signs::now(doc, at, does)}
                                     <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
                                 }
-                                // Nobody works at a limit, and that can be so for hours: no second is counted for it. These words
-                                // change at midnight and in the last minute, so they are looked at on the hours of the person.
-                                if let Some((until, ahead)) = plan.filter(|_| !nova.desk.asks_stop(thing)) {
-                                    <span class="talk-says rests fades">{|doc: &mut Document, at| { let hour = until - (until + ahead).rem_euclid(3_600_000); clock::tells(doc, at, hour, move |ms| words::plan_opens(until, hour + ms, ahead)) }}</span>
+                                // Nobody works at a limit, and that can be so for hours: no second is counted for it.
+                                if let Some(plan) = plan.filter(|_| !nova.desk.asks_stop(thing)) {
+                                    <span class="talk-says rests fades">{|doc: &mut Document, at| clock::plan_opens(doc, at, plan)}</span>
                                 } else {
                                     <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)} class:told-command={nova.desk.is_command(thing, &says)}>
                                         if let Some(until) = until {
@@ -592,7 +591,11 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             let line = line.clone();
                             move |n| if page { plans::open(n, thing) } else { plans::list(n, thing, line.clone()) }
                         })}>
-                            if let Some((who, far)) = who { <span>{|doc: &mut Document, at| signs::helper(doc, at, who, far)}</span> }
+                            if let Some((who, far)) = who { <span>{|doc: &mut Document, at| if who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
+                                marks::draw(doc, at, Sign::Limit, Icon::Limit)
+                            } else {
+                                signs::helper(doc, at, who, far)
+                            }}</span> }
                             <span class="digits of" style:--letters={if waits { 0 } else { 2 * it.steps.len().to_string().len() + 2 }}>{|doc: &mut Document, at| crate::count::bare(doc, at, &if waits { it.count() } else { format!("{} of {}", it.at + 1, it.steps.len()) })}</span><span class="fades">{&it.says}</span>
                         </button>
                         if page && offer.is_none() && !nova.desk.is_guest(thing) {

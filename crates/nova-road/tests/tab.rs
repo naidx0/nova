@@ -11,7 +11,7 @@ use nova_host::{Limits, Options, Pretend, Within};
 use nova_link::Local;
 use nova_model::{
     Down, Errand, ErrandId, Row, Stands, ThingId, Up,
-    plans::{DoPlan, Set},
+    plans::{By, DoPlan, Set},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
@@ -1577,6 +1577,75 @@ async fn a_session_at_its_limit_says_when_it_goes_on() {
     let row = of(&view).unwrap();
     assert_eq!(row["state"], "limit", "{row}");
     assert!(row["stands"].as_str().unwrap().contains(':'), "{row}");
+}
+
+/// A session whose next message waits for its plan, and all that the phone shows then.
+async fn at_its_limit(win: &mut Window) -> (Value, Value) {
+    win.until("the first list", |v| v["reach"] == "Here").await;
+    win.press(json!({"action":"new"}));
+    let thread = win.screen()["current"].clone();
+    win.press(json!({"action":"edit","thread":thread,"text":"limit 95"}));
+    win.press(json!({"action":"send","thread":thread}));
+    // The desk of these tests lives on a day long ago, and the limit is an hour and a half from now.
+    win.desk.time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
+    let waits = |v: &Value| v["now"][1].as_str().is_some_and(|it| it.starts_with("Plan opens at "));
+    (thread, win.until("that it waits", waits).await)
+}
+
+/// Its next message waits for its plan, which can take days, and nothing works. A sign moved over the box and a clock counted
+/// beside it.
+#[tokio::test]
+async fn a_message_that_waits_for_its_plan_is_nobody_at_work_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 1);
+    let (thread, view) = at_its_limit(&mut win).await;
+    assert_eq!(view["now"][2], "limit", "no sign that moves, and no clock");
+    assert_eq!(view["running"], true, "it can be stopped");
+    win.press(json!({"action":"halt","thread":thread}));
+    win.until("it is taken back", |v| v["now"].is_null()).await;
+}
+
+/// The Inbox of the phone counted it among those at work, with a clock beside it.
+#[tokio::test]
+async fn one_that_waits_for_its_plan_is_not_counted_at_work_in_the_inbox_of_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 1);
+    let (thread, view) = at_its_limit(&mut win).await;
+    let (inbox, row) = (&view["inbox"], &view["inbox"]["works"][0]);
+    assert_eq!(inbox["count"][1], 0, "nobody is at work");
+    assert_eq!(inbox["through"], json!([]), "and nobody goes on");
+    assert_eq!((&row["thread"], &row["state"], &row["since"]), (&thread, &json!("limit"), &Value::Null));
+    assert!(row["stands"].as_str().is_some_and(|it| it.starts_with("Until ")), "{row}");
+    win.press(json!({"action":"halt","thread":thread}));
+    win.until("it is taken back", |v| v["inbox"]["works"] == json!([])).await;
+}
+
+/// A step whose helper waits for its plan had a sign that moves.
+#[tokio::test]
+async fn a_step_whose_helper_waits_for_its_plan_is_not_at_work_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 64);
+    win.until("the first list", |v| v["reach"] == "Here").await;
+    win.press(json!({"action":"new"}));
+    let thread = tab::view(&win.desk)["current"].clone();
+    win.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    win.press(json!({"action":"send","thread":thread}));
+    win.until("the answer", |v| shows(v, "Hello")).await;
+    let thing = serde_json::from_value(thread).unwrap();
+    let step = win.desk.new_step(thing, None, "limit 95");
+    win.desk.do_plan(DoPlan::Step { thing, step, set: Set::By(By::Helper(None)) });
+    win.flush();
+    let screen = win.until("the plan", |v| !v["plan"].is_null()).await;
+    win.press(offered(&screen["plan"], "Start"));
+    let screen = win.until("it waits", |v| lines_of(v).contains("Plan opens ")).await;
+    assert_eq!(states(&screen), ["waits for its plan"]);
+}
+
+fn lines_of(screen: &Value) -> String {
+    screen["plan"]["steps"][0]["lines"].to_string()
 }
 
 /// In a turn that is over the phone says why a command failed, and names what was looked at: a press shows one.

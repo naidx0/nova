@@ -149,3 +149,36 @@ test("one tap shows which pages an answer comes from", async t => {
     await page.tap(".reads summary")
     assert.equal(await page.evaluate(() => document.querySelector(".reads details").innerText), "2 could not be read\ntown.example/old/ferry: Not there\nclub.example/ferry: Needs a sign-in")
 })
+
+test("a message that waits for its plan has the still sign of a limit and no clock", async t => {
+    const until = "Plan opens at 14:29", page = await talks(t, [{id:"1", by:"you", text:"Look."}], {running:true, now:[Date.now() - 65_000, until, "limit"]})
+    const at = () => page.evaluate(() => [document.querySelector("#now").textContent,
+        ...[".pause", "canvas", "time"].map(it => document.querySelectorAll("#now > :not([inert]) " + it).length)])
+    assert.deepEqual(await at(), [until, 1, 0, 0])
+    // Once its plan is open it works, in the same line.
+    await page.evaluate(async () => {
+        const {talk} = await import("./talk.mjs")
+        talk({current:"a", reach:"Here", rows:[], owner:true, running:true, now:[Date.now() - 65_000, "Thinking", "think"]}, {}, () => {}, () => {}, false)
+    })
+    assert.deepEqual((await at()).slice(1), [0, 1, 1])
+})
+
+test("in the Inbox one that waits for its plan says until when, and can be stopped", async t => {
+    const page = await talks(t, [])
+    const row = {thread:"a", name:"Trail signs", does:"Waits for the limit of its plan", state:"limit", stands:"Until 14:29", since:null, deep:0}
+    await page.evaluate(async row => {
+        const {inbox} = await import("./inbox.mjs")
+        document.getElementById("talk")?.setAttribute("hidden", "")
+        document.getElementById("control").hidden = false
+        inbox({reach:"Here", inbox:{count:[0, 0, 0, 0], rows:[], through:[], works:[row], learned:[], done:[]}}, () => {}, () => {})
+        // What came this moment takes no press.
+        await new Promise(then => setTimeout(then, 400))
+        document.querySelectorAll("#counts button")[1].click()
+    }, row)
+    const cards = page.locator("#cards > :not([inert])")
+    await shot(page, "in-progress-at-its-limit")
+    assert.deepEqual([await cards.locator(".entry .pause").count(), await cards.locator("canvas").count(), await cards.locator("time").count()], [1, 0, 0])
+    assert.match(await page.locator("#cards").textContent(), /Until 14:29/)
+    assert.equal(await cards.getByRole("button", {name:"Stop"}).count(), 1)
+    assert.equal(await page.locator("#cards > p.quiet").count(), 0, "it does not say that nobody is there")
+})

@@ -1080,6 +1080,27 @@ fn after_an_answer_the_next_question_stands_there_also_when_one_had_begun_own_wo
     }
 }
 
+/// It asked two things at once. Until its engine had heard the answer to the first, the small Inbox showed its whole list, which was
+/// gone again in the next moment.
+#[test]
+fn between_two_questions_the_small_inbox_does_not_show_its_list() {
+    for side in [false, true] {
+        let (mut s, one, _) = asked("also How many? Three, Four\nfree From when on? May, June");
+        stands(&mut s, side);
+        asks(&mut s);
+        begins(&mut s, one);
+        s.until("both are known", |s| s.window.nova.desk.questions(one).len() == 2);
+        s.run(400.0);
+        s.tap(".small .need-answers [data-does=\"choice-0\"]");
+        // From the first picture after the press on, before the engine can have said anything.
+        for picture in 0..30 {
+            s.frame();
+            let reads = s.says(".small .mail-reads .mail-whole");
+            assert!(reads.contains("From when on?"), "side {side}, picture {picture}: {}", s.says(".small"));
+        }
+    }
+}
+
 /// The caret and what is marked are counted in letters. In most languages some of them are more than one byte.
 #[test]
 fn what_is_marked_in_an_answer_is_marked_there_too_in_any_language() {

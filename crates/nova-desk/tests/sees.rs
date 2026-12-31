@@ -9803,6 +9803,36 @@ fn a_helper_waits_for_no_room_and_for_no_computer_that_lets_nobody_in() {
     }
 }
 
+/// The same moment for helpers that are not settled. After a start each stood in the list like a session of the person, until the
+/// computer of its session had said what it has. One that asks stands there all the same: nothing that needs the person waits.
+#[test]
+fn an_open_helper_stands_in_the_list_by_itself_only_once_its_session_is_gone() {
+    let mut w = World::new(2);
+    let boss = w.thread(0, "boss");
+    let [helper, deep, asks, pinned, own] = ["helper", "deep", "asks", "pinned", "own"].map(|it| w.thread(1, it));
+    for (id, from) in [(helper, boss), (deep, helper), (asks, boss), (pinned, boss)] {
+        w.all[1].change(id, |it| {
+            (it.from, it.mark, it.pinned) = (Some(from), Mark::Working { work: Work::Think }, id == pinned);
+        });
+    }
+    w.asks(1, asks, "Which one?");
+    close_all(&mut w);
+    let stands = |w: &World| {
+        let one = |it: &Left| if let Left::One(id) = it { Some(*id) } else { None };
+        w.app.desk.left().iter().filter_map(one).collect::<BTreeSet<_>>()
+    };
+    assert_eq!(stands(&w), [boss, own].into());
+    begins_without_lists(&mut w);
+    hears_only(&mut w, 1);
+    assert_eq!(stands(&w), [asks, pinned, own].into(), "nobody knows yet what the other computer has");
+    w.rest();
+    assert_eq!(stands(&w), [boss, own].into());
+    w.all[0].delete(boss);
+    w.rest();
+    let now = stands(&w);
+    assert!(now.contains(&helper) && !now.contains(&deep), "it has no other place, and its own helper stands under it");
+}
+
 /// As large as the list of somebody who has many at work: helpers of helpers, at both computers, half of them settled.
 #[test]
 fn of_hundreds_of_helpers_none_stands_in_settled_by_itself() {
