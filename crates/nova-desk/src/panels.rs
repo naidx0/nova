@@ -68,11 +68,6 @@ impl Desk {
         all
     }
 
-    /// The same for one of them.
-    pub fn given_times(&self, id: MemoryId) -> u64 {
-        self.counted().flat_map(|it| &it.of).filter(|it| it.0 == id).map(|it| it.1).sum()
-    }
-
     /// The agents that were given any of it in these weeks, by their name, and who was given most first.
     pub fn given_agents(&self) -> Vec<(String, u64)> {
         let mut all = BTreeMap::<&str, u64>::new();
@@ -85,10 +80,11 @@ impl Desk {
         all
     }
 
-    /// The first day that anything was counted, on any of the computers. Nothing when all of these weeks are.
+    /// The day from which all of these computers count: that of the one that began last. One that never answered is not
+    /// among them. Nothing when all of these weeks are counted.
     pub fn counted_since(&self) -> Option<i64> {
         let first = |it: &Given| it.since.or_else(|| it.days.iter().map(|it| it.day).min());
-        let since = self.counted().filter_map(first).min()?;
+        let since = self.counted().filter_map(first).max()?;
         (since > day_of(self.now, self.ahead) + 1 - DAYS as i64).then_some(since)
     }
 
@@ -167,10 +163,10 @@ impl Desk {
         let day = at.next().filter(|_| at.next().is_none()).map(crate::words::weekday);
         match (all, day) {
             (0, _) => String::new(),
-            (1, Some(day)) => format!("Used once in four weeks, on {day}"),
-            (_, Some(day)) => format!("Used {all} times in four weeks, most on {day}"),
+            (1, Some(day)) => format!("Given once in four weeks, on {day}"),
+            (_, Some(day)) => format!("Given {all} times in four weeks, most on {day}"),
             // Two days have as much, so none has most.
-            (_, None) => format!("Used {all} times in four weeks"),
+            (_, None) => format!("Given {all} times in four weeks"),
         }
     }
 

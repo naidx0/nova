@@ -22,7 +22,7 @@ mod trouble;
 use crate::{
     Host, acts, copies, foreign, goals, lock, loops, memory, plans, routines, tools::refuse, turn::Order, words::GO_ON,
 };
-pub use clash::{both, keeps, keeps_at, knows, over, stay};
+pub use clash::{back, both, keeps, keeps_at, knows, over, stay};
 pub use github::GitHub;
 pub use mail::{Mailbox, offers_mail};
 use nova_model::{

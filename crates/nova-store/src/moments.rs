@@ -119,7 +119,8 @@ fn unsays(db: &Connection, id: MemoryId) -> Result<(bool, HashSet<MemoryId>)> {
         let mut its = db.prepare_cached("DELETE FROM moment_lines WHERE memory = ? RETURNING ids")?;
         for ids in its.query_map([id.0], |r| r.get::<_, String>(0))? {
             some = true;
-            for old in parse::<Vec<MemoryId>>(&ids?)? {
+            // One that is damaged names nobody, and goes all the same.
+            for old in parse::<Vec<MemoryId>>(&ids?).unwrap_or_default() {
                 // What stands there, still or again, keeps its own lines.
                 if !stands(db, old)? {
                     next.push(old);
@@ -149,9 +150,26 @@ pub(crate) fn begins(db: &Connection) -> Result<()> {
     all.iter().try_for_each(|it| notes(db, it.folder.as_deref(), comes(it)))
 }
 
+/// An older version of Nova forgets a sentence and knows of no moments. Whatever this one does leaves a line that says so:
+/// that it is forgotten, taken back, or went for another one.
+fn unsaid(db: &Connection) -> Result<()> {
+    let gone = "SELECT DISTINCT memory FROM moment_lines WHERE memory NOT IN
+        (SELECT id FROM rows WHERE json >= '{\"memory\"' AND json < '{\"memory#' AND NOT instr(json, '\"text\":\"\"'))
+        AND memory NOT IN (SELECT memory FROM moment_lines WHERE back IS NOT NULL OR json LIKE '{\"gone\"%')";
+    let all = db.prepare(gone)?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in all.into_iter().map(MemoryId) {
+        let mut went = db.prepare_cached("SELECT 1 FROM moment_lines WHERE instr(ids, ?)")?;
+        if !went.exists([json(&id)])? {
+            unsays(db, id)?;
+        }
+    }
+    Ok(())
+}
+
 /// What is old goes. Done when the file is opened.
 pub(crate) fn tidies(db: &Connection, now: Ms) -> Result<()> {
     forgets(db, now)?;
+    unsaid(db)?;
     db.execute("DELETE FROM moment_lines WHERE moment IN (SELECT id FROM moments WHERE at < ?)", [now - KEPT])?;
     let old = "moment IN (SELECT id FROM moments WHERE at < ?)";
     db.execute(&format!("DELETE FROM moment_lines WHERE json LIKE '{{\"gone\"%' AND {old}"), [now - BACK])?;
@@ -229,15 +247,17 @@ impl Write<'_> {
             "SELECT json, n, back IS NOT NULL, was, after FROM moment_lines WHERE moment = ? ORDER BY n",
         )?;
         let all = all.query_map([moment.0], |r| {
-            Ok(Kept {
-                change: column(r)?,
-                n: r.get(1)?,
-                back: r.get(2)?,
-                was: r.get::<_, Option<String>>(3)?.map_or(Ok(vec![]), |it| parse(&it))?,
-                after: r.get::<_, Option<String>>(4)?.map(|it| parse(&it)).transpose()?,
-            })
+            let (n, back) = (r.get(1)?, r.get(2)?);
+            let (was, after): (Option<String>, Option<String>) = (r.get(3)?, r.get(4)?);
+            // One that is damaged costs only itself.
+            let read = || {
+                let was = was.map_or(Ok(vec![]), |it| parse(&it)).ok()?;
+                let after = after.map(|it| parse(&it)).transpose().ok()?;
+                Some(Kept { n, change: column(r).ok()?, back, was, after })
+            };
+            Ok(read())
         })?;
-        Ok(all.collect::<rusqlite::Result<_>>()?)
+        Ok(all.filter_map(rusqlite::Result::transpose).collect::<rusqlite::Result<_>>()?)
     }
 
     /// All of a moment, or the line of it with this number. What changed since then stays as it is. Gives each two of which
@@ -347,13 +367,20 @@ impl Write<'_> {
     fn comes_back(&mut self, it: Memory) -> Result<()> {
         let (old, id) = (it.id, MemoryId::new());
         self.sets_memory(Memory { id, ..it }, None)?;
-        // Sessions were given it all the same.
-        self.db.execute("UPDATE given SET memory = ?1 WHERE memory = ?2", params![id.0, old.0])?;
         self.renames_memory(old, id)
     }
 
-    /// What was noted about one sentence is about the other from now on.
+    /// What was noted and counted of one sentence is of the other from now on.
     pub fn renames_memory(&mut self, old: MemoryId, new: MemoryId) -> Result<()> {
+        if old == new {
+            return Ok(());
+        }
+        self.db.execute(
+            "INSERT INTO given SELECT ?1, day, agent, times FROM given WHERE memory = ?2
+             ON CONFLICT DO UPDATE SET times = times + excluded.times",
+            params![new.0, old.0],
+        )?;
+        self.db.execute("DELETE FROM given WHERE memory = ?", [old.0])?;
         self.db.execute("UPDATE moment_lines SET memory = ?1 WHERE memory = ?2", params![new.0, old.0])?;
         for of in ["json", "ids", "was", "after"] {
             let sql = format!("UPDATE moment_lines SET {of} = replace({of}, ?1, ?2) WHERE instr({of}, ?1)");

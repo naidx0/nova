@@ -803,6 +803,15 @@ pub enum Own {
 pub const ROLE: MemoryId = MemoryId(Uuid::from_u128(0x6e6f_7661_0000_8000_8000_0000_0000_0001));
 pub const WANTS: MemoryId = MemoryId(Uuid::from_u128(0x6e6f_7661_0000_8000_8000_0000_0000_0002));
 pub const ROLE_LETTERS: usize = 80;
+/// So many letters a sentence that is remembered has at most.
+pub const SENTENCE_LETTERS: usize = 300;
+
+/// So many it has, in whatever writing, with one space between two words.
+pub fn sentence_letters(text: &str) -> usize {
+    let words = text.split_whitespace();
+    words.map(|it| it.chars().count() + 1).sum::<usize>().saturating_sub(1)
+}
+
 /// It is paid for with every turn.
 pub const WANTS_LETTERS: usize = 4_000;
 

@@ -57,6 +57,7 @@ mod names;
 pub mod notice;
 mod numbered;
 mod own;
+pub use own::is_code;
 mod places;
 mod plans;
 pub mod relay;
@@ -725,6 +726,8 @@ pub struct Desk {
     refused: HashMap<nova_model::AskId, Option<nova_model::AskId>>,
     /// What the engine said to who signs out, until the window has heard it.
     signed_out: Vec<(ActId, Result<(), String>)>,
+    /// What the person wrote to be remembered and an engine did not take. The window gives them their words back.
+    not_known: Vec<(MemoryId, String)>,
     /// This device, for life, and its name when it is no computer.
     me: Uuid,
     called: Option<String>,

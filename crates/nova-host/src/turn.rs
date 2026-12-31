@@ -3202,8 +3202,8 @@ impl Worker {
             rows = Some(all);
             told.changed |= !ended.wrote.is_empty();
             let looks = move || {
-                let (all, sites) = made::all(&told, &folder, t.at);
-                let seen = all.iter().filter_map(|url| library::look(url)).collect();
+                let (all, sites, code) = made::all(&told, &folder, t.at);
+                let seen = all.iter().chain(&code).filter_map(|url| library::look(url)).collect();
                 (all, sites, seen)
             };
             (ended.made, ended.sites, seen) = spawn_blocking(looks).await.unwrap_or_default();
