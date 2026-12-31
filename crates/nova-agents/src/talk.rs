@@ -358,7 +358,9 @@ impl Desk {
             call.took = Some(since.elapsed().as_millis() as i64);
         }
         let prints = call.state == CallState::Running
-            && old.is_some_and(|(old, _)| Call { out: call.out.clone(), ..old.clone() } == call);
+            && old.is_some_and(|(old, _)| {
+                Call { out: call.out.clone(), inked: call.inked.clone(), ..old.clone() } == call
+            });
         if prints && self.printed.is_some_and(|at| at.elapsed() < PRINTS) {
             self.previews.insert(part.into(), call);
             return;
@@ -573,7 +575,10 @@ impl Desk {
     pub fn output(&mut self, part: &str, output: &str) {
         let Some((old, _)) = self.calls.get(part) else { return };
         if old.state == CallState::Running && old.tool == Tool::Run && !output.is_empty() {
-            self.call(part, Call { out: crate::words::said(output), ..old.clone() });
+            self.call(
+                part,
+                Call { out: crate::words::said(output), inked: crate::words::inked(output), ..old.clone() },
+            );
         }
     }
 

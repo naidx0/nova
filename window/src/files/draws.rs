@@ -13,6 +13,8 @@ use super::read::{Got, Seen};
 const MOST: [usize; 2] = [4, 2];
 /// A good film takes the system half a second. A broken one it draws for ever.
 const SECONDS: u32 = 10;
+/// So many wait at the most, which is more than a window shows.
+const WAITS: usize = 64;
 const LOOKS: Duration = Duration::from_millis(20);
 
 type Job = Box<dyn FnOnce(&Draws) + Send>;
@@ -41,8 +43,11 @@ impl Draws {
             return;
         }
         all.waits[line].push(Box::new(job));
+        // Whoever scrolls past thousands looks at the last of them.
+        let left = (all.waits[line].len() > WAITS).then(|| all.waits[line].remove(0));
         if all.at_work[line] == MOST[line] {
-            return;
+            drop(all);
+            return drop(left);
         }
         all.at_work[line] += 1;
         let mine = self.clone();

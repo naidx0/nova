@@ -9,12 +9,12 @@ mod ear;
 mod extends;
 mod far;
 mod hello;
-mod idle;
 #[path = "../loading.rs"]
 mod loading;
 mod log;
 mod mouse;
 mod page;
+pub mod programs;
 mod screen;
 #[path = "../signing.rs"]
 mod signs;
@@ -170,7 +170,6 @@ struct Inner {
     maker: RefCell<String>,
     extensions: extends::Extensions,
     ahead: ahead::Ahead,
-    idle: idle::Idle,
     /// What rings for which page, and when. The system does not say how long a timer has left.
     rings: RefCell<Vec<(PageId, Timer, Instant)>>,
 }
@@ -231,7 +230,7 @@ const TIMERS: [Timer; 10] = [
     Timer::Whole,
     Timer::Seen,
     Timer::Ends,
-    Timer::Idle,
+    Timer::There,
     Timer::Away,
 ];
 const _: () = {
@@ -333,7 +332,6 @@ impl Pages {
             maker: RefCell::new(crate::signs::MAKER.into()),
             extensions: extends::Extensions::default(),
             ahead: ahead::Ahead::default(),
-            idle: idle::Idle::default(),
             rings: RefCell::default(),
         });
         // SAFETY: both hold a pointer to `inner`, which `drop` takes away from them before `inner` goes.
@@ -445,6 +443,10 @@ fn of_tests() -> String {
 thread_local! {
     /// How often an engine of this thread was told more of a page's place than where it lies, for the tests.
     pub static TOLD: Cell<usize> = const { Cell::new(0) };
+    /// So often Windows is taken to say no when a page is to sleep, for the tests: no page makes it say so.
+    pub static SAYS_NO: Cell<usize> = const { Cell::new(0) };
+    /// So often the engine does not say that a page is loaded, for the tests.
+    pub static LOSES_THE_END: Cell<usize> = const { Cell::new(0) };
 }
 
 impl Inner {
@@ -780,6 +782,10 @@ unsafe extern "system" fn on_window(
         let Some(inner) = borrow(inner as *const Inner) else { return DefSubclassProc(window, message, w, l) };
         // A page has the keyboard in a window of the engine's. For the person this one is still in front.
         if message == WM_KILLFOCUS && inner.keyboard.get().is_some() && GetForegroundWindow() == window {
+            return LRESULT(0);
+        }
+        if inner.is_a_pages(message, w) {
+            inner.mouse_message(message, w, l);
             return LRESULT(0);
         }
         // The window first: only it knows what lies over the page.

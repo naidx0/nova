@@ -88,10 +88,10 @@ fn every_look_can_be_read() {
         let image = s.image();
         let scale = s.window.ui.scale;
         let paper = image.pixel(((x + w / 2.0) * scale) as u32, ((y + h - 6.0) * scale) as u32).rgb();
-        // Glass can match the page exactly. What has to stand out is the placeholder on that glass.
         let placeholder =
             s.window.ui.node(s.all(".field")[0]).style().computed.var_color("--words3").unwrap().to_rgba8().rgb();
-        let contrast = if cfg!(target_os = "macos") { placeholder.contrast(paper) } else { paper.contrast(page) };
+        assert!(placeholder.contrast(paper) >= 4.5, "{}: {placeholder:?} on {paper:?}", ground.name());
+        let contrast = paper.contrast(page);
         steps.push((
             ground.name(),
             [
@@ -108,10 +108,9 @@ fn every_look_can_be_read() {
     let night = steps.iter().find(|it| it.0 == Ground::Night.name()).unwrap().1;
     for (name, has) in &steps {
         let mut least = night;
-        if cfg!(target_os = "macos") {
-            least[3] = 4.5;
-            assert!(has[3] >= 4.5);
-        } else if *name == Ground::Black.name() {
+        // The box has an edge in each of them, the same on both systems.
+        assert!(has[3] >= 1.2, "{name}: the box has {:.3} against the page", has[3]);
+        if *name == Ground::Black.name() {
             least[3] = 1.2;
         }
         assert!(
@@ -119,50 +118,29 @@ fn every_look_can_be_read() {
             "{name}: {has:.3?}, at least {least:.3?}"
         );
     }
-    // The box of Nova's own talk is seen on its glass too: on that of a Mac, and on that of the others.
+    // The box of Nova's own talk is seen on its glass too, and what is written in it is read.
     let mut n = Screen::new();
     n.until("Nova is known", |n| n.window.nova.desk.nova().is_some());
     crate::reach::come(&mut n.window.nova);
     n.run(400.0);
-    let mut has = vec![];
-    for clear in [true, false] {
-        let root = n.window.ui.root();
-        n.window.ui.toggle_class(root, "clear", clear);
-        for ground in Ground::ALL {
-            wears(&mut n, ground);
-            let [x, y, w, h] = n.rect(n.one(".from-nova .box"));
-            let (image, scale) = (n.image(), n.window.ui.scale);
-            let at = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb();
-            let paper = at(x + w / 2.0, y + 5.0);
-            let ink = n
-                .window
-                .ui
-                .node(n.one(".from-nova .field"))
-                .style()
-                .computed
-                .var_color("--words3")
-                .unwrap()
-                .to_rgba8()
-                .rgb();
-            has.push((
-                clear,
-                ground,
-                if clear { ink.contrast(paper) } else { paper.contrast(at(x - 4.0, y + h / 2.0)) },
-            ));
-        }
-    }
-    for (clear, ground, is) in &has {
-        let night = has.iter().find(|it| it.0 == *clear && it.1 == Ground::Night).unwrap().2;
-        assert!(
-            *is >= if *clear { 4.5 } else { night.min(1.2) - 0.02 },
-            "{} on glass, {clear}: {is:.3} of {has:.3?}",
-            ground.name()
-        );
+    for ground in Ground::ALL {
+        wears(&mut n, ground);
+        let [x, y, w, h] = n.rect(n.one(".from-nova .box"));
+        let (image, scale) = (n.image(), n.window.ui.scale);
+        let at = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb();
+        let paper = at(x + w / 2.0, y + 5.0);
+        let field = n.window.ui.node(n.one(".from-nova .field")).style().computed.var_color("--words3");
+        let (is, tells) = (field.unwrap().to_rgba8().rgb().contrast(paper), paper.contrast(at(x - 4.0, y + h / 2.0)));
+        assert!(is >= 4.5 && tells >= 1.2, "{} on glass: {is:.3}, against its sheet {tells:.3}", ground.name());
     }
     // And in the small window, whose ground is one for all looks.
     for ground in Ground::ALL {
         wears(&mut n, ground);
-        let small = value(&n, "--box-small").contrast(Rgb8([20, 20, 20]));
+        let fill =
+            n.window.ui.node(n.one(".from-nova .box")).style().computed.color(Property::BackgroundColor).to_rgba8();
+        let part = f64::from(fill.0[3]) / 255.0;
+        let on = |tone: u8| (f64::from(tone) * part + 20.0 * 0.3 * (1.0 - part)).round() as u8;
+        let small = Rgb8([on(fill.0[0]), on(fill.0[1]), on(fill.0[2])]).contrast(Rgb8([20, 20, 20]));
         assert!(small >= 1.15, "{}: the box of the small window has {small:.3}", ground.name());
     }
     // Code in a bubble is seen on it.

@@ -999,7 +999,10 @@ impl Speaks {
         let Some(last) = preview.lines().rev().find(|s| !s.trim().is_empty()) else { return };
         let result = words::one_line(&words::plain(last), 160);
         if !result.is_empty() {
-            desk.call(id, Call { out: words::said(preview), result, ..begins(name, input, desk) });
+            desk.call(
+                id,
+                Call { out: words::said(preview), inked: words::inked(preview), result, ..begins(name, input, desk) },
+            );
         }
     }
 
@@ -1354,7 +1357,8 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
         _ => CallState::Done,
     };
     let changes = (tool == Tool::Write && !failed).then(|| changes(name, input, details)).flatten();
-    Call { out, tool, target, why: why(input), result, state, changes, saw, ..Call::default() }
+    let inked = if tool == Tool::Run { words::inked(printed) } else { vec![] };
+    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, ..Call::default() }
 }
 
 /// Where its model writes what a step is for. It takes that out of what the tool gets.

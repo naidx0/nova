@@ -529,6 +529,12 @@ impl nova_link::Outside for Service {
         })
     }
 
+    fn lets_in(&self, who: &str) -> bool {
+        let all = self.active.get().map(|device| device.devices());
+        // Before it is open nobody knows, and nobody comes in either.
+        !matches!(all, Some(Ok(all)) if !all.iter().any(|it| it.incoming && it.id.to_string() == who))
+    }
+
     fn look(&self) -> Later<'_, io::Result<Option<nova_link::Way>>> {
         Box::pin(async {
             if !self.known()? {

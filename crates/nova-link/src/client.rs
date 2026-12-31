@@ -444,6 +444,7 @@ struct Kept {
     gets: Vec<(u64, Get)>,
     pages: Option<Vec<ThingId>>,
     keeps: Option<Vec<ThingId>>,
+    rests: Option<Vec<ThingId>>,
     yours: Option<Vec<Yours>>,
     lent: Option<Vec<Lent>>,
     /// None between connections, then the remaining words queued before Welcome.
@@ -530,6 +531,7 @@ impl Kept {
             Up::Get { id, get } => self.gets.push((id, get)),
             Up::Pages(pages) => self.pages = Some(pages),
             Up::Keeps(keeps) => self.keeps = Some(keeps),
+            Up::Rests(rests) => self.rests = Some(rests),
             Up::Yours(yours) => self.yours = Some(yours),
             Up::Lent(lent) => self.lent = Some(lent),
             Up::Busy(busy) => self.busy = busy,
@@ -537,8 +539,8 @@ impl Kept {
             Up::Prints(prints) => self.quiet = !prints,
             // `nova_terminal::Copy` says again what counts after a break, and who asked for a page is gone with the connection.
             Up::Hello { .. } | Up::Terminal { .. } | Up::Paged { .. } => {}
-            // Whoever still writes says it again.
-            Up::Soon(_) => {}
+            // Whoever still writes says it again, and a window tells all that it used when the list is there again.
+            Up::Soon(_) | Up::Uses(_) => {}
         }
     }
 
@@ -615,6 +617,7 @@ impl Kept {
             | Down::Again { .. }
             | Down::SetHere(_)
             | Down::PageCut { .. }
+            | Down::ShowLent { .. }
             | Down::PageMay { .. } => true,
             Down::Devices(_)
             | Down::Plans(_)
@@ -641,6 +644,7 @@ impl Kept {
         let gets = self.gets.iter().map(|(id, get)| Up::Get { id: *id, get: get.clone() });
         let pages = self.pages.iter().cloned().map(Up::Pages);
         let keeps = self.keeps.iter().cloned().map(Up::Keeps);
+        let rests = self.rests.iter().cloned().map(Up::Rests);
         let yours = self.yours.iter().cloned().map(Up::Yours);
         // Before the acts: a yes to an agent means one of these.
         let lent = self.lent.iter().cloned().map(Up::Lent);
@@ -659,6 +663,7 @@ impl Kept {
             .chain(gets)
             .chain(pages)
             .chain(keeps)
+            .chain(rests)
             .chain(yours)
             .chain(busy)
             .collect()

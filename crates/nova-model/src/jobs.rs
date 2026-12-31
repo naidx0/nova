@@ -42,6 +42,21 @@ pub struct Port {
     pub page: Option<String>,
 }
 
+/// What runs on a computer and is no `Job`, because no session began it: a server that somebody started there, or a command in
+/// a terminal of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Running {
+    /// The folder of its project, by its name, or what runs in the terminal. Never the line it was started with.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<Port>,
+    pub since: Ms,
+    /// The terminal of Nova that it runs in. `Act::Job` with that one's number, also as the job, ends it. Nothing: it was
+    /// started outside of Nova, and Nova does not end it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<ThingId>,
+}
+
 impl Port {
     /// The one address for all names of this computer.
     pub fn address(&self) -> String {

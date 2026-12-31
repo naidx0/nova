@@ -60,7 +60,8 @@ pub fn saves_power() -> bool {
     system::saves_power()
 }
 
-/// Whoever sits here sees this computer from another one, by Remote Desktop. A Mac does not tell.
+/// Whoever sits here sees this computer from another one, by Remote Desktop. It can begin and end while a program runs. A
+/// Mac does not tell.
 pub fn remote() -> bool {
     system::remote()
 }
@@ -77,6 +78,12 @@ pub struct Awake(#[allow(dead_code, reason = "held for its end")] Option<system:
 
 pub fn awake() -> Awake {
     Awake(system::awake())
+}
+
+/// How long this computer was awake, from some moment on. It stands still while the computer sleeps, as the clock on the wall
+/// does not.
+pub fn awake_for() -> std::time::Duration {
+    system::awake_for()
 }
 
 /// Nobody can see this window, because it is small or others lie over all of it. `window` is its `HWND`. On a Mac the

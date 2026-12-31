@@ -175,10 +175,19 @@ impl Used {
 
     /// The same while it is at it: "Reading Receipt is one cent short", "Searching for cent".
     pub fn now(&self, place: &str, of: &str) -> String {
+        self.alone(self.verb[1], place, of)
+    }
+
+    /// And once it is over: "Read Receipt is one cent short", "Searched for cent".
+    pub fn did(&self, place: &str, of: &str) -> String {
+        self.alone(self.verb[2], place, of)
+    }
+
+    fn alone(&self, verb: &str, place: &str, of: &str) -> String {
         match self.verb {
-            _ if of.is_empty() || !self.looks() => self.said(self.verb[1], place, of, 1),
-            verb if verb == SEARCH => format!("{} for {of}", verb[1]),
-            verb => format!("{} {of}", verb[1]),
+            _ if of.is_empty() || !self.looks() => self.said(verb, place, of, 1),
+            SEARCH => format!("{verb} for {of}"),
+            _ => format!("{verb} {of}"),
         }
     }
 

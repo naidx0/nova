@@ -10,7 +10,7 @@ default-run = "nova-host"
 
 [features]
 # An agent, a server, a key store and a GitHub that only pretend. Never in what people get: `tools/pack.py` looks.
-pretend = ["nova-changes/pretend"]
+pretend = ["nova-changes/pretend", "nova-mcp/pretend"]
 
 [dependencies]
 nova-agents.workspace = true

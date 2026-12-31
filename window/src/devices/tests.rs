@@ -32,13 +32,13 @@ pub fn link() -> String {
     format!("nova://join/#{}.{}", "5d".repeat(32), "a0".repeat(16))
 }
 
-async fn device(book: &MemoryLookup) -> Device {
+async fn device(book: &MemoryLookup, own: Arc<Memory>) -> Device {
     let builder = Endpoint::builder(presets::Minimal)
         .clear_ip_transports()
         .bind_addr("127.0.0.1:0")
         .unwrap()
         .address_lookup(book.clone());
-    let identity = Identity::open(Arc::new(Memory::default())).unwrap();
+    let identity = Identity::open(own).unwrap();
     let device = identity.bind(builder, RelayMode::Disabled).await.unwrap();
     book.set_endpoint_info(EndpointAddr::new(device.id()).with_ip_addr(device.sockets()[0]));
     device
@@ -50,30 +50,91 @@ pub fn screen(name: &str, book: &MemoryLookup) -> Screen {
 }
 
 pub fn screen_with(name: &str, book: &MemoryLookup, before: impl FnOnce(&std::path::Path)) -> Screen {
+    screen_and_engine(name, book, before).0
+}
+
+/// The same, and with it the engine, which one can turn off and on again.
+pub fn screen_and_engine(name: &str, book: &MemoryLookup, before: impl FnOnce(&std::path::Path)) -> (Screen, TurnsOff) {
     let data = tempfile::tempdir().unwrap();
     before(data.path());
-    engine(&data, name, book);
-    Screen::on(data)
+    let engine = TurnsOff { path: data.path().into(), name: name.into(), book: book.clone(), own: Arc::default() };
+    engine.on();
+    (Screen::on(data), engine)
 }
 
 fn engine(data: &TempDir, name: &str, book: &MemoryLookup) {
-    let (path, name, book) = (data.path().to_path_buf(), name.to_string(), book.clone());
+    TurnsOff { path: data.path().into(), name: name.into(), book: book.clone(), own: Arc::default() }.on();
+}
+
+/// The engine of one computer. It keeps who it is, as a real one does in its key store.
+pub struct TurnsOff {
+    path: std::path::PathBuf,
+    name: String,
+    book: MemoryLookup,
+    own: Arc<Memory>,
+}
+
+impl TurnsOff {
+    /// As `nova stop` does it, whatever runs there.
+    pub fn off(&self) {
+        use nova_link::Road;
+        Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let stream = nova_link::Local::of(&self.path).unwrap().dial().await.unwrap();
+            let (mut ear, line, send) = nova_link::open(stream);
+            let it = nova_model::MakeRoom { program: String::new(), now: true, idle: false, stops: true };
+            line.send(nova_link::Out::words(&it).unwrap());
+            tokio::select! {
+                said = ear.next::<nova_model::Stays>() => assert_eq!(said.unwrap(), nova_model::Stays::Leaves),
+                _ = send => panic!("the line ended before the engine said anything"),
+            }
+        });
+    }
+
+    pub fn on(&self) {
+        runs(self.path.clone(), self.name.clone(), self.book.clone(), self.own.clone(), std::future::pending());
+    }
+}
+
+/// The same as `screen`, until it goes away: this computer is off from then on.
+fn screen_that_ends(name: &str, book: &MemoryLookup) -> (Screen, tokio::sync::oneshot::Sender<()>) {
+    let (data, (ends, end)) = (tempfile::tempdir().unwrap(), tokio::sync::oneshot::channel());
+    runs(data.path().into(), name.into(), book.clone(), Arc::default(), async { _ = end.await });
+    (Screen::on(data), ends)
+}
+
+fn runs(
+    path: std::path::PathBuf,
+    name: String,
+    book: MemoryLookup,
+    own: Arc<Memory>,
+    end: impl Future<Output = ()> + Send + 'static,
+) {
     std::thread::spawn(move || {
         Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
-            let device = device(&book).await;
+            let device = device(&book, own).await;
             let agents = nova_host::pretend_agents(&path);
             let mut words = ["--exact", "--ignored", "tests::the_tools_of_an_agent", "mcp"].map(String::from).to_vec();
             words.push(path.display().to_string());
-            let options = Options {
+            let options = || Options {
                 folder: path.clone(),
-                name,
+                name: name.clone(),
                 limits: Limits::default(),
-                agents,
-                tools: Some((std::env::current_exe().unwrap(), words)),
+                agents: agents.clone(),
+                tools: Some((std::env::current_exe().unwrap(), words.clone())),
                 outside: vec![],
                 keys: Some(Arc::new(PretendKeys { folder: path.clone(), all: Mutex::default() })),
             };
-            nova_host::run_with_door(options, Some(device.managed(&path))).await
+            let mut its = options();
+            // It looks at a GitHub only where a test puts one: `gh.json`, or one that its installer will bring.
+            if ["gh.json", "makers/gh.new"].iter().any(|it| path.join(it).is_file()) {
+                let mut all = options();
+                nova_host::pretends(&mut all, false);
+                its.outside = all.outside;
+            }
+            tokio::select! {
+                _ = nova_host::run_with_door(its, Some(device.managed(&path))) => {}
+                () = end => {}
+            }
         })
     });
 }
@@ -330,7 +391,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
 
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
-    assert_eq!(b.says(".foot-away .gone"), "Desk");
+    assert_eq!(b.says(".foot-away"), "Desk is away. Your words wait here");
 }
 
 #[test]
@@ -569,6 +630,118 @@ fn only_the_computer_that_got_the_link_answers_for_it() {
     assert_eq!(left(&s), ["desk", "loft"]);
 }
 
+/// Two real engines and two windows. Four of six parts are there when it is stopped and its computer goes away. In the
+/// window of the other one a press goes on with it, with two parts more, and no answer comes twice.
+#[test]
+fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
+    let book = MemoryLookup::new();
+    let (mut a, off) = screen_that_ends("Desk", &book);
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
+    b.press("#yes");
+    b.until("the question is over", |s| s.says(".yes-done") == "Done");
+    b.run(1_500.0);
+    b.press("#settings-close");
+    b.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let six = "say One costs 1 euro\\nplan +One, Two, Three, Four, Five, Six\\nsay Two costs 2 euros\\nplan +One, +Two, \
+               Three, Four, Five, Six\\nsay Three costs 3 euros\\nplan +One, +Two, +Three, Four, Five, Six\\nsay Four \
+               costs 4 euros\\nplan +One, +Two, +Three, +Four, Five, Six\\nhold";
+    b.say(&format!("tool start {{\"computer\": \"Desk\", \"name\": \"Prices\", \"words\": \"{six}\"}}"));
+    let boss = b.window.nova.here().unwrap();
+    let old = |s: &Screen| s.window.nova.desk.helpers_of(boss).first().and_then(|it| it.thing);
+    b.until("it is there", |s| old(s).is_some());
+    let first = old(&b).unwrap();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
+    b.until("four are done", |s| s.window.nova.desk.thing(first).is_some_and(|it| it.relay.done == 4));
+    b.run(400.0);
+    assert!(b.all(".talk-relay").is_empty(), "while it works its own line says all");
+    b.shots("relay-works", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+
+    b.window.nova.act(|d| d.stop(first));
+    b.until("it is stopped", |s| s.says(".talk-relay").contains("Stopped4 of 6 done, next: Five"));
+    assert_eq!(b.each(".talk-relay button"), ["Go on here"], "at the Desk it goes on with a word in its box");
+    b.in_all_looks("relay-stopped");
+    off.send(()).unwrap();
+    b.until("it is away", |s| s.says(".talk-relay").contains("Desk is away4 of 6 done, next: Five"));
+    b.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    b.run(400.0);
+    assert_eq!(b.each(".talk-relay button"), ["Go on here"]);
+    b.press(".talk-relay [data-does=\"elsewhere\"]");
+    b.run(100.0);
+    assert!(b.all(".pop:not(.closing) .mi").is_empty(), "there is nothing to choose");
+    b.until("the next one is in front", |s| s.window.nova.here().is_some_and(|it| it != first && it != boss));
+    let next = b.window.nova.here().unwrap();
+    b.until("all six are there", |s| s.window.nova.desk.thing(next).is_some_and(|it| it.relay.done == 6 && !it.busy()));
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
+    b.until("the first one leads there", |s| {
+        s.says(".talk-relay").starts_with("Finished on LaptopPrices 2, 6 of 6 done")
+    });
+    assert!(b.all(".talk-settled").is_empty(), "one line says all");
+    b.shots("relay-leads", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+    b.press(".talk-relay [data-does=\"there\"]");
+    b.run(300.0);
+    assert_eq!(b.window.nova.here(), Some(next));
+
+    // Its session has each part once.
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(boss)));
+    // The list at the side has its last words before the talk does.
+    let last = |s: &Screen| s.each(".row-answer").pop().unwrap_or_default();
+    b.until("what came of it", |s| last(s).contains("Now there is all: Five, Six"));
+    b.run(1_000.0);
+    b.shots("relay-session", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+    // Before that it heard of the stop, with what was said last.
+    let said = last(&b);
+    assert_eq!(said.matches("costs 4 euros").count(), 1, "{said}");
+    assert!(!said.contains("Five costs"), "{said}");
+}
+
+/// It wants a window of the computer on which it works. The other one says in one line that it waits for a yes there and has
+/// no button that says one, only the way there: a press brings its session in front on that computer, where it is asked.
+#[test]
+fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
+    let book = MemoryLookup::new();
+    let mut a = screen("Desk", &book);
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
+    b.press("#yes");
+    b.until("the question is over", |s| s.says(".yes-done") == "Done");
+    b.run(1_500.0);
+    b.press("#settings-close");
+    b.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let borrow = "tool borrow {\\\"window\\\": \\\"Invoices\\\", \\\"why\\\": \\\"The numbers are only there.\\\"}";
+    b.say(&format!("tool start {{\"computer\": \"Desk\", \"name\": \"Clerk\", \"words\": \"{borrow}\"}}"));
+    let boss = b.window.nova.here().unwrap();
+    let helper = |s: &Screen| s.window.nova.desk.helpers_of(boss).first().and_then(|it| it.thing);
+    b.until("it is there", |s| helper(s).is_some());
+    let clerk = helper(&b).unwrap();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(clerk)));
+    let waits = "Waits for a yes at DeskMay I use the window \"Invoices\"?";
+    b.until("one line says so", |s| s.says(".talk-relay").starts_with(waits));
+    assert!(b.all(".question").is_empty(), "nothing here says yes");
+    assert_eq!(b.each(".talk-relay button"), ["Show it there"]);
+    b.in_all_looks("yes-there");
+
+    a.until("the session is known there", |s| s.window.nova.desk.thing(clerk).is_some());
+    assert_ne!(a.window.nova.here(), Some(clerk));
+    b.press(".talk-relay [data-does=\"shows\"]");
+    for _ in 0..200 {
+        a.run(16.0);
+        b.run(16.0);
+        if a.window.nova.here() == Some(clerk) && b.window.nova.note().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!((a.window.nova.here(), b.window.nova.note()), (Some(clerk), Some("Open on Desk now. Say yes there")));
+    a.until("it is asked there", |s| s.each(".question .pill") == ["Lend it", "Do not lend it"]);
+    a.in_all_looks("yes-here");
+    // It is on its way into its place, and until then a press there meets the talk behind it.
+    a.run(600.0);
+    a.press(".question .pill:not(.main)");
+    a.until("it is answered there", |s| s.all(".question").is_empty());
+    b.until("it goes on by itself", |s| s.all(".talk-relay").is_empty() && s.text().contains("Do not lend it"));
+}
+
 #[test]
 fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     let book = MemoryLookup::new();
@@ -586,7 +759,8 @@ fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     b.run(400.);
     b.press("#setup-here");
     b.run(300.);
-    b.choose("New session on Desk");
+    assert!(b.says("#set-session-0").contains("New session on Desk"));
+    b.press("#set-session-0");
     b.run(400.);
     let desk = &b.window.nova.desk;
     assert_eq!(desk.over(), nova_desk::Over::Nothing);
@@ -598,6 +772,68 @@ fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     b.until("the answer", |s| s.says(".answer").contains("Done on the desk"));
     let session = b.window.nova.here().unwrap();
     a.until("the session ran there", |s| s.window.nova.desk.thing(session).is_some());
+}
+
+/// Both fields began well inside their card and ended at its very edge.
+#[test]
+fn the_fields_for_a_link_have_the_same_margin_on_both_sides() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    for (wide, high) in [(480.0, 700.0), (860.0, 700.0), (1440.0, 900.0)] {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        super::join(&mut s.window.nova);
+        s.until("the fields", |s| !s.all("#join-link").is_empty());
+        s.run(400.0);
+        let card = s.rect(s.window.ui.query_all(".connect").unwrap()[0]);
+        for id in ["#join-link", "#join-digits"] {
+            let it = s.rect(s.one(id));
+            let [left, right] = [it[0] - card[0], card[0] + card[2] - it[0] - it[2]];
+            assert!(left > 0.0 && (left - right).abs() <= 0.5, "{id} at {wide}: {left} and {right}");
+        }
+    }
+}
+
+/// It comes from anywhere, so it only fills in what one would paste. The digits and the yes stay with the person.
+#[test]
+fn a_pressed_link_opens_the_sheet_with_it_and_sends_nothing_before_the_sixth_digit() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    // In another program, as the system hands it on.
+    crate::setup::links(&mut b.window.nova, &[link.clone()]);
+    b.until("the sheet", |s| !s.all("#join-digits").is_empty());
+    b.run(300.0);
+    let value = |s: &Screen, id: &str| s.window.ui.input_value(s.one(id)).to_owned();
+    assert_eq!((value(&b, "#join-link"), value(&b, "#join-digits")), (link.clone(), String::new()));
+    assert_eq!(b.window.ui.focused(), Some(b.one("#join-digits")));
+    b.types(&digits[..5]);
+    b.run(300.0);
+    assert!(matches!(b.window.nova.see::<Devices>().step, Step::Join { busy: false }), "five are not enough");
+    assert_eq!((b.window.nova.roads().len(), a.window.nova.see::<Devices>().any()), (1, false));
+
+    // Pressed in a talk, it is the same, and what was typed for another link is gone.
+    let thing = b.window.nova.desk.front().thing().unwrap_or_default();
+    crate::talk::follow(&mut b.window.nova, thing, &super::tests::link());
+    b.run(64.0);
+    assert_eq!((value(&b, "#join-link"), value(&b, "#join-digits")), (super::tests::link(), String::new()));
+    crate::setup::links(&mut b.window.nova, &["nova://join/#5d5d".into()]);
+    b.run(64.0);
+    assert_eq!(b.says(".device-trouble"), "This link is not whole. Copy it once more");
+    assert_eq!(b.window.ui.focused(), Some(b.one("#join-link")));
+
+    // Pressed where it was made, it leaves the digits as they are.
+    crate::setup::links(&mut a.window.nova, &[link.clone()]);
+    a.run(64.0);
+    assert_eq!(
+        (a.says("#device-digits"), a.window.nova.note()),
+        (digits.clone(), Some("This link is for the other computer"))
+    );
+
+    crate::setup::links(&mut b.window.nova, &[link]);
+    b.run(64.0);
+    b.types(&digits);
+    b.until("the other computer", |s| s.window.nova.roads().len() == 2);
+    b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
 }
 
 /// Two talks of a real other computer, and a press in each on a file that lies only there, one right after the other. The first
@@ -649,5 +885,199 @@ fn files_that_two_talks_there_name_each_come_beside_their_own() {
             .filter_map(|it| Some(it.rsplit('/').next()?.to_owned()))
             .collect();
         assert_eq!(beside, [file]);
+    }
+}
+
+/// One walk, with the same presses in each version of Nova: what a person sees when a helper on another computer is stopped,
+/// that computer goes away and the work is to go on, when something there waits for a yes, and when they press on a step.
+/// What a version does not have is not pressed, and the picture shows what stands there instead.
+#[test]
+fn pictures_of_a_helper_that_goes_on_elsewhere() {
+    let looks = |s: &mut Screen, name: &str| {
+        for look in ["night", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.shots(&format!("go-{name}-{look}"), &[(860.0, 900.0), (1440.0, 900.0)], 700.0);
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(400.0);
+    };
+    let book = MemoryLookup::new();
+    let (mut a, off) = screen_that_ends("Desk", &book);
+    let (mut b, road) = joined(&mut a, &book);
+    b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
+    b.press("#yes");
+    b.until("the question is over", |s| s.says(".yes-done") == "Done");
+    b.run(1_500.0);
+    b.press("#settings-close");
+    b.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let helper = |s: &Screen, of| s.window.nova.desk.helpers_of(of).first().and_then(|it| it.thing);
+
+    // It waits for a window of the Desk.
+    let borrow = "tool borrow {\\\"window\\\": \\\"Invoices\\\", \\\"why\\\": \\\"The numbers are only there.\\\"}";
+    b.say(&format!("tool start {{\"computer\": \"Desk\", \"name\": \"Clerk\", \"words\": \"{borrow}\"}}"));
+    let asks = b.window.nova.here().unwrap();
+    b.until("it is there", |s| helper(s, asks).is_some());
+    let clerk = helper(&b, asks).unwrap();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(clerk)));
+    b.until("what it asks", |s| s.text().contains("May I use the window \"Invoices\"?"));
+    b.run(1_000.0);
+    looks(&mut b, "yes");
+    b.window.nova.act(|d| d.stop(clerk));
+    b.run(1_000.0);
+
+    // It has four of six parts.
+    let six = "say One costs 1 euro\\nplan +One, Two, Three, Four, Five, Six\\nsay Two costs 2 euros\\nplan +One, +Two, \
+               Three, Four, Five, Six\\nsay Three costs 3 euros\\nplan +One, +Two, +Three, Four, Five, Six\\nsay Four \
+               costs 4 euros\\nplan +One, +Two, +Three, +Four, Five, Six\\nhold";
+    b.press("#new-tab");
+    b.run(400.0);
+    b.say(&format!("tool start {{\"computer\": \"Desk\", \"name\": \"Prices\", \"words\": \"{six}\"}}"));
+    let boss = b.window.nova.here().unwrap();
+    b.until("it is there", |s| helper(s, boss).is_some());
+    let first = helper(&b, boss).unwrap();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
+    // Its task has these words, too. Here it is the helper who says them.
+    b.until("four are done", |s| s.says(".answer").contains("Four costs 4 euros"));
+    b.run(1_000.0);
+    looks(&mut b, "works");
+    b.window.nova.act(|d| d.stop(first));
+    b.until("it is stopped", |s| s.text().contains("Stopped after"));
+    // The window hears the Desk by itself, and the engine here a moment later. It knows then what is missing.
+    b.until("how far it came", |s| s.says(".talk-relay").contains("4 of 6 done, next: Five"));
+    b.run(1_000.0);
+    looks(&mut b, "stopped");
+    off.send(()).unwrap();
+    b.until("the Desk is away", |s| s.text().contains("Desk is away"));
+    b.run(1_000.0);
+    looks(&mut b, "away");
+    if !b.all("[data-does=\"elsewhere\"]").is_empty() {
+        b.press("[data-does=\"elsewhere\"]");
+        b.until("the rest is done here", |s| {
+            let next = s.window.nova.here().filter(|it| *it != first);
+            next.and_then(|it| s.window.nova.desk.thing(it)).is_some_and(|it| !it.busy() && it.line.contains("Six"))
+        });
+        b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
+        b.run(1_000.0);
+    }
+    looks(&mut b, "after");
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(boss)));
+    b.run(1_000.0);
+    looks(&mut b, "session");
+    drop(b);
+
+    // Two steps on a computer that is there: a page with a sign-in, and a window that was lent there.
+    _ = road;
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (space, talk, page) = ("2".repeat(8), "3".repeat(8), "4".repeat(8));
+    let id = |it: &str| format!("{it}-0000-7000-8000-000000000000");
+    let row = |it: &str, name: &str, kind: nova_model::Kind| {
+        let [it, space] = [it, &space].map(|it| id(it).parse::<uuid::Uuid>().unwrap());
+        let (it, space) = (nova_model::ThingId(it), nova_model::WorkspaceId(space));
+        nova_model::Thing { rev: 1, ..nova_model::Thing::new(it, space, kind, name.into(), 1) }
+    };
+    let thread = row(&talk, "Review", nova_model::Kind::Thread { pick: None });
+    let (talk, url) = (thread.id, "https://bank.example/".to_owned());
+    let bank = row(&page, "Bank", nova_model::Kind::Page { url, profile: nova_model::Profile::Mine });
+    let bank = nova_model::Thing { from: Some(talk), with: Some(talk), ..bank };
+    let project = nova_model::Workspace::new(bank.workspace, "Shop".into(), None, 1);
+    let rows = vec![
+        nova_model::Row::Workspace(nova_model::Workspace { rev: 1, ..project }),
+        nova_model::Row::Thing(thread),
+        nova_model::Row::Thing(bank.clone()),
+    ];
+    let host = nova_model::Host {
+        id: nova_model::HostId::new(),
+        name: "Studio".into(),
+        system: "macos".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
+    let did = |name: &str, thing, leads: Option<String>| {
+        nova_model::Body::Did(nova_model::tools::Did {
+            what: nova_model::tools::What::Read,
+            thing,
+            name: name.into(),
+            no: None,
+            picture: None,
+            sign_in: thing.map(|_| true),
+            set: None,
+            drew: None,
+            said: None,
+            sorted: None,
+            leads,
+            shown: false,
+        })
+    };
+    let bodies = [
+        did("Bank", Some(bank.id), None),
+        did("Order form", None, Some(format!("window:{}", id("55555555")))),
+        nova_model::Body::Words { text: "There it is.".into(), done: true },
+        nova_model::Body::Ended(nova_model::Ended {
+            why: nova_model::Why::Done,
+            took: 34_000,
+            ..nova_model::Ended::default()
+        }),
+    ];
+    let (at, run) = (crate::nova::now() - 600_000, Some(nova_model::RunId::new()));
+    let items = bodies.into_iter().zip(1..).map(|(body, n)| nova_model::Item {
+        id: nova_model::ItemId::new(),
+        thing: talk,
+        n,
+        rev: 5,
+        at: at + n as i64,
+        run,
+        stands: None,
+        body,
+    });
+    let items: Vec<_> = items.collect();
+    s.window.nova.act(|d| {
+        let (start, nova) = (nova_model::StartId::new(), nova_model::ThingId::new());
+        d.link("other");
+        d.hear("other", nova_model::Down::Welcome { protocol: nova_model::PROTOCOL, host, start, nova });
+        d.hear("other", nova_model::Down::Rows { rev: 1, rows, anew: true });
+        for id in 1..99 {
+            let no = nova_model::No { code: nova_model::NoCode::Missing, words: String::new() };
+            d.hear("other", nova_model::Down::Got { id, got: Err(no) });
+        }
+        d.go(nova_desk::View::Thing(talk));
+    });
+    s.run(48.0);
+    s.window.nova.act(|d| {
+        d.hear("other", nova_model::Down::Items { thing: talk, rev: 5, items, older: Some(false), anew: true });
+        d.stand(talk, u64::MAX);
+    });
+    s.run(400.0);
+    s.press(".took");
+    s.run(400.0);
+    for all in [".told-head[aria-expanded=\"false\"]", ".told-quiet"] {
+        if let Some(it) = s.all(all).first().copied() {
+            s.press_with(it, stencil_ui::PointerButton::Primary);
+            s.run(400.0);
+        }
+    }
+    for (step, name) in [("Bank", "page"), ("Order form", "window")] {
+        let lines = s.all(":is(.work-line, .told-line)");
+        let line = lines.into_iter().find(|it| s.window.ui.text_content(*it).contains(step));
+        s.window.nova.asked.clear();
+        s.press_with(line.unwrap_or_else(|| panic!("no {step} in {}", s.text())), stencil_ui::PointerButton::Primary);
+        s.run(100.0);
+        // Studio did it, where it was asked.
+        let asked = s.window.nova.asked.iter().filter_map(|it| {
+            let it = serde_json::to_value(it).unwrap();
+            it["get"]["get"]["show"].is_object().then(|| it["get"]["id"].clone())
+        });
+        if let Some(id) = asked.last() {
+            let got = serde_json::json!({"got": {"id": id, "got": {"Ok": {"shown": null}}}});
+            s.window.nova.hear("other", vec![serde_json::from_value(got).unwrap()]);
+        }
+        s.run(300.0);
+        for look in ["night", "black"] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.shots(&format!("go-step-{name}-{look}"), &[(860.0, 900.0), (1440.0, 900.0)], 200.0);
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(400.0);
     }
 }

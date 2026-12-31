@@ -967,7 +967,5 @@ fn what_is_begun_before_the_engine_is_there_is_there_when_it_comes() {
     let mut s = Screen::before_its_engine();
     s.say("say It is heard.");
     s.engine_comes();
-    s.until("the answer", |s| {
-        s.says(".talk-says").contains("It is heard.") || s.says(".talk-scroll").contains("It is heard.just")
-    });
+    s.until("the answer", |s| s.says(".answer").contains("It is heard."));
 }

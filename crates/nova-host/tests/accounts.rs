@@ -191,7 +191,8 @@ async fn nothing_changes_the_account_at_a_limit_but_a_press() {
     w.say(one, "say One\nlimit 60").await;
     w.until("at its limit", |w| w.things[&one].limit.is_some()).await;
     w.until("a card", |w| w.decisions.iter().any(|it| it.source == "trouble" && it.state == Decided::Open)).await;
-    w.say(other, "limit 60").await;
+    // It would wait for the plan of the first one. The person says that it goes all the same.
+    w.say_by_hand(other, "say Two\nlimit 60").await;
     w.ended(other, 1).await;
     w.wait(500).await;
     host.kill_and_start();
@@ -216,6 +217,25 @@ async fn nothing_changes_the_account_at_a_limit_but_a_press() {
         ("pretend-2", None, vec!["pretend@2"])
     );
     assert_eq!(w.ends(other).len(), 1, "the other session waits as before");
+}
+
+/// Nothing came of it yet, so it waits by itself. For the account that is chosen then it goes at once.
+#[tokio::test]
+async fn what_waits_for_a_plan_goes_at_once_with_another_account() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    let thing = w.thread_with(pick()).await;
+    w.say(thing, "limit 60").await;
+    w.until("it waits for its plan", |w| w.things[&thing].waits && w.things[&thing].limit.is_some()).await;
+    // Who looks once in a while has looked, and rests.
+    w.wait(300).await;
+    let since = std::time::Instant::now();
+    w.ok(uses("2")).await;
+    w.until("it goes", |_| starts(at).last().is_some_and(|it| it.0 == "pretend-2")).await;
+    assert!(since.elapsed() < std::time::Duration::from_secs(3), "{:?}", since.elapsed());
 }
 
 #[tokio::test]

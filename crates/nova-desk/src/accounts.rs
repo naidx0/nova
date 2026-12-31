@@ -74,6 +74,13 @@ impl Desk {
         Some((h, agent))
     }
 
+    /// A message waits here until the plan of its agent opens again, and goes by itself then: when that is, and how far the
+    /// clock at the wall is ahead.
+    pub fn waits_for_plan(&self, thing: ThingId) -> Option<(Ms, Ms)> {
+        let it = self.thing(thing).filter(|it| it.waits && it.busy())?;
+        Some((it.limit?.until?, self.ahead))
+    }
+
     /// This session stands still because the account at work has no plan for it: where, and of which agent.
     pub fn no_plan_at(&self, thing: ThingId) -> Option<(usize, String)> {
         self.needs().iter().find(|it| {

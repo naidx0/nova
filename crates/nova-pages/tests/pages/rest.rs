@@ -18,7 +18,7 @@ use windows::Win32::System::Threading::*;
 use windows::core::Owned;
 
 use crate::world;
-use crate::world::Room;
+use crate::world::{Room, World};
 
 const NAME: &str = "rest::what_pages_cost_at_rest";
 /// The name, and the words for the engine.
@@ -260,4 +260,65 @@ fn what_pages_cost_at_rest() {
         );
     }
     println!("\nTaken is what saves 20 MB or more and makes the first page come no more than 50 ms later.");
+}
+
+/// What 20 tabs hold that nobody used for a night, and after they went by themselves.
+#[test]
+#[ignore = "it only measures"]
+fn what_twenty_pages_hold_before_and_after_their_tabs_went() {
+    let (_data, w) = world();
+    w.pages.has_memory(world::roomy);
+    let says = |what: &str| {
+        w.wait(Duration::from_secs(3));
+        let all = programs();
+        let (mb, asked, _) = takes(&all);
+        println!("20 pages {what}: {mb:.0} MB, {asked:.0} MB asked for, {} programs", all.len());
+    };
+    let pages: Vec<_> = (0..20).map(|n| w.pages.open(Profile::Mine, &w.site.at(&format!("/heavy/c{n}")))).collect();
+    let end = Instant::now() + Duration::from_secs(120);
+    let sleeps = |page: &&PageId| w.pages.loses_nothing(**page);
+    while pages.iter().filter(sleeps).count() < pages.len() && Instant::now() < end {
+        w.wait(Duration::from_secs(1));
+    }
+    println!("{} of 20 sleep with nothing in them", pages.iter().filter(sleeps).count());
+    says("asleep");
+    pages.iter().for_each(|page| w.pages.put_away(*page));
+    says("put away");
+    pages.iter().for_each(|page| w.pages.close(*page));
+    says("closed");
+}
+
+/// The first page after a start of Nova, as everybody has it each day: each time a new Nova on the same folder. How often does
+/// the engine wait for five seconds, and does it with one of these words less?
+#[test]
+#[ignore = "it only measures"]
+fn how_often_the_first_page_of_a_start_waits() {
+    const WAYS: [&str; 5] = [
+        "",
+        "--no-proxy-server",
+        "--disable-gpu",
+        "--disable-background-networking",
+        "--disable-features=SpareRendererForSitePerProcess",
+    ];
+    let data = tempfile::tempdir().expect("a folder");
+    let mut took: [Vec<u128>; 5] = Default::default();
+    for turn in 0..=30 {
+        for way in (0..WAYS.len()).map(|at| (at + turn) % WAYS.len()) {
+            // SAFETY: this test has its process for itself, and no engine runs now.
+            unsafe { std::env::set_var("NOVA_PAGES_SWITCHES", WAYS[way]) };
+            let w = World::new(data.path());
+            let began = Instant::now();
+            let page = w.pages.open(Profile::Mine, &w.site.at("/count"));
+            w.until("the page", || w.heard(page, |n| matches!(n, News::Loaded { .. })));
+            if turn > 0 {
+                took[way].push(began.elapsed().as_millis());
+            }
+            drop(w);
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    for (way, all) in WAYS.iter().zip(&took) {
+        let slow = all.iter().filter(|it| **it > 2_000).count();
+        println!("EACH '{way}': {slow} of {} took more than two seconds: {all:?}", all.len());
+    }
 }

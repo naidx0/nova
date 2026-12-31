@@ -5,10 +5,11 @@
 use crate::{Host, tools, words};
 use nova_model::{
     Body, CallState, Ended, Item, Ms, RunId, Thing, ThingId, Tool, Who,
-    sources::{Against, Kept, Mark, Page, Read, Seen, is_far, marks, shown},
+    sources::{Against, Kept, Mark, Page, Read, Seen, changed, is_far, marks, shown},
 };
 use nova_store::{Keep, Result, Turn, Write};
 use std::{
+    borrow::Cow,
     collections::{BTreeSet, HashMap},
     sync::Arc,
 };
@@ -43,45 +44,40 @@ fn change<T>(w: &mut Write, thing: ThingId, does: impl FnOnce(&mut Kept) -> T) -
 }
 
 impl Host {
-    /// Writes down what a window says that an agent read there. No agent is told of it.
+    /// Writes down what a window says that an agent read there. The agent hears nothing of it, so it costs no word.
     pub(crate) fn read_there(self: &Arc<Self>, thing: ThingId, seen: &[Seen]) {
         let seen: Vec<_> = seen.iter().filter(|it| is_far(&it.address)).collect();
-        if seen.is_empty() {
-            return;
+        if !seen.is_empty() {
+            // Who reads a page gets it all the same when this cannot be kept.
+            _ = self.write(Keep::Soon, |w| {
+                let pages: Vec<_> = seen.iter().map(|it| Page::new(it, w.now)).collect();
+                change(w, thing, |all| pages.into_iter().for_each(|page| _ = all.takes(page)))
+            });
         }
-        // What an agent read goes on, whether or not it could be written down.
-        _ = self.write(Keep::Soon, |w| {
-            let pages: Vec<_> = seen.iter().map(|it| Page::new(it, w.now)).collect();
-            change(w, thing, |all| {
-                for page in pages {
-                    all.takes(page);
-                }
-            })
-        });
     }
 }
 
-/// What this one said or found goes to the other, and the pages behind it with it. All that a helper read counts for the one
-/// that it works for, of anybody else only what the words name.
-pub fn carried(w: &mut Write, from: ThingId, to: ThingId, text: &str) -> Result<()> {
+/// What this one said or found, for the other: with the pages behind it, under the numbers that they have there. All that a
+/// helper read counts for the one that it works for, of anybody else only what the words name.
+pub fn carried<'a>(w: &mut Write, from: ThingId, to: ThingId, text: &'a str) -> Result<Cow<'a, str>> {
     if from == to {
-        return Ok(());
+        return Ok(Cow::Borrowed(text));
     }
     let helps = w.thing(from)?.is_some_and(|it| it.from == Some(to));
     let cited: BTreeSet<u32> = marks(text).iter().flat_map(|it| it.all().collect::<Vec<_>>()).collect();
     if cited.is_empty() && !helps {
-        return Ok(());
+        return Ok(Cow::Borrowed(text));
     }
     let its = kept(w, from)?;
     // Another computer has a list of its own and does not hear of this one.
     if w.thing(to)?.is_none() || tools::afar::is_far(w, to)? {
-        return Ok(());
+        return Ok(changed(text, |n| its.page(n).map(|it| it.address.clone())));
     }
     let of = |n: &u32| its.page(*n).map(Page::counts_as);
     let wants = |it: &&Page| helps || cited.contains(&it.n) || cited.iter().filter_map(of).any(|n| n == it.n);
     let pages: Vec<_> = its.pages.iter().filter(wants).collect();
     if pages.is_empty() {
-        return Ok(());
+        return Ok(changed(text, |_| None));
     }
     let mut numbers = HashMap::new();
     change(w, to, |mine| {
@@ -100,12 +96,20 @@ pub fn carried(w: &mut Write, from: ThingId, to: ThingId, text: &str) -> Result<
                 mine.stands_against(*a, *b, it.at);
             }
         }
-    })
+    })?;
+    Ok(changed(text, |n| numbers.get(&n).filter(|n| **n > 0).map(|n| format!("s{n}"))))
 }
 
 /// The same for a message, by whoever says it.
-pub fn said(w: &mut Write, by: &Who, to: ThingId, text: &str) -> Result<()> {
-    if let Who::Agent(from) = by { carried(w, *from, to, text) } else { Ok(()) }
+pub fn said<'a>(w: &mut Write, by: &Who, to: ThingId, text: &'a str) -> Result<Cow<'a, str>> {
+    if let Who::Agent(from) = by { carried(w, *from, to, text) } else { Ok(Cow::Borrowed(text)) }
+}
+
+/// Words that are read later on, when nobody knows any more whose numbers these are.
+pub fn bare(text: &mut String) {
+    if let Cow::Owned(it) = changed(text, |_| None) {
+        *text = it;
+    }
 }
 
 /// What the end of a turn needs from its rows, which are read once for all that asks.

@@ -207,10 +207,12 @@ fn my_name(room: &Room) -> &str {
     &me.unwrap_or(&room.owner).name
 }
 
+/// Without one it still asks: the Enter behind the sixth digit can come when that had let them in already.
 fn named(nova: &mut Nova, thing: ThingId, name: &str) {
-    if !name.is_empty() {
-        nova.act(|d| d.call_me(thing, name));
+    if name.is_empty() {
+        return focus(nova, "");
     }
+    nova.act(|d| d.call_me(thing, name));
     nova.shut();
 }
 

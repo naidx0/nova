@@ -130,7 +130,7 @@ async fn worked(w: &mut Window, programs: &mut Programs) -> (ThingId, Program) {
 }
 
 /// Something that runs for this session until this is dropped. The system knows it by its mark.
-struct Runs(PathBuf, #[allow(dead_code, reason = "on Windows it ends with this")] nova_agents::runs::Started);
+pub struct Runs(PathBuf, #[allow(dead_code, reason = "on Windows it ends with this")] nova_agents::runs::Started);
 
 impl Drop for Runs {
     fn drop(&mut self) {
@@ -138,7 +138,7 @@ impl Drop for Runs {
     }
 }
 
-fn runs_for(thing: ThingId, folder: &Path) -> Runs {
+pub fn runs_for(thing: ThingId, folder: &Path) -> Runs {
     let on = folder.join("goes-on");
     std::fs::write(&on, "").unwrap();
     let command = if cfg!(windows) { "ping -n 90 127.0.0.1 >nul" } else { "while [ -e goes-on ]; do sleep 0.1; done" };

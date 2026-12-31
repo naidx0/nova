@@ -98,7 +98,7 @@ impl Desk {
     /// "Switch now": the one that is chosen goes on with the same task, without a word of the person.
     pub fn switch_now(&mut self, thing: ThingId) {
         let Some(pick) = self.pick_of(thing).filter(|_| self.swap(thing).is_some_and(|it| !it.goes)) else { return };
-        if self.stops_here(thing) {
+        if self.only_now(thing) {
             let slip = self.slip(thing);
             slip.pick = None;
             slip.picked = false;

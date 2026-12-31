@@ -6,7 +6,7 @@ use crate::{
     command::{self, For, is_whole},
     deeds::{self, Now},
     story::{counted, failed},
-    words,
+    weighs, words,
 };
 use nova_model::{Body, Call, CallState, Item, ItemId, Ms, Tool};
 use std::borrow::Cow;
@@ -189,6 +189,10 @@ impl Kept {
     pub(crate) fn lets_go(&mut self, gone: &HashSet<ItemId>) {
         self.0.retain(|id, _| !gone.contains(id));
         self.0.shrink_to_fit();
+    }
+
+    pub(crate) fn weighs(&self) -> usize {
+        weighs::room::<(ItemId, Known)>(self.0.capacity()) + self.0.values().map(weighs::shown).sum::<usize>()
     }
 
     pub(crate) fn get(&self, item: &Item) -> Cow<'_, Known> {

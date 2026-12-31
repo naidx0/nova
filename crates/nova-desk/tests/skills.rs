@@ -377,8 +377,8 @@ fn a_skill_goes_and_comes_back_by_the_engine_of_its_own_computer() {
     assert_eq!(d.skills_gone(project), &ways.gone[..]);
 
     let gone = ways.gone.remove(0);
-    d.bring_skill(project, &gone);
-    d.bring_skill(project, &gone);
+    d.bring_skill(project, gone.id);
+    d.bring_skill(project, gone.id);
     let all = acted(&mut d);
     let [(road, act, Act::BringSkill { id: back, workspace })] = &all[..] else { panic!("not once: {all:?}") };
     assert_eq!((&**road, back, *workspace), ("two", id, project));
@@ -386,7 +386,7 @@ fn a_skill_goes_and_comes_back_by_the_engine_of_its_own_computer() {
     d.hear("two", Down::Done { id: *act, outcome: Outcome::No(no) });
     assert_eq!(is(&d), [(*id, Is::Gone)], "it can be asked for again");
     d.take();
-    d.bring_skill(project, &gone);
+    d.bring_skill(project, gone.id);
     let act = acted(&mut d).remove(0).1;
     d.hear("two", Down::Done { id: act, outcome: Outcome::Ok });
     assert_eq!(is(&d), [(*id, Is::Coming)], "until the list has it");
