@@ -600,13 +600,17 @@ fn takes(doc: &mut Document, root: NodeId) {
     }
 }
 
+/// The keyboard leaves one. A hand can be at another one by then, or at the same one in another place, and is not done there.
 fn goes(doc: &mut Document, ev: &Event) {
-    let Some(root) = root_of(doc, ev.current) else { return };
-    if id_of(doc, ev.target).is_some() {
+    let (Some(root), Some(id)) = (root_of(doc, ev.current), id_of(doc, ev.target)) else { return };
+    let at = doc.state::<Tries>(root).and_then(|it| it.at.as_ref());
+    let Some(typed) = at.filter(|it| it.id == id).map(|it| it.typed.is_some()) else { return };
+    if typed {
         takes(doc, root);
-        if let Some(tries) = doc.state_mut::<Tries>(root) {
-            tries.at = None;
-        }
+    }
+    let stays = doc.focused().is_some_and(|it| root_of(doc, it) == Some(root) && id_of(doc, it) == Some(id));
+    if let Some(tries) = doc.state_mut::<Tries>(root).filter(|_| !stays) {
+        tries.at = None;
     }
 }
 
