@@ -96,6 +96,7 @@ fn what_nobody_could_get_back_stays() {
         ("one with words in a field", left(&w, "/count", r#"type("Note", "not sent")"#)),
         ("one that writes each letter itself", left(&w, "/writes", r#"press("Note"); key("a"); key("b")"#)),
         ("one that asks before one leaves it", left(&w, "/draws", r#"press("Draw")"#)),
+        ("one that thinks about it for longer than a second", left(&w, "/ponders", r#"press("Think")"#)),
         ("one that plays", left(&w, "/sounds", r#"press("Play")"#)),
         ("one that an agent has", {
             let page = w.open_as(Profile::Mine, "/count");

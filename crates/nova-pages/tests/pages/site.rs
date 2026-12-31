@@ -604,6 +604,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/column" => page("<style>html,body{height:100%;margin:0}</style><main></main><script>setTimeout(()=>{const it=document.querySelector('main');it.style.cssText='height:100%;overflow:auto';it.innerHTML='<div style=height:3000px>Top</div><p>The end of it</p>';setInterval(()=>document.title='at '+Math.round(it.scrollTop),50)},700)</script>"),
         // One that asks before it lets somebody go, once a thing was drawn there. And one that writes each letter itself.
         "/draws" => page("<h1 id=n>0</h1><button onclick='n.textContent=1;onbeforeunload=e=>e.preventDefault()'>Draw</button>"),
+        // Its answer takes three seconds, and then it lets one go.
+        "/ponders" => page("<h1 id=n>0</h1><button onclick='n.textContent=1;onbeforeunload=()=>{for(const end=Date.now()+3000;Date.now()<end;);}'>Think</button>"),
         "/writes" => page("<div id=it contenteditable aria-label=Note style='width:300px;height:60px'></div><script>it.onkeydown=e=>{if(e.key.length===1){e.preventDefault();it.textContent+=e.key}}</script>"),
         "/windows" => page("<p id=out>-</p><button oncontextmenu=\"out.textContent='menu'\">Right</button><select aria-label=Pick><option>One<option>Two</select><input type=color aria-label=Paint><a href='mailto:a@example.org'>Write</a>"),
         "/paints" => page("<body style='background:#c00000'><script>let n=0;const t=setInterval(()=>{if(++n==40)clearInterval(t);document.body.style.background=n==40?'#008000':n%2?'#0000c0':'#c00000'},50)</script>"),
