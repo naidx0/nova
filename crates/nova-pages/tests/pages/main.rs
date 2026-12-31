@@ -1186,6 +1186,77 @@ fn the_windows_own_mouse_goes_to_the_page_under_it() {
     assert_eq!(read("n"), "0", "one from before is nothing for the page");
 }
 
+/// Fingers on a touchpad come as many small turns of a wheel, about one for each picture of a fast screen.
+#[test]
+fn a_page_goes_with_the_fingers_on_a_touchpad() {
+    // As on every computer with a person at it: a server has all movement switched off.
+    // SAFETY: each test has its process for itself, and its engine has not begun.
+    unsafe { std::env::set_var("NOVA_PAGES_SWITCHES", "--enable-smooth-scrolling") };
+    let (_data, w) = world();
+    let room = Room::new(w.window);
+    let page = w.open_as(Profile::Mine, "/chat?still&alone&tells");
+    w.pages.under_pointer(Some(page));
+    let mut faults = vec![];
+    for (scale, zoom) in [(1.0, 1.0), (1.5, 1.0), (1.0, 1.25)] {
+        w.pages.place(page, room.place([40, 60, 900, 640], scale, false));
+        w.pages.zoom(page, zoom);
+        w.wait(Duration::from_millis(1500));
+        w.clear();
+        let (at, many, begins) = ((400, 400), 200, std::time::Instant::now());
+        w.sends(WM_MOUSEMOVE, 0, at);
+        w.wait(Duration::from_millis(200));
+        for n in 1..=many {
+            w.sends(WM_MOUSEWHEEL, 14 << 16, w.on_screen(at));
+            w.wait(Duration::from_millis(200 + 8 * n).saturating_sub(begins.elapsed()));
+        }
+        let told = || {
+            let news = w.news.borrow();
+            news.iter().find_map(|(_, it)| match it {
+                News::Title(it) => it.strip_prefix("scrolled ").map(str::to_owned),
+                _ => None,
+            })
+        };
+        w.until("the page to say how it went", || told().is_some());
+        let told = told().expect("what it says");
+        let is: serde_json::Value = serde_json::from_str(&told).expect("numbers");
+        let n = |it: &serde_json::Value| it.as_f64().expect("a number") * zoom;
+        // A notch is three lines of 100 / 3, on every page and at every size.
+        let (asks, went, behind) = (many as f64 * 14.0 / 120.0 * 100.0, n(&is["went"]), n(&is["behind"][1]));
+        println!("scale {scale}, zoom {zoom}: asked {asks:.0}, went {went:.0}, at most {behind:.0} behind; {told}");
+        if (went - asks).abs() > 3.0 || behind > 100.0 {
+            faults.push(format!("scale {scale}, zoom {zoom}: {went:.0} of {asks:.0}, {behind:.0} behind"));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
+/// The window drew itself anew for each turn of the wheel over a page, 250 times in four seconds, and the page waited for it.
+#[test]
+fn a_wheel_over_a_page_is_the_pages_alone() {
+    let (_data, w) = world();
+    let room = Room::new(w.window);
+    let page = w.open_as(Profile::Mine, "/tall");
+    w.pages.place(page, room.place([100, 50, 700, 500], 1.0, false));
+    let at = (300, 300);
+    let wheel = |by: i32| w.sends(WM_MOUSEWHEEL, (by as usize & 0xffff) << 16, w.on_screen(at));
+    w.sends(WM_MOUSEMOVE, 0, at);
+    w.pages.under_pointer(Some(page));
+    w.wait(Duration::from_millis(400));
+    world::wheels();
+    for _ in 0..10 {
+        wheel(-120);
+    }
+    assert_eq!(world::wheels(), 0, "the window has nothing to do with it");
+    // The pointer went on, and the window has not said yet what lies there.
+    w.sends(WM_MOUSEMOVE, 0, (20, 20));
+    wheel(-120);
+    assert_eq!(world::wheels(), 1, "it may be the window's");
+    w.pages.under_pointer(None);
+    w.wait(Duration::from_millis(400));
+    wheel(-120);
+    assert_eq!(world::wheels(), 1, "nothing of a page lies there");
+}
+
 #[test]
 fn a_page_out_of_sight_is_watched_where_it_is_not() {
     let (_data, w) = world();

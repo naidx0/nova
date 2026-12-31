@@ -25,6 +25,8 @@ HANDS = {"wheel": (120, 0.100, 50), "wheel fast": (240, 0.033, 120), "touchpad":
 class Site(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     wants, said = queue.Queue(), queue.Queue()
+    # When a page was asked for, and which.
+    asked = []
 
     def answer(self, body, kind):
         self.send_response(200)
@@ -40,6 +42,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             n = int(self.path.rsplit("&", 1)[-1].rsplit("?", 1)[-1] or 0)
             if "late" in self.path: time.sleep(0.12 + n % 7 * 0.04)
             return self.answer(PIC % (220 + n % 9 * 30), "image/svg+xml")
+        if path == "/": Site.asked.append((time.time(), self.path))
         self.answer((HERE / "chat.html").read_bytes(), "text/html")
 
     def do_POST(self):
@@ -105,6 +108,7 @@ def scrolls(programs, rounds, room, out):
             if frames: its = drawn()[before:]; got |= {"drawn": len(its), "cost": of([(float(it[4]) - float(it[3])) * 1000 for it in its])}
             all_.setdefault((hand, name), []).append(got)
             print(row(f"{hand}, {name}", got), flush=True)
+            print(f"    this page is {got['age'] / 1000:.1f} s old, came by {got['came_by']}, is {got['seen']}, {got['size']}; it was asked for " + ", ".join(f"{time.time() - at:.1f}" for at, _ in Site.asked) + " s ago", flush=True)
 
     def nova(program, kind, works):
         win = program.start("scrolls")
@@ -136,13 +140,17 @@ def scrolls(programs, rounds, room, out):
             hands(win, f"Edge {kind}", 700, 450)
         finally: ends(folder)
 
+    def each(it):
+        Site.asked.clear()
+        it()
+
     for turn in range(rounds):
         todo = [lambda kind=kind: edge(kind) for kind in ("still", "chat")]
         todo += [lambda p=p, kind=kind, works=works: nova(p, kind, works) for p in programs for kind, works in (("still", 0), ("chat", 0), ("chat", 4))]
         for it in (todo if turn % 2 == 0 else todo[::-1]):
-            try: it()
+            try: each(it)
             except queue.Empty: print("the page said nothing", flush=True)
     print("\nThe middle one of all rounds")
     for (hand, name), them in sorted(all_.items()):
         mid = lambda key: tuple(statistics.median(it[key][n] for it in them) for n in range(3)) if isinstance(them[0][key], (list, tuple)) else statistics.median(it[key] for it in them)
-        print(row(f"{hand}, {name}", {key: mid(key) for key in them[0] if key not in ('agent', 'seen')}))
+        print(row(f"{hand}, {name}", {key: mid(key) for key in them[0] if key not in ('agent', 'seen', 'came_by')}))
