@@ -79,6 +79,9 @@ pub struct Wrote {
     pub comes: bool,
     #[serde(default)]
     pub stage: Stage,
+    /// The address that the letter came from, when its answers go to another one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub elsewhere: String,
     /// Why it did not go. Empty: nothing went wrong.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wrong: String,
@@ -143,6 +146,8 @@ impl DoLetter {
 pub struct Heads {
     /// Where its answer goes.
     pub from: Vec<String>,
+    /// Who wrote it.
+    pub sender: String,
     pub to: Vec<String>,
     pub cc: Vec<String>,
     pub subject: String,
@@ -169,14 +174,40 @@ pub fn name_of(who: &str) -> &str {
 /// To whom an answer goes, and who gets a copy. `mine`: the person wrote the letter that it follows. `own`: their address,
 /// which is never among them.
 pub fn whom(begins: Begins, mine: bool, heads: &Heads, own: &str) -> (Vec<String>, Vec<String>) {
-    let _ = (begins, mine, heads, own);
-    (vec![], vec![])
+    let own = own.to_lowercase();
+    let mut had = vec![own.clone()];
+    let mut new = |all: &[String]| -> Vec<String> {
+        let mut one = |it: &&String| {
+            let at = address_of(it);
+            let is = !had.contains(&at);
+            had.push(at);
+            is
+        };
+        all.iter().filter(|it| one(it)).cloned().collect()
+    };
+    let (mut to, cc) = match begins {
+        Begins::New | Begins::Forward => return (vec![], vec![]),
+        Begins::Answer => (new(if mine { &heads.to } else { &heads.from }), vec![]),
+        Begins::All => {
+            let from = if mine { vec![] } else { new(&heads.from) };
+            (from.into_iter().chain(new(&heads.to)).collect::<Vec<_>>(), new(&heads.cc))
+        }
+    };
+    // Who writes to themself is the only one there is.
+    if to.is_empty() && cc.is_empty() {
+        to.extend(heads.from.first().cloned());
+    }
+    (to, cc)
 }
 
 /// "Re: The proof", and that only once.
 pub fn subject(begins: Begins, about: &str) -> String {
-    let _ = begins;
-    about.into()
+    let low = about.trim_start().to_lowercase();
+    match begins {
+        Begins::Answer | Begins::All if !low.starts_with("re:") => format!("Re: {about}"),
+        Begins::Forward if !low.starts_with("fwd:") && !low.starts_with("fw:") => format!("Fwd: {about}"),
+        _ => about.into(),
+    }
 }
 
 #[cfg(test)]

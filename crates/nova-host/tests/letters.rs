@@ -118,7 +118,8 @@ async fn an_answer_waits_a_moment_after_send_and_goes_once_and_stands_in_its_tal
     assert_eq!(post.sent(), Vec::<String>::new());
     // Send twice is one letter.
     s.does(DoLetter::Send { id: it.id, says: held.says.clone() }).await.unwrap();
-    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    let there = s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    assert_eq!(there.says.text, "", "its words lie in its talk now, and nowhere else");
     let sent = post.sent();
     let [letter] = &sent[..] else { panic!("{sent:?}") };
     assert_eq!(rcpt(letter), ["ada@example.com"]);
@@ -167,6 +168,7 @@ async fn a_letter_that_is_taken_back_in_time_goes_nowhere_and_is_as_it_was() {
 async fn a_letter_that_was_begun_is_still_there_after_a_restart_with_its_files() {
     let folder = tempfile::tempdir().unwrap();
     let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    fs::write(folder.path().join("kept-keys"), "{}").unwrap();
     let prices = folder.path().join("prices.csv");
     fs::write(&prices, "Tea,2\nRye,3\n").unwrap();
     let host = Engine::quick(folder.path());
@@ -204,6 +206,7 @@ async fn a_letter_that_was_begun_is_still_there_after_a_restart_with_its_files()
 #[tokio::test]
 async fn a_letter_that_was_held_when_nova_ended_goes_once_when_it_is_back() {
     let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("kept-keys"), "{}").unwrap();
     let post = PostOffice::open("abcd", &[]).unwrap();
     let host = Engine::quick(folder.path());
     let mut s = Desk::open(folder.path(), &post).await;
@@ -292,6 +295,66 @@ async fn a_letter_goes_on_to_somebody_else_with_its_words_and_its_files() {
     assert!(letter.in_reply_to().is_none(), "it is the beginning of another talk");
 }
 
+/// Every file below it that has these words.
+fn having(folder: &Path, words: &str) -> Vec<String> {
+    let mut all = vec![];
+    for it in fs::read_dir(folder).unwrap().flatten() {
+        let path = it.path();
+        if path.is_dir() {
+            all.extend(having(&path, words));
+        } else if fs::read(&path).is_ok_and(|it| it.windows(words.len()).any(|it| it == words.as_bytes())) {
+            all.push(path.display().to_string());
+        }
+    }
+    all
+}
+
+#[tokio::test]
+async fn a_letter_that_was_thrown_away_is_nowhere_any_more() {
+    const SECRET: &str = "The surprise is under the pear tree";
+    let (folder, own) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let talk = s.talk("The proof").await.id;
+    let note = own.path().join("note.txt");
+    fs::write(&note, SECRET).unwrap();
+    let it = s.begins(Begins::Answer, Some(talk)).await;
+    for n in [12, 20, SECRET.len()] {
+        s.does(DoLetter::Keep { id: it.id, says: says(&it, &SECRET[..n]) }).await.unwrap();
+    }
+    s.does(DoLetter::File { id: it.id, path: note.display().to_string() }).await.unwrap();
+    assert!(!having(folder.path(), SECRET).is_empty(), "it is kept until then");
+    // Nothing else of Nova knows it while it is there.
+    let GotBrain::Stream(found) =
+        s.ask(AskBrain::Look(Look { words: "pear tree".into(), count: 9, ..Look::default() })).await.unwrap()
+    else {
+        panic!("no stream")
+    };
+    assert_eq!(found.talks, []);
+    s.does(DoLetter::Drop(it.id)).await.unwrap();
+    assert_eq!(having(folder.path(), SECRET), Vec::<String>::new());
+    // Nothing is copied for it afterwards either.
+    let late = s.does(DoLetter::File { id: it.id, path: note.display().to_string() }).await.unwrap_err();
+    assert_eq!((late.code, having(folder.path(), SECRET).len()), (NoCode::Missing, 0));
+}
+
+#[tokio::test]
+async fn an_answer_that_goes_to_another_address_than_the_letter_came_from_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let shop = PROOF.replace("Subject:", "Reply-To: orders@elsewhere.example\nSubject:");
+    let same =
+        PROOF.replace("Subject: The proof", "Reply-To: ADA@example.com\nSubject: Lunch").replace("<proof@", "<lunch@");
+    let post = PostOffice::open("abcd", &[&shop, &same]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let talk = s.talk("The proof").await.id;
+    let it = s.begins(Begins::Answer, Some(talk)).await;
+    assert_eq!((&*it.says.to, &*it.elsewhere), (&["orders@elsewhere.example".to_owned()][..], "ada@example.com"));
+    let talk = s.talk("Lunch").await.id;
+    assert_eq!(s.begins(Begins::Answer, Some(talk)).await.elsewhere, "");
+}
+
 #[tokio::test]
 async fn those_one_wrote_to_before_are_found_by_some_letters_and_come_first() {
     let folder = tempfile::tempdir().unwrap();
@@ -330,7 +393,7 @@ async fn no_agent_sends_a_letter_and_none_sees_what_is_being_written() {
     let calls = [
         format!("use mail send_mail {given}"),
         format!("use mail heads_mail {}", serde_json::json!({"id": "proof@example.com"})),
-        format!("tool query {}", serde_json::json!({"sql": "SELECT * FROM wrote"})),
+        format!("tool find {}", serde_json::json!({"sql": "SELECT * FROM wrote"})),
     ];
     for (n, call) in calls.iter().enumerate() {
         s.w.say(thread, call).await;
