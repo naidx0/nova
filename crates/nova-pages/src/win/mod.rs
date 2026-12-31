@@ -9,7 +9,6 @@ mod ear;
 mod extends;
 mod far;
 mod hello;
-mod idle;
 #[path = "../loading.rs"]
 mod loading;
 mod log;
@@ -170,7 +169,6 @@ struct Inner {
     maker: RefCell<String>,
     extensions: extends::Extensions,
     ahead: ahead::Ahead,
-    idle: idle::Idle,
     /// What rings for which page, and when. The system does not say how long a timer has left.
     rings: RefCell<Vec<(PageId, Timer, Instant)>>,
 }
@@ -222,7 +220,7 @@ fn runs_out() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 10] = [
+const TIMERS: [Timer; 9] = [
     Timer::Rest,
     Timer::LongRest,
     Timer::Limit,
@@ -231,7 +229,6 @@ const TIMERS: [Timer; 10] = [
     Timer::Whole,
     Timer::Seen,
     Timer::Ends,
-    Timer::Idle,
     Timer::Away,
 ];
 const _: () = {
@@ -333,7 +330,6 @@ impl Pages {
             maker: RefCell::new(crate::signs::MAKER.into()),
             extensions: extends::Extensions::default(),
             ahead: ahead::Ahead::default(),
-            idle: idle::Idle::default(),
             rings: RefCell::default(),
         });
         // SAFETY: both hold a pointer to `inner`, which `drop` takes away from them before `inner` goes.
