@@ -467,11 +467,14 @@ fn takes_file(nova: &mut Nova) {
                 let many = all.len();
                 signed::seals(n, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
                     Err(why) => mine(n).keys = Keys::Wrong(why),
-                    Ok(new) => {
+                    Ok((new, lost)) => {
                         signed::doors(n, &new);
                         brings::done(n);
-                        came(n, many, from);
+                        came(n, many - lost, from);
                         stays(n, left);
+                        if lost > 0 {
+                            brings::not_all(n, lost);
+                        }
                     }
                 });
             }

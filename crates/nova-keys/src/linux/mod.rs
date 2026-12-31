@@ -195,23 +195,25 @@ impl Keys for SystemKeys {
     }
 
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-        self.write_all(&[(of.into(), Zeroizing::new(bytes.into()))])
+        self.write_all(&[(of.into(), Zeroizing::new(bytes.into()))]).map(drop)
     }
 
-    fn write_all(&self, new: &[(String, Zeroizing<Vec<u8>>)]) -> Result<(), String> {
+    fn write_all(&self, new: &[(String, Zeroizing<Vec<u8>>)]) -> Result<Vec<usize>, String> {
         let _alone = self.file.alone().ok_or(NO_ROOM)?;
         match self.lies()? {
             Lies::File { .. } => return self.file.write_all(new),
             Lies::Shut { .. } => return Err(SHUT.into()),
             Lies::Store => {}
         }
-        let (id, label, new) = (self.begins()?, format!("Nova ({})", self.name), new.to_vec());
+        let (id, label, many, new) = (self.begins()?, format!("Nova ({})", self.name), new.len(), new.to_vec());
         let write = move |all: &secret_service::blocking::Collection<'_>| {
-            new.iter().try_for_each(|(of, bytes)| {
-                all.create_item(&label, marks(&id, Some(of)), bytes, true, "application/octet-stream").map(drop)
-            })
+            let lost = new.iter().enumerate().filter(|(_, (of, bytes))| {
+                all.create_item(&label, marks(&id, Some(of)), bytes, true, "application/octet-stream").is_err()
+            });
+            Ok(lost.map(|it| it.0).collect::<Vec<_>>())
         };
-        within(self.bus.as_deref(), write).map_err(|_| NO_ROOM.into())
+        let lost = within(self.bus.as_deref(), write).map_err(|_| NO_ROOM)?;
+        if many > 0 && lost.len() == many { Err(NO_ROOM.into()) } else { Ok(lost) }
     }
 
     fn remove(&self, of: &str) -> Result<(), String> {

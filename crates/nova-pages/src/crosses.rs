@@ -56,13 +56,13 @@ fn is_origin(it: &str) -> bool {
 }
 
 impl Logins {
-    /// These, by their site and name, for who asked, and how many of them did not open here and stay.
+    /// These, by their site and name, for who asked, and how many of them are gone or did not open here, and stay.
     pub fn gives(&self, wish: &Wish, picked: &[(String, String)]) -> Result<(Sealed, usize), String> {
         let lock = BASE64.decode(&wish.lock).ok().and_then(|it| Lock::read(&it)).ok_or(NOT_ASKED)?;
         let all: Vec<_> = picked
             .iter()
             .filter(|(origin, _)| is_origin(origin))
-            .filter_map(|(origin, name)| Some((origin, name, self.secret(origin, name).ok()??)))
+            .filter_map(|(origin, name)| Some((origin, name, self.own(origin, name).ok()??)))
             .collect();
         if all.is_empty() {
             return Err("None of them opened, so nothing went.".into());
@@ -212,7 +212,7 @@ mod tests {
         here.keep("https://bread.example", "ada", Secret::new("my-own".into())).unwrap();
         let asks = Asking::new().unwrap();
         let (sealed, _) = with_all().gives(asks.wish(), &picked(&[0, 1, 2])).unwrap();
-        let new = here.keep_all(asks.opens(&sealed).unwrap()).unwrap();
+        let (new, _) = here.keep_all(asks.opens(&sealed).unwrap()).unwrap();
         assert_eq!(new.len(), 2);
         assert_eq!(here.secret("https://bread.example", "ada").unwrap().unwrap().words(), "my-own");
     }

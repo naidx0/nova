@@ -34,7 +34,7 @@ fn saves(s: &mut Screen, all: &[(&str, &str, &str)]) {
         secret: Secret::new((*words).into()),
     };
     let n = &mut s.window.nova;
-    let new = signed::logins(n).keep_all(all.iter().map(new).collect()).unwrap();
+    let (new, _) = signed::logins(n).keep_all(all.iter().map(new).collect()).unwrap();
     signed::doors(n, &new);
 }
 

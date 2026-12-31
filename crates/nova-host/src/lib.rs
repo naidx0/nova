@@ -1833,8 +1833,7 @@ impl Host {
             }
             Get::Carry(ask) => {
                 // It says what comes onto this computer, so only a window of it may.
-                let own = self.core().windows.get(&window).is_some_and(|w| w.guest.is_none() && w.device.is_none());
-                if !own {
+                if !self.core().windows.get(&window).is_some_and(Window::is_here) {
                     return give(Err(no(NoCode::Forbidden, "Open Nova on that computer itself.")));
                 }
                 self.spawn(async move { give(host.asked_to_carry(ask).await.map(Got::Carry)) });

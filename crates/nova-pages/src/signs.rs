@@ -75,6 +75,18 @@ pub enum Hello {
     Closed,
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+impl Hello {
+    /// `there`: whether the system has one. None, when it did not say.
+    pub(crate) fn of(there: Option<bool>, asks: impl FnOnce() -> Option<Self>) -> Self {
+        match there {
+            Some(true) => asks().unwrap_or(Self::Closed),
+            Some(false) => Self::NotThere,
+            None => Self::NoAnswer,
+        }
+    }
+}
+
 /// What came out when it was asked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Opened {
@@ -290,9 +302,10 @@ impl Logins {
         })
     }
 
-    /// Those of another browser, in one go: all of them are kept, or none. What is kept here already is newer than a file
-    /// that somebody saved once, so it stays. Gives where and for whom one is new.
-    pub fn keep_all(&self, new: Vec<Login>) -> Result<Vec<(String, String)>, String> {
+    /// Those of another browser or another computer, in one go. What is kept here already is newer than a file that somebody
+    /// saved once, so it stays. Gives where and for whom one is new, and how many had no room: some key stores take only so
+    /// much for one site. An error: none of them is kept.
+    pub fn keep_all(&self, new: Vec<Login>) -> Result<(Vec<(String, String)>, usize), String> {
         let lock = self.lock()?;
         let (mut each, mut came) = (std::collections::BTreeMap::<String, (All, bool)>::new(), vec![]);
         for Login { origin, name, secret } in new {
@@ -310,10 +323,12 @@ impl Logins {
         each.retain(|_, all| all.1);
         let bytes = each.iter().map(|(origin, all)| Ok((origin.clone(), Self::bytes(&all.0)?)));
         let bytes = bytes.collect::<Result<Vec<_>, String>>()?;
-        if !bytes.is_empty() {
-            self.0.keys.write_all(&bytes)?;
-        }
-        Ok(came)
+        let lost = if bytes.is_empty() { vec![] } else { self.0.keys.write_all(&bytes)? };
+        let lost: Vec<_> = lost.into_iter().filter_map(|n| bytes.get(n)).map(|it| &it.0).collect();
+        let many = came.len();
+        came.retain(|(origin, _)| !lost.contains(&origin));
+        let left = many - came.len();
+        Ok((came, left))
     }
 
     pub fn forget(&self, origin: &str, name: &str) -> Result<(), String> {
@@ -349,7 +364,7 @@ impl Logins {
     }
 
     /// What is kept for this very origin.
-    fn own(&self, origin: &str, name: &str) -> Result<Option<Secret>, String> {
+    pub(crate) fn own(&self, origin: &str, name: &str) -> Result<Option<Secret>, String> {
         let Some((_, kept)) = self.all(origin)?.into_iter().find(|(other, _)| other == name) else { return Ok(None) };
         let sealed = match kept {
             Kept::Open(secret) => return Ok(Some(secret)),

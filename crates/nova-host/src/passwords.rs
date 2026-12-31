@@ -46,20 +46,39 @@ pub(crate) struct Asked {
 }
 
 struct Waits {
-    /// The windows that heard of it. When none of them is left nobody can answer.
+    /// The windows that heard of it and can still answer. When none of them is left nobody can.
     windows: HashSet<u64>,
     /// The person is asked, and not only how many there are.
     person: bool,
+    /// The most that a window said so far. Each knows only what was kept while it was open.
+    many: Option<u32>,
     says: oneshot::Sender<Option<Gives>>,
 }
 
 impl Asked {
     pub fn window_gone(&self, window: u64) {
         lock(&self.there).retain(|_, it| it.0 != window);
-        lock(&self.here).retain(|_, it| {
-            it.windows.remove(&window);
-            !it.windows.is_empty()
+        let mut here = lock(&self.here);
+        let its = here.iter_mut().filter(|(_, it)| it.windows.contains(&window));
+        // It never said how many it knows of, so what the others said is no word about whether there are any.
+        let its = its.map(|(id, it)| {
+            it.many = it.many.filter(|_| !it.person);
+            *id
         });
+        let its: Vec<_> = its.collect();
+        its.into_iter().for_each(|id| without(&mut here, id, window));
+    }
+}
+
+/// This window says nothing more to it. After the last one it is over, with the most that any of them knew of.
+fn without(here: &mut HashMap<Uuid, Waits>, id: Uuid, window: u64) {
+    let Some(it) = here.get_mut(&id) else { return };
+    it.windows.remove(&window);
+    if it.windows.is_empty()
+        && let Some(it) = here.remove(&id)
+        && let Some(many) = it.many
+    {
+        _ = it.says.send(Some(Gives::Count(many)));
     }
 }
 
@@ -126,12 +145,20 @@ impl Host {
     fn passwords_said(&self, window: u64, id: Uuid, gives: Option<Gives>) -> Came<GotPasswords> {
         let mut all = lock(&self.passwords.here);
         let over = || no(NoCode::Missing, OVER);
-        let it = all.get(&id).filter(|it| it.windows.contains(&window)).ok_or_else(over)?;
-        if matches!(gives, Some(Gives::Count(_))) == it.person && gives.is_some() {
-            return Err(no(NoCode::Invalid, "That is not what was asked."));
+        let it = all.get_mut(&id).filter(|it| it.windows.contains(&window)).ok_or_else(over)?;
+        match gives {
+            Some(Gives::Count(many)) if !it.person || many == 0 => {
+                it.many = it.many.max(Some(many));
+                without(&mut all, id, window);
+                Ok(GotPasswords::Heard)
+            }
+            Some(Gives::Sealed(_)) if !it.person => Err(no(NoCode::Invalid, "That is not what was asked.")),
+            Some(Gives::Count(_)) => Err(no(NoCode::Invalid, "That is not what was asked.")),
+            gives => {
+                let it = all.remove(&id).ok_or_else(over)?;
+                it.says.send(gives).map(|()| GotPasswords::Heard).map_err(|_| over())
+            }
         }
-        let it = all.remove(&id).ok_or_else(over)?;
-        it.says.send(gives).map(|()| GotPasswords::Heard).map_err(|_| over())
     }
 
     /// Another computer of the person asks. It hears one answer, and that only while it still may.
@@ -177,17 +204,22 @@ impl Host {
                 if person && all.values().any(|it| it.person) {
                     return Err(failed(format!("{me} is asked already.")));
                 }
-                all.insert(id, Waits { windows, person, says });
+                all.insert(id, Waits { windows, person, many: None, says });
             }
             core.send(&Down::Passwords(PasswordsAsk { id, device: device.into(), name, wish }), asks);
             Ends(self, id, person)
         };
         match timeout(if person { self.limits.gives } else { COUNTS }, said).await {
+            Ok(Ok(Some(Gives::Count(_)))) if person => Err(failed(format!("No passwords are saved on {me}."))),
             Ok(Ok(Some(gives))) => Ok(gives),
             Ok(Ok(None)) => Err(failed(format!("{me} gave none."))),
             Ok(Err(_)) => Err(closed()),
             Err(_) if person => Err(failed(format!("Nobody said yes on {me}. Try again when you are there."))),
-            Err(_) => Err(closed()),
+            // One of them does not answer. What the others said counts.
+            Err(_) => {
+                let many = lock(&self.passwords.here).get(&id).and_then(|it| it.many);
+                many.map(Gives::Count).ok_or_else(closed)
+            }
         }
     }
 }

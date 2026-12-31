@@ -33,7 +33,8 @@ pub enum AskPasswords {
     Bring { road: String, wish: Wish },
     /// They do not want it any more.
     Leave(Uuid),
-    /// The answer to `Down::Passwords`. None: the person said no.
+    /// The answer to `Down::Passwords`. None: the person said no. `Count(0)` where the person is asked: this window knows of
+    /// none, and another one may know of some.
     Says { id: Uuid, gives: Option<Gives> },
 }
 

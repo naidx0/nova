@@ -6,17 +6,17 @@
 //! Only the engine of this very computer is listened to. Whoever has a window of theirs open on another computer can
 //! neither see the question there nor answer it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem::take;
 
-use nova_desk::{Computer, HERE, Reach, works};
+use nova_desk::{Computer, GAVE, HERE, Reach, works};
 use nova_model::computer::Kind;
 use nova_model::passwords::{AskPasswords, Gives, GotPasswords, PasswordsAsk, Wish};
 use nova_model::{Get, Got, No, Up, site_of};
 use nova_pages::{Asking, hello};
 use uuid::Uuid;
 
-use super::brings::{self, count};
+use super::brings::{self, count, fitted};
 use super::{set_up, signed};
 use crate::control;
 use crate::float::{Ask, Group, Pick, Picks, Yes};
@@ -25,8 +25,6 @@ use crate::start::Icon;
 
 /// What is asked of the engine here has numbers from here on.
 pub const MINE: u64 = 1 << 47;
-/// How many passwords went to which computer, by its public id. No site and no name.
-const GAVE: &str = "gave-passwords";
 const NOT_GIVEN: &str = concat!(hello!(), " did not open, so nothing went");
 const OVER: &str = "That computer does not wait any more. Press there again";
 /// So many stand there without a press.
@@ -44,10 +42,12 @@ struct There {
 enum Is {
     #[default]
     Rests,
+    /// The system asks here first, so that what comes can be sealed.
+    Opens,
     /// It is asked there, under this number. The key is in here and nowhere else.
     Asks(Asking, u64),
-    /// So many are new here.
-    Came(usize),
+    /// So many are new here, and so many had no room.
+    Came(usize, usize),
     Wrong(String),
 }
 
@@ -56,7 +56,7 @@ enum What {
     Bring,
 }
 
-/// Another computer asks here.
+/// Another computer asks here, and nobody said yes or no so far.
 struct Question {
     id: Uuid,
     wish: Wish,
@@ -66,8 +66,16 @@ struct Question {
     all: Vec<(String, String)>,
     /// The question in the window.
     asks: u64,
-    /// They went under this number: how many, and whoever hears how it ended.
-    went: Option<(u64, usize, Yes)>,
+}
+
+/// They are on their way to this computer, and the question in the window hears how it ends.
+struct Went {
+    device: String,
+    /// So many did not open here.
+    stay: usize,
+    /// The line to the engine broke meanwhile, so they may have gone all the same.
+    breaks: bool,
+    yes: Yes,
 }
 
 #[derive(Default)]
@@ -78,8 +86,14 @@ pub struct Crossing {
     sent: u64,
     /// The computers that were asked how many they have since one looks at this.
     counted: HashSet<String>,
+    /// The system has its question on the screen, for all that are at `Is::Opens`.
+    opens: bool,
     question: Option<Question>,
-    gave: BTreeMap<String, usize>,
+    /// By the number under which the engine heard of it.
+    went: HashMap<u64, Went>,
+    /// The computers that got passwords from here, by their public id. No site and no name, and no number either: what went
+    /// at one time is less than what such a computer has.
+    gave: BTreeSet<String>,
 }
 
 impl Crossing {
@@ -115,9 +129,10 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
         }
         let name = d.nick(at);
         let (says, next, came) = match there.map(|it| (&it.is, &it.many)) {
+            Some((Is::Opens, _)) => (concat!(hello!(), " asks you first").into(), Some("Cancel"), false),
             Some((Is::Asks(..), _)) => (format!("Say yes on {name}"), Some("Cancel"), false),
-            Some((Is::Came(0), _)) => ("All passwords are here already".into(), None, true),
-            Some((Is::Came(new), _)) => (count(*new, "passwords"), None, true),
+            Some((Is::Came(0, 0), _)) => ("All passwords are here already".into(), None, true),
+            Some((Is::Came(new, lost), _)) => (fitted(*new, *lost), None, true),
             Some((Is::Wrong(why), _) | (Is::Rests, Some(Err(why)))) => (why.clone(), Some("Try again"), false),
             Some((Is::Rests, Some(Ok(0)))) => ("No passwords are saved there".into(), None, false),
             Some((Is::Rests, Some(Ok(many)))) => (count(*many as usize, "passwords"), Some("Bring over"), false),
@@ -137,10 +152,13 @@ fn asks(nova: &mut Nova, ask: AskPasswords) -> u64 {
     id
 }
 
-/// The press on that line. While it is asked there, the same press takes it back.
+/// The press on that line. While somebody is asked, here or there, the same press takes it back.
 pub fn bring(nova: &mut Nova, road: &str) {
-    let there = nova.my::<Crossing>().there.entry(road.into()).or_default();
+    let its = nova.my::<Crossing>();
+    let there = its.there.entry(road.into()).or_default();
     match take(&mut there.is) {
+        // The question of the system stays on the screen, and what is said to it begins nothing here.
+        Is::Opens => return,
         Is::Asks(asking, _) => {
             asks(nova, AskPasswords::Leave(asking.wish().id));
             return;
@@ -148,25 +166,37 @@ pub fn bring(nova: &mut Nova, road: &str) {
         // It did not even say how many it has.
         _ if matches!(there.many, Some(Err(_))) => {
             there.many = None;
-            nova.my::<Crossing>().counted.remove(road);
+            its.counted.remove(road);
             return;
         }
-        _ => {}
+        _ => there.is = Is::Opens,
     }
-    let road = road.to_owned();
+    if std::mem::replace(&mut its.opens, true) {
+        return;
+    }
     // Before anybody goes to the other computer: what comes is sealed at once, and nobody has to come back for that.
-    signed::seals(nova, move |n, opened| {
-        let new = || Asking::new().ok_or_else(|| "This computer gave no random numbers. Try again".to_owned());
-        let is = match opened.and_then(|()| new()) {
-            Err(why) => Is::Wrong(why),
-            Ok(it) => {
-                let id = asks(n, AskPasswords::Bring { road: road.clone(), wish: it.wish().clone() });
-                n.my::<Crossing>().waits.insert(id, (road.clone(), What::Bring));
-                Is::Asks(it, id)
-            }
-        };
-        n.my::<Crossing>().there.entry(road).or_default().is = is;
+    signed::seals(nova, |n, opened| {
+        let its = n.my::<Crossing>();
+        its.opens = false;
+        let all = its.there.iter().filter(|(_, it)| matches!(it.is, Is::Opens));
+        let all: Vec<_> = all.map(|(road, _)| road.clone()).collect();
+        for road in all {
+            let is = begins(n, &road, opened.clone());
+            n.my::<Crossing>().there.entry(road).or_default().is = is;
+        }
     });
+}
+
+fn begins(nova: &mut Nova, road: &str, opened: Result<(), String>) -> Is {
+    let new = || Asking::new().ok_or_else(|| "This computer gave no random numbers. Try again".to_owned());
+    match opened.and_then(|()| new()) {
+        Err(why) => Is::Wrong(why),
+        Ok(it) => {
+            let id = asks(nova, AskPasswords::Bring { road: road.into(), wish: it.wish().clone() });
+            nova.my::<Crossing>().waits.insert(id, (road.into(), What::Bring));
+            Is::Asks(it, id)
+        }
+    }
 }
 
 /// An answer of an engine.
@@ -175,8 +205,8 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
         return;
     }
     let its = nova.my::<Crossing>();
-    if its.question.as_ref().and_then(|it| it.went.as_ref()).is_some_and(|it| it.0 == id) {
-        return went(nova, &got);
+    if let Some(it) = its.went.remove(&id) {
+        return went(nova, it, got.is_ok());
     }
     let Some((from, what)) = its.waits.remove(&id) else { return };
     let there = its.there.entry(from.clone()).or_default();
@@ -201,10 +231,10 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
         Err(no) => Err(no.words),
     };
     let is = match came {
-        Ok(new) => {
+        Ok((new, lost)) => {
             signed::doors(nova, &new);
             brings::done(nova);
-            Is::Came(new.len())
+            Is::Came(new.len(), lost)
         }
         Err(why) => Is::Wrong(why),
     };
@@ -213,8 +243,7 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
 
 /// Before each picture: who looks at this wants to know how many there are, and who closed the question said no.
 pub(super) fn turn(nova: &mut Nova) {
-    let shut = nova.see::<Crossing>().question.as_ref();
-    let shut = shut.filter(|it| it.went.is_none() && !nova.asks_or_does(it.asks)).map(|it| it.id);
+    let shut = nova.see::<Crossing>().question.as_ref().filter(|it| !nova.asks_or_does(it.asks)).map(|it| it.id);
     if let Some(id) = shut {
         nova.my::<Crossing>().question = None;
         asks(nova, AskPasswords::Says { id, gives: None });
@@ -224,7 +253,8 @@ pub(super) fn turn(nova: &mut Nova) {
             let its = nova.my::<Crossing>();
             its.counted.clear();
             // What came was seen. The next time it is a line like any other.
-            its.there.values_mut().filter(|it| !matches!(it.is, Is::Asks(..))).for_each(|it| it.is = Is::Rests);
+            let seen = its.there.values_mut().filter(|it| !matches!(it.is, Is::Opens | Is::Asks(..)));
+            seen.for_each(|it| it.is = Is::Rests);
         }
         return;
     }
@@ -283,15 +313,12 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     }
     let all = saved(nova);
     let PasswordsAsk { id, device, name, wish } = ask;
-    let Some(wish) = wish else {
+    // Whoever knows of none does not say no in place of the person: another window may know of some.
+    let Some(wish) = wish.filter(|_| !all.is_empty()) else {
         let many = u32::try_from(all.len()).unwrap_or(u32::MAX);
         asks(nova, AskPasswords::Says { id, gives: Some(Gives::Count(many)) });
         return;
     };
-    if all.is_empty() {
-        asks(nova, AskPasswords::Says { id, gives: None });
-        return;
-    }
     // As the person calls it. What it says of itself is only for one that this window does not use.
     let own = nova.desk.own_computers().into_iter().find(|(_, it)| it.road == Some(&*device)).map(|(at, _)| at);
     let name = match own {
@@ -315,8 +342,10 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
         },
     ];
     picks.retain(|it| !it.all.is_empty());
+    // An engine asks for one computer at a time, so nobody waits for the answer to an older one.
+    over(nova);
     let asks = nova.yes_or_no(question(&name, Picks(picks), None));
-    nova.my::<Crossing>().question = Some(Question { id, wish, device, name, all, asks, went: None });
+    nova.my::<Crossing>().question = Some(Question { id, wish, device, name, all, asks });
 }
 
 /// `why`: what was wrong with the last yes.
@@ -336,58 +365,78 @@ fn question(name: &str, picks: Picks, why: Option<String>) -> Ask {
 
 /// The person pressed it here. Whoever sits here has to show that it is them.
 fn gives(nova: &mut Nova, yes: Yes) {
-    let Some(id) = nova.see::<Crossing>().question.as_ref().map(|it| it.id) else {
-        return yes.ends(nova, Err(OVER.into()));
-    };
-    signed::says_hello(nova, NOT_GIVEN, move |n, opened| {
+    // The one that they read. Whatever was asked since then is another question, and it is for another computer.
+    let read = nova.see::<Crossing>().question.as_ref().filter(|it| it.asks == yes.id()).map(|it| it.id);
+    let Some(id) = read else { return yes.ends(nova, Err(OVER.into())) };
+    signed::says_hello(nova, NOT_GIVEN, true, move |n, opened| {
         let all = signed::logins(n);
         // It was taken back, or its time was over, while the system asked.
-        let Some(it) = n.see::<Crossing>().question.as_ref().filter(|it| it.id == id) else {
+        let Some(it) = n.my::<Crossing>().question.take_if(|it| it.id == id) else {
             return yes.ends(n, Err(OVER.into()));
         };
         let picked: Vec<_> = yes.picks.on().into_iter().filter_map(|at| it.all.get(at).cloned()).collect();
         match opened.and_then(|()| all.gives(&it.wish, &picked)) {
             Err(why) => {
                 let again = question(&it.name, yes.picks.clone(), Some(why));
+                n.my::<Crossing>().question = Some(it);
                 yes.asks(n, again);
             }
             Ok((sealed, stay)) => {
                 let sent = asks(n, AskPasswords::Says { id, gives: Some(Gives::Sealed(sealed)) });
-                if let Some(it) = &mut n.my::<Crossing>().question {
-                    it.went = Some((sent, picked.len() - stay, yes));
-                }
+                n.my::<Crossing>().went.insert(sent, Went { device: it.device, stay, breaks: false, yes });
             }
         }
     });
 }
 
 /// The engine took them, or nobody waited any more.
-fn went(nova: &mut Nova, got: &Result<Got, No>) {
-    let Some(Question { device, went: Some((_, many, yes)), .. }) = nova.my::<Crossing>().question.take() else {
-        return;
-    };
-    if got.is_err() {
-        return yes.ends(nova, Err(OVER.into()));
+fn went(nova: &mut Nova, it: Went, took: bool) {
+    if (took || it.breaks) && nova.my::<Crossing>().gave.insert(it.device) {
+        let bytes = serde_json::to_vec(&nova.see::<Crossing>().gave).unwrap_or_default();
+        crate::over::shares(nova, GAVE, &bytes);
+        nova.keep(GAVE, Some(bytes));
     }
-    let gave = &mut nova.my::<Crossing>().gave;
-    let most = gave.entry(device).or_default();
-    *most = many.max(*most);
-    let bytes = serde_json::to_vec(gave).ok();
-    nova.keep(GAVE, bytes);
-    yes.ends(nova, Ok(()));
+    if !took {
+        return it.yes.ends(nova, Err(OVER.into()));
+    }
+    if it.stay > 0 {
+        nova.tell(format!("{} did not open and stayed here", count(it.stay, "passwords")));
+    }
+    it.yes.ends(nova, Ok(()));
 }
 
-/// Nobody waits for the answer any more. What went already has its own end.
+/// Another window of this computer gave some. Gives what is on the disk with it.
+pub fn gave_too(nova: &mut Nova, theirs: &[u8]) -> Vec<u8> {
+    let gave = &mut nova.my::<Crossing>().gave;
+    gave.extend(serde_json::from_slice::<BTreeSet<_>>(theirs).unwrap_or_default());
+    serde_json::to_vec(gave).unwrap_or_default()
+}
+
+/// The question goes, and nobody said no to it. What went already has its own end.
+fn over(nova: &mut Nova) {
+    if let Some(it) = nova.my::<Crossing>().question.take() {
+        nova.asks_no_more(it.asks);
+    }
+}
+
+/// Nobody waits for the answer any more.
 pub fn cut(nova: &mut Nova, road: &str, id: Uuid) {
-    let its = nova.see::<Crossing>().question.as_ref().filter(|it| it.id == id && it.went.is_none());
-    if let Some(asks) = its.filter(|_| road == HERE).map(|it| it.asks) {
-        nova.my::<Crossing>().question = None;
-        nova.asks_no_more(asks);
+    if road == HERE && nova.see::<Crossing>().question.as_ref().is_some_and(|it| it.id == id) {
+        over(nova);
+    }
+}
+
+/// The line to an engine ended or begins anew. What the one here asked goes with it, or a yes to that would be for whoever
+/// asks next.
+pub fn left(nova: &mut Nova, road: &str) {
+    if road == HERE {
+        nova.my::<Crossing>().went.values_mut().for_each(|it| it.breaks = true);
+        over(nova);
     }
 }
 
 /// Beside "Remove" of a computer: it keeps what it got.
 pub fn keeps(nova: &Nova, device: &str) -> Option<String> {
-    let many = nova.see::<Crossing>().gave.get(device)?;
-    Some(format!("It has {} from here and keeps them", count(*many, "passwords")))
+    let gave = &nova.see::<Crossing>().gave;
+    gave.contains(device).then(|| "It has passwords from here and keeps them".into())
 }

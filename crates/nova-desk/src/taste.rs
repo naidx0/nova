@@ -15,8 +15,10 @@ use crate::places::Fact;
 use crate::{Desk, Out};
 
 pub const PIECE: &str = "taste";
+/// The computers that got passwords from here. Only the window reads it.
+pub const GAVE: &str = "gave-passwords";
 /// The pieces that are the same in every window of the person, by their names.
-pub const SHARED: [&str; 4] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE];
+pub const SHARED: [&str; 5] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE, GAVE];
 
 /// What agents do where the person is signed in and said nothing of that site.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

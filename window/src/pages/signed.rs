@@ -311,17 +311,19 @@ fn lies(signed: &Signed) -> &'static str {
 fn after_hello(nova: &mut Nova, not: &'static str, then: impl FnOnce(&mut Nova) + Send + 'static) {
     // A second press while the question stands there is the same press.
     if !seen(nova).signed.hello_asks {
-        says_hello(nova, not, |n, says| match says {
+        says_hello(nova, not, false, |n, says| match says {
             Ok(()) => then(n),
             Err(why) => n.tell(why),
         });
     }
 }
 
-/// Asks it each time, also when all is open already.
+/// Asks it each time, also when all is open already. `leaves`: what goes on then leaves this computer. So a system that does
+/// not say whether it can ask counts as a no.
 pub(super) fn says_hello(
     nova: &mut Nova,
     not: &'static str,
+    leaves: bool,
     then: impl FnOnce(&mut Nova, Result<(), String>) + Send + 'static,
 ) {
     web(nova).signed.hello_asks = true;
@@ -334,6 +336,7 @@ pub(super) fn says_hello(
         signed.hello_asks = false;
         match says {
             Hello::Closed => return then(n, Err(not.into())),
+            Hello::NoAnswer if leaves => return then(n, Err(not.into())),
             Hello::NotThere | Hello::NoAnswer => signed.has_hello = Has::None,
             Hello::Unfit => signed.has_hello = Has::Unfit,
             Hello::Signed(it) => {
@@ -365,7 +368,7 @@ pub(super) fn seals(nova: &mut Nova, then: impl FnOnce(&mut Nova, Result<(), Str
     } else if seen(nova).signed.hello_asks {
         then(nova, Err(NOT_KEPT.into()));
     } else {
-        says_hello(nova, NOT_KEPT, then);
+        says_hello(nova, NOT_KEPT, false, then);
     }
 }
 
