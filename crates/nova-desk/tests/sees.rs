@@ -16354,7 +16354,7 @@ fn where_the_helpers_ran_is_said_once_or_by_each() {
     let here = ran_on(&w, 0, "opus", "/shop");
     let there = ran_on(&w, 1, "opus", "/shop");
     let works = Mark::Working { work: Work::Think };
-    let says = |w: &World, id| w.app.desk.where_it_ran(id).map(|it| it.0);
+    let says = |w: &World, id| w.app.desk.where_it_ran(id).map(|it| it.says);
     w.rest();
 
     ran(&mut w, t, vec![here.clone()], works.clone());
@@ -16426,7 +16426,7 @@ fn where_none_of_them_has_a_record_one_line_says_it_for_all() {
     };
     let here = ran_on(&w, 0, "opus", "/shop");
     let works = || Mark::Working { work: Work::Think };
-    let says = |w: &World| (w.app.desk.all_ran_on(t), all.map(|id| w.app.desk.where_it_ran(id).map(|it| it.0)));
+    let says = |w: &World| (w.app.desk.all_ran_on(t), all.map(|id| w.app.desk.where_it_ran(id).map(|it| it.says)));
     let name = Some(w.all[0].me.name.clone());
 
     ran(&mut w, all[0], vec![], works());
@@ -16457,17 +16457,20 @@ fn one_that_follows_and_one_in_the_cloud_never_ran_here() {
     w.rest();
     assert!(w.app.desk.all_ran_on(t).unwrap().starts_with("All on "));
     let says = |w: &World| (w.app.desk.all_ran_on(t), all.map(|id| w.app.desk.where_it_ran(id).unwrap()));
-    let two = |long: &str, short: &str| (long.to_owned(), short.to_owned());
+    let is = |says: &str, nick: &str, at: RanAt| RanOn { says: says.into(), nick: nick.into(), at };
     w.app.shows.clear();
     w.all[0].change(all[0], |it| it.follows = Some("DESKTOP".into()));
     w.rest();
-    assert_eq!((says(&w).0, &says(&w).1[0]), (None, &two("Follows DESKTOP", "Follows")));
+    assert_eq!(
+        (says(&w).0, &says(&w).1[0]),
+        (None, &is("Follows DESKTOP", "Desktop", RanAt::Follows(computer::Kind::Desktop, None)))
+    );
     assert!(w.app.shows.contains(&Show::Thing(t)), "the list is drawn again");
     // It is known before it begins.
     for mark in [Mark::Working { work: Work::Think }, Mark::Idle] {
         w.all[0].change(all[1], |it| (it.ran, it.cloud, it.mark) = (vec![], true, mark));
         w.rest();
-        assert_eq!((says(&w).0, &says(&w).1[1]), (None, &two("Cloud", "Cloud")));
+        assert_eq!((says(&w).0, &says(&w).1[1]), (None, &is("Cloud", "Cloud", RanAt::Cloud)));
     }
 }
 

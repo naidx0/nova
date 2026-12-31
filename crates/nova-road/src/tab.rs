@@ -795,7 +795,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
     let once = desk.all_ran_on(thread).is_some();
     let of = |it: &Helper| {
         // Where it ran, unless one line says it for all.
-        let ran = it.thing.filter(|id| !once && *id != thread).and_then(|id| desk.where_it_ran(id)).map(|it| it.0);
+        let ran = it.thing.filter(|id| !once && *id != thread).and_then(|id| desk.where_it_ran(id)).map(|it| it.says);
         let stands = match it.fares(now) {
             _ if it.asks => "asks",
             Fares::Stopped { failed: true } => "stopped",

@@ -10,12 +10,25 @@
 .helpers-list { flex: 1; min-height: 0; padding: 8px 6px; }
 /* Of a hundred only those near the sight are laid out and drawn. */
 .helpers-row { position: relative; border-radius: 10px; content-visibility: auto; contain-intrinsic-height: 38px; }
-.helpers-line { display: grid; grid-template-columns: 16px minmax(56px, 1fr) minmax(0, 1.35fr) 72px 48px; align-items: center; gap: 10px; width: 100%; height: 38px; padding: 0 10px; border-radius: 10px; font: var(--interface); color: var(--words3); text-align: left; }
-/* The computer of each. It is not there while one line says it for all. */
-.helpers-on { display: none; min-width: 0; }
-.says-where .helpers-on { display: block; }
-.says-where .helpers-line { grid-template-columns: 16px minmax(56px, 1fr) minmax(0, 1.25fr) minmax(0, 104px) 72px 48px; }
-.helpers-on > .short-name { display: none; }
+.helpers-line { display: grid; align-items: center; width: 100%; height: 38px; padding: 0 10px; border-radius: 10px; font: var(--interface); color: var(--words3); text-align: left; }
+/* In the list a name is whole while anything beside it can give way: first the name of the computer goes, all of it at once, then
+   the words of the model. The signs stay. A letter is .54em wide on average, as in the talk. */
+.helpers-line { --line-word: 72px; --line-time: 48px; --line-gap: 10px; --line-signs: 14px; --line-on: 0px;
+  --line-rest: calc(100% - 16px - var(--line-word) - var(--line-time) - 4 * var(--line-gap) - var(--line-on));
+  --line-name: min(max(var(--names), var(--name-is)) * .54em + 14px, var(--line-rest) - var(--line-signs));
+  --line-model: calc(var(--models) * .54em + 35px); }
+.helpers-line { gap: var(--line-gap); grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(var(--line-signs), 1.35fr) var(--line-word) var(--line-time); }
+.says-where .helpers-line { --line-on: calc(20px + var(--line-gap)); --line-nick: calc(var(--nicks) * .54em + 10px);
+  grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(clamp(var(--line-signs), var(--line-rest) - var(--line-name), var(--line-model)), 1.25fr) clamp(20px, 20px + (var(--line-rest) - var(--line-name) - var(--line-model) - var(--line-nick)) * 999, 20px + var(--line-nick)) var(--line-word) var(--line-time); }
+/* With the keys the line that one is at has the name of its computer. There the model gives way for it, and the sign stays in its
+   column with the name before it. */
+.says-where .helpers-line:focus-visible { grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(var(--line-signs), 1.25fr) min(20px + var(--line-nick), 20px + var(--line-rest) - var(--line-name) - var(--line-signs)) var(--line-word) var(--line-time); }
+@container pane (max-width: 520px) { .says-where .helpers-line { --line-word: 66px; --line-time: 42px; --line-gap: 8px; } }
+@container pane (max-width: 440px) { .helpers-line { --line-word: 66px; --line-time: 42px; --line-gap: 8px; } }
+.helpers-list:not(.names-computers) .helpers-line:focus-visible .helpers-on { flex-direction: row-reverse; padding-right: 4px; }
+/* A name that has no room beside its sign goes under it, where nobody sees it. */
+.helpers-on { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 8px; min-width: 0; height: 22px; padding: 3px 0; overflow: hidden; color: var(--words3); }
+.helpers-on > .computer-name { flex: none; line-height: 16px; white-space: nowrap; }
 .helpers-where { margin: 0; padding: 0 10px 6px 36px; font: var(--second); color: var(--words3); }
 .helpers-line:hover { background: var(--soft); }
 .helpers-name { min-width: 0; font: var(--name); color: var(--words); }
@@ -37,14 +50,3 @@
 .helpers-talk.slides { transition: transform var(--slides) var(--lands); }
 @starting-style { .helpers-talk.slides { transform: translateX(100%); } }
 .helpers-in:not(.one) > .helpers-talk.bye { display: flex; transform: translateX(100%); transition: transform var(--slides) var(--lands); }
-@container pane (max-width: 440px) { .helpers-line { grid-template-columns: 16px minmax(48px, 1fr) minmax(0, 1fr) 66px 42px; gap: 8px; } }
-@container pane (max-width: 520px) {
-  .says-where .helpers-line { grid-template-columns: 16px minmax(56px, 1fr) 116px 76px 66px 42px; gap: 8px; }
-  .says-where .helpers-far { display: none; }
-  .helpers-on > .wide-name { display: none; }
-  .helpers-on > .short-name { display: block; }
-}
-@container pane (max-width: 440px) {
-  .says-where .helpers-line { grid-template-columns: 16px minmax(56px, 1fr) 14px 76px 66px 42px; }
-  .says-where .helpers-line .helpers-model > .fades { display: none; }
-}

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use nova_desk::{Helper, Show, View, words};
+use nova_desk::{Helper, RanOn, Show, View, words};
 use nova_model::{Fares, Ms, ThingId};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, EventKind, ExitTransition, Key, NodeId, Sheet, sheet, ui};
@@ -135,8 +135,8 @@ struct Line {
     word: &'static str,
     agent: String,
     model: String,
-    /// Where it ran, and the short name of that, when one line over the list does not say it for all.
-    on: Option<(String, String)>,
+    /// Where it ran, when one line over the list does not say it for all.
+    on: Option<RanOn>,
     /// As what, when that was more than one.
     ran: Option<String>,
     /// All of it, for the hover.
@@ -219,7 +219,8 @@ impl Page {
         }
         let holds: HashMap<_, _> = all.iter().enumerate().map(|(n, it)| (it.to, n)).collect();
         let here = nova.desk.looked_at(of).and_then(|here| all.iter().find(|it| it.to == here));
-        let how: Vec<_> = here.map_or(vec![], |it| nova.desk.how_it_ran(it.to));
+        let how = here.map(|it| how::How::of(&nova.desk, it.to));
+        let columns = how::Columns::of(all.iter().map(|it| (&*it.it.does, &*it.model, it.on.as_ref())));
         let was = self.talk.as_ref().map(|it| it.0);
         if here.is_some() && was.is_none() {
             self.slides = self.list != NodeId::default();
@@ -229,7 +230,7 @@ impl Page {
         ui!(retain doc, self.at =>
             <div class="helpers-in" class:one={here.is_some()}>
                 <div class="helpers-all" inert={here.is_some()}>
-                    <div ref={&mut list} class="helpers-list scrolls soft-end" class:says-where={each} role="group" aria-label={words::HELPERS}
+                    <div ref={&mut list} class="helpers-list scrolls soft-end" class:says-where={each} style={columns.style()} role="group" aria-label={words::HELPERS}
                         on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".helpers-line", [&[Key::Up], &[Key::Down]])}
                         on:pointerenter={move |doc: &mut Document, _: &mut Event| { let holds = holds.clone(); soon(doc, move |n| state(n, of).held = Some(holds)); }}
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| state(n, of).held = None)}>
@@ -244,15 +245,16 @@ impl Page {
                         <div class="helpers-head">
                             <button class="icon mid helpers-back" title="Back to the list" aria-label="Back to the list" on:click={press(move |n| sees(n, of))}><i:arrow-left/></button>
                             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, &one.it)}</span>
-                            <b class="fades">{&one.it.does}</b><span class="helpers-model fades">{one.ran.as_ref().unwrap_or(&one.model)}</span>
+                            <b class="fades">{&one.it.does}</b><span class="helpers-model fades">if how.as_ref().is_none_or(|it| !it.has_model()) { {&one.model} }</span>
                         </div>
-                        {|doc: &mut Document, at| how::draw(doc, at, &how)}
+                        if let Some(how) = &how { {|doc: &mut Document, at| how::draw(doc, at, how)} }
                         <div ref={&mut talk} class="helpers-its"></div>
                     </div>
                 }
             </div>
         );
         (self.list, self.drawn) = (list, true);
+        columns.watch(doc, list);
         let here = here.map(|it| it.to);
         if was == here {
             return false;
@@ -295,24 +297,23 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
         _ => "",
     };
     let ran = one.ran.as_ref().unwrap_or(&one.model);
-    // One that is away is its sign in the place of its computer's name, and no word beside it. While one line over the list
-    // names the computer of all of them, the sign stands where the word is.
+    // One that is away is its sign, and no word beside it. While one line over the list names the computer of all of them, that
+    // stands where the word is.
     let gone = it.away.as_ref().filter(|it| !it.engine && one.word == words::AWAY);
     let named = one.on.is_some();
     let word = if gone.is_some() { "" } else { one.word };
-    let far = it.on.as_ref().filter(|_| gone.is_none());
-    let (on, short) = one.on.as_ref().filter(|_| gone.is_none()).map_or(("", ""), |it| (&*it.0, &*it.1));
+    let on = one.on.as_ref().filter(|_| gone.is_none()).map_or("", |it| &it.says);
     let mut title = if it.whole.is_empty() { it.does.clone() } else { it.whole.clone() };
     if let Some(ran) = &one.ran {
         title = format!("{title}\n{ran}");
     }
     title += &one.how;
     let node = ui!(retain doc, at =>
-        <button id={line_id(to)} class={format!("helpers-line {class}")} title={title} on:click={opens(move |n| shows(n, of, to))}>
+        <button id={line_id(to)} class={format!("helpers-line {class}")} style={how::letters(&it.does)} title={title} on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
-            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span>if let Some((made, name)) = far { <span class="helper-on helpers-far" title={name.clone()}><i:{marks::computer(*made)}/></span> }</span>
-            <span class="helpers-on">if let Some(it) = gone.filter(|_| named) { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else { <span class="wide-name fades">{on}</span><span class="short-name fades">{short}</span> }</span>
+            <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="fades">{&one.model}</span></span>
+            if let Some(on) = &one.on { {|doc: &mut Document, at| how::on(doc, at, on, gone)} }
             <span class="helpers-word">if let Some(it) = gone.filter(|_| !named) { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else { {word} }</span>
             <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
         </button>

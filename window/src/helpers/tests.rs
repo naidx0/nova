@@ -100,14 +100,14 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
     let (of, who) = parts(&mut s, 3);
-    assert!(s.all(".helper-on").is_empty(), "beside this one nobody has a sign");
+    assert!(s.all(".computer-sign").is_empty(), "while all are beside this one nobody has a sign");
     turns(&mut s, &[who[1]], 700, |it| it.on = mini(None));
     s.run(300.0);
-    let signs = s.all(".helpers-line .helper-on");
-    assert_eq!(signs.len(), 1);
-    let line = s.window.ui.closest(signs[0], ".helpers-line").unwrap();
+    let signs = s.all(".helpers-line .helpers-on");
+    assert_eq!(signs.len(), 3, "each says it as soon as one is elsewhere");
+    let line = s.window.ui.closest(signs[1], ".helpers-line").unwrap();
     assert!(s.window.ui.text_content(line).contains("Part 2"));
-    let drawn = s.rect(s.one(".helpers-line .helper-on .ico"));
+    let drawn = s.rect(s.all(".helpers-line .computer-sign .ico")[1]);
     assert_eq!(drawn[2..], [16.0, 16.0], "the size that it is drawn for");
     let time = s.rect(s.all(".helpers-line .helper-time")[1]);
     assert!(drawn[0] + drawn[2] <= time[0], "{drawn:?} before {time:?}");
@@ -125,23 +125,22 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     s.window.ui.set_viewport(480.0, 900.0, 1.0);
     s.run(400.0);
     assert_eq!(s.each(".helpers-on .computer-name")[1], "Mini");
-    assert_eq!(s.rect(s.one(".helpers-line .helper-on .ico"))[2], 16.0);
+    assert_eq!(s.rect(s.all(".helpers-line .computer-sign .ico")[1])[2], 16.0);
     s.shot("a-helper-elsewhere-narrow");
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
     s.run(400.0);
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
     // Away it is one sign with its short name, in the place of its computer's name, and neither a word nor a second one.
-    let line = s.window.ui.closest(s.one(".helpers-on .gone"), ".helpers-line").unwrap();
+    let line = s.window.ui.closest(s.one(".helpers-on.gone"), ".helpers-line").unwrap();
     let says = s.window.ui.text_content(line);
     assert!(says.contains("Part 2") && says.contains("Mini") && !says.contains("Away"), "{says}");
-    assert!(s.all(".helpers-line .helper-on").is_empty(), "{says}");
     assert_eq!(s.all(".helpers-line .gone").len(), 1);
     s.shot("a-helper-away");
     // All of them there: each has the sign in that place, for their session is here.
     turns(&mut s, &who, 702, |it| it.on = mini(Some(5)));
     s.run(300.0);
-    assert_eq!((s.all(".helpers-where").len(), s.all(".helpers-on .gone").len()), (0, 3));
+    assert_eq!((s.all(".helpers-where").len(), s.all(".helpers-on.gone").len()), (0, 3));
     s.shot("all-helpers-away");
     // Their session went on there too: one line over the list names the computer, and the sign stands where the word is.
     let there = ran("Mac mini", "fine");
@@ -359,7 +358,8 @@ fn names_are_whole_and_where_it_runs_is_a_sign() {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(400.0);
         s.still(&format!("names-first-{wide}"));
-        for line in s.all(".helpers-line") {
+        // The line that the keyboard is at has the name anyway.
+        for line in s.all(".helpers-line:not(:focus-visible)") {
             let part = |s: &Screen, what: &str| s.window.ui.query_all_in(line, what).unwrap()[0];
             let name = part(&s, ".helpers-name");
             let says = s.window.ui.text_content(name);
@@ -371,10 +371,11 @@ fn names_are_whole_and_where_it_runs_is_a_sign() {
             let called = s.rect(part(&s, ".helpers-on .computer-name"));
             let seen = called[1] < on[1] + on[3];
             assert!(!seen || called[0] + called[2] <= on[0] + on[2] + 8.6, "{wide}: {called:?} in {on:?}");
-            assert_eq!(seen, wide == 1600.0, "{wide}: {says}: {called:?} in {on:?}");
+            assert!(if seen { wide > 480.0 } else { wide < 1600.0 }, "{wide}: {says}: {called:?} in {on:?}");
         }
-        let all: Vec<_> = s.all(".helpers-on").into_iter().map(|it| s.rect(it)[0]).collect();
-        assert!(all.iter().all(|it| *it == all[0]), "{wide}: one column: {all:?}");
+        let all = s.all(".helpers-on .computer-sign");
+        let all: Vec<_> = all.into_iter().map(|it| s.rect(it)[0]).collect();
+        assert!(all.len() == 3 && all.iter().all(|it| (it - all[0]).abs() < 0.1), "{wide}: one column: {all:?}");
     }
     let all = s.all(".helpers-on");
     let says: Vec<_> = all.iter().map(|it| title(&s, *it)).collect();
@@ -415,13 +416,14 @@ fn the_page_of_a_helper_has_one_line_of_signs_for_each_run() {
         it.times = Default::default();
     });
     away(&mut s);
+    s.run(600.0);
     chooses(&mut s, "Part 1");
     for wide in [1440.0, 860.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(400.0);
         s.still(&format!("runs-{wide}"));
         let lines = s.all(".helper-run");
-        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.len(), 3, "{:?}", s.window.nova.desk.thing(who[0]).unwrap().ran);
         let has = |what: &str| -> Vec<bool> {
             lines.iter().map(|it| !s.window.ui.query_all_in(*it, what).unwrap().is_empty()).collect()
         };
@@ -458,6 +460,46 @@ fn the_page_of_a_helper_has_one_line_of_signs_for_each_run() {
             );
         }
     }
+}
+
+/// Also when it ran on another day, and when the names are in capitals: all of it is whole, and the day is said once.
+#[test]
+fn a_run_of_another_day_and_a_name_in_capitals_are_whole() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 2);
+    let now = s.window.nova.desk.now();
+    turns(&mut s, &who, 700, |it| {
+        done(it);
+        it.name = if it.id == who[0] { "MENDS THE ROUNDING" } else { "WATCHES WWW" }.into();
+        it.ran = ["claude-opus-5-6", "claude-sonnet-5-6"].map(|it| ran("DESKTOP", it)).to_vec();
+        for (n, ran) in it.ran.iter_mut().enumerate() {
+            // Both on one day, whatever time it is now.
+            ran.at = now - now.rem_euclid(86_400_000) - (36 * 60 - 10 * n as i64) * 60_000;
+            ran.pick.effort = Some("high".into());
+        }
+        it.branch = Some("fix/rounding".into());
+    });
+    away(&mut s);
+    s.run(600.0);
+    for name in s.all(".helpers-name") {
+        assert!(!cut(&mut s, name), "{}", s.window.ui.text_content(name));
+    }
+    for (on, name) in s.all(".helpers-on").into_iter().zip(s.all(".helpers-on .computer-name")) {
+        let (on, name) = (s.rect(on), s.rect(name));
+        assert!(name[1] > on[1] + on[3] || name[0] + name[2] <= on[0] + on[2] + 0.6, "{name:?} in {on:?}");
+    }
+    chooses(&mut s, "MENDS THE ROUNDING");
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("runs-another-day-{wide}"));
+        for text in s.all(".run-with .fades, .run-in .fades") {
+            assert!(!cut(&mut s, text), "{wide}: {} is whole", s.window.ui.text_content(text));
+        }
+    }
+    let began = s.each(".run-began");
+    assert!(began[0].contains(' ') && !began[1].contains(' '), "{began:?}");
 }
 
 /// With forty at work nobody presses forty times. The way stands behind the last line, and only while more than one is at work.
