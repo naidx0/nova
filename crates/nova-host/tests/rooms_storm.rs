@@ -108,11 +108,13 @@ fn act_kind(act: &Act) -> usize {
         Act::Browses { .. } => 63,
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
-        Act::Tidy { .. } => 67,
+        Act::Tidy { .. } => 69,
         Act::Door(_) => 66,
+        Act::RemoveSkill { .. } => 67,
+        Act::BringSkill { .. } => 68,
     }
 }
-const ACTS: usize = 68;
+const ACTS: usize = 70;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -248,7 +250,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         50 => Act::Nick { id: thing, nick: "Mine".into() },
         51 => Act::Face { id: thing, face: None },
         52 => Act::NameAnew { id: thing },
-        67 => Act::Tidy { id: thing, tidy: nova_model::Tidy { hours: 6, tabs: None, at: 1 } },
+        69 => Act::Tidy { id: thing, tidy: nova_model::Tidy { hours: 6, tabs: None, at: 1 } },
         53 => Act::Names { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
@@ -262,6 +264,11 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
                 _ => DoAccount::Remove { agent, account },
             })
         }
+        67 => {
+            let skill = nova_model::SkillId::Home("notes".into());
+            Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill }
+        }
+        68 => Act::BringSkill { id: nova_model::SkillGoneId(id), workspace },
         42 => Act::SwitchSkill { workspace, skill: nova_model::SkillId::Home("notes".into()), on: false },
         43 => Act::AddSkill {
             workspace,
@@ -292,6 +299,7 @@ fn get_kind(get: &Get) -> usize {
         Get::Check(_) => 8,
         Get::Names { .. } | Get::Slashes { .. } => 9,
         Get::Skills(_) => 10,
+        Get::SkillWays(_) => 31,
         Get::SkillLinks { .. } => 11,
         Get::Plans => 12,
         Get::Paces => 13,
@@ -314,7 +322,7 @@ fn get_kind(get: &Get) -> usize {
         Get::Renew(_) => 30,
     }
 }
-const GETS: usize = 31;
+const GETS: usize = 32;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -332,6 +340,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         8 => Get::Check([Part::Here, Part::Agent("pretend".into()), Part::Github, Part::Relay][luck.to(4)].clone()),
         9 => Get::Names { workspace: WorkspaceId(id), thing },
         10 => Get::Skills(WorkspaceId(id)),
+        31 => Get::SkillWays(WorkspaceId(id)),
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,

@@ -596,6 +596,7 @@ impl Pages {
                 pictures: Vec::new(),
                 seen: None,
                 sign_in: None,
+                read: Vec::new(),
             });
         }
         accepted
@@ -701,6 +702,7 @@ impl Inner {
             pictures: Vec::new(),
             seen: None,
             sign_in: None,
+            read: Vec::new(),
         };
         let Some(page) = self.page(id) else { return done(refuse(End::Gone, "This page is closed.")) };
         // Whatever the window thinks: no agent meets an extension, nor what one writes into a page.

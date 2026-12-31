@@ -4326,6 +4326,7 @@ fn whether_one_signs_in_goes_on_as_the_page_said_it() {
             pictures: vec!["AAAA".into()],
             seen: None,
             sign_in,
+            read: vec![],
         };
         super::hand::said(&s.window.nova, at, it).sign_in
     };
@@ -4346,6 +4347,7 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
             pictures: vec![],
             seen: None,
             sign_in: None,
+            read: vec![],
         };
         let it = super::hand::said(&s.window.nova, at, stops);
         assert!(it.signed.is_some() && !it.ok);

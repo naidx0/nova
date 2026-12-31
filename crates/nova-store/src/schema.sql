@@ -132,3 +132,6 @@ CREATE TABLE IF NOT EXISTS given (memory BLOB NOT NULL, day INTEGER NOT NULL, ag
 
 -- What only the host knows, by kind: what lies behind a decision, and what is still to be done about it.
 CREATE TABLE IF NOT EXISTS kept (kind TEXT NOT NULL, id BLOB NOT NULL, json TEXT NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID;
+
+-- The pages of the web that were read for a session, in the order in which they were read first. `page`: a number of the address.
+CREATE TABLE IF NOT EXISTS sources (key INTEGER PRIMARY KEY, thing BLOB NOT NULL, page TEXT NOT NULL, json TEXT NOT NULL, UNIQUE (thing, page));
