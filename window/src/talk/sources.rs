@@ -41,7 +41,7 @@ pub fn pages(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: Pa
     let (read, id) = (it.read, it.id);
     let open = nova.desk.shows_sources(thing, id.item);
     ui!(retain doc, at =>
-        <button class="read-pages" aria-expanded={open.to_string()} aria-label={sources::pages_read(read)}
+        <button class="act bare read-pages" aria-expanded={open.to_string()} aria-label={sources::pages_read(read)}
             on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
             <span class="read-signs">for url in sites(nova, read), key = url.to_owned() { <span>{|doc: &mut Document, at| sign(doc, at, nova, url)}</span> }</span>
             {sources::pages_read(read)}
@@ -66,7 +66,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, read: &Read, it: &sources::S
     let against = it.against.then(|| sources::against(page));
     let (says, day) = against.as_deref().and_then(|it| it.split_once(", ")).unwrap_or_default();
     ui!(retain doc, at =>
-        <button class="act bare read-one" data-go={&page.address} title={more(read, page, &it.copies)} aria-label={format!("Source {}, {}", page.n, sources::is_called(read, page))}>
+        <button class="act bare read-line read-one" data-go={&page.address} title={more(read, page, &it.copies)} aria-label={format!("Source {}, {}", page.n, sources::is_called(read, page))}>
             {|doc: &mut Document, at| sign(doc, at, nova, &page.address)}
             <span class="read-name fades">{name}</span>
             <span class="read-n" aria-hidden="true">{page.n.to_string()}</span>
@@ -81,7 +81,7 @@ fn not(doc: &mut Document, at: NodeId, read: &Read) -> NodeId {
     ui!(retain doc, at =>
         <div>
             for (i, (it, why)) in read.unread().enumerate(), key = i {
-                <button class="act bare read-no" data-go={&it.address} title={&it.address}>
+                <button class="act bare read-line read-no" data-go={&it.address} title={&it.address}>
                     <span class="read-name fades">{sources::bare(&it.address)}</span><span class="read-site">{why.words()}</span>
                 </button>
             }
@@ -96,7 +96,7 @@ fn all(doc: &mut Document, at: NodeId, nova: &Nova, (thing, id): (ThingId, RowId
         <div class="read-all scrolls">
             for it in sources::list(read), key = it.page.n { <div>{|doc: &mut Document, at| one(doc, at, nova, read, &it)}</div> }
             if let Some(says) = sources::rest(read) {
-                <button class="act bare read-rest" aria-expanded={rest.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, unread)}>{says}</button>
+                <button class="act bare read-line read-rest" aria-expanded={rest.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, unread)}>{says}</button>
                 {|doc: &mut Document, at| crate::unroll::rolls(doc, at, rest, |doc, at| not(doc, at, read))}
             }
         </div>

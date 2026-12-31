@@ -973,7 +973,10 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
                 super::links::sites(doc, nova, node);
                 said
             });
-            super::sources::stand(doc, nova, thing, node, id.item);
+            // While it is written no number stands in it.
+            if !live {
+                super::sources::stand(doc, nova, thing, node, id.item);
+            }
         }
         // It stands over the box, and here once it is answered.
         Is::Ask(it) if it.open => {}
