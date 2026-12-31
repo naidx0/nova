@@ -107,6 +107,31 @@ pub fn talk_is_gone(why: &str) -> bool {
         || why.contains(" can't go on with an old talk.")
 }
 
+/// In `Start::resume` before the name of a session that Nova did not begin. Its program goes on in a copy, and until that has
+/// a name of its own the original stays marked so. An older Nova does not find such a session and leaves it alone.
+const COPY: &str = "fork:";
+
+/// To go on with a copy of this one.
+pub fn copy_of(original: &str) -> String {
+    format!("{COPY}{original}")
+}
+
+/// Which session is to be copied before anything is said in it.
+pub fn original(resume: &str) -> Option<&str> {
+    resume.strip_prefix(COPY)
+}
+
+/// Whether what its program calls the talk now is a copy. The name of the original is none, and neither is no name: what is
+/// said next would go into the session of somebody else.
+pub fn is_copy(original: &str, now: &str) -> bool {
+    !now.is_empty() && now != original
+}
+
+/// Said when it is none.
+pub fn no_copy(label: &str) -> String {
+    format!("{label} made no copy of this session. Nova stopped it, so that nothing goes into the original.")
+}
+
 /// Whether these words of a program say that there is no such talk, and nothing else. What it does not find can also be who
 /// is signed in.
 pub(crate) fn no_such_talk(said: &str, talk: &str) -> bool {

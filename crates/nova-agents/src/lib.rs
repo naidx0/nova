@@ -42,7 +42,7 @@ use std::{
 pub use straight::Straight;
 pub use talk::holds;
 use tokio::sync::mpsc;
-pub use words::{Away, THEIRS, is_outside, opens_outside, talk_is_gone};
+pub use words::{Away, THEIRS, copy_of, is_copy, is_outside, no_copy, opens_outside, original, talk_is_gone};
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -263,7 +263,8 @@ pub struct SkillFile {
 pub struct Start {
     pub folder: PathBuf,
     pub pick: Pick,
-    /// What `Ready` gave last time, to go on with the same talk.
+    /// What `Ready` gave last time, to go on with the same talk. Or `copy_of` a session that Nova did not begin: `Ready` says
+    /// the same back until there is a copy, and a driver whose program makes none lets it hear nothing and is `Gone`.
     pub resume: Option<String>,
     /// Said to the agent before anything else.
     pub about: String,
