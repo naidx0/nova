@@ -1,6 +1,6 @@
 //! Compare the available models using a local Artificial Analysis snapshot or a custom table.
 
-use crate::{Desk, sorts::Named, words};
+use crate::{Desk, Host, models::AGAIN, sorts::Named, words};
 
 /// UTF-8 with a header, then place, model, effort, score in percent and dollars per task.
 pub const SOURCE: &str = "comparison.csv";
@@ -110,9 +110,10 @@ impl Desk {
             return vec![];
         }
         let Some(c) = &self.choosing else { return vec![] };
+        let at = self.host_for(c.thing);
         let mut models: Vec<(Named, usize, Vec<usize>)> = vec![];
         // Where each provider is one line, it offers the older ones as well.
-        let listed = |i: &usize| (c.folds() || c.stands(*i)) && c.all[*i].signed_in;
+        let listed = |i: &usize| (c.folds() || c.stands(*i)) && c.all[*i].signed_in && c.all[*i].computer == at;
         for i in c.groups.order.iter().copied().filter(listed) {
             let is = Named::of_model(&c.all[i]);
             if self.index && !self.tried.iter().any(|it| it.is == is) {
@@ -166,10 +167,15 @@ impl Desk {
         models.into_iter().filter_map(dot).collect()
     }
 
-    /// Whether one stands beside the list of models: always, whatever those of this computer did, so that the list never changes
-    /// its width with the computer.
+    /// Whether it belongs beside the list that opens now: something stands in it, or one that is slow is asked again and
+    /// may still say its models.
     pub fn has_chart(&self) -> bool {
-        !self.tried.is_empty()
+        if self.tried.is_empty() {
+            return false;
+        }
+        let Some(c) = &self.choosing else { return false };
+        let asks = |h: &Host| h.silent.0 > 0 && h.silent.1 < AGAIN;
+        !self.chart().is_empty() || self.hosts.get(self.host_for(c.thing)).is_some_and(asks)
     }
 }
 

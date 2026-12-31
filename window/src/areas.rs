@@ -59,7 +59,6 @@ const SHEETS: &[Sheet] = &[
     control::SHEET,
     control::bar::SHEET,
     helpers::SHEET,
-    helpers::how::SHEET,
     float::SHEET,
     calls::SHEET,
     find::SHEET,

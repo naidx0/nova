@@ -1684,6 +1684,50 @@ fn a_long_change_is_scrolled_in_time() {
     assert!(all[396] < 8.0);
 }
 
+/// Of a long one only what one comes back to stays with the window. The engine has the rest.
+#[test]
+fn a_comparison_that_nobody_looks_at_keeps_the_lines_that_one_comes_back_to() {
+    use crate::lately::RESTS;
+    let long: String = (0..4_000).map(|n| format!("export const price{n} = total({n})\n")).collect();
+    let (mut s, thing, _) = begin(|work| fs::write(work.join("prices.ts"), long).unwrap());
+    s.press(".changed");
+    did(&mut s, thing, ALL);
+    menu(&mut s, thing, "span");
+    s.choose("Not committed");
+    s.until("all that is not committed", |s| {
+        quiet(s, thing) && pane(s, thing).files().iter().any(|f| f.path == "prices.ts")
+    });
+    let has = |s: &Screen| pane(s, thing).lines.values().flatten().flatten().count();
+    for _ in 0..12 {
+        s.wheel(".ch-page", 1_500.0);
+        s.until("its lines", |s| quiet(s, thing));
+    }
+    let all = has(&s);
+    assert!(all > 900, "{all}");
+    let tab = s.window.nova.desk.tab().unwrap().id;
+    let comes_back = |s: &mut Screen| {
+        s.window.nova.act(|d| d.go_tab(tab));
+        s.frame();
+        let there: Vec<_> = s.all(".ch-code").into_iter().map(|it| s.window.ui.text_content(it)).collect();
+        (s.window.ui.node(s.one(".ch-page")).scroll.y, there)
+    };
+    s.press("#new-tab");
+    s.run(300.0);
+    let was = comes_back(&mut s);
+    assert!(was.1.len() > 10 && was.1.iter().all(|it| !it.is_empty()), "{was:?}");
+    s.press("#new-tab");
+    s.run(300.0);
+    s.jump(RESTS - 5.0);
+    assert_eq!(has(&s), all, "one was there a moment ago");
+    s.jump(10.0);
+    assert!(has(&s) <= 100, "{} of {all}", has(&s));
+    let places: usize = pane(&s, thing).lines.values().map(Vec::capacity).sum();
+    assert!(places + pane(&s, thing).rows.all.len() < 200, "{places}");
+    assert_eq!(comes_back(&mut s), was, "the first picture");
+    s.until("what stands below it", |s| quiet(s, thing) && has(s) > 200);
+    assert_eq!(comes_back(&mut s), was, "and a moment later");
+}
+
 /// A comparison is kept as long as a tab has it, in sight or not. After that only what the person did there is.
 #[test]
 fn a_comparison_in_no_tab_is_let_go_and_comes_again_as_it_was_left() {

@@ -93,6 +93,8 @@ mod press;
 mod reach;
 #[cfg(feature = "harness")]
 mod replay;
+#[cfg(all(test, not(windows)))]
+mod rest_tests;
 mod rooms;
 mod rove;
 #[cfg(feature = "harness")]

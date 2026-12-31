@@ -11,7 +11,7 @@ const LONG: f64 = 220.0;
 struct Open(bool);
 
 /// This one is to stay in sight while something in it unrolls, and until when.
-struct Keeps(NodeId, Option<f64>, ScrollBlock);
+struct Keeps(NodeId, Option<f64>);
 
 /// `draws` is asked only for what is open. What closes keeps what it showed until its place has.
 pub fn rolls(doc: &mut Document, at: NodeId, open: bool, draws: impl Fn(&mut Document, NodeId) -> NodeId) -> NodeId {
@@ -29,32 +29,21 @@ pub fn rolls(doc: &mut Document, at: NodeId, open: bool, draws: impl Fn(&mut Doc
 
 /// It was opened near the edge of what one sees: all of it comes into sight as it unrolls.
 pub fn keeps(doc: &mut Document, node: NodeId) {
-    keeps_at(doc, node, ScrollBlock::Nearest);
-}
-
-/// `Start`: there is no room for all of it, and what one opened stands on top.
-pub fn keeps_at(doc: &mut Document, node: NodeId, block: ScrollBlock) {
     let root = doc.root();
-    doc.set_state(root, Keeps(node, None, block));
-    doc.scroll_into_view(node, block);
-}
-
-/// Another line is the one to see now.
-pub fn lets_go(doc: &mut Document) {
-    let root = doc.root();
-    doc.take_state::<Keeps>(root);
+    doc.set_state(root, Keeps(node, None));
+    doc.scroll_into_view(node, ScrollBlock::Nearest);
 }
 
 /// With every picture, once everything has its place.
 pub fn fit(doc: &mut Document) {
     let (root, now) = (doc.root(), doc.now);
     let Some(it) = doc.state_mut::<Keeps>(root) else { return };
-    let (node, until, block) = (it.0, *it.1.get_or_insert(now + LONG), it.2);
+    let (node, until) = (it.0, *it.1.get_or_insert(now + LONG));
     if now > until || !doc.is_attached(node) {
         doc.take_state::<Keeps>(root);
         return;
     }
-    doc.scroll_into_view(node, block);
+    doc.scroll_into_view(node, ScrollBlock::Nearest);
 }
 
 #[cfg(test)]

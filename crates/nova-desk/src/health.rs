@@ -342,7 +342,6 @@ impl Desk {
             && self.last_pick(at).is_some_and(|p| p.agent == agent)
         {
             self.taste.picks.remove(&id);
-            self.taste.from_settings.remove(&id);
         }
         self.check_now(at, Part::Agent(agent.into()));
     }

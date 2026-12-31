@@ -37,7 +37,7 @@ type Failed = Rc<dyn Fn(&str)>;
 #[derive(Default)]
 pub struct Extensions {
     /// Those that are to be on, by their keys, with their folders.
-    on: RefCell<Vec<(String, PathBuf)>>,
+    pub on: RefCell<Vec<(String, PathBuf)>>,
     failed: RefCell<Option<Failed>>,
     /// Where the person's pages live, from the first of them on. Nobody else has any.
     profile: RefCell<Option<ICoreWebView2Profile7>>,
@@ -70,8 +70,12 @@ impl Pages {
     /// The ones that are on, by their keys and folders. The others end. `failed` hears of one that does not start.
     pub fn extensions(&self, all: &[(String, PathBuf)], failed: impl Fn(&str) + 'static) {
         self.0.extensions.on.replace(all.to_vec());
+        if !all.is_empty() {
+            self.0.jobs.have_extensions();
+        }
         self.0.extensions.failed.replace(Some(Rc::new(failed)));
         self.0.settles(None);
+        super::idle::looks();
     }
 
     /// The engine of Windows has no such switch, and nobody is offered one (`extension::BY_SITE`).

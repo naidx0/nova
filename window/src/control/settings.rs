@@ -2,7 +2,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, BEGINS, CALLS, LEARNS, SEARCH, Setting, TELLS_NOBODY, Way};
+use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, CALLS, LEARNS, SEARCH, Setting, TELLS_NOBODY, Way};
 use nova_desk::{BOX_KEYS, Command, Ground, KEYS};
 use nova_model::tools::Set;
 use stencil_kit::MenuItem;
@@ -91,7 +91,7 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
             </div>
         );
     }
-    let says = if own(it) { nova.desk.searches().0 } else { it.says(menu_now(nova, it)).to_owned() };
+    let says = if own(it) { nova.desk.searches().0 } else { it.says(&it.now).to_owned() };
     ui!(retain doc, at =>
         <div class="settings-line"><span>{name}</span>
             if it.way == Way::Several {
@@ -122,27 +122,11 @@ fn sample(doc: &mut Document, at: NodeId, look: usize) -> NodeId {
     ui!(retain doc, at => <span class={format!("look-of {look}")} aria-hidden="true"><i><i></i></i></span>)
 }
 
-fn menu_now<'a>(nova: &'a Nova, it: &'a Setting) -> &'a str {
-    if it.key == BEGINS
-        && let Some(at) = nova_desk::connected::here(&nova.desk)
-        && let Some(agent) = nova.desk.begins_with(at)
-        && let Some(program) = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent))
-    {
-        return &program.label;
-    }
-    &it.now
-}
-
 fn choose(nova: &mut Nova, key: &'static str, under: &str, on_page: bool) {
     let Some(it) = nova.desk.setting(key) else { return };
-    let now = menu_now(nova, &it);
     let one = |(to, says): &(String, String)| {
-        let (is, to) = (to == now, to.clone());
-        choice(says.as_str(), is, move |n| {
-            if !(key == BEGINS && is) {
-                n.act(|d| d.set(key, &to));
-            }
-        })
+        let (is, to) = (*to == it.now, to.clone());
+        choice(says.as_str(), is, move |n| _ = n.act(|d| d.set(key, &to)))
     };
     let mut all: Vec<_> = it.all.iter().map(one).collect();
     if key == SEARCH && on_page {

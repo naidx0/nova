@@ -21,7 +21,6 @@ mod listed;
 mod names;
 mod notice;
 mod opens;
-mod picker;
 mod plans;
 mod real;
 mod saw;

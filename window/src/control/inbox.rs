@@ -252,7 +252,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
             if !card.came.is_empty() { <p class="need-came">{&card.came}</p> }
             if card.busy { <p class="need-small">"On its way"</p> }
             if let Some(id) = reply {
-                <div class="need-reply">{|doc: &mut Document, at| editor(doc, at, nova, through, id)}</div>
+                <div class="need-reply">{|doc: &mut Document, at| editor(doc, at, nova, &through.words(&nova.desk, id), id, through.is_likely(id))}</div>
             }
             if reply.is_none() && !card.busy {
                 <div class="need-acts" class:tall={card.tall}>
@@ -378,10 +378,7 @@ fn shows(
 
 /// A letter being written. Enter makes a new line, as in every letter: it goes with the button, or with the big key.
 /// `likely`: it was taken from its line as it is, and as long as nobody changes a letter of it Enter alone sends it.
-/// When the letter was answered elsewhere meanwhile the words stay here, and nothing sends them any more.
-fn editor(doc: &mut Document, at: NodeId, nova: &Nova, through: &Through, id: DecisionId) -> NodeId {
-    let late = through.too_late(&nova.desk) == Some(id);
-    let (begins, likely) = (&*through.words(&nova.desk, id), through.is_likely(id) && !late);
+fn editor(doc: &mut Document, at: NodeId, nova: &Nova, begins: &str, id: DecisionId, likely: bool) -> NodeId {
     let card = nova.desk.decision(id);
     let sends = card.map(sends).unwrap_or_default();
     let name = if card.is_some_and(|it| it.source == MAIL) || sends.starts_with("Answer") {
@@ -409,9 +406,8 @@ fn editor(doc: &mut Document, at: NodeId, nova: &Nova, through: &Through, id: De
                     taken(ev);
                 }}></textarea>
             <div class="need-answers">
-                if !late { <button class="act large need-answer main" data-does="send" on:click={press(send)}>{sends}<kbd>{if likely { "Enter".into() } else { crate::keys::here("Ctrl Enter") }}</kbd></button> }
-                <button class="act large need-answer" data-does="leave" on:click={press(leave)}>{if late { "Close" } else { "Not now" }}<kbd>"Esc"</kbd></button>
-                if late { <p class="need-small need-over" role="status">"This was answered or cleared elsewhere."</p> }
+                <button class="act large need-answer main" data-does="send" on:click={press(send)}>{sends}<kbd>{if likely { "Enter".into() } else { crate::keys::here("Ctrl Enter") }}</kbd></button>
+                <button class="act large need-answer" data-does="leave" on:click={press(leave)}>"Not now"<kbd>"Esc"</kbd></button>
             </div>
         </div>
     );

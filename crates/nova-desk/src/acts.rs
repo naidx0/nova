@@ -563,9 +563,6 @@ impl Desk {
         if pick.as_ref().is_some_and(|it| self.first_pick(h, it)) {
             self.agents_in(h);
         }
-        if let Some(pick) = pick.as_ref().or(self.pick_of(thing).as_ref()) {
-            self.has_used(thing, pick);
-        }
         self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how, chosen });
         if let Some(was) = behind {
             self.leaves_empty(thing, was);

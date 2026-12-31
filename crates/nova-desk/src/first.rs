@@ -384,7 +384,7 @@ impl Desk {
             let says = match agent {
                 Some(it) => match self.no_more(thing, it, &pick) {
                     Some(says) => says,
-                    None => format!("is at its limit until {}", self.used_up(self.models_on(thing)?, &pick)?),
+                    None => format!("is at its limit until {}", self.used_up(self.host_for(thing), &pick)?),
                 },
                 None => format!("is not on {place}"),
             };
@@ -408,7 +408,7 @@ impl Desk {
 
     /// The model is not among those of its program. That it is gone only its maker can say, and with one that comes after it
     /// `retired` does. Else it is only not in the list, and a list of another project or sign-in says nothing here.
-    pub(crate) fn no_more(&self, thing: ThingId, agent: &AgentInfo, pick: &Pick) -> Option<String> {
+    fn no_more(&self, thing: ThingId, agent: &AgentInfo, pick: &Pick) -> Option<String> {
         let model = pick.model.as_ref().filter(|it| !agent.models.is_empty() && *it != DEFAULT)?;
         // The same one can have another id in the list than when it was chosen.
         let all = models::models(std::slice::from_ref(agent));
@@ -433,7 +433,7 @@ impl Desk {
     }
 
     /// Nothing is left of the plan that this one would use: when there is again.
-    pub(crate) fn used_up(&self, h: usize, pick: &Pick) -> Option<String> {
+    fn used_up(&self, h: usize, pick: &Pick) -> Option<String> {
         let (key, pick) = (self.in_use(h, &pick.agent), self.as_listed(h, pick));
         let id = pick.model.as_deref().unwrap_or_default();
         let agent = self.hosts.get(h)?.agents.iter().find(|it| it.name == pick.agent);

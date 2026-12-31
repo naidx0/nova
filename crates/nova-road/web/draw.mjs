@@ -60,7 +60,7 @@ export function models(view, press) {
     listed = JSON.stringify([it, view.memory])
     const all = it.rows.map(row => row.head ? node("h2", "", row.head) :
         row.more ? button(row.more, () => press("older_models", {group:row.group}), "older") :
-        choice(row.title, "", row.on, () => press("model", {n:row.n, name:row.name, last:!!row.last})))
+        choice(row.title, "", row.on, () => press("model", {n:row.n, name:row.name})))
     const efforts = node("div", "efforts")
     efforts.setAttribute("role", "group")
     efforts.ariaLabel = "How hard it thinks"

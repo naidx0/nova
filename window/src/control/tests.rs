@@ -2899,36 +2899,6 @@ fn general_says_who_begins_whether_it_calls_and_where_the_work_lies() {
     assert!(!s.window.nova.desk.calls(), "it stays as one left it");
 }
 
-#[test]
-fn general_picks_a_default_model_for_new_sessions() {
-    let mut s = Screen::with(|data| {
-        let mut agents = made_up("2.1.300", true);
-        agents[1]["models"] = json!(["Codex First", "Codex Second"]);
-        tells(data, "agents.json", &agents);
-    });
-    s.press("#settings");
-    s.until("who begins", |s| !s.all("#begins-with").is_empty());
-    to_row(&mut s, "#begins-with");
-    s.press("#begins-with");
-    s.choose("Codex");
-    s.until("the default model", |s| s.says("#default-model") == "Codex First");
-    to_row(&mut s, "#default-model");
-    s.press("#default-model");
-    s.run(200.0);
-    s.shot("default-model-menu-night");
-    s.choose("Codex Second");
-    s.until("Codex with its selected model", |s| {
-        s.says("#begins-with") == "Codex" && s.says("#default-model") == "Codex Second"
-    });
-    s.shot("default-model-selected-night");
-    assert!(s.window.nova.act(|d| d.set("frame", "dusk")));
-    to_row(&mut s, "#default-model");
-    s.shot("default-model-selected-dusk");
-    let mut s = s.again();
-    s.press("#settings");
-    s.until("the choice after reopening", |s| s.says("#default-model") == "Codex Second");
-}
-
 /// What a switch costs is told to who points at it.
 #[test]
 fn no_switch_of_general_has_a_line_under_it() {
@@ -4831,7 +4801,6 @@ fn the_empty_inbox_names_the_action_and_has_no_second_logo() {
     inbox(&mut s);
     s.until("what one can connect", |s| !s.all("#connect-mail").is_empty());
     assert_eq!(s.says(".table-none"), "Nothing came in yet.", "one sentence is all");
-    assert!(s.all("#clear-all").is_empty());
     // The table is there also when nothing stands in it, with its head and its search.
     assert_eq!((s.all(".table-head").len(), s.all("#find-came").len()), (1, 1));
     // 25 December: "Inbox: I'd like to see some of the connector stuff."

@@ -126,7 +126,6 @@
 .need-by { margin: 14px 0 6px; font: var(--end); color: var(--words3); }
 .need-paper, .need-editor textarea { width: 100%; padding: 12px 16px; border-radius: var(--r-pane); background: var(--surface); font: var(--talk); color: var(--words); overflow-wrap: anywhere; white-space: pre-wrap; }
 .need-editor textarea { display: block; margin-bottom: 20px; field-sizing: content; min-height: 98px; max-height: 420px; }
-.need-editor .need-over { align-self: center; margin-left: 4px; }
 /* What an agent said that read it: first whether it would take it, then what is not good and what is. */
 .need-checked { display: grid; gap: 6px; font: var(--interface); color: var(--words2); user-select: text; }
 .need-would { display: flex; align-items: center; gap: 8px; font: var(--name); color: var(--words); }
@@ -640,8 +639,6 @@
 .mail-taken .mail-box, .mail-box.whole { color: var(--on-white); }
 .table-tick { position: relative; height: 26px; }
 .table-tick .icon.mail-box { left: -5px; top: 0; opacity: 1; }
-.mail-row > .mail-box { pointer-events: none; }
-:is(.mail-row:hover, .mail-taken) > .mail-box:not(:disabled), .mail-row > .mail-box:focus-visible:not(:disabled) { pointer-events: auto; }
 .mail-box:disabled { pointer-events: none; }
 .mail-box:disabled::before { opacity: 0.4; }
 .mail-box.whole::before, .mail-box.some::before { background: var(--words); box-shadow: none; }
@@ -651,7 +648,7 @@
 :is(.mail-row:hover, .mail-taken) > .mail-one .mail-sign, .mail-row:has(.mail-box:focus-visible) .mail-sign { opacity: 0; }
 /* They lie over the end of the line, so that nothing in it moves when they come. Where it fades before them it is still the
    line that one presses. */
-.mail-row:is(:hover, .here) > .mail-acts > *, .mail-acts:focus-within > * { pointer-events: auto; }
+.mail-acts > * { pointer-events: auto; }
 .mail-acts { pointer-events: none; position: absolute; right: 7px; top: 7px; display: flex; gap: 4px; padding-left: 40px; opacity: 0; --ground: var(--raised); background: linear-gradient(90deg, transparent, var(--ground) 32px); }
 .here > .mail-acts, .mail-taken > .mail-acts { --ground: var(--chosen); }
 :is(.mail-row:hover, .mail-row.here) > .mail-acts, .mail-acts:focus-within { opacity: 1; }

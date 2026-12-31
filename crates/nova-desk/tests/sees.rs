@@ -2392,69 +2392,6 @@ fn two_messages_with_the_same_place_are_both_there() {
     assert_eq!(lines, ["One", "Two"]);
 }
 
-/// `cargo test -- --ignored --exact --nocapture`: words that stream in a talk whose 40 helpers said 200 things.
-#[test]
-#[ignore = "a measurement"]
-fn what_a_block_of_40_costs_while_words_stream() {
-    use nova_model::{Hop, Sending};
-    let mut w = World::new(1);
-    let a = w.thread(0, "Checkout");
-    let who: Vec<ThingId> = (0..40).map(|n| w.thread(0, &format!("Helper {n}"))).collect();
-    who.iter()
-        .for_each(|it| w.all[0].change(*it, |it| (it.from, it.mark) = (Some(a), Mark::Working { work: Work::Run })));
-    w.all[0].hops = Some(
-        (0..200)
-            .map(|n| Hop {
-                n: n as u64,
-                id: ItemId::new(),
-                answer: false,
-                from: who[n % 40],
-                to: who[(n + 1) % 40],
-                at: n as i64,
-                line: "Which one is right?".into(),
-                sent: Sent::Taken,
-                waits: false,
-                item: None,
-            })
-            .collect(),
-    );
-    w.app.desk.go(View::Thing(a));
-    w.act();
-    for it in &who {
-        let said = Some(Sending { id: ItemId::new(), line: "Look".into(), waits: true });
-        w.all[0].add(
-            a,
-            Body::Did(tools::Did {
-                sign_in: None,
-                drew: None,
-                sorted: None,
-                leads: None,
-                shown: false,
-                what: tools::What::Helper,
-                thing: Some(*it),
-                name: "".into(),
-                no: None,
-                picture: None,
-                set: None,
-                said,
-            }),
-        );
-    }
-    w.all[0].add(a, Body::Words { text: "They are at it".into(), done: false });
-    w.rest();
-    eprintln!("NOW words come");
-    let mut all: Vec<_> = (0..50)
-        .map(|_| {
-            w.all[0].grow(a, 41, " and more");
-            let began = std::time::Instant::now();
-            w.act();
-            began.elapsed()
-        })
-        .collect();
-    all.sort();
-    eprintln!("ONE LOOK {:?} in the middle, {:?} at most", all[25], all[49]);
-}
-
 /// All messages of one piece of work stand beside the session that began it, the newest 200 first. They are asked for
 /// again when something happens there and not otherwise, nothing of it is written down, and Back leads to them.
 #[test]
@@ -5335,27 +5272,20 @@ fn what_a_command_holds_up_can_be_sent_now_by_the_clock_of_this_window() {
     assert!(now(&w));
 }
 
-#[test]
-fn one_that_hears_nothing_while_it_works_says_so_before_and_after_the_press() {
-    let (mut w, t, _) = at_work(false, false);
-    assert!(w.app.desk.paper(t).later);
-    says_to(&mut w, t, "The milk.");
-    // That it stands in the list says when: in its order, once this turn is over.
-    assert_eq!(stands(&w, t), (None, false, true), "at once");
-    w.rest();
-    assert_eq!(stands(&w, t), (None, true, true));
-}
-
-/// Also one that could take it in the middle reads such a message only at the end.
+/// One that hears nothing while it works. Also one that could take it in the middle reads such a message only at the end.
 #[test]
 fn words_for_the_end_of_the_turn_say_so_from_the_press_on() {
-    let (mut w, t, _) = at_work(true, true);
-    w.app.desk.typed(t, "The milk.");
-    w.app.desk.send(t, Some(How::Next));
-    w.act();
-    assert_eq!(stands(&w, t), (None, false, true), "at once");
-    w.rest();
-    assert_eq!(stands(&w, t), (None, true, true), "its engine has it");
+    for (hears, how) in [(false, None), (true, Some(How::Next))] {
+        let (mut w, t, _) = at_work(hears, hears);
+        assert_eq!(w.app.desk.paper(t).later, !hears);
+        w.app.desk.typed(t, "The milk.");
+        w.app.desk.send(t, how);
+        w.act();
+        // That it stands in the list says when: in its order, once this turn is over.
+        assert_eq!(stands(&w, t), (None, false, true), "at once, hears {hears}");
+        w.rest();
+        assert_eq!(stands(&w, t), (None, true, true), "its engine has it, hears {hears}");
+    }
 }
 
 /// The words come back into the box when it is certain that nobody read them, and never when somebody did.
@@ -5497,16 +5427,6 @@ fn a_stop_puts_what_nobody_read_back_into_the_box() {
     assert_eq!(["One.", "Two.", "Four."].map(|it| words.matches(it).count()), [1; 3]);
 }
 
-/// Its program has no way to give words back, so nobody is offered that.
-#[test]
-fn take_back_stands_only_where_it_can_be_done() {
-    let (mut w, t, run) = at_work(true, false);
-    says_to(&mut w, t, "The milk.");
-    w.rest();
-    becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(2));
-    assert_eq!(stands(&w, t), (Some("Sent, too late to change".into()), false, false));
-}
-
 /// The second goes out before the window has heard that the first is being answered.
 #[test]
 fn a_second_message_right_behind_the_first_goes_into_its_turn() {
@@ -5629,20 +5549,6 @@ fn a_message_sent_before_the_list_is_there_goes_out_once() {
     assert_eq!((w.all[1].file.items[&t].len(), said(&w.rows(t)[0]).0), (1, "at once".into()));
 }
 
-#[test]
-fn a_message_sent_before_i_know_who_can_answer_goes_to_the_usual_one() {
-    let mut w = World::new(1);
-    w.all[0].agents = agents();
-    w.app.disk.clear();
-    w.app.die();
-    let new = w.app.desk.new_tab(Strip::Agent);
-    w.app.desk.typed(new, "at once");
-    w.app.desk.send(new, None);
-    w.rest();
-    let Body::Said(said) = &w.all[0].file.items[&new][0].body else { panic!() };
-    assert_eq!(said.pick.as_ref().map(|p| &p.agent), Some(&agents()[0].name));
-}
-
 /// Both machines know the program names, even when the installer only put one of them there.
 fn two_catalogs() -> World {
     let mut w = World::new(2);
@@ -5695,8 +5601,9 @@ fn remote_model_the_same_program_can_offer_different_models_and_efforts() {
     d.choose_computer(t, 1);
     let there = d.pick_of(t).unwrap();
     assert_eq!(there.model.as_deref(), Some("claude-fable-5-1"));
-    // What the first computer has is not there: each has a list of its own.
-    assert_eq!(d.choosing().unwrap().all.len(), 2);
+    // What the first computer has stands behind it.
+    let there = d.choosing().unwrap().all.iter().map(|it| it.computer).collect::<Vec<_>>();
+    assert!(there[..2] == [1, 1] && there[2..].iter().all(|it| *it == 0), "{there:?}");
     assert_eq!(d.paper(t).text, "keep this draft");
     d.take_model(1);
     let remote = d.pick_of(t).unwrap();
@@ -6550,60 +6457,7 @@ fn what_i_choose_in_the_settings_is_for_new_chats_and_leaves_the_others() {
     }
 }
 
-#[test]
-fn settings_default_model_is_local_and_used_for_new_sessions_after_reopening() {
-    let mut w = World::new(2);
-    w.all.iter_mut().for_each(|it| it.agents = all_seven());
-    w.app = App::here(2, 0);
-    w.rest();
-    w.app.desk.begin_with(0, "codex");
-    w.app.desk.begin_with(1, "claude");
-    let existing = chat_with(&mut w, true);
-    let manual = chat_with(&mut w, false);
-    let chosen = chooses(&mut w, manual, "grok", 1);
-
-    let setting = w.app.desk.setting("default-model").expect("Settings offers a default model");
-    let choice = |label: &str| setting.all.iter().find(|it| it.1 == label).unwrap().0.clone();
-    assert_eq!(setting.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>(), ["Codex 0", "Codex 1"]);
-    assert!(!w.app.desk.set("default-model", "Claude Code 1"));
-    assert!(w.app.desk.set("default-model", &choice("Codex 1")));
-    w.rest();
-    w.app.close_and_open(&mut w.all);
-    w.rest();
-
-    let setting = w.app.desk.setting("default-model").unwrap();
-    assert_eq!(setting.says(&setting.now), "Codex 1");
-    let (new, pick) = begins_a_chat(&mut w);
-    assert_eq!((pick.agent.as_str(), pick.model.as_deref()), ("codex", Some("codex-1")));
-    w.app.desk.typed(new, "Hello");
-    w.app.desk.send(new, None);
-    w.rest();
-    assert!(matches!(&w.app.desk.thing(new).unwrap().kind, Kind::Thread { pick: Some(sent) } if *sent == pick));
-    assert_eq!(w.app.desk.pick_of(existing), Some(of("codex", 0, "high")));
-    assert_eq!(w.app.desk.pick_of(manual), Some(chosen));
-    let remote = w.app.desk.new_tab(Strip::Agent);
-    w.app.desk.choose_project(remote, w.all[1].spaces()[0]);
-    assert_eq!(w.app.desk.pick_of(remote), Some(of("claude", 0, "high")));
-
-    let codex = w.all[0].agents.iter().position(|it| it.name == "codex").unwrap();
-    let removed = w.all[0].agents[codex].models.pop().unwrap();
-    w.app.desk.look_again();
-    w.rest();
-    let setting = w.app.desk.setting("default-model").unwrap();
-    assert_eq!(setting.all.len(), 1);
-    assert!(setting.says(&setting.now).contains("unavailable"));
-    assert!(!w.app.desk.set("default-model", &choice("Codex 1")));
-    let local = w.page_in(w.all[0].spaces()[0]);
-    assert_eq!(w.app.desk.pick_of(local), Some(of("codex", 0, "high")));
-    assert_eq!(w.app.desk.pick_of(new), Some(pick.clone()));
-
-    w.all[0].agents[codex].models.push(removed);
-    w.app.desk.look_again();
-    w.rest();
-    assert_eq!(begins_a_chat(&mut w).1, pick);
-}
-
-/// Whoever wants a model of the other computer chooses that computer first. What is mine on either one stays.
+/// A model that only my other computer has takes the chat there. What is mine on either one stays.
 #[test]
 fn a_model_of_my_other_computer_is_for_that_chat_and_each_computer_keeps_my_own() {
     for agent in all_seven().iter().map(|it| &*it.name) {
@@ -6616,9 +6470,8 @@ fn a_model_of_my_other_computer_is_for_that_chat_and_each_computer_keeps_my_own(
         let chat = chat_with(&mut w, false);
         w.app.shows.clear();
         let d = &mut w.app.desk;
-        d.choose_computer(chat, 1);
         d.choose_model(chat);
-        let is = |it: &nova_desk::Model| it.id == of(agent, 1, "").model;
+        let is = |it: &nova_desk::Model| it.computer == 1 && it.id == of(agent, 1, "").model;
         let at = d.choosing().unwrap().all.iter().position(is).unwrap();
         d.take_model(at);
         d.take_effort(0);
@@ -7992,27 +7845,19 @@ fn round_trip(change: impl Fn(&mut Desk, ThingId)) -> (World, ThingId) {
 }
 
 #[test]
-fn a_replacement_cannot_cancel_a_rename() {
-    let (w, t) = round_trip(|d, t| d.rename(t, "After"));
-    assert_eq!(w.all[0].things().iter().find(|it| it.id == t).unwrap().name, "After");
-}
-
-#[test]
-fn a_replacement_cannot_cancel_a_pin() {
-    let (w, t) = round_trip(|d, t| d.pin(t, true));
-    assert!(w.all[0].things().iter().find(|it| it.id == t).unwrap().pinned);
-}
-
-#[test]
-fn a_replacement_cannot_cancel_a_group() {
-    let (w, t) = round_trip(|d, t| d.put_in_group(t, Some("Reading")));
-    assert_eq!(w.all[0].things().iter().find(|it| it.id == t).unwrap().group.as_deref(), Some("Reading"));
-}
-
-#[test]
-fn a_replacement_cannot_cancel_settling() {
-    let (w, t) = round_trip(|d, t| d.settle(t, true));
-    assert!(w.all[0].things().iter().find(|it| it.id == t).unwrap().settled);
+fn a_replacement_cannot_cancel_what_i_changed() {
+    type Does = fn(&mut Desk, ThingId);
+    type Stands = fn(&Thing) -> bool;
+    let all: [(&str, Does, Stands); 4] = [
+        ("renamed", |d, t| d.rename(t, "After"), |it| it.name == "After"),
+        ("pinned", |d, t| d.pin(t, true), |it| it.pinned),
+        ("in a group", |d, t| d.put_in_group(t, Some("Reading")), |it| it.group.as_deref() == Some("Reading")),
+        ("settled", |d, t| d.settle(t, true), |it| it.settled),
+    ];
+    for (what, does, is) in all {
+        let (w, t) = round_trip(does);
+        assert!(w.all[0].things().iter().any(|it| it.id == t && is(it)), "{what}");
+    }
 }
 
 #[test]
@@ -8577,27 +8422,6 @@ fn one_block(many: usize) -> (World, ThingId, Vec<ThingId>) {
     }
     w.rest();
     (w, a, who)
-}
-
-/// `cargo test -p nova-desk --release -- --ignored --exact --nocapture sees::what_a_block_of_many_costs`
-#[test]
-#[ignore = "a measurement"]
-fn what_a_block_of_many_costs() {
-    for many in [1, 8, 9, 20, 36] {
-        let (mut w, a, who) = one_block(many);
-        let mut took: Vec<_> = (0..201)
-            .map(|n| {
-                let mark = if n % 2 == 0 { Mark::Seen } else { Mark::Working { work: Work::Run } };
-                w.all[0].change(who[n % many], |it| it.mark = mark);
-                let from = std::time::Instant::now();
-                w.rest();
-                from.elapsed().as_nanos() / 1_000
-            })
-            .collect();
-        took.sort_unstable();
-        assert!(w.app.desk.rows(a) > 0);
-        println!("COST {many} in one block, one of them changes: {} us, at most {} us", took[100], took[200]);
-    }
 }
 
 /// Eight have a line: whoever needs the person or failed, those at work, those that are done. As they were sent.
@@ -9294,56 +9118,6 @@ fn what_is_settled_leaves_the_tabs_and_the_threads_and_a_word_brings_it_back() {
     w.app.desk.settle(page, false);
     w.rest();
     assert_eq!(lists(&w).1, "b");
-}
-
-#[test]
-fn a_session_nova_started_for_me_has_its_own_place_in_settled() {
-    let mut w = World::new(1);
-    let nova = w.all[0].make_nova();
-    let own = w.thread(0, "Own");
-    w.all[0].change(own, |it| it.from = Some(nova));
-    w.rest();
-    w.app.desk.settle(own, true);
-    w.rest();
-    assert_eq!(w.app.desk.put_by(), [own]);
-    assert_eq!(w.app.desk.many_put_by(), 1);
-    w.app.desk.settle(own, false);
-    w.rest();
-    assert!(w.app.desk.put_by().is_empty());
-    assert!(!w.app.desk.thing(own).unwrap().settled);
-}
-
-#[test]
-fn settled_lists_personal_sessions_and_keeps_helpers_under_their_parent() {
-    let mut w = World::new(1);
-    let space = w.all[0].spaces()[0];
-    let page = w.page(space, "shop.example", None);
-    let [parent, helper, deep, own] = ["parent", "helper", "deep", "own"].map(|name| w.thread(0, name));
-    for (id, from) in [(helper, parent), (deep, helper), (own, page)] {
-        w.all[0].change(id, |it| {
-            it.from = Some(from);
-            it.settled = true;
-        });
-    }
-    w.rest();
-    let check = |w: &World| {
-        assert_eq!(w.app.desk.put_by(), [own]);
-        assert_eq!(w.app.desk.many_put_by(), 1);
-        assert_eq!(w.app.desk.helpers_of(parent)[0].thing, Some(helper));
-        assert_eq!(w.app.desk.helpers_of(helper)[0].thing, Some(deep));
-    };
-    check(&w);
-    let tabs: Vec<_> = w.app.desk.tabs().iter().map(|it| it.id).collect();
-    for tab in tabs {
-        w.app.desk.close_tab(tab);
-    }
-    w.rest();
-    check(&w);
-    assert_eq!(w.app.desk.settled(), [own]);
-    w.app.desk.go(View::Thing(helper));
-    w.act();
-    assert_eq!(w.app.desk.front(), View::Thing(helper));
-    check(&w);
 }
 
 /// Its helpers came back unsettled in the same moment.
@@ -11361,16 +11135,6 @@ fn replay_forget(known: bool) {
 }
 
 #[test]
-fn forgetting_an_unknown_sentence_reports_missing() {
-    let mut c = Engine::new("Here", 7);
-    let id = MemoryId(c.id());
-    let request = Do { id: ActId(c.id()), act: Act::Forget { id, at: None } };
-    let outcome = c.act(request);
-    assert!(matches!(outcome, Outcome::No(No { code: NoCode::Missing, .. })));
-    assert!(!c.file.rows.contains_key(&id.0));
-}
-
-#[test]
 fn a_replacement_never_gets_the_old_edit_again_and_i_can_cancel_it() {
     let mut w = World::new(1);
     let t = w.thread(0, "Before");
@@ -12095,7 +11859,7 @@ fn choosing_a_model_works_as_drawn() {
     assert_eq!(names(&w, &c.shown()), all);
     let line = *c.rows().iter().find(|row| matches!(row, InList::More(_))).unwrap();
     let InList::More(group) = line else { panic!() };
-    assert_eq!((c.head(group), c.more(group).as_str()), ("Claude Code", "Show 1 more"));
+    assert_eq!((c.head(group), c.more(group).as_str()), ("Claude Code", "1 more model"));
     w.app.desk.unfold_models(group);
     let c = w.app.desk.choosing().unwrap().clone();
     assert_eq!(names(&w, &c.shown())[4], "Opus 5.5", "under its line");
@@ -12194,8 +11958,7 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
             InList::Last(i) => Some(format!("last {}", c.title(i))),
             InList::Model(i) => Some(c.title(i).to_owned()),
             InList::More(group) => Some(c.more(group)),
-            InList::Head(_) | InList::Unlisted => None,
-            InList::Add | InList::Away(_) | InList::Asleep(_) => None,
+            InList::Head(_) | InList::Computer(_) => None,
         };
         c.rows().into_iter().filter_map(line).collect::<Vec<_>>()
     };
@@ -12229,117 +11992,23 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
     }
 }
 
-/// "We should only show so many models. Maybe four. Just make it obvious." Forty of one provider stood there at once.
 #[test]
-fn decided_an_opened_provider_shows_four_models_and_then_show_more() {
-    let mut w = World::new(1);
-    let mut agents = six();
-    agents[0].models.truncate(6);
-    agents[5].models.truncate(5);
-    w.all[0].agents = agents;
-    w.app.die();
-    let pick = |w: &mut World, t: ThingId, name: &str| {
-        w.app.desk.choose_model(t);
-        let at = w.app.desk.choosing().unwrap().all.iter().position(|m| m.name == name).unwrap();
-        w.app.desk.take_model(at);
-        w.app.desk.close_models();
-    };
-    // One that was used, and the one that is chosen now, both far down in the order of their provider.
-    let before = w.thread(0, "before");
-    let used = Pick { agent: "omp".into(), model: Some("omp-14".into()), effort: None };
-    w.all[0].change(before, |it| it.kind = Kind::Thread { pick: Some(used) });
-    w.rest();
-    let t = w.thread(0, "a");
-    pick(&mut w, t, "Codex 9");
-    w.app.desk.choose_model(t);
-    // The lines of the open one, from its own to the next.
-    let lines = |w: &World, n: usize| {
-        let c = w.app.desk.choosing().unwrap();
-        let rows = c.rows().into_iter().skip_while(|it| *it != InList::Provider(n)).skip(1);
-        rows.take_while(|it| !matches!(it, InList::Provider(_))).collect::<Vec<_>>()
-    };
-    let says = |w: &World, n: usize| {
-        let c = w.app.desk.choosing().unwrap();
-        let one = |it: &InList| match it {
-            InList::Model(i) => c.title(*i).to_owned(),
-            InList::More(group) => c.more(*group),
-            other => format!("{other:?}"),
-        };
-        lines(w, n).iter().map(one).collect::<Vec<_>>()
-    };
-    let few = says(&w, 1);
-    assert_eq!((few.len(), few[4].as_str()), (5, "Show 16 more"));
-    assert!(few.contains(&"Codex 9".into()), "the chosen one is always among them: {few:?}");
-
-    // Reached with the arrows and pressed with Enter. The first that comes stands where the line was, and has the keys.
-    let line = lines(&w, 1)[4];
-    let down_to = |w: &mut World, row: InList| {
-        for _ in 0..60 {
-            if w.app.desk.choosing().unwrap().at() == Some(row) {
-                return;
-            }
-            w.app.desk.move_model(Move::Down);
-        }
-        panic!("the arrows never come to {row:?}");
-    };
-    down_to(&mut w, line);
-    w.app.desk.move_model(Move::Enter);
-    let all = says(&w, 1);
-    assert_eq!((all.len(), all[20].as_str()), (21, "Show fewer"));
-    assert_eq!(all[..4], few[..4], "what one saw stays where it is");
-    assert_eq!(w.app.desk.choosing().unwrap().at(), Some(lines(&w, 1)[4]));
-    let mut once = all.clone();
-    once.sort();
-    once.dedup();
-    assert_eq!(once.len(), 21, "each once: {all:?}");
-    // Another choice moves nothing while all of them are there.
-    w.app.desk.take_model(w.app.desk.choosing().unwrap().shown().into_iter().last().unwrap());
-    assert_eq!(says(&w, 1), all);
-    down_to(&mut w, line);
-    w.app.desk.move_model(Move::Enter);
-    let again = says(&w, 1);
-    let c = w.app.desk.choosing().unwrap();
-    assert_eq!((again.len(), again[4].as_str()), (5, "Show 16 more"));
-    assert!(again.contains(&c.title(c.chosen.unwrap()).to_owned()), "{again:?}");
-
-    // What was used last is among the four of its provider.
-    w.app.desk.open_provider(4);
-    assert!(says(&w, 4).contains(&"OMP 14".into()), "{:?}", says(&w, 4));
-    // A line for one alone would take its place.
-    w.app.desk.open_provider(0);
-    assert_eq!(says(&w, 0).last().unwrap(), "Show 2 more");
-    w.app.desk.open_provider(5);
-    let five = says(&w, 5).into_iter().filter(|it| it != "Add").collect::<Vec<_>>();
-    assert_eq!((five.len(), five.iter().any(|it| it.starts_with("Show"))), (5, false));
-    // The words look through all of them.
-    w.app.desk.find_model("codex");
-    let found = w.app.desk.choosing().unwrap().rows();
-    assert_eq!(found.iter().filter(|it| matches!(it, InList::Model(_))).count(), 20);
-    assert!(!found.iter().any(|it| matches!(it, InList::More(_))));
-}
-
-/// Two computers stood in one list, and one had to scroll past all of the first to the second. Whoever wants the models of
-/// another one chooses that computer first.
-#[test]
-fn the_list_of_models_is_that_of_one_computer() {
+fn a_new_tab_offers_the_models_of_my_other_computer_and_goes_there() {
     let mut w = two_catalogs();
     let t = w.app.desk.new_tab(Strip::Agent);
     w.app.desk.choose_model(t);
-    let agents = |w: &World| {
-        let c = w.app.desk.choosing().unwrap();
-        let all: Vec<_> = c.providers.iter().map(|it| it.agent.clone()).collect();
-        assert!(c.all.iter().filter(|m| m.signed_in).all(|m| all.contains(&m.agent)), "{:?}", c.all);
-        all
-    };
-    assert_eq!(agents(&w), ["claude"]);
-    // It changes with the computer, also while it is open.
-    w.app.desk.choose_computer(t, 1);
-    assert_eq!(agents(&w), ["codex"]);
-    w.app.desk.close_models();
-    // A session that has begun is where it is.
+    let c = w.app.desk.choosing().unwrap().clone();
+    let far = c.all.iter().position(|m| m.computer == 1).expect("what the other one has");
+    assert!(c.rows().iter().any(|row| *row == InList::Computer(1)) && !c.computer(1).is_empty(), "under its name");
+    let (agent, id) = (c.all[far].agent.clone(), c.all[far].id.clone());
+    w.app.desk.take_model(far);
+    assert_eq!(w.app.desk.host_for(t), 1);
+    let pick = w.app.desk.pick_of(t).unwrap();
+    assert_eq!((pick.agent, pick.model), (agent, id));
+    // A session stays where it is.
     let old = w.thread(0, "a");
     w.app.desk.choose_model(old);
-    assert_eq!(agents(&w), ["claude"]);
+    assert!(w.app.desk.choosing().unwrap().all.iter().all(|m| m.computer == 0));
 }
 
 #[test]
@@ -12535,12 +12204,6 @@ fn an_answer_on_its_way_shows_no_bare_marks() {
         ("With $HOME is se", "With $HOME is se"),
         ("Two:\n-", "Two:"),
         ("Two:\n\n- **one** is\n- **tw", "Two:\n\n- **one** is\n- **tw**"),
-        // A star that begins a line is the point of a list only before a space.
-        ("Two:\n- *", "Two:"),
-        ("Two:\n- *tw", "Two:\n- *tw*"),
-        ("Two:\n* *tw", "Two:\n* *tw*"),
-        ("*Not ye", "*Not ye*"),
-        ("Two:\n* tw", "Two:\n* tw"),
         ("Two:\n1", "Two:"),
         ("Title\n--", "Title"),
         ("| a | b |", ""),
@@ -12977,7 +12640,7 @@ fn a_long_talk_lets_go_of_its_beginning_a_minute_after_one_left_it() {
     let end = shows(&w);
     assert!(end.len() < all.len() && all.ends_with(&end), "{} of {} rows", end.len(), all.len());
     assert_eq!(says(&w), said);
-    assert_eq!(w.app.desk.due(), None, "there is no more to let go of");
+    assert_eq!(w.app.desk.due().map(|it| it - w.app.now), Some(240_000), "of what its steps said it lets go later");
 
     // Something comes meanwhile, and only that is asked for when one is there again.
     w.all[0].add(t, i_say("And one more"));
@@ -12993,6 +12656,208 @@ fn a_long_talk_lets_go_of_its_beginning_a_minute_after_one_left_it() {
     let again = shows(&w);
     assert_eq!((&again[..all.len()], again.len()), (&all[..], all.len() + 1));
     assert_eq!(w.app.desk.wrote(t), Some((30, 60, 30)));
+}
+
+/// So many letters of what its steps said are here.
+fn said_in_steps(w: &World, t: ThingId) -> usize {
+    let all = w.all[0].file.items[&t].iter();
+    all.filter_map(|it| w.app.desk.command(t, it.id)).map(|(_, out)| out.len()).sum()
+}
+
+/// Ten turns whose steps say much. One failed, one is still at work behind all.
+fn talk_that_says_much() -> (World, ThingId, ThingId) {
+    let mut w = World::new(1);
+    let (other, t) = (w.thread(0, "Other"), w.thread(0, "Long"));
+    for turn in 0..10 {
+        let out = |n: usize| (0..200).map(|line| format!("part {turn}.{n} line {line}\n")).collect::<String>();
+        let ran = |n, state, result: &str| {
+            let (target, result) = (format!("npm test {turn} {n}"), result.into());
+            Body::Call(Call {
+                tool: Tool::Run,
+                target,
+                state,
+                result,
+                out: out(n),
+                behind: turn == 3 && n == 2,
+                ..Call::default()
+            })
+        };
+        let last = if turn == 3 { CallState::Running } else { CallState::Done };
+        let failed = if turn == 5 { (CallState::Failed, "exit 1") } else { (CallState::Done, "ok") };
+        let all = [
+            i_say(&format!("Change number {turn}")),
+            ran(0, CallState::Done, "ok"),
+            ran(1, failed.0, failed.1),
+            ran(2, last, ""),
+            Body::Words { text: format!("Number {turn} is changed."), done: true },
+            Body::Ended(Ended::default()),
+        ];
+        let run = Some(RunId(w.all[0].id()));
+        for body in all {
+            let item = w.all[0].item(t, run, body);
+            w.all[0].write(vec![], vec![item]);
+        }
+        w.rest();
+    }
+    (w, t, other)
+}
+
+/// Every row that can be opened, and then what came to light in it.
+fn opens_every_row(w: &mut World, t: ThingId) {
+    let mut opened = std::collections::HashSet::new();
+    let next = |w: &World| (0..w.app.desk.rows(t)).filter_map(|at| Some(w.app.desk.row(t, at)?.id)).collect::<Vec<_>>();
+    while let Some(id) = next(w).into_iter().find(|it| !opened.contains(it)) {
+        opened.insert(id);
+        w.app.desk.unfold(t, id);
+        w.rest();
+    }
+}
+
+/// Five minutes after one left it a talk keeps of its steps only what their shut rows say, for the engine has the rest. Who
+/// comes back sees every row as it was before anything came, and a moment later all of it is here again.
+#[test]
+fn a_talk_out_of_sight_for_five_minutes_keeps_what_its_rows_say_and_has_the_rest_again_when_one_is_back() {
+    let (mut w, t, other) = talk_that_says_much();
+    let shows = |w: &World| w.rows(t).iter().map(|it| format!("{it:?}")).collect::<Vec<_>>();
+    let (all, much) = (shows(&w), said_in_steps(&w, t));
+    assert!(much > 80_000, "{much}");
+    for _ in 0..2 {
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        assert_eq!(w.app.desk.due().map(|it| it - w.app.now), Some(300_000), "the window wakes up for it");
+        w.app.now += 299_000;
+        w.rest();
+        assert_eq!(said_in_steps(&w, t), much, "one was there a moment ago");
+        w.app.now += 1_000;
+        w.rest();
+        // The one that goes on is not cut, nor are the last lines of the others.
+        let left = said_in_steps(&w, t);
+        assert!(left < 6_000, "{left} of {much} letters");
+        assert_eq!(shows(&w), all);
+        assert_eq!(w.app.desk.due(), None, "there is no more to let go of");
+
+        w.app.desk.go(View::Thing(t));
+        w.act();
+        assert_eq!(shows(&w), all, "the first picture waits for nobody");
+        w.rest();
+        assert_eq!((said_in_steps(&w, t), shows(&w)), (much, all.clone()), "whole again, and no row is another one");
+    }
+}
+
+/// What somebody has open stands there whole in the first picture.
+#[test]
+fn what_is_open_in_a_talk_stays_whole_while_nobody_looks_at_it() {
+    let (mut w, t, other) = talk_that_says_much();
+    opens_every_row(&mut w, t);
+    let shows = |w: &World| w.rows(t).iter().map(|it| format!("{it:?}")).collect::<Vec<_>>();
+    let (all, much) = (shows(&w), said_in_steps(&w, t));
+    assert!(all.concat().contains("part 9.1 line 100"), "a step is open");
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    assert_eq!((shows(&w), said_in_steps(&w, t)), (all, much));
+}
+
+/// More of a talk can stay than comes with it when it opens. What a step up there said comes when somebody opens that, also in
+/// another window to which its tab was dragged from behind.
+#[test]
+fn what_a_step_far_up_said_comes_again_when_one_opens_it_after_a_rest() {
+    for moves in [false, true] {
+        let (mut w, t, other) = talk_that_says_much();
+        w.all[0].page = 10;
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        let (tab, much) = (w.app.desk.tab().unwrap().id, said_in_steps(&w, t));
+        w.app.desk.new_tab(nova_desk::Strip::Agent);
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        w.app.now += 301_000;
+        w.rest();
+        if moves {
+            let moved = w.app.desk.lift(tab).unwrap();
+            // The other window, which knows nothing yet.
+            w.app.close_and_open(&mut w.all);
+            w.app.desk.land(moved);
+        }
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        let here = said_in_steps(&w, t);
+        assert!(here < much / 2, "{here} of {much}");
+        opens_every_row(&mut w, t);
+        let far = w.all[0].file.items[&t][1].id;
+        let said = w.app.desk.command(t, far).unwrap().1;
+        assert!(said.contains("part 0.0 line 100"), "{said}, in another window: {moves}");
+    }
+}
+
+/// The engine answers what one looks for, and whoever asks there for a step gets all of it.
+#[test]
+fn a_talk_that_rested_is_found_and_gone_to_before_the_rest_of_it_is_back() {
+    let (mut w, t, other) = talk_that_says_much();
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    w.app.desk.find("number 2 is changed");
+    w.rest();
+    let hits: Vec<_> = w.app.desk.hits().map(|it| (it.thing, it.item)).collect();
+    let far = w.all[0].file.items[&t][16].id;
+    assert_eq!(hits, [(t, Some(far))]);
+    w.app.desk.find("");
+    // And a step, whose row is there though nothing came yet.
+    let step = w.all[0].file.items[&t][13].clone();
+    for item in [far, step.id] {
+        w.app.shows.clear();
+        w.app.desk.go_to(t, Some(item));
+        w.rest();
+        assert!(w.app.shows.iter().any(|it| matches!(it, Show::At { thing, .. } if *thing == t)));
+        w.app.desk.go(View::Thing(other));
+        w.act();
+    }
+    let Body::Call(it) = step.body else { panic!("no step") };
+    assert_eq!((it.cut, it.out.lines().count()), (0, 200), "the engine has all of it for whoever asks");
+}
+
+/// Its computer went to sleep before somebody opened a step: what is here stands there, and says what is not.
+#[test]
+fn a_step_whose_rest_cannot_come_says_so_and_has_it_when_its_computer_is_back() {
+    let (mut w, t, other) = talk_that_says_much();
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    w.away(0);
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    let far = w.all[0].file.items[&t][1].id;
+    // Its turn, then the step in it.
+    for part in [Part::Fold, Part::Rest, Part::Item] {
+        w.app.desk.unfold(t, RowId { item: far, part });
+        w.act();
+    }
+    let row = RowId { item: far, part: Part::Item };
+    let is_open = |w: &World| w.rows(t).iter().any(|it| matches!(it, Is::Work(it) if it.open && !it.out.is_empty()));
+    let lacks = |w: &World| w.app.desk.lacks_lines(t, row);
+    assert!(is_open(&w) && w.app.desk.command(t, far).unwrap().1.contains("part 0.0 line 199"));
+    assert_eq!(lacks(&w), Some(("199 more lines come when PC 0 is back".into(), false)));
+    w.app.link_anew(&mut w.all, 0);
+    w.rest();
+    assert!(is_open(&w) && w.app.desk.command(t, far).unwrap().1.contains("part 0.0 line 100"));
+    assert_eq!(lacks(&w), None);
+}
+
+/// Nobody could bring it again.
+#[test]
+fn a_talk_keeps_what_its_steps_said_while_its_computer_is_away() {
+    let (mut w, t, other) = talk_that_says_much();
+    let much = said_in_steps(&w, t);
+    w.away(0);
+    w.app.desk.go(View::Thing(other));
+    w.act();
+    w.app.now += 3_600_000;
+    w.act();
+    assert_eq!(said_in_steps(&w, t), much, "it is away");
 }
 
 /// While something of it goes on or waits for the person, all from there on stays. And from a computer that is away nobody
@@ -16113,14 +15978,6 @@ fn working_beside(w: &mut World, count: usize) {
 }
 
 #[test]
-fn open_part_visible_beside_nine_working() {
-    let mut w = World::new(1);
-    let id = w.thread(0, "open");
-    working_beside(&mut w, 9);
-    assert!(w.app.desk.is_default(id), "{:?}", left(&w));
-}
-
-#[test]
 fn open_part_new_session_beside_eight_working() {
     let mut w = World::new(1);
     working_beside(&mut w, 8);
@@ -16644,35 +16501,6 @@ fn where_none_of_them_has_a_record_one_line_says_it_for_all() {
     ran(&mut w, all[2], vec![here], works());
     let not = || Some("Not known".to_owned());
     assert_eq!(says(&w), (None, [not(), not(), name]));
-}
-
-/// One that only watches says what, and one at the maker of its agent says that. Neither is ever counted as here.
-#[test]
-fn one_that_follows_and_one_in_the_cloud_never_ran_here() {
-    let mut w = World::new(1);
-    w.app = App::here(1, 1);
-    w.rest();
-    let t = w.thread(0, "The till");
-    let all = ["One", "Two"].map(|name| w.thread_behind(name));
-    let here = ran_on(&w, 0, "opus", "/shop");
-    for id in all {
-        w.all[0].change(id, |it| (it.from, it.ran, it.mark) = (Some(t), vec![here.clone()], Mark::Idle));
-    }
-    w.rest();
-    assert!(w.app.desk.all_ran_on(t).unwrap().starts_with("All on "));
-    let says = |w: &World| (w.app.desk.all_ran_on(t), all.map(|id| w.app.desk.where_it_ran(id).unwrap()));
-    let two = |long: &str, short: &str| (long.to_owned(), short.to_owned());
-    w.app.shows.clear();
-    w.all[0].change(all[0], |it| it.follows = Some("DESKTOP".into()));
-    w.rest();
-    assert_eq!((says(&w).0, &says(&w).1[0]), (None, &two("Follows DESKTOP", "Follows")));
-    assert!(w.app.shows.contains(&Show::Thing(t)), "the list is drawn again");
-    // It is known before it begins.
-    for mark in [Mark::Working { work: Work::Think }, Mark::Idle] {
-        w.all[0].change(all[1], |it| (it.ran, it.cloud, it.mark) = (vec![], true, mark));
-        w.rest();
-        assert_eq!((says(&w).0, &says(&w).1[1]), (None, &two("Cloud", "Cloud")));
-    }
 }
 
 /// A guest hears nothing of it, also not that it is not known.

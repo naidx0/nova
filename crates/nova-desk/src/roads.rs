@@ -187,7 +187,6 @@ impl Desk {
         self.tells_apart();
         if let Some(id) = id {
             self.taste.picks.remove(&id);
-            self.taste.from_settings.remove(&id);
             self.forgets_came(id);
             self.forgets_habits_of(id);
             self.outs.push(Out::Keep { name: format!("host-{id}"), bytes: None, now: false });

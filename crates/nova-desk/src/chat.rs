@@ -23,6 +23,17 @@ use nova_model::{
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+/// How much stays here of a talk that nobody looks at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Keeps {
+    #[default]
+    All,
+    /// Its last page.
+    End,
+    /// And of that no more than one sees.
+    Seen,
+}
+
 /// What of an item a row shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Part {
@@ -385,8 +396,12 @@ pub(crate) struct Chat {
     /// A turn begins with this item, since it let go of all before it.
     begins: u64,
     pub trouble: Option<String>,
-    /// Nobody looks at it since then, by the clock of this window. `Ms::MAX`: and it has let go of its beginning.
+    /// Nobody looks at it since then, by the clock of this window.
     pub left: Option<Ms>,
+    /// What it has let go of since then.
+    pub(crate) keeps: Keeps,
+    /// It has let go of what steps said that nobody has open.
+    pub(crate) is_cut: bool,
     items: VecDeque<Item>,
     /// Items below a place that is not loaded, kept up to date until the person gets there.
     below: BTreeMap<u64, Item>,
@@ -720,6 +735,22 @@ impl Chat {
         self.refresh(0, u64::MAX, &[], &[]);
         self.slots.shrink_to_fit();
         self.made.shrink_to_fit();
+    }
+
+    /// Nobody has looked at it for long: of steps that are over only what their rows say stays, and all of those that somebody
+    /// has open. The engine sends the last page whole when one is back, and what lies further up once it is opened.
+    pub(crate) fn lies_still(&mut self) {
+        let open: HashSet<u64> = self.unfolded.iter().flat_map(|id| self.told_in(*id)).collect();
+        let mut cut = vec![];
+        for item in self.items.iter_mut().filter(|it| !open.contains(&it.n)) {
+            let was = is_cut_by(item);
+            item.cut();
+            if is_cut_by(item) != was {
+                cut.push(item.n);
+            }
+        }
+        self.is_cut |= !cut.is_empty();
+        self.changed(&cut, false);
     }
 
     /// What it let go of was not all that lies before its first item.
@@ -1123,6 +1154,7 @@ impl Chat {
         // What put a failure right can be gone with the rest, and leaves no place that changed.
         self.kept = Default::default();
         self.items.iter().for_each(|i| _ = self.kept.read(i, &self.wrong));
+        self.is_cut = self.items.iter().any(|i| is_cut_by(i) > 0);
         let turns = self.items.make_contiguous().split(is_end);
         let wrong = turns.flat_map(|turn| self.kept.still_wrong(turn.iter())).collect();
         let was = std::mem::replace(&mut self.wrong, wrong);

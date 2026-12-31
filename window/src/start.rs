@@ -651,7 +651,6 @@ impl Doc for Window {
         // The kit stops what runs by itself only on a Mac.
         self.ui.toggle_class(self.root, "unseen", hidden);
         self.ui.toggle_class(self.root, "no-light", self.rate.slow(self.ui.now));
-        let uncovered = self.nova.unseen && !self.rate.behind;
         (self.nova.unseen, self.nova.undrawn) = (self.rate.behind, hidden);
         self.nova.rests = crate::pace::rests(&self.ui);
         if self.nova.unseen {
@@ -683,10 +682,6 @@ impl Doc for Window {
         }
         #[cfg(feature = "harness")]
         crate::replay::plays(&mut self.ui, &mut self.nova);
-        // Include engine mail already waiting when the first visible turn catches up.
-        if uncovered {
-            self.rate.came |= self.nova.listen();
-        }
         // What one press does can bring the next.
         for _ in 0..4 {
             let pressed = self.pressed();

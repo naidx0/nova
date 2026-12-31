@@ -1,10 +1,11 @@
-//! Pending messages share the conversation scroll and keep their place in delivery order.
+//! What the person said and nobody has read stands at the box, in the order in which it goes: one line for each. A press on
+//! one changes it where it stands, and nobody reads it meanwhile.
 
 use nova_desk::{Waits, words};
 use nova_model::{ItemId, ThingId, first_line, waiting::Words};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::input::FieldIdentity;
-use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBlock, ui};
+use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, PointerButton, ScrollBlock, ui};
 use stencil_window::system::OpenDialog;
 
 use super::given;
@@ -20,15 +21,15 @@ const FAR: f32 = 6.0;
 /// The one that was pressed, where, and whether it is pulled.
 struct Pull(ThingId, ItemId, f32, bool);
 
-/// Offsets within the conversation, before a removal or a reorder.
+/// How they stood in the picture before, from the upper edge of all of them, and how high all were.
 #[derive(Default)]
-pub(super) struct Stood(Vec<(NodeId, f32)>);
+struct Stood(Vec<(NodeId, f32, f32)>, f32);
 
 fn field_id(thing: ThingId) -> String {
     format!("waits-field-{thing}")
 }
 
-pub(super) fn line_id(item: ItemId) -> String {
+fn line_id(item: ItemId) -> String {
     format!("waits-{item}")
 }
 
@@ -40,10 +41,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     let some = late.is_some() || !all.is_empty();
     let mut field = None;
     let place = ui!(retain doc, at =>
-        <div class="waits-place">
+        <div class="waits-place" class:waits-some={some}>
             if some {
-                <div class="waits-box talk-row" role="group" aria-label="Pending messages">
-                    <div class="waits-all" on:pointermove={|doc: &mut Document, ev: &mut Event| pulls(doc, ev)}
+                <div class="waits-box glass" role="group" aria-label="Messages that wait" exit={ExitTransition::class("waits-goes")}>
+                    <div class="waits-all scrolls" on:pointermove={|doc: &mut Document, ev: &mut Event| pulls(doc, ev)}
                         on:pointerup={|doc: &mut Document, ev: &mut Event| _ = doc.take_state::<Pull>(ev.current)}
                         on:lostpointercapture={|doc: &mut Document, ev: &mut Event| _ = doc.take_state::<Pull>(ev.current)}>
                         if let Some(late) = late {
@@ -69,25 +70,33 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     place
 }
 
-/// Glide only the bubbles that move. The talk already follows a send and respects reading further up.
-pub fn moves(doc: &mut Document, list: NodeId) {
-    if doc.reduced_motion {
-        doc.take_state::<Stood>(list);
-        return;
-    }
-    let lines = doc.query_all_in(list, ".waits-one").unwrap_or_default();
-    let was = doc.take_state::<Stood>(list).unwrap_or_default();
-    let now: Vec<_> = lines.into_iter().map(|node| (node, doc.offset_in(node, list).y)).collect();
-    if now != was.0 {
-        for &(node, y) in &now {
-            if let Some((_, from)) = was.0.iter().find(|it| it.0 == node)
-                && (from - y).abs() > 0.5
-            {
-                glide::goes(doc, node, Vec2::new(0.0, from - y), glide::SLIDES);
+/// All of it is one piece that comes out of the box, and goes into it. A line that others came between or went from goes to
+/// its place, and nothing is laid out on the way. Once all is laid out: where a line stands is not known before.
+pub fn moves(doc: &mut Document, glass: NodeId) {
+    let Some(place) = doc.parent(glass) else { return };
+    let lines = doc.query_all_in(glass, ".waits-one").unwrap_or_default();
+    let now: Vec<_> = lines.iter().map(|it| (*it, doc.offset_in(*it, glass).y, doc.box_size(*it).h)).collect();
+    let high = doc.box_size(place).h;
+    let was = doc.take_state::<Stood>(glass).unwrap_or_default();
+    let grew = high - was.1;
+    // What comes with a key is there at once. What is read goes by itself, whoever typed last.
+    let still = doc.reduced_motion || grew > 0.0 && doc.has_class(doc.root(), "by-key");
+    if !still {
+        if grew != 0.0 {
+            glide::goes(doc, glass, Vec2::new(0.0, grew), glide::SLIDES);
+        }
+        for (node, y, tall) in &now {
+            let Some((_, from, before)) = was.0.iter().find(|it| it.0 == *node) else { continue };
+            let by = from - y;
+            if by.abs() > 0.5 {
+                glide::goes(doc, *node, Vec2::new(0.0, by), glide::SLIDES);
+            }
+            if tall - before > 0.5 {
+                glide::uncovers(doc, *node, [-before, -tall], glide::SLIDES);
             }
         }
     }
-    doc.set_state(list, Stood(now));
+    doc.set_state(glass, Stood(now, high));
 }
 
 /// The hand goes over the lines, and the one that it holds goes along.
@@ -131,19 +140,7 @@ fn writes(nova: &mut Nova, thing: ThingId) {
         doc.focus(field);
         let end = doc.input_value(field).chars().count();
         doc.select_input_range(field, end, end);
-        let edit = doc.closest(field, ".waits-edit").unwrap_or(field);
-        doc.scroll_into_view(edit, ScrollBlock::Nearest);
-        // The talk scrolls behind its dock. Keep the edit buttons above it too.
-        if let Some(scroll) = doc.closest(edit, ".talk-scroll")
-            && let Some(talk) = doc.closest(scroll, ".talk")
-            && let Some(dock) = doc.query_all_in(talk, ".dock").ok().and_then(|nodes| nodes.first().copied())
-        {
-            let at = doc.rect(edit).raw();
-            let by = at.y + at.h + 6.0 - doc.rect(dock).raw().y;
-            if by > 0.0 {
-                doc.set_scroll(scroll, 0.0, doc.node(scroll).scroll.y + by);
-            }
-        }
+        doc.scroll_into_view(field, ScrollBlock::Nearest);
     });
 }
 
@@ -288,18 +285,15 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
                         hand(doc, move |n| removes(n, thing, item));
                     }
                 }}
-                on:click={press(move |n| edit(n, thing, item))}><span class="waits-words">{if it.text.trim().is_empty() { says.as_str() } else { it.text }}</span></button>
-            <div class="waits-under">
-                if many > 0 && !it.text.trim().is_empty() { <span class="waits-files" title={if many == 1 { "1 file".to_owned() } else { format!("{many} files") }}><i:{Icon::Paperclip} class="small"/>{many}</span> }
-                if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }
-                else if !it.there { <span class="waits-next" role="status">"Queued"</span> }
-                <span class="waits-acts">
-                    if it.now { <button class="act bare waits-now" title={words::WHAT_NOW} on:click={press(move |n| now(n, thing, item))}>{words::SEND_NOW}</button> }
-                    <button id={format!("waits-more-{item}")} class="icon small waits-more" title="More" aria-label={format!("More for {says}")} aria-haspopup="menu"
-                        on:click={press(move |n| choices(n, thing, item, Under::Node(format!("waits-more-{item}"))))}><i:more-horizontal/></button>
-                    if changes { <button class="icon small waits-away" title="Remove" aria-label={format!("Remove {says}")} on:click={press(move |n| removes(n, thing, item))}><i:{Icon::X12} class="small"/></button> }
-                </span>
-            </div>
+                on:click={press(move |n| edit(n, thing, item))}><span class="fades">{&says}</span></button>
+            if many > 0 && !it.text.trim().is_empty() { <span class="waits-files" title={if many == 1 { "1 file".to_owned() } else { format!("{many} files") }}><i:{Icon::Paperclip} class="small"/>{many}</span> }
+            if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }
+            <span class="waits-acts">
+                if it.now { <button class="act bare waits-now" title={words::WHAT_NOW} on:click={press(move |n| now(n, thing, item))}>{words::SEND_NOW}</button> }
+                <button id={format!("waits-more-{item}")} class="icon small waits-more" title="More" aria-label={format!("More for {says}")} aria-haspopup="menu"
+                    on:click={press(move |n| choices(n, thing, item, Under::Node(format!("waits-more-{item}"))))}><i:more-horizontal/></button>
+                if changes { <button class="icon small waits-away" title="Remove" aria-label={format!("Remove {says}")} on:click={press(move |n| removes(n, thing, item))}><i:{Icon::X12} class="small"/></button> }
+            </span>
         </div>
     )
 }
@@ -310,19 +304,17 @@ fn changed_late(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, lat
     ui!(retain doc, at =>
         <div class="waits-line waits-changed" role="status">
             <span class="waits-grip none" aria-hidden="true"></span>
-            <span class="waits-says" title={late.text.clone()}><span class="waits-words">{&says}</span></span>
-            <div class="waits-under">
-                <span class="waits-note"><span class="fades">{words::CHANGED_LATE}</span></span>
-                <span class="waits-acts">
-                    <button class="act bare waits-goes-late" aria-label={format!("Send {says}")} on:click={press(move |n| n.act_then_type(|d| _ = d.late_goes(thing, true)))}>"Send"</button>
-                    <button class="act bare waits-drops-late" aria-label={format!("Take away {says}")} on:click={press(move |n| {
-                        if let Some(words) = n.act(|d| d.late_goes(thing, false)) {
-                            n.tell_with("Removed", words::UNDO, move |n| n.act(|d| d.late_back(thing, &words)));
-                        }
-                        n.focus_box();
-                    })}>"Take away"</button>
-                </span>
-            </div>
+            <span class="waits-says" title={late.text.clone()}><span class="fades">{&says}</span></span>
+            <span class="waits-note"><span class="fades">{words::CHANGED_LATE}</span></span>
+            <span class="waits-acts">
+                <button class="act bare waits-goes-late" aria-label={format!("Send {says}")} on:click={press(move |n| n.act_then_type(|d| _ = d.late_goes(thing, true)))}>"Send"</button>
+                <button class="act bare waits-drops-late" aria-label={format!("Take away {says}")} on:click={press(move |n| {
+                    if let Some(words) = n.act(|d| d.late_goes(thing, false)) {
+                        n.tell_with("Removed", words::UNDO, move |n| n.act(|d| d.late_back(thing, &words)));
+                    }
+                    n.focus_box();
+                })}>"Take away"</button>
+            </span>
         </div>
     )
 }

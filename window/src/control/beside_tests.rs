@@ -2,7 +2,7 @@
 
 use nova_brain::Brain;
 use nova_desk::{HERE, View};
-use nova_model::{Decided, Decision, DecisionId, Down, Row, ThingId};
+use nova_model::{Decision, DecisionId, Down, Row, ThingId};
 use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 
 use super::came::tests::letters;
@@ -15,9 +15,6 @@ const FOUR: [(&str, &str, bool); 4] = [
     ("Cleo", "The lease", true),
     ("Dan", "Paid twice", true),
 ];
-
-/// It may have had an answer there, or have been cleared.
-const ELSEWHERE: &str = "This was answered or cleared elsewhere.";
 
 fn plain(s: &mut Screen, key: Key) {
     s.key(key, Modifiers::default());
@@ -206,125 +203,6 @@ fn out_of_an_answer_escape_goes_back_one_step_at_a_time() {
         s.run(300.0);
         assert_eq!(places(&s), (0, 0));
     }
-}
-
-/// The words of an answer that one began, with the caret in them.
-fn writes_an_answer(s: &mut Screen, side: bool, words: &str) -> DecisionId {
-    let id = asks_for_an_answer(s);
-    asks(s);
-    if side {
-        s.press("#inbox-place");
-        s.run(500.0);
-    }
-    s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
-    plain(s, Key::Char('a'));
-    s.until("a field", |s| has_keys(s, "#centre-words"));
-    s.types(words);
-    id
-}
-
-/// It was answered on the phone, or where it came from.
-fn answered_elsewhere(s: &mut Screen, id: DecisionId, state: Decided) {
-    let mut card = s.window.nova.desk.decision(id).unwrap().clone();
-    (card.state, card.rev) = (state, 11);
-    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 11, rows: vec![Row::Decision(card)], anew: false }));
-    s.run(400.0);
-}
-
-/// Closed in the middle of an answer the caret is in the box where it was, as it is with a letter that is only read.
-#[test]
-fn closed_in_the_middle_of_an_answer_the_caret_is_where_it_was() {
-    for (side, key) in [(false, true), (false, false), (true, true)] {
-        let (mut s, of) = session();
-        s.types("one two three");
-        let at = field(&s, of);
-        s.window.ui.select_input_range(at, 7, 7);
-        writes_an_answer(&mut s, side, "Tuesday");
-        if key {
-            asks(&mut s)
-        } else {
-            s.press("#inbox-shut")
-        }
-        s.run(400.0);
-        assert_eq!(places(&s), (0, 0), "side {side}, key {key}");
-        assert_eq!(s.window.ui.focused(), Some(field(&s, of)), "side {side}, key {key}");
-        s.types("!");
-        assert_eq!(s.typed(&format!("[id=\"{}\"]", box_id(of))), "one two! three", "side {side}, key {key}");
-    }
-}
-
-/// While one writes an answer the letter is answered elsewhere: the field stays with the words and the caret, one line says
-/// so, and nothing lands in the box of the session. There is nothing left to send, and what is offered closes it.
-#[test]
-fn words_to_a_letter_that_is_answered_elsewhere_stay_where_they_are() {
-    for (side, state) in [
-        (false, Decided::Chosen { choice: 0, at: 1 }),
-        (true, Decided::Chosen { choice: 0, at: 1 }),
-        (false, Decided::Passed { at: 1 }),
-    ] {
-        let (mut s, of) = session();
-        let id = writes_an_answer(&mut s, side, "Tuesday");
-        s.run(300.0);
-        let stands = s.rect(s.one(".small #centre-words"));
-        answered_elsewhere(&mut s, id, state.clone());
-        s.types(" is good");
-        let talk = format!("[id=\"{}\"]", box_id(of));
-        assert_eq!(s.typed(&talk), "", "side {side}, {state:?}");
-        assert_eq!(s.typed(".small #centre-words"), "Tuesday is good", "side {side}, {state:?}");
-        assert_eq!(s.rect(s.one(".small #centre-words")), stands, "nor does the letter over them go");
-        assert_eq!(s.says(".small .need-over"), ELSEWHERE);
-        assert!(s.all(".small [data-does=\"send\"]").is_empty(), "no button that does nothing");
-        let (over, open) = (s.rect(s.one(".small [data-does=\"leave\"]")), s.rect(s.one(".small .mail-open")));
-        assert!(over[1] + over[3] <= open[1] + open[3] + 0.5, "side {side}: {over:?} in {open:?}");
-        s.shot(&format!("answered-elsewhere-{}", if side { "side" } else { "over" }));
-        s.key(Key::Enter, Modifiers { primary: true, ..Modifiers::default() });
-        s.run(300.0);
-        assert_eq!((&*s.typed(".small #centre-words"), &*s.typed(&talk)), ("Tuesday is good", ""));
-        s.press("#inbox-place");
-        s.run(600.0);
-        let there = (places(&s).0 == 1, s.typed(".small #centre-words"), s.says(".small .need-over"));
-        assert_eq!(there, (side, "Tuesday is good".into(), ELSEWHERE.into()), "they go along to the other place");
-        plain(&mut s, Key::Escape);
-        s.run(300.0);
-        assert!(s.all("#centre-words").is_empty(), "side {side}: it is over");
-        assert_eq!(s.all(".small .mail-one").len(), 4, "and its line went");
-        assert!(has_keys(&s, ".small"), "side {side}: the keys are for the lines, and not for the box");
-    }
-}
-
-/// The same with a letter of a mailbox, which stands there as a talk and goes from the lines when it is answered.
-#[test]
-fn words_to_a_letter_of_a_mailbox_that_is_answered_elsewhere_stay_where_they_are() {
-    let post = tempfile::tempdir().unwrap();
-    let (mut s, of) = session_of(|_| {});
-    let letter = serde_json::json!([
-        {"id": "2", "from": "The printer <p@example.com>", "subject": "Paper", "text": "Is 300 g right?"},
-    ]);
-    std::fs::write(post.path().join("mail.json"), letter.to_string()).unwrap();
-    let server = crate::tests::server("post", post.path(), true);
-    s.window.nova.act(|d| d.add_server(&server, true));
-    s.until("the letter", |s| s.window.nova.desk.came_in().len() == 1);
-    let id = s.window.nova.desk.came_in()[0].id;
-    asks(&mut s);
-    // It asks for nothing, so it is only among everything.
-    s.window.nova.act(|d| d.look_for(|it| it.worth = false));
-    s.until("its line", |s| s.all(".small .mail-one").len() == 1 && s.window.nova.desk.letters_as_talks() == [id]);
-    s.press(".small .mail-title");
-    s.until("the letter", |s| s.says(".small .mail-open").contains("300 g"));
-    s.press(".small .mail-open [data-does=\"reply\"]");
-    s.until("a field", |s| has_keys(s, "#centre-words"));
-    s.types("Yes");
-    // Not by its row here, as from the phone.
-    s.window.nova.act(|d| d.decide(id, 0));
-    s.until("its talk is done", |s| s.window.nova.desk.came().many() == 0);
-    s.run(600.0);
-    s.types(", it is");
-    assert_eq!(s.typed(&format!("[id=\"{}\"]", box_id(of))), "");
-    assert_eq!((&*s.typed(".small #centre-words"), &*s.says(".small .need-over")), ("Yes, it is", ELSEWHERE));
-    plain(&mut s, Key::Escape);
-    s.run(300.0);
-    assert!(s.all("#centre-words, .small .mail-open").is_empty() && places(&s) != (0, 0), "back at the lines");
-    assert!(has_keys(&s, ".small"));
 }
 
 /// With the keys in the box Escape closes it too, before it is for the agent.

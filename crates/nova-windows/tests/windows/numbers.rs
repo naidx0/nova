@@ -3,8 +3,6 @@
 use std::time::{Duration, Instant};
 
 use nova_windows::Want;
-use windows::Win32::Foundation::FILETIME;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
 use crate::world::{Specimen, World, hidden};
 
@@ -80,34 +78,4 @@ fn costs(it: &Specimen) {
     let more = (with / without - 1.0) * 100.0;
     println!("twenty steps take {without:.0} ms, with the pointer {with:.0} ms: {more:.1} % longer");
     assert!(more <= 15.0, "too slow");
-}
-
-/// Seconds of the processor that this program has used until now.
-fn used() -> f64 {
-    let [mut born, mut died, mut kernel, mut user] = [FILETIME::default(); 4];
-    // SAFETY: writes four times.
-    unsafe { GetProcessTimes(GetCurrentProcess(), &mut born, &mut died, &mut kernel, &mut user) }.expect("times");
-    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)) as f64;
-    (ticks(kernel) + ticks(user)) / 1e7
-}
-
-#[test]
-#[ignore = "a measurement"]
-fn what_it_costs_at_rest() {
-    if !hidden("numbers::what_it_costs_at_rest") {
-        return;
-    }
-    let (w, it) = (World::new(), Specimen::new("old", &[]));
-    let rest = |what: &str| {
-        let from = used();
-        std::thread::sleep(Duration::from_secs(10));
-        println!("{what}: {:.1} ms of the processor in 10 s", (used() - from) * 1000.0);
-    };
-    rest("nothing is lent");
-    let id = w.windows.lend(it.id()).unwrap();
-    rest("a window is lent and nobody works in it");
-    let answer = w.start(id, "look(); pause(12)");
-    rest("an agent has it, with frame and watch, and waits");
-    w.windows.take(id);
-    drop(answer);
 }

@@ -147,68 +147,34 @@ fn comes(sends: &str, of: &str, steps: usize, others: usize, seconds: u64) -> Ca
 /// and not to watch it come.
 #[test]
 fn who_comes_back_to_an_answer_that_grows_sees_all_that_is_there() {
-    return_to_answer(false, false);
-}
-
-#[test]
-fn the_first_picture_after_a_window_is_uncovered_has_the_whole_answer() {
-    return_to_answer(true, false);
-}
-
-#[test]
-fn words_posted_as_the_window_returns_are_in_the_first_picture() {
-    return_to_answer(true, true);
-}
-
-fn return_to_answer(covered: bool, posted: bool) {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
     let thing = s.window.nova.here().unwrap();
     assert_eq!(s.window.nova.flow.agent(thing), Some("pretend"), "it knows whose words these are");
-    if !posted {
-        s.window.nova.by_itself();
-    }
+    s.window.nova.by_itself();
     hears(&mut s, [Body::Words { text: "It begins. ".into(), done: false }]);
     let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
     let line = "The reader takes a piece as soon as it is there and never waits for a second one of them. ";
     let mut long = "It begins. ".len();
-    let mut sends = |s: &mut Screen, via_post: bool| {
+    let mut sends = |s: &mut Screen| {
         let down = Down::Grow { thing, item, at: long as u64, text: line.into() };
-        if via_post {
-            s.window.nova.post().send(move |n| n.hear(nova_desk::HERE, vec![down]));
-        } else {
-            s.window.nova.hear(nova_desk::HERE, vec![down]);
-        }
+        s.window.nova.hear(nova_desk::HERE, vec![down]);
         long += line.len();
         long
     };
     for _ in 0..4 {
-        sends(&mut s, false);
+        sends(&mut s);
         s.run(1000.0);
     }
-    sends(&mut s, false);
-    let whole = if covered {
-        s.window.rate.covered = Some(|_| true);
-        s.run(300.0);
-        assert!(s.window.nova.unseen);
-        s.jump(240.0);
-        // A piece waiting for the very frame that brings this same chat back.
-        let whole = sends(&mut s, posted);
-        s.window.rate.covered = Some(|_| false);
-        s.frame();
-        assert!(!s.window.nova.unseen);
-        whole
-    } else {
-        s.press("#new-tab");
-        let whole = sends(&mut s, false);
-        s.press(".tab:not(.on)");
-        whole
-    };
+    sends(&mut s);
+    s.press("#new-tab");
+    let whole = sends(&mut s);
+    s.press(".tab:not(.on)");
     let there = s.says(".answer").len();
     assert_eq!(there, whole - 1, "of {whole} letters {there} are there");
     // And from here on it comes as before.
-    sends(&mut s, false);
+    sends(&mut s);
     s.run(100.0);
     let there = s.says(".answer").len();
     assert!(there > whole && there < whole + line.len() / 2, "{there} after {whole}");

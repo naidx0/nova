@@ -11,7 +11,7 @@ use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 
 use super::hits::Is;
 use super::keys::ours;
-use super::{Page, seen, web};
+use super::{Page, idles, seen, web};
 use crate::tests::Screen;
 
 const ID: PageId = PageId(7);
@@ -4728,6 +4728,26 @@ fn the_engine_is_made_ready_when_something_leads_to_a_page_and_not_before() {
     assert!(seen(&s.window.nova).warmed, "a link to a site");
 }
 
+/// After ten minutes without a page the engine goes, also while a new tab stands there, and comes with what leads to a page.
+#[test]
+fn the_engine_that_went_after_a_long_rest_comes_with_the_pointer_and_not_by_itself() {
+    let mut s = Screen::new();
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    s.key(Key::Char('t'), Modifiers { primary: true, ..Default::default() });
+    s.run(500.0);
+    assert!(seen(&s.window.nova).warmed, "a new tab leads to a page");
+    idles(&mut s.window.nova);
+    s.run(2_000.0);
+    assert!(!seen(&s.window.nova).warmed, "the same tab still stands there, and nobody touched anything");
+    s.over(s.one("#new-tab"));
+    s.frame();
+    assert!(seen(&s.window.nova).warmed, "the pointer is on what opens one");
+    idles(&mut s.window.nova);
+    s.key(Key::Char('t'), Modifiers { primary: true, ..Default::default() });
+    s.run(32.0);
+    assert!(seen(&s.window.nova).warmed, "another new tab, by its key");
+}
+
 /// So many dots of one colour, as the engine makes a picture of a page.
 fn dots(wide: u32, high: u32, ink: [u8; 4]) -> crate::files::Seen {
     let mut it = stencil_image::PremulBitmap {
@@ -5471,37 +5491,4 @@ fn setup_here_explains_what_stays_in_chrome_before_reading_any_profile() {
     assert!(!seen(&s.window.nova).known.is_marked("https://orchard.example/"));
     says_yes(&mut s);
     assert!(seen(&s.window.nova).known.is_marked("https://orchard.example/"));
-}
-
-/// The same person on both sides: new here, with two other browsers. `NOVA_PICTURES=<folder>`, run with `--ignored`.
-#[test]
-#[ignore = "takes pictures"]
-fn photos_of_setting_up_this_computer() {
-    let mut s = Screen::new();
-    let home = s.window.nova.data.join("home");
-    let browsers = if cfg!(target_os = "macos") {
-        ["Library/Application Support/Google/Chrome", "Library/Application Support/Microsoft Edge"]
-    } else {
-        ["AppData/Local/Google/Chrome/User Data", "AppData/Local/Microsoft/Edge/User Data"]
-    };
-    for it in browsers {
-        std::fs::create_dir_all(home.join(it).join("Default")).unwrap();
-        std::fs::write(home.join(it).join("Default/Bookmarks"), "{}").unwrap();
-    }
-    web(&mut s.window.nova).brings.home = Some(home);
-    s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
-    s.run(600.0);
-    for frame in ["night", "black"] {
-        s.window.nova.act(|d| _ = d.set("frame", frame));
-        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
-            s.window.ui.set_viewport(wide, high, 2.0);
-            s.run(600.0);
-            s.shot(&format!("set-up-{frame}-{wide}"));
-            s.press("#bring-first");
-            s.run(400.0);
-            s.shot(&format!("set-up-{frame}-{wide}-menu"));
-            s.key(Key::Escape, PLAIN);
-            s.run(400.0);
-        }
-    }
 }

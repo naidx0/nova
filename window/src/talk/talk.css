@@ -1025,32 +1025,42 @@ a.named:hover { background: var(--pressed); }
 }
 .looks-up .to-end { visibility: visible; opacity: 1; transform: none; transition: opacity var(--comes) var(--lands), transform var(--comes) var(--lands), visibility 0s; }
 
-/* A pending message has the shape and measure of a sent one. Its status and actions share a stable line. */
-.waits-all { padding: 6px 0 10px; }
+/* What waits is one piece with the box, as a question is. Its glass goes on behind the box, so that it can come out of it and
+   go back into it, and all in it goes along. */
+.waits-place { position: relative; display: flex; flex-direction: column; margin: 0 22px; clip-path: inset(-100vh -22px 0); }
+.waits-box { flex: none; border-radius: 18px 18px 0 0; box-shadow: none; padding: 6px 6px var(--third, 33vh); margin-bottom: calc(0px - var(--third, 33vh)); }
+.waits-box.waits-goes { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; transform: translateY(calc(100% - var(--third, 33vh))); transition: transform var(--changes) var(--lands); }
+.waits-some + .question-place:not(:empty) { border-radius: 0; }
+.waits-all { max-height: max(38px, var(--third, 33vh) - 12px); padding-bottom: 6px; overflow-y: auto; }
 .waits-one { position: relative; }
-.waits-line { width: var(--most, 78%); margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-bottom: 6px; }
-.waits-says { min-width: 0; max-width: 100%; padding: 8px 13px; border-radius: 18px; background: var(--soft); border: 1px solid var(--hair); text-align: left; font: var(--talk); color: var(--words2); }
-.waits-says:hover, .waits-says:focus-visible { background: var(--raised); color: var(--words); }
-.waits-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
-.waits-under { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 6px; height: 24px; max-width: 100%; padding-right: 6px; }
-.waits-grip { position: absolute; right: 0; top: 0; width: 18px; height: 38px; cursor: grab; transform: translateX(100%); background: linear-gradient(var(--words3), var(--words3)) center calc(50% - 2px) / 7px 1px no-repeat, linear-gradient(var(--words3), var(--words3)) center calc(50% + 2px) / 7px 1px no-repeat; opacity: 0; }
-.waits-line:hover .waits-grip { opacity: 1; }
-.waits-grip.none { display: none; }
-.waits-note, .waits-files, .waits-next { font: var(--second); color: var(--words3); white-space: nowrap; }
-.waits-note { display: flex; min-width: 0; }
-.waits-files { flex: none; display: flex; align-items: center; gap: 3px; }
+.waits-line { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 0; border-radius: var(--r-row); color: var(--on-glass); font: var(--interface); }
+.waits-line:hover, .waits-line:focus-within { background: var(--soft); }
+.waits-grip { flex: none; align-self: stretch; width: 18px; margin-right: -8px; cursor: grab; background: linear-gradient(var(--words3), var(--words3)) 6px calc(50% - 2px) / 7px 1px no-repeat, linear-gradient(var(--words3), var(--words3)) 6px calc(50% + 2px) / 7px 1px no-repeat; opacity: 0; }
+.waits-grip.none { background: none; cursor: default; }
+.waits-line:hover .waits-grip, .waits-line:focus-within .waits-grip { opacity: 1; }
+.waits-says { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; text-align: left; font: inherit; color: inherit; }
+.waits-says > .fades { flex: 1; }
+.waits-late .waits-says { color: var(--words3); }
+.waits-note, .waits-files { flex: none; font: var(--second); color: var(--words3); white-space: nowrap; }
+/* The message has the room: a third is the most that what stands beside it takes. */
+.waits-note { display: flex; max-width: 33%; }
+.waits-note.none { display: none; }
+.waits-files { display: flex; align-items: center; gap: 3px; }
 .waits-acts { flex: none; display: none; align-items: center; gap: 2px; }
-.waits-line:hover .waits-acts, .waits-line:focus-within .waits-acts, .waits-changed .waits-acts { display: flex; }
+.waits-line:hover .waits-acts, .waits-line:focus-within .waits-acts { display: flex; }
+.waits-changed .waits-acts { display: flex; }
 .waits-more { display: none; }
-.waits-edit { margin: 2px 0 10px auto; width: 90%; padding: 2px; border-radius: 16px; background: var(--raised); }
+.waits-edit { margin: 2px 0; padding: 2px; border-radius: 12px; background: rgb(0 0 0 / 24%); }
 .waits-field { display: block; width: 100%; max-height: calc(var(--third, 33vh) - 76px); min-height: 32px; padding: 7px 10px 3px 16px; field-sizing: content; font: var(--typed); color: var(--words); caret-color: var(--words); overflow-y: auto; }
 .waits-with { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 4px 4px 8px; }
 .waits-with .chip { max-width: 160px; }
 .waits-model { flex: 0 1 auto; min-width: 0; }
+.waits-line > .waits-note { margin-left: 4px; }
 .waits-with .waits-note { margin-right: 4px; }
 .waits-ends { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .waits-keep { min-width: 64px; }
 @container pane (max-width: 640px) { .waits-now { display: none; } .waits-more { display: grid; } }
+@media (prefers-reduced-motion: reduce) { .waits-one { animation: appears var(--changes) var(--lands); } .waits-box.waits-goes { transform: none; opacity: 0; transition: opacity var(--goes) var(--lands); } }
 
 /* A question comes out of the box, over it. The talk behind it stays where it is. */
 .question-place:empty { display: none; }
@@ -1197,28 +1207,17 @@ a.named:hover { background: var(--pressed); }
 .models-field { flex: 1; min-width: 0; font: var(--work); color: var(--words); }
 .models-field::placeholder { color: var(--words2); }
 .models-all { flex-grow: 0; flex-shrink: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 4px; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 20px), transparent); padding-bottom: 14px; }
-/* Also in the small window over other programs it ends under the bar. */
-.models.short .models-all { max-height: min(272px, calc(100vh - 260px)); }
+.models.short .models-all { max-height: 272px; }
 .models-part { flex: none; }
-/* Each provider is a line, and all of it is one list that scrolls. It ends where its last line ends. The line of the one
-   that is open or just closes stays on top while one is among its models. */
-.lines.waiting .models-all { flex-basis: 400px; }
-.lines .models-all { max-height: 400px; scroll-padding: 36px 0 20px; mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
-.lines .models-its { padding-bottom: 8px; }
-.lines .models-provider { position: sticky; top: 0; z-index: 1; }
-.lines .models-its.covered { mask-image: linear-gradient(to bottom, transparent var(--covered), #000 calc(var(--covered) + 24px)); }
-.models-all .models-unlisted { gap: 0; height: 26px; cursor: default; }
-.models-effort { flex: none; margin-left: 8px; color: var(--words3); }
-/* Beside the chart it is narrow. The slider says the effort, and its own line has the star. */
-.both .model-row:has(.models-new) :is(.models-effort, .model-star) { display: none; }
-/* On a computer that is away: there, and not to be chosen. */
-.models-all .models-asleep { gap: 0; height: 26px; }
-.models-away .ico, .models-asleep > .models-mark, .models-asleep > .models-name { opacity: 0.5; }
-.models-asleep > .models-name { flex: 0 1 auto; }
-.models-asleep > .models-needs { flex: 1 1 auto; margin-left: 10px; font: var(--second); color: var(--words); }
-.models-add { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0 10px; color: var(--words3); }
-.models-add .ico { flex: none; width: 16px; height: 16px; }
-.models-add:hover, .models-add.on { color: var(--words); }
+/* Each provider is a line. Only what the open one offers scrolls, so that the others stay in sight. */
+.lines .models-all { mask-image: none; padding-bottom: 0; }
+.lines .models-part { min-height: 0; transition: min-height var(--unrolls) var(--lands); }
+.lines .models-part.open { flex: 0 1 auto; min-height: 118px; display: flex; flex-direction: column; }
+/* It ends where the room ends, or what lies below that could not be reached. */
+.lines .models-part.open > .rolls { flex: 0 1 auto; min-height: 0; align-items: stretch; }
+.lines .rolled { display: flex; flex-direction: column; }
+.lines .models-its { min-height: 0; padding-bottom: 12px; mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent); }
+.models:not(.lines) .models-its { overflow: visible; }
 .models-its .model-one { padding-left: 36px; }
 .models-its .models-of { padding-left: 36px; }
 .models-name { flex: 0 1 auto; }
@@ -1245,15 +1244,13 @@ a.named:hover { background: var(--pressed); }
 .model-star svg { width: 16px; height: 16px; }
 .model-row:hover .model-star, .model-star.on, .model-star:focus-visible { opacity: 1; }
 .model-star:hover { color: var(--words); }
-/* The bar of the list lies over its right end. */
-.models-all .model-star { margin-right: 4px; }
 /* Its program cannot be told what the person lets agents do, so it would not answer. */
 .models-rests { flex: none; margin-left: auto; padding-right: 10px; color: var(--words3); }
 .head.models-of .ico { flex: none; width: 13px; height: 13px; color: var(--words2); }
-/* As bright as a name, and its sign is in the row of the signs. */
-.models-more .arrow { flex: none; display: grid; place-items: center; width: 12px; height: 12px; transition: transform var(--unrolls) var(--lands); }
-.models-more.open .arrow { transform: rotate(180deg); }
-.models-its .models-more { padding-left: 12px; gap: 22px; }
+.head.models-computer .ico { width: 16px; height: 16px; }
+.models-more { color: var(--words3); }
+.models-more .arrow { display: grid; place-items: center; width: 12px; height: 12px; }
+.models-more.open .arrow { transform: rotate(90deg); }
 
 /* Up is better at work, right costs more. The names say how high it is, and its field has all that is left. */
 .chart { position: relative; flex: none; width: clamp(340px, 100% - 288px, 400px); display: flex; flex-direction: column; padding-left: 40px; color: var(--words3); font: var(--second); }
@@ -1267,8 +1264,6 @@ a.named:hover { background: var(--pressed); }
 .by-meta { --by: var(--meta); }
 .by-amazon { --by: var(--amazon); }
 .chart-field { flex: 1 1 160px; min-height: 0; position: relative; border-radius: var(--r-row); background: var(--under); }
-/* In the middle, for the computer whose models nobody measured. */
-.chart-none { position: absolute; left: 0; right: 0; top: 50%; margin-top: -8px; text-align: center; }
 .chart-best { position: absolute; left: 0; top: 0; width: 50%; height: 50%; padding: 7px 10px; border-radius: 10px 0 0; background: rgb(31 184 92 / 8%); }
 .chart-left { position: absolute; right: 100%; padding-right: 8px; margin-top: -8px; }
 .chart-under { position: absolute; top: 100%; width: 40px; margin: 3px 0 0 -20px; text-align: center; }

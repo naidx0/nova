@@ -233,16 +233,6 @@ pub fn in_project(name: &str) -> String {
     if name == NO_PROJECT { "Without a project".into() } else { format!("In {name}") }
 }
 
-/// Of an agent whose computer sleeps.
-pub fn has_to_be_on(computer: &str) -> String {
-    format!("{computer} has to be on")
-}
-
-/// In the list of a helper that works where this window does not reach.
-pub fn models_elsewhere(computer: &str) -> String {
-    format!("It works on {computer}. Its models are chosen there.")
-}
-
 pub fn no_model(find: &str) -> String {
     format!("No model is called \"{find}\".")
 }
@@ -1839,9 +1829,8 @@ fn marks(text: &str, from: usize) -> Cow<'_, str> {
     let mut open: Vec<(u8, usize, usize)> = vec![];
     let mut end = text.trim_end().len();
     let mut at = from;
-    // The point of a list is no mark. A star is one only before a space.
-    let begins = |at: usize| signs[at] == b'*' && signs.get(at + 1).is_none_or(|b| !b.is_ascii_whitespace());
-    while signs.get(at).is_some_and(|b| b" \t*+->#".contains(b)) && !begins(at) {
+    // The point of a list is no mark.
+    while signs.get(at).is_some_and(|b| b" \t*+->#".contains(b)) && !text[at..].starts_with("**") {
         at += 1;
     }
     while at < end {
