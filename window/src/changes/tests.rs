@@ -416,9 +416,11 @@ fn what_came_with_another_branch_is_one_line_and_no_work_of_the_agent() {
     });
     git(&work, &["checkout", "-q", "behind"]);
     fs::write(s.folder().join("go"), "").unwrap();
-    s.until("the end of the job", |s| !s.all(".changed").is_empty() && !s.window.nova.desk.running().contains(&thing));
+    s.until("the end of the job", |s| {
+        !s.all(".proof-lines, .changed").is_empty() && !s.window.nova.desk.running().contains(&thing)
+    });
     s.run(400.0);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the change", |s| quiet(s, thing) && !s.all(".ch-head").is_empty());
     assert_eq!(s.all(".ch-head").len(), 1, "{}", s.says(".changes"));
     assert_eq!(s.says(".ch-came"), "60 files came with another branch");
@@ -448,9 +450,11 @@ fn what_is_in_another_branch_says_so_and_only_the_rest_is_committed() {
     git(&work, &["commit", "-qm", "Fresh"]);
     git(&work, &["checkout", "-q", home.trim()]);
     fs::write(s.folder().join("go"), "").unwrap();
-    s.until("the end of the job", |s| !s.all(".changed").is_empty() && !s.window.nova.desk.running().contains(&thing));
+    s.until("the end of the job", |s| {
+        !s.all(".proof-lines, .changed").is_empty() && !s.window.nova.desk.running().contains(&thing)
+    });
     s.run(400.0);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the change", |s| quiet(s, thing) && s.all(".ch-head").len() == 2 && s.all(".ch-row").len() > 1);
     assert_eq!((s.all(".ch-elsewhere").len(), &*s.says(".ch-elsewhere")), (1, "In feature"));
     assert!(
