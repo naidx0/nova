@@ -582,11 +582,20 @@ impl Hand {
         let (frames, all) = all_frames(&self.line)?;
         let mut found = Vec::new();
         for (at, frame) in frames.iter().enumerate() {
-            let document = json!({ "expression": "document", "contextId": frame.context, "objectGroup": "nova" });
-            let document = self.line.call(&frame.session, "Runtime.evaluate", document)?;
-            let ask = json!({ "objectId": document["result"]["objectId"], "accessibleName": name });
-            let answer = self.line.call(&frame.session, "Accessibility.queryAXTree", ask)?;
-            for node in answer["nodes"].as_array().into_iter().flatten().filter(|it| it["ignored"] != true) {
+            // The engine never answers the short question for a frame that is out of sight. Most are small.
+            let answer = if at > 0 {
+                self.line.call(&frame.session, "Accessibility.getFullAXTree", json!({ "frameId": frame.id }))?
+            } else {
+                let document = json!({ "expression": "document", "contextId": frame.context, "objectGroup": "nova" });
+                let document = self.line.call(&frame.session, "Runtime.evaluate", document)?;
+                let ask = json!({ "objectId": document["result"]["objectId"], "accessibleName": name });
+                let call = self.line.send(&frame.session, "Accessibility.queryAXTree", ask);
+                self.line.answer_in(Duration::from_secs(1), &frame.session, call)?
+            };
+            for node in answer["nodes"].as_array().into_iter().flatten() {
+                if node["ignored"] == true || node["name"]["value"] != name {
+                    continue;
+                }
                 let Some(kind) = thing(node["role"]["value"].as_str().unwrap_or_default()) else { continue };
                 if role.is_none_or(|it| it == kind) {
                     found.push((at, kind, node["backendDOMNodeId"].as_i64().unwrap_or_default()));
