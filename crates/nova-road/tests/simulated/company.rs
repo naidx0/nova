@@ -20,6 +20,9 @@ use tokio::{
 #[path = "delay.rs"]
 mod delay;
 
+#[path = "found.rs"]
+mod found;
+
 #[cfg(feature = "relay-test")]
 #[path = "gap.rs"]
 mod gap;
