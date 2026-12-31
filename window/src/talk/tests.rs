@@ -7014,6 +7014,38 @@ fn who_helps_is_watched_in_the_session_where_the_person_chose_it() {
     );
 }
 
+/// What opens over the box is as high as its words, which is no whole number of pixels at every size, and on Windows at none. The
+/// talk behind it went up by one for that.
+#[test]
+fn what_opens_over_the_box_moves_no_line_of_the_talk_at_any_size() {
+    let mut s = talk(&format!(
+        "say {}\n{}wait",
+        "One more line of what was found out about the till.\\n\\n".repeat(30),
+        many(3).1
+    ));
+    s.until("a sign", |s| s.says(".talk-says") == "Waits for 3 helpers" && !s.all(".answer p").is_empty());
+    let last = |s: &mut Screen| {
+        let it = *s.all(".answer p").last().unwrap();
+        s.rect(it)[1]
+    };
+    let mut moved = vec![];
+    for size in nova_desk::SIZES {
+        s.window.nova.act(|d| d.show_size(size));
+        s.run(900.0);
+        let was = last(&mut s);
+        for open in [true, false] {
+            s.press(".crew-switch");
+            s.run(400.0);
+            assert_eq!(s.all(".crew-glass:not(.bye)").len(), usize::from(open), "at {size}");
+            let now = last(&mut s);
+            if (now - was).abs() > 0.1 {
+                moved.push(format!("at {size}, open {open}: from {was} to {now}"));
+            }
+        }
+    }
+    assert!(moved.is_empty(), "{moved:#?}");
+}
+
 /// The page of the helper that asks, beside its session. Its question stands there then, and the row is over the box.
 fn beside_who_asks(s: &mut Screen) {
     s.until("its question", |s| !s.all(".question-of").is_empty());

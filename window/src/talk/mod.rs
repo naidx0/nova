@@ -1154,7 +1154,8 @@ impl Area for Talk {
         if let Some(it) = self.waits.filter(|it| doc.is_attached(*it)) {
             waits::moves(doc, it, self.scroll);
         }
-        let room = question + view + if self.kept { FLOATS * part } else { 0.0 };
+        // The end of the talk lies on a whole pixel. A room of a part of one would move all of it by one, as words are high in parts.
+        let room = (question + view + if self.kept { FLOATS * part } else { 0.0 }).round();
         // A long thought that is over gets lower, and nothing over it comes down for that.
         let thought = nova.clock - self.thought.0 < SOON && self.pressed.is_none();
         if let Some(it) = opened::fit(doc, self.list, part) {
