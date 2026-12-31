@@ -529,7 +529,10 @@ fn party(look: &str, wide: f32, high: f32) -> Screen {
         wants: written(PARTY),
         sent: "sleep 900\nsay Then I ask for a table for 36 at €40 a head. The room holds 50, so nobody has to stand.",
     });
-    let mut s = Screen::with(|it| std::fs::write(it.join("plays.json"), plays.to_string()).unwrap());
+    let mut s = Screen::with(|it| {
+        std::fs::write(it.join("plays.json"), plays.to_string()).unwrap();
+        std::fs::write(it.join("models"), "Standard").unwrap();
+    });
     s.window.nova.act(|d| d.set("frame", look));
     s.window.ui.set_viewport(wide, high, 2.0);
     s.say(wants);
