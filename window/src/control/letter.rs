@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use nova_desk::came::Id;
 use nova_desk::through::At as Asked;
-use nova_desk::wrote::Letter;
+use nova_desk::wrote::{Letter, fits};
 use nova_desk::{Desk, Need, words};
 use nova_model::wrote::{Begins, HOLDS, Says, Stage, address_of, name_of};
 use nova_model::{DecisionId, Ms};
@@ -35,8 +35,8 @@ pub struct Writing {
     pub at: Option<Uuid>,
     /// Who else reads along stands there, though nobody is named yet.
     more: bool,
-    /// The field for which names are looked up, and the one among them that Enter takes.
-    names: Option<(&'static str, usize)>,
+    /// The field for which names are looked up, and the one among them that one went to with the arrows.
+    names: Option<(&'static str, Option<usize>)>,
     /// All that lie there show.
     all: bool,
 }
@@ -269,7 +269,7 @@ fn names(nova: &mut Nova, id: Uuid, field: &'static str, text: &str) {
         // A whole address needs no other one.
         d.look_for_names(if last.contains('>') { "" } else { &last });
     });
-    let names = Some((field, 0)).filter(|_| !last.is_empty());
+    let names = Some((field, None)).filter(|_| !last.is_empty());
     if nova.see::<Mine>().0.borrow().writing.names != names {
         change(nova, |page, _| page.writing.names = names);
     }
@@ -314,6 +314,11 @@ fn takes(doc: &mut Document, id: Uuid, field: &'static str, name: &str) {
     hand(doc, move |n| names(n, id, field, &text));
 }
 
+/// The one of the names that Enter takes. One that begins like a whole address is somebody else, unless one goes to it.
+fn takes_now(typed: &str, nth: Option<usize>) -> Option<usize> {
+    nth.or(Some(0).filter(|_| !typed.is_empty() && !nova_model::servers::is_address(typed)))
+}
+
 /// A key in one of its fields.
 fn key(
     doc: &mut Document,
@@ -321,20 +326,31 @@ fn key(
     id: Uuid,
     (field, next): (&'static str, &'static str),
     found: &[String],
-    nth: usize,
+    nth: Option<usize>,
 ) {
     if super::fills(ev) {
         return;
     }
+    // The names can be from the key before this one: what counts is what stands there now.
+    let typed = parts(doc.input_value(ev.current)).last().map(|it| it.trim().to_owned()).unwrap_or_default();
+    let taken_now = takes_now(&typed, nth).and_then(|nth| found.get(nth)).filter(|it| fits(it, &typed));
     match ev.key {
         Some(Key::Enter) if ev.mods.primary => hand(doc, move |n| sends(n, id)),
-        Some(Key::Enter | Key::Tab) if !found.is_empty() && !ev.mods.shift => {
-            takes(doc, id, field, &found[nth.min(found.len() - 1)])
+        Some(Key::Enter | Key::Tab)
+            if !ev.mods.shift
+                && let Some(name) = taken_now =>
+        {
+            takes(doc, id, field, name)
         }
         Some(Key::Down | Key::Up) if !found.is_empty() => {
-            let by = if ev.key == Some(Key::Down) { 1 } else { found.len() - 1 };
-            let to = (nth + by) % found.len();
-            hand(doc, move |n| change(n, |page, _| page.writing.names = Some((field, to))));
+            let last = found.len() - 1;
+            let to = match (ev.key, takes_now(&typed, nth)) {
+                (Some(Key::Down), None) => 0,
+                (Some(Key::Down), Some(nth)) => (nth + 1) % found.len(),
+                (_, Some(nth @ 1..)) => nth - 1,
+                _ => last,
+            };
+            hand(doc, move |n| change(n, |page, _| page.writing.names = Some((field, Some(to)))));
         }
         Some(Key::Escape) if !found.is_empty() => hand(doc, |n| change(n, |page, _| page.writing.names = None)),
         Some(Key::Escape) => hand(doc, move |n| leaves(n, id)),
@@ -372,12 +388,14 @@ fn line(
     let id = it.it.id;
     let (known, nth) = match page.writing.names {
         Some((of, nth)) if of == field => (found(&nova.desk, it, field).into_iter().cloned().collect(), nth),
-        _ => (vec![], 0),
+        _ => (vec![], None),
     };
-    let nth = nth.min(known.len().saturating_sub(1));
+    let nth = nth.map(|nth| nth.min(known.len().saturating_sub(1)));
     let mut says = it.it.says.clone();
     let all = of_field(&mut says, field).cloned();
     let text = all.as_ref().map_or_else(|| says.subject.clone(), |all| all.join(", "));
+    let last = all.iter().flatten().last().map(String::as_str).unwrap_or_default();
+    let taken = takes_now(last, nth);
     let holds = if it.begins && field != ABOUT { "One moment" } else { "" };
     let mut at = NodeId::default();
     let keys = known.clone();
@@ -388,7 +406,7 @@ fn line(
             on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, ev, id, (field, next), &keys, nth)}/>
         if !known.is_empty() { <div class="letter-names glass" role="listbox" aria-label="People">
             for (n, one) in known.iter().enumerate(), key = one.clone() {
-                <button class="row letter-name" class:on={n == nth} role="option" aria-selected={(n == nth).to_string()} tabindex="-1" data-name={one.clone()} on:click={move |doc: &mut Document, ev: &mut Event| picks(doc, ev, id, field)}>
+                <button class="row letter-name" class:on={taken == Some(n)} role="option" aria-selected={(taken == Some(n)).to_string()} tabindex="-1" data-name={one.clone()} on:click={move |doc: &mut Document, ev: &mut Event| picks(doc, ev, id, field)}>
                     <span class="fades">{name_of(one)}</span><span class="letter-address fades">{address_of(one)}</span>
                 </button>
             }
@@ -456,7 +474,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
         </div>
         <textarea ref={&mut text} id={TEXT} on:focus={|doc: &mut Document, _: &mut Event| hand(doc, |n| no_names(n, TEXT))} class="letter-text" rows="6" placeholder="Your words" aria-label={name}
             on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| n.act(|d| d.type_letter(id, |it| it.text = text)))}
-            on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, ev, id, (TEXT, TEXT), &[], 0)}></textarea>
+            on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, ev, id, (TEXT, TEXT), &[], None)}></textarea>
         if files { <div class="letter-files">
             for one in it.it.files.iter(), key = one.name.clone() {
                 <span class="letter-file plate"><i:file-text/><span class="fades" title={one.name.clone()}>{&one.name}</span><span class="letter-size digits">{words::file_size(one.size)}</span><button class="icon small" title="Take it out" aria-label={format!("Take {} out", one.name)} on:click={{ let name = one.name.clone(); press(move |n| n.act(|d| d.take_file_out(id, &name))) }}><i:{Icon::X12}/></button></span>

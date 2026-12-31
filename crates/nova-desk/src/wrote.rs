@@ -113,6 +113,11 @@ pub struct Mailbox {
     pub name: String,
 }
 
+/// Whether this one is meant by what one typed of them.
+pub fn fits(who: &str, words: &str) -> bool {
+    who.to_lowercase().contains(&words.trim().to_lowercase())
+}
+
 impl Desk {
     /// Those that the person writes or has just sent, the one that was changed last first.
     pub fn writing(&self) -> impl Iterator<Item = &Letter> {
@@ -366,11 +371,12 @@ impl Desk {
         if self.writes.names.0 == words {
             return;
         }
-        // Those that were found stand until the others are here: nothing blinks while one types.
+        // Those that still fit stand until the others are here: nothing blinks while one types.
         self.writes.names.0 = words.into();
+        self.writes.names.1.retain(|it| !words.is_empty() && fits(it, words));
+        self.show(Show::Control);
         if words.is_empty() {
-            self.writes.names.1.clear();
-            return self.show(Show::Control);
+            return;
         }
         for (h, on) in self.own_came() {
             if !self.away(h) && self.takes_letters(on) {
@@ -387,12 +393,9 @@ impl Desk {
         if self.writes.names.0 != words {
             return;
         }
-        let low = words.to_lowercase();
-        let fits = |it: &String| it.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|it| it.starts_with(&low));
-        let whole = |it: &String| it.to_lowercase().contains(&low);
         let had = std::mem::take(&mut self.writes.names.1);
         let mut all: Vec<String> = vec![];
-        for it in found.into_iter().chain(had.into_iter().filter(|it| fits(it) || whole(it))) {
+        for it in found.into_iter().chain(had) {
             if all.len() < NAMES && all.iter().all(|had| address_of(had) != address_of(&it)) {
                 all.push(it);
             }

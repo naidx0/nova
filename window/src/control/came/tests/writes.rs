@@ -194,9 +194,12 @@ fn a_new_letter_finds_whom_one_knows_and_is_still_there_after_a_restart() {
 #[test]
 fn a_whole_address_stays_as_one_typed_it_also_when_a_known_one_begins_like_it() {
     let (_post, mut s) = with(&[PROOF]);
-    s.press("#new-letter");
-    s.until("a box", |s| !s.all("#letter-to").is_empty());
-    s.press("#letter-to");
+    let begins = |s: &mut Screen| {
+        s.press("#new-letter");
+        s.until("a box", |s| !s.all("#letter-to").is_empty());
+        s.press("#letter-to");
+    };
+    begins(&mut s);
     for key in [Key::Tab, Key::Enter] {
         s.types("ada@example.co");
         s.until("the known one", |s| s.says(".letter-names").contains("Ada Byron"));
@@ -204,8 +207,9 @@ fn a_whole_address_stays_as_one_typed_it_also_when_a_known_one_begins_like_it() 
         s.run(300.0);
         assert_eq!(value(&s, "#letter-to"), "ada@example.co");
         assert_eq!(s.window.ui.focused(), Some(s.one("#letter-subject")), "one goes on to the next field");
-        s.press("#letter-to");
-        s.key(Key::Char('a'), ctrl());
+        s.press("[data-does=throw-letter]");
+        s.until("nobody wants it", |s| s.all(".letter").is_empty());
+        begins(&mut s);
     }
     // Whoever chooses the known one with the arrow gets it.
     s.types("ada@example.co");
