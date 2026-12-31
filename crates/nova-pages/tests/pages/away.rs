@@ -82,6 +82,25 @@ fn what_one_saw_of_it_last_is_what_was_there() {
     assert!(near(16, 255) && near(8, 0) && near(0, 255), "{colour:06x}");
 }
 
+/// Nova's word that it sleeps is one thing. The site hears whether that is so.
+#[cfg(windows)]
+#[test]
+fn one_that_left_the_window_runs_no_more_once_it_sleeps() {
+    let (_data, w) = crate::world();
+    w.pages.has_memory(crate::world::roomy);
+    let page = w.open_as(Profile::Mine, "/beats");
+    let room = crate::world::Room::new(w.window);
+    w.pages.place(page, room.place([0, 0, 700, 500], 1.0, false));
+    let beats = || w.site.asked().iter().filter(|it| it.contains("/beat") && !it.contains("/beats")).count();
+    w.until("its first word", || beats() > 0);
+    w.pages.place(page, None);
+    w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
+    w.wait(Duration::from_secs(2));
+    let then = beats();
+    w.wait(Duration::from_secs(8));
+    assert_eq!(beats(), then, "it runs on");
+}
+
 /// Its words come late, and nothing else on it scrolls.
 #[cfg_attr(windows, test)]
 fn a_column_of_a_page_is_where_it_was_too() {

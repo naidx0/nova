@@ -567,6 +567,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"endless.bin\"\r\n".into(),
             vec!["x".repeat(1_000); 30].join(DROP),
         ),
+        // It says five times a second that it runs.
+        "/beats" => page("<h1>Here</h1><script>setInterval(()=>fetch('/beat'),200)</script>"),
         "/brings" => page("<a href=/endless>Get it</a>"),
         "/loads" => page("<a href=/file>Get the numbers</a> <a href=/big>Get the large one</a>"),
         "/takes" => page("<label>Your file <input type=file onchange=\"this.files[0].text().then(t=>out.textContent=this.files[0].name+' says '+t)\"></label><p id=out></p>"),
