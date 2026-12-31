@@ -3,6 +3,520 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 84. Connections and settings: a clean page
+
+**Not like this**, 30 December 2026. Review of 0.0.11, "A password manager without its program"
+
+> Make sure we can add whatever else. Make it look cleaner as well. There's a lot of cleanup there that needs to be done, like icon use, cleanup, colors, stuff like that ... right now it looks a little bit garbagey, not really polished.
+
+**So:** One line for each thing, with its real sign, what it is for and one press. Everything else (memory, what it may read, what does not work) comes when one opens it. One sees what is connected, what needs one, and what could be added, also a thing Nova does not know, by its link.
+
+**Where it stands:** Three or four ways are drawn now, with 76. Nothing of the page is built on until one is chosen.
+
+![Connections and settings: a clean page](pictures/84-connections.png)
+
+## 83. Nova proposes what it could do by itself
+
+**Asked for**, 30 December 2026. Review of 0.0.11, "Routines only for who has some"
+
+> Maybe we can actually predict if we can somehow store their traces or analyze their traces really briefly ... it can look at your activity and see what it can automate on its own and recommend it. That'd be a pretty cool proactive system. Maybe a bot, maybe we should package it proactive right away. You connect in and you add a model to power it and then it activates every, maybe, 12 hours. It's a very small prompt in the background.
+
+**So:** Off until one picks a model for it. Every 12 hours it reads what was done on this computer, small and in the background, and proposes at most two things ("You check the tests every morning. Shall I?"). A yes makes a routine, a no is remembered. Nothing leaves the computer except to the model one picked, and it says what it cost.
+
+**Where it stands:** New. A study and three ways to show it first.
+
+## 82. Routines may always be seen, with one or two ideas
+
+**Decided**, 30 December 2026. Review of 0.0.11, "Routines only for who has some"
+
+> No I don't mind showing routines there. If you have anything live, like that routine, we can plug one or two ideas.
+
+**So:** "Routines" does not hide when there is none. In its place stand one or two ideas that fit what this person does, each begun with one press.
+
+**Where it stands:** #731: turns the change round. Comes with 83.
+
+![Routines may always be seen, with one or two ideas](pictures/82-routines.png)
+
+## 81. Page Up and Page Down glide
+
+**Liked**, 30 December 2026. Review of 0.0.11, "Page Up and Page Down glide"
+
+> Page up and page down, smooth glides, really important.
+
+**So:** Yes. The same glide for Home, End, Space and the jump to a place in the talk.
+
+**Where it stands:** Built, joined with this yes.
+
+## 80. Letters: live, and written and sent right here
+
+**Asked for**, 30 December 2026. Review of 0.0.11, "A letter answered elsewhere"
+
+> We need some good streaming stuff like that. Good controls allowed, almost native-like features. If you want to draft a Gmail, send it out, you can actually do that here as well, right? Just a very very fluid workflow ... We want Gmail native for iMessage but just having that option is nice.
+
+**So:** What happens elsewhere is seen here at once (the line "This was answered elsewhere" stays). One writes a new letter, answers, forwards, attaches and sends without leaving Nova, as quickly as in Gmail itself. iMessage in the same way for whoever wants it.
+
+**Where it stands:** #666 and #683: a table of what one can do in Gmail and what of it goes in Nova, then the gaps by weight.
+
+![Letters: live, and written and sent right here](pictures/80-letter.png)
+
+## 79. A real vault
+
+**Asked for**, 30 December 2026. Review of 0.0.11, "Passwords with one press"
+
+> Have some vault features, some really good one.
+
+**So:** Passwords one can find, look at after a yes of the system, change, make new and strong, with the codes for signing in twice, and a word when one is weak or used twice. Also for agents: they use one without ever seeing it.
+
+**Where it stands:** New. What the good ones have is written down first, then drawn.
+
+## 78. Passwords with one press, and everything brought over
+
+**Liked**, 30 December 2026. Review of 0.0.11, "Passwords with one press"
+
+> that'd be huge. If we can really integrate this, oh my god, a side AI does so well, bring everything. We just need to make it work.
+
+**So:** One of the three most wanted. A press fills in, a press keeps, and on the first day everything comes over at once from the browser one had.
+
+**Where it stands:** #740 and the lane on the owner's Mac. The words name a browser that does the bringing over well; it is looked at as the measure.
+
+![Passwords with one press, and everything brought over](pictures/78-passwords.png)
+
+## 77. A new tab shows what runs
+
+**Liked**, 30 December 2026. Review of 0.0.11, "A new tab shows what runs"
+
+> That'd be cool. What do you have going on live?
+
+**So:** Stays: who needs you, which agents work, which servers run on this computer.
+
+**Where it stands:** Built, and joined with this yes.
+
+![A new tab shows what runs](pictures/77-runs.png)
+
+## 76. Skills as a table
+
+**Asked for**, 30 December 2026. Review of 0.0.11, "Remove a skill, and bring it back"
+
+> people have a lot of skills so we need to make sure we show them in a nice, almost like a table way: Installed, When, What it includes, etc.
+
+**So:** One line for each: name and what it is for, where it is installed (which agents, which project), since when, what is in it, how often it was used. One sorts by a press on the head and finds by typing. Three hundred of them are as easy to read as five.
+
+**Where it stands:** A drawing is made, together with the page of the connections (84).
+
+## 75. The colored boxes are out, everywhere
+
+**Decided**, 30 December 2026. Review of 0.0.11, "Remove a skill, and bring it back"
+
+> just the icons that kill me
+
+**So:** No colored square with a sign in it: not for skills, not for plugins, not for the parts of the settings. A row of skills needs no sign at all. The third time this was said (30, 41).
+
+**Where it stands:** #740: take them out of the settings and connections.
+
+![The colored boxes are out, everywhere](pictures/75-boxes.png)
+
+## 74. Taking a skill away and back: small, and right as it is
+
+**Liked**, 30 December 2026. Review of 0.0.11, "Remove a skill, and bring it back"
+
+> If you want to scrub it, just scrub it. It's not a big deal. If you want to bring it back, sure, whatever, who cares? Search your local space and pull your skills. If it's still installed it's installed, right? Nothing wrong with that at all, just the icons that kill me.
+
+**So:** The press stays as it is. Nova also finds the skills that lie on this computer already and offers them.
+
+**Where it stands:** #732: built. No more work on it than that.
+
+## 73. Helpers in "Settled" are a fault
+
+**Decided**, 30 December 2026. Review of 0.0.11, "Helpers do not fill Settled"
+
+> This is definitely a bug. I'm not really going to try to believe they fixed it and say, "Good job."
+
+**So:** It counts as mended when it holds in the real list with hundreds of helpers, on both computers, after a restart and after an update. Until then it is open.
+
+**Where it stands:** #662 and #674: proof with a copy of a list as large as the owner's.
+
+![Helpers in "Settled" are a fault](pictures/73-settled.png)
+
+## 72. A helper that is opened has no head full of facts
+
+**Decided**, 30 December 2026. Review of 0.0.11, "How each helper ran"
+
+> when you click on the session, no reason to dump all the information at the top. Transcripts should show all the information they need and under the chat box they can see contacts and they can see the files working and stuff like that. No reason to dump all that. It's too much.
+
+**So:** It opens like every session: its name, the talk, and under the box the same line as everywhere (computer, folder, "Context 16%"). Each run is one quiet line in the talk, where it began.
+
+**Where it stands:** #674.
+
+![A helper that is opened has no head full of facts](pictures/72-helper-opened.png)
+
+## 71. A helper in one line: model, where, when
+
+**Decided**, 30 December 2026. Review of 0.0.11, "How each helper ran"
+
+> Now it's already getting better. Don't show Claude Code, just show the model they ran it. "Ran on provider" icon briefly is fine as well, and then environment. The "done" with the checkmark, so we don't need to double say that. I don't know, this arrow: I'm seeing one of the desktops is, and then time it finished ago. Or we use the clock time it finished for that user's local time.
+
+**So:** Sign of the state, name, sign of the agent with the model ("Opus 5.6"), the computer by its name or "Cloud", and when it ended ("11 min ago", the clock time under the pointer). No "Claude Code", no word "Done" beside the green check, no arrow at a computer.
+
+**Where it stands:** #674, together with the page of 38.
+
+![A helper in one line: model, where, when](pictures/71-helpers.png)
+
+## 70. The agent's list in the talk
+
+**Not like this**, 30 December 2026. Review of 0.0.11, "A helper whose computer went away"
+
+> This agent list looks a little weird, by the way, in this example.
+
+**So:** What is still open has no sign, so its words hang in the air, and the card is as wide as the talk for six short words. Each line gets a sign (open, at work, done), the card is only as wide as it needs, and it keeps the beat of 64.
+
+**Where it stands:** #730.
+
+![The agent's list in the talk](pictures/70-agents-list.png)
+
+## 69. A session can move to another computer
+
+**Asked for**, 30 December 2026. Review of 0.0.11, "A helper whose computer went away"
+
+> If we could transfer sessions, that'd be pretty cool so I could go on elsewhere. Clone it but with this one, something closes, wipes out.
+
+**So:** "Go on elsewhere" is there for every session at any time, not only when a computer went away: the talk, the folder with what is not saved yet, and the model go along. The old one says where it went and can be put away.
+
+**Where it stands:** #728 has the way for helpers. For every session it is new.
+
+## 68. Never "away" while the computer is awake
+
+**Decided**, 30 December 2026. Review of 0.0.11, "A helper whose computer went away"
+
+> The biggest point is make sure we don't have false positives, right? We don't tell someone's computer is sleeping. We don't refuse connection when it's not sleeping. That's what we need to fix first ... This is where we need to find out how good we can make this, how concrete.
+
+**So:** This comes before any look of it. Nova says "away" only when it knows, and it never refuses a press because it believes so: a press always tries. How often it was wrong is counted on two real computers over hours: network changes, sleep, a VPN, a busy machine.
+
+**Where it stands:** First of all of these. Measured on the owner's Mac and PC, then mended, then measured again.
+
+## 67. "Away" is said once
+
+**Decided**, 30 December 2026. Review of 0.0.11, "A helper whose computer went away"
+
+> It's got a double showing: icons, little sleeping icon above the chat box, under the chat box, on the sidebar ... Just one line, plainly, and then the icon in the sidebar under could actually be okay. I don't actually mind that.
+
+**So:** In the session stands one line: "Desk is away", how far it came, "Go on here". No second sign over the box and none under it. In the list the small sign may stay.
+
+**Where it stands:** #728 and #674.
+
+!["Away" is said once](pictures/67-away.png)
+
+## 66. Several accounts, and several people at one computer
+
+**Asked for**, 30 December 2026. Review of 0.0.11, "When a plan is used up"
+
+> We should allow multi-account systems. That'd be really cool just in case we're on the same computer as multiple people, right? You never know. Just make it complicated by adding another account switch, whatever. See how it can store best.
+
+**So:** Several accounts of one agent are there today. New is the question of several people: each has their own sessions, accounts and Inbox, and one switches in one place. I read the third sentence as "do not make it complicated with one more switch".
+
+**Where it stands:** A short study first: how it is stored, and whether the system's own user accounts do it better.
+
+## 65. Switch the account, or the provider, where the plan ran out
+
+**Liked**, 30 December 2026. Review of 0.0.11, "When a plan is used up"
+
+> Switch account is a good one. Switch provider, whatever else.
+
+**So:** The same small menu also offers to go on with another agent that is signed in. The talk goes along, nothing is asked twice.
+
+**Where it stands:** #733: the account is there, the provider is new. #651 has the way for the model.
+
+![Switch the account, or the provider, where the plan ran out](pictures/65-switch.png)
+
+## 64. One left edge and one beat in the talk
+
+**Decided**, 30 December 2026. Review of 0.0.11, "When a plan is used up"
+
+> I see a lot of stuff from before. We had thick indentations for settings or other computer-used live actions that we were streaming. A lot of random indentation or a lot of random spacing between current work and that. Make sure we make it as seamless as we could be ... stream smooth. Don't make it look irregular with the system. That's a big goal of what we should be looking towards.
+
+**So:** Everything that belongs to the agent begins at the same left edge: words, steps, lines like "The plan's limit is reached", a live picture of a computer or a page, and the line over the box. Between two things there are three distances and no others: inside a step, between steps, between question and answer. While something streams, nothing changes its distance.
+
+**Where it stands:** New, #680. First a table of every kind of line in a talk with its left edge and its distances today, then the three distances, then a test that measures each kind.
+
+![One left edge and one beat in the talk](pictures/64-beat.png)
+
+## 63. When a plan is used up: clean
+
+**Liked**, 30 December 2026. Review of 0.0.11, "When a plan is used up"
+
+> yeah, clean.
+
+**So:** The line in the talk, the messages that wait and the time beside the box stay as they are. Only the gaps around the line follow the beat of the talk (64).
+
+**Where it stands:** #733: built.
+
+![When a plan is used up: clean](pictures/63-plan.png)
+
+## 62. A message that waits says one thing
+
+**Decided**, 30 December 2026. Review of 0.0.11, "Messages that wait"
+
+> Wait, yeah, this is better, already queued. If it said "waiting for the whatever," make sure you know we have every option. Click "Send Now," stuff like that. ... You don't have to say double words. "Sent" means "sent," "read" means "read," right? You don't have to add both in one sentence. You can say "waiting to be read," something like that.
+
+**So:** The pale bubble stays. One state, one word: "Queued", then "Sent", then nothing once it was read. Never two in one line. Where it waits for something it says for what. Under the pointer and by key it has everything: Send now, change, take back.
+
+**Where it stands:** #730: "Sent, not read yet" becomes "Sent". Show the three presses in a picture.
+
+![A message that waits says one thing](pictures/62-waits.png)
+
+## 61. Work on code is proven by tests, numbers and the change itself
+
+**Asked for**, 30 December 2026. Review of 0.0.11, "Where an answer comes from"
+
+> Especially for development work, where most of the stuff needs to be verified, it should be verified on some internal benchmark evaluations. That's like built-in kind of GUI charts, stuff like that, or code, which is a changes idea.
+
+**So:** At the end of work on code stands what proves it, one press each: the tests that ran, the numbers before and after as a small chart, the lines that changed. Taken from what really ran, never from what an agent says of itself.
+
+**Where it stands:** New, #735 with #669. A drawing first.
+
+## 60. Where an answer comes from: only for research
+
+**Decided**, 30 December 2026. Review of 0.0.11, "Where an answer comes from"
+
+> yeah that's pretty cool if it's a research-based question ... a lot of development work, it's not that relevant. I think it's key ... to have sometimes as long as it doesn't waste tokens ... people don't usually check these sources. They're more or less unrequired unless you use the deep research skill ... apart from that it's not really necessary nor is it a required feature.
+
+**So:** The line stands only under an answer that was looked up on the web. It is made from what the agent did anyway: no extra question to the agent, no extra words in its instructions. With thorough research it may show more. Not under work on code.
+
+**Where it stands:** #728: check that no work on code gets the line, and that it costs nothing.
+
+![Where an answer comes from: only for research](pictures/60-sources.png)
+
+## 59. The model of new sessions: the very same list
+
+**Decided**, 30 December 2026. Review of 0.0.11, "The model new sessions begin with"
+
+> why don't we need to let them choose provider first then model? What's even the point of that? Go with the exact same model picker or list of models we have when you start a new chat. It should be literally the exact same one that should persist for when you choose a model that new chats start with. That's it. It should persist. Nothing complicated there. No, you don't want to have to double-do a Claude Code then choose a model. No.
+
+**So:** In the settings stands one line, "New sessions begin with", and its press opens the same list as in the chat box, with its slider. One choice, and it stays until it is changed there. "A new session begins with Claude Code" goes.
+
+**Where it stands:** #658 and #686: one part used twice, not two that look alike.
+
+![The model of new sessions: the very same list](pictures/59-new-sessions.png)
+
+## 58. One "Add", and it says what
+
+**Decided**, 30 December 2026. Review of 0.0.11, "The list of models"
+
+> The two agents missing: don't know what that means or looks like ... oh I see "Add" at the bottom, OMP or not? Yeah I don't even know. That's okay though.
+
+**So:** Two "Add" beside each other say nothing. At the foot of the list stands one: "Add an agent". "Add a plan" beside OMP leaves the list and stands in the settings.
+
+**Where it stands:** #686, small.
+
+![One "Add", and it says what](pictures/58-add.png)
+
+## 57. The list of models shows names, no effort words
+
+**Decided**, 30 December 2026. Review of 0.0.11, "The list of models"
+
+> I just see the effort levels next to it. Don't need the effort level next to it. You click it, just let you configure the effort level. The chart's there so don't worry about it. Chart looks good. Multi picker is mostly okay ... Just make sure it shows only what you actually have added, which providers, and then make sure it's just easy to scroll through. It's the biggest part of it.
+
+**So:** No "High" beside a name. One picks a model, and the slider below sets how hard it thinks; the slider stays as it is. Only agents that were added stand in the list. It scrolls easily with wheel, touchpad and keys, without a jump.
+
+**Where it stands:** #686: take the word out of "Last used". Scrolling is measured and filmed.
+
+![The list of models shows names, no effort words](pictures/57-models.png)
+
+## 56. A short answer keeps its quiet line
+
+**Decided**, 30 December 2026. Review of 0.0.11, "Tabs close by themselves"
+
+> I think the visual that I'm looking at is you see a done that looks different and some weird icon ring.
+
+**So:** The green "Done in 1 s" does not stand under a plain answer: that keeps the grey line of 0.0.10. "Done in 27 s" comes only at the end of work with steps (44). This is how I read it.
+
+**Where it stands:** #680, small change.
+
+![A short answer keeps its quiet line](pictures/56-done.png)
+
+## 55. Questions in a card, and over the chat box while it works
+
+**Liked**, 30 December 2026. Review of 0.0.11, "Questions you answer in a card"
+
+> oh yeah, these are pretty clean. That looks super cool. I like this. If it's mid-turn, if it's working, if the agent is working the turn, these questions should pop up above the chat box. If it's something that it finishes a turn and asks, then that's how it should pop up. That's good.
+
+**So:** When an agent has finished and asks, the card stands in the talk, as in the film. While it is still at work the same card opens above the chat box, and the work goes on behind it.
+
+**Where it stands:** #735: the card is built, above the box is new.
+
+![Questions in a card, and over the chat box while it works](pictures/55-questions.png)
+
+## 54. A long command behind the chat box
+
+**Asked for**, 30 December 2026. Review of 0.0.11, "Glass at the foot of the talk"
+
+> I'm just thinking: when it's running a command, a long command, what's that going to look like? That's the one thing I'm curious about.
+
+**So:** A film of it: a command that prints thousands of lines runs, the box stays readable and nothing jerks.
+
+**Where it stands:** #729: the film comes with the next try.
+
+## 53. Only through the chat box one sees the talk go by
+
+**Decided**, 30 December 2026. Review of 0.0.11, "Glass at the foot of the talk"
+
+> You can literally scroll and you'll see, under the chat box, the text streaming in the background but you can only see through the chat box. It's nice and transparent to the point where you can see some color, text a little bit sometimes too, not too glassy, still a clean border. I said no borders but if it's going to be that glassy, it needs some type of border, some type of dark system, and clean blurs. The blurs are definitely getting that much better.
+
+**So:** The chat box is dark and lets a little through: colours, now and then a hint of words, strongly blurred. One thin clean edge around it. That replaces "one flat tone" in 20.
+
+**Where it stands:** #729, being built once more, beside how Tern shows OMP.
+
+![Only through the chat box one sees the talk go by](pictures/53-chat-box.png)
+
+## 52. The talk fades out cleanly, above and below, without a plate of glass
+
+**Decided**, 30 December 2026. Review of 0.0.11, "Glass at the foot of the talk"
+
+> I don't want you doing glass at the foot of the walk. Yeah this is better. Just clean fading around that whole top part and the bottom parts as well under the chat box. It should just be a fluid transition, same way LMP.
+
+**So:** One soft fade at the top of the talk and one at the bottom, over the whole width, also beside and under the chat box. No plate, no edge, nothing behind the line over the box.
+
+**Where it stands:** #729, being built once more, beside how Tern shows OMP.
+
+![The talk fades out cleanly, above and below, without a plate of glass](pictures/52-fade.png)
+
+## 51. The line under the chat box stays as it is
+
+**Not like this**, 30 December 2026. Review of 0.0.11, "Signs instead of words at the foot"
+
+> Under the chat box, also really bad. Don't want to see that. The footer under the chat box are two things I'm very content with right now ... No device, then nothing. When did that happen?
+
+**So:** The computer, the folder and "Context 16%" stand there in words, as in 0.0.10 (left).
+
+**Where it stands:** #738: taken out.
+
+![The line under the chat box stays as it is](pictures/51-under-the-box.png)
+
+## 50. The foot stays as it is: words and numbers, no rings
+
+**Not like this**, 30 December 2026. Review of 0.0.11, "Signs instead of words at the foot"
+
+> Okay, signs instead of words at the footer. No, no, no, no, no. This is horrible. No, that's really bad. Never, never do that. Really horrible UX. I don't want to see that ... Why am I seeing icon rings bottom right? ... Never, don't remember ever approving that.
+
+**So:** The foot of 0.0.10 stays exactly as it was (left). No ring anywhere in Nova.
+
+**Where it stands:** #738: taken out.
+
+![The foot stays as it is: words and numbers, no rings](pictures/50-foot.png)
+
+## 49. Tabs close by themselves
+
+**Liked**, 30 December 2026. Review of 0.0.11, "Tabs close by themselves"
+
+> Settled by itself. They can configure that. I don't mind it. Nothing really much for me to see here.
+
+**So:** Yes. After 12 hours, with "Bring back" and "Never", and the time can be changed. Sessions settle by themselves only for who turns it on.
+
+**Where it stands:** #673, in the preview.
+
+![Tabs close by themselves](pictures/49-tabs.png)
+
+## 48. No noises and no messages while you use Nova
+
+**Decided**, 30 December 2026. While you went through the review
+
+> Get some random noises. From what? First computer, whatever. Notification: stop sending notifications to the actual app. Using things.
+
+**So:** While Nova is in front on one of your computers, none of them makes a noise or shows a message. The session gets its sign in the list, that is all. Found in the code: only letters go by where you are, everything else calls on each computer by itself, so the other one rang while you worked on this one.
+
+**Where it stands:** New, goes into the next version.
+
+## 47. When you split the view, your open tabs are offered
+
+**Asked for**, 30 December 2026. Review of 0.0.11, "Drag things where you need them"
+
+> Easier to split. If you split a view maybe you can bring in, you can select other open tabs you have. That'd be pretty cool, right? The ultimate unified workspace experience. Solid.
+
+**So:** The empty half shows the tabs that are open, one press puts one there. Search and "new" stand under them.
+
+**Where it stands:** #739, new.
+
+## 46. A finished meeting comes into the Inbox by itself
+
+**Asked for**, 30 December 2026. Review of 0.0.11, "Drag things where you need them"
+
+> Finish a transcription of a meeting, just come to inbox, on the inbox, right?
+
+**So:** As soon as a meeting is written down, it stands in the Inbox like a letter: who, when, how long, the words. One drags it onto a session, or begins a new one with it.
+
+**Where it stands:** #739, new.
+
+## 45. Everything can be taken and put somewhere
+
+**Liked**, 30 December 2026. Review of 0.0.11, "Drag things where you need them"
+
+> Drag things where you need them. Anything should be ... You can literally drag them side by side next to chats and then chat will have context and we'll see that. That's really cool. Should have that: everything, letters, messages, transcription, whatever comes into your inbox ... Inject letter into empty play, start something new. I think that could be pretty cool.
+
+**So:** Yes to all five films. Whatever comes into the Inbox can be taken. On an empty place it begins something new, and the session it goes to knows what it is about.
+
+**Where it stands:** #739, in the preview.
+
+![Everything can be taken and put somewhere](pictures/45-drag.png)
+
+## 44. Following an agent at work
+
+**Liked**, 30 December 2026. Review of 0.0.11, "Following an agent at work"
+
+> Tracing agents work. We kind of had that example. I did do that a little bit. Group things can fold potentially. This can work at scale. It doesn't hurt streaming costs that bad. It'd be as smooth and buttery as performed by our friends Turn and OMP ... That would be just really awesome and it would look good. I'd be really happy to keep moving forward with that obviously.
+
+**So:** It goes on. Groups can be folded. It has to stay smooth when the work is long: measured beside Tern and OMP, also while an answer streams.
+
+**Where it stands:** #728 and #680. The film and the numbers beside 0.0.10, Tern and OMP are still to come.
+
+![Following an agent at work](pictures/44-following.png)
+
+## 43. The Memory page you chose on 29 December comes back
+
+**Decided**, 30 December 2026. Three drawings of Memory, 29 December, drawing 1
+
+> We actually had this design at a certain point. I don't know where it went ... Let's see what you can refer to and work with to pull that up and try and repopulate it because it was really good ... The cards are the right idea in general from memory. Expanding memory looks okay as well: just better organization, better typography, better just about everything." On 29 December: "1 is really nice for memory, pannels ... i dont mind stacked cards sometimes inside of pannels to review moments memories were added and if you want to remove them ... waves looks cool in general for a quick dashboard like thing
+
+**So:** Grey panels, the most used ones largest. On each one large sentence, under it the next ones, smaller and fading out at the lower edge. Opened: the sentences on the left, and on the right the cards of when something came in, one behind the other. "Use" shows the waves of the last four weeks.
+
+**Where it stands:** It was built on this Mac on 29 December and never brought in when the work moved to the cloud, so the cloud built another one. It is being brought back now.
+
+![The Memory page you chose on 29 December comes back](pictures/43-memory.png)
+
+## 42. Memory without colours
+
+**Not like this**, 30 December 2026. Review of 0.0.11, "Memory as cards"
+
+> Don't see why we have any color here. The design is iffy. Keep our kind of design structure and system as well ... This is a cool proof of concept but the typography is super sloppy and that needs a lot of work ... I don't know where these random colors are coming from. I have no idea what that's about.
+
+**So:** No coloured cards, no coloured names, no coloured bars. Nova's greys, and letters in three clear sizes.
+
+**Where it stands:** #731: the coloured cards come out, 43 takes their place.
+
+![Memory without colours](pictures/42-memory-colours.png)
+
+## 41. Signs stand free, without a box
+
+**Decided**, 30 December 2026. Review of 0.0.11, "What works on this computer"
+
+> I don't mind having floating icons here actually, only on tools that we kind of invite, like laptop stuff like that. We can have maybe the background gradient I was talking about but we don't need it everywhere. It's more for bigger menus, for example.
+
+**So:** Agents and services show their own sign and nothing behind it. Only things of our own, such as a computer, may get a ground, later the ribbon (34), and only in large menus.
+
+**Where it stands:** #740 and #738: the boxes come out everywhere.
+
+![Signs stand free, without a box](pictures/41-connections.png)
+
+## 40. "Sign in to all" on a new computer
+
+**Liked**, 30 December 2026. Review of 0.0.11, "What works on this computer"
+
+> Send it all: huge, really important. Once again, stressing this onboarding system: really key. We kind of have something solid there. Don't want that popup that was very ugly.
+
+**So:** One press signs in to everything, one after the other. It becomes a part of the clean first run (37), as one plain line. The pop-up menu with the coloured boxes does not come back.
+
+**Where it stands:** #740 has it built. The first run around it is being drawn, in four ways.
+
+!["Sign in to all" on a new computer](pictures/40-sign-in-to-all.png)
+
 ## 39. Passwords may go to your other computers, as an option
 
 **Decided**, 30 December 2026. Asked in the chat
@@ -21,7 +535,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** The mix of A and D is what one gets. A small switch at the top right turns it into a board.
 
-**Where it stands:** Drawn (docs/ideas/helpers), waits for the yes of the owner. #674 begins with the part that nobody sees
+**Where it stands:** Drawn, waits for your yes. #674 begins with the part that nobody sees
 
 ![The Helpers page: batches, with what goes on now on top. The board can be chosen](pictures/38-helpers.png)
 
