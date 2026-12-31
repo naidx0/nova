@@ -346,6 +346,133 @@ fn after_a_switch_both_models_stand_there_in_order() {
     assert!(first[1] >= head[1] + head[3] - 0.6, "{first:?} under {head:?}");
 }
 
+/// A line says the sign of its state, the name, the agent's sign with the model, the computer by its name and when it ended. The
+/// green check says "Done", so no word does, and no program's name stands where the model is known.
+#[test]
+fn one_that_is_done_says_its_model_its_computer_and_when() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    let now = crate::nova::now();
+    let bare = || Some(Pick { agent: "claude".into(), model: None, effort: None });
+    for (n, id) in who.iter().enumerate() {
+        turns(&mut s, &[*id], 700 + n as u64, |it| {
+            done(it);
+            it.kind = nova_model::Kind::Thread { pick: bare() };
+            (it.answers, it.at_it) = (None, None);
+            it.ran = vec![ran("Office PC", ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-6"][n])];
+            (it.follows, it.cloud) = ((n == 1).then(|| "Mac mini".into()), n == 2);
+            (it.made, it.touched) = (now - 40 * 60_000, now - (11 + 3 * n as i64) * 60_000);
+            it.times = Default::default();
+        });
+    }
+    // The one in the cloud wrote nothing down but what it was given.
+    turns(&mut s, &who[2..], 710, |it| {
+        (it.ran, it.answers) = (vec![], Some(Pick { model: Some("claude-opus-5-6".into()), ..bare().unwrap() }));
+    });
+    away(&mut s);
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("one-line-{wide}"));
+        assert_eq!(s.each(".helpers-line .model-words"), ["Opus 5.6", "Sonnet 5.6", "Opus 5.6"]);
+        assert_eq!(s.each(".helpers-word"), ["", "", ""], "the green check says it");
+        assert_eq!(s.each(".helpers-on .computer-name"), ["Office PC", "Office PC", "Cloud"]);
+        assert_eq!(s.each(".helper-time"), ["11 min ago", "14 min ago", "17 min ago"]);
+        assert!(s.all(".follows-mark").is_empty(), "no arrow at a computer");
+        for line in s.all(".helpers-line") {
+            let part = |s: &Screen, what: &str| s.window.ui.query_all_in(line, what).unwrap()[0];
+            for (what, within) in [(".model-words", ".helpers-model"), (".computer-name", ".helpers-on")] {
+                let (words, cell) = (s.rect(part(&s, what)), s.rect(part(&s, within)));
+                assert!(words[1] < cell[1] + cell[3], "{wide}: {what} is there: {words:?} in {cell:?}");
+            }
+        }
+    }
+    // Under the pointer stands the time by the clock, and who hears the line is told how it ended.
+    let ended = s.window.nova.desk.at_the_wall(now - 11 * 60_000);
+    let time = s.all(".helpers-line .helper-time")[0];
+    assert_eq!(title(&s, time), format!("Ended {ended}"));
+    let heard = s.window.ui.attr(s.all(".helpers-line")[0], "aria-label").unwrap().text().unwrap().into_owned();
+    assert!(heard.contains("Done") && heard.contains("Office PC"), "{heard}");
+    // What it watches is still told, under the pointer.
+    assert!(title(&s, s.all(".helpers-line")[1]).contains("Follows Mac mini"));
+}
+
+/// Who still works, waits for the person or failed says so in a word, as before.
+#[test]
+fn only_done_has_no_word() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    turns(&mut s, &who[..1], 700, done);
+    turns(&mut s, &who[1..2], 701, |it| it.mark = Mark::Stopped);
+    turns(&mut s, &who[2..], 702, |it| it.mark = Mark::Asks);
+    away(&mut s);
+    assert_eq!(s.each(".helpers-word"), ["Needs you", "Failed", ""]);
+}
+
+/// Opened it is like every session: its name, and then the talk. Each run is one quiet line in it, where it began.
+#[test]
+fn an_opened_helper_has_no_table_and_a_quiet_line_where_each_run_began() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 2);
+    turns(&mut s, &who[..1], 700, |it| {
+        done(it);
+        it.ran = ["claude-opus-5-6", "claude-sonnet-5-6"].map(|it| ran("Office PC", it)).to_vec();
+        for (ran, at) in it.ran.iter_mut().zip([2, 5]) {
+            (ran.at, ran.lies) = (at, Some(nova_model::Lies::Project));
+            (ran.pick.effort, ran.rights) = (Some("high".into()), Some(nova_model::Rights::Asks));
+        }
+    });
+    let me = |text: &str| {
+        let (by, sent) = (nova_model::Who::Me, nova_model::Sent::Taken);
+        let (pick, files, answers, chosen) = (None, vec![], vec![], vec![]);
+        Body::Said(nova_model::Said { by, text: text.into(), files, pick, sent, answers, left_out: false, chosen })
+    };
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let next = Pick { agent: "claude".into(), model: Some("claude-sonnet-5-6".into()), effort: None };
+    away(&mut s);
+    chooses(&mut s, "Part 1");
+    // One millisecond lies between them, so the first run began before the second of these and the next one before the fifth.
+    hears_in(
+        &mut s,
+        who[0],
+        [me("Mend it"), words("One"), words("Two"), me("And now?"), Body::Speaks(next), words("Three")],
+    );
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("opened-{wide}"));
+        assert!(s.all(".helpers-how, .helper-run, .helpers-head .helpers-model").is_empty());
+        assert_eq!(s.says(".helpers-head").trim(), "Part 1");
+        let lines = s.all(".helpers-talk .began-run");
+        let says: Vec<_> = lines.iter().map(|it| s.window.ui.text_content(*it)).collect();
+        assert_eq!(says, ["Opus 5.6 on Office PC, in shop", "Sonnet 5.6 on Office PC, in shop"]);
+        assert!(title(&s, lines[0]).contains("Asks before commands"), "{}", title(&s, lines[0]));
+        // Between the words of the person and the first of the agent.
+        let y = |s: &mut Screen, it| s.rect(it)[1];
+        let (mine, answers) = (s.all(".helpers-talk .row-mine"), s.all(".helpers-talk .row-answer .md"));
+        let [first, second] = [0, 1].map(|n| y(&mut s, lines[n]));
+        assert!(y(&mut s, mine[0]) < first && first < y(&mut s, answers[0]), "{wide}");
+        assert!(y(&mut s, mine[1]) < second && second < y(&mut s, answers[2]), "{wide}");
+        // It says what the line about another model would, so that one is not there.
+        assert!(s.all(".helpers-talk .speaks").into_iter().all(|it| s.rect(it)[3] == 0.0), "{wide}");
+    }
+    s.press(".helpers-back");
+    s.run(400.0);
+}
+
+/// A session of the person's own says nothing of it, as before.
+#[test]
+fn a_session_of_ones_own_has_no_line_for_its_runs() {
+    let mut s = Screen::new();
+    s.say("say Good");
+    s.until("an answer", |s| s.says(".answer").contains("Good"));
+    assert!(!s.window.nova.desk.thing(thing(&s)).unwrap().ran.is_empty());
+    assert!(s.all(".began-run").is_empty());
+}
+
 /// The name comes first. Each is whole while anything beside it can still give way, and the name of a computer stands beside its
 /// sign only behind that. With the keys the line that one is at has it too.
 #[test]
