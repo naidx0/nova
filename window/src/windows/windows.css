@@ -32,11 +32,6 @@
 
 .lent-pane { position: absolute; inset: 0; }
 .lent-in { height: 100%; display: flex; flex-direction: column; }
-/* The programs of which it may use every window, over their pictures. */
-.lent-programs:empty { display: none; }
-.lent-programs { flex: none; max-height: 40%; overflow-y: auto; padding: 10px 14px 0 22px; }
-.lent-program { display: flex; align-items: center; gap: 9px; min-height: 28px; font: var(--interface); color: var(--words2); }
-.lent-program span { flex: 1; min-width: 0; }
 .lent-all { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 22px; }
 .lent-none { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 0 28px; text-align: center; font: var(--interface); color: var(--words2); }
 .lent-none p { max-width: 340px; }

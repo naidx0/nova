@@ -300,6 +300,31 @@ async fn no_is_no_and_a_yes_from_somewhere_else_lends_nothing() {
     assert!(said[0].contains("Say which window"), "{said:?}");
 }
 
+/// The talk says of the answer what was lent, not less.
+#[tokio::test]
+async fn the_answered_question_says_whether_one_window_or_the_whole_program_was_lent() {
+    let mut p = Place::new(Engine::start).await;
+    let one = p.thread("Clerk").await;
+    let mut all = vec![];
+    for (n, (whole, says)) in
+        [(false, "Lend this window"), (true, "Lend Ledger for this session")].into_iter().enumerate()
+    {
+        let name = ["Invoices", "Budget"][n];
+        p.w.say(one, &tool("borrow", json!({"window": name}))).await;
+        p.w.until("the question", |w| w.asks(one).iter().any(|it| it.state == AskState::Open)).await;
+        let ask = p.w.asks(one).last().unwrap().id;
+        all.push(Lent { whole, ..lent(one, name) });
+        p.w.send(Up::Lent(all.clone()));
+        p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
+        p.w.until("a look", |w| w.windows.len() == n + 1).await;
+        let id = p.w.windows[n].id;
+        p.w.send(Up::Paged { id, answer: answer("1 field \"Sum\"") });
+        p.w.until("the end of the turn", |w| w.ends(one).len() == n + 1).await;
+        let AskKind::Choice { options, .. } = &p.w.asks(one)[n].kind else { panic!() };
+        assert_eq!(options[0].label, says);
+    }
+}
+
 /// The person lends its whole program, so another window of it comes with a line in the talk and no question.
 #[tokio::test]
 async fn another_window_of_a_program_that_is_lent_whole_comes_without_a_question() {

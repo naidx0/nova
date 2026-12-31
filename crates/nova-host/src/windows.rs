@@ -301,6 +301,7 @@ impl Host {
         let new = self.new_one(thing, &before);
         Ok(match (come, new) {
             (Held::Came(_), Some(it)) if it.1.whole => {
+                self.says_whole(ItemId(id), &it.1.program)?;
                 let says = "The person lends it to you, and every other window of its program in this session. Borrow \
                             those by name, and nobody is asked.";
                 self.yours(who, says, it).await
@@ -313,6 +314,21 @@ impl Host {
             }
             (Held::Came(words), None) => format!("{words}. Do without that window."),
             (come, _) => come.words(),
+        })
+    }
+
+    /// Only the window of Nova there offers the whole program, so its yes comes as that to one window. The talk says what was
+    /// lent.
+    fn says_whole(self: &Arc<Self>, question: ItemId, program: &str) -> Result<()> {
+        self.write(Keep::Soon, |w| {
+            let Some(mut item) = w.item(question)? else { return Ok(()) };
+            if let Body::Ask(Ask { kind: AskKind::Choice { options, .. }, .. }) = &mut item.body
+                && let Some(yes) = options.first_mut()
+            {
+                yes.label = format!("Lend {} for this session", words::line(program));
+                w.put_item(item)?;
+            }
+            Ok(())
         })
     }
 
