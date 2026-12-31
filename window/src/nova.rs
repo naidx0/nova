@@ -21,8 +21,8 @@ use crate::flow::Flow;
 use crate::news::News;
 use crate::own::Own;
 use crate::{
-    alerts, calls, changes, control, devices, drafts, files, first, foot, helpers, pages, panes, plans, plugs, reach,
-    rooms, setup, shown, talk, terminal, windows,
+    alerts, changes, control, devices, drafts, files, first, foot, helpers, pages, panes, plans, plugs, reach, rooms,
+    setup, shown, talk, terminal, windows,
 };
 
 pub use nova_desk::HERE;
@@ -941,7 +941,6 @@ impl Nova {
         let letters = self.desk.letters_due().map(|at| self.clock + (at - now()).max(0) as f64 / 1000.0);
         foot::turn(self);
         alerts::turn(self);
-        let calls = calls::turn(self);
         talk::sends(self);
         talk::sees::turn(self);
         shown::pictures::rest(self);
@@ -1007,8 +1006,7 @@ impl Nova {
         let note = self.note.as_ref().map(|(_, until)| *until);
         let write = drafts::turn(self);
         let stands = crate::press::turn(self);
-        let all =
-            [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, calls, held, letters];
+        let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters];
         self.flow.wakes(crate::start::LATER).into_iter().chain(all.into_iter().flatten()).reduce(f64::min)
     }
 

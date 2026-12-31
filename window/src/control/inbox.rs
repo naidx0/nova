@@ -182,19 +182,6 @@ pub fn opens(nova: &mut Nova, of: About, leads: View) {
     }
 }
 
-/// These words are the answer to the letter. False: something has to be said there first.
-pub fn sends_words(nova: &mut Nova, id: DecisionId, words: &str) -> bool {
-    change(nova, |page, d| page.through.typed(d, id, words));
-    pressed(nova, &Press::Send(id));
-    nova.desk.decision(id).is_none_or(|it| it.busy || it.state != nova_model::Decided::Open)
-}
-
-/// The words that an answer to it begins with, and what the button under them is called.
-pub fn begins(nova: &Nova, id: DecisionId) -> (String, String) {
-    let page = nova.see::<super::Mine>().0.borrow();
-    (page.through.words(&nova.desk, id), nova.desk.decision(id).map(sends).unwrap_or_default())
-}
-
 pub fn pressed(nova: &mut Nova, does: &Press) {
     goes(nova, does, |through, d| through.press(d, does));
 }

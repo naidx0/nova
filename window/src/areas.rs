@@ -6,8 +6,8 @@ use stencil_ui::{Document, NodeId, Sheet, sheet};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::{
-    calls, changes, chart, control, devices, drafts, elastic, files, find, first, float, foot, fresh, glide, helpers,
-    left, moving, over, pages, panes, plans, plugs, reach, rooms, shown, talk, terminal, top, usage, windows,
+    changes, chart, control, devices, drafts, elastic, files, find, first, float, foot, fresh, glide, helpers, left,
+    moving, over, pages, panes, plans, plugs, reach, rooms, shown, talk, terminal, top, usage, windows,
 };
 
 /// A part of the window. It made its place when it was made, and that place goes with it.
@@ -62,7 +62,6 @@ const SHEETS: &[Sheet] = &[
     helpers::SHEET,
     helpers::how::SHEET,
     float::SHEET,
-    calls::SHEET,
     find::SHEET,
     moving::SHEET,
     terminal::SHEET,
@@ -93,7 +92,6 @@ pub fn all(window: NodeId) -> Vec<Box<dyn Area>> {
         Box::new(control::beside::Over::default()),
         Box::new(foot::Foot::new(window)),
         Box::new(float::Float::new(window)),
-        Box::new(calls::Cards::new(window)),
         Box::new(moving::Moving::new(window)),
         Box::new(devices::Watch::default()),
         Box::new(pages::Watch::new(window)),

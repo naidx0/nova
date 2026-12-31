@@ -1,17 +1,19 @@
 //! What reaches the person in another program: how much of it they did not look at yet, at Nova's sign in the task bar or
-//! the dock, and a message of the system for each thing that came since they left. It says and offers what its card in the
-//! window does, because both draw the same `Notice`. It goes when that is answered, wherever it was.
+//! the dock, and a message of the system for each thing that came since they left. It goes when that is answered, wherever
+//! it was. While Nova is in front nothing comes by itself: the session has its sign in the list, and the Inbox its number.
 
 use nova_desk::notice::{self, Notice, Reply};
 use nova_desk::{Desk, Need, View, words};
 use stencil_window::system::{Notification, NotificationAction};
 
-use crate::calls::What;
 use crate::control::inbox;
 use crate::nova::Nova;
 use crate::{over, pages};
 
 pub mod leave;
+
+/// With when it came to be, so that the next question of a session is another one.
+pub type What = (notice::About, nova_model::Ms);
 
 /// Every message of ours begins so.
 const OURS: &str = "nova-";
@@ -219,7 +221,7 @@ pub fn turn(nova: &mut Nova) {
         })
         .collect();
     let looks = inbox && needs.iter().any(|it| !nova.desk.was_there(*it));
-    let comes = |it: &What| nova.desk.comes_over(it.0, true) && who(nova, it) != Some(false);
+    let comes = |it: &What| nova.desk.comes_over(it.0) && who(nova, it) != Some(false);
     let said: Vec<_> =
         known.iter().copied().filter(|it| calls && (is_in(&told.said, *it) || new(it) && comes(it))).collect();
     let mut notices: Vec<_> = said.iter().filter_map(|it| Some((nova.desk.notice(it.0)?, new(it)))).collect();
@@ -562,10 +564,44 @@ mod tests {
         std::fs::write(s.folder().join("go"), "").unwrap();
     }
 
+    #[test]
+    fn a_message_of_the_system_says_the_same_of_each_kind_as_every_other_place() {
+        use nova_desk::notice::Tells;
+        let kinds = [
+            ("ask rm -r old", Tells::Asks, "May I run this?", "Allow, Do not allow, Later"),
+            ("choose No refund, As a voucher", Tells::Question, "", "No refund, As a voucher, Later"),
+            ("fail The disk is full.", Tells::Failed, "", ""),
+            ("say The prices are rounded.", Tells::Done, "Done", ""),
+        ];
+        for (script, tells, what, answers) in kinds {
+            let mut s = Screen::new();
+            s.asks_first();
+            s.window.nova.act(Desk::call_for_all_or_not);
+            beside(&mut s, script);
+            s.window.nova.act(|d| d.focus(false));
+            s.run(32.0);
+            lets(&s);
+            // Its words can come after it, and the message then says them.
+            let words = |it: &[Reply]| it.iter().map(|it| it.words.clone()).collect::<Vec<_>>().join(", ");
+            s.until("its message, whole", |s| {
+                let post = s.window.nova.see::<Told>().posts.first();
+                post.is_some_and(|it| answers.is_empty() || words(&it.answers) == answers)
+            });
+            let it = s.window.nova.desk.tells().into_iter().find_map(|it| s.window.nova.desk.notice(it.0)).unwrap();
+            assert_eq!(it.tells, tells, "{script}: {it:?}");
+            assert!(what.is_empty() || it.what == what, "{it:?}");
+            let post = s.window.nova.see::<Told>().posts[0].clone();
+            assert_eq!((&post.title, &post.body), (&it.who, &it.body()));
+            assert_eq!(words(&post.answers), words(&it.answers));
+            assert!(it.answers.is_empty() || it.answers.last().unwrap().words == "Later", "{:?}", it.answers);
+        }
+    }
+
     /// While Nova is in front nothing lies down over what one does there. The session has its sign in the list, and where
     /// the list is shut its button has it. What needs the person is counted at the Inbox.
     #[test]
     fn in_nova_nothing_comes_over_the_work_and_the_sign_is_there() {
+        use nova_desk::Sign;
         let kinds = [("choose A, B\nwait", "needs", 1), ("say The prices are rounded.", "done", 0)];
         for (words, sign, many) in kinds {
             for (wide, slim) in [(1440.0, false), (1440.0, true), (480.0, false)] {
@@ -583,19 +619,25 @@ mod tests {
                 assert_eq!((s.all(".call").len(), sent(&mut s)), (0, vec![]), "{at}: nothing lies over the work");
                 assert_eq!(s.window.nova.desk.needs().len(), many);
                 assert_eq!(s.all("#control .many").len(), many, "{at}: the number at the Inbox");
-                let its = if wide > 480.0 {
+                if wide > 480.0 {
                     let line =
                         ["side", "in"].iter().find_map(|it| s.window.ui.get_element_by_id(&format!("{it}-{there}")));
-                    s.window.ui.closest(line.unwrap(), ".session").unwrap()
+                    let line = s.window.ui.closest(line.unwrap(), ".session").unwrap();
+                    let light = crate::marks::looks(if many > 0 { Sign::NeedsYou } else { Sign::New }).0;
+                    assert!(s.window.ui.has_class(line, light), "{at}: its sign in the list");
                 } else {
-                    s.one("#fold")
-                };
-                assert_eq!(s.window.ui.query_all_in(its, &format!(".{sign}")).unwrap().len(), 1, "{at}: its sign");
+                    assert_eq!(s.all(&format!("#fold .{sign}")).len(), 1, "{at}: its sign at the button");
+                }
                 if wide < 1440.0 {
                     let heard =
                         s.window.ui.attr(s.one("#fold"), "aria-label").and_then(|it| Some(it.text()?.to_string()));
                     let says = if many > 0 { "Sessions, Needs you" } else { "Sessions, Done, new" };
                     assert_eq!(heard.as_deref(), Some(says));
+                    for (ground, name) in [("night", "night"), ("black", "black")] {
+                        s.window.nova.act(|d| _ = d.set("frame", ground));
+                        s.still_at(&format!("48-{sign}-{name}-480"), 480.0, 900.0);
+                    }
+                    s.window.ui.set_viewport(wide, 900.0, 1.0);
                     // One looks there, and it is gone.
                     s.window.nova.act(|d| d.go(View::Thing(there)));
                     s.run(400.0);

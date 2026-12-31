@@ -136,10 +136,6 @@ impl Taken for Given {
     fn parcel(&self) -> Option<Parcel> {
         Some(Parcel::Letters(self.clone()))
     }
-
-    fn is(&self, of: About) -> bool {
-        self.of.contains(&of)
-    }
 }
 
 /// What goes from one window of Nova into another: which it is, and not how it looks here.

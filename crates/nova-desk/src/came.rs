@@ -872,13 +872,13 @@ impl Desk {
     /// What could come over what the person does, while they have more than one computer: only one of these says it.
     fn calls_once(&self) -> Vec<(About, Ms)> {
         let mut all = if self.own_here().len() > 1 { self.tells() } else { vec![] };
-        all.retain(|it| self.comes_over(it.0, true));
+        all.retain(|it| self.comes_over(it.0));
         all
     }
 
     /// Whether this computer is the one to say it. Nothing: that is not known yet.
     pub fn tells_here(&self, it: (About, Ms)) -> Option<bool> {
-        if self.own_here().len() < 2 || !self.comes_over(it.0, true) {
+        if self.own_here().len() < 2 || !self.comes_over(it.0) {
             return Some(true);
         }
         self.came.tells.get(&it).and_then(|it| it.ok())

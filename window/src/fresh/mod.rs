@@ -278,12 +278,6 @@ fn goes_on(nova: &Nova, thing: ThingId) -> bool {
         && rest(nova).next().is_some()
 }
 
-/// Whether this new tab shows this session by itself.
-pub fn shows(nova: &Nova, new: ThingId, id: ThingId) -> bool {
-    let (busy, lately) = sessions(nova);
-    (busy.contains(&id) || lately.contains(&id)) && ways(nova, new).is_empty() && beside(nova, new).is_none()
-}
-
 /// Under the box.
 pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let ways = ways(nova, thing);
