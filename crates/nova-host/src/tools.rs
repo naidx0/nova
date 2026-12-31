@@ -2231,7 +2231,7 @@ impl Host {
         &self,
         who: WindowCall<'_>,
         window: u64,
-        ask: nova_model::WindowAsk,
+        (id, ask): (Uuid, Down),
     ) -> Result<(nova_link::Line, oneshot::Receiver<PageAnswer>)> {
         let mut core = self.core();
         let (wanted, _) = core.store.write(Keep::Soon, |w| self.wanted(w, who))?;
@@ -2242,8 +2242,8 @@ impl Host {
         let Some(w) = core.windows.get(&window) else {
             return refuse(NoCode::Missing, "The person does not lend this window any more. Ask with borrow.");
         };
-        let answer = self.hands.wait(ask.id, window, None);
-        crate::say(&w.line, &Down::Window(ask));
+        let answer = self.hands.wait(id, window, None);
+        crate::say(&w.line, &ask);
         Ok((w.line.clone(), answer))
     }
 

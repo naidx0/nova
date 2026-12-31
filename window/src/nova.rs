@@ -800,6 +800,7 @@ impl Nova {
                 Down::Got { id, got } if id > changes::MINE => changes::got(self, id, got),
                 Down::Done { id, outcome } if changes::did(self, id) => changes::done(self, id, outcome),
                 Down::Window(ask) => windows::asked(self, road, ask),
+                Down::Another(it) => windows::another(self, road, &it),
                 // Whoever waits for it knows it by its number: a page or a window.
                 Down::PageCut { id } => {
                     rest.retain(|it| !matches!(it, Down::Page(ask) if ask.id == id));

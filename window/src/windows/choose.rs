@@ -9,7 +9,7 @@ use nova_model::{Answer, AskId, ThingId};
 use nova_windows::{Open, meant as means};
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{Lending, Picture, asks, blind, lend, lending, open, seen, tab};
+use super::{Lending, Picture, asks, blind, lend, lend_as, lending, open, seen, tab};
 use crate::areas::Area;
 use crate::float::Under;
 use crate::news::News;
@@ -18,6 +18,10 @@ use crate::press::{drawn_in, press};
 use crate::start::Icon;
 
 pub const NAME: &str = if could() { "Lend a window" } else { "Lend a tab of Chrome" };
+/// The answer that stands only here, at the computer where the window is: every window of its program. No engine hears it.
+pub const WHOLE: u32 = u32::MAX;
+/// Longer names of programs are cut in an answer.
+const PROGRAM: usize = 28;
 /// Seconds between two looks at which window a question means, while one can see it.
 const AGAIN: f64 = 1.0;
 
@@ -136,10 +140,13 @@ fn pick(nova: &mut Nova, n: usize) {
 pub fn answers(nova: &mut Nova, thing: ThingId, ask: AskId, answer: &Answer) -> bool {
     let asks = nova.desk.questions(thing).iter().any(|q| q.id == ask && q.window.is_some());
     // The question goes with the window: one that is lent already is a yes that was given.
-    if !asks || *answer != Answer::Picked(vec![0]) {
+    let whole = *answer == Answer::Picked(vec![WHOLE]);
+    if !asks || !whole && *answer != Answer::Picked(vec![0]) {
         return true;
     }
     match seen(nova).fits.get(&ask).cloned().flatten() {
+        Some(open) if whole && open.of.is_some() => lend_as(nova, &open, thing, Some(ask), true),
+        Some(_) if whole => {}
         Some(open) => lend(nova, &open, thing, Some(ask)),
         None => choose(nova, thing, Some(ask)),
     }
@@ -153,6 +160,12 @@ pub fn meant(nova: &Nova, q: &Question) -> Option<String> {
         Some(it) => format!("{}, {}", it.name, it.program),
         None => "Which one is not clear. You choose it next.".into(),
     })
+}
+
+/// What lends every window of its program. Nothing where only single windows are lent.
+pub fn whole(nova: &Nova, q: &Question) -> Option<String> {
+    let open = seen(nova).fits.get(&q.id)?.as_ref().filter(|it| q.window.is_some() && it.of.is_some())?;
+    Some(format!("Lend {} for this session", nova_model::clip(&open.program, PROGRAM)))
 }
 
 /// Which windows the questions in sight mean. Looked at again while one can see them: windows come and go.
