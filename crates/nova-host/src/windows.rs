@@ -291,11 +291,7 @@ impl Host {
         if self.lends_unasked(who, &window).await?
             && let Some(it) = self.new_one(thing, &before)
         {
-            self.write(Keep::Soon, |w| {
-                let me = self.me(w, thing)?;
-                let says = format!("\"{}\" of {}", it.1.name, it.1.program);
-                tools::put_did(w, &me, ItemId::new(), tools::step(What::Took, None, words::line(&says)))
-            })?;
+            self.took_window(thing, &it.1)?;
             return Ok(self.yours(who, "The person lends you its whole program, so you have it.", it).await);
         }
         let choice = |label: &str| Choice { label: label.into(), note: String::new() };
@@ -305,6 +301,7 @@ impl Host {
         let new = self.new_one(thing, &before);
         Ok(match (come, new) {
             (Held::Came(_), Some(it)) if it.1.whole => {
+                self.says_whole(ItemId(id), &it.1.program)?;
                 let says = "The person lends it to you, and every other window of its program in this session. Borrow \
                             those by name, and nobody is asked.";
                 self.yours(who, says, it).await
@@ -320,8 +317,45 @@ impl Host {
         })
     }
 
+    /// Only the window of Nova there offers the whole program, so its yes comes as that to one window. The talk says what was
+    /// lent.
+    fn says_whole(self: &Arc<Self>, question: ItemId, program: &str) -> Result<()> {
+        self.write(Keep::Soon, |w| {
+            let Some(mut item) = w.item(question)? else { return Ok(()) };
+            if let Body::Ask(Ask { kind: AskKind::Choice { options, .. }, .. }) = &mut item.body
+                && let Some(yes) = options.first_mut()
+            {
+                yes.label = format!("Lend {} for this session", words::line(program));
+                w.put_item(item)?;
+            }
+            Ok(())
+        })
+    }
+
     fn new_one(&self, thing: ThingId, before: &[LentId]) -> Option<(u64, Lent)> {
         self.lends.of(thing).into_iter().rev().find(|(_, it)| !before.contains(&it.id))
+    }
+
+    /// The person sees in the talk that this one came without a question.
+    fn took_window(self: &Arc<Self>, thing: ThingId, it: &Lent) -> Result<()> {
+        self.write(Keep::Soon, |w| {
+            let me = self.me(w, thing)?;
+            let says = format!("\"{}\" of {}", it.name, it.program);
+            tools::put_did(w, &me, ItemId::new(), tools::step(What::Took, None, words::line(&says)))
+        })
+    }
+
+    /// What the program opened since then and the person lends with it, in words for the agent.
+    fn came_along(self: &Arc<Self>, thing: ThingId, before: &[(u64, Lent)]) -> Result<String> {
+        let mut new = self.lends.of(thing);
+        new.retain(|(_, it)| it.whole && before.iter().all(|(_, old)| old.id != it.id));
+        if new.is_empty() {
+            return Ok(String::new());
+        }
+        new.iter().try_for_each(|(_, it)| self.took_window(thing, it))?;
+        let all: Vec<_> = new.iter().map(|(_, it)| line(it)).collect();
+        let all = data("the person's computer", &all.join("\n"));
+        Ok(format!("\nThis opened while you worked, and it is lent to you too:\n{all}"))
     }
 
     /// Whether the window of Nova that lends a whole program to this thread lends this one of it too. When it does not, or
@@ -364,10 +398,12 @@ impl Host {
         most: Option<Duration>,
     ) -> Result<String> {
         let (from, tab) = (from(&it.1), it.1.tab);
+        let before = self.lends.of(who.thing);
         let seen = self.in_window(who, id, it, WindowWant::Look, most).await?;
+        let more = self.came_along(who.thing, &before)?;
         let guide = if tab { tools::GUIDE } else { GUIDE };
         self.read_there(who.thing, &seen.read);
-        Ok(self.passes.guided(who.proof, data(&from, &seen.text), guide))
+        Ok(self.passes.guided(who.proof, data(&from, &seen.text) + &more, guide))
     }
 
     pub(super) async fn run_in_window(
@@ -377,9 +413,12 @@ impl Host {
         program: String,
     ) -> Result<(String, Vec<String>)> {
         let from = from(&it.1);
+        let before = self.lends.of(who.thing);
         let done = self.in_window(who, who.call, it, WindowWant::Run { program }, None).await?;
+        let more = self.came_along(who.thing, &before)?;
         self.read_there(who.thing, &done.read);
-        Ok(ran(&from, done))
+        let (text, pictures) = ran(&from, done);
+        Ok((text + &more, pictures))
     }
 
     /// Reads it, or lets a program work in it. Once: when the call comes again after a break, nobody knows how far it got.

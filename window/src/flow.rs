@@ -22,6 +22,10 @@ const TOGETHER: f64 = 0.01;
 const COUNTS: f64 = 0.22;
 /// The usual pause is the middle one of these in so many seconds of words. One alone is no habit.
 const HEARS: f64 = 5.0;
+/// Nor are they one where they take less than so much of that time: Claude begins with two bursts, and then sends small and often.
+/// That is unlearned a third of a second later, after three bursts it takes 0.6. An agent whose stops take between half and two
+/// thirds of its time is given up for this, as until 0.0.10: its words stand still at each of them. None is known.
+const MOSTLY: f64 = 2.0 / 3.0;
 /// Letters a second that an agent usually writes, and the longest pause that is guessed from it.
 const USUAL: f64 = 150.0;
 const GUESS: f64 = 0.6;
@@ -122,6 +126,7 @@ impl Beat {
             0 if !self.often => (letters as f64 / USUAL).min(GUESS),
             0 => 0.0,
             1 if self.often => 0.0,
+            _ if all.iter().sum::<f64>() < self.said.min(HEARS) * MOSTLY => 0.0,
             many => all[(many - 1) / 2],
         };
         // What always waits outlasts a shorter one by itself.
@@ -674,6 +679,24 @@ mod tests {
     const FOURS: Sends = |n| ([31, 18, 40, 23][n % 4], if n % 4 == 3 { 0.5 } else { 0.016 });
     const SIXES: Sends = |n| ([12, 31, 20, 26, 17, 24][n % 6], if n % 6 == 5 { 0.7 } else { 0.03 });
 
+    /// Claude Code as it was recorded on 31 December, from its first piece on: letters, and milliseconds until the next. Two
+    /// bursts, and then small and often.
+    #[rustfmt::skip]
+    const RECORDED: ([usize; 126], [u32; 126]) = ([
+        9, 34, 24, 2, 13, 22, 11, 25, 17, 33, 5, 5, 8, 17, 24, 25, 14, 23, 24, 12, 9, 8, 6, 3, 17, 13, 10, 13,
+        26, 12, 6, 29, 35, 12, 12, 13, 17, 19, 15, 19, 22, 10, 10, 21, 17, 22, 29, 15, 16, 16, 15, 18, 24, 23, 17, 21,
+        21, 10, 7, 10, 16, 12, 18, 17, 9, 7, 20, 15, 21, 17, 18, 22, 24, 15, 24, 17, 19, 13, 20, 19, 16, 16, 18, 17,
+        19, 14, 13, 17, 15, 24, 17, 22, 16, 18, 17, 11, 20, 26, 14, 17, 23, 14, 23, 29, 19, 12, 15, 13, 16, 13, 12, 9,
+        14, 12, 18, 16, 11, 8, 9, 10, 19, 15, 12, 7, 15, 10,
+    ], [
+        8, 396, 0, 0, 0, 0, 0, 0, 0, 0, 103, 10, 33, 340, 0, 0, 0, 0, 0, 0, 33, 109, 2, 32, 45, 112, 1, 28,
+        51, 48, 47, 56, 192, 0, 0, 0, 98, 8, 9, 54, 48, 67, 42, 132, 0, 31, 137, 10, 5, 21, 44, 48, 46, 73, 85, 10,
+        19, 41, 107, 0, 33, 51, 51, 47, 65, 88, 0, 48, 158, 0, 2, 27, 47, 50, 48, 48, 94, 6, 53, 47, 87, 5, 49, 62,
+        37, 46, 136, 0, 5, 49, 57, 76, 12, 50, 43, 54, 42, 133, 0, 14, 46, 147, 0, 0, 101, 4, 45, 73, 185, 1, 0, 0,
+        2, 121, 0, 85, 1, 48, 31, 55, 100, 4, 45, 134, 0, 45,
+    ]);
+    const CLAUDE: Sends = |n| (RECORDED.0[n % 126], f64::from(RECORDED.1[n % 126]) / 1000.0);
+
     /// What such an agent said in so many seconds, seen by a screen of 60, with a stop of two seconds after the first half if
     /// it `stops`. As `play`, with the end 40 ms after the last piece.
     fn hears(sends: Sends, seconds: f64, stops: bool) -> (Letters, Letters, f64) {
@@ -786,6 +809,16 @@ mod tests {
             let waits = usual(&waits(&hears(sends, 20.0, false), after));
             assert!(waits < never + 0.01, "{name}: {waits:.3} s and else {never:.3} s");
         }
+    }
+
+    /// It was taken for one that sends seldom because of its two bursts, and for five seconds all of its words came half a second
+    /// late. The owner of 0.0.11: "It was really good, 0.09, 0.010, about how fast it came out."
+    #[test]
+    fn who_begins_in_bursts_is_no_agent_that_sends_seldom() {
+        let mut all = waits(&hears(CLAUDE, 6.0, false), 0);
+        all.sort_by(f64::total_cmp);
+        let (middle, most) = (all[all.len() / 2], all[all.len() * 4 / 5]);
+        assert!(middle < 0.21 && most < 0.26, "a piece waits {middle:.3} s, and one of five longer than {most:.3} s");
     }
 
     /// However rarely it sends, its words do not wait longer for that.

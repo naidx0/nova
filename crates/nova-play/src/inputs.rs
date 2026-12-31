@@ -201,6 +201,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         AccountNew => desk.do_account(home, DoAccount::New { agent: "pretend".into(), account: "2".into() }),
         AccountName => desk.do_account(home, DoAccount::Name { agent: "pretend".into(), account: String::new(), name }),
         AccountUse => desk.do_account(home, DoAccount::Use { agent: "pretend".into(), account: "2".into() }),
+        AccountThen => desk.do_account(home, DoAccount::Then { agent: "pretend".into(), to: None }),
         AccountRemove => {
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
@@ -461,6 +462,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         // So does this one. What a computer has is asked by its own window alone.
         GetCarry => return send(get(Get::Carry(nova_model::carry::AskCarry::Has(Vec::new()))), ended),
+        GetPasswords => {
+            let it = nova_model::passwords::AskPasswords::Count { road: "nobody".into() };
+            return send(get(Get::Passwords(it)), ended);
+        }
         GetUnknown => return send(get(Get::Unknown(json!({"future_read":{}}))), invalid),
         // A normal window is not a running agent. Each of these late requests must be refused.
         ToolFind => return send(tool(Want::Find { words: name }), ended),

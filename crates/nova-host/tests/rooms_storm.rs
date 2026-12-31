@@ -12,6 +12,7 @@ use nova_model::{
     carry::AskCarry,
     changes::{AskChanges, DoChanges, Span},
     health::Part,
+    passwords::{AskPasswords, Gives, Wish},
     plans::{By, DoPlan, Set},
     rooms::{DoRoom, May, See, Share},
     routines::DoRoutine,
@@ -348,10 +349,11 @@ fn get_kind(get: &Get) -> usize {
         Get::Held => 39,
         Get::Carry(_) => 40,
         Get::Holds => 41,
-        Get::Picture { .. } => 42,
+        Get::Passwords(_) => 42,
+        Get::Picture { .. } => 43,
     }
 }
-const GETS: usize = 43;
+const GETS: usize = 44;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -394,7 +396,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         31 => Get::LibraryAfter(0, PieceId(id)),
         30 => Get::Showed { thing: own, id: ItemId(id) },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
-        42 => Get::Picture { thing: own, name: "secret.txt".into(), dots: [720, 300] },
+        43 => Get::Picture { thing: own, name: "secret.txt".into(), dots: [720, 300] },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         32 => Get::Renew("pretend".into()),
         33 => Get::Given,
@@ -406,6 +408,12 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             0 => AskCarry::Has(vec![]),
             1 => AskCarry::From { road: "the second".into() },
             _ => AskCarry::Bring { road: "the second".into(), all: vec![] },
+        }),
+        42 => Get::Passwords(match luck.to(4) {
+            0 => AskPasswords::Count { road: "the second".into() },
+            1 => AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new() } },
+            2 => AskPasswords::Leave(id),
+            _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }

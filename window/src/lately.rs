@@ -93,6 +93,10 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
         gone
     }
 
+    pub fn retain(&mut self, stays: impl Fn(&K) -> bool) {
+        self.all.retain(|key, _| stays(key));
+    }
+
     /// Before each picture: those that nobody asked for lately go or leave a tiny one, and are given back. One that is `held`
     /// in the window too is as good as asked for: the memory would stay with it.
     pub fn rests(&mut self, now: f64, held: impl Fn(&V) -> bool) -> Vec<K> {
@@ -133,10 +137,6 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
         self.all.remove(key);
     }
 
-    pub fn keys(&self) -> impl Iterator<Item = &K> {
-        self.all.keys()
-    }
-
     /// How many there are, the tiny ones too, and how large they are together.
     pub fn weighs(&self) -> (usize, usize) {
         (self.all.len(), self.all.values().map(|one| one.weighs).sum())
@@ -146,6 +146,10 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.values().count()
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.all.keys()
     }
 
     #[cfg(test)]
