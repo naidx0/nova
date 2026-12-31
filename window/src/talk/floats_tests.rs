@@ -409,6 +409,13 @@ fn a_wide_page_goes_out_beside_the_box_where_it_does_over_it() {
         // It is gone 5 under the upper edge of the box. Where half of it is gone, in points from the first.
         let half = |dots: &[u8]| dots.iter().position(|it| *it < 128).map_or(f32::MAX, |it| it as f32 / 2.0);
         let over = half(&downwards(&image, left + across / 2.0, from, 72));
+        // Outside the round corners of the box nothing of it is left either.
+        for (name, at) in [("left", left + 1.0), ("right", left + across - 1.5)] {
+            let one = downwards(&image, at, paper + 6.0, 2);
+            if one.iter().any(|it| it.abs_diff(page) > 40) {
+                wrong.push(format!("{wide}{then:?}, the {name} corner shows it: {one:?}"));
+            }
+        }
         for (name, at) in
             [("far left", x + 4.0), ("left", left - 8.0), ("right", left + across + 8.0), ("far right", x + w - 4.0)]
         {
