@@ -102,7 +102,7 @@ fn clears(folder: &Path, disks: &dyn Fn(&Path) -> bool) {
         let of =
             |how: char| lines.lines().filter_map(move |it| serde_json::from_str::<PathBuf>(it.strip_prefix(how)?).ok());
         let kept: Vec<_> = of('+').collect();
-        // On a disk that is away it waits for a later start.
+        // On a disk that is away it waits for a later start. A folder that was deleted does not come back.
         let all = of('-').filter(|it| !kept.contains(it) && ours(it)).fold(true, |all, it| gone(&it, disks) && all);
         if all {
             _ = fs::remove_file(name);
@@ -116,12 +116,22 @@ fn ours(part: &Path) -> bool {
     part.is_absolute() && id.is_some_and(|it| Uuid::parse_str(it).is_ok())
 }
 
-fn gone(part: &Path, _disks: &dyn Fn(&Path) -> bool) -> bool {
-    fs::remove_file(part).is_ok() || is_gone(part)
+fn gone(part: &Path, disks: &dyn Fn(&Path) -> bool) -> bool {
+    if fs::remove_file(part).is_ok() || is_gone(part) {
+        return true;
+    }
+    // Its folder is not there either. Up to the first one that is, none may be unclear.
+    let missing = |it: &&Path| matches!(it.try_exists(), Ok(false));
+    let there = part.ancestors().find(|it| !missing(it)).filter(|it| it.is_dir());
+    there.is_some_and(|it| !disks(it))
 }
 
-fn has_disks(_: &Path) -> bool {
-    false
+/// Whether other disks come and go in this folder: what is missing there may be back tomorrow. On Windows a disk that is away
+/// has no folder at all.
+fn has_disks(folder: &Path) -> bool {
+    let is = |it: &Path, all: &[&str]| all.iter().any(|one| it == Path::new(one));
+    is(folder, &["/", "/Volumes", "/mnt", "/media", "/run/media"])
+        || folder.parent().is_some_and(|it| is(it, &["/media", "/run/media"]))
 }
 
 /// That it is not there says something only while its folder is.
