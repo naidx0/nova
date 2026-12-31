@@ -26,8 +26,6 @@ use crate::{control, marks, plugs, rove, setup, terminal};
 mod down_tests;
 pub mod going;
 #[cfg(test)]
-mod going_photos;
-#[cfg(test)]
 mod going_tests;
 pub mod runs;
 #[cfg(test)]
@@ -400,7 +398,7 @@ pub fn fit(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, stands
     let (part, types) = (nova.larger(), !nova.desk.paper(thing).text.is_empty());
     let went = nova.see::<Down>().0.contains(&thing);
     let wide = doc.rect(dock).raw().w / part;
-    going::fit(doc, nova, thing, wide);
+    going::fit(doc, nova, thing, (under, wide));
     // At rest there is none, and one that is on its way out is none either.
     let list = if went { drawn_in(doc, under, ".further:not(.bye) .further-rows") } else { None };
     let (y, high) = (doc.node(dock).scroll.y / part, doc.rect(paper).raw().h / part);

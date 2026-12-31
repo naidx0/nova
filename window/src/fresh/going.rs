@@ -277,7 +277,8 @@ pub fn holds(nova: &mut Nova, new: ThingId, under: bool, over: bool) {
 }
 
 /// How wide its page is, from each picture.
-pub fn fit(doc: &mut Document, nova: &Nova, new: ThingId, wide: f32) {
+pub fn fit(doc: &mut Document, nova: &Nova, new: ThingId, (under, wide): (NodeId, f32)) {
+    reads(doc, under, nova.larger());
     let slim = wide < 640.0;
     if wide > 0.0 && nova.see::<Going>().slim.contains(&new) != slim {
         soon(doc, move |n| {
@@ -288,6 +289,25 @@ pub fn fit(doc: &mut Document, nova: &Nova, new: ThingId, wide: f32) {
                 all.remove(&new)
             };
         });
+    }
+}
+
+/// The room and the words for which a row was measured.
+#[derive(PartialEq)]
+struct Fitted(f32, String);
+
+/// Six letters of whose it is, and the end of it that fades. With less room it goes away whole, and the name has all of it.
+const READ: f32 = 54.0;
+
+fn reads(doc: &mut Document, under: NodeId, larger: f32) {
+    for row in doc.query_all_in(under, ".now-on .goes").unwrap_or_default() {
+        let now = Fitted(doc.rect(row).raw().w, doc.text_content(row));
+        let second = doc.query_all_in(row, ".goes-second").unwrap_or_default();
+        let Some(second) = second.first().copied().filter(|_| doc.state::<Fitted>(row) != Some(&now)) else { continue };
+        doc.set_state(row, now);
+        doc.remove_class(second, "away");
+        let cut = doc.rect(second).raw().w < READ * larger && doc.max_scroll(second).x > 1.0;
+        doc.toggle_class(second, "away", cut);
     }
 }
 
@@ -363,7 +383,7 @@ fn session(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId) -> NodeId {
         None if project.is_empty() => far.unwrap_or_default().to_owned(),
         None => from(project, far),
     };
-    let picture = |doc: &mut Document, at| ui!(retain doc, at => <span class="goes-picture">{|doc: &mut Document, at| marks::draw(doc, at, it.sign, marks::kind(it.kind))}</span>);
+    let picture = |doc: &mut Document, at| ui!(retain doc, at => <span class="goes-picture"><span class="now-on-sign">{|doc: &mut Document, at| marks::small(doc, at, it.sign, marks::kind(it.kind))}</span></span>);
     let goes = opens(move |n| n.act_then_type(|d| d.visit(View::Thing(id))));
     pages::leads(doc, at, false, picture, [it.name, &second], End::of(&it), goes)
 }
