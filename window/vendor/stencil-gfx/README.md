@@ -13,6 +13,7 @@ it can go to a newer kit, or to them.
 - The picture of a window that stands still, and a part that shows whole, are as large as what they hold (`frame_dims` in `canvas.rs`, `window_of` in `canvas/fragments.rs`).
 - Glass weighs its colours on the small picture that the blur leaves (`flush_backdrops` in `plan/effects.rs`).
 - The rim of a box says how its pixels are laid on also where it covers nothing, and a letter that stands still is read in the middle of its own dots (`shaders/prim.wgsl`). On Windows without a graphics card a ring lost its foot on an odd row, and a digit changed beside one that rolled.
+- Round dots around a box stand three widths apart, not one (`shaders/prim.wgsl`), so one sees each of them.
 - A window draws into the very surface that it shows, and has no picture of its own beside that (`canvas/onto.rs`, on a Mac).
   What that one lacks is drawn, for a copy makes the driver hold memory for copies. So what it draws into is BGRA there
   (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other.
