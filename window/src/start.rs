@@ -101,7 +101,11 @@ pub struct Window {
     /// Something went on since the last picture that nobody was to see.
     unseen: bool,
     /// When the last picture was.
-    shown: Option<Instant>,
+    pub shown: Option<Instant>,
+    /// So long after it nobody comes back to what they left.
+    pub goes: Duration,
+    /// Somebody waits until then and says so.
+    pub looks: bool,
     /// The kit has the graphics card, so nothing of ours holds it any more.
     #[cfg(windows)]
     has_card: bool,
@@ -483,6 +487,8 @@ impl Window {
             away: false,
             unseen: false,
             shown: None,
+            goes: Duration::from_secs_f64(crate::lately::STAYS + 1.0),
+            looks: false,
             #[cfg(windows)]
             has_card: false,
             lost: Lost::default(),
@@ -612,6 +618,37 @@ fn dark_frame(window: isize) {
     };
 }
 
+impl Window {
+    /// By real time: the clock of a window that gets no pictures stands.
+    fn wakes_in(&self, time: Duration) {
+        let post = self.nova.post();
+        let waits = move || {
+            std::thread::sleep(time);
+            post.send(|n| n.was_long = true);
+        };
+        // Without a thread it lets go in the next picture, as before.
+        _ = std::thread::Builder::new().name("lets go".into()).spawn(waits);
+    }
+
+    /// The last picture is so long ago that nobody comes back to what was left before it. Where nobody sees the window its clock
+    /// goes on until now for that, once: nothing wakes it again before the next picture.
+    fn goes(&mut self) -> bool {
+        if !std::mem::take(&mut self.nova.was_long) {
+            return false;
+        }
+        let since = self.shown.map_or(Duration::ZERO, |at| at.elapsed());
+        if let Some(left) = self.goes.checked_sub(since).filter(|it| !it.is_zero()) {
+            self.wakes_in(left);
+            return false;
+        }
+        self.looks = false;
+        if self.nova.undrawn {
+            self.nova.clock = self.nova.clock.max(self.ui.now / 1000.0 + since.as_secs_f64());
+        }
+        self.nova.undrawn
+    }
+}
+
 impl Doc for Window {
     fn ui(&mut self) -> &mut Document {
         &mut self.ui
@@ -637,7 +674,12 @@ impl Doc for Window {
         self.nova.undrawn = self.away || self.ui.occluded() || still && self.rate.covers();
         self.nova.unseen = self.rate.behind || self.nova.undrawn;
         self.rate.came |= self.nova.listen();
+        let goes = self.goes();
         self.nova.turn();
+        if goes {
+            #[cfg(not(windows))]
+            crate::weighs::gives_back();
+        }
         // An agent does not wait until somebody looks.
         if self.nova.undrawn {
             self.unseen = true;
@@ -688,6 +730,9 @@ impl Doc for Window {
             crate::shaders::hurries(false);
         }
         self.shown = Some(Instant::now());
+        if !std::mem::replace(&mut self.looks, true) {
+            self.wakes_in(self.goes);
+        }
         self.nova.roomy = self.ui.viewport.w >= foot::ROOMY;
         self.nova.tall = self.ui.viewport.h >= talk::TALL;
         self.nova.high = self.ui.viewport.h;
