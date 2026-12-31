@@ -96,7 +96,7 @@ impl Agent for Counted {
                 }
                 lives.lock().unwrap()[at].gone = Some(Instant::now());
             });
-            Session { tell, events: heard }
+            Session { tell, events: heard, straight: Default::default() }
         })
     }
 }

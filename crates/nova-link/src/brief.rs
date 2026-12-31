@@ -63,6 +63,13 @@ pub struct Told {
     count: u64,
 }
 
+impl Told {
+    /// How many rows it keeps, and how many bytes those have.
+    pub fn holds(&self) -> (usize, usize) {
+        (self.rows.len(), self.rows.values().map(|(_, row)| row.capacity()).sum())
+    }
+}
+
 /// So many of them stay, those that were told last.
 const KEEPS: usize = 64;
 

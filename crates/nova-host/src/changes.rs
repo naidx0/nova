@@ -361,7 +361,9 @@ impl Host {
                     sleep(rest).await;
                     // Before the look, so that whoever is through with one from now on sees to it themselves.
                     host.changes.read.swap(false, SeqCst);
-                    if !host.changes.shelf.rests(rest) || host.changes.read.swap(true, SeqCst) {
+                    let more = host.changes.shelf.rests(rest);
+                    host.core().works.over.notify_one();
+                    if !more || host.changes.read.swap(true, SeqCst) {
                         return;
                     }
                 }

@@ -378,6 +378,43 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 say(fake, &format!("{n} "));
             }
         }
+        // So many rounds of words, thoughts and steps, a step right behind the words and the words right behind it. Then a
+        // question and the end, each right behind words too.
+        rounds if rounds.starts_with("rounds ") => {
+            for round in 0..rounds[7..].parse::<u32>().unwrap_or(0) {
+                let words = |fake: &mut _, from: u32| {
+                    for n in from..from + 40 {
+                        sleep(Duration::from_millis(u64::from(n % 4)));
+                        say(fake, &format!("{round}.{n} "));
+                    }
+                };
+                fake.thought("so");
+                (0..6).for_each(|n| fake.thought(&format!(" {n}")));
+                words(fake, 0);
+                let id = format!("r{round}");
+                fake.starts(&id, &Did::Read);
+                fake.ends(&id, &Did::Read);
+                words(fake, 100);
+                fake.thought("then");
+                fake.thought(" on");
+                words(fake, 200);
+            }
+            fake.permission(false);
+            if let Some(In::Answer(answer)) = wait(fake, lines) {
+                (0..9).for_each(|n| say(fake, &format!("{answer} {n} ")));
+            }
+        }
+        // A long talk, as fast as it goes: so many steps, and now and then a line of up to 50 KB.
+        steps if steps.starts_with("steps ") => {
+            for n in 0..steps[6..].parse::<usize>().unwrap_or(0) {
+                let id = format!("s{n}");
+                fake.starts(&id, &Did::Test);
+                fake.ends(&id, &Did::Test);
+                if n % 10 == 0 {
+                    say(fake, &"one line more\n".repeat(400 + n * 37 % 3_000));
+                }
+            }
+        }
         "preview" => {
             fake.starts("c1", &Did::Test);
             fake.preview();

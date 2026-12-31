@@ -25,6 +25,7 @@ mod goals;
 mod guest;
 mod health;
 mod history;
+mod holds;
 mod inside;
 mod jobs;
 mod leads;
@@ -131,6 +132,14 @@ thread_local! {
     /// A single-threaded walk can time a write before any batching or encoding.
     pub static WRITTEN: std::cell::Cell<Option<fn(Written)>> = const { std::cell::Cell::new(None) };
 }
+
+/// So much that programs told came to the loops of the sessions.
+#[cfg(feature = "pretend")]
+pub static HEARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether words that go on may go right into the talk, for a test that compares both ways.
+#[cfg(feature = "pretend")]
+pub static STRAIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// How often the loops for helpers elsewhere went round: the one for all, and that of each line.
 #[cfg(feature = "pretend")]
@@ -702,6 +711,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "background commands", jobs::keep));
     running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
     running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
+    running.spawn(loops::keeps(host.clone(), "memory", holds::keep));
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(brain::sorts_old(host.clone()));
@@ -1643,6 +1653,10 @@ impl Host {
     }
 
     fn get(self: &Arc<Self>, id: u64, get: Get, line: &Line, window: u64) {
+        // These are asked again and again while somebody looks at the page about it.
+        if !matches!(get, Get::Takes { .. } | Get::Agents | Get::Plans | Get::Paces) {
+            self.core().works.over.notify_one();
+        }
         let (host, to) = (self.clone(), line.clone());
         // What only reads and stands for itself. The rest changes rows, comes unasked as well, or is what a window goes on
         // from with the list: when it may send what was typed before, for example.
@@ -1667,6 +1681,7 @@ impl Host {
             | Get::Spent { .. }
             | Get::Logged { .. }
             | Get::Takes { .. }
+            | Get::Held
             | Get::Library
             | Get::Made(_) => true,
             _ => false,
@@ -1687,6 +1702,7 @@ impl Host {
                 | Get::Spent { .. }
                 | Get::Logged { .. }
                 | Get::Takes { .. }
+                | Get::Held
                 | Get::Library
                 | Get::Made(_)
                 | Get::MadeSince(_)
@@ -1838,6 +1854,9 @@ impl Host {
             }
             Get::Logged { since } => {
                 tokio::task::spawn_blocking(move || give(host.logged(since).map(Got::Logged).map_err(failed)));
+            }
+            Get::Held => {
+                tokio::task::spawn_blocking(move || give(Ok(Got::Held(host.held()))));
             }
             Get::Given => {
                 tokio::task::spawn_blocking(move || {
@@ -2168,7 +2187,9 @@ impl Host {
         let (orders, worker) = Worker::new(self.clone(), thing);
         let _ = orders.send(order);
         core.workers.insert(thing, orders);
-        self.spawn(self.clone().runs_worker(thing, worker));
+        let works = self.clone().runs_worker(thing, worker);
+        holds::WORKER.store(size_of_val(&works), std::sync::atomic::Ordering::Relaxed);
+        self.spawn(works);
         // Whoever gives the order may not have told yet what they kept before.
         if let Ok(((), news)) = over {
             core.late.push(news);

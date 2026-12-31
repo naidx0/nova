@@ -5,7 +5,7 @@ use crate::{
     No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Running, Sent,
     Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
-    health::{Device, Health, Load, Logged, Pace, Part, Spending, Takes, Used},
+    health::{Device, Health, Held, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
     servers::{AskServer, DirectTool, Visit},
     tools::{DoHere, SetHere, Shape},
@@ -502,6 +502,8 @@ pub enum Get {
         #[serde(default)]
         disk: bool,
     },
+    /// What this engine holds in memory, by owner. It goes through all of it. Only for the owner.
+    Held,
     /// What agents made for the person. Only for the owner.
     Library,
     /// Of that what holds these words, the newest first. Only for the owner.
@@ -715,6 +717,7 @@ pub enum Got {
     Spent(Vec<Spending>),
     Logged(Logged),
     Takes(Vec<Takes>),
+    Held(Held),
     /// The newest first.
     Library(Vec<Piece>),
     Given(crate::Given),
