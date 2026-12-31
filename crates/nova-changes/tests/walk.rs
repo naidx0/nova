@@ -290,6 +290,36 @@ fn what_a_command_wrote_is_told_when_the_job_ends() {
     assert_eq!(book.ends(run).unwrap().len(), 1);
 }
 
+/// "Tests count when they ran after the last change": the folder knows when that was, also of a file that a command wrote.
+#[test]
+fn a_job_knows_when_its_code_was_last_another_one() {
+    let w = World::new();
+    let run = nova_model::RunId::new();
+    w.book.begins(w.thing, run).unwrap();
+    let at = |path: &str, at: u64| {
+        let file = std::fs::File::options().write(true).open(w.root.join(path)).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(at)).unwrap();
+    };
+    w.write("named.rs", "one\n");
+    w.book.step(run, None, Some(&w.root.join("named.rs")), "").unwrap();
+    w.write("made.rs", "one\n");
+    w.write("notes.md", "one\n");
+    (at("named.rs", 1_000), at("made.rs", 2_000), at("notes.md", 9_000));
+    let wrote = w.book.ends(run).unwrap();
+    assert_eq!(w.book.changed_at(run, &wrote), Some(2_000), "notes are no code");
+    assert_eq!(w.book.changed_at(run, &[]), Some(1_000));
+    let run = nova_model::RunId::new();
+    w.book.begins(w.thing, run).unwrap();
+    assert_eq!(w.book.changed_at(run, &w.book.ends(run).unwrap()), None, "nothing was changed");
+    // Where no code was changed at all, what was changed counts.
+    let run = nova_model::RunId::new();
+    w.book.begins(w.thing, run).unwrap();
+    w.write("notes.md", "two\n");
+    at("notes.md", 5_000);
+    let wrote = w.book.ends(run).unwrap();
+    assert_eq!(w.book.changed_at(run, &wrote), Some(5_000));
+}
+
 /// Running a test leaves files behind that nobody wrote. In a folder without a `.gitignore` git would name all of them.
 #[test]
 fn what_tools_keep_for_themselves_is_nobodys_change() {
