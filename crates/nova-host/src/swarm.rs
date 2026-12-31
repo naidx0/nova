@@ -128,6 +128,11 @@ impl All {
         });
     }
 
+    /// When it is looked at once more. Nothing: nobody waits.
+    fn next_look(&self, _plans: &[Used]) -> Option<Duration> {
+        (!self.line.is_empty() || !self.own.is_empty()).then_some(if self.unknown { SOON } else { EVERY })
+    }
+
     /// Gives places as long as there is room. `given`: who has one now, with which message.
     fn gives(&mut self, plans: &[Used], fits: fn(&mut Room, usize) -> Option<usize>, given: &mut Vec<Place>) {
         let ready = |(id, (thing, pick)): (&ItemId, &(ThingId, Pick))| {
@@ -501,10 +506,8 @@ impl Host {
 /// Looks when one ends, and once in a while as long as somebody waits. It sleeps for good when nobody does.
 pub async fn keep(host: Arc<Host>) {
     loop {
-        let next = {
-            let all = host.swarm.all();
-            (!all.line.is_empty() || !all.own.is_empty()).then_some(if all.unknown { SOON } else { EVERY })
-        };
+        let plans = host.core().plans.clone();
+        let next = host.swarm.all().next_look(&plans);
         tokio::select! {
             () = host.swarm.moves.notified() => {}
             () = sleep(next.unwrap_or(EVERY)), if next.is_some() => {}
@@ -528,4 +531,30 @@ fn whoever_was_never_told_of_its_place_stands_in_line_again() {
     drop(told);
     let all = swarm.all();
     assert_eq!((&all.line, all.works.len()), (&before, 0));
+}
+
+/// A plan can be used up for days. Until it is tried again there is nothing to look at.
+#[test]
+fn who_only_waits_for_a_plan_is_looked_at_when_that_is_tried_again() {
+    const HOUR: Ms = 60 * MINUTE;
+    let pick = |agent: &str| Pick { agent: agent.into(), model: None, effort: None };
+    let hours = |it: Duration| (it.as_secs_f64() / 3_600.0 * 10.0).round() / 10.0;
+    let (mut all, start) = (All::default(), now());
+    assert_eq!(all.next_look(&[]), None);
+    let met = |tries| Met { until: start, tries, late: 0, at: start, since: start, said: false };
+    all.full.insert(("a".into(), None), met(start + 9 * HOUR));
+    all.full.insert(("b".into(), None), met(start + 5 * HOUR));
+    all.own.insert(ThingId::new(), pick("a"));
+    assert_eq!(all.next_look(&[]).map(hours), Some(9.0));
+    all.own.insert(ThingId::new(), pick("b"));
+    assert_eq!(all.next_look(&[]).map(hours), Some(5.0), "the soonest");
+    // Of a helper it may be only what the maker of its agent says.
+    let span = Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(start + 2 * HOUR) };
+    let said = [Used { agent: "c".into(), at: start, spans: vec![span], ..Used::default() }];
+    all.line.insert(ItemId::new(), (ThingId::new(), pick("c")));
+    assert_eq!(all.next_look(&said).map(hours), Some(2.0));
+    // One that waits for room, and one whose plan is open.
+    assert_eq!(all.next_look(&[]), Some(EVERY));
+    all.unknown = true;
+    assert_eq!(all.next_look(&[]), Some(SOON));
 }
