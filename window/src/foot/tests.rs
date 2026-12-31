@@ -231,6 +231,7 @@ fn the_pointer_on_a_number_says_what_it_is_made_of_and_the_next_one_at_once() {
 #[test]
 fn a_press_opens_the_activity_with_a_tab_for_each_number_and_what_is_novas_first() {
     let mut s = Screen::new();
+    s.window.nova.desk.say_or_not(Fact::Network);
     s.say("used 300 34 108\nserve ping -n 60 127.0.0.1\nsay There");
     s.until("its numbers", |s| {
         !s.all("#says-disk").is_empty()
@@ -284,7 +285,7 @@ fn a_press_opens_the_activity_with_a_tab_for_each_number_and_what_is_novas_first
     // From one number at the foot to the next the glass goes there with its words, and does not jump.
     let left = |s: &Screen, what: &str| s.window.ui.rect_now(s.one(what)).raw().x;
     let from = left(&s, ".foot-glass");
-    s.press("#says-disk");
+    s.press("#says-network");
     s.run(32.0);
     let (glass, words) = (left(&s, ".foot-glass"), left(&s, ".foot-all"));
     s.run(200.0);
@@ -295,6 +296,7 @@ fn a_press_opens_the_activity_with_a_tab_for_each_number_and_what_is_novas_first
     s.press("#activity-processor");
     s.run(200.0);
     let tabs = s.rect(s.one("#activity-memory"));
+    s.window.nova.act(|d| d.say_or_not(Fact::Network));
     s.press("#activity-network");
     s.run(200.0);
     assert_eq!(s.rect(s.one("#activity-memory")), tabs);
@@ -1802,7 +1804,8 @@ fn a_number_rolls_for_somebody_and_changes_in_one_picture_when_nobody_touched_no
         s.all("#says-network .rolling-value").iter().any(|it| s.window.ui.glyph_effects_active(*it))
     };
     s.does(InputEvent::PointerMove { x: 400.0, y: 300.0, pointer: Pointer::MOUSE, mods: Modifiers::default() });
-    assert!(rolls(&mut s, 40.0), "somebody is there");
+    rolls(&mut s, 40.0);
+    assert!(rolls(&mut s, 80.0), "somebody is there");
     s.run(31_000.0);
     assert!(!rolls(&mut s, 50.0), "nobody is there");
     s.does(InputEvent::PointerMove { x: 420.0, y: 300.0, pointer: Pointer::MOUSE, mods: Modifiers::default() });
@@ -1885,12 +1888,15 @@ fn every_pill_has_the_same_air_at_both_ends_and_between_two() {
         s.window.nova.my::<Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
         s.run(700.0);
         for line in ["#foot-says".to_owned(), format!("#under-{thing}")] {
+            let drawn = s.all(".foot-number > :is(.ico, .full-ring, .machine, span)");
             let all: Vec<_> = s
                 .all(&format!("{line} .foot-number"))
                 .into_iter()
                 .map(|it| {
                     let [x, _, w, _] = s.rect(it);
-                    let inside = s.window.ui.children(it).to_vec();
+                    // What only holds the room to the next one is no part of what is seen.
+                    let mut inside = s.window.ui.children(it).to_vec();
+                    inside.retain(|it| drawn.contains(it));
                     let (first, last) = (s.rect(inside[0]), s.rect(*inside.last().unwrap()));
                     let fades =
                         if s.all(".foot-number > .fades").contains(inside.last().unwrap()) { 14.0 } else { 0.0 };

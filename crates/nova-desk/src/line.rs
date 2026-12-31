@@ -21,7 +21,7 @@ pub struct Number {
     pub agent: String,
     pub name: String,
     pub words: String,
-    /// Of a plan: each stretch with how much of it is used, in place of `words`.
+    /// Of a plan that is nearly used up: which stretch that is and how much of it, in place of `words`.
     pub parts: Vec<(String, String)>,
     /// How much of it is used, of a hundred: what its ring shows.
     pub part: Option<u8>,
@@ -143,6 +143,11 @@ pub fn load_meters(it: &Load, fact: Fact) -> Vec<Meter> {
     }
 }
 
+/// So much of all, of a hundred.
+fn of_hundred(part: f32) -> Option<u8> {
+    Some((part * 100.0).round().clamp(0.0, 100.0) as u8)
+}
+
 fn plain(fact: Fact, key: &str, words: String, heard: String) -> Number {
     Number { fact, key: key.into(), words, heard, ..Number::default() }
 }
@@ -163,10 +168,10 @@ impl Desk {
             all.push(plain(Fact::Branch, "branch", branch.clone(), format!("On the branch {branch}")));
         }
         if let Some(it) = self.memory(thing) {
-            let part = (it.part() * 100.0).round().clamp(0.0, 100.0) as u8;
-            let words = if part >= SAYS_ITSELF { format!("{part}%") } else { String::new() };
+            let part = of_hundred(it.part());
+            let words = part.filter(|it| *it >= SAYS_ITSELF).map_or(String::new(), |it| format!("{it}%"));
             let context = plain(Fact::Talk, "context", words, words::context_is(&it));
-            all.push(Number { nearly: it.part() >= it.mark().unwrap_or(0.85), part: Some(part), ..context });
+            all.push(Number { nearly: it.part() >= it.mark().unwrap_or(0.85), part, ..context });
         }
         all.retain(|it| self.says(it.fact));
         all
@@ -186,35 +191,36 @@ impl Desk {
     /// runs on.
     pub fn numbers(&self, load: Option<&Load>) -> Vec<Number> {
         let mut all: Vec<Number> = vec![];
-        let plans = self.plans_shown();
-        // Of many each says how full its fullest stretch is. Its card has the others.
-        let short = plans.len() > 2;
-        for it in plans {
-            // One that counts a single model says nothing of the others. It stands on the page. Of a plan that counts nothing
-            // but groups of models the fullest is said, and its card has them all.
+        for it in self.plans_shown() {
+            // Its ring is that of its fullest stretch, and its card has them all. One that counts a single model says
+            // nothing of the others, unless the plan counts nothing but groups of models.
             let groups = it.limits.iter().all(|it| it.of_model);
             let whole = it.limits.iter().filter(|it| groups || !it.of_model);
-            let fullest = whole.clone().map(|it| it.percent).max();
-            let says = whole.clone().filter(|it| !(short || groups) || Some(it.percent) == fullest);
-            let mut parts: Vec<_> = says.map(|it| (it.short.clone(), format!("{}%", it.percent))).collect();
-            parts.truncate(if short || groups { 1 } else { usize::MAX });
-            if parts.is_empty() {
-                continue;
-            }
+            // Of two that are as full the first one.
+            let Some(fullest) = whole.clone().rev().max_by_key(|it| it.percent) else { continue };
+            // What is said, and how bright it is, go with the ring. A single model that is nearly used up stands on the card.
+            let says = Some(fullest).filter(|it| it.nearly);
+            let parts = says.map(|it| (it.short.clone(), format!("{}%", it.percent))).into_iter().collect();
+            let part = Some(fullest.percent.min(100));
             let heard: Vec<_> = whole.map(|it| format!("{}% of {} used", it.percent, it.name.to_lowercase())).collect();
             let heard = format!("{}, {}", it.name, heard.join(", "));
-            let nearly = it.limits.iter().any(|it| it.nearly);
+            let nearly = fullest.nearly;
             let key = format!("plan-{}", it.agent);
             let plain = plain(Fact::Plans, &key, String::new(), heard);
-            all.push(Number { agent: it.agent, name: it.name, nearly, parts, ..plain });
+            all.push(Number { agent: it.agent, name: it.name, nearly, parts, part, ..plain });
         }
         if let Some(load) = load {
             let [busy, used, net, _, _, free] = load_words(load);
-            all.push(plain(Fact::Processor, "processor", busy.clone(), format!("Processor {busy}")));
-            all.push(plain(Fact::Memory, "memory", used.clone(), format!("{used} of memory in use")));
+            // These two go up and down all day. Their number is on the card, so nothing beside them ever moves.
+            let processor = plain(Fact::Processor, "processor", String::new(), format!("Processor {busy}"));
+            all.push(Number { part: of_hundred(load.busy), ..processor });
+            let memory = plain(Fact::Memory, "memory", String::new(), format!("{used} of memory in use"));
+            all.push(Number { part: of_hundred(load.used / load.all.max(0.1)), ..memory });
             if let Some([room, whole]) = load.disk {
-                let disk = plain(Fact::Disk, "disk", format!("{free} free"), format!("{free} free on the disk"));
-                all.push(Number { nearly: is_full([room, whole]), ..disk });
+                let nearly = is_full([room, whole]);
+                let words = if nearly { format!("{free} free") } else { String::new() };
+                let disk = plain(Fact::Disk, "disk", words, format!("{free} free on the disk"));
+                all.push(Number { nearly, part: of_hundred(1.0 - room / whole.max(0.1)), ..disk });
             }
             all.push(plain(Fact::Network, "network", net.clone(), format!("Network {net}")));
         }

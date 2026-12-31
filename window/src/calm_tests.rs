@@ -1,12 +1,20 @@
 //! Signs in place of words, as a person sees them: under the box, in the foot and in the list. It asks only for what 0.0.10
 //! has too, so the same file draws the version before. `NOVA_PICTURES=<folder>` and `calm_tests:: --ignored`.
 
+use std::cell::Cell;
+
 use nova_desk::View;
 use nova_model::computer::Kind as Made;
+use nova_model::health::{Load, Span, Used};
 use nova_model::{Down, Host, HostId, Kind, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Workspace, WorkspaceId};
 use stencil_ui::{Key, Modifiers};
 
 use crate::tests::Screen;
+
+thread_local! {
+    /// How busy this computer is in the pictures. The window looks by itself every few seconds, and would say something else.
+    static LOAD: Cell<Option<Load>> = const { Cell::new(None) };
+}
 
 const LOOKS: [&str; 2] = ["night", "ultra"];
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
@@ -48,7 +56,7 @@ fn here(s: &mut Screen, full: u32) -> ThingId {
         let project = d.make_project(0, "shop", Some(place.to_string_lossy().into_owned()));
         d.choose_project(thing, project);
     });
-    s.say(&format!("full {full}\nused 34 300 108\nsay The receipt rounds once now, like the till."));
+    s.say(&format!("full {full}\nused 300 34 108\nsay The receipt rounds once now, like the till."));
     s.until("an answer", |s| s.says(".answer").contains("once now") && !s.window.nova.desk.paper(thing).works);
     s.until("its context", |s| !s.all(".says-context").is_empty());
     thing
@@ -63,6 +71,10 @@ fn each(name: &str, walks: impl Fn(&mut Screen, &dyn Fn(&mut Screen, &str))) {
             s.window.ui.set_viewport(wide, high, 2.0);
             let shot = |s: &mut Screen, moment: &str| {
                 s.run(700.0);
+                if let Some(load) = LOAD.get() {
+                    s.window.nova.my::<crate::foot::Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
+                    s.run(32.0);
+                }
                 s.shot(&format!("{name}-{moment}-{look}-{wide}"));
             };
             walks(&mut s, &shot);
@@ -116,5 +128,47 @@ fn under_the_box_by_keys() {
             s.key(Key::Tab, Modifiers { shift: true, ..Modifiers::default() });
             shot(s, name);
         }
+    });
+}
+
+/// How full the two plans of a person are, five hours and the week of each.
+fn plans(s: &mut Screen, all: [[u8; 2]; 2]) {
+    let now = s.window.nova.desk.now();
+    let one = |(agent, [hours, week]): (&str, [u8; 2])| {
+        let span = |minutes: i64, percent| Span {
+            model: String::new(),
+            minutes: Some(minutes as _),
+            percent,
+            until: Some(now + minutes * 20_000),
+        };
+        Used { agent: agent.into(), at: now, spans: vec![span(300, hours), span(10_080, week)], ..Used::default() }
+    };
+    let all = ["claude", "codex"].into_iter().zip(all).map(one).collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Plans(all)));
+}
+
+#[test]
+#[ignore = "NOVA_PICTURES=<folder>"]
+fn the_foot() {
+    let load = |busy, used, free| {
+        LOAD.set(Some(Load { busy, cores: 10, used, all: 24.0, net: [0.0; 2], disk: Some([free, 494.0]) }));
+    };
+    each("foot", |s, shot| {
+        here(s, 16);
+        plans(s, [[34, 61], [12, 71]]);
+        load(0.12, 9.3, 212.0);
+        s.over_nothing();
+        shot(s, "1-a-calm-day");
+        for (what, name) in [("#says-plan-claude", "2-pointer-on-a-plan"), ("#says-memory", "3-pointer-on-memory")] {
+            if let Some(it) = s.all(what).first().copied() {
+                s.over(it);
+                shot(s, name);
+            }
+        }
+        s.over_nothing();
+        plans(s, [[93, 74], [12, 71]]);
+        load(0.97, 23.2, 20.0);
+        shot(s, "4-nearly-used-up");
+        LOAD.set(None);
     });
 }

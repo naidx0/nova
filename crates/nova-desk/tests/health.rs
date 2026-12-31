@@ -496,7 +496,9 @@ fn the_bottom_line_says_each_plan_and_the_computer_and_only_what_the_person_want
         Load { busy: 0.124, cores: 10, used: 9.26, all: 24.0, net: [61_000.0, 3_000.0], disk: Some([38.4, 494.0]) };
     let says = |w: &World| {
         let all = w.app.desk.numbers(Some(&load)).into_iter();
-        all.filter(|it| it.fact != Fact::Computers).map(|it| (it.words, it.parts, it.part, it.heard)).collect::<Vec<_>>()
+        all.filter(|it| it.fact != Fact::Computers)
+            .map(|it| (it.words, it.parts, it.part, it.heard))
+            .collect::<Vec<_>>()
     };
     let one = |words: &str, part, heard: &str| (words.to_owned(), vec![], part, heard.to_owned());
     let part = |name: &str, says: &str| (name.to_owned(), says.to_owned());
@@ -1709,11 +1711,12 @@ fn a_plan_that_counts_only_groups_of_models_stands_at_the_foot_with_its_fullest(
     let numbers = w.app.desk.numbers(None);
     let of = |agent: &str| numbers.iter().find(|it| it.agent == agent).map(|it| (it.part, it.parts.len())).unwrap();
     assert_eq!(of("antigravity"), (Some(61), 0));
-    assert_eq!(
-        of("claude"),
-        (Some(5), 0),
-        "beside a stretch for all a single model waits on the page"
-    );
+    assert_eq!(of("claude"), (Some(5), 0), "beside a stretch for all a single model waits on the page");
+    // Nearly empty and bright, with no word why: the light goes with what the ring shows.
+    let opus = vec![span("", 300, 5), span("Opus", 10_080, 95)];
+    w.app.desk.hear(&road(0), Down::Plans(vec![spans("claude", opus)]));
+    let it = w.app.desk.numbers(None).into_iter().find(|it| it.agent == "claude").unwrap();
+    assert_eq!((it.part, it.nearly), (Some(5), false));
 }
 
 /// Codex was updated, and the window named its old version and its old models until it was opened anew. What an engine of
