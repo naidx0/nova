@@ -410,10 +410,8 @@ fn only_what_one_is_signed_in_to_stands_in_the_list_and_add_has_the_others() {
     }
     w.app.desk.move_model(Move::Enter);
     let (grok, omp) = ("Grok Build".to_owned(), "OMP".to_owned());
-    let all = [
-        (grok, "not signed in".into(), "Sign in"),
-        (omp, "not on this computer, takes all your plans".into(), "Install"),
-    ];
+    // What the button says stands nowhere else.
+    let all = [(grok, String::new(), "Sign in"), (omp, "takes all your plans".into(), "Install")];
     assert_eq!(others(&w.app.desk), all);
     let rows = w.app.desk.choosing().unwrap().rows();
     assert_eq!(rows[..closed.len()], closed, "nothing over it moves");
