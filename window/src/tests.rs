@@ -647,6 +647,9 @@ impl Screen {
     /// The gear, and there its first page: for who has begun nothing yet the settings open at what is not set up.
     pub fn general(&mut self) {
         self.press("#settings");
+        if self.all("#list-appearance").is_empty() && !self.all("#list-general").is_empty() {
+            return self.press("#list-general");
+        }
         self.press("#list-appearance");
     }
 

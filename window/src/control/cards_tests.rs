@@ -106,6 +106,90 @@ fn a_ring_at_the_gear_leads_to_what_is_not_set_up_until_i_say_not_now() {
 }
 
 /// A press on a card that lacks something makes it the wide one, and one on what is done leads to its page.
+/// "It should persist until you pretty much fill out or have populated at least everything so it's easy to see."
+#[test]
+fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
+    let mut s = knows(Screen::new());
+    // What a Mac has to allow is one more there, and done.
+    let mac = usize::from(cfg!(target_os = "macos"));
+    assert_eq!(s.says(".start-far"), format!("Set up, {} of {}", 1 + mac, 4 + mac));
+    assert_eq!(
+        (s.says(".start-asks"), s.each(".start-card .act.main")),
+        ("Your other computer".into(), vec!["Add".to_owned()])
+    );
+    assert_eq!(s.all(".start-card > .ribbon").len(), 1);
+    for (wide, high) in [(1440.0, 900.0), (480.0, 700.0)] {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        let (card, field) = (s.rect(s.one(".start-card")), s.rect(s.one("[id^=paper-]")));
+        assert!(card[1] >= field[1] + field[3], "{card:?} is under the box {field:?}");
+        assert!(card[0] >= 0.0 && card[0] + card[2] <= wide, "{card:?} at {wide}");
+    }
+    // While somebody writes nothing stands there but what they write.
+    s.types("plums");
+    s.run(400.0);
+    assert!(s.all(".start-card").is_empty());
+    s.instead("");
+    s.run(400.0);
+    s.press(".start-later");
+    s.run(400.0);
+    assert!(s.all(".start-card").is_empty());
+    assert_eq!(s.says(".start-line"), "Set up, 3 left");
+    let mut s = knows(s.again());
+    assert_eq!(s.says(".start-line"), "Set up, 3 left", "also the next day");
+    s.press(".start-line");
+    s.run(400.0);
+    assert_eq!(s.says(".set-head h2"), "Set up");
+    for _ in 0..3 {
+        s.press("#card-later");
+        s.run(400.0);
+    }
+    s.press("#settings-close");
+    s.run(600.0);
+    assert!(s.all(".start-line, .start-card").is_empty(), "nothing is left");
+}
+
+#[test]
+fn the_card_of_a_new_tab_does_what_it_says() {
+    let mut s = knows(Screen::new());
+    s.press(".start-card .act.main");
+    s.until("where the other computer comes in", |s| s.says(".set-head h2") == "Connections");
+    s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
+    s.run(600.0);
+    // Who can be chosen among stands in the settings.
+    let mut s = with(&json!([]));
+    s.press(".minute-later");
+    s.run(600.0);
+    assert_eq!(
+        (s.says(".start-asks"), s.says(".start-card .act.main")),
+        ("Which plan do you have?".into(), "Choose".into())
+    );
+    s.press(".start-card .act.main");
+    s.run(600.0);
+    assert_eq!((s.says(".set-head h2"), s.says(".card-head")), ("Set up".into(), "Which plan do you have?".into()));
+}
+
+/// "The setup should always be there, just maybe under Key or something like that."
+#[test]
+fn when_all_is_done_the_set_up_stands_below_the_keys_with_a_way_to_change_each() {
+    let mut s = knows(Screen::new());
+    gear(&mut s);
+    assert_eq!(s.each(".set-list-name")[0], "Set up");
+    assert!(s.all(".card-change").is_empty(), "one thing at a time");
+    for _ in 0..3 {
+        s.press("#card-later");
+        s.run(400.0);
+    }
+    assert_eq!(s.each(".set-list-name").last().unwrap(), "Set up");
+    assert_eq!(s.says(".set-head h2"), "All set");
+    assert_eq!(s.says("#card-agent .card-change"), "Change");
+    // What was put off is found there still.
+    assert_eq!(s.says("#card-services-do"), "Connect");
+    s.press("#card-agent .card-change");
+    s.run(400.0);
+    assert_eq!(s.says(".set-head h2"), "Connections");
+}
+
 #[test]
 fn the_card_that_i_press_is_the_wide_one() {
     let mut s = knows(Screen::new());

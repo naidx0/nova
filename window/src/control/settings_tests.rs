@@ -16,6 +16,10 @@ fn opened() -> Screen {
 }
 
 fn page(s: &mut Screen, name: &str) {
+    if PAGES.contains(&name) && s.all(&format!("#list-{name}")).is_empty() {
+        s.press("#list-general");
+        s.run(400.0);
+    }
     s.press(&format!("#list-{name}"));
     s.run(400.0);
 }
@@ -59,7 +63,7 @@ fn each_setting_is_on_one_page_and_a_page_begins_with_a_few() {
 #[test]
 fn whoever_is_led_to_a_rare_setting_sees_it() {
     let mut s = opened();
-    for (key, name) in [("visits", "browser"), ("help-learns", "appearance"), ("calls", "notifications")] {
+    for (key, name) in [("visits", "browser"), ("help-learns", "agents"), ("calls", "notifications")] {
         super::to_setting(&mut s.window.nova, key);
         s.run(600.0);
         assert_eq!(s.all(&format!("#list-{name}.on")).len(), 1, "{key}: {}", s.says(".set-page"));
@@ -178,18 +182,130 @@ fn more_says_what_lies_in_it() {
     }
 }
 
+/// "Should kind of have a dropdown in general and each separate part under it."
 #[test]
-fn there_are_eight_pages_and_the_last_one_is_this_computer() {
+fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
+    const PARTS: [&str; 5] = ["Appearance", "Agents", "Browser", "Notifications", "Computers"];
     let mut s = opened();
-    let names = s.each(".set-list-name");
-    let this = if cfg!(target_os = "macos") { "This Mac" } else { "This PC" };
-    assert_eq!(names, ["Set up", "Look", "Agents", "Browser", "Notifications", "Connections", "Keys", this]);
+    let names = |s: &Screen| s.each(".set-list-name");
+    let open = |s: &Screen| {
+        s.window.ui.attr(s.one("#list-general"), "aria-expanded").and_then(|it| it.text()).as_deref() == Some("true")
+    };
+    assert_eq!(names(&s), ["Set up", "General", "Connections", "Keys"]);
+    assert!(!open(&s));
+    s.press("#list-general");
+    s.run(400.0);
+    let all: Vec<_> = ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Keys"]).collect();
+    assert_eq!(names(&s), all);
+    assert!(open(&s) && s.says(".set-head h2") == "Appearance", "the first of them shows");
+    // The parts stand further in than what is beside General.
+    let left = |s: &mut Screen, name: &str| s.rect(s.one(&format!("#list-{name} .set-list-name")))[0];
+    assert!(left(&mut s, "browser") > left(&mut s, "keys") + 8.0);
+    s.press("#list-browser");
+    s.run(200.0);
+    s.press("#list-general");
+    s.run(400.0);
+    assert_eq!(names(&s).len(), 4);
+    assert_eq!((s.says(".set-head h2"), s.all("#list-general.on").len()), ("Browser".into(), 1), "its page stays");
+    // Folded, and so it is the next time, also for who opens the gear where a part of it shows.
+    let mut s = s.again();
+    s.press("#settings");
+    s.run(400.0);
+    assert_eq!(names(&s).len(), 4);
+    // A way that leads into it opens it.
+    super::to_setting(&mut s.window.nova, "calls");
+    s.run(400.0);
+    assert!(open(&s) && s.all("#list-notifications.on").len() == 1);
+    let mut s = s.again();
+    s.press("#settings");
+    s.run(400.0);
+    assert!(open(&s), "and that stays as well");
+}
+
+/// "We need to make sure everything is actually ordered correctly": what one changes often is on top, then what belongs
+/// together, and what takes something away is last.
+#[test]
+fn the_lines_of_a_page_stand_in_the_right_order() {
+    let mut s = opened();
+    for (name, all) in [
+        ("appearance", &["frame", "size", "lines", "slim"][..]),
+        (
+            "agents",
+            &[
+                "agents-may",
+                "begins-with",
+                "renews",
+                "names",
+                "tidy-tabs",
+                "tidy-sessions",
+                "help-words",
+                "help-slips",
+                "help-next",
+                "help-learns",
+            ],
+        ),
+        (
+            "browser",
+            &["search-with", "bookmarks-bar", "agents-use", "sign-ins", "agents-pages", "agents-open", "visits"],
+        ),
+        ("notifications", &["calls", "calls-for-all", "number"]),
+    ] {
+        super::to_setting(&mut s.window.nova, all[0]);
+        s.run(400.0);
+        if !s.all("#settings-more").is_empty() {
+            s.press("#settings-more");
+            s.run(600.0);
+        }
+        let settings = s.window.nova.desk.settings();
+        let mut found: Vec<_> = there(&s)
+            .into_iter()
+            .map(|key| {
+                let first = settings
+                    .iter()
+                    .find(|it| it.key == key)
+                    .unwrap()
+                    .all
+                    .first()
+                    .map_or(String::new(), |one| format!(", .set-page #{key}-{}", one.0));
+                let may = if key == "agents-may" { ", .set-page .may-do" } else { "" };
+                let node = s.all(&format!(".set-page #{key}{first}{may}"))[0];
+                (s.rect(node)[1] as i32, key)
+            })
+            .collect();
+        found.sort_unstable();
+        let found: Vec<_> = found
+            .into_iter()
+            .map(|it| it.1)
+            .filter(|it| !it.starts_with("line-") && !it.starts_with("foot-") && *it != "brings")
+            .collect();
+        assert_eq!(found[..all.len().min(found.len())], *all, "{name}");
+    }
+}
+
+/// This one first, then the way to the others, and what takes Nova away is the last of all.
+#[test]
+fn computers_says_which_one_this_is_and_leads_to_the_others() {
+    let mut s = opened();
+    let here = nova_desk::connected::here(&s.window.nova.desk).map(|at| s.window.nova.desk.nick(at)).unwrap();
     page(&mut s, "computers");
-    assert!(
-        s.says(".settings-page").starts_with(concat!("Nova ", env!("CARGO_PKG_VERSION"))),
-        "{}",
-        s.says(".set-page")
-    );
+    s.press("#settings-more");
+    s.run(600.0);
+    let text = s.says(".settings-page");
+    let mut last = 0;
+    for says in [
+        &*here,
+        concat!("Nova ", env!("CARGO_PKG_VERSION")),
+        "Your work is kept in",
+        "Your other computers",
+        "No telemetry",
+        "Tell us what broke",
+    ] {
+        let at = text[last..].find(says).unwrap_or_else(|| panic!("{says} after {last} in {text}"));
+        last += at;
+    }
+    s.press("#other-computers");
+    s.run(400.0);
+    assert_eq!(s.says(".set-head h2"), "Connections");
 }
 
 /// Not only ours.
@@ -247,6 +363,8 @@ fn the_field_and_every_page_are_there_in_a_small_window() {
     let [x, y, w, h] = s.rect(s.one("#settings-find"));
     assert!(x >= 0.0 && x + w <= 480.0 && y >= 0.0 && h > 0.0, "{x} {y} {w} {h}");
     // One sees that there are more of them than there is room for.
+    s.press("#list-general");
+    s.run(400.0);
     let cut = s.all(".set-list").into_iter().any(|it| {
         let ([x, _, w, _], [left, _, room, _]) = (s.rect(it), s.rect(s.one(".set-lists")));
         x + 16.0 < left + room && x + w > left + room
