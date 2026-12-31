@@ -995,3 +995,5 @@
   .over-inbox .mail-acts:has(> .act) :is(.mail-ways .act:not([data-does="give"]) .mail-way > span, .mail-ways kbd) { display: none; }
   .over-inbox .mail-acts:has(> .act) .mail-ways .act:not([data-does="give"]) .mail-way .ico { display: block; }
 }
+.panel-asks .knows-lead { color: inherit; overflow-wrap: anywhere; }
+.panel-asks .knows-lead:hover { color: var(--words); }

@@ -223,6 +223,8 @@ pub struct Page {
     through: Through,
     at: Option<At>,
     open: Option<At>,
+    /// The address that this one had read stands there whole.
+    whole: Option<MemoryId>,
     field: Option<Field>,
     /// Something stands in the field for words to an agent.
     typed: bool,

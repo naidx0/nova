@@ -28,6 +28,18 @@ pub enum Whence {
         id: ThingId,
         item: Option<ItemId>,
     },
+    /// Where an address leads that was read, and all of it as the engine kept it. One reads that only when one asks.
+    Place {
+        name: String,
+        whole: String,
+    },
+}
+
+/// The computer in the first address of these words. Who signs in there and what is asked of it are no part of it.
+fn place(what: &str) -> Option<String> {
+    let ends = |c: char| c.is_whitespace() || "/\\?#\"'`,;)<>".contains(c);
+    let host = what.split_once("://")?.1.split(ends).next()?.rsplit('@').next()?;
+    (!host.is_empty()).then(|| host.to_lowercase())
 }
 
 impl Known {
@@ -47,7 +59,7 @@ impl Whence {
             Self::Words(it) => it.clone(),
             Self::Day(at) => words::on_day(*at, now, ahead),
             Self::Ago(at) => words::used_ago(*at, now, ahead),
-            Self::Session { name, .. } => name.clone(),
+            Self::Session { name, .. } | Self::Place { name, .. } => name.clone(),
         }
     }
 }
@@ -90,7 +102,11 @@ impl Desk {
         match &it.came {
             Came::Found { file, .. } => all.push(words(&format!(" from {file}"))),
             Came::Outside { what, .. } => {
-                all.push(words(&format!(", after it had read {what}")));
+                all.push(words(", after it had read "));
+                all.push(match place(what).filter(|name| name != what) {
+                    Some(name) => Whence::Place { name, whole: what.clone() },
+                    None => words(what),
+                });
             }
             Came::Here => {}
         }

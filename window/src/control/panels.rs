@@ -4,8 +4,8 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::panels::{DAYS, Panel};
-use nova_desk::whence::{Known, WAITS_WHY};
-use nova_desk::{Desk, words};
+use nova_desk::whence::{Known, WAITS_WHY, Whence};
+use nova_desk::{Desk, Sentence, words};
 use nova_model::{MemoryId, SortedBy};
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBehavior, ui};
 
@@ -209,7 +209,7 @@ fn asks(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, n: usize, it: 
             for it in it.rows.iter().filter_map(|id| d.sentence_of(*id)), key = it.id.to_string() {
                 <div id={format!("panel-asks-{}", it.id)} class="panel-asks" role="group" aria-label={it.text.clone()}>
                     <p>{&it.text}</p>
-                    <em>{whence(d, it.id)}</em>
+                    <em>for (n, part) in parts(d, &it).iter().enumerate(), key = n { <span>{|doc: &mut Document, at| told(doc, at, nova, page, it.id, part)}</span> }</em>
                     <div class="panel-ways">
                         <button class="act pill" data-does="keep" on:click={{ let (id, text) = (it.id, it.text.clone()); press(move |n| n.act(|d| d.reword(id, &text))) }}>"Keep"</button>
                         <button class="act bare" data-does="forget" aria-label={format!("Forget: {}", it.text)} on:click={{ let id = it.id; press(move |n| change(n, |page, d| page.forget(d, id))) }}>"Forget"</button>
@@ -275,9 +275,20 @@ pub fn closes(nova: &mut Nova, keys: bool) {
 /// Where a new one comes from, without who had it last.
 fn whence(d: &Desk, id: MemoryId) -> String {
     let Some(it) = d.sentence_of(id) else { return String::new() };
+    parts(d, &it).iter().map(|it| it.says(d.now(), super::wall())).collect()
+}
+
+fn parts(d: &Desk, it: &Sentence) -> Vec<Whence> {
     let project = it.folder.as_deref().map(|folder| d.project_name(folder));
-    let line: Vec<_> = d.whence(&it, project).iter().map(|it| it.says(d.now(), super::wall())).collect();
-    line.into_iter().take_while(|it| it != ".").collect()
+    d.whence(it, project).into_iter().take_while(|it| *it != Whence::Words(".".into())).collect()
+}
+
+/// Only an address is pressed here: what leads elsewhere is in the panel itself.
+fn told(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: MemoryId, part: &Whence) -> NodeId {
+    match part {
+        Whence::Place { .. } => memory::tells(doc, at, page, of, part),
+        part => ui!(retain doc, at => <span>{part.says(nova.desk.now(), super::wall())}</span>),
+    }
 }
 
 pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: &Known) -> NodeId {
