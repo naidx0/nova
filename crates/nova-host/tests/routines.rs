@@ -990,7 +990,8 @@ async fn a_window_that_goes_again_in_the_middle_brings_no_second_line() {
     };
     refused(1).await;
     let mut w = Window::open(at);
-    w.until("it runs", |w| w.routines.get(&id).is_some_and(|it| it.runs[0].came == Came::Runs)).await;
+    // The one that was refused may still be about to end.
+    w.until("the next runs", |w| w.routines.get(&id).is_some_and(|it| it.runs.len() == 2)).await;
     w.look_at(nova).await;
     assert_eq!(says(&w, nova, "Open Nova"), 1);
     shows_its_page(&mut w, id, 1).await;
