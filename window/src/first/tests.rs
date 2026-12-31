@@ -419,6 +419,31 @@ fn what_stands_under_each_stays_in_its_tile() {
     }
 }
 
+/// In the least window a tile is one line, and its number stood on "OpenCode" and on most of the other names.
+#[test]
+fn no_number_stands_on_a_name_in_any_window() {
+    for all in [json!([]), omp(Some("19.9.0"), &[])] {
+        let mut s = Screen::with(|data| {
+            std::fs::write(data.join("absent"), "").unwrap();
+            agents(data, &all);
+        });
+        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0), (480.0, 400.0)] {
+            s.window.ui.set_viewport(wide, high, 1.0);
+            s.until("the answers", |s| !s.all(".minute-plan").is_empty());
+            s.run(400.0);
+            for tile in s.all(".minute-plan") {
+                let name = s.rect(s.window.ui.query_all_in(tile, ".minute-name").unwrap()[0]);
+                for key in s.window.ui.query_all_in(tile, ".minute-key").unwrap() {
+                    let key = s.rect(key);
+                    let meets = |at: usize| key[at] < name[at] + name[at + 2] && name[at] < key[at] + key[at + 2];
+                    let says = s.window.ui.text_content(tile);
+                    assert!(!(meets(0) && meets(1)), "{wide} x {high}, {says}: {key:?} on {name:?}");
+                }
+            }
+        }
+    }
+}
+
 /// It has free models, so nobody has to sign in: one press on its tile, and the first of its models answers.
 #[test]
 fn opencode_comes_with_one_press_and_answers_with_a_free_model_before_any_sign_in() {
