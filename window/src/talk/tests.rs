@@ -5946,9 +5946,9 @@ fn all_who_help_stand_under_each_other_while_one_watches() {
     s.run(300.0);
     let cards = s.each(".helps .helper");
     assert!(!cards.iter().any(|it| it.contains("Waiting for the model")), "{cards:?}");
-    // The header already says the helpers are at work. Keep that status on the accessible name.
+    // What its program calls it nobody else knows, so it says that it is at work as the others do (118, #747).
     assert!(
-        cards[2].contains("Read pay.rs") && cards[2].contains("reviewer") && !cards[2].contains("At work"),
+        cards[2].contains("Read pay.rs") && !cards[2].contains("reviewer") && cards[2].contains("At work"),
         "{cards:?}"
     );
     let row = s.all(".helps .helper")[2];
