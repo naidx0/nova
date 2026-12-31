@@ -65,7 +65,11 @@ async fn one_that_waits_begins_on_a_computer_with_room() {
     quiet(&mut near).await;
     let all = came(&near, it.boss);
     assert!(all.len() == 1 && all[0].contains("The price is 7 euros"), "{all:?}");
-    assert!(!it.told(0).contains("say The price"), "it never began here: {}", it.told(0));
+    assert!(
+        !it.told(0).lines().any(|it| it.trim_start().starts_with("say The price")),
+        "it never began here: {}",
+        it.told(0)
+    );
     let told = it.told(1);
     assert_eq!(told.matches("say The price is 7 euros").count(), 1, "{told}");
     for not in ["Another helper had this task", "Nobody wrote down", "was stopped"] {
@@ -95,8 +99,9 @@ async fn what_it_was_told_in_line_goes_along() {
     let (it, mut near, _far) = Two::new().await;
     let [old, _] = two_wait(&it, &mut near).await;
     asks(&mut near, it.boss, &tool("say", json!({"to": old.0, "words": "Look at the ferry too"}))).await;
-    near.open(old);
-    until(&mut near, "it is told", |s| {
+    let mut look = it.seat(0).await;
+    look.open(old);
+    until(&mut look, "it is told", |s| {
         s.items()
             .iter()
             .any(|it| matches!(&it.body, Body::Said(it) if it.text.contains("the ferry") && it.sent == Sent::Waiting))

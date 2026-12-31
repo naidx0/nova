@@ -1,8 +1,11 @@
 //! Which helpers run now. One that is to begin takes a place, or stands in line until there is room. Who stands there says
 //! so in its row, so the line is the same after a kill.
 
-use crate::{Host, accounts, load::Room, loops, tools, turn::Order, words};
-use nova_model::{AtLimit, Body, Item, ItemId, Ms, Pick, Sent, Thing, ThingId, health::Used};
+use crate::{Host, accounts, load, load::Room, loops, tools, turn::Order, words};
+use nova_model::{
+    AtLimit, Body, Gone, Item, ItemId, Ms, NoCode, Pick, Row, Sent, Thing, ThingId, afar::HasRoom, health::Used,
+    of_account,
+};
 use nova_store::{Keep, Result, Write, now};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -17,6 +20,8 @@ const ALWAYS: usize = 2;
 const EVERY: Duration = Duration::from_secs(5);
 /// While nobody knows yet how full the computer is.
 const SOON: Duration = Duration::from_millis(1_200);
+/// Under a helper: the message with which it begins whether or not there is room, because a person wants that.
+const AT_ONCE: &str = "starts now";
 
 #[derive(Default)]
 pub struct Swarm {
@@ -58,6 +63,12 @@ impl Drop for Given<'_> {
 }
 
 impl All {
+    fn steps_out(&mut self, thing: ThingId) -> bool {
+        let before = self.line.len();
+        self.line.retain(|_, it| it.0 != thing);
+        self.line.len() < before
+    }
+
     /// Until when the plan of this one is used up.
     fn full(&self, pick: &Pick, plans: &[Used]) -> Option<Ms> {
         let model = pick.model.as_deref().unwrap_or_default();
@@ -124,13 +135,16 @@ impl Swarm {
         crate::lock(&self.all)
     }
 
-    /// After a start, before anybody begins: whoever stood in line stands there again.
+    /// After a start, before anybody begins: whoever stood in line stands there again, and whoever was at work keeps its
+    /// place and goes on.
     pub fn lines_up(&self, w: &Write, busy: &[ThingId]) -> Result<()> {
         for thing in busy {
-            if w.thing(*thing)?.is_some_and(|it| it.waits)
-                && let Some((item, pick)) = begins_with(w, *thing)?
-            {
+            let Some((item, pick)) = begins_with(w, *thing)? else { continue };
+            let Some(it) = w.thing(*thing)?.filter(|it| it.from.is_some()) else { continue };
+            if it.waits {
                 self.all().line.insert(item, (*thing, pick));
+            } else if tools::is_tried_again(w, item)? {
+                self.all().works.insert(*thing);
             }
         }
         Ok(())
@@ -138,7 +152,49 @@ impl Swarm {
 
     /// It works whether or not there is room.
     pub fn has_place(&self, thing: ThingId) {
-        self.all().works.insert(thing);
+        let mut all = self.all();
+        all.steps_out(thing);
+        all.works.insert(thing);
+    }
+
+    /// A person wants it to begin now. One that stands in no line has begun, or soon does.
+    pub fn begins(&self, thing: ThingId) {
+        let mut all = self.all();
+        if all.steps_out(thing) {
+            all.works.insert(thing);
+            all.room.takes();
+        }
+    }
+
+    /// Another one does its work, so nobody gives it a place any more. False: it has one.
+    pub fn steps_aside(&self, thing: ThingId) -> bool {
+        self.all().steps_out(thing)
+    }
+
+    /// Whoever stands in line and does not wait any more was stopped, or is gone. Those behind it move up.
+    pub fn hears(&self, rows: &[Row]) {
+        let all = self.all();
+        if all.line.is_empty() {
+            return;
+        }
+        let left = |row: &Row| match row {
+            Row::Thing(it) => (!it.waits).then_some(it.id),
+            Row::Gone(Gone::Thing(id)) => Some(*id),
+            _ => None,
+        };
+        if rows.iter().filter_map(left).any(|id| all.line.values().any(|it| it.0 == id)) {
+            self.moves.notify_one();
+        }
+    }
+
+    /// Whether one more could begin now. Nothing: ask again in a moment.
+    fn has_room(&self, plans: &[Used], fits: fn(&mut Room, usize) -> Option<usize>) -> Option<bool> {
+        let mut all = self.all();
+        let works = all.works.len();
+        if all.line.values().any(|(_, pick)| all.full(pick, plans).is_none()) {
+            return Some(false);
+        }
+        if works < ALWAYS { Some(true) } else { fits(&mut all.room, works).map(|it| it > 0) }
     }
 
     /// It has no program any more, or that only keeps what it left running.
@@ -183,6 +239,14 @@ impl Host {
         loops::held(self, "places", || {
             self.write(Keep::Soon, |w| w.thing(thing)).ok().flatten().map(|it| it.name).unwrap_or_default()
         });
+        let at_once = |w: &mut Write| {
+            let wants = w.kept::<ItemId>(AT_ONCE, thing.0)?;
+            Ok(wants == Some(item) || wants.is_some() && tools::is_tried_again(w, item)?)
+        };
+        if self.write(Keep::Soon, at_once).unwrap_or(false) {
+            self.swarm.has_place(thing);
+            return true;
+        }
         let stands = |before: Vec<Place>| {
             // In one go: else somebody gives it a place in between, and it stands in line all the same.
             let mut all = self.swarm.all();
@@ -213,7 +277,7 @@ impl Host {
     fn gives_places(self: &Arc<Self>) -> Vec<ThingId> {
         let plans = self.core().plans.clone();
         let mut told = Given(&self.swarm, vec![]);
-        let waits: Vec<_> = {
+        let (waits, lacks): (Vec<_>, _) = {
             // Whoever started it may have another account by now.
             let line: Vec<_> = self.swarm.all().line.iter().map(|(item, it)| (*item, it.clone())).collect();
             let line = self.write(Keep::Soon, |w| {
@@ -226,7 +290,8 @@ impl Host {
                 all.line.entry(item).and_modify(|it| it.1 = pick);
             }
             all.gives(&plans, self.limits.helpers, &mut told.1);
-            all.line.iter().map(|(item, (thing, pick))| (*item, *thing, all.full(pick, &plans))).collect()
+            let waits = all.line.iter().map(|(item, (thing, pick))| (*item, *thing, all.full(pick, &plans))).collect();
+            (waits, all.room.lacks(all.works.len()))
         };
         let given: Vec<_> = told.1.iter().map(|it| it.1).collect();
         if !given.is_empty() {
@@ -236,23 +301,30 @@ impl Host {
             return given;
         }
         let kept = self.change(|w| {
+            // Whoever waits for its plan is passed by, so it is before nobody.
+            let mut before = 0;
             for (item, thing, until) in waits {
                 let is = w.thing(thing)?.filter(Thing::busy);
                 // Somebody stopped it, or took its message back.
                 if is.is_none() || begins_with(w, thing)?.is_none_or(|it| it.0 != item) {
                     self.swarm.all().line.remove(&item);
-                } else if self.swarm.all().line.contains_key(&item) {
-                    w.change_thing(thing, |it| {
-                        it.waits = true;
-                        it.limit = until.map(|until| AtLimit { until: Some(until) });
-                        it.line = if until.is_some() { words::WAITS_LIMIT } else { words::WAITS_ROOM }.into();
-                    })?;
+                    continue;
                 }
+                if !self.swarm.all().line.contains_key(&item) {
+                    continue;
+                }
+                w.change_thing(thing, |it| {
+                    it.waits = true;
+                    it.limit = until.map(|until| AtLimit { until: Some(until) });
+                    it.lacks = until.is_none().then_some(lacks);
+                    it.line = until.map_or_else(|| words::waits_for(lacks, before), |_| words::WAITS_LIMIT.into());
+                })?;
+                before += usize::from(until.is_none());
             }
             for thing in &given {
                 w.change_thing(*thing, |it| {
                     if it.waits {
-                        (it.waits, it.limit, it.line) = (false, None, words::STARTING.into());
+                        starts(it);
                     }
                 })?;
             }
@@ -263,6 +335,56 @@ impl Host {
         }
         told.1.clear();
         given
+    }
+}
+
+fn starts(it: &mut Thing) {
+    (it.waits, it.limit, it.line) = (false, None, words::STARTING.into());
+}
+
+/// A person has this one begin now, whether or not there is room. True: it did wait. It is kept, so it begins also when
+/// Nova ends before its program is there.
+pub fn starts_now(w: &mut Write, thing: ThingId) -> Result<bool> {
+    let Some(it) = w.thing(thing)? else { return tools::refuse(NoCode::Missing, "This is not there any more.") };
+    if !it.waits {
+        return if it.busy() { Ok(false) } else { tools::refuse(NoCode::Late, "It does not wait any more.") };
+    }
+    if it.limit.is_some() {
+        return tools::refuse(NoCode::Late, "Its plan is used up, so it would not come far.");
+    }
+    let Some((item, _)) = begins_with(w, thing)? else {
+        return tools::refuse(NoCode::Late, "It does not wait any more.");
+    };
+    w.keep(AT_ONCE, thing.0, Some(&item))?;
+    w.change_thing(thing, starts)?;
+    Ok(true)
+}
+
+impl Host {
+    /// Whether a helper with this agent could begin here now, for another computer of the person.
+    pub async fn room_for(self: &Arc<Self>, agent: &str) -> HasRoom {
+        let plans = self.core().plans.clone();
+        let answers = |key: &String| {
+            let (name, account) = of_account(key);
+            let known = crate::lock(&self.lately).get(name).map(|it| (it.signed_in, it.info.clone()));
+            let out = known.is_some_and(|(signed_in, info)| {
+                info.is_some_and(|it| it.out) || signed_in == Some(false) && account.is_empty()
+            });
+            let pick = Pick { agent: key.clone(), model: None, effort: None };
+            name == agent && !out && self.swarm.full(&pick, &plans).is_none()
+        };
+        if !self.sign_ins().iter().any(answers) {
+            return HasRoom::NoAgent;
+        }
+        // It takes two looks to know how full it is.
+        for _ in 0..3 {
+            match self.swarm.has_room(&plans, self.limits.helpers) {
+                Some(true) => return HasRoom::Yes,
+                Some(false) => break,
+                None => sleep(load::FIRST).await,
+            }
+        }
+        HasRoom::Busy
     }
 }
 

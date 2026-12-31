@@ -371,6 +371,11 @@ async fn stand_in_line(
     (host, w, boss, works, all)
 }
 
+/// The next one, when it starts within a moment.
+async fn soon(programs: &mut Programs) -> Option<Program> {
+    tokio::time::timeout(Duration::from_millis(300), programs.next()).await.ok()
+}
+
 fn lines(w: &Window, all: &[ThingId]) -> Vec<String> {
     all.iter().map(|it| w.thing(*it).line.clone()).collect()
 }
@@ -499,30 +504,35 @@ async fn one_that_was_started_past_the_line_begins_after_a_kill_too() {
     w.ok(Act::StartNow { thing: all[2], at: None }).await;
     let now = all.remove(2);
     drop((host, works, boss));
-    while !programs.none() {
-        drop(programs.next().await);
+    while soon(&mut programs).await.is_some() {}
+    let host = here(folder.path(), &[&a], no_memory);
+    w.until("the host again", |w| w.starts.len() == 2).await;
+    let mut there = vec![];
+    let since = Instant::now();
+    while !there.iter().any(|(name, _): &(String, Program)| name == "three") {
+        assert!(since.elapsed() < LONG_ENOUGH, "{:?}", there.iter().map(|it| &it.0).collect::<Vec<_>>());
+        let mut p = programs.next().await;
+        there.push((does(&mut p).await.0, p));
     }
-    for time in 2..4 {
-        let host = here(folder.path(), &[&a], no_memory);
-        w.until("the host again", |w| w.starts.len() == time).await;
-        let mut there = vec![];
-        let begun = |w: &Window| w.thing(now).did.is_some() && !w.thing(now).waits;
-        let since = Instant::now();
-        while !there.iter().any(|(name, _): &(String, Program)| name == "three") {
-            assert!(
-                since.elapsed() < Duration::from_secs(20),
-                "{:?}",
-                there.iter().map(|it| &it.0).collect::<Vec<_>>()
-            );
-            let mut p = programs.next().await;
-            there.push((does(&mut p).await.0, p));
-        }
-        w.until("it is at work", begun).await;
-        w.until("the others stand where they stood", |w| lines(w, &all) == FOR_MEMORY[..2]).await;
-        drop(host);
-        drop(there);
-        while !programs.none() {
-            drop(programs.next().await);
+    w.until("it is at work", |w| !w.thing(now).waits && w.thing(now).did.is_some()).await;
+    // Those that were at work go on before them.
+    w.until("the others stand where they stood", |w| lines(w, &all) == FOR_MEMORY[..2]).await;
+    drop((host, there));
+    while soon(&mut programs).await.is_some() {}
+    // It was at work, and goes on with that once by itself. Nobody has to press again.
+    let _host = here(folder.path(), &[&a], no_memory);
+    w.until("the host again", |w| w.starts.len() == 3).await;
+    let mut there = vec![];
+    let goes_on = |w: &Window| {
+        w.all(now).any(|it| matches!(&it.body, Body::Said(it) if it.text.contains("go on") && it.sent == Sent::Taken))
+    };
+    let since = Instant::now();
+    while !goes_on(&w) {
+        assert!(since.elapsed() < LONG_ENOUGH && !w.thing(now).waits, "{}", w.thing(now).line);
+        w.wait(20).await;
+        while let Some(mut p) = soon(&mut programs).await {
+            does(&mut p).await;
+            there.push(p);
         }
     }
 }

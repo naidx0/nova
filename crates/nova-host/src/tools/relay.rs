@@ -3,7 +3,7 @@
 
 use super::{afar, *};
 use nova_model::{
-    Call, HostId, Plan, Relay,
+    Call, HostId, Plan, Relay, StartAt,
     parts::{Is, Part, Parts},
     sources::Read,
 };
@@ -44,6 +44,9 @@ struct Left {
     places: Vec<String>,
     /// Its session has heard what was finished before.
     heard: bool,
+    /// Nobody had begun: it only waited until there is room.
+    #[serde(default)]
+    fresh: bool,
 }
 
 fn left(w: &Write, thing: ThingId) -> Result<Option<Left>> {
@@ -111,10 +114,20 @@ pub fn refuses(w: &Write, act: &Act) -> Result<()> {
 }
 
 /// The person lets another helper go on with the work of this one, here or on another computer.
-pub fn goes_on(
+pub fn goes_on(w: &mut Write, host: &Host, which: (ThingId, ThingId, Option<HostId>)) -> Result<Vec<(ThingId, Order)>> {
+    takes_over(w, host, which, false)
+}
+
+/// One waits until there is room, and another one begins with its order at a computer that has some.
+pub fn begins_at(w: &mut Write, host: &Host, thing: ThingId, at: StartAt) -> Result<Vec<(ThingId, Order)>> {
+    takes_over(w, host, (thing, at.new, Some(at.on)), true)
+}
+
+fn takes_over(
     w: &mut Write,
     host: &Host,
     (thing, new, on): (ThingId, ThingId, Option<HostId>),
+    waits: bool,
 ) -> Result<Vec<(ThingId, Order)>> {
     let Some(old) = w.thing(thing)? else { return refuse(NoCode::Missing, "This is not there any more.") };
     if let Some(why) = is_over(w, thing)? {
@@ -144,11 +157,17 @@ pub fn goes_on(
 
     let items = w.oldest(thing, u32::MAX)?;
     let item = ItemId::new();
-    let mut had = had(w, &old, &items, parts, item)?;
-    let needs = needs_files(&items);
+    // On another computer it may have begun a moment ago.
+    let fresh = waits && old.on.is_none() && w.turn(thing)?.is_none() && latest_end(w, thing)?.is_none();
+    let mut had = Left { fresh, ..had(w, &old, &items, parts, item)? };
+    let needs = needs_files(&items) || waits && has_folder(w, &old)?;
     let name = words::unlike(w, me.id, None, base_name(&old).into())?;
     let relay = says(&had.parts, Relay { from: Some(thing), ..Relay::default() });
 
+    // From here on nobody gives it a place. When it has one it works on, and nothing is done twice.
+    if waits && (!old.waits || old.on.is_none() && !host.swarm.steps_aside(thing)) {
+        return refuse(NoCode::Late, "It has just begun here.");
+    }
     let mut orders = ends(w, host, &old, &name)?;
 
     // Of two that write in one folder neither has a copy, unless the first one had.
@@ -197,7 +216,11 @@ pub fn goes_on(
         errands::goes_to(w, thing, new)?;
     }
     let at = afar::place(to.as_ref()).unwrap_or_else(|| "this computer".into());
-    let note = format!("\"{}\" goes on with the work of \"{}\", on {at}.", plain(&name), plain(&old.name));
+    let note = if fresh {
+        format!("\"{}\" begins on {at} in the place of \"{}\", which waited.", plain(&name), plain(&old.name))
+    } else {
+        format!("\"{}\" goes on with the work of \"{}\", on {at}.", plain(&name), plain(&old.name))
+    };
     w.add(me.id, ItemId::new(), None, Body::Note(note))?;
     for id in crate::jobs::whom_it_helps(w, new)? {
         w.change_thing(id, |it| it.settled = false)?;
@@ -221,6 +244,11 @@ pub(super) fn had_read(w: &mut Write, thing: ThingId, read: &Read, on: &str) -> 
 pub(super) fn needs_files(items: &[Item]) -> bool {
     let uses = |it: &Call| matches!(it.tool, Tool::Read | Tool::Search | Tool::Write | Tool::Run);
     items.iter().any(|it| matches!(&it.body, Body::Call(call) if uses(call)))
+}
+
+/// One that has not begun says nothing of what it will need, and its order is about the project that it stands in.
+pub(super) fn has_folder(w: &Write, it: &Thing) -> Result<bool> {
+    Ok(w.workspace(it.workspace)?.is_some_and(|it| it.folder.is_some()))
 }
 
 /// Without the number that a name got because another had it.
@@ -270,7 +298,7 @@ fn had(w: &Write, old: &Thing, items: &[Item], parts: Parts, item: ItemId) -> Re
     } else {
         String::new()
     };
-    Ok(Left { from: old.id, item, task, later: told, parts, talk, places, heard: false })
+    Ok(Left { from: old.id, item, task, later: told, parts, talk, places, heard: false, fresh: false })
 }
 
 /// It is stopped with all that it started, nobody waits for it any more, and it is set aside.
@@ -348,9 +376,12 @@ fn listed<'a>(parts: impl Iterator<Item = &'a Part>) -> String {
 /// Behind the task of one that goes on with the work of another: what is finished, and what is missing.
 pub fn more(w: &Write, thing: ThingId, item: ItemId) -> Result<String> {
     let Some(it) = left(w, thing)?.filter(|it| it.item == item) else { return Ok(String::new()) };
-    let mut text = format!("\n\n{GOES_ON}");
+    let mut text = if it.fresh { String::new() } else { format!("\n\n{GOES_ON}") };
     if !it.later.is_empty() {
         text += &format!("\n\nWhat it was told later:\n{}", data("the talk with it", &it.later.join("\n")));
+    }
+    if it.fresh {
+        return Ok(text);
     }
     if it.parts.all.is_empty() {
         text += &format!("\n\n{NOBODY_KNOWS}");

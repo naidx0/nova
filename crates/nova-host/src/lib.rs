@@ -1477,7 +1477,7 @@ impl Host {
             self.clear();
         }
         // An act gives one order, and here there are several: what ends, and what begins.
-        let mut more = vec![];
+        let (mut more, mut begins) = (vec![], false);
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1500,6 +1500,16 @@ impl Host {
                 if let Act::GoOn { thing, new, on } = it.act {
                     more = tools::relay::goes_on(w, self, (thing, new, on))?;
                     return Ok(None);
+                }
+                if let Act::StartNow { thing, at } = it.act {
+                    if let Some(at) = at {
+                        more = tools::relay::begins_at(w, self, thing, at)?;
+                        return Ok(None);
+                    }
+                    if !tools::afar::is_far(w, thing)? {
+                        begins = swarm::starts_now(w, thing)?;
+                        return Ok(None);
+                    }
                 }
                 tools::relay::refuses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
@@ -1541,11 +1551,15 @@ impl Host {
                     {
                         self.has_heard();
                     }
+                    if let (Act::StartNow { thing, .. }, true) = (&it.act, begins) {
+                        self.swarm.begins(*thing);
+                        more.push((*thing, Order::Look));
+                    }
                     for (thing, order) in more.into_iter().chain(order) {
                         self.order(&mut core, thing, order);
                     }
                     self.after(&mut core, news);
-                    if matches!(it.act, Act::GoOn { .. }) {
+                    if matches!(it.act, Act::GoOn { .. } | Act::StartNow { .. }) {
                         self.answers.notify_waiters();
                     }
                     if let Act::Answer { ask, answer } = &it.act {
@@ -1562,7 +1576,13 @@ impl Host {
                 }
                 outcome
             }
-            Err(e) => Outcome::No(failed(e)),
+            Err(e) => {
+                // It may have stepped out of the line already. It asks for a place again, unless it has one.
+                if let Act::StartNow { thing, at: Some(_) } = it.act {
+                    self.order(&mut core, thing, Order::Look);
+                }
+                Outcome::No(failed(e))
+            }
         }
     }
 

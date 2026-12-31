@@ -3307,6 +3307,7 @@ impl Host {
         if news.rows.is_empty() && news.items.is_empty() {
             return;
         }
+        self.swarm.hears(&news.rows);
         #[cfg(feature = "pretend")]
         if let Some(record) = crate::WRITTEN.get() {
             for row in &news.rows {
@@ -4500,6 +4501,11 @@ fn settle(w: &mut Write, upon: ThingId) -> Result<Vec<ThingId>> {
 
 pub fn latest_end(w: &Write, thing: ThingId) -> Result<Option<Item>> {
     Ok(w.newest(thing, 0, 20)?.into_iter().find(|it| matches!(it.body, Body::Ended(_))))
+}
+
+/// Whether this message is there because the turn before it broke, and its helper goes on by itself.
+pub fn is_tried_again(w: &Write, item: ItemId) -> Result<bool> {
+    Ok(w.kept::<bool>(AGAIN, item.0)?.is_some())
 }
 
 /// Dropping the last child wait can make this end eligible for recovery in the same write.
