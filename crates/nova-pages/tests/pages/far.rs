@@ -213,7 +213,7 @@ fn no_site_gets_a_file_of_a_page_far_away() {
     let its = w.pages.open(Profile::Mine, &page);
     there.until(&w, "the page itself", || w.heard(its, |n| *n == News::Title("secret".into())));
     let before = there.asked.borrow().len();
-    let site = w.pages.open(Profile::Mine, &w.site.at(&format!("/steals?{picture}|{page}")));
+    let site = w.pages.open(Profile::Mine, &w.site.at(&format!("/reaches?{picture}|{page}")));
     // One that nobody looks at sleeps before it has tried all of it.
     w.looks(site);
     there.until(&w, "all that it tried", || w.site.heard("", "/took"));

@@ -155,10 +155,11 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
     match path {
         heavy if heavy.starts_with("/heavy/") => heavy::answer(path, query, body, cookie, port),
         // A site that knows the address of a picture and of a page of the person's, and wants to have them.
-        "/steals" => {
+        "/reaches" => {
             let (picture, its) = query.split_once('|').unwrap_or(query.split_once("%7C").unwrap_or_default());
+            // Words before it: a script in the head of a page has nowhere to put the frame yet.
             page(&format!(
-                r#"<script>const took = (it) => document.title = it; onmessage = (e) => took(e.data);
+                r#"<p>Mine</p><script>const took = (it) => document.title = it; onmessage = (e) => took(e.data);
                 const says = (it) => new Promise((done) => setTimeout(done, it));
                 (async () => {{
                     const img = new Image(); img.onload = () => took('picture'); img.src = '{picture}';
