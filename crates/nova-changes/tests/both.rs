@@ -30,9 +30,10 @@ fn the_old_page_has_its_old_looks_and_no_place_grows_for_ever() {
     let folder = w.room.path().join("previews");
     // One more than fits lies there already, the oldest first.
     fs::create_dir(&folder).unwrap();
-    for name in ["1", "2"] {
-        fs::File::create(folder.join(name)).unwrap().set_len(30 << 20).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(30));
+    for (name, at) in [("1", 1_000), ("2", 2_000)] {
+        let file = fs::File::create(folder.join(name)).unwrap();
+        file.set_len(30 << 20).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at)).unwrap();
     }
     let look = w.look(Span::Folder);
     let at = |path: &str| look.files.iter().position(|it| it.path == path).unwrap() as u32;
