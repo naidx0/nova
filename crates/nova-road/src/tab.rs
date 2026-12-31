@@ -725,7 +725,11 @@ fn plan(desk: &Desk, thing: ThingId) -> Option<Plan> {
         let lines = lines.collect();
         Step {
             id: Some(id),
-            state: if step.proposed() { "proposed" } else { far.words() },
+            state: match far {
+                _ if step.proposed() => "proposed",
+                Far::Works if step.thing.is_some_and(|it| desk.waits_for_plan(it).is_some()) => "waits for its plan",
+                far => far.words(),
+            },
             words: called(&step.words),
             whole: if called(&step.words) == step.words.trim() { String::new() } else { plain(&step.words) },
             done_when: if step.state == State::Done { String::new() } else { plain(&step.done_when) },

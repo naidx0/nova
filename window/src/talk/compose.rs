@@ -585,7 +585,11 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             let line = line.clone();
                             move |n| if page { plans::open(n, thing) } else { plans::list(n, thing, line.clone()) }
                         })}>
-                            if let Some((who, far)) = who { <span>{|doc: &mut Document, at| signs::helper(doc, at, who, far)}</span> }
+                            if let Some((who, far)) = who { <span>{|doc: &mut Document, at| if who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
+                                marks::draw(doc, at, Sign::Limit, Icon::Limit)
+                            } else {
+                                signs::helper(doc, at, who, far)
+                            }}</span> }
                             <span class="digits of" style:--letters={if waits { 0 } else { 2 * it.steps.len().to_string().len() + 2 }}>{|doc: &mut Document, at| crate::count::bare(doc, at, &if waits { it.count() } else { format!("{} of {}", it.at + 1, it.steps.len()) })}</span><span class="fades">{&it.says}</span>
                         </button>
                         if page && offer.is_none() && !nova.desk.is_guest(thing) {
