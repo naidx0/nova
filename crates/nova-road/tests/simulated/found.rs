@@ -202,13 +202,14 @@ fn storm(hows: &[End]) {
     let bools = [true, false];
     let mut late = vec![];
     let mut many = 0;
-    for (n, secs) in [2, 30, 300].into_iter().enumerate() {
+    for (n, secs) in [0, 2, 30, 300].into_iter().enumerate() {
         for (m, how) in hows.iter().enumerate() {
             for (k, first) in bools.into_iter().enumerate() {
                 for (j, moved) in bools.into_iter().enumerate() {
                     for both in bools {
                         let away = Away { first, how: *how, moved, both, secs };
-                        for seed in 0..seeds {
+                        // At once: what the other one still does about the end meets the new beginning.
+                        for seed in 0..seeds * if secs == 0 { 6 } else { 1 } {
                             many += 1;
                             let seed = seed * 97 + (n * 31 + m * 13 + k * 5 + j * 3) as u64;
                             let took = one(seed, false, away);
