@@ -3,8 +3,9 @@ import {absent, ago, asleep, button, clock, el, icon, keep, logo, lower, lowered
 const history = el("history")
 const follow = () => history.scrollHeight - history.clientHeight - history.scrollTop < 48
 const down = el("down")
-let bottom = true, put = 0, older
+let bottom = true, put = 0, older, pressed
 function end() {
+    pressed = null
     history.scrollTop = history.scrollHeight
     put = history.scrollTop
     bottom = true
@@ -18,6 +19,17 @@ history.addEventListener("scroll", () => {
     if (history.scrollTop < 600) older?.()
 }, {passive:true})
 down.onclick = end
+/** Whoever opens something in the talk reads there and not at the end. It is held before the desk hears of the press. */
+history.addEventListener("click", ({target}) => {
+    const head = target.closest("[aria-expanded],summary,.said>.more"), row = head && [...history.children].find(item => item.contains(head))
+    if (!row?.key || head.ariaExpanded && shownNow?.reach !== "Here") return
+    const opens = head.ariaExpanded ? head.ariaExpanded === "false" : head.matches("summary") ? !head.parentElement.open : !!row.querySelector("p.long")
+    pressed = {key:row.key, opens}
+    if (opens) bottom = false
+    places()
+}, true)
+/** A message goes to the end, and so does who sent it from beside a line that they had opened. */
+export const sends = () => { if (pressed) end() }
 for (const name of ["touchstart", "touchend", "touchcancel"]) history.addEventListener(name, event => {
     fingers = event.touches.length
     places()
@@ -675,10 +687,14 @@ export function talk(view, thread, press, open, changed) {
         near.clear()
     }
     shownNow = view
+    // Who shut again what they had opened is where they were: at the end the words go on.
+    if (pressed && !pressed.opens && history.scrollHeight - history.clientHeight - history.scrollTop < 1) end()
     const stay = changed || ended()
     older = view.older ? () => press("older") : null
     // Whoever reads further up goes on reading there, whatever comes above or gets smaller.
-    const line = stay ? null : [...history.children].find(item => item.offsetTop + item.offsetHeight > history.scrollTop), top = line?.getBoundingClientRect().top
+    // What was pressed is held before all else as long as it is in sight. It can be made anew, so it is found by its name.
+    const seen = stay ? [] : [...history.children].filter(item => item.key && item.offsetTop + item.offsetHeight > history.scrollTop && item.offsetTop < history.scrollTop + history.clientHeight)
+    const line = seen.find(item => item.key === pressed?.key) ?? seen[0], held = line?.key, top = line?.getBoundingClientRect().top
     const asks = view.rows.filter(row => row.choices?.length), ask = asks[0]
     const rows = [], all = view.rows.filter(row => !row.choices?.length)
     const last = all.findLast(row => row.follows)
@@ -733,7 +749,10 @@ export function talk(view, thread, press, open, changed) {
         bottom = false
         found.scrollIntoView({block:"center"})
     } else if (stay) end()
-    else if (line?.isConnected) history.scrollTop += line.getBoundingClientRect().top - top
+    else {
+        const now = held && [...history.children].find(item => item.key === held)
+        if (now) history.scrollTop += now.getBoundingClientRect().top - top
+    }
     if (changed) stands = undefined
     places()
 }

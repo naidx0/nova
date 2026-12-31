@@ -271,3 +271,14 @@ test("a long message of mine that is shown whole stays under the finger", async 
     await comes(page, [...parts(0, 20), long, ...parts(20, 22)])
     assert.ok(Math.abs(await at(page, ".said.you") - was) <= 1, `it went from ${was} to ${await at(page, ".said.you")}`)
 })
+
+test("who shuts what could not be read goes on with the words", async t => {
+    const all = [...parts(0, 20), ...looked_up(true)], page = await talks(t, all)
+    for (const open of [true, false]) {
+        await page.locator(".reads summary").tap()
+        assert.equal(await page.evaluate(() => document.querySelector(".reads details").open), open)
+    }
+    await comes(page, all)
+    await comes(page, [...all, ...parts(20, 26)])
+    assert.ok(await from_end(page) <= 1)
+})

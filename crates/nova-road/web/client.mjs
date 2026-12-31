@@ -7,7 +7,7 @@ import {Input, Sentence, invitation, replies} from "./input.mjs"
 import {draw} from "./draw.mjs"
 import {button, lower, node, sheet} from "./kit.mjs"
 import {computers} from "./list.mjs"
-import {came, closeCopy, fit, loader, placed} from "./talk.mjs"
+import {came, closeCopy, fit, loader, placed, sends} from "./talk.mjs"
 import {people, closeRoom} from "./room.mjs"
 
 const el = id => document.getElementById(id)
@@ -136,6 +136,7 @@ function controls() {
 function press(action, extra) {
     if (!failed && !changing && !adding && !leaving && !leavingRoom() && input.press(action, extra)) {
         if (action === "leave") main.inert = true
+        if (action === "send") sends()
         el("note").textContent = action === "leave" ? "Leaving room" : ""
         controls()
         return true
