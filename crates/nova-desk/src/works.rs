@@ -598,6 +598,22 @@ pub struct Sum {
     pub lacks: Vec<Lack>,
 }
 
+impl Sum {
+    /// In one line, which fits both the list with its heads and the card.
+    pub fn says(&self) -> String {
+        let here = match self.here {
+            0 => "Nothing works here yet".into(),
+            1 => "1 works here".into(),
+            n => format!("{n} work here"),
+        };
+        match self.missing {
+            0 => here,
+            1 => format!("{here}, 1 needs a sign-in"),
+            n => format!("{here}, {n} need a sign-in"),
+        }
+    }
+}
+
 /// The sign-in or the installer behind this press, where one press is enough. A plan stays with its computer, so it is missing
 /// here also when the other one has it.
 fn lack(d: &Desk, home: usize, row: Row, place: Place, it: &Stands) -> Option<Lack> {

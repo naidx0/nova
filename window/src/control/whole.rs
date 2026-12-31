@@ -95,10 +95,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, sum: &Sum, page: Option<&P
     ui!(retain doc, at =>
         <div class="whole-in">
             <div class="whole-top">
-                <p class="whole-sums digits" role="status">
-                    <span>{format!("Works here: {}", sum.here)}</span>
-                    if sum.missing > 0 { <span>{format!("Sign in here: {}", sum.missing)}</span> }
-                </p>
+                <p class="whole-sums digits" role="status">{sum.says()}</p>
                 if !goes && sum.lacks.len() > 1 {
                     <button id="sign-in-all" class="act main" on:click={press(round::all)}>"Sign in to all"</button>
                 } else if let Some(it) = one.filter(|_| !goes) {
@@ -121,14 +118,12 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let Some(sum) = page.connected.sum(&nova.desk) else { return at };
     ui!(retain doc, at =>
         <div>
-            <div id="whole" class="whole">{|doc: &mut Document, at| whole(doc, at, nova, &sum, Some(page))}</div>
-            if page.skills.open() {
-                <div id="whole-skills">
-                    for skill in page.skills.shown().iter(), key = skill.key {
-                        <div>{|doc: &mut Document, at| skills::one(doc, at, &nova.desk, page, skill)}</div>
-                    }
-                </div>
-            }
+            <div id="whole" class="whole-place">{|doc: &mut Document, at| whole(doc, at, nova, &sum, Some(page))}</div>
+            {|doc: &mut Document, at| crate::unroll::rolls(doc, at, page.skills.open(), |doc, at| ui!(retain doc, at => <div id="whole-skills">
+                for skill in page.skills.shown().iter(), key = skill.key {
+                    <div>{|doc: &mut Document, at| skills::one(doc, at, &nova.desk, page, skill)}</div>
+                }
+            </div>))}
             // Also why there are none.
             if page.skills.open() || page.skills.many() == 0 { <div>{|doc: &mut Document, at| skills::ends(doc, at, page)}</div> }
         </div>
@@ -139,6 +134,6 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
 pub fn card(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let Some(sum) = super::sum(nova) else { return at };
     ui!(retain doc, at =>
-        <div id="whole-card" class="whole whole-card" role="group" aria-label="This computer">{|doc: &mut Document, at| whole(doc, at, nova, &sum, None)}</div>
+        <div id="whole-card" class="whole-place whole-card" role="group" aria-label="This computer">{|doc: &mut Document, at| whole(doc, at, nova, &sum, None)}</div>
     )
 }

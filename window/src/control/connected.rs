@@ -718,6 +718,9 @@ pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row:
     // GitHub is no server, and says there only that it is signed in.
     let about =
         known.filter(|_| good && ours && server.is_none()).map_or_else(|| it.about.clone(), |it| it.what.into());
+    // The head over it says so already, and its button.
+    let said = works::several(d) && place_of.at == works::Where::SignIn && about.eq_ignore_ascii_case("not signed in");
+    let about = if said { String::new() } else { about };
     let waits = asking(d, row)
         || matches!(row, Row::Agent(at) if agent(d, at).is_some_and(|it| it.renewing || page.connected.signs.contains_key(&it.name)))
         || row == Row::GitHub && it.idle && page.connected.gets == Gets::Runs
