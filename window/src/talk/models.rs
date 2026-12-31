@@ -129,7 +129,7 @@ impl Models {
         if self.seen.is_none() || self.charts || self.high.0 != doc.viewport.h || !self.is_whole(doc, nova.larger()) {
             return;
         }
-        // "Add" goes, too, while one types: its line and the 2 over it, without the 4 that the effort then has more.
+        // "Add an agent" goes, too, while one types: its line and the 2 over it, without the 4 that the effort then has more.
         let add = drawn(doc, ".models-adds").map_or(0.0, |it| doc.box_size(it).h / nova.larger() - 2.0);
         let high = doc.box_size(self.list).h / nova.larger() + add;
         if high > self.high.1 + 0.5 {
@@ -182,7 +182,7 @@ impl Area for Models {
                 }
             }
         }
-        // "Add" does not scroll with them: it stands under the list as soon as that opens.
+        // "Add an agent" does not scroll with them: it stands under the list as soon as that opens.
         let add = all.pop_if(|it| it.0 == InList::Add);
         let index = nova.desk.uses_index();
         let dots = if index || self.charts { nova.desk.chart() } else { vec![] };
@@ -489,7 +489,7 @@ fn row_of(
             )
         }
         InList::Add => ui!(retain doc, at =>
-            <button class="row models-add" class:on={on} tabindex="-1" aria-expanded={c.adds.to_string()} on:click={press(|n| n.act(Desk::open_others))}><i:plus/><span class="fades">"Add"</span></button>
+            <button class="row models-add" class:on={on} tabindex="-1" aria-expanded={c.adds.to_string()} on:click={press(|n| n.act(Desk::open_others))}><i:plus/><span class="fades">"Add an agent"</span></button>
         ),
         InList::Other(n) => {
             let it = &c.others[n];

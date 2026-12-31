@@ -55,7 +55,7 @@ pub struct Model {
     pub full: String,
 }
 
-/// A program that one is signed in to, with all that it offers. Or one that waits under "Add".
+/// A program that one is signed in to, with all that it offers. Or one that waits under "Add an agent".
 #[derive(Clone, Debug, PartialEq)]
 pub struct Provider {
     /// Its place among the agents of its computer, as `Row::Agent` has it.
@@ -65,7 +65,7 @@ pub struct Provider {
     /// The account in use, when it has several.
     pub whose: String,
     /// What is in the way: it is signed out, not here, or does not say. And the one thing to do about that, where it can be done from
-    /// here. Of OMP it is always one more plan.
+    /// here.
     pub says: String,
     pub does: Option<(&'static str, Way)>,
 }
@@ -125,7 +125,7 @@ pub struct Choosing {
     last: Vec<(usize, usize)>,
     /// The account in use, of each program that has several.
     pub providers: Vec<Provider>,
-    /// Those that nobody is signed in to, and those that are not here yet. They stand under the last line, "Add".
+    /// Those that nobody is signed in to, and those that are not here yet. They stand under the last line, "Add an agent".
     pub others: Vec<Provider>,
     /// That line is open.
     pub adds: bool,
@@ -786,16 +786,10 @@ impl Desk {
         }
         let h = self.models_on(thing).unwrap_or(usize::MAX);
         let one = |(at, it): (usize, &AgentInfo)| {
-            // Whether it could be newer is nothing for here, as long as it works.
-            let says = match it.is() {
-                Is::Wrong => "has not answered yet".into(),
-                _ => String::new(),
-            };
-            let does = match says.is_empty() {
-                _ if h != self.home() => None,
-                true => known::takes_others(&it.name).then_some(("Add a plan", Way::Uses(at))),
-                false => connected::of_agent(self, at, Row::Agent(at)).does,
-            };
+            // Whether it could be newer, or take one more plan, is nothing for here, as long as it works.
+            let wrong = it.is() == Is::Wrong;
+            let says = if wrong { "has not answered yet".into() } else { String::new() };
+            let does = connected::of_agent(self, at, Row::Agent(at)).does.filter(|_| wrong && h == self.home());
             let whose = self.account_in_use(h, &it.name).unwrap_or_default().to_owned();
             Provider { at, agent: it.name.clone(), label: it.label.clone(), whose, says, does }
         };
@@ -1056,7 +1050,7 @@ impl Desk {
         self.show(Show::Models);
     }
 
-    /// A press on "Add": all that one cannot use yet stands under it, or goes.
+    /// A press on "Add an agent": all that one cannot use yet stands under it, or goes.
     pub fn open_others(&mut self) {
         if let Some(c) = &mut self.choosing {
             c.adds = !c.adds;
