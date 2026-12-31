@@ -99,6 +99,8 @@ def scrolls(programs, rounds, room, out):
             thumb = lambda n: (int(left + wide - 7), int(top + high - 20 - (high - 150) * n / many))
             win.post(0x200, 0, x, y); time.sleep(0.3)
             place = w.POINT(x, y); user.ClientToScreen(win.hwnd, ctypes.byref(place))
+            # No hand presses where it did not go to before.
+            if not by: win.post(0x200, 0, *thumb(0))
             says("begins"); time.sleep(0.3)
             drawn = lambda: [it.split() for it in frames.read_text().splitlines() if it.startswith("frame ")] if frames else []
             before = len(drawn())
@@ -120,7 +122,8 @@ def scrolls(programs, rounds, room, out):
             if got["seen"] != "visible": raise SystemExit("it was a page that nobody sees")
 
     def nova(program, kind, works):
-        win = program.start("scrolls")
+        # A folder of its own each time: a tab that was a page last makes the next one a page as well, and no agent hears the words.
+        win = program.start(f"scrolls-{Site.run}")
         try:
             user.SetWindowPos(win.hwnd, None, 0, 0, 1440, 900, 0x14)
             time.sleep(3)
@@ -130,6 +133,7 @@ def scrolls(programs, rounds, room, out):
                     if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
                     time.sleep(0.6)
             for n in range(works): does('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "stream 120"', "key Enter")
+            if (busy := len(line("tree .session.busy").get("nodes") or [])) < works: raise SystemExit(f"{busy} of {works} at work")
             does('click "#new-tab"', 'click "#new-page"', f'type "{at}/?{kind}&run={Site.run}"', "key Enter")
             time.sleep(4)
             r = next((it["rect"] for it in line("tree .page-lies").get("nodes") or [] if it["rect"][2] > 100), None)
