@@ -86,28 +86,31 @@
 /* Seen from another computer each picture on the way had to be sent (pace.rs). */
 :root.afar { --slides: 0ms; --turns: 0ms; --changes: 0ms; --glides: 0ms; }
 
-/* Glass, in three kinds and no fourth, the same on both systems. Small pills are clear: one sees what lies behind. The box and
-   what opens are frosted: a colour lies behind them and never a shape. What one reads for minutes is deep, nearly solid. Each has
-   the light of its row: under the pointer, and one step more for the one that the keyboard chose. */
+/* Glass, in three kinds and no fourth, the same on both systems. Small pills and what opens are clear, as 0.0.10 had it on a Mac:
+   one sees softly what lies behind. Through the box comes a colour and never a shape. What one reads for minutes is deep, nearly
+   solid. Each has the light of its row: under the pointer, and one step more for the one that the keyboard chose. */
 :root {
-  /* How much colour comes through what opens, and through what one reads for minutes: 0 is none, and as much as 0.0.10 let
-     through were 0.83 and 2.6. Every word is read and no line of a talk is a shape up to 0.45 and 1.35. More colour needs
-     more blur, and more blur takes longer, so Settings blur as much as their colour asks for. */
-  --frost-colour: 0.42; --deep-colour: 0.3;
-  --solid: rgb(38 38 38); --frosts: rgb(48 48 48); --clears: 3.5%;
+  /* How much colour comes through what one reads for minutes: 0 is none, and as much as 0.0.10 let through was 2.6. Every word is
+     read and no line of a talk is a shape up to 1.35. More colour needs more blur, and more blur takes longer, so Settings blur
+     as much as their colour asks for. */
+  --deep-colour: 0.3;
+  --solid: rgb(38 38 38); --question: rgb(48 48 48); --clears: 3.5%;
   --clear-fill: rgb(255 255 255 / var(--clears)); --clear-filter: blur(8px) nova-glass(); --clear-over: rgb(255 255 255 / 8%); --clear-held: rgb(255 255 255 / 12%);
-  --frost-fill: color-mix(in srgb, var(--frosts) 62%, transparent); --frost-filter: blur(24px) saturate(1.6) brightness(var(--frost-colour)); --frost-over: rgb(255 255 255 / 9%); --frost-held: rgb(255 255 255 / 16%);
+  --opens-fill: var(--clear-fill); --opens-filter: var(--clear-filter); --opens-over: var(--clear-over); --opens-held: var(--clear-held);
   --deep-fill: color-mix(in srgb, var(--solid) 88%, transparent); --deep-filter: blur(calc(49px + 50px * var(--deep-colour))) saturate(1.6) brightness(var(--deep-colour)); --deep-over: rgb(255 255 255 / 8%); --deep-held: rgb(255 255 255 / 14%);
   /* The box has the ground that it had when it was solid, and a little of what is behind it: it has no rim and stands out
      from the page by that ground alone. Its quiet words are read over a white picture and are no typed ones. */
   --writes: rgb(56 56 56); --writes-quiet: #b0b0b0; --writes-filter: blur(12px) saturate(1.6) brightness(0.35);
   /* Over a page of the browser, which is no part of the picture that the kit blurs. */
   --over-web: color-mix(in srgb, var(--solid) 90%, transparent); --card-fill: var(--clear-fill);
+  /* The ground of a question. In a talk there is only the page behind it, so there it blurs nothing. At the box the talk is, and
+     what one allows is read before all else: a colour comes through and never a shape. */
+  --question-fill: color-mix(in srgb, var(--question) 62%, transparent); --question-filter: blur(24px) saturate(1.6) brightness(0.42);
 }
 /* WebKit draws below the window, so the system blurs that page and it needs its own tint. */
 :root.clear { --over-web: color-mix(in srgb, var(--solid) 70%, transparent); }
 @media (prefers-reduced-transparency: reduce) {
-  :root, :root.clear { --clear-fill: var(--solid); --frost-fill: var(--solid); --deep-fill: var(--solid); --over-web: var(--solid); --clear-filter: none; --frost-filter: none; --deep-filter: none; }
+  :root, :root.clear { --clear-fill: var(--solid); --opens-fill: var(--solid); --question-fill: var(--solid); --deep-fill: var(--solid); --over-web: var(--solid); --clear-filter: none; --opens-filter: none; --question-filter: none; --deep-filter: none; }
 }
 
 /* The names under which the kit asks for the same things. */
@@ -116,7 +119,7 @@
   --l1: rgb(255 255 255 / 7%); --l2: rgb(255 255 255 / 10%); --l3: rgb(255 255 255 / 15%); --l4: rgb(255 255 255 / 24%);
   --bg-1: var(--window); --bg-2: var(--window); --bg-3: var(--page); --bg-4: var(--raised); --bg-5: var(--surface);
   --fill-1: rgb(255 255 255 / 3%); --fill-2: var(--under); --fill-3: rgb(255 255 255 / 10%); --fill-4: rgb(255 255 255 / 15%);
-  --pop-fill: var(--frost-fill); --pop-filter: var(--frost-filter);
+  --pop-fill: var(--opens-fill); --pop-filter: var(--opens-filter);
   --rim: inset 0 0 0 1px rgb(255 255 255 / 4.5%); --opens-shadow: 0 8px 28px rgb(0 0 0 / 30%), var(--rim); --pop-shadow: var(--opens-shadow);
   /* What opens has half of the light on its edge. A pill has little else to be seen by, and Settings are read for minutes. */
   --stays-shadow: 0 8px 28px rgb(0 0 0 / 30%), inset 0 0 0 1px rgb(255 255 255 / 9%);

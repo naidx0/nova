@@ -32,6 +32,21 @@ pub struct Job {
     /// While it is stopped: Nova did that when its session was put away, so the press that brings that back starts it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub settled: bool,
+    /// It holds so many megabytes, runs for long, and nobody asked it for anything. The engine says so once, until somebody
+    /// stops it, keeps it or asks it for something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<u32>,
+}
+
+/// What a job holds now. It is another number at each look, so it is said only to whoever asks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Weight {
+    pub job: JobId,
+    /// Megabytes of memory, with all that it started. Nothing: the system does not say it.
+    pub mega: u32,
+    /// When somebody asked it for something last, as far as its engine saw: a line to one of its ports, or work. Before it
+    /// was looked at for the first time nobody knows, and then it is that time.
+    pub asked: Ms,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +70,13 @@ pub struct Running {
     /// started outside of Nova, and Nova does not end it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<ThingId>,
+    /// Megabytes of memory, with all that it started. Nothing: nobody knows.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub mega: u32,
+}
+
+fn nothing(it: &u32) -> bool {
+    *it == 0
 }
 
 impl Port {

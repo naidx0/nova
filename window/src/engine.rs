@@ -45,29 +45,34 @@ impl Engine {
         }
         let now = Instant::now();
         begun.push((self.folder.clone(), now));
-        let log = self.folder.join("engine.log");
-        // The one before may have ended by itself, and only its last words say why.
-        _ = std::fs::rename(&log, self.folder.join("engine.before.log"));
-        let log = std::fs::File::create(log)?;
-        let mut engine = Command::new(program);
-        engine
-            .arg("host")
-            .arg(&self.folder)
-            .args(self.pretend.then_some("--pretend"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(log);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            engine.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-        }
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut engine, 0);
-        nova_first::alone(|| nova_first::lean(&mut engine).spawn()).map(|_| Some(now + STARTS))
+        begins(program, &self.folder, self.pretend).map(|_| Some(now + STARTS))
     }
+}
+
+/// An engine that lives on without whoever started it.
+pub fn begins(program: &Path, folder: &Path, pretend: bool) -> io::Result<std::process::Child> {
+    let log = folder.join("engine.log");
+    // The one before may have ended by itself, and only its last words say why.
+    _ = std::fs::rename(&log, folder.join("engine.before.log"));
+    let log = std::fs::File::create(log)?;
+    let mut engine = Command::new(program);
+    engine
+        .arg("host")
+        .arg(folder)
+        .args(pretend.then_some("--pretend"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        engine.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut engine, 0);
+    nova_first::alone(|| nova_first::lean(&mut engine).spawn())
 }
 
 impl Road for Engine {
