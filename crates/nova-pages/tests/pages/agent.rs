@@ -96,6 +96,10 @@ pub const ALL: &[(&str, fn())] = &[
         "a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it",
         a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it,
     ),
+    (
+        "a_page_that_an_agent_only_read_is_let_go_and_comes_back_when_it_is_wanted",
+        a_page_that_an_agent_only_read_is_let_go_and_comes_back_when_it_is_wanted,
+    ),
 ];
 
 /// The number a look gives to a thing.
@@ -1460,4 +1464,23 @@ fn a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it() {
     assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "0", "it loaded again, and the agent waited for that");
     assert!(w.heard(pages[0], |n| *n == News::Loading));
     assert_eq!(w.does(pages[6], r#"return read("css=#n")"#), "1", "one that only slept");
+}
+
+/// Ten public pages that agents read held 940 MB asleep, for half an hour, though each had said all that it had to say.
+#[cfg_attr(windows, test)]
+fn a_page_that_an_agent_only_read_is_let_go_and_comes_back_when_it_is_wanted() {
+    let (_data, w) = world();
+    w.pages.has_memory(crate::world::roomy);
+    let [read, worked] = ["/words", "/count"].map(|at| w.open(at));
+    let words = w.look(read, true);
+    w.does(worked, r#"press("Add")"#);
+    w.look(worked, true);
+    sleeps(&w, read);
+    w.wait(Duration::from_secs(1));
+    w.news.borrow_mut().clear();
+    assert_eq!(w.look(read, true), words, "the agent waited until it was there again");
+    assert!(w.heard(read, |n| *n == News::Loading), "its program had ended, also where there is much memory");
+    assert_eq!(w.does(worked, r#"return read("css=#n")"#), "1");
+    let stayed = |n: &News| matches!(n, News::Loading | News::Asleep(_));
+    assert!(!w.heard(worked, stayed), "one that it worked on is at hand as before");
 }
