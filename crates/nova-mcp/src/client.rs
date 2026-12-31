@@ -1,9 +1,9 @@
 //! Nova as the one who uses a server: a program that it starts, or an address that it calls. The words of the protocol
-//! are at modelcontextprotocol.io, version 2025-11-25.
+//! are at modelcontextprotocol.io, versions 2025-11-25 and, for programs, 2026-07-28.
 
 mod slack;
 
-use crate::{KNOWN, PROTOCOL};
+use crate::{KNOWN, NEWEST, PROTOCOL};
 use nova_agents::process::{Process, find};
 use nova_model::servers::{Access, NO_PROGRAM, Patience, Reach, Ready, WANTS_KEY};
 use reqwest::{StatusCode, header::CONTENT_TYPE};
@@ -60,9 +60,16 @@ type Answer = Result<Value, Fault>;
 /// The engine trades a refused grant for a fresh one.
 pub type Renew = Arc<dyn Fn(uuid::Uuid) -> Pin<Box<dyn Future<Output = Result<Access, String>> + Send>> + Send + Sync>;
 
+/// The two ways to begin: the newest one, and that of all before.
+const DISCOVER: &str = "server/discover";
+const HELLO: &str = "initialize";
+
+fn me() -> Value {
+    json!({"name": "nova", "title": "Nova", "version": env!("CARGO_PKG_VERSION")})
+}
+
 pub(crate) fn hello() -> Value {
-    let me = json!({"name": "nova", "title": "Nova", "version": env!("CARGO_PKG_VERSION")});
-    json!({"protocolVersion": PROTOCOL, "capabilities": {"roots": {}}, "clientInfo": me})
+    json!({"protocolVersion": PROTOCOL, "capabilities": {"roots": {}}, "clientInfo": me()})
 }
 
 /// A tool that says nothing about changing things must wait for the person.
@@ -78,6 +85,8 @@ pub struct Client {
     // Hide every setting in complaints. In successful answers hide only private ones.
     values: Vec<(String, bool)>,
     ended: watch::Sender<bool>,
+    /// It speaks the newest version, so it keeps nothing from one call to the next.
+    newest: bool,
     /// Whole, as it told them.
     pub tools: Vec<Value>,
 }
@@ -136,6 +145,21 @@ impl Client {
         renew: Option<Renew>,
         on_loading: Option<Arc<dyn Fn(Duration) + Send + Sync>>,
     ) -> Result<Self, Fault> {
+        let both = matches!(ready.reach, Reach::Program { .. });
+        match Self::begin(ready, renew.clone(), on_loading.clone(), both).await {
+            // Some old ones end when their first word is another than hello. That one gets the hello alone.
+            Err(Fault::Lost(_)) if both => Self::begin(ready, renew, on_loading, false).await,
+            came => came,
+        }
+    }
+
+    /// `both`: it is asked in both ways at once which version it speaks.
+    async fn begin(
+        ready: &Ready,
+        renew: Option<Renew>,
+        on_loading: Option<Arc<dyn Fn(Duration) + Send + Sync>>,
+        both: bool,
+    ) -> Result<Self, Fault> {
         let start = Duration::from_millis(ready.patience.start);
         let cap = start * 5;
         let mut said = None;
@@ -162,7 +186,7 @@ impl Client {
         let mut values: Vec<_> = private.chain(settings).filter(|(s, _)| s.len() > 3).collect();
         values.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
         let ended = watch::Sender::new(false);
-        let mut me = Self { to, next: AtomicU64::new(1), patience, values, ended, tools: vec![] };
+        let mut me = Self { to, next: AtomicU64::new(1), patience, values, ended, newest: false, tools: vec![] };
         let began = Instant::now();
         let mut deadline = began + if loaded { cap } else { start };
         let mut last_told = began;
@@ -170,7 +194,7 @@ impl Client {
             tell(cap);
         }
         let tools = {
-            let hello = me.hello(cap);
+            let hello = me.hello(cap, both);
             tokio::pin!(hello);
             loop {
                 tokio::select! {
@@ -209,8 +233,37 @@ impl Client {
         Ok(me)
     }
 
-    async fn hello(&mut self, silent: Duration) -> Result<Vec<Value>, Fault> {
-        let said = self.ask_with("initialize", hello(), silent).await?;
+    async fn hello(&mut self, silent: Duration, both: bool) -> Result<Vec<Value>, Fault> {
+        let old = self.ask_with(HELLO, hello(), silent);
+        let said = if both {
+            // The first yes counts. So nobody waits for one that says nothing to what it does not know.
+            let new = self.ask_with(DISCOVER, json!({}), silent);
+            let knows = |came: Answer| {
+                let all = came.ok()?;
+                all["supportedVersions"].as_array()?.iter().any(|it| it == NEWEST).then_some(())
+            };
+            tokio::pin!(old, new);
+            tokio::select! {
+                biased;
+                came = &mut new => match knows(came) {
+                    Some(()) => None,
+                    None => Some(old.await?),
+                },
+                came = &mut old => match came {
+                    Ok(said) => Some(said),
+                    Err(why) => match knows(new.await) {
+                        Some(()) => None,
+                        None => return Err(why),
+                    },
+                },
+            }
+        } else {
+            Some(old.await?)
+        };
+        let Some(said) = said else {
+            self.newest = true;
+            return self.list(silent).await;
+        };
         let version = said["protocolVersion"].as_str().unwrap_or_default();
         if !KNOWN.contains(&version) {
             return Err(Fault::Says("It speaks a version of MCP that Nova does not know.".into()));
@@ -251,6 +304,14 @@ impl Client {
         let mut line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         // With it a server can say that it is still at it.
         line["params"]["_meta"] = json!({"progressToken": id});
+        if self.newest || method == DISCOVER {
+            // Nothing holds from one line to the next, so each says it all.
+            for (name, value) in
+                [("protocolVersion", NEWEST.into()), ("clientInfo", me()), ("clientCapabilities", json!({}))]
+            {
+                line["params"]["_meta"][format!("io.modelcontextprotocol/{name}")] = value;
+            }
+        }
         let mut ended = self.ended.subscribe();
         let answer = tokio::select! {
             answer = self.answer(id, line, silent) => answer,
@@ -261,6 +322,9 @@ impl Client {
             Fault::Says(words) => Fault::Says(self.hide(words)),
             Fault::Lost(words) => Fault::Lost(self.hide(words)),
         })?;
+        if self.newest && !matches!(answer["resultType"].as_str(), None | Some("complete")) {
+            return Err(Fault::Says("It asks for something that Nova does not give.".into()));
+        }
         // The protocol version and next page cursor stay between us and the service.
         let error = answer["isError"] == true;
         let shown = match method {
@@ -280,7 +344,7 @@ impl Client {
 
     /// Whether it may keep something from one call to the next, so that no other session may use it.
     pub fn alone(&self) -> bool {
-        true
+        !self.newest
     }
 
     /// For good, also for those who wait for an answer.
@@ -361,6 +425,8 @@ struct Waits {
     back: oneshot::Sender<Answer>,
     silent: Duration,
     until: Instant,
+    /// Which version it speaks was asked in both ways, and one answer is enough. That is never called off.
+    begins: bool,
 }
 
 /// Carries lines to one program and back until it ends or nobody wants it any more.
@@ -372,7 +438,8 @@ async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, fol
             it = told.recv() => match it {
                 Some(Told::Ask { id, line, silent, back }) => {
                     process.write(&line);
-                    open.insert(id, Waits { back, silent, until: Instant::now() + silent });
+                    let begins = line["method"] == HELLO || line["method"] == DISCOVER;
+                    open.insert(id, Waits { back, silent, until: Instant::now() + silent, begins });
                 }
                 Some(Told::Note(line)) => process.write(&line),
                 Some(Told::End) | None => return,
@@ -391,8 +458,10 @@ async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, fol
                 let over = |waits: &Waits| waits.back.is_closed() || waits.until <= Instant::now();
                 let ids: Vec<u64> = open.iter().filter(|(_, waits)| over(waits)).map(|(id, _)| *id).collect();
                 for (id, waits) in ids.into_iter().filter_map(|id| Some((id, open.remove(&id)?))) {
-                    let why = json!({"requestId": id});
-                    process.write(&json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": why}));
+                    if !waits.begins {
+                        let why = json!({"requestId": id});
+                        process.write(&json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": why}));
+                    }
                     _ = waits.back.send(Err(silent(waits.silent)));
                 }
             }

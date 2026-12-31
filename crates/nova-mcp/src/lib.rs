@@ -36,6 +36,8 @@ pub const MORE: &str = include_str!("more.json");
 pub use nova_model::does::{ALONE, NOVA, PROGRAM, READS, ROOM, refused};
 /// The newest version of the protocol that this was tried with. An agent that speaks an older one gets that one.
 const PROTOCOL: &str = "2025-11-25";
+/// In this one there is no hello any more. Each call stands alone, so a server may keep nothing for the next one.
+const NEWEST: &str = "2026-07-28";
 const KNOWN: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", PROTOCOL];
 /// How long the host may be away while a call waits.
 const AWAY: Duration = Duration::from_secs(10);
