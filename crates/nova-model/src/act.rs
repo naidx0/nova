@@ -25,6 +25,10 @@ pub struct Do {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
+    Bring {
+        agent: String,
+        session: String,
+    },
     MakeWorkspace {
         id: WorkspaceId,
         name: String,

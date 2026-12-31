@@ -393,8 +393,12 @@ impl Fake for Codex {
             {
                 fail(&self.id, "Invalid request: unknown variant `auto_review`, expected `user`")
             }
-            "thread/start" | "thread/resume" => {
+            "thread/start" | "thread/resume" | "thread/fork" => {
                 self.open = params.clone();
+                if method == "thread/fork" {
+                    self.open["threadId"] =
+                        format!("forked {}", params["threadId"].as_str().unwrap_or_default()).into();
+                }
                 let holds = match params["sandbox"].as_str() {
                     Some("danger-full-access") if self.names != "managed" => "dangerFullAccess",
                     Some("read-only") => "readOnly",

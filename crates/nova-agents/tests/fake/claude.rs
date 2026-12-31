@@ -723,7 +723,11 @@ impl Fake for Claude {
             tools["args"][0].as_str().unwrap_or(""),
             self.model,
             self.effort,
-            self.after("--resume"),
+            if self.args.iter().any(|arg| arg == "--fork-session") {
+                format!("forked {}", self.after("--resume"))
+            } else {
+                self.after("--resume").into()
+            },
         )
     }
 }

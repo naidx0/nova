@@ -224,3 +224,26 @@
 .slim .pages-part { align-self: stretch; }
 .slim .opened { width: 36px; margin: 0 auto; }
 .slim .opened-go { justify-content: center; padding: 0; }
+
+/* Bring sessions over */
+.high.bring-place { width: min(580px, 100vw - 32px); left: calc(50% - min(290px, 50vw - 16px)); top: max(64px, calc(50vh - 253px)); }
+.bring-sheet .room-head { padding: 10px 10px 14px; }
+.bring-sheet { display: flex; flex-direction: column; height: min(506px, calc(100vh - 128px)); }
+.bring-sheet .room-ends { margin-top: auto; }
+.bring-find { flex: none; display: flex; align-items: center; min-height: 44px; padding-right: 10px; }
+.bring-find .room-field { flex: 1; min-width: 0; }
+.bring-wait { margin-top: 44px; }
+.bring-list { flex: 1; min-height: 0; overflow-y: auto; }
+.bring-after .bring-sheet { height: auto; }
+.bring-after .bring-issues { max-height: min(310px, 100vh - 270px); }
+.bring-missed { padding: 5px 10px; }
+.row.bring-row { height: 52px; padding-right: 22px; }
+.row.bring-row:hover, .row.bring-row:focus-visible { background: var(--soft); }
+.bring-row.marked .yes-box { background: var(--words); color: var(--on-white); }
+.bring-line { height: 18px; display: flex; align-items: center; gap: 14px; }
+.bring-line .fades { flex: 1; min-width: 0; }
+.bring-source { display: flex; align-items: center; gap: 5px; flex: none; }
+.bring-source .ico { width: 14px; height: 14px; }
+.bring-issues { max-height: 52px; overflow-y: auto; }
+.bring-actions { align-items: center; flex-wrap: wrap; }
+.bring-actions > span { flex: 1; padding-left: 4px; }

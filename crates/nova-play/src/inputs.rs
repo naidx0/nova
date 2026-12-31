@@ -161,6 +161,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 None,
             );
         }
+        // The extra link comes from another computer. Neither order may inspect this host's logs.
+        Bring => return send(act(Act::Bring { agent: fine().agent, session: name }), ended),
+        GetSessions => return send(get(Get::Sessions), ended),
+        ToolBring => return send(tool(Want::Bring { find: name }), ended),
         MakeWorkspace => {
             desk.make_project(home, &name, None);
         }

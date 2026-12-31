@@ -583,6 +583,7 @@ impl Finder {
         Ok(self.0.query_row("SELECT since FROM named", [], |r| r.get(0))?)
     }
 }
+<<<<<<< the-base
 
 #[cfg(test)]
 mod tests {
@@ -748,3 +749,31 @@ mod tests {
         assert!(said > 200 && silent > 200, "{said} and {silent}");
     }
 }
+||||||| 9b2cc1a4bc
+=======
+
+/// T3's thread id belongs to T3. Only the maker's id can match a local transcript.
+pub fn t3(file: &Path, v2: bool, mut visit: impl FnMut(String, String, String, String)) -> Result<()> {
+    let db = theirs(file, false)?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+    let query = if v2 {
+        "SELECT r.provider,json_extract(r.payload_json,'$.nativeThreadRef.nativeId'),t.title,p.workspace_root
+         FROM orchestration_v2_projection_provider_threads r
+         JOIN orchestration_v2_projection_threads t USING(thread_id)
+         JOIN projection_projects p USING(project_id) WHERE json_valid(r.payload_json)"
+    } else {
+        "SELECT r.provider_name,coalesce(json_extract(r.resume_cursor_json,'$.resume'),
+         json_extract(r.resume_cursor_json,'$.threadId')),t.title,p.workspace_root
+         FROM provider_session_runtime r JOIN projection_threads t USING(thread_id)
+         JOIN projection_projects p USING(project_id) WHERE json_valid(r.resume_cursor_json)"
+    };
+    let mut stmt = db.prepare(query)?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if let Some(id) = row.get::<_, Option<String>>(1)? {
+            visit(row.get(0)?, id, row.get(2)?, row.get(3)?);
+        }
+    }
+    Ok(())
+}
+>>>>>>> as-it-was

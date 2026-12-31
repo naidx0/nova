@@ -108,12 +108,23 @@ fn act_kind(act: &Act) -> usize {
         Act::Browses { .. } => 63,
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
+<<<<<<< the-base
         Act::Door(_) => 66,
         Act::RemoveSkill { .. } => 67,
         Act::BringSkill { .. } => 68,
+||||||| 9b2cc1a4bc
+=======
+        Act::Bring { .. } => 66,
+>>>>>>> as-it-was
     }
 }
+<<<<<<< the-base
 const ACTS: usize = 69;
+||||||| 9b2cc1a4bc
+const ACTS: usize = 66;
+=======
+const ACTS: usize = 67;
+>>>>>>> as-it-was
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -280,6 +291,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         60 => {
             Act::SendAgainWith { item: ItemId(id), pick: Pick { agent: "pretend".into(), model: None, effort: None } }
         }
+        66 => Act::Bring { agent: "claude".into(), session: id.to_string() },
         _ => Act::Unknown(json!({"grant": {"id": id, "may": "everything"}})),
     }
 }
@@ -318,6 +330,7 @@ fn get_kind(get: &Get) -> usize {
         Get::Runs { .. } => 28,
         Get::Seen { .. } => 29,
         Get::Renew(_) => 30,
+        Get::Sessions => 31,
     }
 }
 const GETS: usize = 32;
@@ -361,6 +374,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         30 => Get::Renew("pretend".into()),
+        31 => Get::Sessions,
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

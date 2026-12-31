@@ -2728,6 +2728,7 @@ fn the_arrow_of_a_group_lands_with_its_fold() {
     assert!(turned > 2 && unrolled > 2, "both move: {turns:?} {goes:?}");
     assert!(turned.abs_diff(unrolled) <= 1, "{turned} and {unrolled} pictures: {turns:?} {goes:?}");
 }
+<<<<<<< the-base
 
 /// Compare the same scroll path at 120 Hz. Record work through GPU completion, without image readback.
 #[test]
@@ -2841,3 +2842,144 @@ fn cost_of_scrolling_under_menus() {
         }
     }
 }
+||||||| 9b2cc1a4bc
+=======
+
+#[test]
+fn bring_sessions_only_looks_after_a_press_and_opens_the_first_choice() {
+    let mut s = Screen::new();
+    s.say("say In Nova");
+    s.until("list menu", |s| !s.all("#list-more").is_empty());
+    s.press("#list-more");
+    assert!(s.says(".pop").contains("Bring sessions over"));
+    let logs = s.folder().join(".claude/projects/example");
+    std::fs::create_dir_all(&logs).unwrap();
+    for name in ["Checkout totals", "Review notes"] {
+        let id = name.replace(' ', "-");
+        let row =
+            serde_json::json!({"type":"user","sessionId":id,"cwd":s.folder(),"message":{"role":"user","content":name}});
+        std::fs::write(logs.join(format!("{id}.jsonl")), row.to_string()).unwrap();
+    }
+    s.choose("Bring sessions over");
+    s.until("both sessions", |s| s.all(".bring-row").len() == 2);
+    s.press("#bring-search");
+    s.types("checkout");
+    s.until("one match", |s| s.all(".bring-row").len() == 1);
+    s.press(".bring-row");
+    assert_eq!(s.says("#bring-confirm"), "Bring 1 session");
+    s.press("#bring-confirm");
+    s.until("the imported talk", |s| {
+        s.all(".bring-sheet").is_empty() && s.says(".session").contains("Checkout totals")
+    });
+}
+
+#[test]
+fn bring_sessions_builds_only_visible_rows_and_marks_just_the_matches() {
+    use nova_desk::Ground;
+    use nova_model::{Got, SessionRow, Sessions, ThingId};
+
+    let mut s = Screen::new();
+    s.press("#bring-empty");
+    s.until("empty list", |s| s.says(".bring-sheet").contains("No sessions found"));
+    s.shots("bring-empty", &[(860., 660.)], 320.);
+    let names = [
+        "Checkout totals",
+        "Review the release notes",
+        "Repair the build",
+        "Search invoices",
+        "Keyboard shortcuts",
+        "Restore saved tabs",
+        "Monthly report",
+        "Offline changes",
+    ];
+    let rows = (0..5000)
+        .map(|i| SessionRow {
+            id: ThingId::new(),
+            name: if i < names.len() { names[i].into() } else { format!("Task {i}") },
+            agent: ["claude", "codex", "omp", "grok"][i % 4].into(),
+            t3: i == 0,
+            session: i.to_string(),
+            end: crate::nova::now() - (i as i64 + 1) * 3600000,
+            folder: ["Storefront", "Lantern", "Workshop", "Accounts"][i % 4].into(),
+            reason: match i % 4 {
+                2 => Some("OMP sessions can only be read here.".into()),
+                3 => Some("Its folder is gone. You can read it here.".into()),
+                _ => None,
+            },
+            ..Default::default()
+        })
+        .collect();
+    let n = &mut s.window.nova;
+    n.hear(
+        nova_desk::HERE,
+        vec![nova_model::Down::Got { id: (1 << 46) + 1, got: Ok(Got::Sessions(Sessions { rows, issues: vec![] })) }],
+    );
+    s.run(300.0);
+    let made = s.all(".bring-row");
+    assert!((5..30).contains(&made.len()));
+    assert!(s.says(".bring-sheet").contains("T3 Code"));
+    assert!(s.says(".bring-sheet").contains("Folder is gone, only to read"));
+    s.press_with(made[0], PointerButton::Primary);
+    s.press_modified(made[2], PointerButton::Primary, Modifiers { shift: true, ..Default::default() });
+    assert_eq!(s.says("#bring-confirm"), "Bring 3 sessions");
+    for ground in [Ground::Night, Ground::Black] {
+        s.window.nova.act(|d| {
+            d.set("frame", ground.key());
+        });
+        s.shots(&format!("bring-{}", ground.key()), &[(1440., 900.), (860., 660.)], 320.);
+    }
+    s.makes_few_rows(".bring-list", ".bring-list");
+    s.press("#bring-search");
+    s.types("Task 49");
+    s.key(Key::Char('a'), Modifiers { primary: true, ..Default::default() });
+    assert_eq!(s.says("#bring-confirm"), "Bring 114 sessions");
+    assert!(s.all(".bring-row").len() < 30);
+    s.press("#bring-search");
+    s.types("xyz");
+    s.until("no match", |s| s.says(".bring-sheet").contains("No matching sessions."));
+    s.shots("bring-no-match", &[(860., 660.)], 320.);
+    assert_eq!(s.says("#bring-chosen"), "114 chosen");
+    let sheet = s.one(".bring-sheet");
+    let height = s.rect(sheet)[3];
+    s.press("#bring-chosen");
+    assert!(s.says(".bring-sheet").contains("Checkout totals"));
+    assert!(s.all(".bring-row").len() < 30);
+    assert_eq!(height, s.rect(sheet)[3]);
+    s.press("#bring-chosen");
+    assert!(s.says(".bring-sheet").contains("No matching sessions."));
+}
+
+#[test]
+fn bring_sessions_keeps_the_error_and_opens_the_first_success() {
+    let mut s = Screen::new();
+    let logs = s.folder().join(".codex/sessions");
+    std::fs::create_dir_all(&logs).unwrap();
+    for (name, start) in [("Gone", 300), ("First", 200), ("Last", 100)] {
+        let meta = serde_json::json!({"type":"session_meta","timestamp":start,"payload":{"id":name,"cwd":s.folder()}});
+        let line = serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":name}});
+        std::fs::write(logs.join(format!("rollout-{name}.jsonl")), format!("{meta}\n{line}\n")).unwrap();
+    }
+    s.press("#bring-empty");
+    s.until("the list", |s| s.all(".bring-row").len() == 3);
+    s.press("#bring-search");
+    s.key(Key::Char('a'), Modifiers { primary: true, ..Default::default() });
+    assert_eq!(s.says("#bring-confirm"), "Bring 3 sessions");
+    assert!(s.all(".session").is_empty());
+    std::fs::remove_file(logs.join("rollout-Gone.jsonl")).unwrap();
+    s.press("#bring-confirm");
+    s.until("one failure and two imports", |s| {
+        s.says(".bring-issues").contains("Gone") && s.all(".session").len() == 2
+    });
+    assert!(s.says(".session.on").contains("First"), "{}", s.text());
+    assert_eq!(s.says(".bring-result"), "2 of 3 are here.");
+    assert_eq!(s.says(".bring-issues .room-called"), "Gone");
+    s.shots("bring-failed", &[(860., 660.)], 320.);
+    // The 860-wide capture hides the sidebar. Restore it before checking the selected row again.
+    s.window.ui.set_viewport(1440., 900., 1.);
+    s.run(320.);
+    s.press(".bring-actions .bare");
+    s.until("the first success stays open", |s| {
+        s.all(".bring-sheet").is_empty() && s.says(".session.on").contains("First")
+    });
+}
+>>>>>>> as-it-was

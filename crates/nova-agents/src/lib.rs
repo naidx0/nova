@@ -16,6 +16,7 @@ mod reads;
 pub mod runs;
 mod serves;
 mod talk;
+pub mod transcript;
 pub mod updates;
 mod words;
 

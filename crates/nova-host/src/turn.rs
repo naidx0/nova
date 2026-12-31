@@ -2178,6 +2178,7 @@ impl Worker {
                 }
                 // It may be the old talk that it cannot open. Nothing was sent yet, so trying without it is safe.
                 Err(_) if resume.is_some() && self.superseded() => return Started::Leave,
+<<<<<<< the-base
                 Err(why) if resume.is_some() => {
                     let words = if let Why::Failed(words) = &why { &**words } else { "" };
                     let (may, now) = host.may_tell(self.thing, &pick.agent, &*agent).await;
@@ -2194,6 +2195,11 @@ impl Worker {
                     }
                     resume = None;
                 }
+||||||| 9b2cc1a4bc
+                Err(_) if resume.is_some() => resume = None,
+=======
+                Err(_) if resume.as_deref().is_some_and(|s| !s.starts_with("fork:")) => resume = None,
+>>>>>>> as-it-was
                 Err(Why::Done | Why::CutOff | Why::Stopped) => return no(format!("{name} ended before it was ready.")),
                 Err(why) => {
                     if let Some(now) = held.get().copied() {

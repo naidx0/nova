@@ -12,8 +12,16 @@ nova-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"
+<<<<<<< the-base
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 uuid = { workspace = true, features = ["v4"] }
+||||||| 9b2cc1a4bc
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+uuid.workspace = true
+=======
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+uuid = { workspace = true, features = ["v4"] }
+>>>>>>> as-it-was
 # When something was said in the logs of a program, and where in megabytes of them. Both are in the program already.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 memchr = "2"

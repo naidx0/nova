@@ -261,7 +261,7 @@ fn heard(line: &[u8], direct: &[DirectTool]) -> Heard {
 /// to sort the inbox, which `find` explains. To ask the inbox in SQL is a way to find.
 fn seldom(name: &str, mut given: Value) -> (&str, Value) {
     let blank = |it: &Value| it.as_str().unwrap_or_default().trim().is_empty();
-    for its in ["goal", "change"] {
+    for its in ["goal", "change", "bring"] {
         if name == "use_tool" && given["tool"] == its {
             return (its, given["arguments"].take());
         }
@@ -370,6 +370,10 @@ mod tests {
 
     #[test]
     fn what_is_needed_seldom_has_a_way_without_a_line_in_the_list() {
+        assert_eq!(
+            seldom("use_tool", json!({"tool":"bring","arguments":{"find":"checkout"}})),
+            ("bring", json!({"find":"checkout"}))
+        );
         let call = |name: &str, given: Value| {
             let line = json!({"id": 1, "method": "tools/call", "params": {"name": name, "arguments": given}});
             match heard(line.to_string().as_bytes()) {

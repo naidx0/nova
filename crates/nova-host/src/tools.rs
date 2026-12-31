@@ -864,6 +864,7 @@ impl Host {
             | Want::Settings { .. }
             | Want::Query { .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if room =>
             {
                 refuse(
@@ -882,6 +883,7 @@ impl Host {
             | Want::Forget { .. }
             | Want::Settings { .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if alone =>
             {
                 refuse(
@@ -896,6 +898,7 @@ impl Host {
             | Want::Routine { .. }
             | Want::Settings { to: Some(_), .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if reads =>
             {
                 refuse(NoCode::Forbidden, ONLY_READS)
@@ -972,6 +975,7 @@ impl Host {
             Want::Say { to, words, when, wait, wake, model, .. } => {
                 self.tell_other(active_call()?, &to, &words, (when, wait, wake), given(model)).await.map(only)
             }
+<<<<<<< the-base
             Want::Start { .. } => {
                 let who = active_call()?;
                 match self.start_there(who, &it.want).await {
@@ -981,6 +985,14 @@ impl Host {
                 }
             }
             Want::Plan { .. } => self.plan(thing, it.id, it.want).await.map(only),
+||||||| 9b2cc1a4bc
+            Want::Start { .. } => self.start_other(active_call()?, it.want).map(only),
+            Want::Plan { .. } => self.plan(thing, it.id, it.want).map(only),
+=======
+            Want::Start { .. } => self.start_other(active_call()?, it.want).map(only),
+            Want::Plan { .. } => self.plan(thing, it.id, it.want).map(only),
+            Want::Bring { find } => self.request_import(thing, it.id, find).await.map(only),
+>>>>>>> as-it-was
             Want::Goal { .. } => self.goal(thing, ItemId(it.id), it.want).await.map(only),
             Want::Open { what, asked, wake: true, .. } => {
                 if !what.trim().starts_with('$') {
@@ -3485,6 +3497,7 @@ fn tried(want: &Want) -> (What, String) {
         Want::Plan { title, came, .. } => {
             return (What::Plan, words::line(title.as_deref().or(came.as_deref()).unwrap_or("")));
         }
+        Want::Bring { find } => (What::AskedYou, find),
         Want::Goal { command, .. } => (What::AskedYou, command),
         Want::Query { words, .. } => {
             return (What::Found, if words.is_empty() { "your inbox".into() } else { words::line(words) });

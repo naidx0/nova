@@ -4175,3 +4175,34 @@ async fn an_agent_is_kept_to_the_frame_that_the_person_points_at() {
     assert!(kept(&mut p, 5).await.is_null());
     assert!(p.w.thing(one).only.is_none());
 }
+
+#[tokio::test]
+async fn bring_requires_one_choice_and_honours_no() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Shipping").await;
+    let logs = p.folder.path().join(".claude/projects/test");
+    std::fs::create_dir_all(&logs).unwrap();
+    let row = json!({"type":"user","sessionId":"checkout","cwd":p.folder.path().join("shop"),"message":{"role":"user","content":"checkout task"}});
+    std::fs::write(logs.join("checkout.jsonl"), row.to_string()).unwrap();
+    let script = tool("use_tool", json!({"tool":"bring","arguments":{"find":"checkout"}}));
+    for (n, choice) in [1, 0].into_iter().enumerate() {
+        p.w.say(one, &script).await;
+        p.w.until("one confirmation", |w| w.asks(one).len() == n + 1).await;
+        let ask = p.w.asks(one)[n].clone();
+        assert!(ask.text.contains("checkout task"));
+        assert!(!p.w.things.values().any(|t| t.name == "checkout task"));
+        if choice == 0 {
+            let last = json!({"type":"assistant","timestamp":"2026-06-02T12:00:00Z","message":{"role":"assistant","content":"latest answer"}});
+            std::fs::write(logs.join("checkout.jsonl"), format!("{row}\n{last}\n")).unwrap();
+        }
+        p.w.ok(Act::Answer { ask: ask.id, answer: Answer::Picked(vec![choice]) }).await;
+        p.w.ended(one, n + 1).await;
+        if choice == 0 {
+            let id = p.w.things.values().find(|t| t.name == "checkout task").expect("the confirmed session").id;
+            p.w.look_at(id).await;
+            assert_eq!(p.w.words(id), ["latest answer"]);
+        }
+        assert_eq!(p.w.things.values().filter(|t| t.name == "checkout task").count(), n);
+    }
+}

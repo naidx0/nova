@@ -32,7 +32,7 @@
   },
   {
     "name": "use_tool",
-    "description": "Call a tool that find_tool gave.",
+    "description": "From find_tool or bring {find: session title}.",
     "inputSchema": {
       "type": "object",
       "properties": {

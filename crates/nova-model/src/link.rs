@@ -409,6 +409,7 @@ pub enum Gone {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Get {
+    Sessions,
     /// Items before place `before`, newest first, at most `count`.
     Older {
         thing: ThingId,
@@ -607,6 +608,7 @@ pub struct Folders {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Got {
+    Sessions(Sessions),
     /// `Runs` or `Renew` was taken.
     Runs,
     Folders(Folders),
@@ -1068,4 +1070,26 @@ pub struct Can {
     /// The first model of its list is the one that it takes by itself.
     #[serde(default)]
     pub own_first: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sessions {
+    pub rows: Vec<SessionRow>,
+    pub issues: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRow {
+    pub id: ThingId,
+    pub agent: String,
+    pub session: String,
+    pub name: String,
+    pub folder: String,
+    pub start: Ms,
+    pub end: Ms,
+    pub model: String,
+    pub t3: bool,
+    pub unknown: u64,
+    /// None when the maker can continue on a separate branch.
+    pub reason: Option<String>,
 }

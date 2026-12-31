@@ -8,6 +8,7 @@ mod acts;
 mod app;
 mod awake;
 mod brain;
+mod bring;
 mod browser;
 mod can;
 mod changes;
@@ -304,6 +305,7 @@ struct Host {
     nova: ThingId,
     folder: PathBuf,
     home: Option<PathBuf>,
+    catalog: Mutex<bring::Catalog>,
     skill_site: Option<String>,
     /// Held while a skill is put aside or comes back.
     skills_move: Mutex<()>,
@@ -543,6 +545,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         start: store.start(),
         nova,
         folder: folder.clone(),
+        catalog: Mutex::default(),
         home: if private { Some(folder.clone()) } else { std::env::home_dir() },
         skill_site: if private {
             fs::read_to_string(folder.join("skill-port"))
@@ -1373,10 +1376,29 @@ impl Host {
             Up::Do(it) if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::Share { .. })) => {
                 self.share(it, line.clone())
             }
+<<<<<<< the-base
             Up::Do(it) if matches!(it.act, Act::Door(_)) => {
                 let outcome = self.do_door(&it, id);
                 say(line, &Down::Done { id: it.id, outcome });
             }
+||||||| 9b2cc1a4bc
+=======
+            Up::Do(it) if matches!(it.act, Act::Bring { .. }) => {
+                // A reconnect replays pending actions before Watch. Identity is already set at Hello.
+                if self.core().windows.get(&id).is_none_or(|w| w.guest.is_some() || w.device.is_some()) {
+                    // A paired computer still needs a durable receipt. Never resolve its request against this home.
+                    let (outcome, _) =
+                        self.core().store.act::<()>(&it, |_| Err(nova_store::Error::No(guest::forbidden())))?;
+                    say(line, &Down::Done { id: it.id, outcome });
+                    return Ok(());
+                }
+                let (host, to) = (self.clone(), line.clone());
+                spawn_blocking(move || {
+                    let outcome = host.act(&it, true, None);
+                    say(&to, &Down::Done { id: it.id, outcome });
+                });
+            }
+>>>>>>> as-it-was
             Up::Do(it) => {
                 if let (Act::Say { .. }, Some(window)) = (&it.act, self.core().windows.get_mut(&id)) {
                     window.said = nova_store::now();
@@ -1465,6 +1487,10 @@ impl Host {
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
+        let source = match &it.act {
+            Act::Bring { agent, session } if guest.is_none() => self.import_source(agent, session),
+            _ => None,
+        };
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1475,6 +1501,10 @@ impl Host {
             Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here),
             None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
             None => {
+                if let Act::Bring { agent, session } = &it.act {
+                    bring::bring(w, agent, session, source)?;
+                    return Ok(None);
+                }
                 if let Act::Say { thing, text, .. } = &it.act {
                     goals::wished(self, w, *thing, text)?;
                 }
@@ -1579,7 +1609,8 @@ impl Host {
         // Of the owner alone. Not either for a window that has gone meanwhile: nobody knows whose it was.
         let theirs = matches!(
             get,
-            Get::Hops { .. }
+            Get::Sessions
+                | Get::Hops { .. }
                 | Get::Prints { .. }
                 | Get::Seen { .. }
                 | Get::Plans
@@ -1594,6 +1625,9 @@ impl Host {
                 | Get::Inbox(_)
                 | Get::Renew(_)
         );
+        if matches!(get, Get::Sessions) && self.core().windows.get(&window).is_none_or(|w| !w.is_here()) {
+            return give(Err(guest::forbidden()));
+        }
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
             return give(Err(guest::forbidden()));
         }
@@ -1700,6 +1734,9 @@ impl Host {
             Get::SkillLinks { workspace, link } => self.spawn(async move {
                 give(host.skill_links(workspace, &link).await.map(Got::SkillLinks));
             }),
+            Get::Sessions => {
+                spawn_blocking(move || give(Ok(Got::Sessions(host.sessions()))));
+            }
             Get::Skills(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));
             }

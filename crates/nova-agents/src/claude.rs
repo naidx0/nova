@@ -25,7 +25,7 @@ use std::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
-const LABEL: &str = "Claude Code";
+pub(super) const LABEL: &str = "Claude Code";
 
 pub struct Claude {
     pub program: PathBuf,
@@ -292,7 +292,7 @@ impl Agent for Claude {
                 add("--mcp-config", json!({"mcpServers": {"nova": nova}}).to_string());
             }
             if let Some(resume) = &start.resume {
-                add("--resume", resume.clone());
+                add("--resume", resume.strip_prefix("fork:").unwrap_or(resume).into());
             }
             let (guarded, first) =
                 (start.guarded, self.home.as_ref().is_none_or(|it| it.folder.join("skills").exists()));
@@ -308,6 +308,9 @@ impl Agent for Claude {
             } else {
                 None
             };
+            if start.resume.as_deref().is_some_and(|s| s.starts_with("fork:")) {
+                args.push("--fork-session".into());
+            }
             let speak = Speaks {
                 _plugin: plugin,
                 model: start.pick.model.clone(),
@@ -1507,7 +1510,7 @@ fn silent(name: &str) -> bool {
 }
 
 /// A call as it begins. One for a helper says of which kind.
-fn call_of(name: &str, input: &Value, desk: &Desk) -> Call {
+pub(super) fn call_of(name: &str, input: &Value, desk: &Desk) -> Call {
     let kind =
         if matches!(name, "Agent" | "Task") { words::kind(text(&input["subagent_type"])) } else { String::new() };
     let call = begun(what(name, input, desk));

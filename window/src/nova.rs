@@ -18,6 +18,7 @@ use stencil_window::{Host, Wake};
 use crate::disk::{Disk, Lies};
 use crate::engine::{Engine, Hears, Talk};
 use crate::flow::Flow;
+use crate::left::bring;
 use crate::news::News;
 use crate::own::Own;
 use crate::{
@@ -792,6 +793,12 @@ impl Nova {
                 }
                 Down::Busy(load) => foot::heard(self, road, load),
                 Down::Does { thing, id, is, said } => terminal::does(self, thing, id, is, said),
+                Down::Got { id, got } if id > bring::MINE => {
+                    if road == HERE {
+                        bring::hear(self, id, got);
+                    }
+                }
+                Down::Done { id, outcome } if road == HERE && bring::did(self, id) => bring::done(self, outcome),
                 Down::Got { id, got } if id > terminal::MINE => terminal::taken(self, id, got),
                 Down::Got { id, got } if id > files::far::MINE => files::far::hear(self, road, id, got),
                 Down::Got { id, got } if id > talk::elsewhere::MINE => talk::elsewhere::hear(self, id, got),
@@ -908,6 +915,7 @@ impl Nova {
         let looks = first::turn(self);
         let shell = terminal::turn(self);
         changes::turn(self);
+        bring::turn(self);
         let writes = plans::turn(self);
         let comes = control::turn(self);
         let page = pages::turn(self);

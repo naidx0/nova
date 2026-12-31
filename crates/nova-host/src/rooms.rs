@@ -1089,6 +1089,7 @@ pub fn about(room: &Room) -> String {
 pub fn steers(w: &Write, thing: ThingId, said: &Said, table_then: Option<u64>) -> Result<bool> {
     Ok(!matches!(said.by, Who::Person(_)) || table(w, thing)? == table_then)
 }
+<<<<<<< the-base
 
 #[cfg(test)]
 mod tests {
@@ -1121,3 +1122,10 @@ mod tests {
         Ok(())
     }
 }
+||||||| 9b2cc1a4bc
+=======
+
+pub fn shared_project(w: &Write, workspace: WorkspaceId) -> Result<bool> {
+    Ok(w.all_kept::<Grant>(GRANT)?.into_iter().any(|(_, grant)| grant.space.is_some_and(|(id, _)| id == workspace)))
+}
+>>>>>>> as-it-was

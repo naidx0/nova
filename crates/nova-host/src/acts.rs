@@ -68,6 +68,7 @@ pub fn perform(
         {
             return refuse(NoCode::Invalid, "This is Nova itself. It always stays where it is.");
         }
+        Act::Bring { .. } => return refuse(NoCode::Forbidden, "Only the owner can bring a session."),
         Act::MakeWorkspace { id, name, folder } => {
             free(w.row(id.0)?)?;
             if !there {
@@ -742,6 +743,9 @@ pub fn say_to(
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
     let thing = to.id;
+    if let Some(reason) = w.kept::<String>("read only import", thing.0)? {
+        return refuse(NoCode::Invalid, reason);
+    }
     let (pick, sent) = match &mut to.kind {
         Kind::Thread { pick: usual } => {
             let Some(pick) = pick.or_else(|| usual.clone()) else {

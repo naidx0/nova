@@ -5079,6 +5079,7 @@ async fn only_what_the_person_types_puts_a_file_or_a_skill_along() {
         }
     }
 }
+<<<<<<< the-base
 
 /// Of the third reader. "default" is said to be taken always, also by a program whose list has no such line any more.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -5156,3 +5157,22 @@ async fn a_limit_that_the_person_set_for_claude_code_stays() {
         unsafe { std::env::remove_var(name) };
     }
 }
+||||||| 9b2cc1a4bc
+=======
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn imported_sessions_fork_the_source() {
+    for (name, program) in FAKES {
+        if !matches!(name, "codex" | "claude") {
+            continue;
+        }
+        let folder = Folder::new();
+        let start = Start { resume: Some("fork:original".into()), ..plain(name, &folder.0) };
+        let session = agent(name, program).start(start).await;
+        let mut talk = Talk::with(name, session, folder);
+        talk.say("about").await;
+        let lines = told(talk.turn().await);
+        assert!(lines[1].ends_with("resume=forked original"), "{name}: {lines:?}");
+    }
+}
+>>>>>>> as-it-was

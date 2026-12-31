@@ -286,14 +286,24 @@ impl Write<'_> {
     /// Keeps an item, new or changed. Its place never changes.
     pub fn put_item(&mut self, mut item: Item) -> Result<()> {
         item.rev = self.news.rev;
-        let key = save(&self.db, &item)?;
+        self.save_item(&item)?;
+        self.news.items.retain(|i| i.id != item.id);
+        self.news.items.push(item);
+        Ok(())
+    }
+
+    /// A newly imported thread has no readers yet. Its history is paged on open, never held in News.
+    pub fn history(&mut self, thing: ThingId, n: u64, at: Ms, body: Body) -> Result<()> {
+        self.save_item(&Item { id: ItemId::new(), thing, n, rev: self.news.rev, at, body, run: None, stands: None })
+    }
+
+    fn save_item(&self, item: &Item) -> Result<()> {
+        let key = save(&self.db, item)?;
         match &item.body {
             Body::Said(said) => index(&self.db, key, nova_model::own_words(&said.text))?,
             Body::Words { text, done: true } => index(&self.db, key, text)?,
             _ => {}
         }
-        self.news.items.retain(|i| i.id != item.id);
-        self.news.items.push(item);
         Ok(())
     }
 

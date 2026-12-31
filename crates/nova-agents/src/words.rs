@@ -196,6 +196,11 @@ pub(crate) fn stands(state: &Value) -> StepState {
 pub(crate) struct Folder(Vec<String>);
 
 impl Folder {
+    /// A transcript can name a missing folder or a network share. Only compare the spelling.
+    pub fn recorded(path: &str) -> Self {
+        Self(vec![slashes(path)])
+    }
+
     pub fn new(path: &Path) -> Self {
         let mut ways = vec![slashes(&path.to_string_lossy())];
         ways.extend(files::real(path).map(|path| slashes(&path.to_string_lossy())));

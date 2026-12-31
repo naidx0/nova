@@ -46,6 +46,9 @@ impl fmt::Debug for ToolResult {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Want {
+    Bring {
+        find: String,
+    },
     FindTool {
         /// A search, or `next` from a long definition. Join its `part` strings to read the full JSON.
         words: String,

@@ -28,7 +28,7 @@ use std::{
 };
 use tokio::time::timeout;
 
-const LABEL: &str = "Codex";
+pub(super) const LABEL: &str = "Codex";
 
 pub struct Codex {
     pub program: PathBuf,
@@ -326,11 +326,19 @@ impl Agent for Codex {
                 open["model"] = model.as_str().into();
             }
             if let Some(resume) = &start.resume {
-                open["threadId"] = resume.as_str().into();
-                open["excludeTurns"] = true.into();
+                open["threadId"] = resume.strip_prefix("fork:").unwrap_or(resume).into();
+                if !resume.starts_with("fork:") {
+                    open["excludeTurns"] = true.into();
+                }
             }
-            let speak =
-                Speaks { open, resumed: start.resume.is_some(), rights: start.rights, keeps, ..Speaks::default() };
+            let speak = Speaks {
+                open,
+                fork: start.resume.as_deref().is_some_and(|s| s.starts_with("fork:")),
+                resumed: start.resume.is_some(),
+                rights: start.rights,
+                keeps,
+                ..Speaks::default()
+            };
             talk::start(speak, program, vec!["app-server".into()], start)
         })
     }
@@ -587,6 +595,7 @@ struct Speaks {
     /// What its last script had in hand: a browser or a program, and which one.
     outside: Option<(String, String)>,
     resumed: bool,
+    fork: bool,
     /// The person chose `Auto` and it is not there: that is to be said, and the thread that is open still has to be told.
     no_auto: bool,
     asks_anew: bool,
@@ -932,7 +941,13 @@ impl Speaks {
     }
 
     fn opens(&mut self, open: Value, desk: &mut Desk) {
-        let method = if self.resumed { "thread/resume" } else { "thread/start" };
+        let method = if self.fork {
+            "thread/fork"
+        } else if self.resumed {
+            "thread/resume"
+        } else {
+            "thread/start"
+        };
         self.request(method, open, Sent::Thread, desk);
     }
 
@@ -1005,6 +1020,10 @@ impl Speaks {
                     (self.rights, self.no_auto, self.asks_anew) = (Rights::Asks, true, true);
                 }
                 self.thread = text(&result["thread"]["id"]).into();
+                if self.fork && (self.thread.is_empty() || self.open["threadId"] == self.thread) {
+                    desk.gone(Why::Failed("Codex did not return a separate thread.".into()));
+                    return;
+                }
                 self.model = result["model"].as_str().map(Into::into);
                 let free = self.rights == Rights::All && self.keeps.is_none();
                 let holds = result["sandbox"]["type"].as_str().filter(|_| free);
@@ -1668,7 +1687,7 @@ impl Speaks {
 }
 
 /// A command without the shell around it, or the read or search it is.
-fn ran(item: &Value, desk: &Desk) -> (Tool, String) {
+pub(super) fn ran(item: &Value, desk: &Desk) -> (Tool, String) {
     match list(&item["commandActions"]) {
         [one] if one["type"] == "read" => (Tool::Read, desk.folder.below(text(&one["path"]))),
         [one] if one["type"] == "search" && one["query"].is_string() => (Tool::Search, text(&one["query"]).into()),
