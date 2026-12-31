@@ -1453,7 +1453,7 @@ fn look_at_the_way_back() {
     let page = w.open_as(Profile::Mine, "/words");
     w.pages.place(page, room.place());
     let mut told = String::new();
-    for down in [1200, 900, 1500] {
+    for down in [1200i32, 900, 1500] {
         w.clear();
         w.pages.go(page, &w.site.at("/keeps"));
         w.hears(page, &News::Loaded { ok: true });
