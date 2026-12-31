@@ -15,6 +15,7 @@ pub mod brings;
 mod bundles;
 pub mod came;
 mod card;
+pub mod carry;
 mod chart;
 mod chat;
 mod command;
@@ -460,6 +461,10 @@ enum Asked {
     Plugins,
     /// Those of another computer.
     TheirPlugins,
+    /// What another computer of the person has, or what of it came.
+    Carry,
+    /// The engine here was told which extensions and settings there are.
+    CarryTold,
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -613,6 +618,8 @@ pub struct Desk {
     as_begun: Vec<(ThingId, Ms)>,
     /// Something that is remembered came or went, so another computer may lack it.
     carries: bool,
+    /// What another computer has that one can bring over, and what came.
+    carry: carry::Carry,
     ahead: Ms,
     choosing: Option<Choosing>,
     /// The favourites, the first one first.
@@ -764,6 +771,8 @@ impl Desk {
                 serde_json::from_slice(&bytes).map(|stars| desk.stars = stars).is_ok()
             } else if name == control::PIECE {
                 desk.away_was(&bytes)
+            } else if name == carry::PIECE {
+                desk.read_carried(&bytes)
             } else if name == went::WENT {
                 desk.read_went(&bytes)
             } else if name.starts_with("came-") {
@@ -960,6 +969,7 @@ impl Desk {
         gone.into_iter().for_each(|t| _ = self.stopped.remove(&t));
         self.hosts[h].watching = false;
         self.server_lost(h);
+        self.carry_lost(h);
         self.came_lost(h);
         self.asked.retain(|_, (at, _)| *at != h);
         self.came_unlinked(h);
@@ -1658,6 +1668,9 @@ impl Desk {
                 }
             }
             (Asked::TheirPlugins, got) => self.their_plugins(h, got),
+            (Asked::Carry, got) => self.carry_got(id, got),
+            // An older engine does not know it, and then the others hear nothing of them.
+            (Asked::CarryTold, _) => {}
             (Asked::Server, got) => self.server_came(id, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
@@ -3872,6 +3885,8 @@ impl Desk {
         });
         // This comes several times in a picture, and written down is only what changed.
         let taste = self.keep_taste();
+        self.carry.news |= taste;
+        self.tells_carried();
         if !std::mem::replace(&mut self.wrote_places, true) || self.shown_places != self.places {
             let places = serde_json::to_vec(&*self.places.kept()).unwrap_or_default();
             if places != self.kept_places {
