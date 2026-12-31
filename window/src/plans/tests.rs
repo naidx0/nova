@@ -2030,3 +2030,139 @@ fn pictures_of_the_plan_over_the_box_and_at_the_side() {
     shop.s.run(500.0);
     capture(&mut shop.s, "novas-side");
 }
+
+fn plans_seen(s: &Screen, homes: &[ThingId]) -> Vec<bool> {
+    homes.iter().map(|it| !s.all(&format!("#{}", super::view::page_id(*it))).is_empty()).collect()
+}
+
+/// A second session beside the first, each with a list of its own.
+fn beside_another(shop: &mut Shop) -> ThingId {
+    shop.s.key(Key::Char('d'), Modifiers { primary: true, ..NONE });
+    shop.s.run(400.0);
+    shop.s.say("plan say Baked, say Sold\nwait");
+    let next = shop.s.window.nova.here().unwrap();
+    shop.s.until("its list", |s| s.window.nova.desk.doing(next).is_some());
+    shop.s.run(600.0);
+    next
+}
+
+/// Of two sessions side by side the one whose line was pressed shows its plan, and not the other one.
+#[test]
+fn of_two_sessions_the_plan_that_was_pressed_is_seen() {
+    let mut shop = own_list();
+    at(&mut shop, 1440.0);
+    let next = beside_another(&mut shop);
+    shop.press(&format!("#doing-{next}"));
+    shop.s.run(600.0);
+    assert_eq!(plans_seen(&shop.s, &[shop.home, next]), [false, true], "the first and the pressed one");
+}
+
+/// The one that stands there keeps its place when the other session begins a plan, and the line of that one still leads to it.
+#[test]
+fn of_two_sessions_the_line_of_the_one_without_room_leads_to_its_plan() {
+    let mut shop = own_list();
+    at(&mut shop, 1440.0);
+    shop.press(&format!("#doing-{}", shop.home));
+    shop.s.run(500.0);
+    let next = beside_another(&mut shop);
+    assert_eq!(plans_seen(&shop.s, &[shop.home, next]), [true, false], "it takes no place that is taken");
+    shop.press(&format!("#doing-{next}"));
+    shop.s.run(600.0);
+    assert!(plans_seen(&shop.s, &[next])[0] || shop.there(".plan-glass"), "a press that does nothing");
+}
+
+/// Where both have room each is as narrow as a side gets.
+#[test]
+fn of_two_sessions_both_plans_are_narrow() {
+    let mut shop = own_list();
+    at(&mut shop, 2560.0);
+    shop.press(&format!("#doing-{}", shop.home));
+    shop.s.run(500.0);
+    let next = beside_another(&mut shop);
+    assert_eq!(plans_seen(&shop.s, &[shop.home, next]), [true, true]);
+    let wide = [shop.home, next].map(|it| shop.s.rect(shop.s.one(&format!("#{}", super::view::page_id(it))))[2]);
+    assert!(wide.iter().all(|it| *it < 335.0), "{wide:?}");
+}
+
+/// After a start only the newest of a talk is there, and its list can stand further back.
+#[test]
+fn after_a_start_the_list_of_a_long_talk_is_still_at_its_side() {
+    let mut s = Screen::new();
+    let more: String = (0..130).map(|i| format!("\nread f{i}.ts\nsay Line {i}.")).collect();
+    s.say(&format!("plan +say Swept, say Mopped{more}\nsay Clean."));
+    let home = s.window.nova.here().unwrap();
+    s.until("it is done", |s| s.text().contains("Clean.") && s.window.nova.desk.running().is_empty());
+    let mut shop = Shop { s, home };
+    at(&mut shop, 1440.0);
+    shop.s.window.nova.act(|d| d.plan_beside(home));
+    shop.s.run(600.0);
+    let there = |s: &Screen| (s.all(".plan .plan-of-list").len(), s.all(".plan textarea").len());
+    assert_eq!(there(&shop.s), (2, 0));
+    let mut s = shop.s.again();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.until("the talk", |s| s.text().contains("Clean."));
+    s.run(1000.0);
+    let pages: Vec<_> = s.all(".plan .pl-page").into_iter().map(|it| (name(&s, it), s.rect(it))).collect();
+    assert_eq!(pages.len(), 1, "{pages:?}");
+    assert_eq!(there(&s), (2, 0), "its steps, and no empty fields of a plan that nobody writes");
+}
+
+/// The line over the box is silent while the list stands at the side, so the step it is at has to be in sight there.
+#[test]
+fn of_forty_steps_the_one_it_is_at_is_in_sight() {
+    let mut s = Screen::new();
+    let steps: Vec<_> = (0..40).map(|i| format!("{}Look at till {i}", if i < 30 { "+" } else { "" })).collect();
+    s.say(&format!("plan {}\nwait", steps.join(", ")));
+    let home = s.window.nova.here().unwrap();
+    s.until("its list", |s| !s.all(&format!("#doing-{home}")).is_empty());
+    let mut shop = Shop { s, home };
+    at(&mut shop, 1440.0);
+    shop.press(&format!("#doing-{home}"));
+    shop.s.run(500.0);
+    assert!(!shop.there(".step-now"));
+    let now = shop.s.rect(shop.s.one(".plan .plan-of-list.now"));
+    let page = shop.s.rect(shop.s.one(".plan .pl-page"));
+    assert!(now[1] >= page[1] && now[1] + now[3] <= page[1] + page[3], "{now:?} in {page:?}");
+}
+
+/// Who writes a plan of their own at the side sees nothing of the list there, so the line says how far it is.
+#[test]
+fn while_one_writes_a_plan_the_line_still_says_what_goes_on() {
+    let mut shop = own_list();
+    at(&mut shop, 1440.0);
+    super::open(&mut shop.s.window.nova, shop.home);
+    shop.s.run(500.0);
+    assert_eq!((shop.s.all(".plan textarea").len(), shop.there(".plan .plan-of-list")), (3, false));
+    assert!(shop.there(".step-now"), "{}", shop.page());
+}
+
+/// The list and the fields never stand in one side at the same time.
+#[test]
+fn who_begins_a_plan_beside_the_list_has_the_fields_alone() {
+    let mut shop = own_list();
+    at(&mut shop, 1440.0);
+    shop.press(&format!("#doing-{}", shop.home));
+    shop.s.run(500.0);
+    super::open(&mut shop.s.window.nova, shop.home);
+    shop.s.run(500.0);
+    let pages: Vec<_> =
+        shop.s.all(".plan .pl-page").into_iter().map(|it| (name(&shop.s, it), shop.s.rect(it))).collect();
+    assert_eq!(pages.len(), 1, "{pages:?}");
+}
+
+/// "Make it a plan" stands under the list, and what it makes is what one sees then.
+#[test]
+fn the_list_at_the_side_becomes_the_plan_that_one_makes_of_it() {
+    let mut shop = own_list();
+    at(&mut shop, 1440.0);
+    let home = shop.home;
+    shop.press(&format!("#doing-{home}"));
+    shop.s.run(500.0);
+    shop.press(".plan .pl-list #make-plan");
+    shop.s.until("a plan of Nova's", |s| s.window.nova.desk.plan(home).is_some());
+    shop.s.run(500.0);
+    let pages: Vec<_> =
+        shop.s.all(".plan .pl-page").into_iter().map(|it| (name(&shop.s, it), shop.s.rect(it))).collect();
+    shop.s.still_at("made", 1440.0, 900.0);
+    assert_eq!(pages.len(), 1, "{pages:?}");
+}
