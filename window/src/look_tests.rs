@@ -734,19 +734,22 @@ fn a_helper_that_waits_for_room() {
         let rows = all.into_iter().map(Row::Thing).collect();
         it.s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev, rows, anew: false }));
         // With each new line to Desk it is asked again, and sometimes the engine is quicker with its no.
-        for _ in 0..12 {
-            let (host, start, nova) = (host.clone(), StartId::new(), ThingId::new());
-            it.s.window.nova.asked.clear();
-            it.s.window.nova.act(|d| {
-                d.link("ssh:desk");
-                d.hear("ssh:desk", Down::Welcome { protocol: PROTOCOL, host, start, nova });
-                d.hear("ssh:desk", Down::Rows { rev: 1, rows: vec![], anew: true });
-            });
-            answers(&mut it.s);
-            if !it.s.all("[data-does=\"elsewhere\"]").is_empty() {
-                break;
+        let knows = |it: &mut Look| {
+            for _ in 0..12 {
+                let (host, start, nova) = (host.clone(), StartId::new(), ThingId::new());
+                it.s.window.nova.asked.clear();
+                it.s.window.nova.act(|d| {
+                    d.link("ssh:desk");
+                    d.hear("ssh:desk", Down::Welcome { protocol: PROTOCOL, host, start, nova });
+                    d.hear("ssh:desk", Down::Rows { rev: 1, rows: vec![], anew: true });
+                });
+                answers(&mut it.s);
+                if !it.s.all("[data-does=\"elsewhere\"]").is_empty() {
+                    break;
+                }
             }
-        }
+        };
+        knows(it);
         it.shot("1-talk");
         let points = |it: &mut Look, all: &str| {
             let at = it.s.all(all).into_iter().rfind(|at| it.s.rect(*at)[2] > 0.0);
@@ -758,12 +761,14 @@ fn a_helper_that_waits_for_room() {
 
         let id = crate::talk::crew::switch(of);
         if it.press(&[&format!("[id=\"{id}\"]")]) {
+            knows(it);
             points(it, ".crew-list .helps");
             it.shot("3-over");
             it.escape();
         }
         crate::helpers::sees(&mut it.s.window.nova, of);
         it.s.run(400.0);
+        knows(it);
         it.s.over_nothing();
         it.shot("4-page");
         points(it, ".helpers-row");
@@ -783,6 +788,7 @@ fn a_helper_that_waits_for_room() {
             it.s.run(100.0);
             answers(&mut it.s);
         }
+        knows(it);
         it.s.over_nothing();
         it.shot("6-own");
     });
