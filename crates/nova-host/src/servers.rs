@@ -380,7 +380,14 @@ impl Host {
             drop(looked);
             // Nobody pressed, so what went wrong stands until something answers.
             _ = self.write(Keep::Soon, |w| {
-                let Some(mut it) = w.server(id)?.filter(|it| it.login != Some(Login::Waiting)) else { return Ok(()) };
+                // One that is tried now says it by itself, and a password that was refused is said again only by a press.
+                let known = |it: &Server| match &it.works {
+                    Works::Trying => true,
+                    Works::No(why) => is_not_taken(why),
+                    Works::Yes => false,
+                };
+                let there = w.server(id)?.filter(|it| it.login != Some(Login::Waiting) && !known(it));
+                let Some(mut it) = there else { return Ok(()) };
                 (it.works, it.trying, it.loading) = (Works::Trying, None, false);
                 w.put_server(it)
             });
