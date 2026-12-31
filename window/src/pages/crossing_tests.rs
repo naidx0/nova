@@ -308,7 +308,9 @@ fn a_computer_that_got_some_keeps_them_and_that_stands_beside_remove() {
         a.press("[id^=\"phone-\"] .entry");
         a.run(300.0);
     }
-    assert_eq!(a.says(".device-keeps"), "It has 4 passwords from here and keeps them");
+    // It said "4 passwords" before. That was how many went the last time, and so it was less than it has as soon as something
+    // went twice, and nothing at all in a window that did not send them. So it names no number any more.
+    assert_eq!(a.says(".device-keeps"), "It has passwords from here and keeps them");
 }
 
 /// The engine here began anew while the question stood there, or it asks once more, and now it is another computer that
