@@ -17,9 +17,9 @@ use crate::{
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
-    Answer, Ask, AskId, AskKind, AskState, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER, Item,
-    ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
-    Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
+    Answer, Ask, AskId, AskKind, AskState, AtLimit, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER,
+    Item, ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent,
+    Soon, Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
     times::BEAT,
     tools::{NAMED, is_for},
 };
@@ -489,6 +489,7 @@ fn end_turn(
     ended.model = ended.model.or(answers.and_then(|it| it.model));
     ended.agent = of_account(&turn.agent).0.into();
     let end = turn.at + ended.took;
+    w.keep::<Stood>(STOOD, thing.0, None)?;
     // Somebody else was to go on with it, so it does not matter how this one came to its end, unless it was through.
     if ended.why == Why::Done {
         nobody_goes_on(w, thing)?;
@@ -770,7 +771,7 @@ pub fn broke(w: &mut Write, nova: ThingId, thing: ThingId, before: Option<Attemp
     }
     if let Body::Said(Said { pick: Some(pick), .. }) = &item.body {
         let pick = accounts::resolve(w, thing, pick)?;
-        not_sent(w, item, &pick, &why)?;
+        not_sent(w, item, &pick, "", &why)?;
     }
     Ok((next(w)?.map(|it| Attempt::of(&it)).filter(|next| *next != it), false))
 }
@@ -838,13 +839,16 @@ fn claim(w: &mut Write, mut item: Item, run: RunId, into: bool) -> Result<bool> 
     Ok(true)
 }
 
-/// This message was handed to nobody, and why is how its turn ends.
-fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, why: &Why) -> Result<()> {
+/// This message was handed to nobody, and why is how its turn ends. `name`: of the agent that was to have it.
+fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, name: &str, why: &Why) -> Result<()> {
     let Body::Said(said) = &mut item.body else { return Ok(()) };
     if said.sent != Sent::Waiting {
         return Ok(());
     }
     let (thing, run) = (item.thing, RunId::new());
+    if let Some(it) = stood_before(w, thing, pick, why)? {
+        return stands_again(w, thing, it, not_begun(name, why));
+    }
     let back = back_to(w, thing, pick, why)?;
     said.sent = Sent::NotSent;
     let goes_on = back.is_some() && said.takes_over(thing);
@@ -962,11 +966,73 @@ fn waits_again(
 /// Who spoke last in a thread. Kept there.
 const SPOKE: &str = "spoke";
 
+/// Where a session stood at the limit of a plan when the person gave it to another agent. Kept until that one has begun.
+const STOOD: &str = "stood-at-limit";
+
+#[derive(Serialize, Deserialize)]
+struct Stood {
+    who: Pick,
+    limit: AtLimit,
+    /// Its message waited there, and nothing had come of that yet.
+    waits: bool,
+}
+
+/// Where it stands again, now that this one could not begin.
+fn stood_before(w: &Write, thing: ThingId, pick: &Pick, why: &Why) -> Result<Option<Stood>> {
+    let own = |it: &Stood| it.who.agent != of_account(&pick.agent).0;
+    Ok(if not_its_own(why) { None } else { w.kept::<Stood>(STOOD, thing.0)?.filter(own) })
+}
+
+/// The other one had this message, or nearly, and it waits again.
+fn waits_anew(w: &mut Write, item: ItemId) -> Result<bool> {
+    let Some(mut item) = w.item(item)? else { return Ok(false) };
+    let Body::Said(said) = &mut item.body else { return Ok(false) };
+    if said.left_out || !matches!(said.sent, Sent::Starting | Sent::Taken) {
+        return Ok(false);
+    }
+    said.sent = Sent::Waiting;
+    w.put_item(item)?;
+    Ok(true)
+}
+
+/// The one line that says why it stands there again. `name`: of the agent that could not begin.
+fn not_begun(name: &str, why: &Why) -> String {
+    match why {
+        Why::Failed(words) => format!("{name} could not begin. {}", words::clip(words, RESULT)),
+        _ => format!("The limit of {name} is reached, too."),
+    }
+}
+
+/// All of it is as before the press: what waits there waits for that plan again, and a task stands at its limit with its card.
+/// The one of that plan is not asked for it, for it would only say its limit once more.
+fn stands_again(w: &mut Write, thing: ThingId, it: Stood, says: String) -> Result<()> {
+    w.change_thing(thing, |row| row.kind = Kind::Thread { pick: Some(it.who.clone()) })?;
+    waits_for(w, thing, &it.who)?;
+    w.add(thing, ItemId::new(), None, Body::Note(says))?;
+    if it.waits {
+        w.keep::<Stood>(STOOD, thing.0, None)?;
+        return w.change_thing(thing, |row| {
+            (row.mark, row.line) = (Mark::Working { work: Work::Think }, words::WAITS_LIMIT.into());
+            (row.limit, row.waits) = (Some(it.limit), true);
+        });
+    }
+    nobody_goes_on(w, thing)?;
+    w.change_thing(thing, |row| (row.at_it, row.waits) = (Some(it.who.clone()), false))?;
+    let agent = accounts::resolve(w, thing, &it.who)?.agent;
+    w.set_turn(thing, Some(&Turn { run: RunId::new(), agent, at: w.now }))?;
+    let ended = Ended { why: Why::Limit { until: it.limit.until }, ..Ended::default() };
+    end_turn(w, thing, ended, None, None, None, None)
+}
+
+/// That Nova broke is nobody's fault but its own.
+fn not_its_own(why: &Why) -> bool {
+    !matches!(why, Why::Failed(_) | Why::Limit { .. }) || *why == Why::Failed(words::BROKE.into())
+}
+
 /// Who spoke here before, when it is this one's own fault that nothing came of it. With another account it is the same one:
 /// only the person goes back to that.
 fn back_to(w: &Write, thing: ThingId, pick: &Pick, why: &Why) -> Result<Option<Pick>> {
-    // That Nova broke is nobody's fault but its own.
-    if !matches!(why, Why::Failed(_) | Why::Limit { .. }) || *why == Why::Failed(words::BROKE.into()) {
+    if not_its_own(why) {
         return Ok(None);
     }
     let same_account = |it: &Pick| {
@@ -1030,6 +1096,7 @@ fn asks_instead(w: &mut Write, thing: ThingId, agent: &str, label: &str) -> Resu
 
 /// This one says or does something in a thread. When it was somebody else before, the talk says so first.
 fn speaks(w: &mut Write, thing: ThingId, run: RunId, who: Pick) -> Result<()> {
+    w.keep::<Stood>(STOOD, thing.0, None)?;
     let before = w.kept::<Pick>(SPOKE, thing.0)?;
     if before.as_ref() == Some(&who) {
         return Ok(());
@@ -1076,9 +1143,16 @@ pub fn hands_over(w: &mut Write, thing: ThingId, who: &Pick) -> Result<acts::The
     let Some(it) = w.thing(thing)?.filter(|it| it.is_thread() && !it.inside) else {
         return tools::refuse(NoCode::Invalid, "Nobody works here.");
     };
+    let runs = w.turn(thing)?.is_some();
+    let chosen = if let Kind::Thread { pick } = &it.kind { pick.clone() } else { None };
+    let from = it.at_it.clone().or(chosen).filter(|from| from.agent != who.agent);
+    if let Some((from, limit)) = from.zip(it.limit).filter(|_| !runs)
+        && w.kept::<Stood>(STOOD, thing.0)?.is_none()
+    {
+        w.keep(STOOD, thing.0, Some(&Stood { who: from, limit, waits: it.waits }))?;
+    }
     w.change_thing(thing, |it| it.kind = Kind::Thread { pick: Some(who.clone()) })?;
     waits_for(w, thing, who)?;
-    let runs = w.turn(thing)?.is_some();
     // What waits for its plan has not begun, so there is nothing to hand over but the message.
     if !runs && (it.limit.is_none() || it.waits) {
         // It may have asked for another account.
@@ -1136,7 +1210,7 @@ pub fn never_sent(w: &mut Write, thing: ThingId, why: &Why) -> Result<()> {
     };
     let Some((pick, item)) = w.unfinished(thing)?.into_iter().find_map(waits) else { return Ok(()) };
     let pick = accounts::resolve(w, thing, &pick)?;
-    not_sent(w, item, &pick, why)
+    not_sent(w, item, &pick, "", why)
 }
 
 /// Changes the thread's row, if it is still there.
@@ -1580,7 +1654,8 @@ impl Worker {
         let (host, agent) = (&self.host, &pick.agent);
         let around = goes_on.map(|_| host.around(pick)).unwrap_or_default();
         let about = host.write(Keep::Soon, |w| {
-            let before = after.map_or(Ok(String::new()), |after| words::before(w, self.thing, after))?;
+            let before = if host.tools.is_some() { words::before_with_tools } else { words::before };
+            let before = after.map_or(Ok(String::new()), |after| before(w, self.thing, after))?;
             let about = match goes_on.filter(|_| host.tools.is_some()) {
                 Some(goes_on) => tools::about(host, w, self.thing, agent, goes_on, &around)?,
                 None => {
@@ -1700,6 +1775,17 @@ impl Worker {
         });
         let (stood, can, refused) = stood.unwrap_or_default();
         if can && self.host.waits_for_plan(self.thing, pick, stood, now, refused) {
+            // Nor has this one anything left, so it waits on where it did.
+            let why = Why::Limit { until: None };
+            let back = self.host.write(Keep::Disk, |w| match stood_before(w, self.thing, pick, &why)? {
+                Some(it) => {
+                    stands_again(w, self.thing, it, not_begun(&self.host.label_of(&pick.agent), &why)).map(|()| true)
+                }
+                None => Ok(false),
+            });
+            if back.unwrap_or(false) {
+                self.host.swarm.looks();
+            }
             return false;
         }
         self.stood = stood;
@@ -2093,16 +2179,26 @@ impl Worker {
             }
             Started::No(why) => {
                 // Nothing was handed over, so this is certain: it was not sent.
+                let name = self.host.label_of(&pick.agent);
                 let not_sent = |w: &mut Write| {
                     let Some(item) = attempt.waiting(w, &pick)? else { return Ok(()) };
-                    not_sent(w, item, &pick, &why)
+                    not_sent(w, item, &pick, &name, &why)
                 };
                 while let Err(e) = self.host.write(Keep::Disk, not_sent) {
                     self.says(&e);
                     sleep(Duration::from_secs(2)).await;
                 }
+                self.waits_again_at_its_plan();
                 true
             }
+        }
+    }
+
+    /// The place that it had for another agent is free while it waits for its plan again.
+    fn waits_again_at_its_plan(&self) {
+        let row = self.host.write(Keep::Soon, |w| w.thing(self.thing));
+        if row.is_ok_and(|it| it.is_some_and(|it| it.waits_for_plan())) {
+            self.host.swarm.leaves(self.thing);
         }
     }
 
@@ -3121,6 +3217,18 @@ impl Worker {
         let failed = who.as_ref().zip(handed).filter(|_| !t.speaks && ended.goes_on.is_none());
         let ends = |w: &mut Write| {
             let mut ended = ended.clone();
+            // Nothing came of it there, so it goes once more when the first plan is open.
+            if let Some((pick, (item, _))) = failed
+                && let Some(it) = stood_before(w, self.thing, pick, &ended.why)?
+                && waits_anew(w, item)?
+            {
+                let says = not_begun(&host.label_of(&pick.agent), &ended.why);
+                ended.goes_on = Some(item);
+                end_turn(w, self.thing, ended, Some(item), None, prompt, rows.as_ref())?;
+                stands_again(w, self.thing, it, says)?;
+                library::ends(w, self.thing, t.run, &seen)?;
+                return Ok(false);
+            }
             let back = failed.map_or(Ok(None), |(pick, _)| back_to(w, self.thing, pick, &ended.why))?;
             let back = failed.zip(back);
             if let Some(((_, (item, _)), _)) = &back
@@ -3171,6 +3279,7 @@ impl Worker {
         if given_up {
             host.swarm.gives_up(&t.agent, chosen);
         }
+        self.waits_again_at_its_plan();
         if let Some((knows, _)) = missed {
             // The message was one of its commands, or it never read it: it hears that with the next one.
             let waits = |w: &mut Write| {

@@ -260,6 +260,11 @@ impl Swarm {
         }
     }
 
+    /// What waits for a plan is for another one than a moment ago.
+    pub fn looks(&self) {
+        self.moves.notify_one();
+    }
+
     /// Who worked for it broke. When it goes on it asks again.
     pub fn broke(&self, thing: ThingId) {
         let mut all = self.all();
