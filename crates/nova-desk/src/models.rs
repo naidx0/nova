@@ -915,6 +915,9 @@ impl Desk {
         all.insert(0, (self.now, pick.clone()));
         all.truncate(KEPT);
         self.stale = true;
+        if let Some(h) = self.models_on(thing) {
+            self.then_with(h, pick);
+        }
     }
 
     /// Opens the models inside the box. What is typed stays.

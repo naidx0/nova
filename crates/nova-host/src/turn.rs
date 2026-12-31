@@ -975,7 +975,13 @@ struct Stood {
     limit: AtLimit,
     /// Its message waited there, and nothing had come of that yet.
     waits: bool,
+    /// What the talk says when the other one begins, where nobody pressed anything. Empty: the person did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    alone: String,
 }
+
+/// With which message, and which agent, a session came back to the limit where it stood. That one is not tried by itself again.
+const CAME_BACK: &str = "came-back-to-limit";
 
 /// Where it stands again, now that this one could not begin.
 fn stood_before(w: &Write, thing: ThingId, pick: &Pick, why: &Why) -> Result<Option<Stood>> {
@@ -1006,6 +1012,9 @@ fn not_begun(name: &str, why: &Why) -> String {
 /// All of it is as before the press: what waits there waits for that plan again, and a task stands at its limit with its card.
 /// The one of that plan is not asked for it, for it would only say its limit once more.
 fn stands_again(w: &mut Write, thing: ThingId, it: Stood, says: String) -> Result<()> {
+    if let Some((item, other)) = swarm::begins_with(w, thing)? {
+        w.keep(CAME_BACK, thing.0, Some(&(item, of_account(&other.agent).0)))?;
+    }
     w.change_thing(thing, |row| row.kind = Kind::Thread { pick: Some(it.who.clone()) })?;
     waits_for(w, thing, &it.who)?;
     w.add(thing, ItemId::new(), None, Body::Note(says))?;
@@ -1096,7 +1105,12 @@ fn asks_instead(w: &mut Write, thing: ThingId, agent: &str, label: &str) -> Resu
 
 /// This one says or does something in a thread. When it was somebody else before, the talk says so first.
 fn speaks(w: &mut Write, thing: ThingId, run: RunId, who: Pick) -> Result<()> {
+    let alone = w.kept::<Stood>(STOOD, thing.0)?.map(|it| it.alone).filter(|it| !it.is_empty());
     w.keep::<Stood>(STOOD, thing.0, None)?;
+    if let Some(says) = alone {
+        w.keep(SPOKE, thing.0, Some(&who))?;
+        return w.add(thing, ItemId::new(), Some(run), Body::Note(says)).map(|_| ());
+    }
     let before = w.kept::<Pick>(SPOKE, thing.0)?;
     if before.as_ref() == Some(&who) {
         return Ok(());
@@ -1149,7 +1163,7 @@ pub fn hands_over(w: &mut Write, thing: ThingId, who: &Pick) -> Result<acts::The
     if let Some((from, limit)) = from.zip(it.limit).filter(|_| !runs)
         && w.kept::<Stood>(STOOD, thing.0)?.is_none()
     {
-        w.keep(STOOD, thing.0, Some(&Stood { who: from, limit, waits: it.waits }))?;
+        w.keep(STOOD, thing.0, Some(&Stood { who: from, limit, waits: it.waits, alone: String::new() }))?;
     }
     w.change_thing(thing, |it| it.kind = Kind::Thread { pick: Some(who.clone()) })?;
     waits_for(w, thing, who)?;
@@ -1189,6 +1203,34 @@ pub fn hands_over(w: &mut Write, thing: ThingId, who: &Pick) -> Result<acts::The
     }
     acts::goes_on(w, thing)?;
     Ok(Some((thing, if runs { Order::Now(Attempt::of(&item)) } else { Order::Look })))
+}
+
+/// It stands at the limit of its plan, and the person chose once who goes on then. True: that one has it now. Never one that
+/// has nothing left either, and none that could not begin with this very message.
+pub fn goes_on_alone(
+    w: &mut Write,
+    thing: ThingId,
+    used_up: impl Fn(&Pick) -> bool,
+    name: impl Fn(&str) -> String,
+) -> Result<bool> {
+    let at_limit = |it: &Thing| it.is_thread() && !it.inside && it.on.is_none() && it.limit.is_some();
+    let Some(it) = w.thing(thing)?.filter(at_limit) else { return Ok(false) };
+    let chosen = if let Kind::Thread { pick } = it.kind { pick } else { None };
+    let Some(from) = it.at_it.or(chosen).map(|it| of_account(&it.agent).0.to_owned()) else { return Ok(false) };
+    let Some(to) = accounts::then(w, &from)?.filter(|to| to.agent != from) else { return Ok(false) };
+    if used_up(&accounts::resolve(w, thing, &to)?) {
+        return Ok(false);
+    }
+    let first = swarm::begins_with(w, thing)?.map(|it| it.0);
+    if first.is_some() && w.kept::<(ItemId, String)>(CAME_BACK, thing.0)? == first.map(|it| (it, to.agent.clone())) {
+        return Ok(false);
+    }
+    hands_over(w, thing, &to)?;
+    if let Some(mut stood) = w.kept::<Stood>(STOOD, thing.0)? {
+        stood.alone = format!("{} is used up. Went on with {}", name(&from), name(&to.agent));
+        w.keep(STOOD, thing.0, Some(&stood))?;
+    }
+    Ok(true)
 }
 
 /// The person stops all of it, so nobody takes it over.
@@ -3215,6 +3257,7 @@ impl Worker {
         // It took the message and nothing came of it but why it cannot.
         let prompt = who.as_ref().zip(t.message).map(|(pick, (id, run))| (id, run, pick));
         let failed = who.as_ref().zip(handed).filter(|_| !t.speaks && ended.goes_on.is_none());
+        let plans = host.core().plans.clone();
         let ends = |w: &mut Write| {
             let mut ended = ended.clone();
             // Nothing came of it there, so it goes once more when the first plan is open.
@@ -3265,6 +3308,8 @@ impl Worker {
             end_turn(w, self.thing, ended, next, t.stopped, prompt, rows.as_ref())?;
             if let Some(((pick, (item, _)), before)) = back {
                 falls_back(w, item, pick, before, &why)?;
+            } else if matches!(why, Why::Limit { .. }) && t.stopped.is_none() && at_plan != AtPlan::Waits {
+                host.goes_on_alone(w, self.thing, &plans)?;
             }
             library::ends(w, self.thing, t.run, &seen)?;
             Ok(at_plan == AtPlan::GivenUp)

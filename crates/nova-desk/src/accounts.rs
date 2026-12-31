@@ -90,41 +90,64 @@ impl Desk {
     /// for the model that each would take, and allowed to work here as this one is. Never one that the person is not asked
     /// about: a helper within its program, or somebody else's session.
     pub fn others_at(&self, thing: ThingId) -> Vec<Other> {
-        let is = |it: &&Thing| it.limit.is_some() && it.is_thread() && !it.inside && !self.is_guest(thing);
-        let (Some(it), Some(h)) = (self.thing(thing).filter(is), self.models_on(thing)) else { return vec![] };
+        let Some((h, own)) = self.at_limit_of(thing) else { return vec![] };
+        let mut all = self.other_agents(h, &own, |it| self.takes_over(thing, it));
+        all.retain(|it| it.left != Some(0));
+        all
+    }
+
+    /// Where a session stands at the limit of a plan, and of which agent that is.
+    pub fn at_limit_of(&self, thing: ThingId) -> Option<(usize, String)> {
+        let it = self.thing(thing).filter(|it| it.limit.is_some() && it.is_thread() && !it.inside)?;
+        let h = self.models_on(thing).filter(|_| !self.is_guest(thing))?;
         let own = if let Kind::Thread { pick } = &it.kind { pick.as_ref() } else { None };
-        let own = it.at_it.as_ref().or(own).cloned().or_else(|| self.pick_for_new(self.host_for(thing)));
-        let Some(own) = own.map(|it| of_account(&it.agent).0.to_owned()) else { return vec![] };
-        let all = self.agents_for(thing).iter();
-        let mut all = all.filter(|it| it.name != own && self.takes_over(thing, it)).peekable();
+        let own = it.at_it.as_ref().or(own).cloned().or_else(|| self.pick_for_new(self.host_for(thing)))?;
+        Some((h, of_account(&own.agent).0.to_owned()))
+    }
+
+    /// Whom the person can choose for each time that the plan of this agent is used up, also one that has nothing left now.
+    pub fn others_for(&self, h: usize, agent: &str) -> Vec<Other> {
+        if self.hosts.get(h).is_none_or(|it| it.reach != crate::Reach::Here) {
+            return vec![];
+        }
+        self.other_agents(h, agent, |_| true)
+    }
+
+    /// Who goes on by itself each time the plan of this agent is used up.
+    pub fn then(&self, h: usize, agent: &str) -> Option<&Pick> {
+        self.hosts.get(h)?.agents.iter().find(|it| it.name == agent)?.then.as_ref()
+    }
+
+    fn other_agents(&self, h: usize, own: &str, may: impl Fn(&AgentInfo) -> bool) -> Vec<Other> {
+        let there = self.hosts.get(h).map_or(&[][..], |it| &it.agents);
+        let is = |it: &&AgentInfo| it.name != own && it.version.is_some() && it.signed_in == Some(true) && may(it);
+        let mut all = there.iter().filter(is).peekable();
         // The list asks this of each session that stands at a limit, and most have nobody else.
         let lately = if all.peek().is_some() { self.used_lately(h) } else { vec![] };
         let one = |it: &AgentInfo| {
-            let (pick, left) = self.has_left(h, it, &lately)?;
-            Some(Other { pick, name: it.label.clone(), left })
+            let (pick, left) = self.has_left(h, it, &lately);
+            Other { pick, name: it.label.clone(), left }
         };
-        all.filter_map(one).collect()
+        all.map(one).collect()
     }
 
+    /// In a room with others only those work that keep to its folder and tell nothing of the person.
     fn takes_over(&self, thing: ThingId, it: &AgentInfo) -> bool {
-        // In a room with others only those work that keep to its folder and tell nothing of the person.
-        let shared = self.company(thing).is_some();
-        it.version.is_some()
-            && it.signed_in == Some(true)
-            && self.rests(thing, &it.name).is_none()
-            && (!shared || it.can.rooms)
+        self.rests(thing, &it.name).is_none() && (it.can.rooms || self.company(thing).is_none())
     }
 
     /// The model that this one would take, as the person used it last there, and how much of its plan is left, where somebody
-    /// said so. With nothing left for that one it is the next. Nothing: for none of them.
-    fn has_left(&self, h: usize, it: &AgentInfo, lately: &[Pick]) -> Option<(Pick, Option<u8>)> {
+    /// said so. With nothing left for that one it is the next that has something, if any has.
+    fn has_left(&self, h: usize, it: &AgentInfo, lately: &[Pick]) -> (Pick, Option<u8>) {
+        let first = models::starting_with(it, models::start_models(it, self.now).next());
         let used =
             lately.iter().filter(|pick| pick.agent == it.name && models::offered(std::slice::from_ref(it), pick));
-        let first = models::starting_with(it, models::start_models(it, self.now).next());
-        used.chain([&first])
-            .map(|pick| (pick, self.left_of_plan(h, it, pick)))
-            .find(|(_, left)| *left != Some(0))
-            .map(|(pick, left)| (pick.clone(), left))
+        let mut all = used.chain([&first]).map(|pick| (pick.clone(), self.left_of_plan(h, it, pick)));
+        let usual = all.next().unwrap_or_else(|| (first.clone(), None));
+        if usual.1 != Some(0) {
+            return usual;
+        }
+        all.find(|(_, left)| *left != Some(0)).unwrap_or(usual)
     }
 
     /// So many of a hundred are left of the stretch that is the nearest to its end, of those that count this model.
@@ -155,6 +178,15 @@ impl Desk {
             self.decision(*id).filter(of).is_some_and(|it| nova_model::no_plan(&it.why))
         })?;
         Some((self.host_of(thing.0)?, of_account(&self.pick_of(thing)?.agent).0.to_owned()))
+    }
+
+    /// The first of these computers where this account is signed in beside the one in use, and that can be told so now.
+    pub(crate) fn can_use(&self, hosts: &[usize], key: &str) -> Option<(usize, Account)> {
+        let (agent, id) = of_account(key);
+        hosts.iter().filter(|h| self.hosts[**h].reach == crate::Reach::Here).find_map(|h| {
+            let all = self.accounts(*h, agent).filter(|it| it.several() && it.uses != id)?;
+            Some((*h, all.get(id).filter(|it| it.signed_in != Some(false))?.clone()))
+        })
     }
 
     /// The first of these computers where this account is in use and there are others to choose.
@@ -228,6 +260,13 @@ impl Desk {
             return;
         }
         let agent = it.agent().to_owned();
+        if let DoAccount::Then { to, .. } = &it {
+            if let Some(info) = self.hosts[h].agents.iter_mut().find(|it| it.name == agent) {
+                info.then.clone_from(to);
+            }
+            self.tell_do(h, Act::Account(it));
+            return self.show(crate::Show::Models);
+        }
         if let Some(info) = self.hosts[h].agents.iter_mut().find(|it| it.name == agent)
             && let Some(all) = &mut info.accounts
         {
@@ -252,6 +291,15 @@ impl Desk {
         }
         self.tell_do(h, Act::Account(it));
         self.another_is_in(h, &agent);
+    }
+
+    /// Whoever goes on by itself does that with the model that the person used last there.
+    pub(crate) fn then_with(&mut self, h: usize, pick: &Pick) {
+        let old = |it: &&AgentInfo| it.then.as_ref().is_some_and(|then| then.agent == pick.agent && then != pick);
+        let all: Vec<_> = self.hosts[h].agents.iter().filter(old).map(|it| it.name.clone()).collect();
+        for agent in all {
+            self.do_account(h, DoAccount::Then { agent, to: Some(pick.clone()) });
+        }
     }
 
     /// Somebody looks at them: what is used of each is asked when it is old, or was never said.
