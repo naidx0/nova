@@ -211,11 +211,17 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     assert!(chooses(&mut b), "Mine is only on the Desk");
     let was = [HERE, THERE, SIGN_IN].map(|it| under(&b, it));
     let row = "#works-there .plug-row";
+    assert!(b.says("#whole").contains("1 works through Desk"), "{}", b.says("#whole"));
 
     engine.off();
     b.until("it is away, everywhere in the list", |s| s.each(&format!("{row} .gone")).len() == 3);
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was, "nothing moves for that");
     assert!(!b.says("#works-there").contains("Works through"), "{}", b.says(".plugs"));
+    assert!(
+        b.says("#whole").contains("1 waits for Desk") && !b.says("#whole").contains("through"),
+        "{}",
+        b.says("#whole")
+    );
     assert!(chooses(&mut b), "what one writes there waits for it, so its list stands as it was");
 
     engine.on();
