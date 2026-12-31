@@ -15,13 +15,14 @@ pub fn place(browser: &str) -> Option<PathBuf> {
     system::place(browser).filter(|it| it.exists())
 }
 
-/// In so many dots a side. Nothing for a program without a sign of its own: the one that the system has for all of these says
+/// So many dots a side, or as many as it has when these are less. Nothing for a program without a sign of its own: the one that the system has for all of these says
 /// nothing. Takes a while, so never where the window draws.
 pub fn sign(program: &Path, side: u32) -> Option<Sign> {
     if !program.exists() {
         return None;
     }
-    system::sign(program, side).filter(|it| it.dots.as_chunks::<4>().0.iter().any(|dot| dot[3] > 0))
+    let its = system::sign(program, side).filter(|it| it.dots.as_chunks::<4>().0.iter().any(|dot| dot[3] > 0));
+    its.filter(|it| !is_tile(it))
 }
 
 /// Starts this browser, or the one that runs already, and asks it for this address. Whether it goes there it says to nobody:
@@ -45,6 +46,18 @@ pub fn opens(program: &Path, address: &str) -> std::io::Result<()> {
     // Whoever is not waited for stays in the list of the system after its end.
     std::thread::spawn(move || runs.wait());
     Ok(())
+}
+
+/// The picture without a ground that a browser brings along for its own pages, the largest that lies there. Only the program's
+/// own part is asked: another one brings the sign of what it was made from.
+#[cfg(any(test, target_os = "macos"))]
+pub fn logo(_program: &Path) -> Option<PathBuf> {
+    None
+}
+
+/// A square with round corners, as a Mac draws its programs.
+fn is_tile(_of: &Sign) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -107,30 +120,100 @@ mod tests {
         assert!(opens(&folder.path().join("nobody"), "about:blank").is_err());
     }
 
-    /// Every Windows has it, and each Mac this one.
-    #[cfg(any(windows, target_os = "macos"))]
-    fn known() -> PathBuf {
-        if cfg!(windows) { r"C:\Windows\explorer.exe" } else { "/System/Library/CoreServices/Finder.app" }.into()
+    /// A picture in which `covers` says what is drawn, both from 0 to 1.
+    fn drawn(side: u32, covers: impl Fn(f32, f32) -> bool) -> Sign {
+        let at = |n: u32| (n as f32 + 0.5) / side as f32;
+        let dots =
+            (0..side * side).flat_map(|n| if covers(at(n % side), at(n / side)) { [40, 90, 200, 255] } else { [0; 4] });
+        Sign { side, dots: dots.collect() }
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn a_square_with_round_corners_is_a_tile_and_a_sign_that_stands_free_is_none() {
+        // `room`: what is left free around it, `bow`: how round its corners are, both in parts of the whole.
+        let tile = |room: f32, bow: f32| {
+            move |x: f32, y: f32| {
+                let from = |it: f32| ((it - 0.5).abs() - (0.5 - room - bow)).max(0.0);
+                from(x).hypot(from(y)) <= bow
+            }
+        };
+        for side in [16, 32, 48, 256] {
+            for (room, bow) in [(0.0, 0.0), (0.0, 0.22), (0.1, 0.18), (0.1, 0.2), (0.06, 0.24)] {
+                assert!(is_tile(&drawn(side, tile(room, bow))), "{side}: {room} {bow}");
+            }
+            assert!(!is_tile(&drawn(side, |x, y| (x - 0.5).hypot(y - 0.5) <= 0.5)), "a round one, {side}");
+            assert!(!is_tile(&drawn(side, |x, y| (x - 0.5).hypot(y - 0.5) <= 0.42)), "a smaller one, {side}");
+            assert!(!is_tile(&drawn(side, |x, y| (x - 0.5).abs() * 2.0 <= 1.0 - y * 0.8)), "a shield, {side}");
+        }
+    }
+
+    /// 16 dots of red and 32 of blue, both round.
+    const ROUND: [(&str, &str); 2] = [
+        (
+            "product_logo_16.png",
+            "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAVUlEQVR42mNkwAKe2Rj9xyYudeQcI7oYIzEa8RnERKpmdLVMpGpGN4SJgULASI7tyIBiF4wawMDAhC15EgukjpxjpI4XyHEFTA8TvpxGTGZipDQ7AwCk3SHK4CuiDwAAAABJRU5ErkJggg==",
+        ),
+        (
+            "product_logo_32.png",
+            "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAmElEQVR42u2XsQ3AIAwE8Q+SiqkyIFNRsUjSRlECMjbGhd1G8n2exkeJOcdZr973VjJx9pEGVBKGVoA5QbAaPtqF1fDRTljAe7thBf9jwBL+xULaPLD++3cLPhrYObSjflcNRIAIEAHAveE0p5VM8QSYOaU1D1U/T2DZwpMFidVoOAKkaiUVFGj4ncSOoCWZs2rmW04t9PwG7t5J6NwOCaYAAAAASUVORK5CYII=",
+        ),
+    ];
+
+    /// What a browser looks like on a Mac: a program with its own part in it, and maybe one of somebody else.
+    fn made(folder: &Path, name: &str, part: &str) -> PathBuf {
+        use base64::Engine;
+        let program = folder.join(format!("{name}.app"));
+        let its = program.join("Contents/Frameworks").join(part).join("Resources");
+        std::fs::create_dir_all(&its).unwrap();
+        for (file, dots) in ROUND {
+            std::fs::write(its.join(file), base64::prelude::BASE64_STANDARD.decode(dots).unwrap()).unwrap();
+        }
+        for other in ["product_logo_name_200.png", "product_logo_32.txt", "app.icns"] {
+            std::fs::write(its.join(other), "").unwrap();
+        }
+        program
+    }
+
+    #[test]
+    fn the_largest_picture_without_a_ground_is_taken_and_only_from_the_part_of_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = made(folder.path(), "Made Up", "Made Up Framework.framework");
+        let its = program.join("Contents/Frameworks/Made Up Framework.framework/Resources/product_logo_32.png");
+        assert_eq!(logo(&program), Some(its));
+        assert_eq!(logo(&made(folder.path(), "Another", "Core.framework")), None);
+        assert_eq!(logo(&folder.path().join("Nobody.app")), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_shows_the_round_sign_of_a_browser_and_never_the_tile_of_a_program() {
+        let folder = tempfile::tempdir().unwrap();
+        let it = sign(&made(folder.path(), "Made Up", "Made Up Framework.framework"), 48).unwrap();
+        // It has 32 and no more, and those are not drawn larger.
+        assert_eq!((it.side, it.dots.len()), (32, 32 * 32 * 4));
+        let dot = |x: usize, y: usize| &it.dots[(y * 32 + x) * 4..][..4];
+        assert_eq!((dot(0, 0)[3], dot(16, 16)[3]), (0, 255));
+        assert!(dot(16, 16)[2] > 180 && dot(16, 16)[0] < 90, "{:?}", dot(16, 16));
+        assert_eq!(sign(Path::new("/System/Library/CoreServices/Finder.app"), 48), None);
+    }
+
+    /// Every Windows has this one. What comes out of the program, before anybody asks whether it is a tile.
+    #[cfg(windows)]
     #[test]
     fn the_sign_of_a_program_comes_in_its_own_colours() {
-        let it = sign(&known(), 64).unwrap();
+        let it = system::sign(Path::new(r"C:\Windows\explorer.exe"), 64).unwrap();
         assert_eq!((it.side, it.dots.len()), (64, 64 * 64 * 4));
         let dots = || it.dots.as_chunks::<4>().0.iter();
         assert!(dots().any(|dot| dot[3] == 255), "something of it covers");
         assert!(dots().any(|dot| dot[3] == 0), "and its corners do not");
         assert!(dots().all(|dot| dot[..3].iter().all(|it| *it <= dot[3])), "each colour is times what covers");
-        // The one is a yellow folder that stands in something blue, the other a blue face.
+        // A yellow folder that stands in something blue.
         let blue = |dot: &[u8; 4]| dot[2] > dot[0].saturating_add(40);
         let yellow = |dot: &[u8; 4]| dot[0] > dot[2].saturating_add(40);
         let (blues, yellows) = (dots().filter(|it| blue(it)).count(), dots().filter(|it| yellow(it)).count());
-        assert_eq!(blues > yellows, cfg!(target_os = "macos"), "{blues} blue and {yellows} yellow: each in its place");
-        if cfg!(windows) {
-            let low = dots().enumerate().filter(|(n, dot)| blue(dot) && n / 64 >= 32).count();
-            assert!(low * 2 > blues, "{low} of {blues} are in the lower half: it does not stand on its head");
-        }
+        assert!(yellows >= blues, "{blues} blue and {yellows} yellow: each in its place");
+        let low = dots().enumerate().filter(|(n, dot)| blue(dot) && n / 64 >= 32).count();
+        assert!(low * 2 > blues, "{low} of {blues} are in the lower half: it does not stand on its head");
     }
 
     /// The program of these tests has none on Windows. On a Mac it is a folder that only calls itself a program.
@@ -153,11 +236,11 @@ mod tests {
         assert_eq!(sign(&words, 32), None);
     }
 
-    /// GitHub's machines have Edge, as every Windows. Where it is not there is nothing to see.
+    /// GitHub's machines have Edge, as every Windows. Where it is not there is nothing to see. Arc has a tile and no more.
     #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn a_browser_that_is_here_shows_its_own_sign() {
-        let all: Vec<_> = ["Chrome", "Edge", "Brave", "Arc"].into_iter().filter_map(place).collect();
+        let all: Vec<_> = ["Chrome", "Edge", "Brave"].into_iter().filter_map(place).collect();
         assert!(!cfg!(windows) || !all.is_empty(), "Edge is on every Windows");
         let signs: Vec<_> = all.iter().map(|it| sign(it, 32).unwrap_or_else(|| panic!("{it:?} has a sign"))).collect();
         for (n, it) in signs.iter().enumerate() {

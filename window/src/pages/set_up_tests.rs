@@ -194,6 +194,35 @@ fn a_browser_shows_its_own_sign_and_one_that_has_none_only_its_name() {
     assert_eq!(begin.len(), 1, "{begin:?}");
 }
 
+/// It has 32 dots, and here each of them is one of the screen. A picture of a site in such dark colours gets a light plate, a
+/// program never.
+#[test]
+fn the_sign_of_a_browser_is_sharp_and_lies_on_nothing() {
+    let dot = |n: i32| match (n % 32 - 16).pow(2) + (n / 32 - 16).pow(2) {
+        256.. => [0; 4],
+        _ if n % 2 == 0 => [20, 30, 90, 255],
+        _ => [31, 35, 40, 255],
+    };
+    let (mut s, _) = begins(|home| {
+        browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
+        std::fs::write(home.join("programs/Chrome"), (0..32 * 32).flat_map(dot).collect::<Vec<_>>()).unwrap();
+    });
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    opened(&mut s);
+    s.until("its own", |s| s.all("#set-chrome .site-mark").len() == 1);
+    s.over_nothing();
+    s.run(1000.0);
+    let image = s.image();
+    let [x, y, w, h] = s.rect(s.one("#set-chrome .site-mark")).map(|it| (it * 2.0).round() as usize);
+    assert_eq!((w, h), (32, 32));
+    let seen = |a: usize, b: usize| image.pixels[(y + b) * image.width as usize + x + a].0;
+    let row: Vec<_> = (8..24).map(|a| seen(a, 16)[2]).collect();
+    assert!(row.as_chunks::<2>().0.iter().all(|[a, b]| a.abs_diff(90) < 4 && b.abs_diff(40) < 4), "{row:?}");
+    for (a, b) in [(1, 1), (30, 1), (1, 30), (30, 30)] {
+        assert!(seen(a, b)[..3].iter().all(|it| *it < 90), "nothing light behind it: {:?}", seen(a, b));
+    }
+}
+
 /// Waits until Nova has asked the browser for its page.
 fn asked(s: &mut Screen) {
     s.press("#set-passwords");
