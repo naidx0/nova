@@ -1051,7 +1051,8 @@ impl Area for Talk {
         (self.view, self.kept) = (first(doc, ".over-in"), first(doc, ".kept-place").is_some());
         self.waits = doc.query_all_in(self.end, ".waits-all").ok().and_then(|it| it.first().copied());
         if sent {
-            self.sent_item = nova.desk.said_waiting(thing).last().map(|it| it.item);
+            // The newest: one that went into the work stands before those that wait.
+            self.sent_item = nova.desk.said_waiting(thing).iter().map(|it| it.item).max_by_key(|it| it.0);
         }
         if self.glass {
             let lines =
@@ -1179,7 +1180,7 @@ impl Area for Talk {
             && let Some(list) = self.waits
             && doc.focused_within(list).is_none()
         {
-            if doc.has_class(line, "waits-moves") {
+            if doc.has_class(line, "waits-queued") {
                 self.sent_item = Some(item);
             } else {
                 // Measure before the reorder animation. The engine can promote this message past a whole screen.

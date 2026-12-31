@@ -754,6 +754,13 @@ fn plus(nova: &mut Nova, thing: ThingId) {
         let shows = item(Icon::Monitor, windows::NAME, move |n| windows::choose(n, thing, None));
         all.insert(1, in_box(Some(Of::Computers), shows));
     }
+    let paper = nova.desk.paper(thing);
+    let said = !paper.text.trim().is_empty() || !paper.files.is_empty();
+    if paper.works && said && nova.desk.takes_at_work(thing) && nova.desk.questions(thing).is_empty() {
+        let waits = item(Icon::Clock, words::SEND_LATER, move |n| send_as(n, thing, None, Some(How::Next)));
+        all.insert(0, waits.keys(&here("Ctrl+Enter")));
+        all.insert(1, MenuItem::separator());
+    }
     let able = names::lines(nova, thing);
     if !able.is_empty() {
         all.push(MenuItem::separator());
