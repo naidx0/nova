@@ -946,7 +946,9 @@ impl Area for Talk {
         if let Some(it) = self.waits.filter(|it| doc.is_attached(*it)) {
             waits::moves(doc, it);
         }
+        // In whole dots, as the end of the talk is: with half of one more the talk went up by a dot when the glass opened.
         let room = question + view + if self.kept { FLOATS * part } else { 0.0 };
+        let room = (room * doc.scale - 0.01).ceil() / doc.scale;
         // A long thought that is over gets lower, and nothing over it comes down for that.
         let thought = nova.clock - self.thought < SOON && self.pressed.is_none();
         if opened::fit(doc, self.list, part) {
