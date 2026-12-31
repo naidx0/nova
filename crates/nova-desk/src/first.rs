@@ -2,12 +2,12 @@
 //! command takes it out of the way.
 
 use nova_model::health::{Is, Span};
-use nova_model::{AgentInfo, DEFAULT, Listed, Ms, Pick, ThingId, of_account};
+use nova_model::{AgentInfo, DEFAULT, Kind, Listed, Ms, Pick, ThingId, of_account};
 
-use crate::known::{Known, Use, first_six, known, signs_in, signs_in_itself, takes_others, under};
+use crate::known::{KNOWN, Known, Use, first_six, known, signs_in, signs_in_itself, takes_others, under};
 use crate::sorts::Named;
 use crate::usage::model_name;
-use crate::{Desk, Reach, models, words};
+use crate::{Desk, Reach, command_name, models, words};
 
 /// Why the agent that would answer here cannot, and what the one button does.
 #[derive(Clone, Debug, PartialEq)]
@@ -490,9 +490,29 @@ impl Desk {
         self.agents_at(crate::connected::here(self)?)
     }
 
-    /// Nobody has worked here yet.
+    /// Nobody has worked here yet: no session, no page and no terminal but those in which Nova brought an agent or signed in.
     pub fn is_new(&self) -> bool {
-        !self.things().any(|it| it.is_thread() && self.nova() != Some(it.id))
+        !self.things().any(|it| match &it.kind {
+            Kind::Thread { .. } => self.nova() != Some(it.id),
+            Kind::Page { .. } => true,
+            Kind::Terminal { .. } => !self.is_for_an_agent(&it.name),
+            _ => false,
+        })
+    }
+
+    /// So Nova calls the terminal of an installer or of a sign-in: as its agent, or as its command.
+    fn is_for_an_agent(&self, name: &str) -> bool {
+        let is = |command: &str| !command.is_empty() && command_name(command) == name;
+        let agents = self.hosts.iter().flat_map(|it| &it.agents);
+        let ours = |it: &AgentInfo| {
+            it.label == name
+                || is(&it.renew)
+                || is(&signs_in(it))
+                || it.accounts.iter().flat_map(|it| &it.all).any(|it| is(&it.sign_in) || is(&it.sign_out))
+        };
+        KNOWN.iter().any(|it| it.label == name || is(&it.installs()))
+            || agents.into_iter().any(ours)
+            || name == "GitHub"
     }
 
     /// Before the first thread: a newer program of the agent that would answer is there. What it says, as in Connections, and

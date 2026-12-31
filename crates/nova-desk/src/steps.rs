@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Desk;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Step {
     Agent,
@@ -65,16 +67,52 @@ pub enum Mark {
     Open,
 }
 
-/// What the person does not want now. What a newer Nova wrote stays in it.
+/// The first questions of a new tab, as one of what is put off. Whoever left them has them in the settings.
+const START: &str = "start";
+
+/// What the person does not want now, in all their windows. What a newer Nova wrote stays in it.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
-pub struct Kept {
-    #[serde(default)]
-    later: BTreeSet<String>,
-}
+#[serde(transparent)]
+pub struct Kept(BTreeSet<String>);
 
 impl Kept {
     pub fn later(&mut self, step: Step) {
-        self.later.insert(step.key().into());
+        self.0.insert(step.key().into());
+    }
+
+    fn has(&self, step: Step) -> bool {
+        self.0.contains(step.key())
+    }
+}
+
+impl Desk {
+    pub fn later_steps(&self) -> &Kept {
+        &self.taste.put_off
+    }
+
+    /// "Not now".
+    pub fn puts_off(&mut self, step: Step) {
+        self.taste.put_off.later(step);
+        self.stale = true;
+    }
+
+    /// The person left the first questions, or does not want an agent now.
+    pub fn left_start(&self) -> bool {
+        self.taste.put_off.0.contains(START) || self.taste.put_off.has(Agent)
+    }
+
+    pub fn leaves_start(&mut self) {
+        self.taste.put_off.0.insert(START.into());
+        self.stale = true;
+    }
+
+    /// Somebody can answer, or the person brings one now. When nobody can after that it is something new, whatever they put
+    /// off before.
+    pub fn wants_agent(&mut self) {
+        if self.left_start() {
+            [START, Agent.key()].into_iter().for_each(|it| _ = self.taste.put_off.0.remove(it));
+            self.stale = true;
+        }
     }
 }
 
@@ -86,7 +124,7 @@ pub struct Steps {
 
 impl Steps {
     pub fn new(kept: &Kept, how: impl Fn(Step) -> How) -> Self {
-        Self { how: ALL.map(how), later: ALL.map(|it| kept.later.contains(it.key())) }
+        Self { how: ALL.map(how), later: ALL.map(|it| kept.has(it)) }
     }
 
     pub fn how(&self, step: Step) -> How {
@@ -96,8 +134,7 @@ impl Steps {
     /// It counts: something is to be done, and the person did not say "Not now".
     pub fn is_open(&self, step: Step) -> bool {
         match self.how(step) {
-            How::Calls => true,
-            How::Open => !self.later[step as usize],
+            How::Calls | How::Open => !self.later[step as usize],
             _ => false,
         }
     }
@@ -114,7 +151,7 @@ impl Steps {
     }
 
     pub fn mark(&self) -> Option<Mark> {
-        let calls = self.how.contains(&How::Calls);
+        let calls = ALL.into_iter().any(|it| self.how(it) == How::Calls && self.is_open(it));
         if calls { Some(Mark::Calls) } else { (self.open() > 0).then_some(Mark::Open) }
     }
 }
@@ -170,8 +207,8 @@ mod tests {
 
     #[test]
     fn what_a_newer_nova_put_off_is_kept() {
-        let mut kept: Kept = serde_json::from_str(r#"{"later":["ribbons"],"step":"plan"}"#).unwrap();
+        let mut kept: Kept = serde_json::from_str(r#"["ribbons"]"#).unwrap();
         kept.later(Phone);
-        assert_eq!(serde_json::to_string(&kept).unwrap(), r#"{"later":["phone","ribbons"]}"#);
+        assert_eq!(serde_json::to_string(&kept).unwrap(), r#"["phone","ribbons"]"#);
     }
 }
