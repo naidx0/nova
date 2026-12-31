@@ -449,6 +449,8 @@ fn heard(s: &Screen) -> Vec<String> {
 
 fn all_heard(s: &mut Screen) -> Vec<String> {
     s.until("its agent goes on", |s| s.window.nova.desk.questions(thing(s)).is_empty() && s.text().contains("Good."));
+    // The card goes with the press. What was said to its agent is known here once the engine has it.
+    s.until("it was heard", |s| heard(s).iter().all(|it| it != "Some(Open)"));
     s.run(500.0);
     assert!(s.all(".over-card").is_empty() && is_in(s, ".box"));
     heard(s)
