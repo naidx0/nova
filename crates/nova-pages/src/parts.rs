@@ -35,7 +35,7 @@ impl Parts {
         let it = Arc::new(Self::new(data));
         all.push(Arc::downgrade(&it));
         let its = it.folder.clone();
-        std::thread::spawn(move || clears(&its));
+        std::thread::spawn(move || clears(&its, &has_disks));
         it
     }
 
@@ -88,7 +88,8 @@ impl Parts {
     }
 }
 
-fn clears(folder: &Path) {
+/// `disks`: whether other disks come and go in this folder.
+fn clears(folder: &Path, disks: &dyn Fn(&Path) -> bool) {
     for name in fs::read_dir(folder).into_iter().flatten().flatten().map(|it| it.path()) {
         if name.extension().is_some_and(|it| it == NEW) {
             continue;
@@ -102,7 +103,7 @@ fn clears(folder: &Path) {
             |how: char| lines.lines().filter_map(move |it| serde_json::from_str::<PathBuf>(it.strip_prefix(how)?).ok());
         let kept: Vec<_> = of('+').collect();
         // On a disk that is away it waits for a later start.
-        let all = of('-').filter(|it| !kept.contains(it) && ours(it)).fold(true, |all, it| gone(&it) && all);
+        let all = of('-').filter(|it| !kept.contains(it) && ours(it)).fold(true, |all, it| gone(&it, disks) && all);
         if all {
             _ = fs::remove_file(name);
         }
@@ -115,8 +116,12 @@ fn ours(part: &Path) -> bool {
     part.is_absolute() && id.is_some_and(|it| Uuid::parse_str(it).is_ok())
 }
 
-fn gone(part: &Path) -> bool {
+fn gone(part: &Path, _disks: &dyn Fn(&Path) -> bool) -> bool {
     fs::remove_file(part).is_ok() || is_gone(part)
+}
+
+fn has_disks(_: &Path) -> bool {
+    false
 }
 
 /// That it is not there says something only while its folder is.
@@ -145,7 +150,12 @@ mod tests {
     impl World {
         /// As at the start of another Nova with this data.
         fn starts(&self) {
-            clears(&self.pages.join("parts"));
+            clears(&self.pages.join("parts"), &|_| false);
+        }
+
+        /// The same, and in the folder with the data other disks come and go.
+        fn starts_among_disks(&self) {
+            clears(&self.pages.join("parts"), &|it| it == self.data.path());
         }
 
         fn lists(&self) -> usize {
@@ -190,12 +200,36 @@ mod tests {
         drop(ended);
         let away = w.data.path().join("away");
         fs::rename(&w.down, &away).expect("away");
-        w.starts();
+        w.starts_among_disks();
         fs::rename(&away, &w.down).expect("back");
         assert!(left.exists());
-        w.starts();
+        w.starts_among_disks();
         assert!(!left.exists(), "it was forgotten");
         assert_eq!(w.lists(), 0);
+    }
+
+    /// The person threw the folder away, and the one above it too. Its disk is there, so nothing comes back.
+    #[test]
+    fn a_list_goes_when_its_folder_was_deleted() {
+        let w = world();
+        let deep = w.down.join("deep");
+        fs::create_dir(&deep).expect("a folder");
+        let (one, other) = (Parts::new(&w.pages), Parts::new(&w.pages));
+        (comes(&one, &w.down), comes(&other, &deep));
+        drop((one, other));
+        fs::remove_dir_all(&w.down).expect("gone");
+        w.starts();
+        assert_eq!(w.lists(), 0);
+    }
+
+    #[test]
+    fn a_disk_comes_and_goes_in_these_folders_alone() {
+        for there in ["/", "/Volumes", "/mnt", "/media", "/media/me", "/run/media/me"] {
+            assert!(has_disks(there.as_ref()), "{there}");
+        }
+        for there in ["/Users/me", "/home/me/Downloads", "/Volumes/Stick", "/media/me/stick", "/run"] {
+            assert!(!has_disks(there.as_ref()), "{there}");
+        }
     }
 
     /// A page goes to another window with its download, and the first window closes.
