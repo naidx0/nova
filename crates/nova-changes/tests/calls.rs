@@ -183,7 +183,7 @@ fn a_turn_that_went_to_another_branch_starts_git_no_more_often_with_more_commits
         }
         w.git(&["checkout", "-q", "other"]);
         w.book.ends(run).unwrap();
-        let mut look = || {
+        let look = || {
             count(calls.path(), &mut || {
                 let look = w.look(Span::Last);
                 assert_eq!((look.count, look.came), (commits as u32, 1));
