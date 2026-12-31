@@ -4877,6 +4877,87 @@ fn a_page_in_the_background_that_needs_me_says_for_what_and_never_comes_up_by_it
     assert_eq!((s.all(".pane").len(), s.all(".page-yours").len()), (2, 1));
 }
 
+/// Read an hour with 25 tabs: nine lines and none that closes the tab.
+#[test]
+fn the_menu_of_the_tab_of_a_page_closes_it() {
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Bread");
+    let tab = s.one(".tab.on");
+    s.press_with(tab, PointerButton::Secondary);
+    s.run(300.0);
+    let lines: Vec<_> = s.each(".pop:not(.closing) .mi").iter().map(|it| it.trim().to_owned()).collect();
+    assert!(lines.last().is_some_and(|it| it.starts_with("Close the tab") && it.ends_with('W')), "{lines:?}");
+    assert!(!lines.iter().any(|it| it == "Delete" || it == "Lines per session"), "{lines:?}");
+    s.choose("Close the tab");
+    s.run(300.0);
+    assert!(!s.each(".tab").iter().any(|it| it.contains("Bread")));
+    s.key(Key::Char('t'), Modifiers { shift: true, ..CTRL });
+    s.run(100.0);
+    assert!(s.says(".tab.on").contains("Bread"), "and it comes back as every closed one");
+}
+
+/// How much of the sign of the page in front one sees on its tab, which is all of one grey: from none to 1.
+fn lit(s: &mut Screen, grey: f32) -> f32 {
+    let sign = s.one(".tab.on .site-mark");
+    let [x, y, w, h] = s.rect(sign).map(|it| it as usize);
+    let image = s.image();
+    let dot = |x: usize, y: usize| f32::from(image.pixels[y * image.width as usize + x].0[0]);
+    let below = dot(x - 3, y + h / 2);
+    (dot(x + w / 2, y + h / 2) - below) / (grey - below)
+}
+
+/// Read an hour with 25 tabs: the room was black, the tab stood still, and nothing said that the page comes.
+#[test]
+fn the_sign_of_a_page_that_comes_steps_back_and_is_whole_when_it_is_there() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1100.0, 700.0, 1.0);
+    let thing = page(&mut s);
+    came(&mut s, "Bread");
+    let icon = icon_of(&s, 32, |_, _| [250, 250, 250, 255]);
+    says(&mut s, News::Icon(Some(icon.clone())));
+    s.over_nothing();
+    s.run(500.0);
+    assert!(lit(&mut s, 250.0) > 0.95);
+    let comes = |s: &Screen| (s.all(".tab .mark.comes").len(), s.all(".opened .mark.comes").len());
+    assert_eq!(comes(&s), (0, 0));
+    says(&mut s, News::Loading);
+    s.run(100.0);
+    assert!(lit(&mut s, 250.0) > 0.95, "a quick one does not flicker");
+    s.run(400.0);
+    let mut seen = vec![];
+    for _ in 0..20 {
+        seen.push(lit(&mut s, 250.0));
+        s.run(130.0);
+    }
+    let (least, most) = (seen.iter().copied().fold(1.0, f32::min), seen.iter().copied().fold(0.0, f32::max));
+    assert!((0.28..0.38).contains(&least) && (0.6..0.72).contains(&most), "{seen:?}");
+    assert_eq!(comes(&s), (1, 1), "and its line in the list");
+    // It says so also while somebody reads another one.
+    new_page(&mut s);
+    s.run(300.0);
+    assert_eq!(comes(&s), (1, 1));
+    s.window.nova.act(|d| d.go(View::Thing(thing)));
+    s.window.ui.set_reduced_motion(true);
+    s.run(800.0);
+    let still: Vec<_> = (0..4)
+        .map(|_| {
+            s.run(170.0);
+            lit(&mut s, 250.0)
+        })
+        .collect();
+    assert!(still.iter().all(|it| (0.28..0.38).contains(it)), "with less motion it only stands back: {still:?}");
+    s.window.ui.set_reduced_motion(false);
+    says(&mut s, News::Loaded { ok: true });
+    s.over_nothing();
+    assert!(lit(&mut s, 250.0) > 0.95, "it is there at once");
+    assert_eq!(comes(&s), (0, 0));
+    // One that never came says so itself.
+    says(&mut s, News::Loading);
+    says(&mut s, News::Failed("This site cannot be found.".into()));
+    assert_eq!(comes(&s), (0, 0));
+}
+
 /// Read an hour beside an agent: it waited for a sign-in, and its tab looked like all others.
 #[test]
 fn a_page_where_an_agent_needs_my_hand_says_so_on_its_tab_and_in_the_list() {
@@ -4906,6 +4987,7 @@ fn a_page_where_an_agent_needs_my_hand_says_so_on_its_tab_and_in_the_list() {
     s.run(400.0);
     assert!(hidden(&s), "{:?}", calls(&s));
     assert_eq!(s.all("#more-tabs .needs").len(), 1);
+    assert!(super::needed(&s.window.nova).contains(&page), "a sweep of the tabs leaves it");
     s.window.nova.act(|d| d.go(View::Thing(page)));
     s.window.nova.focus_box();
     s.run(300.0);

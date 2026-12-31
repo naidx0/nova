@@ -1468,6 +1468,41 @@ fn the_name_of_a_page_gets_shorter_word_by_word() {
     assert_eq!(session[..3], ["Weekly prices of all the shops", "Weekly prices of all", "Weekly prices"]);
 }
 
+/// Read an hour with 25 tabs: "This week -", "Accounts -", and "Harbour" for three new letters.
+#[test]
+fn a_page_says_what_it_is_about_before_its_site_and_never_ends_with_a_dash() {
+    use crate::pages::tests::{page, says};
+    use nova_pages::News;
+    let mut s = Screen::new();
+    page(&mut s);
+    let mut wrong = vec![];
+    for (name, at, about, last) in [
+        ("Inbox (3) - Harbour Mail", "https://mail.example/", "Inbox (3)", "Inbox"),
+        ("This week - Fieldwork", "https://tickets.example/", "This week", "week"),
+        ("Accounts | Riverside Bank", "https://bank.example/", "Accounts", "Accounts"),
+        ("Lamp 3 \u{2013} Lamp and Linen", "https://shop.example/", "Lamp 3", "Lamp"),
+        ("Tides \u{2014} The Open Book", "https://wiki.example/", "Tides", "Tides"),
+        ("The export stops at 10,000 rows - Fieldwork", "https://tickets.example/311", "The export", "export"),
+        // The site stands in front.
+        ("Fieldwork - The export stops", "https://fieldwork.example/311", "The export stops", "export"),
+        ("The Morning Sheet", "https://news.example/", "The Morning", "Morning"),
+    ] {
+        says(&mut s, News::Address(at.into()));
+        says(&mut s, News::Title(name.into()));
+        says(&mut s, News::Loaded { ok: true });
+        s.until("its name", |s| s.window.nova.desk.tabs().iter().any(|it| it.look.name == name));
+        let tabs = s.window.nova.desk.tabs();
+        let tab = tabs.iter().find(|it| it.look.name == name).unwrap();
+        let ways: Vec<_> = super::Said::new(tab.look.name, &tab.short).ways().collect();
+        let less = &ways[1..];
+        let ends = less.iter().any(|it| it.ends_with([' ', '-', '|', '\u{2013}', '\u{2014}']));
+        if ways[0] != name || ends || !less.contains(&about) || !less.last().is_some_and(|it| it.contains(last)) {
+            wrong.push((name, ways.join(" / ")));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The one in front is what one looks at: a word of it stands whole, while those beside it get narrower.
 #[test]
 fn the_one_in_front_keeps_a_whole_word_when_it_gets_tight() {
