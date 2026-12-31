@@ -740,8 +740,8 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .only-signs .over-signs { border-radius: var(--r-pill); box-shadow: none; }
 .over-view.open + .only-signs .over-signs { background: none; backdrop-filter: none; }
 .dock-in { position: relative; max-width: var(--measure); margin: 0 auto; pointer-events: auto; }
-/* In the first minute it hangs from its heading, so what comes below moves nothing. The head of the pane is 44. */
-.fresh .dock { --measure: 592px; --over: max(12px, 50% - var(--new-over, 230px)); top: 0; padding-top: 0; padding-bottom: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-padding: calc(var(--covers, 100px) + 28px) 0 28px; pointer-events: auto; }
+/* In the first minute the heading stands where it will stand over the box, and what is under it hangs from there. In a low window it goes up. */
+.fresh .dock { --measure: 592px; --over: max(12px, min(50% - 98px, 100% - 460px)); top: 0; padding-top: 0; padding-bottom: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-padding: calc(var(--covers, 100px) + 28px) 0 28px; pointer-events: auto; }
 .fresh .dock::before { content: ""; position: static; display: block; height: var(--over); background: none; backdrop-filter: none; mask-image: none; }
 /* The box stands in the middle. A narrow pane keeps the room for a second line of who can answer. In a low window it goes up by what three to go on with need under it. In the half of a split the open tabs stand over it and grow upwards. */
 .fresh .dock:not(:has(> .no-agent)) { --over: max(var(--over-least, 12px), min(50% - var(--to-middle, 98px), 100% - var(--needs, 398px))); }

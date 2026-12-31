@@ -301,3 +301,21 @@ fn picture_of_a_new_tab_with_real_names() {
         }
     }
 }
+
+/// The list of models has more to show than fits under a box in the middle, so it lies over it and is whole.
+#[test]
+#[ignore = "pictures to look at"]
+fn picture_of_the_models_of_a_new_tab() {
+    let mut s = crate::six::with("claude");
+    s.over_nothing();
+    for (wide, high) in [(1440.0, 900.0), (1920.0, 1200.0), (480.0, 800.0)] {
+        s.window.nova.act(|d| d.set("frame", "black"));
+        s.window.ui.set_viewport(wide, high, 2.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(600.0);
+        s.shot(&format!("models-black-{wide}x{high}"));
+        s.key(Key::Escape, PLAIN);
+        s.run(300.0);
+    }
+}

@@ -22,7 +22,7 @@
 .pane-head h2 { flex: 1; font: var(--name); color: var(--words); }
 .body { position: relative; flex: 1; min-height: 0; --above: 0px; }
 /* So much air a pane without a head leaves over what is in it. The box of a new tab stands where it would with one. */
-.body:first-child { --above: 48px; --new-over: 206px; }
+.body:first-child { --above: 48px; }
 /* Wrap the answer at its destination once. Only the edges and the centre of the column move. */
 :is(.pane, .pane-gone) > .body:has(> .inside > * > [role="log"]) { align-self: center; width: 100%; }
 .inside { position: absolute; inset: 0; container: pane / size; }
