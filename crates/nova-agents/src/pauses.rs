@@ -527,9 +527,10 @@ mod tests {
         assert_eq!(next(None, false, 30, 16), None);
     }
 
-    /// The engine's look, of programs that this test found itself.
+    /// The engine's look, of programs that this test found itself. A cargo of somebody else that waits just then would let all
+    /// of them go on, and on Windows the one that runs the tests is over them.
     fn look(pauses: &mut Pauses, short: bool, ran: &[&Ran], cores: usize, at: Ms) -> usize {
-        pauses.look(short, &Look::now(), ran, cores, at, |_| None)
+        pauses.look(short, &Look::now().below(std::process::id()), ran, cores, at, |_| None)
     }
 
     /// So many under this name, the oldest first.

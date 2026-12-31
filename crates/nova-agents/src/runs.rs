@@ -297,6 +297,13 @@ impl Look {
         self.procs.iter().filter(other).copied().collect()
     }
 
+    /// Only what this one started, as if nobody else used this computer.
+    #[cfg(test)]
+    pub(crate) fn below(mut self, id: u32) -> Self {
+        self.procs = below(&self.procs, |it| it == id);
+        self
+    }
+
     /// Those that started no other that is still there.
     pub(crate) fn idle(&self) -> impl Iterator<Item = &Proc> {
         let over: HashSet<u32> = self.procs.iter().map(|it| it.parent).collect();
