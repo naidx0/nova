@@ -234,6 +234,10 @@ pub struct Call {
     /// the store.
     #[serde(default, skip_serializing_if = "none_left")]
     pub cut: u32,
+    /// The last lines with something in them of what a command said, each in the colours that its program gave it: `Inked`. Empty
+    /// where it gave none, as nearly always when nobody but an agent reads it. A guest does not get it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inked: Vec<String>,
     /// When a command that runs last printed something. Nothing: it has not, or its program does not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Ms>,
@@ -274,6 +278,22 @@ pub struct Call {
     pub saw: String,
 }
 
+/// So many of the last lines keep their colours.
+pub const INKED: usize = 5;
+
+/// The colour of some letters of a line: one bit each for red, green and blue, as the terminals count them, and 8 for what a
+/// program says more quietly. 0: that of the others. In the line it stands as an escape sign and its number before the letters.
+pub type Ink = u8;
+
+/// The parts of a line of `Call::inked`.
+pub fn inks(line: &str) -> Vec<(Ink, &str)> {
+    let mut parts = line.split('\u{1b}');
+    let first = parts.next().map(|it| (0, it));
+    let of = |it: &'_ str| it.chars().next().and_then(|c| c.to_digit(10)).map_or(0, |it| it as Ink);
+    let rest = parts.map(|it| (of(it), it.get(1..).unwrap_or("")));
+    first.into_iter().chain(rest).filter(|it| !it.1.is_empty()).collect()
+}
+
 fn none_left(lines: &u32) -> bool {
     *lines == 0
 }
@@ -297,6 +317,7 @@ impl Item {
         let out = it.out.trim_end();
         let says = |at: &usize| !out[at + 1..].lines().next().unwrap_or_default().trim().is_empty();
         let from = out.match_indices('\n').map(|(at, _)| at).rev().filter(says).nth(lines - 1).map_or(0, |at| at + 1);
+        it.inked.drain(..it.inked.len().saturating_sub(lines));
         if from > 0 && out.len() - from <= MOST {
             (it.cut, it.out) = (out[..from].lines().count() as u32, out[from..].into());
         }

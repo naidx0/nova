@@ -2503,6 +2503,15 @@ impl Chat {
         Some(it.took.and_then(words::took).map_or_else(|| how.into(), |took| format!("{how}, {took}")))
     }
 
+    /// Whether what stands over the box is a command of this turn as it is, for the letters of code.
+    pub fn is_command(&self, says: &str) -> bool {
+        // The first word is enough to leave nearly all of a long turn out.
+        let Some(first) = says.split(' ').next().filter(|it| !it.is_empty()) else { return false };
+        let is =
+            |it: &Call| it.tool == Tool::Run && it.target.contains(first) && crate::command::itself(&it.target) == says;
+        self.turn().any(|i| matches!(&i.body, Body::Call(it) if is(it)))
+    }
+
     /// The commands that run in the turn, the newest last. What runs on behind it is none of them.
     pub fn commands(&self) -> Vec<Command<'_>> {
         let command = |i: &'_ Item| match &i.body {
@@ -2955,7 +2964,8 @@ impl Chat {
             let step = self.turn().take_while(|i| !words(i)).find_map(|i| Some((i.at, words::small(i)?)));
             return Some(step.unwrap_or_else(|| {
                 let writes = matches!(came.map(|i| &i.body), Some(Body::Words { done: false, .. }));
-                (came.unwrap_or(last).at, if writes { words::WRITES } else { idle }.into())
+                let since = self.began().filter(|_| writes).unwrap_or(came.unwrap_or(last).at);
+                (since, if writes { words::WRITES } else { idle }.into())
             }));
         }
         // What runs on behind it has a line of its own, and it does not wait for that.
@@ -2978,7 +2988,8 @@ impl Chat {
             return Some((self.turn().find(sent).unwrap_or(last).at, idle.into()));
         };
         Some(match (&last.body, says) {
-            (Body::Words { done: false, .. }, _) => (last.at, words::WRITES.into()),
+            // The time of the turn goes on until its end, and does not begin again with the answer.
+            (Body::Words { done: false, .. }, _) => (self.began().unwrap_or(last.at), words::WRITES.into()),
             (Body::Thought { took: None, .. }, _) => (last.at, words::THINKING.into()),
             (_, Some(says)) => (runs.last()?.0, says),
             // Its hand is on a page or in a program.

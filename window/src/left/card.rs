@@ -1,6 +1,6 @@
 //! Beside the session that the pointer rests on: all that its line leaves out.
 
-use nova_desk::{Lines, words};
+use nova_desk::{Lines, Sign, words};
 use nova_model::{Kind, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
@@ -93,7 +93,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         let does = waits.map_or(&*it.line, |it| it.text);
                         let gone = it.absent.as_ref().filter(|it| !it.engine);
                         let does = if gone.is_some() && does == words::AWAY { "" } else { does };
-                        let does = if does.is_empty() { words::sign(it.sign) } else { does };
+                        // It says how it stands before what is in it, as the row does: "not just an icon".
+                        let stands = if matches!(it.sign, Sign::Works(_)) { "" } else { it.stands(it.sign) };
+                        let does = if stands.is_empty() && does.is_empty() { words::sign(it.sign) } else { does };
                         let model = match it.kind {
                             Kind::Thread { .. } => marks::listed(&{ let (model, effort) = nova.desk.pick_words(it.id); [model, effort, nova.desk.account_of(it.id).unwrap_or_default().to_owned()] }.each_ref().map(|w| &**w)),
                             _ => String::new(),
@@ -114,7 +116,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                             <div>
                                 <p class="about-name">{it.name}</p>
                                 if let Some(asked) = asked { <p class="about-asked">{asked}</p> }
-                                if !does.is_empty() { <p class="about-does">{does}</p> }
+                                if !stands.is_empty() { <p class="about-stands">{stands}</p> }
+                                if !does.is_empty() && does != stands { <p class="about-does">{does}</p> }
                                 <div class="about-facts">
                                     for (at, (sign, says)) in facts.into_iter().enumerate().filter(|(_, it)| !it.1.is_empty()), key = at {
                                         <p><span class="about-sign"><i:{sign}/></span><span class="about-says">{says}</span></p>

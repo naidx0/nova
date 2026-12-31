@@ -348,6 +348,7 @@ impl Guest {
                 // What a command printed can hold anything. That it ran is enough.
                 Body::Call(call) => {
                     call.out.clear();
+                    call.inked.clear();
                     call.at.clear();
                     (call.picture, call.helper) = (None, None);
                     if matches!(call.state, nova_model::CallState::Running | nova_model::CallState::CutOff) {
@@ -703,6 +704,7 @@ mod tests {
                 target: "build".into(),
                 result: "private output".into(),
                 out: "private detail".into(),
+                inked: vec!["\u{1b}1private detail".into()],
                 at: "/home/me/secret".into(),
                 helper: Some(ThingId::new()),
                 state,
@@ -713,7 +715,7 @@ mod tests {
                 Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body: Body::Call(call) };
             let (_, items) = guest.items(vec![item]);
             assert!(
-                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
+                matches!(&items[0].body, Body::Call(call) if call.target == "build" && call.inked.is_empty() && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
             );
         }
     }

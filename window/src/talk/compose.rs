@@ -484,10 +484,12 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
             || words::tries(&says)
             || words::is_silent(&says);
         let seen = seen && !quiet && !own;
-        match nova.desk.chapter(thing).filter(|_| seen) {
-            Some((Some(name), began)) => (began, name),
-            Some((None, began)) if says != words::THINKING => (began, words::AT_WORK.into()),
-            _ => (since, says),
+        // Whatever it says, the time is that of the turn: a clock that began again with each step would jump.
+        match nova.desk.chapter(thing) {
+            Some((Some(name), began)) if seen => (began, name),
+            Some((None, began)) if seen && says != words::THINKING => (began, words::AT_WORK.into()),
+            Some((_, began)) => (began, says),
+            None => (since, says),
         }
     });
     let came = nova.desk.tally(thing).filter(|_| now.is_some()).map(tallied).unwrap_or_default();
@@ -545,7 +547,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 on:click={press(move |n| prints::open(n, thing, None))}>
                                 {|doc: &mut Document, at| signs::now(doc, at, does)}
                                 if plan.is_none() { <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span> }
-                                <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)}>
+                                <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)} class:told-command={nova.desk.is_command(thing, &says)}>
                                     if let Some((until, ahead)) = plan.filter(|_| !nova.desk.asks_stop(thing)) {
                                         {|doc: &mut Document, at| clock::until(doc, at, until, move |ms| words::plan_opens(until, until + ms, ahead))}
                                     } else if let Some(until) = until {

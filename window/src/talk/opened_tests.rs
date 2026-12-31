@@ -203,22 +203,22 @@ pub fn whole(s: &mut Screen, name: &str) {
     }
 }
 
-/// Every command of the turn that begins to stand in a line of the talk itself, and not in the block behind one.
+/// Every command of the turn that begins to stand in a line of the talk itself as if it were words, and not in the block behind
+/// one. In the letters of code it may: "a command without words of its own shows itself" (LEAD, 31 December, #730).
 fn raw(s: &Screen, all: &[Body]) -> Vec<String> {
     let commands: Vec<&str> = all
         .iter()
         .filter_map(|it| if let Body::Call(Call { tool: Tool::Run, target, .. }) = it { Some(&**target) } else { None })
         .collect();
     let rows = s.all(".talk-row").into_iter().filter(|it| !s.window.ui.has_class(*it, "inside-3"));
+    let rows = rows.filter(|it| s.window.ui.query_all_in(*it, ".told-command").unwrap().is_empty());
     let says = rows.map(|it| s.window.ui.text_content(it));
-    // "From the fourth on Ran 6 commands with the last one named" (LEAD, 30 December, 23:01, #730).
-    let says = says.filter(|it| !(it.starts_with("Ran ") && it.contains(" commands, last ")));
     says.filter(|it| commands.iter().any(|command| it.contains(command))).collect()
 }
 
 /// While it works and once it is over, at every step of it and with every chapter open.
 #[test]
-fn no_command_stands_there_as_it_was_typed_until_one_opens_its_line() {
+fn a_command_stands_there_as_it_was_typed_only_in_the_letters_of_code() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(860.0, 4_000.0, 1.0);
     let whole = a_turn(&s);

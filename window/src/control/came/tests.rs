@@ -4015,9 +4015,9 @@ fn pictures_of_what_an_agent_opened() {
                 Body::Words { text: "Cleo asks when you want the plums. The order waits.".into(), done: true },
             ],
         );
-        s.press(".told-quiet");
+        // "Every step stays" (#730): they stand there without a press.
         s.run(600.0);
-        assert_eq!(s.all(".work-line").len(), 3);
+        assert_eq!(s.all(".told-now").len(), 3, "{}", s.text());
         s.shots(&format!("open-rows-{look}"), &sizes, 600.0);
         crate::control::open(&mut s.window.nova, crate::control::List::General);
         s.run(400.0);

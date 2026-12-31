@@ -492,3 +492,34 @@ fn how_a_turn_ended_stands_under_it_with_a_sign() {
     signs.dedup();
     assert_eq!(signs.len(), 3, "each has a sign of its own: {signs:?}");
 }
+
+/// "The live place shows the output as it comes, in the colours that the program gives it" (LEAD, 30 December, 23:01, #730).
+#[test]
+fn what_a_program_prints_has_its_colours() {
+    let mut t = Told::new();
+    let (id, n) = t.does(runs("npm test"));
+    let says = |out: &str, inked: &[&str]| {
+        let inked = inked.iter().map(|it| it.replace('^', "\u{1b}")).collect();
+        Body::Call(Call { out: out.into(), inked, ..runs("npm test") })
+    };
+    t.says(id, n, says("till\n\u{2713} adds up", &["till", "^2\u{2713}^0 adds up"]), 0);
+    t.s.run(1_000.0);
+    assert_eq!(t.s.each(".told-says pre"), ["till", "\u{2713} adds up"]);
+    assert_eq!((t.s.each(".ink-green"), t.s.all(".ink-red").len()), (vec!["\u{2713}".into()], 0));
+    // The next ones come with the second, in as many lines.
+    let more = says("\u{2713} adds up\nFAIL b.ts", &["^2\u{2713}^0 adds up", "^1FAIL^0 b.ts"]);
+    t.says(id, n, more, 0);
+    t.s.run(1_000.0);
+    assert_eq!(t.s.each(".told-says pre"), ["\u{2713} adds up", "FAIL b.ts"]);
+    assert_eq!([t.s.each(".ink-green"), t.s.each(".ink-red")], [["\u{2713}"], ["FAIL"]]);
+    // Other colours than lines are none, and what has none stands there as before.
+    t.says(id, n, says("one\ntwo", &["^1three"]), 0);
+    t.s.run(1_000.0);
+    assert_eq!((t.s.each(".told-says pre"), t.s.all(".ink-red").len()), (vec!["one".to_owned(), "two".into()], 0));
+    t.says(id, n, says("one\ntwo", &["one", "^3tw^0o"]), 0);
+    t.s.run(1_000.0);
+    assert_eq!(
+        (t.s.each(".told-says pre"), t.s.each(".ink-yellow")),
+        (vec!["one".into(), "two".into()], vec!["tw".to_owned()])
+    );
+}

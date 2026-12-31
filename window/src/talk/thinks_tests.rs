@@ -441,6 +441,19 @@ fn long() -> String {
     format!("think {}The end.\nhold", "It asks once more, and then again.\\n\\n".repeat(30))
 }
 
+/// Where the talk stands in this picture and in the four after it: on GitHub's Windows one was wrong that is right elsewhere.
+fn goes_on_as(s: &mut Screen) -> String {
+    let mut all = vec![];
+    for _ in 0..5 {
+        let list = s.one(".talk-scroll");
+        let ui = &s.window.ui;
+        let (y, most) = (ui.node(list).scroll.y, ui.max_scroll(list).y);
+        all.push(format!("{y} of {most}, hidden: {}, unseen: {}", ui.occluded(), s.window.nova.unseen));
+        s.frame();
+    }
+    all.join("; ")
+}
+
 /// The newest line of a long thought stands in sight, in this picture and in all that follow.
 fn stands_at_its_end(s: &mut Screen) {
     for n in 0..20 {
@@ -455,7 +468,8 @@ fn stands_at_its_end(s: &mut Screen) {
         let box_ = s.rect(s.one(".dock"))[1];
         assert!(
             words <= box_ + 1.0 && words > box_ - 160.0,
-            "picture {n}: its end is at {words}, the box at {box_}, {place}"
+            "picture {n}: its end is at {words}, the box at {box_}, {place}; {}",
+            goes_on_as(s)
         );
         s.frame();
     }
@@ -495,6 +509,8 @@ fn what_was_thought_while_nobody_looked_does_not_run_through() {
     let mut s = Screen::new();
     s.say(&format!("think One.\\n\\n\nsleep 600\n{}", long()));
     s.until("its first words", |s| s.says(".told-thinks").contains("One."));
+    // Just opened a talk stands at its end anyway: only on a slow machine this was asked at all, and there it was red.
+    s.run(500.0);
     s.window.ui.set_occluded(true);
     let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while std::time::Instant::now() < end {

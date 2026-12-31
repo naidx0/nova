@@ -149,9 +149,43 @@ fn counts(doc: &mut Document, at: NodeId, since: Ms, says: fn(Ms) -> String) -> 
 }
 
 /// From now on this node says anew with each second.
+/// A line in the colours of its program, as it stands there.
+struct Inked(String);
+
+/// These words are there now. Of `nova_model::Call::inked` each part has its colour.
+fn stands(doc: &mut Document, node: NodeId, words: &str) {
+    if !words.contains('\u{1b}') {
+        doc.take_state::<Inked>(node);
+        doc.set_frame_text(node, words);
+        return;
+    }
+    if doc.state::<Inked>(node).is_some_and(|it| it.0 == words) {
+        return;
+    }
+    if doc.state::<Inked>(node).is_none() {
+        doc.set_text(node, "");
+    }
+    let of = |ink: nova_model::Ink| INKS[usize::from(ink).min(INKS.len() - 1)];
+    ui!(retain doc, node => <span>for (n, (ink, part)) in nova_model::inks(words).into_iter().enumerate(), key = n { <span class={of(ink)}>{part}</span> }</span>);
+    doc.set_state(node, Inked(words.into()));
+}
+
+/// By the bits of `nova_model::Ink`.
+const INKS: [&str; 9] = [
+    "ink-as-is",
+    "ink-red",
+    "ink-green",
+    "ink-yellow",
+    "ink-blue",
+    "ink-magenta",
+    "ink-cyan",
+    "ink-as-is",
+    "ink-quiet",
+];
+
 fn beats_with(doc: &mut Document, node: NodeId, it: Since, wall: Ms) {
     let root = doc.root();
-    doc.set_frame_text(node, &(it.says)(whole(it.at, wall)));
+    stands(doc, node, &(it.says)(whole(it.at, wall)));
     if doc.state::<Since>(node).is_none() {
         if let Some(beat) = doc.state_mut::<Beat>(root) {
             beat.1.push(node);
@@ -184,7 +218,7 @@ fn beats(doc: &mut Document) {
     beat.1.retain(|&node| {
         let Some(it) = doc.state::<Since>(node).cloned() else { return false };
         let long = whole(it.at, beat.0);
-        doc.set_frame_text(node, &(it.says)(long));
+        stands(doc, node, &(it.says)(long));
         doc.toggle_class(node, "long", long >= MINUTE);
         true
     });

@@ -7583,7 +7583,7 @@ fn what_goes_on_is_said_once_in_a_long_turn() {
     let doing =
         ["Running", "Reading", "Thinking", "Searching", "Editing", "Changing", "Asking", "Waiting", "Waits", "Writing"];
     let (mut saw, mut says) = (std::collections::BTreeSet::new(), String::new());
-    let mut moments = vec!["Using Git", "Running a script", "Waits for 2 helpers", "Running the tests"];
+    let mut moments = vec!["Using Git", "npm run lint", "Waits for 2 helpers", "Running the tests"];
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while !(s.says(".answer").contains("drawn once now") && !s.window.nova.desk.paper(thing(&s)).works) {
         assert!(std::time::Instant::now() < end, "never over: {}", s.text());
@@ -7849,10 +7849,10 @@ fn each_step_is_a_line_while_it_works_and_what_goes_on_stands_above_the_box() {
     let mut s = talk(
         "plan Read the code, Mend it, Run the checks\nread src/pay.ts\nran npm test => 12 passed\nrun npm run pay\nwait",
     );
-    s.until("it runs", |s| runs(s, 1, "Running a script"));
+    s.until("it runs", |s| runs(s, 1, "npm run pay"));
     s.run(1200.0);
-    // Each has its own line in words, and no command stands there as it was typed.
-    assert_eq!(s.each(".told-now:not(.bye) .told-what"), ["Read pay.ts", "Ran the tests", "Running a script"]);
+    // Each has its own line, in words or as the command that it is (#730).
+    assert_eq!(s.each(".told-now:not(.bye) .told-what"), ["Read pay.ts", "Ran the tests", "npm run pay"]);
     assert_eq!(s.says(".step-now"), "2 of 3Mend it");
     assert!(s.all(".took").is_empty(), "it is not over");
     // The list of the agent opens from there, by pointer and by key.
@@ -7949,12 +7949,12 @@ fn the_stop_of_a_long_command_stands_free_and_in_one_place() {
     let mut stood = vec![];
     // The first prints nothing yet, so no arrow stands between the two.
     for (command, prints, says) in [
-        ("cat docs/contracts/*.md | sort | uniq -c | head -400 && echo === && ", "", "Working in the terminal"),
+        ("cat docs/contracts/*.md | sort | uniq -c | head -400 && echo === && ", "", "cat docs/contracts/*.md"),
         (
             // Of the same kind, since the row says the words of the step (#730), and its Stop stands right behind them.
             "du -a src tests docs target | sort -n | uniq -c | tail -400 && echo === && ",
             " => 3 of 9",
-            "Working in the terminal",
+            "du -a src tests",
         ),
     ] {
         let mut s = talk(&format!("run {}echo CONTRACTS{prints}\nhold", command.repeat(4)));
@@ -8051,7 +8051,7 @@ pub fn commands() -> Screen {
     let names = ["build --release", "test --workspace", "doc --no-deps"];
     let all = names.map(|it| format!("run cargo {it} {}", "--target-dir target/shared ".repeat(5)));
     let mut s = talk(&format!("{}\nhold", all.join("\n")));
-    s.until("all three run", |s| runs(s, 3, "Working in the terminal"));
+    s.until("all three run", |s| runs(s, 3, "cargo doc --no-deps"));
     s.press(".talk-runs");
     s.until("all three", |s| s.all(".prints-one").len() == 3);
     for left in [2, 1] {
@@ -8101,8 +8101,8 @@ fn a_command_that_prints_into_a_file_shows_the_end_of_that_file() {
     std::fs::write(&log, "\u{1b}[32m3 of 9\u{1b}[0m\n10%\r90%\n").unwrap();
     let whole = format!("npm test --prefix harness > {} 2>&1", log.display());
     let mut s = talk(&format!("run {whole}\nrun cargo build\nhold"));
-    // What writes into a file is not named: nobody knows that it only ran the tests.
-    s.until("both run", |s| runs(s, 2, "Working in the terminal") && s.each(".told-now:not(.bye)").len() == 2);
+    // What writes into a file has no name, because nobody knows that it only ran the tests. So it shows itself (#730).
+    s.until("both run", |s| runs(s, 2, "npm test --prefix harness") && s.each(".told-now:not(.bye)").len() == 2);
     s.run(300.0);
     let line = s.rect(s.one(".talk-now"));
     s.press(".talk-runs");
@@ -8167,7 +8167,7 @@ fn an_answer_with_many_links_asks_for_no_file_while_nothing_changes() {
     let log = folder.path().join("pi1.log");
     std::fs::write(&log, "3 of 9\n").unwrap();
     let mut s = talk(&format!("run npm test > {}\nhold", log.display()));
-    s.until("it runs", |s| runs(s, 1, "Working in the terminal"));
+    s.until("it runs", |s| runs(s, 1, "npm test"));
     s.run(1_000.0);
     assert!(looked() > 0, "the file of the command was looked for");
     assert_eq!(still(&mut s), 0, "the command says nothing new");
@@ -8252,9 +8252,10 @@ fn a_command_that_cannot_be_ended_by_itself_offers_to_stop_the_turn() {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(300.0);
         let says = s.one(".talk-does .talk-says");
+        assert!(s.window.ui.has_class(says, "told-command"), "in the letters of code, as in its row (#730)");
         assert_eq!(
             (s.window.ui.text_content(says).as_str(), s.window.ui.max_scroll(says).x),
-            ("Running a script", 0.0),
+            ("python3 server.py", 0.0),
             "at {wide}"
         );
         let there = [".talk-since", ".talk-why", ".talk-stays .act"].map(|it| s.rect(s.one(it))[2] > 0.0);
@@ -11327,7 +11328,7 @@ fn a_command_that_runs_for_an_hour_says_when_it_last_printed() {
             // Its row says that it builds, and the line over the box says the time of all (LEAD, 30 December, #730).
             ("At work".into(), "1 h".into(), quiet.into())
         );
-        assert_eq!(s.each(".told-now .told-what"), ["Running a script", "Building it"], "each is said in words");
+        assert_eq!(s.each(".told-now .told-what"), ["npm run import", "Building it"], "each by its name, or as it is");
         s.still(&format!("command-{name}"));
         s.press("[id^=runs-on-]");
         s.run(300.0);

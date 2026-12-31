@@ -35,6 +35,8 @@ pub struct Now {
     pub says: String,
     /// Once it is over.
     pub did: String,
+    /// The part of these words that is the command itself, for the letters of code. Empty where a person has a word for it.
+    pub code: String,
     pub runs: bool,
     /// It went wrong, and what it said of that: "2 failed". Empty for one that did not.
     pub wrong: String,
@@ -49,6 +51,8 @@ pub struct Now {
     /// What stands there: the last lines of a command, the first ones of a change, each with its sign, and of a search. How many
     /// more lines the change has.
     pub last: Vec<String>,
+    /// The same lines of a command in the colours of its program: `nova_model::inks`. Empty where it gave none.
+    pub inked: Vec<String>,
     pub more: usize,
     /// Somebody opened it, and sees all of it.
     pub open: Option<Opened>,
@@ -120,7 +124,7 @@ impl Now {
             && now.runs
             && self.last.len() == now.last.len()
             && one(&self.open, &now.open)
-            && *now == Self { last: now.last.clone(), open: now.open.clone(), ..self.clone() }
+            && *now == Self { last: now.last.clone(), inked: now.inked.clone(), open: now.open.clone(), ..self.clone() }
     }
 }
 
@@ -204,8 +208,13 @@ fn says_of(call: &Call, what: For) -> Option<[String; 2]> {
             For::Packages => ["Installing packages", "Installed packages"],
             For::Git => ["Using Git", "Used Git"],
             For::Search => ["Searching the project", "Searched the project"],
-            For::Script => ["Running a script", "Ran a script"],
-            For::Other => ["Working in the terminal", "Worked in the terminal"],
+            For::Script | For::Other => {
+                let itself = command::itself(&call.target);
+                if !itself.is_empty() {
+                    return Some([itself.clone(), itself]);
+                }
+                ["Working in the terminal", "Worked in the terminal"]
+            }
         }
         .map(Into::into),
         _ => [line(CallState::Running), line(CallState::Done)],
@@ -241,6 +250,10 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
     let changes = changes.filter(|it| it.added + it.removed > 0);
     // Whoever was stopped did not do it.
     let cut = matches!(&item.body, Body::Call(call) if call.state == CallState::CutOff);
+    let code = match &item.body {
+        Body::Call(call) if call.tool == Tool::Run && did == command::itself(&call.target) => did.clone(),
+        _ => String::new(),
+    };
     let (did, came) = if cut { (says.clone(), words::HALTED.into()) } else { (did, came(item)) };
     let (wrong, last) = (String::new(), vec![]);
     let (broken, under, more, open) = (false, OpenPlace::No, 0, None);
@@ -251,6 +264,7 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
         who,
         says,
         did,
+        code,
         runs,
         wrong,
         broken,
@@ -259,6 +273,7 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
         since: item.at,
         under,
         last,
+        inked: vec![],
         more,
         open,
         many,
@@ -308,6 +323,7 @@ pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, under: OpenPlace, ope
     }
     if broken || under != OpenPlace::No {
         (it.last, it.more) = lines(item);
+        it.inked = inked(item, &it.last);
     }
     (it.broken, it.under) = (broken, under);
     let all = match &item.body {
@@ -336,6 +352,14 @@ pub(crate) enum Kind<'a> {
 const COMMANDS: usize = 3;
 /// A command of at most so many letters is a name.
 const NAMED: usize = 40;
+
+/// Whether a person reads this command as a name. Several in one line of a shell have none.
+pub(crate) fn is_a_name(command: &str) -> bool {
+    let command = command.trim();
+    !command.is_empty()
+        && !command.contains(['|', '&', ';', '>', '<', '$', '`', '\n'])
+        && command.chars().count() <= NAMED
+}
 
 /// Nothing: it stands for itself. So does all that runs, that failed or that says nothing of what it was about.
 pub(crate) fn kind(item: &Item) -> Option<Kind<'_>> {
@@ -405,6 +429,12 @@ pub(crate) fn bunch(items: &[&Item], newest: Now, shows: bool) -> Now {
     let short = |call: &Call| words::short(&call.tool, &call.target);
     let same = calls().all(|it| it.target == last.target);
     let n = items.len();
+    // Of several commands the last one is named by itself, and one that ran again and again as its own line has it.
+    let code = match last.tool {
+        Tool::Run if same => newest.code.clone(),
+        Tool::Run => command::itself(&last.target),
+        _ => String::new(),
+    };
     let did = match last.tool {
         Tool::Read => format!("Read {}", names(calls().map(short))),
         Tool::Search if same => format!("{}, {n} times", newest.did),
@@ -422,15 +452,11 @@ pub(crate) fn bunch(items: &[&Item], newest: Now, shows: bool) -> Now {
         Tool::Web if same => format!("{}, {n} times", newest.did),
         Tool::Web => format!("{} {}", words::verb(&last.tool, CallState::Done), names(calls().map(short))),
         Tool::Write => newest.did.clone(),
+        // Its end fades when it is long, so how often stands before it.
+        _ if same && !code.is_empty() => format!("{n} times {code}"),
         _ if same => format!("{}, {n} times", words_of(last, &newest)),
-        _ => {
-            // Several in one line of a shell have no name that a person reads.
-            let plain = |it: &String| !it.contains(['|', '&', ';', '>', '<', '$', '`']) && it.chars().count() <= NAMED;
-            match words::purpose(last).map(Into::into).or_else(|| Some(short(last)).filter(plain)) {
-                Some(named) => format!("Ran {n} commands, last {named}"),
-                None => format!("Ran {n} commands"),
-            }
-        }
+        _ if code.is_empty() => format!("Ran {n} commands"),
+        _ => format!("Ran {n} commands, last {code}"),
     };
     let changes = crate::story::changes(items.iter().copied()).filter(|it| it.added + it.removed > 0);
     let came = if matches!(last.tool, Tool::Run) { came(items[n - 1]) } else { String::new() };
@@ -440,6 +466,7 @@ pub(crate) fn bunch(items: &[&Item], newest: Now, shows: bool) -> Now {
         id: first.id,
         says: did.clone(),
         did,
+        code,
         came,
         changes,
         since,
@@ -479,6 +506,15 @@ fn lines(item: &Item) -> (Vec<String>, usize) {
         }
         _ => Default::default(),
     }
+}
+
+/// The colours of these lines, when they are those that its program coloured.
+fn inked(item: &Item, last: &[String]) -> Vec<String> {
+    let Body::Call(call) = &item.body else { return vec![] };
+    let bare = |line: &String| nova_model::inks(line).iter().map(|it| it.1).collect::<String>();
+    let same = call.inked.len() == last.len()
+        && call.inked.iter().zip(last).all(|(ink, line)| line.starts_with(bare(ink).trim_end()));
+    if call.tool == Tool::Run && same { call.inked.clone() } else { vec![] }
 }
 
 fn many(says: &str, n: usize) -> String {

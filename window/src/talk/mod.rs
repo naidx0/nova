@@ -1000,7 +1000,7 @@ impl Area for Talk {
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         // Seen again it stands at its end at once.
-        if nova.unseen {
+        if nova.unseen || nova.returns {
             self.at_once = f64::INFINITY;
             if let Some(list) = self.waits.filter(|it| doc.is_attached(*it)) {
                 doc.take_state::<waits::Stood>(list);
@@ -1124,7 +1124,9 @@ impl Area for Talk {
             // What is read never comes down by itself: what is new goes up into the air that the box left.
             // The end is a whole number, and by less than one pixel this would come to no end.
             let new = doc.max_scroll(self.scroll).y - covers * self.eye.room.get() - doc.node(self.scroll).scroll.y;
-            high = high.max(self.air - if new < 1.0 { 0.0 } else { new / part });
+            // The end lies on whole dots. What is less than one is nothing new, and taken away it would shake the talk.
+            let new = if new < 1.0 { 0.0 } else { new };
+            high = high.max(self.air - new / part);
         }
         if (high - self.air).abs() > 0.01 || (room - self.eye.room.get()).abs() > 0.5 {
             self.air = high;

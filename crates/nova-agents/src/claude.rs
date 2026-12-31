@@ -1218,19 +1218,19 @@ impl Speaks {
             "failed" if !clock => CallState::Failed,
             _ => CallState::CutOff,
         };
-        let (mut result, out) = if call.tool == Tool::Run {
+        let (mut result, out, inked) = if call.tool == Tool::Run {
             let exit = summary.rsplit_once("exit code ").and_then(|(_, exit)| exit.parse().ok());
             let file = words::end_of(text(&line["output_file"]));
             // The last line there is its own.
             let printed = file.rsplit_once("\n[exited with code ").map_or(&*file, |(printed, _)| printed);
-            (words::ran(printed, exit), words::said(printed))
+            (words::ran(printed, exit), words::said(printed), words::inked(printed))
         } else {
-            (String::new(), words::said(report(summary)))
+            (String::new(), words::said(report(summary)), vec![])
         };
         if clock && state == CallState::CutOff {
             result = nova_model::by_the_clock(took.or_else(|| desk.since(part)), LABEL);
         }
-        desk.call(part, Call { state, result, out, took, ..call });
+        desk.call(part, Call { state, result, out, inked, took, ..call });
     }
 
     fn came_of(&mut self, block: &Value, result: &Value, desk: &mut Desk) {
@@ -1382,11 +1382,14 @@ fn came(name: &str, input: &Value, block: &Value, result: &Value, desk: &Desk) -
         }
         .unwrap_or_default()
     };
+    let mut inked = vec![];
     let out = match tool {
         Tool::Run => {
             let parts = ["stdout", "stderr"].map(|name| text(&result[name]).trim_end());
             let both = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n");
-            words::said(if both.is_empty() && (failed || result.is_null()) { &said } else { &both })
+            let all = if both.is_empty() && (failed || result.is_null()) { &said } else { &both };
+            inked = words::inked(all);
+            words::said(all)
         }
         _ if failed => words::said(&said),
         Tool::Read => {
@@ -1417,7 +1420,7 @@ fn came(name: &str, input: &Value, block: &Value, result: &Value, desk: &Desk) -
     };
     let changes = (tool == Tool::Write && !failed && !result.is_null()).then(|| changes(result));
     let saw = if !failed { words::saw(list(&block["content"]).iter()) } else { String::new() };
-    Call { out, result: result_words, state, changes, saw, ..call_of(name, input, desk) }
+    Call { out, inked, result: result_words, state, changes, saw, ..call_of(name, input, desk) }
 }
 
 /// Everything one answer had in memory: it counts what came from the cache apart.

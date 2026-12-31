@@ -91,9 +91,15 @@
 .wrong .stands { color: var(--stopped); }
 /* At rest it has a small plain dot, or the place of the sign looks as if something were missing. */
 .stands .idle { width: 7px; height: 7px; margin: 3.5px; color: var(--at-rest); }
-.comes-for { flex: none; font: var(--row-state); }
-.asks .comes-for { color: var(--ask); }
-.wrong .comes-for { color: var(--stopped); }
+.comes-for { flex: 0 1 auto; min-width: 0; max-width: 75%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: var(--row-state); }
+/* How it stands, in one word and in the colour of its sign, on whichever line has room for it. */
+.how { flex: none; font: var(--row-second); }
+.how.fades { flex: 0 1 auto; margin-right: 0; }
+.first .how { position: relative; top: var(--half-down); }
+.holds :is(.how, .comes-for) { color: var(--step); }
+.asks :is(.how, .comes-for) { color: var(--ask); }
+.ready :is(.how, .comes-for) { color: var(--good); }
+.wrong :is(.how, .comes-for) { color: var(--stopped); }
 /* The way to the page that is heard has its place. */
 .session:has(.on-air) .stands { visibility: hidden; }
 /* The list ends right beside them, so the ring is in them. */
@@ -154,6 +160,8 @@
 .works-in { height: 17px; font: var(--row-second); color: var(--project); }
 /* Which computer it is on, in one column with how it stands. It ends where the time does, and alone it begins the line. */
 .far { flex: none; display: flex; align-items: center; gap: 5px; }
+.far > .ico { flex: none; }
+.far-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .works-in .grows { margin-right: 0; }
 .where-it-works { display: flex; gap: 6px; min-width: 0; }
 /* It has faded away before what stands behind it. */
@@ -169,9 +177,16 @@
 .wrong .wants { color: var(--stopped); }
 /* Beside a computer and how many need the person a question has no room there, and half a word asks nothing. */
 @container sessions (max-width: 255px) { .where-it-works:has(.how-many) .wants { display: none; } }
+/* Nor has anything beside a word for how it stands. */
+@container sessions (max-width: 255px) { .how ~ :is(.wants, .fades) { display: none; } }
+/* For whom it waits is said whole while there is room, and the name of the computer gives way to that. Its sign stays. */
+.works-in:has(.how.fades) .where-it-works { flex: 0 1 auto; margin-right: auto; }
+.works-in:has(.how.fades) .far { flex: 0 1000 auto; min-width: 16px; }
+/* And to the hour until which one waits. */
+.at-foot .far { flex: 0 1 auto; min-width: 16px; }
 /* And the computer has what the count leaves: its sign is whole and its name fades away. */
 @container sessions (max-width: 255px) {
-  .works-in:has(.how-many) .where-it-works { flex: none; }
+  .works-in:has(.how-many) .where-it-works, .works-in:has(.how-many) .far-name { flex: none; }
   .works-in:has(.how-many) .far { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
 }
 
@@ -200,6 +215,7 @@
 .about-name { font: var(--about); }
 .about-asked, .about-does { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .about-asked { color: var(--on-glass); }
+.about-stands { color: var(--words); }
 .about-does { -webkit-line-clamp: 1; color: var(--on-glass); }
 .about-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font: var(--second); color: var(--on-glass); }
 .about-facts:empty { display: none; }

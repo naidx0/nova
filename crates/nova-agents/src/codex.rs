@@ -1298,7 +1298,7 @@ impl Speaks {
                     if said.len() > KEPT {
                         said.drain(..said.ceil_char_boundary(said.len() - KEPT / 2));
                     }
-                    call.out = words::said(said);
+                    (call.out, call.inked) = (words::said(said), words::inked(said));
                     desk.call(part, call.clone());
                 }
             }
@@ -1494,6 +1494,9 @@ impl Speaks {
                         Tool::Read if call.state == CallState::Done => String::new(),
                         _ => words::said(said),
                     };
+                    if call.tool == Tool::Run {
+                        call.inked = words::inked(said);
+                    }
                     if let Some(pid) = item["processId"].as_str().filter(|_| of.is_none())
                         && state == CallState::Done
                         && exit.is_none()

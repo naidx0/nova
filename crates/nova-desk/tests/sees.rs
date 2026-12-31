@@ -285,9 +285,10 @@ fn a_command_that_was_cut_off_did_not_go_wrong() {
         Is::Live { it, .. } => [it.words(), &it.wrong, &it.came].map(str::to_owned),
         _ => panic!("no work"),
     };
-    assert_eq!(of(0), ["Worked in the terminal", "failed", ""]);
+    // "A command without words of its own shows itself" (LEAD, 31 December, #730). It said that it worked in the terminal.
+    assert_eq!(of(0), ["sleep 60", "failed", ""]);
     // Perhaps it never ran, so nobody says that it did.
-    assert_eq!(of(1), ["Working in the terminal", "", "stopped"]);
+    assert_eq!(of(1), ["sleep 60", "", "stopped"]);
 }
 
 /// It ran, nobody pressed stop, and nothing went wrong with it: a clock was over. That stands there in a story, too.
@@ -390,7 +391,8 @@ fn what_it_does_is_said_by_its_name() {
     put(&mut w, None, calls(Tool::Agent, "Looks at the tests", running, ""));
     assert_eq!(says(&w).1, "Waits for Looks at the tests");
     put(&mut w, None, Body::Words { text: "I".into(), done: false });
-    assert_eq!(says(&w).1, "Writing the answer");
+    // "The clock over the box jumps to 0 s when the answer begins. The time of the turn goes on until its end" (#730).
+    assert_eq!(says(&w), is(1_000, "Writing the answer"));
     // The end of its turn comes before the list hears of it: nothing is done any more, so both change in one picture.
     put(&mut w, None, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
     assert_eq!((w.app.desk.at_work(t), w.app.desk.paper(t).works), (None, true));
@@ -1127,8 +1129,8 @@ fn a_step_is_said_by_its_purpose() {
         [
             "  Show the tests of the branch",
             "\"One.\"",
-            // It writes a file as well.
-            "  Working in the terminal",
+            // Without the way into its folder and into a log.
+            "  git show origin/pr/16:tests/orders-shown-by-id.test.ts",
             "\"Two.\"",
             "  Run the tests",
             "\"Three.\"",
@@ -1311,15 +1313,15 @@ fn a_failure_moves_nothing_and_goes_only_when_the_same_goes_well() {
     let (done, failed) = (CallState::Done, CallState::Failed);
     ends(&mut w, "ls", done, "");
     ends(&mut w, "node scripts/deploy.mjs", failed, "exit 2");
-    assert_eq!(reds(&w.0, w.1), ["Running a script: exit 2"]);
+    assert_eq!(reds(&w.0, w.1), ["node scripts/deploy.mjs: exit 2"]);
     ends(&mut w, "node scripts/list.mjs", done, "");
-    assert_eq!(reds(&w.0, w.1), ["Running a script: exit 2"], "another one has the same words");
+    assert_eq!(reds(&w.0, w.1), ["node scripts/deploy.mjs: exit 2"], "another one puts nothing right");
     for of in ["npm test", "rg a", "git status"] {
         ends(&mut w, of, done, "");
     }
     w.add(call(Tool::Read, "a.ts", None));
     w.add(call(Tool::Read, "b.ts", None));
-    let first = "Running a script: exit 2";
+    let first = "node scripts/deploy.mjs: exit 2";
     assert_eq!(reds(&w.0, w.1), [first]);
     w.says("I look why.");
     assert_eq!(reds(&w.0, w.1), [first], "it stays where it was, also when it speaks (#730)");
@@ -2941,7 +2943,7 @@ fn what_runs_on_behind_is_said_once() {
     w.all[0].write(vec![], vec![runs]);
     w.rest();
     let did: Vec<_> = w.rows(t).iter().filter_map(did_of).collect();
-    assert_eq!(did, ["Read a.ts", "Ran a script"], "nothing goes on any more");
+    assert_eq!(did, ["Read a.ts", "npm run dev"], "nothing goes on any more");
 }
 
 /// A thought stands with all of its words where it was thought, also with the headline that its program gave to it, and is in
@@ -4327,13 +4329,10 @@ fn a_no_is_said_once() {
         (vec![step(CallState::Refused), asked("rm -r old", no()), stopped()], vec![refused]),
         // The agent went on, and then the person did press Stop.
         (vec![step(CallState::Refused), asked("rm -r old", no()), words(), stopped()], vec![refused, "words", over]),
-        (
-            vec![step(CallState::Done), asked("rm -r old", AskState::Answered(Answer::Allow))],
-            vec!["Working in the terminal"],
-        ),
+        (vec![step(CallState::Done), asked("rm -r old", AskState::Answered(Answer::Allow))], vec!["rm -r old"]),
         // No step says it, or not yet.
-        (vec![step(CallState::Done), asked("rm -r new", no())], vec!["Working in the terminal", "Not allowed"]),
-        (vec![step(CallState::Done), asked("rm -r old", AskState::Open)], vec!["Working in the terminal", "open"]),
+        (vec![step(CallState::Done), asked("rm -r new", no())], vec!["rm -r old", "Not allowed"]),
+        (vec![step(CallState::Done), asked("rm -r old", AskState::Open)], vec!["rm -r old", "open"]),
     ] {
         let mut w = World::new(1);
         let t = w.thread(0, "Clean up");
@@ -8212,14 +8211,14 @@ fn the_list_of_helpers_has_one_order_and_one_word_for_each() {
         ("Mail", works(Work::Write), "Editing mail.ts", "Writing"),
         ("Shop", works(Work::Run), "Running cargo test", "Testing"),
         ("Page", works(Work::Run), "Running cat test.txt", "Working"),
-        ("Phone", works(Work::Think), "", "Waiting"),
+        ("Phone", works(Work::Think), "", "Waits"),
         ("Letter", Mark::Asks, "", "Needs you"),
     ];
     for (name, mark, line, says) in all {
         w.all[0].now += 1_000;
         let it = w.thread_behind(name);
         w.all[0].change(it, |it| {
-            (it.from, it.mark, it.line, it.waits) = (Some(t), mark, line.into(), says == "Waiting");
+            (it.from, it.mark, it.line, it.waits) = (Some(t), mark, line.into(), says == "Waits");
         });
     }
     w.rest();
@@ -8233,6 +8232,37 @@ fn the_list_of_helpers_has_one_order_and_one_word_for_each() {
     w.app.desk.settle(bank, true);
     let last = w.app.desk.helpers_in_order(t).pop().unwrap();
     assert_eq!((w.app.desk.word_of(&last), &*last.does), ("Set aside", "Bank"));
+}
+
+/// "Helpers in the talk that are done still say what they did last ("Editing letter.md")" (#730). The call that sent it is over
+/// before its own row knows that.
+#[test]
+fn a_helper_that_is_done_does_not_say_what_it_did_last() {
+    for (out, says) in [("", ""), ("The letter is written.", "The letter is written.")] {
+        let mut w = World::new(1);
+        let t = w.thread(0, "The letter");
+        let it = w.thread_behind("Letter");
+        w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Think });
+        w.all[0].change(it, |it| {
+            (it.from, it.inside, it.mark) = (Some(t), true, Mark::Working { work: Work::Write });
+            it.line = "Editing letter.md".into();
+        });
+        let run = Some(RunId(w.all[0].id()));
+        for state in [CallState::Running, CallState::Done] {
+            let over = state == CallState::Done;
+            let out = if over { out.into() } else { String::new() };
+            let call =
+                Call { tool: Tool::Agent, target: "Letter".into(), helper: Some(it), state, out, ..Call::default() };
+            let item = w.all[0].item(t, run, Body::Call(call));
+            w.all[0].write(vec![], vec![item]);
+            w.app.desk.go(View::Thing(t));
+            w.rest();
+            let all = w.app.desk.helping(t);
+            let one = all.last().unwrap();
+            assert_eq!(one.took.is_some(), over);
+            assert_eq!(one.line, if over { says } else { "Editing letter.md" });
+        }
+    }
 }
 
 /// One goes on without a helper that failed. In the picture of that press it is no failure any more: not in the list, not over the
@@ -8826,7 +8856,7 @@ fn a_session_waits_as_long_as_something_it_began_still_runs() {
     w.app.desk.focus(false);
     w.all[0].change(a, |t| (t.mark, t.background) = (Mark::Fresh, runs()));
     w.rest();
-    assert_eq!(stands(&w), is(Sign::Waits, "Waiting"));
+    assert_eq!(stands(&w), is(Sign::Waits, "Waits for cargo build"));
     w.all[0].change(a, |t| t.background = None);
     w.rest();
     assert_eq!(stands(&w), is(Sign::New, "Done"), "nobody looked at it");
@@ -8841,13 +8871,27 @@ fn a_session_waits_as_long_as_something_it_began_still_runs() {
     for (helps, sign) in [(Mark::Working { work: Work::Read }, Sign::Waits), (Mark::Fresh, Sign::New)] {
         w.all[0].change(b, |t| (t.from, t.mark) = (Some(a), helps));
         w.rest();
-        assert_eq!(stands(&w).0, sign);
+        assert_eq!(stands(&w), is(sign, if sign == Sign::Waits { "Waits for b" } else { "Done" }));
+    }
+    // "In the list: what waits says for whom or until when" (LEAD, 30 December, #730). Of several it says how many, and of a
+    // command that nobody would read as a name only that it is one.
+    let long = "cd /home/shop && cargo build --workspace --locked 2>&1 | tail -20";
+    for (names, says) in [
+        (vec!["cargo build", "npm test"], "Waits for 2 commands"),
+        (vec![long], "Waits for a command"),
+        (vec![], "Waits for a command"),
+    ] {
+        let names = names.into_iter().map(String::from).collect::<Vec<_>>();
+        let count = names.len().max(1);
+        w.all[0].change(a, |t| t.background = Some(Background { count, names, serves: false }));
+        w.rest();
+        assert_eq!(stands(&w), is(Sign::Waits, says));
     }
     // What the person has to do something about wins, and so does what they did.
     let limit = Some(AtLimit { until: None });
     for (mark, limit, line, sign, word) in [
         (Mark::Asks, None, "", Sign::NeedsYou, "Needs you"),
-        (Mark::Stopped, None, "", Sign::Stopped, "Error"),
+        (Mark::Stopped, None, "", Sign::Stopped, "Failed"),
         (Mark::Stopped, limit, "", Sign::Limit, "Limit"),
         (Mark::Seen, None, nova_model::STOPPED, Sign::Seen, "Stopped"),
         (Mark::Working { work: Work::Read }, None, "", Sign::Works(Shape::Read), ""),
@@ -8862,7 +8906,7 @@ fn a_session_waits_as_long_as_something_it_began_still_runs() {
     assert_eq!(stands(&w), is(Sign::Seen, ""));
     w.all[0].change(a, |t| t.settled = false);
     w.rest();
-    assert_eq!(stands(&w), is(Sign::Waits, "Waiting"));
+    assert_eq!(stands(&w), is(Sign::Waits, "Waits for cargo build"));
     w.all[0].begin_new();
     w.rest();
     assert!(w.app.desk.entry(a).unwrap().away);
@@ -10461,7 +10505,7 @@ fn the_list_wakes_when_a_limit_is_over_and_a_day_before() {
     for (at, hour, next) in [(now + 2 * hour, true, Some(until)), (until, false, None)] {
         w.app.desk.time(at);
         let shown = w.app.desk.take().iter().any(|it| matches!(it, Out::Show(Show::List)));
-        assert_eq!((shown, says(&w).starts_with("until "), w.app.desk.due()), (true, hour, next));
+        assert_eq!((shown, says(&w).starts_with("Until "), w.app.desk.due()), (true, hour, next));
     }
 }
 
