@@ -2574,8 +2574,8 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     s.press(&format!("#itself-{rid} .entry"));
     assert_eq!(
         s.each(&format!("#itself-{rid} .centre-ways .act")),
-        ["Try it now", "Change"],
-        "two at most, and the rest behind three dots"
+        ["Try it now"],
+        "what it is stands in its form, and the rest behind three dots"
     );
     s.press(&format!("#itself-{rid} [data-does=\"more\"]"));
     let limit = s.says(".pop:not(.closing) .mi");
@@ -2638,7 +2638,9 @@ fn editing_keeps_focus_across_resize_routine_does_not_repeat_its_time_and_waits_
     let about = s.says(&format!("#itself-{rid} .entry-about"));
     assert!(!about.contains("very day") && about.ends_with(" at 8:00"), "it says once when it comes: {about}");
     s.press(&format!("#itself-{rid} .entry"));
-    s.press(&format!("#itself-{rid} [data-does=\"change\"]"));
+    s.run(300.0);
+    s.press("#routine-when");
+    s.instead("Every day at 6");
     s.run(100.0);
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
     s.run(200.0);
@@ -5024,7 +5026,8 @@ fn a_stranger_goes_through() {
         )
     });
     shot(&mut s, "06-ran");
-    s.press(&format!("#itself-{id} [data-does=\"change\"]"));
+    s.press("#routine-when");
+    s.instead("Every day at 7");
     shot(&mut s, "07-changing");
     s.press("[data-does=leave]");
     s.rewrites(&format!("#itself-{id}"), "Every day at 9", "wait");
