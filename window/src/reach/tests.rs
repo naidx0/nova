@@ -820,17 +820,13 @@ fn what_nova_made_stands_beside_its_talk() {
     s.say(&format!("tool start {{\"words\": \"{}\", \"name\": \"Taxes\"}}\nsay On it.", does));
     s.until("both", |s| s.all(".piece").len() == 2);
     let row = s.says(".library");
-    // Its card says from whom it is and when, each in a place of its own.
-    assert!(row.contains("report.md") && s.each(".library .piece-from") == ["Taxes", "Taxes"], "{row}");
+    assert!(row.contains("report.md") && row.contains("Taxes, "), "{row}");
     s.say(r#"tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900]]}"#);
     s.until("the table, too", |s| s.says(".library").contains("Hotels in Oslo"));
     assert!(s.window.ui.text_content(s.all(".piece")[0]).starts_with("Hotels in Oslo"), "the newest first");
     assert!(s.all("#find-made").is_empty(), "three need no search");
     let at = s.all(".piece").into_iter().position(|it| s.window.ui.text_content(it).contains("report.md")).unwrap();
-    // What one seldom does with it stands behind one button of its card.
-    s.press_with(s.all(".piece-more")[at], PointerButton::Primary);
-    s.run(100.0);
-    s.choose("Show in its folder");
+    s.press_with(s.all(".piece-folder")[at - 1], PointerButton::Primary);
     s.run(100.0);
     assert!(
         s.window.nova.went.last().is_some_and(|it| it.starts_with("show ") && it.ends_with("report.md")),
@@ -856,20 +852,18 @@ fn what_it_knows_and_may_do_stands_in_the_inbox_and_is_changed_where_it_stands()
     );
     s.press("#nova-knows");
     s.until("all three parts", |s| {
-        ["New this week", "What Nova decides by itself", "What agents may do"]
+        ["What is known", "What Nova decides by itself", "What agents may do"]
             .iter()
             .all(|it| s.says(".nova-about").contains(it))
+            && s.all("[id^=\"knows-\"]").len() == 2
     });
-    // The owner since: "one press opens a panel over the page with my sentences".
-    s.press(".of-you .panel-opens");
-    s.until("both sentences", |s| s.all("[id^=\"knows-\"]").len() == 2);
     s.press("#may-0");
     s.run(200.0);
     s.choose("Ask before commands");
     s.until("it is changed where it stands", |s| s.says("#may-0").ends_with("Ask before commands"));
     // A sentence, too: a press, other words, Enter.
     let id = s.window.nova.desk.memories().iter().find(|it| it.text == "Short answers").unwrap().id;
-    s.press(&format!("#knows-{id} .knows-says"));
+    s.press(&format!("#knows-{id} .entry"));
     s.run(100.0);
     s.instead("Long answers");
     s.key(Key::Enter, Modifiers::default());
@@ -1155,12 +1149,7 @@ fn beside_the_talk_and_in_its_pieces_there_is_one_left_and_one_right_edge() {
                 s.run(600.0);
             }
             let column = s.all(".nova-does")[0];
-            // What a small picture shows has the edges that the file has.
-            s.one_edge(
-                column,
-                ".nova-who, .side-tabs, .centre-new, .made-picture, .piece-more",
-                &format!("{part} at {wide}"),
-            );
+            s.one_edge(column, ".nova-who, .side-tabs, .centre-new", &format!("{part} at {wide}"));
         }
     }
     let mut s = screen();

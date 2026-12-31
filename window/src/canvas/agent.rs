@@ -1201,11 +1201,3 @@ fn find(doc: &Doc, names: &Names, what: &Value) -> Result<Vec<Id>, String> {
         it => one(it).map(|it| vec![it]),
     }
 }
-
-/// The file of a drawing that these steps make.
-#[cfg(test)]
-pub fn file_of(doc: &mut Document, steps: Value) -> String {
-    let steps: Vec<Step> = serde_json::from_value(steps).unwrap();
-    let (_, all) = on(doc, &Snapshot::default(), &steps, &[]).unwrap();
-    String::from_utf8(export::file(&Doc::new(all))).unwrap()
-}

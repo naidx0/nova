@@ -20,7 +20,7 @@ use stencil_ui::{Document, Event, NodeId, ui};
 #[cfg(test)]
 use super::draws::Draws;
 use super::picture::Stage;
-use super::read::{self, Drawn, Got, Seen};
+use super::read::{self, Got, Seen};
 use super::rows::cells;
 use super::{Files, icon, kept, small};
 use crate::fresh::runs;
@@ -34,10 +34,6 @@ use crate::talk::{self, rows};
 
 /// The room of a small picture beside others, in points. Alone it is smaller, of the same form.
 const ROOM: [f32; 2] = [132.0, 84.0];
-/// The same in the Library, of the form that a card has there: how its room begins, and how large it is.
-const IN_LIBRARY: (&str, [f32; 2]) = ("library-", [128.0, 96.0]);
-/// The last picture of a page is kept for so many: a card of the Library is larger than one in a talk.
-const LAST: [f32; 2] = [160.0, 120.0];
 /// A new picture replaces just the oldest one at capacity.
 pub(super) const KEPT: usize = 80;
 /// And so much memory. The disk has them all.
@@ -248,28 +244,12 @@ pub fn lost(url: &str) -> &'static str {
 
 /// The small picture of what this address leads to, in a room with this id. Only the computer that has it can make it.
 pub fn small_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id: String, url: &str) {
-    let points = room_of(&id);
-    picture_in(doc, room, nova, here, id, url, points);
+    picture_in(doc, room, nova, here, id, url, ROOM);
 }
 
 /// Whose picture stands there, and that one: a press opens it, and it is seen until the whole one was read. The same one is not
 /// made anew with every change around it.
 struct Whose(String, Option<Got>);
-
-/// So many have come for the Library. Another number: some of those that it asked for are here.
-pub fn arrived(nova: &Nova) -> u64 {
-    nova.see::<Files>().arrived
-}
-
-/// Whether the picture of this one has yet to come into its room. That of another one leaves it at once.
-pub fn is_due(doc: &mut Document, room: NodeId, id: &str) -> bool {
-    if doc.state::<Whose>(room).is_some_and(|it| it.0 != id) {
-        doc.take_state::<Whose>(room);
-        doc.children(room).to_vec().into_iter().for_each(|it| doc.remove(it));
-        holds(doc, room, false);
-    }
-    doc.children(room).is_empty()
-}
 
 /// The same, made for so many points.
 pub fn picture_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id: String, url: &str, points: [f32; 2]) {
@@ -288,15 +268,6 @@ pub fn picture_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id:
     }
     if got.is_none() && here && mine.asked.borrow_mut().insert(id.clone(), url.into()).is_none() {
         asks(nova, id, url.into(), points, 2);
-    }
-}
-
-/// The same of what stands in a talk as words: a table, a chart.
-pub fn words_in(doc: &mut Document, room: NodeId, id: String, text: &str) {
-    let text = &*crate::shown::charts(text);
-    let same = |it: &Whose| it.0 == id && matches!(&it.1, Some(Got::Words(had)) if **had == *text);
-    if !doc.state::<Whose>(room).is_some_and(same) {
-        fill(doc, room, &id, Some(&Got::Words(text.into())));
     }
 }
 
@@ -324,17 +295,9 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
     let path = files::file_path(&url).map(PathBuf::from);
     let kind = path.as_ref().map_or(FileKind::Page, |it| FileKind::of(&it.to_string_lossy()));
     let by_the_system = matches!(kind, FileKind::Video | FileKind::Pdf);
-    let looks_only = kind == FileKind::Page && in_library(&id);
     let waits = Waits(Some((nova.post(), id.clone())));
     nova.see::<Files>().draws.soon(by_the_system, move |draws| {
         waits.begun();
-        if looks_only {
-            // For a look at many things no page is opened: the last picture of it, or its sign.
-            let made = || path.as_ref().and_then(|path| small::of_file(path, ROOM, &data));
-            let got = small::read(&small::last_of(&url, &data)).or_else(|| small::read(&made()?));
-            let got = got.map(|it| begins(&id, it));
-            return post.send(move |n| came(n, id, got));
-        }
         // What Blender makes of its file comes later than the file.
         let kept = match &path {
             _ if kind == FileKind::Blender => None,
@@ -353,7 +316,6 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
         let got = had.or_else(|| {
             let path = path.as_ref()?;
             let got = if by_the_system { draws.by_the_system(path) } else { sized(path, &data, points) }?;
-            let got = if kind == FileKind::Pdf { begins(&id, got) } else { got };
             kept.iter().for_each(|at| small::write(at, &got));
             Some(got)
         });
@@ -366,41 +328,12 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
                 n.my::<Things>().facts.insert(url, format!("{:.0} by {:.0}", size.w, size.h));
             }
             match got {
-                Some(Got::Plug(it)) => plugged(n, id, it, kept),
+                // In the Library a drawing has its sign.
+                Some(Got::Plug(it)) if !id.starts_with("library-") => plugged(n, id, it, kept),
                 got => came(n, id, got),
             }
         });
     });
-}
-
-/// Of a page and a paper the Library shows the upper part as wide as its card, so that one can read it, and it fades out
-/// to the end. That is in the picture itself and costs nothing any more.
-fn begins(id: &str, got: Got) -> Got {
-    let Got::Picture(Seen { is: Drawn::Dots(it), .. }) = &got else { return got };
-    if !id.starts_with(IN_LIBRARY.0) {
-        return got;
-    }
-    let [w, h] = IN_LIBRARY.1;
-    let card = ((it.width as f32 * h / w) as u32).max(1);
-    let high = card.min(it.height).max(1);
-    let row = |y: usize| {
-        let seen = 1.0 - ((y as f32 / high as f32 - FADES) / (1.0 - FADES)).max(0.0);
-        move |dot: &[u8; 4]| PremulRgba8(dot.map(|part| (f32::from(part) * seen) as u8))
-    };
-    let wide = it.width as usize;
-    let dots = it.bytes.as_chunks().0.iter().enumerate().take(wide * high as usize);
-    let mut pixels: Vec<_> = dots.map(|(n, dot)| row(n / wide)(dot)).collect();
-    // One that is lower than the card is not cut at its sides: under it is the ground.
-    pixels.resize(wide * card as usize, PremulRgba8([0; 4]));
-    // On the ground of the card, whatever was on its own.
-    Got::Picture(Seen { on_light: false, ..Seen::dots(PremulBitmap { width: it.width, height: card, pixels }) })
-}
-
-/// From here on it fades, of its height, evenly to the ground. `.made-upper .made-page` has the same.
-const FADES: f32 = 0.45;
-
-fn in_library(id: &str) -> bool {
-    id.strip_prefix("beside-").unwrap_or(id).starts_with(IN_LIBRARY.0)
 }
 
 /// A drawing is drawn where the letters are, beside the pictures of the window.
@@ -416,21 +349,6 @@ fn plugged(nova: &mut Nova, id: String, it: Arc<Plugged>, kept: Option<PathBuf>)
     });
 }
 
-/// Some of these are kept, or on their way.
-pub fn has_small(nova: &Nova, which: impl Fn(&str) -> bool) -> bool {
-    let mine = nova.see::<Files>();
-    mine.small.keys().any(|id| which(id)) || mine.asked.borrow().keys().any(|id| which(id))
-}
-
-/// These are well out of sight. The disk has what took a while to make.
-pub fn lets_go(nova: &mut Nova, which: impl Fn(&str) -> bool) {
-    let mine = nova.quiet::<Files>();
-    mine.small.retain(|id| !which(id));
-    let small = &mine.small;
-    // What is being made still comes, or was let go before somebody began with it.
-    mine.asked.get_mut().retain(|id, _| !which(id) || small.contains_key(id));
-}
-
 /// The engine of the browser opens it for a moment, unseen.
 fn page(nova: &mut Nova, id: String, url: String, points: [f32; 2], more: u32, kept: Option<PathBuf>) {
     let to = url.clone();
@@ -444,18 +362,10 @@ fn page(nova: &mut Nova, id: String, url: String, points: [f32; 2], more: u32, k
                 })
             }
             Some(it) if !blank(&it) => {
-                let last = small::last_of(&url, &n.data);
                 _ = std::thread::spawn(move || {
-                    small::write(&last, &of_a_site(it.clone(), LAST));
                     let got = of_a_site(it, points);
                     kept.iter().for_each(|at| small::write(at, &got));
-                    post.send(move |n| {
-                        // The Library looks once more.
-                        let mine = n.my::<Files>();
-                        mine.small.retain(|id| !(in_library(id) && id.ends_with(&url)));
-                        mine.asked.get_mut().retain(|id, of| !in_library(id) || *of != url);
-                        came(n, id, Some(got));
-                    });
+                    post.send(move |n| came(n, id, Some(got)));
                 })
             }
             _ => {}
@@ -497,11 +407,7 @@ pub fn again(nova: &mut Nova, path: &Path) {
 }
 
 fn room_of(id: &str) -> [f32; 2] {
-    match id {
-        _ if id.starts_with("large-") => super::kept::ROOM,
-        _ if id.starts_with(IN_LIBRARY.0) => IN_LIBRARY.1,
-        _ => ROOM,
-    }
+    if id.starts_with("large-") { super::kept::ROOM } else { ROOM }
 }
 
 pub(super) fn came(nova: &mut Nova, id: String, got: Option<Got>) {
@@ -511,13 +417,10 @@ pub(super) fn came(nova: &mut Nova, id: String, got: Option<Got>) {
     for gone in mine.small.put(id.clone(), got.clone(), got.weighs(), now) {
         mine.asked.get_mut().remove(&gone);
     }
-    // The Library puts the first ones in by itself, a few with each picture and those in sight before the others.
-    let its = id.starts_with(IN_LIBRARY.0);
-    mine.arrived += u64::from(its);
-    nova.later(move |doc, _| match doc.get_element_by_id(&id) {
-        Some(at) if its && doc.children(at).is_empty() => doc.wake_at(doc.now),
-        Some(at) => fill(doc, at, &id, Some(&got)),
-        None => {}
+    nova.later(move |doc, _| {
+        if let Some(at) = doc.get_element_by_id(&id) {
+            fill(doc, at, &id, Some(&got));
+        }
     });
 }
 
@@ -548,16 +451,6 @@ pub fn sized(path: &Path, data: &Path, room: [f32; 2]) -> Option<Got> {
     }
 }
 
-/// A table of so few rows and so few letters beside each other, which stands there in large letters.
-const FEW: [usize; 2] = [5, 24];
-
-fn is_few(text: &str) -> bool {
-    // With the line under its head.
-    text.starts_with("| ")
-        && text.lines().count() <= FEW[0] + 1
-        && text.lines().all(|it| it.starts_with("| -") || it.chars().count() <= FEW[1] + 6)
-}
-
 /// Its sign goes while there is more to see. Said by a class: to ask with `:has()` whether anything stands in it goes through
 /// every word of every small picture, with each picture of the window in which one comes.
 fn holds(doc: &mut Document, room: NodeId, shows: bool) {
@@ -574,8 +467,7 @@ fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
         Some(Got::Picture(seen)) => {
             // It fills its room when that costs only its edges. What is much longer is there as a whole.
             let size = seen.size;
-            let [w, h] = room_of(id);
-            let (x, y) = (w / size.w.max(1.0), h / size.h.max(1.0));
+            let (x, y) = (ROOM[0] / size.w.max(1.0), ROOM[1] / size.h.max(1.0));
             let shot = ui!(retain doc, at => <span class="made-shot" class:made-on-light={seen.on_light}></span>);
             let near = if x.max(y) < x.min(y) * 1.4 { x.max(y) / x.min(y).min(1.0) } else { 1.0 };
             let stage = Stage::new(doc, shot, seen, near);
@@ -583,20 +475,15 @@ fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
         }
         Some(Got::Words(text)) => {
             // What it names cannot be reached in there: the whole is one button.
-            let chart = text.starts_with("```");
-            // Also in the library that stands beside a talk.
-            let large = chart && in_library(id);
-            let page = ui!(retain doc, at => <span class="made-page answer" class:made-chart={chart} class:graph-small={large} class:made-few={is_few(text)} inert={true}></span>);
+            let page = ui!(retain doc, at => <span class="made-page answer" inert={true}></span>);
             rows::page(doc, page, text);
         }
         Some(Got::Lines(text)) => {
             ui!(retain doc, at => <span class="made-page made-code">{text.all.as_str()}</span>);
         }
         Some(Got::Table(table)) => {
-            let letters: usize = table.columns.iter().map(|it| it.0 + 3).sum();
-            let few = table.rows.len() <= FEW[0] && letters <= FEW[1];
             ui!(retain doc, at =>
-                <span class="made-page" class:made-few={few}>
+                <span class="made-page">
                     for i in 0..table.rows.len().min(9), key = i { <span>{|doc: &mut Document, at| cells(doc, at, table, i)}</span> }
                 </span>
             );
@@ -686,63 +573,6 @@ fn model(mesh: &Mesh, room: [f32; 2]) -> Option<PremulBitmap> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// White paper goes evenly to the ground from about the middle on: no dark stain at its end.
-    #[test]
-    fn a_paper_in_the_library_fades_evenly_from_its_middle() {
-        let white = || PremulBitmap { width: 128, height: 400, pixels: vec![PremulRgba8([255; 4]); 128 * 400] };
-        let Got::Picture(Seen { is: Drawn::Dots(it), .. }) = begins("library-1", Got::Picture(Seen::dots(white())))
-        else {
-            panic!("no picture")
-        };
-        assert_eq!((it.width, it.height), (128, 96));
-        let rows: Vec<i32> = (0..96).map(|y| i32::from(it.bytes[y * 128 * 4])).collect();
-        assert!(rows[..43].iter().all(|it| *it == 255), "{rows:?}");
-        assert!(rows[95] < 8, "{rows:?}");
-        let steps: Vec<_> = rows[44..].windows(2).map(|it| it[0] - it[1]).collect();
-        assert!(steps.iter().all(|it| (3..=6).contains(it)), "{steps:?}");
-    }
-
-    /// A window is wider than a card. All of its width is there, with the ground under it.
-    #[test]
-    fn a_low_page_in_the_library_keeps_its_sides() {
-        let low = PremulBitmap { width: 128, height: 64, pixels: vec![PremulRgba8([255; 4]); 128 * 64] };
-        let Got::Picture(Seen { is: Drawn::Dots(it), .. }) = begins("library-1", Got::Picture(Seen::dots(low))) else {
-            panic!("no picture")
-        };
-        assert_eq!((it.width, it.height), (128, 96));
-        let row = |y: usize| it.bytes[y * 128 * 4];
-        assert_eq!((row(0), row(28), row(64), row(95)), (255, 255, 0, 0));
-        assert!((1..12).contains(&row(63)), "{}", row(63));
-    }
-
-    /// The card under an answer may open a page for its picture. The Library shows the last one there is, and opens none.
-    #[test]
-    fn the_library_opens_no_page_for_its_picture() {
-        let mut s = crate::tests::Screen::new();
-        // Closed it would let go of what comes for it.
-        s.window.nova.act(|d| d.go(nova_desk::View::Control));
-        s.run(300.0);
-        s.press("#came-library");
-        s.until("the Library", |s| !s.all(".library").is_empty());
-        let path = s.folder().join("till.html");
-        std::fs::write(&path, "<h1>Till</h1>").unwrap();
-        let url = files::file_url(&path.to_string_lossy());
-        let nova = &mut s.window.nova;
-        pages::small::fills(nova);
-        asks(nova, format!("library-1-{url}"), url.clone(), IN_LIBRARY.1, 2);
-        // What is asked for later has come: so has this.
-        asks(nova, format!("made-1-{url}"), url.clone(), ROOM, 2);
-        s.until("the card of the talk asks", |s| pages::small::waits(&s.window.nova) > 0);
-        s.run(100.0);
-        let nova = &mut s.window.nova;
-        assert_eq!(pages::small::waits(nova), 1, "the Library asked for one, too");
-        assert!(!nova.see::<Files>().small.contains_key(&format!("library-1-{url}")));
-        small::saw(&url, &nova.data, vec![PremulRgba8([200, 90, 60, 255]); 640 * 480]);
-        asks(nova, format!("library-1-{url}"), url.clone(), IN_LIBRARY.1, 2);
-        s.until("its last picture", |s| s.window.nova.see::<Files>().small.contains_key(&format!("library-1-{url}")));
-        assert_eq!(pages::small::waits(&s.window.nova), 1);
-    }
-
     #[test]
     fn a_new_preview_keeps_the_other_warm_previews_and_unfinished_requests() {
         let mut s = crate::tests::Screen::new();

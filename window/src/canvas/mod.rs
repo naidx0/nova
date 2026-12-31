@@ -2,8 +2,6 @@
 //! how one step is taken back. Here is where it stands, how it is kept, which keys are its own, and what one sees around it.
 
 mod agent;
-#[cfg(test)]
-pub use agent::file_of;
 pub mod aside;
 mod asks;
 mod bar;

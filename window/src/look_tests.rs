@@ -1592,63 +1592,6 @@ fn film_of_the_inbox() {
     film.ends();
 }
 
-/// 11: a panel is taken, the others make room, it is put down, and then Alt and an arrow do the same.
-fn sorting(look: &str) {
-    for size in SIZES {
-        let mut s = starts(|_| ());
-        let given = remembers(&mut s);
-        counted(&mut s, &given);
-        let mut film =
-            Film::of(&format!("11-memory-film-{look}-{}", size.0), s, look, (size.0 as u16, size.1 as u16), 1);
-        // The first that may be moved, and past its neighbours.
-        let (from, to) = (2, if size.0 > 1000.0 { 4 } else { 3 });
-        // In a narrow window they stand further down.
-        let first = film.s.all(".panel-place")[from];
-        film.s.window.ui.scroll_into_view(first, ScrollBlock::Center);
-        film.rolls(500.0);
-        let middle = |film: &mut Film, at: usize| {
-            let it = film.s.all(".panel-place")[at];
-            let [x, y, w, _] = film.s.rect(it);
-            (x + w / 2.0, y + 30.0)
-        };
-        let ((x, y), to) = (middle(&mut film, from), middle(&mut film, to));
-        let (button, pointer, mods) = (PointerButton::Primary, Pointer::default(), PLAIN);
-        film.s.does(InputEvent::PointerMove { x, y, pointer, mods });
-        film.rolls(200.0);
-        film.s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-        for step in 1..=48 {
-            let way = f64::from(step) / 48.0;
-            let way = (way * way * (3.0 - 2.0 * way)) as f32;
-            let (x, y) = (x + (to.0 - x) * way, y + (to.1 - y) * way);
-            film.s.does(InputEvent::PointerMove { x, y, pointer, mods });
-            film.rolls(1000.0 / 60.0);
-        }
-        film.rolls(600.0);
-        film.s.does(InputEvent::PointerUp { x: to.0, y: to.1, button, pointer, mods });
-        film.rolls(700.0);
-        film.s.over_nothing();
-        // The keys are at the one that was put down.
-        for back in [true, true, false] {
-            let key = if back { Key::Left } else { Key::Right };
-            film.key(key, Modifiers { alt: true, ..PLAIN });
-            film.rolls(500.0);
-        }
-        film.ends();
-    }
-}
-
-#[test]
-#[ignore = "a film"]
-fn film_of_sorting_memory_in_night() {
-    sorting("night");
-}
-
-#[test]
-#[ignore = "a film"]
-fn film_of_sorting_memory_in_black() {
-    sorting("black");
-}
-
 /// 2: the list opens, an agent in it, and one finds a model.
 #[test]
 #[ignore = "a film"]
@@ -2140,4 +2083,120 @@ fn film_of_tabs_that_nobody_used() {
     film.rolls(1500.0);
     film.ends();
     WALL.set(None);
+}
+
+/// Memory, the Library and Nova's own page, as they stood in 0.0.10: the owner took back what they had become (42 and 82). Laid
+/// beside those of that version they differ in nothing.
+#[test]
+#[ignore = "pictures to look at"]
+fn memory_as_it_was() {
+    let makes = || {
+        let mut s = starts(|_| ());
+        let given = remembers(&mut s);
+        counted(&mut s, &given);
+        s
+    };
+    each("42-memory", makes, |it| {
+        it.shot("1-top");
+        it.s.over(it.s.all("[id^=\"knows-\"]")[1]);
+        it.shot("2-over");
+        it.s.over_nothing();
+        it.press(&["[id^=\"knows-\"] .entry"]);
+        it.shot("3-open");
+        it.press(&["[data-does=\"change\"]"]);
+        it.shot("4-changes");
+        it.escape();
+        it.press(&["[data-does=\"forget\"]"]);
+        it.shot("5-forgotten");
+        it.to(&["section[aria-label=\"What agents may do\"]"]);
+        it.shot("6-ways");
+        it.to(&["#remember"]);
+        it.press(&["#remember"]);
+        it.s.types("harbour");
+        it.shot("7-found");
+    });
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn the_library_as_it_was() {
+    let makes = || {
+        let mut s = Screen::new();
+        for (name, words) in [
+            (
+                "What sold",
+                r#"quiet autumn.md # What sold in October\n\nGreen tea sells best, 214 cups a day.\n
+quiet front.svg <svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='80' height='80' fill='#38506e'/><circle cx='40' cy='40' r='20' fill='#d9b36c'/></svg>
+say The [report](autumn.md) and a [front](front.svg) for it."#,
+            ),
+            (
+                "The till",
+                r#"quiet prices.csv Tea,Cup,Pot\nGreen,38,120\nBlack,34,105
+quiet till.html <title>The till on one page</title><h1 style='font:700 60px sans-serif'>Till</h1>
+tool show {"as": "bar", "title": "Cups by day", "columns": ["Day", "Cups"], "rows": [["Mon", 214], ["Tue", 198]]}
+tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900]]}
+say All in [the prices](prices.csv) and [the till](till.html)."#,
+            ),
+        ] {
+            if !s.all(".answer").is_empty() {
+                s.key(Key::Char('t'), CTRL);
+                s.run(300.0);
+            }
+            s.say(words);
+            s.until("it rests", |s| !s.window.nova.desk.paper(s.window.nova.here().unwrap()).works);
+            if name == "What sold" {
+                s.say("quiet autumn.md # What sold in October and November\\n\\nGreen tea still sells best.\\n\nsay November is in the [report](autumn.md).");
+                s.until("it rests", |s| !s.window.nova.desk.paper(s.window.nova.here().unwrap()).works);
+            }
+            let it = s.window.nova.here().unwrap();
+            s.window.nova.act(|d| d.rename(it, name));
+        }
+        control::to(&mut s.window.nova, nova_desk::Where::Library);
+        s.until("all", |s| s.all(".library .piece").len() == 6);
+        s.run(1_500.0);
+        s
+    };
+    each("42-library", makes, |it| {
+        it.shot("1-all");
+        let first = it.s.all(".piece")[0];
+        it.s.over(first);
+        it.shot("2-over");
+        it.s.over_nothing();
+        it.press(&[".piece-older"]);
+        it.shot("3-older");
+        it.press(&["#made-kind"]);
+        it.shot("4-kinds");
+        it.s.choose("Table");
+        it.shot("5-tables");
+        it.press(&["#find-made"]);
+        it.s.types("nothing of the kind");
+        it.shot("6-nothing");
+    });
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn novas_own_page_as_it_was() {
+    let makes = || {
+        let mut s = starts(|_| ());
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+        control::to(&mut s.window.nova, nova_desk::Where::Routines);
+        s.until("its routines", |s| !s.all("#routines").is_empty());
+        s
+    };
+    each("82-routines", makes, |it| {
+        it.shot("1-none");
+        it.press(&["#new-routine"]);
+        it.shot("2-new");
+        it.escape();
+        control::to(&mut it.s.window.nova, nova_desk::Where::Routines);
+        it.s.run(500.0);
+        assert!(it.s.window.nova.act(|d| d.add_routine("Every day at 17: count what was sold")));
+        it.s.until("the engine has it", |s| s.window.nova.desk.routines().first().is_some_and(|it| it.rev > 0));
+        it.shot("3-one");
+        it.press(&["[id^=\"itself-\"] .entry"]);
+        it.shot("4-open");
+        it.press(&["#nova-library"]);
+        it.shot("5-library");
+    });
 }

@@ -86,19 +86,6 @@ pub fn no_wider(mut dots: PremulBitmap, than: u32) -> PremulBitmap {
     dots
 }
 
-/// As if so many were being made that every other one waits.
-#[cfg(test)]
-pub fn fills(nova: &mut Nova) {
-    for id in [901, 902] {
-        web(nova).small.insert(PageId(id), Box::new(|_, _| ()));
-    }
-}
-
-#[cfg(test)]
-pub fn waits(nova: &Nova) -> usize {
-    nova.see::<Waits>().0.len()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,7 +96,9 @@ mod tests {
         let mut s = crate::tests::Screen::new();
         let nova = &mut s.window.nova;
         let came = std::rc::Rc::new(std::cell::Cell::new(false));
-        fills(nova);
+        for id in [901, 902] {
+            web(nova).small.insert(PageId(id), Box::new(|_, _| ()));
+        }
         let told = came.clone();
         small(nova, "file:///shop/third.html", move |_, _| told.set(true));
         assert!(!came.get(), "it was given up");

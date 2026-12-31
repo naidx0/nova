@@ -56,7 +56,6 @@ typography:
   foot: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
   gauge: { fontFamily: "Geist", fontSize: "11.5px", fontWeight: 400, lineHeight: "14px", fontFeature: "'tnum' 1" }
   hello: { fontFamily: "Geist", fontSize: "25px", fontWeight: 500, lineHeight: "32px" }
-  knows: { fontFamily: "Geist", fontSize: "18px", fontWeight: 400, lineHeight: "27px" }
   code: { fontFamily: "Geist Mono", fontSize: "13px", fontWeight: 400, lineHeight: "22px" }
 rounded:
   strip: "8px"
@@ -112,10 +111,6 @@ A sign stands by itself, with nothing behind it: 16 in a menu, 18 in Connections
 Center drawings in the answer column. A drawing wider than the column scrolls from its first item. Keep the controls beside the drawing and inside the column.
 
 The foot of the window and the line under the box are words and numbers: the computer and the folder by name, "Context 16%", "5 h 48%", and "Studio is away" in words. No ring stands for a number anywhere in Nova (decided 50 and 51).
-
-## Memory
-
-What is remembered is a page to read and no list. It begins with what is new this week, then "You", then each project, and what waits for the person's yes stands over that for as long as there is something. Each sentence is large (`knows`), and one quiet line under it (`interface`) says where it comes from and who had it last. The names in that line lead there and are a step brighter. What the engine does not know is left out, never called unknown. The names of the groups are `hello`, and there is no fourth size. One measure of about 68 letters, no cards and no lines: 4 between a sentence and its line, 28 to the next one, 64 before a group. A press turns a sentence into a field with the same letters in the same place, and one that is forgotten leaves its place as high as it was for ten seconds, with the way back in it. "Forget" comes with the pointer or the keys, beside the measure where there is room. What Nova decides and what agents may do stand far below, without a plate, because those are ways and no memory.
 
 ## Pages in an answer
 
