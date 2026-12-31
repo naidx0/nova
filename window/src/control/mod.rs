@@ -1168,6 +1168,11 @@ fn enter(nova: &mut Nova) {
     }
 }
 
+/// The page of the settings on which one presses for a newer Nova is in front.
+pub fn is_general(nova: &Nova) -> bool {
+    nova.desk.over() == Over::Settings && nova.see::<Mine>().0.borrow().list == List::General
+}
+
 /// The settings with this list, over whatever is open.
 pub fn open(nova: &mut Nova, list: List) {
     if nova.desk.over() != Over::Settings {
