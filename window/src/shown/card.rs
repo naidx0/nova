@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use chrono::{Datelike, Days, Duration, Local, NaiveDate};
-use nova_desk::{CameBack, Part, RowId, words};
+use nova_desk::{CameBack, Part, RowId, Show, words};
 use nova_model::parts::{self, Back, Field, Form, How, Line, Number, One, Question, Told};
 use nova_model::rooms::May;
 use nova_model::{Answer, AskId, Body, ItemId, Sent, ThingId, Who, own_name};
@@ -96,6 +96,8 @@ struct Card {
     opened: bool,
     /// It stands over the box since then, and no press that was on its way when it came is for it.
     over_box: Option<f64>,
+    /// So high the open one is there by itself.
+    own: f32,
     /// Its agent waits for each of these by itself, and has written none of them into an answer.
     asks: Option<Rc<Asks>>,
 }
@@ -135,6 +137,8 @@ struct Heard {
     here: bool,
     /// Its agent went on with work, so it waits over the box, and only a line of it is left here.
     loose: bool,
+    /// That agent works, and hears nothing until it is done.
+    later: bool,
 }
 
 /// A card that stands over the box of a talk: one of an answer while its agent works on, or several questions that it waits for.
@@ -180,7 +184,7 @@ impl All {
             }
             let back = back.or(away);
             let loose = back.is_none() && waits_there == Some(nth);
-            (form, Heard { back, waits, past, may, here, loose })
+            (form, Heard { back, waits, past, may, here, loose, later: false })
         });
         let held = nova.desk.in_cards(thing, id.item);
         Self(all.collect(), held.filter_map(|(nth, is)| Some((nth, serde_json::from_str(is).ok()?))).collect())
@@ -196,7 +200,8 @@ impl Over {
             |it: &Body| matches!(it, Body::Said(it) if it.by == Who::Me && !it.left_out && it.sent != Sent::TakenBack);
         let past = nova.desk.below(thing, item).any(|it| said(&it.body));
         let All(all, mut held) = All::of(nova, thing, id, text, past);
-        let (form, heard) = all.into_iter().nth(nth).filter(|it| it.1.loose)?;
+        let (form, mut heard) = all.into_iter().nth(nth).filter(|it| it.1.loose)?;
+        heard.later = nova.desk.paper(thing).later;
         let held = held.remove(&nth).map(|it| (vec![], it));
         Some(Self { place: (thing, id, nth), form: form.into(), heard, held, asks: None })
     }
@@ -251,16 +256,27 @@ impl Over {
             let over_box = Some(since.unwrap_or(doc.now + TWICE));
             doc.set_state(at, Card { over_box, asks: self.asks.clone(), ..Card::new(self.form.clone(), true) });
         }
-        let kept = doc.state::<Kept>(doc.root());
-        let held = match &self.asks {
-            None => with(kept.and_then(|it| it.all.get(&self.place)).cloned(), self.held.clone().map(|it| it.1)),
-            Some(asks) => {
-                let (ids, held) = kept.and_then(|it| it.asks.get(&asks.thing)).cloned().unzip();
-                let known = self.held.clone().or(ids.zip(held.clone()));
-                known.map(|(ids, it)| asks.of(&ids, with(held, Some(it)).unwrap_or_default()))
-            }
-        };
+        let held = self.held_in(doc);
         settles(doc, at, self.place, self.heard.clone(), held)
+    }
+
+    /// What was filled in, here or before Nova started.
+    fn held_in(&self, doc: &Document) -> Option<Held> {
+        let kept = doc.state::<Kept>(doc.root());
+        let Some(asks) = &self.asks else {
+            return with(kept.and_then(|it| it.all.get(&self.place)).cloned(), self.held.clone().map(|it| it.1));
+        };
+        let (ids, held) = kept.and_then(|it| it.asks.get(&asks.thing)).cloned().unzip();
+        let known = self.held.clone().or(ids.zip(held.clone()));
+        known.map(|(ids, it)| asks.of(&ids, with(held, Some(it)).unwrap_or_default()))
+    }
+
+    /// What the words in the box answer while its agent stands still for several: which of them is open, and whether that takes
+    /// words of one's own.
+    pub fn answers(&self, doc: &Document) -> Option<(&str, bool)> {
+        let asks = self.asks.as_ref()?;
+        let open = self.held_in(doc).map_or(0, |it| it.open);
+        Some((self.form.questions().nth(open)?.name(), asks.free.get(open) == Some(&true)))
     }
 }
 
@@ -345,8 +361,8 @@ impl Card {
     fn new(form: impl Into<Rc<Form>>, whole: bool) -> Self {
         let form = form.into();
         let held = Held { given: vec![None; form.questions().count()], ..Held::default() };
-        let (place, came, over_box, asks) = Default::default();
-        Self { form, whole, place, heard: Heard::default(), held, came, opened: false, over_box, asks }
+        let (place, came, over_box, own, asks) = Default::default();
+        Self { form, whole, place, heard: Heard::default(), held, came, opened: false, over_box, own, asks }
     }
 
     fn count(&self) -> usize {
@@ -580,6 +596,7 @@ fn shows(doc: &mut Document, at: NodeId) -> NodeId {
                     <div class="ask-foot">
                         if card.heard.may {
                             <button class="act bare" data-does="not-now" title="It goes on without an answer" on:click={|doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { puts_away(doc, ev.current) }}>"Not now"</button>
+                            if card.heard.later { <span class="ask-later fades">{words::READS_DONE}</span> }
                             <button class="act large" class:main={card.is_next()} data-does="send-card" on:click={|doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { sends(doc, ev.current) }}>"Send"</button>
                         } else { <span class="ask-only">"Only who may ask the agent here can answer"</span> }
                     </div>
@@ -839,12 +856,15 @@ fn keeps(doc: &mut Document, card: &Card) {
 /// The same on the disk, beside the words of the box, for when Nova starts again.
 fn notes(doc: &mut Document, card: &Card) {
     let Some((thing, id, nth)) = card.place else { return };
-    let is = match &card.asks {
-        Some(asks) => serde_json::to_string(&(&asks.ids, &card.held)),
-        None => serde_json::to_string(&card.held),
+    let Some(asks) = card.asks.clone() else {
+        let is = serde_json::to_string(&card.held).ok().filter(|_| card.held.counts());
+        return soon(doc, move |n| n.act(|d| d.fills_card(thing, id.item, nth, is)));
     };
-    let is = is.ok().filter(|_| card.held.counts());
-    soon(doc, move |n| n.act(|d| d.fills_card(thing, id.item, nth, is)));
+    // Under each of them, as any can be answered elsewhere while Nova is not there. One alone stands on a card only because of
+    // this, so there it stays, also when nothing is filled in any more.
+    let counts = card.held.counts() || asks.ids.len() == 1;
+    let is = serde_json::to_string(&(&asks.ids, &card.held)).ok().filter(|_| counts);
+    soon(doc, move |n| n.act(|d| asks.ids.iter().for_each(|id| d.fills_card(thing, ItemId(id.0), 0, is.clone()))));
 }
 
 /// None: it is as its agent guessed again.
@@ -865,32 +885,43 @@ fn opens(doc: &mut Document, at: NodeId, to: usize) {
         return;
     }
     let rows = doc.children(list).to_vec();
-    let stood: Vec<_> = rows.into_iter().map(|it| (it, doc.offset_in(it, list).y, doc.box_size(it).h)).collect();
-    // The line that it opens from, among those of all the others.
-    let line = within(doc, list, ".ask-line").get(if to > from { to - 1 } else { to }).and_then(|it| doc.parent(*it));
-    let slot = drawn_in(doc, list, ".ask-slot").and_then(|it| doc.parent(it));
+    let stood: Vec<_> = rows.into_iter().map(|it| (it, doc.offset_in(it, list).y)).collect();
     does(doc, at, |card| {
         (card.came, card.opened) = (Some(card.held.open), true);
         card.held.open = to;
         card.held.week = None;
         card.held.skipped.remove(&to);
     });
-    let stood_at = |node: Option<NodeId>| stood.iter().find(|it| Some(it.0) == node).copied();
-    let (Some((slot, was, high)), Some((_, stands, low))) = (stood_at(slot), stood_at(line)) else { return };
+    // The box says which of them its words are for.
+    if let Some(asks) = doc.state::<Card>(at).and_then(|it| it.asks.clone()) {
+        let of = asks.by.as_ref().map_or(asks.thing, |it| it.0);
+        soon(doc, move |n| n.changed(Show::Box(of)));
+    }
     if crate::pace::at_once(doc) {
         return;
     }
-    let (down, more) = (to > from, high - low);
-    for (node, y, _) in stood {
-        let by = match () {
-            () if node == slot => was - if down { stands - more } else { stands },
-            () if down && y > was && y < stands => more,
-            () if !down && y > stands && y < was => -more,
-            () => continue,
-        };
-        if doc.contains(node) {
+    fits(doc, at);
+    for (node, was) in stood {
+        if !doc.contains(node) {
+            continue;
+        }
+        let by = was - doc.offset_in(node, list).y;
+        if by != 0.0 {
             glide::goes(doc, node, Vec2::new(0.0, by), SLIDES);
         }
+    }
+}
+
+/// Over the box there can be less room than the highest of its questions takes. The one that is open then is only as high as it
+/// needs, so that one sees how it goes on.
+pub fn fits(doc: &mut Document, at: NodeId) {
+    if doc.state::<Card>(at).is_none_or(|it| it.over_box.is_none()) {
+        return;
+    }
+    let (Some(list), Some(body)) = (drawn_in(doc, at, ".ask-list"), drawn_in(doc, at, OPEN)) else { return };
+    let own = doc.box_size(body).h / doc.current_zoom(body);
+    if doc.state_mut::<Card>(at).is_some_and(|it| (std::mem::replace(&mut it.own, own) - own).abs() > 0.1) {
+        doc.style(list).var("--own", &format!("{own}px"));
     }
 }
 

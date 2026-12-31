@@ -63,7 +63,7 @@ fn asked(nova: &Nova, to: ThingId) -> (ThingId, Vec<Question<'_>>) {
 fn several<'a>(nova: &'a Nova, to: ThingId, of: ThingId, all: &[Question]) -> Vec<(Question<'a>, Option<usize>)> {
     let mut some = if nova.desk.nova() == Some(to) { vec![] } else { nova.desk.several(of) };
     some.retain(|(q, _)| all.iter().any(|it| it.id == q.id));
-    if some.len() > 1 { some } else { vec![] }
+    some
 }
 
 impl Asked {
@@ -103,18 +103,26 @@ impl Asked {
     }
 
     /// What is typed in the box answers this one, and what the box says of it.
-    pub fn own_words(&self) -> Option<(Give, &'static str)> {
-        self.own.map(|it| (it, if it.free { words::OWN_WORDS } else { words::INSTEAD }))
+    pub fn own_words(&self, doc: &Document) -> Option<(Give, String)> {
+        let says = |it: Give| if it.free { words::OWN_WORDS } else { words::INSTEAD }.to_owned();
+        self.own.map(|it| (it, self.which(doc).unwrap_or_else(|| says(it))))
+    }
+
+    /// Of several one is open, and the words are for that one. A single question stands on the edge of the box itself.
+    fn which(&self, doc: &Document) -> Option<String> {
+        let (asks, free) = self.over.as_ref()?.answers(doc)?;
+        Some(words::answers_to(asks, free))
     }
 
     /// What the box says of the words in it, when they are the answer and none of those that stand there.
-    pub fn says(&self, nova: &Nova, thing: ThingId) -> Option<&'static str> {
+    pub fn says(&self, doc: &Document, nova: &Nova, thing: ThingId) -> Option<String> {
         let give = self.own.filter(|it| self.shown.map(Give::key) == Some(it.key()))?;
         let (of, all) = asked(nova, thing);
         let q = all.first().filter(|q| q.id == give.id)?;
         let own =
             !nova.desk.paper(thing).text.trim().is_empty() && (self.several || typed(nova, of, thing, q).is_none());
-        own.then_some(if give.free { words::YOUR_ANSWER } else { words::DO_THIS })
+        let says = || if give.free { words::YOUR_ANSWER } else { words::DO_THIS }.to_owned();
+        own.then(|| self.which(doc).unwrap_or_else(says))
     }
 
     /// What it asks now.

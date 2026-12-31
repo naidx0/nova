@@ -1195,6 +1195,13 @@ impl Desk {
                     chat.take(items);
                 }
                 chat.list_heard(self.hosts[h].since);
+                // What was filled in for a question goes with it, wherever it was answered.
+                let over = |id| matches!(chat.item(id).map(|it| &it.body), Some(Body::Ask(ask)) if ask.state != AskState::Open);
+                let filled = self.slips.get_mut(&thing.0).is_some_and(|slip| {
+                    let had = slip.cards.len();
+                    slip.cards.retain(|it| !over(it.0));
+                    slip.cards.len() < had
+                });
                 let back: Vec<_> = self.wants_back.iter().filter_map(|id| chat.item(*id)).cloned().collect();
                 if opened {
                     let rows = &self.rows;
@@ -1217,6 +1224,9 @@ impl Desk {
                     self.show(Show::Says(thing));
                 }
                 self.came_back(back);
+                if filled {
+                    self.keep_slip(thing.0, true);
+                }
                 // A helper that failed counts since the last wish of the person, which is in there.
                 self.stale |= (said || anew) && self.rows.kin(thing).next().is_some();
                 if said {
@@ -3033,7 +3043,8 @@ impl Desk {
 
     /// Several things that an agent wants to know at once, in the order in which it asked, each with the place of the answer that
     /// it would take itself. They stand on one card, so none of them gives a right: that has one of its own. Empty when one
-    /// stands there alone, or when one of another kind comes first.
+    /// stands there alone, or when one of another kind comes first. The last one that is left of several stays there when
+    /// something is filled in for it.
     pub fn several(&self, thing: ThingId) -> Vec<(Question<'_>, Option<usize>)> {
         let plain = |ask: &nova_model::Ask| {
             ask.is_for_a_room() && !ask.is_given_there() && self.begins(thing, ask.id).is_none()
@@ -3043,7 +3054,8 @@ impl Desk {
         let Some(by) = first.map(|it| it.helper) else { return vec![] };
         let all = all.into_iter().filter(|it| it.helper == by && plain(it));
         let all: Vec<_> = all.map(|it| (row::question(it, false), self.would_take(thing, it))).collect();
-        if all.len() > 1 { all } else { vec![] }
+        let filled = |it: &Question<'_>| self.in_cards(thing, ItemId(it.id.0)).next().is_some();
+        if all.len() > 1 || all.iter().any(|it| filled(&it.0)) { all } else { vec![] }
     }
 
     /// The answer that it says it would take. With Nova's own tool, whose questions belong to no turn, that is the first.

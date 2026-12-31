@@ -171,6 +171,10 @@ pub const INSTEAD: &str = "Or say what to do instead";
 /// The same, once there are words in the box.
 pub const YOUR_ANSWER: &str = "Your answer";
 pub const DO_THIS: &str = "Do this instead";
+/// Several stand there, and the words are for this one. `free`: it takes own words. Else they are a no, and what to do instead.
+pub fn answers_to(asks: &str, free: bool) -> String {
+    format!("{} \"{asks}\"", if free { "Your answer to" } else { "Instead of" })
+}
 pub const LATER_TODAY: &str = "Later today";
 pub const TOMORROW: &str = "Tomorrow";
 pub const OFF_THE_LIST: &str = "Take it off this list";

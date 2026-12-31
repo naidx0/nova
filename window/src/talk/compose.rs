@@ -53,9 +53,10 @@ fn letter(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, i: usize,
 
 pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> Places {
     let paper = nova.desk.paper(thing);
-    let own_words = asked.own_words();
-    let answers = own_words.map(|it| it.0);
-    let hint = own_words.map_or(paper.hint, |it| it.1);
+    let own_words = asked.own_words(doc);
+    let answers = own_words.as_ref().map(|it| it.0);
+    let answers_to = asked.says(doc, nova, thing);
+    let hint = own_words.as_ref().map_or(paper.hint, |it| &*it.1);
     let new = nova.desk.thing(thing).is_none();
     let seen = doc.state::<StepSeen>(dock).is_some_and(|it| it.0);
     let over = rooms::shut(nova, thing);
@@ -302,7 +303,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 }
                 {|doc: &mut Document, at| reach::along(doc, at, nova, thing)}
                 // At the left, where it moves nothing as it comes.
-                if let Some(says) = asked.says(nova, thing) { <span class="agents-come is-answer fades" role="status">{says}</span> }
+                if let Some(says) = answers_to { <span class="agents-come is-answer fades" role="status">{says}</span> }
                 <span class="with-grows"></span>
                 if own && nova.desk.looks_for_agents(thing) {
                     <span class="agents-come fades" role="status">{words::LOOKS_FOR_AGENTS}</span>
@@ -645,7 +646,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let within = helpers::within(doc, dock);
     // Nothing else on its page says what one can do: over the box of its session it stands no more.
     let next = nova.desk.next_of(thing);
-    let own = asked.own_words().map(|it| it.0);
+    let own = asked.own_words(doc).map(|it| it.0);
     let mut place = NodeId::default();
     let called = if works { format!("Tell {}", it.does) } else { format!("Ask about {}", it.does) };
     ui!(retain doc, dock =>
