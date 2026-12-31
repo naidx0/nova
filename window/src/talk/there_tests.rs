@@ -276,3 +276,19 @@ fn with_one_other_computer_a_press_goes_on_and_with_two_one_chooses() {
     let goes = |up: &Up| matches!(up, Up::Do(it) if matches!(it.act, Act::GoOn { thing, on, .. } if thing == id && on == Some(studio.0)));
     assert_eq!(a.s.window.nova.asked.iter().filter(|it| goes(it)).count(), 1);
 }
+
+/// The line of a helper says who is away, with its sign. Between that and the box the same sign does not stand once more.
+#[test]
+fn that_the_computer_of_a_helper_is_away_stands_over_the_box_once() {
+    let mut a = There::new();
+    let (id, studio) = (ThingId::new(), a.host.id);
+    stopped(&mut a, id, 9, &[(studio, "Studio", None)]);
+    let mut it = a.s.window.nova.desk.thing(id).unwrap().clone();
+    let on = it.on.take().unwrap();
+    it.on = Some(Box::new(nova_model::afar::On { away: Some(1), ..*on }));
+    it.rev = 10;
+    a.s.window.nova.act(|d| d.hear(ROAD, Down::Rows { rev: 10, rows: vec![Row::Thing(it)], anew: false }));
+    a.s.run(400.0);
+    assert_eq!((a.s.says(".talk-relay b"), a.s.all(".talk-relay .gone-mark").len()), ("Barn is away".into(), 1));
+    assert!(a.s.all(".talk-gone").is_empty(), "the same sign again: {}", a.s.text());
+}

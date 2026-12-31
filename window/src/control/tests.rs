@@ -2999,6 +2999,35 @@ fn a_skill_says_where_it_counts_and_goes_and_comes_back_in_the_same_place_with_o
     s.until("and the one before", |s| skill_names(s).len() == 3 && s.all(".need-just").is_empty());
 }
 
+/// Only its state is another one: the sign and the name of it stay in their columns.
+#[test]
+fn a_skill_that_is_gone_keeps_the_place_of_its_sign() {
+    let (mut s, _) = shop(2);
+    s.until("all", |s| s.all(".skill").len() == 3);
+    let row = skill_row(&s, "hours-00");
+    let [sign, name] = [".boxed", ".plug-what > b"].map(|it| s.seen(s.part(row, it)));
+    opened(&mut s, "hours-00");
+    s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+    s.run(400.0);
+    s.press(REMOVES);
+    s.until("it is gone", |s| s.says(".need-chose") == "Removed");
+    s.run(400.0);
+    let line = s.seen(s.one(".need-just"));
+    assert_eq!(s.all(".skill-went .boxed").len(), 1, "its sign went with it");
+    let [left, was] = [".skill-went .boxed", ".need-was"].map(|it| s.seen(s.one(it)));
+    assert_eq!((left[0], left[2]), (sign[0], sign[2]));
+    assert!((left[1] + left[3] / 2.0 - line[1] - line[3] / 2.0).abs() < 1.0, "beside its name: {left:?} {line:?}");
+    assert!((was[0] - name[0]).abs() < 0.5, "{was:?} {name:?}");
+    // Those that went earlier too.
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("at the end", |s| s.all("#skills-gone").len() == 1);
+    s.press("#skills-gone");
+    s.run(400.0);
+    let earlier = s.seen(s.one(".skill-went .boxed"));
+    assert_eq!((earlier[0], earlier[2]), (sign[0], sign[2]), "whole, and in the same column");
+}
+
 /// Neither what it does nor where it counts.
 fn skill_words_are_whole(s: &mut Screen) {
     for width in WIDE {

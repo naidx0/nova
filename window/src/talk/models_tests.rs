@@ -300,6 +300,34 @@ fn all_six_providers_are_a_little_scrolling_away_in_every_window() {
     }
 }
 
+/// Also of the one that takes more plans: the press for that stands before the number.
+#[test]
+fn the_numbers_and_the_arrows_of_all_providers_stand_in_one_column() {
+    let mut s = screen(|_| ());
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(500.0);
+        let rows = s.all(".models-provider");
+        assert_eq!(rows.len(), SIX.len(), "{wide}");
+        for part in [".models-many", ".arrow"] {
+            let ends = |it: &NodeId| {
+                let [x, _, w, _] = s.seen(s.part(*it, part));
+                x + w
+            };
+            let ends: Vec<f32> = rows.iter().map(ends).collect();
+            assert!(ends.iter().all(|it| (it - ends[0]).abs() < 0.5), "{wide}: {part} ends at {ends:?}");
+        }
+        let adds = s.one(".models-provider .models-does");
+        let row = *rows.iter().find(|it| !s.window.ui.query_all_in(**it, ".models-does").unwrap().is_empty()).unwrap();
+        let ([x, _, w, _], many) = (s.seen(adds), s.seen(s.part(row, ".models-many")));
+        assert!(x + w <= many[0], "{wide}: {} to {} lies on the number at {}", x, x + w, many[0]);
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+}
+
 #[test]
 fn a_model_that_is_gone_is_changed_for_the_next_one_with_one_press() {
     let mut s = screen(|it| {

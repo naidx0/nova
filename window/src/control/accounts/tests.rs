@@ -242,6 +242,7 @@ fn what_waits_at_a_limit_goes_at_once_with_the_account_that_is_chosen_there() {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.run(400.0);
         assert!(!log(&s).contains("home pretend-2"), "nobody pressed");
+        assert!(s.all(".pane.on .edge-light").is_empty(), "a light runs for hours while nothing works");
         let says = s.one(".pane.on .talk-says");
         assert!(
             s.window.ui.max_scroll(says).x < 1.0,
