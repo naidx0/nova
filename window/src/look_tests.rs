@@ -2330,6 +2330,40 @@ fn a_tab_at_work_that_is_closed() {
     WALL.set(None);
 }
 
+/// Three that rest begin to work, one is done and one asks, while the one in front is at work all the time: the signs in the list
+/// and in the tabs, and the one over the box.
+#[test]
+#[ignore = "a film"]
+fn film_of_who_works() {
+    for size in [(1440, 900), (480, 760)] {
+        let mut s = forgotten();
+        s.say("hold on\nsay Each label has its price now");
+        s.until("the one in front works", |s| !s.all(".talk-now .talk-does .glyph").is_empty());
+        let name = format!("works-{}", size.0);
+        let mut film = Film::of(&name, s, "night", size, 2);
+        let turns = |film: &mut Film, rev, all: &[(u8, Mark)]| {
+            film.s.window.nova.act(|d| {
+                let rows = all.iter().map(|(n, mark)| {
+                    let it = d.thing(old(*n)).unwrap().clone();
+                    Row::Thing(Thing { rev, mark: *mark, ..it })
+                });
+                let rows = rows.collect();
+                d.hear(HERE, Down::Rows { rev, rows, anew: false });
+            });
+        };
+        film.rolls(500.0);
+        let works = |work| Mark::Working { work };
+        turns(&mut film, 7000, &[(0, works(Work::Write)), (1, works(Work::Run)), (2, works(Work::Think))]);
+        film.rolls(2600.0);
+        film.s.shot(&format!("{name}-at-work"));
+        turns(&mut film, 7001, &[(0, Mark::Fresh), (1, Mark::Asks)]);
+        film.rolls(1400.0);
+        film.s.shot(&format!("{name}-after"));
+        film.ends();
+        WALL.set(None);
+    }
+}
+
 /// 673: in the morning the tabs go, and come back with one press.
 #[test]
 #[ignore = "a film"]
