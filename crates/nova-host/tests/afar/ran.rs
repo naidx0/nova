@@ -170,9 +170,10 @@ async fn what_was_pressed_here_is_not_undone_for_a_moment_as_the_other_computer_
     asks(&mut near, it.boss, &starts("Count", "say One")).await;
     let id = helper(&mut near, it.boss, "Count").await.id;
     until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    // One that is done is new, so the first press that changes something is that it was read.
     let all: [(Act, fn(&Thing) -> bool); 4] = [
-        (Act::Unseen { id }, |it| it.mark == Mark::Fresh),
         (Act::Seen { id }, |it| it.mark == Mark::Seen),
+        (Act::Unseen { id }, |it| it.mark == Mark::Fresh),
         (Act::Settle { id, settled: true, at: None }, |it| it.settled),
         (Act::Settle { id, settled: false, at: None }, |it| !it.settled),
     ];
