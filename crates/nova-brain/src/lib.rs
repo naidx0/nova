@@ -20,7 +20,10 @@ use nova_model::{
 };
 pub use reads::Shown;
 use rusqlite::{
-    Connection, OptionalExtension, Transaction, functions::FunctionFlags, params, params_from_iter, types::Value,
+    Connection, OptionalExtension, Transaction,
+    functions::{Aggregate, Context, FunctionFlags},
+    params, params_from_iter,
+    types::Value,
 };
 pub use rusqlite::{Error, ErrorCode as Code};
 use std::{
@@ -29,7 +32,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
 };
@@ -48,15 +51,31 @@ pub const LONG: usize = 32 << 10;
 const SHOWN: usize = 200;
 /// So many talks go to a window at most, which asks for them as somebody comes to them.
 pub const MOST: u32 = 10_000;
+/// Words that more messages have than so many are common.
+const MANY: usize = 2_000;
 
 pub struct Brain {
     db: Connection,
     file: PathBuf,
     turned: Arc<AtomicU64>,
+    /// Nothing: here nobody hears what changes in the file.
+    placed: Option<Arc<Mutex<Placed>>>,
     /// What the projects are called in which agents work, by what `Came::space` says.
     spaces: HashMap<String, String>,
     /// What the agents are called, each between two blanks as `learns::plain` has it.
     agents: HashSet<String>,
+}
+
+/// By the number of each message the talk that it is of, 4 bytes each. Asked for first by a word that many have, and kept from
+/// then on. What went from the file may still stand in it.
+type Placed = Option<Vec<u32>>;
+
+fn places(all: &mut Vec<u32>, entry: i64, talk: i64) {
+    let at = entry as usize;
+    if at >= all.len() {
+        all.resize(at + 1, 0);
+    }
+    all[at] = talk as u32;
 }
 
 /// What a person sees of the Inbox is another one. What is written again as it was, and when a source was looked at, is not.
@@ -68,7 +87,8 @@ const TURNS: &str = "
          old.worth, old.why, old.brief, old.mine, old.answer_at, old.long, old.broke) IS NOT
         (new.stand, new.until, new.at, new.many, new.person, new.line, new.title, new.waits, new.bulk, new.url, new.thing, new.topic,
          new.worth, new.why, new.brief, new.mine, new.answer_at, new.long, new.broke) BEGIN SELECT turned(); END;
-    CREATE TEMP TRIGGER e1 AFTER INSERT ON main.entries BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER e1 AFTER INSERT ON main.entries BEGIN SELECT turned(), placed(new.id, new.talk); END;
+    CREATE TEMP TRIGGER e4 AFTER UPDATE OF talk ON main.entries BEGIN SELECT placed(NULL, NULL); END;
     CREATE TEMP TRIGGER e2 AFTER DELETE ON main.entries BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine, person ON main.entries
         WHEN (old.text, old.mine, old.person) IS NOT (new.text, new.mine, new.person) BEGIN SELECT turned(); END;
@@ -301,32 +321,61 @@ fn sifted(it: &Sift) -> (String, Vec<Value>) {
 /// Each talk with the newest of its messages that have the words.
 const HITS: &str = "hits h CROSS JOIN talks t ON t.id = h.talk";
 
-/// What one looks for, only in this direction, and whether many messages have it.
+/// What one looks for, only in this direction.
 struct Hits {
     words: String,
-    direction: &'static str,
-    many: bool,
+    mine: Option<bool>,
+    common: Option<Common>,
+}
+
+/// Of words that many messages have: which messages, and which talks they are of. To read each of them would take far longer.
+struct Common {
+    entries: Bits,
+    talks: Bits,
+}
+
+/// Gives all numbers of a question in one piece, 8 bytes each. Row by row they take twice as long.
+struct Numbers;
+
+impl Aggregate<Vec<u8>, Vec<u8>> for Numbers {
+    fn init(&self, _: &mut Context<'_>) -> Result<Vec<u8>> {
+        Ok(vec![])
+    }
+
+    fn step(&self, it: &mut Context<'_>, all: &mut Vec<u8>) -> Result<()> {
+        all.extend(it.get::<i64>(0)?.to_le_bytes());
+        Ok(())
+    }
+
+    fn finalize(&self, _: &mut Context<'_>, all: Option<Vec<u8>>) -> Result<Vec<u8>> {
+        Ok(all.unwrap_or_default())
+    }
+}
+
+/// Which numbers are among these.
+#[derive(Default)]
+struct Bits(Vec<u64>);
+
+impl Bits {
+    fn adds(&mut self, it: i64) {
+        let at = it as usize / 64;
+        if at >= self.0.len() {
+            self.0.resize(at + 1, 0);
+        }
+        self.0[at] |= 1 << (it % 64);
+    }
+
+    fn has(&self, it: i64) -> bool {
+        self.0.get(it as usize / 64).is_some_and(|all| all >> (it % 64) & 1 == 1)
+    }
 }
 
 impl Hits {
     fn all(&self) -> String {
+        let direction = self.mine.map_or(String::new(), |it| format!("AND e.mine = {}", u8::from(it)));
         format!(
             "WITH hits AS MATERIALIZED (SELECT e.talk, e.mine, e.person, max(e.at) FROM words CROSS JOIN entries e ON e.id = words.rowid
-             WHERE words MATCH ? {} GROUP BY e.talk)",
-            self.direction
-        )
-    }
-
-    /// Only of the first talks that fit, in this order.
-    fn recent(&self, fits: &str, order: &str) -> String {
-        format!(
-            "WITH first AS MATERIALIZED (SELECT t.id FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person
-                 WHERE {fits} ORDER BY {order} LIMIT 256),
-             span AS MATERIALIZED (SELECT min(e.id) AS a, max(e.id) AS b FROM first CROSS JOIN entries e ON e.talk = first.id),
-             has AS MATERIALIZED (SELECT words.rowid AS id FROM span CROSS JOIN words WHERE words MATCH ? AND words.rowid BETWEEN a AND b),
-             hits AS MATERIALIZED (SELECT e.talk, e.mine, e.person, max(e.at) FROM first CROSS JOIN entries e ON e.talk = first.id
-                 WHERE e.id IN (SELECT id FROM has) {} GROUP BY e.talk)",
-            self.direction
+             WHERE words MATCH ? {direction} GROUP BY e.talk)"
         )
     }
 }
@@ -570,17 +619,32 @@ impl Brain {
             turns.fetch_add(1, Relaxed);
             Ok(0)
         })?;
+        let placed = Arc::new(Mutex::new(None));
+        let all = placed.clone();
+        db.create_scalar_function("placed", 2, FunctionFlags::SQLITE_UTF8, move |it| {
+            let mut all: MutexGuard<'_, Placed> = all.lock().unwrap_or_else(PoisonError::into_inner);
+            match (it.get::<Option<i64>>(0)?, it.get::<Option<i64>>(1)?) {
+                (Some(entry), Some(talk)) => all.iter_mut().for_each(|all| places(all, entry, talk)),
+                // One went to another talk, and that can still be taken back. All of it is read again.
+                _ => *all = None,
+            }
+            Ok(0)
+        })?;
+        db.create_aggregate_function("numbers", 1, FunctionFlags::SQLITE_UTF8, Numbers)?;
         db.execute_batch(TURNS)?;
-        Ok(Self { db, file: file.into(), turned, spaces: HashMap::new(), agents: HashSet::new() })
+        Ok(Self { db, file: file.into(), turned, placed: Some(placed), spaces: HashMap::new(), agents: HashSet::new() })
     }
 
     /// The same file once more, for a question that may take a while.
     pub fn beside(&self) -> Result<Self> {
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let db = Connection::open_with_flags(&self.file, flags)?;
+        db.create_aggregate_function("numbers", 1, FunctionFlags::SQLITE_UTF8, Numbers)?;
         Ok(Self {
-            db: Connection::open_with_flags(&self.file, flags)?,
+            db,
             file: self.file.clone(),
             turned: Arc::default(),
+            placed: None,
             spaces: HashMap::new(),
             agents: HashSet::new(),
         })
@@ -1348,15 +1412,22 @@ impl Brain {
         };
         let (mut who, mut feeds) = (HashMap::new(), HashMap::new());
         let (mut not_who, mut not_feeds) = (HashMap::new(), HashMap::new());
+        let common = hits.filter(|it| it.mine.is_none()).and_then(|it| it.common.as_ref());
+        let hits = hits.filter(|_| common.is_none());
         let (with, from) = hits.map_or_else(|| (String::new(), "talks t"), |it| (it.all(), HITS));
         let sql = format!(
-            "{with} SELECT {WHO}, t.feed, t.at, t.stand = 0, t.waits FROM {from} CROSS JOIN feeds f ON f.key = t.feed \
+            "{with} SELECT {WHO}, t.feed, t.at, t.stand = 0, t.waits, t.id FROM {from} CROSS JOIN feeds f ON f.key = t.feed \
              LEFT JOIN people p ON p.id = t.person WHERE {ways}"
         );
         let mut asks = self.db.prepare_cached(&sql)?;
         let words = hits.map(|it| Value::from(it.words.clone()));
         let mut rows = asks.query(params_from_iter(words.into_iter().chain(given.iter().cloned())))?;
         while let Some(row) = rows.next()? {
+            if let Some(it) = common
+                && !it.talks.has(row.get(5)?)
+            {
+                continue;
+            }
             let (name, feed) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
             let (at, unread, waits): (Ms, bool, bool) = (row.get(2)?, row.get(3)?, row.get(4)?);
             if !waits {
@@ -1404,18 +1475,63 @@ impl Brain {
     /// The messages with the words that one looks for, when one does.
     fn hits(&self, look: &Look) -> Result<Option<Hits>> {
         let Some(words) = matching(self.within(&look.words)?.1) else { return Ok(None) };
-        let direction = match look.way {
-            Some(MailWay::Received) => "AND e.mine = 0",
-            Some(MailWay::Sent) => "AND e.mine = 1",
-            _ => "",
+        let mine = match look.way {
+            Some(MailWay::Received) => Some(false),
+            Some(MailWay::Sent) => Some(true),
+            _ => None,
         };
-        let many = self.many(&words)?;
-        Ok(Some(Hits { words, direction, many }))
+        let ids: Vec<u8> = self
+            .db
+            .prepare_cached("SELECT numbers(rowid) FROM words WHERE words MATCH ?")?
+            .query_row([&words], |r| r.get(0))?;
+        // Fewer are read at once.
+        let common = if ids.len() > 8 * MANY { Some(self.common(&ids)?) } else { None };
+        Ok(Some(Hits { words, mine, common }))
     }
 
-    /// Whether so many messages have the words that it is worth to look at the newest talks first.
+    fn common(&self, ids: &[u8]) -> Result<Common> {
+        let mut kept = self.placed.as_ref().map(|it| it.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut own = None;
+        let placed = kept.as_deref_mut().unwrap_or(&mut own);
+        if placed.is_none() {
+            let mut all = vec![];
+            // Only the index is read, and not one message.
+            let mut asks = self.db.prepare("SELECT id, talk FROM entries INDEXED BY entries_talk")?;
+            let mut rows = asks.query([])?;
+            while let Some(row) = rows.next()? {
+                places(&mut all, row.get(0)?, row.get(1)?);
+            }
+            *placed = Some(all);
+        }
+        let placed = placed.as_deref().unwrap_or_default();
+        let (mut entries, mut talks) = (Bits::default(), Bits::default());
+        for id in ids.as_chunks().0.iter().map(|it| i64::from_le_bytes(*it)) {
+            entries.adds(id);
+            talks.adds(placed.get(id as usize).copied().unwrap_or_default().into());
+        }
+        Ok(Common { entries, talks })
+    }
+
+    /// The newest message of this talk that has the words.
+    fn newest(&self, talk: i64, common: &Common, mine: Option<bool>) -> Result<Option<i64>> {
+        let mut asks = self.db.prepare_cached("SELECT id FROM entries WHERE talk = ? ORDER BY at DESC, id DESC")?;
+        let mut whose = self.db.prepare_cached("SELECT mine FROM entries WHERE id = ?")?;
+        let mut rows = asks.query([talk])?;
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            let fits = |mine| whose.query_row([id], |r| Ok(r.get::<_, bool>(0)? == mine));
+            if common.entries.has(id) && mine.map_or(Ok(true), fits)? {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether these words are common.
     fn many(&self, words: &str) -> Result<bool> {
-        self.db.prepare_cached("SELECT 1 FROM words WHERE words MATCH ? LIMIT 1 OFFSET 2000")?.exists([words])
+        self.db
+            .prepare_cached("SELECT 1 FROM words WHERE words MATCH ? LIMIT 1 OFFSET ?")?
+            .exists(params![words, MANY as i64])
     }
 
     pub fn stream(&self, look: &Look, now: Ms) -> Result<Stream> {
@@ -1449,21 +1565,35 @@ impl Brain {
             let select = TALK.replace(" FROM talks t", from);
             format!("{with} {select} WHERE {filter} ORDER BY {order} LIMIT ?")
         };
-        let words = |it: &Hits| Value::from(it.words.clone());
+        let who = ", h.mine, (SELECT name FROM people WHERE id = h.person)";
         let mut talks = match &hits {
             None => ask(&list("", " FROM talks t"), [fit, vec![most]].concat())?,
-            Some(it) => {
-                let from = format!(", h.mine, (SELECT name FROM people WHERE id = h.person) FROM {HITS}");
-                // The newest conversations nearly always fill the page.
+            Some(Hits { common: Some(common), mine, .. }) => {
+                let sql = format!(
+                    "SELECT t.id FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person
+                     WHERE {filter} ORDER BY {order}"
+                );
+                let mut asks = self.db.prepare_cached(&sql)?;
+                let mut rows = asks.query(params_from_iter(fit))?;
+                let from = format!("{who} FROM entries h CROSS JOIN talks t ON t.id = h.talk");
+                let one = format!("{} WHERE h.id = ?", TALK.replace(" FROM talks t", &from));
                 let mut talks = vec![];
-                if it.many {
-                    let all = [fit.clone(), vec![words(it)], fit.clone(), vec![most.clone()]].concat();
-                    talks = ask(&list(&it.recent(&filter, order), &from), all)?;
-                }
-                if talks.len() <= count {
-                    talks = ask(&list(&it.all(), &from), [vec![words(it)], fit, vec![most]].concat())?;
+                while let Some(row) = rows.next()? {
+                    let talk = row.get(0)?;
+                    if common.talks.has(talk)
+                        && let Some(id) = self.newest(talk, common, *mine)?
+                    {
+                        talks.extend(ask(&one, vec![id.into()])?);
+                        if talks.len() > count {
+                            break;
+                        }
+                    }
                 }
                 talks
+            }
+            Some(it) => {
+                let from = format!("{who} FROM {HITS}");
+                ask(&list(&it.all(), &from), [vec![Value::from(it.words.clone())], fit, vec![most]].concat())?
             }
         };
         let more = talks.len() > count;
