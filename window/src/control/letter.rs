@@ -510,13 +510,13 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let some = if page.writing.all { all.len() } else { all.len().min(FEW) };
     ui!(retain doc, at => <div class="letter-rows">
         for it in all[..some].iter(), key = it.it.id {
-            <div>{|doc: &mut Document, at| one(doc, at, nova, page, it)}</div>
+            <div>{|doc: &mut Document, at| one(doc, at, page, it)}</div>
         }
         if more > 0 { <button class="act bare letter-more" on:click={press(|n| change(n, |page, _| page.writing.all = !page.writing.all))}>{if page.writing.all { "Show fewer".to_owned() } else { format!("{more} more drafts") }}</button> }
     </div>)
 }
 
-fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Letter) -> NodeId {
+fn one(doc: &mut Document, at: NodeId, page: &Page, it: &Letter) -> NodeId {
     let (id, says) = (it.it.id, &it.it.says);
     let (state, bad) = match it.it.stage {
         Stage::Unknown => ("Perhaps sent", true),
