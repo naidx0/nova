@@ -321,8 +321,8 @@ fn follows(doc: &mut Document, out: NodeId) {
 /// How high a thought is, and whether it was all there until now.
 struct High(f32, bool);
 
-/// Once all is laid out. Whether a thought got lower, and what stands under it comes up.
-pub fn fit(doc: &mut Document, list: NodeId, part: f32) -> bool {
+/// Once all is laid out. The thought that gets lower, when one does, and what stands under it comes up.
+pub fn fit(doc: &mut Document, list: NodeId, part: f32) -> Option<NodeId> {
     for out in doc.query_all_in(list, ".told-out.goes-on pre").unwrap_or_default() {
         follows(doc, out);
     }
@@ -336,7 +336,7 @@ pub fn fit(doc: &mut Document, list: NodeId, part: f32) -> bool {
     {
         doc.add_class(place, "told-there");
     }
-    let mut cut = false;
+    let mut cut = None;
     for node in doc.query_all_in(list, ".told-thought").unwrap_or_default() {
         let Some(clip) = doc.children(node).first().copied() else { continue };
         let Some(words) = doc.children(clip).first().copied() else { continue };
@@ -349,7 +349,9 @@ pub fn fit(doc: &mut Document, list: NodeId, part: f32) -> bool {
         let high = if all { whole } else { whole.min(SIX) };
         if had != Some((high, all)) {
             if moves {
-                cut |= !all;
+                if !all {
+                    cut = Some(node);
+                }
                 doc.add_class(node, "told-rolls");
                 doc.after_for(node, ROLLS, move |doc| doc.remove_class(node, "told-rolls"));
             }

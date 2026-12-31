@@ -3202,6 +3202,11 @@ impl Desk {
         self.chat(thing)?.stands_from(row)
     }
 
+    /// From where on they stand now.
+    pub fn steps_from(&self, thing: ThingId) -> Option<u64> {
+        Some(self.chat(thing)?.steps_from())
+    }
+
     /// The steps before this place are put away. `u64::MAX`: all, and nobody reads there.
     pub fn stand(&mut self, thing: ThingId, from: u64) {
         if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {

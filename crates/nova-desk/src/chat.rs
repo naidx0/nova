@@ -1529,6 +1529,10 @@ impl Chat {
         Some(over.map_or(n, |it| it.1 + 1).min(next)).filter(|from| *from > self.stands)
     }
 
+    pub fn steps_from(&self) -> u64 {
+        self.stands
+    }
+
     /// Steps that stand only from here on. Those before it are put away, and stay so: `from` was asked for a moment ago, and
     /// a turn that nobody looked at may have ended since.
     pub fn stand(&mut self, from: u64) {

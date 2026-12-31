@@ -344,8 +344,10 @@ pub struct Talk {
     leaves: f64,
     /// Where the last row ended when a card was pressed, and those that came since.
     after: (f32, Vec<RowId>),
-    /// When what it thinks stood at the end last.
-    thought: f64,
+    /// When a long thought that is over got lower last, and which.
+    thought: (f64, Option<NodeId>),
+    /// From where on the steps stood in the last picture, and how many rows there were.
+    steps: (Option<u64>, usize),
     /// It glides, and when it moved last.
     glides: bool,
     /// The block that is over, and since when nobody is at it.
@@ -441,7 +443,7 @@ impl Talk {
             at_once: f64::INFINITY,
             softly: 0.0,
             leaves: 0.0,
-            thought: f64::NEG_INFINITY,
+            thought: (f64::NEG_INFINITY, None),
             ..Self::default()
         }
     }
@@ -1154,10 +1156,14 @@ impl Area for Talk {
         }
         let room = question + view + if self.kept { FLOATS * part } else { 0.0 };
         // A long thought that is over gets lower, and nothing over it comes down for that.
-        let thought = nova.clock - self.thought < SOON && self.pressed.is_none();
-        if opened::fit(doc, self.list, part) {
-            self.thought = nova.clock;
+        let thought = nova.clock - self.thought.0 < SOON && self.pressed.is_none();
+        if let Some(it) = opened::fit(doc, self.list, part) {
+            self.thought = (nova.clock, Some(it));
         }
+        // All that a turn did went into one line, and nothing is left where it stood.
+        let steps = (nova.desk.steps_from(self.thing), self.rows);
+        let was = std::mem::replace(&mut self.steps, steps);
+        let put_away = was.0 != steps.0 && steps.1 < was.1;
         let folds = self.folds(doc, nova) | self.closes(doc, nova, rect.y)
             || thought
             || nova.clock < self.leaves
@@ -1173,9 +1179,12 @@ impl Area for Talk {
         let under = covers * self.eye.room.get();
         // Its end lies on whole pixels, and on the way there it can stand on a part of one. Held at that part, its end would be
         // over it and under it in turns, and every line tremble. It goes up to the next whole one.
-        let held = (self.stood + under - 0.01).ceil();
+        // A thought that was longer than its page shows how it begins, or its page would be empty.
+        let begins = self.thought.1.filter(|it| thought && doc.is_attached(*it));
+        let begins = begins.map_or(f32::INFINITY, |it| (doc.offset_in(it, self.scroll).y - TOP * part).max(0.0));
+        let held = (self.stood.min(begins) + under - 0.01).ceil();
         let lost = held - self.depth(doc);
-        if self.eye.follows.get() && self.at_once != f64::INFINITY && lost > 0.5 && folds {
+        if self.eye.follows.get() && self.at_once != f64::INFINITY && lost > 0.5 && folds && !put_away {
             // What it did went into its line, what it thought made room for words, or a card was answered. All over it stays
             // where it is, and what comes next takes that room.
             self.stood = held - under;

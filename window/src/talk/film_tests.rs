@@ -211,7 +211,7 @@ impl Reel {
     }
 }
 
-fn said(text: &str) -> Body {
+pub(super) fn said(text: &str) -> Body {
     let text = text.into();
     Body::Said(Said {
         by: Who::Me,
