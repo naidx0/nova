@@ -570,14 +570,19 @@ impl Host {
                 core.plans_asked.remove(&key);
                 return;
             }
-            if let Some(who) = who {
-                core.plan_is_of(&key, who);
-                if !before.is_some_and(|it| it.is(who)) {
-                    continue;
+            match who {
+                Some(who) => {
+                    core.plan_is_of(&key, who);
+                    if !before.is_some_and(|it| it.is(who)) {
+                        continue;
+                    }
                 }
+                // Nobody can say who is there now, and somebody else was found there since it was asked.
+                None if core.plan_of(&key) != known => continue,
+                None => {}
             }
             if let Some(said) = said {
-                core.plan(Used { agent: key, at: now(), ..said });
+                core.plan(Used { agent: key, at: now(), of: who.and_then(|it| it.mark), ..said });
             }
             return;
         }
@@ -672,17 +677,16 @@ impl Core {
         self.plans.sort_by(|a, b| a.agent.cmp(&b.agent));
     }
 
-    /// An agent said what is used of its plan. Only the owner's windows hear it.
-    pub fn used(&mut self, agent: &str, spans: Vec<Span>, plan: String) {
+    /// An agent said what is used of its plan, and that is the one `of` this account. Only the owner's windows hear it.
+    pub fn used(&mut self, agent: &str, spans: Vec<Span>, plan: String, of: Option<u16>) {
         // In a turn a program says only its stretches.
-        let amounts =
-            self.plans.iter().find(|old| old.agent == agent).map(|old| old.amounts.clone()).unwrap_or_default();
-        self.plan(Used { agent: agent.into(), at: now(), spans, plan, amounts, ..Used::default() });
+        let old = self.plans.iter().find(|old| old.agent == agent && old.of == of);
+        let amounts = old.map(|old| old.amounts.clone()).unwrap_or_default();
+        self.plan(Used { agent: agent.into(), at: now(), spans, plan, amounts, of, ..Used::default() });
     }
 
     fn plan(&mut self, it: Used) {
-        let of = self.plan_of(&it.agent).and_then(|it| it.mark);
-        let it = Used { of, ..stands(self.plans.iter().find(|old| old.agent == it.agent), it) };
+        let it = stands(self.plans.iter().find(|old| old.agent == it.agent), it);
         let same = |old: &Used| old.agent == it.agent;
         // A program says the same many times in a turn. That it still is so counts as well: it says how old the numbers are.
         if self.plans.iter().any(|old| same(old) && !news(old, &it)) {
@@ -697,23 +701,32 @@ impl Core {
         self.send(&down, |w| w.watches && w.guest.is_none());
     }
 
-    /// Of whom that is what is known of this plan. Nothing: nobody could tell.
+    /// Who was signed in there when that was looked at last. Nothing: nobody could tell. Whose the numbers are they say
+    /// themselves (`Used::of`).
     pub fn plan_of(&mut self, agent: &str) -> Option<Who> {
         self.store.write(Keep::Soon, |w| w.kept(PLAN_OF, key("plan", agent))).ok()?.0
     }
 
-    /// This one is signed in there now. What is known of the plan of anybody else, or of nobody knows whom, is forgotten, and
-    /// the answer is yes: it has to be asked.
+    /// This one is signed in there now. What is known of the plan of anybody else is forgotten. The answer is whether it has to
+    /// be asked: also when nobody could say whose the numbers are, and until then these stay.
     pub fn plan_is_of(&mut self, agent: &str, who: Who) -> bool {
         let was = self.plan_of(agent);
         if was != Some(who) {
             _ = self.store.write(Keep::Soon, |w| w.keep(PLAN_OF, key("plan", agent), Some(&who)));
         }
-        let other = !was.is_some_and(|it| it.is(who));
+        let of = self.plans.iter().find(|it| it.agent == agent).map(|it| it.of);
+        let other = !was.is_some_and(|it| it.is(who)) || of.flatten().is_some_and(|it| Some(it) != who.mark);
         if other {
             self.forget_plan(agent);
         }
-        other
+        other || of.is_some_and(|it| it != who.mark)
+    }
+
+    /// Nobody is signed in there any more.
+    pub fn plan_of_nobody(&mut self, agent: &str) {
+        if self.plans.iter().any(|it| it.agent == agent) {
+            self.forget_plan(agent);
+        }
     }
 
     /// Whose plan it was is not here any more. Whoever asks next need not wait.

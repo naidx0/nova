@@ -2150,6 +2150,10 @@ impl Host {
         let out = agent.program().is_some_and(nova_agents::process::is_out);
         let info = AgentInfo { waits: waits || info.waits, out, ..info };
         if in_use && self.core().programs == programs {
+            if info.signed_in == Some(false) {
+                let key = self.key_in_use(name);
+                self.core().plan_of_nobody(&key);
+            }
             let silent = info.version.as_ref().is_some_and(String::is_empty);
             if silent || !info.says_who && info.signed_in == Some(false) {
                 lock(&self.mute).insert(name.into());

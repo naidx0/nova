@@ -187,7 +187,8 @@ impl Desk {
     fn has_plan_of(&self, h: usize, agent: &str) -> bool {
         let it = &self.hosts[h];
         let may = |it: &AgentInfo| it.signed_in != Some(false) && (it.version.is_some() || it.silent());
-        it.plans.iter().any(|it| nova_model::of_account(&it.agent).0 == agent)
+        !it.agents_known
+            || it.plans.iter().any(|it| nova_model::of_account(&it.agent).0 == agent)
             || it.agents.iter().any(|it| it.name == agent && may(it))
     }
 

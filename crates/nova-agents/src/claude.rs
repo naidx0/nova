@@ -411,7 +411,7 @@ fn model(model: &Value) -> ModelInfo {
     let is = model["resolvedModel"].as_str();
     ModelInfo {
         id: text(&model["value"]).into(),
-        label: numbered(text(&model["displayName"]), is.unwrap_or_default()),
+        label: numbered(text(&model["displayName"]), is.unwrap_or_default(), model["value"] == "default"),
         efforts: efforts.map(|effort| text(effort).into()).collect(),
         usual: None,
         is: is.map(Into::into),
@@ -419,8 +419,9 @@ fn model(model: &Value) -> ModelInfo {
 }
 
 /// Where its program may ask nobody it calls its models "Opus" and "Sonnet (1M context)" alone. Which one that is changes with
-/// its version, so the number stands there: "Opus 5.6".
-fn numbered(name: &str, is: &str) -> String {
+/// its version, so the number stands there: "Opus 5.6". The `usual` one has no name of its own, and "Opus Plan Mode" is more than
+/// a model.
+fn numbered(name: &str, is: &str, usual: bool) -> String {
     let (own, more) = name.split_at(name.find(" (").unwrap_or(name.len()));
     // Where another shop sells it, its id has more in it than that.
     let ours = is.starts_with("claude-") && !is.contains(['@', ':']);
@@ -428,7 +429,11 @@ fn numbered(name: &str, is: &str) -> String {
         return name.into();
     }
     let named = model_name(is);
-    if named.starts_with(own) { named + more } else { named }
+    match () {
+        () if named.starts_with(own) => named + more,
+        () if usual => named,
+        () => name.into(),
+    }
 }
 
 /// How long a command may run, for this program. https://code.claude.com/docs/en/tools-reference
@@ -492,7 +497,8 @@ fn settings(home: Option<PathBuf>, folder: &Path) -> Vec<Value> {
 }
 
 /// What whoever manages this computer sets there for everybody. It goes before all else, also before what Nova hands the
-/// program. https://code.claude.com/docs/en/managed-settings
+/// program. A company can also say it by a profile of macOS, in the registry of Windows or from its server, and that is not seen
+/// here. https://code.claude.com/docs/en/managed-settings
 fn managed() -> Value {
     let folder = managed_in(if cfg!(target_os = "macos") {
         "/Library/Application Support/ClaudeCode"

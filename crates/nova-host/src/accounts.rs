@@ -365,11 +365,13 @@ impl Host {
     pub(crate) fn says_used(self: &Arc<Self>, thing: ThingId, key: &str, spans: Vec<Span>, plan: String) {
         let its = self.write(Keep::Soon, |w| heard(w, thing, key)).ok().flatten().and_then(|it| it.who);
         let mut core = self.core();
-        if its.zip(core.plan_of(key)).is_some_and(|(its, now)| its.same(now) == Some(false)) {
+        let both = its.zip(core.plan_of(key));
+        if both.is_some_and(|(its, now)| its.same(now) == Some(false)) {
             drop(core);
             return self.plan_soon(key);
         }
-        core.used(key, spans, plan);
+        let of = both.filter(|(its, now)| its.is(*now)).and_then(|(_, now)| now.mark);
+        core.used(key, spans, plan, of);
     }
 
     pub async fn who_is_in(self: &Arc<Self>, agent: &dyn Agent) -> Option<Who> {

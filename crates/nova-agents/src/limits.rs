@@ -47,7 +47,9 @@ impl Key {
 pub fn who(key: Key, mail: &Value, org: &Value, plan: &Value) -> Option<Who> {
     let name = |it: &Value| Some(text(it).trim().to_lowercase()).filter(|it| !it.is_empty());
     let number = |it: &Value| name(it).map(|it| key.number(&it));
-    let mark = Sha256::digest(format!("{}\n{}", name(mail)?, name(org).unwrap_or_default()));
+    // Where no company is named only the plan tells two of one address apart.
+    let within = name(org).or_else(|| name(plan)).unwrap_or_default();
+    let mark = Sha256::digest(format!("{}\n{within}", name(mail)?));
     let mark = Some(u16::from_be_bytes([mark[0], mark[1]]));
     Some(Who { mail: number(mail)?, org: number(org), plan: number(plan), mark })
 }
