@@ -189,11 +189,18 @@ async fn what_work_took_goes_back_when_it_is_over() {
     if ran_as_the_engine_does("held::what_work_took_goes_back_when_it_is_over") {
         return;
     }
+    // `counted` cannot give back the free end of what each thread has. By itself glibc lets that grow to as much as the largest
+    // piece that was ever let go of; this is what it begins with.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: it only sets a number of the allocator.
+    unsafe {
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 128 << 10);
+    }
     let mut it = straight::with("claude", nova_host::Limits::default()).await;
     it.w.say(it.thing, "hello").await;
     it.w.ended(it.thing, 1).await;
     tokio::time::sleep(Duration::from_secs(8)).await;
-    let (first, before) = (counted(), pages());
+    let (first, before, held) = (counted(), pages(), HELD.current_usage());
     it.w.items.clear();
     for _ in 0..6 {
         it.w.say(it.thing, "steps 300").await;
@@ -210,6 +217,7 @@ async fn what_work_took_goes_back_when_it_is_over() {
         }
     };
     println!("the system: {first}, at most {most}, at rest {}; SQLite: {before}, {read}, {}", rest.0, rest.1);
+    println!("asked for by the program itself: {held}, at rest {}", HELD.current_usage());
     assert!(rest.1 < before + 300_000, "SQLite still holds {} bytes, after {before} and {read}", rest.1);
     assert!(rest.0 < first + 5_000_000, "the system still counts {} bytes, after {first} and {most}", rest.0);
 }
