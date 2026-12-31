@@ -8,7 +8,7 @@ use nova_model::{
 };
 use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollPhase};
 
-use super::memory::{Studio, counted, shop};
+use super::memory::{Studio, counted, hint, shop};
 use super::*;
 use crate::control::Only;
 
@@ -83,6 +83,28 @@ fn what_waits_for_my_yes_is_decided_on_its_panel() {
     // The head of it still opens all of it.
     s.press(&format!("{waits} .panel-opens"));
     s.until("open", |s| !s.all("#panel-back").is_empty());
+}
+
+/// "An address in a source is only its place: and the whole address under the pointer and behind a press."
+#[test]
+fn an_address_that_was_read_is_only_its_place_until_one_asks() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let till = studio.session("The till");
+    let whole = "https://harbour.example/orders/how-we-do-it";
+    let id = studio.knows("Orders go there first", DAY, |it| {
+        (it.from, it.came) = (Some(till), Came::Outside { what: whole.into(), instead: None });
+    });
+    studio.comes(&mut s);
+    memory(&mut s);
+    let (says, place) = (format!("#panel-asks-{id} em"), format!("#panel-asks-{id} .knows-place"));
+    s.until("it waits", |s| !s.all(&says).is_empty());
+    assert_eq!(s.says(&says), "Noted yesterday in The till, after it had read harbour.example");
+    assert_eq!(hint(&s, &place).as_deref(), Some(whole));
+    s.press(&place);
+    s.run(100.0);
+    assert!(s.says(&says).ends_with(whole), "{}", s.says(&says));
+    assert!(s.all("#panel-back").is_empty(), "nothing opened for it");
 }
 
 /// With more of them nobody could read what a press is about, so there it opens.

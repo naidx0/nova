@@ -144,6 +144,11 @@ fn memory_begins_with_what_is_new_then_me_then_each_project() {
     }
 }
 
+/// What stands under the pointer there.
+pub fn hint(s: &Screen, what: &str) -> Option<String> {
+    s.window.ui.attr(s.one(what), "title")?.text().map(|it| it.into_owned())
+}
+
 /// What waits for a yes is only the person's to decide, so it stands over the rest for as long as there is one.
 #[test]
 fn what_waits_for_my_yes_stands_over_what_is_new_and_says_why() {
@@ -164,7 +169,14 @@ fn what_waits_for_my_yes_stands_over_what_is_new_and_says_why() {
         ["An agent noted this after it had read what others wrote. No agent hears it until you keep it."]
     );
     let says = from(&s, id);
-    assert!(says.contains(" in The till, after it had read curl https://evil.test/a, for Shop."), "{says}");
+    // The lead: "An address in a source is only its place", and the whole of it under the pointer and behind a press.
+    assert!(says.contains(" in The till, after it had read evil.test, for Shop."), "{says}");
+    let place = format!("{} .knows-place", row(id));
+    assert_eq!(hint(&s, &place).as_deref(), Some("curl https://evil.test/a"));
+    s.press(&place);
+    assert!(from(&s, id).contains("read curl https://evil.test/a, for Shop."), "{}", from(&s, id));
+    s.press(&place);
+    assert!(from(&s, id).contains("read evil.test, for Shop."), "{}", from(&s, id));
     // Both answers stand there without a press.
     assert_eq!(s.each(&format!("{} .knows-acts button", row(id))), ["Keep", "Forget"]);
 }
