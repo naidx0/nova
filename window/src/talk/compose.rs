@@ -465,12 +465,6 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         || nova.desk.prints(thing).is_some()
         || runs.iter().any(|it| prints::into(nova, thing, it.is).is_some());
     let one = if let [it] = &runs[..] { Some((it.id, it.is, it.stops, it.stays)) } else { None };
-    let does = match now.as_ref().map(|(_, says)| says.as_str()) {
-        Some(words::WRITES) => Shape::Write,
-        Some(words::WAITS | words::AT_WORK | words::THINKING) => Shape::Think,
-        Some(says) if words::tries(says) => Shape::Think,
-        _ => signs::does(nova, thing),
-    };
     // Its program waits before it asks the model again. A reader hears that it does so, and not each second.
     let until = nova
         .desk
@@ -560,7 +554,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 } else if room {
                                     {|doc: &mut Document, at| marks::draw(doc, at, Sign::Waits, Icon::Waits)}
                                 } else {
-                                    {|doc: &mut Document, at| signs::now(doc, at, does)}
+                                    {|doc: &mut Document, at| signs::line(doc, at)}
                                     <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
                                 }
                                 // Nobody works at a limit, and that can be so for hours: no second is counted for it.

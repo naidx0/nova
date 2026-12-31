@@ -2341,26 +2341,8 @@ fn old(n: u8) -> ThingId {
     ThingId(format!("0199d5a0-0000-7000-8000-0000009f3ab{n}").parse().unwrap())
 }
 
-/// Those three have a tab each beside that of the session in front, and somebody has been here for a while.
-fn forgotten() -> Screen {
-    WALL.set(None);
-    let mut s = starts(|data| {
-        letters(data);
-        let mut it = Brain::open(&data.join("brain.db")).unwrap();
-        let letter = Came {
-            ext: "link".into(),
-            talk: "link".into(),
-            title: "The labels".into(),
-            handle: "nina@example.com".into(),
-            name: "Nina".into(),
-            at: crate::nova::now() - MINUTE,
-            text: "Hello,\n\nthe labels are in nova://9f3ab1 from last week.\n\nNina".into(),
-            important: Some(true),
-            ..Came::default()
-        };
-        it.put("shop", &[letter], None, crate::nova::now()).unwrap();
-    });
-    let front = talks(&mut s);
+/// Three beside the one in front, each in a tab of its own.
+fn three_that_rest(s: &mut Screen, front: ThingId) {
     let (space, now) = (s.window.nova.desk.thing(front).unwrap().workspace, crate::nova::now());
     let all = [(0, "Prices for the market"), (1, "Labels for the lids"), (2, "A sign for the door")];
     let rows = all.map(|(n, name)| {
@@ -2383,6 +2365,29 @@ fn forgotten() -> Screen {
         });
         s.run(200.0);
     }
+}
+
+/// Those three have a tab each beside that of the session in front, and somebody has been here for a while.
+fn forgotten() -> Screen {
+    WALL.set(None);
+    let mut s = starts(|data| {
+        letters(data);
+        let mut it = Brain::open(&data.join("brain.db")).unwrap();
+        let letter = Came {
+            ext: "link".into(),
+            talk: "link".into(),
+            title: "The labels".into(),
+            handle: "nina@example.com".into(),
+            name: "Nina".into(),
+            at: crate::nova::now() - MINUTE,
+            text: "Hello,\n\nthe labels are in nova://9f3ab1 from last week.\n\nNina".into(),
+            important: Some(true),
+            ..Came::default()
+        };
+        it.put("shop", &[letter], None, crate::nova::now()).unwrap();
+    });
+    let front = talks(&mut s);
+    three_that_rest(&mut s, front);
     s.window.nova.act(|d| d.go(View::Thing(front)));
     sits(&mut s, 11);
     s
@@ -2514,6 +2519,43 @@ fn a_tab_at_work_that_is_closed() {
         it.shot("1-closed");
     });
     WALL.set(None);
+}
+
+/// Three that rest begin to work, one is done and one asks, while the one in front is at work all the time: the signs in the list
+/// and in the tabs, and the one over the box.
+#[test]
+#[ignore = "a film"]
+fn film_of_who_works() {
+    for size in [(1440, 900), (480, 760)] {
+        let mut s = starts(|_| ());
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+        s.say("called Prices for the lids\nhold on\nsay Each label has its price now");
+        s.until("the one in front works", |s| !s.all(".talk-now .talk-does .glyph").is_empty());
+        let front = s.window.nova.here().unwrap();
+        three_that_rest(&mut s, front);
+        s.window.nova.act(|d| d.go(View::Thing(front)));
+        let name = format!("works-{}", size.0);
+        let mut film = Film::of(&name, s, "night", size, 2);
+        let turns = |film: &mut Film, rev, all: &[(u8, Mark)]| {
+            film.s.window.nova.act(|d| {
+                let rows = all.iter().map(|(n, mark)| {
+                    let it = d.thing(old(*n)).unwrap().clone();
+                    Row::Thing(Thing { rev, mark: *mark, ..it })
+                });
+                let rows = rows.collect();
+                d.hear(HERE, Down::Rows { rev, rows, anew: false });
+            });
+        };
+        film.rolls(500.0);
+        let works = |work| Mark::Working { work };
+        turns(&mut film, 7000, &[(0, works(Work::Write)), (1, works(Work::Run)), (2, works(Work::Think))]);
+        film.rolls(2600.0);
+        film.s.shot(&format!("{name}-at-work"));
+        turns(&mut film, 7001, &[(0, Mark::Fresh), (1, Mark::Asks)]);
+        film.rolls(1400.0);
+        film.s.shot(&format!("{name}-after"));
+        film.ends();
+    }
 }
 
 /// 673: in the morning the tabs go, and come back with one press.

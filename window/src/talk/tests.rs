@@ -9762,26 +9762,28 @@ fn a_word_is_chosen_with_the_pointer_and_copied() {
     assert_eq!(value(&s), "halfway", "and one writes on at once");
 }
 
-/// While the answer comes the cells write; while the model says nothing they think.
+/// "Above the chat box should probably use line" (31 December). It is one sign whatever the agent does, and the words beside it say
+/// what that is. Before, the cells wrote while the answer came, and turned while the model thought.
 #[test]
-fn the_cells_write_while_words_come() {
-    use nova_desk::Shape;
+fn over_the_box_one_sign_stands_for_all_kinds_of_work() {
     let mut s = talk("say One two three four five six seven eight nine ten eleven twelve\nsleep 700");
-    let does = |s: &mut Screen| {
-        let cells = s.all(".talk-now .glyph").first().copied()?;
-        s.window.ui.painted_mut::<crate::signs::Cells>(cells).map(|it| it.does)
+    let cells = |s: &Screen| {
+        let sign = s.all(".talk-now .talk-does .glyph").first().copied()?;
+        Some((sign, s.window.ui.painted::<crate::signs::Cells>(sign).is_some()))
     };
     let mut seen = vec![];
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while seen.last() != Some(&("Writing the answer".to_string(), Some(Shape::Write))) {
+    while seen.last().is_none_or(|(says, _)| says != "Writing the answer") {
         assert!(std::time::Instant::now() < end, "never: {seen:?}");
         s.frame();
         std::thread::sleep(std::time::Duration::from_millis(5));
-        let now = (s.says(".talk-does .fades"), does(&mut s));
+        let Some(now) = cells(&s).map(|it| (s.says(".talk-does .fades"), it)) else { continue };
         if seen.last() != Some(&now) {
             seen.push(now);
         }
     }
+    assert!(seen.len() > 1, "it did more than one thing: {seen:?}");
+    assert!(seen.iter().all(|(_, (sign, cells))| !cells && *sign == seen[0].1.0), "one line that goes on: {seen:?}");
 }
 
 #[test]
