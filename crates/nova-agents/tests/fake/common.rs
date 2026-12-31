@@ -404,6 +404,17 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 (0..9).for_each(|n| say(fake, &format!("{answer} {n} ")));
             }
         }
+        // A long talk, as fast as it goes: so many steps, and now and then a line of up to 50 KB.
+        steps if steps.starts_with("steps ") => {
+            for n in 0..steps[6..].parse::<usize>().unwrap_or(0) {
+                let id = format!("s{n}");
+                fake.starts(&id, &Did::Test);
+                fake.ends(&id, &Did::Test);
+                if n % 10 == 0 {
+                    say(fake, &"one line more\n".repeat(400 + n * 37 % 3_000));
+                }
+            }
+        }
         "preview" => {
             fake.starts("c1", &Did::Test);
             fake.preview();

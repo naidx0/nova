@@ -1,7 +1,7 @@
 //! What the engine holds of work that is over, counted in bytes. More of it: `examples/held.rs`.
 #![allow(clippy::unwrap_used)]
 
-use crate::{HELD, desk};
+use crate::{HELD, desk, now, straight};
 use desk::{puppet::*, *};
 use nova_agents::Event;
 use nova_model::*;
@@ -127,4 +127,64 @@ fn what_is_let_go_of_large_changes_goes_back_to_the_system() {
     if !cfg!(target_os = "linux") {
         assert!(after.1 < 14_000_000, "{all:?}, then {after:?} bytes");
     }
+}
+
+/// What SQLite holds, which has its own way to the system.
+fn pages() -> usize {
+    // SAFETY: it only gives a number.
+    usize::try_from(unsafe { rusqlite::ffi::sqlite3_memory_used() }).unwrap()
+}
+
+/// A program stays ready for the next message for minutes, and thirty may. Each held what its longest turn had taken: the room
+/// for its longest line, twice, and that of all of its steps.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_program_that_waits_holds_little_of_its_long_turn() {
+    let mut all = vec![];
+    for (name, _) in now::SEVEN {
+        let straight::Here { home, host: _host, mut w, thing } =
+            straight::with(name, nova_host::Limits::default()).await;
+        w.say(thing, "hello").await;
+        w.ended(thing, 1).await;
+        // What a window keeps is in this program too, and not what is asked here.
+        w.close().await;
+        let before = rests().await;
+        let mut w = Window::open(&home.path().join("nova"));
+        w.look_at(thing).await;
+        w.say(thing, "steps 400").await;
+        w.ended(thing, 2).await;
+        w.close().await;
+        let more = rests().await.saturating_sub(before);
+        println!("{name}: {before} bytes with its program, and {more} more after a long turn");
+        all.push((name, more));
+    }
+    assert!(all.iter().all(|it| it.1 < 100_000), "so many bytes more after a long turn: {all:?}");
+}
+
+/// What a day took goes back when nobody works any more, and without somebody asking for it: what SQLite read, and what the
+/// system counts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_work_took_goes_back_when_it_is_over() {
+    let mut it = straight::with("claude", nova_host::Limits::default()).await;
+    it.w.say(it.thing, "hello").await;
+    it.w.ended(it.thing, 1).await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let (first, before) = (counted(), pages());
+    it.w.items.clear();
+    for _ in 0..6 {
+        it.w.say(it.thing, "steps 300").await;
+        it.w.ended(it.thing, 1).await;
+        (it.w.items, it.w.told) = Default::default();
+    }
+    let (most, read) = (counted(), pages());
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let rest = loop {
+        it.w.wait(500).await;
+        let now = (counted(), pages());
+        if now.1 < before + 300_000 && now.0 < first + 5_000_000 || std::time::Instant::now() > end {
+            break now;
+        }
+    };
+    println!("the system: {first}, at most {most}, at rest {}; SQLite: {before}, {read}, {}", rest.0, rest.1);
+    assert!(rest.1 < before + 300_000, "SQLite still holds {} bytes, after {before} and {read}", rest.1);
+    assert!(rest.0 < first + 5_000_000, "the system still counts {} bytes, after {first} and {most}", rest.0);
 }

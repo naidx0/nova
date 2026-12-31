@@ -7,6 +7,11 @@
 //! So many seconds and so many agents. With several engines each gets such a time by turns, `WORKS_ROUNDS` times, so that two versions
 //! are compared on one computer. It says what the engine alone took of one core, without its agents and without the window that looks
 //! on. What it went into: `tools/works.py`. An engine with `pretend` in it is slower: that looks for files of a test at each word.
+//!
+//!     cargo run --release -p nova-host --example works day 60 target/release/nova-host [another nova-host ...]
+//!
+//! What it holds: after its start, and after a whole day and so many seconds of rest. Thirty sessions, ten of them with 400 steps that
+//! print 5 to 50 KB, and somebody who opens them, looks for words and goes away again. All as fast as it goes.
 #![allow(clippy::unwrap_used, unused_imports)]
 
 #[path = "../tests/desk/mod.rs"]
@@ -36,6 +41,8 @@ struct Speaks {
     index: u32,
     call: u32,
     luck: u32,
+    /// A real one needs a while between two pieces.
+    apart: bool,
 }
 
 const WORDS: &str = "The words come in through one door and leave through another, so the order is kept in one place and nowhere \
@@ -67,7 +74,9 @@ impl Speaks {
             );
             rest = more;
             self.luck = self.luck.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-            sleep(Duration::from_millis(apart / 2 + u64::from(self.luck >> 16) % apart));
+            if apart > 0 && self.apart {
+                sleep(Duration::from_millis(apart / 2 + u64::from(self.luck >> 16) % apart));
+            }
         }
         self.event(&json!({"type": "content_block_stop", "index": self.index}));
     }
@@ -120,6 +129,19 @@ impl Speaks {
         );
     }
 
+    /// So many steps right one after the other, as in a long talk.
+    fn day(&mut self, steps: usize) {
+        for n in 0..steps {
+            self.message();
+            let text = &WORDS[..200 + n * 37 % 180];
+            self.streams(&json!({"type": "text", "text": ""}), "text_delta", "text", text, 40, 0);
+            self.whole(&json!({"type": "text", "text": text}));
+            let id = self.calls("Bash", &json!({"command": format!("cat part{n}.txt"), "description": "Read it"}));
+            let out = WORDS.repeat((5 + n * 7 % 46) * 1_000 / WORDS.len() + 1);
+            self.result(&id, &out, &json!({"stdout": out, "stderr": "", "interrupted": false, "isImage": false}));
+        }
+    }
+
     fn turn(&mut self, until: Instant) {
         while Instant::now() < until {
             self.message();
@@ -160,10 +182,10 @@ fn speaks(args: &[String]) {
     if !args.iter().any(|it| it == "--input-format") {
         return println!("Pear");
     }
-    let (says, hears) = mpsc::channel::<(Value, u64)>();
+    let (says, hears) = mpsc::channel::<(Value, u64, usize)>();
     std::thread::spawn(move || {
-        let mut one = Speaks { message: 0, index: 0, call: 0, luck: std::process::id() };
-        for (prompt, seconds) in hears {
+        let mut one = Speaks { message: 0, index: 0, call: 0, luck: std::process::id(), apart: true };
+        for (prompt, seconds, steps) in hears {
             send(
                 &json!({"type": "system", "subtype": "init", "session_id": "s1", "model": "big", "permissionMode": "auto",
                 "user_message_uuids": [prompt]}),
@@ -171,6 +193,8 @@ fn speaks(args: &[String]) {
             send(
                 &json!({"type": "user", "isReplay": true, "uuid": prompt, "message": {"role": "user", "content": []}}),
             );
+            one.apart = steps == 0;
+            one.day(steps);
             one.turn(Instant::now() + Duration::from_secs(seconds));
             send(
                 &json!({"type": "result", "subtype": "success", "is_error": false, "result": "", "terminal_reason": "completed",
@@ -185,9 +209,11 @@ fn speaks(args: &[String]) {
         let answer = match (line["type"].as_str().unwrap_or(""), what.as_str().unwrap_or("")) {
             ("user", _) => {
                 let text = line["message"]["content"][0]["text"].as_str().unwrap_or("");
-                let said = text.split_once("seconds: ").and_then(|it| it.1.split_whitespace().next());
-                let seconds = said.and_then(|it| it.parse().ok()).unwrap_or(0);
-                let _ = says.send((line["uuid"].clone(), seconds));
+                let number = |of: &str| {
+                    let said = text.split_once(of).and_then(|it| it.1.split_whitespace().next());
+                    said.and_then(|it| it.parse().ok()).unwrap_or(0)
+                };
+                let _ = says.send((line["uuid"].clone(), number("seconds: "), number("steps: ") as usize));
                 continue;
             }
             ("control_request", "initialize") => {
@@ -260,8 +286,16 @@ impl Drop for Runs {
     }
 }
 
-/// One such minute, and what the engine took of it: hundredths of one core.
-async fn minute(engine: &Path, seconds: u64, agents: usize) -> f64 {
+/// An engine that runs for a person who has one project.
+struct Engine {
+    host: Runs,
+    folder: std::path::PathBuf,
+    space: WorkspaceId,
+    w: Window,
+    _dir: tempfile::TempDir,
+}
+
+async fn begins(engine: &Path) -> Engine {
     let dir = tempfile::tempdir().unwrap();
     let (folder, shop) = (dir.path().join("data"), dir.path().join("shop"));
     // Its programs are found where the person's are, and there is only this one.
@@ -311,14 +345,76 @@ async fn minute(engine: &Path, seconds: u64, agents: usize) -> f64 {
     let mut w = Window::open(&folder);
     let space = WorkspaceId::new();
     w.ok(Act::MakeWorkspace { id: space, name: "Shop".into(), folder: Some(shop.display().to_string()) }).await;
+    Engine { host, folder, space, w, _dir: dir }
+}
+
+/// One more session, and what it is to do.
+async fn session(w: &mut Window, space: WorkspaceId, name: String, words: &str) -> ThingId {
+    let thing = ThingId::new();
+    let kind = Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: Some("big".into()), effort: None }) };
+    w.ok(Act::Make { id: thing, workspace: space, kind, name: Some(name) }).await;
+    w.say(thing, words).await;
+    thing
+}
+
+/// What this program holds, in MB, as the system tells it to a person.
+fn holds(of: &Child) -> f64 {
+    let bytes = if cfg!(target_os = "linux") {
+        let all = std::fs::read_to_string(format!("/proc/{}/status", of.id())).unwrap();
+        let own = all.lines().find_map(|it| it.strip_prefix("RssAnon:")).unwrap();
+        own.trim().trim_end_matches(" kB").parse::<u64>().unwrap() * 1024
+    } else {
+        let all = (nova_host::Limits::default().programs)();
+        all.iter().find(|it| it.id == of.id()).unwrap().bytes
+    };
+    bytes as f64 / 1e6
+}
+
+/// What it holds after its start, after the day, and after so many seconds of rest.
+async fn day(engine: &Path, seconds: u64) -> [f64; 3] {
+    let Engine { host, folder, space, mut w, _dir } = begins(engine).await;
+    w.wait(5_000).await;
+    let first = holds(&host.0[0]);
+    if let Ok(at) = std::env::var("WORKS_BEGINS") {
+        std::fs::write(at, host.0[0].id().to_string()).unwrap();
+    }
+    let mut most = first;
+    for round in 0..10 {
+        let mut all = vec![];
+        for n in 0..3 {
+            let steps = if n == 0 { 400 } else { 20 };
+            let words = format!("Read all of it, so many steps: {steps}");
+            all.push(session(&mut w, space, format!("Part {round}.{n}"), &words).await);
+        }
+        // Another window comes, looks at the talks while they go on, and leaves.
+        let mut other = Window::open(&folder);
+        for thing in &all {
+            w.look_at(*thing).await;
+            other.look_at(*thing).await;
+        }
+        w.send(Up::Get { id: round, get: Get::Find { text: "reader".into(), count: 100 } });
+        w.until("it is found", |w| w.got.len() + w.no.len() > round as usize).await;
+        w.until("all of it is done", |w| all.iter().all(|it| !w.busy(*it))).await;
+        most = most.max(holds(&host.0[0]));
+        // What a window keeps is not what is asked here.
+        w.items.clear();
+    }
+    let last = holds(&host.0[0]);
+    w.wait(seconds * 1_000).await;
+    let rests = holds(&host.0[0]);
+    eprintln!("  {first:.1} MB at first, {last:.1} after the day, {rests:.1} after {seconds} s of rest");
+    drop(host);
+    sleep(Duration::from_secs(1));
+    [first, last.max(most), rests]
+}
+
+/// One such minute, and what the engine took of it: hundredths of one core.
+async fn minute(engine: &Path, seconds: u64, agents: usize) -> f64 {
+    let Engine { host, space, mut w, _dir, .. } = begins(engine).await;
     let mut all = vec![];
     for n in 0..agents {
-        let thing = ThingId::new();
-        let kind =
-            Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: Some("big".into()), effort: None }) };
-        w.ok(Act::Make { id: thing, workspace: space, kind, name: Some(format!("Part {n}")) }).await;
-        w.say(thing, &format!("Work for so many seconds: {}", seconds + 15)).await;
-        all.push(thing);
+        let words = format!("Work for so many seconds: {}", seconds + 15);
+        all.push(session(&mut w, space, format!("Part {n}"), &words).await);
     }
     // As with a person: one of them is looked at, the others stand in the list.
     w.look_at(all[0]).await;
@@ -345,11 +441,23 @@ fn main() -> ExitCode {
         speaks(&args[1..]);
         return ExitCode::SUCCESS;
     }
+    let whole = args.get(1).is_some_and(|it| it == "day");
     let number = |n: usize, usual| args.get(n).and_then(|it| it.parse().ok()).unwrap_or(usual);
     let (seconds, agents) = (number(1, 60), number(2, 6) as usize);
     let programs: Vec<_> = args.iter().skip(3).map(|it| std::path::absolute(it).unwrap()).collect();
     let rounds = std::env::var("WORKS_ROUNDS").ok().and_then(|it| it.parse().ok()).unwrap_or(1);
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    if whole {
+        for program in args.iter().skip(3).map(|it| std::path::absolute(it).unwrap()) {
+            let [first, most, rests] = runtime.block_on(day(&program, number(2, 60)));
+            println!(
+                "{}: {first:.1} MB after its start, {most:.1} at most, {rests:.1} at rest after a day: {:.1} more",
+                program.display(),
+                rests - first
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
     let _others = Runs::others();
     let mut all = vec![vec![]; programs.len()];
     for n in 0..rounds {
