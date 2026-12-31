@@ -17,7 +17,7 @@ opened besides.
 Nobody sees the window and it takes no keyboard (`unseen.py`). The agent pretends, and the pages come from this computer. Exit code 1
 when something of the day did not happen.
 """
-import http.server, json, pathlib, random, re, shutil, sys, threading, time
+import http.server, itertools, json, pathlib, random, re, shutil, sys, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -33,6 +33,9 @@ callers = "callers" in asked
 CODE = {"rust": "window/src/**/*.rs", "python": "window/tests/*.py", "css": "window/src/*.css", "js": "**/press.mjs", "toml": "crates/*/Cargo.toml", "markdown": "*.md"}
 # What a person does not see is not measured: the kinds that are none of these are one line, "rest".
 KINDS = {"heap": "^MALLOC", "surfaces": "IOSurface", "graphics": "graphics|IOAccel", "layers": "CoreAnimation"}
+
+
+TURN = 200  # steps
 
 
 def words(luck, least=6, most=18): return " ".join(luck.choice(SAID) for _ in range(luck.randint(least, most)))
@@ -109,10 +112,13 @@ def main():
                   + (f" of it in use {row['used']:4.0f}" if used else "") + f"  surfaces {row['surfaces']:4.0f}  graphics {row['graphics']:4.0f}  layers {row['layers']:3.0f}"
                   f"  rest {row['rest']:3.0f}  engine {row['engine']:4.0f}  pages {row['pages']:4.0f} in {row['count']}  tabs {row['tabs']}", flush=True)
 
-        def ends(what, most=240):
-            """Sent, and all of it is there."""
-            it.sends(what + "\nsay That was all.", 0.3)
-            if not until(lambda: "That was all." in n.text(".pane.on .answer"), most): it.missed.append(f"a turn did not end: {what[:60]}")
+        turns = itertools.count(1)
+
+        def ends(what, most=60):
+            """Sent, and all of it is there. Each turn has an end of its own, for that of the one before still stands there."""
+            end = f"That was turn {next(turns)}."
+            it.sends(f"{what}\nsay {end}", 0.3)
+            if not until(lambda: end in n.text(".pane.on .answer"), most): it.missed.append(f"a turn did not end: {what[:60]}")
 
         def begins(name): n.do('click "#new-tab"', rest=0.4); it.sees(".pane.on .talk .field")
 
@@ -124,7 +130,9 @@ def main():
         if "sessions" in parts:
             for at in range(many["sessions"]):
                 begins(at)
-                if at < many["long"]: ends(steps(luck, many["steps"]))
+                if at < many["long"]:
+                    # A box takes only so many words at once, so a long session is several long turns.
+                    for turn in range(0, many["steps"], TURN): ends(steps(luck, min(TURN, many["steps"] - turn)))
                 ends(answer(luck, code, at)); ends(answer(luck, code, at + 1))
                 # One reads up in it.
                 n.do("wheel 0 -2400", rest=0.2); n.do("wheel 0 2400", rest=0.1)
