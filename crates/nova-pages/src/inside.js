@@ -4,19 +4,78 @@
 (() => {
   if (globalThis.nova) return;
 
-  // Secrets: a field that is or was a password, and the last thing typed into it.
+  // What lies on a card, and a code that is good for once. Few sites say it in the way that browsers read, so what they call
+  // the field counts too, and a number that can only be one of a card.
+  const cards = new Set();
+  // The words that only stand beside or above a field, up to the next field.
+  const beside = (el) => {
+    for (let at = el, up = 0; at && up < 3; at = at.parentElement, up++) {
+      for (let it = at.previousSibling; it; it = it.previousSibling) {
+        if (it.localName === "input" || it.querySelector?.("input")) return "";
+        const words = SILENT.test(it.localName ?? "") ? "" : (it.textContent ?? "").trim();
+        if (words) return words.length < 60 ? words : "";
+      }
+    }
+    return "";
+  };
+  const SILENT = /^(script|style|template|noscript)$/;
+  const calls = (el, what) => {
+    const by = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent);
+    const all = [el.autocomplete, el.name, el.id, el.placeholder, el.title, el.getAttribute("aria-label"), ...by, ...[...(el.labels ?? [])].map((it) => it.textContent)];
+    return [...all, el.labels?.length || by.length ? "" : beside(el)].some((it) => what.test((it ?? "").toLowerCase().replace(/[^\p{L}\d]/gu, "")));
+  };
+  const isNumber = (words) => {
+    const all = words.replace(/[ -]/g, "");
+    if (!/^(3[47]\d{13}|4\d{12}(\d{3}){0,2}|(5[1-5]|2[2-7]|6\d)\d{14})$/.test(all)) return false;
+    // The last digit is a check of the others.
+    const twice = (n) => (n > 4 ? n * 2 - 9 : n * 2);
+    return [...all].reverse().reduce((sum, it, n) => sum + (n % 2 ? twice(+it) : +it), 0) % 10 === 0;
+  };
+  const NUMBER = /card(number|num|nr|no$)|kartennummer|(^|[^a])cc(number|num)/;
+  const isCard = (el) => {
+    if (el.localName !== "input" || /^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(el.type)) return false;
+    if (cards.has(el)) return true;
+    if (/\bcc-(number|csc|exp)(\s|$)/.test(el.autocomplete || "") || calls(el, NUMBER) ||
+      calls(el, /card(code|verification)|cccsc|cvc|cvv|^csc|^securitycode/) || (el.type !== "password" && isNumber(el.value))) cards.add(el);
+    return cards.has(el);
+  };
+  // Some shops split the number into boxes of four. Then the first says what it is, or all of them do together. The longest
+  // has nineteen digits, so ten boxes of two are the most that can hold one, and nothing is looked for behind them.
+  const boxes = (all) => {
+    const small = (el) => /^(text|tel|number|password)$/.test(el.type) && el.maxLength > 1 && el.maxLength < 7;
+    const words = all.map((el) => (small(el) ? el.value : null)), whole = [];
+    all.forEach((first, n) => {
+      if (words[n] === null) return;
+      const row = [first];
+      for (let number = words[n], at = n + 1; at < n + 10 && (words[at] ?? null) !== null && all[at].form === first.form; at++) {
+        row.push(all[at]);
+        number += words[at];
+        // Its code or date can stand right behind it.
+        if (row.length > 2 && isNumber(number)) { row.forEach((el) => cards.add(el)); whole.push(number); }
+      }
+      if (row.length > 2 && calls(first, NUMBER)) row.slice(0, 5).filter((el) => el.maxLength === first.maxLength).forEach((el) => cards.add(el));
+    });
+    return whole;
+  };
+  const isCode = (el) => el.localName === "input" && (/one-time-code/.test(el.autocomplete || "") ||
+    calls(el, /onetime(code|pass)|^otp|otp$|otpcode|totp|twofactor|^(2|m)fa|(verification|authenticat(or|ion))code/));
+
+  // Secrets: a field that is or was a password, a card or a code, and the last thing typed into it.
   const secret = new Map();
   const isSecret = (el) => {
     if (!el || el.nodeType !== 1 || !("value" in el)) return false;
-    const kind = /password|one-time-code/.test(el.autocomplete || "");
-    if (el.type === "password" || kind || secret.has(el)) {
+    if (el.type === "password" || /password/.test(el.autocomplete || "") || isCard(el) || isCode(el) || secret.has(el)) {
       secret.set(el, el.value || secret.get(el) || "");
       return true;
     }
     return false;
   };
+  // The code of a card, its date and a box with four of its digits are hidden where they stand. In the words of the page
+  // they are nothing by themselves: a year, or the end by which one knows one's card.
+  const isAlone = (el, words) => cards.has(el) && !isNumber(words);
   const inner = (e) => e.composedPath()[0];
-  // Those that a person wrote, or that Nova filled in for them. An agent gets the page without.
+  // Those that a person wrote, or that Nova filled in for them. An agent gets the page without. A card stays: it belongs to
+  // what the person is buying there, and the agent does not see it.
   const persons = new Set();
   let typed = false;
   // A site may send for a long time what it was given.
@@ -26,7 +85,7 @@
   // The fields that a hand wrote into, the person's or an agent's. What a site writes into its own it can write again.
   const touched = new Set();
   addEventListener("input", (e) => {
-    if (isSecret(inner(e)) && e.isTrusted && !keys) persons.add(inner(e));
+    if (isSecret(inner(e)) && e.isTrusted && !keys && !isCard(inner(e))) persons.add(inner(e));
     if (e.isTrusted) touched.add(inner(e));
     // What was typed would be lost if the page were put away.
     if (typed || !globalThis.novaTyped || !touched.has(inner(e))) return;
@@ -73,8 +132,15 @@
   const before = new Set();
   const secrets = (more = []) => {
     for (const s of more) before.add(s);
-    for (const el of document.querySelectorAll("input")) isSecret(el);
-    const all = [...secret.values()].filter(Boolean);
+    const inputs = everywhere("input"), numbers = boxes(inputs);
+    for (const el of inputs) isSecret(el);
+    const all = [...secret].filter(([el, s]) => s && !isAlone(el, s)).map(([, s]) => s);
+    // A site writes the number of a card in its own way.
+    for (const s of [...all, ...numbers].filter(isNumber).map((s) => s.replace(/[ -]/g, ""))) {
+      // In fours, and one of fifteen digits as it stands on the card.
+      const parts = s.length === 15 ? [s.slice(0, 4), s.slice(4, 10), s.slice(10)] : s.match(/.{1,4}/g);
+      all.push(s, parts.join(" "), parts.join("-"));
+    }
     // As it would stand in an address, too.
     return [...new Set(all.flatMap((s) => [s, encodeURIComponent(s), new URLSearchParams({ s }).toString().slice(2)]))];
   };
@@ -98,8 +164,8 @@
   const everywhere = (path, root = document) => [...root.querySelectorAll(path),
     ...[...root.querySelectorAll("*")].flatMap((el) => el.shadowRoot ? everywhere(path, el.shadowRoot) : [])];
   const fields = () => [...document.querySelectorAll("input")].filter((el) => !el.disabled && isSeen(el));
-  // A code that is good for once, and the number on a card, are nothing to keep.
-  const asksWords = (el) => (el.type === "password" || secret.has(el)) && !/one-time-code|cc-/.test(el.autocomplete || "");
+  // A code that is good for once, and what lies on a card, are nothing to keep.
+  const asksWords = (el) => (el.type === "password" || secret.has(el)) && !/cc-/.test(el.autocomplete || "") && !isCard(el) && !isCode(el);
   const isName = (el) => /^(text|email|tel)$/.test(el.type) && !secret.has(el);
   const whose = (pass) => {
     const all = (pass?.form ? [...pass.form.elements].filter((el) => el.localName === "input" && isSeen(el)) : fields()).filter(isName);
@@ -202,7 +268,7 @@
         if (!late) setTimeout(soon, 3000);
       }
       // Most pages have none, and where things stand is only asked where it matters.
-      const may = secret.size || document.querySelector("input[type=password], input[autocomplete*=username], input[autocomplete*=one-time-code]");
+      const may = [...secret.keys()].some((el) => !isCard(el)) || document.querySelector("input[type=password], input[autocomplete*=username], input[autocomplete*=one-time-code]");
       // One that is only out of sight, with the password in it, may come back: 3. A code alone: 4.
       const holds = () => [...document.querySelectorAll("input")].some((el) => asksWords(el) && el.value);
       const now = !may ? 0 : fields().some(asksWords) ? 2 : whose() ? 1 : holds() ? 3 : fields().some((el) => /one-time-code/.test(el.autocomplete || "")) ? 4 : 0;
@@ -538,13 +604,21 @@
       await goesBy(reads = { ...it, start: it.at, to: it.from, lasts: 250, began: performance.now() });
       reads = null;
     },
-    secrets: (more) => { follows(); return secrets(more); },
+    // `alone`: only where nothing else stands.
+    secrets: (more) => { follows(); return { all: secrets(more), alone: [...secret].filter(([el, s]) => s && isAlone(el, s)).map(([, s]) => s) }; },
     now,
     cover,
     // Whether one signs in here: also where only the name is asked for, and where the field is not in sight yet. Else
     // where this is, for the address can say it as well.
+    // Whether the keyboard is in a part that the site cannot see into: the frame of an extension, or what holds it.
+    keysElsewhere() {
+      const at = active();
+      if (!at || at === document.body || at === document.documentElement) return false;
+      if (/^i?frame$/.test(at.localName)) return /^[a-z]+-extension:/.test(at.src);
+      return at.tabIndex < 0 && !at.hasAttribute("tabindex") && !at.isContentEditable;
+    },
     asksIn: () => everywhere("input").some((el) =>
-      el.type === "password" || secret.has(el) || /username|password|one-time-code|webauthn/.test(el.autocomplete || "")) || location.href,
+      el.type === "password" || (secret.has(el) && !isCard(el)) || /username|password|one-time-code|webauthn/.test(el.autocomplete || "")) || location.href,
     isSecret,
     words,
     // Whether it is still there. From now on the hand follows it.
@@ -785,6 +859,28 @@
       return "done";
     },
     text: () => document.body?.innerText ?? "",
+    // What the page says of itself, and its words without what stands around them, for whoever names it as a source.
+    source() {
+      const one = (path) => document.querySelector(path), about = [];
+      const holds = (it) => { if (Array.isArray(it)) it.forEach(holds); else if (it && typeof it === "object") { about.push(it); holds(it["@graph"]); } };
+      for (const it of document.querySelectorAll('script[type="application/ld+json"]')) try { holds(JSON.parse(it.textContent)); } catch { /* Many are not right. */ }
+      const meta = (name) => one(`meta[property="${name}"], meta[name="${name}" i], meta[itemprop="${name}"]`)?.content?.trim();
+      const says = (name) => about.map((it) => it[name]).find((it) => typeof it === "string");
+      const times = document.querySelectorAll("time[datetime]"), articles = document.querySelectorAll("article");
+      // A part that costs something and is not there.
+      const shut = (path) => { try { return ![...document.querySelectorAll(path)].some(isSeen); } catch { return false; } };
+      const costs = (it) => /^false$/i.test(it.isAccessibleForFree) && [it.hasPart ?? []].flat().some((part) => typeof part?.cssSelector === "string" && shut(part.cssSelector));
+      const main = one("main, [role=main]") ?? (articles.length === 1 ? articles[0] : document.body);
+      return {
+        dated: meta("article:modified_time") || says("dateModified") || meta("article:published_time") || says("datePublished") || meta("dateModified") || meta("datePublished")
+          || meta("dcterms.modified") || meta("dc.date") || meta("date") || (times.length === 1 ? times[0].dateTime : ""),
+        first: one("link[rel=canonical]")?.href ?? "",
+        costs: about.some(costs),
+        asksIn: nova.asksIn() === true,
+        password: everywhere("input").some((el) => el.type === "password" && isSeen(el)),
+        text: (main?.innerText ?? "").slice(0, 400_000),
+      };
+    },
     // The words of a page do not hold what stands in its fields.
     fields: () => [...document.querySelectorAll(FIELDS)].filter((el) => el.getClientRects().length).slice(0, 100)
       .map((el) => `\n${titled(el)}: ${nova.value(el)}${el.matches(":invalid") ? " (not right yet)" : ""}`.replace("  (", " ("))

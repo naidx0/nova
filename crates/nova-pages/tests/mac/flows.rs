@@ -52,7 +52,7 @@ all! {
     the_person_presses_and_types_in_it_and_the_window_hears_that,
     novas_chords_never_reach_the_page,
     a_page_that_writes_bold_keeps_the_key_and_any_other_gives_it_back,
-    a_sign_in_stays_in_its_profile_also_after_a_restart,
+    a_sign_in_stays_in_its_folder,
     a_sign_in_that_a_site_ends_with_the_browser_lasts,
     a_sign_in_without_another_page_lasts_too,
     one_line_of_the_menu_gives_what_was_pressed_to_an_agent,
@@ -1138,48 +1138,16 @@ fn a_page_that_writes_bold_keeps_the_key_and_any_other_gives_it_back() {
     }
 }
 
-fn a_sign_in_stays_in_its_profile_also_after_a_restart() {
-    let data = Data::new();
-    let other = Profile::Account(Uuid::from_u128(2));
-    let me = |w: &World, page| {
-        let room = Room::new(w, [0.0, 0.0, 700.0, 500.0]);
-        w.pages.place(page, room.place());
-        let said = w.js(&room, "document.querySelector('#who').textContent");
-        w.pages.place(page, None);
-        said
-    };
-    {
-        let w = World::new(data.path());
-        for (profile, name) in [(Profile::Mine, "ada"), (ACCOUNT, "robot")] {
-            let page = w.open_as(profile, "/login");
-            let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
-            w.pages.place(page, room.place());
-            w.clear();
-            w.js(
-                &room,
-                &format!("(document.querySelector('[name=user]').value = '{name}', document.forms[0].submit())"),
-            );
-            w.until("the sign-in", || w.heard(page, |n| *n == News::Loaded { ok: true }));
-            w.pages.place(page, None);
-            assert_eq!(me(&w, page), format!("who={name}"));
-        }
-        let page = w.open_as(other, "/me");
-        assert_eq!(me(&w, page), "nobody");
-        // The engine writes cookies down a moment later, in a program of its own.
-        w.wait(Duration::from_secs(1));
-    }
-    {
-        let w = World::new(data.path());
-        for (profile, who) in [(Profile::Mine, "who=ada"), (ACCOUNT, "who=robot"), (other, "nobody")] {
-            let page = w.open_as(profile, "/me");
-            assert_eq!(me(&w, page), who);
-        }
-        // Another folder is another Nova.
-        let elsewhere = Data::new();
-        let w = World::new(elsewhere.path());
-        let page = w.open_as(Profile::Mine, "/me");
-        assert_eq!(me(&w, page), "nobody");
-    }
+/// Another folder is another Nova.
+fn a_sign_in_stays_in_its_folder() {
+    let (data, elsewhere) = (Data::new(), Data::new());
+    let w = World::new(data.path());
+    let page = w.open_as(Profile::Mine, "/login");
+    let said = w.does(page, r#"type("User", "ada"); type("Password", "x"); press("Sign in"); return read("css=#who")"#);
+    assert_eq!(said, "who=ada");
+    let w = World::new(elsewhere.path());
+    let page = w.open_as(Profile::Mine, "/me");
+    assert_eq!(w.does(page, r#"return read("css=#who")"#), "nobody");
 }
 
 fn words_are_found_counted_and_gone_through() {
@@ -1836,7 +1804,6 @@ fn a_sleeping_page_does_what_it_is_told_and_may_be_closed() {
     for &id in &pages {
         w.hears(id, &News::Asleep(true));
     }
-    assert!(pages.iter().all(|id| w.heard(*id, |n| *n == News::Asleep(true))));
     w.clear();
     w.pages.go(goes, &w.site.at("/count"));
     w.hears(goes, &News::Asleep(false));

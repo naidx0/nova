@@ -375,6 +375,16 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let skill = nova_model::SkillId::Project("notes".into());
             return send(act(Act::SwitchSkill { workspace: work.project, skill, on: false }), None);
         }
+        // None is there, so none goes and none comes back.
+        RemoveSkill => {
+            let (id, skill) = (nova_model::SkillGoneId::new(), nova_model::SkillId::Project("notes".into()));
+            return send(act(Act::RemoveSkill { id, workspace: work.project, skill }), missing);
+        }
+        BringSkill => {
+            let id = nova_model::SkillGoneId::new();
+            return send(act(Act::BringSkill { id, workspace: work.project }), missing);
+        }
+        GetSkillWays => return send(get(Get::SkillWays(work.project)), None),
         // Every part is asked for real, whatever else goes on. This one writes to the disk.
         GetCheck => return send(get(Get::Check(Part::Here)), None),
         // The pretend agent has no program of its own, so none is chosen.
@@ -438,6 +448,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     alone: false,
                     copy: false,
                     part: None,
+                    follows: None,
                     computer: None,
                     bring: false,
                 }),

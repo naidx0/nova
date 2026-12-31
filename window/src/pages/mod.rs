@@ -19,6 +19,10 @@ mod kept;
 mod places_tests;
 pub use hand::page_of;
 mod keys;
+/// The before and after of each change, which is built in the version before too.
+#[cfg(test)]
+#[path = "../look_tests.rs"]
+mod look_tests;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(target_os = "linux", path = "lin.rs")]
 mod seat;
@@ -710,6 +714,10 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
 pub fn in_front(nova: &mut Nova, on: bool) {
     let web = web(nova);
     web.front = on;
+    // What ran here a minute ago is nothing for whoever comes back.
+    if on {
+        web.here.looked = None;
+    }
     web.pages.iter().for_each(|pages| pages.in_front(on));
 }
 

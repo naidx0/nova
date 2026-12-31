@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod able;
+mod absent;
 pub mod accounts;
 mod acts;
 pub mod adds;
@@ -86,6 +87,7 @@ mod waits;
 pub mod went;
 pub mod words;
 
+pub use absent::Absent;
 pub use acts::LineNote;
 pub use away::Back;
 pub use bundles::{Bundle, COLOURS};
@@ -454,6 +456,7 @@ enum Asked {
     /// Whether somebody had typed the sign.
     Slashes(ThingId, (WorkspaceId, String), bool),
     Skills(WorkspaceId),
+    SkillWays(WorkspaceId),
     SkillLinks(WorkspaceId, String),
     Plans,
     Renew,
@@ -555,6 +558,10 @@ pub struct Desk {
     slashes: HashMap<(WorkspaceId, String), (Ms, Vec<Slash>)>,
     skills: HashMap<WorkspaceId, skills::List>,
     skill_links: HashMap<WorkspaceId, skills::Preview>,
+    /// Which of them can go, and which did.
+    skill_ways: HashMap<WorkspaceId, nova_model::SkillWays>,
+    /// Those that went from here.
+    skills_went: Vec<skills::Went>,
     asked: HashMap<u64, (usize, Asked)>,
     asks: u64,
     /// Where an agent starts already, for which tab, and when that was said last.
@@ -1674,6 +1681,7 @@ impl Desk {
             (Asked::MadeSince(to), Ok(Got::Library(all))) => self.shelve(h, to, all),
             (Asked::Shelve(..) | Asked::MadeSince(_), _) => {}
             (Asked::Skills(project), got) => self.skills_came(project, got),
+            (Asked::SkillWays(project), got) => self.skill_ways_came(project, got),
             (Asked::SkillLinks(project, link), got) => self.links_came(project, link, got),
             (Asked::SignIn(server), Ok(Got::Visit(visit))) => {
                 self.visits.push_back((server, visit));
@@ -3014,9 +3022,7 @@ impl Desk {
         let trouble = chat.and_then(|c| c.trouble.clone());
         let why = match self.thing(thing).map(|t| &t.kind) {
             Some(Kind::Unknown(_)) => Some(words::NEWER_THING.to_owned()),
-            _ => h
-                .filter(|_| away && !loaded)
-                .map(|h| format!("{}. The conversation shows when it is back.", self.who_is_away(h))),
+            _ => h.filter(|_| away && !loaded).map(|h| format!("{}. {}.", self.who_is_away(h), words::SHOWS_LATER)),
         };
         let stopping = self.stopping(thing);
         let now = self.entry(thing).and_then(|e| match e.sign {
@@ -3059,7 +3065,7 @@ impl Desk {
     pub fn helping(&self, thing: ThingId) -> Vec<Helper> {
         let Some(chat) = self.chat(thing) else { return vec![] };
         // Of a computer that is away the last thing known stays in sight.
-        let away = self.gone_from(thing).filter(|_| self.thing(thing).is_some_and(Thing::busy));
+        let away = self.absent_from(thing).filter(|_| self.thing(thing).is_some_and(Thing::busy));
         let works = away.is_some() || self.around(thing).now.is_some();
         // When its turn is over and they go on it waits for them, and those that were sent with them stand there too.
         let goes_on = works || self.helpers(thing) > 0;
@@ -3153,19 +3159,6 @@ impl Desk {
         all
     }
 
-    /// How one says that its computer is away, and since when. Of this one only the engine can be.
-    pub fn gone_from(&self, thing: ThingId) -> Option<(String, Ms)> {
-        let h = self.host_of(thing.0)?;
-        let far = self.thing(thing).and_then(|it| it.on.as_ref()?.away.zip(self.works_on(it)));
-        if let Some((seen, on)) = far.filter(|_| !self.away(h)) {
-            return Some((format!("{} is away", on.name), seen));
-        }
-        let it = self.hosts.get(h).filter(|_| self.away(h))?;
-        let says =
-            if it.road.as_deref() == Some(HERE) { words::ENGINE_AWAY.into() } else { format!("{} is away", it.name) };
-        Some((says, it.seen))
-    }
-
     /// Who of the helpers within its program waits for an answer. Their questions stand in its session.
     pub(crate) fn helpers_asking(&self, thing: ThingId) -> Vec<ThingId> {
         let asks = self.thing(thing).is_some_and(|t| t.mark == Mark::Asks);
@@ -3193,7 +3186,7 @@ impl Desk {
             ..Helper::default()
         };
         self.filled(&mut it);
-        it.away = self.gone_from(id).filter(|_| it.took.is_none());
+        it.away = self.absent_from(id).filter(|_| it.took.is_none());
         Some(it)
     }
 
@@ -3465,7 +3458,9 @@ impl Desk {
             .or_else(|| chat.now())
             // Its row can be here before its first message is.
             .or_else(|| Some((chat.sent()?, words::WAITS.into())))
-            .or_else(|| goal().map(|it| (it.touched, it.line.clone())))
+            .or_else(|| {
+                goal().map(|it| (it.goal.as_ref().and_then(|goal| goal.since).unwrap_or(it.touched), it.line.clone()))
+            })
             .or_else(|| Some((chat.handed_on()?, self.thing(thing)?.line.clone())))?;
         // What the list says last can be of a call that has ended.
         Some(match line {

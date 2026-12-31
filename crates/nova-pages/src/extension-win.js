@@ -7,6 +7,31 @@
     await chrome.tabs.create({ url: options_ui?.page ?? options_page });
     done?.();
   };
+  // Its small window is a tab for the engine. In Chrome it is none, and many tell by that who speaks to them.
+  const manifest = chrome?.runtime?.getManifest?.() ?? {};
+  const { default_popup } = manifest.action ?? manifest.browser_action ?? {};
+  const small = default_popup && chrome.runtime.getURL(default_popup);
+  const from = (it) => {
+    if (!small || it?.url?.split("#")[0] !== small || !it.tab) return it;
+    const { tab, ...rest } = it;
+    return rest;
+  };
+  const wraps = (event, wrap) => {
+    if (!event) return;
+    const own = new WeakMap(), [add, remove, has] = ["addListener", "removeListener", "hasListener"].map((it) => event[it].bind(event));
+    event.addListener = (does, ...more) => {
+      if (!own.has(does)) own.set(does, wrap(does));
+      add(own.get(does), ...more);
+    };
+    event.removeListener = (does) => remove(own.get(does) ?? does);
+    event.hasListener = (does) => has(own.get(does) ?? does);
+  };
+  wraps(chrome?.runtime?.onMessage, (does) => (what, who, say) => does(what, from(who), say));
+  wraps(chrome?.runtime?.onConnect, (does) => (port) => {
+    const who = from(port.sender);
+    if (who !== port.sender) Object.defineProperty(port, "sender", { value: who });
+    return does(port);
+  });
   if (!chrome?.tabs) return;
   const { tabs } = chrome, ask = tabs.query.bind(tabs);
   // While its small window is open, that holds a lock with the address of the page at which the person pressed, and its own.

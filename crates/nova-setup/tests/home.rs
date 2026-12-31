@@ -415,13 +415,15 @@ fn a_new_one_that_ends_or_shows_no_window_twice_makes_room_for_the_one_before() 
     }
 }
 
+/// Only Windows has a shortcut that could stay behind.
+#[cfg(windows)]
 #[test]
 fn the_first_one_that_does_not_work_leaves_no_trace_outside_its_folder() {
     let mut t = Try::new();
     let file = t.file("0.1.0 ends");
     t.open(&file);
-    t.wait("its end", |t| t.home.now().is_ok_and(|n| n.now.is_some()));
-    sleep(Duration::from_millis(500));
+    t.hears("tries 0.1");
+    t.children[0].wait().unwrap();
     assert!(!t.home.places.shortcuts.exists());
 }
 

@@ -53,9 +53,18 @@ pub fn busy(doc: &Document) -> bool {
 pub fn listen(doc: &mut Document) {
     use EventKind::*;
     let root = doc.root();
-    doc.on_capture_event(root, PointerMove, |doc, _| doc.set_state(doc.root(), Hand));
-    for what in [PointerDown, PointerUp, Wheel, KeyDown, Input, DragOver, Magnify, Swipe] {
-        doc.on_capture_event(root, what, |doc, _| moved(doc));
+    for what in [PointerDown, PointerMove, PointerUp, Wheel, KeyDown, Input, DragOver, Magnify, Swipe] {
+        doc.on_capture_event(root, what, move |doc, _| {
+            if what == PointerMove {
+                doc.set_state(doc.root(), Hand);
+            } else {
+                moved(doc);
+            }
+            // What waits longer at rest is due now.
+            if rests(doc) {
+                doc.wake_at(doc.now);
+            }
+        });
     }
 }
 
