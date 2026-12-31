@@ -182,6 +182,24 @@ async fn twenty_that_ask_at_the_same_moment_start_one() {
     assert_eq!((h.starts(), h.shop.running()), (1, 1));
 }
 
+/// Who waited for one that did not start hears that with the first, and does not wait as long again for a try of their own.
+#[tokio::test]
+async fn one_that_does_not_start_is_waited_for_once() {
+    let mut h = House::new("modern", 5, Engine::quick).await;
+    h.shop.behave("modern\nhang-start");
+    let words = h.asks(0, &find("tea")).await;
+    assert!(words.contains("did not answer within 2 seconds"), "{words}");
+    fails(&mut h.w, h.id, "did not answer within 2 seconds").await;
+    for who in 1..5 {
+        h.begins(who, &find("milk")).await;
+    }
+    for who in 1..5 {
+        let words = h.heard(who).await;
+        assert!(words.contains("did not answer within 2 seconds"), "{words}");
+    }
+    assert_eq!(h.starts(), 2);
+}
+
 #[tokio::test]
 async fn with_another_key_another_one_answers_the_next_call() {
     let mut h = House::new("modern", 2, Engine::start).await;
