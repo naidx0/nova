@@ -16353,17 +16353,20 @@ fn what_runs_for_a_session_stays_while_its_line_is_made_anew() {
         since: 1,
         state: JobState::Runs,
         settled: false,
-        idle: None,
+        idle: Some(1_843),
     };
     w.app.desk.hear(&road(0), Down::Jobs(vec![job]));
-    let runs = |w: &World| (w.app.desk.jobs_of(a).len(), w.app.desk.jobs_running().len());
-    assert_eq!(runs(&w), (1, 1));
+    let runs = |w: &World| {
+        let desk = &w.app.desk;
+        (desk.jobs_of(a).len(), desk.jobs_running().len(), desk.left_behind(a).is_some())
+    };
+    assert_eq!(runs(&w), (1, 1, true));
     w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
-    assert_eq!(runs(&w), (1, 1), "its line is made anew");
+    assert_eq!(runs(&w), (1, 1, true), "its line is made anew");
     w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
-    assert_eq!(runs(&w), (0, 0), "it is away");
+    assert_eq!(runs(&w), (0, 0, false), "it is away");
     w.app.desk.link(&road(0));
-    assert_eq!(runs(&w), (0, 0), "nobody knows yet what runs there now");
+    assert_eq!(runs(&w), (0, 0, false), "nobody knows yet what runs there now");
 }
 
 fn model_server(n: u128, thing: ThingId, page: &str) -> nova_model::Job {

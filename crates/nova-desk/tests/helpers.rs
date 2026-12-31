@@ -382,7 +382,15 @@ fn what_its_sender_knows_of_it_counts_beside_the_session_itself() {
     hosts[0].put(copy.clone());
     app.settle(&mut hosts, &mut rng);
     assert_eq!(line(&app), Some(("Mac mini is away".into(), far, Next::Elsewhere)));
-    assert!(app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere.is_some()));
+    let can = |app: &App| app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere.is_some());
+    assert!(can(&app));
+    // The line to the computer of its session is made anew: the press stays where it is, and nobody calls that one away.
+    let home = app.road(0);
+    app.desk.hear(&home, nova_model::Down::Bye { words: nova_model::COMING.into() });
+    assert!(can(&app));
+    assert_eq!(line(&app).unwrap().2, Next::Elsewhere);
+    assert!(app.desk.places_for(id).iter().all(|it| it.why.is_none()), "{:?}", app.desk.places_for(id));
+    app.settle(&mut hosts, &mut rng);
 
     copy.relay.to = Some(next);
     copy.settled = true;

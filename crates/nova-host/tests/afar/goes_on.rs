@@ -159,6 +159,23 @@ async fn one_that_works_here_goes_on_at_another_computer() {
     assert!(!near.talk().iter().any(|it| it.0 == Some(Who::Agent(old))), "{:?}", near.talk());
 }
 
+/// It did not answer yet, and nobody knows whether it is away. Nobody says that it is, or that its Nova is an old one.
+#[tokio::test]
+async fn a_computer_that_did_not_answer_yet_is_neither_away_nor_old() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Prices", &six())).await;
+    let old = helper(&mut far, it.boss, "Prices").await.id;
+    until_row(&mut near, old, "it works", |it| it.busy() && !it.line.starts_with("On its way")).await;
+    it.wire.unsure.store(true, SeqCst);
+    it.wire.cut();
+    let all = places(&mut near, old).await;
+    assert_eq!(
+        all.iter().map(|it| (&*it.name, it.why.as_deref())).collect::<Vec<_>>(),
+        [("Laptop", None), ("Desk", Some("not reached yet"))]
+    );
+}
+
 /// Two windows, two computers, one moment: the first counts, and the second one is told where it goes on.
 #[tokio::test]
 async fn two_presses_in_one_moment_make_one() {
