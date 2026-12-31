@@ -155,7 +155,11 @@ fn only_what_has_its_tick_comes_over_and_one_yes_at_the_other_computer_gives_it(
     assert_eq!(a.says(".yes-title"), "Give your passwords to Laptop?");
     assert!(a.says(".yes-line").contains("also after you remove that computer"), "{}", a.says(".yes-line"));
     assert_eq!(a.says("#yes"), "Give 4");
-    assert_eq!(a.window.ui.focused(), Some(a.one(".yes-all")), "an Enter that was meant for something else is no yes");
+    // An Enter that was meant for something else is no yes and no no.
+    a.key(stencil_ui::Key::Enter, Default::default());
+    a.run(300.0);
+    assert_eq!(a.says("#yes"), "Give 4");
+    assert_eq!(web(&mut a.window.nova).signed.hello.1, 0);
     assert!(a.says("#yes-group-0").contains("Banks and mail"), "{}", a.says("#yes-picks"));
     assert_eq!(a.each("[id^=\"yes-pick-0-\"] .yes-pick-name"), ["bank.example", "mail.example"]);
     assert!(b.says(LINE).contains("Say yes on Desk") && nothing(&mut b), "{}", b.says(LINE));
@@ -553,13 +557,13 @@ fn the_question_says_how_many_sites_could_not_be_read_and_the_others_go() {
 /// The person says yes in whichever window is in front, so each knows what any of them kept, also one that is closed now.
 #[test]
 fn every_window_asks_for_all_that_any_window_kept() {
-    let mut one = alone(Screen::new());
+    let mut one = Screen::new();
     // One from before this was so: only it knows of that place.
     let own = one.window.nova.data.join("window-2");
     std::fs::create_dir_all(&own).unwrap();
     let site = r#"[{"site":"mail.example","address":"https://mail.example","marks":[],"signed":false,"doors":["https://mail.example"]}]"#;
     std::fs::write(own.join(signed::PIECE), site).unwrap();
-    let mut other = alone(one.second());
+    let mut other = one.second();
     crate::over::larges::there_are(&[&one.window.nova, &other.window.nova]);
     let keys = signed::logins(&mut one.window.nova);
     web(&mut other.window.nova).signed.logins = Some(keys.clone());
@@ -568,11 +572,10 @@ fn every_window_asks_for_all_that_any_window_kept() {
     keys.keep_all(ALL[3..].iter().map(new).collect()).unwrap();
     saves(&mut one, &ALL[..2]);
     saves(&mut other, &ALL[2..3]);
-    for _ in 0..4 {
-        one.run(64.0);
-        other.run(64.0);
-    }
+    hear_each_other(&mut one, &mut other);
     for s in [&mut one, &mut other] {
+        // Only now: what this cuts off is also what the other window says.
+        s.window.nova.by_itself();
         asked(s, &wants("Office PC").1);
         assert_eq!(s.says("#yes"), "Give 4");
     }
@@ -585,8 +588,8 @@ fn every_window_asks_for_all_that_any_window_kept() {
 
 /// Two large windows of this computer over one key store.
 fn windows() -> (Screen, Screen, Rc<Shut>) {
-    let mut one = alone(Screen::new());
-    let mut other = alone(one.second());
+    let mut one = Screen::new();
+    let mut other = one.second();
     crate::over::larges::there_are(&[&one.window.nova, &other.window.nova]);
     let keys = Rc::new(Shut::default());
     let all = Logins::new(keys.clone());
