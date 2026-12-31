@@ -86,6 +86,9 @@ pub struct Wrote {
     /// The address that the letter came from, when its answers go to another one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub elsewhere: String,
+    /// What it has not of the letter that goes on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
     /// Why it did not go. Empty: nothing went wrong.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wrong: String,

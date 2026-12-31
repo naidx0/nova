@@ -1,7 +1,7 @@
 //! A letter that the person wrote in Nova goes: to all that it names, with its files. No list of tools has any of this, so
 //! no agent finds it, and Nova calls it only for a press of the person.
 
-use super::{Came, Engine, Fault, Imap, Mailbox, STANDARD, Smtp, Uuid, encoded, flat, is_address, no, read};
+use super::{Came, Engine, Fault, Imap, Mailbox, PART, STANDARD, Smtp, Uuid, encoded, flat, is_address, no, read};
 use mail_parser::{AddressList, DateTime};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -207,17 +207,22 @@ impl Mailbox {
         }
         let Some(letter) = read(&letter) else { return no("This letter cannot be read.") };
         let kept = |why: std::io::Error| Fault::No(format!("Its files cannot be kept: {why}"));
-        let (mut had, mut all) = (HashSet::new(), vec![]);
+        let (mut had, mut all, mut nameless) = (HashSet::new(), vec![], 0);
         for part in letter.attachments() {
             // What only stands in the letter as a picture of it has no name.
-            let Some(name) = part.attachment_name() else { continue };
+            let Some(name) = part.attachment_name() else {
+                nameless += usize::from(part.content_id().is_none());
+                continue;
+            };
             let name = free(plain(name), &mut had);
             let (path, bytes) = (folder.join(&name), part.decoded());
             fs::create_dir_all(folder).map_err(kept)?;
             fs::write(&path, &*bytes).map_err(kept)?;
             all.push(json!({"name": name, "path": path, "size": bytes.len()}));
         }
-        Ok(json!({"files": all}))
+        // The Inbox has only so much of a letter, and its words can go on after that.
+        let cut = letter.text_body().next().is_some_and(|it| it.offset_end() as usize > PART);
+        Ok(json!({"files": all, "nameless": nameless, "cut": cut}))
     }
 
     /// `Lost` only when it may have left.

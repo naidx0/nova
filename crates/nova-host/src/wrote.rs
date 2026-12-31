@@ -10,7 +10,7 @@ use nova_mcp::{
 };
 use nova_model::{
     Decided, Ms, No, NoCode, Server,
-    brain::GotBrain,
+    brain::{AskBrain, GotBrain},
     servers::is_address,
     wrote::{Begins, DoLetter, HEAVY, Heads, Paper, Says, Stage, Wrote, address_of, subject, whom},
 };
@@ -23,11 +23,18 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
+use tokio::{
+    sync::{Notify, oneshot},
+    task::spawn_blocking,
+    time::{sleep, timeout},
+};
 use uuid::Uuid;
 
 /// What was to go so long ago does not go late: the person has done something else since.
 const LATE: Ms = 10 * 60 * 1000;
+/// So long until a store that did not take it is asked again.
+const REFUSED: Duration = Duration::from_secs(3);
+const TRIES: usize = 20;
 /// One that went is said to every window for so long.
 const TOLD: Ms = 60_000;
 /// So long the box waits for its mailbox to say whom a letter names.
@@ -41,7 +48,12 @@ pub struct Letters {
     begun: Mutex<HashMap<Uuid, Wrote>>,
     /// Something is to go, or is not any more.
     held: Notify,
+    /// Of each letter with which something is being done, when the last of it is over.
+    turns: Mutex<HashMap<Uuid, oneshot::Receiver<()>>>,
 }
+
+/// What is to be waited for, and what ends when this is over.
+type Turn = (Option<oneshot::Receiver<()>>, oneshot::Sender<()>);
 
 fn late(words: &str) -> No {
     no(NoCode::Late, words)
@@ -81,6 +93,18 @@ fn quotes(heads: &Heads, who: &str, about: &str, text: &str) -> String {
     all + "\n" + text.trim_end()
 }
 
+/// What of the letter does not go on with it.
+fn lacks_of(came: &Value) -> String {
+    let files = match came["nameless"].as_u64().unwrap_or_default() {
+        0 => String::new(),
+        1 => "One file without a name is not with it.".into(),
+        n => format!("{n} files without a name are not with it."),
+    };
+    let words =
+        if came["cut"] == true { "The letter is very long, and only the beginning of its words is here." } else { "" };
+    [words, &files].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 /// To whom it goes, as the letter before it says.
 fn names(it: &mut Wrote, mine: bool, heads: &Heads, server: &Server) {
     (it.says.to, it.says.cc) = whom(it.begins, mine, heads, server.reach.mailbox().unwrap_or_default());
@@ -94,24 +118,55 @@ fn names(it: &mut Wrote, mine: bool, heads: &Heads, server: &Server) {
 pub async fn sends(host: Arc<Host>) {
     host.lost_letters();
     loop {
-        let all = host.inbox.with(|b| b.wrote()).unwrap_or_default();
+        let Ok(all) = host.inbox.with(|b| b.wrote()) else {
+            sleep(REFUSED).await;
+            continue;
+        };
         let held = all.iter().filter_map(|it| if let Stage::Holds(at) = it.stage { Some((at, it.id)) } else { None });
         let Some((at, id)) = held.min() else {
             host.letters.held.notified().await;
             continue;
         };
         let wait = at - now();
+        let undo = host.limits.undo.as_millis() as Ms;
+        if wait > undo || wait < -LATE {
+            // The clock was set back, or the computer slept. What the person sees counts from now, or is a draft again.
+            let done = host.changes_letter(id, |it| {
+                match it.stage {
+                    Stage::Holds(then) if then == at && wait > 0 => it.stage = Stage::Holds(now() + undo),
+                    Stage::Holds(then) if then == at => {
+                        it.stage = Stage::Draft;
+                        it.wrong = "It did not go in time: this computer was asleep.".into();
+                    }
+                    _ => {}
+                }
+                Ok(())
+            });
+            host.waits_now();
+            if done.is_err() {
+                sleep(REFUSED).await;
+            }
+            continue;
+        }
         if wait > 0 {
             _ = timeout(Duration::from_millis(wait.unsigned_abs()), host.letters.held.notified()).await;
             continue;
         }
-        host.sends_letter(id).await;
+        if !host.sends_letter(id).await {
+            sleep(REFUSED).await;
+        }
     }
 }
 
 impl Host {
     /// What was in the middle of it when the engine ended.
     fn lost_letters(self: &Arc<Self>) {
+        // Files that were being copied. Those of a letter lie in its folder.
+        for it in fs::read_dir(self.folder.join("letters")).into_iter().flatten().flatten() {
+            if it.file_type().is_ok_and(|it| it.is_file()) {
+                _ = fs::remove_file(it.path());
+            }
+        }
         _ = self.inbox.with(|b| {
             for mut it in b.wrote()? {
                 let came = std::mem::take(&mut it.comes);
@@ -287,7 +342,7 @@ impl Host {
             return Err(wrong(format!("{called} is a folder. Only files go with a letter.")));
         }
         let folder = self.letter_folder(id);
-        self.changes_letter(id, |it| {
+        let holds = |it: &Wrote| {
             if !matches!(it.stage, Stage::Draft | Stage::Unknown) {
                 return Err(late("It has gone already."));
             }
@@ -296,17 +351,33 @@ impl Host {
                     "{called} makes it larger than 25 MB, and mail takes no more in one letter."
                 )));
             }
-            let plain = given::plain(&called);
-            let (stem, end) = plain.rfind('.').filter(|at| *at > 0).map_or((&*plain, ""), |at| plain.split_at(at));
-            let name = std::iter::once(plain.clone())
-                .chain((2..).map(|n| format!("{stem} {n}{end}")))
-                .find(|name| it.files.iter().all(|had| !had.name.eq_ignore_ascii_case(name)))
-                .unwrap_or_default();
-            fs::create_dir_all(&folder).map_err(cannot)?;
-            let size = fs::copy(from, folder.join(&name)).map_err(cannot)?;
-            it.files.push(Paper { name, size });
             Ok(())
-        })
+        };
+        // One that it does not take is not copied at all.
+        self.changes_letter(id, |it| holds(it))?;
+        // Beside the letter: while a large one is copied the Inbox waits for nothing.
+        let part = self.folder.join("letters").join(format!("part-{}", Uuid::now_v7().simple()));
+        fs::create_dir_all(self.folder.join("letters")).map_err(cannot)?;
+        let copied = fs::copy(from, &part).map_err(cannot);
+        let done = copied.and_then(|size| {
+            self.changes_letter(id, |it| {
+                holds(it)?;
+                let plain = given::plain(&called);
+                let (stem, end) = plain.rfind('.').filter(|at| *at > 0).map_or((&*plain, ""), |at| plain.split_at(at));
+                let name = std::iter::once(plain.clone())
+                    .chain((2..).map(|n| format!("{stem} {n}{end}")))
+                    .find(|name| it.files.iter().all(|had| !had.name.eq_ignore_ascii_case(name)))
+                    .unwrap_or_default();
+                fs::create_dir_all(&folder).map_err(cannot)?;
+                fs::rename(&part, folder.join(&name)).map_err(cannot)?;
+                it.files.push(Paper { name, size });
+                Ok(())
+            })
+        });
+        if done.is_err() {
+            _ = fs::remove_file(part);
+        }
+        done
     }
 
     /// What came from another computer lies in a folder of its own. Directly in `pasted` lie the pictures of all talks.
@@ -437,6 +508,7 @@ impl Host {
             match came {
                 Ok(came) => {
                     it.lacks.clear();
+                    it.note = lacks_of(&came);
                     it.files.extend(serde_json::from_value::<Vec<Paper>>(came["files"].clone()).unwrap_or_default());
                 }
                 Err(fault) => it.wrong = format!("The files of this letter are not here. {}", fault.words()),
@@ -450,7 +522,19 @@ impl Host {
         self.waits_now();
     }
 
-    async fn sends_letter(self: &Arc<Self>, id: Uuid) {
+    /// What is done with one letter happens in the order in which the person did it: a file before Send goes with it.
+    pub(crate) fn letter_turn(&self, it: &AskBrain) -> Option<Turn> {
+        let AskBrain::Letter(it) = it else { return None };
+        let mut all = crate::lock(&self.letters.turns);
+        all.retain(|_, it| matches!(it.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        let (ends, next) = oneshot::channel();
+        Some((all.insert(it.id(), next), ends))
+    }
+
+    /// False: nothing was done with it, because the store does not take that it goes.
+    async fn sends_letter(self: &Arc<Self>, id: Uuid) -> bool {
+        // An update waits as long as this. When the engine leaves already, the next one sends it.
+        let Some(_works) = self.core().working() else { return false };
         let goes = self.changes_letter(id, |it| {
             if !matches!(it.stage, Stage::Holds(at) if at <= now()) {
                 return Err(late("It was taken back."));
@@ -458,7 +542,10 @@ impl Host {
             it.stage = Stage::Goes;
             Ok(it.clone())
         });
-        let Ok(it) = goes else { return };
+        let it = match goes {
+            Ok(it) => it,
+            Err(no) => return no.code != NoCode::Failed,
+        };
         self.waits_now();
         let (went, server) = match self.mailbox_of(&it.feed) {
             Ok(server) => {
@@ -477,27 +564,37 @@ impl Host {
             Err(Fault::Lost(_)) => Stage::Unknown,
             Err(_) => Stage::Draft,
         };
+        let wrong = match went {
+            Err(fault @ (Fault::Says(_) | Fault::SignIn)) => fault.words(),
+            _ => String::new(),
+        };
         // At once, and not with the next look: what one sent stands in its talk.
         if let (Stage::Sent(at), Some(server)) = (stage, &server) {
             self.is_sent(&it, server, at);
         }
-        _ = self.changes_letter(id, |it| {
+        let notes = |it: &mut Wrote| {
             it.stage = stage;
             if matches!(stage, Stage::Sent(_)) {
                 // They lie in its talk from now on, as with every letter that was sent.
                 it.says.text.clear();
                 it.files.clear();
             }
-            if let Err(fault @ (Fault::Says(_) | Fault::SignIn)) = went {
-                it.wrong = fault.words();
-            }
+            it.wrong.clone_from(&wrong);
             Ok(())
-        });
+        };
+        // Else it stands there as going until the next start, and nobody would know that it went.
+        for _ in 0..TRIES {
+            if !self.changes_letter(id, notes).is_err_and(|no| no.code == NoCode::Failed) {
+                break;
+            }
+            sleep(REFUSED).await;
+        }
         if matches!(stage, Stage::Sent(_)) {
             _ = fs::remove_dir_all(self.letter_folder(id));
             _ = self.inbox.with(|b| b.forgets());
         }
         self.waits_now();
+        true
     }
 
     fn is_sent(self: &Arc<Self>, it: &Wrote, server: &Server, at: Ms) {

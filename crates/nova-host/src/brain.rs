@@ -1367,6 +1367,7 @@ impl Host {
         let marks = matches!(it, AskBrain::Do { .. } | AskBrain::Back(_) | AskBrain::Undo(_));
         let done = spawn_blocking(move || match it {
             AskBrain::Look(look) => {
+                let bare = look.bare;
                 // What has a card is found, however short ago somebody looked.
                 host.from_cards();
                 // Whoever looks sees what an agent said just now.
@@ -1390,7 +1391,9 @@ impl Host {
                 host.say_waits(waits, false);
                 drop(saying);
                 let mut it = it;
-                (it.wrote, it.writes) = (host.wrote()?, true);
+                if !bare {
+                    (it.wrote, it.writes) = (host.wrote()?, true);
+                }
                 it.reader = host.reader();
                 it.readers = host.agents.iter().filter_map(|it| Some((it.name().into(), it.reads()?.into()))).collect();
                 for one in host.write(Keep::Soon, |w| w.servers()).unwrap_or_default() {

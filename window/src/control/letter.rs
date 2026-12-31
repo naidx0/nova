@@ -466,6 +466,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
                 if !along { <button class="act bare" data-does="copies" title="Who else gets it" on:click={press(|n| { change(n, |page, _| page.letter.more = true); n.focus_on(CC, None); })}>"Copies"</button> }
             </div>
             if !it.it.elsewhere.is_empty() { <p class="letter-elsewhere" role="note">{format!("The letter came from {}. Its answers go to another address, the one above.", it.it.elsewhere)}</p> }
+            if !it.it.note.is_empty() { <p class="letter-elsewhere" role="note">{it.it.note.clone()}</p> }
             if along {
                 <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (CC, BCC, "Copy"))}</div>
                 <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (BCC, ABOUT, "Hidden copy"))}</div>

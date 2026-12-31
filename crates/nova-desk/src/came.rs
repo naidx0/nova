@@ -1298,6 +1298,8 @@ impl Desk {
                 continue;
             }
             let mut its = self.came.look_on(on, &look);
+            // The page of a phone shows none of the letters that the person writes.
+            its.bare = self.less;
             its.keep = self.came.talk.as_ref().filter(|it| it.0.on == on).map(|it| it.0.n);
             // One that is older knows no filters. It gives all that it has, and what fits is looked for here.
             let known = self.came.part(on).and_then(|it| it.stream.as_ref()).is_none_or(|it| it.sifts.is_some());

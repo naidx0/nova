@@ -462,7 +462,7 @@ async fn a_letter_that_was_going_when_nova_ended_never_goes_again_by_itself() {
 async fn an_update_waits_for_a_letter_that_is_just_going() {
     let folder = tempfile::tempdir().unwrap();
     let post = PostOffice::open("abcd", &[]).unwrap();
-    post.thinks(Duration::from_secs(3));
+    post.thinks(Duration::from_millis(1_200));
     let _host = Engine::quick(folder.path());
     let mut s = Desk::open(folder.path(), &post).await;
     let it = s.begins(Begins::New, None).await;
@@ -485,10 +485,11 @@ async fn a_file_that_was_dropped_just_before_send_goes_with_it() {
     files.iter().for_each(|it| fs::write(it, vec![b'x'; 2_000_000]).unwrap());
     // Nobody waits for one answer before the next thing is done.
     let all = files.iter().map(|at| DoLetter::File { id: it.id, path: at.display().to_string(), gift: false });
+    let had = s.w.no.len() + s.w.got.len();
     for (n, it) in (7_000..).zip(all.chain([DoLetter::Send { id: it.id, says: to_bo() }])) {
         s.w.send(Up::Get { id: n, get: Get::Inbox(AskBrain::Letter(it)) });
     }
-    s.w.until("all of it", |w| w.no.len() + w.got.len() > 10).await;
+    s.w.until("all of it", |w| w.no.len() + w.got.len() == had + 9).await;
     assert_eq!(s.w.no, []);
     s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
     assert_eq!(read(&post.sent()[0]).attachments().count(), 8);

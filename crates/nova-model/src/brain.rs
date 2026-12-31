@@ -450,6 +450,9 @@ pub struct Look {
     /// This one stays though no filter fits it: one reads it, and with that it is unread no more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep: Option<i64>,
+    /// Who asks shows nothing of what the person writes, so none of it goes there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bare: bool,
     pub count: u32,
 }
 
@@ -466,6 +469,7 @@ impl Default for Look {
             sift: Sift::default(),
             days: vec![],
             keep: None,
+            bare: false,
             count: 0,
         }
     }

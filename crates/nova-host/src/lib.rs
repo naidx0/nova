@@ -1941,7 +1941,21 @@ impl Host {
             Get::SkillWays(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skill_ways(workspace).map(Got::SkillWays)));
             }
-            Get::Inbox(it) => self.spawn(async move { give(host.asked_of_inbox(it).await.map(Got::Inbox)) }),
+            Get::Inbox(it) => {
+                let turn = host.letter_turn(&it);
+                self.spawn(async move {
+                    // Until its answer is known the next thing that is done with the same letter waits.
+                    let _next = if let Some((before, next)) = turn {
+                        if let Some(before) = before {
+                            _ = before.await;
+                        }
+                        Some(next)
+                    } else {
+                        None
+                    };
+                    give(host.asked_of_inbox(it).await.map(Got::Inbox));
+                });
+            }
             Get::Plans => self.spawn(async move {
                 give(Ok(Got::Plans(host.ask_plans().await)));
             }),
