@@ -291,8 +291,7 @@ impl Book {
             .map(|j| j.steps.len() + 1 + usize::from(j.after.is_some()) + usize::from(j.late))
             .sum::<usize>();
         // What was sent or fetched by hand changes what is still to be sent.
-        let there = ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes"];
-        let there = inner.repo.git.word(&there).unwrap_or_default();
+        let there = inner.repo.here(false).there();
         // What cannot be read is in no tree, and is said all the same.
         let not = format!("{:?}{:?}", now.locked, now.closed);
         let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{id}{steps}{there}{not}").as_bytes()).simple().to_string();
@@ -403,6 +402,8 @@ impl Inner {
     /// The two moments of a span, the job when it is one, and whether that is the last.
     fn ends_of(&mut self, thing: ThingId, span: Span) -> Result<(Moment, Moment, Option<Job>, bool)> {
         let now = self.repo.moment()?;
+        // Before anything is asked of commits: it says whether what is known of them still holds.
+        self.repo.here(false);
         let job = match span {
             Span::At(_) => return no(NoCode::Invalid, "This is no job."),
             // In a copy for one helper all of it is one thing.
@@ -419,12 +420,12 @@ impl Inner {
                 return Ok((origin.began.clone(), now, None, false));
             }
             let base = match span {
-                Span::Branch => out::left_from(&self.repo)?,
+                Span::Branch => out::left_from(&mut self.repo)?,
                 _ => now.head.clone(),
             };
             let tree = match base {
-                Some(commit) => self.repo.mine.word(&["rev-parse", &format!("{commit}^{{tree}}")])?,
-                None => self.repo.empty()?,
+                Some(commit) => self.repo.tree_of(&commit)?,
+                None => Repo::empty(&now.tree),
             };
             return Ok((Moment { tree, head: now.head.clone(), ..Moment::default() }, now, None, false));
         };
@@ -448,9 +449,10 @@ impl Inner {
             look.span = Span::Folder;
         }
         look.folder = self.repo.root.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        look.branch = out::branch(&self.repo);
+        look.branch.clone_from(&self.repo.here(false).branch);
         self.notes(&mut look, &now, job.as_ref());
 
+        let head = self.in_head(&patch, &before, now.head.as_deref())?;
         let steps = self.steps_for(&before, job.as_ref());
         let others = self.others(job.as_ref());
         let ended = job.as_ref().and_then(|j| j.after.as_ref());
@@ -458,7 +460,6 @@ impl Inner {
             Some(after) => Some(names(&self.repo, &before.tree, &after.tree)?.into_iter().collect()),
             None => None,
         };
-        let head = self.in_head(&patch, now.head.as_deref())?;
         let texts = self.texts(&patch, steps.iter().chain(&others).copied(), after.as_ref())?;
         let bytes = patch.files.iter().filter(|f| matches!(f.holds, Holds::Binary | Holds::Picture));
         let sizes = self.repo.sizes(bytes.flat_map(|f| [&f.old, &f.new]).flatten().map(|s| &*s.id));
@@ -528,7 +529,7 @@ impl Inner {
             all,
             needs: self.needs(),
         };
-        look.out = out::goes_out(&self.repo, self.gh.is_some(), &self.state.urls);
+        look.out = out::goes_out(&mut self.repo, self.gh.is_some(), &self.state.urls);
         Ok(Shown { look, files, from, patch, before, now, kept: self.state.kept.clone() })
     }
 
@@ -547,11 +548,25 @@ impl Inner {
         (self.needs() == Needs::Name).then(|| "Git puts a name on each commit, and does not know yours.".into())
     }
 
+    /// The settings name somebody plainly. In all other cases git puts a name together from what it finds, or does not.
+    fn says_who(&self) -> bool {
+        let Ok(Some(set)) = self.repo.git.settings() else { return false };
+        let plain = |name| set.get(name).is_some_and(|it| it.contains(char::is_alphanumeric));
+        let others = ["GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE"];
+        plain("user.name")
+            && plain("user.email")
+            && !set.has("committer.name")
+            && !set.has("committer.email")
+            && others.iter().all(|it| std::env::var_os(it).is_none())
+    }
+
     fn needs(&self) -> Needs {
         if self.repo.git_dir.is_none() {
             return Needs::History;
         }
-        let named = self.named.load(Relaxed) || self.repo.git.run(&["var", "GIT_COMMITTER_IDENT"], b"").is_ok();
+        let named = self.named.load(Relaxed)
+            || self.says_who()
+            || self.repo.git.run(&["var", "GIT_COMMITTER_IDENT"], b"").is_ok();
         self.named.store(named, Relaxed);
         if named { Needs::Nothing } else { Needs::Name }
     }
@@ -617,8 +632,16 @@ impl Inner {
     }
 
     /// Which of the changed files are in the last commit as they are now.
-    fn in_head(&self, patch: &Patch, head: Option<&str>) -> Result<BTreeSet<String>> {
+    fn in_head(&self, patch: &Patch, before: &Moment, head: Option<&str>) -> Result<BTreeSet<String>> {
         let Some(head) = head else { return Ok(BTreeSet::new()) };
+        // Compared with the last commit the patch says it itself, but for another repository in here.
+        let plain = |f: &File| [&f.old, &f.new].into_iter().flatten().all(|it| it.mode != "160000");
+        if patch.files.iter().all(plain) && self.repo.knows_tree(head).is_some_and(|it| it == before.tree) {
+            let id = |it: &Option<Side>| it.as_ref().map(|it| it.id.clone());
+            let same = |f: &&File| id(&f.old).filter(|_| f.was.is_none()) == id(&f.new);
+            let files = patch.files.iter().filter(|f| !f.path.contains('\n'));
+            return Ok(files.filter(same).map(|f| f.path.clone()).collect());
+        }
         let ask: String =
             patch.files.iter().filter(|f| !f.path.contains('\n')).map(|f| format!("{head}:{}\n", f.path)).collect();
         if ask.is_empty() {
