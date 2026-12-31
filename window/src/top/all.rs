@@ -14,7 +14,7 @@ use crate::start::Icon;
 use crate::{clock, marks, pages, rove};
 
 const NAME: &str = "All tabs";
-/// So many of those that were closed stand there. Who looks for an older one writes.
+/// So many of those that were closed stand there, beside what runs on. Who looks for an older one writes.
 const FEW: usize = 5;
 /// So many are found with a word.
 const MANY: usize = 12;
@@ -53,7 +53,8 @@ fn shown<'a>(nova: &'a Nova) -> (Vec<Open<'a>>, Vec<Closed<'a>>) {
     open.retain(|it| is_meant(nova, it.main, it.look.name, &words));
     let mut closed = nova.desk.closed_tabs();
     closed.retain(|it| is_meant(nova, it.main, it.name, &words));
-    closed.truncate(if words.trim().is_empty() { FEW } else { MANY });
+    let runs = closed.iter().take_while(|it| it.runs).count();
+    closed.truncate(if words.trim().is_empty() { runs + FEW } else { MANY });
     (open, closed)
 }
 
@@ -160,7 +161,8 @@ impl Area for All {
                         <button class="row all-go" title={tab.name} on:click={opens({ let (id, main) = (tab.id, tab.main); move |n| opens_again(n, id, main) })}>
                             {|doc: &mut Document, at| super::sign(doc, at, nova, tab.main, false)}
                             <span class="fades">{tab.name}</span>
-                            if let Some(then) = tab.at { <span class="all-when">{|doc: &mut Document, at| {
+                            if tab.runs { <span class="all-when">"runs"</span> }
+                            if let Some(then) = tab.at.filter(|_| !tab.runs) { <span class="all-when">{|doc: &mut Document, at| {
                                 let by_itself = tab.by_itself;
                                 clock::tells(doc, at, then, move |ms| if by_itself { format!("by itself, {}", words::ago(ms)) } else { words::ago(ms) })
                             }}</span> }
