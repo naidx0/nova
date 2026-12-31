@@ -499,17 +499,17 @@ async fn an_older_nova_opens_what_came_and_loses_nothing() {
     }
 }
 
-/// A line of 200 MB, lines that are cut and lines that are nested without end: what is around them comes, and Nova holds none
+/// A line of 180 MB, lines that are cut and lines that are nested without end: what is around them comes, and Nova holds none
 /// of it.
 #[tokio::test]
-async fn a_line_of_two_hundred_megabytes_costs_no_memory() {
+async fn a_line_without_an_end_costs_no_memory() {
     let folder = tempfile::tempdir().unwrap();
     let home = folder.path();
     let path = log(home, ".claude/projects/a/one.jsonl", &[claude(home, "one", "Fix the till")]);
     let mut file = fs::File::options().append(true).open(&path).unwrap();
     file.write_all(b"{\"type\":\"assistant\",\"message\":{\"content\":\"").unwrap();
     let part = vec![b'x'; 1 << 20];
-    (0..200).for_each(|_| file.write_all(&part).unwrap());
+    (0..180).for_each(|_| file.write_all(&part).unwrap());
     let deep = "[".repeat(100_000);
     write!(file, "\"}}}}\n{deep}\n{{\"type\":\n\u{0}\n{}\n", answers("Fixed.")).unwrap();
     drop(file);
@@ -621,4 +621,56 @@ async fn a_command_that_the_person_ran_first_is_no_name_in_the_list() {
     let _engine = Engine::start(home);
     let mut w = Window::open(home);
     assert_eq!(looks(&mut w).await.rows[0].name, "Fix the till");
+}
+
+/// A small file can hold a very large log. It is not read as a whole, the list says it, and the others come.
+#[tokio::test]
+async fn a_log_that_is_too_large_does_not_come_and_the_list_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path();
+    let meta = format!("{}\n", json!({"type": "session_meta", "payload": {"id": "zipped", "cwd": home}}));
+    // One part as it is, and then the same letter 128 KB long, again and again.
+    let zipped = |parts: usize| {
+        let mut all = vec![0x28, 0xb5, 0x2f, 0xfd, 0, 56];
+        all.extend(&((meta.len() as u32) << 3).to_le_bytes()[..3]);
+        all.extend(meta.as_bytes());
+        for n in 1..=parts {
+            all.extend(&((128u32 << 10) << 3 | 1 << 1 | u32::from(n == parts)).to_le_bytes()[..3]);
+            all.push(b'\n');
+        }
+        all
+    };
+    let at = home.join(".codex/sessions/rollout-one.jsonl.zst");
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    fs::write(&at, zipped(1_700)).unwrap();
+    let plain = log(home, ".claude/projects/a/plain.jsonl", &[claude(home, "plain", "Read all")]);
+    fs::File::options().append(true).open(plain).unwrap().set_len(201_000_000).unwrap();
+    log(home, ".claude/projects/a/one.jsonl", &[claude(home, "one", "Fix the till")]);
+    let _engine = Engine::start(home);
+    let mut w = Window::open(home);
+    let all = looks(&mut w).await;
+    assert_eq!(all.rows.iter().map(|it| &*it.session).collect::<Vec<_>>(), ["one"]);
+    assert!(
+        all.issues.iter().any(|it| it == "2 of them are larger than 200 MB and do not come over."),
+        "{:?}",
+        all.issues
+    );
+    w.ok(brings(&all.rows[0])).await;
+    // One below that is there as ever.
+    fs::write(&at, zipped(100)).unwrap();
+    let all = looks(&mut w).await;
+    assert!(all.rows.iter().any(|it| it.session == "zipped"), "{all:?}");
+}
+
+/// A folder that cannot be opened is not left out in silence.
+#[tokio::test]
+async fn a_place_that_cannot_be_opened_is_said() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path();
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(home.join(".claude/projects"), "").unwrap();
+    let _engine = Engine::start(home);
+    let mut w = Window::open(home);
+    let all = looks(&mut w).await;
+    assert!(all.issues.iter().any(|it| it == "1 of them could not be read."), "{:?}", all.issues);
 }

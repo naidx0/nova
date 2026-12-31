@@ -602,4 +602,55 @@ mod tests {
         assert_eq!(all, ["me: Fix the till", "it: I will look.\n\nNow.", "Other(\"todo\")", "it: Done."]);
         assert_eq!((&*talk.row.name, &*talk.row.session, talk.unknown), ("Fix the till", "g1", 0));
     }
+
+    /// What a program puts into the place of the person's words is none of them, also under a name that nobody here knows.
+    #[test]
+    fn only_what_the_person_wrote_is_theirs() {
+        let claude = |text: &str| json!({"type": "user", "message": {"role": "user", "content": text}});
+        let codex = |text: &str| json!({"type": "event_msg", "payload": {"type": "user_message", "message": text}});
+        let omp = |text: &str| json!({"type": "message", "message": {"role": "user", "content": text}});
+        for (agent, line) in [("claude", &claude as &dyn Fn(&str) -> Value), ("codex", &codex), ("omp", &omp)] {
+            for theirs in [
+                "<bash-input>TOKEN=k3y deploy</bash-input>",
+                "<bash-stdout>k3y</bash-stdout><bash-stderr></bash-stderr>",
+                "<bash-stderr>k3y",
+                "<user_shell_command>\n<command>\nprintenv\n</command>\nk3y\n</user_shell_command>",
+                "<something-new at=\"now\">k3y</something-new>",
+                "\n <New_Thing>k3y</New_Thing> and k3y",
+                "This session is being continued from a previous conversation that ran out of context. k3y",
+                "Another language model started to solve this problem and k3y",
+            ] {
+                let (talk, all) = reads(agent, &[line(theirs), line("Fix the till")]);
+                assert_eq!(
+                    (all, &*talk.row.name),
+                    (vec!["me: Fix the till".into()], "Fix the till"),
+                    "{agent}: {theirs}"
+                );
+            }
+            for (whole, own) in [
+                ("Fix it <system-reminder>k3y</system-reminder> now", "Fix it  now"),
+                ("Fix it <bash-stdout>a</bash-stdout> k3y</bash-stdout> now", "Fix it  now"),
+                ("Fix it <bash-stdout>k3y", "Fix it"),
+                ("Fix it <new-thing>k3y</new-thing>", "Fix it"),
+                ("# Context from my IDE setup:\n## Selection\nk3y\n## My request for Codex:\nFix it", "Fix it"),
+                (
+                    "Why is /users/<user_id>/posts slow, and <b>who</b> uses a < b?",
+                    "Why is /users/<user_id>/posts slow, and <b>who</b> uses a < b?",
+                ),
+                ("I <3 it", "I <3 it"),
+            ] {
+                assert_eq!(reads(agent, &[line(whole)]).1, [format!("me: {own}")], "{agent}: {whole}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_message_in_pieces_ends_where_one_line_to_a_window_does() {
+        let piece = json!({"method": "session/update", "params": {"sessionId": "g1", "update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "\u{1}\u{e9}".repeat(300_000)}}}});
+        let (_, all) = reads("grok", &vec![piece; 9]);
+        assert_eq!(all.len(), 1);
+        assert!(serde_json::to_string(&all[0]).unwrap().len() < 15 << 20, "{}", all[0].len());
+        assert!(all[0].ends_with("The rest was too long and did not come over.)"));
+    }
 }
