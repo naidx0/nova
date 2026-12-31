@@ -1,5 +1,6 @@
+import {isCut} from "./again.mjs"
 import {away, inbox} from "./inbox.mjs"
-import {WAITS, absent, ago, asleep, button, el, icon, isCut, lower, lowered, node, sheet} from "./kit.mjs"
+import {WAITS, absent, ago, asleep, button, el, icon, lower, lowered, node, sheet} from "./kit.mjs"
 import {leaves, sessions} from "./list.mjs"
 import {plan} from "./plan.mjs"
 import {copy, looks, talk} from "./talk.mjs"

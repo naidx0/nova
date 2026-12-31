@@ -57,8 +57,6 @@ export function clock(item, now) {
     }
 }
 export const WAITS = "What you send waits here until it is back"
-/** Nothing goes to the computer now: it is away, or this phone has no net. */
-export const isCut = reach => reach === "Away" || reach === "Offline"
 /** Which computer is away. A guest has no sign of it: that one is somebody else's. */
 export const absent = view => view.owner && view.reach === "Away" && view.which
 /** The computer that is away, as in the window: its own sign, dimmed, with one small mark, and its short name. */

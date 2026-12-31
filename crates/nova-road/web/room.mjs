@@ -1,3 +1,5 @@
+import {isCut} from "./again.mjs"
+
 const el = id => document.getElementById(id)
 const peopleButton = el("people")
 const room = el("room")

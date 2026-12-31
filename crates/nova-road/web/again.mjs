@@ -14,6 +14,9 @@ export const happened = (online, relay) =>
 export const stands = (online, fresh, reach) =>
     reach === "Away" ? reach : !online ? "Offline" : !fresh && reach === "Here" ? "Connecting" : reach
 
+/** Nothing goes to the computer now: it is away, or this phone has no net. */
+export const isCut = reach => reach === "Away" || reach === "Offline"
+
 /** One try after another, until one succeeds or the person goes another way. */
 export class Again {
     #time
