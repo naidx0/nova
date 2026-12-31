@@ -496,6 +496,11 @@ impl Desk {
         self.show(Show::Box(thing));
     }
 
+    /// Whether the agent of `thing` works where `it` lies.
+    pub fn on_one_computer(&self, it: ThingId, thing: ThingId) -> bool {
+        self.host_of(it.0) == Some(self.host_for(thing))
+    }
+
     /// This session, page, terminal or file as a chip for this box, where the agent of it can read it.
     pub fn chip_of(&self, thing: ThingId, it: ThingId) -> Option<String> {
         let row = self.thing(it).filter(|_| it != thing && self.host_of(it.0) == Some(self.host_for(thing)))?;

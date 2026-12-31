@@ -7,6 +7,7 @@ use stencil_ui::{Document, EventKind, NodeId, PointerButton, ui};
 
 use crate::files::{self, kept};
 use crate::float::Under;
+use crate::gives;
 use crate::nova::Nova;
 use crate::press::{hand, item, open, soon, taken};
 use crate::start::Icon;
@@ -188,6 +189,15 @@ pub fn listen(doc: &mut Document, scroll: NodeId, thing: ThingId) {
                 });
             }
         });
+    });
+    // What came out of it is taken by its card or its name under the answer. In the words one marks words.
+    doc.on(scroll, EventKind::PointerDown, move |doc, ev| {
+        if ev.button == PointerButton::Primary
+            && let Some(card) = doc.closest(ev.target, ".made-go, .made-last")
+            && let Some(path) = link(doc, card).and_then(|it| leads(&it).1)
+        {
+            gives::files::takes(doc, ev, card, thing, path);
+        }
     });
     doc.on_capture_event(scroll, EventKind::PointerDown, move |doc, ev| {
         if ev.button == PointerButton::Secondary

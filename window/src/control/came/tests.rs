@@ -5,8 +5,8 @@ use nova_desk::View;
 use std::path::Path;
 use stencil_ui::{Modifiers, PointerButton};
 
-pub mod pulled;
 mod feel;
+pub mod pulled;
 mod put;
 
 /// Something came in from outside.

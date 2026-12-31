@@ -6,6 +6,7 @@ use nova_desk::View;
 use nova_model::ThingId;
 use stencil_ui::{DragData, DragKinds, DragOps, DropOp, InputEvent, Key, Modifiers, PointerButton};
 
+use crate::control::came::tests::pulled::Film;
 use crate::table::tests::{begins, row_of, sessions};
 use crate::tests::Screen;
 
@@ -157,11 +158,9 @@ fn files_over_a_session_that_goes_are_given_to_nobody() {
     assert_eq!((files(&s, all[1]).len(), s.window.nova.desk.tabs().len()), (0, 1));
 }
 
-/// What an agent made goes from its answer to another session, and Escape brings it back.
-#[test]
-fn a_file_goes_from_an_answer_to_another_session() {
-    let mut s = Screen::new();
-    let other = begins(&mut s, "Till");
+/// A session in a folder of its own whose answer made a file, and one before it, "Till on one page".
+fn made(s: &mut Screen) -> (ThingId, ThingId, PathBuf) {
+    let other = begins(s, "Till on one page");
     s.press("#new-tab");
     let thing = s.window.nova.here().unwrap();
     let folder = s.folder().join("shop");
@@ -174,11 +173,19 @@ fn a_file_goes_from_an_answer_to_another_session() {
     s.say("edit notes.md # Mine\nsay The notes are in notes.md.");
     s.until("the card", |s| !s.all(".made-go").is_empty());
     s.run(400.0);
+    (other, thing, folder)
+}
+
+/// What an agent made goes from its answer to another session, and Escape brings it back.
+#[test]
+fn a_file_goes_from_an_answer_to_another_session() {
+    let mut s = Screen::new();
+    let (other, thing, folder) = made(&mut s);
     let card = s.one(".made-go");
     let (from, to) = (s.middle(card), over(&mut s, other));
     s.carries(from, to);
     assert_eq!(s.says(".carried .fades:not(.gives-to)"), "notes.md");
-    assert_eq!(s.says(".gives-to"), "Give to Till");
+    assert_eq!(s.says(".gives-to"), "Give to Till on one page");
     s.key(Key::Escape, Modifiers::default());
     s.run(400.0);
     assert_eq!((files(&s, other).len(), s.all(".carried").len()), (0, 0));
@@ -211,4 +218,60 @@ fn a_file_goes_from_an_answer_to_another_session() {
     let card = s.one(".made-go");
     s.press_with(card, PointerButton::Primary);
     s.until("the file", |s| s.all(".pane").len() == 2);
+}
+
+/// `NOVA_PICTURES=<folder>`: single pictures for a film.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_file_out_of_an_answer() {
+    film((1440.0, 900.0));
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_a_file_out_of_an_answer_at_480() {
+    film((480.0, 900.0));
+}
+
+fn film(size: (f32, f32)) {
+    let Some(mut film) = Film::new(&format!("27-drag-file-{}-", size.0), size, 2) else { return };
+    let mut s = Screen::new();
+    let (other, ..) = made(&mut s);
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    film.begins(&mut s, "A file out of an answer");
+    let card = s.one(".made-go");
+    film.takes(&mut s, card);
+    if size.0 < 640.0 {
+        film.moves(&mut s, (5.0, 420.0), 80);
+        film.runs(&mut s, 100);
+    }
+    let to = over(&mut s, other);
+    film.moves(&mut s, to, 90);
+    film.runs(&mut s, 44);
+    film.lets_go(&mut s, 90);
+    film.moves(&mut s, (size.0 * 0.6, size.1 * 0.7), 50);
+    film.runs(&mut s, 50);
+    assert_eq!(files(&s, other).len(), 1);
+}
+
+/// The system draws what is in the hand there, so only what the window does with it shows.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_files_from_outside() {
+    let (mut s, all) = sessions(&["Receipt one cent off", "Berth in May"]);
+    let folder = file(&s, "prices.txt");
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.run(600.0);
+    let (row, place) = (over(&mut s, all[0]), empty(&mut s));
+    for (name, at, many) in [("row", row, 1), ("empty", place, 3)] {
+        comes(&mut s, at, many);
+        s.run(400.0);
+        s.shot(&format!("27-files-outside-{name}"));
+        s.does(InputEvent::DragLeave);
+        s.run(300.0);
+    }
+    comes(&mut s, row, 1);
+    drops(&mut s, row, &[&folder]);
+    s.shot("27-files-outside-given");
 }

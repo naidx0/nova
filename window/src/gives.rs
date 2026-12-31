@@ -29,6 +29,7 @@ use crate::rooms;
 use crate::start::Icon;
 use crate::table::{self, Does, Place, Taken, What};
 
+pub mod files;
 #[cfg(test)]
 pub mod files_tests;
 
@@ -425,6 +426,40 @@ fn page_of(nova: &Nova, given: &Given) -> Option<String> {
     nova.desk.place_outside(of)?.url
 }
 
+/// Its sides, for what can stand beside it, and else the box of its talk.
+fn in_pane(nova: &Nova, id: u64, x: f32, r: Box4, beside: bool) -> Option<(Place, Option<ThingId>, Box4)> {
+    let part = nova.larger();
+    let edge = (r[2] * 0.2).clamp(EDGE.0 * part, EDGE.1 * part);
+    let half = |left: f32| [left, r[1], r[2] / 2.0, r[3]];
+    if beside && x < edge {
+        return Some((Place::Side, None, half(r[0])));
+    }
+    if beside && x > r[2] - edge {
+        return Some((Place::Side, None, half(r[0] + r[2] / 2.0)));
+    }
+    let pane = nova.desk.tab()?.panes().iter().find(|it| it.id == id)?.view;
+    let (View::Thing(thing) | View::New(thing)) = pane else { return None };
+    Some((Place::Box, Some(thing), r))
+}
+
+/// At which side of a pane that wide, and what is said there.
+fn at_side(id: u64, x: f32, r: Box4) -> (To, String) {
+    (To::Beside(id, if x < r[2] / 2.0 { Side::Left } else { Side::Right }), "Open beside".into())
+}
+
+/// It opens as a tab, and that goes beside this pane.
+fn opens_beside(nova: &mut Nova, pane: u64, side: Side, opens: impl FnOnce(&mut Nova)) {
+    let Some(was) = nova.desk.tab().map(|it| it.id) else { return };
+    opens(nova);
+    nova.act(|d| {
+        let new = d.front().thing().filter(|_| d.tab().is_some_and(|it| it.id != was));
+        d.go_tab(was);
+        if let Some(new) = new {
+            d.put_down(Hold::Thing(new), Onto::Pane(pane, side));
+        }
+    });
+}
+
 pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Option<Over> {
     // Over whom that is, for who takes it there.
     let (place, whose, light) = match at {
@@ -435,20 +470,7 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
         Below::Group(_, r) => (Place::Group, None, *r),
         Below::Tabs(r) => (Place::Tabs, None, *r),
         Below::Place(..) => return None,
-        Below::Pane(id, x, r) => {
-            let part = nova.larger();
-            let edge = (r[2] * 0.2).clamp(EDGE.0 * part, EDGE.1 * part);
-            let half = |left: f32| [left, r[1], r[2] / 2.0, r[3]];
-            match page_of(nova, given) {
-                Some(_) if *x < edge => (Place::Side, None, half(r[0])),
-                Some(_) if *x > r[2] - edge => (Place::Side, None, half(r[0] + r[2] / 2.0)),
-                _ => {
-                    let pane = nova.desk.tab()?.panes().iter().find(|it| it.id == *id)?.view;
-                    let (View::Thing(thing) | View::New(thing)) = pane else { return None };
-                    (Place::Box, Some(thing), *r)
-                }
-            }
-        }
+        Below::Pane(id, x, r) => in_pane(nova, *id, *x, *r, page_of(nova, given).is_some())?,
         Below::Fold(r) => {
             return Some(is_over(nova, To::List, HOLD_STILL.into(), *r, "lands gives-light over-row", was));
         }
@@ -469,8 +491,7 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
         Does::Tab => page_of(nova, given).map(|_| (To::Tab, "Open as a tab".into()))?,
         Does::Beside => {
             let Below::Pane(id, x, r) = at else { return None };
-            let side = if *x < r[2] / 2.0 { Side::Left } else { Side::Right };
-            (To::Beside(*id, side), "Open beside".into())
+            at_side(*id, *x, *r)
         }
         Does::Sorts => return None,
     };
@@ -540,15 +561,8 @@ pub fn lands(nova: &mut Nova, given: &Rc<Given>, to: To) {
         }
         To::Tab => _ = given.of.first().is_some_and(|of| nova.act(|d| d.go_there(*of))),
         To::Beside(pane, side) => {
-            let (Some(of), Some(was)) = (given.of.first(), nova.desk.tab().map(|it| it.id)) else { return };
-            nova.act(|d| {
-                d.go_there(*of);
-                let new = d.front().thing();
-                d.go_tab(was);
-                if let Some(new) = new {
-                    d.put_down(Hold::Thing(new), Onto::Pane(pane, side));
-                }
-            });
+            let Some(of) = given.of.first().copied() else { return };
+            opens_beside(nova, pane, side, |n| n.act(|d| _ = d.go_there(of)));
         }
     }
 }

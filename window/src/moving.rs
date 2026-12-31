@@ -3,6 +3,7 @@
 //! land. Whoever can be held says so where it is pressed (`grip`); everything else is here. What is given and moves nowhere
 //! (`gives`) is held in the same way, and only where it can go to is another question.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use nova_desk::notice::About;
@@ -78,6 +79,8 @@ struct Grip {
     /// A finger that did not rest yet: until then it scrolls.
     light: Option<TimerId>,
     scroll: AutoScroll,
+    /// The system moves them, and not a press.
+    outside: Option<Rc<gives::files::Files>>,
 }
 
 /// What was pressed, by its name when it has one, and where in it the hand was.
@@ -210,7 +213,7 @@ struct Opened {
 
 /// The button went down on something that can be held.
 pub fn grip(doc: &mut Document, ev: &Event, hold: Hold, name: &str) {
-    takes(doc, ev, Holds::Place(hold), name);
+    takes(doc, ev, ev.current, Holds::Place(hold), name);
 }
 
 /// The same on something that is only given: it stays where it is, whatever happens.
@@ -220,7 +223,12 @@ pub fn gives(doc: &mut Document, ev: &Event, of: impl Fn(&Nova) -> Vec<About> + 
 
 /// And whatever else is given: `table::Taken` says how.
 pub fn taken(doc: &mut Document, ev: &Event, what: impl Fn(&Nova) -> Option<Rc<dyn Taken>> + 'static) {
-    takes(doc, ev, Holds::Gives(Rc::new(what)), "");
+    taken_at(doc, ev, ev.current, what);
+}
+
+/// The same where one place hears of the presses on many things: this one is it.
+pub fn taken_at(doc: &mut Document, ev: &Event, node: NodeId, what: impl Fn(&Nova) -> Option<Rc<dyn Taken>> + 'static) {
+    takes(doc, ev, node, Holds::Gives(Rc::new(what)), "");
 }
 
 /// Whether anything is.
@@ -233,11 +241,11 @@ pub fn has_in_hand(nova: &Nova, of: About) -> bool {
     nova.see::<Offered>().0.as_ref().is_some_and(|it| it.given.is(of))
 }
 
-fn takes(doc: &mut Document, ev: &Event, hold: Holds, name: &str) {
+fn takes(doc: &mut Document, ev: &Event, node: NodeId, hold: Holds, name: &str) {
     let arm = Arm::new(Vec2::new(ev.x, ev.y), FAR, Axis::Both);
     let tab = doc.closest(ev.target, ".tab").map(|it| doc.rect(it).raw());
     let inside = tab.map_or(INSIDE, |r| (ev.x - r.x, ev.y - r.y));
-    let from = Took::new(doc, ev.current, Vec2::new(ev.x, ev.y));
+    let from = Took::new(doc, node, Vec2::new(ev.x, ev.y));
     lets(doc);
     let root = doc.root();
     let light = (ev.pointer.kind == PointerType::Touch).then(|| {
@@ -248,7 +256,18 @@ fn takes(doc: &mut Document, ev: &Event, hold: Holds, name: &str) {
         })
     });
     let scroll = AutoScroll::default();
-    let grip = Grip { hold, name: name.into(), arm, at: (ev.x, ev.y), inside, in_row: false, from, light, scroll };
+    let grip = Grip {
+        hold,
+        name: name.into(),
+        arm,
+        at: (ev.x, ev.y),
+        inside,
+        in_row: false,
+        from,
+        light,
+        scroll,
+        outside: None,
+    };
     doc.set_state(root, Some(grip));
 }
 
@@ -311,6 +330,80 @@ pub fn listen(doc: &mut Document) {
     });
 }
 
+/// Files from outside are over the list, so many. True when somebody there could take them. The system moves them, and no
+/// press began here.
+pub fn brought(doc: &mut Document, many: usize, at: (f32, f32)) -> bool {
+    use gives::Below;
+    let there = matches!(
+        gives::under(doc, at),
+        Some(Below::Line(..) | Below::Group(..) | Below::Empty(_) | Below::Fold(_) | Below::New(_) | Below::Nova(_))
+    ) || list_at(doc, at).is_some();
+    if !there {
+        brought_ends(doc, None);
+        return false;
+    }
+    let root = doc.root();
+    if let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::as_mut) {
+        grip.at = at;
+        over(doc, false);
+        return true;
+    }
+    let point = Vec2::new(at.0, at.1);
+    let mut arm = Arm::new(point, 0.0, Axis::Both);
+    arm.advance(point);
+    let given = Rc::new(gives::files::Files::outside(many));
+    let hold: Gets = Rc::new({
+        let given = Rc::clone(&given);
+        move |_| Some(Rc::clone(&given) as Rc<dyn Taken>)
+    });
+    let from = Took::new(doc, root, point);
+    let grip = Grip {
+        hold: Holds::Gives(hold),
+        name: String::new(),
+        arm,
+        at,
+        inside: INSIDE,
+        in_row: false,
+        from,
+        light: None,
+        scroll: AutoScroll::default(),
+        outside: Some(Rc::clone(&given)),
+    };
+    doc.set_state(root, Some(grip));
+    soon(doc, move |n| {
+        n.act(|d| d.hold(true));
+        n.my::<Offered>().0 = Some(Offers { given, plate: Vec2::ZERO, over: None, back: None, list: false });
+    });
+    over(doc, false);
+    true
+}
+
+/// These are let go. True when they are for the list: for what one read last, whatever stands there now.
+pub fn brought_lands(doc: &mut Document, all: Vec<PathBuf>, at: (f32, f32)) -> bool {
+    let root = doc.root();
+    let there = doc.state::<Option<Grip>>(root).is_some_and(|it| it.as_ref().is_some_and(|it| it.outside.is_some()));
+    (there || brought(doc, all.len(), at)) && brought_ends(doc, Some(all))
+}
+
+/// They are let go there, or went away again: then nothing is left of them. True when it was here.
+pub fn brought_ends(doc: &mut Document, all: Option<Vec<PathBuf>>) -> bool {
+    let root = doc.root();
+    // A press that holds something of ours hears nothing of files.
+    let Some(given) = doc.state::<Option<Grip>>(root).and_then(|it| it.as_ref()?.outside.clone()) else { return false };
+    lets(doc);
+    let lands = all.is_some();
+    given.are(all.unwrap_or_default());
+    // Behind what the last move said: it can be quicker than a picture.
+    soon(doc, move |n| {
+        let Some(mut it) = n.my::<Offered>().0.take() else { return };
+        let to = empties(n, &mut it, lands);
+        if let Some(to) = to {
+            given.lands(n, to, it.plate);
+        }
+    });
+    true
+}
+
 /// The window has the keyboard no more, also because the screen was locked: nobody may hear that the button goes up.
 pub fn breaks(doc: &mut Document) {
     ends(doc, false);
@@ -326,13 +419,7 @@ fn ends(doc: &mut Document, lands: bool) {
         all.into_iter().for_each(|it| doc.remove_class(it, "lifted"));
         return hand(doc, move |n| {
             let Some(mut it) = n.my::<Offered>().0.take() else { return };
-            n.act(|d| d.hold(false));
-            let into = it.over.as_ref().filter(|_| lands).and_then(|it| left::head_of(n, &it.to));
-            closes_heads(n, into);
-            if it.list {
-                left::hides(n);
-            }
-            let to = it.over.take().filter(|_| lands).map(|it| it.to);
+            let to = empties(n, &mut it, lands);
             if to.is_none_or(|to| !Rc::clone(&it.given).lands(n, to, it.plate)) {
                 goes_back(n, it, line);
             }
@@ -447,6 +534,18 @@ fn goes_home(nova: &mut Nova, name: &str, hold: Hold, at: (f32, f32), line: Opti
     let given = Rc::new(Home { name: name.into(), of: view(nova, hold) });
     let plate = Vec2::new(at.0, at.1);
     goes_back(nova, Offers { given, plate, over: None, back: None, list: false }, line);
+}
+
+/// What came for a hand that is empty now goes again. Gives where it lands, if it does.
+fn empties(nova: &mut Nova, it: &mut Offers, lands: bool) -> Option<gives::To> {
+    nova.act(|d| d.hold(false));
+    let to = it.over.take().filter(|_| lands).map(|it| it.to);
+    let into = to.as_ref().and_then(|to| left::head_of(nova, to));
+    closes_heads(nova, into);
+    if it.list {
+        left::hides(nova);
+    }
+    to
 }
 
 /// To where the hand took it, and there it fades. Without a line, and with less movement, it fades where it is.
@@ -745,10 +844,11 @@ fn goes_on(doc: &mut Document) {
 /// Whether a head is under the hand that hides who is in it.
 fn head(doc: &mut Document, at: (f32, f32)) {
     let hit = doc.hit_test(at.0, at.1);
-    let head = hit.and_then(|it| doc.closest(it, r#".left .head[aria-expanded="false"]:not(.empty)"#));
+    let head = hit.and_then(|it| doc.closest(it, ".left .head:not(.empty)"));
     let head = head.and_then(|it| name_of(doc, it)).filter(|it| left::can_fold(it));
     soon(doc, move |n| {
         let was = n.see::<Opened>().waits.as_ref();
+        let head = head.filter(|it| !left::is_open(n, it));
         if is_held(n) && was.map(|it| &it.0) != head.as_ref() {
             let at = n.clock + HALF;
             n.quiet::<Opened>().waits = head.map(|it| (it, at));
