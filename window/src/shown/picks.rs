@@ -131,7 +131,7 @@ fn cards(doc: &mut Document, at: NodeId, title: &str, all: &[Pick]) -> NodeId {
                 }
             </div>
             for (n, it) in all.iter().filter(|it| !it.is_card()).enumerate(), key = n {
-                <button class="pick-line part-takes" data-is={&it.name} disabled={true} on:click={|doc: &mut Document, ev: &mut Event| takes(doc, ev.current)}>
+                <button class="act bare pick-line part-takes" data-is={&it.name} disabled={true} on:click={|doc: &mut Document, ev: &mut Event| takes(doc, ev.current)}>
                     <b>{&it.name}</b>
                     for (n, it) in it.says.iter().filter(|it| !it.is_empty()).enumerate(), key = n { <span>{|doc: &mut Document, at| told(doc, at, it)}</span> }
                 </button>
