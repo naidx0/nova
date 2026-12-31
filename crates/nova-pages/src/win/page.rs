@@ -16,9 +16,7 @@ use windows::Win32::System::Com::{IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW, ShellExecuteW};
-use windows::Win32::UI::WindowsAndMessaging::{
-    SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SW_SHOWNORMAL, SystemParametersInfoW,
-};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 
 use super::both::{Page, lies_in};
@@ -74,8 +72,6 @@ pub struct Own {
     broken: Cell<bool>,
     /// The button, whether to open in front, and when the person last pressed or released it.
     in_tab: Cell<Option<(Button, bool, Instant)>>,
-    /// When fingers on a touchpad last moved it.
-    fingers: Cell<Option<Instant>>,
     /// The addresses it came by, the last one first to go back to. The engine knows them until the page is put away, then
     /// they are `older`.
     past: RefCell<Vec<String>>,
@@ -647,9 +643,6 @@ impl Page {
             self.in_tab.set(Some((button, front, Instant::now())));
         }
         let shrink = self.place.get().filter(|p| p.small).map_or(1.0, |p| shrink(&p));
-        if self.follows(&mouse, shrink) {
-            return;
-        }
         let point = POINT { x: (f64::from(mouse.at.0) / shrink) as i32, y: (f64::from(mouse.at.1) / shrink) as i32 };
         let mut keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE.0;
         for (on, key) in [
@@ -714,54 +707,6 @@ impl Page {
         self.with(|c| {
             drop(unsafe { c.by.SendMouseInput(kind, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS(keys), data, point) })
         });
-    }
-
-    /// Fingers on a touchpad come as many small turns of a wheel. The engine takes each for a notch and glides to it for a
-    /// fifth of a second, so the page swam behind the hand. In a window of its own it hears the touchpad itself; one that lies
-    /// in ours cannot (WebView2Feedback 3435), so here the page is moved by just as much, at once.
-    fn follows(&self, mouse: &Mouse, shrink: f64) -> bool {
-        const NOTCH: i32 = 120;
-        /// A turn as large as a notch can be among them.
-        const STILL: Duration = Duration::from_millis(200);
-        let (by, across) = match mouse.does {
-            Does::Wheel(by) => (by, false),
-            Does::WheelAcross(by) => (by, true),
-            _ => return false,
-        };
-        let small = by % NOTCH != 0;
-        // With Ctrl it zooms.
-        if mouse.ctrl || !small && self.fingers.get().is_none_or(|at| at.elapsed() > STILL) {
-            return false;
-        }
-        let mut lines = 3u32;
-        let which = if across { SPI_GETWHEELSCROLLCHARS } else { SPI_GETWHEELSCROLLLINES };
-        // SAFETY: the number outlives the call.
-        let known = unsafe { SystemParametersInfoW(which, 0, Some((&raw mut lines).cast()), Default::default()) };
-        // Some have a whole page for each notch, which only the engine knows how high it is.
-        if known.is_err() || lines == 0 || lines > 100 {
-            return false;
-        }
-        if small {
-            self.fingers.set(Some(Instant::now()));
-        }
-        let mut zoom = 1.0;
-        // SAFETY: a live controller on its own thread, and the number outlives the call.
-        self.with(|c| drop(unsafe { c.controller.ZoomFactor(&raw mut zoom) }));
-        // As far as the engine goes for it: a line is 100 / 3, also where one zoomed in. What it is told counts in the page's own.
-        let way = f64::from(by) / f64::from(NOTCH) * f64::from(lines) * 100.0 / 3.0 / zoom;
-        // Up is positive for a wheel, and so is right. In the page it is down and right.
-        let [x, y] = match (across, mouse.shift) {
-            (true, _) => [way, 0.0],
-            (_, true) => [-way, 0.0],
-            _ => [0.0, -way],
-        };
-        let scale = shrink * self.place.get().filter(|p| !p.small).map_or(1.0, |p| p.scale) * zoom;
-        let at = [mouse.at.0, mouse.at.1].map(|it| f64::from(it) / scale);
-        let wheel = json!({
-            "type": "mouseWheel", "x": at[0], "y": at[1], "deltaX": x, "deltaY": y, "modifiers": if mouse.shift { 8 } else { 0 },
-        });
-        self.fire("", "Input.dispatchMouseEvent", &wheel);
-        true
     }
 
     pub fn focus(self: &Rc<Self>) {
