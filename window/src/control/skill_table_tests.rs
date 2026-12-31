@@ -25,7 +25,7 @@ fn shows(s: &mut Screen) {
     s.press("#to-connections");
     s.until("the skills", |s| !s.all("#skills").is_empty());
     s.press("#skills");
-    s.until("what is known of them", |s| s.says(".skill").contains("word"));
+    s.until("what is known of them", |s| s.says(".skill").contains("Today"));
     s.over_nothing();
     s.run(300.0);
 }
@@ -62,21 +62,30 @@ fn the_table_of_skills_says_what_each_is_for_where_it_works_since_when_and_how_o
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(400.0);
     let heads = |s: &Screen| s.each(".skill-heads button span");
-    assert_eq!(heads(&s), ["Name", "Works in", "Added", "Used", "Each session"]);
+    assert_eq!(heads(&s), ["Name", "Added", "Used", "Words each session"], "all work everywhere: no column says it");
     assert_eq!(names(&s), ["deploy", "letters", "tables"], "nobody used one yet, so by their names");
     assert_eq!(cell(&s, "letters", ".skill-what"), THREE[0].1);
-    assert_eq!(cell(&s, "letters", ".of-in"), "All projects");
     assert_eq!(cell(&s, "letters", ".of-added"), "Today");
-    assert_eq!(cell(&s, "letters", ".of-adds"), "9 words");
-    // It was here before anybody counted, and nobody knows what was then.
-    assert_eq!(cell(&s, "letters", ".of-used"), "Not known");
+    assert_eq!(cell(&s, "letters", ".of-adds"), "9", "the unit stands in the head");
+    // It was here before anybody counted, and nobody knows what was then. The pointer says so, and not ten rows.
+    assert_eq!(cell(&s, "letters", ".of-used"), "");
+    assert_eq!(title(&s, "letters", ".of-used"), "Not counted before 0.0.12");
+    // Numbers stand under each other, and under the end of what they are.
+    for what in [".of-added", ".of-used", ".of-adds"] {
+        let head = s.part(s.one(".skill-heads"), &format!("{what} button span"));
+        let cell = s.part(row(&s, "letters"), what);
+        let ends = [head, cell].map(|it| s.rect(it)).map(|it| it[0] + it[2]);
+        assert!((ends[0] - ends[1]).abs() < 0.6, "{what}: {ends:?}");
+    }
+    // Two buttons do two things and say which.
+    assert_eq!([s.says("#skills-add"), s.says("#shop-add")], ["Add a skill", "Connect something"]);
     // At 1200 there are as many, below that what is most asked for, and in half a window its name and when it was used.
     s.window.ui.set_viewport(1200.0, 900.0, 1.0);
     s.run(400.0);
-    assert_eq!(heads(&s).len(), 5);
+    assert_eq!(heads(&s).len(), 4);
     s.window.ui.set_viewport(860.0, 900.0, 1.0);
     s.run(400.0);
-    assert_eq!(heads(&s), ["Name", "Each session", "Last used"]);
+    assert_eq!(heads(&s), ["Name", "Words each session", "Last used"]);
     s.window.ui.set_viewport(480.0, 900.0, 1.0);
     s.run(400.0);
     assert_eq!(heads(&s), ["Name", "Last used"]);
@@ -95,12 +104,17 @@ fn a_skill_that_was_used_stands_first_and_says_how_often_when_and_by_whom() {
     s.until("it was counted", |s| s.window.nova.desk.running().is_empty());
     shows(&mut s);
     s.until("the new one", |s| names(s).len() == 4);
-    assert_eq!(names(&s), ["tables", "deploy", "letters", "weekly"]);
-    assert_eq!(cell(&s, "tables", ".of-used"), "1 time");
+    assert_eq!(names(&s), ["tables", "weekly", "deploy", "letters"]);
+    assert_eq!(cell(&s, "tables", ".of-used"), "1");
     let says = title(&s, "tables", ".of-used");
     assert!(says.starts_with("Last used ") && says.ends_with(" by Pretend"), "{says}");
     assert_eq!(cell(&s, "weekly", ".of-used"), "Never");
-    assert_eq!(cell(&s, "deploy", ".of-used"), "Not known");
+    assert_eq!(cell(&s, "deploy", ".of-used"), "");
+    // Turned round what is not known stays last: it is neither the most nor the least.
+    s.press(".skill-heads .of-used button");
+    assert_eq!(names(&s), ["weekly", "tables", "deploy", "letters"]);
+    s.press(".skill-heads .of-used button");
+    assert_eq!(names(&s), ["tables", "weekly", "deploy", "letters"]);
     s.window.ui.set_viewport(860.0, 900.0, 1.0);
     s.run(400.0);
     assert_eq!(cell(&s, "tables", ".of-used"), "now");
@@ -152,7 +166,7 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     s.until("they are off there", |s| {
         cell(s, "letters", ".of-in") == "Not in Shop" && cell(s, "tables", ".of-in") == "Not in Shop"
     });
-    assert_eq!(cell(&s, "deploy", ".of-in"), "All projects");
+    assert_eq!(cell(&s, "deploy", ".of-in"), "", "only what does not work everywhere says where");
     s.press("[data-does=\"skills-away\"]");
     s.until("they are away", |s| names(s) == ["deploy"] && s.each(".need-chose") == ["Put away", "Put away"]);
     assert!(s.all(".shop-bar .centre-picked").is_empty(), "none is chosen any more");

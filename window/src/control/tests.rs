@@ -5269,10 +5269,9 @@ fn no_sign_of_a_service_a_skill_an_agent_or_a_computer_stands_in_a_box() {
     }
 }
 
-/// All in that list are of one kind, so a sign says nothing. The words stay on the edge of the others, also in the row that is
-/// open.
+/// "Lost skills still need icons": one quiet sign for all of them, no coloured square and no letter.
 #[test]
-fn a_skill_and_a_plugin_have_no_sign_at_all() {
+fn each_skill_has_the_sign_of_skills_and_the_box_takes_its_place() {
     let (mut s, _) = shop(1);
     s.until("both skills", |s| s.all(".skill").len() == 2);
     let edge = s.part(s.one(".skill-heads"), ".of-name span");
@@ -5281,11 +5280,22 @@ fn a_skill_and_a_plugin_have_no_sign_at_all() {
         let says = s.window.ui.text_content(row);
         let words = s.part(row, ".skill-name");
         assert!((s.rect(words)[0] - edge).abs() < 0.5, "{says}");
-        assert!(s.window.ui.query_all_in(row, ".skill-opens .ico, .skill-opens svg").unwrap().is_empty(), "{says}");
+        let (sign, box_) = (s.part(row, ".skill-sign .ico"), s.part(row, ".mail-box"));
+        let [a, b] = [sign, box_].map(|it| s.rect(it)).map(|it| it[0] + it[2] / 2.0);
+        assert!((a - b).abs() < 0.6, "{says}: one place for both, {a} and {b}");
+        let seen = |s: &Screen, it: NodeId| {
+            s.window.ui.node(it).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0)
+        };
+        let host = s.part(row, ".skill-sign");
+        assert_eq!((seen(&s, host), seen(&s, box_)), (1.0, 0.0), "{says}: at rest");
+        s.over(row);
+        s.run(300.0);
+        assert_eq!((seen(&s, host), seen(&s, box_)), (0.0, 1.0), "{says}: under the pointer");
+        s.over_nothing();
+        s.run(300.0);
     }
     opened(&mut s, "notes");
-    let (head, open) = (s.one(".shop-open h2"), s.one(".shop-open"));
-    assert_eq!(s.rect(head)[0], s.rect(open)[0], "and none before its name when it is open");
+    assert_eq!(s.all(".shop-of .shop-sign .ico").len(), 1, "and where it is open");
 }
 
 /// The head of a group is a word, as it was.
