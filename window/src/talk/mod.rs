@@ -158,7 +158,7 @@ const SHOWS: f32 = 72.0;
 /// The air over the first thing in sight.
 const TOP: f32 = 12.0;
 /// Over so much of its upper edge the talk goes out of sight.
-const GONE: f32 = 24.0;
+pub const GONE: f32 = 24.0;
 
 /// So long is a row lit that one was led to: `--meant`.
 const MEANT: f64 = 1_600.0;

@@ -41,6 +41,8 @@ button.ask-line:hover { background: var(--under); }
 .ask-bodies { display: grid; min-height: 102px; }
 .ask-body { position: relative; grid-row: 1; grid-column: 1; min-width: 0; visibility: hidden; }
 .ask-body.is-open { visibility: visible; }
+/* The last one stays open when it is skipped, with what was typed in it. */
+.ask-body.is-skipped .ask-with { opacity: .45; }
 .ask-slot.turns .ask-body.is-open { animation: appears var(--slides) var(--lands); }
 .ask-top { display: flex; gap: 10px; }
 .ask-top .ask-sign { margin-top: 1px; }

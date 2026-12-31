@@ -241,6 +241,7 @@ fn nobody_is_asked_for_a_password_a_card_or_a_key() {
         "Key file | a file | The private key of the server",
         "What do I still need? | words | Your password for the shop",
         "What opens the door? | words, *0000 | The PIN of the caretaker",
+        "Which number? | 0 to 9999 | The PIN of the door",
     ] {
         assert_eq!(field(asks), Field::Never, "{asks}");
     }
@@ -251,6 +252,7 @@ fn nobody_is_asked_for_a_password_a_card_or_a_key() {
         "Shall the page have a password? | yes, *no",
         "Which tokens of the design? | *colours, sizes",
         "Pink or red?",
+        "How many signs at least? | 8 to 20, *12 | For the password of a new customer",
     ] {
         assert_ne!(field(asks), Field::Never, "{asks}");
     }
@@ -493,6 +495,14 @@ fn what_went_back_is_read_again_as_it_was() {
     // One is the beginning of another one, and one has all the others in it.
     let all = questions("Which? | any of Small; Small, blue; Blue; Small, blue; Blue; Small");
     assert_eq!(all[0].given("Small, blue; Blue"), ["Small, blue", "Blue"]);
+    // Own words stand behind what was ticked, and are not one word with it.
+    let all = questions("Which boxes? | any of *Small, Family, Office\nWho? | *Ada, Bo");
+    assert_eq!(
+        all[0].given("Small, Office, one for the neighbours, and a ribbon"),
+        ["Small", "Office", "one for the neighbours, and a ribbon"]
+    );
+    assert_eq!(all[0].given("One for the neighbours, Small"), ["One for the neighbours, Small"]);
+    assert_eq!(all[1].given("Ada, or her brother"), ["Ada, or her brother"], "of these one takes one");
     let mut it = form(FIVE);
     it.title = String::new();
     let back = it.back(&given(&[&["Office"]]));
