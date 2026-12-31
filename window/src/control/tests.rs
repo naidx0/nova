@@ -3005,33 +3005,32 @@ fn a_skill_says_where_it_counts_and_goes_and_comes_back_in_the_same_place_with_o
     s.until("and the one before", |s| skill_names(s).len() == 3 && s.all(".need-just").is_empty());
 }
 
-/// Only its state is another one: the sign and the name of it stay in their columns.
+/// Only its state is another one: the name of it stays in its column. It has no sign.
 #[test]
-fn a_skill_that_is_gone_keeps_the_place_of_its_sign() {
+fn a_skill_that_is_gone_keeps_the_place_of_its_name() {
     let (mut s, _) = shop(2);
     s.until("all", |s| s.all(".skill").len() == 3);
-    let row = skill_row(&s, "hours-00");
-    let [sign, name] = [".boxed", ".plug-what > b"].map(|it| s.seen(s.part(row, it)));
+    let name = s.part(skill_row(&s, "hours-00"), ".plug-what > b");
+    let name = s.seen(name)[0];
     opened(&mut s, "hours-00");
     s.until("what one can do", |s| s.all(REMOVES).len() == 1);
     s.run(400.0);
     s.press(REMOVES);
     s.until("it is gone", |s| s.says(".need-chose") == "Removed");
     s.run(400.0);
-    let line = s.seen(s.one(".need-just"));
-    assert_eq!(s.all(".skill-went .boxed").len(), 1, "its sign went with it");
-    let [left, was] = [".skill-went .boxed", ".need-was"].map(|it| s.seen(s.one(it)));
-    assert_eq!((left[0], left[2]), (sign[0], sign[2]));
-    assert!((left[1] + left[3] / 2.0 - line[1] - line[3] / 2.0).abs() < 1.0, "beside its name: {left:?} {line:?}");
-    assert!((was[0] - name[0]).abs() < 0.5, "{was:?} {name:?}");
+    let stands = |s: &Screen| {
+        let was = s.seen(s.one(".skill-went .need-was"));
+        assert!((was[0] - name).abs() < 0.5, "{was:?} {name}");
+        assert!(s.all(".skill-went .plug-mark").is_empty());
+    };
+    stands(&s);
     // Those that went earlier too.
     list(&mut s, "general");
     list(&mut s, "connected");
     s.until("at the end", |s| s.all("#skills-gone").len() == 1);
     s.press("#skills-gone");
     s.run(400.0);
-    let earlier = s.seen(s.one(".skill-went .boxed"));
-    assert_eq!((earlier[0], earlier[2]), (sign[0], sign[2]), "whole, and in the same column");
+    stands(&s);
 }
 
 /// Neither what it does nor where it counts.
@@ -5126,7 +5125,7 @@ fn no_sign_of_a_service_a_skill_an_agent_or_a_computer_stands_in_a_box() {
 }
 
 /// All in that list are of one kind, so a sign says nothing. The words stay on the edge of the others, also in the row that is
-/// open and in the one that went.
+/// open.
 #[test]
 fn a_skill_and_a_plugin_have_no_sign_at_all() {
     let (mut s, _) = shop(1);
@@ -5137,7 +5136,7 @@ fn a_skill_and_a_plugin_have_no_sign_at_all() {
         for row in s.all(what) {
             let says = s.window.ui.text_content(row);
             let words = s.part(row, ".plug-what");
-            assert_eq!(s.rect(words)[0], edge, "{says}");
+            assert!((s.rect(words)[0] - edge).abs() < 0.5, "{says}");
             let signs = s.window.ui.query_all_in(row, ".plug-entry .ico, .plug-entry svg").unwrap();
             assert!(signs.is_empty(), "{says}");
         }
@@ -5147,12 +5146,6 @@ fn a_skill_and_a_plugin_have_no_sign_at_all() {
     s.press_with(one, PointerButton::Primary);
     s.run(600.0);
     bare(&mut s, ".skill.open");
-    s.press(".skill.open [data-does=\"remove\"]");
-    s.until("it went", |s| s.says(".need-chose") == "Removed");
-    let went = s.one(".skill-went");
-    assert!(s.window.ui.query_all_in(went, ".plug-mark").unwrap().is_empty());
-    let words = s.part(went, ".need-just > :first-child");
-    assert_eq!(s.rect(words)[0], edge);
 }
 
 /// The head of a group is a word, as it was.

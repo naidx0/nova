@@ -449,7 +449,7 @@ pub(super) fn with_plugin(doc: &mut Document, at: NodeId, nova: &Nova, page: &Pa
         At::Plugin(id),
         "row-of plug-row",
         false,
-        (!waits).then_some((Some(Of::Agents), Icon::Plug)),
+        if waits { Mark::Waits } else { Mark::Nothing },
         gone.as_ref(),
         (&it.name, about, None, if bad.is_some() { "needs you" } else { "" }),
         None,
@@ -559,9 +559,9 @@ fn copy(nova: &mut Nova, text: String) {
 }
 
 /// What it is, in one picture: the mark of a service or of who makes an agent, or the kind of thing.
-fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Option<Of>, Icon) {
+fn picture(d: &Desk, row: Row, known: Option<&Service>) -> Mark {
     if let Some(it) = known {
-        return (None, connect::mark(it));
+        return Mark::Is(None, connect::mark(it));
     }
     let icon = match row {
         Row::Agent(at) => agent(d, at).map_or(Icon::MessageSquare, |it| marks::agent(&it.name)),
@@ -586,7 +586,7 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Option<Of>, Icon) {
         Row::Server(_) if icon == Icon::Inbox => Some(Of::Letters),
         Row::Server(_) => Some(Of::Web),
     };
-    (of, icon)
+    Mark::Is(of, icon)
 }
 
 fn known(d: &Desk, row: Row) -> Option<&'static Service> {
@@ -645,6 +645,14 @@ fn seen(about: &str) -> String {
     begins_large(rest)
 }
 
+/// What stands before the words of a row. They begin on one edge, also after nothing.
+pub enum Mark {
+    /// Nova looks how it stands.
+    Waits,
+    Nothing,
+    Is(Option<Of>, Icon),
+}
+
 /// One row of Connections or Skills: picture, words, state and tick, optional action, and a second line when opened.
 #[allow(clippy::too_many_arguments)]
 pub fn plug_row(
@@ -654,7 +662,7 @@ pub fn plug_row(
     row: At,
     class: &str,
     comes: bool,
-    icon: Option<(Option<Of>, Icon)>,
+    mark: Mark,
     gone: Option<&Absent>,
     head: (&str, &str, Option<&str>, &str),
     silent: Option<Ms>,
@@ -683,7 +691,8 @@ pub fn plug_row(
                         n.later(move |doc, _| if let Some(it) = doc.get_element_by_id(&row::id_of(row)) { crate::unroll::keeps(doc, it) });
                     })}>
                     if let Some(it) = gone.filter(|_| computer) { <i class="plug-mark plug-computer">{|doc: &mut Document, at| theirs(doc, at, |doc, at| signs::asleep(doc, at, it.made))}</i> }
-                    else if let Some((of, icon)) = icon { <i class="plug-mark" class:plug-computer={computer}>{|doc: &mut Document, at| sign_of(doc, at, of, icon)}</i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
+                    else if let Mark::Is(of, icon) = mark { <i class="plug-mark" class:plug-computer={computer}>{|doc: &mut Document, at| sign_of(doc, at, of, icon)}</i> }
+                    else { <span>if let Mark::Waits = mark { {|doc: &mut Document, at| signs::waits(doc, at)} }</span> }
                     <span class="plug-what">
                         <b class:fades={!open}>{title}</b>
                         if let Some(then) = silent { <span class:fades={!open}>{|doc: &mut Document, at| clock::tells(doc, at, then, |ms| seen(&words::silent(ms)))}</span> }
@@ -828,7 +837,7 @@ pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row:
         At::Connected(row),
         "row-of plug-row",
         new,
-        (!waits).then(|| picture(d, row, known)),
+        if waits { Mark::Waits } else { picture(d, row, known) },
         gone.as_ref(),
         (&title, &about, None, extra),
         it.silent,
@@ -1149,7 +1158,10 @@ mod tests {
             heard: 0,
         };
         desk.hear(HERE, nova_model::Down::Devices(vec![device(1, "iPhone"), device(2, "window")]));
-        let sign = |at: u8| picture(&desk, Row::Phone([at; 32]), None).1;
-        assert_eq!((sign(1), sign(2)), (Icon::Phone, marks::computer(Default::default())));
+        let sign = |at: u8| match picture(&desk, Row::Phone([at; 32]), None) {
+            Mark::Is(_, sign) => Some(sign),
+            Mark::Waits | Mark::Nothing => None,
+        };
+        assert_eq!((sign(1), sign(2)), (Some(Icon::Phone), Some(marks::computer(Default::default()))));
     }
 }
