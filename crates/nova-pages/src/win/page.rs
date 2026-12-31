@@ -1,6 +1,7 @@
 //! One page: a WebView2 control without a window of its own, drawn into a visual that the window gives it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -42,8 +43,7 @@ const ASKS_WHETHER_THERE: Duration = Duration::from_secs(5);
 const PAPER: COREWEBVIEW2_COLOR = COREWEBVIEW2_COLOR { A: 255, R: 255, G: 255, B: 255 };
 
 /// A field for a file need not stand anywhere in a document, or stands in a part that nobody sees into. Then only who reads
-/// what was chosen shows that something was. The last two hand
-/// files over without a field.
+/// what was chosen shows that something was. The two at the end hand files over without a field.
 const TAKES_A_FILE: &str = "(() => { const seen = new WeakSet(), tells = (it) => { if (it?.length && !seen.has(it)) { seen.add(it); globalThis.novaTakes?.(''); } return it; };
   const field = globalThis.HTMLInputElement?.prototype, files = field && Object.getOwnPropertyDescriptor(field, 'files'); if (!files?.get) return;
   Object.defineProperty(field, 'files', { ...files, get: new Proxy(files.get, { apply: (does, on, args) => tells(Reflect.apply(does, on, args)) }) });
@@ -69,6 +69,8 @@ pub struct Own {
     folder: RefCell<String>,
     /// What it goes to now is the answer to something that is sent.
     posts: Cell<bool>,
+    /// The addresses where something was sent to.
+    answers: RefCell<HashSet<String>>,
     /// The name that the engine gave to the script which brings back what the site kept.
     gives: RefCell<Option<String>>,
     /// It asked for its control and has none yet.
@@ -1406,10 +1408,14 @@ impl Page {
                         page.stopped.set(true);
                         return args.SetCancel(true);
                     }
-                    // Only what is sent has a kind of its own.
-                    page.posts.set(ask(|has| args.RequestHeaders()?.Contains(w!("Content-Type"), has)).as_bool());
                     let kind = ask(|k| args.cast::<ICoreWebView2NavigationStartingEventArgs3>()?.NavigationKind(k));
                     let was_there = kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
+                    // Only what is sent has a kind of its own. Who goes back to an answer sees it out of what the engine kept.
+                    let sends = ask(|has| args.RequestHeaders()?.Contains(w!("Content-Type"), has)).as_bool();
+                    if sends {
+                        page.answers.borrow_mut().insert(address.clone());
+                    }
+                    page.posts.set(sends || was_there && page.answers.borrow().contains(&address));
                     if !(was_there || page.beside(&address)) || !page.may_go(&address) {
                         return args.SetCancel(true);
                     }
