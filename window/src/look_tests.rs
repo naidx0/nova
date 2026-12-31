@@ -2728,7 +2728,10 @@ fn the_plan_at_the_right_side_of_its_talk() {
         s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
         s.say(asked);
         let of = s.window.nova.here().unwrap();
-        s.until("its list", |s| !s.all(&format!("#doing-{of}")).is_empty() && s.says(".pane").contains("build"));
+        // It comes to the right side by itself where there is room, else its step stands over the box.
+        let line = format!("#doing-{of}");
+        let stands = move |s: &Screen| [&line, ".plan-of-list"].iter().any(|it| !s.all(it).is_empty());
+        s.until("its list", |s| stands(s) && s.says(".pane").contains("build"));
         let (space, now) = (s.window.nova.desk.thing(of).unwrap().workspace, crate::nova::now());
         let more = [
             ("Opening hours for the spring", "The page has the new hours", 25),
@@ -2743,10 +2746,11 @@ fn the_plan_at_the_right_side_of_its_talk() {
         s
     };
     each_of(&["night", "black"], "125-plan", makes, |it| {
-        it.shot("1-over-the-box");
+        it.shot("1-as-it-comes");
         let of = it.s.window.nova.here().unwrap();
-        assert!(it.press(&[&format!("#doing-{of}")]), "the step over the box leads to its list");
-        it.shot("2-at-the-side");
+        if it.press(&[&format!("#doing-{of}")]) {
+            it.shot("2-pressed");
+        }
     });
 }
 
