@@ -409,6 +409,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let it = Get::Runs { thing: store.terminal, id: Uuid::now_v7(), command: "till".into() };
             return send(get(it), ended);
         }
+        GetCarry => return send(get(Get::Carry(nova_model::carry::AskCarry::From { road: "nobody".into() })), ended),
+        GetPasswords => {
+            let it = nova_model::passwords::AskPasswords::Count { road: "nobody".into() };
+            return send(get(Get::Passwords(it)), ended);
+        }
         GetUnknown => return send(get(Get::Unknown(json!({"future_read":{}}))), invalid),
         // A normal window is not a running agent. Each of these late requests must be refused.
         ToolFind => return send(tool(Want::Find { words: name }), ended),
