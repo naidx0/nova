@@ -10,6 +10,7 @@ mod removal;
 #[cfg(not(target_arch = "wasm32"))]
 pub use keys::{Identity, KeyStore, Peer, SystemStore};
 
+pub use exchange::Unpaired;
 mod wire;
 pub use iroh::{EndpointId, RelayMode, RelayUrl};
 pub use wire::ALPN;
