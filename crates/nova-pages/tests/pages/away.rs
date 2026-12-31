@@ -64,6 +64,11 @@ fn a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back(
 /// The person has it in the window for a while, 700 by 500, and goes on to another.
 fn shown(w: &World, path: &str) -> PageId {
     let page = w.open_as(Profile::Mine, path);
+    shows(w, page);
+    page
+}
+
+fn shows(w: &World, page: PageId) {
     #[cfg(windows)]
     let (_room, place) = {
         let room = crate::world::Room::new(w.window);
@@ -79,7 +84,6 @@ fn shown(w: &World, path: &str) -> PageId {
     w.pages.place(page, place);
     w.wait(Duration::from_secs(1));
     w.pages.place(page, None);
-    page
 }
 
 /// Wide and high, as a JPEG says it in its frame.
@@ -263,6 +267,56 @@ fn what_nobody_could_get_back_stays() {
     }
 }
 
+#[cfg_attr(windows, test)]
+fn what_a_page_kept_comes_back_once() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let who = r#"return read("css=#out")"#;
+    let page = left(&w, "/pass", r#"press("Sign in")"#);
+    three(&w);
+    goes(&w, page, "one with something of its own");
+    assert_eq!(w.does(page, who), "4711", "the first page after it came back");
+    for again in 1..3 {
+        w.does(page, r#"press("Sign out")"#);
+        w.until("nobody", || w.does(page, who) == "nobody");
+        w.pages.reload(page);
+        w.wait(Duration::from_secs(1));
+        assert_eq!(w.does(page, who), "nobody", "loaded again, {again}");
+    }
+}
+
+#[cfg_attr(windows, test)]
+fn a_page_that_comes_back_takes_only_what_belongs_to_it() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let who = r#"return read("css=#out")"#;
+    let signed_in = || {
+        let page = left(&w, "/pass", r#"press("Sign in")"#);
+        shows(&w, page);
+        page
+    };
+    let (away, asleep) = (signed_in(), signed_in());
+    three(&w);
+    goes(&w, away, "the first one");
+    goes(&w, asleep, "the second one");
+    assert!(w.pages.last(away).is_some() && w.pages.last(asleep).is_some());
+    // The other one sleeps, and goes after that.
+    w.does(asleep, "");
+    w.pages.give_back(asleep);
+    three(&w);
+    w.clear();
+    w.until("its sleep", || w.heard(asleep, |n| *n == News::Asleep(true)));
+    w.pages.sign_out("https://example.org/");
+    assert!(w.pages.last(away).is_some(), "that was another site");
+    w.pages.sign_out(&w.site.at("/home"));
+    assert!(w.pages.last(away).is_none());
+    goes(&w, asleep, "the second one, again");
+    assert!(w.pages.last(asleep).is_none());
+    for page in [away, asleep] {
+        assert_eq!(w.does(page, who), "nobody");
+    }
+}
+
 /// The microphone is made up by the engine. On a Mac this bare program has none.
 #[cfg(windows)]
 #[test]
@@ -363,6 +417,8 @@ pub const ALL: &[(&str, fn())] = &[
         "the_site_never_hears_that_somebody_looks_when_nobody_does",
         the_site_never_hears_that_somebody_looks_when_nobody_does,
     ),
+    ("what_a_page_kept_comes_back_once", what_a_page_kept_comes_back_once),
+    ("a_page_that_comes_back_takes_only_what_belongs_to_it", a_page_that_comes_back_takes_only_what_belongs_to_it),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
     (

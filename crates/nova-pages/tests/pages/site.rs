@@ -591,6 +591,21 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         }
         // Whether it is seen and has the keyboard, each time that changes, as a messenger does to know what was read.
         "/watches" => page("<h1>Here</h1><script>const says=()=>fetch('/is-'+document.visibilityState+'-'+document.hasFocus(),{keepalive:true});says();document.addEventListener('visibilitychange',says);onfocus=onblur=says</script>"),
+        // It keeps its pass for as long as the tab lives, and gives it back when somebody signs out.
+        "/pass" => page("<p id=out></p><button onclick=\"sessionStorage.pass='4711';location.reload()\">Sign in</button><button onclick='sessionStorage.clear();location.reload()'>Sign out</button><script>out.textContent=sessionStorage.pass??'nobody'</script>"),
+        // It lays its words out by its width, stands in the middle of them at first, and says which one is on top.
+        "/lines" => page("<style>body{margin:0;font:16px/20px monospace}p{margin:0 0 10px;min-width:900px;width:calc(100vw + 400px)}</style><script>for(let n=0;n<200;n++)document.write('<p id=p'+n+'>'+('word'+n+' ').repeat(60)+'</p>');const says=()=>{const it=[...document.querySelectorAll('p')].findIndex(p=>p.getBoundingClientRect().bottom>1);fetch('/top-'+it+'-'+Math.round(scrollX))};onscroll=says;if(!sessionStorage.seen){sessionStorage.seen=1;onload=()=>scrollTo(120,document.getElementById('p100').offsetTop)}</script>"),
+        // One finger-wide target as large as the page, and a picture that comes late.
+        "/under" => page("<body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
+        // What cannot be loaded again as it stands there.
+        "/asks" => page("<form method=post action=/answered><button>Send</button></form>"),
+        "/answered" => page("<h1>Number 4711</h1>"),
+        "/makes" => page("<button onclick=\"location=URL.createObjectURL(new Blob(['<title>made</title><h1>Made here</h1>'],{type:'text/html'}))\">Make</button>"),
+        "/paper.pdf" => ("Content-Type: application/pdf\r\n".into(), PAPER.into()),
+        "/uploads" => page("<label>Your file <input type=file id=it></label><button onclick=\"const f=document.createElement('input');f.type='file';const d=new DataTransfer();d.items.add(new File(['x'],'a.txt'));f.files=d.files;window.kept=f.files[0]\">Take</button><button onclick=\"const d=new DataTransfer();d.items.add(new File(['x'],'a.txt'));it.files=d.files\">Put</button>"),
+        // A field in a part that nobody outside sees into, and an editor with a picture alone.
+        "/closed" => page("<x-field></x-field><button onclick='field.focus()'>Write</button><script>const root=document.querySelector('x-field').attachShadow({mode:'closed'});root.innerHTML='<input>';const field=root.firstChild</script>"),
+        "/pictures" => page("<div id=it contenteditable style='width:300px;height:60px'></div><button onclick=\"it.focus();document.execCommand('insertImage',false,'/late.svg')\">Picture</button>"),
         "/brings" => page("<a href=/endless>Get it</a>"),
         "/loads" => page("<a href=/file>Get the numbers</a> <a href=/big>Get the large one</a>"),
         "/takes" => page("<label>Your file <input type=file onchange=\"this.files[0].text().then(t=>out.textContent=this.files[0].name+' says '+t)\"></label><p id=out></p>"),
@@ -661,3 +676,6 @@ pub fn rows() -> String {
     }
     rows
 }
+
+/// One empty page.
+const PAPER: &str = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
