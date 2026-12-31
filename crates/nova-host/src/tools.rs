@@ -415,6 +415,13 @@ pub(crate) fn project_in(host: &Host, w: &Write, thing: &Thing) -> Result<PathBu
     }
 }
 
+/// This session works in a second checkout of its project from now on.
+pub(crate) fn stands_in(host: &Host, w: &mut Write, thing: ThingId, folder: &Path) -> Result<()> {
+    let project = folder_of(host, w, acts::thing_of(w, thing)?.workspace)?;
+    let at = worktree(host, &project, &folder.to_string_lossy())?;
+    w.keep(WORKTREE, thing.0, Some(&at))
+}
+
 /// Git records a linked checkout in both directions. A copied .git file is not a registration.
 fn repository(top: &Path) -> Option<PathBuf> {
     let git = files::within(top, ".git")?;

@@ -1804,7 +1804,14 @@ impl Host {
                 });
             }
             Get::Slashes { workspace, agent, typed } => self.spawn(async move {
-                let folder = host.write(Keep::Soon, |w| tools::folder_of(&host, w, workspace));
+                let folder = host.write(Keep::Soon, |w| {
+                    // Some programs start what the folder names, as soon as they are asked in it.
+                    if repos::is_new(w, workspace)? {
+                        Ok(std::env::temp_dir())
+                    } else {
+                        tools::folder_of(&host, w, workspace)
+                    }
+                });
                 let agent = host.agents.iter().find(|it| it.name() == agent).map(|it| host.in_use(it));
                 give(match (folder, agent) {
                     (Ok(folder), Some(agent)) if folder.is_dir() => {

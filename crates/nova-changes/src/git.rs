@@ -66,6 +66,8 @@ pub struct Program {
     pub first: Vec<String>,
     /// Somebody wants no more of it: it is ended with all it started.
     pub stops: Option<Arc<AtomicBool>>,
+    /// Hears each piece of what it complains of as it comes. How far it is stands there too.
+    pub hears: Option<Arc<dyn Fn(&[u8]) + Send + Sync>>,
     runs: Runs,
     /// A line for `cmd`, which reads it as it stands: the usual quotes around an argument are none for it.
     #[cfg(windows)]
@@ -86,6 +88,7 @@ impl Program {
             env: vec![],
             first: vec![],
             stops: None,
+            hears: None,
             runs: Runs::Theirs(None),
             #[cfg(windows)]
             line: None,
@@ -185,7 +188,7 @@ impl Program {
         let mut child = nova_first::alone(|| command.spawn()).map_err(failed)?;
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let over = Arc::new(AtomicBool::new(false));
-        let (out, err) = (told(stdout, &over), told(stderr, &over));
+        let (out, err) = (told(stdout, &over, None), told(stderr, &over, self.hears.clone()));
         let input = input.to_vec();
         thread::spawn(move || {
             // It may end without reading all of it.
@@ -318,17 +321,22 @@ use std::os::fd::AsFd as Pipe;
 use std::os::windows::io::AsHandle as Pipe;
 
 /// All that a program says here, once it has said it.
-fn told(pipe: Option<impl Read + Pipe + Send + 'static>, over: &Arc<AtomicBool>) -> mpsc::Receiver<Vec<u8>> {
+fn told(
+    pipe: Option<impl Read + Pipe + Send + 'static>,
+    over: &Arc<AtomicBool>,
+    hears: Option<Arc<dyn Fn(&[u8]) + Send + Sync>>,
+) -> mpsc::Receiver<Vec<u8>> {
     let (tell, told) = mpsc::channel();
     let over = over.clone();
-    thread::spawn(move || tell.send(pipe.map_or_else(Vec::new, |pipe| all_of(pipe, &over))));
+    let hears = move |some: &[u8]| hears.iter().for_each(|it| it(some));
+    thread::spawn(move || tell.send(pipe.map_or_else(Vec::new, |pipe| all_of(pipe, &over, hears))));
     told
 }
 
 /// To the end of the pipe. Another program can hold that open for as long as it runs: one that git leaves behind, or any that got
 /// it by chance (`nova_first::alone`). So it is also the end when git is over and nothing more lies in there.
 #[cfg(unix)]
-fn all_of(mut pipe: impl Read + Pipe, over: &AtomicBool) -> Vec<u8> {
+fn all_of(mut pipe: impl Read + Pipe, over: &AtomicBool, hears: impl Fn(&[u8])) -> Vec<u8> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let (mut all, mut some) = (vec![], vec![0; 64 << 10]);
     while (all.len() as u64) < MOST {
@@ -342,7 +350,10 @@ fn all_of(mut pipe: impl Read + Pipe, over: &AtomicBool) -> Vec<u8> {
         }
         match pipe.read(&mut some) {
             Ok(0) => break,
-            Ok(many) => all.extend_from_slice(&some[..many]),
+            Ok(many) => {
+                hears(&some[..many]);
+                all.extend_from_slice(&some[..many]);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break,
         }
@@ -352,9 +363,19 @@ fn all_of(mut pipe: impl Read + Pipe, over: &AtomicBool) -> Vec<u8> {
 
 /// There one program gets only what it is given.
 #[cfg(windows)]
-fn all_of(pipe: impl Read, _: &AtomicBool) -> Vec<u8> {
-    let mut all = vec![];
-    let _ = pipe.take(MOST).read_to_end(&mut all);
+fn all_of(mut pipe: impl Read, _: &AtomicBool, hears: impl Fn(&[u8])) -> Vec<u8> {
+    let (mut all, mut some) = (vec![], vec![0; 64 << 10]);
+    while (all.len() as u64) < MOST {
+        match pipe.read(&mut some) {
+            Ok(0) => break,
+            Ok(many) => {
+                hears(&some[..many]);
+                all.extend_from_slice(&some[..many]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
     all
 }
 

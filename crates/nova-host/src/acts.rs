@@ -819,6 +819,7 @@ pub fn say_to(
     if to.name == words::NEW {
         to.called_after(text, files);
     }
+    crate::repos::is_used(w, to.workspace)?;
     to.settled = false;
     to.touched = w.now;
     let runs = sent == Sent::Waiting;
@@ -897,7 +898,7 @@ fn here(is: &impl Fn(&str) -> bool, pick: &Pick) -> Result<()> {
     Ok(())
 }
 
-fn thing_of(w: &Write, id: ThingId) -> Result<Thing> {
+pub fn thing_of(w: &Write, id: ThingId) -> Result<Thing> {
     match w.row(id.0)? {
         Some(Row::Thing(thing)) => Ok(thing),
         Some(Row::Unknown(_)) => refuse(NoCode::Failed, NEWER),

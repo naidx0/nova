@@ -119,6 +119,11 @@ impl Shelf {
         }
     }
 
+    /// The programs that are here now. Nothing: there is no git.
+    pub fn tools(&self) -> Option<Tools> {
+        (self.tools)()
+    }
+
     /// The book of the repository that this folder is in. Two folders of one repository have the same.
     pub fn book(&self, folder: &Path) -> Result<Arc<Book>> {
         self.opens(folder, false)

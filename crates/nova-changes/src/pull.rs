@@ -331,6 +331,13 @@ impl Book {
         self.pull.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// This branch is the one of this pull request, so nobody has to look for it.
+    pub fn is_pull(&self, branch: &str, url: &str) -> Result<()> {
+        let mut it = self.inner();
+        it.state.urls.insert(branch.into(), url.into());
+        it.decided()
+    }
+
     fn read_pull(&self) -> Result<Option<Pull>> {
         let (goes, gh, here) = {
             let mut it = self.inner();

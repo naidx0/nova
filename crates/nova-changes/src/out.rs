@@ -160,7 +160,9 @@ pub fn goes_out(repo: &mut Repo, gh: bool, urls: &BTreeMap<String, String>) -> O
         return not(it, NO_REMOTE);
     };
     it.remote.clone_from(&remote);
-    it.push = Some(unsent(repo, &stands, &head, &remote, &here));
+    // Git has it by its number alone. A branch of that name over there would be another one, and nobody would look at it.
+    let is_theirs = stands.setting(&format!("branch.{here}.merge")).is_some_and(|it| it.starts_with("refs/pull/"));
+    it.push = (!is_theirs).then(|| unsent(repo, &stands, &head, &remote, &here));
     let Some(into) = main_of(repo, &stands, &remote) else {
         return not(
             it,
@@ -188,6 +190,9 @@ pub fn goes_out(repo: &mut Repo, gh: bool, urls: &BTreeMap<String, String>) -> O
     }
     let sent = repo.commit_of(&stands, &format!("refs/remotes/{remote}/{}", it.to));
     it.commits = if let Some(sent) = sent { log(repo, &head, from.into_iter().chain([sent]).collect()).0 } else { all };
+    if is_theirs {
+        return not(it, "This pull request comes from another repository, and Nova sends nothing there.");
+    }
     if !gh {
         return not(
             it,
