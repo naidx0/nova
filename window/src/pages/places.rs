@@ -11,7 +11,7 @@ use stencil_ui::{Document, Event, NodeId, PointerButton, ui};
 
 use super::hits::{Hit, Is, named};
 use super::known::{Visit, bare, site};
-use super::{brings, fresh, icon, kept, near, seen, web};
+use super::{fresh, icon, kept, near, seen, web};
 use crate::float::{self, Under};
 use crate::nova::Nova;
 use crate::press::{choice, item, opens, press, soon};
@@ -112,7 +112,6 @@ pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, side: bo
     let all = all(nova);
     // Who has one beside another is not setting up Nova.
     let alone = nova.desk.tab().is_none_or(|it| it.panes().len() == 1);
-    let begins = !side && alone && brings::first(nova) && crate::first::minute(nova, thing).is_none();
     let adds = (!side && alone && !super::begins(nova, thing)).then(|| nova.desk.takes_more(thing)).flatten();
     // Without any there is nothing to choose from, unless that is what was chosen.
     let row = (!all.is_empty() || seen(nova).without != Without::default()) && !super::set_up::holds_sites(nova);
@@ -127,7 +126,6 @@ pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, side: bo
                 </div>
             }
             if let Some(agent) = adds { {move |doc: &mut Document, at| crate::first::adds(doc, at, agent)} }
-            if begins { {|doc: &mut Document, at| brings::line(doc, at, nova)} }
         </div>
     )
 }

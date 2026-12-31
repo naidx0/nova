@@ -6,8 +6,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use nova_changes::{Book, Shelf, Tools};
 use nova_link::Line;
 use nova_model::{
-    Act, ActId, Body, Call, CallState, Do, Down, Got, Item, ItemId, Kind, No, NoCode, Outcome, RunId, Thing, ThingId,
-    Tool, Who, Wrote,
+    Act, ActId, Body, Call, CallState, Do, Down, Got, Item, ItemId, Kind, Ms, No, NoCode, Outcome, RunId, Thing,
+    ThingId, Tool, Who, Wrote,
     changes::{AskChanges, DoChanges, GotChanges, Holds, Paper, Pull, Span},
     files::{self, FileKind},
 };
@@ -116,7 +116,7 @@ pub struct Diary {
     noted: watch::Receiver<Option<Instant>>,
     /// The turn began before that, and nothing it did can have changed a file yet.
     early: bool,
-    over: tokio::task::JoinHandle<Vec<Wrote>>,
+    over: tokio::task::JoinHandle<(Vec<Wrote>, Option<Ms>)>,
     /// It did something that can write a file without a word. Else what is different is the person's own work.
     ran: bool,
 }
@@ -161,12 +161,12 @@ impl Diary {
     }
 
     /// Everything is written down when this comes back, so whoever hears that the turn is over can look at once. Gives
-    /// what its commands wrote.
-    pub async fn ends(mut self) -> Vec<Wrote> {
+    /// what its commands wrote, and when a file of code was last another one.
+    pub async fn ends(mut self) -> (Vec<Wrote>, Option<Ms>) {
         self.notes = None;
         // A git that has not come back in the whole turn does not hold its end either.
         if self.noted.borrow().is_none() {
-            return vec![];
+            return Default::default();
         }
         let wrote = timeout(ENDS, &mut self.over).await;
         wrote.ok().and_then(Result::ok).filter(|_| self.ran).unwrap_or_default()
@@ -324,7 +324,7 @@ impl Host {
                 let book = shelf.book(&folder)?;
                 book.begins(thing, run).map(|()| book)
             });
-            let Ok(Ok(book)) = begun.await else { return vec![] };
+            let Ok(Ok(book)) = begun.await else { return Default::default() };
             says.send_replace(Some(Instant::now()));
             while let Some(note) = told.recv().await {
                 let book = book.clone();
@@ -337,7 +337,12 @@ impl Host {
                 })
                 .await;
             }
-            spawn_blocking(move || book.ends(run)).await.ok().and_then(Result::ok).unwrap_or_default()
+            let ends = spawn_blocking(move || {
+                let wrote = book.ends(run).unwrap_or_default();
+                let at = book.changed_at(run, &wrote);
+                (wrote, at)
+            });
+            ends.await.unwrap_or_default()
         });
         Diary { run, notes: Some(notes), noted, early: false, over, ran: false }
     }

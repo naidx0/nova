@@ -3,11 +3,14 @@
 //! `nova_setup` for how one that does not run makes room for the one before.
 
 use crate::{Nova, Said, log, start, talk, web};
-use nova_setup::{Fault, Id, Places, Source, Trial, Version};
+use nova_model::HowNew;
+use nova_setup::{Fault, Id, No, Places, Source, Trial, Version};
 use std::{
     cell::Cell,
     fs::File,
-    process::ExitCode,
+    io::{self, Write},
+    path::Path,
+    process::{Command, ExitCode},
     sync::mpsc,
     thread::{self, sleep},
     time::{Duration, Instant},
@@ -26,14 +29,18 @@ const CHANGES: Duration = Duration::from_secs(150);
 
 /// Looks once. One at a time: two would write into the same half of a file.
 fn looks(nova: &Nova, comes: &dyn Fn(Version, u8)) -> Said<Option<Version>> {
+    asks(nova, comes)?.map_err(|why| why.to_string())
+}
+
+fn asks(nova: &Nova, comes: &dyn Fn(Version, u8)) -> Said<Result<Option<Version>, No>> {
     // A program of a test asks nobody in the world.
     if cfg!(feature = "pretend") && !Places::is_try() {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     let source = Source::of(&nova.home).ok_or("Nova does not know where newer versions are.")?;
     let one = File::create(nova.data().join("looks")).map_err(|e| e.to_string())?;
     one.lock().map_err(|e| e.to_string())?;
-    source.watch(&nova.home, &web::get, &sleep, comes).map_err(|why| why.to_string())
+    Ok(source.watch(&nova.home, &web::get, &sleep, comes))
 }
 
 /// One that waits, or that somebody brought, and is not the one that runs here.
@@ -174,6 +181,69 @@ pub fn changes(nova: &Nova, version: Version, now: bool) -> Said<ExitCode> {
         sleep(Duration::from_millis(100));
     }
     Err(format!("Nova {version} did not begin. The log may say why: nova log"))
+}
+
+/// The first word of the program that brings this computer to the newest Nova when its person says so at another one.
+pub const BRINGS: &str = "brings";
+/// The person pressed it. Without it the program only says how it stands.
+pub const PRESSED: &str = "--pressed";
+
+/// What the engine starts for that. It lives on when that one goes.
+pub fn brings(_: &Path, pressed: bool) -> Command {
+    let mut run = Command::new(std::env::current_exe().unwrap_or_default());
+    run.arg(BRINGS).args(pressed.then_some(PRESSED));
+    run
+}
+
+/// The engine that heard it can be gone, and then nobody hears it.
+fn tells(far: &HowNew) {
+    let mut out = io::stdout().lock();
+    let _ = serde_json::to_string(far).map(|it| writeln!(out, "{it}").and_then(|()| out.flush()));
+}
+
+/// A line of JSON for each step.
+pub fn steps(nova: &Nova, pressed: bool) -> ExitCode {
+    tells(&if pressed { comes(nova) } else { bad(nova).unwrap_or(HowNew::Rests) });
+    ExitCode::SUCCESS
+}
+
+fn bad(nova: &Nova) -> Option<HowNew> {
+    nova.home.is_bad().map(|it| HowNew::Bad { version: it.whole() })
+}
+
+fn comes(nova: &Nova) -> HowNew {
+    if !nova.home.looks() {
+        return HowNew::Off;
+    }
+    tells(&HowNew::Looks);
+    let getting = |version: Version, percent| tells(&HowNew::Getting { version: version.whole(), percent });
+    let found = match asks(nova, &getting) {
+        Ok(found) => found,
+        Err(why) => return HowNew::Refused { why },
+    };
+    // What lies here already needs nobody any more.
+    let Some(id) = other(nova) else {
+        return match found {
+            Ok(_) | Err(No::Older(_)) => bad(nova).unwrap_or(HowNew::Newest),
+            Err(No::Away(_)) => HowNew::Away,
+            Err(No::Full) => HowNew::NoRoom,
+            Err(why) => HowNew::Refused { why: why.to_string() },
+        };
+    };
+    let version = id.version.whole();
+    tells(&HowNew::Waits { version: version.clone(), sessions: vec![], terminals: 0 });
+    let left = talk::run(async {
+        // The engine knows itself for what it waits, and whether somebody does not want to. `serve` does the rest.
+        talk::makes_room(nova.data(), &nova.home.program(id), false, |_, _| ()).await;
+        tells(&HowNew::Changes { version: version.clone() });
+        // One that ended before the engine is gone would have broken off.
+        talk::gone(nova.data()).await
+    });
+    match left {
+        Ok(true) => HowNew::Changes { version },
+        Ok(false) => HowNew::Refused { why: "Nova made no room for it".into() },
+        Err(why) => HowNew::Refused { why },
+    }
 }
 
 pub fn by_itself(nova: &Nova, on: bool) -> Said<ExitCode> {

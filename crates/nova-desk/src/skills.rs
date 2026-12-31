@@ -230,9 +230,13 @@ impl Desk {
         if !goes || self.skills_went.iter().any(same) {
             return;
         }
-        let (id, name) = (SkillGoneId::new(), skill.name.clone());
-        self.skills_went.push(Went { id, project, skill: skill.id.clone(), name, is: Is::Going, back: false });
-        self.act(project.0, Act::RemoveSkill { id, workspace: project, skill: skill.id.clone() });
+        self.takes_skill(project, skill.id.clone(), skill.name.clone());
+    }
+
+    pub(crate) fn takes_skill(&mut self, project: WorkspaceId, skill: SkillId, name: String) {
+        let id = SkillGoneId::new();
+        self.skills_went.push(Went { id, project, skill: skill.clone(), name, is: Is::Going, back: false });
+        self.act(project.0, Act::RemoveSkill { id, workspace: project, skill });
         self.show(Show::Control);
     }
 

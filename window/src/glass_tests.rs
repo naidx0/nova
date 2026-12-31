@@ -38,16 +38,16 @@ fn evening() -> crate::files::Seen {
     crate::files::Seen::read(&path, WIDE).unwrap()
 }
 
-/// The three kinds: small pills, what one writes in and what opens, and where one reads for minutes.
-const KINDS: [(&str, &str); 3] = [("clear", "glass clear"), ("frost", "glass"), ("deep", "glass deep")];
+/// The three kinds: small pills, what opens, and where one reads for minutes.
+const KINDS: [(&str, &str); 3] = [("clear", "glass clear"), ("opens", "glass"), ("deep", "glass deep")];
 
-/// How much colour comes through what opens and through Settings is one value each. What has to hold does so with the amounts of
-/// now and with others that were looked at: less in a menu, and four times as much in Settings.
-pub const AMOUNTS: [(&str, &str); 2] = [("0.42", "0.3"), ("0.3", "1.35")];
+/// How much colour comes through Settings is one value. What has to hold does so with the amount of now and with four times as
+/// much, which was looked at too.
+pub const AMOUNTS: [&str; 2] = ["0.3", "1.35"];
 
-pub fn lets_through(s: &mut Screen, (frost, deep): (&str, &str)) {
+pub fn lets_through(s: &mut Screen, deep: &str) {
     let root = s.window.ui.root();
-    s.window.ui.style(root).var("--frost-colour", frost).var("--deep-colour", deep);
+    s.window.ui.style(root).var("--deep-colour", deep);
 }
 
 /// How light a grey is to the eye, from 0 to 100 (CIE L*).
@@ -130,7 +130,7 @@ fn the_light_of_a_row_is_there_at_once_and_goes_out_in_80_ms() {
         assert_eq!(lit(&s, one), 0.0);
         s.over(one);
         let whole = lit(&s, one);
-        assert!((whole - 0.09).abs() < 0.005, "in the first picture it has {whole}, by key {by_key}");
+        assert!((whole - 0.08).abs() < 0.005, "in the first picture it has {whole}, by key {by_key}");
         s.over(next);
         assert!((lit(&s, next) - whole).abs() < 0.001, "the next one is lit at once, by key {by_key}");
         s.frame();
@@ -141,8 +141,8 @@ fn the_light_of_a_row_is_there_at_once_and_goes_out_in_80_ms() {
     }
 }
 
-/// The owner of 0.0.10: "Mac shows glass but too much now", "save some of the glass. Doesn't mean get rid of it, just means
-/// improve it." So the box and what opens are frosted, and where one reads for minutes the glass is nearly solid. The three are
+/// The owner, who had seen both beside each other: "0.0.10 is good for glass on pop ups, just not settings". So what opens is as
+/// clear as the small pills, the box has a ground of its own, and where one reads for minutes the glass is nearly solid. They are
 /// the same on both systems.
 #[test]
 fn decided_everything_that_floats_is_glass() {
@@ -155,7 +155,7 @@ fn decided_everything_that_floats_is_glass() {
         s.press("button[aria-label^=\"Model\"]");
         s.run(400.0);
         let menu = glass(&s, s.one(".sheet"));
-        assert!((0.4..=0.75).contains(&menu.0) && menu.1, "{look:?}, the models: {menu:?}");
+        assert!((0.01..=0.1).contains(&menu.0) && menu.1, "{look:?}, the models: {menu:?}");
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
         s.types("/");
@@ -164,7 +164,7 @@ fn decided_everything_that_floats_is_glass() {
         s.key(Key::Escape, Modifiers::default());
         s.does(InputEvent::Command(EditCommand::DeleteBackward));
         s.run(400.0);
-        s.press("#settings");
+        s.general();
         s.run(400.0);
         let (fill, blur) = glass(&s, s.one(".sheet"));
         assert!((0.8..0.97).contains(&fill) && blur, "{look:?}, the settings: {fill}, {blur}");
@@ -311,15 +311,15 @@ fn an_empty_box_does_not_look_like_a_filled_one() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// "What lies behind is a colour and never a shape": lines as those of a talk behind each kind.
+/// "What lies behind is a colour and never a shape", where one reads for minutes: lines as those of a talk behind it.
 #[test]
-fn behind_what_opens_a_line_of_words_is_no_shape() {
+fn behind_settings_a_line_of_words_is_no_shape() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
     let mut hues = vec![];
-    for (amount, (kind, class)) in AMOUNTS.into_iter().flat_map(|it| KINDS[1..].iter().map(move |kind| (it, kind))) {
+    for amount in AMOUNTS {
         lets_through(&mut s, amount);
-        let (behind, rows) = sheet_of(&mut s, class);
+        let (behind, rows) = sheet_of(&mut s, "glass deep");
         rows.iter().for_each(|it| s.window.ui.set_style(*it, "display: none"));
         // White lines of 11 on black, each 22 high.
         doc_background(
@@ -330,21 +330,20 @@ fn behind_what_opens_a_line_of_words_is_no_shape() {
         let image = s.image();
         let all: Vec<_> = (250..450).map(|y| image.pixel(450, y).0[0]).collect();
         let (low, high) = (all.iter().min().unwrap(), all.iter().max().unwrap());
-        assert!(high - low <= 2, "{kind}, {amount:?}: the lines stand from {low} to {high}");
+        assert!(high - low <= 2, "{amount}: the lines stand from {low} to {high}");
         // And a colour is one.
         doc_background(&mut s, behind, "rgb(36 84 214)");
         let [r, _, b, _] = s.image().pixel(450, 350).0;
-        let least = if *kind == "deep" { 3 } else { 12 };
-        assert!(b >= r + least, "{kind}: blue comes through as {r} and {b}");
+        assert!(b >= r + 3, "{amount}: blue comes through as {r} and {b}");
         hues.push(b - r);
         s.window.ui.remove(behind);
     }
-    // One value says how much of it: more of it has more on both kinds.
-    assert!(hues[0] > hues[2] + 5 && hues[3] > hues[1] + 5, "{hues:?}");
+    // One value says how much of it: more of it has more.
+    assert!(hues[1] > hues[0] + 5, "{hues:?}");
 }
 
 /// The quietest words of each kind over a white page: at rest, under the pointer and on the row that was chosen. And what is
-/// dark blue behind the clear one stays that.
+/// dark blue behind a clear one stays that.
 #[test]
 fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
     let mut s = Screen::new();
@@ -370,7 +369,7 @@ fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
                     wrong.push(format!("{kind}, {amount:?}, {look:?}, {state}: {ink:?} on {paper:?} has {is:.2}"));
                 }
             }
-            if kind == "clear" {
+            if kind != "deep" {
                 doc_background(&mut s, behind, "#101030");
                 let plain = s.image().pixel(450, 350).0;
                 if plain[2].saturating_sub(plain[0]) < 24 {
@@ -382,6 +381,67 @@ fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
     }
     crate::tests::notes("quiet", &ratios);
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Every grey that the window has a name for is lighter on what opens, wherever a line of it uses one: at rest, under the
+/// pointer and on the row that was chosen.
+#[test]
+fn each_quiet_ink_is_read_over_white_on_what_opens() {
+    const INKS: [&str; 7] = ["words2", "words3", "step", "helps", "row-rests", "idle", "on-glass"];
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    s.window.ui.add_sheet("inks", &INKS.map(|it| format!(".ink-{it} {{ color: var(--{it}); }}")).join("\n"));
+    let (mut wrong, mut ratios) = (vec![], String::new());
+    for class in ["glass", "glass clear"] {
+        let (behind, rows) = sheet_of(&mut s, class);
+        let inks = rows.map(|row| {
+            INKS.map(|name| {
+                let doc = &mut s.window.ui;
+                let ink = doc.create(stencil_ui::Tag::Span);
+                doc.add_class(ink, &format!("ink-{name}"));
+                doc.append(row, ink);
+                ink
+            })
+        });
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            doc_background(&mut s, behind, "white");
+            s.over(rows[1]);
+            s.run(200.0);
+            let image = s.image();
+            for ((state, row), inks) in ["rests", "under the pointer", "chosen"].into_iter().zip(rows).zip(inks) {
+                let [x, y, _, h] = s.rect(row);
+                let paper = image.pixel((x + 60.0) as u32, (y + h / 2.0) as u32).rgb();
+                for (name, node) in INKS.into_iter().zip(inks) {
+                    let ink = s.window.ui.node(node).style().computed.color(Property::Color).to_rgba8().rgb();
+                    let is = ink.contrast(paper);
+                    ratios.push_str(&format!("{class}, {look:?}, {state}, {name}: {is:.2}\n"));
+                    if is < 4.5 {
+                        wrong.push(format!("{class}, {look:?}, {state}, {name}: {ink:?} on {paper:?} has {is:.2}"));
+                    }
+                }
+            }
+        }
+        s.window.ui.remove(behind);
+    }
+    crate::tests::notes("inks", &ratios);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What one allows is read before all else: nothing of the talk shows through the ground of a question, one or several.
+#[test]
+fn a_question_at_the_box_has_the_ground_of_a_question_and_not_that_of_a_menu() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.asks_first();
+    s.say("ask rm -r old");
+    s.until("its question", |s| !s.all(".question-place .question").is_empty());
+    s.run(600.0);
+    let place = s.one(".question-place.glass");
+    let (own, blurs) = glass(&s, place);
+    let style = &s.window.ui.node(s.window.ui.root()).style().computed;
+    let menu = style.var_color("--opens-fill").unwrap().a();
+    assert!(blurs && own > 0.5 && own > menu * 4.0, "{own} of its own, a menu has {menu}, blurs: {blurs}");
 }
 
 const RECEIPT: &str = "The second press now returns the first receipt.\\n\\n```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    if !seen.insert(order.id) { return Ok(Paid::Before); }\\n    charge(order)\\n}\\n```\\n\\n";
@@ -495,8 +555,8 @@ fn clear_glass_pictures() {
     }
 }
 
-/// Equal 32-point changes, one lighter and one darker, in the same sheet. The clear one shows both as well as each other, and
-/// through the others there is not a third as much of them.
+/// Equal 32-point changes, one lighter and one darker, in the same sheet. A pill and what opens show both as well as each other,
+/// and through Settings there is not a third as much of them.
 #[test]
 fn each_kind_shows_as_much_over_white_as_over_dark() {
     let mut s = Screen::new();
@@ -522,7 +582,7 @@ fn each_kind_shows_as_much_over_white_as_over_dark() {
         let [dark, light_line, white, dark_line] = [120, 220, 780, 680].map(|x| image.pixel(x, 350).0[0]);
         let (a, b) = (light_line.saturating_sub(dark), white.saturating_sub(dark_line));
         said.push_str(&format!("{kind}: {dark} to {light_line}, {white} to {dark_line}\n"));
-        let right = if kind == "clear" { a >= 16 && b >= 16 } else { a <= 5 && b <= 5 };
+        let right = if kind == "deep" { a <= 5 && b <= 5 } else { a >= 16 && b >= 16 };
         if !right || a.abs_diff(b) > 6 {
             wrong.push(format!("{kind}: {dark} to {light_line}, {white} to {dark_line}"));
         }
@@ -724,7 +784,7 @@ fn pictures_of_the_kinds_of_glass() {
         shot(&mut s, "evening-models");
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
-        s.press("#settings");
+        s.general();
         s.run(600.0);
         shot(&mut s, "evening-settings");
         in_the_middle(&mut s, &format!("{look}-{size}-evening-settings-middle"));
@@ -820,7 +880,7 @@ fn what_a_picture_costs_with_something_open() {
     s.until("it works", |s| s.says(".answer").len() > 2000 && !s.all(".talk-now").is_empty());
     let states = [("nothing", None), ("the model list", Some(".model")), ("Settings", Some("#settings"))];
     if let Ok(amount) = std::env::var("NOVA_AMOUNT") {
-        lets_through(&mut s, ("0.42", &amount));
+        lets_through(&mut s, &amount);
     }
     let mut took: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
     // The first turn only warms up.
@@ -918,6 +978,63 @@ fn film_of_the_foot_of_the_talk() {
             s.wheel(".talk-scroll", if n < 60 { -7.0 } else { 7.0 });
             s.run(33.0);
             s.still(&format!("film-foot-{look}-{n:04}"));
+        }
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`: what pops up, over words and over a picture, in a talk that somebody could have. `NOVA_PHOTO=<file>`
+/// lies there instead of the painted evening.
+#[test]
+#[ignore = "pictures"]
+fn pictures_of_what_pops_up() {
+    let photo = std::env::var_os("NOVA_PHOTO");
+    let photo = photo.map_or_else(evening, |it| crate::files::Seen::read(std::path::Path::new(&it), 1360).unwrap());
+    let says = "The second press on Pay takes no money any more. It gives back the receipt of the first one.\\n\\n```rust\\nfn pay(order: \
+                &Order) -> Result<Paid> {\\n    if let Some(paid) = seen.get(order.id) {\\n        return Ok(paid);\\n    }\\n    \
+                charge(order)\\n}\\n```\\n\\nAll 24 tests pass, two of them are new:\\n\\n- pressed twice, paid once\\n- pressed \
+                again a day later, paid once\\n\\nThe receipt stands in the talk of the order now, so nobody has to look for it.";
+    let ask = "Why was the order paid twice?";
+    let plays = serde_json::json!({ ask: format!("say {says}") });
+    for look in ["night", "black"] {
+        for over in ["words", "picture"] {
+            let mut s = crate::six::with("claude");
+            std::fs::write(s.folder().join("plays.json"), plays.to_string()).unwrap();
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+            s.say(ask);
+            s.until("it answered", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+            if over == "picture" {
+                let row = s.one(".answer");
+                crate::talk::sees::paint(&mut s.window.ui, row, "photo", &photo);
+                s.window.ui.add_sheet("photo", ".answer > * { visibility: hidden; }");
+            }
+            s.over_nothing();
+            s.run(600.0);
+            for (name, open) in [
+                ("slash", "/"),
+                ("at", "@"),
+                ("models", ".model"),
+                ("plus", "[id^=\"plus-\"]"),
+                ("menu", "[id^=\"more-\"][title=\"More\"]"),
+            ] {
+                if open.len() == 1 {
+                    s.types(open);
+                } else if s.all(open).is_empty() {
+                    continue;
+                } else {
+                    s.press(open);
+                }
+                s.run(600.0);
+                s.still(&format!("pops-{look}-{over}-{name}"));
+                s.key(Key::Escape, Modifiers::default());
+                if open.len() == 1 {
+                    s.does(InputEvent::Command(EditCommand::DeleteBackward));
+                }
+                s.run(500.0);
+            }
+            s.window.nova.tell_undo("Session settled", |_| ());
+            s.run(600.0);
+            s.still(&format!("pops-{look}-{over}-note"));
         }
     }
 }

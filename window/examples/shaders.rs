@@ -2,19 +2,21 @@
 //!
 //!   cargo run --example shaders -- src/shaders.bin
 //!
-//! Once after each change of the kit; tests in `shaders.rs` and `brought.rs` say when it is time. Takes a minute. Without a
-//! Windows at hand GitHub's writes them: `Look: windows:window:test(the_finished_shaders_are_written_anew)`, and both files lie
-//! among the pictures. The kit tells nobody what it compiles, so here, and only here, the first bytes of the system's
-//! `D3DCompile` in this process lead to `listens`.
+//! Without a Windows of one's own: `Look: windows:window:test(the_finished_shaders_written_anew)` in a commit, see `CLOUD.md`.
+//!
+//! Once after each change of the kit or of the ribbon; tests in `shaders.rs` and `brought.rs` say when it is time. Takes a minute. The kit tells nobody what
+//! it compiles, so here, and only here, the first bytes of the system's `D3DCompile` in this process lead to `listens`.
 
 #![allow(clippy::unwrap_used, reason = "by hand, and it says where it stopped")]
 
-#[cfg(all(windows, not(test)))]
+#[cfg(windows)]
 #[path = "../src/brought.rs"]
 #[allow(dead_code, reason = "only the window reads them")]
 mod brought;
-#[cfg(all(windows, test))]
-use crate::brought;
+#[cfg(windows)]
+#[path = "../src/ribbon/mod.rs"]
+#[allow(dead_code, reason = "only the window draws them")]
+mod ribbon;
 
 #[cfg(not(windows))]
 fn main() {}
@@ -25,7 +27,7 @@ fn main() {
 }
 
 #[cfg(windows)]
-pub mod hears {
+mod hears {
     use std::ffi::{CStr, c_void};
     use std::sync::{Mutex, OnceLock};
 
@@ -92,10 +94,7 @@ pub mod hears {
     }
 
     pub fn main() {
-        writes(std::env::args().nth(1).expect("where to write it").as_ref());
-    }
-
-    pub fn writes(to: &std::path::Path) {
+        let to = std::env::args().nth(1).expect("where to write it");
         let room = std::env::temp_dir().join(format!("nova-shaders-{}", std::process::id()));
         std::fs::create_dir_all(&room).unwrap();
         let system = std::env::var("SystemRoot").unwrap() + r"\System32\d3dcompiler_47.dll";
@@ -116,6 +115,7 @@ pub mod hears {
         }
         // As the window does: what rolls the numbers has some of its own.
         <stencil_effects::Effects as stencil_ui::Plugin>::register();
+        super::ribbon::knows();
         gfx::set_shader_cache(room.join("kept"));
         // What a card can do decides some of them. The one that Windows draws without a card stands for the others.
         for choice in [GpuChoice::Auto { avoid: vec![] }, GpuChoice::Cpu] {
@@ -126,9 +126,9 @@ pub mod hears {
         }
         let all = std::mem::take(&mut *SEEN.lock().unwrap());
         let bytes = packed(all);
-        std::fs::write(to, &bytes).unwrap();
-        std::fs::write(to.with_extension("from"), kit()).unwrap();
-        println!("{}: {} bytes", to.display(), bytes.len());
+        std::fs::write(&to, &bytes).unwrap();
+        std::fs::write(std::path::Path::new(&to).with_extension("from"), kit()).unwrap();
+        println!("{to}: {} bytes", bytes.len());
         let _ = std::fs::remove_dir_all(room);
     }
 }

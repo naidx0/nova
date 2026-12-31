@@ -22,6 +22,11 @@ it can go to a newer kit, or to them.
 - What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
 - `Memory` says how many letters there are, and how many names lead to those of Windows (`counts` in `atlas.rs`).
 - The textures for letters grow with them on Direct3D 11 too, where they had their full size from the first letter on (`Sheet::new` in `atlas.rs`).
+- A paint that becomes known while windows are open can be built beside their frames, once for all of them on a card, as the kit does
+  it for a filter (`register_paint_beside` and `paint_ready` in `custom.rs`, `Warm::builds` and `sync_paints` in `renderer.rs`).
+  Theirs builds each paint in the next frame of each window, and only on Direct3D 11 once for all.
+- A part without letters is not drawn again on Windows when it is stretched, or shows as it is once more (`has_letters` in `scene.rs`).
+  Theirs draws each anew, for ClearType.
 
 Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with
 `Test: windows:kit:test(name)`; without that feature the nodes of others are

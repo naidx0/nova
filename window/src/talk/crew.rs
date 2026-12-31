@@ -667,7 +667,9 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let of = it.thing.zip(it.copy.as_ref()).filter(|_| copied);
     let next = it.next(thing);
     let acts = |doc: &mut Document, at| {
-        if let Some(id) = it.thing.filter(|_| !next.is_empty() || it.elsewhere.is_some()) {
+        if let Some(id) = it.thing.filter(|_| it.starts.is_some()) {
+            starts(doc, at, id, it, if glass { "glass" } else { "card" })
+        } else if let Some(id) = it.thing.filter(|_| !next.is_empty() || it.elsewhere.is_some()) {
             goes_on(doc, at, id, next, it.elsewhere.as_ref(), &it.does)
         } else {
             of.map_or(at, |(of, copy)| {
@@ -696,7 +698,8 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             step: &step,
             time: (!copied).then_some(&time as Part),
             end: stop.is_some().then_some(&end as Part),
-            acts: (of.is_some() || !next.is_empty() || it.elsewhere.is_some()).then_some(&acts as Part),
+            acts: (of.is_some() || !next.is_empty() || it.starts.is_some() || it.elsewhere.is_some())
+                .then_some(&acts as Part),
             heard: heard.clone(),
             title,
             class: match stands {
@@ -819,6 +822,22 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &He
     )
 }
 
+/// What a person can do for one that waits for room: it begins at once, and what that means stands before the press. Or
+/// another one begins on a computer that has room.
+pub fn starts(doc: &mut Document, at: NodeId, id: ThingId, it: &Helper, place: &str) -> NodeId {
+    let cost = it.starts.filter(|it| !it.is_empty());
+    let label = marks::listed(&[&format!("{START_NOW}: {}", it.does), cost.unwrap_or_default()]);
+    ui!(retain doc, at =>
+        <div class="helper-starts" class:starts-in-list={place != "own"}>
+            if let Some(cost) = cost { <span class="starts-cost">{cost}</span> }
+            <button class="act" data-does="start-now" title="It begins before all others and does not wait for room." aria-label={label} on:click={press(move |n| n.act(|d| d.start_now(id)))}>{START_NOW}</button>
+            if let Some(way) = &it.elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, true, place, &it.does)} }
+        </div>
+    )
+}
+
+const START_NOW: &str = "Start now";
+
 /// One of a swarm: its sign without the drawing, which nobody could tell apart at that size.
 #[derive(PartialEq)]
 struct Cell {
@@ -923,7 +942,7 @@ fn goes_on(
         <div class="helper-acts goes-on">
             if let Some(again) = again { <button class="act" class:main={without.is_some()} class:bare={without.is_none()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button> }
             if let Some(says) = without { <button class="act bare" data-does="without" title={nova_desk::then(says)} aria-label={format!("{says}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.settle(id, true)))}>{says}</button> }
-            if let Some(way) = elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, "card", name)} }
+            if let Some(way) = elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, false, "card", name)} }
         </div>
     )
 }

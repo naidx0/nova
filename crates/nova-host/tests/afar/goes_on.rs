@@ -68,6 +68,8 @@ async fn the_next_one_does_what_is_missing_and_a_late_answer_changes_nothing() {
     near.does(Act::GoOn { thing: old, new, on: None }).await;
     let row = until_row(&mut near, new, "it is done here", |it| !it.busy() && !it.line.is_empty()).await;
     assert!(row.on.is_none() && row.from == Some(it.boss) && row.name.starts_with("Prices"), "{row:?}");
+    let batch = stands(&it, old).await.0.batch;
+    assert!(batch.is_some() && row.batch == batch, "it does what that one was started for: {batch:?}, {:?}", row.batch);
     until(&mut near, "what came of it", |s| came(s, it.boss).iter().any(|it| it.contains("Six"))).await;
     let told = it.told(0);
     let order = told.split("Another helper had this task before you").nth(1).expect(&told);
@@ -100,7 +102,7 @@ async fn the_next_one_does_what_is_missing_and_a_late_answer_changes_nothing() {
 }
 
 /// Where the work of this one can go on, as the window hears it.
-async fn places(near: &mut Seat, of: ThingId) -> Vec<Place> {
+pub async fn places(near: &mut Seat, of: ThingId) -> Vec<Place> {
     let id = near.heard.len() as u64 + 1_000;
     near.up(&Up::Get { id, get: Get::Places(of) });
     loop {
@@ -112,7 +114,7 @@ async fn places(near: &mut Seat, of: ThingId) -> Vec<Place> {
     }
 }
 
-fn place(all: &[Place], name: &str) -> HostId {
+pub fn place(all: &[Place], name: &str) -> HostId {
     all.iter().find(|it| it.name == name).unwrap_or_else(|| panic!("{name} is not in {all:?}")).host
 }
 
@@ -143,8 +145,10 @@ async fn one_that_works_here_goes_on_at_another_computer() {
     lets_go(&it, 0);
     let row = until_row(&mut near, old, "it has ended", |it| !it.busy()).await;
     assert_eq!((row.stands(0), row.relay.to, row.settled), (Fares::Aside, Some(new), true), "{row:?}");
-    until_row(&mut far, new, "it is there", |_| true).await;
+    let batch = row.batch;
+    let there = until_row(&mut far, new, "it is there", |_| true).await;
     let row = until_row(&mut near, new, "it is done there", |it| it.relay.done == 6 && !it.busy()).await;
+    assert!(batch.is_some() && [there.batch, row.batch] == [batch; 2], "it does what that one was started for");
     assert_eq!((&*row.on.unwrap().host.name, row.relay.of, row.relay.from), ("Desk", 6, Some(old)));
     near.open(it.boss);
     until(&mut near, "what came of it", |s| !came(s, it.boss).is_empty()).await;

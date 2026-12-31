@@ -19,7 +19,11 @@
 //! primitive lies, the paint's tiling and translation and the device
 //! scale.
 
-use std::{borrow::Cow, num::NonZeroU16};
+use std::{
+	borrow::Cow,
+	num::NonZeroU16,
+	sync::atomic::{AtomicBool, Ordering},
+};
 
 use parking_lot::RwLock;
 use stencil_color::Rgba;
@@ -337,8 +341,10 @@ impl PaintKind {
 /// A registered shader.
 #[derive(Debug)]
 struct Entry {
-	label: &'static str,
-	wgsl:  Cow<'static, str>,
+	label:  &'static str,
+	wgsl:   Cow<'static, str>,
+	/// Nova: no frame waits for it ([`register_paint_beside`]), and whether it is built.
+	beside: Option<AtomicBool>,
 }
 
 /// Every registered filter pass, in registration order.
@@ -379,7 +385,7 @@ pub fn register_filter(desc: FilterDesc) -> FilterKind {
 		margin:  desc.margin,
 		spatial: desc.spatial,
 	};
-	filters.push((Entry { label: desc.label, wgsl: desc.wgsl }, kind));
+	filters.push((Entry { label: desc.label, wgsl: desc.wgsl, beside: None }, kind));
 	kind
 }
 
@@ -387,6 +393,10 @@ pub fn register_filter(desc: FilterDesc) -> FilterKind {
 /// registered under its label, else a new one), whose pipelines every
 /// renderer builds at its next frame.
 pub fn register_paint(desc: PaintDesc) -> PaintKind {
+	register(desc, None)
+}
+
+fn register(desc: PaintDesc, beside: Option<AtomicBool>) -> PaintKind {
 	let mut paints = PAINTS.write();
 	if let Some(at) = paints.iter().position(|(e, _)| e.label == desc.label) {
 		if paints[at].0.wgsl != desc.wgsl || paints[at].1.is_some() != desc.encode.is_some() {
@@ -398,8 +408,33 @@ pub fn register_paint(desc: PaintDesc) -> PaintKind {
 		return PaintKind(next_index(at));
 	}
 	let kind = PaintKind(next_index(paints.len()));
-	paints.push((Entry { label: desc.label, wgsl: desc.wgsl }, desc.encode));
+	paints.push((Entry { label: desc.label, wgsl: desc.wgsl, beside }, desc.encode));
 	kind
+}
+
+/// Nova: [`register_paint`], for a kind that becomes known while windows are open, and that none of their frames waits for.
+///
+/// The next frame of any renderer starts building its pipelines on a thread of their own, once for all renderers of the
+/// device. A frame that draws it before that leaves it out, and is drawn again when it has landed. Where the API builds one
+/// pipeline at a time ([`crate::gpu::Caps::parallel_pipelines`]) that next frame builds it itself, as it does for a filter.
+pub fn register_paint_beside(desc: PaintDesc) -> PaintKind {
+	register(desc, Some(AtomicBool::new(false)))
+}
+
+/// Nova: whether a paint kind is built, so that what shows it can come. Renderers that had left it out are woken
+/// ([`crate::Renderer::on_pipeline_ready`]). It stays so when a device is lost: the next one builds it beside its frames too.
+pub fn paint_ready(kind: PaintKind) -> bool {
+	PAINTS
+		.read()
+		.get(kind.slot())
+		.is_some_and(|(it, _)| it.beside.as_ref().is_none_or(|it| it.load(Ordering::Acquire)))
+}
+
+/// Nova: the kind of registry index `slot` was built.
+pub fn landed(slot: usize) {
+	if let Some(ready) = PAINTS.read().get(slot).and_then(|(it, _)| it.beside.as_ref()) {
+		ready.store(true, Ordering::Release);
+	}
 }
 
 /// Label, WGSL and spatiality of every filter registered from index `from`
@@ -414,14 +449,14 @@ pub fn filters_from(from: usize) -> Vec<(&'static str, Cow<'static, str>, bool)>
 		.collect()
 }
 
-/// Label and WGSL of every paint kind registered from index `from` on.
-pub fn paints_from(from: usize) -> Vec<(&'static str, Cow<'static, str>)> {
+/// Label and WGSL of every paint kind registered from index `from` on, and whether it is one that no frame waits for.
+pub fn paints_from(from: usize) -> Vec<(&'static str, Cow<'static, str>, bool)> {
 	let paints = PAINTS.read();
 	paints
 		.get(from..)
 		.unwrap_or_default()
 		.iter()
-		.map(|(e, _)| (e.label, e.wgsl.clone()))
+		.map(|(e, _)| (e.label, e.wgsl.clone(), e.beside.is_some()))
 		.collect()
 }
 

@@ -387,3 +387,28 @@ fn of_two_windows_that_look_the_same_only_the_lent_one_is_reached() {
     other.done("press('Save')");
     other.did(&["save", "twin save"]);
 }
+
+/// They are called on this Mac as we wrote them down.
+#[test]
+fn what_apple_brings_along_is_lent_window_by_window() {
+    use objc2_foundation::{NSBundle, NSString};
+    for path in [
+        "/System/Library/CoreServices/Finder.app",
+        "/System/Applications/Utilities/Terminal.app",
+        "/System/Applications/Utilities/Script Editor.app",
+        "/System/Applications/Utilities/Activity Monitor.app",
+        "/System/Applications/Utilities/Disk Utility.app",
+        "/System/Applications/Utilities/Screen Sharing.app",
+        "/System/Applications/System Settings.app",
+        "/System/Applications/Passwords.app",
+        "/Applications/Safari.app",
+    ] {
+        let Some(it) = NSBundle::bundleWithPath(&NSString::from_str(path)) else {
+            println!("{path} is not on this one");
+            continue;
+        };
+        let called = it.bundleIdentifier().expect(path).to_string();
+        println!("{path}: {called}");
+        assert!(crate::one_by_one(&called), "{path} is {called}");
+    }
+}
