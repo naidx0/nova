@@ -567,7 +567,8 @@ async fn what_is_used_of_a_plan_is_told_after_a_turn() {
         }
         assert_eq!(talk.used, says, "{}", talk.name);
         let called = match talk.name {
-            "claude" => "max",
+            // As its maker calls it. "max" is what an older word beside the numbers says of the same plan.
+            "claude" => "Ultra",
             "codex" => "plus",
             _ => "",
         };
@@ -615,6 +616,68 @@ async fn what_is_used_of_a_plan_is_told_after_a_turn() {
         }
         assert_eq!(said, says, "{}", talk.name);
     });
+}
+
+/// Told by a person, 31 December: 92% stood there since the day before, of an account that was gone by then, and it was 17%.
+/// A word in their settings lets the program ask nobody by itself, and then it says what it heard last.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_code_that_asks_nobody_by_itself_still_says_what_is_used_now() {
+    const QUIET: &str = r#"{"env": {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}}"#;
+    let folder = Folder::new();
+    let home = folder.0.join("home");
+    fs::create_dir(&home).unwrap();
+    let claude = agent("claude", FAKES[0].1).at(&home).unwrap();
+    let percents = |it: &Used| it.spans.iter().map(|it| it.percent).collect::<Vec<_>>();
+    for (settings, resume) in [(QUIET, None), (QUIET, Some("s1".to_owned())), ("{}", None)] {
+        fs::write(home.join("settings.json"), settings).unwrap();
+        // Nova's own question goes out. It is the person who looks at that number.
+        assert_eq!(percents(&claude.plan().await.unwrap()), [34, 61, 80], "{settings}");
+        // In a talk it stays as they set it. So nothing is said there, and it is asked after the turn.
+        let project = Folder::new();
+        let start = Start { resume: resume.clone(), ..plain("claude", &project.0) };
+        let mut talk = Talk::with("claude", claude.start(start).await, project);
+        assert!(matches!(talk.next().await, Some(Event::Ready { .. })));
+        assert!(!claude.plan_after(), "nothing was used yet");
+        for _ in 0..2 {
+            talk.say("hello").await;
+            talk.turn().await;
+        }
+        let quiet = settings == QUIET;
+        assert_eq!(
+            (talk.used.is_none(), claude.plan_after()),
+            (quiet, quiet),
+            "{settings} {resume:?}: {:?}",
+            talk.used
+        );
+        assert!(!claude.plan_after(), "once for what was used since");
+    }
+    // Its maker does not answer. What was said before stays then, with why there is nothing newer.
+    fs::write(home.join("no-answer"), "").unwrap();
+    let no = "Claude Code did not say how much is used.".to_owned();
+    assert_eq!(claude.plan().await, Some(Used { no, ..Used::default() }));
+}
+
+/// Whoever manages a computer sets it for everybody there, and that goes before what Nova hands the program with its question.
+/// So it still says what it heard once, and Nova says that it does not know.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_code_that_a_company_keeps_quiet_has_no_old_numbers() {
+    let settings = |word: &str| format!(r#"{{"env": {{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "{word}"}}}}"#);
+    let (folder, home) = (Folder::new(), Folder::new());
+    let claude = agent("claude", FAKES[0].1).at(&home.0).unwrap();
+    nova_agents::process::lives_in(folder.0.clone());
+    let more = folder.0.join("managed/managed-settings.d");
+    fs::create_dir_all(&more).unwrap();
+    fs::write(folder.0.join("managed/managed-settings.json"), settings("1")).unwrap();
+    fs::write(home.0.join("managed.json"), settings("1")).unwrap();
+    let no = "Claude Code did not say how much is used.".to_owned();
+    assert_eq!(claude.plan().await, Some(Used { no, ..Used::default() }));
+    // Of several files the later one counts, by its name. What is no such file says nothing.
+    fs::write(more.join("10-all.json"), settings("1")).unwrap();
+    fs::write(more.join("20-us.json"), settings("")).unwrap();
+    fs::write(more.join("30-notes.txt"), settings("1")).unwrap();
+    fs::write(home.0.join("managed.json"), settings("")).unwrap();
+    let said = claude.plan().await.unwrap();
+    assert_eq!(said.spans.iter().map(|it| it.percent).collect::<Vec<_>>(), [34, 61, 80]);
 }
 
 /// OMP spends the plans of others, and each of them stood there as if it was one more.
