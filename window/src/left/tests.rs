@@ -3223,3 +3223,69 @@ fn three_are_settled_with_three_presses_in_one_place() {
         assert_eq!(s.all(".session").len(), 3 - clicks as usize, "{}", s.says(".left"));
     }
 }
+
+/// The hand that lets go over the list is still a pointer on it, and one that held nothing keeps nothing in its place.
+#[test]
+fn the_list_stands_still_for_the_pointer_after_a_hand_and_for_no_empty_hand() {
+    use stencil_ui::{EventKind, InputEvent, Pointer};
+    let mut s = Screen::new();
+    two(&mut s);
+    s.run(400.0);
+    let rows = |s: &Screen| s.each(".session .name");
+    let id = |s: &Screen, at: usize| {
+        let id = attr(s, s.part(s.all(".session")[at], ".what"), "id");
+        s.window.nova.desk.things().map(|it| it.id).find(|it| id == format!("side-{it}")).unwrap()
+    };
+    let (second, first) = (id(&s, 0), id(&s, 1));
+    let was = ["Say The second", "Say The first"];
+    assert_eq!(rows(&s), was);
+    // Something in the middle of the window that can be taken, or looks so.
+    let body = s.window.ui.body();
+    let it = s.window.ui.create(stencil_ui::Tag::Div);
+    s.window.ui.set_style(it, "position: fixed; z-index: 9; left: 700px; top: 300px; width: 200px; height: 80px");
+    s.window.ui.append(body, it);
+    s.window.ui.on(it, EventKind::PointerDown, move |doc, ev| {
+        crate::moving::taken(doc, ev, move |n| n.see::<Has>().0.and_then(|it| crate::gives::held(n, it)));
+    });
+    s.run(48.0);
+    let from = (800.0, 340.0);
+    let answers = |s: &mut Screen, thing| {
+        let when = |s: &Screen| s.window.nova.desk.thing(thing).unwrap().touched;
+        let was = when(s);
+        s.window.nova.act(|d| d.say(thing, "say Once more"));
+        s.until("it answers", |s| when(s) > was && matches!(s.window.nova.desk.entry(thing).unwrap().sign, Sign::New));
+        s.run(48.0);
+    };
+
+    s.window.nova.my::<Has>().0 = Some(second);
+    let row = s.all(".session")[1];
+    let to = s.middle(row);
+    s.carries(from, to);
+    answers(&mut s, first);
+    assert_eq!(rows(&s), was, "nothing changes its place under the hand");
+    let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    s.does(InputEvent::PointerUp { x: to.0, y: to.1, button, pointer, mods });
+    for n in 0..20 {
+        s.does(InputEvent::PointerMove { x: to.0 + (n % 2) as f32, y: to.1, pointer, mods });
+        s.frame();
+        assert_eq!(rows(&s), was, "nor under the pointer that is still there, {n}");
+    }
+    assert_eq!(s.window.nova.desk.paper(first).files.len(), 1, "it was given");
+    s.over_nothing();
+    s.frame();
+    assert_eq!(rows(&s), ["Say The first", "Say The second"], "the pointer left");
+
+    // Both are read and nothing lies in a box, so only who spoke last counts.
+    s.window.nova.act(|d| d.attach(first, vec![]));
+    s.window.nova.act(|d| d.go(View::Thing(first)));
+    s.run(48.0);
+    s.window.nova.my::<Has>().0 = None;
+    s.pulls(from, (900.0, 500.0));
+    s.over_nothing();
+    answers(&mut s, second);
+    assert_eq!(rows(&s), was, "nothing was in that hand");
+}
+
+/// What a pull takes from that place.
+#[derive(Default)]
+struct Has(Option<nova_model::ThingId>);
