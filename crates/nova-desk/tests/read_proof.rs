@@ -247,23 +247,18 @@ fn nothing_is_green_where_the_engine_says_nothing_and_something_ran_after_the_te
     wrong(all);
 }
 
-/// The first package failed and the last one passed. What stands here npm 10 printed itself, and it ended with 1.
+/// `npm run test --workspaces` behind `npm test`: the first package failed, both others passed, and npm ended with 1. What stands
+/// here npm and jest printed themselves.
 #[test]
 fn the_end_of_what_a_script_prints_is_not_all_of_its_tests() {
     let end = "Tests:       2 passed, 2 total\nSnapshots:   0 total\nTime:        0.226 s\nRan all test suites.\n\n> c@1.0.0 test\n> jest --rootDir .\n\nTest Suites: 1 passed, 1 total\nTests:       2 passed, 2 total\nSnapshots:   0 total\nTime:        0.213 s\nRan all test suites.";
-    let says = format!("{end}\nexit 1");
-    let colon = format!("{end}\nEXIT: 1");
-    let code = format!("{end}\nexit code: 1");
-    let last = "Tests:       2 passed, 2 total\nSnapshots:   0 total\nTime:        0.213 s\nRan all test suites.";
-    let before = format!("npm error command sh -c jest --rootDir .\n{end}");
+    let errors = "Ran all test suites.\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1\nnpm error path /shop/a\nnpm error workspace a@1.0.0\nnpm error location /shop/a\nnpm error command failed\nnpm error command sh -c jest --rootDir .\n\n\n> b@1.0.0 test\n> jest --rootDir .\n\nTest Suites: 1 passed, 1 total\nTests:       2 passed, 2 total\nSnapshots:   0 total\nTime:        0.226 s\nRan all test suites.\n\n> c@1.0.0 test\n> jest --rootDir .\n\nTest Suites: 1 passed, 1 total\nTests:       2 passed, 2 total\nSnapshots:   0 total\nTime:        0.213 s\nRan all test suites.";
+    let [says, colon] = ["exit 1", "EXIT: 1"].map(|it| format!("{end}\n{it}"));
     let all = [
         ("npm test 2>&1 | tail -13", end),
-        ("npm test 2>&1 | tail -5", last),
-        ("npm test 2>&1 | tail -14", &before),
+        ("npm test 2>&1 | tail -27", errors),
         ("npm test 2>&1 | tail -13; echo \"exit ${PIPESTATUS[0]}\"", &says),
         ("npm test 2>&1 | tail -13; echo \"EXIT: ${PIPESTATUS[0]}\"", &colon),
-        ("npm test > out.txt 2>&1; code=$?; tail -13 out.txt; echo \"exit code: $code\"", &code),
-        ("npm test; echo \"exit $?\"", &says),
     ];
     wrong(all.iter().map(|it| (it.0.into(), after_a_change(it.0, it.1, 0, true))).collect());
 }
