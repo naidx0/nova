@@ -1,6 +1,6 @@
 //! What Nova does by itself.
 
-use crate::{Desk, Need, Reach, models::models, words};
+use crate::{Desk, Need, models::models, words};
 use nova_model::{
     Act, ItemId, Mark, Ms, Pick, Routine, RoutineId, Row, Thing, ThingId,
     routines::{Came, DoRoutine, Paused, Run, When, read},
@@ -48,55 +48,7 @@ impl Changed<'_> {
     }
 }
 
-/// What goes on by itself, on all computers.
-#[derive(Debug, Default, PartialEq)]
-pub struct ByItself<'a> {
-    /// These run when their time comes.
-    pub run: Vec<RoutineId>,
-    /// So many are there and do nothing.
-    pub rest: usize,
-    /// They were stopped, and these computers do not know it yet.
-    pub late: Vec<&'a str>,
-}
-
-impl ByItself<'_> {
-    /// In one line. Nothing for whoever has none.
-    pub fn says(&self) -> Option<String> {
-        let all = match (self.run.len(), self.rest) {
-            (0, 0) => return None,
-            (0, rest) => words::many(rest, "routine is stopped", "routines are stopped"),
-            (run, _) => words::many(run, "routine still runs", "routines still run"),
-        };
-        Some(match &self.late[..] {
-            [] => all,
-            [one] => format!("{all}, on {one} as soon as it answers"),
-            more => format!("{all}, on {} as soon as they answer", more.join(" and on ")),
-        })
-    }
-}
-
 impl Desk {
-    /// Nobody begins with a routine any more, and whoever has some can see that they go on, stop them and take that back.
-    pub fn by_itself_now(&self) -> ByItself<'_> {
-        let mut now = ByItself::default();
-        for it in self.routines() {
-            if it.paused.is_none() {
-                now.run.push(it.id);
-                continue;
-            }
-            now.rest += 1;
-            let off = |act: &Act| matches!(act, Act::Routine(DoRoutine::Pause { paused: true, .. }));
-            let late = self.slips.get(&it.id.0).filter(|slip| slip.acts.iter().any(|it| off(&it.act)));
-            if let Some(h) = late.map(|slip| slip.h).filter(|h| self.hosts[*h].reach != Reach::Here) {
-                let name = &*self.hosts[h].called;
-                if !now.late.contains(&name) {
-                    now.late.push(name);
-                }
-            }
-        }
-        now
-    }
-
     /// As they were made.
     pub fn routines(&self) -> Vec<&Routine> {
         let mut all: Vec<&Routine> = self.all().map(|it| it.0).collect();

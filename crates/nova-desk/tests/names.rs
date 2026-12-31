@@ -160,8 +160,7 @@ fn slash_offers_skills_what_the_program_knows_and_what_nova_does_each_name_once(
     assert_eq!(w.rows("/comp"), ["Nova: compact"]);
     assert_eq!(w.rows("please /re"), ["Skill: release"], "in the middle only what is read there");
     let all = w.rows("/");
-    // #731: "No line in a menu for somebody who has none", so of the acts of Nova the two for routines are not there.
-    assert_eq!(all.len(), 2 + 1 + 16, "all there is, and one goes through it: {all:?}");
+    assert_eq!(all.len(), 2 + 1 + 17, "all there is, and one goes through it: {all:?}");
     for group in ["Skill", "Claude Code", "Nova"] {
         assert!(all.iter().any(|it| it.starts_with(group)), "{group} in {all:?}");
     }
@@ -669,6 +668,61 @@ fn room_of(w: &mut World, guests: &[&str], me: Option<usize>, shared: Vec<rooms:
     let room = rooms::Room { id, rev: 0, thing: w.talk, owner, guests: all, shared, agents: None, open: vec![], me };
     w.all[0].write(vec![nova_model::Row::Room(room)], vec![]);
     w.rest();
+}
+
+/// What a person presses in an answer goes to the agent that asked, so in a room that one is called by it. A file that they
+/// chose there goes along, and what stands half written in the box stays.
+#[test]
+fn what_is_answered_reaches_the_agent_in_a_room_too() {
+    let mut w = World::new();
+    w.app.desk.typed(w.talk, "half a thought");
+    let answers = |w: &mut World, files: &[&str]| {
+        let files = files.iter().map(|it| (*it).to_owned()).collect();
+        w.app.desk.say_back(w.talk, "Which one? | Rye | answered", files);
+        w.rest();
+        let Body::Said(said) = &w.all[0].file.items[&w.talk].last().unwrap().body else { panic!() };
+        (said.text.clone(), said.files.clone())
+    };
+    let alone = "Which one? | Rye | answered".to_owned();
+    assert_eq!(answers(&mut w, &["/pictures/rye.png"]), (alone, vec!["/pictures/rye.png".to_owned()]));
+    for me in [None, Some(0)] {
+        room_of(&mut w, &["Ada"], me, vec![]);
+        assert_eq!(answers(&mut w, &[]).0, "@agent Which one? | Rye | answered", "{me:?}");
+    }
+    assert_eq!(w.app.desk.paper(w.talk).text, "half a thought");
+}
+
+/// What came after a row, in the order of the talk, also what was sent just now and is not at its computer yet.
+#[test]
+fn what_came_below_a_row_is_known_at_once() {
+    let mut w = World::new();
+    let said = |text: &str| {
+        let (by, sent, text) = (Who::Me, Sent::Taken, text.into());
+        Body::Said(Said { by, text, files: vec![], pick: None, sent, answers: vec![], left_out: false, chosen: vec![] })
+    };
+    let wrote = |text: &str| Body::Words { text: text.into(), done: true };
+    for body in [said("One"), wrote("Which?"), said("Two"), wrote("Good.")] {
+        w.all[0].add(w.talk, body);
+    }
+    w.rest();
+    w.app.desk.typed(w.talk, "Three");
+    w.app.desk.send(w.talk, None);
+    let desk = &w.app.desk;
+    let says = |it: &Item| match &it.body {
+        Body::Said(Said { text, .. }) | Body::Words { text, .. } => Some(text.clone()),
+        _ => None,
+    };
+    let below = |text: &str| {
+        let row = (0..desk.rows(w.talk)).filter_map(|i| desk.row(w.talk, i)).find(|it| match &it.is {
+            Is::Said(it) => it.text == text,
+            Is::Words { text: it, .. } => *it == text,
+            _ => false,
+        });
+        desk.below(w.talk, row.unwrap().id.item).filter_map(says).collect::<Vec<_>>()
+    };
+    assert_eq!(below("Which?"), ["Two", "Good.", "Three"]);
+    assert_eq!(below("Two"), ["Good.", "Three"]);
+    assert_eq!(below("Three"), [""; 0]);
 }
 
 #[test]

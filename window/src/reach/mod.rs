@@ -10,6 +10,7 @@ use crate::areas::Area;
 use crate::control::Control;
 use crate::float::Under;
 use crate::grip::grip;
+use crate::left::unsent;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{hand, opens, press, soon, taken};
@@ -26,7 +27,9 @@ pub const SHEET: Sheet = sheet!("reach.css");
 pub const NAME: &str = "Nova";
 const NOT_YET: &str = "Nova is there as soon as its computer answers.";
 /// What one could begin with. The words go into the box and nothing is sent.
-const FIRST: [&str; 2] = ["What is everybody doing?", "Look something up for me on the web."];
+const FIRST: [&str; 3] = ["What is everybody doing?", EVERY_DAY, "Look something up for me on the web."];
+/// Only where something can run by itself.
+const EVERY_DAY: &str = "Tell me every morning at 8 what is new.";
 
 #[derive(Default)]
 pub struct Mine {
@@ -156,6 +159,7 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let time = it.as_ref().filter(|_| says.is_some());
     let says = says.unwrap_or_else(|| "Say what to do".into());
     let gone = who_is_gone(nova).filter(|_| !matches!(sign, Sign::NeedsYou | Sign::Works(_)));
+    let lies = nova.desk.nova().and_then(|id| unsent::of(nova, id));
     let node = ui!(retain doc, at =>
         <button id="nova-tile" class="nova-tile" class:on={nova.desk.at_nova()} class:unread={sign == Sign::New} on:click={press(page)}>
             <span class="nova-face">
@@ -168,11 +172,15 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                         if let Some(since) = it.since { {|doc: &mut Document, at| clock::short(doc, at, since)} } else { {|doc: &mut Document, at| clock::brief(doc, at, it.touched)} }
                     </span> }
                 </span>
-                <span class="nova-says fades">if let Some(who) = &gone { {|doc: &mut Document, at| signs::gone(doc, at, who, true)} } else { {&says} }</span>
+                <span class="nova-second">
+                    <span class="nova-says fades">if let Some(who) = &gone { {|doc: &mut Document, at| signs::gone(doc, at, who, true)} } else { {&says} }</span>
+                    if let Some(it) = &lies { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
+                </span>
             </span>
         </button>
     );
-    let before = marks::listed(&["Nova", words::sign(sign), if gone.is_some() { "" } else { &says }]);
+    let not_sent = lies.as_ref().map_or("", |it| &it.says);
+    let before = marks::listed(&["Nova", words::sign(sign), if gone.is_some() { "" } else { &says }, not_sent]);
     signs::hears_gone(doc, node, before, gone.as_ref());
     node
 }
@@ -358,7 +366,7 @@ pub fn first(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
                     // In its own place its face stands over the list already.
                     if nova.narrow || !nova.desk.at_nova() { {|doc: &mut Document, at| signs::nova(doc, at, nova, 64)} }
                     <p>"What shall I do?"</p>
-                    for says in FIRST, key = says {
+                    for says in FIRST.into_iter().filter(|it| *it != EVERY_DAY || nova.desk.works_alone()), key = says {
                         <button class="act bare large" on:click={press(move |n| {
                             if n.desk.paper(thing).text.trim().is_empty() { n.act(|d| d.typed(thing, says)); }
                             n.focus_box();

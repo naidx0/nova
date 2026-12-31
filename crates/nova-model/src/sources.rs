@@ -1024,6 +1024,11 @@ mod tests {
     }
 
     #[test]
+    fn a_list_shows_an_answer_without_its_numbers() {
+        assert_eq!(crate::plain_line("It runs **daily** [s1, s2]. See `a[s1]`."), "It runs daily. See a[s1].");
+    }
+
+    #[test]
     fn neither_an_address_nor_a_title_gets_into_what_is_written_for_whoever_looks_for_a_fault() {
         let seen =
             Seen { address: "https://a.example/x?token=abc".into(), title: "Letters of Ada".into(), ..Seen::default() };

@@ -14,8 +14,7 @@
 .foot-refused { flex: 0 1 auto; min-width: 0; padding: 0 14px 0 8px; color: var(--words2); }
 .foot-number:hover, .foot-number[aria-expanded="true"] { background: var(--under); }
 .foot-space { flex: 1; }
-/* As far from the numbers as they are from each other. */
-.foot-away { flex: 0 1 auto; margin-right: 8px; }
+.foot-away { flex: 0 1 auto; }
 /* Each is a pill with 8 at both ends, and 6 stand between two of them, here and under the box. */
 .foot-numbers { flex: none; display: flex; column-gap: 6px; }
 /* Where there is no room for all, they go one by one, the last
@@ -139,8 +138,8 @@
 .foot-with > .foot-inner + .icon { top: 2px; }
 .foot-with > .foot-inner > b { margin-left: 34px; }
 /* What ends something comes with the pointer or with the keyboard. */
-:is(.foot-with, .foot-inner) > .icon { opacity: 0; }
-:is(.foot-with, .foot-inner):is(:hover, :has(:focus-visible)) > .icon { opacity: 1; }
+:is(.foot-with, .foot-inner) > .icon { pointer-events: none; opacity: 0; }
+:is(.foot-with, .foot-inner):is(:hover, :has(:focus-visible)) > .icon { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .foot-run > .foot-by { flex: 0 1 auto; max-width: 40%; color: var(--words3); }
 .foot-clears { margin: 6px 10px 8px; }
 .foot-inner { height: 28px; padding-left: 34px; font: var(--second); color: var(--on-glass); }

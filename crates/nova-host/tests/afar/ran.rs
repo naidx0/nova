@@ -47,7 +47,7 @@ async fn both_computers_say_the_same_of_where_a_helper_ran_and_as_what() {
         let (near, far) = (window(&near), window(&far));
         let says = |desk: &Desk| (desk.where_it_ran(id), desk.ran_as(id));
         assert_eq!(says(&near), says(&far), "again: {again}");
-        assert_eq!(says(&near).0.unwrap().0, "Desk");
+        assert_eq!(says(&near).0.unwrap().says, "Desk");
         assert!(says(&near).1.unwrap().contains(", then "));
         assert_eq!(near.all_ran_on(it.boss), None, "its boss runs on the other one");
     }

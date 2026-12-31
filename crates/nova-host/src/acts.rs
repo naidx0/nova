@@ -5,7 +5,7 @@ use crate::{
     servers,
     tools::{self, refuse},
     turn::{self, Order},
-    waiting, windows, words,
+    unused, waiting, windows, words,
 };
 use nova_model::{
     Act, Answer, AskKind, AskState, Body, CallState, Came, Does, Goal, How, Item, ItemId, Kind, Mark, Memory, NoCode,
@@ -205,6 +205,19 @@ pub fn perform(
                 w.put_thing(Thing { face: face.clone(), ..thing })?;
             }
         }
+        Act::Tidy { id, tidy } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+            }
+            if !tidy.is_a_choice() {
+                return refuse(NoCode::Invalid, "There is no such choice.");
+            }
+            let thing = thing_of(w, *id)?;
+            // One that was chosen earlier can come later, from a window that was away.
+            if thing.tidy.is_none_or(|old| old.at <= tidy.at) {
+                w.put_thing(Thing { tidy: Some(*tidy), ..thing })?;
+            }
+        }
         Act::Panels { id, panels } => {
             if *id != nova {
                 return refuse(NoCode::Invalid, "Only Nova has these panels.");
@@ -229,6 +242,8 @@ pub fn perform(
             *usual = Some(pick.clone());
             // The one at work is chosen again: then it goes on, and nobody else gets what waits.
             let stays = thing.at_it.as_ref() == Some(pick);
+            // Another one may have something left of its plan.
+            let held = thing.waits && thing.limit.is_some();
             // What a program called itself is of the one before. Who is at work keeps that until its end.
             if other && thing.at_it.is_none() {
                 thing.answers = None;
@@ -238,7 +253,7 @@ pub fn perform(
                 decisions::chose(w, *id, &Does::Model)?;
             }
             // A switch that still waits for a tool goes to the last one that is chosen.
-            if (stays || turn::is_handed_over(w, *id)?) && turn::waits_for(w, *id, pick)? {
+            if (stays || held || turn::is_handed_over(w, *id)?) && turn::waits_for(w, *id, pick)? {
                 return Ok(Some((*id, Order::Look)));
             }
         }
@@ -271,6 +286,10 @@ pub fn perform(
         }
         Act::Settle { id, settled, at } => {
             let mut row = thing_of(w, *id)?;
+            if row.settled && !*settled {
+                // Whoever brings it back wants it. Else it would go again with the next look.
+                crate::uses::used_now(w, *id)?;
+            }
             row.pressed(*settled, Thing::pressed_at(*at, w.now));
             row.shut = *settled && row.from.is_some() && !row.is_thread();
             w.put_thing(row)?;
@@ -640,7 +659,13 @@ pub fn perform(
         }
         Act::Waiting { thing, does } => return waiting::perform(w, *thing, does),
         Act::Plan(it) => return plans::perform(w, it, agent_is_here),
-        Act::Draft(it) => drafts::perform(w, it)?,
+        Act::Draft(it) => {
+            drafts::perform(w, it)?;
+            // Typed before that window heard that the session went.
+            if !it.text.trim().is_empty() {
+                unused::comes_back(w, nova, it.thing, None)?;
+            }
+        }
         Act::Remember { id, text, at, .. } if [ROLE, WANTS].contains(id) => own::write(w, *id, text, *at)?,
         Act::Remember { id, text, folder, at } => {
             let before = match w.row(id.0)? {
@@ -696,7 +721,8 @@ pub fn perform(
         | Act::Changes(_)
         | Act::AddSkill { .. }
         | Act::RemoveSkill { .. }
-        | Act::BringSkill { .. } => return refuse(NoCode::Invalid, OLD),
+        | Act::BringSkill { .. }
+        | Act::GoOn { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
 }
@@ -710,6 +736,9 @@ pub fn fits(w: &Write, thing: ThingId, item: ItemId, text: &str, files: &[String
     }
     if w.item(item)?.is_some() {
         return refuse(NoCode::Clash, "This message is already there.");
+    }
+    if let Some(why) = tools::relay::is_over(w, thing)? {
+        return refuse(NoCode::Late, why);
     }
     if text.trim().is_empty() && files.is_empty() {
         return refuse(NoCode::Invalid, "There is nothing to send.");
@@ -751,7 +780,7 @@ pub fn say(
     how: How,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
-    crate::sources::said(w, &by, thing, text)?;
+    let text = &*crate::sources::said(w, &by, thing, text)?;
     let to = fits(w, thing, item, text, files)?;
     if tools::afar::say(w, &to, item, text, files, &by, how)? {
         return Ok(None);
@@ -791,6 +820,7 @@ pub fn say_to(
     to.settled = false;
     to.touched = w.now;
     let runs = sent == Sent::Waiting;
+    let held = to.waits && to.limit.is_some() && matches!(by, Who::Me | Who::Person(_));
     if runs {
         if matches!(by, Who::Agent(_)) {
             tools::sharing(w, &to)?;
@@ -814,7 +844,7 @@ pub fn say_to(
             by,
             text: text.into(),
             files: files.into(),
-            pick,
+            pick: pick.clone(),
             sent,
             answers: vec![],
             left_out: false,
@@ -823,6 +853,10 @@ pub fn say_to(
     )?;
     if !runs {
         return Ok(None);
+    }
+    // What waits for the plan of one goes with the one that is chosen now.
+    if held && let Some(pick) = &pick {
+        turn::waits_for(w, thing, pick)?;
     }
     if how.is_next() {
         added.stands = Some(added.n);

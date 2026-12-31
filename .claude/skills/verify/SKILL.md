@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Check a change in Nova the way a person would meet it, before saying that it is done. Starts a real Nova without its window on Linux with an agent that only pretends, drives sessions, stops, kills and restarts it, gets pictures of the window from GitHub's machines, and lists the faults that our readers find again and again. Use before DONE, before a big branch goes to READY, when reading somebody's piece, and when a run is red and it is not clear why.
+description: Check a change in Nova the way a person would meet it, before saying that it is done. Starts a real Nova without its window on Linux with an agent that only pretends, drives sessions, stops, kills and restarts it, gets pictures of the window from GitHub's machines, and lists the faults that our readers find again and again. Has the check that must be green before a git push that asks GitHub for tests (before-push.py). Use before each such push, before DONE, before a big branch goes to READY, when reading somebody's piece, and when a run is red and it is not clear why.
 ---
 
 # Is it really so?
@@ -13,9 +13,28 @@ What you check decides the way:
 |---|---|
 | The engine, sessions, what programs may, updates, the server | [Start one and drive it](#start-one-and-drive-it), here on Linux, ten seconds |
 | What the window shows | [Pictures](#pictures-of-the-window), and look at every one of them |
+| Anything, and GitHub is to test it | [The check before a push](#before-a-push). Without it the push is refused |
 | Anything | [What goes wrong here](errors.md): read the kinds that fit your change and try to break it that way |
 
 Which part of Nova is driven how: [features](features/README.md).
+
+## Before a push
+
+Commit, then:
+
+```sh
+.claude/skills/verify/tools/before-push.py
+```
+
+It looks at what is new since the server's newest branch in yours and runs what fits, cheapest first: the `Test:` and `Look:` lines and whether each filter names a test, keys and folders of persons, that all builds that uses what you changed (the examples too, and the window for Windows and a Mac), every test that reads our own code, and the tests nearest to your change. It stops at the first thing that is wrong and says how to mend it. Read `NOT checked` at its end: that is for GitHub and for you.
+
+- **Only to keep your work at the server**: a last commit without `Test:` and `Look:` lines goes without a build. Do it often, what lies only in your container can be lost.
+- Green holds for exactly these files. Another commit with other files asks again, other words in the message do not.
+- **Red on purpose**: the last commit begins with `test(`. Then the tests that are new or changed in it may be red, and nothing else.
+- A rule that is broken in files you did not change came with the commit you began with: it says so and lets you go.
+- **In a hurry**, or when the check itself is wrong: a line `Unchecked: <why>` in the last commit. All see it there. Never `--no-verify`.
+- What it did not know and GitHub did: teach it that in the same push, when this machine could have known.
+- Which tests a filter names, without a build: `python3 tools/cloud/there.py 'windows:window:test(/^talk::/)'`.
 
 ## Start one and drive it
 

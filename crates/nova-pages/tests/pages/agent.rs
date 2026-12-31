@@ -72,6 +72,10 @@ pub const ALL: &[(&str, fn())] = &[
         a_row_is_found_by_its_words_however_often_the_page_draws_it,
     ),
     (
+        "a_name_that_several_have_is_asked_back_and_one_alone_is_pressed",
+        a_name_that_several_have_is_asked_back_and_one_alone_is_pressed,
+    ),
+    (
         "a_look_shows_the_whole_list_however_often_the_page_draws_it",
         a_look_shows_the_whole_list_however_often_the_page_draws_it,
     ),
@@ -277,6 +281,9 @@ fn a_frame_from_another_site_is_seen_pressed_and_typed_into() {
     let said = w.does(page, r#"type("Card number", "4242"); press("Pay"); return readAll("css=#out")"#);
     assert_eq!(said, r#"["Paid with 4242"]"#);
     assert!(w.look(page, false).contains("field \"Card number\" = \"(hidden)\""), "now it is in sight");
+    // Also with a press first, while the frame is still out of sight: the engine leaves some questions about such a one open.
+    let page = w.open("/around");
+    assert!(w.does(page, r#"press("Pay"); return readAll("css=#out")"#).contains("Paid with"));
 }
 
 #[cfg_attr(windows, test)]
@@ -337,11 +344,11 @@ fn what_an_agent_read_is_known_with_what_the_server_answered() {
     use nova_model::sources::{Print, Seen, Unread};
     let (_data, w) = world();
     let shut = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a port").port();
-    let page = w.open("/ferry?key=k7Qm2pXw9ZtR4vLs");
+    let page = w.open("/ferry?key=only-for-this-boat");
     let read = |it: Answer| it.read.into_iter().map(|it| (it.status, it.no, it.print.is_empty())).collect::<Vec<_>>();
     let look = w.ask(page, Want::Look { all: false, picture: false });
     let is = Seen {
-        address: w.site.at("/ferry?key=k7Qm2pXw9ZtR4vLs"),
+        address: w.site.at("/ferry?key=only-for-this-boat"),
         title: "/ferry".into(),
         status: Some(200),
         dated: "2026-05-14T10:00:00Z".into(),
@@ -586,6 +593,47 @@ fn a_row_is_found_by_its_words_however_often_the_page_draws_it() {
     let why = w.fails(page, &format!("press({old})"));
     assert!(why.contains("gone") && why.contains(r#"{ name: "Archive", beside: "#), "{why}");
     assert_eq!(w.does(page, r#"return read("css=#out")"#), "archived 1");
+}
+
+/// The way to a name that needs no look at the whole page finds nothing else than that look does.
+#[cfg_attr(windows, test)]
+fn a_name_that_several_have_is_asked_back_and_one_alone_is_pressed() {
+    let (_data, w) = world();
+    let page = w.open("/alike");
+    for (name, says) in [("Add", "2 things are called \"Add\""), ("Save", "2 things are called \"Save\"")] {
+        let why = w.fails(page, &format!(r#"press("{name}")"#));
+        assert!(why.contains(says), "{why}");
+    }
+    let presses = |name: &str| w.does(page, &format!("press({name}); return read(\"css=#out\")"));
+    assert_eq!(presses(r#""Send""#), "sent");
+    assert_eq!(presses(r#""Only one""#), "only");
+    assert_eq!(presses(r#""send""#), "sent");
+    assert_eq!(presses(r#"'button "Only one"'"#), "only");
+    assert_eq!(presses(r#""pressable \"Add\"""#), "listens");
+    assert!(w.fails(page, r#"press('link "Only one"')"#).contains("There is nothing called"));
+    w.does(page, r#"press("the door")"#);
+}
+
+/// Ten thousand parts are read once after a press, so that the agent hears what changed, and not once more to find the name.
+#[cfg(windows)]
+#[test]
+fn a_press_by_name_does_not_read_the_whole_page_first() {
+    let (_data, w) = world();
+    let page = w.open("/many");
+    w.wait(std::time::Duration::from_secs(2));
+    let takes = |program: &str| {
+        let mut all: Vec<_> = (0..5)
+            .map(|_| {
+                let began = std::time::Instant::now();
+                w.does(page, program);
+                began.elapsed()
+            })
+            .collect();
+        all.sort_unstable();
+        all[2]
+    };
+    let (name, path, look) = (takes(r#"press("Add")"#), takes(r#"press("css=button")"#), takes("look({ all: true })"));
+    assert!(name < path + look / 2, "by name {name:?}, by path {path:?}, a look {look:?}");
 }
 
 #[cfg_attr(windows, test)]

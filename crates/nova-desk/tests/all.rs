@@ -8,6 +8,7 @@ mod ahead;
 mod beside;
 mod bundles;
 mod came;
+mod chapters;
 mod does;
 mod door;
 mod drafts;
@@ -24,18 +25,23 @@ mod names;
 mod notice;
 mod opens;
 mod panels;
+mod picker;
 mod plans;
 mod real;
-mod routines;
 mod saw;
 mod sees;
 mod shots;
 mod skills;
+mod sources;
 mod storm;
 mod swap;
 mod turns;
+mod unused;
+mod uses;
 mod waits;
+mod weighs;
 mod whence;
+mod works;
 
 #[test]
 fn every_file_is_in_it() {

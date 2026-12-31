@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use nova_model::{Body, Down};
+use nova_model::{Body, Call, CallState, Down, Item, Tool};
 use stencil_ui::gfx::Image;
 use stencil_ui::{InputEvent, Modifiers, Pointer, ScrollPhase};
 use stencil_window::perf::thread_cpu_ms;
@@ -39,6 +39,8 @@ pub struct Seen {
     pub played: f64,
     /// Nothing in them is another.
     pub same: f64,
+    /// Nova's face looked about or blinked, and nothing else is another.
+    pub face: f64,
     /// Milliseconds of the window's own thread, for one picture: what is worked out, and what drawing it takes.
     pub works: f64,
     pub draws: f64,
@@ -83,6 +85,7 @@ pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool
             }
             it.played += f64::from(!why.is_empty() && why.iter().all(|it| *it < PLAYED));
             it.same += f64::from(why.is_empty());
+            it.face += f64::from(matches!(why[..], [one] if WHY[one].0 == "Nova's face"));
             for one in why {
                 *it.why.entry(WHY[one].0).or_default() += 1.0;
             }
@@ -90,7 +93,9 @@ pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool
         }
     }
     (it.works, it.draws) = (it.works / it.drawn.max(1.0), it.draws / it.drawn.max(1.0));
-    let all = [&mut it.drawn, &mut it.woke, &mut it.played, &mut it.same].into_iter().chain(it.why.values_mut());
+    let all = [&mut it.drawn, &mut it.woke, &mut it.played, &mut it.same, &mut it.face]
+        .into_iter()
+        .chain(it.why.values_mut());
     all.for_each(|it| *it /= seconds);
     it
 }
@@ -215,6 +220,50 @@ fn where_the_system_plays_the_signs_only_the_clock_is_drawn_for_an_agent_at_work
     }
 }
 
+/// What a step prints stands under it, and comes with the picture that its clock needs: a thousand lines a second cost no more
+/// pictures than none.
+#[test]
+fn a_step_that_prints_a_thousand_lines_a_second_costs_no_more_pictures_than_one_that_prints_nothing() {
+    let mut s = Screen::new();
+    let mut lends = Some(played(&mut s));
+    agents(&mut s, 1, "wait\n");
+    let thing = s.window.nova.desk.running()[0];
+    let (id, began, first) =
+        (nova_model::ItemId::new(), crate::nova::now(), s.window.nova.desk.thing(thing).unwrap().rev);
+    let mut rev = first + 1_000;
+    let mut prints = |s: &mut Screen, lines: usize| {
+        rev += 1;
+        let out = (0..lines).map(|n| format!("ok {n}\n")).collect();
+        let (tool, target, state) = (Tool::Run, "npm test".to_owned(), CallState::Running);
+        let body = Body::Call(Call { tool, target, state, out, ..Call::default() });
+        let item = Item { id, thing, n: 900, rev, at: began, run: None, stands: None, body };
+        let down = Down::Items { thing, rev, items: vec![item], older: None, anew: false };
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    };
+    prints(&mut s, 0);
+    seen(&mut s, &mut lends, 0.1, false);
+    s.jump((48_200.0 - s.now % 23_000.0) / 1000.0);
+    seen(&mut s, &mut lends, 2.0, false);
+    let nothing = seen(&mut s, &mut lends, 4.0, false).drawn;
+    prints(&mut s, 5);
+    seen(&mut s, &mut lends, 1.5, false);
+    let (mut drawn, mut stood) = (0.0, std::collections::HashSet::new());
+    let from = Instant::now();
+    for tenth in 1..=40 {
+        prints(&mut s, tenth * 100);
+        drawn += seen(&mut s, &mut lends, 0.1, false).drawn / 10.0;
+        stood.insert(s.says(".told-says"));
+    }
+    // The clock beside it is that of the computer, and one with too much to do needs longer for these four seconds.
+    drawn /= from.elapsed().as_secs_f64().max(4.0);
+    println!("{nothing:.1} pictures a second, and {drawn:.1} while it prints: {stood:?}");
+    assert!(stood.len() >= 4, "one sees it go on: {stood:?}");
+    assert!(
+        drawn <= 1.6 && drawn <= nothing + 0.3,
+        "{drawn:.1} pictures a second, and {nothing:.1} for one that prints nothing"
+    );
+}
+
 /// Every 23 seconds a light goes over the titles of all that work, for two of them. With another tab in front that was most of
 /// what the window drew.
 #[test]
@@ -224,15 +273,23 @@ fn where_the_system_plays_the_signs_the_light_over_titles_is_not_drawn_either() 
     agents(&mut s, 2, "wait\n");
     s.press("#new-tab");
     s.window.ui.blur();
-    // The rows of the list have come to their places.
+    // The rows of the list have come to their places, and the system has the signs and the titles of both. On a busy computer
+    // that is later, and the quarter of a second before it takes any would be counted here.
+    let has = |lends: &Option<Lends>| lends.as_ref().unwrap().out.len();
     seen(&mut s, &mut lends, 2.0, false);
+    let end = Instant::now() + std::time::Duration::from_secs(20);
+    while has(&lends) < 4 {
+        assert!(Instant::now() < end, "the system never had them: {}", has(&lends));
+        seen(&mut s, &mut lends, 0.5, false);
+    }
     s.jump((68_500.0 - s.now % 23_000.0) / 1000.0);
     let it = seen(&mut s, &mut lends, 3.0, true);
     println!("{:.1} pictures a second and woken {:.1} times, for {:.1?}", it.drawn, it.woke, it.why);
     // One picture in these three seconds may be the one with which a title goes to the system.
     let lights = it.why.get("the light over titles").copied().unwrap_or_default();
-    assert!(lights < 0.7 && it.drawn <= 4.0, "{:.1}, for {:.1?}", it.drawn, it.why);
-    assert!(it.woke <= 6.0, "woken {:.1} times a second for a light that the system has", it.woke);
+    // When Nova's face looks about is its own matter.
+    assert!(lights < 0.7 && it.drawn - it.face <= 4.0, "{:.1}, for {:.1?}", it.drawn, it.why);
+    assert!(it.woke - it.face <= 6.0, "woken {:.1} times a second for a light that the system has", it.woke);
 }
 
 /// While words come Nova draws 60 pictures a second for those, and the system would save it nothing. To know in each of them
@@ -278,6 +335,21 @@ fn a_title_is_looked_at_only_while_its_session_works() {
     s.press(".send.stops");
     s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".session.busy").is_empty());
     assert!(s.window.ui.native_slot(title).is_none(), "it rests");
+}
+
+/// Who saves power had 29 pictures a second of an agent at one long step, and who does not one or two.
+#[test]
+fn while_the_system_saves_power_it_plays_the_signs_as_well() {
+    let mut s = Screen::new();
+    let mut lends = Some(played(&mut s));
+    s.window.rate.saves = true;
+    agents(&mut s, 1, "wait\n");
+    // As in the test above it: Nova's face and the light over the title have just been.
+    seen(&mut s, &mut lends, 0.1, false);
+    s.jump((48_200.0 - s.now % 23_000.0) / 1000.0);
+    seen(&mut s, &mut lends, 2.0, false);
+    let it = seen(&mut s, &mut lends, 4.0, true);
+    assert!(it.drawn <= 1.6, "{:.1} pictures a second, for {:.1?}", it.drawn, it.why);
 }
 
 /// Over Remote Desktop every step that the system plays goes over the line, and there Nova knows how to send fewer.

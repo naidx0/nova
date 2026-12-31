@@ -131,6 +131,9 @@ pub struct Engine {
     pub full: bool,
     /// What each part answers when it is asked how it stands. One that is not here says nothing at all.
     pub parts: HashMap<health::Part, Result<health::Health, No>>,
+    /// An `old` one tells nobody else of them.
+    pub plugins: Vec<servers::Plugin>,
+    pub asked_plugins: usize,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -206,6 +209,8 @@ impl Engine {
             room: false,
             old: false,
             parts: HashMap::new(),
+            plugins: vec![],
+            asked_plugins: 0,
             given: HashMap::new(),
             full: false,
             paces: vec![],
@@ -590,6 +595,14 @@ impl Engine {
                     }
                     return true;
                 }
+                if get == Get::Server(servers::AskServer::Plugins) {
+                    self.asked_plugins += 1;
+                    let words = "Open Nova on the computer that has this service.".into();
+                    let no = No { code: NoCode::Forbidden, words };
+                    let got = if self.old { Err(no) } else { Ok(Got::Plugins(self.plugins.clone())) };
+                    line.down.push_back(Down::Got { id, got });
+                    return true;
+                }
                 if let Get::Bring { name, .. } = &get
                     && self.full
                 {
@@ -651,6 +664,7 @@ impl Engine {
                     Get::SkillLinks { .. } => Got::SkillLinks(vec![]),
                     Get::Plans => Got::Plans(vec![]),
                     Get::Paces => Got::Paces(self.paces.clone()),
+                    Get::Running => Got::Running(vec![]),
                     Get::Spent { .. } => Got::Spent(self.spent.clone()),
                     Get::Logged { .. } => Got::Logged(self.logged.clone()),
                     Get::Takes { .. } => Got::Takes(self.takes.clone()),
@@ -839,6 +853,8 @@ impl Engine {
                     | Get::Shared { .. }
                     | Get::Showed { .. }
                     | Get::Folders(_)
+                    | Get::Places(_)
+                    | Get::Show { .. }
                     | Get::File { .. }
                     | Get::Seen { .. }
                     | Get::Join { .. }
@@ -863,6 +879,8 @@ impl Engine {
             | Up::Soon(_)
             | Up::Paged { .. }
             | Up::Yours(_)
+            | Up::Uses(_)
+            | Up::Rests(_)
             | Up::Keeps(_) => {}
         }
         true
@@ -1004,6 +1022,15 @@ impl Engine {
                     t.differs.retain(|it| it.agent != agent);
                     let may = |rights| JustHere { rights, over: Rights::Reads };
                     t.differs.extend(rights.map(|it| nova_model::AgentMay { agent, may: may(it) }));
+                });
+                Outcome::Ok
+            }
+            Act::Tidy { .. } if self.old => no(NoCode::Invalid),
+            Act::Tidy { id, tidy } => {
+                self.change(id, |t| {
+                    if t.tidy.is_none_or(|it| it.at <= tidy.at) {
+                        t.tidy = Some(tidy)
+                    }
                 });
                 Outcome::Ok
             }
@@ -1431,7 +1458,7 @@ pub fn chance(c: &mut Engine, rng: &mut Rng) {
             c.write(vec![], vec![item]);
         }
         17 => {
-            let step = Step { text: "Look".into(), state: StepState::Now };
+            let step = Step { text: "Look".into(), state: StepState::Now, at: None };
             c.add(thing, Body::Plan(Plan { phases: vec![Phase { name: String::new(), steps: vec![step] }] }));
         }
         18 => {
@@ -1536,7 +1563,7 @@ impl Link {
             Up::Get { id, get } => self.gets.push((id, get)),
             Up::Hello { .. } | Up::Terminal { .. } | Up::Pages(_) | Up::Lent(_) | Up::Busy(_) | Up::Paged { .. } => {}
             Up::Soon(_) | Up::Offers(_) | Up::Prints(_) => {}
-            Up::Yours(_) | Up::Keeps(_) => {}
+            Up::Yours(_) | Up::Keeps(_) | Up::Uses(_) | Up::Rests(_) => {}
         }
         if let Some(line) = self.at.filter(|_| !self.away).and_then(|at| computer.lines.get_mut(&at)) {
             line.up.push_back(up);
@@ -1593,6 +1620,7 @@ impl Link {
             | Down::Again { .. }
             | Down::SetHere(_)
             | Down::PageCut { .. }
+            | Down::ShowLent { .. }
             | Down::PageMay { .. } => true,
             Down::Devices(_)
             | Down::Plans(_)
@@ -1885,7 +1913,7 @@ impl App {
             link.old.clear();
             self.desk.time(self.now);
             let road = self.road(at);
-            self.desk.hear(&road, Down::Bye { words: "Nova's engine is not answering.".into() });
+            self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });
         }
     }
 

@@ -113,7 +113,7 @@ fn also(setting: &str) -> &'static str {
         "sign-ins" => "login logins signed websites sites browser cookies",
         "visits" => "visited visits pages websites sites browser",
         "search-with" => "google duckduckgo bing engine",
-        "begins-with" => "default model models agent claude codex antigravity grok omp devin",
+        "begins-with" => "default agent model models startup claude codex antigravity grok omp devin",
         "agents-may" => "permissions permission approve allow rights ask asking bypass auto mode",
         "renews" => "update updates upgrade",
         "calls" | "calls-for-all" => "notifications notify alerts sound",
@@ -216,14 +216,7 @@ impl Desk {
             )
             .chain(settings.into_iter().filter_map(set))
             .chain(taken)
-            .chain(
-                PLACES
-                    .iter()
-                    .chain(here)
-                    // Nobody who has none is led to where they would stand.
-                    .filter(|it| it.0 != Where::Routines || !self.routines().is_empty())
-                    .filter_map(|(to, name, other)| plain(Doable::Go(*to), name, other)),
-            )
+            .chain(PLACES.iter().chain(here).filter_map(|(to, name, other)| plain(Doable::Go(*to), name, other)))
             .collect();
         all.sort_by_key(|it| it.0);
         all.into_iter().map(|it| it.1).collect()

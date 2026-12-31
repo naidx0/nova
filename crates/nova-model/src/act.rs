@@ -146,6 +146,14 @@ pub enum Act {
     Stop {
         thing: ThingId,
     },
+    /// Another helper of the same session goes on with the work of this one, which ends here. What is finished stays.
+    GoOn {
+        thing: ThingId,
+        /// The window makes the id, as for `Make`.
+        new: ThingId,
+        /// The computer it goes on at. Nothing: the one that keeps its session.
+        on: Option<crate::HostId>,
+    },
     /// Ends one command that runs, in a turn or behind it, and nothing else. The agent goes on.
     StopCall {
         thing: ThingId,
@@ -263,6 +271,11 @@ pub enum Act {
     Face {
         id: ThingId,
         face: Option<crate::Face>,
+    },
+    /// After how long what nobody used goes by itself: sessions on the computer of this Nova, and tabs in each window.
+    Tidy {
+        id: ThingId,
+        tidy: crate::Tidy,
     },
     /// In which order the panels of what this Nova knows stand.
     Panels {

@@ -114,7 +114,14 @@ fn what_nova_does_by_itself_is_a_line_as_the_others() {
 
 #[test]
 fn no_line_has_the_name_of_a_tool_in_it() {
-    let mut s = shows(all_kinds(), true);
+    let end = [
+        Body::Words { text: "Two people paid twice.".into(), done: true },
+        Body::Ended(nova_model::Ended { why: nova_model::Why::Done, took: 9_000, ..Default::default() }),
+    ];
+    let mut s = shows([all_kinds(), end.to_vec()].concat(), false);
+    // While it works, and in a turn that one comes back to and opens.
+    let live = s.each(".told-now").join("\n");
+    super::tests::later(&mut s);
     super::tests::opens_work(&mut s);
     for _ in 0..4 {
         for it in s.all(".work-line[aria-expanded=\"false\"]") {
@@ -122,12 +129,13 @@ fn no_line_has_the_name_of_a_tool_in_it() {
             s.run(300.0);
         }
     }
-    let says = s.each(".work-line, .told-service, .told-line, .told-quiet").join("\n");
+    let says = s.each(".work-line, .told-service, .told-line, .told-quiet").join("\n") + &live;
     for no in ["_", "claude ai", "codex", "mcp"] {
         assert!(!says.to_lowercase().contains(no), "{no}: {says}");
     }
     for line in
-        ["Searched Gmail", "Read a conversation in Gmail", "Read an issue in Linear", "Made an envelope in Docusign"]
+        // The name of the service stands before what was done there.
+        ["GmailSearched", "GmailRead a conversation", "LinearRead an issue", "DocusignMade an envelope"]
     {
         assert!(says.contains(line), "{line}: {says}");
     }
@@ -155,7 +163,7 @@ fn a_step_says_what_it_is_for() {
     let ended = nova_model::Ended { why: nova_model::Why::Done, took: 9_000, ..Default::default() };
     let whole = [with_why(), vec![Body::Words { text: "Done.".into(), done: true }, Body::Ended(ended)]].concat();
     let mut s = shows(whole, false);
-    s.until("its line", |s| !s.all(".took").is_empty());
+    super::tests::later(&mut s);
     super::tests::opens_work(&mut s);
     // One that stands alone says it in its line, and what lies in a block is the command as it was.
     assert_eq!(s.says(".told-quiet.wrong .fades"), "Run all tests once more");

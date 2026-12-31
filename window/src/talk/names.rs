@@ -3,7 +3,7 @@
 //! often for that.
 
 use nova_desk::{Offer, Offered, View, Where, Wish, services};
-use nova_model::{Kind, ServerId, ThingId, does, plugs, rooms::AGENT, tools::NAMED};
+use nova_model::{Kind, ServerId, ThingId, does, plugs, rooms::AGENT, tools, tools::NAMED};
 use stencil_kit::{Atoms, MenuItem};
 use stencil_ui::css::HighlightName;
 use stencil_ui::placement::Side;
@@ -12,7 +12,8 @@ use stencil_ui::{Document, Event, FieldBehavior, FieldHighlight, Key, NodeId, Sc
 
 use crate::clock;
 use crate::nova::Nova;
-use crate::press::{hand, item};
+use crate::press::{hand, in_box, item};
+use crate::signs::boxed::Of;
 use crate::start::Icon;
 use crate::{control, marks, plans};
 
@@ -308,16 +309,30 @@ fn sign(nova: &Nova, what: &str) -> Option<Icon> {
     })
 }
 
+/// What kind of thing that is. None: the service of somebody else.
+fn kind(sign: Icon) -> Option<Of> {
+    Some(match sign {
+        Icon::Canvas | Icon::Library => Of::Files,
+        Icon::Globe | Icon::Plug => Of::Web,
+        Icon::Terminal | Icon::Monitor => Of::Computers,
+        Icon::Inbox => Of::Letters,
+        Icon::Memories => Of::Memory,
+        Icon::Goal | Icon::Users => Of::Agents,
+        _ => return None,
+    })
+}
+
 /// What Nova can do, as lines of the menu that the plus opens: a press writes it into the box. A plan and a window have
 /// lines of their own there.
 pub fn lines(nova: &Nova, thing: ThingId) -> Vec<MenuItem> {
     let all = nova.desk.ours_for(thing).into_iter().filter_map(|it| {
         let Offered::Named(what) = &it.is else { return None };
         let sign = sign(nova, what).filter(|_| !matches!(does::chosen(what), Some(("plan" | does::WINDOW, ..))))?;
-        Some(item(sign, it.name.clone(), move |n| {
+        let puts = item(sign, it.name.clone(), move |n| {
             let end = n.desk.paper(thing).text.len();
             n.act_then_type(|d| d.puts(thing, end, &it));
-        }))
+        });
+        Some(in_box(kind(sign), puts))
     });
     all.collect()
 }
@@ -419,6 +434,10 @@ pub fn acts(nova: &mut Nova, thing: ThingId) -> bool {
     };
     if wish == Wish::Words {
         nova.tell(format!("Write it behind {text}"));
+    } else if let Wish::Routine(words) = wish {
+        control::itself::begins(nova);
+        nova.act(|d| d.typed(thing, &words));
+        return words.is_empty();
     } else if does(nova, thing, wish) {
         nova.act(|d| d.typed(thing, ""));
     }
@@ -441,6 +460,7 @@ fn does(nova: &mut Nova, thing: ThingId, wish: Wish) -> bool {
         Wish::Go(view) => nova.act(|d| d.go(view)),
         Wish::Run(command) => nova.act_then_type(|d| d.run(command)),
         Wish::Shorten => nova.act(|d| d.shorten(thing)),
+        Wish::Routine(_) => control::itself::begins(nova),
         Wish::Words => {}
     }
     true
@@ -526,17 +546,21 @@ pub fn sent(
     words: &str,
     named: &[(std::ops::Range<usize>, String)],
 ) -> NodeId {
-    let from = |i: usize| i.checked_sub(1).map_or(0, |i| named[i].0.end);
+    let links = tools::links_at(words).filter(|at| named.iter().all(|it| it.0.end <= at.start || at.end <= it.0.start));
+    let mut all: Vec<_> = links.map(|at| (at.clone(), &words[at], "link-to")).collect();
+    all.extend(named.iter().map(|(at, what)| (at.clone(), &**what, "named")));
+    all.sort_by_key(|it| it.0.start);
+    let from = |i: usize| i.checked_sub(1).map_or(0, |i| all[i].0.end);
     let leads = |what: &str| does::chosen(what).is_none() || goes(nova, thing, what).is_some();
     ui!(retain doc, at =>
         <span>
-            for (i, (over, what)) in named.iter().enumerate(), key = i {
+            for (i, (over, what, class)) in all.iter().enumerate(), key = i {
                 <span>
                     {&words[from(i)..over.start]}
-                    if leads(what) { <a class="named" data-go={what.clone()}>{&words[over.clone()]}</a> } else { <span class="named">{&words[over.clone()]}</span> }
+                    if leads(what) { <a class={*class} data-go={what.to_string()}>{&words[over.clone()]}</a> } else { <span class="named">{&words[over.clone()]}</span> }
                 </span>
             }
-            {&words[from(named.len())..]}
+            {&words[from(all.len())..]}
         </span>
     )
 }

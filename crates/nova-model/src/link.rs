@@ -2,8 +2,8 @@ use crate::rooms::Room;
 use crate::terminal::{Does, TerminalDown, TerminalUp};
 use crate::{
     ActId, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory, MemoryId, Ms,
-    No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Sent, Server,
-    ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
+    No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Running, Sent,
+    Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
     health::{Device, Health, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
@@ -82,6 +82,21 @@ pub enum Up {
     /// Somebody writes to an agent in a tab that has no thread yet: its program starts now, so that the first message finds
     /// it ready. Said again while they write. Nothing: nobody does any more.
     Soon(Option<Soon>),
+    /// What the person had in hand here since this was said last.
+    Uses(Uses),
+    /// The pages of `Pages` that sleep here, and nothing would be lost if they closed. Each time all of them.
+    Rests(Vec<ThingId>),
+}
+
+/// So that nothing goes away by itself that somebody used a moment ago.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Uses {
+    /// What this window calls itself, for life.
+    pub window: Uuid,
+    /// How many milliseconds ago. Never at what time: its clock may be wrong.
+    pub things: Vec<(ThingId, Ms)>,
+    /// Where words or files of the person lie that are only in this window. Each time all of them.
+    pub only_here: Vec<ThingId>,
 }
 
 /// What the tab becomes when its message goes.
@@ -191,6 +206,8 @@ impl Since {
 
 /// How the small window over other programs calls itself in `Up::Hello`. It has no pages, and what is set there is set nowhere else.
 pub const SMALL: &str = "over";
+/// So do the commands that are typed in a terminal, and are no window.
+pub const COMMANDS: [&str; 2] = ["nova status", "nova door"];
 
 /// What a host sends.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -269,6 +286,11 @@ pub enum Down {
     /// An agent opened an address that it has already: this page is loaded anew, and shown if it is to be seen.
     Again {
         page: ThingId,
+    },
+    /// The person wants to see this window, which is lent here. Only that: nobody works in it. Answered with `Up::Paged`.
+    ShowLent {
+        id: Uuid,
+        lent: crate::LentId,
     },
     /// Nobody waits for this any more: end it. No answer is needed.
     PageCut {
@@ -462,6 +484,8 @@ pub enum Get {
     Plans,
     /// How fast each model was here lately. Only for the owner.
     Paces,
+    /// What runs on this computer and is no job of a session, looked for now. Only for the owner.
+    Running,
     /// What the turns since then used. Only for the owner.
     Spent {
         since: Ms,
@@ -565,9 +589,38 @@ pub enum Get {
         id: Uuid,
         command: String,
     },
+    /// Where the work of this helper can go on, this computer first. The others are asked for it, and that takes a moment.
+    /// Only for the owner.
+    Places(ThingId),
+    /// Brings in front, on the computer that has it, what a step of this session is about. Nobody works in it for that, and
+    /// nothing of it comes over the line. The answer is `Got::Shown`. Only for the owner.
+    Show {
+        thing: ThingId,
+        what: InFront,
+    },
     /// Of a later version. It is refused, and says that this host needs an update.
     #[serde(untagged)]
     Unknown(Value),
+}
+
+/// What a step was about, and what only its own computer can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InFront {
+    Page(ThingId),
+    /// A window of another program that is lent to the session.
+    Lent(crate::LentId),
+}
+
+/// A computer at which the work of a helper could go on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub host: HostId,
+    /// As the person sees it.
+    pub name: String,
+    /// Why not there, in a few words that stand beside the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// One message from an agent to another.
@@ -623,6 +676,9 @@ pub enum Got {
     /// `Runs` or `Renew` was taken.
     Runs,
     Folders(Folders),
+    Places(Vec<Place>),
+    /// It is in front now, on this computer. Nothing: on that of the engine.
+    Shown(Option<String>),
     File(FilePiece),
     Joined,
     Older {
@@ -653,6 +709,7 @@ pub enum Got {
     SkillLinks(Vec<crate::SkillLink>),
     Plans(Vec<Used>),
     Paces(Vec<Pace>),
+    Running(Vec<Running>),
     Spent(Vec<Spending>),
     Logged(Logged),
     Takes(Vec<Takes>),

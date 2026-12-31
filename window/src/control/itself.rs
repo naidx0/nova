@@ -1,5 +1,5 @@
-//! The routines, beside Nova's talk: one line for whoever has some, and nothing for whoever has none. Behind it each is what it
-//! does, when, what came of it last, and a switch, and in a talk where one was made it is the same piece. What is known, what Nova decides by itself and what agents may do is a
+//! The routines, beside Nova's talk: each is what it does, when, what came of it last, and a switch. A new one is said in
+//! Nova's own box, and stands in the talk as the same piece. What is known, what Nova decides by itself and what agents may do is a
 //! part of the Inbox: plain sentences, and a press changes one where it stands.
 
 use std::{
@@ -40,6 +40,12 @@ const RULES: &str = "What Nova decides by itself";
 const KNOWS: &str = "What is known";
 const MAY: &str = "What agents may do";
 const FIELD: &str = "new-rule";
+/// What one could begin with: what, and when.
+const READY: [(&str, &str); 3] = [
+    ("What came in overnight", "Every day at 8:00"),
+    ("What was done this week", "Fridays at 16:00"),
+    ("Why a check went red", "When a check goes red"),
+];
 
 /// Enter in the field for what Nova decides by itself.
 fn add(nova: &mut Nova, words: &str) {
@@ -51,44 +57,12 @@ fn add(nova: &mut Nova, words: &str) {
     fill(nova, FIELD, "");
 }
 
-/// What stands of the routines beside Nova's talk.
-#[derive(Default)]
-pub struct Still {
-    /// The person looks at them. Else they are one line.
-    pub looks: bool,
-    /// These were stopped with one press, and one press takes that back. What rested before is not among them.
-    stopped: Vec<RoutineId>,
-}
-
-/// For a test that is about the routines themselves, and not about the line before them.
-#[cfg(test)]
-pub fn looks(nova: &mut Nova) {
-    change(nova, |page, _| page.still.looks = true);
-}
-
-fn rests(it: &Routine) -> bool {
-    it.paused == Some(Paused::ByYou)
-}
-
-fn stops(nova: &mut Nova) {
-    change(nova, |page, d| {
-        let run = d.by_itself_now().run;
-        page.still.stopped.retain(|id| !run.contains(id) && d.routine(*id).is_some_and(rests));
-        for id in run {
-            d.do_routine(DoRoutine::Pause { id, paused: true });
-            page.still.stopped.push(id);
-        }
-    });
-}
-
-fn starts(nova: &mut Nova) {
-    change(nova, |page, d| {
-        for id in std::mem::take(&mut page.still.stopped) {
-            if d.routine(id).is_some_and(rests) {
-                d.do_routine(DoRoutine::Pause { id, paused: false });
-            }
-        }
-    });
+/// A new routine is said in Nova's own box, which has a plate for it from now on.
+pub fn begins(nova: &mut Nova) {
+    nova.shut();
+    reach::show(nova);
+    nova.act(|d| d.plate(true));
+    nova.focus_box();
 }
 
 /// This stands in the field from now on. Nothing: it is empty again, for the next one.
@@ -104,7 +78,7 @@ pub fn fill(nova: &mut Nova, id: &'static str, words: &'static str) {
 /// Its own place with the routines in sight, and this one open.
 pub fn show(nova: &mut Nova, row: Option<At>) {
     reach::shows_does(nova);
-    change(nova, |page, _| (page.open, page.at, page.still.looks) = (row, row, true));
+    change(nova, |page, _| (page.open, page.at) = (row, row));
     let to = row.map_or_else(|| "routines".into(), id_of);
     nova.later(move |doc, _| {
         if let Some(node) = doc.get_element_by_id(&to) {
@@ -125,8 +99,6 @@ pub(super) fn inbox(nova: &mut Nova, only: Only) {
         change(n, |page, d| {
             page.only = Some(only);
             page.shuts();
-            // It begins with all that is known.
-            (page.panel, page.stood) = (None, 0.0);
             if only == Only::Memory {
                 d.look_at_facts();
             }
@@ -171,8 +143,6 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: bool
     let routines: Vec<_> = d.routines().into_iter().filter(|it| !page.removing(At::Routine(it.id))).collect();
     let removed = page.gone_of(|w| matches!(w, What::Routine(_)));
     let library = d.at_library();
-    let (now, looks) = (d.by_itself_now(), page.still.looks);
-    let says = now.says();
     ui!(retain doc, at =>
         <div class="nova-does scrolls soft-end" class:over={over}>
             <div>{|doc: &mut Document, at| own::who(doc, at, nova, page)}</div>
@@ -180,22 +150,19 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: bool
             if library { <div>{|doc: &mut Document, at| made::of_nova(doc, at, nova, page)}</div> } else {
             <div>{|doc: &mut Document, at| now::draw(doc, at, nova)}</div>
             <div>{|doc: &mut Document, at| own::wants(doc, at, nova, page)}</div>
-            if says.is_some() || !removed.is_empty() {
-                <section id="routines" class="still" aria-label={ITSELF}>
-                    <div class="still-head">
-                        <p id="routines-say" role="status">{says.unwrap_or_default()}</p>
-                        <button id="routines-look" class="act bare" aria-expanded={looks.to_string()} on:click={press(move |n| change(n, |page, _| page.still.looks = !looks))}>{if looks { "Hide" } else { "Look" }}</button>
-                        if !now.run.is_empty() { <button id="routines-stop" class="act bare" on:click={press(stops)}>"Stop"</button> } else if page.still.stopped.iter().any(|id| d.routine(*id).is_some_and(rests)) { <button id="routines-back" class="act bare" on:click={press(starts)}>"Start again"</button> }
-                    </div>
-                    {|doc: &mut Document, at| crate::unroll::rolls(doc, at, looks, |doc, at| ui!(retain doc, at => <div class="side-plate">
-                        for it in routines.iter().copied(), key = it.id.to_string() { <div class="does-one">{|doc: &mut Document, at| routine(doc, at, nova, page, it)}</div> }
-                        for it in removed.iter(), key = format!("gone-{}", it.id) {
-                            <div>{|doc: &mut Document, at| undo_just(doc, at, it)}</div>
-                        }
-                        if !d.works_alone() { <p class="to-start entry-about">{words::NOBODY_ALONE}</p> }
-                    </div>))}
-                </section>
+            <section aria-label={ITSELF}><h3 id="routines" class="head"><span class="grows">{ITSELF}</span>if d.works_alone() { <button id="new-routine" class="act bare" on:click={press(begins)}><i:plus/>"New"</button> }</h3>
+            <div class="side-plate">
+            for it in routines.iter().copied(), key = it.id.to_string() { <div class="does-one">{|doc: &mut Document, at| routine(doc, at, nova, page, it)}</div> }
+            for it in removed.iter(), key = format!("gone-{}", it.id) {
+                <div>{|doc: &mut Document, at| undo_just(doc, at, it)}</div>
             }
+            if !d.works_alone() { <p class="to-start entry-about">{words::NOBODY_ALONE}</p> } else if routines.is_empty() && removed.is_empty() {
+                for (what, when) in READY.map(|(what, when)| (what, routines::When::read(when).map_or_else(|| when.into(), |it| words::due(&it)))), key = what {
+                    <div class="to-start"><span class="entry-words"><span class="entry-title fades" title={what}>{what}</span><span class="entry-about fades">{&when}</span></span>
+                        <button class="act pill" aria-label={format!("Start: {what}, {when}")} on:click={press(move |n| _ = n.act(|d| d.add_routine(&format!("{when}: {what}"))))}>"Start"</button></div>
+                }
+            }
+            </div></section>
             <button id="nova-knows" class="head nova-more" on:click={press(knows)}>"Memory and what agents may do"<i:{Icon::ChevronRight12}/></button>
             }
         </div>
@@ -211,9 +178,8 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
         .filter_map(|(at, it)| Some((at, it.name.to_owned(), d.rights_at(at).filter(|_| it.reach == Reach::Here)?)));
     ui!(retain doc, at =>
         <div class="nova-about">
-            <section aria-label={KNOWS}>{|doc: &mut Document, at| memory::draw(doc, at, nova, page)}</section>
-            <div class="nova-ways">
             <div>{|doc: &mut Document, at| super::came::knows(doc, at, nova)}</div>
+            <section aria-label={KNOWS}><h3 class="head centre-head">{KNOWS}</h3><div>{|doc: &mut Document, at| memory::draw(doc, at, nova, page)}</div></section>
             <section aria-label={RULES}>
                 <h3 class="head centre-head">{RULES}</h3>
                 for it in d.rules(), key = it.id.to_string() { <div>{|doc: &mut Document, at| rule(doc, at, nova, page, it)}</div> }
@@ -238,7 +204,6 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
                     })}</div>
                 }
             </section>
-            </div>
         </div>
     )
 }

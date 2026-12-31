@@ -126,6 +126,10 @@ pub(crate) struct Taste {
     pub pick: Option<Pick>,
     /// A program may offer different models on each computer, even with the same name.
     pub picks: BTreeMap<HostId, Pick>,
+    /// Where it was chosen in Settings. While its model is not there, the default of its agent stands in for it.
+    pub from_settings: BTreeSet<HostId>,
+    /// Who got the last messages of the person on each computer, and when.
+    pub lately: BTreeMap<HostId, Vec<(Ms, Pick)>>,
     /// What was taken last behind `@` and `/`, as it stood in the box.
     pub named: Vec<String>,
     /// With what the web is searched. Nothing is the first way there is.
@@ -157,6 +161,12 @@ pub(crate) struct Taste {
     pub table: crate::table::Table,
     /// When somebody last had Nova's talk in front of them.
     pub nova_seen: Ms,
+    /// The person was told once that Nova tidies up by itself, or has chosen when.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knows_tidy: bool,
+    /// What was chosen last about that. An engine from before the update may still run and refuse it, and the next one gets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tidy: Option<nova_model::Tidy>,
 }
 
 /// What was read of it, and what the window shows of it.

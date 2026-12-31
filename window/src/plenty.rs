@@ -221,9 +221,14 @@ fn kind(s: &Screen, name: &str) -> NodeId {
 fn ten_agents_say_who_works_and_name_their_accounts_in_one_line() {
     let mut s = everybody();
     connections(&mut s);
-    let says = s.window.ui.text_content(kind(&s, "Agents"));
+    // With other computers of one's own the agents stand under where they work, and all of them are in the list.
+    let says = s.each("[id^=\"program-\"]").join("\n");
     assert!(!says.contains("Signed in"), "the tick says it: {says}");
-    assert_eq!(says.matches("Not signed in").count(), 1, "{says}");
+    // The head over it and its button say it to the eye, and its label to who hears it.
+    assert!(!says.contains("Not signed in") && !s.all("#wants-sign-in").is_empty(), "{says}");
+    let labels = s.all("[id^=\"program-\"]").into_iter().filter_map(|it| s.window.ui.attr(it, "aria-label"));
+    let labels: Vec<_> = labels.map(|it| it.text().unwrap().into_owned()).collect();
+    assert_eq!(labels.iter().filter(|it| it.contains(", not signed in, needs you")).count(), 1, "{labels:?}");
     assert_eq!((says.matches("Claude Code").count(), says.matches("Codex").count()), (1, 1), "{says}");
     assert!(says.contains(&format!("{WORK}, 3 more accounts, 1 signed out")), "{says}");
     assert!(says.contains("Work, 1 more account"), "{says}");
@@ -250,9 +255,9 @@ fn thirty_models_begin_with_the_ones_i_use_and_each_stands_once() {
     let rows = c.rows();
     // On top the one in use and those used last, each with its program where another one has the same.
     let last: Vec<_> = rows.iter().filter_map(|it| if let InList::Last(i) = it { Some(*i) } else { None }).collect();
-    assert_eq!((last.len(), c.chosen), (4, Some(last[0])), "{:?}", s.each(".model-row"));
+    assert_eq!((last.len(), c.chosen), (3, Some(last[0])), "{:?}", s.each(".model-row"));
     let twice: Vec<_> = last.iter().map(|i| c.title_alone(*i)).filter(|it| it.starts_with("Opus 5.6")).collect();
-    assert_eq!(twice, ["Opus 5.6, Claude Code", "Opus 5.6, GitHub Copilot"]);
+    assert_eq!(twice, ["Opus 5.6, Claude Code"], "another program has the same");
     // Then each program in one line with its account, and what the first of them offers.
     let lines = s.each(".models-provider");
     assert!(lines[0].contains("Claude Code") && lines[0].contains(WORK), "{lines:?}");
@@ -264,7 +269,7 @@ fn thirty_models_begin_with_the_ones_i_use_and_each_stands_once() {
     assert!(!all.is_empty() && all.iter().all(|i| c.all[*i].agent == "claude"), "only one is open");
 
     // With the keys from the first to the last, and none moves when another is chosen.
-    let steps = rows.iter().filter(|it| matches!(it, InList::Last(_) | InList::Model(_) | InList::Provider(_)));
+    let steps = rows.iter().filter(|it| !matches!(it, InList::Head(_)));
     let mut lit = vec![];
     for _ in steps.clone() {
         lit.push(s.window.nova.desk.choosing().unwrap().at().unwrap());
@@ -376,7 +381,7 @@ fn pictures_of_ten_agents() {
     connections(&mut s);
     for at in SIZES {
         size(&mut s, at);
-        to(&mut s, ".plugs [aria-label=\"Agents\"]");
+        to(&mut s, ".plugs [aria-label=\"Agents\"], .plugs [aria-label=\"Works here\"]");
         s.shots("plenty-agents", &[at], 400.0);
     }
 }

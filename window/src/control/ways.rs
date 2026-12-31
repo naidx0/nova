@@ -5,7 +5,7 @@ use nova_model::brain::{Feed, Kind, Which};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{Mine, Only, Page, came, change, itself, panels, table};
+use super::{Mine, Only, Page, came, change, itself, table};
 use crate::count;
 use crate::nova::Nova;
 use crate::press::press;
@@ -78,7 +78,6 @@ fn goes(nova: &mut Nova, to: To) {
     match to {
         // Pressed once more a source leads out again.
         To::From(_) if on => came::sees(nova, true),
-        To::Kept(Only::Memory) if on => panels::closes(nova, false),
         _ if on => {}
         To::Waits => came::part(nova, Only::Waits, Which::Open),
         To::Important => came::sees(nova, true),

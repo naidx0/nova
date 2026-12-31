@@ -199,7 +199,7 @@ impl Prints {
 impl Area for Prints {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         if !news.any(
-            |show| matches!(show, Show::Chat(it) | Show::Thing(it) | Show::Thinks(it) | Show::Rows { thing: it, .. } if *it == self.thing),
+            |show| matches!(show, Show::Chat(it) | Show::Thing(it) | Show::Thinks(it) | Show::Says(it) | Show::Rows { thing: it, .. } if *it == self.thing),
         ) {
             return;
         }

@@ -287,3 +287,79 @@ fn pictures() {
         two.desk.shot(&format!("drafts-also-{wide}"));
     }
 }
+
+/// A new session begins where the one in front works. When that is another computer it cannot have what is here: by hand
+/// that is said before one lets go, and from the menu it begins where that works which is given.
+#[test]
+fn a_new_session_begins_where_it_can_have_what_is_given() {
+    use crate::float::Under;
+    use crate::gives;
+    use nova_desk::Hold;
+    let mut two = Two::new();
+    let (thing, s) = (two.thing, &mut two.laptop);
+    let terminal = crate::terminal::tests::shell(s);
+    s.window.nova.act(|d| d.go(View::Thing(thing)));
+    s.run(300.0);
+    let tabs = s.window.nova.desk.tabs().len();
+    assert!(!s.window.nova.desk.is_here(thing) && s.window.nova.desk.is_here(terminal));
+    let hold = Hold::Tab(s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(terminal)).unwrap().id);
+    let empty = gives::Below::Empty([0.0; 4]);
+    let says = gives::held_over(&s.window.nova, hold, &empty, None).unwrap();
+    assert!(matches!(says.to, gives::To::No), "{}", says.says);
+    assert_eq!(says.says, "On another computer");
+    // It said "already" for what lay nowhere, and an empty session stood there.
+    assert!(!gives::hold_lands(&mut s.window.nova, hold, &gives::To::New(None), stencil_math::Vec2::ZERO));
+    assert_eq!((s.window.nova.desk.tabs().len(), s.window.nova.note()), (tabs, Some("On another computer")));
+
+    let given = gives::held(&s.window.nova, terminal).unwrap();
+    gives::chooses(&mut s.window.nova, given, Under::Node("tabs".into()));
+    s.run(300.0);
+    s.choose("New session");
+    s.run(300.0);
+    let View::New(new) = s.window.nova.desk.front() else { panic!("no new session") };
+    let desk = &s.window.nova.desk;
+    assert_eq!((desk.paper(new).files.len(), s.window.nova.note()), (1, Some("Given to the new session")));
+    assert!(desk.on_one_computer(terminal, new) && desk.project_of(new) == desk.project_of(terminal));
+}
+
+/// Its name is all that is given of a file on another computer, and a file with the same one can lie here. That went there
+/// instead, and the agent read the wrong one.
+#[test]
+fn a_file_that_lies_there_already_is_not_taken_for_the_one_with_its_name_here() {
+    use crate::gives::{To, files::Files};
+    use crate::table::Taken;
+    let mut two = Two::new();
+    let thing = two.thing;
+    two.desk.press("#new-tab");
+    two.desk.say("say The till");
+    two.desk.until("the answer", |s| s.says(".answer").contains("The till"));
+    two.desk.until("its end", |s| s.window.nova.desk.running().is_empty());
+    let from = two.desk.window.nova.here().unwrap();
+    two.go("both know it", |two| two.laptop.window.nova.desk.thing(from).is_some());
+    // As Nova writes a file of another computer, also of a PC.
+    let path = with_a_file(&mut two, "prices.txt", 9).replace('\\', "/");
+    let nova = &mut two.laptop.window.nova;
+    let given = std::rc::Rc::new(Files::of(nova, from, &path).unwrap());
+    assert!(given.lands(nova, To::Line(thing), stencil_math::Vec2::ZERO));
+    let lies = |s: &Screen| {
+        let desk = &s.window.nova.desk;
+        (desk.paper(thing).files.to_vec(), desk.astray(thing, &path).is_none())
+    };
+    assert_eq!(lies(&two.laptop), (vec![path.clone()], true));
+    // What lies in a box is kept, and so is where it lies.
+    two.laptop.run(1_500.0);
+    let mut two = Two { laptop: two.laptop.again(), ..two };
+    two.go("it is there again", |two| two.laptop.window.nova.desk.thing(thing).is_some());
+    assert_eq!(lies(&two.laptop), (vec![path.clone()], true));
+    crate::talk::send_as(&mut two.laptop.window.nova, thing, None, None);
+    two.go("the answer", |two| {
+        [&two.desk, &two.laptop].iter().all(|s| s.log().contains("Looked") || s.says(".answer").contains("Looked"))
+    });
+    assert!(!two.desk.folder().join("pasted").exists(), "nothing went there from here");
+    // The same name of a file that is here goes there as ever.
+    let nova = &mut two.laptop.window.nova;
+    nova.act(|d| d.typed(thing, "say Looked"));
+    crate::talk::put(nova, thing, vec![path.clone().into()]);
+    let pasted = two.desk.folder().join("pasted");
+    two.go("this one goes", |_| pasted.exists());
+}

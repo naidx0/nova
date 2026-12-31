@@ -26,11 +26,6 @@ pub fn of_page(id: &str, data: &Path) -> PathBuf {
     named(&id, data)
 }
 
-/// Where the last one lies that was made of this page, whatever became of it since.
-pub fn last_of(url: &str, data: &Path) -> PathBuf {
-    named(&("last", url), data)
-}
-
 fn named(what: &impl Hash, data: &Path) -> PathBuf {
     let mut hash = DefaultHasher::new();
     what.hash(&mut hash);
@@ -45,13 +40,6 @@ pub fn read(at: &Path) -> Option<Got> {
     let seen = Seen::dots(Limits::EMBEDDED.decode_premul(dots)?);
     // On the ground that it had when it was made.
     Some(Got::Picture(Seen { size: Size::new(w, h), ..seen }))
-}
-
-/// As if this page was seen once, 640 by 480.
-#[cfg(test)]
-pub fn saw(url: &str, data: &Path, pixels: Vec<stencil_ui::color::PremulRgba8>) {
-    let dots = stencil_image::PremulBitmap { width: 640, height: 480, pixels };
-    write(&last_of(url, data), &Got::Picture(Seen::dots(dots)));
 }
 
 /// Its dots as others take them: with their whole colour where the ground comes through.

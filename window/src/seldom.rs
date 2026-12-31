@@ -113,7 +113,7 @@ fn a_tab_whose_first_word_is_too_long_says_its_first_letters() {
 fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words() {
     let mut s = Screen::new();
     new(&mut s, "say One\nlimit 95", "limit is reached. It opens again");
-    let says = s.says(".ended");
+    let says = s.says(".row-ended");
     assert!(says.contains(" at ") && says.contains(':'), "{says}");
     s.until("the way on", |s| !s.all(".goes-on button").is_empty());
     s.run(100.0);
@@ -132,8 +132,18 @@ fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words()
 #[test]
 fn a_second_session_at_the_same_limit_can_go_on_too() {
     let mut s = Screen::new();
-    for says in ["say One\nlimit 95", "say Two\nlimit 95"] {
-        new(&mut s, says, "limit is reached. It opens again");
+    // Both are at work when it comes. One that begins later waits for it, and has nothing to go on with.
+    let both = ["One", "Two"].map(|says| {
+        s.press("#new-tab");
+        s.run(100.0);
+        s.say(&format!("say {says}\nhold\nlimit 95"));
+        s.until("it is at work", |s| s.says(".pane.on .answer").contains(says));
+        s.window.nova.here().unwrap()
+    });
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    for it in both {
+        s.window.nova.act(|d| d.go(View::Thing(it)));
+        s.until("the limit", |s| s.says(".pane.on .row-ended").contains("limit is reached. It opens again"));
         s.until("the way on", |s| s.each(".pane.on .goes-on button").first().is_some_and(|it| it == "Go on then"));
     }
 }
@@ -296,7 +306,7 @@ fn new(s: &mut Screen, says: &str, until: &str) -> ThingId {
     s.until(until, |s| {
         let rests = !s.window.nova.desk.running().contains(&s.window.nova.here().unwrap());
         !s.all(".pane.on .question").is_empty()
-            || rests && s.says(".pane.on :is(.answer, .ended, .work-line, .told-quiet)").contains(until)
+            || rests && s.says(".pane.on :is(.answer, .row-ended, .work-line, .told-quiet)").contains(until)
     });
     s.run(200.0);
     s.window.nova.here().unwrap()
@@ -313,7 +323,7 @@ fn pictures_of_nothing() {
         shot(&mut s, &format!("no-{name}"));
     }
     s.window.nova.act(|d| d.run(Command::Nova));
-    s.until("its place", |s| !s.all(".nova-does").is_empty());
+    s.until("its field", |s| !s.all("#new-routine").is_empty());
     shot(&mut s, "no-nova");
     s.press("#new-tab");
     s.window.nova.act(|d| d.make_project(0, "Shop", None));

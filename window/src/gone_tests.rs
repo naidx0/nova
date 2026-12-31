@@ -122,32 +122,58 @@ impl Lacks {
     }
 }
 
-/// The line at the bottom, the box and the two that help: each has the sign, and none a sentence.
+/// In a session one line over the box says who is away and what that means, and nothing else in the window says it once more: not
+/// those who help there, not the line under the box, not the foot. In the list its small sign stays (decided 67).
 #[test]
-fn a_computer_that_is_away_is_one_sign_at_every_place() {
+fn a_computer_that_is_away_is_said_once_in_its_session() {
     let (mut s, _, rests) = studio(5 * 60_000 + 20_000);
     let mut lacks = Lacks::default();
     s.watch();
     s.until("those who help", |s| s.all(".helps").len() == 2);
     s.run(400.0);
-    lacks.signs(&s, ".foot", 1, true);
-    lacks.signs(&s, ".talk-gone", 1, true);
-    lacks.signs(&s, ".helps", 2, true);
-    lacks.signs(&s, ".says-computers", 1, true);
+    let once = |lacks: &mut Lacks, s: &Screen| {
+        lacks.so("one line", s.each(".talk-relay") == ["Studio is awayYour words wait here"], s.each(".talk-relay"));
+        lacks.so("with its sign", s.all(".talk-relay .gone-mark").len() == 1, s.all(".talk-relay .gone-mark"));
+        lacks.so(
+            "under the pointer since when",
+            title(s, s.one(".talk-relay b")) == SAYS,
+            title(s, s.one(".talk-relay b")),
+        );
+        lacks.so("nothing to press", s.all(".talk-relay button").is_empty(), s.each(".talk-relay button"));
+        let said = s.text().matches("is away").count();
+        lacks.so("no other sentence", said == 1 && s.all(".foot-away").is_empty(), (said, s.each(".foot-away")));
+        let signs = s.all(".gone-mark").len() - s.all(".session .gone-mark").len();
+        lacks.so("no other sign but in the list", signs == 1, signs);
+        lacks.so("in the list", s.all(".session .gone-mark").len() == 2, s.all(".session .gone-mark"));
+        let under = s.says(".says-computers");
+        lacks.so("under the box its whole name", under == "Mac Studio", under);
+        lacks.so("nothing goes on there", s.all(".edge-light, .send.stops, .talk-now .shines").is_empty(), "a light");
+    };
+    once(&mut lacks, &s);
+    // Those who help have their names and since when, without a light. Who hears one is told all of it.
+    lacks.so("each says since when", s.all(".helps .helper-time .clock").len() == 2, s.each(".helps"));
+    lacks.so("and no word beside that", s.each(".helps .helper-now").concat().is_empty(), s.each(".helps .helper-now"));
+    for it in s.all(".helps .helper-now") {
+        lacks.so("a helper is heard whole", heard(&s, it).contains(SAYS), heard(&s, it));
+    }
     // Nothing of this talk came before it went.
-    let later = s.each(".talk-later").iter().any(|it| it.contains("The conversation shows when it is back"));
-    lacks.signs(&s, ".talk-later", 1, true);
-    lacks.so("a talk that is not here says when", later, s.each(".talk-later"));
-    lacks.so("only the sign at the bottom", s.says(".foot-away").trim() == "Studio", s.says(".foot-away"));
-    let waits = |s: &Screen| s.each(".talk-gone").iter().any(|it| it.contains("Your words wait here"));
-    lacks.so("at the box it is about what one sends now", waits(&s), s.each(".talk-gone"));
-    lacks.so("no sentence is left", !s.text().contains("is away"), s.text());
-    lacks.so("nothing goes on there", s.all(".edge-light, .send.stops, .talk-gone .shines").is_empty(), "a light");
+    lacks.so(
+        "a talk that is not here says when",
+        s.each(".talk-later") == ["The conversation shows when Studio is back"],
+        s.each(".talk-later"),
+    );
 
     s.window.nova.act(|d| d.go(View::Thing(rests)));
     s.run(400.0);
-    lacks.signs(&s, ".talk-gone", 1, true);
-    lacks.so("one that rests waits for it as well", waits(&s), s.each(".talk-gone"));
+    once(&mut lacks, &s);
+
+    // With something else in front nobody says it but the foot, in words as in 0.0.10 (decided 50).
+    s.press("#new-tab");
+    s.run(400.0);
+    let foot = s.each(".foot-away");
+    lacks.so("the foot", foot == ["Mac Studio is away. Your words wait here"], foot);
+    s.window.nova.act(|d| d.go(View::Thing(rests)));
+    s.run(400.0);
 
     let id = s.window.nova.desk.host_on(ROAD).unwrap();
     s.window.nova.act(|d| {
@@ -155,8 +181,56 @@ fn a_computer_that_is_away_is_one_sign_at_every_place() {
         d.hear(ROAD, Down::Rows { rev: 10, rows: vec![], anew: false });
     });
     s.run(400.0);
-    lacks.so("it is back, and nothing of it stays", s.all(".gone, .foot-away, .talk-gone").is_empty(), s.text());
+    lacks.so("it is back, and nothing of it stays", s.all(".gone, .foot-away, .talk-relay").is_empty(), s.text());
     lacks.end();
+}
+
+/// While it asks something the question has the place of that line, so the foot says who is away.
+#[test]
+fn a_question_that_is_open_leaves_it_to_the_foot() {
+    let (mut s, _, rests) = studio(5 * 60_000);
+    s.window.nova.act(|d| d.go(View::Thing(rests)));
+    s.run(100.0);
+    let options = ["Small", "Large"].map(|it| nova_model::Choice { label: it.into(), note: String::new() }).to_vec();
+    let ask = nova_model::Ask {
+        id: nova_model::AskId::new(),
+        kind: nova_model::AskKind::Choice { options, many: false, free: true },
+        text: "Which jars?".into(),
+        why: String::new(),
+        window: None,
+        needs: None,
+        would: None,
+        helper: None,
+        wants: nova_model::Wants::Word,
+        state: nova_model::AskState::Open,
+    };
+    let item = nova_model::Item {
+        id: nova_model::ItemId(ask.id.0),
+        thing: rests,
+        n: 1,
+        rev: 11,
+        at: crate::nova::now(),
+        run: None,
+        stands: None,
+        body: nova_model::Body::Ask(ask),
+    };
+    let mut it = s.window.nova.desk.thing(rests).unwrap().clone();
+    (it.mark, it.rev) = (Mark::Asks, 11);
+    let id = s.window.nova.desk.host_on(ROAD).unwrap();
+    // Its talk is asked for once the computer is there.
+    s.window.nova.act(|d| {
+        d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host: mac(id), start: StartId::new(), nova: ThingId::new() });
+        d.hear(ROAD, Down::Rows { rev: 11, rows: vec![Row::Thing(it)], anew: false });
+    });
+    s.run(100.0);
+    s.window.nova.act(|d| {
+        d.hear(ROAD, Down::Items { thing: rests, rev: 11, items: vec![item], older: Some(false), anew: true });
+    });
+    s.run(100.0);
+    s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() }));
+    s.run(400.0);
+    assert!(s.text().contains("Which jars?") && s.all(".talk-relay").is_empty(), "{}", s.text());
+    assert_eq!(s.each(".foot-away"), ["Mac Studio is away. Your words wait here"]);
 }
 
 /// In the list the computer below a session is that sign, so its end says when something came last. With one line there is no
@@ -202,9 +276,6 @@ fn the_pages_have_that_sign_too() {
     s.run(300.0);
     s.press("#new-tab");
     s.run(500.0);
-    let (away, next) =
-        (s.seen(s.one(".foot-away .gone")), s.seen(s.all(".foot-says .foot-number .ico, #foot .foot-number .ico")[0]));
-    lacks.so("air before the numbers", next[0] - away[0] - away[2] > 14.0, (away, next));
     let ends = s.each(".goes-when");
     lacks.so("a new tab", !s.all(".goes-when .gone").is_empty() && !ends.contains(&"Away".into()), ends);
     let thing = s.window.nova.desk.front().thing().unwrap();
@@ -244,8 +315,7 @@ fn a_session_that_works_elsewhere_has_the_sign_of_that_computer() {
     s.run(500.0);
     let says = "Mini is away, last seen 5 min ago";
     assert_eq!(s.each(&format!(".session:has(#side-{works}) .far .gone")), ["Mini"], "{}", s.text());
-    assert_eq!((s.each(".talk-gone"), s.each(".talk-gone .gone")), (vec!["Mini".into()], vec!["Mini".into()]));
-    assert_eq!(title(&s, s.one(".talk-gone .gone")), says);
+    assert_eq!((s.each(".talk-relay"), title(&s, s.one(".talk-relay b"))), (vec!["Mini is away".into()], says.into()));
     let line = heard(&s, s.one(&format!("#side-{works}")));
     assert!(line.contains(says) && !line.contains("waits here"), "{line}");
     assert!(s.all(".foot-away").is_empty(), "the one that it came from is there");
@@ -316,8 +386,7 @@ fn pictures() {
             assert_eq!(s.all("#about").len(), 1);
             s.shot(&format!("away-{look}-1440-list-{name}"));
         }
-        let sign = s.one(".talk-gone .gone");
-        s.over(sign);
+        s.over(s.one(".talk-relay b"));
         s.run(1500.0);
         // The kit draws it beside the window.
         assert!(stencil_kit::TooltipLayer::default().sync(&mut s.window.ui), "it has a card");

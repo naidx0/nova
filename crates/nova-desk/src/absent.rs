@@ -27,6 +27,15 @@ impl Absent {
         if self.engine { words::ENGINE_AWAY.into() } else { format!("{} is away", self.nick) }
     }
 
+    /// Beside that, what it means: the reason that it gave, or that what one sends waits.
+    pub(crate) fn means(&self) -> &str {
+        match () {
+            () if !self.why.is_empty() => self.why.trim_end_matches('.'),
+            () if self.waits => words::WAITS_HERE,
+            () => "",
+        }
+    }
+
     /// The whole sentence, for who rests the pointer there or has it read aloud. `ms`: so long ago it was here last.
     pub fn tells(&self, ms: Ms) -> String {
         let since = if self.seen > 0 { words::last_seen(ms) } else { String::new() };

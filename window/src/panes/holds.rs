@@ -8,6 +8,7 @@ use stencil_ui::{Document, Event, Key, NodeId, ui};
 use super::called;
 use crate::areas::Area;
 use crate::float::Under;
+use crate::gives;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{item, opens, press};
@@ -48,7 +49,9 @@ fn close(nova: &mut Nova, of: ThingId, keeps: &[View]) {
 /// What the right button offers on a tab beside a session.
 pub fn menu(nova: &mut Nova, view: View, of: ThingId, under: Under) {
     let others = nova.desk.tabs_beside(of).len() > 1;
-    let all: [Option<MenuItem>; 3] = [
+    let given = gives::held_view(nova, view);
+    let all: [Option<MenuItem>; 4] = [
+        gives::offers(nova, given, under.clone()),
         Some(item(Icon::X, "Close", move |n| n.act_then_type(|d| d.shut_tool(view)))),
         others.then(|| item(Icon::X, "Close others", move |n| close(n, of, &[view]))),
         others.then(|| item(Icon::X, "Close all", move |n| close(n, of, &[]))),

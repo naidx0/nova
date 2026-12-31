@@ -57,11 +57,6 @@
 .graph-bars > span { display: flex; align-items: center; gap: 8px; }
 .graph-bars i { width: calc((100% - var(--room)) * var(--long) / 100); min-width: 2px; height: 14px; border-radius: 0 4px 4px 0; background: var(--grey); }
 .graph-bars .naught { min-width: 0; }
-/* In a card of the library, as large as that is. */
-.graph-small .md .graph { position: absolute; top: 16px; right: 18px; bottom: 12px; left: 18px; margin: 0; }
-.graph-small .graph-field { position: absolute; top: 0; right: 0; bottom: 24px; left: var(--side); height: auto; margin: 0; }
-.graph-small .graph-names { position: absolute; right: 0; bottom: 0; left: var(--side); margin: 0; }
-.graph-small .graph-head { display: none; }
 .lit .graph-bars .graph-alone { background: var(--words); }
 /* Parts of a whole. */
 .graph-pie { display: flex; align-items: center; gap: 28px; }
@@ -121,7 +116,9 @@
 .part-tick .ico { width: 12px; height: 12px; }
 .part-pick.on .part-tick { background: var(--words); color: var(--on-white); }
 .part-about { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.part-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 .part-about b { color: var(--words2); }
+.part-advice { color: var(--ask); font: var(--second); }
 .part-pick:hover:not([disabled]) b, .part-pick.on b { color: var(--words); }
 .part-figure { flex: none; max-width: 40%; color: var(--words2); font: var(--interface); text-align: right; }
 .part-digit { position: absolute; inset: 0; color: var(--words2); font: var(--count); line-height: 18px; text-align: center; }
@@ -156,8 +153,8 @@
 .part-not-free > .digits { font: var(--finds); }
 .part-day b { font: var(--finds); color: var(--words2); }
 .part-day:hover:not([disabled]) { background: var(--soft-on); }
-.part-day:is(.on, .is-open:not(.part-takes)) { background: var(--soft-on); color: var(--words2); }
-.part-day:is(.on, .is-open:not(.part-takes)) b { color: var(--words); }
+.part-day:is(.on, :not(.part-takes).is-open) { background: var(--soft-on); color: var(--words2); }
+.part-day:is(.on, :not(.part-takes).is-open) b { color: var(--words); }
 .picks-rest .says-nothing .part-day { background: var(--under); }
 .picks-rest .says-nothing .part-day b { color: var(--words2); }
 .part-all-hours { display: grid; margin-top: 14px; }

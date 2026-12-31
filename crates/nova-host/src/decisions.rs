@@ -204,6 +204,11 @@ fn behind(w: &Write, id: DecisionId) -> Result<Behind> {
     Ok(w.kept(BEHIND, id.0)?.unwrap_or_default())
 }
 
+/// Somebody decided it once and took that back.
+pub(crate) fn was_taken_back(w: &Write, id: DecisionId) -> Result<bool> {
+    Ok(behind(w, id)?.hands_off)
+}
+
 fn errand(w: &mut Write, id: Uuid, it: &Errand) -> Result<()> {
     w.keep(ERRAND, id, Some(it))
 }
@@ -399,6 +404,7 @@ fn resume(
             again.push((*id, item.run.take()));
             let n = item.n;
             w.put_item(item)?;
+            crate::turn::refused_no_more(w, *id)?;
             crate::rooms::asks_again(w, *thing, n)?;
         }
         if !again.is_empty() {
@@ -420,6 +426,7 @@ fn resume(
 
 /// The person sends it themselves, so it is not taken back with an earlier choice.
 pub fn sent_by_hand(w: &mut Write, item: ItemId) -> Result<()> {
+    crate::turn::refused_no_more(w, item)?;
     w.keep::<Retried>(AGAIN, item.0, None)
 }
 

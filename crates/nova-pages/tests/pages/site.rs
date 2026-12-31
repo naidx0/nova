@@ -154,6 +154,15 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
     let page = |text: &str| (String::new(), format!("<!doctype html><title>{path}</title>{text}"));
     match path {
         heavy if heavy.starts_with("/heavy/") => heavy::answer(path, query, body, cookie, port),
+        // The talk that `window/tests/scrolls_windows.py` scrolls through as well.
+        "/chat" => (String::new(), include_str!("../../../../window/tests/chat.html").into()),
+        "/pic.svg" => {
+            let n: u64 = query.rsplit('&').next().and_then(|n| n.parse().ok()).unwrap_or_default();
+            std::thread::sleep(Duration::from_millis(if query.contains("late") { 120 + n % 7 * 40 } else { 0 }));
+            let high = 220 + n % 9 * 30;
+            let picture = format!("<svg xmlns='http://www.w3.org/2000/svg' width='640' height='{high}'><rect width='640' height='900' fill='#8ab'/></svg>");
+            ("Content-Type: image/svg+xml\r\n".into(), picture)
+        }
         "/shows" => page(
             r#"<style>* { caret-color: transparent } #p { position: fixed; left: 320px; top: 160px; width: 160px; height: 32px; box-sizing: border-box }</style><label>Name <input></label><label>Password <input id=p type=password></label><button onclick="p.type='text'">Show</button>"#,
         ),
@@ -177,6 +186,12 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/gone/ferry" => page(FERRY),
         "/club" => page("<h1>Members</h1><form>Name <input autocomplete=username> Password <input type=password></form>"),
         "/drips" => page(&format!("<h1>The beginning</h1>{DROP}<h2>The end</h2>")),
+        // All of it is there but one picture, and that takes long.
+        "/late-picture" => page("<h1>Here</h1><img src=/late.png>"),
+        "/late.png" => {
+            std::thread::sleep(Duration::from_secs(9));
+            page("no picture")
+        }
         "/slow" => {
             std::thread::sleep(Duration::from_millis(1500));
             page("<h1>Slow but here</h1><button onclick='this.textContent=\"Pressed\"'>Go</button>")
@@ -572,6 +587,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/column" => page("<div id=c style='height:90vh;overflow:auto'><h2>Half</h2><div style='height:3000px'></div><p>End</p></div><script>c.onscroll=()=>document.title='at '+Math.round(c.scrollTop)</script>"),
         // Ten thousand parts.
         "/many" => page("<h1 id=n>0</h1><button onclick='n.textContent=+n.textContent+1'>Add</button><table id=t></table><script>t.innerHTML=Array.from({length:2500},(_,n)=>`<tr class=row><td>Row ${n}<td><a href=/x${n}>Open ${n}</a>`).join('')</script>"),
+        // The same words on a button and on what only listens, in other letters, twice over, and once more as plain words.
+        "/alike" => page("<p id=out></p><button>Add</button><div onclick=\"out.textContent='listens'\" style='cursor:pointer'>Add</div><button>Save</button><button>save</button><button onclick=\"out.textContent='sent'\">Send</button><h2>Send</h2><button onclick=\"out.textContent='only'\"><b>Only</b> one</button><a href=#x>Open the door</a>"),
         "/count" => page("<h1 id=n>0</h1><button onclick='n.textContent=+n.textContent+1'>Add</button><input aria-label=Note>"),
         // How often it drew and its clock rang, and whether it was ever out of sight. `Say` begins to count anew.
         "/paces" => page("<button onclick=\"out.textContent=[drawn,rang,Math.round(performance.now()-from),saw.join('|')].join(' ');begin()\">Say</button><input aria-label=Note><p id=out></p><script>let drawn,rang,from,saw;const begin=()=>{drawn=rang=0;from=performance.now();saw=[]};begin();const draws=()=>{drawn++;requestAnimationFrame(draws)};draws();setInterval(()=>{rang++;const now=[document.visibilityState,document.hasFocus(),innerWidth,innerHeight].join();if(now!==saw.at(-1))saw.push(now)},20)</script>"),

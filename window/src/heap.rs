@@ -183,12 +183,17 @@ fn the_words_of_a_talk_are_kept_once() {
     let mut s = crate::shown::tests::answer(&"The till was read again, and all of it is right. ".repeat(1_300));
     s.run(100.0);
     let (desk, thing) = (&s.window.nova.desk, s.window.nova.here().unwrap());
-    let before = holds();
-    let mut near = nova_desk::Near::default();
-    near.read(desk, thing);
-    let more = holds().saturating_sub(before);
-    assert_eq!(near.hint("The till was read ag", 20).and_then(|it| it.rest).as_deref(), Some("ain"));
-    assert!(more < 400_000, "{more} bytes for the words of one talk");
+    // The engine lives in this process too, and what it takes or gives back meanwhile is counted: the middle of nine.
+    let mut all = [0; 9].map(|_| {
+        let before = holds();
+        let mut near = nova_desk::Near::default();
+        near.read(desk, thing);
+        let more = holds().saturating_sub(before);
+        assert_eq!(near.hint("The till was read ag", 20).and_then(|it| it.rest).as_deref(), Some("ain"));
+        more
+    });
+    all.sort_unstable();
+    assert!(all[4] < 400_000, "{all:?} bytes for the words of one talk");
 }
 
 /// The list of words lies in the program. Nova keeps where each of them begins, and no copy.

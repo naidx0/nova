@@ -161,11 +161,11 @@
   },
   {
     "name": "show",
-    "description": "Show rows. Given numbers only, estimates in prose. Or a fence in your answer: mermaid for a flow, numbers `Orders | 1,240 | +12%`, choice `Loft | 40 seats` to press. Empty: steps, colors, sliders, days, pictures, page.",
+    "description": "Show rows. Charts: given numbers only. * before your advice or guess. Form rows: question, field, why. Field: `*Staff, Guests`, `a day, *2027-06-19`, `10 to 80, *40`. {} for pages, pictures.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "as": { "type": "string", "enum": ["table", "bar", "line", "pie", "cards"] },
+        "as": { "type": "string", "enum": ["table", "bar", "line", "pie", "cards", "numbers", "steps", "choice", "form"] },
         "title": { "type": "string" },
         "columns": { "type": "array", "items": { "type": "string" }, "description": "Names first, with units" },
         "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } }
@@ -191,7 +191,7 @@
   },
   {
     "name": "ask",
-    "description": "Ask the person what only they can decide.",
+    "description": "Ask one thing you cannot go on without.",
     "inputSchema": {
       "type": "object",
       "properties": {

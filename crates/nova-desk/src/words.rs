@@ -1,13 +1,13 @@
 //! Every line the interface says by itself, in one place. Plain words, no em dashes, no middle dots.
 
-use crate::{Shape, Sign, chat::Helper};
+use crate::{Shape, Sign, chat::Helper, row::End};
 use nova_model::signals::{self, Means};
 use nova_model::times::HOUR;
 use nova_model::tools::{Did, Drawn, IN_FRONT, What, end_of};
 use nova_model::used::used as of_tool;
 use nova_model::{
     AskKind, Body, Call, CallState, Copied, Copying, Fares, Item, Kind, Ms, Needs, Rights, Sent, Tool, Why, by_name,
-    command, files, first_line, plain_line, plugs,
+    files, first_line, plain_line, plugs,
     routines::{Came, Run},
 };
 use std::borrow::Cow;
@@ -213,7 +213,13 @@ pub const RESTED: &str = " had nothing to do for a while, so Nova ended its prog
 pub const ENGINE_AWAY: &str = "Nova's engine is not answering";
 /// In the place of a talk that is not here yet.
 pub const SHOWS_LATER: &str = "The conversation shows when it is back";
+/// The same where the line that says who is away stands elsewhere.
+pub fn shows_when(name: &str) -> String {
+    format!("The conversation shows when {name} is back")
+}
 pub const COMPUTER_AWAY: &str = "Its computer is away";
+/// No line came about, and nobody knows whether it is away.
+pub const COMPUTER_SILENT: &str = "Its computer is not answering";
 /// The computer did not take what they chose, and a question is open.
 pub const CHOOSE_AGAIN: &str = "That did not arrive. Choose again";
 pub const BACK_IN_THE_BOX: &str = "Your words are in its box";
@@ -232,6 +238,9 @@ pub const FIND: &str = "Find anything";
 pub fn in_project(name: &str) -> String {
     if name == NO_PROJECT { "Without a project".into() } else { format!("In {name}") }
 }
+
+/// In the list of a helper that works where this window does not reach.
+pub const MODELS_ELSEWHERE: &str = "It works on another computer. Its models are chosen there.";
 
 pub fn no_model(find: &str) -> String {
     format!("No model is called \"{find}\".")
@@ -375,12 +384,12 @@ pub fn sign(sign: Sign) -> &'static str {
     match sign {
         Sign::None => "",
         Sign::Works(shape) => doing(shape),
-        Sign::Waits => "Waiting",
+        Sign::Waits => "Waits",
         Sign::NeedsYou => "Needs you",
         Sign::New => "Done, new",
         Sign::Seen => "Done, seen",
         Sign::Limit => "Limit",
-        Sign::Stopped => "Error",
+        Sign::Stopped => "Failed",
     }
 }
 
@@ -467,6 +476,12 @@ pub fn tries(line: &str) -> bool {
     line.contains(nova_model::TRIES)
 }
 
+/// It has the message and says nothing for a while. The engine says how long Nova waits: "No answer yet. Nova waits 2
+/// minutes".
+pub fn is_silent(line: &str) -> bool {
+    line.starts_with("No answer yet. ")
+}
+
 /// The same line while it still waits before that: "Overloaded. Again in 8 s, 2 of 10". `ms`: since it tries.
 pub fn tries_in(line: &str, ms: Ms) -> String {
     if ms >= 0 { line.into() } else { line.replacen(nova_model::TRIES, &format!(". Again in {}", counts(-ms)), 1) }
@@ -475,6 +490,7 @@ pub fn tries_in(line: &str, ms: Ms) -> String {
 pub const THINKING: &str = "Thinking";
 /// What was sent is on its way, and nothing at all has come back.
 pub const WAITS: &str = "Waiting for the model";
+pub const STARTING: &str = "Starting";
 /// Before its turn begins, when that takes long. As the engine says it.
 pub const LOOKS: &str = "Looking at the project";
 /// It has answered, and says of this moment neither what it thinks nor what it does.
@@ -519,14 +535,13 @@ pub fn short(tool: &Tool, target: &str) -> String {
             format!("{}, {}", of_tool(name).thing, by_name(target.lines().next().unwrap_or("").trim()))
         }
         Tool::Read | Tool::Write => plugs::called(target).into(),
-        Tool::Run => command(target),
+        Tool::Run => nova_model::shown_command(target),
         Tool::Search => searched(target),
         Tool::Agent => nova_model::short_job(target.lines().next().unwrap_or("").trim()),
         Tool::Web => {
             let it = target.lines().next().unwrap_or("").trim();
             without_scheme(it).unwrap_or(it).into()
         }
-        _ => by_name(target.lines().next().unwrap_or("").trim()),
     }
 }
 
@@ -537,12 +552,16 @@ pub fn messages(many: usize) -> String {
 
 /// "the code for getApiKey". A pattern of signs says nothing to a person, so it is only "the code", and stands under the line.
 fn searched(target: &str) -> String {
+    searched_in("the code", target)
+}
+
+pub(crate) fn searched_in(place: &str, target: &str) -> String {
     let what = target.trim();
     let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-');
     if what.contains(char::is_alphanumeric) && what.chars().all(plain) {
-        format!("the code for {what}")
+        format!("{place} for {what}")
     } else {
-        "the code".into()
+        place.into()
     }
 }
 
@@ -604,7 +623,7 @@ pub fn named(did: &Did) -> String {
     }
     match did.called() {
         // The words of a letter, as they are.
-        name if did.leads.is_some() => name.into(),
+        name if did.leads.is_some() && did.lent().is_none() => name.into(),
         name if end_of(name).is_some() => GONE.into(),
         name if is_file => plugs::called(name).into(),
         name => by_name(without_scheme(name).unwrap_or(name)),
@@ -664,6 +683,17 @@ pub(crate) fn missed(did: &Did) -> bool {
     matches!(did.what, What::Read | What::Looked) && why(did) == Some(MISSING)
 }
 
+/// What came of it, where that is worth a word.
+pub(crate) fn became(did: &Did) -> &'static str {
+    match did {
+        it if it.found_nothing() => nova_model::tools::NOTHING,
+        it if missed(it) => MISSING,
+        it if it.sorted.is_some_and(|it| it.back) => TAKEN_BACK,
+        it if it.drew.as_ref().is_some_and(|it| it.unseen) => UNSEEN,
+        _ => "",
+    }
+}
+
 /// Pages, files and terminals that were opened one after the other: "Opened Prices, Docs and 4 more".
 pub(crate) fn opened(all: &[&Did]) -> String {
     let well: Vec<_> = all.iter().copied().filter(|it| it.no.is_none()).collect();
@@ -691,6 +721,13 @@ pub fn runs(calls: &[&Call]) -> Option<String> {
     } else {
         line(last)
     })
+}
+
+/// One step while it is at it, in the words that its line in the talk has.
+pub fn step(call: &Call) -> String {
+    let own = matches!(call.tool, Tool::Other(_) | Tool::Agent);
+    let now = if own { None } else { crate::deeds::says(call) };
+    now.map_or_else(|| line(&Call { state: CallState::Running, ..call.clone() }), |it| it[0].clone())
 }
 
 /// Several of a kind behind their verb: "6 files".
@@ -840,17 +877,16 @@ pub fn capital(words: &str) -> String {
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
-/// How a turn ended, when that is worth a line. One that went well says it with its words.
+/// Why a turn ended, when that is worth a line: what `outcome` says is not said again.
 pub fn end(why: &Why, now: Ms, ahead: Ms) -> Option<String> {
     Some(match why {
         Why::Done => return None,
-        Why::Stopped => "You stopped it.".into(),
-        Why::CutOff => "Cut off in the middle.".into(),
+        Why::Stopped | Why::CutOff => String::new(),
         Why::Failed(words) => words.clone(),
         Why::Limit { until: Some(until) } if *until > now => {
             format!("The plan's limit is reached. {}", opens(*until, now, ahead))
         }
-        Why::Limit { until: Some(_) } => "The plan's limit was reached. It is open again.".into(),
+        Why::Limit { until: Some(_) } => "The plan's limit was reached.".into(),
         Why::Limit { until: None } => "The plan's limit is reached.".into(),
     })
 }
@@ -931,6 +967,18 @@ pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
     }
 }
 
+/// Over a message that waits for that, and goes by itself then.
+pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {
+    let says = opens(until, now, ahead);
+    // A narrow window has room for this and "Switch account", and the hour stands at the end.
+    // Then it is tried, and tried again when it was refused all the same.
+    if until - now < 60_000 {
+        "Plan opens soon".into()
+    } else {
+        says.replacen("It opens again", "Plan opens", 1).trim_end_matches('.').to_owned()
+    }
+}
+
 pub const SWITCH_NOW: &str = "Switch now";
 
 /// Under a message for somebody else than the one at work.
@@ -942,7 +990,7 @@ pub fn answers_next(name: &str) -> String {
 pub const READS_SOON: &str = "Reads it after this step";
 /// Beside a message that waits for a command, whose name can be as long as a page.
 pub const AFTER_STEP: &str = "After this step";
-/// The same where nobody has seen yet when it reads.
+/// Its agent has it, and has not read it yet. One word for that, and none once it was read.
 pub const SENT: &str = "Sent";
 /// Under one that was said into the work, once it is read.
 pub const STEERED: &str = "Steered";
@@ -966,13 +1014,14 @@ pub const CHANGED_LATE: &str = "Changed, not sent";
 pub const WAS_REMOVED: &str = "It was removed elsewhere. Your changed words are in the box.";
 pub const NOT_KEPT: &str = "It is being changed elsewhere. Your words are in the box.";
 pub const ONE_AT_A_TIME: &str = "Another waiting message is still being changed.";
-pub const NOT_READ_YET: &str = "Sent, not read yet";
+/// Nobody has it yet.
+pub const QUEUED: &str = "Queued";
 pub const WAITS_FOR_YOU: &str = "Waits until you are done";
 pub const CHANGED_ELSEWHERE: &str = "Being changed on another computer";
 /// In a window that was closed, or a computer that went to sleep.
 pub const WERE_CHANGING: &str = "You were changing this";
-/// Its agent can neither give a message back nor leave it out.
-pub const TOO_LATE: &str = "Sent, too late to change";
+/// Its agent can neither give a message back nor leave it out: under the pointer.
+pub const TOO_LATE: &str = "It is too late to change it";
 
 /// The person wanted a message back that this one had and could not give back.
 pub fn left_out(name: &str) -> String {
@@ -996,6 +1045,11 @@ pub fn sent(sent: Sent) -> Option<&'static str> {
 /// `away`: who is.
 pub fn no_stop(away: &str) -> String {
     format!("{away}, so nothing there can be stopped now.")
+}
+
+/// The same of what counts only at once.
+pub fn no_change(away: &str) -> String {
+    format!("{away}, so nothing there was changed.")
 }
 
 pub fn lost(computer: &str) -> String {
@@ -1056,6 +1110,23 @@ pub fn plan(done: usize, all: usize) -> String {
 }
 
 pub use crate::usage::weekday;
+
+/// What Nova closed or settled and nobody pressed, and on which day. `ahead`: how far the clock at the wall is.
+pub fn by_itself(at: Ms, now: Ms, ahead: Ms) -> String {
+    format!("{BY_ITSELF}, {}", day_alone(at, now, ahead))
+}
+pub const BY_ITSELF: &str = "by itself";
+
+/// The day alone, as short as one says it.
+pub fn day_alone(at: Ms, now: Ms, ahead: Ms) -> String {
+    let day = |at| crate::table::day_of(at, ahead);
+    match day(now) - day(at) {
+        ..=0 => "today".into(),
+        1 => "yesterday".into(),
+        2..=6 => weekday(day(at)).into(),
+        _ => crate::usage::date(day(at)),
+    }
+}
 
 /// How long ago, as short as it can be said.
 pub fn ago(ms: Ms) -> String {
@@ -1330,15 +1401,19 @@ pub fn at_work(helpers: usize) -> String {
     format!("{} at work", many(helpers, "helper", "helpers"))
 }
 
-/// "Waiting for Schema", "Waiting for 2 helpers", and before that who needs the person.
+/// "Waits for Schema", "Waits for 2 helpers", and before that who needs the person.
 pub fn waits_for_help(all: &[Helper]) -> String {
     let needs: Vec<_> = all.iter().filter(|it| it.asks).collect();
     match (&needs[..], all) {
         ([one], _) => format!("{} needs you", one.does),
         ([_, ..], _) => format!("{} helpers need you", needs.len()),
-        ([], [one]) => format!("Waiting for {}", one.does),
-        _ => format!("Waiting for {} helpers", all.len()),
+        ([], [one]) => waits_for_it(&one.does),
+        _ => waits_for_it(&format!("{} helpers", all.len())),
     }
+}
+
+pub fn waits_for_it(it: &str) -> String {
+    format!("Waits for {it}")
 }
 
 /// The first of these words alone, for the end of a line: "48 s", "5 min", "3 h".
@@ -1415,9 +1490,23 @@ pub fn lines(added: u32, removed: u32) -> String {
     }
 }
 
-/// What stands over the last words of a turn, in the place of all it did before.
+/// What stands under a turn that is over, or in Nova's own talk in the place of all it did before.
 pub fn worked(took: Ms) -> String {
-    format!("Worked for {}", counts(took.max(1_000)))
+    format!("Done in {}", counts(took.max(1_000)))
+}
+
+/// The same however it ended. `fails`: the last run of its tests did.
+pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
+    let after = |says: &str| format!("{says} after {}", counts(took.max(1_000)));
+    Some(match why {
+        Why::Done if fails => (End::Wrong, after("Ended")),
+        Why::Done => (End::Done, worked(took)),
+        Why::Stopped => (End::Stopped, after("Stopped")),
+        Why::CutOff => (End::Stopped, after("Cut off")),
+        Why::Failed(_) => (End::Failed, after("Failed")),
+        // When it is open again says more than how long it went.
+        Why::Limit { .. } => return None,
+    })
 }
 
 /// What came of one time that something happened by itself.
@@ -1855,8 +1944,9 @@ fn marks(text: &str, from: usize) -> Cow<'_, str> {
     let mut open: Vec<(u8, usize, usize)> = vec![];
     let mut end = text.trim_end().len();
     let mut at = from;
-    // The point of a list is no mark.
-    while signs.get(at).is_some_and(|b| b" \t*+->#".contains(b)) && !text[at..].starts_with("**") {
+    // The point of a list is no mark. A star is one only before a space.
+    let begins = |at: usize| signs[at] == b'*' && signs.get(at + 1).is_none_or(|b| !b.is_ascii_whitespace());
+    while signs.get(at).is_some_and(|b| b" \t*+->#".contains(b)) && !begins(at) {
         at += 1;
     }
     while at < end {
@@ -2333,8 +2423,33 @@ pub fn short_address(url: &str) -> Option<String> {
     Some(path.map_or(name.clone(), |path| format!("{name}/{}", nova_model::clip(path, 24))))
 }
 
-/// Protect spaces and quotes in file destinations before Markdown reads them. A drive needs a file URL.
+/// What Markdown reads as a link when it is written as one can: a file with spaces or on a drive, and what the menu of a
+/// session copies.
 pub fn drives(text: &str) -> Cow<'_, str> {
+    match copied_links(text) {
+        Cow::Borrowed(text) => file_links(text),
+        Cow::Owned(text) => Cow::Owned(file_links(&text).into_owned()),
+    }
+}
+
+/// `nova://9f3ab2` that stands there by itself leads to what it names.
+fn copied_links(text: &str) -> Cow<'_, str> {
+    let (mut out, mut done, mut examples) = (String::new(), 0, Examples::new(text));
+    for at in nova_model::tools::links_at(text) {
+        if text[..at.start].ends_with(['(', '[', '<', '`']) && !text[..at.start].ends_with(" (")
+            || examples.has(at.start)
+        {
+            continue;
+        }
+        let Some(end) = nova_model::tools::end_of(&text[at.clone()]) else { continue };
+        out += &format!("{}[{}](nova:{end})", &text[done..at.start], &text[at.clone()]);
+        done = at.end;
+    }
+    if done == 0 { Cow::Borrowed(text) } else { Cow::Owned(out + &text[done..]) }
+}
+
+/// Protect spaces and quotes in file destinations before Markdown reads them. A drive needs a file URL.
+fn file_links(text: &str) -> Cow<'_, str> {
     let (mut out, mut done, mut examples) = (String::new(), 0, Examples::new(text));
     for (at, _) in text.match_indices("](") {
         let pointed = text[at + 2..].starts_with('<');
@@ -2369,6 +2484,36 @@ mod tests {
 
     // How many letters were read to know whether a link stands in an example.
     thread_local! { pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    #[test]
+    fn a_link_as_it_is_copied_leads_there_and_one_in_an_example_does_not() {
+        let is = "[nova://9f3ab2](nova:9f3ab2)";
+        for (written, leads) in [
+            ("nova://9f3ab2", is.to_owned()),
+            ("See nova://9f3ab2, or (nova://9f3ab2).", format!("See {is}, or ({is}).")),
+        ] {
+            assert_eq!(drives(written), leads);
+        }
+        for same in [
+            "[it](nova:9f3ab2)",
+            "[nova://9f3ab2](nova:9f3ab2)",
+            "<nova://9f3ab2>",
+            "`nova://9f3ab2`",
+            "nova://join/#5d",
+        ] {
+            assert_eq!(drives(same), same);
+        }
+        let example = "```\nnova://9f3ab2\n```";
+        assert_eq!(drives(example), example);
+    }
+
+    /// What asks for leave, what runs on and a helper's line name a command in this way (#730).
+    #[test]
+    fn a_command_has_no_key_where_it_is_named_in_short() {
+        assert_eq!(short(&Tool::Run, "cd shop && ./run --token abc"), "./run --token ***");
+        assert_eq!(short(&Tool::Run, "echo abc | docker login --password-stdin"), "echo | docker login");
+        assert_eq!(short(&Tool::Run, "npm run build:tokens"), "npm run build:tokens");
+    }
 
     /// An answer that is written is read again with each piece, so its links to files must not each read all before them.
     #[test]

@@ -12,9 +12,9 @@ use objc2::runtime::{AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, class, sel};
 use objc2_app_kit::*;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGEvent, CGScrollEventUnit};
+use objc2_core_graphics::{CGEvent, CGEventField, CGScrollEventUnit};
 use objc2_foundation::*;
-use objc2_web_kit::{WKWebView, WKWebsiteDataStore};
+use objc2_web_kit::{WKContentWorld, WKWebView, WKWebsiteDataStore};
 
 use crate::site::{Site, Touch};
 
@@ -80,6 +80,24 @@ impl Room {
     pub fn place(&self) -> Option<Place> {
         let visual = Retained::as_ptr(&self.0).cast_mut().cast();
         Some(Place { visual, device: visual, room: [0; 4], scale: 1.0, small: false })
+    }
+
+    /// A computer at GitHub has all movement switched off, and then a page of Nova rightly keeps still as well. So here Nova's own
+    /// corner of the page hears that things move, whatever the computer says.
+    fn moves(&self) {
+        let says = "{ const asks = matchMedia; globalThis.matchMedia = (what) => \
+                    /prefers-reduced-motion/.test(what) ? { matches: false } : asks.call(window, what); }";
+        // SAFETY: a live view on its own thread, and the corner that Nova's words run in.
+        unsafe {
+            let its = WKContentWorld::worldWithName(ns_string!("nova"), main_thread());
+            let page = self.page().expect("a page in its room");
+            page.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(says),
+                None,
+                &its,
+                None,
+            );
+        }
     }
 
     /// The page that lies in it.
@@ -170,6 +188,7 @@ impl World {
         let room = Room::new(self, [0.0, 0.0, 1000.0, 800.0]);
         self.pages.place(page, room.place());
         self.pages.keyboard(Some(page));
+        room.moves();
         self.rooms.borrow_mut().push(room);
         self.wait(Duration::from_millis(200));
     }
@@ -336,7 +355,7 @@ impl World {
         if matches!(kind, NSEventType::OtherMouseDown | NSEventType::OtherMouseUp) {
             // AppKit's mouse event constructor gives even OtherMouseDown button zero.
             let cg = event.CGEvent().expect("a mouse event");
-            CGEvent::set_integer_value_field(Some(&cg), objc2_core_graphics::CGEventField::MouseEventButtonNumber, 2);
+            CGEvent::set_integer_value_field(Some(&cg), CGEventField::MouseEventButtonNumber, 2);
             event = NSEvent::eventWithCGEvent(&cg).expect("the middle button");
             assert_eq!(event.buttonNumber(), 2, "the test pressed the middle button");
         }
@@ -354,9 +373,15 @@ impl World {
 
     /// The person's wheel, at such a place. Below nothing it goes down.
     pub fn wheel(&self, room: &Room, point: (f64, f64), by: i32) {
+        self.wheel_in(room, point, by, 0);
+    }
+
+    /// Two fingers on a trackpad: they begin with 1, go on with 2 and lift off with 4.
+    pub fn wheel_in(&self, room: &Room, point: (f64, f64), by: i32, phase: i64) {
         let at = self.pointer(room, NSEventType::MouseMoved, point).locationInWindow();
         let there = self.window.contentView().and_then(|all| all.hitTest(at)).expect("a view there");
         let event = CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Pixel, 1, by, 0, 0).expect("an event");
+        CGEvent::set_integer_value_field(Some(&event), CGEventField::ScrollWheelEventScrollPhase, phase);
         // It belongs to no window, so its place on the screen is read as one in the window, from the top of the first.
         let high = NSScreen::screens(main_thread()).firstObject().map_or(0.0, |screen| screen.frame().size.height);
         CGEvent::set_location(Some(&event), CGPoint { x: at.x, y: high - at.y });

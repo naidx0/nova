@@ -340,6 +340,30 @@ fn the_talk_has_the_name_and_nothing_of_how_it_was_handed_over() {
     );
 }
 
+/// It ends the turn that runs when it arrives. Pressed while the line was made it arrived two hours later, in another turn.
+#[test]
+fn switch_now_does_not_wait_for_a_line() {
+    let mut w = World::new();
+    w.app.desk.pick(w.talk, of("codex", "sol", "high"));
+    w.rest();
+    w.app.link_anew(&mut w.all, 0);
+    w.app.act(&mut w.all);
+    w.app.notes.clear();
+    w.app.desk.switch_now(w.talk);
+    w.app.act(&mut w.all);
+    assert_eq!(w.app.notes, [words::no_change(words::COMPUTER_SILENT)], "nobody said that it is away");
+    assert!(w.swap().is_some_and(|it| !it.3), "one can still press it");
+    w.app.now += 2 * 60 * 60_000;
+    w.rest();
+    let goes = |w: &World| {
+        w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if matches!(it.act, Act::Switch { .. }))).count()
+    };
+    assert_eq!(goes(&w), 0);
+    w.app.desk.switch_now(w.talk);
+    w.app.act(&mut w.all);
+    assert_eq!(goes(&w), 1);
+}
+
 /// What runs comes to its end first, and the box says what it waits for.
 #[test]
 fn a_switch_that_waits_for_a_tool_says_so_until_that_is_through() {

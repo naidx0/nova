@@ -124,7 +124,7 @@ impl Painted for Ring {
         }
         // One that waits is still for everybody.
         let breath = if calm && !self.still { breathes(cx, held) } else { 1.0 };
-        let t = if calm { 0.0 } else { (held.unwrap_or(cx.now) + EARLY) / 1000.0 };
+        let t = if calm { 0.0 } else { (held.unwrap_or(crate::pace::clock(cx.doc)) + EARLY) / 1000.0 };
         for ((([x, y], half, light), turn), n) in comb(t).into_iter().zip(0..) {
             let Some(edge) = &*EDGE else { break };
             let light = if self.still && n != MIDDLE { 0.32 } else { light * breath };
@@ -137,7 +137,7 @@ impl Painted for Ring {
             cx.scene.fill_path(edge, FillRule::NonZero, at, &Paint::Solid(ink.with_alpha(light as f32)));
         }
         if !calm && !cx.doc.occluded() && held.is_none() {
-            let apart = crate::pace::apart(cx.doc) * 2.0;
+            let apart = crate::pace::signs(cx.doc);
             cx.request_frame_at(next_of_comb(t, apart / 1000.0) * 1000.0 - EARLY);
         }
     }
@@ -182,7 +182,8 @@ impl Painted for Cells {
             return;
         }
         let held = under::holds(cx);
-        let mut all = if calm { cells(self.does, STILL) } else { self.at(held.unwrap_or(cx.now) / 1000.0) };
+        let mut all =
+            if calm { cells(self.does, STILL) } else { self.at(held.unwrap_or(crate::pace::clock(cx.doc)) / 1000.0) };
         // One whose computer is away is still for everybody.
         if less && !self.still {
             let breath = breathes(cx, held);
@@ -203,7 +204,7 @@ impl Painted for Cells {
                 // All cells in the same pictures, also while a person moves something and there are more. In one of 30 a
                 // second they go half a point at most, so only from one kind of work into the next there are twice as many.
                 // A little early: one that comes at the very moment has it already.
-                let step = crate::pace::apart(cx.doc) * if t < TURNS { 1.0 } else { 2.0 };
+                let step = crate::pace::signs(cx.doc) / if t < TURNS { 2.0 } else { 1.0 };
                 cx.request_frame_at((((cx.now + EARLY) / step).floor() + 1.0) * step - EARLY);
             }
         }
