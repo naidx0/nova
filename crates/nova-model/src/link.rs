@@ -712,6 +712,7 @@ pub enum Got {
     Plugins(Vec<crate::servers::Plugin>),
     Carry(crate::carry::GotCarry),
     Passwords(crate::passwords::GotPasswords),
+    ServerUses(crate::ServerUses),
     Visit(Visit),
     Shared(String),
     /// Never more than 20,000.

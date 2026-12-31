@@ -353,6 +353,7 @@ impl Host {
             remember(w, id)
         })
         .map_err(crate::failed)?;
+        self.uses_server(None, it.id, "");
         let call = async {
             match client.call(name, &arguments).await {
                 Ok(result) => Ok(FromService::Answer(nova_model::tools::ToolResult(result))),
