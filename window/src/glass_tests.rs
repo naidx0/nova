@@ -731,6 +731,15 @@ fn how_much_is_blurred_in_one_picture() {
                 who.push(format!("{w:.0}x{h:.0}"));
             }
         }
+        // The soft glass around each group of the row over the box is no element: 36 further at each side, 12 above, 16 below.
+        for node in s.all(".talk-now:not(.only-signs) > :not(.with-grows)") {
+            let [_, _, w, h] = s.seen(node);
+            if w > 0.0 {
+                many += 1;
+                dots += (w + 72.0) * (h + 28.0) * 4.0;
+                who.push(format!("around {w:.0}x{h:.0}"));
+            }
+        }
         println!("{name}: {many} blurred, {:.2} million dots ({})", dots / 1e6, who.join(", "));
     };
     for system in ["windows", "mac"] {
