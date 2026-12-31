@@ -537,15 +537,17 @@ fn week(percent: u8) -> Option<nova_model::health::Used> {
     Some(nova_model::health::Used { spans: vec![span], ..Default::default() })
 }
 
-/// What the engine says to whoever looks at the plans now. Of the only agent there is.
-async fn looks_at_plans(w: &mut crate::desk::Window) -> Option<u8> {
+/// What a window knows of the plan of the only agent there is.
+fn percent(w: &crate::desk::Window) -> Option<u8> {
+    w.used.first().and_then(|it| it.spans.first()).map(|it| it.percent)
+}
+
+/// The person looks at the plans, and sees that in the end.
+async fn looks_at_plans(w: &mut crate::desk::Window, sees: Option<u8>) {
     let before = w.got.len();
     w.send(Up::Get { id: 1, get: Get::Plans });
-    let said = |w: &crate::desk::Window| {
-        w.got[before..].iter().find_map(|it| if let Got::Plans(all) = it { Some(all.clone()) } else { None })
-    };
-    w.until("the plans", |w| said(w).is_some()).await;
-    said(w).unwrap().first().and_then(|it| it.spans.first()).map(|it| it.percent)
+    w.until("an answer", |w| w.got[before..].iter().any(|it| matches!(it, Got::Plans(_)))).await;
+    w.until("what is known of that", |w| percent(w) == sees).await;
 }
 
 /// Two who read that change, 31 December: whoever only looked at the limits was never compared with who was in before, for
@@ -560,16 +562,37 @@ async fn whoever_only_looks_at_the_plans_sees_nothing_of_the_account_before() {
         let folder = tempfile::tempdir().unwrap();
         let (a, _programs) = Puppet::new("a", std::time::Duration::ZERO);
         // Each engine asks at once. One that has just asked waits for a minute.
-        let looks = async |who, plan| {
+        let looks = async |who, plan, sees| {
             (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who, plan);
             let _host = Here::start(folder.path(), &[&a]);
-            looks_at_plans(&mut Window::open(folder.path())).await
+            looks_at_plans(&mut Window::open(folder.path()), sees).await;
         };
-        assert_eq!(looks(first, week(92)).await, Some(92));
-        assert_eq!(looks(first, silent()).await, Some(92), "the same account, so it is still true");
-        assert_eq!(looks(who(72), silent()).await, None, "that was of {first:?}");
-        assert_eq!(looks(who(72), week(17)).await, Some(17));
-        assert_eq!(looks(who(71), week(93)).await, Some(93), "and the first one again");
+        looks(first, week(92), Some(92)).await;
+        // The same account, so it is still true.
+        looks(first, silent(), Some(92)).await;
+        looks(who(72), silent(), None).await;
+        looks(who(72), week(17), Some(17)).await;
+        looks(who(71), week(93), Some(93)).await;
+    }
+}
+
+/// On a desktop of the owner 92 % stood there since the day before, of an account that was gone. Nobody has to begin a session or
+/// look at the plans for that to go.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_engine_begins_with_is_not_of_an_account_that_is_gone() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), ..Who::default() });
+    for first in [who(71), None] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, _programs) = Puppet::new("a", std::time::Duration::ZERO);
+        (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (first, week(92));
+        let host = Here::start(folder.path(), &[&a]);
+        looks_at_plans(&mut Window::open(folder.path()), Some(92)).await;
+        drop(host);
+        (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(17));
+        let _host = Here::start(folder.path(), &[&a]);
+        Window::open(folder.path()).until("that of who is in now", |w| percent(w) == Some(17)).await;
     }
 }
 
@@ -596,10 +619,9 @@ async fn a_late_answer_about_the_account_before_is_not_said_of_the_one_that_is_i
             w.ended(thing, 1).await;
         }
         drop(waits);
-        let says = |w: &Window| w.used.first().and_then(|it| it.spans.first()).map(|it| it.percent);
         w.until("that of who is in now", |w| {
-            assert_ne!(says(w), Some(92), "talks: {talks}");
-            says(w) == Some(17)
+            assert_ne!(percent(w), Some(92), "talks: {talks}");
+            percent(w) == Some(17)
         })
         .await;
     }
@@ -616,29 +638,28 @@ async fn what_a_talk_of_the_account_before_says_of_its_plan_is_not_said_of_the_o
     (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
     let _host = Here::start(folder.path(), &[&a]);
     let mut w = Window::open(folder.path());
-    let says = |w: &Window| w.used.first().and_then(|it| it.spans.first()).map(|it| it.percent);
     let old = w.thread_with(pick_of("a")).await;
     w.say(old, "go").await;
     let mut before = programs.next().await;
     before.answer("Done").await;
-    w.until("its plan", |w| says(w) == Some(92)).await;
+    w.until("its plan", |w| percent(w) == Some(92)).await;
     // Somebody else signs in, and begins to talk.
     (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(17));
     let new = w.thread_with(pick_of("a")).await;
     w.say(new, "go").await;
     let mut now = programs.next().await;
     now.answer("Done").await;
-    w.until("that of who is in now", |w| says(w) == Some(17)).await;
+    w.until("that of who is in now", |w| percent(w) == Some(17)).await;
     w.say(old, "go on").await;
     let key = before.begin().await;
     before.tell(nova_agents::Event::Used(week(93).unwrap().spans, String::new())).await;
     before.words(&key, "Done").await;
     before.end(key, Why::Done).await;
     w.ended(old, 2).await;
-    assert_eq!(says(&w), Some(17));
+    assert_eq!(percent(&w), Some(17));
     // Its own account may say it as before.
     now.tell(nova_agents::Event::Used(week(18).unwrap().spans, String::new())).await;
-    w.until("more of the same", |w| says(w) == Some(18)).await;
+    w.until("more of the same", |w| percent(w) == Some(18)).await;
 }
 
 /// OMP prints them beside its limits. The answer that nobody can read is that of a program that was ended in the middle, and
