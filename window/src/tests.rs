@@ -988,6 +988,7 @@ impl Screen {
     }
 
     /// The next picture is made up to where the card would draw it: what that holds is there, and it is quick.
+    #[cfg(not(windows))]
     pub fn scene(&mut self) {
         let (gpu, renderer) = self.draws.get_or_insert_with(renders);
         self.window.ui.scene(gpu, renderer);
