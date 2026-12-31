@@ -56,7 +56,6 @@ typography:
   foot: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
   gauge: { fontFamily: "Geist", fontSize: "11.5px", fontWeight: 400, lineHeight: "14px", fontFeature: "'tnum' 1" }
   hello: { fontFamily: "Geist", fontSize: "25px", fontWeight: 500, lineHeight: "32px" }
-  knows: { fontFamily: "Geist", fontSize: "18px", fontWeight: 400, lineHeight: "27px" }
   code: { fontFamily: "Geist Mono", fontSize: "13px", fontWeight: 400, lineHeight: "22px" }
 rounded:
   strip: "8px"

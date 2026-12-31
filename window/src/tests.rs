@@ -1306,6 +1306,32 @@ fn the_kit_finds_all_its_colours_in_ours() {
     assert!(missing.is_empty(), "{missing:?}");
 }
 
+/// The page of Memory went back to what it was, and its letters and the look of a panel in the hand stayed behind (#743, 42).
+#[test]
+fn every_size_of_letters_has_somebody_who_uses_it_and_so_has_all_that_is_in_the_hand() {
+    let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../DESIGN.md")).unwrap();
+    let front = page.split("---").nth(1).unwrap();
+    let lines = front.lines().skip_while(|it| *it != "typography:").skip(1).take_while(|it| it.starts_with(' '));
+    let names: Vec<_> = lines.filter_map(|it| it.trim().split_once(": ")).map(|it| it.0).collect();
+    assert!(names.len() > 10, "they were read: {names:?}");
+    let (sheets, code) = (files("css"), files("rs"));
+    let used = |name: &str| {
+        let var = format!("var(--{})", if name == "gauge" { "gauge-type" } else { name });
+        sheets.iter().chain(&code).any(|it| it.1.contains(&var))
+    };
+    assert_eq!(names.into_iter().filter(|it| !used(it)).collect::<Vec<_>>(), [""; 0]);
+    let moving = &sheets.iter().find(|it| it.0 == "moving.css").unwrap().1;
+    let rules = moving.split("*/").map(|it| it.split("/*").next().unwrap()).collect::<String>();
+    let of = rules.split('}').filter_map(|it| it.split('{').next());
+    let classes = of.flat_map(|it| it.split('.').skip(1)).filter_map(|it| {
+        it.split(|c: char| c != '-' && !c.is_alphanumeric()).next().filter(|it| it.starts_with(char::is_alphabetic))
+    });
+    let named = |it: &str| {
+        code.iter().any(|(_, code)| code.split(|c: char| c != '-' && !c.is_alphanumeric()).any(|word| word == it))
+    };
+    assert_eq!(classes.filter(|it| !named(it)).collect::<Vec<_>>(), [""; 0]);
+}
+
 /// DESIGN.md names a value and `tokens.css` has the same one.
 #[test]
 fn tokens_are_those_of_the_brand_page() {

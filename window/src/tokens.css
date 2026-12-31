@@ -37,8 +37,6 @@
   --output-type: 400 12.5px/19px 'Geist Mono';
   /* Over the box of a new tab, what one looks for, and digits that are read out across a room. */
   --hello: 500 25px/32px 'Geist'; --finds: 500 17.5px/24px 'Geist'; --aloud: 500 35px/42px 'Geist';
-  /* A sentence that is remembered: one comes to read it. */
-  --knows: 400 18px/27px 'Geist';
   /* In a wide room what one reads and types is half a step larger. */
   --talk-wide: 400 15px/24px 'Geist'; --asked-wide: 500 15px/24px 'Geist';
 
