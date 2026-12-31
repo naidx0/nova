@@ -113,6 +113,10 @@ pub struct Window {
     pub less: fn(bool) -> bool,
     /// The system says less movement, for the person or for a session alone.
     says_less: bool,
+    /// The system says less transparency.
+    says_solid: bool,
+    /// All glass is solid now, see `solid`.
+    solid: bool,
     /// Nova's sign in the bar of the system.
     menus: stencil_window::Menus,
     /// What the line about updates in the Mac's menu was made for.
@@ -425,6 +429,12 @@ impl Window {
         self.stands = Stands::of(folder);
     }
 
+    /// Glass is solid for who wants that, and where a blur costs more than it is worth: the processor draws it, or each picture
+    /// goes over a line to another computer.
+    fn solid(&self) -> bool {
+        self.says_solid || self.lost.software || self.rate.far
+    }
+
     pub fn of(nova: Nova) -> Self {
         crate::pages::tells();
         crate::signs::letters::tells();
@@ -476,6 +486,8 @@ impl Window {
             // A test does not go by how this computer is set.
             less: if cfg!(test) { |system| system } else { nova_first::less_motion },
             says_less: false,
+            says_solid: false,
+            solid: false,
             asked: None,
             waits: false,
             menus: if small { over::sign() } else { stencil_window::Menus::default() },
@@ -645,6 +657,10 @@ impl Doc for Window {
         }
         crate::glide::goes_on(&mut self.ui);
         self.rate.set(&mut self.ui);
+        let solid = self.solid();
+        if std::mem::replace(&mut self.solid, solid) != solid {
+            self.ui.set_reduced_transparency(solid);
+        }
         self.drawing = true;
         self.nova.clock = self.ui.now / 1000.0;
         let desk = &self.nova.desk;
@@ -812,7 +828,14 @@ impl Doc for Window {
             dark_frame(self.rate.window);
         }
         self.says_less = system.reduce_motion;
-        stencil_ui::Preferences { dark: true, reduce_motion: (self.less)(system.reduce_motion), ..system }
+        self.says_solid = system.reduce_transparency;
+        self.solid = self.solid();
+        stencil_ui::Preferences {
+            dark: true,
+            reduce_motion: (self.less)(system.reduce_motion),
+            reduce_transparency: self.solid,
+            ..system
+        }
     }
 
     fn sync(&mut self, host: &mut Host) {

@@ -360,7 +360,7 @@ impl Talk {
                 <div ref={&mut back}></div>
                 <div ref={&mut came}></div>
                 <div ref={&mut dock} class="dock"></div>
-                <button ref={&mut to_end} class="glass icon to-end" title="To the end" aria-label="To the end" on:click={move |doc: &mut Document, _: &mut Event| {
+                <button ref={&mut to_end} class="glass clear icon to-end" title="To the end" aria-label="To the end" on:click={move |doc: &mut Document, _: &mut Event| {
                     goes.follows.set(true);
                     goes.clear_box.set(true);
                     goes.opened.set(None);

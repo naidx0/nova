@@ -34,8 +34,11 @@ body > .pop.closing .mi.chosen { animation: none; }
 /* A menu of the kit. The kit writes the width of what was pressed on it as its least one, and only so this one wins. And no
    ring round it: the line that is chosen says where one is. */
 .pop { zoom: var(--larger); }
-.pop { --words3: var(--on-glass); --row-rests: var(--on-glass); --idle: var(--idle-on-glass); --glass-t3: var(--on-glass); --glass-t4: var(--idle); --t3: var(--row-rests); min-width: 280px !important; outline: 0; }
-.pop .mi { gap: 8px; padding: 0 10px; }
+.pop { --row-cur: var(--frost-held); --words3: var(--on-glass); --row-rests: var(--on-glass); --idle: var(--idle-on-glass); --glass-t3: var(--on-glass); --glass-t4: var(--idle); --t3: var(--row-rests); min-width: 280px !important; outline: 0; }
+.pop .mi { gap: 8px; padding: 0 10px; transition: background-color var(--lets-go) var(--lands); }
+.pop .mi:is(:hover, .sel) { transition: none; }
+/* The kit marks the line of the pointer and that of the keyboard alike. The one that the keyboard chose is a step stronger. */
+.pop .mi:hover { --row-cur: var(--frost-over); }
 .pop .mi > :is(.mi-lead, .mi-ck) { margin-left: -2px; }
 /* How something stands keeps its colour there. */
 .pop .mi .mi-lead .mark:not(:has(.rests)) .ico { color: inherit; }
@@ -48,7 +51,8 @@ body > .pop.closing .mi.chosen { animation: none; }
 .pop .mi > .mi-lead:has(.pop-shot) { width: 56px; height: 40px; }
 /* One that is longer than its place goes on under a soft end, until its last line is there. The glass itself keeps its edge. */
 .pop.scroll { scroll-timeline-name: --menu; }
-.pop.scroll::after { content: ""; position: sticky; z-index: 1; display: block; bottom: calc(-1 * var(--menu-pad)); height: 40px; margin: -34px calc(-1 * var(--menu-pad)) calc(-1 * var(--menu-pad)); border-radius: 0 0 12px 12px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--pop-over-web) 70%); animation: menu-goes-on both; animation-timeline: --menu; }
+.pop.scroll::after { content: ""; position: sticky; z-index: 1; display: block; bottom: calc(-1 * var(--menu-pad)); height: 40px; margin: -34px calc(-1 * var(--menu-pad)) calc(-1 * var(--menu-pad)); border-radius: 0 0 12px 12px; pointer-events: none; backdrop-filter: blur(6px); mask-image: linear-gradient(to bottom, transparent, #000 70%); animation: menu-goes-on both; animation-timeline: --menu; }
+@media (prefers-reduced-transparency: reduce) { .pop.scroll::after { backdrop-filter: none; background: var(--solid); } }
 @keyframes menu-goes-on { 0%, 98% { opacity: 1; } 100% { opacity: 0; } }
 /* The parts of a menu are apart by air. The one line of the window is another one. */
 .pop div.sep { height: 7px; margin: 0; background: transparent; }

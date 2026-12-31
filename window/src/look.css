@@ -100,16 +100,25 @@ button.head:hover, button.head.here { background: var(--raised); }
 .row { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; border-radius: var(--r-row); font: var(--interface); color: var(--menu); }
 .row:hover { background: var(--under); }
 .row.on { background: var(--soft-on); color: var(--words); }
-/* Keep quiet text legible even on the highlight over a white picture. */
-:root.clear .glass .row:hover { background: rgb(255 255 255 / 4%); }
-:root.clear .glass .row.on { background: rgb(255 255 255 / 5%); }
-@media (prefers-reduced-transparency: reduce) { :root.clear .glass .row.on { background: var(--soft-on); } }
-:root.clear :is(.glass, .tooltip) { --on-glass: #e4e4e4; --idle-on-glass: var(--on-glass); --row-read: var(--on-glass); }
+/* On glass its light is that of its kind. It is there at once, and goes out while the next one lights up. */
+.glass .row { transition: background-color var(--lets-go) var(--lands); }
+.glass .row:hover, .glass .row.on { transition: none; }
+.glass .row:hover { background: var(--row-over); }
+.glass .row.on { background: var(--row-held); }
+/* On the clear kind over white a lit row leaves no room for quiet words. */
+.glass.clear .row:hover, .glass.clear .row.on { --idle: var(--row-light); --words3: var(--row-light); }
+/* Dusk is the lightest look: with more colour behind them they had too little on the chosen row of the other kinds. */
+:root.dusk .glass .row.on, :root.dusk .pop .mi.sel:not(:hover) { --idle: var(--row-light); --words3: var(--row-light); --row-rests: var(--row-light); --glass-t3: var(--row-light); --glass-t4: var(--row-light); }
+/* Grey words are read over a white picture too. */
+:is(.glass, .tooltip) { --on-glass: #e4e4e4; --idle-on-glass: var(--on-glass); --row-read: var(--on-glass); }
 .row > .fades { flex: 1; }
 /* Its place before the words is there without a tick, too. */
 .ticks { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
 .ticks .ico { width: 13px; height: 13px; }
-/* What lies over something. One sees through it, so grey words are lighter there. */
+/* What lies over something. One sees through it, so grey words are lighter there. It is frosted, unless it says another kind. */
+.glass, .tooltip { --pop-fill: var(--frost-fill); --pop-filter: var(--frost-filter); --row-over: var(--frost-over); --row-held: var(--frost-held); }
+.glass.clear { --pop-shadow: var(--stays-shadow); --pop-fill: var(--clear-fill); --pop-filter: var(--clear-filter); --row-over: var(--clear-over); --row-held: var(--clear-held); }
+.glass.deep { --pop-shadow: var(--stays-shadow); --pop-fill: var(--deep-fill); --pop-filter: var(--deep-filter); --row-over: var(--deep-over); --row-held: var(--deep-held); }
 .glass, .tooltip { --words3: var(--on-glass); --row-rests: var(--on-glass); --idle: var(--idle-on-glass); --glass-t3: var(--on-glass); --glass-t4: var(--idle); }
 .glass, .tooltip { --side: 10px; background: var(--pop-fill); backdrop-filter: var(--pop-filter); box-shadow: var(--pop-shadow); }
 /* The word beside a sign, which the kit makes. */

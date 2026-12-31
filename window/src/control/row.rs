@@ -360,7 +360,7 @@ pub fn chosen(
 ) -> NodeId {
     let words = format!("{many} chosen");
     ui!(retain doc, at =>
-        <div class="glass floats centre-picked" role="group" aria-label={words.clone()}>
+        <div class="glass clear floats centre-picked" role="group" aria-label={words.clone()}>
             <p class="digits">{words}</p>
             <div>{|doc: &mut Document, at| acts(doc, at)}</div>
             <button class="act bare need-quiet" data-does="none" on:click={Press::clone(&none)}>"None"<kbd>"Esc"</kbd></button>
