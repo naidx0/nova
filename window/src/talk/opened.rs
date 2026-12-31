@@ -89,8 +89,6 @@ fn under(it: &Now, was: Option<[f64; 2]>, now: f64, wall: nova_model::Ms) -> [f6
     let from = was.map_or_else(|| opens(it, now, wall), |it| it[0]);
     let from = if from.is_finite() { from } else { opens(it, now, wall) };
     match it.under {
-        // What went wrong stays until the same goes well.
-        _ if it.broken => [from, f64::INFINITY],
         OpenPlace::Yes => [from, f64::INFINITY],
         // It goes on to the next one in the moment in which it opens there. One that is only just opening then goes back: else it
         // would push down the line that came under it.

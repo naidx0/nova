@@ -115,11 +115,11 @@ pub mod trace;
 mod turns_tests;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::rc::Rc;
 
-use nova_desk::{Is, Message, RowId, Show};
+use nova_desk::{Hand, Is, Message, RowId, Show};
 use nova_model::{ThingId, Who};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, ItemSelection, NodeId, ScrollBlock, Sheet, sheet, ui};
@@ -148,6 +148,8 @@ const SOON: f64 = 0.3;
 const UNROLLED: f64 = 0.2;
 /// So long nobody is at a block of helpers that is over before it folds: `--holds`.
 const HOLDS: f64 = 0.9;
+/// So long after the end of a turn its work goes into its line.
+const OVER: f64 = 1.0;
 /// So long one that is done keeps its line, and not more often than that do lines change.
 const STAYS: f64 = 2.0;
 const GIVES: f64 = 1.0;
@@ -221,6 +223,13 @@ struct Did {
     sent: bool,
     /// It gets lower, and what is over it stays where it is: what comes next takes that room.
     leaves: bool,
+}
+
+/// A line of what an agent did: a step, or one that stands for several.
+fn is_work(doc: &Document, row: NodeId) -> bool {
+    ["in-story", "told-under", "row-heads", "row-chapter", "row-live", "row-work", "row-thinks", "row-quiet"]
+        .iter()
+        .any(|it| doc.has_class(row, it))
 }
 
 #[derive(Default)]
@@ -357,6 +366,17 @@ pub struct Talk {
     thought: (f64, Option<NodeId>),
     /// From where on the steps stood in the last picture.
     steps: Option<u64>,
+    /// Where somebody was in what it did, as the desk was told.
+    hand: Option<Hand>,
+    /// The turn that is over, by the place behind it, and since when one sees that.
+    over: Option<(u64, f64)>,
+    /// Lines went into the one over them in this picture, and what had done so until then.
+    falls: bool,
+    folds: [u64; 2],
+    /// The last row that stood there when something folded, and where one saw it: there it stays.
+    keeps: Option<(RowId, f32)>,
+    /// So much room is over the first row of a talk that got shorter than its page, until new words fill it.
+    over_it: f32,
     /// It glides, and when it moved last.
     glides: bool,
     /// The block that is over, and since when nobody is at it.
@@ -677,11 +697,76 @@ impl Talk {
         self.row_at(doc, row).is_some_and(near) || !self.eye.follows.get() || self.pressed.is_some()
     }
 
-    /// The pointer or the keyboard is at what it did.
-    fn is_at_work(&self, doc: &Document) -> bool {
-        let work = |it: &&NodeId| doc.has_class(**it, "in-story");
-        let near = |it: &NodeId| doc.hovered_within(*it).is_some() || doc.focused_within(*it).is_some();
-        self.pressed.is_some() || doc.children(self.list).iter().filter(work).any(near)
+    /// The last row in the list that stands there in this picture as well, and where one sees it. What was said is the head of
+    /// a part once something was done for it.
+    fn last_kept(&self, doc: &Document, nova: &Nova) -> Option<(RowId, f32)> {
+        let now: HashSet<_> = nova.desk.row_ids(self.thing).map(|it| it.0.item).collect();
+        self.lines(doc).into_iter().rev().find(|it| now.contains(&it.0.item)).map(|it| (it.0, it.2))
+    }
+
+    /// Something folded, and this is the end that it leaves: all goes there at once, and `unfolds` shows it as one movement. The
+    /// last row that stood there never comes down for it. In a talk that is shorter than its page it does not go up either: there
+    /// is room over the first row then, and what comes next takes that.
+    fn stays(&mut self, doc: &mut Document, end: f32, part: f32) {
+        let y = doc.node(self.scroll).scroll.y;
+        let mut to = end.max(0.0);
+        let mut over = self.over_it;
+        if let Some((id, was)) = self.keeps.take() {
+            let row = self.lines(doc).into_iter().find(|it| it.0.item == id.item);
+            let down = row.map_or(0.0, |it| it.2 + y - to - was);
+            if down > 0.5 {
+                self.air += down / part;
+                doc.style(if self.glass { self.at } else { self.end }).var("--air", &format!("{}px", self.air));
+                to += down;
+            } else if to < 0.5 && down < -0.5 {
+                over -= down;
+            }
+        } else if over > 0.0 && self.eye.follows.get() {
+            over = (over - to).max(0.0);
+            to = (y - (self.over_it - over)).max(0.0);
+        } else {
+            return;
+        }
+        if (over - self.over_it).abs() > 0.01 {
+            self.over_it = over;
+            doc.style(self.list).var("--over", &format!("{}px", over / part));
+        }
+        doc.rect(self.scroll);
+        self.stood = to;
+        self.eye.y.set(to);
+        doc.set_scroll(self.scroll, 0.0, to);
+    }
+
+    /// Whether lines of what it did are gone that stood there in the last picture, and what took them still stands.
+    fn folded(&self, doc: &Document, nova: &Nova) -> bool {
+        let now: HashSet<_> = nova.desk.row_ids(self.thing).map(|it| it.0).collect();
+        let takes = |id: &RowId| matches!(id.part, nova_desk::Part::Past | nova_desk::Part::Chapter);
+        let work = |it: &&NodeId| is_work(doc, **it);
+        let gone = |it: &NodeId| rows::line_of(doc, *it).is_some_and(|it| !now.contains(&it.0));
+        now.iter().any(takes) && doc.children(self.list).iter().filter(work).any(gone)
+    }
+
+    /// Where somebody is in what it did: the first line of it that is under the pointer or the keys, or has something chosen in it.
+    /// A button that was pressed with the pointer keeps the keys, and nobody is there for that.
+    fn at_hand(&self, doc: &Document) -> Hand {
+        if !self.eye.follows.get() {
+            return Hand::Above;
+        }
+        let chosen = stencil_ui::input::selection_rects(doc);
+        let keys = doc.has_class(doc.root(), "by-key");
+        let from = doc.offset_in(self.list, doc.root()).y - doc.node(self.scroll).scroll.y;
+        let has = |it: NodeId| {
+            let y = from + doc.offset_in(it, self.list).y;
+            chosen.iter().any(|one| one.y < y + doc.box_size(it).h && y < one.y + one.h)
+        };
+        let near = |it: NodeId| {
+            doc.hovered_within(it).is_some()
+                || keys && doc.focused_within(it).is_some()
+                || !chosen.is_empty() && has(it)
+        };
+        let at = doc.children(self.list).iter().copied().filter(|it| is_work(doc, *it) && near(*it));
+        let first = at.min_by(|a, b| doc.offset_in(*a, self.list).y.total_cmp(&doc.offset_in(*b, self.list).y));
+        first.and_then(|it| rows::line_of(doc, it)).map_or(Hand::Away, |it| Hand::At(it.0))
     }
 
     /// One that is done gives its line to one at work, when one saw that it is done. Several do it together.
@@ -737,10 +822,13 @@ impl Talk {
     }
 
     /// Work that is over goes into its line: what stands under it comes up in one movement. Whether any did.
-    fn folds(&mut self, doc: &mut Document, nova: &Nova) -> bool {
+    fn folds(&mut self, doc: &mut Document, nova: &Nova, falls: bool) -> bool {
         let now = self.under(doc);
         let was = std::mem::replace(&mut self.under, now.iter().map(|it| (it.1, it.2, it.3)).collect());
         let pressed = self.pressed.is_some() || nova.clock - self.at_once.max(nova.pressed) < SOON;
+        if falls {
+            return false;
+        }
         // The first steps get a head right over them. What is over it goes up for that, and they stay where they are. A talk
         // that does not fill its page has nowhere to go up to: there they go down for it, and what is over it stays.
         // What it does now has kept the room of its line from the first step on.
@@ -906,12 +994,32 @@ impl Area for Talk {
         // A step that is over goes into the line over it, and what stands under it comes up by its line.
         // Of a turn that is put away no line is left that took it.
         let took = |two: &[RowId]| !had(&two[0]) && had(&two[1]) && two[0].part == nova_desk::Part::Live;
-        if !sent && did.is_none() && self.pressed.is_none() && self.all.windows(2).any(took) {
+        // A part that is over folds into its line, and lines that are done into the one over them. What stands under those comes up
+        // by no more than what is new, and else what is over them comes down: nobody loses what they read.
+        let folds = nova.desk.went_in(thing);
+        let other = std::mem::replace(&mut self.folds, folds) != folds;
+        self.falls = other && did.is_none() && self.pressed.is_none() && self.folded(doc, nova);
+        // Also when all of a turn went into its line, and not for a message that takes its own place.
+        let over = nova.desk.steps_from(thing) != self.steps && did.is_none() && self.pressed.is_none();
+        self.keeps = if (self.falls || over) && self.eye.follows.get() { self.last_kept(doc, nova) } else { None };
+        if self.falls && self.lines.is_empty() && !crate::pace::at_once(doc) {
+            self.lines = self.lines(doc);
+            for (_, node, y, _) in &mut self.lines {
+                *y = doc.rect(*node).raw().y;
+                crate::glide::forgets(doc, *node);
+            }
+        }
+        if !self.falls && !sent && did.is_none() && self.pressed.is_none() && self.all.windows(2).any(took) {
             self.joins = self.lines(doc);
             let gone: Vec<_> = self.joins.iter().filter(|it| had(&it.0)).map(|it| it.1).collect();
             opened::joins(doc, &gone);
         }
         let opens = std::mem::replace(&mut self.rows, count) == 0;
+        if opens {
+            self.over_it = 0.0;
+            doc.style(self.list).var("--over", "0px");
+            self.hand = None;
+        }
         if opens || sent && line.is_none() {
             self.at_once = f64::INFINITY;
         }
@@ -1196,8 +1304,9 @@ impl Area for Talk {
         }
         // All that a turn did went into one line, and nothing is left where it stood, whatever came in the same picture.
         let steps = nova.desk.steps_from(self.thing);
-        let put_away = std::mem::replace(&mut self.steps, steps) != steps;
-        let folds = self.folds(doc, nova) | self.closes(doc, nova, rect.y)
+        let falls = std::mem::take(&mut self.falls);
+        let put_away = std::mem::replace(&mut self.steps, steps) != steps || falls;
+        let folds = self.folds(doc, nova, falls) | self.closes(doc, nova, rect.y)
             || thought
             || nova.clock < self.leaves
             || self.pressed.is_none() && opened::goes_on(doc);
@@ -1284,6 +1393,8 @@ impl Area for Talk {
                 self.pressed = None;
             }
         }
+        self.stays(doc, end, part);
+        let end = doc.max_scroll(self.scroll).y - covers * room;
         // A turn that went into its line can be shorter than its page, and all that glides begins from where that ends.
         if self.pressed.is_none() && !self.lines.is_empty() && self.eye.follows.get() && self.stood > end {
             self.stood = end.max(0.0);
@@ -1302,13 +1413,25 @@ impl Area for Talk {
                 self.eye.follows.get() && doc.is_attached(*line) && (open(doc, *line) || reads(doc, *line))
             });
         self.eye.opened.set(opened);
-        // The person went on: the work of the turn before goes into its line where one reads the end, and what is said stands
-        // still. What one opened and reads stays, wherever the hand is.
-        let rests = self.eye.follows.get() && opened.is_none() && !self.is_at_work(doc);
-        if let Some(from) = nova.desk.ends_from(self.thing).filter(|_| rests) {
+        let hand = self.at_hand(doc);
+        if self.hand.replace(hand) != Some(hand) {
             let thing = self.thing;
-            self.lines = if crate::pace::at_once(doc) { vec![] } else { self.lines(doc) };
-            soon(doc, move |n| n.act(|d| d.stand(thing, from)));
+            soon(doc, move |n| n.act(|d| d.hand_at(thing, hand)));
+        }
+        // A turn is over: a second later its work goes into its line where one reads the end, and what is said stands still. What
+        // one opened and reads stays, wherever the hand is.
+        let rests = hand == Hand::Away && self.pressed.is_none() && opened.is_none();
+        if let Some(from) = nova.desk.ends_from(self.thing) {
+            let since = self.over.filter(|it| it.0 == from).map_or(nova.clock, |it| it.1);
+            self.over = Some((from, since));
+            let left = if nova.desk.went_on(self.thing, from) { 0.0 } else { since + OVER - nova.clock };
+            if left > 0.0 {
+                doc.wake_at(doc.now + left * 1_000.0);
+            } else if rests {
+                let thing = self.thing;
+                self.lines = if crate::pace::at_once(doc) { vec![] } else { self.lines(doc) };
+                soon(doc, move |n| n.act(|d| d.stand(thing, from)));
+            }
         }
         // Of a talk that got shorter this is still the old place, and held in the same picture it would be a page of nothing.
         let y = doc.node(self.scroll).scroll.y.min(doc.max_scroll(self.scroll).y);

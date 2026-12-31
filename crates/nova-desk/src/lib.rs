@@ -102,7 +102,7 @@ pub use away::Back;
 pub use bundles::{Bundle, COLOURS};
 pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
-pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Helper, Part, RowId, Splice, Thinks, ink, then};
+pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Hand, Helper, Part, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
 pub use does::{BROKE, CanDo, Doable, Where};
 pub use drafts::With;
@@ -3290,6 +3290,23 @@ impl Desk {
         }
     }
 
+    /// Whether anything stands in this talk at that place or behind it.
+    pub fn went_on(&self, thing: ThingId, from: u64) -> bool {
+        self.chat(thing).is_some_and(|chat| chat.at(from).is_some())
+    }
+
+    /// It is another when something that is done went into the line over it.
+    pub fn went_in(&self, thing: ThingId) -> [u64; 2] {
+        self.chat(thing).map_or([0; 2], Chat::went_in)
+    }
+
+    /// Where somebody is in this talk now: nothing folds under a hand, and it does when that is gone.
+    pub fn hand_at(&mut self, thing: ThingId, hand: Hand) {
+        if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
+            chat.hand(hand);
+        }
+    }
+
     pub fn around(&self, thing: ThingId) -> Around {
         let h = self.rows.get(&thing.0).map(|r| r.h);
         let away = h.is_some_and(|h| self.hosts[h].reach != Reach::Here);
@@ -4271,6 +4288,7 @@ impl Desk {
             let thing = self.chats[at].thing;
             if !near[..front].contains(&thing) {
                 self.chats[at].stand(u64::MAX);
+                self.chats[at].hand(Hand::Away);
             }
             if let Some((_, position)) = order.get_mut(&thing) {
                 *position = Some(at);
