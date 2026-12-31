@@ -278,7 +278,18 @@ fn pictures_of_commands() {
         }
         t.puts(words("And once more by hand."), 0);
         t.does(call(Tool::Run, "python3 tools/import.py orders.csv", CallState::Failed, "exit 2"));
-        t.does(runs("node scripts/letters.mjs --all --with-names --to every-customer --since 2026-01-01 --dry-run"));
+        let lines = [
+            "^2\u{2713}^0 src/till.test.ts ^8(12 tests) 34 ms",
+            "^1\u{276f}^0 src/receipt.test.ts ^8(9 tests ^0| ^11 failed^8) 51 ms",
+            "^1  \u{d7} ends as the till does",
+            "^5 stdout^0 | ^6src/letters.test.ts",
+            "^3 slow^0 src/orders.test.ts ^4http://localhost:3000",
+        ]
+        .map(|it| it.replace('^', "\u{1b}"));
+        let bare = lines.each_ref().map(|it| nova_model::inks(it).iter().map(|it| it.1).collect::<String>());
+        let inked = lines.into();
+        let long = runs("node scripts/letters.mjs --all --with-names --to every-customer --since 2026-01-01 --dry-run");
+        t.does(Call { out: bare.join("\n"), inked, ..long });
         t.s.shots(&format!("commands-{look}"), &[(480.0, 900.0), (860.0, 900.0), (1440.0, 900.0)], 700.0);
     }
 }

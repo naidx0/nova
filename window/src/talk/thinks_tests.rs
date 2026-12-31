@@ -510,6 +510,8 @@ fn what_was_thought_while_nobody_looked_does_not_run_through() {
     let mut s = Screen::new();
     s.say(&format!("think One.\\n\\n\nsleep 600\n{}", long()));
     s.until("its first words", |s| s.says(".told-thinks").contains("One."));
+    // Just opened a talk stands at its end anyway: only on a slow machine this was asked at all, and there it was red.
+    s.run(500.0);
     s.window.ui.set_occluded(true);
     let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while std::time::Instant::now() < end {
