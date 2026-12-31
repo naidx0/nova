@@ -303,9 +303,9 @@ struct Passes {
 
 /// Those that change so close to each other do it in one picture. Nobody is told the wrong time for longer than that.
 const TOGETHER: Ms = 10_000;
-/// The same in a window that nobody touched for a while. One picture alone takes 90 MB for a moment, and ten sessions in the
-/// list can ask for ten of them in a minute. With the first touch all are right.
-const AT_REST: Ms = 30_000;
+/// The same in a window that nobody touched for a while: one picture a minute, for all. One alone takes 90 MB for a moment, and ten
+/// sessions in the list can ask for ten of them. With the first touch all are right.
+const AT_REST: Ms = MINUTE;
 
 fn timed(doc: &mut Document, at: NodeId, then: Ms, says: fn(Ms) -> String) -> NodeId {
     // Something without a beginning says no time.
