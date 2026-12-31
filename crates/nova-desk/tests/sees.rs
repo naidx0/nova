@@ -15716,6 +15716,37 @@ fn what_runs_for_a_session_is_said_whole_and_stopped_by_its_name() {
     assert!(said);
 }
 
+/// The servers of a session went from its side each time that the line to its computer was made anew, and came back a moment
+/// later. Of a computer that is away nobody says that anything runs, also not while it comes back.
+#[test]
+fn what_runs_for_a_session_stays_while_its_line_is_made_anew() {
+    use nova_model::{Job, JobId, JobKind, JobState};
+    let mut w = World::new(1);
+    let a = w.thread(0, "a");
+    let job = Job {
+        id: JobId(Uuid::from_u128(1)),
+        thing: a,
+        kind: JobKind::Command,
+        words: "npm run dev".into(),
+        folder: String::new(),
+        call: None,
+        terminal: None,
+        ports: vec![],
+        since: 1,
+        state: JobState::Runs,
+        settled: false,
+    };
+    w.app.desk.hear(&road(0), Down::Jobs(vec![job]));
+    let runs = |w: &World| (w.app.desk.jobs_of(a).len(), w.app.desk.jobs_running().len());
+    assert_eq!(runs(&w), (1, 1));
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+    assert_eq!(runs(&w), (1, 1), "its line is made anew");
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+    assert_eq!(runs(&w), (0, 0), "it is away");
+    w.app.desk.link(&road(0));
+    assert_eq!(runs(&w), (0, 0), "nobody knows yet what runs there now");
+}
+
 /// The owner, 25 December: "let the agent use it headless, instead of being forced to watch agent activity".
 #[test]
 fn what_an_agent_works_on_stays_behind_until_i_want_to_see_it_and_goes_back_with_its_cross() {

@@ -1266,6 +1266,8 @@ impl Desk {
             Reach::Here => host.seen = self.now,
         }
         host.trouble = words;
+        // Nobody knows what runs there until it says so again.
+        host.jobs.clear();
         self.keep_host(h);
         self.came_lost(h);
         self.reached(h);
