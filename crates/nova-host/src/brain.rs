@@ -1475,12 +1475,10 @@ impl Host {
     /// What came in with these words, for the search over everything: the newest few, and nothing where agents may not
     /// read. What was said to agents is found there already.
     pub fn came_with(self: &Arc<Self>, words: &str) -> Vec<String> {
-        const FEW: &str = "SELECT t.id, t.source, t.title, e.who, datetime(e.at/1000,'unixepoch','localtime'), substr(e.text, 1, 160)
-            FROM found f JOIN entries e ON e.id = f.entry JOIN talks t ON t.id = e.talk WHERE t.kind <> 'agent' ORDER BY e.at DESC LIMIT 6";
         self.mailboxes();
         self.from_cards();
         let Ok(brain) = self.inbox.with(|b| b.beside()) else { return vec![] };
-        let found = brain.ask(FEW, words, None);
+        let found = brain.incoming(words);
         // The first line has the names of the columns.
         found.map(|it| it.text.lines().skip(1).map(str::to_owned).collect()).unwrap_or_default()
     }

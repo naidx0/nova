@@ -198,6 +198,13 @@ impl Brain {
         Ok(table)
     }
 
+    /// The newest few that came in with these words. What was said to agents is found among the sessions already.
+    pub fn incoming(&self, words: &str) -> Result<Table> {
+        const FEW: &str = "SELECT t.id, t.source, t.title, e.who, datetime(e.at/1000,'unixepoch','localtime'), substr(e.text, 1, 160)
+            FROM found f JOIN entries e ON e.id = f.entry JOIN talks t ON t.id = e.talk WHERE t.kind <> 'agent' ORDER BY e.at DESC LIMIT 6";
+        self.ask(FEW, words, None)
+    }
+
     /// `space`: the project of who asks, or nothing for one that reaches everything.
     pub fn ask(&self, sql: &str, words: &str, space: Option<&str>) -> Result<Table> {
         let db = open(self, words, space)?;
