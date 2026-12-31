@@ -19,6 +19,7 @@ mod big;
 mod brain;
 mod browser;
 mod busy;
+mod by_word;
 mod changes;
 mod copies;
 mod cuts;
