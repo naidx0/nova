@@ -2604,3 +2604,90 @@ fn film_of_a_program_that_is_lent() {
     film.rolls(1300.0);
     film.ends();
 }
+
+/// 115: fourteen tabs are open. Somebody looks for one with the small arrow, then sweeps, and has them back.
+#[test]
+#[ignore = "pictures to look at"]
+fn tabs_are_not_sessions_and_a_sweep_closes_what_nobody_needs() {
+    const NAMES: [&str; 15] = [
+        "Stall at the harbour",
+        "Beeswax wraps",
+        "Boxes for the post",
+        "Photos of the hives",
+        "Letter to the mill",
+        "Who waters the garden",
+        "Bread for Saturday",
+        "New sign for the van",
+        "Glasses with a lid",
+        "Taxes for the autumn",
+        "Tour for the school",
+        "Honey cake recipe",
+        "Hours over the holidays",
+        "Insurance for the van",
+        "Plums from the neighbour",
+    ];
+    each("115-tabs", forgotten, |it| {
+        let front = View::Thing(old(0));
+        let (space, now) = (it.s.window.nova.desk.thing(old(0)).unwrap().workspace, crate::nova::now());
+        let ids = NAMES.map(|_| ThingId::new());
+        let id = |n: usize| ids[n];
+        let rows = NAMES.iter().enumerate().map(|(n, name)| {
+            let at = now - (300 + 45 * n as Ms) * MINUTE;
+            let one = Thing::new(id(n), space, Kind::Thread { pick: None }, (*name).into(), at);
+            Row::Thing(Thing { rev: 5000, mark: Mark::Seen, line: "It is done".into(), ..one })
+        });
+        let rows = rows.collect();
+        it.s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 5000, rows, anew: false }));
+        for n in 0..NAMES.len() {
+            it.s.window.nova.act(|d| {
+                d.go(View::Thing(id(n)));
+                d.keep_tab(View::Thing(id(n)));
+            });
+            it.s.run(50.0);
+        }
+        let items = talk(
+            old(0),
+            5001,
+            now - 200 * MINUTE,
+            "What do the others ask for honey this year?",
+            "Between 6 and 8 for a jar of 500 g. With 7 you are in the middle, and the list for Saturday is ready to print.",
+        );
+        it.s.window.nova.act(|d| {
+            d.go(front);
+            d.hear(HERE, items);
+        });
+        // Fourteen stay, and five were closed at some time.
+        for n in 0..5 {
+            let desk = &it.s.window.nova.desk;
+            let shut = desk.tabs().iter().find(|it| it.main == View::Thing(id(n))).unwrap().id;
+            it.s.window.nova.act(|d| d.close_tab(shut));
+            goes_on(&mut it.s, 7 * MINUTE);
+        }
+        sits(&mut it.s, 2);
+        it.shot("1-open");
+        let arrow = |it: &mut Look| {
+            let at = if it.s.all("#closed-tabs").is_empty() { "#more-tabs" } else { "#closed-tabs" };
+            it.press(&[at]);
+            it.s.over_nothing();
+        };
+        arrow(it);
+        it.shot("2-arrow");
+        it.s.key(Key::Escape, Modifiers::default());
+        it.s.run(400.0);
+        if it.s.all("#sweep").is_empty() {
+            arrow(it);
+            it.press(&["#sweep-here"]);
+        } else {
+            it.press(&["#sweep"]);
+        }
+        it.s.over_nothing();
+        it.shot("3-swept");
+        arrow(it);
+        it.shot("4-bring-back");
+        it.press(&["#bring-back"]);
+        it.s.over_nothing();
+        it.shot("5-back");
+        it.s.key(Key::Escape, Modifiers::default());
+    });
+    WALL.set(None);
+}

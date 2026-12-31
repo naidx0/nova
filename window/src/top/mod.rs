@@ -24,6 +24,8 @@ use crate::press::{drawn_in, hand, item, press, soon, taken};
 use crate::start::Icon;
 use crate::{float, left, marks, moving, pages, reach, rove, signs};
 
+#[cfg(test)]
+mod all_tests;
 pub mod bundles;
 #[cfg(test)]
 mod tests;

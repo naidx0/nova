@@ -114,6 +114,11 @@ impl Desk {
         self.can_sweep(needed).len()
     }
 
+    /// How many of the last sweep can still be had back at once.
+    pub fn many_swept(&self) -> usize {
+        0
+    }
+
     /// All of the last sweep is where it stood.
     pub fn undo_sweep(&mut self) {}
 

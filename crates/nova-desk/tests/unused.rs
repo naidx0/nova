@@ -1043,9 +1043,9 @@ fn a_link_leads_there_when_its_tab_is_closed_or_its_session_settled() {
 fn no_tab_that_is_closed_stands_among_what_is_settled() {
     let (mut w, all, stock) = bar(&["news"]);
     w.app.desk.go(View::Thing(stock));
-    let shell = w.app.desk.start(ThingId::new(), Kind::Terminal { shell: None }, "Terminal");
+    let new = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.start(new, Kind::Terminal { shell: None }, "Terminal");
     w.rest();
-    let _ = shell;
     let tabs: Vec<_> = w.app.desk.tabs().iter().map(|it| it.id).collect();
     for tab in tabs {
         w.app.desk.close_tab(tab);
@@ -1059,6 +1059,17 @@ fn no_tab_that_is_closed_stands_among_what_is_settled() {
     w.app.desk.settle(stock, true);
     w.rest();
     assert_eq!(w.app.desk.put_by(), [stock]);
+    // The terminal runs on, and is found however many were closed since.
+    let shell = w.all[0].things().into_iter().find(|it| matches!(it.kind, Kind::Terminal { .. })).unwrap().id;
+    let has = |w: &World| w.app.desk.closed_tabs().iter().filter(|it| it.main == View::Thing(shell)).count();
+    assert_eq!(has(&w), 1);
+    for n in 0..60 {
+        let new = w.app.desk.new_tab(Strip::Browser);
+        w.app.desk.start(new, Kind::Page { url: format!("https://{n}.example"), profile: Profile::Mine }, "More");
+        w.rest();
+        w.app.desk.close_tab(w.app.desk.tab().unwrap().id);
+    }
+    assert_eq!(has(&w), 1);
 }
 
 #[test]
@@ -1077,16 +1088,24 @@ fn a_sweep_closes_what_nobody_needs_and_one_press_has_all_of_it_back() {
     w.app.desk.go(View::Thing(stock));
     w.rest();
     let needed = [awake].into();
+    assert!(w.app.desk.can_sweep(&needed).len() == 1, "Till rests, and the pages were in hand just now");
+    here(&mut w, 11);
     let order: Vec<_> = w.app.desk.tabs().iter().map(|it| it.id).collect();
-    assert_eq!(w.app.desk.can_sweep(&needed).len(), 2);
+    assert_eq!((w.app.desk.can_sweep(&needed).len(), w.app.desk.many_swept()), (2, 0));
     assert_eq!(w.app.desk.sweep(&needed), 2);
     w.rest();
     assert_eq!(open(&w, &[old, till]), [false, false]);
     assert_eq!(open(&w, &[awake, pinned, typed, shop, stock]), [true; 5]);
     assert_eq!((w.app.desk.front(), line(&w)), (View::Thing(stock), None), "it is no news: the person did it");
     assert!(w.app.desk.put_by().is_empty() && w.app.desk.closed_tabs().iter().all(|it| !it.by_itself));
+    // It can be had back also after the next start.
+    assert_eq!(w.app.desk.many_swept(), 2);
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert_eq!(w.app.desk.many_swept(), 2);
     w.app.desk.undo_sweep();
     w.rest();
+    assert_eq!(w.app.desk.many_swept(), 0);
     assert_eq!(w.app.desk.tabs().iter().map(|it| it.id).collect::<Vec<_>>(), order);
     assert_eq!(w.app.desk.front(), View::Thing(stock));
     // A second press on it does nothing.
@@ -1100,10 +1119,66 @@ fn a_sweep_closes_what_nobody_needs_and_one_press_has_all_of_it_back() {
 fn a_sweep_of_many_comes_back_as_a_whole() {
     let names: Vec<_> = (0..70).map(|n| format!("page{n}")).collect();
     let (mut w, all, _) = bar(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    here(&mut w, 11);
     assert_eq!(w.app.desk.sweep(&Default::default()), 70);
     w.rest();
     assert_eq!(open(&w, &all).iter().filter(|it| **it).count(), 0);
     w.app.desk.undo_sweep();
     w.rest();
     assert_eq!(open(&w, &all), [true; 70]);
+}
+
+/// What an agent has in hand is no tab that nobody needs, also while it rests: it goes on there with the next message.
+#[test]
+fn a_sweep_leaves_what_is_lent_to_an_agent() {
+    let (mut w, all, _) = bar(&["old", "opened"]);
+    let id = |w: &World, name: &str| w.all[0].things().into_iter().find(|it| it.name == name).unwrap().id;
+    let (till, shop) = (id(&w, "Till"), id(&w, "Shop"));
+    for it in [till, shop] {
+        let front = w.app.desk.front();
+        w.app.desk.go(View::Thing(it));
+        w.app.desk.go(front);
+    }
+    w.all[0].change(all[1], |it| it.from = Some(shop));
+    w.rest();
+    here(&mut w, 11);
+    w.app.desk.lent = vec![Lent {
+        id: LentId::new(),
+        to: till,
+        name: "Prices".into(),
+        program: "Numbers".into(),
+        tab: false,
+        whole: false,
+        needs: None,
+    }];
+    w.app.desk.sweep(&Default::default());
+    w.rest();
+    assert_eq!(open(&w, &[till, shop, all[0], all[1]]), [true, false, false, true]);
+    // Whose session is over has no use for it.
+    w.app.desk.settle(shop, true);
+    w.rest();
+    w.app.desk.sweep(&Default::default());
+    w.rest();
+    assert_eq!(open(&w, &all), [false, false]);
+}
+
+/// Two that stood side by side do so again.
+#[test]
+fn a_view_that_was_split_comes_back_from_a_sweep_as_it_was() {
+    let (mut w, [till, shop, stock]) = three();
+    w.app.desk.go(View::Thing(till));
+    let pane = w.app.desk.tab().unwrap().at;
+    w.app.desk.put_down(Hold::Thing(shop), Onto::Pane(pane, Side::Right));
+    w.rest();
+    let shape = w.app.desk.tab().unwrap().clone();
+    let front = w.app.desk.front();
+    w.app.desk.go(View::Thing(stock));
+    here(&mut w, 11);
+    assert_eq!(w.app.desk.sweep(&Default::default()), 1);
+    w.rest();
+    w.app.desk.undo_sweep();
+    w.rest();
+    assert_eq!(w.app.desk.front(), View::Thing(stock));
+    w.app.desk.go(front);
+    assert_eq!(*w.app.desk.tab().unwrap(), shape);
 }
