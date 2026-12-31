@@ -472,6 +472,16 @@ async fn an_agent_that_says_how_long_it_waits_is_not_ended_for_that() {
     assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
 }
 
+/// Its next step began early. An unused minute of retry time cannot hide a stalled step.
+#[tokio::test]
+async fn progress_ends_the_extra_time_for_a_retry() {
+    let (_folder, _host, mut w, thing) = quick().await;
+    w.say(thing, "again 60000 1 10 Overloaded\nthinks\nwait").await;
+    w.ended(thing, 1).await;
+    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("said nothing")));
+    assert_eq!(w.thing(thing).again, None);
+}
+
 #[tokio::test]
 async fn an_agent_that_does_not_stop_is_ended() {
     let (_folder, _host, mut w, thing) = quick().await;
