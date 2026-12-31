@@ -311,6 +311,13 @@ fn a_job_knows_when_its_code_was_last_another_one() {
     let run = nova_model::RunId::new();
     w.book.begins(w.thing, run).unwrap();
     assert_eq!(w.book.changed_at(run, &w.book.ends(run).unwrap()), None, "nothing was changed");
+    // Where no code was changed at all, what was changed counts.
+    let run = nova_model::RunId::new();
+    w.book.begins(w.thing, run).unwrap();
+    w.write("notes.md", "two\n");
+    at("notes.md", 5_000);
+    let wrote = w.book.ends(run).unwrap();
+    assert_eq!(w.book.changed_at(run, &wrote), Some(5_000));
 }
 
 /// Running a test leaves files behind that nobody wrote. In a folder without a `.gitignore` git would name all of them.

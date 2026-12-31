@@ -241,13 +241,46 @@ fn the_names_of_what_failed_are_read_as_each_program_prints_them() {
 #[test]
 fn a_turn_that_changed_no_code_keeps_its_line() {
     let mut t = Turn::new();
-    t.wrote("README.md", 3, 1, "").wrote("shop.png", 0, 0, "").ran("npm test", "48 passed", "").ends();
+    t.wrote("README.md", 3, 1, "").wrote("shop.png", 0, 0, "").ran("ls", "", "README.md").ends();
     assert_eq!(t.proof(), None);
     let told = t.w.app.desk.told(t.t, t.row()).unwrap();
     assert_eq!(told.end.unwrap().says, "Done in 27 s");
     // And one that only answers.
     let mut t = Turn::new();
     t.ends();
+    assert_eq!(t.proof(), None);
+}
+
+/// Who changes `Cargo.toml` or a page and then runs the tests wants to see them there, or what it measured before and after.
+#[test]
+fn files_that_are_no_code_are_work_on_code_when_something_was_tried_with_them() {
+    let mut t = Turn::new();
+    t.wrote("Cargo.toml", 3, 1, "").ran("npm test", "48 passed", "").ends();
+    assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"));
+    let proof = t.proof().unwrap();
+    assert_eq!((proof.added, proof.removed, proof.files), (3, 1, 1));
+    let told = t.w.app.desk.told(t.t, t.row()).unwrap();
+    assert_eq!((told.end, told.says_took), (None, false), "as under all work on code");
+    // Each of its files counts, for there is no other.
+    let mut t = Turn::new();
+    t.wrote("page.html", 3, 1, "").ran("npm test", "48 passed", "").wrote("page.html", 1, 1, "").ends();
+    assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
+    let mut t = Turn::new();
+    t.wrote("page.html", 3, 1, "").ran("npm test", "2 failed", BAD).ends();
+    assert_eq!(t.tests(), is(Stand::Failed, "2 tests failed"));
+    // Beside code a page does not: what the tests saw is as it was.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").wrote("README.md", 1, 1, "").ends();
+    assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"));
+    // A number that was measured twice is enough, and then it is said that no tests ran.
+    let mut t = Turn::new();
+    t.ended.numbers = vec![week("612", "214", [1, 3])];
+    t.ran("npm run bench", "", "Print a week: 612 ms").wrote("prices.json", 3, 1, "");
+    t.ran("npm run bench", "", "Print a week: 214 ms").ends();
+    assert_eq!((t.proof().unwrap().numbers.len(), t.tests()), (1, is(Stand::Never, "No tests ran")));
+    // Tests without a change have nothing to prove.
+    let mut t = Turn::new();
+    t.ran("npm test", "48 passed", "").ends();
     assert_eq!(t.proof(), None);
 }
 
