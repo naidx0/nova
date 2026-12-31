@@ -94,7 +94,6 @@ mod press;
 mod reach;
 #[cfg(feature = "harness")]
 mod replay;
-#[cfg(test)]
 mod ribbon;
 mod rooms;
 mod rove;

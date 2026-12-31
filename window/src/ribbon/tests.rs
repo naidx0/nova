@@ -386,12 +386,17 @@ fn what_a_ribbon_takes() {
     let mut fonts = Document::new().fonts;
     for (name, [wide, high]) in [("card", [232.0, 148.0]), ("head", [764.0, 148.0]), ("first start", [1160.0, 320.0])] {
         for scale in [1.0, 2.0] {
-            let mut ms = |fills: Option<[[f32; 4]; 14]>| {
+            let mut ms = |fills: Option<(Member, f64)>| {
                 let mut all: Vec<f64> = (0..7)
                     .map(|n| {
                         let mut scene = Scene::new(Rgba8([n, 0, 0, 255]));
-                        if let Some(rows) = &fills {
-                            scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &filled(rows));
+                        if let Some((member, samples)) = fills {
+                            // Each a hair further turned, or the kit sees that it has it already.
+                            let turned = f64::from(n) / 1000.0;
+                            let words = Words::Beside;
+                            let ask = Ask { wide, high, scale, ground: GROUND, words, turned, samples, own: None };
+                            let ribbon = filled(&record(member, &ask));
+                            scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &ribbon);
                         }
                         let [w, h] = [wide, high].map(|it| (it * scale) as u32);
                         let begins = std::time::Instant::now();
@@ -405,19 +410,7 @@ fn what_a_ribbon_takes() {
             let without = ms(None);
             for (member, its) in MEMBERS.iter().filter(|it| ["looks", "files", "services", "passwords"].contains(&it.0))
             {
-                let takes = [1.0, 2.0, 3.0].map(|samples| {
-                    let ask = Ask {
-                        wide,
-                        high,
-                        scale,
-                        ground: GROUND,
-                        words: Words::Beside,
-                        turned: 0.0,
-                        samples,
-                        own: None,
-                    };
-                    ms(Some(record(*its, &ask))) - without
-                });
+                let takes = [1.0, 2.0, 3.0].map(|samples| ms(Some((*its, samples))) - without);
                 println!("{name} at {scale}, {member}: {takes:.1?} ms, and the picture without it {without:.1}");
             }
         }
