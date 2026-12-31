@@ -27,6 +27,8 @@ use crate::start::Icon;
 
 #[cfg(test)]
 pub mod tests;
+#[cfg(test)]
+pub mod tidied_tests;
 mod yes;
 
 pub use yes::{Ask, Writes, Yes};
@@ -337,10 +339,12 @@ pub struct Float {
     hung: bool,
     /// What was pressed for it, until it stands somewhere: it grows from there.
     from: Option<NodeId>,
-    /// Where a note stands: the pane it is over, how high it is, and how far down.
-    noted: Option<(Rect, f32, f32)>,
+    /// Where a note stands: the pane it is over, how high it is, how far down, and how far beside the middle.
+    noted: Option<(Rect, f32, f32, f32)>,
     /// The line of all sign-ins stood there.
     round: bool,
+    /// What went by itself, as long as nothing else is said there.
+    went: Option<nova_desk::WentAway>,
 }
 
 /// What a note must not lie over: whatever one presses or types into, a picture that the system draws over everything, and
@@ -475,7 +479,7 @@ impl Float {
     }
 
     pub fn new(window: NodeId) -> Self {
-        Self { window, sheet: None, top: None, hung: false, from: None, noted: None, round: false }
+        Self { window, sheet: None, top: None, hung: false, from: None, noted: None, round: false, went: None }
     }
 
     /// Over the foot of the window, under the pane that it is about or that is in front, where nothing is read. When the foot is full there, over that
@@ -515,18 +519,39 @@ impl Float {
             };
             (all(0.0), all(around))
         };
-        if self.noted.is_some_and(|(over, h, top)| over == pane && h == note.h && covers(top).0 == 0) {
-            return;
-        }
         let room = (pane.h - note.h - UNDER * larger).max(0.0);
         let foot = all(doc, ".foot").pop().map(|it| doc.rect(it).raw()).filter(|foot| note.h <= foot.h);
         let foot = foot.map(|foot| foot.y + (foot.h - EDGE * larger - note.h) / 2.0);
+        // In the foot it goes aside for what stands there, as long as it is under its pane.
+        let aside = foot.and_then(|top| {
+            let middle = pane.x + pane.w / 2.0;
+            let (mut from, mut to) = (pane.x, pane.x + pane.w);
+            for it in all(doc, PRESSED).into_iter().filter(|it| !own.contains(it)) {
+                let r = seen(doc, it);
+                if r.w <= 0.0 || r.y >= top + note.h + around || r.y + r.h <= top - around {
+                    continue;
+                }
+                if r.x + r.w / 2.0 < middle { from = from.max(r.x + r.w) } else { to = to.min(r.x) }
+            }
+            let (from, to) = (from + around, to - around - note.w);
+            (from <= to).then(|| (top, left.clamp(from, to) - left))
+        });
+        if let Some((top, aside)) = aside {
+            return self.stands(doc, notes, (pane, note.h, top, aside), larger);
+        }
+        if self.noted.is_some_and(|(over, h, top, _)| over == pane && h == note.h && covers(top).0 == 0) {
+            return;
+        }
         let tops = (0..=(room / (STEP * larger)) as u32).map(|n| pane.y + room - n as f32 * STEP * larger);
         // The lowest that is free. Where all is full it lies over as little as it can, and a press goes through it.
         let top = foot.into_iter().chain(tops).min_by_key(|top| covers(*top)).unwrap_or(pane.y);
-        if self.noted != Some((pane, note.h, top)) {
-            self.noted = Some((pane, note.h, top));
-            let [x, y, w] = [pane.x, top, pane.w].map(|it| it / larger);
+        self.stands(doc, notes, (pane, note.h, top, 0.0), larger);
+    }
+
+    fn stands(&mut self, doc: &mut Document, notes: NodeId, at: (Rect, f32, f32, f32), larger: f32) {
+        if self.noted != Some(at) {
+            self.noted = Some(at);
+            let [x, y, w] = [at.0.x + at.3, at.2, at.0.w].map(|it| it / larger);
             doc.set_style(notes, format!("left: {x}px; top: {y}px; width: {w}px"));
         }
     }
@@ -598,8 +623,17 @@ impl Float {
 impl Area for Float {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let round = crate::first::round::is_alone(nova) && nova.note().is_none();
-        if news.any(|show| matches!(show, Show::Note(_))) || round || self.round {
+        let opens = news.own::<Mine>() || news.own::<Top>() || news.any(|show| matches!(show, Show::Tabs));
+        if opens || news.any(|show| matches!(show, Show::Note(_) | Show::Tidied)) || round || self.round {
             self.round = round;
+            // It stays for long, so it lies over nothing that one opened.
+            let free = !round
+                && nova.note().is_none()
+                && !nova.small
+                && told(nova.desk.over()).is_none()
+                && nova.see::<Mine>().0.is_none()
+                && nova.see::<Top>().0.is_none();
+            self.went = free.then(|| nova.desk.went_away()).flatten();
             let notes = ui!(retain doc, self.window =>
                 <div class="notes" role="status">
                     for words in nova.note().into_iter(), key = words.to_owned() {
@@ -615,6 +649,16 @@ impl Area for Float {
                         </p>
                     }
                     if round { <div class="glass note stays note-round" exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| crate::first::round::draw(doc, at, nova)}</div> }
+                    if let Some(it) = &self.went {
+                        <p id="tidied" class="glass note stays" exit={ExitTransition::class("bye")}>
+                            <span>{&it.says}</span>
+                            <button class="act page-way" on:click={press(|n| n.act(|d| d.bring_back_tidied()))}>"Bring back"</button>
+                            if it.never {
+                                <button class="act page-way" title="Never tidy up by itself" aria-label="Never tidy up by itself" on:click={press(|n| n.act(|d| d.never_tidy()))}>"Never"</button>
+                            }
+                            <button class="icon" title="Close" aria-label="Close" on:click={press(|n| n.act(|d| d.heard_of_tidied()))}><i:x/></button>
+                        </p>
+                    }
                 </div>
             );
             // Over the settings, too.
@@ -664,7 +708,7 @@ impl Area for Float {
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
-        if nova.note().is_some() || self.round {
+        if nova.note().is_some() || self.round || self.went.is_some() {
             self.place_note(doc, nova);
         }
         self.goes_along(doc, nova);

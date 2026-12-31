@@ -245,14 +245,24 @@ pub struct Look {
     doors: OnceLock<Doors>,
 }
 
+/// How often the system was asked for all that runs. For tests.
+#[doc(hidden)]
+pub static LOOKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 impl Look {
     pub fn now() -> Self {
+        LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
             #[cfg(target_os = "macos")]
             asked: Instant::now(),
             procs: system::procs(),
             doors: OnceLock::new(),
         }
+    }
+
+    /// Whether this one was there. When not even who asks was, the system did not say what runs.
+    pub fn sees(&self, id: u32) -> bool {
+        self.procs.iter().any(|it| it.id == id)
     }
 
     fn doors(&self) -> &Doors {

@@ -98,6 +98,8 @@
 .link-sign::after { content: "\a0"; }
 .link-pic { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; }
 .link-pic > svg { display: block; width: 14px; height: 14px; }
+.said .link-to { color: var(--link); cursor: pointer; }
+.said .link-to:hover { text-decoration: underline; }
 .link-to > .link-from { display: none; }
 /* A name is one piece: it goes to the next line whole, and only one that is longer than a line breaks. A command breaks between its words. */
 .answer .md :not(pre) > code:not(.md-loc, .long) { display: inline-block; max-width: 100%; vertical-align: baseline; }

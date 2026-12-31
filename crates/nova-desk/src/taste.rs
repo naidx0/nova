@@ -161,6 +161,9 @@ pub(crate) struct Taste {
     pub table: crate::table::Table,
     /// When somebody last had Nova's talk in front of them.
     pub nova_seen: Ms,
+    /// The person was told once that Nova tidies up by itself, or has chosen when.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knows_tidy: bool,
 }
 
 /// What was read of it, and what the window shows of it.

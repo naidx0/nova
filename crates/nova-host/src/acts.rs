@@ -5,7 +5,7 @@ use crate::{
     servers,
     tools::{self, refuse},
     turn::{self, Order},
-    waiting, windows, words,
+    unused, waiting, windows, words,
 };
 use nova_model::{
     Act, Answer, AskKind, AskState, Body, CallState, Came, Does, Goal, How, Item, ItemId, Kind, Mark, Memory, NoCode,
@@ -201,6 +201,19 @@ pub fn perform(
             // One that was chosen earlier can come later, from a window that was away.
             if face.as_ref().is_none_or(|new| thing.face.as_ref().is_none_or(|old| old.at <= new.at)) {
                 w.put_thing(Thing { face: face.clone(), ..thing })?;
+            }
+        }
+        Act::Tidy { id, tidy } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+            }
+            if !tidy.is_a_choice() {
+                return refuse(NoCode::Invalid, "There is no such choice.");
+            }
+            let thing = thing_of(w, *id)?;
+            // One that was chosen earlier can come later, from a window that was away.
+            if thing.tidy.is_none_or(|old| old.at <= tidy.at) {
+                w.put_thing(Thing { tidy: Some(*tidy), ..thing })?;
             }
         }
         Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,
@@ -627,7 +640,13 @@ pub fn perform(
         }
         Act::Waiting { thing, does } => return waiting::perform(w, *thing, does),
         Act::Plan(it) => return plans::perform(w, it, agent_is_here),
-        Act::Draft(it) => drafts::perform(w, it)?,
+        Act::Draft(it) => {
+            drafts::perform(w, it)?;
+            // Typed before that window heard that the session went.
+            if !it.text.trim().is_empty() {
+                unused::comes_back(w, nova, it.thing, None)?;
+            }
+        }
         Act::Remember { id, text, at, .. } if [ROLE, WANTS].contains(id) => own::write(w, *id, text, *at)?,
         Act::Remember { id, text, folder, at } => {
             let before = match w.row(id.0)? {

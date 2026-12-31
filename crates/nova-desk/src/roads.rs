@@ -1,6 +1,6 @@
 //! Which computer is at the end of which road.
 
-use nova_model::{Act, Browser, Face, NICK, Thing, ThingId};
+use nova_model::{Act, Browser, Face, NICK, Thing, ThingId, Tidy};
 
 use uuid::Uuid;
 
@@ -129,6 +129,56 @@ impl Desk {
         let lacks: Vec<_> =
             self.own_novas().filter(|(h, it)| self.hosts[*h].listed() && old(it)).map(|(_, it)| it.id).collect();
         lacks.into_iter().for_each(|id| self.act(id.0, Act::Face { id, face: Some(face.clone()) }));
+    }
+
+    /// After how many hours sessions that nobody used settle by themselves. 0: never.
+    pub fn settles_after(&self) -> u32 {
+        self.tidy().unwrap_or(Tidy::FIRST).hours
+    }
+
+    /// The same for the tabs of this window.
+    pub fn closes_tabs_after(&self) -> u32 {
+        self.tidy().unwrap_or(Tidy::FIRST).tabs()
+    }
+
+    fn tidy(&self) -> Option<Tidy> {
+        self.own_novas().filter_map(|(_, it)| it.tidy).max_by_key(|it| it.at)
+    }
+
+    pub fn settle_after(&mut self, hours: u32) {
+        self.choose_tidy(hours, self.closes_tabs_after());
+    }
+
+    pub fn close_tabs_after(&mut self, hours: u32) {
+        self.choose_tidy(self.settles_after(), hours);
+    }
+
+    /// Nothing goes by itself.
+    pub fn never_tidy(&mut self) {
+        self.choose_tidy(0, 0);
+    }
+
+    fn choose_tidy(&mut self, hours: u32, tabs: u32) {
+        self.taste.knows_tidy = true;
+        self.show(crate::Show::Tidied);
+        let at = self.now.max(self.tidy().map_or(0, |it| it.at + 1));
+        for id in self.own_novas().map(|(_, it)| it.id).collect::<Vec<_>>() {
+            self.act(id.0, Act::Tidy { id, tidy: Tidy { hours, tabs: Some(tabs), at } });
+        }
+    }
+
+    /// The same for a computer that was away then.
+    pub(crate) fn carry_tidy(&mut self) {
+        let Some(tidy) = self.tidy() else { return };
+        let old = |it: &Thing| it.tidy.is_none_or(|old| old.at < tidy.at);
+        let lacks: Vec<_> =
+            self.own_novas().filter(|(h, it)| self.hosts[*h].listed() && old(it)).map(|(_, it)| it.id).collect();
+        lacks.into_iter().for_each(|id| self.act(id.0, Act::Tidy { id, tidy }));
+    }
+
+    /// The computers that are too old to know it.
+    pub(crate) fn cannot_tidy(&self) -> Vec<&str> {
+        self.own_novas().filter(|(h, _)| self.hosts[*h].no_tidy).map(|(h, _)| self.hosts[h].name.as_str()).collect()
     }
 
     /// Whether agents name their sessions, on all own computers alike.

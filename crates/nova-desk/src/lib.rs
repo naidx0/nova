@@ -85,7 +85,9 @@ mod taste;
 pub mod there;
 pub mod through;
 mod turns;
+mod unused;
 mod usage;
+mod uses;
 mod waits;
 pub mod went;
 pub mod words;
@@ -150,6 +152,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use taste::Taste;
 pub use taste::{Ground, SHARED, SignIns};
+pub use unused::{Closed, WentAway};
 use uuid::Uuid;
 
 /// Items a thread opens with, and how many a page before them has.
@@ -199,6 +202,8 @@ pub enum Show {
     Thing(ThingId),
     /// The tabs or the panes.
     Tabs,
+    /// What went by itself, see `Desk::tidied_line`.
+    Tidied,
     /// An edge between two panes was pulled, and nothing else is different. It comes with each movement of a hand.
     Edge,
     /// Exactly these rows of a thread. Do them in order.
@@ -228,6 +233,11 @@ pub enum Show {
     Found,
     /// This row is the one the person wanted to see: scroll there.
     At {
+        thing: ThingId,
+        row: usize,
+    },
+    /// The person read here when they left the talk: it begins with this row.
+    On {
         thing: ThingId,
         row: usize,
     },
@@ -400,6 +410,8 @@ pub(crate) struct Host {
     library_of: Option<(usize, Ms)>,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
+    /// It is too old to put away what nobody uses.
+    no_tidy: bool,
     /// Something can have been made there that the other computers have to hear of.
     makes: bool,
     pub health: HashMap<Of, health::Checked>,
@@ -667,6 +679,8 @@ pub struct Desk {
     hits: Vec<find::Place>,
     /// The item of a thread that the person wants to see, and how many are asked for next on the way there.
     seek: Option<(ThingId, find::Seek, u32)>,
+    /// The talks that stand in a tab and were seen there: whoever draws them knows where one reads.
+    seen_since: HashSet<ThingId>,
     /// Threads whose turn the person stopped, the last end there was then, when, and whether the host heard Stop.
     stopped: HashMap<ThingId, (Option<ItemId>, Ms, bool)>,
     /// The computer did not take the person's answer to this question, and which one is open in its place: mostly the same.
@@ -682,6 +696,8 @@ pub struct Desk {
     boxes: HashMap<ThingId, drafts::Boxed>,
     /// Boxes to look at with the next `take`.
     unsent: BTreeSet<Uuid>,
+    used: uses::Used,
+    hands: unused::Hands,
 }
 
 /// The first line of a computer's piece. A row stands on each line after it.
@@ -787,6 +803,8 @@ impl Desk {
                 serde_json::from_slice(&bytes).map(|stars| desk.stars = stars).is_ok()
             } else if name == control::PIECE {
                 desk.away_was(&bytes)
+            } else if name == uses::PIECE {
+                desk.read_uses(&bytes)
             } else if name == went::WENT {
                 desk.read_went(&bytes)
             } else if name.starts_with("came-") {
@@ -1240,6 +1258,7 @@ impl Desk {
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
         (it.start, it.there) = (Some(start), false);
         it.told.clear();
+        it.no_tidy = false;
         self.tells_apart();
         let it = &mut self.hosts[h];
         // Half an answer can hold what an old copy of the file, put back since, never had.
@@ -1301,6 +1320,7 @@ impl Desk {
         // Even a partial list can have removed a thread. Only now can its draft enter the inbox.
         self.stale = true;
         self.drafts_listed(h);
+        self.tell_all_uses(h);
         self.gives_again(h);
         self.ask_what_works(h);
         self.list_in();
@@ -1434,6 +1454,7 @@ impl Desk {
                 self.hosts[h].makes |= a.busy() && !b.busy();
                 if b.settled && !a.settled {
                     self.show(Show::Over(thing));
+                    self.goes_soon(&b);
                     // It was put away elsewhere, or by Nova. Not when the person opened it after that: this is no news then.
                     let known = self.places.away.get(&thing) == Some(&b.put_away());
                     if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) && !known {
@@ -1441,6 +1462,16 @@ impl Desk {
                         self.places.behind.remove(&thing);
                         self.places.take_out(&[thing], false);
                         self.begin_anew(was);
+                    }
+                }
+                if a.settled && !b.settled {
+                    self.is_there_again(thing);
+                }
+                if a.tidied != b.tidied {
+                    self.stale = true;
+                    self.show(Show::Tidied);
+                    if b.settled && !b.tidied {
+                        self.places.is_heard_of(View::Thing(thing));
                     }
                 }
                 if a.name != b.name
@@ -1575,6 +1606,7 @@ impl Desk {
             self.drop_chat(chat, h);
         }
         self.boxes.remove(&thing);
+        self.places.read.remove(&thing);
         // A full list can omit a thread after rollback. Only an explicit Delete discards saved words.
         let deleting = |s: &Slip| s.waits().any(|it| matches!(it.act, nova_model::Act::Delete { .. }));
         if self.slips.get(&thing.0).is_some_and(deleting) {
@@ -2332,7 +2364,7 @@ impl Desk {
     pub fn shut_tool(&mut self, view: View) {
         self.stale = true;
         self.can_reopen(view);
-        self.going_on = self.runs_in(view);
+        self.tells_going_on(self.runs_in(view));
         if let View::Thing(thing) = view
             && self.carrier(thing).is_some()
         {
@@ -2651,10 +2683,10 @@ impl Desk {
             return;
         }
         let again = !blank && !self.is_novas(tab);
-        let only = tab.parent();
-        if tab.is_only(only) {
-            self.going_on = self.runs_in(only);
-        }
+        let (only, views) = (tab.parent(), tab.views());
+        let own = |it: &View| matches!(self.runs_in(*it), Some(holds::GoesOn::Own { .. }));
+        let goes_on: Vec<_> = views.into_iter().filter(|it| own(it) || tab.is_only(only)).collect();
+        goes_on.into_iter().for_each(|it| self.tells_going_on(self.runs_in(it)));
         self.places.close(id, again.then_some(self.now));
         self.begin_anew(was);
     }
@@ -3088,6 +3120,11 @@ impl Desk {
     }
 
     /// From where on the steps of this talk stand when somebody reads it from this row on, if that is another place than now.
+    /// Who reads further up has this row on top. It is remembered when they leave the talk.
+    pub fn on_top(&self, thing: ThingId, row: usize) {
+        self.chat(thing).into_iter().for_each(|chat| chat.on_top(row));
+    }
+
     pub fn stands_from(&self, thing: ThingId, row: usize) -> Option<u64> {
         self.chat(thing)?.stands_from(row)
     }
@@ -3682,6 +3719,8 @@ impl Desk {
 
     /// The person is near the first row.
     pub fn scrolled_up(&mut self, thing: ThingId) {
+        self.uses(thing);
+        self.hands_are_here();
         self.ask_older(thing, PAGE);
     }
 
@@ -3936,7 +3975,9 @@ impl Desk {
     /// The window closes. After this the app writes everything `take` gives, and is done.
     pub fn leave(&mut self) {
         self.goes();
+        self.keeps_where_one_reads(true);
         self.write_drafts(true);
+        self.tell_uses(true);
         self.writes_came();
         (0..self.hosts.len()).for_each(|h| self.keep_host(h));
     }
@@ -3969,6 +4010,7 @@ impl Desk {
         // One that rests may begin again before anything ended in it.
         let still: Vec<ThingId> = self.stopped.keys().copied().filter(|it| self.stopping(*it)).collect();
         self.stopped.retain(|it, _| still.contains(it));
+        self.tidies();
         self.told |= self.stale;
         let elsewhere = self.works_elsewhere();
         if std::mem::replace(&mut self.elsewhere, elsewhere) != elsewhere {
@@ -3990,6 +4032,7 @@ impl Desk {
             }
         }
         self.write_drafts(false);
+        self.tell_uses(false);
         let typing = std::mem::take(&mut self.typing);
         typing.into_iter().for_each(|about| self.keep_slip(about, false));
         self.look_at_places();
@@ -4000,6 +4043,7 @@ impl Desk {
             was.share(divider, share);
             shown && was == self.places
         });
+        self.keeps_where_one_reads(false);
         // This comes several times in a picture, and written down is only what changed.
         let taste = self.keep_taste();
         if !std::mem::replace(&mut self.wrote_places, true) || self.shown_places != self.places {

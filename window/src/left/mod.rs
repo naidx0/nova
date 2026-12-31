@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::{Desk, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
-use nova_model::{Kind, STOPPED, ThingId, WorkspaceId};
+use nova_model::{Kind, Ms, STOPPED, ThingId, WorkspaceId};
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag, sheet, ui,
 };
@@ -379,10 +379,13 @@ impl Area for Left {
 /// `settled`: only when some of the `many` show.
 fn rest_place(doc: &mut Document, at: NodeId, nova: &Nova, settled: &[ThingId], many: usize, shown: usize) -> NodeId {
     let left = MORE.min(many - shown);
+    // Of a single one its own row has that press.
+    let today = if shown > 0 { nova.desk.settled_today().len() } else { 0 };
     ui!(retain doc, at =>
         <div class="rest-place">
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, shown > 0, |doc, at| ui!(retain doc, at =>
                 <div class="rest scrolls soft-end" on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
+                    if today > 1 { <button id="settled-today" class="head" on:click={press(|n| n.act(Desk::bring_back_today))}>"Bring back all of today"</button> }
                     if shown > MOST {
                         <div>{|doc: &mut Document, host| long(doc, host, nova, &settled[..shown])}</div>
                     } else {
@@ -682,6 +685,14 @@ fn line_of(nova: &Nova, id: ThingId) -> String {
     if settled || nova.desk.is_default(id) { format!("side-{id}") } else { format!("in-{id}") }
 }
 
+/// Nova settled it, and on which day.
+fn went(doc: &mut Document, at: NodeId, nova: &Nova, then: Ms) -> NodeId {
+    let ahead = nova.desk.wall_ahead();
+    // With two lines the word stands under it, so that the name keeps its room.
+    let says = if nova.desk.lines() == Lines::Two { words::on_day } else { words::by_itself };
+    clock::tells(doc, at, then, move |ms| says(then, then + ms, ahead))
+}
+
 /// How a row looked when it was drawn last, and whether it turned from work to that.
 struct Was((&'static str, bool));
 
@@ -745,10 +756,13 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     // With nothing before it the computer begins its line.
     let alone = wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
+    // Nobody pressed that, and the day stands behind it for the eye.
+    let by_itself = nova.desk.settled_by_itself(id).filter(|_| settled);
+    let its = if by_itself.is_some() { "settled by itself" } else { "" };
     let before = marks::listed(&[entry.name, calls.unwrap_or(state), waits.map_or("", |it| it.short), does]);
     let lies = unsent::of(nova, id).filter(|_| !tile);
-    let behind =
-        marks::listed(&[&helpers, entry.project, entry.on, stays, &with, lies.as_ref().map_or("", |it| &it.says)]);
+    let unsent = lies.as_ref().map_or("", |it| &it.says);
+    let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with, its, unsent]);
     // Among the settled when it was put away, or their order would look like none.
     let away_since = nova.desk.thing(id).filter(|_| settled).map(|it| it.put_away());
     let rests = away_since.unwrap_or(entry.touched);
@@ -780,6 +794,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 if sign == Sign::Limit && entry.until.is_some() { {|doc: &mut Document, at| pages::End::of(&entry).draw(doc, at)} }
                 else if let Some(it) = at_end { {|doc: &mut Document, at| signs::gone(doc, at, it, false)} }
                 else if !stands.is_empty() { {stands} }
+                else if let Some(then) = by_itself { {|doc: &mut Document, at| went(doc, at, nova, then)} }
                 else if let Some(since) = entry.since { {|doc: &mut Document, at| clock::short(doc, at, since)} }
                 else { {|doc: &mut Document, at| clock::brief(doc, at, rests)} }
             </span>
@@ -851,7 +866,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                             if counts { <span class="how-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &helpers)}</span> }
                         </span> }
                         {|doc: &mut Document, at| far(doc, at, alone)}
-                        if let Some(it) = &lies { if alone { <span class="grows"></span> } {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
+                        if by_itself.is_some() { <span class="grows"></span><span class="itself">{words::BY_ITSELF}</span> }
+                        if let Some(it) = &lies { if alone && by_itself.is_none() { <span class="grows"></span> } {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                     </span>
                 }
                 if lines == Lines::Three {

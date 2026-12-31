@@ -55,13 +55,16 @@ mod show;
 pub mod site;
 mod skills;
 mod sources;
+mod stays;
 mod swarm;
 pub mod takes;
 mod terminal;
 mod tidy;
 mod tools;
 mod turn;
+mod unused;
 mod updates;
+mod uses;
 mod visits;
 mod waiting;
 mod whereabouts;
@@ -375,6 +378,7 @@ struct Host {
     pub(crate) inbox: brain::Inbox,
     /// A routine may be due, or one of its runs has ended.
     routine: Notify,
+    unused: unused::Unused,
     /// What the clock said when somebody last looked for routines. Before this start nothing worked, for as long as that was.
     routines_at: AtomicI64,
     loops: loops::Loops,
@@ -436,6 +440,8 @@ struct Core {
     door: door::Lines,
     /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
     leaves: bool,
+    /// A window went that did not tell what was used there.
+    untold: bool,
 }
 
 /// What helpers do right now, held back a moment, so that forty of them are not forty times the work for every window.
@@ -457,6 +463,10 @@ struct Window {
     device: Option<String>,
     /// The one over other programs, without pages.
     small: bool,
+    /// No window, but a command that was typed in a terminal. It is gone in a moment.
+    command: bool,
+    /// When it came.
+    came: Ms,
     watches: bool,
     short_times: bool,
     /// It gets only what changed in a row: see `Core::told`.
@@ -464,9 +474,13 @@ struct Window {
     open: HashSet<ThingId>,
     /// Pages that are alive there.
     pages: Vec<ThingId>,
+    /// Those of them that sleep, and nothing would be lost if they closed.
+    rests: Vec<ThingId>,
     /// What may not go away there by itself, and the pages that the person took over. None: it never said the first.
     keeps: Option<Vec<ThingId>>,
     yours: Vec<ThingId>,
+    /// It says what the person uses there. One from before that does not, and then nobody knows.
+    tells_uses: bool,
     /// When the person last said something there.
     said: Ms,
     /// It shows how busy this computer is.
@@ -483,6 +497,11 @@ impl Window {
     /// The owner sits there, on this computer. The program of an agent is on a line as well, and no window.
     fn is_here(&self) -> bool {
         self.watches && self.guest.is_none() && self.device.is_none()
+    }
+
+    /// The owner sees their sessions there.
+    fn shows(&self) -> bool {
+        self.watches && self.guest.is_none() && !self.command
     }
 }
 
@@ -598,6 +617,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             freely: vec![],
             door: door::Lines::default(),
             leaves: false,
+            untold: false,
         }),
         terminals: terminal::Terminals::default(),
         jobs: jobs::Jobs::default(),
@@ -626,6 +646,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
         routine: Notify::new(),
+        unused: Default::default(),
         routines_at: AtomicI64::new(0),
         loops: Default::default(),
         broke: Default::default(),
@@ -666,6 +687,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     crate::lock(&host.control.sources).clone_from(&outside);
     running.spawn(loops::keeps(host.clone(), "questions", decisions::errands));
     running.spawn(loops::keeps(host.clone(), "routines", routines::keep));
+    running.spawn(loops::keeps(host.clone(), "tidying", unused::keep));
     running.spawn(loops::keeps(host.clone(), "helpers", swarm::keep));
     running.spawn(loops::keeps(host.clone(), "helpers elsewhere", tools::afar::keep));
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
@@ -873,6 +895,8 @@ async fn serve(host: Arc<Host>, Accepted { stream, thread, who, active }: Accept
         let mut core = host.core();
         let was = core.windows.remove(&id);
         core.not_soon(id);
+        // Nobody knows what the person used there.
+        core.untold |= was.as_ref().is_some_and(|it| it.shows() && !it.tells_uses);
         // What waited for the person there still says so.
         core.yours.retain(|_, it| it.window != id);
         if let Some(device) = was.and_then(|w| w.device) {
@@ -955,13 +979,17 @@ async fn listen(
         line: line.clone(),
         device: None,
         small: name == nova_model::SMALL,
+        command: nova_model::COMMANDS.contains(&&*name),
+        came: nova_store::now(),
         watches: false,
         short_times: short_times && device.is_some() && person.is_none(),
         changes: changes && device.is_some() && person.is_none(),
         open: HashSet::new(),
         pages: vec![],
+        rests: vec![],
         keeps: None,
         yours: vec![],
+        tells_uses: false,
         said: 0,
         busy: false,
         offers: false,
@@ -1412,6 +1440,11 @@ impl Host {
                 self.answers.notify_waiters();
             }
             Up::Keeps(keeps) => self.kept(id, keeps),
+            Up::Rests(rests) => {
+                if let Some(window) = self.core().windows.get_mut(&id) {
+                    window.rests = rests;
+                }
+            }
             Up::Yours(all) => {
                 if let Some(window) = self.core().windows.get_mut(&id) {
                     window.yours = all.iter().map(|it| it.page).collect();
@@ -1433,6 +1466,7 @@ impl Host {
             }
             Up::Offers(offers) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.offers = offers),
             Up::Soon(soon) => self.soon(id, soon),
+            Up::Uses(uses) => self.used_in(id, &uses),
             Up::Prints(prints) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.quiet = !prints),
             Up::Hello { .. } => {}
         }
@@ -1541,6 +1575,7 @@ impl Host {
                         Act::Job { thing, job, .. } if job.0 == thing.0 => self.ends_command(thing),
                         Act::Job { job, on, .. } => self.job(job, on),
                         Act::Settle { .. } | Act::With { .. } => self.look_at_jobs(),
+                        Act::Tidy { .. } => self.unused.chosen.notify_one(),
                         _ => {}
                     }
                     if let Act::Say { thing, .. } = it.act

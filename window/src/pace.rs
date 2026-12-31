@@ -215,6 +215,11 @@ pub struct Rate {
 }
 
 impl Rate {
+    /// Somebody did something since the last picture, if only move the pointer.
+    pub fn touched(&self, ui: &Document) -> bool {
+        self.hand == Some(ui.now)
+    }
+
     /// At the start of every picture. The kit has just set its own.
     pub fn set(&mut self, ui: &mut Document) {
         if self.asked.is_none_or(|at| ui.now - at >= ASKS) {

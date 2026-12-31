@@ -55,6 +55,8 @@ struct Calm {
     turn: u64,
     open: BTreeSet<ThingId>,
     novas: Vec<Option<ThingId>>,
+    /// They stand among the others until nobody has their hands on anything.
+    goes: BTreeSet<ThingId>,
 }
 
 /// Something that waits for the person.
@@ -730,6 +732,7 @@ impl Desk {
         self.drafts_due()
             .into_iter()
             .chain(held)
+            .chain(self.tidies_next())
             .chain(self.edits_due())
             .chain(self.escape_due())
             .chain(self.lets_go_next())
@@ -895,6 +898,9 @@ impl Desk {
         let mut needs: Vec<(Reverse<usize>, Ms, Need)> = vec![];
         things
             .extend(self.rows.awake().map(|it| (it, self.host_of(it.id.0).is_some_and(|h| self.nobody_hears(it, h)))));
+        let goes: Vec<_> =
+            self.places.goes.iter().filter_map(|id| self.thing(*id)).filter(|it| self.still_stands(it)).collect();
+        things.extend(goes.iter().filter(|it| !crate::held::is_awake(it)).map(|it| (*it, false)));
         for held in self.rows.others() {
             match &held.row {
                 Row::Decision(it) if it.state == Decided::Open && it.later.is_some_and(|until| until > self.now) => {
@@ -933,7 +939,8 @@ impl Desk {
                 _ => {}
             }
             // Nothing that needs the person vanishes unseen: for a run of a routine Nova says it. What still works goes on where it was put.
-            let rests = thing.settled && thing.mark != Mark::Asks || self.settled_with(thing).is_some();
+            let stays = self.still_stands(thing);
+            let rests = thing.settled && thing.mark != Mark::Asks && !stays || self.settled_with(thing).is_some();
             let quiet = self.by_itself(thing) || !matches!(sign, Sign::NeedsYou) && self.carrier(thing.id).is_some();
             if !rests && !open.contains(&View::Thing(thing.id)) && !self.unlisted(thing.id) && !quiet {
                 list.threads.push(thing.id);
@@ -943,12 +950,14 @@ impl Desk {
             turn: self.rows.turns().settled,
             open: open.iter().filter_map(|it| if let View::Thing(id) = it { Some(*id) } else { None }).collect(),
             novas: self.hosts.iter().map(|it| it.nova).chain([self.nova()]).collect(),
+            goes: goes.iter().map(|it| it.id).collect(),
         };
         list.settled = if list.calm == self.list.calm {
             self.list.settled.clone()
         } else {
             let there = |it: &&Thing| {
                 !list.calm.open.contains(&it.id)
+                    && !list.calm.goes.contains(&it.id)
                     && !self.unlisted(it.id)
                     && !self.by_itself(it)
                     && self.carrier(it.id).is_none()
@@ -984,6 +993,7 @@ impl Desk {
         let open: HashSet<_> = self.places.tabs.iter().filter(|t| !self.is_novas(t)).flat_map(Tab::views).collect();
         let mut settled: Vec<_> = self.things().filter(|it| it.settled && it.mark != Mark::Asks).collect();
         settled.retain(|it| !open.contains(&View::Thing(it.id)) && !self.unlisted(it.id));
+        settled.retain(|it| !self.still_stands(it));
         settled.retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.settled_on_its_own(it));
         settled.sort_unstable_by_key(|it| put_away(it));
         let mut helps: Vec<_> =

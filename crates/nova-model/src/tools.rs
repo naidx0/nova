@@ -914,8 +914,38 @@ pub fn is(id: Uuid, end: &str) -> bool {
     end_of(end).is_some_and(|end| id.simple().to_string().ends_with(&end))
 }
 
-/// The letters of an id that somebody wrote, if it is one.
+/// Where links to something of Nova stand in this: `nova:9f3ab2`, and `nova://9f3ab2` as it is copied.
+pub fn links_at(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+    text.match_indices("nova:").filter_map(|(from, _)| {
+        let rest = text[from + 5..].trim_start_matches('/');
+        let end = rest.find(|c: char| !c.is_ascii_hexdigit() && c != '-').unwrap_or(rest.len());
+        let end = rest[..end].trim_end_matches('-').len();
+        let inside = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        let whole = !inside(text[..from].chars().next_back()) && !inside(rest[end..].chars().next());
+        (whole && end_of(&rest[..end]).is_some()).then(|| from..text.len() - rest.len() + end)
+    })
+}
+
+/// What they lead to, by the letters of the ids.
+pub fn links_in(text: &str) -> impl Iterator<Item = String> {
+    links_at(text).filter_map(|at| end_of(&text[at]))
+}
+
+/// The letters of an id that somebody wrote, if it is one. As it is copied it has two strokes before them: `nova://9f3ab2`.
 pub fn end_of(written: &str) -> Option<String> {
-    let end = written.trim().trim_start_matches("nova:").replace('-', "").to_lowercase();
+    let end = written.trim().trim_start_matches("nova:").trim_matches('/').replace('-', "").to_lowercase();
     ((6..=32).contains(&end.len()) && end.bytes().all(|b| b.is_ascii_hexdigit())).then_some(end)
+}
+
+#[test]
+fn a_link_in_plain_words_is_found_where_it_stands() {
+    let all = |text: &'static str| links_at(text).map(|it| &text[it]).collect::<Vec<_>>();
+    assert_eq!(
+        all("See nova://9f3ab2, [it](nova:9F3AB2) and nova:9f3ab2."),
+        ["nova://9f3ab2", "nova:9F3AB2", "nova:9f3ab2"]
+    );
+    let none =
+        ["nova://join/#5d5d5d", "nova:computer", "nova:9f3", "supernova:9f3ab2", "nova://9f3ab2x", "nova: 9f3ab2"];
+    none.into_iter().for_each(|it| assert!(all(it).is_empty(), "{it}"));
+    assert_eq!(links_in("nova://9f3a-b2-").collect::<Vec<_>>(), ["9f3ab2"]);
 }

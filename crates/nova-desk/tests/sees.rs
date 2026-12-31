@@ -10727,10 +10727,9 @@ fn a_session_is_found_by_the_name_of_its_project() {
     assert_eq!(w.app.desk.hits().nth(1).unwrap().around, "Granite maps");
 }
 
-/// What is settled is over, so whoever types finds what goes on before it, also when only its last line has the words. Whoever
-/// is settled while one reads the list stays where it stands.
+/// Whoever types looks for it, whether it is settled or not. Whoever is settled while one reads the list stays where it stands.
 #[test]
-fn what_is_settled_is_found_last() {
+fn what_is_settled_is_found_as_all_others() {
     let mut w = World::new(1);
     let [over, open, says] = ["Granite maps", "More granite maps", "Hills"].map(|name| w.thread(0, name));
     w.all[0].change(over, |t| (t.settled, t.touched) = (true, t.touched + 9000));
@@ -10739,10 +10738,10 @@ fn what_is_settled_is_found_last() {
     let hits = |w: &World| w.app.desk.hits().map(|it| it.thing).collect::<Vec<_>>();
     w.app.desk.find("granite maps");
     w.act();
-    assert_eq!(hits(&w), [open, says, over]);
+    assert_eq!(hits(&w), [over, open, says], "the newest of those that are called so is first");
     w.all[0].change(open, |t| t.settled = true);
     w.rest();
-    assert_eq!(hits(&w), [open, says, over], "nobody typed");
+    assert_eq!(hits(&w), [over, open, says], "nobody typed");
 }
 
 /// Whoever settles one looks for it at the top, however long ago it was done, and on whichever computer it is.
@@ -10944,7 +10943,7 @@ fn find_looks_on_every_computer_and_says_which_one_is_away() {
 
 impl World {
     /// A talk with so many lines, of which the window has read the last hundred.
-    fn long_talk(&mut self, lines: usize) -> (ThingId, Vec<ItemId>) {
+    pub fn long_talk(&mut self, lines: usize) -> (ThingId, Vec<ItemId>) {
         let space = self.all[0].spaces()[0];
         let t = self.all[0].thread(space, "Long");
         // Of the newest turn the window asks for all by itself, so that one is short.
@@ -14118,6 +14117,103 @@ fn a_computer_that_was_away_gets_the_newer_face_when_it_is_back() {
         );
         assert_eq!(w.app.desk.face().map(|it| &*it.color), Some("green"));
     }
+}
+
+fn tidies(w: &World, novas: [ThingId; 2]) -> [Option<u32>; 2] {
+    novas.map(|id| w.app.desk.thing(id).unwrap().tidy.map(|it| it.hours))
+}
+
+fn two_novas() -> (World, [ThingId; 2]) {
+    let mut w = World::new(2);
+    let novas = [0, 1].map(|at| w.all[at].make_nova());
+    (0..2).for_each(|at| w.app.link_anew(&mut w.all, at));
+    w.rest();
+    (w, novas)
+}
+
+/// How long sessions and tabs are left alone, as each computer has it.
+fn both(w: &World, novas: [ThingId; 2]) -> [Option<(u32, u32)>; 2] {
+    novas.map(|id| w.app.desk.thing(id).unwrap().tidy.map(|it| (it.hours, it.tabs())))
+}
+
+#[test]
+fn after_how_long_tabs_close_and_sessions_settle_are_two_choices_for_all_my_computers() {
+    let (mut w, novas) = two_novas();
+    let is = |w: &World, key: &str| w.app.desk.setting(key).unwrap();
+    let all = |w: &World, key: &str| is(w, key).all.iter().map(|it| it.1.clone()).collect::<Vec<_>>();
+    assert_eq!(all(&w, "tidy-tabs"), ["Never", "6 hours", "12 hours", "1 day", "3 days", "1 week"]);
+    assert_eq!(all(&w, "tidy-sessions"), ["Never", "1 day", "3 days", "1 week", "2 weeks", "1 month"]);
+    assert_eq!(is(&w, "tidy-tabs").name, "Close tabs I have not used for");
+    assert_eq!(is(&w, "tidy-sessions").name, "Settle sessions I have not used for");
+    let now = |w: &World| [&*is(w, "tidy-tabs").now, &*is(w, "tidy-sessions").now].map(str::to_owned);
+    assert_eq!((now(&w), both(&w, novas)), (["12", "0"].map(str::to_owned), [None; 2]), "as it came");
+    assert!(w.app.desk.set("tidy-sessions", "2 weeks"));
+    assert_eq!(now(&w), ["12", "336"], "at once, and the other one stays");
+    w.rest();
+    assert_eq!(both(&w, novas), [Some((336, 12)); 2]);
+    assert!(w.app.desk.set("tidy-tabs", "3 days"));
+    w.rest();
+    assert_eq!(both(&w, novas), [Some((336, 72)); 2]);
+    w.app.close_and_open(&mut w.all);
+    assert_eq!((now(&w), both(&w, novas)), (["72", "336"].map(str::to_owned), [Some((336, 72)); 2]));
+    // One is away while it is chosen here.
+    w.app.cut(&mut w.all, 1);
+    w.app.now += 1_000;
+    w.app.desk.time(w.app.now);
+    assert!(w.app.desk.set("tidy-tabs", "never"));
+    w.rest();
+    assert_eq!(both(&w, novas), [Some((336, 0)); 2]);
+}
+
+#[test]
+fn whoever_chose_once_for_both_keeps_that_for_both() {
+    let (mut w, novas) = two_novas();
+    (0..2).for_each(|at| w.all[at].change(novas[at], |t| t.tidy = Some(Tidy { hours: 6, tabs: None, at: 1_000 })));
+    w.rest();
+    let is = |w: &World, key: &str| w.app.desk.setting(key).unwrap();
+    assert_eq!((&*is(&w, "tidy-tabs").now, &*is(&w, "tidy-sessions").now), ("6", "6"));
+    // It is no choice any more, and stands there as long as it holds.
+    assert_eq!(is(&w, "tidy-sessions").says("6"), "6 hours");
+    assert!(w.app.desk.set("tidy-tabs", "1 day"));
+    w.rest();
+    assert_eq!(both(&w, novas), [Some((6, 24)); 2]);
+    assert!(w.app.desk.set("tidy-sessions", "1 month"));
+    w.rest();
+    assert_eq!(both(&w, novas), [Some((720, 24)); 2]);
+    assert!(!is(&w, "tidy-sessions").all.iter().any(|it| it.1 == "6 hours"));
+}
+
+/// The other window knows nothing of the computer that is away, so nobody told that one.
+#[test]
+fn a_computer_that_was_away_tidies_up_as_was_chosen_last_when_it_is_back() {
+    for newer in [0, 1] {
+        let (mut w, novas) = two_novas();
+        w.app.cut(&mut w.all, 1);
+        w.all[1 - newer].change(novas[1 - newer], |t| t.tidy = Some(Tidy { hours: 6, tabs: None, at: 1_000 }));
+        w.all[newer].change(novas[newer], |t| t.tidy = Some(Tidy { hours: 0, tabs: None, at: 2_000 }));
+        w.rest();
+        assert_eq!(tidies(&w, novas), [Some(0); 2], "newer on {newer}");
+    }
+}
+
+/// It refuses what it has no word for, and is asked again each time that it is reached.
+#[test]
+fn an_older_computer_that_cannot_tidy_up_is_named_there_and_nowhere_else() {
+    let (mut w, novas) = two_novas();
+    w.all[1].old = true;
+    assert_eq!(w.app.desk.setting("tidy-sessions").unwrap().about, "");
+    w.app.notes.clear();
+    assert!(w.app.desk.set("tidy-sessions", "1 day"));
+    w.rest();
+    assert_eq!(tidies(&w, novas), [Some(24), None]);
+    assert_eq!(w.app.desk.setting("tidy-sessions").unwrap().about, "PC 1 needs a newer Nova for it");
+    w.away(1);
+    w.rest();
+    assert_eq!(w.app.notes, [""; 0], "one is not told so again and again");
+    w.away(1);
+    w.all[1].old = false;
+    w.rest();
+    assert_eq!((tidies(&w, novas), &*w.app.desk.setting("tidy-sessions").unwrap().about), ([Some(24); 2], ""));
 }
 
 /// One press puts it where its agent works. The project of that folder is made once, whatever it is called later.

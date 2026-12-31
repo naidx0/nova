@@ -1500,3 +1500,206 @@ fn film_of_the_keys_in_a_long_talk() {
     film.rolls(1400.0);
     film.ends();
 }
+
+/// Three that nobody used, with ids that a link in a letter can name before they are there.
+fn old(n: u8) -> ThingId {
+    ThingId(format!("0199d5a0-0000-7000-8000-0000009f3ab{n}").parse().unwrap())
+}
+
+/// Those three have a tab each beside that of the session in front, and somebody has been here for a while.
+fn forgotten() -> Screen {
+    WALL.set(None);
+    let mut s = starts(|data| {
+        letters(data);
+        let mut it = Brain::open(&data.join("brain.db")).unwrap();
+        let letter = Came {
+            ext: "link".into(),
+            talk: "link".into(),
+            title: "The labels".into(),
+            handle: "nina@example.com".into(),
+            name: "Nina".into(),
+            at: crate::nova::now() - MINUTE,
+            text: "Hello,\n\nthe labels are in nova://9f3ab1 from last week.\n\nNina".into(),
+            important: Some(true),
+            ..Came::default()
+        };
+        it.put("shop", &[letter], None, crate::nova::now()).unwrap();
+    });
+    let front = talks(&mut s);
+    let (space, now) = (s.window.nova.desk.thing(front).unwrap().workspace, crate::nova::now());
+    let all = [(0, "Prices for the market"), (1, "Labels for the lids"), (2, "A sign for the door")];
+    let rows = all.map(|(n, name)| {
+        let it = Thing::new(old(n), space, Kind::Thread { pick: None }, name.into(), now - 200 * MINUTE);
+        Row::Thing(Thing { rev: 5000, mark: Mark::Seen, line: "It is done".into(), ..it })
+    });
+    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 5000, rows: rows.to_vec(), anew: false }));
+    for (n, _) in all {
+        let items = talk(
+            old(n),
+            5000,
+            now - 200 * MINUTE,
+            "Can you do that until Friday?",
+            "It is done, and lies in the folder.",
+        );
+        s.window.nova.act(|d| {
+            d.go(View::Thing(old(n)));
+            d.keep_tab(View::Thing(old(n)));
+            d.hear(HERE, items);
+        });
+        s.run(200.0);
+    }
+    s.window.nova.act(|d| d.go(View::Thing(front)));
+    sits(&mut s, 11);
+    s
+}
+
+/// Somebody is here for so many minutes, and then their hands rest.
+fn sits(s: &mut Screen, minutes: Ms) {
+    for _ in 0..minutes {
+        goes_on(s, MINUTE);
+        s.over_nothing();
+    }
+    goes_on(s, 8_000);
+}
+
+fn goes_on(s: &mut Screen, ms: Ms) {
+    WALL.set(Some(crate::nova::now() + ms));
+    s.run(200.0);
+}
+
+/// Its engine put these away, or somebody at another computer. The version before never does that, and reads what it knows of it.
+fn away(s: &mut Screen, who: &[ThingId], by_itself: bool) {
+    let at = crate::nova::now();
+    let rows = who.iter().map(|it| {
+        let mut it = serde_json::to_value(s.window.nova.desk.thing(*it).unwrap()).unwrap();
+        for (name, is) in [("rev", json!(6000)), ("settled", json!(true)), ("settled_at", json!(at))] {
+            it[name] = is;
+        }
+        it["by_itself"] = json!(by_itself);
+        Row::Thing(serde_json::from_value(it).unwrap())
+    });
+    let rows = rows.collect();
+    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 6000, rows, anew: false }));
+    goes_on(s, 8_000);
+}
+
+/// Where one looks for what was closed: beside the plus, or in the menu of the tabs that have no room.
+const CLOSED: [&str; 2] = ["#closed-tabs", "#more-tabs"];
+
+/// 673: after a night the tabs that nobody used are closed, and one press has them back. Somebody closes one, and looks for it.
+#[test]
+#[ignore = "pictures to look at"]
+fn tabs_that_nobody_used() {
+    each("673-tabs", forgotten, |it| {
+        it.shot("1-evening");
+        goes_on(&mut it.s, 13 * 60 * MINUTE);
+        sits(&mut it.s, 12);
+        it.shot("2-morning");
+        it.press(&CLOSED);
+        it.shot("3-looks-for-one");
+    });
+    each("673-by-hand", forgotten, |it| {
+        let tab = it.s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(old(1))).unwrap().id;
+        it.s.window.nova.act(|d| d.close_tab(tab));
+        goes_on(&mut it.s, 20 * MINUTE);
+        it.press(&CLOSED);
+        it.shot("1-looks-for-it");
+    });
+    WALL.set(None);
+}
+
+/// 673: what is chosen for it, and what settled by itself in the list.
+#[test]
+#[ignore = "pictures to look at"]
+fn sessions_that_nobody_used() {
+    each("673-settings", forgotten, |it| {
+        it.opens(List::General);
+        it.shot("1-general");
+    });
+    each("673-settled", forgotten, |it| {
+        away(&mut it.s, &[old(0), old(2)], true);
+        away(&mut it.s, &[old(1)], false);
+        it.s.run(400.0);
+        // In the small window the list comes over the talk.
+        it.press(&["#fold"]);
+        it.press(&["#settled"]);
+        it.shot("1-list");
+    });
+    WALL.set(None);
+}
+
+/// 673: a link to a settled session, as Nova copies it, in one's own message and in a letter.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_link_to_a_settled_session() {
+    let makes = || {
+        let mut s = forgotten();
+        away(&mut s, &[old(1)], true);
+        let (of, now) = (s.window.nova.here().unwrap(), crate::nova::now());
+        let asked = "Please take the size from nova://9f3ab1 and use it here too.";
+        s.window
+            .nova
+            .act(|d| d.hear(HERE, talk(of, 9000, now, asked, "Good, the size is the one of nova://9f3ab1 now.")));
+        s
+    };
+    const LINK: [&str; 3] = [".said [data-go^='nova:']", ".mail-open .nova-link", ".mail-open .need-read"];
+    each("673-link", makes, |it| {
+        it.shot("1-message");
+        it.press(&LINK);
+        it.shot("2-pressed");
+    });
+    each("673-letter", makes, |it| {
+        it.s.key(Key::Char('i'), CTRL);
+        it.s.run(500.0);
+        if seen(&mut it.s, ".mail-one").is_none() {
+            assert!(it.press(&["#control"]));
+        }
+        it.s.until("the letters", |s| s.all(".mail-one").len() > LETTERS.len());
+        let one = letter(&it.s, "The labels");
+        it.s.press_with(one, PointerButton::Primary);
+        it.s.run(600.0);
+        it.shot("1-read");
+        it.press(&LINK);
+        it.shot("2-pressed");
+    });
+    WALL.set(None);
+}
+
+/// 673: the tab of a session at work is closed, and it goes on.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_tab_at_work_that_is_closed() {
+    each("673-works-on", forgotten, |it| {
+        let mut works = it.s.window.nova.desk.thing(old(1)).unwrap().clone();
+        (works.rev, works.mark) = (7000, Mark::Working { work: Work::Write });
+        it.s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 7000, rows: vec![Row::Thing(works)], anew: false }));
+        it.s.run(400.0);
+        let tab = it.s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(old(1))).unwrap().id;
+        it.s.window.nova.act(|d| d.close_tab(tab));
+        it.shot("1-closed");
+    });
+    WALL.set(None);
+}
+
+/// 673: in the morning the tabs go, and come back with one press.
+#[test]
+#[ignore = "a film"]
+fn film_of_tabs_that_nobody_used() {
+    let mut s = forgotten();
+    goes_on(&mut s, 13 * 60 * MINUTE);
+    for _ in 0..9 {
+        goes_on(&mut s, MINUTE);
+        s.over_nothing();
+    }
+    let mut film = Film::new("673-tabs-film", s);
+    assert_eq!(film.s.window.nova.desk.tabs().len(), 4, "the film begins before they go");
+    film.rolls(500.0);
+    WALL.set(Some(crate::nova::now() + 3 * MINUTE));
+    film.rolls(2000.0);
+    if let Some(it) = seen(&mut film.s, "#tidied .act") {
+        film.taps(it);
+    }
+    film.rolls(1500.0);
+    film.ends();
+    WALL.set(None);
+}

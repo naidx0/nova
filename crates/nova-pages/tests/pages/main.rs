@@ -689,6 +689,8 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
         w.until("this page to sleep", || asleep(*id));
     }
     assert!([kept, typed].iter().chain(&others).all(|id| asleep(*id)));
+    assert!(w.pages.loses_nothing(kept) && others.iter().all(|id| w.pages.loses_nothing(*id)));
+    assert!(!w.pages.loses_nothing(typed), "words that were not sent");
     let loads = |id| w.news.borrow().iter().filter(|(p, n)| *p == id && matches!(n, News::Loaded { .. })).count();
     let (was, was_typed) = (loads(kept), loads(typed));
     assert_eq!(w.does(typed, r#"return read("Note")"#), "do not lose this");
@@ -698,6 +700,28 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
     let look = w.look(kept, false);
     assert!(look.contains("In sight: 1280 to 2080"), "{look}");
     w.does(kept, "back(); waitFor('Red fish')");
+}
+
+/// With memory enough for all, so that nothing else ends its program.
+#[test]
+fn a_page_whose_tab_went_by_itself_ends_its_program_and_keeps_its_way_back() {
+    let (_data, w) = world();
+    w.pages.has_memory(world::roomy);
+    let page = w.open_as(Profile::Mine, "/words");
+    w.pages.go(page, &w.site.at("/keeps"));
+    w.until("the second one", || w.heard(page, |n| matches!(n, News::CanGo { back: true, .. })));
+    w.pages.put_away(page);
+    assert!(!w.pages.loses_nothing(page), "it is awake");
+    w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
+    w.pages.put_away(page);
+    // It was the only page, so with it goes all of the engine.
+    w.until("the end of its program", || w.engine_processes().is_empty());
+    w.clear();
+    let room = Room::new(w.window);
+    w.pages.place(page, room.place([0, 0, 700, 500], 1.0, false));
+    w.until("the page to load", || w.heard(page, |n| matches!(n, News::Loaded { ok: true })));
+    w.pages.back(page);
+    w.until("the one before", || w.heard(page, |n| *n == News::Title("/words".into())));
 }
 
 /// With each that falls asleep there is one too many, and the engine's word of it is what puts another away.

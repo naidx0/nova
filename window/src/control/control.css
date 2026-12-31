@@ -119,6 +119,8 @@
 .need-shows:empty { display: none; }
 .need-why, .need-read { font: var(--talk); color: var(--words2); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
 .need-read { color: var(--answer); }
+.nova-link { display: inline; font: inherit; color: var(--link); user-select: text; }
+.nova-link:hover { text-decoration: underline; }
 .need-draft { margin-top: 12px; max-height: 9lh; overflow-y: auto; }
 .need-bright { color: var(--words); }
 .need-small, .need-came { font: var(--second); color: var(--words3); }

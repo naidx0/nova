@@ -341,6 +341,14 @@ pub fn waiting(w: &Write, thing: ThingId) -> Result<Option<(Mark, String)>> {
     Ok(Some((Mark::Working { work: Work::Help }, words::line(&format!("{waits}{}", called(&first.words))))))
 }
 
+/// A plan of this thread is at work, or it does a step of the plan of another one.
+pub fn is_on(w: &Write, thing: ThingId) -> Result<bool> {
+    if w.plan(PlanId::of(thing))?.is_some_and(|it| it.at_work()) {
+        return Ok(true);
+    }
+    Ok(does(w, thing)?.is_some_and(|(_, step, _)| step.at_work()))
+}
+
 /// The threads whose news a plan may be about.
 pub fn stirs(news: &News) -> Vec<ThingId> {
     let of = |row: &Row| match row {

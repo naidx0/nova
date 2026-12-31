@@ -664,6 +664,9 @@ impl Doc for Window {
         }
         self.drawing = true;
         self.nova.clock = self.ui.now / 1000.0;
+        if self.rate.touched(&self.ui) {
+            self.nova.desk.hands_are_here();
+        }
         let desk = &self.nova.desk;
         let hidden = self.rate.hidden(&mut self.ui, || !desk.all_at_work().is_empty());
         // The kit stops what runs by itself only on a Mac.

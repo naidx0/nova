@@ -21,6 +21,7 @@ use nova_model::{
     NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, plain_line,
     sources::{Page, Read, marks},
 };
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -422,6 +423,8 @@ pub(crate) struct Chat {
     below: BTreeMap<u64, Item>,
     /// The person reads further up, and not at the end.
     reads: bool,
+    /// What they have on top then, and its place.
+    top: Cell<Option<(ItemId, u64)>>,
     /// The newest items while there is a hole between them and those that the person reads. They come in as it is filled.
     above: BTreeMap<u64, Item>,
     /// A page of that hole is on its way.
@@ -948,6 +951,15 @@ impl Chat {
         self.joins(&mut dirty);
         self.came(&dirty, false);
         more
+    }
+
+    pub fn on_top(&self, row: usize) {
+        self.top.set(self.slots.get(row).map(|it| (it.id.item, it.n)));
+    }
+
+    /// Where the person reads when that is further up. Nothing: at the end. `Some(None)`: nobody has said it yet.
+    pub fn reads_where(&self) -> Option<Option<(ItemId, u64)>> {
+        self.reads.then(|| self.top.get())
     }
 
     /// Whether the person reads further up. True when the newest came into sight by this, because they are at the end.

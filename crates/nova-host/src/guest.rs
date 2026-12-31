@@ -506,8 +506,8 @@ mod tests {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting, relay,
-            settled_at, caller, commands, ran, cloud, follows,
+            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, unnamed, renews, browser, differs, before,
+            only, waiting, relay, settled_at, caller, commands, ran, cloud, follows,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
@@ -520,10 +520,13 @@ mod tests {
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
         assert_eq!((cloud, follows), (false, None));
         assert_eq!(on, None, "which computers the owner has is theirs");
-        assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
+        assert_eq!(
+            (lasting, nick, face, tidy, differs, before),
+            (vec![], None, None, None, vec![], Vec::<String>::new())
+        );
         assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
-        assert!(![pinned, waits, allowed, unnamed, renews].contains(&true));
+        assert!(![pinned, waits, allowed, tidied, by_itself, unnamed, renews].contains(&true));
 
         // It goes on since before they came: that it does is so now, since when is not theirs.
         let mut runs = Thing { mark: Mark::Working { work: Work::Think }, ..was.clone() };

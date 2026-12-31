@@ -151,6 +151,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let pick = fine();
             return send(Up::Soon(Some(Soon { thing: ThingId::new(), workspace: work.project, pick })), None);
         }
+        LinkUses => {
+            let used = nova_model::Uses { window: Uuid::now_v7(), things: vec![(thing, 0)], only_here: vec![] };
+            return send(Up::Uses(used), None);
+        }
+        LinkRests => return send(Up::Rests(vec![work.page]), None),
         LinkYours => return send(Up::Yours(vec![Yours { page: work.page, by: work.thread, turn: None }]), None),
         LinkPaged => {
             return send(
@@ -173,6 +178,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Group => desk.put_in_group(thread(), Some(&name)),
         Nick => desk.call(home, &format!("N{}", index % 1000)),
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
+        Tidy => desk.settle_after(if index % 2 == 0 { 24 } else { 0 }),
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),
         Browses => desk.browse_with(if index % 2 == 0 { Browser::Ask } else { Browser::Nova }),

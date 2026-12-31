@@ -97,6 +97,11 @@ pub fn has_keys(s: &Screen) -> bool {
     keyboard(s).is_some() && keyboard(s) == front(s)
 }
 
+/// Its engine still has it.
+pub fn is_there(s: &Screen, thing: ThingId) -> bool {
+    super::page(&s.window.nova, thing).is_some_and(|it| it.id.is_some())
+}
+
 fn front(s: &Screen) -> Option<ThingId> {
     super::front(&s.window.nova)
 }
@@ -983,6 +988,27 @@ fn the_engine_hears_what_may_not_go_away_by_itself() {
     assert_eq!(keeps(&s), []);
     go(&mut s, one);
     assert_eq!(keeps(&s), [one]);
+}
+
+/// Such a one holds no session that was not used for long. One that is awake, heard or in a call does.
+#[test]
+fn the_engine_hears_which_pages_sleep_with_nothing_in_them() {
+    let mut s = Screen::new();
+    let rests = |s: &Screen| seen(&s.window.nova).rests.clone();
+    let one = page(&mut s);
+    new_page(&mut s);
+    assert_eq!(rests(&s), [], "it is awake");
+    hears(&mut s, one, News::Asleep(true));
+    assert_eq!(rests(&s), [one]);
+    says(&mut s, News::Sound { plays: true, silent: false });
+    assert_eq!(rests(&s), [], "it is heard");
+    says(&mut s, News::Sound { plays: false, silent: false });
+    says(&mut s, News::Listens(vec![("https://example.test".into(), nova_pages::May::Hear)]));
+    assert_eq!(rests(&s), [], "a call");
+    says(&mut s, News::Listens(vec![]));
+    assert_eq!(rests(&s), [one]);
+    says(&mut s, News::Asleep(false));
+    assert_eq!(rests(&s), []);
 }
 
 #[test]

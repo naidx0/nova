@@ -229,6 +229,15 @@ pub struct Thing {
     /// On Nova itself: how its face looks. Nothing: as it came.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<Face>,
+    /// On Nova itself: after how long its computer puts away what nobody used. Nothing: as it came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tidy: Option<Tidy>,
+    /// Nova put it away because nobody used it, and the person has not heard of that or said nothing to it yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tidied: bool,
+    /// Nova put it away, and nobody pressed that. It says so for as long as it is settled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_itself: bool,
     /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
@@ -369,6 +378,35 @@ pub struct Face {
     pub at: Ms,
 }
 
+/// What nobody used for so long goes by itself: sessions settle, and tabs close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tidy {
+    /// The sessions. 0: never.
+    pub hours: u32,
+    /// The tabs of a window. Nothing: it was chosen while there was one choice for both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<u32>,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
+}
+
+impl Tidy {
+    /// All there is to choose from. Of sessions whoever chose for both keeps one of `TABS`.
+    pub const TABS: [u32; 6] = [0, 6, 12, 24, 72, 168];
+    pub const SESSIONS: [u32; 6] = [0, 24, 72, 168, 336, 720];
+    /// As it came.
+    pub const FIRST: Self = Self { hours: 0, tabs: Some(12), at: 0 };
+
+    pub fn tabs(&self) -> u32 {
+        self.tabs.unwrap_or(self.hours)
+    }
+
+    pub fn is_a_choice(&self) -> bool {
+        Self::TABS.contains(&self.tabs()) && (Self::SESSIONS.contains(&self.hours) || Self::TABS.contains(&self.hours))
+    }
+}
+
 /// So many letters the short name of a computer has at most.
 pub const NICK: usize = 10;
 
@@ -477,6 +515,9 @@ impl Thing {
             lasting: vec![],
             nick: None,
             face: None,
+            tidy: None,
+            tidied: false,
+            by_itself: false,
             unnamed: false,
             renews: false,
             browser: Browser::Nova,
@@ -522,6 +563,9 @@ impl Thing {
         if !self.inside {
             self.settled = settled;
         }
+        // Whoever presses knows of it.
+        self.tidied = false;
+        self.by_itself &= self.settled;
         // Only what has failed can be decided. Who still works may fail later, and nobody knows of that yet.
         self.without = settled && self.halted();
         if !self.settled {
@@ -544,6 +588,8 @@ impl Thing {
             Some(_) => self.settled_at.or(Some(now)),
             None => self.settled_at,
         };
+        self.tidied &= self.settled;
+        self.by_itself &= self.settled;
         // What it does now can fail anew, and one that is back is not left out any more.
         self.without &= !self.busy() && (self.inside || self.settled);
     }
@@ -677,6 +723,11 @@ impl Copied {
     /// Something in it waits to be taken over or thrown away.
     pub fn waits(&self) -> bool {
         self.is == Copying::There && (self.changed > 0 || self.stuck.is_some() || !self.left.is_empty())
+    }
+
+    /// Its changes are on their way.
+    pub fn moves(&self) -> bool {
+        matches!(self.is, Copying::Goes(_) | Copying::Returns)
     }
 
     /// All of it is in the project, and one can still take it back.

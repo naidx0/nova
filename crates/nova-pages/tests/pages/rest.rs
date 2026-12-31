@@ -261,3 +261,29 @@ fn what_pages_cost_at_rest() {
     }
     println!("\nTaken is what saves 20 MB or more and makes the first page come no more than 50 ms later.");
 }
+
+/// What 20 tabs hold that nobody used for a night, and after they went by themselves.
+#[test]
+#[ignore = "it only measures"]
+fn what_twenty_pages_hold_before_and_after_their_tabs_went() {
+    let (_data, w) = world();
+    w.pages.has_memory(world::roomy);
+    let says = |what: &str| {
+        w.wait(Duration::from_secs(3));
+        let all = programs();
+        let (mb, asked, _) = takes(&all);
+        println!("20 pages {what}: {mb:.0} MB, {asked:.0} MB asked for, {} programs", all.len());
+    };
+    let pages: Vec<_> = (0..20).map(|n| w.pages.open(Profile::Mine, &w.site.at(&format!("/heavy/c{n}")))).collect();
+    let end = Instant::now() + Duration::from_secs(120);
+    let sleeps = |page: &&PageId| w.pages.loses_nothing(**page);
+    while pages.iter().filter(sleeps).count() < pages.len() && Instant::now() < end {
+        w.wait(Duration::from_secs(1));
+    }
+    println!("{} of 20 sleep with nothing in them", pages.iter().filter(sleeps).count());
+    says("asleep");
+    pages.iter().for_each(|page| w.pages.put_away(*page));
+    says("put away");
+    pages.iter().for_each(|page| w.pages.close(*page));
+    says("closed");
+}

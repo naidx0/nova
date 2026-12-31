@@ -247,6 +247,10 @@ impl Desk {
         self.ahead = ahead;
     }
 
+    pub fn wall_ahead(&self) -> Ms {
+        self.ahead
+    }
+
     /// Until when a question waits now, and how that is called: some hours of a day that has some left, else the
     /// next morning.
     pub fn later(&self) -> (Ms, &'static str) {

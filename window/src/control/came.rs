@@ -19,7 +19,7 @@ use nova_model::brain::{
     DoFeed, DoTalk, Entry as Said, Feed, Habit, Kind, Look, MailWay, Pull, Sorting, Stand, Talk, Which, counted,
     repeats_from,
 };
-use nova_model::tools::Lead;
+use nova_model::tools::{self, Lead};
 use nova_model::{Decided, DecisionId, HostId, Ms, Server, ServerId, servers::DoServer};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, NodeId, PointerButton, ui};
@@ -34,6 +34,7 @@ use crate::float::Under;
 use crate::moving;
 use crate::nova::Nova;
 use crate::press::{self, choice, hand, item, press, wants_tab};
+use crate::setup;
 use crate::signs;
 use crate::start::Icon;
 use crate::unroll::rolls;
@@ -551,7 +552,7 @@ fn said(doc: &mut Document, at: NodeId, all: &[Said]) -> NodeId {
         for it in all.iter(), key = it.id {
             <div class="mail-word" class:mine={it.mine}>
                 <span class="mail-face" aria-hidden="true">{if it.mine { "Me".into() } else { letters(&it.who) }}</span>
-                <div class="mail-says"><p class="mail-by"><b>{if it.mine { "You" } else { &it.who }}</b><span class="digits">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span></p><p class="need-read">{&it.text}</p></div>
+                <div class="mail-says"><p class="mail-by"><b>{if it.mine { "You" } else { &it.who }}</b><span class="digits">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span></p><p class="need-read">{|doc: &mut Document, at| linked(doc, at, &it.text)}</p></div>
             </div>
         }
     </div>)
@@ -581,18 +582,31 @@ fn letters_of(page: &mut Page, id: Id) -> &mut (Option<Id>, BTreeSet<i64>, BTree
     &mut page.letters
 }
 
+/// Words that came from elsewhere. A link of Nova in them can only show something of the person's own, so one press goes
+/// there. No other one is pressed here.
+pub fn linked(doc: &mut Document, at: NodeId, words: &str) -> NodeId {
+    let all: Vec<_> = tools::links_at(words).collect();
+    let from = |i: usize| i.checked_sub(1).map_or(0, |i| all[i].end);
+    ui!(retain doc, at => <span>
+        for (i, over) in all.iter().enumerate(), key = i {
+            <span>{&words[from(i)..over.start]}<button class="nova-link" on:click={press::opens({ let link = words[over.clone()].to_owned(); move |n| _ = setup::follows(n, &link) })}>{&words[over.clone()]}</button></span>
+        }
+        {&words[from(all.len())..]}
+    </span>)
+}
+
 /// What a letter says, and behind the dots what it repeats of those before.
 fn says(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> NodeId {
     let (own, rest) = it.text.split_at(repeats_from(&it.text));
     let (one, open) = (it.id, page.letters.0 == Some(id) && page.letters.2.contains(&it.id));
     ui!(retain doc, at => <div>
-        <p class="need-read">{own.trim_end()}</p>
+        <p class="need-read">{|doc: &mut Document, at| linked(doc, at, own.trim_end())}</p>
         if !rest.is_empty() {
             <button class="icon mail-dots" data-does="repeats" title="What it answers" aria-label="What it answers" aria-expanded={open.to_string()} on:click={press(move |n| change(n, |page, _| {
                 let open = &mut letters_of(page, id).2;
                 _ = open.remove(&one) || open.insert(one);
             }))}><i:more-horizontal/></button>
-            <div>{|doc: &mut Document, at| rolls(doc, at, open, |doc, at| ui!(retain doc, at => <p class="need-read mail-repeats">{rest.trim_end()}</p>))}</div>
+            <div>{|doc: &mut Document, at| rolls(doc, at, open, |doc, at| ui!(retain doc, at => <p class="need-read mail-repeats">{|doc: &mut Document, at| linked(doc, at, rest.trim_end())}</p>))}</div>
         }
     </div>)
 }
@@ -627,7 +641,7 @@ fn earlier(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> No
 /// One message. Who points at it reads when it came.
 fn bubble(doc: &mut Document, at: NodeId, it: &Said, named: bool) -> NodeId {
     let node = ui!(retain doc, at =>
-        <div class="mail-bubble" class:mine={it.mine}>if named { <span class="mail-bubble-by">{&it.who}</span> }<p class="need-read">{&it.text}</p></div>
+        <div class="mail-bubble" class:mine={it.mine}>if named { <span class="mail-bubble-by">{&it.who}</span> }<p class="need-read">{|doc: &mut Document, at| linked(doc, at, &it.text)}</p></div>
     );
     clock::names(doc, node, "title", it.at, words::ago);
     node

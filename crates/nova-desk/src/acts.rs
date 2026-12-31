@@ -136,6 +136,7 @@ impl Sending {
                     | Act::Goal { .. }
                     | Act::Nick { .. }
                     | Act::Face { .. }
+                    | Act::Tidy { .. }
                     | Act::Names { .. }
                     | Act::Renews { .. }
                     | Act::Browses { .. }
@@ -284,6 +285,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Move { workspace, .. }, Row::Thing(thing)) => thing.workspace = *workspace,
         (Act::Group { group, .. }, Row::Thing(thing)) => thing.group.clone_from(group),
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
+        (Act::Tidy { tidy, .. }, Row::Thing(thing)) => thing.tidy = Some(*tidy),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
         (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,
@@ -383,6 +385,8 @@ impl Desk {
     /// The same from a box, which knows where the caret stood after it.
     pub fn typed_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
         self.begins_to_type(thing);
+        self.uses(thing);
+        self.hands_are_here();
         self.escape_over(Some(thing));
         let new = self.thing(thing).is_none();
         let answers: Vec<_> =
@@ -1416,13 +1420,22 @@ impl Desk {
         }
     }
 
-    /// The person is done with it, or not after all. It leaves its tab, with the pages and terminals its agent opened.
+    /// The person is done with it, or not after all. It leaves its tab, with its terminals and the pages its agent opened.
     /// Nothing ends and nothing is deleted.
     pub fn settle(&mut self, id: ThingId, settled: bool) {
         if self.is_nova(id) {
             return;
         }
-        let its = |t: &Thing| self.parent(t) == Some(id);
+        // What the person opened and has in a tab is theirs, and not what this session needed.
+        let own = |t: &Thing| {
+            settled
+                && !t.settled
+                && t.from.is_none()
+                && matches!(&t.kind, Kind::Page { url, .. } if !url.is_empty())
+                && self.places.tab_of(View::Thing(t.id)).is_some()
+        };
+        let own: Vec<_> = self.rows.kin(id).filter(|t| self.parent(t) == Some(id) && own(t)).map(|t| t.id).collect();
+        let its = |t: &Thing| self.parent(t) == Some(id) && !own.contains(&t.id);
         let mut things: Vec<_> = self.rows.kin(id).filter(|t| settled && !t.settled && its(t)).map(|t| t.id).collect();
         // Also what was put away before and came back with a tab: alone it would stand beside nobody.
         let all: Vec<_> = self.rows.kin(id).filter(|t| its(t)).map(|t| t.id).chain([id]).collect();
@@ -1434,11 +1447,28 @@ impl Desk {
                 self.places.behind.remove(it);
                 self.places.watches.remove(it);
             });
+            self.stands_alone(&own);
             self.places.take_out(&all, false);
+            // Another session that stood beside it there keeps the person.
+            let stays = was.filter(|it| self.places.now != Some(*it) && self.places.tab(*it).is_some());
+            stays.into_iter().for_each(|it| self.places.go(it));
             self.begin_anew(was);
             self.stale = true;
         }
+        own.into_iter().for_each(|it| self.belongs(it));
         things.into_iter().for_each(|id| self.press_settle(id, settled));
+    }
+
+    /// Out of the side of a session, each into a tab of its own. Whoever looks at something else goes on with that.
+    fn stands_alone(&mut self, tools: &[ThingId]) {
+        for id in tools {
+            let view = View::Thing(*id);
+            let tab = self.places.tab_of(view).filter(|it| it.pane_of(view).is_some_and(|pane| it.tooled(pane)));
+            let Some(tab) = tab.map(|it| it.id) else { continue };
+            let stood = Some(self.places.stands()).filter(|_| self.places.now != Some(tab));
+            self.places.put(crate::Hold::Thing(*id), crate::Onto::Strip(None), self.strip(view));
+            stood.into_iter().for_each(|it| self.places.stay(it));
+        }
     }
 
     /// The last press is the last one, whatever the clocks of the computers and of other windows say: its time is behind that
@@ -1804,6 +1834,13 @@ impl Desk {
             (Some(_), Act::Know(_)) => {
                 slip.acts.remove(at);
                 self.acts.remove(&id);
+            }
+            // It is asked again each time that it is reached. The setting says which one it is.
+            (Some(_), Act::Tidy { .. }) => {
+                slip.acts.remove(at);
+                self.acts.remove(&id);
+                self.hosts[h].no_tidy = true;
+                self.show(Show::Control);
             }
             (Some(why), act) => {
                 if let Act::Stop { thing } = act {

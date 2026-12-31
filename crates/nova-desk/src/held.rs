@@ -73,6 +73,8 @@ struct By {
     kin: HashMap<ThingId, BTreeSet<ThingId>>,
     /// Those that help and failed or ask.
     troubled: BTreeSet<ThingId>,
+    /// Those that their computer put away by itself, until the person has heard of it.
+    tidied: BTreeSet<ThingId>,
     pages: BTreeSet<ThingId>,
     /// How many are in a group of the person.
     groups: BTreeMap<String, usize>,
@@ -93,7 +95,7 @@ fn kin(it: &Thing) -> Kin {
     (it.from, it.with, it.inside, it.is_thread(), it.routine.is_some(), it.made)
 }
 
-fn is_awake(it: &Thing) -> bool {
+pub(crate) fn is_awake(it: &Thing) -> bool {
     !it.settled || it.busy()
 }
 
@@ -148,6 +150,9 @@ impl By {
         if troubles(it) {
             self.troubled.insert(id);
         }
+        if it.tidied && it.settled {
+            self.tidied.insert(id);
+        }
         if matches!(it.kind, Kind::Page { .. }) {
             self.pages.insert(id);
         }
@@ -175,6 +180,7 @@ impl By {
             less(&mut self.kin, of, &id);
         }
         self.troubled.remove(&id);
+        self.tidied.remove(&id);
         self.pages.remove(&id);
         if let Some(group) = grouped(it)
             && let Some(many) = self.groups.get_mut(group)
@@ -298,6 +304,10 @@ impl Rows {
 
     pub fn troubled(&self) -> impl Iterator<Item = &Thing> {
         self.of(self.by.troubled.iter())
+    }
+
+    pub fn tidied(&self) -> impl Iterator<Item = &Thing> {
+        self.of(self.by.tidied.iter())
     }
 
     pub fn pages(&self) -> impl Iterator<Item = &Thing> {

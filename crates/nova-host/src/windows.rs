@@ -131,6 +131,11 @@ impl Lends {
         self.of(thing).into_iter().rev().find(|(_, it)| is_called(it.id.0, &it.name, what))
     }
 
+    /// Every thread that has one.
+    pub fn whose(&self) -> Vec<ThingId> {
+        self.all().values().flat_map(|it| it.live.iter().map(|it| it.to)).collect()
+    }
+
     /// What a thread is told of them with each message.
     pub fn told(&self, thing: ThingId) -> String {
         let all: Vec<_> = self.of(thing).iter().map(|(_, it)| line(it)).collect();

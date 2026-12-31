@@ -81,6 +81,21 @@ pub enum Up {
     /// Somebody writes to an agent in a tab that has no thread yet: its program starts now, so that the first message finds
     /// it ready. Said again while they write. Nothing: nobody does any more.
     Soon(Option<Soon>),
+    /// What the person had in hand here since this was said last.
+    Uses(Uses),
+    /// The pages of `Pages` that sleep here, and nothing would be lost if they closed. Each time all of them.
+    Rests(Vec<ThingId>),
+}
+
+/// So that nothing goes away by itself that somebody used a moment ago.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Uses {
+    /// What this window calls itself, for life.
+    pub window: Uuid,
+    /// How many milliseconds ago. Never at what time: its clock may be wrong.
+    pub things: Vec<(ThingId, Ms)>,
+    /// Where words or files of the person lie that are only in this window. Each time all of them.
+    pub only_here: Vec<ThingId>,
 }
 
 /// What the tab becomes when its message goes.
@@ -190,6 +205,8 @@ impl Since {
 
 /// How the small window over other programs calls itself in `Up::Hello`. It has no pages, and what is set there is set nowhere else.
 pub const SMALL: &str = "over";
+/// So do the commands that are typed in a terminal, and are no window.
+pub const COMMANDS: [&str; 2] = ["nova status", "nova door"];
 
 /// What a host sends.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
