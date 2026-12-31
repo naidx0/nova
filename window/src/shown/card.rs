@@ -23,7 +23,7 @@ use crate::glide::{self, SLIDES};
 use crate::helpers;
 use crate::marks;
 use crate::nova::Nova;
-use crate::press::{drawn_in, hand, opens as opens_page, soon, taken};
+use crate::press::{self, drawn_in, hand, soon, taken};
 use crate::rove;
 use crate::start::Icon;
 use crate::talk::{self, one_file};
@@ -555,7 +555,7 @@ fn shows(doc: &mut Document, at: NodeId) -> NodeId {
                 </button>
             } else {
                 <div class="ask-head"><i class="ask-mark">if over.is_some() { <i:done/> } else { <i:asks/> }</i><b class="ask-title fades">{&title}</b>
-                    if let Some((at, by, name)) = card.asks.as_ref().and_then(|it| it.by.clone()) { <button class="act bare ask-by" title="Show its page" on:click={opens_page(move |n| helpers::shows(n, at, by))}><span class="fades">{name}</span></button> }
+                    if let Some((at, by, name)) = card.asks.as_ref().and_then(|it| it.by.clone()) { <button class="act bare ask-by" title="Show its page" on:click={press::opens(move |n| helpers::shows(n, at, by))}><span class="fades">{name}</span></button> }
                     if let Some(more) = card.asks.as_ref().map(|it| it.more).filter(|it| *it > 0) { <span class="ask-more">{format!("{more} more")}</span> }
                 </div>
                 <div class="ask-list" class:scrolls={card.over_box.is_some()} class:soft-end={card.over_box.is_some()} inert={!card.open() && over.is_none()}>
