@@ -934,7 +934,8 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
     b.until("it is there", |s| helper(s, boss).is_some());
     let first = helper(&b, boss).unwrap();
     b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
-    b.until("four are done", |s| s.text().contains("Four costs 4 euros"));
+    // Its task has these words, too. Here it is the helper who says them.
+    b.until("four are done", |s| s.says(".answer").contains("Four costs 4 euros"));
     b.run(1_000.0);
     looks(&mut b, "works");
     b.window.nova.act(|d| d.stop(first));
