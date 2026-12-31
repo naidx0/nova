@@ -11488,7 +11488,8 @@ fn of_a_swarm_in_parts_who_needs_one_and_who_failed_stand_first() {
                 .map(|it| (it.does.clone(), it.took, it.asks, it.part.clone()))
                 .collect::<Vec<_>>()
         );
-        assert_eq!((s.says(".over-sign"), s.says(".on .how-many")), ("1 needs you".into(), "1 needs you".into()));
+        assert_eq!(s.says(".over-sign"), "1 needs you");
+        assert!(s.says(".session.on .wants").starts_with("May I"), "{}", s.says(".session.on"));
         s.still(&format!("swarm-{count}"));
         s.press_with(s.all(".crew-list .helper")[4], PointerButton::Primary);
         s.run(400.0);

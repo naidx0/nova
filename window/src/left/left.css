@@ -172,15 +172,19 @@
 .where-it-works > .fades { margin-right: 0; }
 .unsent { flex: none; display: grid; }
 .unsent .ico { width: 14px; height: 14px; color: var(--row-works); }
-.how-many { flex: none; }
+/* Who helps, one over the edge of the other: what lies under the next one ends 1.5 before it, on every ground. */
+.crew { flex: none; display: flex; align-items: center; height: 14px; transition: opacity var(--row) var(--lands); }
+.crew-one { flex: none; width: 14px; height: 14px; }
+.crew-one + .crew-one { margin-left: -5px; }
+.crew-one:has(+ .crew-one) { clip-path: polygon(0 0, 100% 0, 100% 4%, 65% 24%, 65% 76%, 100% 96%, 100% 100%, 0 100%); }
+.crew-one :is(.who, .needs, .sign-shape), .crew-one .ico { width: 14px; height: 14px; }
+.crew-more { margin-left: 5px; }
 /* That it settled by itself stands whole, and a long name of a computer fades before it. */
 .itself { flex: none; white-space: nowrap; }
 .works-in:has(.itself) .far { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
 .wants { color: var(--words); }
 .asks .wants { color: var(--ask); }
 .wrong .wants { color: var(--stopped); }
-/* Beside a computer and how many need the person a question has no room there, and half a word asks nothing. */
-@container sessions (max-width: 255px) { .where-it-works:has(.how-many) .wants { display: none; } }
 /* Nor has anything beside a word for how it stands. */
 @container sessions (max-width: 255px) { .how ~ :is(.wants, .fades) { display: none; } }
 /* For whom it waits is said whole while there is room, and the name of the computer gives way to that. Its sign stays. */
@@ -188,11 +192,8 @@
 .works-in:has(.how.fades) .far { flex: 0 1000 auto; min-width: 16px; }
 /* And to the hour until which one waits. */
 .at-foot .far { flex: 0 1 auto; min-width: 16px; }
-/* And the computer has what the count leaves: its sign is whole and its name fades away. */
-@container sessions (max-width: 255px) {
-  .works-in:has(.how-many) .where-it-works, .works-in:has(.how-many) .far-name { flex: none; }
-  .works-in:has(.how-many) .far { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
-}
+/* With who helps there, the narrowest list has no room for the name of the computer: of the project one letter would be left. */
+.slender .works-in:not(.at-foot):has(.crew) .far-name { display: none; }
 
 /* Under the pointer what one can do comes at the end of the line with the name, which has faded away before that. What stands
    over it and under it stays as it is. */
@@ -205,11 +206,11 @@
 .sleeps .can { right: 34px; }
 .sleeps:hover:has(.can) .first, .sleeps:has(.can :focus-visible) .first { mask-image: linear-gradient(to right, #000 calc(100% - 100px), transparent calc(100% - 86px)); }
 /* Half a sign says nothing, so that one goes whole. */
-.session:hover:has(.can) .first .unsent, .session:has(.can :focus-visible) .first .unsent { opacity: 0; pointer-events: none; }
+.session:hover:has(.can) .first :is(.unsent, .crew), .session:has(.can :focus-visible) .first :is(.unsent, .crew) { opacity: 0; pointer-events: none; }
 /* What is in the hand cannot press them, and it covers nothing of the name that one reads. */
 .hand-full .session:hover .can:not(:has(:focus-visible)) { opacity: 0; }
 .hand-full .session.session:hover:has(.can) .first { mask-image: none; }
-.hand-full .session:hover:has(.can) .first .unsent { opacity: 1; }
+.hand-full .session:hover:has(.can) .first :is(.unsent, .crew) { opacity: 1; }
 .naming { flex: 1; width: 100%; min-width: 0; color: var(--row-light); }
 .renames { display: flex; width: 300px; padding: 10px 14px; font: var(--name); }
 .deletes { width: 352px; padding: 14px; display: grid; gap: 12px; }

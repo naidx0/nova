@@ -7,8 +7,8 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use nova_desk::{Desk, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
-use nova_model::{Kind, Ms, STOPPED, ThingId, WorkspaceId};
+use nova_desk::{Desk, Far, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
+use nova_model::{Fares, Kind, Ms, STOPPED, ThingId, WorkspaceId};
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag, sheet, ui,
 };
@@ -54,6 +54,12 @@ const MOST: usize = 40;
 /// So many of what is settled stand there at first, and so many come with each press.
 const FEW: usize = 5;
 const MORE: usize = 10;
+
+/// So many of those who help have their sign in a row. With more of them it is one less, and how many more there are.
+const SIGNS: usize = 4;
+
+/// Narrower than this the list has the class `slender`.
+pub const SLENDER: f32 = 232.0;
 
 /// The name of the sheet in which it comes over a narrow window.
 pub const OVER: &str = "Sessions";
@@ -718,6 +724,26 @@ fn went(doc: &mut Document, at: NodeId, nova: &Nova, then: Ms) -> NodeId {
     clock::tells(doc, at, then, move |ms| says(then, then + ms, ahead))
 }
 
+/// Those who help, one over the edge of the other. They stand still: the one light is that in the name of the session.
+fn crew(doc: &mut Document, at: NodeId, all: &[(ThingId, Fares)], away: bool) -> NodeId {
+    let signs = if all.len() > SIGNS { SIGNS - 1 } else { all.len() };
+    let more = all.len() - signs;
+    ui!(retain doc, at =>
+        <span class="crew digits">
+            for (id, fares) in all.iter().copied().take(signs), key = id {
+                <span class="crew-one">{|doc: &mut Document, at| match fares {
+                    Fares::Needs => signs::helper(doc, at, Some(id), Far::Waits),
+                    Fares::Stopped { .. } => signs::helper(doc, at, Some(id), Far::Stopped),
+                    // Nobody knows whether they still work.
+                    _ if away => signs::helper(doc, at, Some(id), Far::ToCome),
+                    _ => signs::named(doc, at, id),
+                }}</span>
+            }
+            if more > 0 { <span class="crew-more">{|doc: &mut Document, at| crate::count::bare(doc, at, &format!("+{more}"))}</span> }
+        </span>
+    )
+}
+
 /// How a row looked when it was drawn last, and whether it turned from work to that.
 struct Was((&'static str, bool));
 
@@ -779,8 +805,10 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let stays = if pinned { "Pinned" } else { "" };
     // In the order it is read, and what the line leaves out.
     let helpers = nova.desk.who_helps(id);
-    // How many help never gives way to a long name of the project.
-    let counts = !settled && !helpers.is_empty() && !says.ends_with(&*helpers);
+    // With two lines the second one is for what is asked, for what went wrong or for the last words, when there is such a thing.
+    let helped = !settled && !tile && !(lines == Lines::Two && turn);
+    let helps = if helped { nova.desk.crew(id) } else { vec![] };
+    let counts = !helps.is_empty();
     // The head of its folder says that name for all in it, and to be in no project is nothing to say.
     let said = place == Place::Group && nova.desk.thing(id).is_some_and(|it| it.group.is_none());
     let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
@@ -898,6 +926,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                         if !with.is_empty() { <i:{Icon::Users} class="shared-with"/> }
                         if lines == Lines::One && !word.is_empty() { <span class="how">{if sign == Sign::Waits { "Waits" } else { word }}</span> }
                         if let Some(it) = lies.as_ref().filter(|_| lines == Lines::One) { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
+                        if counts && lines == Lines::One { {|doc: &mut Document, at| crew(doc, at, &helps, gone.is_some())} }
                         if lines != Lines::Three { {|doc: &mut Document, at| end(doc, at)} }
                     }
                 </span>
@@ -909,11 +938,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                             if sign == Sign::Waits {}
                             else if let Some(wants) = wants { <span class="wants fades">{wants}</span> }
                             else if let Some(name) = project { <span class="fades">{name}</span> }
-                            if counts { <span class="how-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &helpers)}</span> }
                         </span> }
+                        if let Some(it) = lies.as_ref().filter(|_| !alone) { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
+                        if counts { {|doc: &mut Document, at| crew(doc, at, &helps, gone.is_some())} }
                         {|doc: &mut Document, at| far(doc, at, alone)}
                         if by_itself.is_some() { <span class="grows"></span><span class="itself">{words::BY_ITSELF}</span> }
-                        if let Some(it) = &lies { if alone && by_itself.is_none() { <span class="grows"></span> } {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
+                        if let Some(it) = lies.as_ref().filter(|_| alone) { if by_itself.is_none() { <span class="grows"></span> } {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                     </span>
                 }
                 if lines == Lines::Three {
@@ -921,6 +951,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                         {|doc: &mut Document, at| far(doc, at, true)}
                         <span class="grows"></span>
                         if let Some(it) = &lies { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
+                        if counts { {|doc: &mut Document, at| crew(doc, at, &helps, gone.is_some())} }
                         {|doc: &mut Document, at| end(doc, at)}
                     </span>
                 }

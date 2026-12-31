@@ -1161,24 +1161,27 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
     );
 }
 
-/// "May I ch" stood right before "1 needs you", as if it were one word. The question has faded away before the number, at every
-/// width, and where there is no room for both it gives way whole.
+/// "May I ch" stood right before "1 needs you", as if it were one word. The question has that line now, and nobody who helps
+/// stands in it (decided 88). A reader hears of both.
 #[test]
-fn a_question_never_runs_into_how_many_need_me() {
+fn a_question_has_its_line_without_those_who_help() {
     let mut s = Screen::new();
     s.asks_first();
     s.say("called Till\ntool start {\"words\": \"ask rm old.txt\", \"name\": \"Cleaner\"}\nask touch a-long-name-of-a-file.txt");
-    s.until("both ask", |s| s.says(".session .how-many") == "1 needs you" && !s.all(".session .wants").is_empty());
+    let label = |s: &Screen| s.all(".session.asks .what").first().map(|it| attr(s, *it, "aria-label"));
+    s.until("both ask", |s| {
+        label(s).is_some_and(|it| it.contains("1 needs you")) && !s.all(".session .wants").is_empty()
+    });
     for wide in [200, 272, 352] {
         s.window.nova.act(|d| d.make_left(Some(wide)));
         s.over_nothing();
         s.run(400.0);
         s.shot(&format!("asks-{wide}"));
         let row = s.one(".session.asks");
-        let [asks, count, far] = [".wants", ".how-many", ".far"].map(|it| s.part(row, it)).map(|it| s.rect(it));
-        assert!(asks[2] == 0.0 || asks[0] + asks[2] + 6.0 <= count[0] + 0.5, "{wide}: {asks:?} {count:?} {far:?}");
-        assert!(asks[2] == 0.0 || asks[2] > 40.0, "{wide}: half a word: {asks:?}");
-        assert!(count[0] + count[2] <= far[0], "{wide}: {count:?} {far:?}");
+        assert!(s.window.ui.query_all_in(row, ".crew").unwrap().is_empty(), "{wide}");
+        let [asks, far] = [".wants", ".far"].map(|it| s.part(row, it)).map(|it| s.rect(it));
+        assert!(asks[2] > 40.0, "{wide}: half a word: {asks:?}");
+        assert!(asks[0] + asks[2] <= far[0], "{wide}: {asks:?} {far:?}");
     }
 }
 
@@ -2588,6 +2591,10 @@ fn who_helps_a_session_stands_in_its_row_as_small_signs() {
                 assert_eq!(inks.len(), signs, "each its own colour");
                 let label = attr(&s, s.part(row, ".what"), "aria-label");
                 assert!(label.contains(says), "{label}");
+                if lines == Lines::Two {
+                    let project = s.rect(s.part(row, ".where-it-works"))[2];
+                    assert!(project > 40.0, "{name}, {wide}: a letter of the project: {project}");
+                }
                 // Side by side, and whole.
                 let crew = s.part(row, ".crew");
                 let ([x, y, w, h], [rx, ry, rw, rh]) = (s.rect(crew), s.rect(row));
@@ -2600,6 +2607,18 @@ fn who_helps_a_session_stands_in_its_row_as_small_signs() {
             }
         }
     }
+    // The same in the list over a narrow window, which is drawn anew there.
+    let mut narrow = Screen::new();
+    narrow.window.ui.set_viewport(480.0, 800.0, 1.0);
+    list_of_a_day(&mut narrow);
+    crate::left::come(&mut narrow.window.nova);
+    narrow.run(800.0);
+    let it = row(&narrow, "Search finds nothing");
+    let [project, crew, far] =
+        [".where-it-works", ".crew", ".far"].map(|of| narrow.part(it, of)).map(|of| narrow.rect(of));
+    let [x, _, w, _] = narrow.rect(it);
+    assert!(project[2] > 40.0 && crew[0] >= project[0] + project[2], "{project:?} {crew:?}");
+    assert!(crew[0] + crew[2] <= far[0] && far[0] + far[2] <= x + w - 12.0, "{crew:?} {far:?} in {x} and {w}");
     // With one line they make room for what one can do, whole and not half of one.
     s.window.nova.act(|d| d.show_lines(Lines::One));
     s.run(100.0);
