@@ -2,9 +2,11 @@
 
 use nova_desk::{Lines, Sign, words};
 use nova_model::{Kind, ThingId};
+use stencil_ui::top_layer::{InputTrap, LayerTier};
 use stencil_ui::{Document, NodeId, ui};
 
-use super::Mine;
+use super::edge::{self, Edge};
+use super::{Mine, OVER};
 use crate::clock;
 use crate::marks;
 use crate::moving;
@@ -17,8 +19,13 @@ use crate::start::Icon;
 const AFTER: f64 = 0.3;
 /// So long after it went from one session it comes at the next at once: the person looks through them.
 const NEXT: f64 = 0.4;
-/// It stays so far away from the line at the bottom.
+/// It stays so far away from the line at the bottom, and from the edge of the window.
 const FREE: f32 = 8.0;
+/// So far beside the list it stands.
+const GAP: f32 = 4.0;
+/// As wide as there is room, up to this. With less than the other it does not come: nobody could read it.
+const WIDE: f32 = 280.0;
+const LEAST: f32 = 180.0;
 
 /// The session that the pointer is on and the id of its line, when its card is due, and whether it is there. On none:
 /// since when.
@@ -65,27 +72,50 @@ pub fn away(nova: &mut Nova) {
 /// Brings it when it is due, but not beside a menu.
 pub fn beat(doc: &mut Document, nova: &Nova) -> Option<f64> {
     let it = nova.see::<Rests>();
-    if it.said || it.on.is_none() {
+    if it.on.is_none() {
+        return None;
+    }
+    // The list went from under the pointer, or the window got narrow.
+    if place(nova).is_none() {
+        soon(doc, away);
+        return None;
+    }
+    if it.said {
         return None;
     }
     if nova.clock + 0.001 < it.due {
         return Some(it.due);
     }
-    let lies = doc.top_layer().is_some();
+    // The list itself can be such a sheet.
+    let line = it.on.as_ref().and_then(|(_, line)| doc.get_element_by_id(line));
+    let lies = doc.top_layer().is_some_and(|top| !line.is_some_and(|line| doc.ancestors(line).any(|it| it == top)));
     soon(doc, move |n| if lies { away(n) } else { n.my::<Rests>().said = true });
     None
+}
+
+/// Where it stands beside the list, and how wide it is. None: there is no room for it, or no list.
+fn place(nova: &Nova) -> Option<(f32, f32)> {
+    let lies_over = nova.is_open(OVER) || edge::is_out(nova, Edge::List);
+    let list = if lies_over { FREE + nova.list_wide() } else { nova.left_wide() };
+    let left = list + GAP;
+    let wide = (nova.wide - left - FREE).min(WIDE);
+    // Of a list that went from under the pointer nothing says so.
+    let is_there = lies_over || !nova.narrow;
+    (is_there && wide >= LEAST).then_some((left, wide))
 }
 
 /// The session it is about, and the id of its line.
 fn now(nova: &Nova) -> Option<&(ThingId, String)> {
     let it = nova.see::<Rests>();
-    it.on.as_ref().filter(|_| it.said && !nova.narrow && nova.see::<Mine>().naming.is_none())
+    it.on.as_ref().filter(|_| it.said && place(nova).is_some() && nova.see::<Mine>().naming.is_none())
 }
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
     let entry = now(nova).and_then(|(id, _)| nova.desk.entry(*id));
+    let (left, wide) = place(nova).unwrap_or_default();
+    let comes = entry.is_some();
     ui!(retain doc, at =>
-        <div class="abouts" aria-hidden="true">
+        <div class="abouts" aria-hidden="true" style={format!("left: {left}px; width: {wide}px")}>
             if let Some(it) = entry {
                 <div id="about" class="glass about">
                     {|doc: &mut Document, at| {
@@ -133,6 +163,13 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
             }
         </div>
     );
+    // Over the sheet that the list is in a narrow window.
+    if comes
+        && nova.is_open(OVER)
+        && let Some(card) = doc.get_element_by_id("about")
+    {
+        doc.show_top_layer(card, LayerTier::Tooltip, InputTrap::None);
+    }
 }
 
 /// As high as its session, unless there is no room for it down there. `was`: how high it stood.

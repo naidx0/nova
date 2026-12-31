@@ -162,7 +162,16 @@ fn in_a_narrow_window_the_card_is_as_wide_as_there_is_room() {
         assert_eq!(s.all("#about").len(), 1, "the next one has it at once");
         s.key(Key::Escape, Modifiers::default());
         s.run(600.0);
-        assert!(s.all("#about").is_empty() && s.all(".left.over").is_empty());
+        assert_eq!(
+            (s.all("#about").len(), s.all(".left.over").len()),
+            (0, 0),
+            "{window}: {}",
+            s.window.nova.is_open(super::OVER)
+        );
+        s.over_nothing();
+        crate::left::come(&mut s.window.nova);
+        s.run(600.0);
+        assert!(s.all("#about").is_empty(), "the pointer is on none");
     }
 }
 
@@ -3466,15 +3475,17 @@ fn the_sign_of_a_computer_that_is_away_stays_under_the_pointer() {
 fn nothing_can_be_read_through_the_card_or_the_list_in_a_narrow_window() {
     let mut wrong = vec![];
     for blurs in [true, false] {
-        for (width, what) in [(1440.0, "#about"), (480.0, ".left.over")] {
+        for (width, what) in [(1440.0, "#about"), (480.0, ".left.over"), (480.0, "#about")] {
             let mut s = Screen::new();
             s.window.ui.set_viewport(width, 800.0, 2.0);
             list_of_a_day(&mut s);
             if width < 500.0 {
                 crate::left::come(&mut s.window.nova);
                 s.run(600.0);
-            } else {
-                let row = row(&s, "Receipt one cent off");
+            }
+            if what == "#about" {
+                // In the narrow window the box lies behind the first ones, and is lighter than the page by itself.
+                let row = row(&s, if width < 500.0 { "Prices for the summer" } else { "Receipt one cent off" });
                 s.over(row);
                 s.until("its card", |s| !s.all("#about").is_empty());
                 s.run(600.0);

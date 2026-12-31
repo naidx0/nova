@@ -109,6 +109,7 @@ impl Left {
 
 /// It comes over the window, or goes again.
 pub fn come(nova: &mut Nova) {
+    card::away(nova);
     let under = if nova.slim() { Under::Point(8.0, 56.0) } else { Under::Node("fold".into()) };
     nova.sheet(under, OVER, |_, at, _| Box::new(Left::new(at, true)));
 }

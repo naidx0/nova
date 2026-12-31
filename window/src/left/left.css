@@ -12,7 +12,6 @@
 .rim-tabs { width: 100vw; height: 6px; }
 .large.list-out > .left { display: flex; position: absolute; z-index: 3; left: 0; top: var(--top-high); bottom: 0; width: calc(var(--list-wide) + 8px); padding-bottom: 8px; border-radius: 0 var(--r-sheet) var(--r-sheet) 0; animation: appears var(--comes) var(--lands); }
 .screen.list-out > .left { top: 0; }
-.large.list-out > .abouts { left: calc(var(--list-wide) + 12px); }
 /* In a sheet of glass, in a window that has no room for it. */
 .left.over { width: var(--list-wide); height: calc(100vh - var(--top-high) - var(--foot-high) - 24px); padding: 8px; }
 .list { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
@@ -216,7 +215,7 @@
 .deletes { width: 352px; padding: 14px; display: grid; gap: 12px; }
 
 /* The card beside a session. */
-.abouts { position: absolute; z-index: 3; left: calc(var(--left-wide) + 4px); top: 0; width: 280px; pointer-events: none; }
+.abouts { position: absolute; z-index: 3; top: 0; pointer-events: none; }
 .about { position: absolute; left: 0; width: 100%; padding: 10px 12px; border-radius: 14px; font: var(--interface); animation: appears var(--goes) var(--lands); }
 .about-name { font: var(--about); }
 .about-asked, .about-does { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
