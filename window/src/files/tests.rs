@@ -109,6 +109,11 @@ fn lies(s: &Screen) -> String {
     nova_desk::words::short_path(&path.parent().unwrap().to_string_lossy())
 }
 
+/// The small picture of a room that begins so is kept.
+pub fn has_small(s: &Screen, room: &str) -> bool {
+    s.window.nova.see::<super::Files>().small.keys().any(|it| it.starts_with(room))
+}
+
 /// The file whose line stands there. The line itself says where that lies when a tab has its name.
 pub fn named(s: &Screen) -> String {
     let title = |it: &stencil_ui::NodeId| Some(s.window.ui.attr(*it, "title")?.text()?.into_owned());

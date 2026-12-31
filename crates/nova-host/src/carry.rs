@@ -149,7 +149,7 @@ impl Host {
         }
     }
 
-    async fn peer(&self, road: &str) -> Came<Computer> {
+    pub(crate) async fn peer(&self, road: &str) -> Came<Computer> {
         let all = timeout(LOOKS, self.computers()).await.map_err(|_| failed(OPENS))??;
         all.into_iter().find(|it| it.id == road).ok_or_else(|| no(NoCode::Missing, NOT_PAIRED))
     }

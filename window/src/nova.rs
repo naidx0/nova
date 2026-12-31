@@ -262,6 +262,7 @@ impl Nova {
         own.my::<plans::Dismissed>().knows(&kept);
         own.my::<crate::control::goes::Allowed>().knows(&kept);
         own.my::<crate::control::whole::Whole>().knows(&kept);
+        own.my::<pages::crossing::Crossing>().knows(&kept);
         own.my::<files::kept::Kept>().knows(&kept);
         own.my::<crate::canvas::Proposals>().knows(&kept);
         own.my::<crate::canvas::replaced::Replaced>().knows(&kept);
@@ -856,6 +857,8 @@ impl Nova {
                 Down::Busy(load) => foot::heard(self, road, load),
                 Down::ComesNewest if road == HERE => setup::comes_newest(self),
                 Down::Does { thing, id, is, said } => terminal::does(self, thing, id, is, said),
+                Down::Passwords(ask) => pages::crossing::asked(self, road, ask),
+                Down::Got { id, got } if id > pages::crossing::MINE => pages::crossing::hear(self, road, id, got),
                 Down::Got { id, got } if id > talk::there::MINE => talk::there::hear(self, road, id, got),
                 Down::Got { id, got } if id > terminal::MINE => terminal::taken(self, id, got),
                 Down::Got { id, got } if id > files::far::MINE => files::far::hear(self, road, id, got),
@@ -873,6 +876,7 @@ impl Nova {
                     rest.retain(|it| !matches!(it, Down::Page(ask) if ask.id == id));
                     self.flow.cut(id);
                     pages::cut(self, id);
+                    pages::crossing::cut(self, road, id);
                     plugs::cut(self, id);
                     windows::cut(self, id);
                 }
@@ -887,6 +891,7 @@ impl Nova {
                     // Whoever greets again knows of no window, and who says goodbye works in none.
                     if matches!(down, Down::Bye { .. } | Down::Welcome { .. }) {
                         windows::left(self, road);
+                        pages::crossing::left(self, road);
                     }
                     if matches!(&down, Down::Bye { words } if words != nova_model::COMING) {
                         talk::there::away(self, road);

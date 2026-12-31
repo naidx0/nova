@@ -477,6 +477,19 @@ async fn a_guest_and_a_computer_that_is_no_longer_paired_get_nothing() {
         assert_eq!(asks_for(&mut phone, ask).await.unwrap_err().code, NoCode::Forbidden);
     }
 
+    // What an agent starts here is on a line as well: it says hello and watches nothing.
+    let mut program = {
+        use nova_link::{Local, Road};
+        let (ear, line, send) = nova_link::open(Local::of(it.folders[0].path()).unwrap().dial().await.unwrap());
+        tokio::spawn(send);
+        let seat = Seat { ear, line, heard: vec![] };
+        seat.up(&Up::Hello { protocol: PROTOCOL, window: "tools".into() });
+        seat
+    };
+    for ask in asks() {
+        assert_eq!(asks_for(&mut program, ask).await.unwrap_err().code, NoCode::Forbidden);
+    }
+
     let line = async |what: Carry| {
         let (mut ear, line, send) = nova_link::open(Way2(it.wire.clone()).dial().await.unwrap());
         tokio::spawn(send);

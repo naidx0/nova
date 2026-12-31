@@ -249,7 +249,7 @@ fn program(it: HWND) -> String {
     described(&path).unwrap_or_else(|| file.trim_end_matches(".exe").to_owned())
 }
 
-fn path(process: u32) -> Option<String> {
+pub fn path(process: u32) -> Option<String> {
     let mut buffer = [0; 1024];
     let mut length = buffer.len() as u32;
     // SAFETY: opens a process to ask for its name only, and closes it.
