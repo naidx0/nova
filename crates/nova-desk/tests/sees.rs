@@ -4122,7 +4122,7 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
     };
     assert_eq!([0, 1].map(|at| w.app.desk.told(t, at)), [None, Some(told)]);
     // What it changed stands right under its words, and this under that.
-    put(&mut w, call(Tool::Write, "send.ts", Some(Changes { files: 1, added: 1, removed: 0 })));
+    put(&mut w, call(Tool::Write, "send.md", Some(Changes { files: 1, added: 1, removed: 0 })));
     put(&mut w, words("Mended."));
     put(&mut w, Body::Ended(Ended { why: Why::Done, took: 7_000, ..Ended::default() }));
     let last = w.rows(t).len() - 1;
@@ -15711,6 +15711,54 @@ fn a_computer_says_whether_it_is_this_one_awake_asleep_or_lets_nobody_in() {
     assert!(Connected::default().stands(d, Row::Computer(1)).silent.is_some(), "since when, so that it counts on");
     d.hear(&road(1), Down::Bye { words: "This is not open to you.".into() });
     assert_eq!(says(d, Row::Computer(1)), (two, "This is not open to you.".into()), "it is not asleep");
+}
+
+#[test]
+fn which_nova_a_computer_has_is_known_also_when_it_is_away_and_told_only_when_it_is_another() {
+    use nova_desk::connected::{Connected, Row};
+    let hears = |d: &mut Desk, road: &str, name: &str, version: &str| {
+        let host = nova_model::Host {
+            id: HostId::new(),
+            name: name.into(),
+            system: "test".into(),
+            laptop: false,
+            made: None,
+            version: version.into(),
+        };
+        d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear(road, Down::Rows { rev: 1, rows: vec![], anew: true });
+        // All of its list is there when each question of the window has its answer.
+        for out in d.take() {
+            if let nova_desk::Out::Say { up: Up::Get { id, get: Get::Older { .. } }, .. } = out {
+                d.hear(road, Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
+            }
+        }
+    };
+    let says = |d: &Desk| Connected::default().stands(d, Row::Computer(1)).about;
+    for (theirs, told) in [
+        ("0.0.10", "awake"),
+        ("0.0.9", "awake, Nova 0.0.9 is older than here"),
+        ("0.0.11", "awake, Nova 0.0.11 is newer than here"),
+        ("next", "awake, Nova next is older than here"),
+    ] {
+        let mut one = Desk::open([], 0, [0; 16]);
+        one.link(HERE);
+        one.link("studio");
+        assert_eq!(one.computers()[1].version, None, "it was never here");
+        hears(&mut one, HERE, "Desk", "0.0.10");
+        hears(&mut one, "studio", "Studio", theirs);
+        assert_eq!(says(&one), told);
+        let kept: Vec<_> = one.lists().collect();
+        let again = Desk::open(kept, 0, [0; 16]);
+        let its = again.computers().into_iter().find(|it| it.name == "Studio").expect("it is still known");
+        assert_eq!((its.reach, its.version), (Reach::Away, Some(theirs)));
+        // It answers, and no longer in words that this one knows.
+        one.hear("studio", Down::Bye { words: nova_model::STRANGE.into() });
+        assert!(one.computers()[1].strange);
+        assert_eq!(says(&one), "its Nova and this one do not understand each other. Update both");
+        one.hear("studio", Down::Bye { words: nova_model::AWAY.into() });
+        assert!(!one.computers()[1].strange);
+    }
 }
 
 /// Its talk is there over whatever is open: what it says comes, counts as seen, and nothing in front changes for it.

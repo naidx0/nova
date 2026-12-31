@@ -246,6 +246,7 @@ impl Place {
                         name: "Invoices 2026".into(),
                         program: "Ledger".into(),
                         tab: false,
+                        whole: false,
                         needs: None,
                     };
                     self.w.send(Up::Lent(vec![it]));
