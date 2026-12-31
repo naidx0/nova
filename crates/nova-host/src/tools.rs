@@ -912,7 +912,7 @@ impl Host {
             }
             Want::Inbox { words, from, source, days, id } => {
                 if id.is_none() {
-                    self.fetches().await;
+                    self.fetches(thing).await;
                 }
                 let host = self.clone();
                 let asked = tokio::task::spawn_blocking(move || match id {

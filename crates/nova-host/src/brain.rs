@@ -1556,13 +1556,15 @@ impl Host {
 
     /// A site sends its code the moment one signs in, and by itself Nova looks every two minutes. So a question of an agent
     /// fetches first what came to where it may read. What takes longer is there for the next question.
-    pub async fn fetches(self: &Arc<Self>) {
+    pub async fn fetches(self: &Arc<Self>, thing: ThingId) {
         let old = |host: &Self| {
             let letters = |it: &str| it == MESSAGES || it.starts_with(MAILS);
             let feeds = host.inbox.with(|b| b.feeds(now())).unwrap_or_default();
             feeds.iter().any(|it| it.agents && letters(&it.key) && now() - it.looked > NEAR)
         };
-        if !old(self) {
+        let host = self.clone();
+        // Who may not ask makes nobody look, and a switch that the person moved counts from that moment.
+        if !spawn_blocking(move || host.asks_inbox(thing).is_ok() && old(&host)).await.unwrap_or_default() {
             return;
         }
         let host = self.clone();
