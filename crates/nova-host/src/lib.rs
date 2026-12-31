@@ -236,7 +236,8 @@ impl Default for Limits {
             stop: Duration::from_secs(10),
             quiet: Duration::from_secs(15 * 60),
             nobody: Duration::from_secs(60),
-            ready: 5,
+            // By the made-up day in `tests/alive.rs`: five were there for no more messages than two.
+            ready: 2,
             idle: Duration::from_secs(10 * 60),
             // Whoever starts to write has it back before they send, see `Host::soon`.
             unseen: Duration::from_secs(if cfg!(windows) { 60 } else { 2 * 60 }),
