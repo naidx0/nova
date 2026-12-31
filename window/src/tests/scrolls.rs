@@ -7,6 +7,7 @@ use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Scr
 use stencil_window::perf::thread_cpu_ms;
 
 use super::{Screen, notes};
+use crate::nova::WALL;
 use crate::talk::tests::page_png;
 
 const APART: f64 = 1000.0 / 60.0;
@@ -347,4 +348,121 @@ fn how_a_long_talk_scrolls() {
         table += &(row + "\n");
     }
     notes("how-a-long-talk-scrolls", &table);
+}
+
+/// The first line of an answer that one sees, and how far down it stands.
+fn first_line(s: &mut Screen) -> (String, f32) {
+    let scroll = s.one(".pane.on .talk-scroll");
+    let top = s.rect(scroll)[1];
+    let all = s.window.ui.query_all_in(scroll, ".answer p, .answer li").unwrap();
+    let mut all: Vec<_> = all.into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it)[1] - top)).collect();
+    all.retain(|it| it.1 >= 0.0);
+    all.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
+}
+
+/// All of a short talk is seen, so there is nowhere to go up to. Who presses a key for that still follows what comes.
+#[test]
+fn a_key_that_goes_up_in_a_talk_that_fits_its_page_leaves_it_followed() {
+    let mut faults = vec![];
+    for (name, key, shift) in
+        [("Home", Key::Home, false), ("Page Up", Key::PageUp, false), ("Shift and Space", Key::Space, true)]
+    {
+        for soon in [false, true] {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(1280.0, 800.0, 1.0);
+            s.say("say Plums are in.\nstream 6 letters");
+            s.until("it began", |s| s.says(".answer").contains("Plums are in."));
+            s.window.ui.blur();
+            s.key(key, Modifiers { shift, ..Modifiers::default() });
+            if !soon {
+                s.run(500.0);
+            }
+            s.until("it is over", |s| s.window.nova.desk.running().is_empty());
+            s.run(1_500.0);
+            let scroll = s.one(".pane.on .talk-scroll");
+            let (y, most) = (s.window.ui.node(scroll).scroll.y, s.window.ui.max_scroll(scroll).y);
+            if most < 100.0 || most - y > 2.0 {
+                faults.push(format!("{name}, {soon}: it stands at {y} of {most}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// Who reads further up is there again at the same line: while its agent goes on, after more than a minute in another tab, when a
+/// talk of more than 100 items has let go of its beginning, and when they left in the middle of a glide.
+#[test]
+fn one_comes_back_to_the_same_line_also_of_a_long_talk_and_from_the_middle_of_a_glide() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 1.0);
+    for n in 0..70 {
+        s.say(&format!("say Turn {n}, one.\\n\\nTurn {n}, two.\\n\\nTurn {n}, three."));
+        s.until("a turn is over", |s| {
+            s.says(".answer").contains(&format!("Turn {n}, three.")) && s.window.nova.desk.running().is_empty()
+        });
+    }
+    let talk = s.window.nova.here().unwrap();
+    s.press("#new-tab");
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+    s.run(600.0);
+    let mut faults = vec![];
+    let mut away = |s: &mut Screen, name: &str, seconds: f64| {
+        let was = first_line(s);
+        let up = !s.all(".pane.on .talk.before-the-end").is_empty();
+        s.press("#new-tab");
+        s.run(400.0);
+        if seconds > 0.0 {
+            let now = crate::nova::now();
+            WALL.set(Some(now + seconds as i64 * 1000));
+            s.jump(seconds);
+            s.live(400.0, |_, _| ());
+        }
+        let kept = s.window.nova.desk.rows(talk);
+        s.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+        s.until("it is there", |s| !s.all(".pane.on .answer").is_empty());
+        s.live(1_000.0, |_, _| ());
+        let now = first_line(s);
+        println!(
+            "{name}: {was:?} and then {now:?}, up {up}, {kept} rows while away, then {}",
+            s.window.nova.desk.rows(talk)
+        );
+        // On its way it goes on for the pictures of the press.
+        let glides = name.contains("glide") && now.0.split(',').next() == was.0.split(',').next();
+        if !glides && (now.0 != was.0 || (now.1 - was.1).abs() > 1.5) {
+            faults.push(format!("{name}: {was:?} and then {now:?}"));
+        }
+    };
+    s.window.ui.blur();
+    for _ in 0..3 {
+        s.key(Key::PageUp, Modifiers::default());
+    }
+    s.run(1_500.0);
+    away(&mut s, "a moment", 0.0);
+    away(&mut s, "ninety seconds", 90.0);
+    s.window.ui.blur();
+    s.key(Key::Home, Modifiers::default());
+    s.run(1_500.0);
+    s.key(Key::PageDown, Modifiers::default());
+    s.run(1_500.0);
+    away(&mut s, "near its beginning, a moment", 0.0);
+    away(&mut s, "near its beginning, ninety seconds", 90.0);
+    away(&mut s, "near its beginning, ten minutes", 600.0);
+    s.window.ui.blur();
+    s.key(Key::PageDown, Modifiers::default());
+    s.run(120.0);
+    away(&mut s, "in the middle of a glide", 0.0);
+    // To its end, and it is written into while one is away.
+    s.key(Key::End, Modifiers::default());
+    s.run(1_500.0);
+    s.press(".pane.on .field");
+    s.say("stream 900 large");
+    s.until("it writes", |s| s.window.nova.desk.running().len() == 1);
+    s.window.ui.blur();
+    s.key(Key::PageUp, Modifiers::default());
+    s.key(Key::PageUp, Modifiers::default());
+    s.run(1_500.0);
+    away(&mut s, "while its agent goes on", 0.0);
+    away(&mut s, "while its agent goes on, ninety seconds", 90.0);
+    drop(away);
+    assert!(faults.is_empty(), "{faults:#?}");
 }

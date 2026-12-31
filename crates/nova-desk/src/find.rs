@@ -219,6 +219,11 @@ impl Desk {
         }
     }
 
+    /// The person scrolled in it or sent something there. They are not led back to where they read before any more.
+    pub(crate) fn reads_no_more(&mut self, thing: ThingId) {
+        self.seek.retain(|it| it.0 != thing || !matches!(it.1, Seek::Read(..)));
+    }
+
     /// One step nearer to the item the person wants to see, and to where they read in what came into sight.
     pub(crate) fn step_to(&mut self) {
         for it in std::mem::take(&mut self.seek) {
