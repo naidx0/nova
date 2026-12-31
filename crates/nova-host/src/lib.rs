@@ -7,6 +7,7 @@ mod accounts;
 mod acts;
 mod app;
 mod awake;
+mod batches;
 mod brain;
 mod browser;
 mod can;
@@ -723,6 +724,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(brain::sorts_old(host.clone()));
+    running.spawn(loops::keeps(host.clone(), "helpers from before", batches::from_before));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
     for which in decisions::SERVICES {
         outside.push(Arc::new(decisions::Service::new(Arc::downgrade(&host), limits.mail, which)));
@@ -1571,8 +1573,6 @@ impl Host {
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
-        // An act gives one order, and here there are several: what ends, and what begins.
-        let mut more = vec![];
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1580,9 +1580,12 @@ impl Host {
             return rooms::refused();
         }
         match core.store.act(it, |w| match guest {
-            Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here),
+            Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here).map(Vec::from_iter),
             None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
             None => {
+                if let Act::Batch { batch, things, does, at } = &it.act {
+                    return batches::press(w, (*batch, things, *does), *at, self.nova, agent_is_here);
+                }
                 if let Act::Say { thing, text, .. } = &it.act {
                     goals::wished(self, w, *thing, text)?;
                 }
@@ -1593,19 +1596,18 @@ impl Host {
                     _ => {}
                 }
                 if let Act::GoOn { thing, new, on } = it.act {
-                    more = tools::relay::goes_on(w, self, (thing, new, on))?;
-                    return Ok(None);
+                    return tools::relay::goes_on(w, self, (thing, new, on));
                 }
                 tools::relay::refuses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
                 if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
                     door::holds_back(w)?;
                 }
-                Ok(then)
+                Ok(Vec::from_iter(then))
             }
         }) {
             Ok((outcome, done)) => {
-                if let Some((order, news)) = done {
+                if let Some((orders, news)) = done {
                     if let Act::Program { agent, .. } = &it.act {
                         self.program_chosen(&mut core, agent);
                         core.programs += 1;
@@ -1629,7 +1631,7 @@ impl Host {
                     match it.act {
                         Act::Job { thing, job, .. } if job.0 == thing.0 => self.ends_command(thing),
                         Act::Job { job, on, .. } => self.job(job, on),
-                        Act::Settle { .. } | Act::With { .. } => self.look_at_jobs(),
+                        Act::Settle { .. } | Act::With { .. } | Act::Batch { .. } => self.look_at_jobs(),
                         Act::Tidy { .. } => self.unused.chosen.notify_one(),
                         _ => {}
                     }
@@ -1638,7 +1640,7 @@ impl Host {
                     {
                         self.has_heard();
                     }
-                    for (thing, order) in more.into_iter().chain(order) {
+                    for (thing, order) in orders {
                         self.order(&mut core, thing, order);
                     }
                     self.after(&mut core, news);

@@ -231,6 +231,16 @@ pub fn perform(
                 w.put_thing(Thing { panels: Some(panels.clone()), ..thing })?;
             }
         }
+        Act::Board { id, board } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only Nova has this choice.");
+            }
+            let thing = thing_of(w, *id)?;
+            // As with the face: one that was chosen earlier can come later.
+            if thing.board.is_none_or(|old| old.at <= board.at) {
+                w.put_thing(Thing { board: Some(*board), ..thing })?;
+            }
+        }
         Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,
         Act::Pick { id, pick } => {
             here(&agent_is_here, pick)?;
@@ -315,6 +325,7 @@ pub fn perform(
             rooms::deleted(w, *id)?;
             plans::deleted(w, *id)?;
             drafts::deleted(w, *id)?;
+            crate::batches::deleted(w, *id)?;
             decisions::copy_waits(w, &Thing { copy: None, ..thing_of(w, *id)? })?;
             // What its helpers said goes with it, and what helpers of theirs did.
             let mut all = vec![*id];
@@ -715,8 +726,9 @@ pub fn perform(
                 }
             }
         }
-        // See `Host::act`, `Host::do_door` and `Host::do_changes`.
+        // See `batches::press`, `Host::act`, `Host::do_door` and `Host::do_changes`.
         Act::Unknown(_)
+        | Act::Batch { .. }
         | Act::Door(_)
         | Act::Changes(_)
         | Act::AddSkill { .. }

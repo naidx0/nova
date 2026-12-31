@@ -169,8 +169,8 @@ pub fn goes_on(
     let apart = old.copy.is_some() || afar::copy_there(w, thing)?.is_some();
     let mut only_reads = false;
     if let Some(to) = &to {
-        let (part, follows) = (old.part.clone(), old.follows.clone());
-        let begin = afar::Begin { new, name: name.clone(), pick, named: false, part, follows, copy: apart };
+        let (part, batch, follows) = (old.part.clone(), old.batch, old.follows.clone());
+        let begin = afar::Begin { new, name: name.clone(), pick, named: false, part, batch, follows, copy: apart };
         afar::goes_on(w, &me, old.workspace, to, needs, begin)?;
     } else {
         // What the old one had here the next one has, too.
@@ -189,6 +189,8 @@ pub fn goes_on(
         w.put_thing(Thing {
             from: Some(me.id),
             part: old.part.clone(),
+            // It does what that one was started for.
+            batch: old.batch,
             follows: old.follows.clone(),
             copy: copy.then(|| host.copied(w, new, old.workspace)).transpose()?,
             ..Thing::new(new, old.workspace, Kind::Thread { pick: Some(pick) }, name.clone(), w.now)

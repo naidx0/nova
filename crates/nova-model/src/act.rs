@@ -154,6 +154,15 @@ pub enum Act {
         /// The computer it goes on at. Nothing: the one that keeps its session.
         on: Option<crate::HostId>,
     },
+    /// One press for helpers of one batch, for exactly these. All of it is done in one write, or nothing.
+    Batch {
+        batch: crate::BatchId,
+        things: Vec<ThingId>,
+        does: crate::DoBatch,
+        /// As in `Settle`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Ms>,
+    },
     /// Ends one command that runs, in a turn or behind it, and nothing else. The agent goes on.
     StopCall {
         thing: ThingId,
@@ -281,6 +290,11 @@ pub enum Act {
     Panels {
         id: ThingId,
         panels: crate::Sorted,
+    },
+    /// Whether this Nova shows the helpers of each session as a board.
+    Board {
+        id: ThingId,
+        board: crate::Board,
     },
     /// This session is to be named by its agent once more, whoever named it. When that gives none, after its first words.
     NameAnew {

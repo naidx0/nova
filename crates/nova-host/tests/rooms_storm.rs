@@ -116,9 +116,11 @@ fn act_kind(act: &Act) -> usize {
         Act::GoOn { .. } => 70,
         Act::Panels { .. } => 71,
         Act::TakeBackMoment { .. } => 72,
+        Act::Batch { .. } => 73,
+        Act::Board { .. } => 74,
     }
 }
-const ACTS: usize = 73;
+const ACTS: usize = 75;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -275,6 +277,8 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
             let skill = nova_model::SkillId::Home("notes".into());
             Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill }
         }
+        74 => Act::Board { id: thing, board: nova_model::Board { on: true, at: 1 } },
+        73 => Act::Batch { batch: BatchId(id), things: vec![thing], does: DoBatch::Stop, at: None },
         68 => Act::BringSkill { id: nova_model::SkillGoneId(id), workspace },
         42 => Act::SwitchSkill { workspace, skill: nova_model::SkillId::Home("notes".into()), on: false },
         43 => Act::AddSkill {

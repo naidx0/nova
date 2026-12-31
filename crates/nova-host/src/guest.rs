@@ -262,6 +262,8 @@ impl Guest {
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
+                    // For which of their words it was started.
+                    t.batch = None;
                     // Which computers the owner has, too.
                     t.on = None;
                     // It can hold what came before they did, or what only the owner may answer.
@@ -492,6 +494,7 @@ mod tests {
             on: Some(Box::new(another())),
             cloud: true,
             follows: Some("The early secret".into()),
+            batch: Some(nova_model::BatchId::new()),
             commands: vec!["the early secret".into()],
             ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
         };
@@ -509,21 +512,21 @@ mod tests {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, unnamed, renews, browser, differs,
-            before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows,
+            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, renews, browser,
+            differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
         assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
         assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
-        assert_eq!((settled_at, caller, ran), (None, None, vec![]));
+        assert_eq!((settled_at, caller, ran, batch), (None, None, vec![], None));
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
         assert_eq!((cloud, follows), (false, None));
         assert_eq!(on, None, "which computers the owner has is theirs");
-        assert_eq!((lasting, nick, face, tidy, panels), (vec![], None, None, None, None));
+        assert_eq!((lasting, nick, face, tidy, panels, board), (vec![], None, None, None, None, None));
         assert_eq!((differs, before), (vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));

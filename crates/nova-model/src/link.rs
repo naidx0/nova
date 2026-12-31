@@ -1,9 +1,9 @@
 use crate::rooms::Room;
 use crate::terminal::{Does, TerminalDown, TerminalUp};
 use crate::{
-    ActId, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory, MemoryId, Ms,
-    No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Running, Sent,
-    Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
+    ActId, Batch, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory,
+    MemoryId, Ms, No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId,
+    Running, Sent, Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
     health::{Device, Health, Held, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
@@ -348,6 +348,7 @@ pub enum Row {
     Server(Server),
     Plan(Plan),
     Draft(Draft),
+    Batch(Batch),
     Gone(Gone),
     /// Made by a later version. It is shown as one line that says so, and kept as it is.
     #[serde(untagged)]
@@ -388,7 +389,7 @@ macro_rules! in_row {
 
 in_row! {
     Workspace "workspace" Thing "thing" Decision "decision" Memory "memory" Rule "rule" Room "room" Routine "routine"
-    Errand "errand" Server "server" Plan "plan" Draft "draft"
+    Errand "errand" Server "server" Plan "plan" Draft "draft" Batch "batch"
 }
 
 impl Row {

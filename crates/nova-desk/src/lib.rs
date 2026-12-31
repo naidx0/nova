@@ -10,6 +10,7 @@ pub mod accounts;
 mod acts;
 pub mod adds;
 mod away;
+mod batches;
 mod behind;
 pub mod brings;
 mod bundles;
@@ -99,6 +100,7 @@ pub mod works;
 pub use absent::Absent;
 pub use acts::{CameBack, LineNote};
 pub use away::Back;
+pub use batches::{Batch, ByBatch, Next};
 pub use bundles::{Bundle, COLOURS};
 pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
@@ -1576,7 +1578,7 @@ impl Desk {
                     self.show(Show::Box(thing));
                     b.from.into_iter().for_each(|of| self.show(Show::Thing(of)));
                 }
-                if (&a.ran, a.cloud, &a.follows) != (&b.ran, b.cloud, &b.follows) {
+                if (&a.ran, a.cloud, &a.follows, a.batch) != (&b.ran, b.cloud, &b.follows, b.batch) {
                     // The list of the helpers says where each of them ran.
                     [Some(thing), b.from].into_iter().flatten().for_each(|it| self.show(Show::Thing(it)));
                 }
@@ -1601,6 +1603,9 @@ impl Desk {
                 }
                 if a.panels != b.panels {
                     self.show(Show::Control);
+                }
+                if a.board != b.board {
+                    self.show(Show::Tabs);
                 }
                 if a.copy != b.copy {
                     // Its line stands over the box of who asked it too.
@@ -1643,6 +1648,8 @@ impl Desk {
                 self.stale = true;
                 self.show(Show::Plan(it.thing));
             }
+            // Only the page of the helpers says anything of it.
+            (Some(Said::Batch(it)), _) | (None, Some(Said::Batch(it))) => self.show(Show::Thing(it.of)),
             (Some(Said::Draft(old)), Some(Said::Draft(new))) => self.draft_in(Some(old), Some(&new)),
             (Some(Said::Draft(old)), _) => self.draft_in(Some(old), None),
             (None, Some(Said::Draft(new))) => self.draft_in(None, Some(&new)),
@@ -3318,7 +3325,7 @@ impl Desk {
         let goes_on = works || self.helpers(thing) > 0;
         let began = if works { chat.began().unwrap_or(Ms::MIN) } else { chat.wished().unwrap_or(Ms::MAX) };
         let one = |t: &Thing| {
-            let took = (!t.busy() && t.fares(Ms::MIN) != Fares::Waits).then(|| t.touched - t.made);
+            let took = t.over().then(|| t.touched - t.made);
             let copy = t.copy.clone().filter(|it| it.counts() || it.undoes());
             let asks = t.mark == Mark::Asks || took.is_some() && copy.as_ref().is_some_and(|it| it.stuck.is_some());
             let over = t.goal.as_ref().filter(|it| t.id == thing && it.over());
