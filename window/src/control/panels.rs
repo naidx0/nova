@@ -104,6 +104,9 @@ fn puts(nova: &mut Nova, name: &str, before: Option<&str>) {
     if let Some(of) = known(name) {
         let before = before.and_then(known);
         nova.act(|d| d.put_panel(&of, before.as_ref()));
+        // The keys go on from there, and no longer from the button that the hand was on.
+        change(nova, |page, _| page.at = Some(At::Panel(key(&of))));
+        nova.later(|doc, _| doc.blur());
     }
 }
 
