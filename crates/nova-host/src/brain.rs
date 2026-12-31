@@ -530,6 +530,18 @@ impl Host {
         }
     }
 
+    /// What was done under this number is taken back, the talks and their cards in one moment: whoever looked in between would
+    /// open the talks as read. Only of this one, when it says of whom. Gives of how many talks.
+    fn opens(self: &Arc<Self>, batch: i64, by: Option<&str>) -> Result<usize, No> {
+        self.inbox.with(|b| {
+            let many = b.undo(batch, by)?;
+            if many > 0 || by.is_none() {
+                self.open_cards(batch);
+            }
+            Ok(many)
+        })
+    }
+
     fn open_cards(self: &Arc<Self>, batch: i64) {
         for id in crate::lock(&self.inbox.closed).remove(&batch).unwrap_or_default() {
             _ = self.write(Keep::Soon, |w| crate::decisions::undo(w, id).map(drop));
@@ -664,28 +676,37 @@ impl Host {
     fn from_services(&self) -> Result<(), String> {
         let why = |no: No| no.words;
         let lost = |e: nova_store::Error| e.to_string();
-        let cards = self.standing(&self.core()).map_err(lost)?;
         self.from_cards();
-        // One that was answered as a card is done here, too.
-        let open: HashMap<String, (DecisionId, String)> = cards
-            .iter()
-            .filter(|it| it.source == "github" || SERVICES.iter().any(|s| s.name() == it.source))
-            .filter_map(|it| Some((page(it.url.as_deref()?).to_owned(), (it.id, it.source.clone()))))
-            .collect();
-        // The first look after a start knows of no change.
-        let had = crate::lock(&self.inbox.cards).replace(open.clone());
-        crate::loops::held(self, "services", || format!("{} open", open.len()));
-        let was = had.as_ref().unwrap_or(&open);
-        for (url, (_, source)) in was.iter().filter(|it| !open.contains_key(it.0)) {
-            self.inbox.with(|b| b.decided(source, url)).map_err(why)?;
-        }
-        for (url, (id, source)) in open.iter().filter(|it| !was.contains_key(it.0)) {
-            let back =
-                self.core().store.write(Keep::Soon, |w| crate::decisions::was_taken_back(w, *id)).map_err(lost)?;
-            if back.0 {
-                self.inbox.with(|b| b.taken_back(source, url)).map_err(why)?;
+        // One that was answered as a card is done here, too. In one moment: what another look opened again since the cards were
+        // read would be closed for good.
+        let done = self.inbox.with(|b| {
+            let cards = match self.standing(&self.core()) {
+                Ok(it) => it,
+                Err(e) => return Ok(Err(e)),
+            };
+            let open: HashMap<String, (DecisionId, String)> = cards
+                .iter()
+                .filter(|it| it.source == "github" || SERVICES.iter().any(|s| s.name() == it.source))
+                .filter_map(|it| Some((page(it.url.as_deref()?).to_owned(), (it.id, it.source.clone()))))
+                .collect();
+            // The first look after a start knows of no change.
+            let had = crate::lock(&self.inbox.cards).replace(open.clone());
+            crate::loops::held(self, "services", || format!("{} open", open.len()));
+            let was = had.as_ref().unwrap_or(&open);
+            for (url, (_, source)) in was.iter().filter(|it| !open.contains_key(it.0)) {
+                b.decided(source, url)?;
             }
-        }
+            for (url, (id, source)) in open.iter().filter(|it| !was.contains_key(it.0)) {
+                let back = self.core().store.write(Keep::Soon, |w| crate::decisions::was_taken_back(w, *id));
+                match back {
+                    Ok((true, _)) => _ = b.taken_back(source, url)?,
+                    Ok(_) => {}
+                    Err(e) => return Ok(Err(e)),
+                }
+            }
+            Ok(Ok(()))
+        });
+        done.map_err(why)?.map_err(lost)?;
         let posts = self.core().store.write(Keep::Soon, |w| w.servers()).map_err(lost)?.0;
         let others: BTreeSet<_> = posts.iter().filter(|it| is_other_post(it)).map(|it| it.id).collect();
         if others.is_empty() {
@@ -1176,15 +1197,13 @@ impl Host {
             }
             AskBrain::Back(key) => {
                 if let Some(batch) = host.inbox.with(|b| b.keyed(&key.to_string(), now()))? {
-                    host.open_cards(batch);
-                    host.inbox.with(|b| b.undo(batch, None))?;
+                    host.opens(batch, None)?;
                     host.waits_now();
                 }
                 Ok(GotBrain::Well)
             }
             AskBrain::Undo(batch) => {
-                host.open_cards(batch);
-                let many = host.inbox.with(|b| b.undo(batch, None))?;
+                let many = host.opens(batch, None)?;
                 host.waits_now();
                 match host.takes_back(batch, many > 0) {
                     // Its line was still open to it, and there was nothing left to take back.
@@ -1472,11 +1491,10 @@ impl Host {
         let by = format!("session {thing}");
         if let Some(batch) = it.undo {
             // What the person or another agent did is not for this one to take back.
-            let many = self.inbox.with(|b| b.undo(batch, Some(&by))).map_err(sorry)?;
+            let many = self.opens(batch, Some(&by)).map_err(sorry)?;
             if many == 0 {
                 return refuse(NoCode::Missing, "You did nothing with that number.");
             }
-            self.open_cards(batch);
             self.waits_now();
             self.takes_back(batch, true)?;
             return Ok(format!("Taken back for {many}. What was done with them since then stays."));
