@@ -273,6 +273,8 @@ pub struct Talk {
     back: NodeId,
     /// The way back to where one came from.
     came: NodeId,
+    /// One was led to this row.
+    lights: Option<RowId>,
     dock: NodeId,
     /// Where it goes out at its upper end, and the way to the lower one.
     fades: NodeId,
@@ -977,9 +979,7 @@ impl Area for Talk {
                     let row = nova.desk.row_ids(thing).nth(*row);
                     self.eye.heads.set(row.map(|it| by_page::Heads::Row(it.0, below)));
                 }
-                if let Some((id, _)) = nova.desk.row_ids(thing).nth(*row).filter(|_| looked_for) {
-                    meant(doc, self.list, id);
-                }
+                self.lights = nova.desk.row_ids(thing).nth(*row).filter(|_| looked_for).map(|it| it.0);
             }
         }
         if grew {
@@ -1058,6 +1058,12 @@ impl Area for Talk {
             let row = id.map_or(Some(0), |id| nova.desk.row_ids(self.thing).position(|it| it.0 == id));
             row.map(|row| doc.item_top(self.list, row))
         });
+        // It is lit when one is there, and not on the way.
+        if doc.scroll_target(self.scroll).is_none()
+            && let Some(id) = self.lights.take()
+        {
+            meant(doc, self.list, id);
+        }
         let part = nova.larger();
         let since = nova.clock - std::mem::replace(&mut self.clock, nova.clock);
         // A question may lie over the last words. What Nova asks is a bubble and stands under them.

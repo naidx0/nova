@@ -216,6 +216,18 @@ fn whatever_leads_through_a_talk_glides_there() {
             faults.push(format!("{name} went back: {steps:?}"));
         }
         if name == "a place in the talk" {
+            // It is lit when one is there, and that is for a moment.
+            goes(&mut s);
+            s.run(100.0);
+            s.key(Key::End, Modifiers::default());
+            s.run(2_500.0);
+            goes(&mut s);
+            s.until("it is lit", |s| !s.all(".is-meant").is_empty());
+            let row = s.rect(s.one(".is-meant"));
+            let [_, top, _, tall] = s.rect(talk);
+            if row[1] + row[3] < top || row[1] > top + tall || (at(&s) - to).abs() > 2.0 {
+                faults.push(format!("{name}: lit at {row:?}, at {} on the way to {to}", at(&s)));
+            }
             s.window.ui.reduced_motion = true;
             s.key(Key::End, Modifiers::default());
             s.run(300.0);
