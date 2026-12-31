@@ -79,6 +79,13 @@ class Pushes(unittest.TestCase):
     def test_a_filter_that_cannot_be_read(self): self.refused("fix: a\n\nTest: linux:engine:test(it_adds", "cannot be read")
     def test_a_crate_or_a_program_that_is_not_there(self): self.refused("fix: a\n\nTest: linux:engine:test(it_adds) | binary(drafts)", "there is no binary drafts")
     def test_a_system_that_nobody_knows(self): self.refused("fix: a\n\nTest: lunix:engine:test(it_adds)", "not a test that can run")
+    def test_a_start_of_a_commit_that_is_not_there(self): self.refused("fix: a\n\nTest: windows:start:0123abcd --holds", "no commit 0123abcd")
+    def test_a_start_of_a_commit_that_is_there(self):
+        before = self.git("rev-parse", "HEAD")[:8]
+        self.write("docs/a.md", "Words.\n")
+        self.commit(f"docs: words\n\nTest: windows:start:{before} --holds")
+        self.assertEqual(self.run_it("--quick")[0], 0, self.run_it("--quick")[1])
+
     def test_which_tests_are_there_and_which_are_guards(self):
         self.write("crates/nova-a/src/more.rs", "#[cfg(test)]\n#[path = \"far.rs\"]\nmod deep;\n")
         self.write("crates/nova-a/src/far.rs", """fn files() -> String {
