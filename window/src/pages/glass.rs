@@ -105,6 +105,8 @@ pub struct Hole {
     looks: Option<ImageKey>,
     /// The engine sends what it looks like.
     watched: bool,
+    /// What one saw of it last, and how high that is for its width: it was put away and has not drawn itself yet.
+    before: Option<(ImageKey, f32)>,
 }
 
 impl Painted for Hole {
@@ -113,6 +115,12 @@ impl Painted for Hole {
         cx.scene.push_layer(Layer { blend: BlendMode::DestinationOut, ..Layer::new(room) });
         cx.scene.fill(room, corners, &Paint::Solid(stencil_ui::color::Rgba::new(0.0, 0.0, 0.0, 1.0)));
         cx.scene.pop_layer();
+        if let Some((before, high)) = self.before.and_then(|(key, high)| Some((cx.image(key)?, high))) {
+            cx.scene.push_clip(room, corners);
+            let whole = Rect::new(room.x, room.y, room.w, room.w * high);
+            cx.scene.image(whole, Radii::default(), before, 1.0, Sampling::Linear);
+            cx.scene.pop_clip();
+        }
         let Some(looks) = self.looks.and_then(|key| cx.image(key)) else { return };
         cx.scene.push_clip(room, corners);
         for it in &self.glass {
@@ -173,6 +181,56 @@ pub fn fit(doc: &mut Document, nova: &crate::nova::Nova) {
     }
     let body = doc.body();
     doc.toggle_class(body, "web-blurs", blurs);
+}
+
+/// A page that was put away comes back into this node. Until it has drawn itself one sees what it looked like, and no empty place.
+pub fn was(doc: &mut Document, node: NodeId, picture: &[u8]) {
+    let Some(dots) = pixels(picture).map(|it| Arc::unwrap_or_clone(it.0)).filter(|it| it.width > 0) else { return };
+    let high = dots.height as f32 / dots.width as f32;
+    let key = doc.add_image_for(node, dots);
+    doc.update_painted::<Hole, _>(node, |it| it.before = Some((key, high)));
+}
+
+/// It is there itself, or something is that one has to see.
+pub fn drawn(doc: &mut Document, thing: ThingId) {
+    let hole =
+        doc.get_element_by_id(&view::node_id(thing)).and_then(|node| Some((node, doc.painted::<Hole>(node)?.before?)));
+    if let Some((node, (key, _))) = hole {
+        doc.update_painted::<Hole, _>(node, |it| it.before = None);
+        doc.remove_image(key);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_page_that_comes_back_looks_as_it_did_until_it_has_drawn_itself() {
+    use nova_pages::{Dialog, News};
+    use stencil_ui::color::Rgba8;
+
+    let mut s = crate::tests::Screen::new();
+    let thing = super::tests::page(&mut s);
+    let node = s.one(".page-lies");
+    s.window.ui.set_painted(node, Hole::default());
+    let mut picture = vec![];
+    stencil_image::encode_png(16, 8, &[Rgba8([200, 0, 0, 255]); 128], &mut picture).unwrap();
+    let stands = |s: &crate::tests::Screen| s.window.ui.painted::<Hole>(node).unwrap().before.map(|it| it.1);
+    let ends = [
+        News::Drawn,
+        News::Loaded { ok: false },
+        News::Died { words: "This page stopped.".into(), back: false },
+        News::Asks(Some(Dialog { words: "Stay?".into(), choice: true, text: None })),
+        News::Hangs(true),
+    ];
+    for end in ends {
+        was(&mut s.window.ui, node, &picture);
+        s.run(32.0);
+        for not_yet in [News::Asleep(false), News::Loading, News::Loaded { ok: true }] {
+            super::tests::hears(&mut s, thing, not_yet);
+            assert_eq!(stands(&s), Some(0.5), "before {end:?}");
+        }
+        super::tests::hears(&mut s, thing, end.clone());
+        assert_eq!(stands(&s), None, "after {end:?}");
+    }
 }
 
 /// What a page looks like now. False when nobody wants to know: it is out of sight, or loads anew.

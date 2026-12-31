@@ -268,6 +268,9 @@ impl Area for Page {
         if let Some((pages, id)) = web.pages.as_ref().zip(web.id(thing)).filter(|_| !self.sits) {
             self.sits = true;
             seat::sit(doc, self.page, pages, id);
+            if let Some(last) = pages.last(id) {
+                super::glass::was(doc, self.page, &last);
+            }
             for (kind, over) in [(EventKind::PointerEnter, true), (EventKind::PointerLeave, false)] {
                 let pages = pages.clone();
                 // At once: the system hands the very same move to the page next.
