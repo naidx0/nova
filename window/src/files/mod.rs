@@ -149,7 +149,7 @@ fn says_all(nova: &Nova, thing: ThingId) -> String {
     match nova.see::<Files>().open.get(&thing).and_then(|it| it.got.as_ref()) {
         Some(Got::Words(text)) => all::plain(text),
         Some(Got::Lines(text)) => text.all.trim_end().into(),
-        Some(Got::Table(table)) => table.rows.iter().map(|it| it.join("\t")).collect::<Vec<_>>().join("\n"),
+        Some(Got::Table(table)) => (0..table.len()).map(|it| table.row(it).join("\t")).collect::<Vec<_>>().join("\n"),
         _ => String::new(),
     }
 }
