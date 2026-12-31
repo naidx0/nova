@@ -111,7 +111,7 @@ pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
 pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Helper, Part, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
-pub use does::{BROKE, CanDo, Doable, Where};
+pub use does::{BROKE, CanDo, Doable, Where, telling};
 pub use drafts::With;
 pub use eight::Leaves;
 pub use find::Hit;
