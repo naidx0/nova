@@ -171,6 +171,52 @@ fn what_twenty_tabs_hold() {
     notes("what-twenty-tabs-hold", &says);
 }
 
+/// A file as large as most are, and one that is much larger: that one takes as long to read as nobody waits for a picture, so
+/// its words stay. `NOVA_PICTURES=<folder>` writes the numbers there.
+#[test]
+fn a_file_that_nobody_looks_at_holds_little_more_than_its_words() {
+    let (mut s, _engine) = apart();
+    let mut says = String::new();
+    let line = |n: usize| format!("export const price{n} = total({n}, \"a piece of the till\") // {n}\n");
+    let row = |n: usize| format!("{n},Tea {n},12.50,Shop {n},2026-12-31,paid\n");
+    let (folder, from) = (s.folder().to_owned(), tabs(&mut s, 0, 1, 1)[0]);
+    // The first five only fill what is there once for all.
+    let sizes = [("ts", 20_000), ("ts", 30_000), ("csv", 30_000), ("ts", 1_000_000), ("csv", 1_000_000)];
+    for (end, large) in sizes {
+        let mut was = 0;
+        for n in 0..5 {
+            let mut all = String::new();
+            for at in 0.. {
+                if all.len() > large {
+                    break;
+                }
+                all += &if end == "ts" { line(at) } else { row(at) };
+            }
+            let path = folder.join(format!("file-{large}-{n}.{end}"));
+            std::fs::write(&path, &all).unwrap();
+            drop(all);
+            assert!(crate::files::open(&mut s.window.nova, from, &path.to_string_lossy(), true));
+            s.until("its rows", |s| !s.all(".file-rows > *").is_empty());
+            s.press("#new-tab");
+            goes_by(&mut s, 301.0);
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(50));
+                draws(&mut s);
+            }
+            if n == 0 {
+                was = holds();
+            }
+        }
+        let one = holds().saturating_sub(was) / 4;
+        if large > 20_000 {
+            assert!(one < MOST.max(2 * large), "a .{end} of {large} bytes holds {one}");
+        }
+        writeln!(says, "a .{end} of {large} bytes behind another tab holds {one} bytes").unwrap();
+    }
+    eprint!("{says}");
+    notes("what-a-file-behind-holds", &says);
+}
+
 /// How long the first picture takes of each of twenty talks to which one comes back, a moment after one left it and after
 /// more than five minutes, and what the pictures of a talk that streams take while the twenty let go: its longest ones, and
 /// those of the second in which it happens. Without the graphics card. `NOVA_PICTURES=<folder>` writes the numbers there.
