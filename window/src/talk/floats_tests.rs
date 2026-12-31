@@ -328,6 +328,54 @@ fn before_the_box_and_before_a_question_the_talk_goes_out_softly_too() {
     }
 }
 
+/// On Nova's own page the sign of a helper or a command can stand alone over the box, and then the talk was cut there: its soft edge
+/// came and went with that sign, and with the work itself. The talk goes on beside the sign, and goes out where it does without one.
+#[test]
+fn a_lone_sign_over_novas_box_changes_nothing_of_how_the_talk_goes_out() {
+    // Its page, and not its glass, through which one sees what lies behind it.
+    let page = |then: &str| {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1280.0, 800.0, 2.0);
+        s.until("Nova", |s| s.window.nova.desk.nova().is_some());
+        s.press("#nova-tile");
+        s.run(300.0);
+        let line = "Two people paid twice, both on Monday.\\n\\n";
+        send(&mut s, format!("say {}{then}", line.repeat(60)));
+        s.until("its answer", |s| {
+            s.says(".messenger .answer").len() > 2000 && s.window.nova.desk.running().is_empty() == then.is_empty()
+        });
+        s.run(600.0);
+        s.wheel(".messenger .talk-scroll", -500.0);
+        s.over_nothing();
+        s.run(600.0);
+        let rows = s.one(".messenger .talk-rows");
+        s.window.ui.set_style(rows, "background: white");
+        s.window.ui.add_sheet("bare", &format!("{BARE}{BLANK}"));
+        s.run(400.0);
+        s
+    };
+    let goes_out = |s: &mut Screen| {
+        let ([x, _, w, _], [_, y, ..]) = (s.rect(s.one(".messenger .talk-rows")), s.rect(s.one(".messenger .box")));
+        let image = s.image();
+        [0.2, 0.5, 0.8].map(|part| downwards(&image, x + w * part, y - 24.0, 23))
+    };
+    let rests = goes_out(&mut page(""));
+    assert!(is_soft(&rests[0]) && *rests[0].last().unwrap() < 120, "at rest: {rests:?}");
+    let mut s = page("\nhold");
+    for signs in [0, 1] {
+        if signs == 1 {
+            let thing = s.window.nova.desk.nova().unwrap();
+            let page = crate::pages::tests::left_there(&mut s, thing, &["https://shop.example/"])[0];
+            s.window.nova.act(|d| d.put_behind(page));
+            s.run(600.0);
+        }
+        assert_eq!(s.all(".messenger .only-signs .over-signs").len(), signs);
+        for (one, was) in goes_out(&mut s).iter().zip(&rests) {
+            assert!(one.iter().zip(was).all(|(a, b)| a.abs_diff(*b) <= 2), "{signs}: {one:?}, and at rest {was:?}");
+        }
+    }
+}
+
 /// "Just clean fading around that whole top part": in the pane and in Nova's glass, and at the very begin of a talk nothing is
 /// out of sight, so nothing fades.
 #[test]
