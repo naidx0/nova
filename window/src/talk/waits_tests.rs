@@ -197,9 +197,19 @@ fn the_list_moves_and_the_talk_stands_still() {
     assert!(seen.iter().filter(|it| **it < was - 0.5 && **it > end + 0.5).count() >= 6, "{seen:?}");
 }
 
+fn queued_pair(first: &str) -> Screen {
+    let mut s = at_work(&[first, "say Two"]);
+    s.until("both messages acknowledged before delivery", |s| {
+        let pending = s.window.nova.desk.said_waiting(thing(s));
+        pending.len() == 2 && pending.iter().all(|it| it.now)
+    });
+    assert_eq!(lines(&s), [first, "say Two"]);
+    s
+}
+
 #[test]
 fn when_one_is_read_the_next_stays_in_place() {
-    let mut s = at_work(&["hold second", "say Two"]);
+    let mut s = queued_pair("hold second");
     let top = |s: &Screen| s.window.ui.rect_now(*s.all(".waits-one").last().unwrap()).raw().y;
     let was = top(&s);
     s.goes_on("go");
@@ -222,7 +232,7 @@ fn when_one_is_read_the_next_stays_in_place() {
 #[test]
 fn a_long_talk_follows_delivery_without_a_second_slide() {
     for hidden in [false, true] {
-        let mut s = at_work(&["hold second\nsay a\nsay b\nsay c\nsay d\nsay e\nsay f\nsay g", "say Two"]);
+        let mut s = queued_pair("hold second\nsay a\nsay b\nsay c\nsay d\nsay e\nsay f\nsay g");
         s.window.ui.set_viewport(580.0, 370.0, 1.0);
         s.run(1000.0);
         let scroll = s.one(".talk-scroll");
