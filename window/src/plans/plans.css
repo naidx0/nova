@@ -110,7 +110,7 @@ button.plan-off { min-width: 0; flex: none; gap: 8px; }
 .plan-gap { height: 6px; }
 .plan-counts { margin: 0 10px 4px; }
 .plan-counts > button { flex: 1; }
-.plan-list { list-style: none; margin: 0; padding: 0; }
+.plan-glass .plan-list, .pl-list .plan-list { list-style: none; margin: 0; padding: 0; }
 .plan-part { display: flex; gap: 12px; padding: 12px 10px 4px; font: var(--name); color: var(--words); }
 .plan-list li:first-child .plan-part { padding-top: 4px; }
 .plan-part .fades { flex: 1; }
