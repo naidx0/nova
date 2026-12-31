@@ -360,6 +360,8 @@ pub enum How {
     Open,
     /// It wanted a password, a card or a key.
     Never,
+    /// Nobody gave it: it was reckoned from the others.
+    Follows,
 }
 
 /// As the agent reads it, in English like the other words of this grammar.
