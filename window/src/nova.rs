@@ -1038,10 +1038,9 @@ impl Nova {
         let write = drafts::turn(self);
         let stands = crate::press::turn(self);
         self.lets_go = self.lets_go.filter(|at| self.clock < *at);
-        let all = [
-            self.lets_go, note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters,
-        ];
-        self.flow.wakes(crate::start::LATER).into_iter().chain(all.into_iter().flatten()).reduce(f64::min)
+        let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters];
+        let all = all.into_iter().chain([self.lets_go]).flatten();
+        self.flow.wakes(crate::start::LATER).into_iter().chain(all).reduce(f64::min)
     }
 
     pub fn take_news(&mut self) -> News {

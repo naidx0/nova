@@ -69,6 +69,7 @@ stencil-icons-build = { git = "https://github.com/stencil-hq/tern", rev = "b9593
 winresource = { version = "0.1.34", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# What a test asks the system, and what is alive in the heap.
 libc = "0.2"
 
 [dev-dependencies]
@@ -99,10 +100,6 @@ windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_Security"
 [target.'cfg(not(windows))'.dev-dependencies]
 # There only the tests look at the finished shaders.
 flate2 = "1.1"
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-# What is alive in the heap.
-libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Whose home it is, whatever a program was told.
