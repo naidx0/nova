@@ -7,10 +7,10 @@ use stencil_ui::Key;
 use super::card_tests::{
     AGREES, AWAY, EASTER, NOT_NOW, PLAIN, SEND, TWO, WITH, bubble, hit, lines, no_jump, on, open, said, told,
 };
+use super::over_look::{WORDS, away, helper_beside, plan_waits, two_beside};
 use crate::talk::tests::thing;
 use crate::tests::Screen;
 
-const WORDS: &str = "The orders of last year are here. I filled in what I would take.";
 const OVER: &str = ".over-card .ask-card";
 /// What is left of it in the talk.
 const LINE: &str = ".talk-scroll .ask-away";
@@ -157,6 +157,72 @@ fn taken_back_it_is_there_again_with_what_was_chosen() {
     assert!(is_in(&s, OVER) && s.all(".waits-line").is_empty());
 }
 
+/// The stop takes it back before its agent heard it. Nothing in the talk leads to a card further up, so it is over the box again,
+/// with what was given to it, also after a new start.
+#[test]
+fn after_a_stop_what_was_given_is_over_the_box_again() {
+    let steps = format!("say {}\nran ls shop => 4 files\nhold\nsay Done.", EASTER.replace('\n', "\\n"));
+    let mut s = agent(&steps, &["cannot-steer"]);
+    stands(&mut s);
+    hit(&mut s, ".over-card .ask-one", 1);
+    s.press(SEND);
+    s.until("it waits", |s| !s.all(".waits-line").is_empty());
+    s.run(400.0);
+    s.press(".box .send");
+    s.until("it stopped", |s| s.window.nova.desk.running().is_empty());
+    let is = |s: &mut Screen, when: &str| {
+        stands(s);
+        assert_eq!((open(s), on(s)), ("Which boxes?".into(), vec!["Small".into()]), "{when}");
+        assert!(s.typed(".box .field").is_empty() && s.all(".waits-line").is_empty(), "{when}");
+    };
+    is(&mut s, "after the stop");
+    let mut s = s.again();
+    is(&mut s, "after a new start");
+}
+
+/// The same for the card of an answer before that: it was the last word there, and the person had begun something else since.
+#[test]
+fn after_a_stop_a_card_from_before_is_over_the_box_too() {
+    let plays = serde_json::json!({
+        "Easter": format!("say {}", EASTER.replace('\n', "\\n")),
+        "The prices": "ran ls shop => 4 files\nhold\nsay Done.",
+    });
+    let mut s = Screen::with(|it| {
+        std::fs::write(it.join("plays.json"), plays.to_string()).unwrap();
+        std::fs::write(it.join("cannot-steer"), "").unwrap();
+    });
+    s.say("Easter");
+    s.until("it asks", |s| !s.all(SEND).is_empty() && s.window.nova.desk.running().is_empty());
+    s.say("The prices");
+    s.until("it works", |s| s.text().contains("ls shop"));
+    s.run(600.0);
+    assert!(s.all(".over-card").is_empty(), "they began something else");
+    hit(&mut s, ".talk-scroll .ask-one", 1);
+    s.press(SEND);
+    s.until("it waits", |s| !s.all(".waits-line").is_empty());
+    s.run(400.0);
+    s.press(".box .send");
+    s.until("it stopped", |s| s.window.nova.desk.running().is_empty());
+    stands(&mut s);
+    assert_eq!((open(&s), on(&s)), ("Which boxes?".into(), vec!["Small".into()]));
+}
+
+/// Not every agent hears words while it works. Then the card says beside "Send" when it reads the answer, and only as long as it works.
+#[test]
+fn a_card_says_when_its_agent_reads_the_answer_only_later() {
+    let steps = format!("say {}\nran ls shop => 4 files\nhold\nsay Done.", EASTER.replace('\n', "\\n"));
+    let mut hears = works_on();
+    assert!(hears.each(".over-card .ask-later").is_empty());
+    hears.goes_on("go");
+    let mut s = agent(&steps, &["cannot-steer"]);
+    stands(&mut s);
+    assert_eq!(s.each(".over-card .ask-foot .ask-later"), ["Reads it when it is done"]);
+    s.goes_on("go");
+    s.until("it is through", |s| s.window.nova.desk.running().is_empty());
+    s.run(300.0);
+    assert!(s.each(".over-card .ask-later").is_empty() && s.all(OVER).len() == 1);
+}
+
 /// Its agent stands still for this one, and not for the card.
 #[test]
 fn a_question_that_stops_its_agent_goes_first_and_the_card_is_back_after_it() {
@@ -230,6 +296,34 @@ fn it_is_never_much_higher_than_half_of_the_talk() {
     }
 }
 
+/// Whatever is open, one can press what leads on from it without scrolling, also where the window is low and one answer was long.
+#[test]
+fn the_way_on_from_a_question_is_in_sight() {
+    for (wide, high) in [(480.0, 700.0), (400.0, 760.0), (860.0, 460.0), (1440.0, 900.0)] {
+        for mut s in [asks_three(), works_on()] {
+            s.window.ui.set_viewport(wide, high, 1.0);
+            s.run(600.0);
+            for nth in 0..5 {
+                let ways = s.all(".over-card .ask-ways .act");
+                let (list, says) = (s.rect(s.one(".over-card .ask-list")), open(&s));
+                for it in ways.clone() {
+                    let is = s.rect(it);
+                    assert!(
+                        is[1] >= list[1] - 0.6 && is[1] + is[3] <= list[1] + list[3] + 0.6,
+                        "{wide} by {high}, {nth}, {says}: {} at {is:?} in {list:?}",
+                        s.window.ui.text_content(it)
+                    );
+                }
+                if ways.len() < 2 {
+                    break;
+                }
+                s.press(".over-card [data-does=next]");
+                s.run(600.0);
+            }
+        }
+    }
+}
+
 /// The words over it stay and go up only by the lines that come, and the card goes down onto the box in one movement.
 #[test]
 fn nothing_jumps_when_its_agent_goes_on() {
@@ -296,16 +390,21 @@ fn asks_three() -> Screen {
     s
 }
 
+/// All that it asked, in that order.
+fn asked_ids(s: &Screen) -> Vec<nova_model::AskId> {
+    let (desk, thing) = (&s.window.nova.desk, thing(s));
+    let rows = (0..desk.rows(thing)).filter_map(|i| desk.row(thing, i));
+    rows.filter_map(|it| if let Is::Ask(q) = it.is { Some(q.id) } else { None }).collect()
+}
+
 /// What its agent heard to each of all that it asked.
 fn heard(s: &Screen) -> Vec<String> {
     let (desk, thing) = (&s.window.nova.desk, thing(s));
-    let rows = (0..desk.rows(thing)).filter_map(|i| desk.row(thing, i));
-    let ids = rows.filter_map(|it| if let Is::Ask(q) = it.is { Some(q.id) } else { None });
     let says = |id| match desk.asked(thing, id) {
         Some(AskState::Answered(it)) => format!("{it:?}"),
         it => format!("{it:?}"),
     };
-    ids.map(says).collect()
+    asked_ids(s).into_iter().map(says).collect()
 }
 
 fn all_heard(s: &mut Screen) -> Vec<String> {
@@ -365,9 +464,43 @@ fn words_in_the_box_answer_the_open_one() {
     s.window.nova.focus_box();
     s.run(48.0);
     s.types("Only the two of us");
-    assert_eq!(s.says(".is-answer"), "Your answer");
+    assert_eq!(s.says(".is-answer"), "Your answer to \"Who may change a day?\"");
     s.key(Key::Enter, PLAIN);
     assert_eq!(all_heard(&mut s), ["Picked([2])", "Words(\"Only the two of us\")", "Deny"]);
+}
+
+/// Before Enter one reads which of them the words are for, in the empty box and beside what one types, and it is always the one that
+/// is open.
+#[test]
+fn the_box_says_which_of_them_its_words_answer() {
+    let mut s = asks_three();
+    let hint = |s: &Screen| s.window.ui.attr(s.one(".box .field"), "placeholder").unwrap().text().unwrap().to_string();
+    let says = |s: &Screen| s.each(".is-answer").join("");
+    assert_eq!((hint(&s).trim(), says(&s).as_str()), ("Your answer to \"Which library?\"", ""));
+    hit(&mut s, ".over-card .ask-line", 1);
+    s.run(300.0);
+    assert_eq!(hint(&s).trim(), "Your answer to \"From when on?\"");
+    s.window.nova.focus_box();
+    s.run(48.0);
+    s.types("After Easter");
+    s.run(100.0);
+    assert_eq!(says(&s), "Your answer to \"From when on?\"");
+    hit(&mut s, ".over-card .ask-line", 1);
+    s.run(300.0);
+    assert_eq!(says(&s), "Your answer to \"Who may change a day?\"", "another one is open now");
+    s.window.nova.focus_box();
+    s.run(48.0);
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Deny", "Words(\"After Easter\")", "Deny"]);
+}
+
+/// Over the box while its agent works on, the words in it are for the agent and answer nothing, and it says nothing else.
+#[test]
+fn the_box_under_a_card_that_waits_is_as_always() {
+    let mut s = works_on();
+    s.types("And the prices");
+    s.run(100.0);
+    assert!(s.each(".is-answer").is_empty());
 }
 
 /// One looks something up in another tab, or Nova starts again, and all of it is still there.
@@ -408,6 +541,57 @@ fn one_that_is_answered_elsewhere_goes_from_the_card() {
     assert_eq!(s.says(".over-card .ask-title"), "2 questions");
 }
 
+/// The first of them was answered on the phone, and Nova starts again before anybody touches the card. What was filled in for the
+/// others stood under that first one, and was gone.
+#[test]
+fn what_was_given_stays_when_one_is_answered_elsewhere_and_nova_starts_again() {
+    let mut s = asks_three();
+    hit(&mut s, ".ask-body.is-open .ask-one", 0);
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    let talk = thing(&s);
+    let first = s.window.nova.desk.questions(talk)[0].id;
+    s.window.nova.act(|d| d.answer(talk, first, Answer::Picked(vec![0])));
+    s.until("two are left", |s| s.window.nova.desk.questions(talk).len() == 2);
+    let mut s = s.again();
+    s.until("they stand there", |s| s.window.nova.desk.questions(thing(s)).len() == 2);
+    stands(&mut s);
+    assert_eq!((open(&s), lines(&s)), ("From when on?".into(), vec!["Who may change a day?: Only me".into()]));
+    s.press(SEND);
+    assert_eq!(all_heard(&mut s), ["Picked([0])", "Picked([1])", "Deny"]);
+    // Nothing of it is kept for ever.
+    assert!(
+        asked_ids(&s).iter().all(|it| s.window.nova.desk.in_cards(talk, nova_model::ItemId(it.0)).next().is_none())
+    );
+}
+
+/// Only one is left, and something was filled in for it already. So it stays on its card with that, and becomes no other question.
+#[test]
+fn the_last_one_of_several_keeps_what_was_given_to_it() {
+    let two = "also Which library? temporal, date-fns\nalso Who may change a day? Everybody, Only me\nsay Good.\nhold";
+    let mut s = agent(two, &[]);
+    s.until("two questions", |s| s.window.nova.desk.questions(thing(s)).len() == 2);
+    stands(&mut s);
+    hit(&mut s, ".ask-line", 0);
+    s.press(".ask-body.is-open .ask-own");
+    s.types("The two of us");
+    let talk = thing(&s);
+    let first = s.window.nova.desk.questions(talk)[0].id;
+    s.window.nova.act(|d| d.answer(talk, first, Answer::Picked(vec![0])));
+    s.until("one is left", |s| s.window.nova.desk.questions(talk).len() == 1);
+    s.run(600.0);
+    let is = |s: &Screen| (open(s), s.each(".over-card .ask-own").len(), s.all(".question").len());
+    assert_eq!(is(&s), ("Who may change a day?".into(), 1, 0));
+    assert_eq!(s.typed(".ask-body.is-open .ask-own"), "The two of us");
+    s.types(" and Bo");
+    assert_eq!(s.typed(".ask-body.is-open .ask-own"), "The two of us and Bo", "the keyboard stays in it");
+    let mut s = s.again();
+    stands(&mut s);
+    assert_eq!(is(&s), ("Who may change a day?".into(), 1, 0), "after a new start");
+    assert_eq!(s.typed(".ask-body.is-open .ask-own"), "The two of us and Bo");
+    s.press(SEND);
+    assert_eq!(all_heard(&mut s), ["Picked([0])", "Words(\"The two of us and Bo\")"]);
+}
+
 /// What gives a right stays a card of its own. It waits behind them, and one sees that there is more.
 #[test]
 fn a_right_is_never_one_of_several() {
@@ -423,6 +607,76 @@ fn a_right_is_never_one_of_several() {
     s.until("the right", |s| s.says(".question").contains("rm -r old"));
     s.run(400.0);
     assert!(s.all(".over-card").is_empty() && !s.all(".question .pill.main").is_empty());
+}
+
+/// All that can be said over the box while a card stands there: what it does now, until when it waits, and that its computer is
+/// away.
+fn beside_a_line() -> [(&'static str, &'static str, Screen); 3] {
+    let mut all =
+        [("work", ".talk-now", works_on()), ("plan", ".talk-now", plan_waits()), ("away", ".talk-relay", away())];
+    all.iter_mut().for_each(|it| stands(&mut it.2));
+    all
+}
+
+/// The line is read whole over the card, the card stands on the box, some of the talk is left over both, and the way to stop the
+/// agent is where it always is.
+#[test]
+fn it_stands_together_with_every_line_over_the_box() {
+    for (wide, high) in [(1440.0, 900.0), (480.0, 700.0)] {
+        for (name, line, mut s) in beside_a_line() {
+            s.window.ui.set_viewport(wide, high, 1.0);
+            s.run(600.0);
+            let what = format!("{name}, {wide} by {high}");
+            let [talk, says, card, send, around, stop] =
+                [".talk-scroll", line, OVER, SEND, ".box", ".box .send"].map(|it| s.rect(s.one(it)));
+            let ends = |it: [f32; 4]| it[1] + it[3];
+            assert!(
+                ends(says) <= card[1] && ends(card) <= around[1] && ends(send) <= ends(card),
+                "{what}: {says:?} {card:?}"
+            );
+            assert!(says[1] - talk[1] >= 80.0, "{what}: of the talk {} is left", says[1] - talk[1]);
+            assert!(stop[1] >= around[1] && ends(stop) <= high, "{what}: {stop:?}");
+            if name != "away" {
+                assert_eq!(s.all(".box .send.stops").len(), 1, "{what}: it can be stopped");
+            }
+        }
+    }
+}
+
+/// Each card stands on its own box, as wide as that and near it, and what one does with one of them changes nothing at the other.
+#[test]
+fn each_card_belongs_to_its_own_box() {
+    for (name, mut s) in [("two sessions", two_beside()), ("who helps it", helper_beside())] {
+        s.until("both ask", |s| s.all(OVER).len() == 2);
+        s.run(600.0);
+        let near = |s: &mut Screen| {
+            for card in s.all(OVER) {
+                let talk = s.window.ui.closest(card, ".talk").unwrap();
+                let around = s.part(talk, ".box");
+                let [is, around] = [card, around].map(|it| s.rect(it));
+                let by = [is[0] - around[0], around[0] + around[2] - is[0] - is[2], around[1] - is[1] - is[3]];
+                assert!(by[..2].iter().all(|it| (0.0..=16.0).contains(it)), "{name}: {is:?} at {around:?}");
+                assert!((4.0..=14.0).contains(&by[2]), "{name}: {is:?} over {around:?}");
+            }
+        };
+        near(&mut s);
+        let says = |s: &Screen| s.each(".over-card .ask-line .ask-is");
+        let had = (says(&s), s.each(".over-card .ask-title"));
+        assert_ne!(had.1[0], had.1[1], "{name}");
+        let [first, second] = [0, 1].map(|n| s.all(OVER)[n]);
+        let one = s.window.ui.query_all_in(second, ".ask-body.is-open .ask-one").unwrap()[1];
+        s.press_with(one, stencil_ui::PointerButton::Primary);
+        s.run(500.0);
+        near(&mut s);
+        let open = |s: &Screen, card| s.window.ui.text_content(s.part(card, ".ask-body.is-open .ask-asks"));
+        assert_eq!(open(&s, first), "Which boxes?", "{name}: the other one stays");
+        assert_ne!(open(&s, second), "Which paper?", "{name}");
+        let send = s.part(second, SEND);
+        s.press_with(send, stencil_ui::PointerButton::Primary);
+        s.until("one is sent", |s| s.all(".over-card:not(.card-goes)").len() == 1);
+        s.run(500.0);
+        assert_eq!(s.each(".over-card .ask-title"), ["Before I begin"], "{name}");
+    }
 }
 
 /// `NOVA_PICTURES=<folder>`: as it comes, after two answers, with words in the box, and one more that waits behind it.
