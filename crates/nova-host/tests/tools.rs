@@ -4306,6 +4306,7 @@ async fn a_helper_that_names_another_model_does_not_inherit_the_parents_effort()
 
 async fn helper_parent(models: serde_json::Value, model: &str, effort: &str) -> (Place, ThingId) {
     let folder = tempfile::tempdir().unwrap();
+    let none = models.as_array().unwrap().is_empty();
     let all = json!([{"name":"claude","version":"1","signed_in":true,"models":models}]);
     std::fs::write(folder.path().join("agents.json"), all.to_string()).unwrap();
     let (host, w) = (Engine::start(folder.path()), Window::open(folder.path()));
@@ -4317,7 +4318,7 @@ async fn helper_parent(models: serde_json::Value, model: &str, effort: &str) -> 
         .w
         .got
         .iter()
-        .any(|it| matches!(it, Got::Agents(all) if all.iter().any(|a| a.name == "claude" && !a.models.is_empty())))
+        .any(|it| matches!(it, Got::Agents(all) if all.iter().any(|a| a.name == "claude" && a.version.is_some() && a.models.is_empty() == none)))
     {
         assert!(Instant::now() < until, "no models");
         p.w.send(Up::Get { id: 1, get: Get::Agents });
@@ -4338,6 +4339,30 @@ async fn helpers_on(models: serde_json::Value, cases: &[(&str, Option<&str>)]) {
         assert_eq!(got.agent, "claude");
         assert_eq!(got.model.as_deref(), Some(model));
         assert_eq!(got.effort.as_deref(), effort, "{model}");
+    }
+}
+
+/// "default" and the model behind it are one, and what nobody knows takes nothing away.
+#[tokio::test]
+async fn a_helper_keeps_the_effort_of_a_parent_that_stands_on_the_default() {
+    let listed = json!([{"name":"opus","efforts":["medium","high"]}, "plain"]);
+    for (models, parent, says, effort) in [
+        (listed.clone(), "default", json!({}), Some("high")),
+        (listed.clone(), "default", json!({"model":"default"}), Some("high")),
+        (listed.clone(), "default", json!({"model":"opus"}), Some("high")),
+        (listed.clone(), "default", json!({"effort":"medium"}), Some("medium")),
+        (listed, "default", json!({"model":"plain"}), None),
+        (json!([]), "default", json!({}), Some("high")),
+        (json!([]), "opus", json!({"model":"plain"}), Some("high")),
+        (json!([]), "opus", json!({"model":"plain","effort":"low"}), Some("low")),
+    ] {
+        let (mut p, boss) = helper_parent(models.clone(), parent, "high").await;
+        let mut given = json!({"name":"Helper","words":"say hello"});
+        given.as_object_mut().unwrap().extend(says.as_object().unwrap().clone());
+        p.does(boss, &tool("start", given)).await;
+        let id = p.come("Helper").await;
+        let Kind::Thread { pick: Some(got) } = &p.w.thing(id).kind else { panic!() };
+        assert_eq!(got.effort.as_deref(), effort, "{parent} {says} {models}");
     }
 }
 
