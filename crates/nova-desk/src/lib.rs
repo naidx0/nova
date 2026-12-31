@@ -2454,6 +2454,15 @@ impl Desk {
         }
     }
 
+    /// From what covers it back to this session, whose side is put away and not ended.
+    pub fn goes_home(&mut self, thing: ThingId) {
+        self.go(View::Thing(thing));
+        let pane = self.tab().and_then(|it| it.pane_of(View::Thing(thing)));
+        if let Some(pane) = pane.filter(|it| self.aside(*it) == Some(Aside::Shown)) {
+            self.turn_side(pane);
+        }
+    }
+
     pub(crate) fn talk_in(&self, view: View) -> Option<ThingId> {
         view.thing().filter(|t| view == View::Thing(*t) && self.thing(*t).is_some_and(Thing::is_thread))
     }

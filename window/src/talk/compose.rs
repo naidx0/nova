@@ -397,8 +397,13 @@ fn round(doc: &mut Document, at: NodeId, thing: ThingId, button: Round, own: Opt
 /// The key that goes through what waits for the person.
 const WAITING: nova_desk::Key = nova_desk::Key { ctrl: true, cmd: false, shift: true, alt: false, name: "a" };
 
+const WAITS_FOR_YOU: &str = "1 waits for you";
+
 /// Where that key leads, said only over the box that one writes in. A new tab has those that wait under its box.
 pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
+    if asks_behind(nova, thing).is_some() {
+        return Some(Leads::On(1));
+    }
     (nova.desk.front() == View::Thing(thing)).then(|| nova.desk.key_leads()).flatten()
 }
 
@@ -627,7 +632,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                     }
                     if let Some(leads) = &leads {
                         <button class="key-leads" class:calls-you={matches!(leads, Leads::On(_))} on:click={press(|n| crate::keys::does(n, WAITING))}>
-                            <span class="fades">{match leads { Leads::On(1) => "1 waits for you".into(), Leads::On(many) => format!("{many} wait for you"), Leads::Back(to) => format!("Back to {to}") }}</span>
+                            <span class="fades">{match leads { Leads::On(1) => WAITS_FOR_YOU.into(), Leads::On(many) => format!("{many} wait for you"), Leads::Back(to) => format!("Back to {to}") }}</span>
                             <span class="tab-key">{crate::keys::here("Ctrl+Shift+A")}</span>
                         </button>
                     }
@@ -684,7 +689,10 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     ui!(retain doc, dock =>
         <div class="dock-in">
         <div class="box-above"><div class="looks-now">{|doc: &mut Document, at| crew::line(doc, at, nova, thing, &it)}
-                if !next.is_empty() { {|doc: &mut Document, at| crew::ways(doc, at, thing, from, next)} }</div>
+                if !next.is_empty() { {|doc: &mut Document, at| crew::ways(doc, at, thing, from, next)} }
+                if let Some(of) = asks_behind(nova, thing) {
+                    <button class="key-leads calls-you" on:click={press(move |n| n.act_then_type(|d| d.goes_home(of)))}><span class="fades">{WAITS_FOR_YOU}</span></button>
+                }</div>
             for (item, says) in waits.iter(), key = item.0 {
                 <div class="looks-waits"><span class="looks-says fades">{says}</span><span class="looks-when">{if works { "Waits until it is done" } else { "Waits for its turn" }}</span>
                     <button class="act bare" on:click={press({ let item = *item; move |n| n.act_then_type(|d| if let Some(from) = from { d.take_back(from, item) }) })}>{words::TAKE_BACK}</button></div>
