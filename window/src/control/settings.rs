@@ -15,6 +15,7 @@ use super::{Field, List, Page, change, may, programs, write};
 use crate::alerts::leave;
 use crate::float::Under;
 use crate::nova::Nova;
+use crate::over::rights::{self, ALLOWS};
 use crate::press::{choice, hand, press, taken, typing};
 use crate::rove::{several, several_drawn};
 use crate::setup::OFF;
@@ -27,22 +28,35 @@ const SHOW: &str = "Show in Finder";
 const SHOW: &str = "Show in Explorer";
 
 /// What is no setting of the desk, with other words for it, and where it stands. Rare: under "More".
-const OTHERS: [(&str, &str, List, bool, &str); 11] = [
+const OTHERS: [(&str, &str, List, bool, &str); 12] = [
     ("Set up", "start begin onboarding", List::SetUp, false, ""),
     (
         "Connections",
-        "services agents computers phone skills plugins mcp mail passwords sites",
+        "services agents accounts computers devices pair phone skills plugins mcp servers mail email gmail slack github passwords websites sign login log out",
         List::Connected,
         false,
         "",
     ),
-    ("Keys", "shortcuts keyboard hotkeys", List::Keys, false, ""),
-    ("This Mac", "permissions screen microphone camera press listen", List::Mac, false, ""),
-    ("Updates of Nova", "version newest check release changelog what is new", List::This, false, "#nova-news"),
-    (KEPT_IN, "folder files data disk where", List::This, false, "#show-work"),
-    (TELLS_NOBODY, "privacy tracking online", List::This, true, "#tells-nobody"),
-    (BROKE, "bug issue report feedback problem help wrong crash error support", List::This, true, "#tell-broke"),
-    (OFF, "remove uninstall delete", List::This, true, "#take-off"),
+    ("Keys", "shortcuts keyboard hotkeys keybindings", List::Keys, false, ""),
+    (super::THIS, "computer mac pc", List::This, false, ""),
+    (
+        ALLOWS,
+        "permissions screen recording accessibility microphone camera press listen allow",
+        List::This,
+        false,
+        ".right-line button",
+    ),
+    ("Updates of Nova", "version upgrade newest check release changelog news about", List::This, false, "#nova-news"),
+    (KEPT_IN, "folder files data disk storage path location backup", List::This, false, "#show-work"),
+    (TELLS_NOBODY, "privacy private tracking analytics data internet", List::This, true, "#tells-nobody"),
+    (
+        BROKE,
+        "bugs issue report feedback problem help wrong crash error support contact",
+        List::This,
+        true,
+        "#tell-broke",
+    ),
+    (OFF, "remove uninstall delete reset", List::This, true, "#take-off"),
     (PROGRAMS, "scripts ask door start sessions cli", List::Agents, true, "#programs-open"),
     (super::came::SORTS, "inbox letters mail rules model", List::Notifications, true, "#came-reader"),
 ];
@@ -76,15 +90,17 @@ pub fn finds(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
 /// All that fits what is looked for, from every page: a setting as it can be pressed there, and of the rest the way to it.
 pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let all = nova.desk.settings_for(&page.seeks);
-    let words: Vec<_> = page.seeks.split_whitespace().map(str::to_lowercase).collect();
+    let low = page.seeks.to_lowercase();
+    let words = nova_desk::telling(&low);
     let fits = |name: &str, also: &str| {
         let its = format!("{name} {also}").to_lowercase();
-        words.iter().all(|part| its.split([' ', ',']).any(|word| word.starts_with(&**part)))
+        words.iter().all(|part| its.split([' ', ',']).any(|word| word.starts_with(part)))
     };
     let there = |list: List, name: &str| {
         super::SETTINGS.iter().any(|it| it.0 == list)
             && (name != super::came::SORTS || super::came::has_reader(&nova.desk))
             && (name != PROGRAMS || !nova.desk.doors().is_empty())
+            && (name != ALLOWS || cfg!(target_os = "macos"))
             && (name != OFF || crate::setup::can_go())
     };
     let ways: Vec<_> = OTHERS.into_iter().filter(|it| there(it.2, it.0) && fits(it.0, it.1)).collect();
@@ -103,7 +119,8 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
 /// One page: what one changes now and then, and behind one line what one sets once.
 pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: List) -> NodeId {
     let all = nova.desk.settings().into_iter().filter(|it| super::of(it.sheet()) == list && list != List::This);
-    let (rare, few): (Vec<_>, Vec<_>) = all.partition(Setting::is_rare);
+    let stays = |it: &Setting| page.changed.as_ref().is_some_and(|all| all.contains(&it.key));
+    let (rare, few): (Vec<_>, Vec<_>) = all.partition(|it| it.is_rare() && !stays(it));
     // Somebody waits for a yes there.
     let asked = list == List::Agents && nova.desk.doors().iter().any(|it| !it.door.asks.is_empty());
     let more = page.more || asked;
@@ -113,14 +130,23 @@ pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: Lis
         List::This => true,
         _ => !rare.is_empty(),
     };
+    let mut parts: Vec<_> = match list {
+        List::Agents => vec!["other programs"],
+        List::Notifications => vec!["who sorts letters"],
+        List::This if crate::setup::can_go() => vec!["no telemetry", "tell us what broke", "take Nova off"],
+        List::This => vec!["no telemetry", "tell us what broke"],
+        _ => rare.iter().map(Setting::part).collect(),
+    };
+    parts.dedup();
     ui!(retain doc, at =>
         <div class="settings-page">
             for it in few.iter(), key = it.key { <div>{|doc: &mut Document, at| if it.key == MAY { may::draw(doc, at, nova) } else { own_line(doc, at, nova, page, it) }}</div> }
             if list == List::Browser { {|doc: &mut Document, at| crate::pages::imported(doc, at, nova)} }
             if list == List::This { {|doc: &mut Document, at| this(doc, at, nova)} }
+            if list == List::This && cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
             if has_more {
                 <button id="settings-more" class="row settings-more" aria-expanded={more.to_string()} on:click={press(|n| super::change(n, |page, _| page.more = !page.more))}>
-                    <span>{if more { "Less" } else { "More" }}</span><i:{Icon::ChevronDown12} class="caret"/></button>
+                    <span>{if more { "Less" } else { "More" }}if !more { <span class="settings-has">{format!(": {}", parts.join(", "))}</span> }</span><i:{Icon::ChevronDown12} class="caret"/></button>
                 {|doc: &mut Document, at| crate::unroll::rolls(doc, at, more, |doc, at| match list {
                     List::Agents => programs::draw(doc, at, nova),
                     List::Notifications => super::came::reader(doc, at, nova),

@@ -39,6 +39,8 @@ fn each_setting_is_on_one_page_and_a_page_begins_with_a_few() {
         page(&mut s, name);
         let few = there(&s);
         assert!(few.len() <= 5, "{name}: {few:?}");
+        let rare = |key: &&str| s.window.nova.desk.setting(key).is_some_and(|it| it.is_rare());
+        assert!(!few.iter().any(rare), "{name}: nobody changed one of them yet: {few:?}");
         if !s.all("#settings-more").is_empty() {
             s.press("#settings-more");
             s.run(600.0);
@@ -159,7 +161,7 @@ fn more_says_what_lies_in_it() {
         ("look", "names, old tabs and sessions, help while you write, the line under the box, the line at the bottom"),
         ("agents", "other programs"),
         ("browser", "your history, where agents work, what they open"),
-        ("this", "no telemetry, tell us what broke, take Nova off"),
+        ("this", "no telemetry, tell us what broke"),
     ] {
         page(&mut s, name);
         let says = s.says("#settings-more");

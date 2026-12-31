@@ -1,7 +1,8 @@
 //! Nova's settings, once: the page draws this list, and an agent whom the person asks for a change gets the same one.
 
 use crate::{
-    Desk, Fact, Ground, Help, Lines, SIZES, Show, SignIns, connected::here, models::models, search::WAYS, words,
+    Desk, Fact, Ground, Help, Lines, SIZES, Show, SignIns, connected::here, groups::ASKED_FOR, models::models,
+    search::WAYS, words,
 };
 use nova_model::{Browser, PageAnswer, Rights, ThingId, Tidy, tools::Set};
 
@@ -90,6 +91,8 @@ pub(crate) fn tidy_name(hours: u32) -> String {
 }
 const MARKS: &str = "bookmarks-bar";
 pub const LEARNS: &str = "help-learns";
+const UNDER_BOX: &str = "The line under the box shows";
+const AT_FOOT: &str = "The line at the bottom shows";
 const ON: &str = "on";
 const OFF: &str = "off";
 
@@ -140,6 +143,37 @@ impl Setting {
         matches!(self.key, "names" | TABS | SESSIONS | VISITS | PAGES | OPENS | "brings")
             || self.head == "While you write"
             || self.head.ends_with(" shows")
+    }
+
+    /// What was chosen before anybody chose. Only of what is rare.
+    fn begins(&self) -> &'static str {
+        match self.key {
+            TABS => "12",
+            SESSIONS => "0",
+            VISITS | PAGES | "brings" => OFF,
+            key if ASKED_FOR.iter().any(|fact| Fact::FOOT.iter().any(|it| it.0 == *fact && it.1 == key)) => OFF,
+            _ => ON,
+        }
+    }
+
+    /// The person chose it otherwise and wants to find it again.
+    pub fn is_changed(&self) -> bool {
+        self.is_rare() && self.now != self.begins()
+    }
+
+    /// In a few words, for the line behind which it lies.
+    pub fn part(&self) -> &'static str {
+        match self.key {
+            "names" => "names",
+            TABS | SESSIONS => "old tabs and sessions",
+            VISITS => "your history",
+            PAGES => "where agents work",
+            OPENS => "what they open",
+            "brings" => "sign-ins of other browsers",
+            _ if self.head == UNDER_BOX => "the line under the box",
+            _ if self.head == AT_FOOT => "the line at the bottom",
+            _ => "help while you write",
+        }
     }
 
     pub fn is_on(&self) -> bool {
@@ -331,10 +365,7 @@ impl Desk {
         let mut writes = |key, name, about: &str, is| all.push(switch(key, "While you write", name, about, is));
         HELPS.iter().for_each(|it| writes(it.1, it.2, if it.0 == Help::Next { &costs } else { "" }, self.helps(it.0)));
         writes(LEARNS, "Learn from what you write", "Only on this computer", self.learns());
-        for (head, facts) in [
-            ("The line under the box shows", Fact::UNDER.as_slice()),
-            ("The line at the bottom shows", Fact::FOOT.as_slice()),
-        ] {
+        for (head, facts) in [(UNDER_BOX, Fact::UNDER.as_slice()), (AT_FOOT, Fact::FOOT.as_slice())] {
             all.extend(facts.iter().map(|(fact, key, name)| switch(key, head, name, "", self.says(*fact))));
         }
         // First of all, for it says what agents do with everything else.

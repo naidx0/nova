@@ -376,6 +376,9 @@
 .settings-line > span:first-child { flex: 1 1 150px; min-width: 0; }
 .settings-line > .act.bare { margin-right: -10px; }
 .settings-more, .settings-goes-there { width: calc(100% + 2 * var(--hang) - 2 * var(--side, 12px)); min-height: 40px; margin: 0 calc(var(--side, 12px) - var(--hang)); padding: 0 var(--hang); color: var(--words2); }
+.settings-more { color: var(--words); text-align: left; }
+.settings-more > :first-child { min-width: 0; padding: 8px 0; }
+.settings-has { font: var(--second); color: var(--words3); }
 .settings-more > :last-child, .settings-goes-there > :last-child { margin-left: auto; }
 .settings-more[aria-expanded="true"] > .caret { transform: rotate(180deg); }
 .settings-none { padding: 10px var(--side, 12px); color: var(--words3); }

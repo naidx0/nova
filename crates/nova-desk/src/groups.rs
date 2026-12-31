@@ -106,7 +106,7 @@ const ALIKE: usize = 16;
 const END: usize = 12;
 
 /// The network is of no use to most.
-const ASKED_FOR: [Fact; 1] = [Fact::Network];
+pub(crate) const ASKED_FOR: [Fact; 1] = [Fact::Network];
 
 impl Desk {
     pub fn left(&self) -> &[Left] {

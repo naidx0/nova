@@ -101,11 +101,12 @@ pub enum List {
     Notifications,
     Connected,
     Keys,
-    /// This Nova itself.
+    /// This Nova on this computer, and what a Mac has to allow.
     This,
-    /// What a Mac has to allow.
-    Mac,
 }
+
+/// What a person calls it.
+const THIS: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This PC" };
 
 /// Each with its name for the code, and for the person.
 const SETTINGS: &[(List, &str, &str)] = &[
@@ -116,9 +117,7 @@ const SETTINGS: &[(List, &str, &str)] = &[
     (List::Notifications, "notifications", "Notifications"),
     (List::Connected, "connected", "Connections"),
     (List::Keys, "keys", "Keys"),
-    (List::This, "this-nova", "This Nova"),
-    #[cfg(target_os = "macos")]
-    (List::Mac, "mac", "This Mac"),
+    (List::This, "this", THIS),
 ];
 
 /// One of the five that go before what came in, and what it shows alone.
@@ -298,6 +297,8 @@ pub struct Page {
     seeks: String,
     /// What is rare on this page of the settings is there too.
     more: bool,
+    /// What of it stands at once, for the person had chosen it otherwise when they came to this page. Nothing: not looked yet.
+    changed: Option<Vec<&'static str>>,
 }
 
 #[derive(Default)]
@@ -314,6 +315,9 @@ impl Page {
             self.show(Self::rests(d));
         } else if matches!(self.list, List::Inbox | List::Nova) {
             self.show(if self.begins_new { List::SetUp } else { List::Look });
+        }
+        if d.over() == Over::Settings && self.changed.is_none() {
+            self.changed = Some(d.settings().iter().filter(|it| it.is_changed()).map(|it| it.key).collect());
         }
         self.hides(d, clock);
         let Self { through, begun, .. } = self;
@@ -1228,9 +1232,6 @@ pub fn to(nova: &mut Nova, to: nova_desk::Where) {
         Where::Routines => itself::show(nova, None),
         Where::Changes => nova.desk.session_here().into_iter().for_each(|it| crate::changes::come(nova, it)),
         Where::Plan => nova.desk.session_here().into_iter().for_each(|it| crate::plans::open(nova, it)),
-        #[cfg(target_os = "macos")]
-        Where::Mac => open(nova, List::Mac),
-        #[cfg(not(target_os = "macos"))]
         Where::Mac => open(nova, List::This),
     }
 }
@@ -1332,7 +1333,10 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     if flush || nova.desk.over() != Over::Settings && list != Page::rests(&nova.desk) {
         change(nova, |_, _| ());
     }
-    let rights = crate::over::rights::turn(nova, nova.desk.over() == Over::Settings && list == List::Mac);
+    let rights = crate::over::rights::turn(
+        nova,
+        cfg!(target_os = "macos") && nova.desk.over() == Over::Settings && list == List::This,
+    );
     let cards = cards::turn(nova);
     nova.see::<Mine>().0.borrow_mut().begins_new = cards::first(nova);
     if (reach::sees_does(nova) && nova.desk.at_library()
@@ -1695,7 +1699,6 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
                             None => settings::found(doc, at, nova, page),
                             Some(List::Connected) => connected::draw(doc, at, nova, page),
                             Some(List::Keys) => settings::keys(doc, at, nova),
-                            Some(List::Mac) => crate::over::rights::draw(doc, at, nova),
                             Some(List::SetUp) => cards::draw(doc, at, nova),
                             Some(list) => settings::sheet(doc, at, nova, page, list),
                         }}</div>
