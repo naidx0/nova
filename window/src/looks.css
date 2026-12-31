@@ -29,6 +29,8 @@
 /* Nova's own talk lies on glass, which is lighter than the page. */
 .dusk .talk-on-glass { --box-ground: #3d3d3d; }
 .black .talk-on-glass { --box-ground: #252525; --writes: rgb(52 52 52); }
+/* The small window over other programs has its own ground in each look, and its box one tone. */
+.black .over .talk-on-glass { --writes: rgb(72 72 72); }
 /* Flat glass needs a little less white in Ultra black, and more in Dusk, or it is not told from the page. */
 /* Over white the rows of clear glass in Dusk have to be told from each other and leave white words readable. With 7 and 12 of 100
    only one grey did that, and which one it is goes by how a system rounds. With these there is room for one more or less. */
