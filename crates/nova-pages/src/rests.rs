@@ -123,9 +123,47 @@ pub fn weight(said: u64, asleep: Duration) -> Option<u64> {
     }
 }
 
+/// The window reads no picture that is wider or higher.
+const SIDE: f64 = 4096.0;
+
+/// How much smaller a picture of so many dots is taken.
+pub fn fits(wide: f64, high: f64) -> f64 {
+    _ = (wide, high, SIDE);
+    1.0
+}
+
+/// Of what one saw last, all tabs together: which go. `all`: since when, and how many bytes.
+pub fn too_many(all: &[(Instant, usize)]) -> Vec<usize> {
+    _ = all;
+    vec![]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_no_larger_than_the_window_reads_and_keeps_its_shape() {
+        for (wide, high) in [(1600.0, 1000.0), (4096.0, 2000.0), (4600.0, 2600.0), (3000.0, 7680.0)] {
+            let by = fits(wide, high);
+            // The engine takes each part of a dot for a whole one.
+            assert!((wide * by).ceil() <= SIDE && (high * by).ceil() <= SIDE, "{wide} by {high}: {by}");
+            assert!(by == 1.0 || (wide * by).max(high * by) > SIDE - 8.0, "{wide} by {high}: {by}");
+            assert_eq!(by == 1.0, wide <= SIDE && high <= SIDE);
+        }
+    }
+
+    /// The one that nobody saw for longest goes first, and only as many as have to.
+    #[test]
+    fn all_pictures_together_have_a_limit() {
+        let now = now();
+        let ago = |minutes: u64| now - Duration::from_secs(60 * minutes);
+        let mb = 1 << 20;
+        assert_eq!(too_many(&[(ago(3), 8 * mb), (ago(1), 8 * mb)]), [0; 0], "just enough room");
+        assert_eq!(too_many(&[(ago(1), 6 * mb), (ago(3), 6 * mb), (ago(2), 6 * mb)]), [1]);
+        assert_eq!(too_many(&[(ago(1), 9 * mb), (ago(3), 5 * mb), (ago(2), 9 * mb)]), [1, 2]);
+        assert_eq!(too_many(&(0..300).map(|n| (ago(n), mb / 2)).collect::<Vec<_>>()).len(), 268);
+    }
 
     const GB: u64 = 1 << 30;
 

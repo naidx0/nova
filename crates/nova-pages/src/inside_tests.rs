@@ -93,6 +93,45 @@ fn what_nobody_can_look_into_counts_as_written() {
     }
 }
 
+/// One who tried a filter and took it back left nothing there. A site may have changed it by itself before the hand came.
+#[test]
+fn a_choice_counts_only_when_it_is_other_than_the_page_had_it() {
+    let has = r#"const input = { localName: "input" }, box = element({ ...input, type: "checkbox", value: "on", checked: true });
+        const slider = element({ ...input, type: "range", value: "50" }), list = element({ localName: "select", value: "a", options: [{ selected: true }, { selected: false }] });
+        const a = element({ ...input, type: "radio", name: "size", value: "a", checked: true }), b = element({ ...a, value: "b", checked: false });
+        a.form = b.form = { elements: [name, a, b] };
+        const hand = (it, does, at = it) => { happens("pointerdown", at); does(); happens("input", it); };
+        const ticks = () => hand(box, () => box.checked = !box.checked);
+        const slides = (to) => hand(slider, () => slider.value = to);
+        const picks = (n) => hand(list, () => list.options.forEach((it, at) => it.selected = at === n));
+        const takes = (it) => hand(it, () => { a.checked = it === a; b.checked = it === b; });"#;
+    for (how, does, told) in [
+        ("a box", "ticks()", "typed here"),
+        ("a box, and back", "ticks(); ticks()", "typed here|typed none"),
+        ("three times", "ticks(); ticks(); ticks()", "typed here|typed none|typed here"),
+        (
+            "by its words",
+            "hand(box, () => box.checked = false, element({ closest: (it) => it === 'label' ? { control: box } : null })); ticks()",
+            "typed here|typed none",
+        ),
+        (
+            "with the keys",
+            r#"key(box, " "); box.checked = false; happens("input", box); ticks()"#,
+            "typed here|typed none",
+        ),
+        ("a slider", "slides('70')", "typed here"),
+        ("a slider, and back", "slides('70'); slides('50')", "typed here|typed none"),
+        ("a list", "picks(1)", "typed here"),
+        ("a list, and back", "picks(1); picks(0)", "typed here|typed none"),
+        ("one of two", "takes(b)", "typed here"),
+        ("one of two, and back", "takes(b); takes(a)", "typed here|typed none"),
+        ("back, but words stand there", r#"ticks(); name.value = "x"; happens("input", name); ticks()"#, "typed here"),
+        ("changed by nobody knows what", r#"box.checked = false; happens("input", box)"#, "typed here"),
+    ] {
+        assert_eq!(of_words(&format!("{has} {does}")), told, "{how}");
+    }
+}
+
 /// A page that was only read goes after half an hour. Nova hears once of each document that somebody did something in it.
 #[test]
 fn nova_knows_whether_a_hand_did_something_there() {

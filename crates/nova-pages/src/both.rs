@@ -544,6 +544,15 @@ impl Pages {
         page.last.borrow().as_ref().filter(|_| page.is_behind_its_picture()).map(|it| it.1.clone())
     }
 
+    /// Whether the window shows that picture over the page. It could not read it, or has no room for it: then nothing lies over
+    /// the page, and it takes each press.
+    pub fn shows_last(&self, _id: PageId, _on: bool) {}
+
+    /// How many of those pictures there are, and their bytes.
+    pub fn lasts(&self) -> (usize, usize) {
+        (0, 0)
+    }
+
     /// What shows of the page now, as JPEG: quick, for the moment that something lies over it.
     pub fn still(&self, id: PageId, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
         let (says, fails) = either(done);

@@ -122,6 +122,23 @@ fn what_one_saw_of_it_last_is_as_large_as_it_was() {
     assert!(w.pages.last(page).is_none(), "nobody shows it any longer");
 }
 
+/// The window reads no picture that is wider or higher than 4096.
+#[cfg_attr(windows, test)]
+fn what_one_saw_in_a_very_wide_window_is_no_larger_than_the_window_reads() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let page = w.open_as(Profile::Mine, "/keeps");
+    let (_room, place) = pane(&w, 4600, 700);
+    w.pages.place(page, place);
+    w.wait(Duration::from_secs(1));
+    w.pages.place(page, None);
+    three(&w);
+    goes(&w, page, "a page that somebody saw");
+    let (wide, high) = size_of(&w.pages.last(page).expect("what one saw of it"));
+    assert!((3000..=4096).contains(&wide), "{wide} by {high}");
+    assert!((wide * 700).abs_diff(high * 4600) <= 4600, "{wide} by {high} is another shape");
+}
+
 #[cfg(windows)]
 #[test]
 fn what_one_saw_of_it_last_is_what_was_there() {
@@ -462,6 +479,7 @@ fn no_press_goes_through_the_picture_that_lies_over_a_page() {
         assert!(w.pages.last(page).is_some(), "{path} has a picture that lies over it");
         w.clear();
         let before = pressed();
+        w.pages.shows_last(page, true);
         w.pages.place(page, place);
         // Looked at right before each press: between two tries news comes in too.
         w.until("its first words", || {
@@ -478,6 +496,53 @@ fn no_press_goes_through_the_picture_that_lies_over_a_page() {
         w.until("a press", || pressed() - before == 1);
         w.pages.place(page, None);
     }
+}
+
+/// The window could not read the picture, or never asked for it. A page that one sees takes every press.
+#[cfg(windows)]
+#[test]
+fn where_no_picture_is_shown_the_page_takes_each_press() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let page = shown(&w, "/under-late");
+    three(&w);
+    goes(&w, page, "a page that comes back slowly");
+    assert!(w.pages.last(page).is_some());
+    let (_room, place) = pane(&w, 700, 500);
+    w.clear();
+    w.pages.shows_last(page, false);
+    w.pages.place(page, place);
+    w.until("a press before all of it is there", || {
+        let drawn = w.heard(page, |n| *n == News::Drawn);
+        assert!(!drawn || w.site.asked().iter().any(|it| it.contains(" /pressed ")), "no press came through");
+        for does in [Does::Down(Button::Left), Does::Up(Button::Left)] {
+            w.pages.mouse(page, Mouse { does, at: (300, 300), held: [false; 3], ctrl: false, shift: false });
+        }
+        w.wait(Duration::from_millis(20));
+        drawn
+    });
+}
+
+/// One sees what it was while the server is silent, and never waits longer than ten seconds from the press for the page to
+/// take one: when its document comes after that, it is the page itself that one sees.
+#[cfg_attr(windows, test)]
+fn a_server_that_is_silent_holds_no_press_back() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let page = shown(&w, "/silent");
+    three(&w);
+    goes(&w, page, "a page whose server grows silent");
+    let (_room, place) = pane(&w, 700, 500);
+    w.clear();
+    w.pages.shows_last(page, true);
+    w.pages.place(page, place);
+    w.wait(Duration::from_secs(11));
+    assert!(w.pages.last(page).is_some() && !w.heard(page, |n| *n == News::Drawn), "nothing else is there yet");
+    let came = || w.site.asked().iter().filter(|it| it.contains(" /it-came ")).count() == 2;
+    w.until("its document", came);
+    w.wait(Duration::from_millis(1500));
+    assert!(w.heard(page, |n| *n == News::Drawn), "heard {:?}", w.news.borrow());
+    assert!(w.pages.last(page).is_none());
 }
 
 /// The microphone is made up by the engine. On a Mac this bare program has none.

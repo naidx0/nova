@@ -185,12 +185,16 @@ pub fn fit(doc: &mut Document, nova: &crate::nova::Nova) {
     doc.toggle_class(body, "web-blurs", blurs);
 }
 
-/// A page that was put away comes back into this node. Until it has drawn itself one sees what it looked like, and no empty place.
-pub fn was(doc: &mut Document, node: NodeId, picture: &[u8]) {
-    let Some(dots) = pixels(picture).map(|it| Arc::unwrap_or_clone(it.0)).filter(|it| it.width > 0) else { return };
+/// A page that was put away comes back into this node. Until it has drawn itself one sees what it looked like, and no empty
+/// place. False: it cannot be shown.
+pub fn was(doc: &mut Document, node: NodeId, picture: &[u8]) -> bool {
+    let Some(dots) = pixels(picture).map(|it| Arc::unwrap_or_clone(it.0)).filter(|it| it.width > 0) else {
+        return true;
+    };
     let high = dots.height as f32 / dots.width as f32;
     let key = doc.add_image_for(node, dots);
     doc.update_painted::<Hole, _>(node, |it| it.before = Some((key, high)));
+    true
 }
 
 /// Whether one still sees what it looked like.
@@ -240,6 +244,63 @@ fn a_page_that_comes_back_looks_as_it_did_until_it_has_drawn_itself() {
         super::tests::hears(&mut s, thing, end.clone());
         assert_eq!(stands(&s), None, "after {end:?}");
     }
+}
+
+/// The page itself lies there then, and takes each press.
+#[cfg(test)]
+#[test]
+fn a_picture_that_cannot_be_read_is_said_to_be_none() {
+    use stencil_ui::color::Rgba8;
+
+    let mut s = crate::tests::Screen::new();
+    super::tests::page(&mut s);
+    let node = s.one(".page-lies");
+    s.window.ui.set_painted(node, Hole::default());
+    let (mut wide, mut fits) = (vec![], vec![]);
+    stencil_image::encode_png(4600, 2, &[Rgba8([200, 0, 0, 255]); 9200], &mut wide).unwrap();
+    stencil_image::encode_png(4096, 2, &[Rgba8([200, 0, 0, 255]); 8192], &mut fits).unwrap();
+    for (picture, shown, what) in
+        [(&b"nothing"[..], false, "no picture"), (&wide, false, "too wide"), (&fits, true, "one")]
+    {
+        assert_eq!(was(&mut s.window.ui, node, picture), shown, "{what}");
+        assert_eq!(shows_before(&s.window.ui, node), shown, "{what}");
+    }
+}
+
+/// While a server is silent one could take the picture for the page, and wonder why it takes no press.
+#[cfg(test)]
+#[test]
+fn what_one_saw_before_says_that_it_is_not_the_page() {
+    use nova_pages::News;
+    use stencil_ui::color::Rgba8;
+
+    let mut s = crate::tests::Screen::new();
+    let thing = super::tests::page(&mut s);
+    let node = s.one(".page-lies");
+    s.window.ui.set_painted(node, Hole::default());
+    assert!(s.all(".page-was").is_empty());
+    let mut picture = vec![];
+    stencil_image::encode_png(16, 8, &[Rgba8([40, 90, 160, 255]); 128], &mut picture).unwrap();
+    was(&mut s.window.ui, node, &picture);
+    super::tests::hears(&mut s, thing, News::Loading);
+    s.run(100.0);
+    let there = |s: &crate::tests::Screen| {
+        s.window.ui.node(s.one(".page-was")).style().computed.number(Property::Opacity).unwrap_or(1.0)
+    };
+    assert_eq!(there(&s), 0.0, "most pages are there before one could read it");
+    s.run(2000.0);
+    s.still("page-says-that-it-is-a-picture");
+    assert_eq!(there(&s), 1.0);
+    assert_eq!(s.says(".page-was"), "This is how you left it. The page is still loading.");
+    super::tests::hears(&mut s, thing, News::Failed("The page could not be loaded: this computer is offline.".into()));
+    s.run(100.0);
+    assert!(s.all(".page-was").is_empty(), "the line above says it");
+    super::tests::hears(&mut s, thing, News::Loading);
+    s.run(100.0);
+    assert_eq!(s.all(".page-was").len(), 1);
+    super::tests::hears(&mut s, thing, News::Drawn);
+    s.run(100.0);
+    assert!(s.all(".page-was").is_empty(), "the page is there");
 }
 
 /// On a flight one still reads what stood there, and the line says why nothing comes.
