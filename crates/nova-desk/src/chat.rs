@@ -3070,6 +3070,57 @@ mod tests {
         assert!(chat.listed().is_empty());
     }
 
+    #[test]
+    fn a_follow_up_waits_for_a_turn_started_by_another_agent() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let mut letter = said(Sent::Starting);
+        let Body::Said(it) = &mut letter else { unreachable!() };
+        it.by = Who::Agent(ThingId(id(99)));
+        let second = item(4, 1, None, said(Sent::Waiting));
+        chat.take(vec![item(1, 1, Some(1), said(Sent::Taken)), item(2, 1, Some(2), letter)]);
+        chat.typed(vec![Typed { item: second.clone(), state: State::Going }]);
+        assert_eq!(chat.listed(), &[second.id]);
+        chat.take(vec![item(3, 1, Some(1), Body::Ended(Ended::default()))]);
+        assert_eq!(chat.listed(), &[second.id]);
+        chat.take(vec![second.clone()]);
+        assert_eq!(chat.listed(), &[second.id]);
+        assert_eq!(chat.goes, None);
+    }
+
+    #[test]
+    fn a_follow_up_waits_when_another_message_joins_the_starting_turn() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let third = item(5, 1, None, said(Sent::Waiting));
+        let second = Item { stands: Some(4), ..item(3, 2, Some(2), said(Sent::Starting)) };
+        chat.take(vec![
+            item(1, 1, Some(1), said(Sent::Taken)),
+            item(2, 2, Some(2), said(Sent::Taken)),
+            second.clone(),
+            item(4, 1, Some(1), Body::Ended(Ended::default())),
+            third.clone(),
+        ]);
+        assert_eq!(chat.listed(), &[second.id, third.id]);
+        assert_eq!(chat.goes, None);
+    }
+
+    #[test]
+    fn a_follow_up_waits_through_the_first_reply() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let second = item(4, 1, None, said(Sent::Waiting));
+        chat.take(vec![
+            item(1, 1, Some(1), said(Sent::Taken)),
+            item(2, 2, Some(2), said(Sent::Taken)),
+            item(3, 1, Some(1), Body::Ended(Ended::default())),
+            second.clone(),
+        ]);
+        chat.take(vec![item(5, 1, Some(2), Body::Words { text: "Answer".into(), done: true })]);
+        assert_eq!(chat.listed(), &[second.id]);
+        assert_eq!(chat.goes, None);
+        chat.take(vec![item(6, 1, Some(2), Body::Ended(Ended::default()))]);
+        chat.take(vec![item(4, 2, Some(3), said(Sent::Starting))]);
+        assert!(chat.listed().is_empty());
+    }
+
     /// Entries come, change and are asked for from further up, all by chance. `refresh` compares itself with the slow way.
     #[test]
     fn who_came_late_is_the_same_as_for_one_who_goes_through_the_whole_talk() {
