@@ -184,6 +184,12 @@ pub enum Act {
         batch: crate::BatchId,
         things: Vec<ThingId>,
         does: crate::DoBatch,
+        /// For `Stop`: the work of each of these that whoever pressed it saw, in their order, and what the press takes back. As in
+        /// `Halt`. 0 or none: whatever runs there.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tasks: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<ItemId>,
         /// As in `Settle`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<Ms>,
@@ -226,6 +232,9 @@ pub enum Act {
         thing: ThingId,
         task: u32,
         now: bool,
+        /// The messages that the same press takes back. One of them can begin in that moment, and then the Stop is for it too.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<ItemId>,
     },
     Answer {
         ask: AskId,

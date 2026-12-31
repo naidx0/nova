@@ -286,7 +286,14 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
             Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill }
         }
         74 => Act::Board { id: thing, board: nova_model::Board { on: true, at: 1 } },
-        73 => Act::Batch { batch: BatchId(id), things: vec![thing], does: DoBatch::Stop, at: None },
+        73 => Act::Batch {
+            batch: BatchId(id),
+            things: vec![thing],
+            does: DoBatch::Stop,
+            at: None,
+            tasks: vec![],
+            with: vec![],
+        },
         68 => Act::BringSkill { id: nova_model::SkillGoneId(id), workspace },
         42 => Act::SwitchSkill { workspace, skill: nova_model::SkillId::Home("notes".into()), on: false },
         43 => Act::AddSkill {

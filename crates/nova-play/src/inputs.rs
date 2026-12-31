@@ -268,7 +268,17 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 BatchPutAway => DoBatch::PutAway,
                 _ => DoBatch::BringBack,
             };
-            return send(act(Act::Batch { batch: BatchId::new(), things: vec![thing], does, at: None }), missing);
+            return send(
+                act(Act::Batch {
+                    batch: BatchId::new(),
+                    things: vec![thing],
+                    does,
+                    at: None,
+                    tasks: vec![],
+                    with: vec![],
+                }),
+                missing,
+            );
         }
         // It waits for no room.
         StartNow => return send(act(Act::StartNow { thing: work.thread, at: None }), late),

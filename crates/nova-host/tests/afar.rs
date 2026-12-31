@@ -532,6 +532,10 @@ fn came(seat: &Seat, boss: ThingId) -> Vec<String> {
     seat.talk().into_iter().filter(|it| it.0 == Some(Who::Agent(boss))).map(|it| it.1).collect()
 }
 
+fn notes(seat: &Seat) -> Vec<String> {
+    seat.items().into_iter().filter_map(|it| if let Body::Note(words) = it.body { Some(words) } else { None }).collect()
+}
+
 fn answers(seat: &Seat) -> String {
     let line = |i: Item| match i.body {
         Body::Call(call) => Some(call.out),
@@ -1141,7 +1145,45 @@ async fn a_stop_that_waited_for_the_line_ends_nothing_that_began_there_since() {
         let row = until_row(&mut far, id, "it rests there", |it| !it.busy()).await;
         assert_eq!(&*row.line, "Something else", "a window of before: {old}");
         until_row(&mut near, id, "it rests here", |it| !it.busy() && it.line == "Something else").await;
+        // Whoever read "Stops as soon as it is back" hears that it did not.
+        near.open(id);
+        until(&mut near, "that it goes on", |s| notes(s).iter().any(|it| it == nova_model::HAD_ENDED_GOES_ON)).await;
     }
+}
+
+/// "End now" too, for work there that is over when it arrives.
+#[tokio::test]
+async fn an_end_that_comes_there_too_late_says_so() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Waits", "say One")).await;
+    let id = helper(&mut far, it.boss, "Waits").await.id;
+    let row = until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
+    assert!(row.task > 0, "that computer counts");
+    near.does(say(id, "wait", How::Next)).await;
+    until_row(&mut near, id, "at something else", |it| it.busy() && it.task > row.task).await;
+    near.open(id);
+    // What it took back is known there alone, so that computer says whether it is for what runs.
+    near.does(Act::Halt { thing: id, task: row.task, now: true, with: vec![ItemId::new()] }).await;
+    until(&mut near, "that it goes on", |s| notes(s).iter().any(|it| it == nova_model::HAD_ENDED_GOES_ON)).await;
+    let now = until_row(&mut far, id, "it goes on there", |it| it.busy()).await;
+    far.does(now.halt(false)).await;
+}
+
+/// The press took back what waited there, and that began in the same moment. The Stop is for it too.
+#[tokio::test]
+async fn a_stop_there_is_also_for_the_message_that_it_takes_back() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Waits", "say One")).await;
+    let id = helper(&mut far, it.boss, "Waits").await.id;
+    let row = until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
+    let item = ItemId::new();
+    let (text, files, pick) = ("wait".into(), vec![], None);
+    near.does(Act::Say { thing: id, item, text, files, pick, how: How::Next, chosen: vec![] }).await;
+    until_row(&mut near, id, "at it", |it| it.busy() && it.task > row.task).await;
+    near.does(Act::Halt { thing: id, task: row.task, now: false, with: vec![item] }).await;
+    until_row(&mut near, id, "it stopped", |it| !it.busy()).await;
 }
 
 /// Words go there, and Stop right after them, before that computer said that it is at them. Then "End now", which it knows too.
@@ -1154,7 +1196,7 @@ async fn a_stop_right_behind_words_that_go_there_is_for_those_words() {
     let row = until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
     assert!(row.task > 0, "that computer counts");
     near.does(say(id, "wait", How::Next)).await;
-    near.does(Act::Halt { thing: id, task: row.task + 1, now: false }).await;
+    near.does(Act::Halt { thing: id, task: row.task + 1, now: false, with: vec![] }).await;
     // The words before it would wait for ever if they were still at work there.
     asks(&mut near, id, "say Two").await;
     until_row(&mut near, id, "the next words", |it| !it.busy() && it.line == "Two").await;

@@ -47,7 +47,7 @@
 //! it, and at each turn that Nova gives it one more part. The last part stays the last.
 //!
 //! Nova itself makes a routine of a sentence with a time in it. A run that was cut off says only that it goes on, when it
-//! had begun.
+//! had begun, or plays the next line of `left` if there is one.
 //!
 //! A file `plays.json` beside the log says what it does at a sentence of a person, `{"Are we open on Sundays?": "say Yes."}`,
 //! so that a picture shows what people say and not the script behind it. Said into its turn, it says what a `say` there has.
@@ -1151,7 +1151,7 @@ impl Talk {
             // What it had heard before it was cut off it remembers, as the real ones do.
             let began = format!("began {me}");
             if cut_off && (me.is_empty() || before.lines().any(|line| line == began)) {
-                text = "say I went on".into();
+                text = if self.log.has_left() { self.log.left() } else { "say I went on".into() };
             } else if !me.is_empty() {
                 self.log.note(&began);
             }

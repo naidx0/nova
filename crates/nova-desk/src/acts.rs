@@ -1169,7 +1169,9 @@ impl Desk {
         let slip = self.slips.get(&thing.0);
         let next = !it.busy() && slip.is_some_and(|it| it.acts.iter().any(|it| it.no.is_none() && begins(&it.act)));
         match (it.halt(now), next) {
-            (Act::Halt { thing, task, now }, true) => Act::Halt { thing, task: task.saturating_add(1), now },
+            (Act::Halt { thing, task, now, with }, true) => {
+                Act::Halt { thing, task: task.saturating_add(1), now, with }
+            }
             (act, _) => act,
         }
     }

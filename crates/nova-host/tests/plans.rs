@@ -829,6 +829,29 @@ async fn a_step_that_is_cut_off_goes_on_by_itself_and_is_told_once() {
     crate::drafts::check_generated_go_on(&mut shop.w, first).await;
 }
 
+/// A Stop that was pressed before is for what goes on by itself then.
+#[tokio::test]
+async fn a_step_that_was_cut_off_is_still_the_same_work() {
+    let mut shop = Shop::open().await;
+    shop.written(json!({"steps": [{"words": "wait", "helper": true}]})).await;
+    shop.start().await;
+    let first = shop.thread_of(0).await;
+    shop.w.until("it is at it", |w| w.thing(first).busy() && w.thing(first).task > 0).await;
+    let id = tools::short(shop.step(0).id.0);
+    let at = shop.at().to_owned();
+    shop.w.until("it began", |_| told(&at).contains(&format!("began {id}"))).await;
+    let press = shop.w.thing(first).halt(false);
+    let began = shop.w.starts.len();
+    shop.host.kill();
+    // So that its agent waits again.
+    std::fs::remove_file(at.join("pretend.log")).unwrap();
+    shop.host.start_again();
+    shop.w.until("the engine again", |w| w.starts.len() > began).await;
+    shop.w.until("it is at it again", |_| told(&at).contains(&format!("began {id}"))).await;
+    shop.w.ok(press).await;
+    shop.w.until("it stopped", |w| !w.thing(first).busy()).await;
+}
+
 #[tokio::test]
 async fn a_step_that_is_cut_off_again_and_again_stops_and_says_so() {
     let mut shop = Shop::open().await;

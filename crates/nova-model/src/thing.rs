@@ -771,7 +771,7 @@ impl Thing {
         match (self.id, self.task) {
             (thing, 0) if now => crate::Act::End { thing },
             (thing, 0) => crate::Act::Stop { thing },
-            (thing, task) => crate::Act::Halt { thing, task, now },
+            (thing, task) => crate::Act::Halt { thing, task, now, with: vec![] },
         }
     }
 

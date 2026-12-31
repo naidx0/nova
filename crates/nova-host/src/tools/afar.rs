@@ -423,7 +423,7 @@ fn wants_stop(w: &mut Write, it: &Far, thing: ThingId, turn: bool, task: Option<
     let waits: Vec<_> = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
     // One of these can be at work there already, and the Stop is for that too.
     let task = task.filter(|_| waits.is_empty());
-    wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: false, turn, task })
+    wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: false, turn, task, with: vec![] })
 }
 
 /// It stops there with all that it started there, also when it rests itself. False: it works here.
@@ -434,7 +434,12 @@ pub fn stops_all(w: &mut Write, thing: ThingId) -> Result<bool> {
     }
     if shut(&it).is_none() {
         let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
-        wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: true, turn: false, task: None })?;
+        wants(
+            w,
+            it.on.host.id,
+            thing,
+            ToDo::Stop { thing, instead: waits, all: true, turn: false, task: None, with: vec![] },
+        )?;
         keeps(w, thing, &it)?;
     }
     Ok(true)
@@ -641,7 +646,7 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
             wants_stop(w, &it, thing, guest, pressed)?;
         }
         Act::End { .. } if let Some(task) = pressed => {
-            wants(w, it.on.host.id, thing, ToDo::Act(Box::new(Act::Halt { thing, task, now: true })))?;
+            wants(w, it.on.host.id, thing, ToDo::Act(Box::new(Act::Halt { thing, task, now: true, with: vec![] })))?;
         }
         _ => there(w)?,
     }
@@ -1965,7 +1970,7 @@ impl Host {
             _ => None,
         };
         let done = match it.is {
-            ToDo::Stop { thing, instead, all, turn, task } => {
+            ToDo::Stop { thing, instead, all, turn, task, .. } => {
                 let runs = self.write(Keep::Disk, |w| {
                     // What came on another line can still stand behind this one. It is not done any more.
                     for id in instead {

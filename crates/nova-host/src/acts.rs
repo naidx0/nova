@@ -56,7 +56,7 @@ pub fn perform(
     there: bool,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
-    if let Act::Halt { thing, task, now } = act {
+    if let Act::Halt { thing, task, now, .. } = act {
         meant(w, *thing, *task, *now)?;
         if let Some(then) = tools::afar::perform(w, act, &by)? {
             return Ok(then);

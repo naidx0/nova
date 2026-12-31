@@ -1126,7 +1126,7 @@ impl Engine {
             }
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
             Act::Batch { .. } if self.no_batch => no(NoCode::Late),
-            Act::Batch { batch, ref things, does, at } => {
+            Act::Batch { batch, ref things, does, at, .. } => {
                 self.batched.push(it.act.clone());
                 let Some(Fact::Batch(mut its)) = row(&self.file, batch.0) else { return no(NoCode::Missing) };
                 let at = Thing::pressed_at(at, now);

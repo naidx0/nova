@@ -161,6 +161,9 @@ pub enum ToDo {
         /// on. An older Nova says none and looks at none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<u32>,
+        /// As in `Act::Halt`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<ItemId>,
     },
     /// What whoever started it may do now.
     Rights {

@@ -146,6 +146,85 @@ async fn a_stop_for_a_turn_that_is_over_leaves_the_message_behind_it() {
     assert_eq!(says(&w.act(again).await), "It had ended.");
 }
 
+/// The press takes back what waits and stops the turn. The turn ended in that moment and the message began: it cannot be taken
+/// back any more, and the Stop is for it too.
+#[tokio::test]
+async fn a_stop_is_also_for_the_message_that_the_same_press_takes_back() {
+    for now in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", NONE);
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let (thing, mut p, first) = works(&mut w, &mut programs).await;
+        let task = w.thing(thing).task;
+        let behind = ItemId::new();
+        let (text, files, pick) = ("second".into(), vec![], None);
+        w.ok(Act::Say { thing, item: behind, text, files, pick, how: How::Next, chosen: vec![] }).await;
+        p.end(first, Why::Done).await;
+        let second = p.begin().await;
+        p.words("w2", "Here").await;
+        w.until("the next one is at work", |w| w.words(thing).contains(&"Here")).await;
+        assert_eq!(w.no(Act::TakeBack { item: behind }).await, NoCode::Late);
+        // One that was taken back in time says nothing about another one that is at work.
+        let other = Act::Halt { thing, task, now, with: vec![ItemId::new()] };
+        assert_eq!(says(&w.act(other).await), ENDED);
+        w.ok(Act::Halt { thing, task, now, with: vec![behind] }).await;
+        if !now {
+            assert!(matches!(p.hear().await, Tell::Stop));
+            p.end(second, Why::Stopped).await;
+        }
+        w.ended(thing, 2).await;
+        w.until("it rests", |w| !w.busy(thing)).await;
+    }
+}
+
+/// What the window counts ahead for a message that is on its way is what the engine counts then.
+#[tokio::test]
+async fn a_stop_right_behind_a_message_ends_the_work_that_it_begins() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p, first) = works(&mut w, &mut programs).await;
+    p.end(first, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.until("it rests", |w| !w.busy(thing)).await;
+    let task = w.thing(thing).task + 1;
+    let (item, text, files, pick) = (ItemId::new(), "second".into(), vec![], None);
+    let say = Act::Say { thing, item, text, files, pick, how: How::Next, chosen: vec![] };
+    let halt = Do { id: ActId::new(), act: Act::Halt { thing, task, now: false, with: vec![] } };
+    w.send(Up::Do(Do { id: ActId::new(), act: say }));
+    w.send(Up::Do(halt.clone()));
+    w.until("the answer to the press", |w| w.done.iter().any(|it| it.0 == halt.id)).await;
+    assert_eq!(w.done.iter().find(|it| it.0 == halt.id).unwrap().1, Outcome::Ok);
+    w.until("it rests again", |w| !w.busy(thing)).await;
+}
+
+/// The number is kept over a restart: a press from before it is for what goes on by itself then, and not for what is new.
+#[tokio::test]
+async fn a_stop_pressed_before_a_restart_is_for_what_goes_on_after_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let thing = w.thread().await;
+    w.say(thing, "wait").await;
+    w.until("it is at work", |w| w.busy(thing)).await;
+    let (before, began) = (w.thing(thing).clone(), w.starts.len());
+    host.kill_and_start();
+    w.until("the engine again", |w| w.starts.len() > began).await;
+    // It goes on by itself, and that is the same work.
+    w.until("it goes on", |w| w.busy(thing) && w.thing(thing).task == before.task).await;
+    w.ok(before.halt(false)).await;
+    w.until("it stopped", |w| !w.busy(thing)).await;
+    w.say(thing, "wait").await;
+    w.until("something else", |w| w.busy(thing)).await;
+    assert_eq!(says(&w.act(before.halt(false)).await), ENDED);
+    assert_eq!(w.thing(thing).task, before.task + 1);
+    let now = w.thing(thing).halt(false);
+    w.ok(now).await;
+    w.until("it stopped", |w| !w.busy(thing)).await;
+}
+
 /// A window of 0.0.11 names no turn. It stops what runs, as it always did.
 #[tokio::test]
 async fn a_stop_from_an_older_window_ends_what_runs() {
@@ -239,6 +318,7 @@ async fn a_stop_ends_the_same_message_also_after_its_plan_opened_again() {
 #[tokio::test]
 async fn a_stop_ends_a_helper_that_was_begun_once_more() {
     let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("left"), "say Again at it ;; wait\n").unwrap();
     let _host = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
     let boss = w.thread().await;
@@ -248,15 +328,21 @@ async fn a_stop_ends_a_helper_that_was_begun_once_more() {
     w.until("a helper", |w| helper(w).is_some_and(|it| it.busy())).await;
     let it = helper(&w).unwrap();
     w.look_at(it.id).await;
-    w.ended(it.id, 2).await;
-    assert_eq!(w.notes(it.id), ["Its program ended in the middle, so Nova started it once more."]);
+    let again = "Its program ended in the middle, so Nova started it once more.";
+    let waits = |w: &Window| w.busy(it.id) && w.words(it.id).contains(&"Again at it");
+    w.until("it is at it again", waits).await;
+    assert_eq!(w.notes(it.id), [again]);
     assert!(it.task > 0 && w.thing(it.id).task == it.task, "it is the same work");
+    w.ok(it.halt(false)).await;
+    w.ended(it.id, 2).await;
+    assert_eq!(w.ends(it.id).last(), Some(&Why::Stopped));
 }
 
 /// It rests and waits for a command of its own. What it does with that is still the same.
 #[tokio::test]
 async fn a_stop_ends_a_session_that_its_own_command_woke() {
     let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("left"), "say It is there ;; wait\n").unwrap();
     let _host = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
     let thing = w.thread().await;
@@ -265,9 +351,13 @@ async fn a_stop_ends_a_session_that_its_own_command_woke() {
     w.say(thing, &format!("tool open {}", serde_json::json!({"what": command, "wake": true}))).await;
     w.ended(thing, 1).await;
     w.until("it waits for the command", |w| !w.busy(thing) && !w.thing(thing).commands.is_empty()).await;
-    let before = w.thing(thing).task;
-    w.ended(thing, 2).await;
+    let row = w.thing(thing).clone();
+    let before = row.task;
+    w.until("it woke", |w| w.busy(thing) && w.words(thing).contains(&"It is there")).await;
     assert!(before > 0 && w.thing(thing).task == before, "it is the same work");
+    w.ok(row.halt(false)).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.ends(thing).last(), Some(&Why::Stopped));
     w.until("it rests", |w| !w.busy(thing)).await;
     w.say(thing, "say Something else").await;
     w.ended(thing, 3).await;
@@ -331,7 +421,7 @@ fn an_older_version_reads_these_presses_and_sends_its_own() {
     assert_eq!((it.halt(false), it.halt(true)), (Act::Stop { thing }, Act::End { thing }));
     assert!(serde_json::to_value(&it).unwrap().get("task").is_none());
     it.task = 3;
-    assert_eq!(it.halt(false), Act::Halt { thing, task: 3, now: false });
+    assert_eq!(it.halt(false), Act::Halt { thing, task: 3, now: false, with: vec![] });
     let old = serde_json::json!({"stop": {"thing": thing, "step": null}});
     let stop: DoPlan = serde_json::from_value(old.clone()).unwrap();
     assert_eq!(stop, DoPlan::Stop { thing, step: None, seen: None });

@@ -58,11 +58,15 @@ fn a_stop_names_the_work_that_one_sees() {
     w.app.desk.stop(t);
     w.app.desk.stop(t);
     w.act();
-    assert_eq!(acts(&w), [Act::Halt { thing: t, task: 7, now: false }], "once, however often it is pressed");
+    assert_eq!(
+        acts(&w),
+        [Act::Halt { thing: t, task: 7, now: false, with: vec![] }],
+        "once, however often it is pressed"
+    );
     assert!(w.app.desk.stopping(t));
     w.app.desk.end_now(t);
     w.act();
-    assert_eq!(acts(&w)[1..], [Act::Halt { thing: t, task: 7, now: true }]);
+    assert_eq!(acts(&w)[1..], [Act::Halt { thing: t, task: 7, now: true, with: vec![] }]);
 }
 
 /// An engine of before counts nothing, and has no word for the new press.
@@ -92,7 +96,7 @@ fn a_stop_right_behind_a_message_is_for_the_work_that_it_begins() {
     w.app.desk.send(t, None);
     w.app.desk.stop(t);
     w.act();
-    assert_eq!(acts(&w).last(), Some(&Act::Halt { thing: t, task: 8, now: false }));
+    assert_eq!(acts(&w).last(), Some(&Act::Halt { thing: t, task: 8, now: false, with: vec![] }));
     // Into a turn that runs it is part of that.
     let t = works(&mut w, "Stock");
     w.app.ups.clear();
@@ -100,7 +104,7 @@ fn a_stop_right_behind_a_message_is_for_the_work_that_it_begins() {
     w.app.desk.send(t, None);
     w.app.desk.stop(t);
     w.act();
-    assert_eq!(acts(&w).last(), Some(&Act::Halt { thing: t, task: 7, now: false }));
+    assert_eq!(acts(&w).last(), Some(&Act::Halt { thing: t, task: 7, now: false, with: vec![] }));
 }
 
 #[test]
@@ -346,4 +350,72 @@ fn a_stop_for_a_step_says_which_try_it_saw() {
     w.act();
     let says = |step| Act::Plan(DoPlan::Stop { thing: t, step, seen: Some(plan.run(step)) });
     assert_eq!(acts(&w), [says(Some(step)), says(None)]);
+}
+
+/// What the same press takes back can begin in that moment. The Stop names it, so that it is for that too.
+#[test]
+fn a_stop_names_what_the_same_press_takes_back() {
+    let mut w = World::new(1);
+    w.app.die();
+    let t = works(&mut w, "Payments");
+    let run = Some(RunId(w.all[0].id()));
+    let first = w.all[0].item(t, run, Body::Words { text: "I look.".into(), done: true });
+    w.all[0].write(vec![], vec![first]);
+    w.rest();
+    w.app.desk.typed(t, "Count them");
+    w.app.desk.send(t, None);
+    w.act();
+    w.rest();
+    let item = w.app.desk.said_waiting(t)[0].item;
+    w.app.ups.clear();
+    w.app.desk.stop(t);
+    w.act();
+    let halt = Act::Halt { thing: t, task: 7, now: false, with: vec![item] };
+    assert_eq!(acts(&w), [Act::TakeBack { item }, halt]);
+}
+
+/// One that the person cannot do any more, because somebody else did it, says that, and nothing is gone without a word.
+#[test]
+fn what_somebody_did_meanwhile_is_told_at_the_press() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Stopped)]));
+    w.rest();
+    w.app.desk.turn_job(t, JobId(Uuid::from_u128(5)), true);
+    w.act();
+    anew(&mut w);
+    w.rest();
+    assert_eq!(w.app.notes.last().unwrap(), "No answer: started Shop [Do it now]");
+    w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Runs)]));
+    w.app.notes.clear();
+    (w.app.desk.do_missed(), w.act());
+    assert_eq!(w.app.notes, ["Changed meanwhile, so not done: started Shop"]);
+}
+
+/// A step is no plan, and what is kept or begun is not stopped.
+#[test]
+fn each_press_that_did_not_go_is_called_what_it_was() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Runs)]));
+    w.rest();
+    let step = w.app.desk.new_step(t, None, "Look");
+    w.rest();
+    type Press = Box<dyn Fn(&mut Desk)>;
+    let stop = move |step| -> Press { Box::new(move |d| d.do_plan(DoPlan::Stop { thing: t, step, seen: None })) };
+    let all: [(Press, &str); 3] = [
+        (stop(Some(step)), "stopped a step of the plan of Payments"),
+        (stop(None), "stopped the plan of Payments"),
+        (Box::new(move |d| d.keep_job(t, JobId(Uuid::from_u128(5)))), "kept Shop"),
+    ];
+    for (press, says) in all {
+        w.app.notes.clear();
+        press(&mut w.app.desk);
+        w.act();
+        anew(&mut w);
+        w.app.now += 30_000;
+        w.act();
+        w.rest();
+        assert!(w.app.notes.iter().any(|it| it.ends_with(says)), "{says}: {:?}", w.app.notes);
+    }
 }
