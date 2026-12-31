@@ -168,3 +168,85 @@ async fn a_batch_goes_with_its_session() {
     p.w.ok(Act::Delete { id: p.boss }).await;
     p.w.until("its batch is gone too", |w| w.batches.is_empty()).await;
 }
+
+fn press(batch: BatchId, things: &[ThingId], does: DoBatch) -> Act {
+    Act::Batch { batch, things: things.to_vec(), does, at: None }
+}
+
+fn stopped(w: &Window, id: ThingId) -> bool {
+    let it = w.thing(id);
+    !it.busy() && it.line == STOPPED
+}
+
+/// Those that were in sight, and nobody else: not the one that began in that moment, and none of another batch. One that is
+/// done by then holds nothing up.
+#[tokio::test]
+async fn one_stop_ends_exactly_those_it_was_pressed_for() {
+    let mut p = Shop::open().await;
+    let waits = start("Above", &format!("{}\nwait", start("Below", "wait")));
+    p.w.say(p.boss, &[start("Done", "say 1"), waits, start("Late", "wait")].join("\n")).await;
+    let (done, late) = (p.rests("Done").await, p.helper("Late").await);
+    let (above, below) = (p.helper("Above").await, p.helper("Below").await);
+    p.w.until("its turn is over", |w| w.thing(p.boss).line.starts_with("Waits for")).await;
+    p.w.say(p.boss, &start("Other", "wait")).await;
+    let other = p.helper("Other").await;
+    p.w.until("all are at it", |w| [above, below, late, other].iter().all(|id| w.thing(*id).busy())).await;
+    let batch = p.batch(done).id;
+
+    p.w.ok(press(batch, &[done, above, below, other], DoBatch::Stop)).await;
+    p.w.until("both ended", |w| stopped(w, above) && stopped(w, below)).await;
+    assert_eq!(p.w.thing(done).line, "1");
+    assert!(p.w.thing(late).busy() && p.w.thing(other).busy());
+    assert_eq!(p.w.no(press(batch, &[done, above], DoBatch::Stop)).await, NoCode::Late, "nothing runs of them");
+    assert_eq!(p.w.no(press(BatchId::new(), &[late], DoBatch::Stop)).await, NoCode::Missing);
+    // What was pressed is so after a kill in the next moment, and the others were cut off and not stopped.
+    p.w.ok(press(batch, &[late], DoBatch::Stop)).await;
+    p.again().await;
+    p.w.until("it is stopped", |w| w.things.contains_key(&late) && !w.thing(late).busy()).await;
+    assert!(!p.at().join("go").exists() && p.w.thing(late).mark != Mark::Fresh);
+}
+
+/// Within an agent's program that is the call, and the turn goes on.
+#[tokio::test]
+async fn a_helper_within_a_program_is_stopped_and_put_away_with_the_others() {
+    let mut p = Shop::open().await;
+    let inside = "help h asks Explore | Check | Count again\nhelp h behind\nhelp h say Two";
+    p.w.say(p.boss, &format!("{}\n{inside}\nsay Both are at it", start("One", "wait"))).await;
+    let (one, check) = (p.helper("One").await, p.helper("Check").await);
+    p.w.until("both are at it", |w| w.thing(one).busy() && w.thing(check).busy()).await;
+    let batch = p.batch(one).id;
+    assert_eq!(p.batch(check).id, batch);
+    p.w.ok(press(batch, &[one, check], DoBatch::Stop)).await;
+    p.w.until("both ended", |w| stopped(w, one) && !w.thing(check).busy()).await;
+    p.w.ok(press(batch, &[one, check], DoBatch::PutAway)).await;
+    p.w.until("they are away", |w| w.batches[&batch].away.len() == 2).await;
+    assert!(p.w.thing(one).settled);
+}
+
+/// One press brings back those that one press took. One that was away before stays away.
+#[tokio::test]
+async fn what_one_press_puts_away_one_press_brings_back() {
+    let mut p = Shop::open().await;
+    p.w.say(p.boss, &["One", "Two", "Three", "Late"].map(|it| start(it, &format!("say {it}"))).join("\n")).await;
+    let mut all = vec![];
+    for name in ["One", "Two", "Three", "Late"] {
+        all.push(p.rests(name).await);
+    }
+    let [one, two, three, late] = all[..] else { panic!() };
+    let batch = p.batch(one).id;
+    p.w.ok(Act::Settle { id: one, settled: true, at: None }).await;
+    let at = p.w.thing(three).touched + 5;
+    p.w.ok(Act::Batch { batch, things: vec![one, two, three], does: DoBatch::PutAway, at: Some(at) }).await;
+    let is = |w: &Window, away: &[ThingId]| all.iter().all(|id| w.thing(*id).settled == away.contains(id));
+    p.w.until("they are away", |w| is(w, &[one, two, three])).await;
+    assert_eq!((&p.batch(one).away[..], p.w.thing(two).settled_at), (&[two, three][..], Some(at)));
+    p.again().await;
+    p.w.until("the same after a kill", |w| w.things.contains_key(&late) && is(w, &[one, two, three])).await;
+
+    // One of them was spoken to meanwhile. It is back already, and that is no fault.
+    p.w.ok(say(two, "say again").1).await;
+    p.w.until("it is back", |w| !w.thing(two).settled && !w.thing(two).busy()).await;
+    p.w.ok(press(batch, &[], DoBatch::BringBack)).await;
+    p.w.until("the others too", |w| is(w, &[one])).await;
+    assert!(p.batch(one).away.is_empty());
+}

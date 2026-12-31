@@ -134,3 +134,30 @@ async fn both_computers_say_the_batch_of_a_helper_and_a_guest_does_not() {
     until_row(&mut ada, id, "its row", |it| !it.busy()).await;
     assert!(!ada.all().contains("batch"));
 }
+
+/// One press for one here and one there. That computer is away, so it is stopped there as soon as it is back.
+#[tokio::test]
+async fn one_press_stops_a_batch_over_two_computers_also_when_one_is_away() {
+    let (it, mut near, mut far) = Two::new().await;
+    let here = tool("start", json!({"name": "Here", "words": "wait"}));
+    asks(&mut near, it.boss, &format!("{here}\n{}", starts("There", "wait"))).await;
+    let here = helper(&mut near, it.boss, "Here").await;
+    let there = helper(&mut near, it.boss, "There").await.id;
+    let works = |it: &Thing| it.busy() && !it.waits;
+    until_row(&mut far, there, "it works there", works).await;
+    until_row(&mut near, here.id, "it works here", works).await;
+    let batch = here.batch.unwrap();
+    it.wire.cut();
+    until_row(&mut near, there, "it is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    let act = |does| Act::Batch { batch, things: vec![here.id, there], does, at: None };
+    near.does(act(DoBatch::Stop)).await;
+    until_row(&mut near, here.id, "it stopped here", |it| !it.busy()).await;
+    until_row(&mut near, there, "it will there", |it| it.line.starts_with("Stops as soon as")).await;
+    it.wire.mend();
+    until_row(&mut far, there, "it stopped there", |it| !it.busy()).await;
+    until_row(&mut near, there, "and that is known here", |it| !it.busy()).await;
+    near.does(act(DoBatch::PutAway)).await;
+    until_row(&mut far, there, "it is away there too", |it| it.settled).await;
+    near.does(act(DoBatch::BringBack)).await;
+    until_row(&mut far, there, "and back", |it| !it.settled).await;
+}
