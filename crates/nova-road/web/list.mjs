@@ -117,7 +117,7 @@ function session(thread, view, open, groups, press) {
 export function title(label, line, toggle) {
     const head = node("h2"), fold = button("", toggle, "fold")
     fold.ariaExpanded = String(line.open)
-    fold.append(node("span", "clip", label), icon("open", "arrow"), node("span", line.asks && !line.open ? "calls" : "", line.end))
+    fold.append(node("span", "clip", label), icon("open", "arrow"), node("span", line.asks ? "calls" : line.failed ? "fails" : "", line.end))
     head.append(fold)
     return head
 }

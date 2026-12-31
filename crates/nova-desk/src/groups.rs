@@ -58,16 +58,21 @@ pub struct Group {
     pub project: Option<WorkspaceId>,
     /// The person made it here.
     pub own: bool,
-    /// How many in it wait for the person, and how many work.
+    /// How many in it wait for the person, how many failed, and how many work.
     pub asks: u32,
+    pub failed: u32,
     pub works: u32,
+    /// Those that wait for the person and then those that failed, as they stand there. Nobody goes up for that, so its head
+    /// leads to them.
+    pub stuck: Vec<ThingId>,
 }
 
 /// One line at the left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Left {
-    /// The head of the first group: how many in it wait for the person, how many work, and whether it is open.
-    Default { asks: u32, works: u32, open: bool },
+    /// The head of the first group: how many in it wait for the person, how many failed, how many work, and whether it
+    /// is open.
+    Default { asks: u32, failed: u32, works: u32, open: bool },
     /// A session in it.
     One(ThingId),
     /// So many more go on there. 0: all of them show, and a press hides them again.
@@ -97,6 +102,8 @@ pub(crate) struct Groups {
     results: HashSet<ThingId>,
     /// Sessions in Default, including those behind More or a fold.
     default: u32,
+    /// Those of them that `Group::stuck` has of another one.
+    stuck: Vec<ThingId>,
     /// Where the end begins that tells a name from another one, see `differ`.
     ends: HashMap<ThingId, usize>,
     /// What stands for each in the slim list, as long as it is slim.
@@ -179,6 +186,11 @@ impl Desk {
     /// Whether it has a line outside the person's groups and the folders: over them, or in Default.
     pub fn is_default(&self, id: ThingId) -> bool {
         self.groups.lines.contains(&Left::One(id))
+    }
+
+    /// Those in Default that wait for the person, and then those that failed, as they stand there.
+    pub fn stuck_in_default(&self) -> &[ThingId] {
+        &self.groups.stuck
     }
 
     pub fn fold_default(&mut self) {
@@ -582,7 +594,17 @@ impl Desk {
             !in_folder(t) || self.places.in_folder.get(&t.id).map_or(there, |folder| !folder)
         });
         old.extend(rest);
-        let asks = loose.iter().filter(|(t, _)| waits.contains(&t.id)).count();
+        // Those in a group that wait for the person, those that failed, and all of them in the order in which they stand.
+        let stuck_in = |all: &[&Stands<'_>]| {
+            let asks = |t: &Thing| waits.contains(&t.id);
+            let mut its: Vec<_> =
+                all.iter().filter(|(t, sign)| asks(t) || *sign == Sign::Stopped).map(|it| it.0).collect();
+            its.sort_unstable_by_key(|t| (!asks(t), place(t)));
+            let count = its.iter().filter(|t| asks(t)).count();
+            (count as u32, (its.len() - count) as u32, its.into_iter().map(|t| t.id).collect::<Vec<_>>())
+        };
+        let (asks, failed, stuck) = stuck_in(&loose.iter().collect::<Vec<_>>());
+        new.stuck = stuck;
         loose.sort_unstable_by_key(|it| needs_it(it, true));
         // The panes in front have a place there, those who come first to one, and beside them who had one.
         let front: HashSet<_> = self.places.in_front().into_iter().filter_map(View::thing).collect();
@@ -615,7 +637,7 @@ impl Desk {
         new.default = loose.len() as u32;
         if !all.is_empty() || !pins.is_empty() {
             let works = loose.iter().filter(works).count();
-            new.lines.push(Left::Default { asks: asks as u32, works: works as u32, open: !self.places.shut });
+            new.lines.push(Left::Default { asks, failed, works: works as u32, open: !self.places.shut });
         }
         if !self.places.shut {
             new.lines.extend(there.iter().map(|t| Left::One(t.id)));
@@ -661,13 +683,16 @@ impl Desk {
         let mut left_out = 0;
         for (at, (name, mut things)) in groups.into_iter().enumerate() {
             let (open, own_one) = (self.places.open.contains(name), is_own(name));
+            let (asks, failed, stuck) = stuck_in(&things);
             new.all.push(Group {
                 name: name.into(),
                 count: things.len(),
                 open,
                 project: folders.get(name).copied(),
                 own: own_one && !folders.contains_key(name),
-                asks: things.iter().filter(|(t, _)| waits.contains(&t.id)).count() as u32,
+                asks,
+                failed,
+                stuck,
                 works: things.iter().filter(|it| works(it)).count() as u32,
             });
             if many && !self.places.every && !own_one && at >= kept.len() + FOLDERS && !open {
@@ -706,11 +731,12 @@ impl Desk {
         self.groups.results.clone_from(&results);
         new.results = results;
         new.opens = opens;
-        if (&new.all, &new.lines, &new.waits, &new.default, &new.ends, &new.letters)
+        if (&new.all, &new.lines, &new.waits, &new.stuck, &new.default, &new.ends, &new.letters)
             != (
                 &self.groups.all,
                 &self.groups.lines,
                 &self.groups.waits,
+                &self.groups.stuck,
                 &self.groups.default,
                 &self.groups.ends,
                 &self.groups.letters,

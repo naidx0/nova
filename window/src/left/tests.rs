@@ -615,11 +615,10 @@ fn a_long_name_has_faded_away_before_what_stands_at_the_end() {
 }
 
 #[test]
-fn the_head_of_a_group_says_how_many_are_in_it_and_folded_who_waits_there() {
-    assert_eq!(nova_desk::words::in_group(2, 7, true), "7");
-    assert_eq!(nova_desk::words::in_group(0, 7, false), "7");
-    assert_eq!(nova_desk::words::in_group(1, 7, false), "1 needs you");
-    assert_eq!(nova_desk::words::in_group(2, 7, false), "2 need you");
+fn the_head_of_a_group_says_who_waits_there_and_who_failed_and_else_how_many_are_in_it() {
+    let says =
+        [(0, 0), (1, 0), (2, 0), (0, 1), (2, 3)].map(|(asks, failed)| nova_desk::words::in_group(asks, failed, 7));
+    assert_eq!(says, ["7", "1 needs you", "2 need you", "1 failed", "2 need you, 3 failed"]);
 }
 
 /// Nobody goes up because it asks or failed, so the head says it, folded or open, and a press on that leads to the row: also
@@ -657,6 +656,29 @@ fn a_head_says_who_asks_and_who_failed_and_a_press_on_that_leads_there() {
     assert_eq!(s.says(head), "1 needs you1 failed");
     let ink = |s: &Screen, of: &str| s.window.ui.node(s.one(of)).style().computed.color(Property::Color);
     assert_ne!(ink(&s, ".stuck .asks"), ink(&s, ".stuck .fails"));
+    // In no list do the words lie over the name or over each other, also with many and with the pointer there.
+    for wide in [200, 272] {
+        s.window.nova.act(|d| d.make_left(Some(wide)));
+        for over in [false, true] {
+            s.over_nothing();
+            if over {
+                s.over(s.one("#default"));
+            }
+            s.run(400.0);
+            let of = |s: &mut Screen, what: &str| {
+                let all = s.window.ui.query_all(what).unwrap();
+                all.into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.0).collect::<Vec<_>>()
+            };
+            let ends = |it: &[f32; 4]| it[0] + it[2];
+            let (name, says) = (of(&mut s, "#default .turns-open")[0], of(&mut s, ".first-head .stuck > span"));
+            assert!(ends(&name) <= says[0][0] + 0.5, "{wide}, {over}: {name:?} and {says:?}");
+            assert!(says.windows(2).all(|it| ends(&it[0]) <= it[1][0]), "{wide}: {says:?}");
+            assert_eq!(says.len(), if wide < 232 { 1 } else { 2 }, "who asks goes before who failed");
+        }
+    }
+    s.window.nova.act(|d| d.make_left(None));
+    s.over_nothing();
+    s.run(400.0);
     // Who asks is first, and each press goes to the next.
     for to in ["Receipt one cent off", "Send the invoices", "Receipt one cent off"] {
         leads(&mut s, head, to);

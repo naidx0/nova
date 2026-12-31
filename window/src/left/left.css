@@ -40,6 +40,19 @@
 .first-head .over { position: absolute; right: 6px; top: 4px; pointer-events: none; opacity: 0; }
 .first-head:hover .over, .first-head .over:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .first-head:hover .count, .first-head:has(.over:focus-visible) .count { opacity: 0; }
+/* Who waits there and who failed, in place of how many there are. It is pressed, so the plus stands before it and not over it. */
+.has-stuck { display: flex; align-items: center; }
+.has-stuck > .head { flex: 1 1 0; min-width: 0; padding-right: 0; }
+.has-stuck > .over { position: static; flex: none; }
+.stuck { display: flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 8px; border-radius: var(--r-row); font: var(--interface); white-space: nowrap; }
+.stuck:hover { background: var(--raised); }
+.stuck > span { position: relative; top: var(--half-down); }
+.stuck .asks { color: var(--ask); }
+.stuck .fails { color: var(--stopped); }
+/* In the narrowest list who asks goes before who failed, and the plus lies over the end of the name while the pointer is there. */
+.slender .stuck .asks + .fails { display: none; }
+.slender .stuck { padding-left: 4px; }
+.slender .has-stuck > .over { margin-left: -28px; background: var(--raised); }
 
 /* The one line of the window, here and in the strip. Under it are the pages of the browser. */
 .pages-part { flex: none; height: 1px; margin: 10px 12px 8px; background: var(--one-line); }
@@ -107,7 +120,7 @@
 /* The way to the page that is heard has its place. */
 .session:has(.on-air) .stands { visibility: hidden; }
 /* The list ends right beside them, so the ring is in them. */
-:is(.what, .list .head, .opened-go):focus-visible { outline-offset: -2px; }
+:is(.what, .list .head, .opened-go, .stuck):focus-visible { outline-offset: -2px; }
 .session .first, .works-in { display: flex; align-items: center; gap: 10px; }
 .session .first { height: 18px; }
 /* A long name has faded away 10 before what stands at the end. */

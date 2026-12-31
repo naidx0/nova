@@ -49,6 +49,10 @@ pub struct Mine {
     highs: HashMap<ThingId, u32>,
     /// How high the rows with a question were laid out last.
     asks: HashMap<ThingId, u32>,
+    /// The head of a group leads to this one: it comes into sight and has the keyboard, as soon as it is drawn.
+    leads: Option<ThingId>,
+    /// The last one that a head led to. The next press goes on behind it.
+    led: Option<ThingId>,
 }
 
 /// With more lines than this only those in sight are drawn.
@@ -342,7 +346,7 @@ impl Area for Left {
                 on:pointerleave={|doc: &mut Document, _: &mut Event| edge::at(doc, Edge::List, false)} style:--tall={tall(nova).0} aria-label="Sessions"
                 on:pointerdown={|doc: &mut Document, ev: &mut Event| {
                     // On a line it is for that line. A head that is no group is the list, and so is the room below the last line.
-                    if doc.closest(ev.target, "button:not(.head), .session, .group").is_none() {
+                    if doc.closest(ev.target, "button:not(.head), .session, .group-head").is_none() {
                         float::asks(doc, ev, change::list);
                     }
                 }}>
@@ -440,6 +444,13 @@ impl Area for Left {
                 }
             }
         }
+        let line = nova.see::<Mine>().leads.and_then(|id| doc.get_element_by_id(&line_of(nova, id)));
+        if let Some(line) = line.filter(|line| doc.ancestors(*line).any(|it| it == self.at)) {
+            let row = doc.closest(line, ".session").unwrap_or(line);
+            doc.scroll_into_view(row, ScrollBlock::Nearest);
+            doc.focus(line);
+            soon(doc, |n| n.quiet::<Mine>().leads = None);
+        }
         if !self.over {
             card::fit(doc, nova, &mut self.card);
         }
@@ -534,7 +545,7 @@ impl Area for Away {
 
 fn draw_line(doc: &mut Document, at: NodeId, nova: &Nova, line: Line) -> NodeId {
     match line {
-        Line::Default { asks, open, .. } => first(doc, at, nova, asks, nova.desk.in_default(), open),
+        Line::Default { asks, failed, open, .. } => first(doc, at, nova, [asks, failed], open),
         Line::One(id) | Line::In(id) => {
             // Most are as high as the list says, and a row that says so itself costs a look at its rules for each picture.
             let own = high(nova, id).0;
@@ -581,7 +592,8 @@ fn visible(doc: &mut Document, host: NodeId, nova: &Nova, lines: &[Line]) -> Nod
         highs[i].map_or(40.0, |(height, gap)| height.unwrap_or(TWO) as f32 + gap)
     });
     doc.set_item_overscan(list, 2);
-    let naming = nova.see::<Mine>().naming.as_ref().and_then(|name| {
+    let leads = nova.see::<Mine>().leads.map(Named::Session);
+    let naming = nova.see::<Mine>().naming.as_ref().or(leads.as_ref()).and_then(|name| {
         lines.iter().position(|line| match (line, name) {
             (Line::One(id) | Line::In(id), Named::Session(who)) => who == id,
             (Line::Group(g), Named::Group(name)) => nova.desk.group(*g).is_some_and(|group| &group.name == name),
@@ -676,18 +688,50 @@ fn short(name: &str) -> String {
     name.chars().take(2).collect()
 }
 
-/// The head of Default, and under the pointer the plus.
-fn first(doc: &mut Document, at: NodeId, nova: &Nova, asks: u32, count: u32, open: bool) -> NodeId {
-    let end = if slim(nova) { count.to_string() } else { words::in_group(asks, count, open) };
-    let heard = marks::listed(&[words::DEFAULT, &words::in_group(asks, count, open)]);
+/// To the next one of a group that waits for the person or failed. No name: Default.
+fn lead(nova: &mut Nova, group: Option<&str>) {
+    let stuck = match group {
+        None => nova.desk.stuck_in_default(),
+        Some(name) => {
+            (0..).map_while(|at| nova.desk.group(at)).find(|it| it.name == name).map_or(&[][..], |it| &it.stuck)
+        }
+    };
+    let led = nova.see::<Mine>().led;
+    let behind = stuck.iter().position(|it| Some(*it) == led).map_or(0, |at| at + 1);
+    let Some(id) = stuck.get(behind).or(stuck.first()).copied() else { return };
+    nova.act(|d| d.unfold_to(id));
+    let mine = nova.my::<Mine>();
+    (mine.leads, mine.led) = (Some(id), Some(id));
+}
+
+/// At the end of a head, in place of how many are in it: how many wait for the person and how many failed.
+fn stuck(doc: &mut Document, at: NodeId, name: &str, [asks, failed]: [u32; 2], group: Option<String>) -> NodeId {
+    let [asks, failed] = [words::need_you(asks), words::fell(failed)];
     ui!(retain doc, at =>
-        <div class="first-head">
+        <button class="stuck digits" tabindex="-1" title="Go there" aria-label={marks::listed(&[name, &asks, &failed, "go there"])} on:click={press(move |n| lead(n, group.as_deref()))}>
+            if !asks.is_empty() { <span class="asks">{asks}</span> }
+            if !failed.is_empty() { <span class="fails">{failed}</span> }
+        </button>
+    )
+}
+
+/// The head of Default, and under the pointer the plus.
+fn first(doc: &mut Document, at: NodeId, nova: &Nova, sorts: [u32; 2], open: bool) -> NodeId {
+    let [asks, failed] = sorts;
+    let count = nova.desk.in_default();
+    let end = count.to_string();
+    let heard = marks::listed(&[words::DEFAULT, &words::in_group(asks, failed, count)]);
+    let says = !slim(nova) && asks + failed > 0;
+    ui!(retain doc, at =>
+        <div class="first-head" class:has-stuck={says}>
             <button id="default" class="head" aria-expanded={open.to_string()} aria-label={heard} on:click={press(|n| n.act(|d| d.fold_default()))}>
-                if slim(nova) { <span class="letters">{short(words::DEFAULT)}</span> } else { <span>{words::DEFAULT}</span>{|doc: &mut Document, at| arrow(doc, at, open)} }
-                <span class="grows"></span><span class="count digits" class:waits={asks > 0 && !open}>{|doc: &mut Document, at| crate::count::draw(doc, at, &end)}</span>
+                if slim(nova) { <span class="letters">{short(words::DEFAULT)}</span> } else { <span class="fades">{words::DEFAULT}</span>{|doc: &mut Document, at| arrow(doc, at, open)} }
+                <span class="grows"></span>
+                if !says { <span class="count digits" class:waits={asks > 0 && !open}>{|doc: &mut Document, at| crate::count::draw(doc, at, &end)}</span> }
             </button>
             <button id="list-more" class="icon small over" aria-haspopup="menu" title="New session or group" aria-label="New session or group"
                 on:click={press(|n| change::list(n, Under::Node("list-more".into())))}><i:plus/></button>
+            if says { {|doc: &mut Document, at| stuck(doc, at, words::DEFAULT, sorts, None)} }
         </div>
     )
 }
@@ -731,13 +775,15 @@ fn rest(doc: &mut Document, at: NodeId, nova: &Nova, id: &str, more: u32, does: 
 fn group(doc: &mut Document, at: NodeId, nova: &Nova, it: &Group) -> NodeId {
     let (name, project, empty) = (it.name.clone(), it.project.filter(|_| !it.own), it.count == 0);
     let folder = project.and_then(|id| nova.desk.project(id)?.folder.map(str::to_owned));
-    let end = if empty { String::new() } else { words::in_group(it.asks, it.count as u32, it.open) };
-    let heard = marks::listed(&[&it.name, &end]);
-    let end = if slim(nova) && !empty { it.count.to_string() } else { end };
+    let heard = if empty { String::new() } else { words::in_group(it.asks, it.failed, it.count as u32) };
+    let heard = marks::listed(&[&it.name, &heard]);
+    let end = if empty { String::new() } else { it.count.to_string() };
+    let says = !slim(nova) && it.asks + it.failed > 0;
     let named = Named::Group(name.clone());
     let naming = nova.see::<Mine>().naming.as_ref() == Some(&named);
     let of = name.clone();
     ui!(retain doc, at =>
+        <div class="group-head" class:has-stuck={says}>
         <button id={format!("group-{name}")} class="head group" class:empty={empty} aria-label={heard} title={if slim(nova) { it.name.clone() } else { folder.unwrap_or_default() }} aria-expanded={it.open.to_string()}
             // With nothing in it there is nothing to open: a press begins there.
             on:click={press(move |n| match project.filter(|_| empty) {
@@ -751,8 +797,10 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, it: &Group) -> NodeId {
             if naming { {|doc: &mut Document, at| change::field(doc, at, named, &it.name)} }
             else if slim(nova) { <span class="letters">{short(&it.name)}</span> }
             else { <span class="fades">{&it.name}</span> {|doc: &mut Document, at| arrow(doc, at, it.open)} <span class="grows"></span> }
-            <span class="count digits" class:waits={it.asks > 0 && !it.open}>{|doc: &mut Document, at| crate::count::draw(doc, at, &end)}</span>
+            if !says { <span class="count digits" class:waits={it.asks > 0 && !it.open}>{|doc: &mut Document, at| crate::count::draw(doc, at, &end)}</span> }
         </button>
+        if says { {|doc: &mut Document, at| stuck(doc, at, &it.name, [it.asks, it.failed], Some(it.name.clone()))} }
+        </div>
     )
 }
 
@@ -765,9 +813,9 @@ fn keys(doc: &mut Document, ev: &mut Event) {
         taken(ev);
         return soon(doc, card::hush);
     }
-    let line = doc.closest(ev.target, ".session, .opened");
+    let line = doc.closest(ev.target, ".session, .opened, .has-stuck");
     let own = |doc: &Document, what: &str| line.and_then(|it| doc.query_all_in(it, what).ok()).unwrap_or_default();
-    let (own, acts) = (own(doc, ".what, .opened-go"), own(doc, ".can button, .opened-shut"));
+    let (own, acts) = (own(doc, ".what, .opened-go, .head"), own(doc, ".can button, .opened-shut, .stuck"));
     let at = acts.iter().position(|it| *it == ev.target);
     let to = match ev.key {
         Some(Key::Right) => acts.get(at.map_or(0, |at| at + 1)),
