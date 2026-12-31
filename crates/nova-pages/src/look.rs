@@ -617,7 +617,7 @@ fn read_node(node: &Value, board: &Board) -> Node {
 }
 
 /// The word for something that can be pressed or typed into.
-fn thing(role: &str) -> Option<&'static str> {
+pub fn thing(role: &str) -> Option<&'static str> {
     Some(match role {
         "button" | "DisclosureTriangle" | "PopUpButton" => "button",
         "link" => "link",

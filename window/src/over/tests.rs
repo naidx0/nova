@@ -1410,6 +1410,18 @@ fn both_run(all: &mut [Screen; 2]) {
     }
 }
 
+/// Until it is so: a disk under load takes as long as it takes.
+fn both_until(all: &mut [Screen; 2], what: &str, mut is: impl FnMut(&mut [Screen; 2]) -> bool) {
+    for _ in 0..600 {
+        if is(all) {
+            return;
+        }
+        all.iter_mut().for_each(|it| it.run(32.0));
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    panic!("never: {what}");
+}
+
 #[test]
 fn a_tab_that_is_let_go_over_another_window_is_in_its_row() {
     use stencil_ui::PointerButton;
@@ -1464,6 +1476,8 @@ fn a_tab_that_is_let_go_over_another_window_is_in_its_row() {
     let (x, y) = there(before_all);
     all[0].carries(from, (x, y));
     all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    let there_too = all[0].folder().join(format!("window-2/slip-{thing}"));
+    both_until(&mut all, "its words are on the disk of the other", |_| there_too.exists());
     both_run(&mut all);
     assert_eq!([names(&all[0]), names(&all[1])], [vec!["Bread"], vec!["Garden", "Week", "Song"]]);
     assert_eq!(
@@ -1482,9 +1496,15 @@ fn a_tab_that_is_let_go_over_another_window_is_in_its_row() {
     let (x, y) = there(behind);
     all[0].carries(from, (x, y));
     all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    // It closes when the last one is on the disk of the other, and asks for that once.
+    let mut asked = 0;
+    both_until(&mut all, "it closes", |all| {
+        asked += all[0].window.nova.take_asks().len();
+        asked > 0
+    });
     both_run(&mut all);
     assert_eq!(names(&all[1]), ["Garden", "Week", "Song", "Bread"]);
-    assert_eq!(all[0].window.nova.take_asks().len(), 1, "it closes");
+    assert_eq!(asked + all[0].window.nova.take_asks().len(), 1, "it closes");
     assert_eq!(both(|b| b.larges.len()), 2, "and no third one opened");
 }
 
