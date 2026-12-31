@@ -1,6 +1,6 @@
 //! A skill that is taken away is put aside whole and comes back, for thirty days. What a link leads to is never touched.
-use super::{changed, component, could_not_save, list, put_new, valid};
-use crate::{Host, lock, tools};
+use super::{changed, component, could_not_save, facts, list, put_new, valid};
+use crate::{Host, counts, lock, tools};
 use nova_agents::SkillFile;
 use nova_changes::Program;
 use nova_model::{
@@ -589,6 +589,14 @@ impl Host {
         let plugins = self.skill_plugins()?;
         let local = all.iter().any(|it| matches!(it.skill.id, SkillId::Project(_)));
         let tracked = if local { tracked(&project) } else { HashSet::new() };
+        self.writes_uses();
+        let mut left = facts::Left::default();
+        let known = |it: &&SkillFile| it.skill.switchable() && !it.file.as_os_str().is_empty();
+        let mut facts: Vec<_> = all
+            .iter()
+            .filter(known)
+            .map(|it| (it.file.clone(), it.skill.id.clone(), facts::of(it, &self.skill_words, &mut left)))
+            .collect();
         let goes = |it: SkillFile| {
             let id = it.skill.id;
             let way = match (&id, it.skill.notice) {
@@ -601,7 +609,13 @@ impl Host {
             Some((id, way))
         };
         let goes = all.into_iter().filter_map(goes).collect();
-        let kept = self.write(Keep::Soon, |w| w.all_kept::<Gone>(GONE)).map_err(crate::failed)?;
+        let read = |w: &mut Write| {
+            for (file, _, it) in &mut facts {
+                it.uses = counts::of_skill(w, file)?;
+            }
+            Ok((w.all_kept::<Gone>(GONE)?, counts::since(w)?))
+        };
+        let (kept, counts) = self.write(Keep::Soon, read).map_err(crate::failed)?;
         let mine = |(id, it): (uuid::Uuid, Gone)| {
             let (id, until) = (SkillGoneId(id), it.at + KEPT);
             let of = matches!(it.skill, SkillId::Home(_)) || it.base == project;
@@ -610,7 +624,12 @@ impl Host {
         };
         let mut gone: Vec<_> = kept.into_iter().filter_map(mine).collect();
         gone.sort_by_key(|it| std::cmp::Reverse((it.0, it.1.id)));
-        Ok(SkillWays { goes, gone: gone.into_iter().map(|it| it.1).collect() })
+        Ok(SkillWays {
+            goes,
+            gone: gone.into_iter().map(|it| it.1).collect(),
+            facts: facts.into_iter().map(|it| (it.1, it.2)).collect(),
+            counts,
+        })
     }
 }
 

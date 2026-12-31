@@ -46,6 +46,7 @@ mod limits;
 #[cfg(unix)]
 mod logs;
 mod loops;
+mod meetings;
 mod memory;
 mod models;
 mod now;
@@ -84,6 +85,7 @@ mod tools_storm;
 mod turns;
 mod unused;
 mod updates;
+mod used_when;
 mod waiting;
 mod whereabouts;
 mod windows;

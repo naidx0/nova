@@ -465,6 +465,9 @@ impl Inner {
         all.retain(|file| !told(&file.path));
         all.sort_by_key(|file| see::rank(&file.path));
         all.truncate(WROTE);
+        for file in &mut all {
+            file.new = self.repo.was(&job.before.tree, &file.path).is_none();
+        }
         Ok(all)
     }
 

@@ -725,6 +725,7 @@ impl Engine {
                         let feeds = self.feeds.iter().map(|key| brain::Feed {
                             key: key.clone(),
                             name: key.clone(),
+                            kind: if key == "meetings" { brain::Kind::Meeting } else { brain::Kind::default() },
                             open: self.came.iter().filter(is).filter(|it| it.feed == *key).count() as u32,
                             site: self.sites.iter().find(|it| it.0 == *key).map(|it| it.1.clone()).unwrap_or_default(),
                             ..Default::default()
