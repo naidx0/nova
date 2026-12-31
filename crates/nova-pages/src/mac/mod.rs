@@ -10,7 +10,6 @@ mod extensions;
 pub(crate) mod files;
 mod hello;
 mod icon;
-mod idle;
 mod keys;
 #[path = "../loading.rs"]
 mod loading;

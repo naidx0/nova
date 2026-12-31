@@ -11,7 +11,7 @@ use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 
 use super::hits::Is;
 use super::keys::ours;
-use super::{Page, idles, seen, web};
+use super::{Page, seen, web};
 use crate::tests::Screen;
 
 const ID: PageId = PageId(7);
@@ -4729,26 +4729,6 @@ fn the_engine_is_made_ready_when_something_leads_to_a_page_and_not_before() {
     s.over(links[0]);
     s.run(32.0);
     assert!(seen(&s.window.nova).warmed, "a link to a site");
-}
-
-/// After ten minutes without a page the engine goes, also while a new tab stands there, and comes with what leads to a page.
-#[test]
-fn the_engine_that_went_after_a_long_rest_comes_with_the_pointer_and_not_by_itself() {
-    let mut s = Screen::new();
-    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
-    s.key(Key::Char('t'), Modifiers { primary: true, ..Default::default() });
-    s.run(500.0);
-    assert!(seen(&s.window.nova).warmed, "a new tab leads to a page");
-    idles(&mut s.window.nova);
-    s.run(2_000.0);
-    assert!(!seen(&s.window.nova).warmed, "the same tab still stands there, and nobody touched anything");
-    s.over(s.one("#new-tab"));
-    s.frame();
-    assert!(seen(&s.window.nova).warmed, "the pointer is on what opens one");
-    idles(&mut s.window.nova);
-    s.key(Key::Char('t'), Modifiers { primary: true, ..Default::default() });
-    s.run(32.0);
-    assert!(seen(&s.window.nova).warmed, "another new tab, by its key");
 }
 
 /// So many dots of one colour, as the engine makes a picture of a page.
