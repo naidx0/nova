@@ -185,7 +185,7 @@ fn the_card_of_a_new_tab_does_what_it_says() {
     // Who can be chosen among stands in the settings.
     let mut s = with(&json!([]));
     s.press(".minute-later");
-    s.run(600.0);
+    s.until("it was looked", |s| !s.all(".start-card").is_empty());
     assert_eq!(
         (s.says(".start-asks"), s.says(".start-card .act.main")),
         ("Which plan do you have?".into(), "Choose".into())

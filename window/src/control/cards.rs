@@ -338,12 +338,14 @@ fn signs(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
 }
 
 /// On each new tab over the box, as long as something is left: how far it is, and the next thing with its one button. After
-/// "Later", and where a window is low, a line says how much is left, and leads to all of it.
+/// "Later", and where a window is low, a line says how much is left, and leads to all of it. Before all was looked at a Mac would
+/// say "1 of 4" and then "2 of 5", so until then it says nothing.
 pub fn on_tab(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let steps = steps(nova);
     let (some, all) = steps.far();
     // The box itself is where a first piece of work begins.
-    let next = steps.next(None).filter(|it| *it != Step::Work);
+    let known = nova.see::<Cards>().looked.is_some();
+    let next = steps.next(None).filter(|it| known && *it != Step::Work);
     let folded = nova.desk.set_up_is_folded();
     let id = format!("start-do-{thing}");
     ui!(retain doc, at =>
@@ -359,7 +361,7 @@ pub fn on_tab(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> No
                 </section>
             }
             if next.is_some() {
-                <button class="act bare start-line" on:click={press(|n| open(n, List::SetUp))}>{format!("Set up, {} left", all - some)}<i:{Icon::ChevronRight12} class="caret"/></button>
+                <button class="act bare start-line" on:click={press(|n| open(n, List::SetUp))}>{format!("Set up, {} left", all - some)}</button>
             }
         </div>
     )
