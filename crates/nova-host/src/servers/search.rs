@@ -280,7 +280,7 @@ impl Host {
             return self.call_there(thing, proof, id, tool, given).await;
         }
         let Some((service, key)) = tool.split_once('/') else { return tools::refuse(NoCode::Invalid, CHANGED) };
-        let (it, reads, slot, old) = self.write(Keep::Soon, |w| {
+        let (it, reads, slot, old, agent) = self.write(Keep::Soon, |w| {
             let Some(it) = w.servers()?.into_iter().find(|it| it.name == service) else {
                 return tools::refuse(NoCode::Missing, CHANGED);
             };
@@ -306,7 +306,8 @@ impl Host {
             let Some(slot) = self.passes.service(proof, it.id, space) else {
                 return tools::refuse(NoCode::Forbidden, "This run has ended.");
             };
-            Ok((it, reads, slot, old))
+            let agent = turn::speaks_now(w, thing)?.map(|it| it.agent).unwrap_or_default();
+            Ok((it, reads, slot, old, agent))
         })?;
         let server = it.id;
         let name = old["name"].as_str().unwrap_or_default();
@@ -361,6 +362,7 @@ impl Host {
                 foreign::comes(w, thing, service)?;
                 tools::did_as(w, &me, ItemId(id), What::Asked, None, &format!("{service} for {}", tools::plain(name)))
             })?;
+            self.uses_server(Some(thing), server, &agent);
             match client.call(name, &given).await {
                 Ok(answer) => Ok(answer),
                 Err(Fault::Lost(why)) => {

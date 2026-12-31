@@ -374,7 +374,7 @@ fn a_skill_goes_and_comes_back_by_the_engine_of_its_own_computer() {
         (own.id.clone(), SkillGoes::Shared),
         (cup.id.clone(), SkillGoes::Stays("Comes with the plugin Figma".into())),
     ];
-    let mut ways = SkillWays { goes, gone: vec![] };
+    let mut ways = SkillWays { goes, ..SkillWays::default() };
     d.take();
     d.ask_skills(project);
     assert_eq!(d.skill_goes(project, &own.id), None, "nobody knows yet");
@@ -448,4 +448,57 @@ fn an_older_computer_shows_its_skills_and_offers_nothing_that_it_cannot_do() {
     assert!(!d.take().iter().any(|it| matches!(it, Out::Show(Show::Note(_)))), "and nobody is told of it");
     d.remove_skill(project, &skill);
     assert!(acted(&mut d).is_empty());
+}
+
+/// Each computer counts for itself. What an older one does not say is unknown, and never "not used".
+#[test]
+fn what_was_used_and_when_is_said_by_the_computer_that_counted_it() {
+    let mut d = Desk::open([], 1_750_000_000_000, [6; 16]);
+    let (_, project) = (connect(&mut d, "one", 0), connect(&mut d, "two", 1));
+    let own = SkillId::Project("notes".into());
+    let skill = Skill { id: own.clone(), name: "notes".into(), description: "Take notes.".into(), notice: None };
+    let uses = TimesUsed { times: 3, last: 7, agent: "codex".into() };
+    let facts = SkillFacts { files: 2, uses: Some(uses.clone()), ..SkillFacts::default() };
+    let ways = SkillWays { facts: vec![(own.clone(), facts.clone())], counts: Some(5), ..SkillWays::default() };
+    d.take();
+    d.ask_skills(project);
+    assert_eq!((d.skill_facts(project, &own), d.skill_counts(project)), (None, None));
+    listed(&mut d, "two", project, std::slice::from_ref(&skill), &ways);
+    assert_eq!((d.skill_facts(project, &own), d.skill_counts(project)), (Some(&facts), Some(5)));
+
+    let server = |road: &str, d: &mut Desk| {
+        let id = nova_model::ServerId::new();
+        let words = serde_json::json!({"id": id, "rev": 1, "name": "shop", "made": 1, "reach": {"address": "https://shop.test"},
+            "on": true, "works": "yes"});
+        let row = Row::Server(serde_json::from_value(words).expect("a service"));
+        d.hear(road, Down::Rows { rev: 1, rows: vec![row], anew: false });
+        id
+    };
+    let (here, there) = (server("one", &mut d), server("two", &mut d));
+    let asked = |d: &mut Desk| {
+        let all = d.take().into_iter().filter_map(|out| match out {
+            Out::Say { road, up: Up::Get { id, get: Get::Server(nova_model::servers::AskServer::Uses) } } => {
+                Some((road.to_string(), id))
+            }
+            _ => None,
+        });
+        all.collect::<Vec<_>>()
+    };
+    d.take();
+    d.ask_server_uses();
+    d.ask_server_uses();
+    let all = asked(&mut d);
+    assert_eq!(all.iter().map(|it| &*it.0).collect::<Vec<_>>(), ["one", "two"], "each once");
+    assert_eq!((d.server_uses(there), d.server_counts(there)), (None, None), "nobody said so yet");
+    let old = No { code: NoCode::Invalid, words: "Update Nova there first".into() };
+    d.hear("one", Down::Got { id: all[0].1, got: Err(old) });
+    let said = ServerUses { since: 5, uses: vec![(there, uses.clone())] };
+    d.hear("two", Down::Got { id: all[1].1, got: Ok(Got::ServerUses(said)) });
+    assert_eq!((d.server_uses(here), d.server_counts(here)), (None, None));
+    assert_eq!((d.server_uses(there), d.server_counts(there)), (Some(&uses), Some(5)));
+    let outs = d.take();
+    assert!(outs.contains(&Out::Show(Show::Control)));
+    assert!(!outs.iter().any(|it| matches!(it, Out::Show(Show::Note(_)))), "an older computer is no news");
+    d.ask_server_uses();
+    assert_eq!(asked(&mut d).len(), 2, "with each look anew");
 }

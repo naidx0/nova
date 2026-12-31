@@ -2779,6 +2779,22 @@ fn behind_other_windows_and_at_rest_nothing_wakes_it_and_what_comes_is_drawn() {
     assert!(!s.window.nova.unseen, "it is seen again");
 }
 
+/// A session that waits for its plan can do so for days, and a covered window looked four times a second all that time.
+#[test]
+fn behind_other_windows_nothing_wakes_it_while_a_session_waits_for_its_plan() {
+    let mut s = Screen::new();
+    s.say("limit 95");
+    let here = s.window.nova.here().unwrap();
+    s.until("it waits", |s| s.window.nova.desk.waits_for_plan(here).is_some());
+    s.window.rate.covered = Some(|_| true);
+    s.run(300.0);
+    s.window.ui.blur();
+    // Nova's face looks about for half a minute, as it does when one sees it, and with a new minute the times are said anew.
+    asked(&mut s, 70_000.0);
+    let wakes = asked(&mut s, 45_000.0);
+    assert!(wakes <= 1, "woken {wakes} times in 45 seconds, and nobody works");
+}
+
 /// A part of the kit whose sheet Nova does not have would stand there without its look. Each of those sheets is about classes of
 /// its own.
 #[test]

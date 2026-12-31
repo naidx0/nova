@@ -328,6 +328,108 @@ fn before_the_box_and_before_a_question_the_talk_goes_out_softly_too() {
     }
 }
 
+/// On Nova's own page the sign of a helper or a command can stand alone over the box, and then the talk was cut there: its soft edge
+/// came and went with that sign, and with the work itself. The talk goes on beside the sign, and goes out where it does without one.
+#[test]
+fn a_lone_sign_over_novas_box_changes_nothing_of_how_the_talk_goes_out() {
+    // Its page, and not its glass, through which one sees what lies behind it.
+    let page = |then: &str| {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1280.0, 800.0, 2.0);
+        s.until("Nova", |s| s.window.nova.desk.nova().is_some());
+        s.press("#nova-tile");
+        s.run(300.0);
+        let line = "Two people paid twice, both on Monday.\\n\\n";
+        send(&mut s, format!("say {}{then}", line.repeat(60)));
+        s.until("its answer", |s| {
+            s.says(".messenger .answer").len() > 2000 && s.window.nova.desk.running().is_empty() == then.is_empty()
+        });
+        s.run(600.0);
+        s.wheel(".messenger .talk-scroll", -500.0);
+        s.over_nothing();
+        s.run(600.0);
+        let rows = s.one(".messenger .talk-rows");
+        s.window.ui.set_style(rows, "background: white");
+        s.window.ui.add_sheet("bare", &format!("{BARE}{BLANK}"));
+        s.run(400.0);
+        s
+    };
+    let goes_out = |s: &mut Screen| {
+        let ([x, _, w, _], [_, y, ..]) = (s.rect(s.one(".messenger .talk-rows")), s.rect(s.one(".messenger .box")));
+        let image = s.image();
+        [0.2, 0.5, 0.8].map(|part| downwards(&image, x + w * part, y - 24.0, 23))
+    };
+    let rests = goes_out(&mut page(""));
+    assert!(is_soft(&rests[0]) && *rests[0].last().unwrap() < 120, "at rest: {rests:?}");
+    let mut s = page("\nhold");
+    for signs in [0, 1] {
+        if signs == 1 {
+            let thing = s.window.nova.desk.nova().unwrap();
+            let page = crate::pages::tests::left_there(&mut s, thing, &["https://shop.example/"])[0];
+            s.window.nova.act(|d| d.put_behind(page));
+            s.run(600.0);
+        }
+        assert_eq!(s.all(".messenger .only-signs .over-signs").len(), signs);
+        for (one, was) in goes_out(&mut s).iter().zip(&rests) {
+            assert!(one.iter().zip(was).all(|(a, b)| a.abs_diff(*b) <= 2), "{signs}: {one:?}, and at rest {was:?}");
+        }
+    }
+}
+
+/// A small page that needs the room goes past the words on both sides. Over the box it went out with them, and beside the box it stood
+/// there to the foot of the pane, with a hard step where the one met the other.
+#[test]
+fn a_wide_page_goes_out_beside_the_box_where_it_does_over_it() {
+    let mut wrong = vec![];
+    for (wide, then) in [(1740.0, ""), (1740.0, "\nhold"), (1400.0, "")] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(wide, 900.0, 2.0);
+        let page = "```page\\ntitle Rooms\\n<body><div class=three>Here</div>\\n```\\n\\n";
+        let line = "The till takes the order once now.\\n\\n".repeat(20);
+        send(&mut s, format!("say {line}{page}{line}{then}"));
+        s.until("the whole answer", |s| {
+            s.says(".answer").matches("The till").count() == 40 && !s.all(".inlay.goes-wide").is_empty()
+        });
+        s.window.ui.add_sheet(
+            "white",
+            ".inlay.inlay { height: 1600px; background: white; } .inlay > * { visibility: hidden; }",
+        );
+        s.window.ui.add_sheet("bare", BARE);
+        s.run(600.0);
+        let high = s.rect(s.one(".inlay"))[1];
+        s.wheel(".talk-scroll", high);
+        s.over_nothing();
+        s.run(600.0);
+        s.shot(&format!("wide-page-{wide}{}", then.replace('\n', "-")));
+        let [[x, _, w, _], [left, paper, across, _], [_, y, _, h]] =
+            [".inlay", ".box", ".talk"].map(|it| s.rect(s.one(it)));
+        assert!(x + 60.0 < left && x + w - 60.0 > left + across, "it goes past the box on both sides");
+        let (image, from) = (s.image(), paper - 70.0);
+        let page = crate::start::page_ground(nova_desk::Ground::Night);
+        // It is gone 5 under the upper edge of the box. Where half of it is gone, in points from the first.
+        let half = |dots: &[u8]| dots.iter().position(|it| *it < 128).map_or(f32::MAX, |it| it as f32 / 2.0);
+        let over = half(&downwards(&image, left + across / 2.0, from, 72));
+        // Outside the round corners of the box nothing of it is left either.
+        for (name, at) in [("left", left + 1.0), ("right", left + across - 1.5)] {
+            let one = downwards(&image, at, paper + 6.0, 2);
+            if one.iter().any(|it| it.abs_diff(page) > 40) {
+                wrong.push(format!("{wide}{then:?}, the {name} corner shows it: {one:?}"));
+            }
+        }
+        for (name, at) in
+            [("far left", x + 4.0), ("left", left - 8.0), ("right", left + across + 8.0), ("far right", x + w - 4.0)]
+        {
+            let one = downwards(&image, at, from, (y + h - from) as usize - 1);
+            let below = one[150..].iter().filter(|it| it.abs_diff(page) > 1).count();
+            if one[0] != 255 || !is_soft(&one) || (half(&one) - over).abs() > 3.0 || below > 0 {
+                let (gone, all) = (half(&one), one.len() - 150);
+                wrong.push(format!("{wide}{then:?}, {name}: half gone at {gone}, over the box at {over}; {below} of {all} dots beside the box show it"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// "Just clean fading around that whole top part": in the pane and in Nova's glass, and at the very begin of a talk nothing is
 /// out of sight, so nothing fades.
 #[test]
@@ -665,7 +767,9 @@ fn an_earlier_page_leaves_novas_words_visible_to_the_box() {
         let row = s.one(".messenger .talk-rows");
         s.window.ui.set_style(row, "background: white");
         s.run(300.0);
-        let light = grounds(&mut s, ".messenger .talk-row", &[(x + 56.0, y - 4.0), (x + 56.0, sy)]);
+        // On its page it goes out over the last 20, as it does with nothing there.
+        let last = if beside { y - 22.0 } else { y - 4.0 };
+        let light = grounds(&mut s, ".messenger .talk-row", &[(x + 56.0, last), (x + 56.0, sy)]);
         assert!(light.iter().all(|px| px.0[0] > 140), "beside {beside}: {light:?}");
         s.window.ui.set_style(row, "");
         s.run(200.0);
@@ -886,13 +990,16 @@ fn come_through(s: &mut Screen, what: &str, rows: &str) -> (usize, usize) {
 }
 
 fn through(s: &mut Screen, place: [f32; 4], rows: &str) -> (usize, usize) {
+    // How long a helper is at work follows the clock at the wall, which goes on between the two pictures.
+    let times = s.all(".clock");
+    times.iter().for_each(|it| s.window.ui.set_style(*it, "visibility: hidden"));
+    s.stands();
     let with = crate::tests::dots(&s.image(), place);
     let rows = s.one(rows);
     s.window.ui.set_style(rows, "visibility: hidden");
-    // No time goes by between the two, or the seconds that a helper is at work differ as well.
     s.stands();
     let without = crate::tests::dots(&s.image(), place);
-    s.window.ui.set_style(rows, "");
+    times.into_iter().chain([rows]).for_each(|it| s.window.ui.set_style(it, ""));
     s.stands();
     let off = with.iter().zip(&without).filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 40).count();
     (off, with.len())
