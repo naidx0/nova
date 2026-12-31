@@ -105,6 +105,12 @@ impl Desk {
         self.writes.all.iter_mut().find(|it| it.it.id == id)
     }
 
+    /// The person pressed Send on one, and it is not known yet what became of it.
+    pub fn has_letter_going(&self) -> bool {
+        let going = |it: &Letter| matches!(it.it.stage, Stage::Holds(_) | Stage::Goes);
+        self.writing().any(|it| going(it) || it.sends() || it.broke.is_some())
+    }
+
     /// The answer to this letter that one began.
     pub fn letter_to(&self, of: Id) -> Option<&Letter> {
         self.writing().find(|it| it.is_draft() && (it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n)))

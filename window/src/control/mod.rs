@@ -1346,6 +1346,12 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             nova.act(Desk::look_at_came);
         }
         came = nova.desk.came_due().into_iter().chain(nova.desk.came().just.as_ref().map(|it| it.until)).min();
+    } else if nova.desk.has_letter_going() {
+        // Whoever pressed Send hears also elsewhere when it did not go.
+        if nova.desk.came_due().is_some_and(|at| at <= now) {
+            nova.act(Desk::look_at_came);
+        }
+        came = nova.desk.came_due();
     }
     // The rows of the services say how much of them is in the Inbox, and the settings who sorts it.
     if matches!(list, List::Connected | List::General) && nova.desk.over() == Over::Settings {
