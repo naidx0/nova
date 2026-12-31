@@ -772,7 +772,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
             .map(|it| item(Icon::Undo, words::DISALLOW, move |n| n.act(|d| d.disallow(it)))),
     ];
     let place = [
-        gives::offers(nova, thing.and_then(|it| gives::held(nova, it)), under.clone()),
+        gives::offers(nova, view.filter(|_| thing.is_some()).and_then(|it| gives::held_view(nova, it)), under.clone()),
         // A press here has already brought this pane to the front, so what could not begin does not stand there.
         nova.desk.has_room_beside().then(|| {
             item(Icon::Split, BESIDE_IT, move |n| n.act_then_type(|d| d.begin_beside(Some(id)))).keys(&here("Ctrl+D"))

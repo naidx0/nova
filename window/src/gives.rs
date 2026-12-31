@@ -375,12 +375,17 @@ pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Opt
     };
     match table::does(what, place) {
         Does::Gives => {
+            // What stands beside a session can be shown in a room. It is no thing that a box could have.
+            let alone = matches!(moving::view(nova, hold), Some(View::Thing(_)));
             let thing = whose.filter(|thing| *thing != it && talks(nova, *thing))?;
             let to = if place == Place::Box { To::Box(thing) } else { To::Line(thing) };
             // In a room it is shared, with a question of its own.
             if let Some(names) = rooms::goes_in(nova, hold, thing) {
                 let says = format!("Let go to share it with {names}");
                 return Some(is_over(nova, to, says, light, if place == Place::Box { IN_ROOM } else { row }, was));
+            }
+            if !alone {
+                return None;
             }
             let no = refuses(nova, thing).or(rooms::of(nova, thing).map(|_| "Not into a room")).or(nova
                 .desk
@@ -880,6 +885,11 @@ pub fn only(nova: &mut Nova, given: Option<Rc<dyn Taken>>, opens: MenuItem, unde
 
 /// What stands in the window already, by the keys: a tab, a session, a page.
 struct Held(Hold, String);
+
+/// Of what stands in a tab or a pane. Changes, a plan or the Inbox of a session are no things of their own.
+pub fn held_view(nova: &Nova, view: View) -> Option<Rc<dyn Taken>> {
+    if let View::Thing(it) = view { held(nova, it) } else { None }
+}
 
 pub fn held(nova: &Nova, thing: ThingId) -> Option<Rc<dyn Taken>> {
     Some(Rc::new(Held(Hold::Thing(thing), nova.desk.thing(thing)?.name.clone())))

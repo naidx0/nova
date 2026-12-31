@@ -49,7 +49,7 @@ fn close(nova: &mut Nova, of: ThingId, keeps: &[View]) {
 /// What the right button offers on a tab beside a session.
 pub fn menu(nova: &mut Nova, view: View, of: ThingId, under: Under) {
     let others = nova.desk.tabs_beside(of).len() > 1;
-    let given = view.thing().and_then(|it| gives::held(nova, it));
+    let given = gives::held_view(nova, view);
     let all: [Option<MenuItem>; 4] = [
         gives::offers(nova, given, under.clone()),
         Some(item(Icon::X, "Close", move |n| n.act_then_type(|d| d.shut_tool(view)))),
