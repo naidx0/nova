@@ -110,3 +110,43 @@ fn what_an_older_nova_left_is_taken_over_once_and_nobody_is_asked() {
     keys.put_words("c/TOKEN", "typed again").expect("kept");
     assert_eq!(keys.words("c/TOKEN").expect("read").as_deref(), Some("typed again"));
 }
+
+/// The question itself is the system's window, which no test may open. Everything beside it is here.
+#[test]
+fn the_key_of_another_browser_opens_or_says_why_not() {
+    const TEST: &str = "the_key_of_another_browser_opens_or_says_why_not";
+    const THEIRS: &str = "Made Up Safe Storage";
+    let Some(data) = std::env::var_os(DATA) else {
+        let data = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir_all(data.path().join("Library/Preferences")).expect("a folder");
+        return again(&std::env::current_exe().expect("this program"), TEST, data.path());
+    };
+    let data = Path::new(&data);
+    assert!(data.starts_with(std::env::temp_dir()) || data.starts_with("/private/var"), "never the person's home");
+    assert!(!security(&["default-keychain"]).0, "the person's keychain can be seen from here");
+    assert!(!security(&["list-keychains", "-d", "user"]).1.contains("keychain"), "and so can the others");
+    let chain = data.join("own.keychain-db").display().to_string();
+    for args in [
+        &["create-keychain", "-p", "made up", &chain][..],
+        &["list-keychains", "-d", "user", "-s", &chain],
+        &["default-keychain", "-d", "user", "-s", &chain],
+        &["unlock-keychain", "-p", "made up", &chain],
+    ] {
+        assert!(security(args).0, "{args:?}");
+    }
+    let this = std::env::current_exe().expect("this program").display().to_string();
+    let adds = |of: &str, more: &[&str]| {
+        let args = [&["add-generic-password", "-s", THEIRS, "-a", of, "-w", "made up key"], more, &[&chain]].concat();
+        assert!(security(&args).0, "{of}");
+    };
+    // As after "Always Allow": the browser wrote it, and this program may read it.
+    adds("Allowed", &["-T", &this]);
+    adds("Theirs", &[]);
+    let opens = |of: &str| nova_keys::opens_theirs(THEIRS, of, false);
+    assert_eq!(opens("Allowed").as_deref().map(Vec::as_slice), Ok(&b"made up key"[..]));
+    assert_eq!(opens("Nobody"), Err(nova_keys::No::Missing));
+    // The system would have to ask, and may not.
+    assert_eq!(opens("Theirs"), Err(nova_keys::No::Shut));
+    assert!(security(&["lock-keychain", &chain]).0);
+    assert_eq!(opens("Allowed"), Err(nova_keys::No::Shut));
+}
