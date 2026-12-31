@@ -1052,9 +1052,15 @@ pub fn no_change(away: &str) -> String {
     format!("{away}, so nothing there was changed.")
 }
 
-/// It left, and no answer came.
-pub fn nobody_knows(away: &str) -> String {
-    format!("{away}, so nobody knows whether that was done.")
+/// Presses that did not go. `left`: one of them did, and no answer came.
+pub fn presses_missed<'a>(did: impl Iterator<Item = &'a str>, left: bool) -> String {
+    let did: Vec<_> = did.collect();
+    match (&did[..], left) {
+        ([one], false) => format!("Not sent: {one}"),
+        ([one], true) => format!("No answer: {one}"),
+        (all, false) => format!("{} presses were not sent", all.len()),
+        (all, true) => format!("{} presses were not answered", all.len()),
+    }
 }
 
 pub fn lost(computer: &str) -> String {

@@ -29,7 +29,7 @@ pub mod going;
 mod going_tests;
 pub mod runs;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 pub const SHEET: Sheet = sheet!("fresh.css");
 

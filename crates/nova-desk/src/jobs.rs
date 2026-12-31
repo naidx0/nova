@@ -10,21 +10,24 @@ impl Desk {
     pub(crate) fn heard_jobs(&mut self, h: usize, all: Vec<Job>) {
         if self.hosts[h].jobs != all {
             self.hosts[h].jobs = all;
+            // They stand there while the next line is made, also in the next window.
+            self.hosts[h].changed = true;
             self.show(Show::Tabs);
         }
     }
 
-    /// The servers and commands of this session, the servers first, then as they began. A computer that is away says nothing.
+    /// The servers and commands of this session, the servers first, then as they began. While the line to its computer is made
+    /// they are as they were last known. A computer that is away says nothing.
     pub fn jobs_of(&self, talk: ThingId) -> Vec<&Job> {
-        let host = self.host_of(talk.0).map(|h| &self.hosts[h]).filter(|it| it.reach == Reach::Here);
+        let host = self.host_of(talk.0).map(|h| &self.hosts[h]).filter(|it| it.reach != Reach::Away);
         let mut all: Vec<_> = host.into_iter().flat_map(|it| &it.jobs).filter(|it| it.thing == talk).collect();
         all.sort_by_key(|it| (it.ports.is_empty(), it.since, it.id));
         all
     }
 
-    /// Those of all sessions that run now, as they began. A computer that is away says nothing.
+    /// Those of all sessions that run now, as they began: see `jobs_of`.
     pub fn jobs_running(&self) -> Vec<&Job> {
-        let here = self.hosts.iter().filter(|it| it.reach == Reach::Here).flat_map(|it| &it.jobs);
+        let here = self.hosts.iter().filter(|it| it.reach != Reach::Away).flat_map(|it| &it.jobs);
         let mut all: Vec<_> =
             here.filter(|it| it.state != JobState::Stopped && self.thing(it.thing).is_some()).collect();
         all.sort_by_key(|it| (it.since, it.id));
@@ -33,7 +36,8 @@ impl Desk {
 
     /// Ends it with all that it started, or starts it again.
     pub fn turn_job(&mut self, talk: ThingId, job: JobId, on: bool) {
-        let act = Act::Job { thing: talk, job, on, since: None };
+        let since = self.jobs_of(talk).iter().find(|it| !on && it.id == job).map(|it| it.since);
+        let act = Act::Job { thing: talk, job, on, since };
         let goes = if on { self.only_now(talk) } else { self.stops_here(talk) };
         if goes && !self.waits_already(talk.0, &act) {
             self.act(talk.0, act);

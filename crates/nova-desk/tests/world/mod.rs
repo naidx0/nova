@@ -1806,6 +1806,9 @@ impl App {
                     self.shows.push(Show::Rows { thing, splice: Splice { at, gone, new } });
                 }
                 Out::Show(Show::Note(words)) => self.notes.push(words),
+                Out::Show(Show::Missed { words, again }) => {
+                    self.notes.push(if again { format!("{words} [Do it now]") } else { words })
+                }
                 Out::Show(show) => self.shows.push(show),
             }
         }

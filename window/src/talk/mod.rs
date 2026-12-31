@@ -26,6 +26,8 @@ mod goal;
 #[cfg(test)]
 mod goal_tests;
 pub mod going;
+#[cfg(test)]
+mod halts_tests;
 pub mod head;
 mod held;
 #[cfg(test)]
