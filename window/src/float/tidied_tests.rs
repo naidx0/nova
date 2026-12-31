@@ -579,7 +579,7 @@ fn a_link_in_a_plan_leads_to_a_settled_session_and_the_plan_stays_as_it_is() {
 #[test]
 fn the_menu_at_the_tabs_has_what_was_closed_and_opens_it_where_it_stood() {
     let mut s = Screen::new();
-    assert!(s.all("#closed-tabs").is_empty(), "nothing was closed");
+    assert!(s.all("#closed-tabs").is_empty(), "one tab, and nothing was closed");
     let all = three(&mut s);
     let tab = s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(all[1])).unwrap().id;
     s.window.nova.act(|d| d.close_tab(tab));
@@ -594,9 +594,9 @@ fn the_menu_at_the_tabs_has_what_was_closed_and_opens_it_where_it_stood() {
     s.press("#closed-tabs");
     s.run(300.0);
     let name = |id: ThingId| s.window.nova.desk.thing(id).unwrap().name.clone();
-    let lines = s.each("[role=menuitem]");
+    let lines = s.each(".all-tabs > .all-go");
     assert_eq!(lines, [format!("{}by itself, 1 min", name(all[0])), format!("{}3 h", name(all[1]))]);
-    s.press_with(s.all("[role=menuitem]")[1], PointerButton::Primary);
+    s.press_with(s.all(".all-tabs > .all-go")[1], PointerButton::Primary);
     s.until("it is there", |s| s.window.nova.here() == Some(all[1]));
     let tabs: Vec<_> = s.window.nova.desk.tabs().iter().map(|it| it.main).collect();
     assert_eq!(tabs, [View::Thing(all[1]), View::Thing(all[2])]);
@@ -648,8 +648,8 @@ fn where_a_list_of_tabs_stands_what_was_closed_is_in_it() {
     assert!(s.all("#closed-tabs").is_empty(), "one menu at the tabs, and not two");
     s.press("#more-tabs");
     s.run(300.0);
-    let last = *s.all("[role=menuitem]").last().unwrap();
-    assert!(s.window.ui.text_content(last).starts_with("Say Till is right"), "{:?}", s.each("[role=menuitem]"));
+    let last = *s.all(".all-tabs > .all-go").last().unwrap();
+    assert!(s.window.ui.text_content(last).starts_with("Say Till is right"), "{:?}", s.each(".all-go"));
     s.press_with(last, PointerButton::Primary);
     s.until("it is there", |s| s.window.nova.here() == Some(all[0]));
     WALL.set(None);

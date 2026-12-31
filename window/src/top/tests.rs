@@ -987,9 +987,9 @@ fn what_is_chosen_in_the_list_at_the_end_comes_into_the_row() {
     let shown = rects(&mut s).len();
     s.press("#more-tabs");
     s.run(200.0);
-    let hidden = s.each(".pop:not(.closing) .mi").len();
-    assert_eq!((shown + hidden, order(&s).len()), (30, 30), "each stands in one of the two");
-    s.choose("Say Session number 25");
+    assert_eq!((s.all(".all-go").len(), order(&s).len()), (30, 30), "all of them stand there");
+    s.types("number 25");
+    s.key(Key::Enter, Modifiers::default());
     s.run(200.0);
     assert_eq!((rects(&mut s).len(), s.window.nova.desk.tab().map(|it| it.id)), (shown, Some(order(&s)[25])));
 }
@@ -1823,7 +1823,7 @@ fn a_menu_that_is_longer_than_its_place_ends_softly() {
     standing(&mut s, 39);
     s.press("#more-tabs");
     s.run(400.0);
-    let menu = s.one(".pop:not(.closing)");
+    let menu = s.one(".all-open");
     let [x, y, w, h] = s.rect(menu);
     assert!(s.window.ui.scroll_size(menu).h > h, "there is more to scroll to");
     // How far the lightest dot of a row is from the darkest one, where its sign and its name begin.
@@ -1836,7 +1836,7 @@ fn a_menu_that_is_longer_than_its_place_ends_softly() {
     assert!(row > 150 && end < row / 2, "{row} in the middle, {end} at the end");
     s.window.ui.scroll_to(menu, 0.0, 9000.0, stencil_ui::ScrollBehavior::Auto);
     s.run(400.0);
-    let last = *s.all(".pop:not(.closing) .mi").last().unwrap();
+    let last = *s.all(".all-open .all-go").last().unwrap();
     let [_, top, _, high] = s.rect(last);
     assert!(top + high <= y + h && strong(&mut s, top, high) > row - 30, "the last one is there, whole");
 }
@@ -1974,14 +1974,14 @@ fn the_list_of_those_without_room_says_how_each_of_them_stands() {
     s.run(200.0);
     s.press("#more-tabs");
     s.run(200.0);
-    let all = |what: &str| s.all(&format!(".pop:not(.closing) .mi {what}"));
+    let all = |what: &str| s.all(&format!(".all-go {what}"));
     for (what, color) in
         [(".needs .ico", "--ask"), (".done .ico", "--good"), (".cut .ico", "--stopped"), (".held .ico", "--step")]
     {
         let style = &s.window.ui.node(*all(what).first().unwrap_or_else(|| panic!("no {what}"))).style().computed;
         assert_eq!(Some(style.color(Property::Color)), style.var_color(color), "{what}");
     }
-    assert!(all(".mi-lead > .glyph").len() >= 2, "and what works its ring");
+    assert!(all("> .glyph").len() >= 2, "and what works its ring");
 }
 
 /// For each tab all others were asked for the word that tells them, those in the list too. So the work grew with the square
@@ -2018,7 +2018,7 @@ fn two_of_one_name_in_the_list_say_their_project_or_when_they_were_used() {
     s.run(200.0);
     s.press("#more-tabs");
     s.run(200.0);
-    let (all, names) = (s.each(".pop:not(.closing) .mi"), STANDS.map(|it| it.1));
+    let (all, names) = (s.each(".all-go"), STANDS.map(|it| it.1));
     assert!(!all.iter().any(|it| it.contains("No project")), "{all:?}");
     let alike = |name: &str| all.iter().filter(|it| it.starts_with(name)).collect::<Vec<_>>();
     let several: Vec<_> = names.into_iter().map(alike).filter(|it| it.len() > 1).collect();

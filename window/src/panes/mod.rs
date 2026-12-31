@@ -112,12 +112,24 @@ pub fn most_beside(nova: &Nova) -> usize {
 
 /// The side of a session has room beside it, with the list as the person has it.
 pub fn has_side(nova: &Nova) -> bool {
+    has_sides(nova, 1)
+}
+
+/// The same for the side of this session, beside those that the others have already.
+pub fn has_side_of(nova: &Nova, thing: ThingId) -> bool {
+    let its = nova.desk.tab().and_then(|tab| tab.pane_of(View::Thing(thing)));
+    let others =
+        |tab: &Tab| tab.panes().iter().filter(|it| !tab.tools(it.id).is_empty() && tab.owner(it.id) != its).count();
+    has_sides(nova, 1 + nova.desk.tab().map_or(0, others))
+}
+
+fn has_sides(nova: &Nova, sides: usize) -> bool {
     let list = if nova.desk.slim() { SLIM } else { nova.list_wide() };
     let wants = match nova.desk.tab().map_or(1, Tab::sessions_beside) {
         0 | 1 => WITH_SIDE.0 + WITH_SIDE.1,
-        2 => 2.0 * (TALK + GAP) + WITH_SIDE.1,
+        2 => 2.0 * (TALK + GAP) + sides as f32 * (WITH_SIDE.1 + GAP) - GAP,
         // It comes in as one more column, as wide as they are. See `needs`.
-        many => (many + 1) as f32 * (EACH + GAP),
+        many => (many + sides) as f32 * (EACH + GAP),
     };
     !nova.large() && nova.wide >= OVER.max(list + wants + 24.0 + reach::panel(nova))
 }

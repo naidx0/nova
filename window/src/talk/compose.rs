@@ -459,8 +459,8 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let doing = nova.desk.doing(thing).filter(|_| goal.is_none());
     let offer = nova.desk.plan(thing).filter(|it| it.waits());
     // At the side it is all there, and only the person starts it.
-    let doing =
-        doing.filter(|it| !plans::beside(nova, thing) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
+    let doing = doing
+        .filter(|it| !plans::says(nova, thing, it.page) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
     let off = offer.filter(|it| plans::put_off(nova, it) && !plans::beside(nova, thing) && !nova.desk.is_guest(thing));
     let (crew, going) = (Crew::of(nova, thing), Going::of(doc, nova, thing));
     let page = doing.as_ref().is_some_and(|it| it.page);
@@ -763,6 +763,13 @@ fn plus(nova: &mut Nova, thing: ThingId) {
     if windows::offers(nova) {
         let shows = item(Icon::Monitor, windows::NAME, move |n| windows::choose(n, thing, None));
         all.insert(1, in_box(Some(Of::Computers), shows));
+    }
+    let paper = nova.desk.paper(thing);
+    let said = !paper.text.trim().is_empty() || !paper.files.is_empty();
+    if paper.works && said && nova.desk.takes_at_work(thing) && nova.desk.questions(thing).is_empty() {
+        let waits = item(Icon::Clock, words::SEND_LATER, move |n| send_as(n, thing, None, Some(How::Next)));
+        all.insert(0, waits.keys(&here("Ctrl+Enter")));
+        all.insert(1, MenuItem::separator());
     }
     let able = names::lines(nova, thing);
     if !able.is_empty() {
