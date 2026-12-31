@@ -46,7 +46,7 @@
 /* A little softer than white, so that what the agent makes bold stands out as the verbs of its steps do. */
 .answer .md { font: var(--talk); color: var(--answer); max-width: none; }
 /* A little more ink with grayscale smoothing, without changing the size or line spacing. */
-.retina-type .answer .md, .retina-type .bubble, .retina-type .talk-now .talk-runs { font-weight: 430; }
+.retina-type .answer .md, .retina-type :is(.bubble, .waits-says), .retina-type .talk-now .talk-runs { font-weight: 430; }
 /* What belongs together stands together: 8 from the words that lead to a list, a table or code, 12 from one thought to the next,
    20 before another part. Air always hangs under the one before, so nothing moves when the next one comes. */
 .answer .md p, .answer .md blockquote { margin: 0 0 16px; }
@@ -875,24 +875,16 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
   .talk-now:has(.plan-starts):has(.talk-does) .talk-since,
   .talk-now:has(.plan-starts):has(.talk-does) .with-grows { display: none; }
 }
-/* The current step is already there in full. Keep its count at the edge of the open list. */
+/* The current step is already there in full. Keep its strokes at the edge of the open list. */
 .over-view.open:has(.plan-list) + .talk-now .step-now { min-width: 0; flex: none; }
 .over-view.open:has(.plan-list) + .talk-now .step-now .fades { display: none; }
 .talk-since { flex: none; color: var(--words3); }
 .talk-quiet { flex: none; color: var(--words3); }
-/* What came of the turn until now counts along. Without room the lines stay longest. */
-.talk-came { flex: none; display: flex; align-items: center; gap: 12px; color: var(--words3); }
-.talk-came > span { display: inline-flex; align-items: center; gap: 4px; }
-.talk-came .came-files:has(+ .came-lines) { margin-right: -6px; }
-.talk-now:has(.step-now, .goal-now) .talk-came > :is(.came-read, .came-ran) { display: none; }
-/* What it is at keeps its words. */
-@container pane (max-width: 700px) { .talk-came > :is(.came-files, .came-ran) { display: none; } }
-@container pane (max-width: 560px) { .talk-came { gap: 8px; } .talk-came > :is(.came-read, .came-ran, .came-files) { display: none; } .talk-now:has(.over-signs, .step-now, .key-leads) .talk-came > .came-tests { display: none; } }
-@container pane (max-width: 440px) { .talk-came > .came-tests { display: none; } }
 .talk-quiet:has(:empty) { display: none; }
 @container pane (max-width: 560px) { .talk-quiet { display: none; } }
 .step-now { display: flex; align-items: center; gap: 10px; flex: 0 100 auto; min-width: 96px; height: 28px; color: var(--words3); }
 .step-now .fades { margin-right: -8px; }
+.plan-strokes { flex: none; display: block; height: 12px; }
 .step-now:hover { color: var(--words); }
 .step-gone { margin-left: -8px; color: var(--words3); }
 /* With nothing before it, it begins where the line does. */
@@ -1234,10 +1226,9 @@ a.named:hover { background: var(--pressed); }
 @container pane (max-width: 440px) { .with:has(:is(.word, .word-computer)) .model .effort { display: none; } }
 /* Who hears it matters more than how much its model thinks. */
 .send { flex: none; width: 28px; height: 28px; margin-left: 4px; display: grid; place-items: center; border-radius: 50%; background: var(--words); color: var(--on-white); transition: transform var(--goes) var(--lands); }
-.send:is(.send-waits, .send-below) { background: var(--soft); color: var(--words); }
+.send:is(.send-ends, .send-below) { background: var(--soft); color: var(--words); }
 .send:active { transform: scale(0.94); }
-.send[disabled] { opacity: 0.4; }
-.send-ring { display: grid; }
+.send:is([disabled], .send-ends) { opacity: 0.4; }
 .taken { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 12px 0; }
 .chip { max-width: 220px; }
 /* Words that are longer end before what takes the chip away. */
@@ -1304,14 +1295,18 @@ a.named:hover { background: var(--pressed); }
 }
 .looks-up .to-end { visibility: visible; opacity: 1; transform: none; transition: opacity var(--comes) var(--lands), transform var(--comes) var(--lands), visibility 0s; }
 
-/* A pending message has the shape and measure of a sent one. Its status and actions share a stable line. */
+/* What went into the work is a bubble like any other. One that waits for the end of it is pale, with dots around it. Its status
+   and actions share a stable line. */
 .waits-all { padding: 6px 0 10px; }
 .waits-one { position: relative; }
 .waits-line { width: var(--most, 78%); margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-bottom: 6px; }
-.waits-says { min-width: 0; max-width: 100%; padding: 9px 14px; border-radius: 18px; background: var(--soft); text-align: left; font: var(--talk); color: var(--words2); }
-.waits-says:not(:focus-visible) { outline: 1px dotted var(--at-rest); outline-offset: -1px; }
-.waits-says:hover, .waits-says:focus-visible { background: var(--raised); color: var(--words); }
-.waits-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.waits-says { min-width: 0; max-width: 100%; padding: 9px 14px; border-radius: 18px; background: var(--raised); text-align: left; font: var(--talk); color: var(--words); }
+.waits-says:hover { background: var(--chosen); }
+.waits-queued .waits-says { background: var(--soft); color: var(--words2); }
+.waits-queued .waits-says:not(:focus-visible) { outline: 1.5px dotted var(--at-rest); outline-offset: -1.5px; }
+.waits-queued .waits-says:hover, .waits-queued .waits-says:focus-visible { background: var(--raised); color: var(--words); }
+.waits-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 10; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.waits-queued .waits-words { -webkit-line-clamp: 5; }
 /* Whatever stands there last ends where the words of the message end. */
 .waits-under { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 6px; height: 24px; max-width: 100%; padding-right: 14px; }
 .waits-under > .waits-note > .fades { margin-right: -14px; }
@@ -1413,7 +1408,7 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass .messenger .answer { --fig-paper: var(--chosen); }
 .messenger .answer .md p { margin-bottom: 10px; }
 .messenger .row-answer .bubble { background: var(--edge); }
-.messenger .row-mine .bubble { background: var(--chosen); }
+.messenger :is(.row-mine .bubble, .waits-line:not(.waits-queued) .waits-says) { background: var(--chosen); }
 /* One answer is one bubble, also when it did something in the middle of it. */
 .messenger :is(.joins-above, .joins-below) .bubble { width: 100%; }
 .messenger .row-answer.joins-above { padding-top: 0; }
@@ -1514,7 +1509,7 @@ a.named:hover { background: var(--pressed); }
 /* What one cannot use yet, under "Add an agent". */
 :is(.models-all, .models-adds) .row.models-other { height: 32px; padding: 0 0 0 10px; gap: 0; }
 .models-other b { flex: none; font: var(--name); color: var(--words2); }
-.models-press { flex: none; display: flex; }
+.models-press { flex: none; display: flex; gap: 6px; }
 .models-provider .act.bare.models-does { margin-right: 0; }
 .models-opens { flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; padding: 0 0 0 10px; text-align: left; }
 .models-ends { flex: none; display: flex; align-items: center; height: 32px; padding: 0 10px 0 0; }
@@ -1635,7 +1630,7 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass .talk-end { padding-bottom: calc(var(--air, 106px) + var(--room, 0px) + 12px); }
 .talk-on-glass { --most: 88%; }
 .talk-on-glass .messenger .row-answer .bubble { background: rgb(255 255 255 / 6%); }
-.talk-on-glass .messenger .row-mine .bubble { background: rgb(255 255 255 / 14%); }
+.talk-on-glass .messenger :is(.row-mine .bubble, .waits-line:not(.waits-queued) .waits-says) { background: rgb(255 255 255 / 14%); }
 .talk-on-glass .talk { --fades: 0px; }
 /* The talk ends before these here, so no words come behind them: they need no ground and would be a dark slab in the glass. */
 .talk-on-glass .question-place { background: none; }

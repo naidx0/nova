@@ -858,15 +858,16 @@ mod tests {
         assert!(menu(&mut s, 0.0));
     }
 
-    /// The sign in the round button changes when the agent begins. What the pointer went down on is gone then.
+    /// The pointer goes down on it before the agent gave a sign, and up when it is at work.
     #[test]
-    fn stop_is_pressed_though_its_sign_changes_under_the_pointer() {
+    fn stop_is_pressed_also_when_the_agent_begins_under_the_pointer() {
         let mut s = Screen::new();
         s.say("sleep 900\nsay Hello\nsleep 60000");
-        s.until("it was sent", |s| !s.all(".send .send-ring").is_empty());
-        let ring = s.one(".send .send-ring");
-        let at = down(&mut s, ring);
-        s.until("the agent begins", |s| !s.all(".send.stops").is_empty());
+        let button = |s: &Screen| s.window.nova.here().map(|it| s.window.nova.desk.button(it));
+        s.until("it was sent", |s| button(s) == Some(nova_desk::Round::Waits));
+        let square = s.one(".send .ico");
+        let at = down(&mut s, square);
+        s.until("the agent begins", |s| button(s) == Some(nova_desk::Round::Stop));
         assert!(!s.window.nova.desk.running().is_empty());
         up(&mut s, at);
         s.until("it stops", |s| s.window.nova.desk.running().is_empty());

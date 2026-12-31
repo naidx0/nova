@@ -241,7 +241,6 @@ type Case = (Where, Option<usize>, Option<&'static str>);
 /// The press that signs in or brings it here, where it is signed out or not here at all.
 fn brings(kind: Kind, here: Set) -> Option<&'static str> {
     match (kind, here) {
-        (Kind::Agent("opencode"), Missing) => Some("Get it here"),
         (Kind::Agent(_), Missing) => Some("Install here"),
         // It takes the plans of others, so one says which.
         (Kind::Agent("omp"), SignedOut) => Some("Choose"),
@@ -772,11 +771,10 @@ fn each_agent_that_one_can_sign_in_to_with_one_press_is_missing() {
             two.set(DESK, Kind::Agent(name), there);
             two.rest();
             let label = nova_desk::known::label(name).unwrap().to_owned();
-            // OMP asks first which plan it is to use, and nothing brings OpenCode here.
+            // OMP asks first which plan it is to use.
             let one = match (name, here) {
                 ("omp", _) => None,
                 (_, SignedOut) => Some((label, false)),
-                ("opencode", _) => None,
                 (_, Missing) if there == Good => Some((label, true)),
                 _ => None,
             };
