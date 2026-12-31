@@ -274,21 +274,25 @@ fn at_its_limit_nothing_moves() {
     s.run(200.0);
     plays(&s, "limit 1430");
     s.press("#new-tab");
-    s.say("First");
-    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
-    s.run(1_000.0);
-    s.still("at-its-limit");
-    assert!(!crate::signs::at_work(&s.window.ui), "a sign says that somebody works");
-    assert_eq!(s.all(".pane.on .talk-does .held .ico").len(), 1, "the sign that it has in the list");
-    assert!(s.says(".session .end").starts_with("Until "), "{}", s.says(".session"));
-    // Nova's face looks about for half a minute after the last news. Then only the line where one types goes on and off, twice
-    // a second. With a sign that turns it never comes to that.
-    let mut all = vec![];
-    while all.last().is_none_or(|it| *it > 22) {
-        assert!(all.len() < 12, "nobody works, and in each ten seconds so many pictures: {all:?}");
-        all.push(crate::tests::asked(&mut s, 10_000.0));
+    // The second one is the last thing said there, and nothing answers it before the plan opens.
+    for says in ["First", "And a photo of it"] {
+        s.say(says);
+        s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+        s.run(1_000.0);
+        s.still("at-its-limit");
+        assert!(!crate::signs::at_work(&s.window.ui), "{says}: a sign says that somebody works");
+        assert_eq!(s.all(".pane.on .talk-does .held .ico").len(), 1, "the sign that it has in the list");
+        assert_eq!(s.all(".pane.on .send.stops").len(), 1, "{says}: the button takes it back");
+        assert!(s.says(".session .end").starts_with("Until "), "{}", s.says(".session"));
+        // Nova's face looks about for half a minute after the last news. Then only the line where one types goes on and off,
+        // twice a second. With a sign that turns it never comes to that.
+        let mut all = vec![];
+        while all.last().is_none_or(|it| *it > 22) {
+            assert!(all.len() < 12, "{says}: nobody works, and in each ten seconds so many pictures: {all:?}");
+            all.push(crate::tests::asked(&mut s, 10_000.0));
+        }
+        assert!(!s.window.rate.at_work());
     }
-    assert!(!s.window.rate.at_work());
 }
 
 /// Each says it for itself, and with one account nothing is said of accounts.
