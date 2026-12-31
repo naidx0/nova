@@ -376,6 +376,7 @@
         guard.landed ??= guard.el && belongs(now(guard.el), inner(e)) ? "right" : "wrong";
         guard.down = inner(e);
       }
+      if (guard.was && guard.landed === "right" && !guard.clicked && looks(nova.under(guard.x, guard.y), deepest(guard.x, guard.y)) !== guard.was) guard.landed = "wrong";
       const its = guard.landed === "right" && belongs(now(guard.el), inner(e));
       if (name === "mouseup" && e.button === 0) guard.up = its ? "its" : "other";
       if (name === "click" && its) guard.clicked = true;
@@ -458,7 +459,7 @@
     const name = el.getAttribute?.("aria-label") || words(el).slice(0, 40);
     return name ? `"${name}"` : `a ${el.localName}`;
   };
-  const MEANT = `a, button, input, select, textarea, summary, label, [contenteditable=""], [contenteditable=true], [role=button], [role=link],
+  const MEANT = `a, area[href], button, input, select, textarea, summary, label, [contenteditable=""], [contenteditable=true], [role=button], [role=link],
     [role=checkbox], [role=radio], [role=switch], [role=tab], [role=option], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem],
     [role=combobox], [role=textbox], [role=slider]`;
   const ROW = "li, tr, [role=row], [role=listitem], [role=article]";
@@ -469,14 +470,78 @@
     return el ?? document.documentElement;
   };
   const isSend = (el) => /^(button|input)$/.test(el.localName) && /^(submit|image)$/.test(el.type);
+  // Up through the parts that a site made itself, each of which has a tree of its own.
+  const over = (el) => el.parentElement ?? el.getRootNode().host ?? null;
+  const upTo = (el, path) => {
+    for (let at = el; at; at = at.getRootNode().host) if (at.closest(path)) return at.closest(path);
+    return null;
+  };
+  // Where a link leads, one in a drawing too.
+  const address = (el) => {
+    if (!/^(a|area)$/.test(el?.localName) || !el.href) return null;
+    try { return new URL(el.href.baseVal ?? el.href, document.baseURI); } catch { return null; }
+  };
+  // One writes into it. A button in the middle of what one writes is still a button.
+  const isField = (el) => nova.what(el).field && !el.readOnly &&
+    (/^(input|textarea)$/.test(el.localName) || el.matches("[contenteditable]:not([contenteditable=false]), [role=textbox]"));
+  // It lies in another thing that the same press meets. A link or a button in a label is not the label's.
+  const isInside = (el) => {
+    const own = el.matches("a[href], button, input, select, textarea");
+    for (let at = over(el); at; at = over(at)) {
+      if (address(at) || at.matches("button, [role=button], [role=link]")) return true;
+      if (!own && (at.localName === "summary" || (at.localName === "label" && at.control && at.control !== el))) return true;
+    }
+    return false;
+  };
+  const titled = (el) => [el.getAttribute("title"), el.getAttribute("aria-label"), el.getAttribute("alt"),
+    el.localName === "input" && /^(button|submit|reset|image)$/.test(el.type) ? el.value : "",
+    el.localName === "svg" ? el.querySelector("title")?.textContent : ""];
+  // Words that only the style of the page writes.
+  const styled = (el) => ["::before", "::after"].flatMap((at) => {
+    const says = getComputedStyle(el, at).content;
+    return [...says.matchAll(/"((?:[^"\\]|\\.)*)"|attr\(([\w-]+)/g)].map((it) => it[1] ?? el.getAttribute(it[2]));
+  });
+  // What else one sees on it. Of a row only what lies at that place: there are small buttons all over it.
+  const besides = (el, met) => {
+    const all = new Set([el]);
+    for (let at = met; at && at !== el; at = over(at)) all.add(at);
+    if (!el.matches(ROW)) for (const it of everywhere("*", el)) if (all.size < 200 && upTo(it, MEANT) === el) all.add(it);
+    return [...all].flatMap((it) => [...titled(it), ...styled(it)]).map((it) => mask((it ?? "").trim())).filter(Boolean);
+  };
+  // A site hears of a change at once, and does not wait for the button of the form.
+  const isQuick = (el) => {
+    const form = el.form ?? el.closest("form"), hears = (it, all) => all.some((name) => it.hasAttribute(name));
+    if (hears(el, isField(el) && !nova.what(el).set ? ["onchange"] : ["onchange", "oninput", "onclick"])) return true;
+    for (let at = over(el), n = 0; at && n < 20; at = over(at), n++) {
+      if (hears(at, ["onchange"])) return true;
+      if (at === form) break;
+    }
+    return !!form && hears(form, ["onchange"]);
+  };
+  // All that a press may do as far as one can see. It is asked right before the press, and once more by the press itself.
+  const seenAs = new WeakMap();
+  let many = 0;
+  const looks = (el, met) => {
+    if (!seenAs.has(el)) seenAs.set(el, ++many);
+    const by = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent);
+    const says = ["aria-label", "role", "type", "onclick", "formaction", "formmethod"].map((it) => el.getAttribute(it));
+    return JSON.stringify([seenAs.get(el), says, by, address(el)?.href, words(el), besides(el, met), el.form?.getAttribute("action"), isInside(el)]);
+  };
   const isSearch = (el) => {
     const called = `${el.getAttribute("aria-label") ?? ""} ${el.placeholder ?? ""}`;
-    return el.type === "search" || !!el.closest("[role=searchbox], [role=search]") || /^(q|query|search)$/i.test(el.name ?? "") || /^\s*search\b/i.test(called);
+    return el.type === "search" || !!el.closest("[role=searchbox], [role=search]") || /^(q|query|search)$/i.test(el.name ?? "") ||
+      (/^\s*search\b/i.test(called) && !/\b(or|and|write|send|reply|post|ask|say|type)\b/i.test(called));
   };
-  // A form that only looks for something: one field for that, and nothing goes along that a site would keep.
-  const onlyLooks = (form) => {
-    const fields = [...form.elements].filter((el) => nova.what(el).field);
-    return form.method === "get" && fields.length === 1 && isSearch(fields[0]);
+  // A form that only looks for something: one field for that, on this site. Then it gives the address that it opens, without what
+  // one looks for: something else can go along that does more.
+  const onlyLooks = (form, by) => {
+    const fields = [...form.elements].filter((el) => nova.what(el).field), own = (name) => by?.getAttribute(`form${name}`) || form.getAttribute(name);
+    if ((own("method") ?? "get").toLowerCase() !== "get" || fields.length !== 1 || !isSearch(fields[0])) return null;
+    const to = new URL(own("action") || location.href, document.baseURI);
+    if (to.origin !== location.origin) return null;
+    for (const [name, value] of new FormData(form)) if (name !== fields[0].name) to.searchParams.append(name, value);
+    if (by?.name) to.searchParams.append(by.name, by.value);
+    return to.href;
   };
   const hits = (el, x, y) => {
     for (let root = el.getRootNode(), want = el; ; want = root.host, root = want.getRootNode()) {
@@ -643,7 +708,8 @@
     words,
     // Whether it is still there. From now on the hand follows it.
     keeps: (el) => { if (el.isConnected) hold(el); return el.isConnected; },
-    arm: (el, x, y) => { guard = { el, x, y, landed: null }; ends(); wrong = []; },
+    // `was`: how it looked when somebody found that it may be pressed. When it looks another way, it is another thing.
+    arm: (el, x, y, was) => { guard = { el, x, y, was, landed: null }; ends(); wrong = []; },
     // `last`: nobody asks once more. Until then it goes on watching for a press that has not come.
     landed: (last) => {
       if (!last && guard && !guard.landed) return "none";
@@ -773,36 +839,54 @@
       const kind = el.localName === "input" ? el.type : el.localName;
       const field = el.isContentEditable || kind === "textarea" ||
         (el.localName === "input" && !/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(kind));
-      return { kind, field, set: /^(date|time|month|week|datetime-local|color|range)$/.test(kind), many: !!el.multiple };
+      return { kind, field, line: el.localName === "input", set: /^(date|time|month|week|datetime-local|color|range)$/.test(kind), many: !!el.multiple };
     },
     focused: (el) => owns(el, active()),
     // What a press at this place of the page meets.
     under(x, y) {
-      const el = deepest(x, y), own = el.closest(MEANT) ?? el.closest(ROW) ?? el;
+      const el = deepest(x, y), own = upTo(el, MEANT) ?? upTo(el, ROW) ?? el;
       return (own.localName === "label" && own.control) || own;
     },
     // What such a press does, as far as that can be seen without one.
     does(el, x, y) {
-      const form = el.form ?? el.closest("form"), on = (address) => address.split("#")[0];
+      const form = el.form ?? el.closest("form"), on = (address) => address.split("#")[0], met = x < 0 ? null : deepest(x, y);
       const asks = [...el.attributes].some((it) => /^(data-(turbo-)?(method|confirm|remote)|(data-)?hx-(post|put|patch|delete))$/.test(it.name));
-      const leads = el.matches("a[href]") && /^https?:$/.test(el.protocol) && on(el.href) !== on(location.href) && !asks;
+      const link = address(el), leads = link && /^https?:$/.test(link.protocol) && on(link.href) !== on(location.href) && !asks;
+      const finds = isSend(el) && form ? onlyLooks(form, el) : null, row = el.matches(ROW);
+      const written = [...everywhere("*", el)].filter((it) => [...it.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
+      const part = met ? words(met) : "", also = besides(el, met);
       return {
-        to: leads ? el.href : null,
+        to: leads ? link.href : finds,
         words: /^(input|select|textarea)$/.test(el.localName) ? "" : words(el),
         // A small thing in it can have a press of its own.
-        part: x < 0 ? "" : words(deepest(x, y)),
+        part: part || (met && met !== el && titled(met).find(Boolean)) || "",
+        also,
         opens: el.matches(OPENS),
-        row: el.matches(ROW),
-        sends: asks || (isSend(el) && !!form && !onlyLooks(form)),
-        held: !!form && ([...form.elements].some(isSend) || !!form.querySelector("[role=button]")),
+        // A letter has its name, its words and its time each for itself. What is one sentence is the line of a menu.
+        row: row && written.length > 1,
+        sends: asks || (isSend(el) && !!form && !finds),
+        held: !!form && !isQuick(el) && !form.matches("[role=search]") && !form.closest("[role=search]") &&
+          ([...form.elements].some(isSend) || !!form.querySelector("[role=button]")),
+        quick: isQuick(el),
+        field: isField(el),
+        shut: !!el.readOnly,
+        more: isInside(el) || (row && !!met && met !== el && !part && !titled(met).some(Boolean) && !everywhere("*", met).length),
+        looks: met ? looks(el, met) : "",
       };
     },
+    // Whether this stands in the list that such a thing opened.
+    inList: (el, box) => !!upTo(el, "[role=option], [role=listbox], [role=menu], [role=tree], [role=grid], [role=menuitemradio]") ||
+      `${box.getAttribute("aria-controls") ?? ""} ${box.getAttribute("aria-owns") ?? ""}`.split(/\s+/).some((id) => id && document.getElementById(id)?.contains(el)),
     // Where a key goes. Nothing: a frame around the one with the keyboard cannot say it.
     keys() {
       const el = active();
       if (!el || el === document.body || /^i?frame$/.test(el.localName)) return "";
-      if (nova.what(el).field) return isSearch(el) && (!el.form || onlyLooks(el.form)) ? "search" : "field";
-      return el.matches("select, input[type=range], input[type=radio], [role=slider], [role=spinbutton], [role=radio], [role=listbox], [role=switch]") ? "sets" : "other";
+      if (isField(el)) {
+        const finds = isSearch(el) && !isQuick(el) && (el.form ? onlyLooks(el.form) : location.href);
+        return finds ? `search ${finds}` : "field";
+      }
+      return el.matches(`select, input[type=range], input[type=radio], [role=slider], [role=spinbutton], [role=radio], [role=listbox], [role=switch],
+        [role=combobox], [role=menuitemradio]`) ? "sets" : "other";
     },
     value(el) {
       if (isSecret(el)) return el.value ? "(hidden)" : "";
