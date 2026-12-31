@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {Input} from "../web/input.mjs"
+import {Input, ways} from "../web/input.mjs"
 
 test("older replies do not overwrite characters typed while a save is pending", () => {
     const sent = []
@@ -203,4 +203,11 @@ test("words from another device come into the box, but never over what is being 
     // The same, but more was typed here meanwhile: the desk hears what that was typed into and keeps both.
     assert.equal(input.show({current:"one", draft:"Nothing"}, 2), "Half a loaf of bread, please.")
     assert.equal(sent[2].was, "Half a loaf of bread, please")
+})
+
+test("words go into the work with the round button, and wait only with the one beside it", () => {
+    assert.deepEqual(ways(true, undefined), {send:"steer", later:"send"})
+    // An answer is no word into the work, and where nobody works there is nothing to wait for.
+    assert.deepEqual(ways(true, {id:1}), {send:"send"})
+    assert.deepEqual(ways(false, undefined), {send:"send"})
 })

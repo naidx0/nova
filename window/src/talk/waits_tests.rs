@@ -580,6 +580,11 @@ fn pictures_of_what_waits_at_the_box() {
         s.press_with(third, PointerButton::Secondary);
         s.run(300.0);
         s.still(&format!("waits-{look}-480-4-menu"));
+        key(&mut s, Key::Escape, Modifiers::default());
+        act(&mut s, |d| d.typed(it, "And close the till at six"));
+        s.press(&format!("#plus-{it}"));
+        s.run(300.0);
+        s.still(&format!("waits-{look}-480-5-plus"));
     }
 }
 

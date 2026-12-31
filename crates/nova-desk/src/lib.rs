@@ -644,6 +644,8 @@ pub struct Desk {
     edits: BTreeMap<ThingId, waits::Edit>,
     /// Escape was pressed in its box, and when.
     escaped: Option<(ThingId, Ms)>,
+    /// What was said into the work a moment ago, and until when it stands there as sent by itself: `waits.rs`.
+    goes_in: Vec<(ThingId, ItemId, Ms)>,
     /// Where the key that goes through what waits led, and from where.
     led: Option<turns::Led>,
     /// What is sent from this new tab begins behind it, and the tab stays an empty one.
@@ -1004,6 +1006,7 @@ impl Desk {
         self.comes_back();
         self.tell_edits();
         self.escape_over(None);
+        self.goes_in_over();
         self.give_up_stops();
         self.chats.iter_mut().for_each(|it| it.time(now));
         // A plan that opens again is something that the person can go on with.

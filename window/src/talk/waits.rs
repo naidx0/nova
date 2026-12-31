@@ -310,7 +310,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
     let changes = it.changes;
     let many = it.files.len();
     ui!(retain doc, at =>
-        <div class="waits-line" class:waits-moves={!it.there} class:waits-late={!changes}
+        <div class="waits-line" class:waits-moves={!it.there} class:waits-queued={!it.sent} class:waits-late={!changes}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
                 let list = doc.closest(ev.current, ".waits-all").filter(|_| moves && ev.button == PointerButton::Primary);
                 if let Some(list) = list { doc.set_state(list, Pull(thing, item, ev.y, false)) }

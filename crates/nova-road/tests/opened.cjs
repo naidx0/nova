@@ -64,6 +64,23 @@ test("what failed is red", async t => {
     assert.deepEqual(await colour(page, "#history .came"), [["exit 2", true], ["2 passed", false], ["2 failed", true], ["exit 1", true]])
 })
 
+test("what went into the work is whole and what waits is pale", async t => {
+    const mine = (id, text, note, waits) => ({id, by:"you", text, note, waits, again:false, back:true, backs:"Take back", now:waits, files:[]})
+    const page = await talks(t, [
+        {id:"1-0", by:"you", text:"Put the prices into the page.", files:[]},
+        {id:"2-0", by:"", text:"I am at the first of them."},
+        mine("3-0", "Use the till of the shop", "Sent", false),
+        mine("4-0", "Then write the letter to the oven maker", "Queued", true)
+    ])
+    const looks = await page.evaluate(() => [...document.querySelectorAll("#history .you")].map(it => {
+        const {backgroundColor, outlineStyle} = getComputedStyle(it)
+        return [backgroundColor, outlineStyle]
+    }))
+    assert.deepEqual(looks[1], looks[0], "as any other")
+    assert.equal(looks[2][1], "dotted")
+    assert.notEqual(looks[2][0], looks[0][0])
+})
+
 test("an opened change shows its lines", async t => {
     const out = "@@ -1,3 +1,3 @@\n total(items) {\n-    return sum\n+    return cents / 100\n }"
     const page = await talks(t, [

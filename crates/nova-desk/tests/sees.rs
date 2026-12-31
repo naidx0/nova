@@ -5318,9 +5318,9 @@ fn words_to_one_that_works_say_when_they_are_read_and_stand_where_they_were() {
     };
     let note = |w: &World| stands(w, t);
     says_to(&mut w, t, "The milk.");
-    assert_eq!(note(&w), (None, false, true), "at once");
+    assert_eq!(note(&w), (Some("Sent".into()), false, true), "at once");
     w.rest();
-    assert_eq!(note(&w), (None, true, true), "its engine has it");
+    assert_eq!(note(&w), (Some("Sent".into()), true, true), "its engine has it");
     becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(2));
     assert_eq!(note(&w), (Some("Sent".into()), false, true), "its agent has it");
     let more = |w: &mut World, text: &str| {
