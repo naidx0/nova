@@ -673,11 +673,15 @@ export function talk(view, thread, press, open, changed) {
     keep(el("told"), (view.helper?.told || []).map(it => [it.item, it, () => told({...it, from:view.helper.from}, press)]))
     const now = view.reach === "Here" && view.now
     const front = !!view.runs?.front.length
-    keep(el("now"), now ? [["now" + front, now, old => {
+    // Until its plan opens nobody works: nothing moves, and no second is counted.
+    const limit = now?.[2] === "limit"
+    keep(el("now"), now ? [["now" + front + limit, now, old => {
         const item = old ?? (front ? button("", () => running(false, press), "now") : node("div", "now"))
-        if (!old) item.append(logo(16, now[2]), time(now[0]), node("span", "clip"))
-        item.firstChild.dataset.busy = now[2]
-        item.children[1].dataset.since = now[0]
+        if (!old) item.append(...limit ? [sign("limit")] : [logo(16, now[2]), time(now[0])], node("span", "clip"))
+        if (!limit) {
+            item.firstChild.dataset.busy = now[2]
+            item.children[1].dataset.since = now[0]
+        }
         item.lastChild.textContent = now[1]
         return item
     }]] : [])

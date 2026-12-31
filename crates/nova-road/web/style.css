@@ -407,6 +407,7 @@ footer::before {content:"";position:absolute;inset:-24px 0 100%;background:linea
 .now,.told {display:flex;align-items:center;gap:8px;font:var(--goes);color:var(--quiet)}
 .now {min-height:36px;padding:0 12px}
 .now .clip {color:var(--ink)}
+.now>.cell {flex:none;margin:0 1px}
 /* A command that runs, its Stop, and under it the last that it printed. */
 .runs {display:flex;align-items:center;gap:8px}
 .prints {max-height:264px;white-space:pre-wrap;overflow-wrap:anywhere}

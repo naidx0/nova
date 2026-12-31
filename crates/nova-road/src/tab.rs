@@ -845,7 +845,7 @@ fn helper(desk: &Desk, id: ThingId) -> Option<Value> {
     Some(json!({"from":from, "told":told.collect::<Vec<_>>()}))
 }
 
-/// What the agent does this second: since when, in words, and of which kind that is.
+/// What the agent does this second: since when, in words, and of which kind that is, or that it waits for its plan.
 fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static str)> {
     let kind = |shape| match shape {
         Shape::Think => "think",
@@ -858,6 +858,8 @@ fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static
     }
     let (since, says) = desk.at_work(id)?;
     let shape = match says.as_str() {
+        // Nobody works, and that can be so for days.
+        _ if desk.waits_for_plan(id).is_some() => "limit",
         words::WRITES => "write",
         words::WAITS | words::AT_WORK | words::THINKING => "think",
         says if words::tries(says) => "think",
