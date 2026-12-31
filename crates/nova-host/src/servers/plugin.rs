@@ -157,6 +157,10 @@ fn inspect(files: &Files) -> Result<(Plugin, Vec<Part>), &'static str> {
 
 const PLUGINS: &str = "plugins";
 
+fn skill_id(plugin: Uuid, name: &str) -> nova_model::SkillId {
+    nova_model::SkillId::Home(format!("{PLUGINS}/{plugin}/{name}"))
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Installed {
     view: Plugin,
@@ -364,12 +368,21 @@ impl Host {
         self.plugins()
     }
 
+    /// Which plugin each of its skills came with.
+    pub(crate) fn skill_plugins(self: &Arc<Self>) -> Came<skills::gone::Plugins> {
+        let of = |p: Installed| {
+            let (id, plugin) = (p.view.id, p.view.name);
+            p.skills.into_iter().map(move |(_, name, _)| (skill_id(id, &name), plugin.clone()))
+        };
+        Ok(self.installed()?.into_iter().flat_map(of).collect())
+    }
+
     pub(crate) fn plugin_skills(
         self: &Arc<Self>,
         files: &mut Vec<nova_agents::SkillFile>,
         off: &[nova_model::SkillId],
     ) -> Came<Vec<Installed>> {
-        use nova_model::{Skill, SkillId};
+        use nova_model::Skill;
         let mut all = self.installed()?;
         for p in &mut all {
             let root = self.folder.join(PLUGINS).join(&p.folder);
@@ -377,7 +390,7 @@ impl Host {
                 if files.iter().any(|s| s.skill.name == name) {
                     continue;
                 }
-                let id = SkillId::Home(format!("plugins/{}/{}", p.view.id, name));
+                let id = skill_id(p.view.id, &name);
                 let on = !off.contains(&id);
                 let skill = Skill { id, name, description, notice: None };
                 files.push(nova_agents::SkillFile { skill, file: root.join(path), on });

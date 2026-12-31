@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use crate::hand::Hand;
 use crate::line::{Job, Line, No, Shared};
 use crate::look::look;
+use crate::reads::reads;
 use crate::{Answer, Ask, End, Want};
 
 const HELPERS: &str = "goto back look press drag hover type key choose waitFor read readAll scroll upload picture \
@@ -59,6 +60,9 @@ fn work(hand: &Rc<Hand>, want: &Want) -> (End, String) {
             {
                 line.record(|board| board.shot = Some(jpeg));
             }
+            if seen != Err(No::Over) {
+                reads(line);
+            }
             match seen {
                 Ok(text) => {
                     news(line, &text);
@@ -100,6 +104,7 @@ pub fn answer(shared: &Shared, end: End) -> Answer {
             pictures: std::mem::take(&mut board.pictures),
             seen: board.shot.take(),
             sign_in: board.sign_in.take(),
+            read: std::mem::take(&mut board.read).into_iter().map(|it| it.1).collect(),
         }
     })
 }
@@ -197,6 +202,7 @@ fn run(hand: Rc<Hand>, program: &str) -> (End, String) {
             capture::after_look(&hand.line);
             let now = news(&hand.line, &seen.text);
             hand.line.record(|board| board.now = Some(now));
+            reads(&hand.line);
         }
     }
     if ended.is_ok()
