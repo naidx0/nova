@@ -220,14 +220,22 @@ impl Page {
         if !self.may_be_put_away() {
             return;
         }
-        if self.is_persons() && self.resumed().is_some() {
+        if self.is_persons() {
             self.asks_to_go();
-            if self.view().is_some_and(|view| view.asks_its_site()) {
-                return;
-            }
-            self.asks_to_go.take();
+        } else {
+            self.leaves_its_view();
         }
-        self.leaves_its_view();
+    }
+
+    /// `done` when it runs again, for this and for nothing else.
+    pub fn stirs(self: &Rc<Self>, done: impl Fn() + 'static) {
+        if let Some(view) = self.resumed() {
+            self.says_after(&view, 0, "0", move |_| done());
+        }
+    }
+
+    pub fn asks_its_site(&self) -> bool {
+        self.view().is_some_and(|view| view.asks_its_site())
     }
 
     pub fn gone(self: &Rc<Self>) {

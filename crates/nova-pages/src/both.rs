@@ -48,6 +48,10 @@ const SENDS: Duration = Duration::from_secs(3_600);
 const DRAWS: Duration = Duration::from_secs(2);
 /// So long a page has to say whether it lets go of its document. One that says nothing until then stays.
 const ANSWERS: Duration = Duration::from_secs(1);
+/// After this the engine may have answered for it: WebKit after 50 ms (`tryCloseTimeoutDelay`), that of Windows after a second.
+const SILENT: Duration = Duration::from_millis(if cfg!(target_os = "macos") { 45 } else { 800 });
+/// One that hangs never wakes, and stays.
+const WAKES: Duration = Duration::from_secs(10);
 /// So many may sleep lightly, with everything still in memory. The rest are put away, the longest asleep first.
 const LIGHT: usize = 5;
 /// The same while the computer has memory to spare.
@@ -1050,6 +1054,7 @@ pub struct Page {
     /// Its engine is asked whether it lets go of its document, and has not answered yet. A site can ask back, for something that nobody typed: a
     /// drawing that is not saved.
     pub asks_to_go: Cell<bool>,
+    asked_at: Cell<Option<Instant>>,
     /// It asked back or said nothing, so it stays until somebody was there again.
     pub holds_on: Cell<bool>,
     /// Something was typed into a frame of it.
@@ -1118,6 +1123,7 @@ impl Page {
             aside: Default::default(),
             typed: Default::default(),
             asks_to_go: Default::default(),
+            asked_at: Default::default(),
             holds_on: Default::default(),
             typed_inside: Default::default(),
             given: Default::default(),
@@ -1553,9 +1559,29 @@ impl Page {
         self.address.borrow().as_deref().is_some_and(|it| !crate::shut::is_shut(it))
     }
 
-    pub fn asks_to_go(&self) {
+    /// A page of the person is about to be put away. Both engines take silence for a yes, so it wakes first, with something that
+    /// means nothing to it. Nobody waits for that.
+    pub fn asks_to_go(self: &Rc<Self>) {
         self.asks_to_go.set(true);
-        self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Gone, ANSWERS));
+        self.answers_within(WAKES);
+        let (page, since) = (self.same_profile(), self.asleep.get());
+        self.stirs(move || {
+            let Some(page) = page().filter(|page| page.asks_to_go.get()) else { return };
+            if page.holds_on.get() || page.awake() || page.asleep.get() != since {
+                // Too late, or somebody is there, or was.
+                page.asks_to_go.set(false);
+                return;
+            }
+            page.asked_at.set(Some(Instant::now()));
+            page.answers_within(ANSWERS);
+            if !page.asks_its_site() {
+                page.answers_to_go(true);
+            }
+        });
+    }
+
+    fn answers_within(&self, time: Duration) {
+        self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Gone, time));
     }
 
     /// Its time to answer is over, or what it answered is done with.
@@ -1566,13 +1592,15 @@ impl Page {
         self.gone();
     }
 
-    /// Its engine was asked, and this is the answer. One that comes too late changes nothing any more. What follows waits until
-    /// the engine is done with it. `yes`: the site lets go of its document. False: nobody asked.
+    /// Its engine was asked, and this is the answer. One that comes too late changes nothing any more, and a yes that took so long
+    /// that the engine itself may have said it is none. What follows waits until the engine is done with it. `yes`: the site lets
+    /// go of its document. False: nobody asked.
     pub fn answers_to_go(&self, yes: bool) -> bool {
         let asked = self.asks_to_go.take();
+        let quick = self.asked_at.take().is_some_and(|at| at.elapsed() < SILENT);
         if asked && !self.holds_on.get() {
-            self.holds_on.set(!yes);
-            self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Gone, Duration::ZERO));
+            self.holds_on.set(!(yes && quick));
+            self.answers_within(Duration::ZERO);
         }
         asked
     }

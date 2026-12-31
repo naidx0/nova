@@ -601,22 +601,30 @@ impl Page {
         self.past.take();
     }
 
-    /// An agent that leaves means it. For the person the engine asks the page first: it is sent away and stopped at the door.
+    /// An agent that leaves means it. For the person the engine asks the site first.
     pub fn put_away(self: &Rc<Self>) {
         if !self.may_be_put_away() {
             return;
         }
-        let Some(control) = self.control().filter(|_| self.is_persons()) else { return self.ends() };
-        self.asks_to_go();
-        // SAFETY: a live view on its own thread.
-        unsafe {
-            // Asleep it answers nothing.
-            let asked = control.view.cast::<ICoreWebView2_3>().and_then(|view| view.Resume());
-            if asked.and_then(|()| control.view.Navigate(w!("about:blank"))).is_err() {
-                self.asks_to_go.take();
-                self.ends();
-            }
+        if self.is_persons() {
+            self.asks_to_go();
+        } else {
+            self.ends();
         }
+    }
+
+    /// `done` when it runs again, for this and for nothing else.
+    pub fn stirs(self: &Rc<Self>, done: impl FnOnce() + 'static) {
+        let Some(control) = self.control() else { return };
+        // SAFETY: a live view on its own thread.
+        let _ = unsafe { control.view.cast::<ICoreWebView2_3>().and_then(|view| view.Resume()) };
+        self.call("", "Runtime.evaluate", &json!({ "expression": "0" }), Box::new(move |_| done()));
+    }
+
+    /// It is sent away, and stopped at the door when its site lets it go.
+    pub fn asks_its_site(&self) -> bool {
+        // SAFETY: as above.
+        self.control().is_some_and(|control| unsafe { control.view.Navigate(w!("about:blank")) }.is_ok())
     }
 
     pub fn gone(self: &Rc<Self>) {
