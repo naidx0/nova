@@ -105,7 +105,7 @@ impl Host {
     pub(crate) async fn asked_for_passwords(self: &Arc<Self>, window: u64, ask: AskPasswords) -> Came<GotPasswords> {
         match ask {
             AskPasswords::Count { road } => {
-                match self.passwords_there(&road, &Passwords::PasswordsCount, self.limits.counts).await? {
+                match self.passwords_there(&road, &Passwords::PasswordsCount, self.limits.counts + LATER).await? {
                     Gives::Count(many) => Ok(GotPasswords::Count(many)),
                     Gives::Sealed(_) => Err(failed(SILENT)),
                 }
