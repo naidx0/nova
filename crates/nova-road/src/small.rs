@@ -145,7 +145,8 @@ mod tests {
     #[test]
     fn one_that_does_not_come_small_says_why() {
         let thread = ThingId(Default::default());
-        let large = |size| Ok(Got::File(FilePiece { path: String::new(), written: 0, size, at: 0, piece: String::new() }));
+        let large =
+            |size| Ok(Got::File(FilePiece { path: String::new(), written: 0, size, at: 0, piece: String::new() }));
         let elsewhere = Err(No { code: NoCode::Failed, words: "Its files lie on Attic.".into() });
         for (file, got, says) in [
             ("a.png", elsewhere, "Its files lie on Attic."),

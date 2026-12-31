@@ -180,7 +180,8 @@ mod tests {
     fn a_picture_of_an_answer_that_is_not_made_smaller_is_read_as_that_file() {
         let thread = ThingId(Default::default());
         let id = COPIES + 4;
-        let piece = |piece: &str| FilePiece { path: "/work/a.gif".into(), written: 0, size: 3, at: 0, piece: piece.into() };
+        let piece =
+            |piece: &str| FilePiece { path: "/work/a.gif".into(), written: 0, size: 3, at: 0, piece: piece.into() };
         let waits = || Reading { waiting: Some((4, Asked::Shot(thread, "a.gif".into()))), ..Reading::default() };
         let old = No { code: NoCode::Invalid, words: "What is this?".into() };
         for (got, wants) in [(Ok(Got::File(piece(""))), "/work/a.gif"), (Err(old), "a.gif")] {
