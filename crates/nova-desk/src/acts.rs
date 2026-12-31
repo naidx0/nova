@@ -1490,6 +1490,7 @@ impl Desk {
     pub fn pin(&mut self, id: ThingId, pinned: bool) {
         if !self.host_of(id.0).is_some_and(|h| self.hosts[h].room()) {
             self.act(id.0, Act::Pin { id, pinned });
+            self.groups.put.insert(id);
             if pinned {
                 self.keep_tab(View::Thing(id));
             }
@@ -1595,6 +1596,10 @@ impl Desk {
         let last = last.map(|it| it.put_away().saturating_add(1)).filter(|at| *at <= self.now + AHEAD).max();
         let at = Some(last.map_or(self.now, |last| last.max(self.now))).filter(|_| settled);
         self.act(id.0, Act::Settle { id, settled, at });
+        // One that comes back has its place again.
+        if !settled {
+            self.groups.put.insert(id);
+        }
     }
 
     /// Changes to the session itself, separate from messages and the draft.
