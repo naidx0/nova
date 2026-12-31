@@ -164,3 +164,40 @@ async fn a_skill_of_a_project_counts_there_and_all_of_it_is_there_after_a_restar
     assert_eq!(facts(&mut w, spaces[1], id).await.uses, None);
     assert_eq!(ways(&mut w, spaces[0]).await.counts, counts, "it does not begin anew");
 }
+
+/// All the skills of a list together look at so many files at most.
+#[tokio::test]
+async fn a_very_large_skill_holds_no_list_up_and_says_that_there_is_more() {
+    let data = tempfile::tempdir().unwrap();
+    let file = skill(data.path(), "notes", WORDS);
+    for n in 0..9000 {
+        fs::write(file.with_file_name(format!("{n:04}.txt")), "").unwrap();
+    }
+    skill(data.path(), "other", &WORDS.replace("notes", "other"));
+    let _engine = Engine::start(data.path());
+    let mut w = Window::open(data.path());
+    let thread = w.thread().await;
+    let project = w.thing(thread).workspace;
+    let is = facts(&mut w, project, home("notes")).await;
+    assert!(is.more && is.files < 9000 && is.has.len() == 12, "{} files, {:?}", is.files, is.has);
+    assert_eq!(facts(&mut w, project, home("other")).await.adds, 4, "what it says itself is known all the same");
+}
+
+/// Taken away and brought back, it is the same one.
+#[tokio::test]
+async fn a_skill_that_comes_back_still_knows_when_it_was_used() {
+    let data = tempfile::tempdir().unwrap();
+    let file = skill(data.path(), "notes", WORDS);
+    let _engine = Engine::start(data.path());
+    let mut w = Window::open(data.path());
+    let thread = w.thread().await;
+    let project = w.thing(thread).workspace;
+    says(&mut w, thread, 1, &format!("read {}", file.display())).await;
+    let was = facts(&mut w, project, home("notes")).await;
+    assert_eq!(was.uses.as_ref().map(|it| it.times), Some(1));
+    let id = SkillGoneId::new();
+    w.ok(Act::RemoveSkill { id, workspace: project, skill: home("notes") }).await;
+    assert!(ways(&mut w, project).await.facts.is_empty());
+    w.ok(Act::BringSkill { id, workspace: project }).await;
+    assert_eq!(facts(&mut w, project, home("notes")).await, was);
+}

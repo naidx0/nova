@@ -390,6 +390,8 @@ pub(crate) struct Host {
     /// What Nova and its errands made there, once it has said so, and how it stood with them when that was asked for.
     library: Option<Vec<nova_model::Piece>>,
     library_of: Option<(usize, Ms)>,
+    /// How often agents used the services there, once somebody asked.
+    server_uses: Option<nova_model::ServerUses>,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
     /// Something can have been made there that the other computers have to hear of.
@@ -448,6 +450,7 @@ enum Asked {
     Find,
     Server,
     Plugins,
+    ServerUses,
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -1634,6 +1637,7 @@ impl Desk {
                 }
             }
             (Asked::Server, got) => self.server_came(id, got),
+            (Asked::ServerUses, got) => self.server_uses_came(h, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
                     self.hosts[h].plans = all;

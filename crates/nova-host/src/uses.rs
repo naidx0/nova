@@ -105,7 +105,7 @@ fn taken<'a>(skills: &'a [SkillFile], folder: &Path, home: Option<&Path>, call: 
         return vec![];
     }
     let on = || skills.iter().filter(|it| it.on);
-    let named = |name: &str| on().filter(|it| it.skill.name == name).last().into_iter().collect();
+    let named = |name: &str| on().rfind(|it| it.skill.name == name).into_iter().collect();
     if !call.skill.is_empty() {
         // Nova hands them over as a plugin of its own.
         return named(call.skill.strip_prefix("nova:").unwrap_or(&call.skill));

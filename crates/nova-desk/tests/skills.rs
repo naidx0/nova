@@ -438,7 +438,7 @@ fn what_was_used_and_when_is_said_by_the_computer_that_counted_it() {
 
     let server = |road: &str, d: &mut Desk| {
         let id = nova_model::ServerId::new();
-        let words = serde_json::json!({"id": id, "rev": 1, "name": "shop", "reach": {"address": "https://shop.test"},
+        let words = serde_json::json!({"id": id, "rev": 1, "name": "shop", "made": 1, "reach": {"address": "https://shop.test"},
             "on": true, "works": "yes"});
         let row = Row::Server(serde_json::from_value(words).expect("a service"));
         d.hear(road, Down::Rows { rev: 1, rows: vec![row], anew: false });

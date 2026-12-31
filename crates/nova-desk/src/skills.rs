@@ -199,12 +199,14 @@ impl Desk {
 
     /// What its computer knows of it beside that. Nothing: nobody said so yet, or that Nova is older.
     pub fn skill_facts(&self, project: WorkspaceId, id: &SkillId) -> Option<&nova_model::SkillFacts> {
-        None
+        self.with_skills(project)?;
+        self.skill_ways.get(&project)?.facts.iter().find(|it| it.0 == *id).map(|it| &it.1)
     }
 
     /// Since when uses are counted there.
     pub fn skill_counts(&self, project: WorkspaceId) -> Option<nova_model::Ms> {
-        None
+        self.with_skills(project)?;
+        self.skill_ways.get(&project)?.counts
     }
 
     /// What was taken away there and can still come back, the last one first.
