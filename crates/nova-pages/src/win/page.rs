@@ -744,15 +744,18 @@ impl Page {
         if small {
             self.fingers.set(Some(Instant::now()));
         }
-        // As far as the engine goes for it: a line is 100 / 3.
-        let way = f64::from(by) / f64::from(NOTCH) * f64::from(lines) * 100.0 / 3.0;
+        let mut zoom = 1.0;
+        // SAFETY: a live controller on its own thread, and the number outlives the call.
+        self.with(|c| drop(unsafe { c.controller.ZoomFactor(&raw mut zoom) }));
+        // As far as the engine goes for it: a line is 100 / 3, also where one zoomed in. What it is told counts in the page's own.
+        let way = f64::from(by) / f64::from(NOTCH) * f64::from(lines) * 100.0 / 3.0 / zoom;
         // Up is positive for a wheel, and so is right. In the page it is down and right.
         let [x, y] = match (across, mouse.shift) {
             (true, _) => [way, 0.0],
             (_, true) => [-way, 0.0],
             _ => [0.0, -way],
         };
-        let scale = shrink * self.place.get().filter(|p| !p.small).map_or(1.0, |p| p.scale);
+        let scale = shrink * self.place.get().filter(|p| !p.small).map_or(1.0, |p| p.scale) * zoom;
         let at = [mouse.at.0, mouse.at.1].map(|it| f64::from(it) / scale);
         let wheel = json!({
             "type": "mouseWheel", "x": at[0], "y": at[1], "deltaX": x, "deltaY": y, "modifiers": if mouse.shift { 8 } else { 0 },
