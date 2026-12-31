@@ -133,12 +133,10 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     s.run(400.0);
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
-    // Away it is one sign in the place of its computer's name, and neither a word nor a second one. Who it is one hears.
+    // Away it is one sign with its short name, in the place of its computer's name, and neither a word nor a second one.
     let line = s.window.ui.closest(s.one(".helpers-on .gone"), ".helpers-line").unwrap();
     let says = s.window.ui.text_content(line);
-    assert!(says.contains("Part 2") && !says.contains("Mini") && !says.contains("Away"), "{says}");
-    let heard = s.window.ui.attr(line, "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
-    assert!(heard.as_deref().is_some_and(|it| it.contains("Mini is away")), "{heard:?}");
+    assert!(says.contains("Part 2") && says.contains("Mini") && !says.contains("Away"), "{says}");
     assert!(s.all(".helpers-line .helper-on").is_empty(), "{says}");
     assert_eq!(s.all(".helpers-line .gone").len(), 1);
     s.shot("a-helper-away");
@@ -170,9 +168,7 @@ fn under_the_box_of_a_helper_elsewhere_stands_its_computer() {
     s.window.nova.act(|d| d.go(View::Thing(who[1])));
     s.run(400.0);
     let button = format!("[id=\"says-computers-{}\"]", who[1]);
-    // It is a sign, and its name is what one hears.
-    let heard = s.window.ui.attr(s.one(&button), "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
-    assert_eq!((heard.as_deref(), s.says(&button).trim()), (Some("Runs on Mac mini"), ""));
+    assert_eq!(s.says(&format!("{button} .fades")), "Mac mini");
     s.press(&button);
     s.run(200.0);
     assert_eq!(s.says(".note:not(.bye)"), "It works on Mac mini");
