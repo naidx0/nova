@@ -5,6 +5,7 @@ use crate::desk;
 
 use desk::*;
 use nova_model::{
+    parts::{Field, Form},
     plugs::sets,
     routines::DoRoutine,
     tools::{Deed, What, short},
@@ -1154,6 +1155,77 @@ async fn what_it_shows_stands_in_the_talk_and_what_does_not_fit_it_is_told() {
     let many = wrong.len();
     for (shape, columns, rows, says) in wrong {
         let said = p.does(one, &show(shape, columns, rows)).await;
+        assert!(said.len() == 1 && said[0].starts_with("No: ") && said[0].contains(says), "{said:?}");
+    }
+    assert_eq!(p.w.words(one).len(), words + many, "none of them is shown");
+}
+
+/// What one takes in at a glance and what one presses comes by the same tool, as its agent could have written it itself. It
+/// hears that it ends there: what the person presses is their next message.
+#[tokio::test]
+async fn what_one_presses_is_shown_with_rows_too() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Party").await;
+    let show = |kind: &str, title: &str, columns: &[&str], rows: serde_json::Value| {
+        tool("show", json!({"as": kind, "title": title, "columns": columns, "rows": rows}))
+    };
+    for (kind, title, columns, rows, looks) in [
+        (
+            "form",
+            "Before I begin",
+            &["Question", "Field", "Why"][..],
+            json!([
+                ["When?", "a day, *2027-06-19", "A Saturday"],
+                ["How many?", "10 to 80, *40", null],
+                ["Who comes?", "*Staff, Guests"],
+                ["What stands on top?"]
+            ]),
+            "```ask\ntitle Before I begin\nWhen? | a day, *2027-06-19 | A Saturday\nHow many? | 10 to 80, *40\nWho comes? | *Staff, Guests\nWhat stands on top?\n```",
+        ),
+        // Its lines as it would write them itself are as good.
+        ("form", "", &[], json!([["When? | a day | A Saturday"]]), "```ask\nWhen? | a day | A Saturday\n```"),
+        (
+            "choice",
+            "Where?",
+            &["Hall", "Price", "Seats"],
+            json!([["*Loft", "\u{20ac}320", 40], ["Barn | old", "\u{20ac}180"], ["One more offer"]]),
+            "```choice\ntitle Where?\n*Loft | Price: \u{20ac}320 | Seats: 40\nBarn \\| old | Price: \u{20ac}180\nOne more offer\n```",
+        ),
+        (
+            "numbers",
+            "Yesterday",
+            &["What", "Yesterday", "The day before"],
+            json!([["Orders", 14, 11, "9, 12, 11, 14"], ["Sent back", 1, null]]),
+            "```numbers\ntitle Yesterday\nOrders | 14 | The day before: 11 | 9, 12, 11, 14\nSent back | 1\n```",
+        ),
+        (
+            "steps",
+            "",
+            &[],
+            json!([["done", "Photos", "3.1 GB"], ["Now", "Prices"], ["next", "It opens"]]),
+            "```steps\ndone Photos | 3.1 GB\nnow Prices\nnext It opens\n```",
+        ),
+    ] {
+        let said = p.does(one, &format!("{}\nsay So it is.", show(kind, title, columns, rows))).await;
+        assert_eq!(said[0], looks);
+        assert!(said[1].starts_with("The person sees it now") && said[2] == "So it is.", "{said:?}");
+        assert_eq!(said[1].contains("End here"), ["form", "choice"].contains(&kind), "{kind}: {said:?}");
+    }
+    assert!(p.did(one).is_empty(), "it is no step: {:?}", p.did(one));
+    let words = p.w.words(one).len();
+    let wrong = [
+        ("form", json!([]), "between 1 and 40 rows"),
+        ("form", json!([["When?"], ["", "a day"]]), "Row 2 asks nothing"),
+        ("form", json!(vec![["When?"]; 41]), "between 1 and 40 rows"),
+        ("choice", json!([["Loft"]]), "at least two"),
+        ("numbers", json!([["Orders", 14], ["Euros"]]), "Row 2 has a name and no number"),
+        ("steps", json!([["done", "Photos"], ["finished", "Prices"]]), "Row 2 begins with \"finished\""),
+        ("steps", json!([["done"]]), "Row 1 does not say what is done"),
+    ];
+    let many = wrong.len();
+    for (kind, rows, says) in wrong {
+        let said = p.does(one, &show(kind, "Party", &[], rows)).await;
         assert!(said.len() == 1 && said[0].starts_with("No: ") && said[0].contains(says), "{said:?}");
     }
     assert_eq!(p.w.words(one).len(), words + many, "none of them is shown");
@@ -2788,20 +2860,55 @@ async fn the_window_of_a_tryout_answers_every_tool() {
     }
 }
 
-/// The list says the three that are used most. The rest an agent hears when it asks.
+/// All that an answer can hold, when which of it fits, and an example of each. An agent hears it when it asks. What several
+/// fences asked before, `choices`, `slider` and `day`, one `ask` does. They are still drawn, and no longer told.
 #[tokio::test]
 async fn show_without_anything_says_what_else_an_answer_can_hold() {
     let mut p = Place::new();
     let space = p.project("shop").await;
     let one = p.thread(space, "Clerk").await;
     let said = p.does(one, &tool("show", json!({}))).await;
-    for fence in
-        ["numbers", "steps", "colors", "choice", "choices", "slider", "day", "compare", "pictures", "page", "mermaid"]
-    {
+    for fence in ["numbers", "steps", "colors", "choice", "ask", "compare", "pictures", "page", "mermaid"] {
         assert!(said[0].contains(&format!("```{fence}\n")), "{fence}: {}", said[0]);
+    }
+    for when in ["is a sentence", "compare", "decide", "only they know", "find out"] {
+        assert!(said[0].contains(when), "it is told when: {when}: {}", said[0]);
     }
     let said = p.does(one, &tool("show", json!({"title": "Orders"}))).await;
     assert!(said[0].contains("at least two columns"), "{said:?}");
+}
+
+/// Two makers' agents showed charts each time and never a choice or a form: the first words named a place for numbers and none
+/// for what a person says. So they name it, as something that the tool has, and each example is one that can be answered.
+#[test]
+fn the_first_words_have_a_place_for_what_only_the_person_says() {
+    let (first, nova) = (include_str!("../src/thread.md"), include_str!("../src/nova.md"));
+    let list: Vec<serde_json::Value> = serde_json::from_str(nova_mcp::TOOLS).unwrap();
+    let show = list.iter().find(|it| it["name"] == "show").unwrap();
+    let kinds: Vec<_> = show["inputSchema"]["properties"]["as"]["enum"].as_array().unwrap().iter().collect();
+    for kind in ["choice", "form"] {
+        assert!(kinds.contains(&&json!(kind)), "{kind}: {kinds:?}");
+        assert!(first.contains(&format!("show a {kind}")), "{kind}: {first}");
+        assert!(nova.contains(kind), "Nova itself, {kind}: {nova}");
+    }
+    assert!(first.contains("your advice first") && first.contains("your guesses"), "{first}");
+
+    let fields =
+        |text: &str| -> Vec<Field> { Form::read(text, true).unwrap().questions().map(|it| it.field.clone()).collect() };
+    // One a line: what stands between two of these signs in what is said of the tool.
+    let about = show["description"].as_str().unwrap();
+    let is: Vec<_> = about.split('`').skip(1).step_by(2).map(|it| format!("Which? | {it}")).collect();
+    let fences = include_str!("../src/fences.md");
+    let ask = fences.split("```ask\n").nth(1).unwrap().split("```").next().unwrap();
+    for (where_, all) in [("the list of tools", fields(&is.join("\n"))), ("the words for who asks", fields(ask))] {
+        let has = |what: fn(&Field) -> bool| all.iter().any(what);
+        assert!(has(|it| matches!(it, Field::List { .. })), "{where_}: one of several: {all:?}");
+        assert!(has(|it| matches!(it, Field::Day { guess: Some(_) })), "{where_}: a day: {all:?}");
+        assert!(has(|it| matches!(it, Field::Number(it) if it.guess.is_some())), "{where_}: a number: {all:?}");
+        for it in &all {
+            assert!(!matches!(it, Field::Words { hint, .. } if !hint.is_empty()), "{where_}: not understood: {it:?}");
+        }
+    }
 }
 
 /// Its own answers need no word of it. Who draws a page asks for its parts, and hears all of them once.

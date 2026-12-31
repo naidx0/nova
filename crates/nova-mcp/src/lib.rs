@@ -474,6 +474,27 @@ mod tests {
         assert_eq!(lacks(before, BETTER[0].2).as_deref(), Some("web address"), "the words with which it went wrong");
     }
 
+    /// Whatever the list says that `show` can draw is something that the host knows, also what one presses.
+    #[test]
+    fn each_kind_that_can_be_shown_is_known_to_the_host() {
+        let all = list(&[]);
+        let show = all.iter().find(|it| it["name"] == "show").unwrap();
+        let kinds = show["inputSchema"]["properties"]["as"]["enum"].as_array().unwrap();
+        let names: Vec<_> = kinds.iter().map(|it| it.as_str().unwrap()).collect();
+        assert_eq!(names, ["table", "bar", "line", "pie", "cards", "numbers", "steps", "choice", "form"]);
+        for kind in names {
+            let given = json!({"as": kind, "title": "Party", "rows": [["When?"]]});
+            let line = json!({"id": 1, "method": "tools/call", "params": {"name": "show", "arguments": given}});
+            let Heard::Call(_, want) = heard(line.to_string().as_bytes()) else { panic!("{kind}: not heard") };
+            let is = serde_json::to_value(want).unwrap();
+            let (_, is) = is.as_object().unwrap().iter().next().unwrap();
+            assert_eq!((&is["as"], &is["rows"]), (&json!(kind), &json!([["When?"]])));
+        }
+        let line = br#"{"id":1,"method":"tools/call","params":{"name":"show","arguments":{"as":"tower"}}}"#;
+        let Heard::Say(said) = heard(line) else { panic!("a tower is nothing that one can show") };
+        assert!(said.to_string().contains("does not fit"), "{said}");
+    }
+
     /// Every tool in the list is one that the host knows, with the arguments it knows, and the other way round.
     /// A session that stands alone is for the person, and one word of a plan takes all of it away.
     #[test]
