@@ -627,6 +627,48 @@ async fn a_plan_that_opens_late_is_tried_again_until_it_is_open() {
     }
 }
 
+/// A limit by the minute that somebody else uses up: its maker says each time that it opens in a few minutes. Nova asks less
+/// and less often, and after three hours the person decides.
+async fn opens_in_a_moment_each_time(said: Ms, pauses: &[Ms]) {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    let until = nova_store::now() + said * MINUTE;
+    let item = refused(&mut w, &mut p, thing, "I am back", until).await;
+    let mut wait = said;
+    for next in pauses {
+        let until = nova_store::now() + (wait + said) * MINUTE;
+        let _p = refused_again(&mut w, &mut programs, thing, wait, Some(until)).await;
+        w.until("it waits on", |w| stands_until(w, thing, until)).await;
+        assert_eq!((w.sent(item), limits_said(&w, thing)), (Some(Sent::Waiting), 1), "{next}");
+        if *next > said {
+            // The said time is over, and it still waits.
+            nova_store::AHEAD.fetch_add(next * MINUTE - MINUTE / 2, Relaxed);
+            w.wait(5_500).await;
+            assert!(programs.none(), "before {next} minutes");
+            nova_store::AHEAD.fetch_sub(next * MINUTE - MINUTE / 2, Relaxed);
+        }
+        wait = *next;
+    }
+    let until = nova_store::now() + (wait + said) * MINUTE;
+    let _p = refused_again(&mut w, &mut programs, thing, wait, Some(until)).await;
+    w.until("the card", |w| w.decisions.len() == 1).await;
+    assert_eq!((w.sent(item), w.thing(thing).waits, limits_said(&w, thing)), (Some(Sent::NotSent), false, 1));
+    assert!(programs.none());
+}
+
+#[tokio::test]
+async fn a_plan_that_opens_in_two_minutes_each_time_is_not_asked_for_ever() {
+    opens_in_a_moment_each_time(2, &[2, 3, 10, 30, 30, 30, 30, 30]).await;
+}
+
+#[tokio::test]
+async fn a_plan_that_opens_in_twenty_minutes_each_time_is_not_asked_for_ever() {
+    opens_in_a_moment_each_time(20, &[20, 20, 20, 30, 30, 30]).await;
+}
+
 /// The five hours are over, and the week is used up: it waits for that as it did the first time, also for days.
 #[tokio::test]
 async fn after_five_hours_comes_the_week_and_the_message_waits_for_that_too() {
