@@ -180,7 +180,8 @@ fn within<'a>(all: &'a All, roots: &[&'a str]) -> Vec<&'a str> {
     for at in 0.. {
         let Some(key) = seen.get(at) else { break };
         let file = key.split(' ').next().unwrap();
-        for word in all[*key].values().flat_map(|it| it.split(|c: char| !c.is_alphanumeric())) {
+        let words = all[*key].values().flat_map(|it| it.split(|c: char| !c.is_alphanumeric()));
+        for word in words.filter(|it| !it.is_empty()) {
             let named = |it: &&String| it.split(' ').nth(1) == Some(word);
             let mine = all.get_key_value(&format!("{file} {word}")).map(|it| it.0);
             let more: Vec<_> = mine
@@ -276,26 +277,22 @@ fn the_versions_that_people_have_and_this_one_understand_each_other() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-#[test]
-fn only_what_the_older_one_can_do_without_may_be_taken_out() {
-    let without = |ends: fn(&str) -> bool| {
-        let mut new = today();
-        let thing = new.iter_mut().find(|it| it.0.ends_with("thing.rs Thing")).unwrap().1;
-        let name = thing.iter().find(|it| ends(it.1)).unwrap().0.clone();
-        thing.remove(&name);
-        wrong(&today(), &new).len()
-    };
-    assert_eq!((without(|is| is.contains('?')), without(|is| !is.contains('?'))), (0, 1));
-}
-
 /// A new answer is only heard by whoever asked for it, and no older one does. A new kind within an answer comes to all.
 #[test]
-fn a_new_answer_is_no_harm_and_a_new_kind_within_one_is() {
-    let with = |ends: &str| {
-        let mut new = today();
-        let all = new.iter_mut().find(|it| it.0.ends_with(ends)).unwrap().1;
-        all.insert("quite_new".into(), String::new());
-        wrong(&today(), &new).len()
+fn only_what_the_older_one_can_do_without_or_never_hears_is_no_harm() {
+    let today = today();
+    let harm = |ends: &str, change: &dyn Fn(&mut Shape)| {
+        let mut new = today.clone();
+        change(new.iter_mut().find(|it| it.0.ends_with(ends)).unwrap().1);
+        wrong(&today, &new).len()
     };
+    let without = |ends: fn(&str) -> bool| {
+        harm("thing.rs Thing", &|thing| {
+            let name = thing.iter().find(|it| ends(it.1)).unwrap().0.clone();
+            thing.remove(&name);
+        })
+    };
+    assert_eq!((without(|is| is.contains('?')), without(|is| !is.contains('?'))), (0, 1));
+    let with = |ends: &str| harm(ends, &|all| _ = all.insert("quite_new".into(), String::new()));
     assert_eq!((with("brain.rs GotBrain"), with("brain.rs Stand")), (0, 1));
 }

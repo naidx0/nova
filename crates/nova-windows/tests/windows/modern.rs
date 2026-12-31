@@ -163,31 +163,6 @@ fn a_page_that_does_not_answer_is_not_said_to_have_been_pressed() {
     }
 }
 
-/// To try something by hand: `NOVA_KIND=wpf NOVA_TRY="press('File'); return look()"`.
-#[test]
-#[ignore = "by hand"]
-fn try_it() {
-    if hidden("modern::try_it") {
-        let kind = std::env::var("NOVA_KIND").unwrap();
-        let it = if ["wpf", "forms", "xaml"].contains(&&*kind) {
-            Specimen::modern(&kind)
-        } else if kind == "electron" {
-            Specimen::electron()
-        } else {
-            Specimen::new(&kind, &[])
-        };
-        let w = World::new();
-        let id = w.windows.lend(it.id()).expect("a window to lend");
-        let answer = w.start(id, &std::env::var("NOVA_TRY").unwrap());
-        for _ in 0..std::env::var("NOVA_WATCH").map_or(0, |n| n.parse().unwrap()) {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            println!("{:#?}", crate::world::all_windows());
-        }
-        let answer = answer.recv().unwrap();
-        println!("{:?}\n{}\n{:?}", answer.end, answer.text, it.log());
-    }
-}
-
 /// Works in one of the made-up programs, and the person's mouse is not asked for. The window in front is for `screen`.
 fn quietly(kind: &str, file: &std::path::Path, program: &str) -> Vec<String> {
     let (w, it) = (World::new(), Specimen::made(kind, file));

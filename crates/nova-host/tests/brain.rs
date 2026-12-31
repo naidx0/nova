@@ -306,8 +306,12 @@ async fn a_mailbox_that_is_taken_away_is_gone_at_once_everywhere_and_connected_a
     let changes = |it: &&String| ["STORE", "MOVE", "COPY", "EXPUNGE", " BODY["].iter().any(|word| it.contains(word));
     assert_eq!(heard.iter().find(changes), None);
     assert!(post.sent().is_empty() && post.kept().is_empty());
-    // Nor does it come back out of its old cards.
-    s.w.wait(3_100).await;
+    // Nor does it come back out of its old cards, however often Nova looks for letters by itself.
+    for _ in 0..5 {
+        std::fs::write(at.join("breaks-letters"), "0").unwrap();
+        s.w.until("one more round", |_| at.join("again-letters").exists()).await;
+        std::fs::remove_file(at.join("again-letters")).unwrap();
+    }
     s.asked(AskBrain::Now).await;
     assert_eq!(sources(&s.stream(Which::Open).await), []);
     drop((s, other));
@@ -819,7 +823,6 @@ async fn an_agent_finds_what_was_said_in_its_own_project_and_nova_everything() {
     let (one, other) = (s.session().await, s.session().await);
     s.w.say(one, "say The plums are ripe.").await;
     s.w.ended(one, 1).await;
-    s.w.wait(3_100).await;
     let done = s.stream(Which::Done).await;
     let talk = done.talks.iter().find(|it| it.thing == Some(one)).unwrap_or_else(|| panic!("{done:?}"));
     assert!(!talk.waits && done.talks.iter().all(|it| it.thing != Some(other)), "{talk:?}");

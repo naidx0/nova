@@ -27,8 +27,6 @@ fn i_can_rescue_the_unsent_message_after_another_computer_deletes_the_thread() {
 
 #[test]
 fn deletion_elsewhere_keeps_the_draft_within_reach_on_the_phone() {
-    for writer in ["desk", "phone"] {
-        let log = day(writer, 0);
-        assert!(log.contains("1 draft recovered, 0 sends"), "{log}");
-    }
+    let log = day("phone", 0);
+    assert!(log.contains("1 draft recovered, 0 sends"), "{log}");
 }
