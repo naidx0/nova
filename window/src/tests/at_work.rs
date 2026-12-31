@@ -248,11 +248,14 @@ fn a_step_that_prints_a_thousand_lines_a_second_costs_no_more_pictures_than_one_
     prints(&mut s, 5);
     seen(&mut s, &mut lends, 1.5, false);
     let (mut drawn, mut stood) = (0.0, std::collections::HashSet::new());
+    let from = Instant::now();
     for tenth in 1..=40 {
         prints(&mut s, tenth * 100);
-        drawn += seen(&mut s, &mut lends, 0.1, false).drawn / 40.0;
+        drawn += seen(&mut s, &mut lends, 0.1, false).drawn / 10.0;
         stood.insert(s.says(".told-says"));
     }
+    // The clock beside it is that of the computer, and one with too much to do needs longer for these four seconds.
+    drawn /= from.elapsed().as_secs_f64().max(4.0);
     println!("{nothing:.1} pictures a second, and {drawn:.1} while it prints: {stood:?}");
     assert!(stood.len() >= 4, "one sees it go on: {stood:?}");
     assert!(

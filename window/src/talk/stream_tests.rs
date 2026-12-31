@@ -218,7 +218,8 @@ fn of_quick_steps_only_the_last_one_shows_what_it_said() {
         std::thread::sleep(std::time::Duration::from_millis(100));
         for _ in 0..10 {
             t.s.run(10.0);
-            assert!(t.s.all(".told-says").len() < 2, "{}", t.s.text());
+            // One that closes is still there while the next one opens.
+            assert!(t.s.all(".told-place > .rolls.opens").len() < 2, "{}", t.s.text());
             seen.extend(t.s.each(".told-says pre"));
         }
         if step < 7 && began.elapsed().as_millis() >= nova_desk::OPENS as u128 {

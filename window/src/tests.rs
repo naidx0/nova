@@ -2255,9 +2255,10 @@ fn the_light_of_a_talk_has_its_place_in_every_picture_and_then_rests() {
             s.frame_at(now);
             true
         };
-        // The next pass starts left of the line. Rounding at the far edge is not a start.
+        // The next pass starts left of the line. Rounding at the far edge is not a start, and neither is a picture that comes
+        // by a hair before it.
         let until = s.now + LINE;
-        while place(&s, ".edge-light") >= 0.0 {
+        while place(&s, ".edge-light") >= 0.0 || !crate::clock::shoots(&s.window.ui) {
             assert!(s.now < until, "{screen}: the line never started");
             shows(&mut s);
         }

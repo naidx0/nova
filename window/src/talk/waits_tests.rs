@@ -214,11 +214,16 @@ fn one_that_is_pulled_over_a_higher_one_changes_its_place_once() {
     let ((x, from), to) = (s.middle(says[0]), s.middle(says[1]).1 + two / 2.0);
     s.does(InputEvent::PointerMove { x, y: from, pointer, mods });
     s.does(InputEvent::PointerDown { x, y: from, button, clicks: 1, pointer, mods });
-    let (steps, mut was, mut turns) = (60, lines(&s), vec![]);
-    for step in (0..=steps).chain((0..steps).rev()) {
+    let (steps, before) = (60, lines(&s));
+    let (mut was, mut turns) = (before.clone(), vec![]);
+    for (n, step) in (0..=steps).chain((0..steps).rev()).enumerate() {
         let y = from + (to - from) * step as f32 / steps as f32;
         s.does(InputEvent::PointerMove { x, y, pointer, mods });
         s.run(32.0);
+        // The engine says the order, and at each end of the way it has the time for that.
+        if step == steps || n == 2 * steps {
+            s.until("the engine's word", |s| (lines(s) == before) != (step == steps));
+        }
         let now = lines(&s);
         if now != was {
             turns.push(step);

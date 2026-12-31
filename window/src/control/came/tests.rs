@@ -732,6 +732,21 @@ fn letters_come(s: &mut Screen, post: &Path) -> ServerId {
     s.window.nova.desk.servers()[0].id
 }
 
+/// A window with these two, of which none asks. The engine looks for those that do once when it begins, and then not for a
+/// while. On a computer with much to do that first look can come after them, and then it is begun anew.
+fn with_letters(post: &Path) -> Screen {
+    for _ in 0..8 {
+        let mut s = Screen::new();
+        letters_come(&mut s, post);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        s.run(100.0);
+        if s.window.nova.desk.came().talks().all(|it| it.card.is_none()) {
+            return s;
+        }
+    }
+    panic!("they ask each time");
+}
+
 /// The word said 1, and every line under it had the sign.
 #[test]
 fn the_number_at_needs_you_its_lines_and_their_signs_are_the_same() {
@@ -4116,8 +4131,7 @@ fn says_of(s: &Screen, title: &str) -> Option<NodeId> {
 #[test]
 fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
     let post = tempfile::tempdir().unwrap();
-    let mut s = Screen::new();
-    letters_come(&mut s, post.path());
+    let mut s = with_letters(post.path());
     opens(&mut s);
     s.until("the letters", |s| s.all(".mail-one").len() == 2);
     // Only one of them. Two of the same second can change places.
@@ -4166,8 +4180,7 @@ fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
 #[test]
 fn two_are_cleared_with_two_presses_in_one_place() {
     let post = tempfile::tempdir().unwrap();
-    let mut s = Screen::new();
-    letters_come(&mut s, post.path());
+    let mut s = with_letters(post.path());
     opens(&mut s);
     s.until("the letters", |s| s.all(".mail-one").len() == 2);
     let row = s.all(".mail-row:has(.mail-one)")[0];

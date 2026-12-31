@@ -565,6 +565,13 @@ pub fn pretends(command: &str, folder: &std::path::Path, env: &[(String, String)
     if let (true, Some(session)) = (cfg!(windows), session_in(env)) {
         _ = begins(Some(session), &tree).set(vec![]);
     }
+    // A Mac hides the environment of its own shell. What a real agent starts the system tells of, and this is told of here.
+    #[cfg(target_os = "macos")]
+    if let (Some(session), Some(id)) = (session_in(env), child.id())
+        && let Some(it) = starts::identity(id)
+    {
+        starts::began(id, it.own, it.parent, session, false);
+    }
     tokio::spawn(async move { child.wait().await });
     Ok(Started(tree))
 }
@@ -1117,7 +1124,12 @@ mod system {
         child.wait().unwrap();
         assert_eq!(its.unwrap().parent, std::process::id());
         assert!(says.len() > 5 && says.iter().all(|it| it.1 == it.2), "{says:?}");
-        assert!(procs().iter().all(|it| it.id != child.id()), "its number is still there, and the program is not");
+        // The system takes it from its list a moment after it says that it has ended.
+        let until = Instant::now() + Duration::from_secs(5);
+        while procs().iter().any(|it| it.id == child.id()) {
+            assert!(Instant::now() < until, "its number is still there, and the program is not");
+            sleep(Duration::from_millis(5));
+        }
         assert_eq!(opened, 0, "of {} programs", all.len());
     }
 }
