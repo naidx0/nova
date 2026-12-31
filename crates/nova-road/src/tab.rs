@@ -989,7 +989,6 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
         "lacks":current.filter(|id|owner && !inside(desk, *id)).and_then(|id| lacks(desk, id)),
         "routines":desk.nova().map(|_|desk.routines().into_iter().map(routine).collect::<Vec<_>>()),
         "reach":reach, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
-        "how":current.filter(|id| owner && desk.thing(*id).is_some_and(|it| it.from.is_some())).map(|id| desk.how_it_ran(id).into_iter().map(|it| it.0).collect::<Vec<_>>()),
         "current":current, "helper":current.and_then(|id| helper(desk, id)),
         "running":current.and_then(|id|desk.thing(id)).is_some_and(|t|if t.inside { desk.stops_helper(t.id).is_some() } else { matches!(t.mark, Mark::Working{..} | Mark::Asks) }),
         // It rests, and what it waits for can be ended.

@@ -116,11 +116,6 @@ header button {display:grid;place-items:center;width:44px;height:44px;border-rad
 header::after {content:"";position:absolute;z-index:1;inset:100% 0 auto;height:12px;background:linear-gradient(var(--page),transparent);pointer-events:none}
 #note,#notice,#error {padding:8px 20px;overflow-wrap:anywhere}
 #notice,#note {color:var(--quiet)}
-/* How a helper ran, under its name. Of many times the last ones are a short way down. */
-#how {flex:none;max-height:40dvh;overflow:hidden auto;padding:10px 20px 0;font:var(--goes);color:var(--quiet)}
-#how:empty,main:has(#rows[hidden]) #how {display:none}
-#how p {display:flex;flex-wrap:wrap;gap:0 12px;margin:0 0 6px}
-#how span {max-width:100%;overflow-wrap:anywhere}
 #error {color:var(--alert)}
 #history,#list {flex:1;overflow:auto;min-height:0;overscroll-behavior:contain;scrollbar-width:none}
 .empty {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;height:100%;text-align:center;color:var(--quiet)}

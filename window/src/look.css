@@ -162,10 +162,6 @@ button.head:hover, button.head.here { background: var(--raised); }
 .gone-is .ico { width: 14px; height: 14px; opacity: .5; }
 /* Half of that drawing at every place, whatever is said there of its icons. */
 .gone-is .gone-mark { position: absolute; right: -4px; bottom: -1px; width: 7px !important; height: 7px !important; margin: 0 !important; opacity: 1; }
-/* Where something runs, as one sign. An arrow at its top says that one only watches it. */
-.computer-sign { flex: none; position: relative; display: grid; place-items: center; width: 16px; height: 16px; }
-.computer-sign > .ico { width: 16px; height: 16px; }
-.computer-sign > .follows-mark { position: absolute; right: -5px; top: -3px; width: 8px; height: 8px; }
 /* "2/16": as wide as "16/16". */
 .of { flex: none; min-width: calc(var(--letters) * 0.62em + 0.4em); text-align: right; }
 .scrolls { overflow-y: auto; overflow-x: hidden; }

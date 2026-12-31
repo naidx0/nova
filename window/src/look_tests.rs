@@ -1762,7 +1762,7 @@ fn settled_and_those_who_help() {
     });
 }
 
-/// 20: under the name of a helper stands how it ran each time. The version before does not know that and leaves it out.
+/// 20: who helps, with the computer that each ran on, and the talk of one that went on with another model there.
 #[test]
 #[ignore = "pictures to look at"]
 fn how_a_helper_ran() {
@@ -1784,6 +1784,30 @@ fn how_a_helper_ran() {
         let all = NAMES.into_iter().zip(more);
         let all = all.map(|(name, more)| and(s.window.nova.desk.thing(named(&s, name)).unwrap(), &more)).collect();
         rows(&mut s, all);
+        let one = named(&s, NAMES[0]);
+        let asked = "Find every place that rounds a price, and let all of them ask the same one.";
+        let first = "`receipt.ts` rounds every line, and `till.ts` rounds the sum. Both ask `total` in `money.ts` now.";
+        let items = talk(one, 60, crate::nova::now() - 18 * MINUTE, asked, first);
+        let Down::Items { mut items, .. } = items else { unreachable!() };
+        let then = crate::nova::now() - 9 * MINUTE;
+        let who = json!({"agent": "claude", "model": "claude-sonnet-5-6", "effort": null});
+        let more = [
+            Body::Speaks(serde_json::from_value(who).unwrap()),
+            Body::Words { text: "The receipts of last week are right too: 48 of 48 tests pass.".into(), done: true },
+        ];
+        let from = items.last().unwrap().n;
+        items.extend(more.into_iter().zip(1..).map(|(body, n)| Item {
+            id: ItemId::new(),
+            thing: one,
+            n: from + n,
+            rev: 60,
+            at: then + n as Ms * 1000,
+            run: None,
+            stands: None,
+            body,
+        }));
+        s.window.nova.act(|d| d.hear(HERE, Down::Items { thing: one, rev: 60, items, older: Some(false), anew: true }));
+        s.run(400.0);
         s
     };
     each("20-helper", makes, |it| {

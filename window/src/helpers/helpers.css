@@ -4,32 +4,27 @@
 .helpers-all { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .helpers-head { flex: none; display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 16px; font: var(--interface); color: var(--words3); }
 .helpers-head b { flex: 0 1 auto; min-width: 0; font: var(--name); color: var(--words); }
-.helpers-head > .helpers-model { flex: 1; }
 .helpers-back { margin-left: -6px; }
 /* The ring of the keyboard around the first one has its room. */
 .helpers-list { flex: 1; min-height: 0; padding: 8px 6px; }
 /* Of a hundred only those near the sight are laid out and drawn. */
 .helpers-row { position: relative; border-radius: 10px; content-visibility: auto; contain-intrinsic-height: 38px; }
 .helpers-line { display: grid; align-items: center; width: 100%; height: 38px; padding: 0 10px; border-radius: 10px; font: var(--interface); color: var(--words3); text-align: left; }
-/* In the list a name is whole while anything beside it can give way: first the name of the computer goes, all of it at once, then
-   the words of the model. The signs stay. A letter is .49em wide at most on average, and a capital counts for more (`how::wide`). The edge where words fade goes 8 into the gap. */
-.helpers-line { --line-word: 72px; --line-time: 48px; --line-gap: 10px; --line-signs: 14px; --line-on: 0px;
-  --line-rest: calc(100% - 16px - var(--line-word) - var(--line-time) - 4 * var(--line-gap) - var(--line-on));
-  --line-name: min(max(var(--names), var(--name-is)) * .49em + 6px, var(--line-rest) - var(--line-signs));
+/* A name is whole while anything beside it can give way: first the name of the computer goes, all of it at once, then the words
+   of the model. Its sign stays. A letter is .49em wide at most on average, and a capital counts for more (`how::wide`). The edge where words fade goes 8 into the gap. */
+.helpers-line { --line-gap: 10px; --line-sign: 14px; --line-on: 0px; --line-end: 76px;
+  --line-rest: calc(100% - 16px - var(--line-end) - 3 * var(--line-gap) - var(--line-on));
+  --line-name: min(max(var(--names), var(--name-is)) * .49em + 6px, var(--line-rest) - var(--line-sign));
   --line-model: calc(var(--models) * .49em + 27px); }
-.helpers-line { gap: var(--line-gap); grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(var(--line-signs), 1.35fr) var(--line-word) var(--line-time); }
-.says-where .helpers-line { --line-on: calc(20px + var(--line-gap)); --line-nick: calc(var(--nicks) * .49em + 10px);
-  grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(clamp(var(--line-signs), var(--line-rest) - var(--line-name), var(--line-model)), 1.25fr) clamp(20px, 20px + (var(--line-rest) - var(--line-name) - var(--line-model) - var(--line-nick)) * 999, 20px + var(--line-nick)) var(--line-word) var(--line-time); }
-/* With the keys the line that one is at has the name of its computer. There the model gives way for it, and the sign stays in its
-   column with the name before it. */
-.says-where .helpers-line:focus-visible { grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(var(--line-signs), 1.25fr) min(20px + var(--line-nick), 20px + var(--line-rest) - var(--line-name) - var(--line-signs)) var(--line-word) var(--line-time); }
-@container pane (max-width: 520px) { .says-where .helpers-line { --line-word: 66px; --line-time: 42px; --line-gap: 8px; } }
-@container pane (max-width: 440px) { .helpers-line { --line-word: 66px; --line-time: 42px; --line-gap: 8px; } }
-.helpers-list:not(.names-computers) .helpers-line:focus-visible { --line-nick: calc(var(--nick-is) * .49em + 10px); }
-.helpers-list:not(.names-computers) .helpers-line:focus-visible .helpers-on { flex-direction: row-reverse; padding-right: 4px; }
-/* A name that has no room beside its sign goes under it, where nobody sees it. */
-.helpers-on { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 8px; min-width: 0; height: 22px; padding: 3px 0; overflow: hidden; color: var(--words3); }
-.helpers-on > .computer-name { flex: none; line-height: 16px; white-space: nowrap; }
+.helpers-line { gap: var(--line-gap); grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(var(--line-sign), 1.35fr) var(--line-end); }
+.says-words .helpers-line { --line-end: 148px; }
+.says-where .helpers-line { --line-on: var(--line-gap); --line-nick: calc(var(--nicks) * .49em + 10px);
+  grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(clamp(var(--line-sign), var(--line-rest) - var(--line-name), var(--line-model)), 1.25fr) clamp(0px, (var(--line-rest) - var(--line-name) - var(--line-model) - var(--line-nick)) * 999, var(--line-nick)) var(--line-end); }
+.helpers-on { min-width: 0; overflow: hidden; white-space: nowrap; }
+/* What it does stands before since when, and of one that is over how long ago that was. */
+.helpers-end { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.helpers-word { flex: 1 0 72px; }
+.helpers-end > .helper-time { flex: 1 0 auto; text-align: right; }
 .helpers-where { margin: 0; padding: 0 10px 6px 36px; font: var(--second); color: var(--words3); }
 .helpers-line:hover { background: var(--soft); }
 .helpers-name { min-width: 0; font: var(--name); color: var(--words); }

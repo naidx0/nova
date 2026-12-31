@@ -17216,20 +17216,17 @@ fn one_that_follows_and_one_in_the_cloud_never_ran_here() {
     w.rest();
     assert!(w.app.desk.all_ran_on(t).unwrap().starts_with("All on "));
     let says = |w: &World| (w.app.desk.all_ran_on(t), all.map(|id| w.app.desk.where_it_ran(id).unwrap()));
-    let is = |says: &str, nick: &str, at: RanAt| RanOn { says: says.into(), nick: nick.into(), at };
+    let is = |says: &str, nick: &str| RanOn { says: says.into(), nick: nick.into(), away: None };
     w.app.shows.clear();
     w.all[0].change(all[0], |it| it.follows = Some("DESKTOP".into()));
     w.rest();
-    assert_eq!(
-        (says(&w).0, &says(&w).1[0]),
-        (None, &is("Follows DESKTOP", "Desktop", RanAt::Follows(computer::Kind::Desktop, None)))
-    );
+    assert_eq!((says(&w).0, &says(&w).1[0]), (None, &is("Follows DESKTOP", "Desktop")));
     assert!(w.app.shows.contains(&Show::Thing(t)), "the list is drawn again");
     // It is known before it begins.
     for mark in [Mark::Working { work: Work::Think }, Mark::Idle] {
         w.all[0].change(all[1], |it| (it.ran, it.cloud, it.mark) = (vec![], true, mark));
         w.rest();
-        assert_eq!((says(&w).0, &says(&w).1[1]), (None, &is("Cloud", "Cloud", RanAt::Cloud)));
+        assert_eq!((says(&w).0, &says(&w).1[1]), (None, &is("Cloud", "Cloud")));
     }
 }
 

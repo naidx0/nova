@@ -2,7 +2,7 @@
 //! line where it changed.
 
 use nova_desk::words;
-use nova_model::{Pick, ThingId};
+use nova_model::{ItemId, Pick, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
 use crate::marks;
@@ -59,7 +59,12 @@ pub fn now(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeI
     )
 }
 
-pub fn line(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, who: &Pick) -> NodeId {
+/// In the talk of a helper it says where as well, and under the pointer all of it.
+pub fn line(doc: &mut Document, node: NodeId, nova: &Nova, (thing, id): (ThingId, ItemId), who: &Pick) -> NodeId {
     let it = nova.desk.speaker(thing, who);
-    ui!(retain doc, node => <p class="speaks">{|doc: &mut Document, at| sign(doc, at, &it.agent)}<span class="fades">{it.name}</span></p>)
+    let (says, whole) = match nova.desk.run_from(thing, id, who) {
+        Some(run) => (run.brief, Some(format!("{}\n{}", run.says.join(", "), run.folder).trim_end().to_owned())),
+        None => (it.name, None),
+    };
+    ui!(retain doc, node => <p class="speaks" title={whole}>{|doc: &mut Document, at| sign(doc, at, &it.agent)}<span class="fades">{says}</span></p>)
 }

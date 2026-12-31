@@ -193,7 +193,11 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             let all = [&*end.says, &end.tests, &why];
             json!({"note":all.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". ")})
         }
-        Is::Speaks(who) => json!({"note":desk.speaker(thread, who).name}),
+        // In the talk of a helper also where it ran from there on.
+        Is::Speaks(who) => {
+            let run = desk.run_from(thread, row.id.item, who);
+            json!({"note":run.map_or_else(|| desk.speaker(thread, who).name, |it| it.brief)})
+        }
     };
     shown["id"] = json!(name(row.id));
     // The page keeps the room for them.

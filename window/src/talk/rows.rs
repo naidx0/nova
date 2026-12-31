@@ -1083,7 +1083,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Shared(it) => _ = rooms::card(doc, node, thing, it),
         Is::End(words) => _ = ended(doc, node, &words),
         Is::Over(end, why) => _ = over(doc, node, &end, &why),
-        Is::Speaks(who) => _ = swap::line(doc, node, nova, thing, who),
+        Is::Speaks(who) => _ = swap::line(doc, node, nova, (thing, id.item), who),
     }
     sees::read_stands(doc, node, nova, thing, read);
 }

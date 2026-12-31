@@ -1,9 +1,8 @@
 //! Whose talk stands in the place of the list of all who help a session. The person chooses, and nobody else.
 
-use crate::{Desk, HERE, Helper, Show, View, usage, words};
-use nova_model::{Fares, Host, Kind, Lies, Mark, Ms, Ran, Rights, Thing, ThingId, Work, computer, of_account};
+use crate::{Absent, Desk, HERE, Helper, Show, View, words};
+use nova_model::{Fares, Host, ItemId, Kind, Lies, Mark, Ms, Pick, Ran, Rights, Thing, ThingId, Work, of_account};
 
-const DAY: Ms = 86_400_000;
 const CLOUD: &str = "Cloud";
 
 /// On which computer one ran.
@@ -11,42 +10,20 @@ const CLOUD: &str = "Cloud";
 pub struct RanOn {
     /// In words: the whole name, "Follows DESKTOP", "Cloud" or "Not known".
     pub says: String,
-    /// What stands beside its sign where there is room.
+    /// The same as short as a line has it. Nothing when nobody wrote it down.
     pub nick: String,
-    pub at: RanAt,
-}
-
-/// The sign of that.
-#[derive(Clone, Debug, PartialEq)]
-pub enum RanAt {
-    /// Nobody wrote it down.
-    Unknown,
-    /// At the maker of its agent.
-    Cloud,
-    Computer(computer::Kind),
-    /// It only watches what goes on there. That one may be away.
-    Follows(computer::Kind, Option<crate::Absent>),
+    /// It only watches what goes on there, and that one is away.
+    pub away: Option<Absent>,
 }
 
 /// One time that a helper ran.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Run {
-    pub agent: String,
-    /// The model and the effort.
-    pub with: String,
-    pub on: Option<RanOn>,
-    /// The branch, or else the folder: whether it is a branch, and its name.
-    pub place: Option<(bool, String)>,
-    pub may: Option<Rights>,
-    pub began: Ms,
-    /// The day of that for short, when it was not today: "Wed", "23 Dec". And the time.
-    pub day: String,
-    pub hour: String,
     /// Nothing while it goes on.
     pub took: Option<Ms>,
-    /// In a few words, for the pointer over a list: only what its signs do not say.
+    /// As what and where, in a few words: "Opus 5.6 on Office PC, in shop".
     pub brief: String,
-    /// All of it in words, for who hears it, and on its page for the pointer too.
+    /// All of it, for who hears it, and in its talk for the pointer too.
     pub says: Vec<String>,
     pub folder: String,
 }
@@ -100,17 +77,17 @@ impl Desk {
         }
     }
 
-    /// The agent that it runs in and its model, by their names. Until one knows the model its agent stands for it.
-    pub fn agent_and_model(&self, id: ThingId) -> Option<(String, String)> {
+    /// The agent that it runs in, and with which model it ran last, by its name, once one knows that.
+    pub fn agent_and_model(&self, id: ThingId) -> Option<(String, Option<String>)> {
         let it = self.thing(id)?;
         let picked = if let Kind::Thread { pick } = &it.kind { pick.as_ref() } else { None };
-        let own = it.answers.as_ref().or(picked).map(|it| it.agent.clone());
+        let (answers, ran) = (it.answers.as_ref(), it.ran.last());
+        let own = answers.or(ran.map(|it| &it.pick)).or(picked).map(|it| it.agent.clone());
         let agent = own.or_else(|| Some(self.pick_of(it.from?)?.agent))?;
-        let model = it.answers.as_ref().and_then(|it| it.model.as_ref()).or_else(|| picked?.model.as_ref());
-        let label = || self.agents(id).into_iter().flatten().find(|it| it.name == agent).map(|it| it.label.clone());
-        let name = model.map(|model| self.model_called(id, model)).or_else(label);
-        let agent = of_account(&agent).0.to_owned();
-        Some((agent.clone(), name.unwrap_or(agent)))
+        let model = answers.and_then(|it| it.model.as_ref());
+        let model = model.or_else(|| ran.and_then(|it| it.model.as_ref().or(it.pick.model.as_ref())));
+        let model = model.or_else(|| picked?.model.as_ref()).map(|it| self.model_called(id, it));
+        Some((of_account(&agent).0.to_owned(), model))
     }
 
     /// On which computer one ran last. The one place that says so. Nothing: it has not begun, and what is planned is no fact.
@@ -121,28 +98,26 @@ impl Desk {
             return Some(self.followed(what));
         }
         if it.cloud {
-            return Some(RanOn { says: CLOUD.into(), nick: CLOUD.into(), at: RanAt::Cloud });
+            return Some(RanOn { says: CLOUD.into(), nick: CLOUD.into(), away: None });
         }
         // Known before it begins, and when an older engine there wrote nothing down.
         if let Some(on) = self.works_on(it) {
-            return Some(RanOn { says: on.name.into(), nick: on.nick, at: RanAt::Computer(on.made) });
+            return Some(RanOn { says: on.name.into(), nick: on.nick, away: None });
         }
         match it.ran.last() {
             Some(ran) => Some(self.ran_there(&ran.host)),
             // The owner's engine tells a guest nothing of it.
             None => (!it.busy() && !self.is_guest(id)).then(|| RanOn {
                 says: words::NOT_KNOWN.into(),
-                nick: words::NOT_KNOWN.into(),
-                at: RanAt::Unknown,
+                nick: String::new(),
+                away: None,
             }),
         }
     }
 
     fn ran_there(&self, host: &Host) -> RanOn {
         let (says, nick) = self.names_of(host);
-        let known = self.hosts.iter().position(|it| it.id == Some(host.id)).map(|h| self.computer(h).made);
-        let made = known.or(host.made).unwrap_or_else(|| computer::kind(&host.name, host.laptop));
-        RanOn { says, nick, at: RanAt::Computer(made) }
+        RanOn { says, nick, away: None }
     }
 
     /// Whoever started it wrote down what it watches. When that is the name of a computer that this window knows, that one is meant.
@@ -156,10 +131,7 @@ impl Desk {
         RanOn {
             says: format!("Follows {what}"),
             nick: h.map_or_else(|| what.into(), |h| self.nick(h)),
-            at: RanAt::Follows(
-                h.map_or_else(|| computer::kind(what, false), |h| self.computer(h).made),
-                h.and_then(|h| self.absent(h)),
-            ),
+            away: h.and_then(|h| self.absent(h)),
         }
     }
 
@@ -223,7 +195,7 @@ impl Desk {
         follows.into_iter().chain(self.each_run(id).into_iter().map(|it| (it.says, it.folder))).collect()
     }
 
-    /// The same as what a line of signs shows, one for each time that something of it was another one.
+    /// The same, one for each time that something of it was another one.
     pub fn each_run(&self, id: ThingId) -> Vec<Run> {
         let Some(it) = self.thing(id) else { return vec![] };
         let ended = it.times.last.last().and_then(|it| it.until).filter(|_| !it.busy());
@@ -232,25 +204,12 @@ impl Desk {
         if it.cloud {
             let Some((agent, model)) = self.agent_and_model(id) else { return vec![] };
             let program = self.agent_called(id, &agent);
-            let named =
-                if agent == model || program == model { program.clone() } else { format!("{program}, {model}") };
-            let says = [named, CLOUD.into()].into_iter().chain(ends).collect();
-            let with = if agent == model { program } else { model };
-            let (day, hour) = self.day_and_hour(it.made);
-            let took = over.map(|end| (end - it.made).max(0));
-            let brief = [Some(format!("{with} in the cloud")), took.and_then(words::took_them)];
-            let brief = brief.into_iter().flatten().collect::<Vec<_>>().join(", ");
+            let named = model.as_ref().map_or_else(|| program.clone(), |it| format!("{program}, {it}"));
             return vec![Run {
-                agent,
-                with,
-                on: self.where_it_ran(id),
-                began: it.made,
-                day,
-                hour,
-                took,
-                brief,
-                says,
-                ..Run::default()
+                took: over.map(|end| (end - it.made).max(0)),
+                brief: format!("{} in the cloud", model.unwrap_or(program)),
+                says: [named, CLOUD.into()].into_iter().chain(ends).collect(),
+                folder: String::new(),
             }];
         }
         let last = it.ran.len().saturating_sub(1);
@@ -264,7 +223,7 @@ impl Desk {
                 other => other,
             };
             let name = last_name(&ran.folder);
-            // In a sentence, and beside its sign.
+            // In a sentence, and by its name alone.
             let lies = match ran.lies {
                 Some(Lies::Copy) => Some(("Its own copy".into(), "Own copy")),
                 Some(Lies::Worktree) => Some((format!("Worktree {name}"), name)),
@@ -289,18 +248,10 @@ impl Desk {
                     it.times.last.iter().filter_map(|it| it.until).filter(|end| (ran.at..=next.at).contains(end));
                 ends.max().unwrap_or(next.at)
             });
-            let place = lies.map(|(_, short)| match branch {
-                Some(it) => (true, it.clone()),
-                None => (false, short.to_owned()),
-            });
-            let (day, hour) = self.day_and_hour(ran.at);
-            let took = until.or(over).map(|end| (end - ran.at).max(0));
-            let model = self.model_of(id, ran);
-            let effort = ran.pick.effort.as_deref().map(words::capital);
             // Its own copy says nothing without its branch, and neither does an id.
-            let lies_in = match (&place, ran.lies) {
-                (Some((true, branch)), _) => Some(format!("on {branch}")),
-                (Some((false, name)), lies) if lies != Some(Lies::Copy) && name != words::NO_PROJECT => {
+            let lies_in = match (branch, lies) {
+                (Some(branch), _) => Some(format!("on {branch}")),
+                (None, Some((_, name))) if ran.lies != Some(Lies::Copy) && name != words::NO_PROJECT => {
                     Some(format!("in {name}"))
                 }
                 _ => None,
@@ -310,17 +261,9 @@ impl Desk {
                 Rights::Reads => Some(it.says().to_owned()),
                 Rights::Auto | Rights::Asks => None,
             });
-            let brief = [Some(format!("{model} on {}", on.says)), lies_in, may, took.and_then(words::took_them)];
+            let brief = [Some(format!("{} on {}", self.model_of(id, ran), on.says)), lies_in, may];
             Run {
-                agent: of_account(&ran.pick.agent).0.to_owned(),
-                with: std::iter::once(model).chain(effort).collect::<Vec<_>>().join(", "),
-                on: Some(on),
-                place,
-                may: ran.rights,
-                began: ran.at,
-                day,
-                hour,
-                took,
+                took: until.or(over).map(|end| (end - ran.at).max(0)),
                 brief: brief.into_iter().flatten().collect::<Vec<_>>().join(", "),
                 says,
                 folder: ran.folder.clone(),
@@ -329,21 +272,15 @@ impl Desk {
         it.ran.iter().enumerate().map(line).collect()
     }
 
-    fn day_and_hour(&self, at: Ms) -> (String, String) {
-        let (wall, now) = (at + self.ahead, self.now + self.ahead);
-        let day = wall.div_euclid(DAY);
-        let short = match now.div_euclid(DAY) - day {
-            0 => String::new(),
-            1..=6 => usage::weekday(day)[..3].into(),
-            _ => {
-                let date = usage::date(day);
-                date.split_once(' ').map_or(date.clone(), |(day, month)| format!("{day} {}", &month[..3]))
-            }
-        };
-        (short, words::hour(wall))
+    /// What began when somebody else spoke from there on in the talk of a helper: that is said where it was.
+    pub fn run_from(&self, id: ThingId, item: ItemId, who: &Pick) -> Option<Run> {
+        let it = self.thing(id).filter(|it| it.from.is_some() && !it.cloud)?;
+        let at = self.chat(id)?.item(item)?.at;
+        let n = it.ran.iter().rposition(|it| it.at <= at)?;
+        let is = |it: &Pick| (of_account(&it.agent).0.to_owned(), it.model.clone());
+        (is(&it.ran[n].pick) == is(who)).then(|| self.each_run(id).swap_remove(n))
     }
 
-    /// The model, and its program when nobody knows the model.
     fn model_of(&self, id: ThingId, ran: &Ran) -> String {
         let model = ran.model.as_ref().or(ran.pick.model.as_ref()).map(|it| self.model_called(id, it));
         model.unwrap_or_else(|| self.agent_called(id, &ran.pick.agent))

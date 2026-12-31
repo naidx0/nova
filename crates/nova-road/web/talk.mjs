@@ -667,12 +667,6 @@ export function talk(view, thread, press, open, changed) {
         node("p", "empty", "This session is not on this phone yet. It comes when your computer answers.")])
     if (changed) replace(history)
     keep(history, rows)
-    // Each fact is whole, and a line for each time that something of it was another one.
-    keep(el("how"), (view.how || []).map((says, n) => [n, says, () => {
-        const line = node("p")
-        line.append(...says.map(it => node("span", "", it)))
-        return line
-    }]))
     helping(view, press, open)
     quiet(view, press)
     peek()

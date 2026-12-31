@@ -30,7 +30,7 @@ pub use face::{Face, Form, Mood};
 #[cfg(test)]
 pub use gleam::Gleam;
 use gleam::Goes;
-use nova_desk::{Absent, Far, RanAt, Shape, Sign, words};
+use nova_desk::{Absent, Far, Shape, Sign, words};
 use small::Dots;
 
 /// While something moves. No screen is so slow that it would show fewer.
@@ -247,23 +247,6 @@ pub fn face(doc: &mut Document, at: NodeId, mood: Mood, (colour, form): (&str, F
 /// What a computer is, dimmed, and the mark that it is away.
 pub fn asleep(doc: &mut Document, at: NodeId, made: nova_model::computer::Kind) -> NodeId {
     ui!(retain doc, at => <span class="gone-is"><i:{marks::computer(made)}/><i:{Icon::Away} class="gone-mark"/></span>)
-}
-
-/// Where something runs, as one sign: the kind of its computer, with an arrow when it only watches that one, or a cloud. `gone`:
-/// it is away. What nobody knows has its room and no sign.
-pub fn place(doc: &mut Document, at: NodeId, is: &RanAt, gone: bool) -> NodeId {
-    let made = match is {
-        RanAt::Unknown => return ui!(retain doc, at => <span class="computer-sign"></span>),
-        RanAt::Cloud => return ui!(retain doc, at => <span class="computer-sign in-cloud"><i:cloud/></span>),
-        RanAt::Computer(made) | RanAt::Follows(made, _) => *made,
-    };
-    let follows = matches!(is, RanAt::Follows(..));
-    ui!(retain doc, at =>
-        <span class="computer-sign" class:follows={follows}>
-            if gone { {|doc: &mut Document, at| asleep(doc, at, made)} } else { <i:{marks::computer(made)}/> }
-            if follows { <i:follows class="follows-mark"/> }
-        </span>
-    )
 }
 
 /// A computer that is away, the same wherever that is said: its own sign, dimmed, with one small mark, and its short name.

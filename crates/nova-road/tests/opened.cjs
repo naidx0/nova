@@ -103,19 +103,6 @@ test("a step that is opened says that its words come, and keeps the height that 
     assert.deepEqual([heights[0], heights[2], heights[4]], [heights[1], heights[3], heights[5]])
 })
 
-test("the page of a helper says under its name how it ran each time, and nothing of it is cut", async t => {
-    const how = [["Claude Code, Opus 5.6, High", "DESKTOP, Windows", "Folder shop", "Asks before commands", "Account Work", "Began 9:14"],
-        ["Claude Code, Sonnet 5.6", "MacBook Pro of the workshop, macOS", "Its own copy, branch naid/opening-hours", "Only reads", "Began 9:40", "Ended 9:52"]]
-    const page = await talks(t, [{id:"1", from:"Trail signs", text:"Read the hours."}], {how})
-    const lines = page.locator("#how p")
-    assert.deepEqual(await lines.evaluateAll(all => all.map(it => [...it.children].map(it => it.textContent))), how)
-    assert.equal(await lines.evaluateAll(all => all.flatMap(it => [...it.children]).filter(it => it.scrollWidth > it.clientWidth).length), 0)
-    assert.ok(await page.locator("#how").evaluate(it => it.scrollTop === 0 && it.scrollHeight <= it.clientHeight), "two runs are there whole")
-    const [head, own, talk] = await page.evaluate(() => ["header", "#how", "#history"].map(it => document.querySelector(it).getBoundingClientRect().toJSON()))
-    assert.ok(own.top >= head.bottom - 1 && talk.top >= own.bottom - 1, JSON.stringify([head, own, talk]))
-    await shot(page, "how-it-ran")
-})
-
 test("each who helps says where it ran, or one line says it for all", async t => {
     const one = (name, ran) => ({thread:name, name, who:[0, "#888"], role:"", state:"fresh", says:"Done", since:0, took:"2 min", next:[], ran})
     const view = all => ({says:"2 done", done:true, all, ran:all[0].ran ? null : "All on DESKTOP"})
