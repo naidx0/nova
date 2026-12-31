@@ -10,10 +10,11 @@ use super::tests::page;
 use super::{brings, seen, set_up, signed, web};
 use crate::tests::Screen;
 
-const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+pub(super) const PLAIN: Modifiers =
+    Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 const HEAD: &str = "name,url,username,password,note\n";
 
-fn folder_of(home: &Path, browser: &str) -> PathBuf {
+pub(super) fn folder_of(home: &Path, browser: &str) -> PathBuf {
     home.join(match (browser, cfg!(target_os = "macos")) {
         ("Chrome", true) => "Library/Application Support/Google/Chrome",
         ("Edge", true) => "Library/Application Support/Microsoft Edge",
@@ -25,7 +26,7 @@ fn folder_of(home: &Path, browser: &str) -> PathBuf {
 }
 
 /// What it knows lies in the home, and its program stands there too.
-fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]) {
+pub(super) fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]) {
     for one in who {
         let its = folder_of(home, name).join(one);
         std::fs::create_dir_all(&its).unwrap();
@@ -51,7 +52,7 @@ fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]
 }
 
 /// A new tab with "Set up this computer", in a home that `makes` fills.
-fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
+pub(super) fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
     let mut s = Screen::new();
     let home = s.window.nova.data.join("home");
     std::fs::create_dir_all(home.join("Downloads")).unwrap();
@@ -63,13 +64,13 @@ fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
     (s, home)
 }
 
-fn opened(s: &mut Screen) {
+pub(super) fn opened(s: &mut Screen) {
     s.press("#bring-first");
     s.run(400.0);
     assert!(!s.all(".set-up").is_empty(), "it opened: {}", s.text());
 }
 
-fn marked(s: &Screen, address: &str) -> bool {
+pub(super) fn marked(s: &Screen, address: &str) -> bool {
     seen(&s.window.nova).known.is_marked(address)
 }
 

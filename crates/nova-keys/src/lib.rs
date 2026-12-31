@@ -13,6 +13,8 @@ mod older;
 mod seal;
 #[cfg(windows)]
 mod store;
+#[cfg(target_os = "macos")]
+mod theirs;
 
 #[cfg(target_os = "macos")]
 pub use chip::Chip;
@@ -23,6 +25,8 @@ pub use linux::{Lies, SystemKeys, Went};
 pub use seal::{Key, Lock};
 #[cfg(windows)]
 pub use store::SystemKeys;
+#[cfg(target_os = "macos")]
+pub use theirs::{No, opens_theirs};
 use zeroize::Zeroizing;
 
 pub const NO_ANSWER: &str = "The key store of this computer does not answer.";
