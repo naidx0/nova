@@ -102,6 +102,13 @@ fn bye(s: &mut Screen, road: &str) {
     s.run(600.0);
 }
 
+/// Its engine is heard no more: it knows nothing of a question that a test makes up, and it would say at once that nobody
+/// waits for the answer.
+fn alone(mut s: Screen) -> Screen {
+    s.window.nova.by_itself();
+    s
+}
+
 fn asked(s: &mut Screen, ask: &PasswordsAsk) {
     s.window.nova.hear(HERE, vec![Down::Passwords(ask.clone())]);
     s.run(600.0);
@@ -309,7 +316,7 @@ fn a_computer_that_got_some_keeps_them_and_that_stands_beside_remove() {
 #[test]
 fn a_yes_is_for_the_computer_that_the_question_names() {
     for anew in [true, false] {
-        let mut s = Screen::new();
+        let mut s = alone(Screen::new());
         saves(&mut s, &ALL);
         let all = [wants("Office PC"), wants("Studio")];
         asked(&mut s, &all[0].1);
@@ -344,7 +351,7 @@ fn a_question_goes_with_the_engine_that_asked_it_and_nobody_said_no() {
 /// The engine did not say yet that it took them, and the next computer asks. Each has its own end.
 #[test]
 fn what_went_comes_to_its_end_while_the_next_one_asks() {
-    let mut s = Screen::new();
+    let mut s = alone(Screen::new());
     saves(&mut s, &ALL);
     asked(&mut s, &wants("Office PC").1);
     s.press("#yes");
@@ -362,7 +369,7 @@ fn what_went_comes_to_its_end_while_the_next_one_asks() {
 #[test]
 fn a_computer_that_may_have_got_them_counts_as_one_that_has_them() {
     for breaks in [true, false] {
-        let mut s = Screen::new();
+        let mut s = alone(Screen::new());
         saves(&mut s, &ALL);
         asked(&mut s, &wants("Office PC").1);
         s.press("#yes");
@@ -481,7 +488,7 @@ fn a_window_that_knows_of_no_password_answers_for_nobody() {
 #[test]
 fn that_a_computer_got_some_is_known_in_every_window() {
     let mut one = Screen::new();
-    let mut other = one.second();
+    let mut other = alone(one.second());
     crate::over::larges::there_are(&[&one.window.nova, &other.window.nova]);
     saves(&mut other, &ALL);
     asked(&mut other, &wants("Office PC").1);

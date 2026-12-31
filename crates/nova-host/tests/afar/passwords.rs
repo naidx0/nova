@@ -189,6 +189,14 @@ async fn a_window_that_knows_of_none_does_not_end_the_question() {
         assert_eq!(gets(seat, knows(&ask, 0)).await, Ok(GotPasswords::Heard));
     }
     assert_eq!(said(&mut near, id).await.unwrap_err().words, "No passwords are saved on Desk.");
+
+    // The other one goes without a word, and it may have known of some.
+    let (_, _, id) = brings(&near);
+    let ask = question(&mut beside, 2).await;
+    question(&mut far, 2).await;
+    assert_eq!(gets(&mut beside, knows(&ask, 0)).await, Ok(GotPasswords::Heard));
+    closes(far);
+    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk, and try again.");
 }
 
 /// How many there are says the window that knows of most, whoever answers first. One that goes without a word is not
