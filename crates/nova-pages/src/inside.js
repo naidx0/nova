@@ -585,7 +585,7 @@
     }
     return el ?? page();
   };
-  const rolls = (el, top) => el.scrollTo({ top, behavior: "instant" });
+  const rolls = (el, top, left) => el.scrollTo({ top, left, behavior: "instant" });
   // A screen that sleeps draws nothing.
   const drawn = (most) => new Promise((next) => { requestAnimationFrame(next); setTimeout(next, most); });
   const goesBy = async (it) => {
@@ -606,27 +606,28 @@
     place() {
       const el = scrolls(document.elementFromPoint(innerWidth / 2, innerHeight / 2)), path = [];
       for (let it = el === page() ? null : el; it?.parentElement; it = it.parentElement) path.unshift([...it.parentElement.children].indexOf(it));
-      return { down: page().scrollTop, path, top: el.scrollTop };
+      return { down: page().scrollTop, across: page().scrollLeft, path, top: el.scrollTop, left: el.scrollLeft };
     },
     // Back to there. The words of many a page come after it, so it goes on until they are there or a hand moves the page.
     // The window shows what the page looked like until it stands there again, or for a second after its first words. One that
     // has none after four seconds is empty.
-    async returns({ down, path, top }) {
+    async returns({ down, across, path, top, left: side }) {
       let drew = 0;
       const drawn = () => { if (drew !== Infinity) globalThis.novaTyped?.("drawn"); drew = Infinity; };
       const drawing = () => performance.getEntriesByName("first-contentful-paint").length;
       const sees = (el, { top, bottom, width } = el.getBoundingClientRect()) => width && bottom > 0 && top < innerHeight;
       const lacks = () => [...document.images].some((it) => !it.complete && sees(it));
       if (moved) return drawn();
-      const it = reads = {}, to = [[page, down]];
-      if (path.length) to.push([() => path.reduce((el, n) => el?.children[n], document.documentElement), top]);
+      const it = reads = {}, to = [[page, down, across]];
+      if (path.length) to.push([() => path.reduce((el, n) => el?.children[n], document.documentElement), top, side]);
       const began = performance.now();
       for (const end = began + 10000; reads === it && performance.now() < end; await new Promise((next) => setTimeout(next, 100))) {
-        const left = to.filter(([el, top]) => top > 0 && Math.abs((el()?.scrollTop ?? 0) - top) > 1);
+        const off = (now, then) => then > 0 && Math.abs((now ?? 0) - then) > 1;
+        const left = to.filter(([el, top, side]) => off(el()?.scrollTop, top) || off(el()?.scrollLeft, side));
         if (!drew && drawing()) drew = performance.now();
         if (drew ? !left.length && !lacks() || performance.now() - drew > 1000 : performance.now() - began > 4000) drawn();
         if (!left.length && drew === Infinity) break;
-        for (const [el, top] of left) if (el()) rolls(el(), top);
+        for (const [el, top, side] of left) if (el()) rolls(el(), top, side);
       }
       drawn();
       if (reads === it) reads = null;

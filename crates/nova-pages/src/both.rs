@@ -47,6 +47,8 @@ const SENDS: u32 = 2;
 const ASKS_WHETHER_ONLINE: Duration = Duration::from_secs(300);
 /// Whether a document is a paper: what was written into its fields, and where one was in it, nobody can ask it.
 pub const IS_PAPER: &str = "(document.contentType === 'application/pdf' || [...document.querySelectorAll('embed, object')].some((it) => it.type === 'application/pdf'))";
+/// Behind the picture of what it was a page hears no press. So long that lasts at most once its document is there.
+const BEHIND: Duration = Duration::from_secs(10);
 /// So long the last picture of a page may take.
 pub const DRAWS: Duration = Duration::from_secs(5);
 /// So long a page has to say whether it lets go of its document. One that says nothing until then stays.
@@ -130,6 +132,8 @@ pub enum Timer {
     /// Whether it is loaded, and the engine did not say so.
     #[cfg(windows)]
     There,
+    /// A document came back, and its words take too long to go on showing what it looked like.
+    Drawn,
     /// Whether it is still to be put away.
     Away,
 }
@@ -273,7 +277,11 @@ impl Pages {
             if page.placed() || place.is_some() {
                 page.is_used();
             }
-            if place.is_some_and(|it| !it.small) {
+            if place.is_some() {
+                page.left_at.take();
+            }
+            // One that comes back lies behind it until it has drawn itself.
+            if place.is_some_and(|it| !it.small) && !page.away.get() && !page.draws_again.get() {
                 page.last.take();
             }
             page.place(place);
@@ -389,6 +397,9 @@ impl Pages {
                 page.lets_go();
             }
             page.is_sent();
+            if page.address.borrow().as_deref() != Some(address) {
+                page.goes_elsewhere();
+            }
             page.go(address);
         });
         self.0.stuck(id, went);
@@ -408,11 +419,17 @@ impl Pages {
     }
 
     pub fn back(&self, id: PageId) {
-        self.with(id, |page| page.step(-1));
+        self.with(id, |page| {
+            page.goes_elsewhere();
+            page.step(-1);
+        });
     }
 
     pub fn forward(&self, id: PageId) {
-        self.with(id, |page| page.step(1));
+        self.with(id, |page| {
+            page.goes_elsewhere();
+            page.step(1);
+        });
     }
 
     pub fn reload(&self, id: PageId) {
@@ -517,11 +534,11 @@ impl Pages {
         }
     }
 
-    /// What one saw of it last, as JPEG, while it is put away. In memory only: mail can stand there.
+    /// What one saw of it last, as JPEG, while it is put away and until it has drawn itself again. In memory only: mail can
+    /// stand there.
     pub fn last(&self, id: PageId) -> Option<Vec<u8>> {
-        let page = self.0.page(id).filter(|page| page.away.get())?;
-        let last = page.last.borrow();
-        last.as_ref().filter(|(at, _)| page.address.borrow().as_ref() == Some(at)).map(|it| it.1.clone())
+        let page = self.0.page(id).filter(|page| page.away.get() || page.draws_again.get())?;
+        page.last_of_here(Clone::clone)
     }
 
     /// What shows of the page now, as JPEG: quick, for the moment that something lies over it.
@@ -730,6 +747,9 @@ impl Inner {
         } else if holder == Holder::Nobody {
             self.finish(page, End::Cut);
             self.gives_back(page);
+        } else {
+            // From here on it stands where the agent leads it.
+            page.left_at.take();
         }
         if before != holder {
             self.held(page, holder);
@@ -1034,6 +1054,8 @@ impl Inner {
             #[cfg(windows)]
             Timer::Left => page.goes_out_of_sight(),
             Timer::Gone => page.has_answered(),
+            Timer::Drawn if page.shared.board().trouble.is_none() => page.has_drawn(),
+            Timer::Drawn => {}
             #[cfg(windows)]
             Timer::There => page.asks_whether_there(),
             Timer::Away if page.is_persons() && !page.left.take() => self.goes_if_next(&page),
@@ -1130,6 +1152,8 @@ pub struct Page {
     pub sat: Cell<Option<(f64, f64)>>,
     /// It loads again after it was put away, and has not drawn itself yet.
     draws_again: Cell<bool>,
+    /// Where the person stood on it when they left, while it was as wide as they had it. Out of sight its lines run otherwise.
+    left_at: RefCell<Option<Value>>,
     /// Where one stood on it, in the words of Nova's corner.
     pub stood: Cell<Option<Value>>,
     /// What the site keeps for as long as this page lives, while the page may be put away.
@@ -1203,6 +1227,7 @@ impl Page {
             #[cfg(target_os = "macos")]
             sat: Default::default(),
             draws_again: Default::default(),
+            left_at: Default::default(),
             stood: Default::default(),
             storage: Default::default(),
             giving: Default::default(),
@@ -1224,8 +1249,17 @@ impl Page {
             }
             _ => {}
         }
+        // The window takes the picture away for these, for there is something to press.
+        if let News::Died { .. } | News::Asks(Some(_)) | News::Wishes(Some(_)) | News::Hangs(true) = &news {
+            self.draws_again.set(false);
+        }
+        // It became a download, or something else loads instead. With a trouble its picture stays under the line that says so.
+        let nothing = news == News::Loaded { ok: false } && self.shared.board().trouble.is_none();
         if let Some(inner) = self.up.upgrade() {
             inner.tell(self.id, news);
+        }
+        if nothing {
+            self.has_drawn();
         }
     }
 
@@ -1307,6 +1341,7 @@ impl Page {
         let page_of = |it: &str| it.split('#').next().map(str::to_owned);
         if before.as_deref().and_then(page_of) != page_of(&address) {
             self.did.set(false);
+            self.left_at.take();
         }
         self.shuts_the_maker();
         // The engine of a Mac says it also when it is the same one.
@@ -1465,6 +1500,7 @@ impl Page {
     // What a page would lose when it is put away.
 
     /// The address before the first one that its view knows.
+    #[cfg(target_os = "macos")]
     pub fn goes_older(&self) -> Option<String> {
         let address = self.older.borrow_mut().pop()?;
         self.steps_back.set(true);
@@ -1489,6 +1525,7 @@ impl Page {
         self.let_go.set(self.let_go.get() + 1);
         self.storage.take();
         self.stood.take();
+        self.left_at.take();
         self.last.take();
         #[cfg(target_os = "macos")]
         self.state.take();
@@ -1519,7 +1556,7 @@ impl Page {
     /// What the person saw of it is worth keeping: it can be put away and come back.
     #[cfg(windows)]
     pub fn has_last_look(&self) -> bool {
-        self.is_persons() && !self.lent() && !self.closed.get() && self.loads_again()
+        self.is_persons() && !self.lent() && !self.closed.get() && self.loads_again() && !self.draws_again.get()
     }
 
     /// The person leaves it, and what they saw is kept. Now, while it is drawn: later the engine draws it only when it is shown
@@ -1529,13 +1566,18 @@ impl Page {
         let (page, at, kept) = (self.same_profile(), self.address.borrow().clone(), self.let_go.get());
         let turn = self.looks.get() + 1;
         self.looks.set(turn);
-        self.last_look(Box::new(move |picture| {
-            // One that came back and left again meanwhile has another on its way.
-            if let Some(page) = page().filter(|page| page.looks.get() == turn && !page.placed()) {
-                *page.last.borrow_mut() = at.zip(picture).filter(|_| page.let_go.get() == kept);
-                page.goes_out_of_sight();
-            }
-        }));
+        // One that came back and left again meanwhile has another on its way.
+        let page = move || page().filter(|page| page.looks.get() == turn && !page.placed());
+        self.corner("nova.place()", move |place| {
+            let Some(it) = page() else { return };
+            it.leaves_at(kept, place);
+            it.last_look(Box::new(move |picture| {
+                if let Some(page) = page() {
+                    *page.last.borrow_mut() = at.zip(picture).filter(|_| page.let_go.get() == kept);
+                    page.goes_out_of_sight();
+                }
+            }));
+        });
     }
 
     /// The last thing before it ends, once: what one saw of it, for when it comes back. Its picture goes through the thread that
@@ -1543,7 +1585,7 @@ impl Page {
     /// True: it ends when that is there, or when it takes too long.
     #[cfg(target_os = "macos")]
     fn looks_once_more(self: &Rc<Self>) -> bool {
-        if !self.is_persons() || !self.may_be_put_away() || self.looked.replace(true) {
+        if !self.is_persons() || !self.may_be_put_away() || self.draws_again.get() || self.looked.replace(true) {
             return false;
         }
         self.answers_within(DRAWS);
@@ -1587,8 +1629,45 @@ impl Page {
 
     /// The window need not show any more what it looked like.
     pub fn has_drawn(&self) {
-        if self.draws_again.take() {
-            self.tell(News::Drawn);
+        if !self.draws_again.take() {
+            return;
+        }
+        if self.placed() {
+            self.last.take();
+        }
+        self.tell(News::Drawn);
+        let Some(inner) = self.up.upgrade().filter(|inner| inner.keyboard.get() == Some(self.id)) else { return };
+        inner.page(self.id).filter(|page| page.placed()).iter().for_each(|page| page.focus());
+    }
+
+    fn last_of_here<T>(&self, does: impl FnOnce(&Vec<u8>) -> T) -> Option<T> {
+        let last = self.last.borrow();
+        last.as_ref().filter(|(at, _)| self.address.borrow().as_ref() == Some(at)).map(|it| does(&it.1))
+    }
+
+    /// The person sees what it was, not what is there now. A press or a key would go to something that they do not see.
+    pub fn is_behind_its_picture(&self) -> bool {
+        self.draws_again.get() && self.last_of_here(|_| ()).is_some()
+    }
+
+    /// The person wants another page here, so nothing of the one before comes back.
+    fn goes_elsewhere(&self) {
+        self.stood.take();
+        self.left_at.take();
+        self.has_drawn();
+    }
+
+    /// `kept`: what `let_go` was when that was asked.
+    pub fn leaves_at(&self, kept: u32, place: Value) {
+        if self.let_go.get() == kept && !self.placed() && !self.lent() && !self.draws_again.get() {
+            *self.left_at.borrow_mut() = Some(place).filter(|it| it["path"].is_array());
+        }
+    }
+
+    /// It falls asleep, and stands there now. One that never came back still has its place from before.
+    pub fn sleeps_at(&self, now: Value) {
+        if !self.draws_again.get() {
+            self.stood.set(Some(self.left_at.borrow().clone().unwrap_or(now)));
         }
     }
 
@@ -1618,7 +1697,9 @@ impl Page {
         if slept {
             // Nothing was lost.
             self.storage.take();
-            self.stood.take();
+            if !self.draws_again.get() {
+                self.stood.take();
+            }
         }
         self.wakes(slept);
     }
@@ -1672,6 +1753,10 @@ impl Page {
         self.did.set(false);
         self.paper.set(false);
         self.answer.set(answer);
+        self.left_at.take();
+        if let Some(inner) = self.up.upgrade().filter(|_| self.draws_again.get()) {
+            inner.timer(self.id, Timer::Drawn, BEHIND);
+        }
     }
 
     /// For how long a file that it was given keeps it awake.

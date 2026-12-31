@@ -429,7 +429,9 @@ impl Pages {
                 Pane(touch)
             });
             let Some(hit) = pane.0.ivars() else { return };
-            *hit.takes.borrow_mut() = Box::new(takes);
+            let its = Rc::downgrade(&page);
+            let shows = move || its.upgrade().is_none_or(|page| !page.is_behind_its_picture());
+            *hit.takes.borrow_mut() = Box::new(move |x, y| shows() && takes(x, y));
             pane.0.setFrame(frame);
             // The engine says what it takes once its view is there.
             if let Some(view) = page.view().filter(|_| pane.0.registeredDraggedTypes().is_empty()) {

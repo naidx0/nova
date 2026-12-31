@@ -112,15 +112,17 @@ pub struct Hole {
 impl Painted for Hole {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let (room, corners): (Rect, _) = (cx.content.raw(), cx.radii());
-        cx.scene.push_layer(Layer { blend: BlendMode::DestinationOut, ..Layer::new(room) });
-        cx.scene.fill(room, corners, &Paint::Solid(stencil_ui::color::Rgba::new(0.0, 0.0, 0.0, 1.0)));
-        cx.scene.pop_layer();
         if let Some((before, high)) = self.before.and_then(|(key, high)| Some((cx.image(key)?, high))) {
+            // Nothing is cut out: where the room is larger now, the engine shows an empty page or its own words of a failure.
             cx.scene.push_clip(room, corners);
             let whole = Rect::new(room.x, room.y, room.w, room.w * high);
             cx.scene.image(whole, Radii::default(), before, 1.0, Sampling::Linear);
             cx.scene.pop_clip();
+            return;
         }
+        cx.scene.push_layer(Layer { blend: BlendMode::DestinationOut, ..Layer::new(room) });
+        cx.scene.fill(room, corners, &Paint::Solid(stencil_ui::color::Rgba::new(0.0, 0.0, 0.0, 1.0)));
+        cx.scene.pop_layer();
         let Some(looks) = self.looks.and_then(|key| cx.image(key)) else { return };
         cx.scene.push_clip(room, corners);
         for it in &self.glass {
@@ -189,6 +191,11 @@ pub fn was(doc: &mut Document, node: NodeId, picture: &[u8]) {
     let high = dots.height as f32 / dots.width as f32;
     let key = doc.add_image_for(node, dots);
     doc.update_painted::<Hole, _>(node, |it| it.before = Some((key, high)));
+}
+
+/// Whether one still sees what it looked like.
+pub fn shows_before(doc: &Document, node: NodeId) -> bool {
+    doc.painted::<Hole>(node).is_some_and(|it| it.before.is_some())
 }
 
 /// It is there itself, or something is that one has to see.

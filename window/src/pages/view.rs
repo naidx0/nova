@@ -289,7 +289,12 @@ impl Area for Page {
         ui!(retain doc, self.bar => <div>if barred { {|doc: &mut Document, at| kept::bar(doc, at, nova, thing)} }</div>);
         let page = page(nova, thing);
         let trouble = page.and_then(|p| p.trouble.as_deref()).or(web.trouble.as_deref()).map(str::to_owned);
-        doc.toggle_class(self.page, "page-gone", trouble.is_some());
+        // What one saw of it can still be read. Not where somebody else may stand on the way.
+        let keeps = trouble.is_some()
+            && web.trouble.is_none()
+            && !page.is_some_and(|p| p.unproven)
+            && super::glass::shows_before(doc, self.page);
+        doc.toggle_class(self.page, "page-gone", trouble.is_some() && !keeps);
         ui!(retain doc, self.over =>
             <div class="page-overs">
                 if let Some((_, goes)) = web.whose.filter(|_| web.full == Some(thing)) {
@@ -301,7 +306,7 @@ impl Area for Page {
                     </div>
                 }
                 if let Some(why) = &trouble {
-                    <div class="page-trouble">
+                    <div class="page-trouble" class:page-keeps={keeps}>
                         <p>{why}</p>
                         if page.is_some_and(|p| p.unproven) { <p>"Somebody on the way could show you another site and read what you type there."</p> }
                         <div class="page-ways">

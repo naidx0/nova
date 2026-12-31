@@ -286,8 +286,14 @@ impl Page {
     }
 
     pub fn place(self: &Rc<Self>, place: Option<Place>) {
-        if self.place.replace(place) == place {
+        let was = self.place.replace(place);
+        if was == place {
             return;
+        }
+        if place.is_none() && was.is_some_and(|was| !was.small) && self.is_persons() && !self.lent() {
+            // It is asked before its size changes, and answers in that order.
+            let (page, kept) = (self.same_profile(), self.let_go.get());
+            self.corner("nova.place()", move |at| page().iter().for_each(|page| page.leaves_at(kept, at.clone())));
         }
         if let Some(view) = self.view().filter(|_| place.is_none()) {
             let size = view.seat().frame().size;
@@ -349,6 +355,9 @@ impl Page {
     // The person's hand.
 
     pub fn focus(&self) {
+        if self.is_behind_its_picture() {
+            return;
+        }
         self.tab_in_front();
         if let Some(view) = self.view()
             && let Some(window) = view.seat().window()

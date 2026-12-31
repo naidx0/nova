@@ -1103,13 +1103,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         return loads::of_nobody(nova, says);
     };
     // Of a page that was put away one sees what it looked like until it has drawn itself, or something needs to be seen.
-    if let Says::Drawn
-    | Says::Loaded { ok: false }
-    | Says::Died { .. }
-    | Says::Asks(Some(_))
-    | Says::Wishes(Some(_))
-    | Says::Hangs(true) = &says
-    {
+    if let Says::Drawn | Says::Died { .. } | Says::Asks(Some(_)) | Says::Wishes(Some(_)) | Says::Hangs(true) = &says {
         nova.later(move |doc, _| glass::drawn(doc, thing));
     }
     if whole::hear(nova, thing, &says) {

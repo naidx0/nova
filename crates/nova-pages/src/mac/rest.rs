@@ -177,7 +177,7 @@ impl Page {
                 return page.rest();
             }
             if page.let_go.get() == kept {
-                page.stood.set(Some(found["place"].clone()));
+                page.sleeps_at(found["place"].clone());
                 page.keeps(found);
             }
             // From here on the engine takes nothing but the end of it.

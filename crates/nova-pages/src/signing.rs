@@ -320,6 +320,8 @@ impl Page {
         let (from, back) = (self.shared.board().address.clone(), self.steps_back.take());
         if !back && from.starts_with("http") && from != next {
             self.older.borrow_mut().push(from);
+            #[cfg(windows)]
+            self.newer.take();
         }
         self.no_form();
     }

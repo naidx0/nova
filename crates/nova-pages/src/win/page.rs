@@ -93,6 +93,13 @@ pub struct Own {
     /// The addresses it came by, the last one first to go back to. The engine knows them until the page is put away, then
     /// they are `older`.
     past: RefCell<Vec<String>>,
+    /// The same for the way forward again, the last one first to go to, and `newer` once it was put away.
+    coming: RefCell<Vec<String>>,
+    pub newer: RefCell<Vec<String>>,
+    /// It goes to one of those now.
+    beyond: RefCell<Option<Beyond>>,
+    /// The engine is told that what it shows is the only one it knows: the others stand in the two lists.
+    forgets: Cell<bool>,
     /// What its program had in memory when it fell asleep.
     weight: Cell<u64>,
     /// It was sent away to hear whether it would go, and stopped at the door.
@@ -711,10 +718,9 @@ impl Page {
             &json!({}),
             Box::new(move |history| {
                 let (Some(page), Ok(history)) = (page(), history) else { return };
-                let now = history["currentIndex"].as_u64().unwrap_or_default() as usize;
-                let entries = history["entries"].as_array().into_iter().flatten().take(now);
-                let past: Vec<_> = entries.filter_map(|e| e["url"].as_str().map(Into::into)).collect();
-                *page.past.borrow_mut() = past;
+                let (past, _, mut coming) = ways(&history);
+                coming.reverse();
+                (*page.past.borrow_mut(), *page.coming.borrow_mut()) = (past, coming);
             }),
         );
         let (page, kept) = (self.same_profile(), self.let_go.get());
@@ -737,7 +743,7 @@ impl Page {
                 let its = page.same_profile();
                 page.corner("nova.place()", move |place| {
                     let its = its().filter(|page| page.let_go.get() == kept);
-                    its.iter().for_each(|page| page.stood.set(Some(place.clone())));
+                    its.iter().for_each(|page| page.sleeps_at(place.clone()));
                     then(small);
                 });
             }),
@@ -746,6 +752,7 @@ impl Page {
 
     pub fn forget_position(&self) {
         self.past.take();
+        self.coming.take();
     }
 
     /// An agent that leaves means it. For the person the engine asks the site first.
@@ -813,6 +820,7 @@ impl Page {
         self.away.set(true);
         self.takes_back();
         self.older.borrow_mut().extend(self.past.take());
+        self.newer.borrow_mut().extend(self.coming.take());
         self.shut();
         if self.awake() {
             self.wake();
@@ -906,6 +914,9 @@ impl Page {
     }
 
     pub fn focus(self: &Rc<Self>) {
+        if self.is_behind_its_picture() {
+            return;
+        }
         // SAFETY: a live controller on its own thread.
         self.with(|c| drop(unsafe { c.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) }));
     }
@@ -957,16 +968,69 @@ impl Page {
     }
 
     pub fn step(self: &Rc<Self>, by: i32) {
+        let back = by < 0;
+        let Some(control) = self.control() else { return };
         // SAFETY: a live view on its own thread.
-        self.with(|c| unsafe {
-            if by > 0 {
-                let _ = c.view.GoForward();
-            } else if ask(|b| c.view.CanGoBack(b)).as_bool() {
-                let _ = c.view.GoBack();
-            } else if let Some(address) = self.goes_older() {
-                self.navigate(c, &address);
+        let went = unsafe {
+            if back && ask(|b| control.view.CanGoBack(b)).as_bool() {
+                control.view.GoBack().is_ok()
+            } else {
+                !back && ask(|b| control.view.CanGoForward(b)).as_bool() && control.view.GoForward().is_ok()
             }
-        });
+        };
+        let list = if back { &self.older } else { &self.newer };
+        let Some(to) = list.borrow().last().filter(|_| !went).cloned() else { return };
+        let page = self.same_profile();
+        let goes = move |history: std::result::Result<Value, String>| {
+            let Some(page) = page() else { return };
+            let (before, now, after) = ways(&history.unwrap_or_default());
+            let now = now.or_else(|| page.address.borrow().clone()).unwrap_or_default();
+            *page.beyond.borrow_mut() = Some(Beyond { back, to: to.clone(), before, now, after });
+            page.steps_back.set(true);
+            page.with(|c| page.navigate(c, &to));
+        };
+        self.call("", "Page.getNavigationHistory", &json!({}), Box::new(goes));
+    }
+
+    /// Where it went to one that the engine does not know any more, that one is here now.
+    fn went_beyond(self: &Rc<Self>) {
+        let Some(Beyond { back, before, now, mut after, .. }) = self.beyond.take() else { return };
+        let (mut older, mut newer) = (self.older.borrow_mut(), self.newer.borrow_mut());
+        if back {
+            older.pop();
+            after.reverse();
+            newer.extend(after);
+            newer.push(now);
+        } else {
+            newer.pop();
+            older.extend(before);
+            older.push(now);
+        }
+        drop((older, newer));
+        self.forgets.set(true);
+        let page = self.same_profile();
+        let done = move |_| {
+            if let Some(page) = page() {
+                page.forgets.set(false);
+                page.can_go();
+            }
+        };
+        self.call("", "Page.resetNavigationHistory", &json!({}), Box::new(done));
+    }
+
+    fn can_go(&self) {
+        let Some(control) = self.control().filter(|_| !self.forgets.get() && self.beyond.borrow().is_none()) else {
+            return;
+        };
+        // SAFETY: a live view on its own thread.
+        let (back, forward) =
+            unsafe { (ask(|b| control.view.CanGoBack(b)).as_bool(), ask(|b| control.view.CanGoForward(b)).as_bool()) };
+        if back {
+            // It went on from where it came back to, and what lay before it then does not any more.
+            self.newer.take();
+        }
+        let (back, forward) = (back || !self.older.borrow().is_empty(), forward || !self.newer.borrow().is_empty());
+        self.tell(News::CanGo { back, forward });
     }
 
     /// No file, or one that lies where the one lies that this page shows. Nothing else of this computer is a page's to see.
@@ -1331,11 +1395,8 @@ impl Page {
                 page.up.upgrade().iter().for_each(|inner| inner.at_the_door(&page));
                 Ok(())
             });
-            on!(view, add_HistoryChanged, HistoryChangedEventHandler, |page, view, _| {
-                let back =
-                    view.as_ref().is_some_and(|v| ask(|b| v.CanGoBack(b)).as_bool()) || !page.older.borrow().is_empty();
-                let forward = view.is_some_and(|v| ask(|b| v.CanGoForward(b)).as_bool());
-                page.tell(News::CanGo { back, forward });
+            on!(view, add_HistoryChanged, HistoryChangedEventHandler, |page, _, _| {
+                page.can_go();
                 Ok(())
             });
             on!(view, add_NavigationStarting, NavigationStartingEventHandler, |page, _, args| {
@@ -1353,6 +1414,9 @@ impl Page {
                         return args.SetCancel(true);
                     }
                     *page.folder.borrow_mut() = folder(&address);
+                    if !ask(|is| args.IsRedirected(is)).as_bool() {
+                        page.beyond.borrow_mut().take_if(|it| it.to != address);
+                    }
                 }
                 page.said_itself.set(false);
                 page.starts_to_load();
@@ -1379,6 +1443,7 @@ impl Page {
                 if !page.broken.get() {
                     page.gave_back();
                 }
+                page.went_beyond();
                 page.typed.set((false, page.typed.get().0));
                 page.begins_anew(page.posts.get());
                 page.no_form();
@@ -1918,6 +1983,29 @@ fn plain(address: &str) -> Option<String> {
 fn on_disk(plain: &str) -> &Path {
     let path = plain.strip_prefix("file:").unwrap_or(plain);
     Path::new(path.strip_prefix("///").unwrap_or(path))
+}
+
+/// A step to a page that the engine forgot when this one was put away, with what stands before and after it in the engine.
+struct Beyond {
+    back: bool,
+    to: String,
+    before: Vec<String>,
+    now: String,
+    after: Vec<String>,
+}
+
+/// What the engine says of `Page.getNavigationHistory`: the addresses before the one that is there, that one, and those after.
+fn ways(history: &Value) -> (Vec<String>, Option<String>, Vec<String>) {
+    let at = history["currentIndex"].as_u64().unwrap_or_default() as usize;
+    let mut before: Vec<String> = history["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|it| it["url"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let after = before.split_off((at + 1).min(before.len()));
+    let now = before.pop();
+    (before, now, after)
 }
 
 /// With the stroke at its end, so that no folder with a longer name is taken for it.

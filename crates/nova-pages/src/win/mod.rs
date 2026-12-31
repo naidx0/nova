@@ -223,7 +223,7 @@ fn runs_out() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 12] = [
+const TIMERS: [Timer; 13] = [
     Timer::Rest,
     Timer::LongRest,
     Timer::Limit,
@@ -235,6 +235,7 @@ const TIMERS: [Timer; 12] = [
     Timer::Left,
     Timer::Gone,
     Timer::There,
+    Timer::Drawn,
     Timer::Away,
 ];
 const _: () = {
@@ -659,6 +660,9 @@ impl Inner {
 
     fn mouse(self: &Rc<Self>, id: PageId, mouse: Mouse) {
         let Some(page) = self.page(id) else { return };
+        if matches!(mouse.does, Does::Down(_) | Does::Double(_) | Does::Up(_)) && page.is_behind_its_picture() {
+            return;
+        }
         if page.lent() {
             match mouse.does {
                 // Only a touch takes the page; the agent's own pointer is somewhere else.
