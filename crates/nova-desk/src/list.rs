@@ -246,6 +246,11 @@ impl List {
     }
 }
 
+/// It is at work, or waits for something that it began: whom it helps waits for it.
+fn goes_on(thing: &Thing, now: Ms) -> bool {
+    matches!(thing.mark, Mark::Working { .. }) || thing.fares(now) == Fares::Waits
+}
+
 /// The person stopped it, and nothing was said there since.
 fn halted(thing: &Thing) -> bool {
     matches!(thing.mark, Mark::Idle | Mark::Seen) && thing.line == nova_model::STOPPED
@@ -629,11 +634,10 @@ impl Desk {
         })
     }
 
-    /// Its helpers are at work and it waits for them: how many, and what the newest of them does.
     /// Whom or what it waits for while it does nothing itself.
     pub(crate) fn waits_on(&self, thing: &Thing) -> String {
-        let works = |it: &&Thing| it.from == Some(thing.id) && matches!(it.mark, Mark::Working { .. });
-        let mut helpers = self.rows.kin(thing.id).filter(works);
+        let goes_on = |it: &&Thing| it.from == Some(thing.id) && goes_on(it, self.now);
+        let mut helpers = self.rows.kin(thing.id).filter(goes_on);
         match (helpers.next(), helpers.count()) {
             (Some(one), 0) => return words::waits_for_it(&one.name),
             (Some(_), more) => return words::waits_for_it(&words::many(more + 1, "helper", "helpers")),
@@ -649,6 +653,7 @@ impl Desk {
         }
     }
 
+    /// Its helpers are at work and it waits for them: how many, and what the newest of them does.
     fn helped_line(&self, thing: &Thing) -> Option<String> {
         let count = self.helpers(thing.id) as usize;
         let own = match thing.mark {
@@ -872,7 +877,7 @@ impl Desk {
         let troubled = std::mem::replace(&mut self.list.trouble, trouble);
         for it in self.rows.awake() {
             if let Some(from) = it.from
-                && (matches!(it.mark, Mark::Working { .. }) || it.fares(self.now) == Fares::Waits)
+                && goes_on(it, self.now)
             {
                 *self.list.helpers.entry(from).or_default() += 1;
             }

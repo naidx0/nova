@@ -1481,7 +1481,9 @@ impl Desk {
                 let stands = |it: &Thing| (it.mark, it.limit, it.waits, it.waits());
                 // No list asks at what it works, only whether it does: its own row says that.
                 let lists = |it: &Thing| (std::mem::discriminant(&it.mark), it.limit, it.waits, it.waits());
-                let does = a.mark != b.mark || word;
+                // What it began and still waits for, one by one: its row says how many or which.
+                let runs = (&a.commands, &a.background) != (&b.commands, &b.background);
+                let does = a.mark != b.mark || word || runs;
                 // Those that help are looked at again, and so is what one looks for: it can be in what it does now.
                 self.told |= does;
                 self.stale |= order
@@ -1520,20 +1522,22 @@ impl Desk {
                     chat.called(|id| (id == thing).then(|| b.name.clone()));
                 }
                 if let Some(of) = b.from.filter(|_| {
-                    (&a.line, a.touched, stands(&a), a.without, a.settled)
-                        != (&b.line, b.touched, stands(&b), b.without, b.settled)
+                    (runs
+                        || (&a.name, &a.line, a.touched, stands(&a), a.without, a.settled)
+                            != (&b.name, &b.line, b.touched, stands(&b), b.without, b.settled))
                         && b.is_thread()
                 }) {
-                    // Whom it helps says what the newest of them does.
+                    // Whom it helps says what the newest of them does, and for whom it waits.
                     self.show(Show::Thing(of));
                 }
                 let looks = (&a.name, &a.line, stands(&a), &a.kind, a.workspace, a.pinned);
                 let under = (&a.works, &a.branch, a.fill, a.settled);
-                if (looks, under)
-                    != (
-                        (&b.name, &b.line, stands(&b), &b.kind, b.workspace, b.pinned),
-                        (&b.works, &b.branch, b.fill, b.settled),
-                    )
+                if runs
+                    || (looks, under)
+                        != (
+                            (&b.name, &b.line, stands(&b), &b.kind, b.workspace, b.pinned),
+                            (&b.works, &b.branch, b.fill, b.settled),
+                        )
                 {
                     self.show(Show::Thing(thing));
                 }

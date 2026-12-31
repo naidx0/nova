@@ -9036,6 +9036,47 @@ fn a_session_waits_as_long_as_something_it_began_still_runs() {
     assert_eq!(stands(&w), is(Sign::Seen, ""));
 }
 
+/// For whom and for how many is what is so now: a helper that itself waits for its build is no command of its session, and
+/// one that ends is one less, also when nothing else of the row is new. Who helps says the same in the line of its session.
+#[test]
+fn what_a_session_waits_for_is_told_as_it_is_now() {
+    use nova_model::Background;
+    let mut w = World::new(1);
+    let (a, b) = (w.thread(0, "a"), w.thread(0, "b"));
+    let names = |names: &[&str]| names.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
+    let runs = |all: &[&str]| Some(Background { count: all.len(), names: names(all), serves: false });
+    let says = |w: &World| w.app.desk.entry(a).unwrap().waits;
+    let mut changes = |w: &mut World, id: ThingId, change: &dyn Fn(&mut Thing)| {
+        w.app.shows.clear();
+        w.all[0].change(id, change);
+        w.rest();
+        assert!(w.app.shows.contains(&Show::Thing(a)), "its row is not drawn again: {:?}", w.app.shows);
+    };
+    changes(&mut w, a, &|t| t.mark = Mark::Fresh);
+    changes(&mut w, b, &|t| (t.from, t.mark, t.background) = (Some(a), Mark::Fresh, runs(&["cargo build"])));
+    assert_eq!(says(&w), "Waits for b");
+    changes(&mut w, b, &|t| t.name = "Tests".into());
+    assert_eq!(says(&w), "Waits for Tests");
+    changes(&mut w, b, &|t| t.background = None);
+    assert_eq!(says(&w), "");
+    let all = ["cargo build", "npm test", "npm run lint"];
+    for (left, is) in [(3, "Waits for 3 commands"), (2, "Waits for 2 commands"), (1, "Waits for cargo build")] {
+        changes(&mut w, a, &|t| t.background = runs(&all[..left]));
+        assert_eq!(says(&w), is);
+    }
+    changes(&mut w, a, &|t| t.background = None);
+    for (left, is) in [(3, "Waits for 3 commands"), (2, "Waits for 2 commands"), (1, "Waits for cargo build")] {
+        changes(&mut w, a, &|t| t.commands = names(&all[..left]));
+        assert_eq!(says(&w), is);
+    }
+    changes(&mut w, a, &|t| t.commands.clear());
+    for (left, is) in [(3, "Waits for 3 commands"), (2, "Waits for 2 commands"), (1, "Waits for cargo build")] {
+        changes(&mut w, b, &|t| t.commands = names(&all[..left]));
+        let helps = w.app.desk.helping(a);
+        assert_eq!(helps.iter().map(|it| &*it.line).collect::<Vec<_>>(), [is]);
+    }
+}
+
 #[test]
 fn what_i_look_at_is_seen_and_the_tab_shows_what_needs_me() {
     let mut w = World::new(1);
