@@ -16,9 +16,6 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-/// Whoever comes with a key that opens nothing any more, or never did.
-pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
-
 pub fn forbidden() -> No {
     no(NoCode::Forbidden, "This is not in the room.")
 }
