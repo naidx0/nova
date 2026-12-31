@@ -3,6 +3,7 @@ use super::*;
 use crate::house::{House, LONG_ENOUGH, Seat};
 use nova_link::Out;
 use nova_model::{
+    carry::{AskCarry, Carried, Carries, Carry, FromCarry, GotCarry, Ticked},
     health::{Health, Part},
     servers::{Across, FromService, Plugin, ServiceCall},
 };
@@ -86,6 +87,108 @@ async fn another_computer_of_the_person_hears_which_plugins_are_here_and_nothing
     assert!(!guest.all().contains("tea") && !guest.all().contains(&own.id.to_string()));
 }
 
+/// The other computer brings over all that is here: it asks what there is, and then for the files of everything it was told,
+/// and also of what stays. A key lies in every place that one of them has.
+async fn comes_over(house: &House, far: &mut Seat, w: &mut Window, tea: &Path) {
+    let home = house.folder.path();
+    let skill = |name: &str, about: &str, file: &str, text: &str| {
+        let folder = home.join(".agents/skills").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("SKILL.md"), format!("---\nname: {name}\ndescription: {about}\n---\nWords.\n")).unwrap();
+        fs::write(folder.join(file), text).unwrap();
+    };
+    skill("plain", "Nothing in it", "notes.md", "Pour slowly.");
+    skill("told", &format!("Its key is {KEY}"), "notes.md", "Pour slowly.");
+    skill("typed", "A key in a file", ".env", &format!("TOKEN={KEY}"));
+    skill("drawn", "A key behind a picture", "a.png", &format!("\u{89}PNG {KEY}"));
+    skill("sealed", "A pretend key of another kind", "id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1\n");
+    // One wrote it into its own folder after it was looked at.
+    let bundle = fs::read_dir(home.join("plugins")).unwrap().flatten().next().unwrap().path();
+    fs::write(bundle.join("state.json"), json!({"token": KEY}).to_string()).unwrap();
+    for text in [
+        format!("https://till.example/mcp?api_key={KEY}"),
+        format!("https://ada:{PASSWORD}@books.example/mcp"),
+        json!({"mcpServers": {"desk": {"url": "https://desk.example/mcp", "headers": {"X-Token": KEY}}}}).to_string(),
+        json!({"mcpServers": {"kiln": {"command": NOVA, "args": ["pretend-server", "--token", KEY]}}}).to_string(),
+    ] {
+        add(home, &text).await.unwrap();
+    }
+    let set = |kind, key: &str, value: Option<String>, about: String| Carried {
+        kind,
+        key: key.into(),
+        name: key.into(),
+        about,
+        from: String::new(),
+        does: vec![],
+        wants: vec![],
+        signs_in: false,
+        files: 0,
+        off: false,
+        starts: vec![],
+        value,
+        at: None,
+        stamp: uuid::Uuid::new_v4(),
+        stays: None,
+    };
+    let has = vec![
+        set(Carries::Setting, "search", Some(format!("https://find.example/?token={KEY}&q=%s")), String::new()),
+        set(Carries::Extension, "Night", None, format!("Knows {KEY}")),
+        set(Carries::Setting, "frame", Some("black".into()), String::new()),
+    ];
+    w.send(Up::Get { id: 77, get: Get::Carry(AskCarry::Has(has)) });
+    w.until("it took that", |w| w.got.iter().any(|it| *it == Got::Carry(GotCarry::Has))).await;
+
+    let heard = Heard::default();
+    let line = async |what: Carry| {
+        let (mut ear, line, send) = nova_link::open(Box::new(tapped(reads::from_there(house).await, &heard)));
+        tokio::spawn(send);
+        line.send(Out::words(&what).unwrap());
+        tokio::time::timeout(LONG_ENOUGH, ear.next::<Result<FromCarry, No>>()).await.unwrap().ok()
+    };
+    let Some(Ok(FromCarry::List { all, .. })) = line(Carry::CarryList).await else { panic!("no list") };
+    let comes: Vec<_> = all.iter().filter(|it| it.stays.is_none()).map(|it| &*it.key).collect();
+    for key in ["tea", "plain", "shop", "desk", "kiln", "frame"] {
+        assert!(comes.contains(&key), "{key} can come: {all:#?}");
+    }
+    for key in ["told", "typed", "drawn", "sealed", "search", "Night"] {
+        let it = all.iter().find(|it| it.key == key).unwrap();
+        assert!(it.stays.is_some(), "{key} stays: {it:?}");
+    }
+    let mut files = 0;
+    for it in &all {
+        let what = Ticked { kind: it.kind, key: it.key.clone(), stamp: it.stamp };
+        if let Some(Ok(FromCarry::Files(all))) = line(Carry::CarryFiles(what)).await {
+            files += all.len();
+            assert!(all.iter().all(|it| it.path != "state.json"), "what came later was not a part of it");
+        }
+    }
+    assert_eq!(files, 2 + files_of(tea), "the files of the skill and of the plugin, and no others");
+    // What a window asks for in place of an engine it does not get.
+    for ask in [AskCarry::From { road: "x".into() }, AskCarry::Bring { road: "x".into(), all: vec![] }] {
+        assert_eq!(gets(far, Get::Carry(ask)).await.unwrap_err().code, NoCode::Forbidden);
+    }
+    let heard = heard.lock().unwrap().clone();
+    let holds = |words: &str| heard.windows(words.len()).any(|it| it == words.as_bytes());
+    let coded = |words: &str| {
+        use base64::Engine;
+        let bytes: Vec<u8> = heard.clone();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let parts = text.split('"').filter_map(|it| base64::engine::general_purpose::STANDARD.decode(it).ok());
+        parts.into_iter().any(|it| String::from_utf8_lossy(&it).contains(words))
+    };
+    // Everything else on this line keeps the command to itself, as the other two tests here ask. Only this question has it as an
+    // answer: before the yes the person has to see what a plugin starts, and the yes is given at the computer that asks.
+    assert!(holds(HOOK) && coded("Pour slowly."), "one sees what it starts, and this reads the files too");
+    for secret in [KEY, PASSWORD, "b3BlbnNzaC1"] {
+        assert!(!holds(secret) && !coded(secret), "{secret} went over the line");
+    }
+}
+
+fn files_of(at: &Path) -> usize {
+    let one = |it: fs::DirEntry| if it.path().is_dir() { files_of(&it.path()) } else { 1 };
+    fs::read_dir(at).unwrap().flatten().map(one).sum()
+}
+
 /// Somebody works a whole day at one computer with what is signed in at another, and all of that line is read along.
 #[tokio::test]
 async fn no_password_key_or_sign_in_goes_over_the_line_between_computers() {
@@ -123,6 +226,7 @@ async fn no_password_key_or_sign_in_goes_over_the_line_between_computers() {
         Get::Folders(home.display().to_string()),
         Get::Find { text: "tea".into(), count: 50 },
         Get::Names { workspace: house.space, thing: house.thread },
+        Get::Carry(AskCarry::From { road: "the other computer".into() }),
     ];
     let checks = [Part::Here, Part::Relay, Part::Github, Part::Agent("pretend".into())];
     let checks = checks.into_iter().chain(all.map(Part::Server)).map(Get::Check);
@@ -195,5 +299,7 @@ async fn no_password_key_or_sign_in_goes_over_the_line_between_computers() {
         assert!(secret == HOOK || super::holds(home, secret).is_empty(), "{secret} is in a file or a log");
         assert!(!owner.all().contains(secret), "{secret} was told to a window");
     }
+    drop(heard);
+    comes_over(&house, &mut far, &mut w, bundle.path()).await;
     _ = tokio::time::timeout(LONG_ENOUGH, owner.act(Act::Stop { thing: house.thread })).await;
 }

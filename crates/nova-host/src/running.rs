@@ -10,7 +10,7 @@ use nova_agents::runs::{self, Look, Proc};
 use nova_model::{Port, Running, ThingId, Workspace};
 use nova_store::Keep;
 
-use crate::{Host, site};
+use crate::{Host, left, site};
 
 /// So long a server has for its title. What comes later stands there with the next look.
 const SOON: Duration = Duration::from_millis(500);
@@ -78,6 +78,8 @@ struct Found {
     terminal: Option<ThingId>,
     /// Without a page it is not worth a row.
     shows: bool,
+    /// It and all that it started.
+    all: Vec<u32>,
 }
 
 impl Host {
@@ -108,8 +110,14 @@ impl Host {
             let Some(ran) = runs::within(look, it.thing.0, it.program, !it.plain) else { continue };
             known.extend(ran.all.iter().map(|it| it.id));
             let name = named(&runs::file(ran.root.id).unwrap_or_default());
-            let one = |port| Found { name: name.clone(), by: ran.root, port, terminal: Some(it.thing), shows: false };
-            found.push(one(ran.ports.first().copied()));
+            found.push(Found {
+                name,
+                by: ran.root,
+                port: ran.ports.first().copied(),
+                terminal: Some(it.thing),
+                shows: false,
+                all: ran.all.iter().map(|it| it.id).collect(),
+            });
         }
         let projects = projects(spaces, std::env::home_dir().as_deref());
         found.extend(outside(look, &known, &projects));
@@ -117,12 +125,14 @@ impl Host {
         let mut ports = HashSet::new();
         found.retain(|it| it.port.is_none_or(|port| ports.insert(port)));
         self.titles_of(&found);
+        let weighed = if found.is_empty() { Default::default() } else { self.weighed() };
         let titles = crate::lock(&self.titles);
         let one = |it: Found| {
             let page = it.port.and_then(|port| titles.get(&(port, it.by.id, it.by.born)).cloned().flatten());
             let worth = page.is_some() || !it.shows && it.port.is_none_or(|port| port < ANY);
             let port = it.port.map(|port| Port { port, page });
-            worth.then_some(Running { name: it.name, port, since: it.by.born, terminal: it.terminal })
+            let mega = left::sum(&weighed, &it.all);
+            worth.then_some(Running { name: it.name, port, since: it.by.born, terminal: it.terminal, mega })
         };
         found.into_iter().filter_map(one).collect()
     }
@@ -182,7 +192,8 @@ fn outside(look: &Look, known: &HashSet<u32>, projects: &[PathBuf]) -> Vec<Found
         }
         let folder = place.or_else(|| nova_terminal::pty::folder(by.id));
         let called = folder.as_deref().map(called).filter(|it| !it.is_empty()).unwrap_or(name);
-        let one = |port| Found { name: called.clone(), by, port: Some(port), terminal: None, shows };
+        let ids = look.whole(by.id);
+        let one = |port| Found { name: called.clone(), by, port: Some(port), terminal: None, shows, all: ids.clone() };
         all.extend(look.ports(by.id).into_iter().map(one));
     }
     all

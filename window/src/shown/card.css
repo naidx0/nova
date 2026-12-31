@@ -1,9 +1,9 @@
 /* Several questions of an agent on one card. The one that is open lies on a lighter tone, the others are a line each. Blue is
    what is chosen and what counts, and a cell stands for a question. The card stays as high as it is, whichever is open.
-   It is of the frosted kind, and not blurred: behind it there is only the empty page. */
+   Its ground blurs nothing: behind it there is only the empty page. */
 .ask-card { position: relative; z-index: 0; padding: 6px; border-radius: var(--r-box); color: var(--words2); font: var(--interface); }
 /* By itself, so that its edge can go up while what stands on it stays whole. */
-.ask-ground { position: absolute; z-index: -1; top: 0; left: 0; right: 0; bottom: 0; border-radius: var(--r-box); background: var(--frost-fill, var(--kind)); box-shadow: var(--rim); pointer-events: none; }
+.ask-ground { position: absolute; z-index: -1; top: 0; left: 0; right: 0; bottom: 0; border-radius: var(--r-box); background: var(--question-fill, var(--kind)); box-shadow: var(--rim); pointer-events: none; }
 .ask-head, .ask-away { display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 12px; text-align: left; }
 .ask-mark { flex: none; display: grid; width: 18px; height: 18px; color: var(--ask); }
 .ask-mark .ico { width: 18px; height: 18px; }
@@ -16,15 +16,15 @@
 .ask-row.comes { animation: appears var(--slides) var(--lands); }
 .ask-says { padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Its cell has a line around it while the question waits, a blue one while it is open, and is full once it is answered. */
-.ask-sign { position: relative; flex: none; display: grid; place-items: center; width: 18px; height: 18px; color: var(--words3); font: var(--count); font-style: normal; }
+/* A number stands there by itself, so one with two digits has as much air as one with one. It is blue while its question is
+   open, and a full cell takes its place once that is answered. */
+.ask-sign { position: relative; flex: none; display: grid; place-items: center; width: 18px; height: 18px; color: var(--words3); font: var(--second); font-style: normal; }
 .ask-sign > * { grid-row: 1; grid-column: 1; }
 .ask-sign svg { width: 18px; height: 18px; }
-.ask-sign path { fill: none; stroke: var(--grip); stroke-width: 1.2px; }
+.ask-sign path { fill: var(--ask); }
 .ask-sign .ico { position: relative; width: 12px; height: 12px; color: var(--on-white); }
 .is-open .ask-sign { color: var(--ask); }
-.is-open .ask-sign path { stroke: var(--ask); }
-.is-done .ask-sign path { fill: var(--ask); stroke: var(--ask); }
+.is-over .ask-sign .ico { color: var(--words3); }
 
 .ask-line { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 12px; border-radius: var(--r-pane); text-align: left; }
 button.ask-line:hover { background: var(--under); }
@@ -125,7 +125,7 @@ button.ask-line:hover { background: var(--under); }
 @starting-style { .over-card:not(.was-seen) { opacity: 0; transform: translateY(8px); } }
 .over-card.card-goes { position: absolute; left: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
 .over-card .ask-card { display: flex; flex-direction: column; max-height: calc(var(--third, 33vh) * 1.75); }
-.over-card .ask-ground { background: linear-gradient(var(--frost-fill, var(--kind)), var(--frost-fill, var(--kind))), var(--page); }
+.over-card .ask-ground { background: linear-gradient(var(--question-fill, var(--kind)), var(--question-fill, var(--kind))), var(--page); }
 /* It is as high as with the highest of its questions, up to the most that it takes. Where that is less, the open one gives way
    until it is as high as itself, so nothing empty stands between it and its "Next". Is even that too much, the rest is scrolled,
    and "Next" stays. */

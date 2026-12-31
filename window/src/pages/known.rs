@@ -131,6 +131,8 @@ pub struct Known {
     folders: OnceCell<BTreeMap<String, Vec<String>>>,
     /// An address of each site where the person was in Nova, the last one first. It is kept as the folders are.
     recent: OnceCell<Vec<String>>,
+    /// How many another browser brought. The settings ask it with every picture.
+    imported: OnceCell<usize>,
     /// What came over and was taken away, as it was.
     gone: Vec<Visit>,
 }
@@ -243,6 +245,7 @@ impl Known {
             around,
             folders: OnceCell::new(),
             recent: OnceCell::new(),
+            imported: OnceCell::new(),
             gone: vec![],
         }
     }
@@ -347,7 +350,12 @@ impl Known {
 
     /// So many pages are there only, or came to be worth more, because another browser knew them.
     pub fn imported(&self) -> usize {
-        self.all.values().filter(|it| it.own.is_some_and(|own| own != Own { times: it.times, last: it.last })).count()
+        *self.imported.get_or_init(|| {
+            #[cfg(test)]
+            SORTS.set(SORTS.get() + 1);
+            let brought = |it: &&Visit| it.own.is_some_and(|own| own != Own { times: it.times, last: it.last });
+            self.all.values().filter(brought).count()
+        })
     }
 
     /// What came over goes again. What the person did in Nova stays, and so does every bookmark. Until Nova closes it can come
@@ -509,9 +517,15 @@ impl Known {
         self.files(address)
     }
 
+    /// What was counted of them is counted again when somebody asks. Every change ends in what is written.
+    fn changed(&mut self) {
+        self.recent.take();
+        self.imported.take();
+    }
+
     /// What is written when this one changed.
     fn files(&mut self, address: &str) -> Option<Files> {
-        self.recent.take();
+        self.changed();
         self.lately.insert(address.into());
         if self.lately.len() <= FEW {
             let lately: Vec<_> = self.lately.iter().filter_map(|it| self.all.get(it)).collect();
@@ -523,7 +537,7 @@ impl Known {
     /// All of them. What is gone is gone from the file too.
     fn whole(&mut self) -> Option<Files> {
         self.cuts();
-        self.recent.take();
+        self.changed();
         self.lately.clear();
         Some(vec![(PIECE, serde_json::to_vec(&self.all.values().collect::<Vec<_>>()).ok()?), (LATELY, b"[]".to_vec())])
     }
