@@ -120,6 +120,78 @@ fn what_waits_at_a_limit_goes_on_with_the_other_agent_at_one_press() {
     assert_eq!((&*pick.agent, pick.model.as_deref()), ("codex", Some("GPT-6.1 Terra")));
 }
 
+fn each(s: &Screen) -> bool {
+    s.window.ui.attr(s.one("#each-time"), "aria-checked").is_some_and(|it| it.text().as_deref() == Some("true"))
+}
+
+const NOTE: &str = "Claude Code is used up. Went on with Codex";
+
+/// The line to tick stands beside the one press. From then on nobody has to press anything, and it is taken back behind the dots
+/// of the plan.
+#[test]
+fn each_time_is_ticked_once_and_taken_back_in_usage() {
+    let mut s = with(&["claude", "codex"]);
+    used(&mut s, "GPT-6.1 Terra", "used 300 38 108\nsay Good");
+    waits(&mut s);
+    plays(&s, &[(ASKED, DONE), (MORE, "say The photo stands beside it.")]);
+    s.press(".pane.on .talk-does [id^=\"goes-on-each-\"]");
+    s.run(400.0);
+    assert_eq!(
+        (s.each(".agent-one b"), s.says("#each-time")),
+        (vec!["Codex".into()], "Each time Claude Code is used up".into())
+    );
+    assert!(!each(&s), "nobody chose it");
+    s.press("#each-time");
+    s.until("both answers", |s| s.each(".pane.on .answer").len() == 3);
+    assert!(s.all(".accounts").is_empty() && speaks(&s) == ["GPT-6.1 Terra"], "that one was pressed");
+    // Nobody presses anything now.
+    s.press("#new-tab");
+    s.run(200.0);
+    s.window.nova.act(|d| d.begin_with(0, "claude"));
+    s.say("And how many lids");
+    s.until("the line", |s| s.says(".pane.on").contains(NOTE));
+    s.until("the answer", |s| !s.all(".pane.on .answer").is_empty());
+    assert!(s.all(WAY).is_empty() && speaks(&s).is_empty(), "one line says it");
+    let chosen = |s: &Screen| {
+        let all = s.window.nova.desk.agents_at(0).unwrap();
+        all.iter().find(|it| it.name == "claude").unwrap().then.clone().map(|it| (it.agent, it.model))
+    };
+    assert_eq!(chosen(&s), Some(("codex".into(), Some("GPT-6.1 Terra".into()))));
+    s.window.nova.act(|d| d.look_again());
+    s.run(600.0);
+    assert_eq!(chosen(&s).map(|it| it.0).as_deref(), Some("codex"), "its engine keeps it");
+    s.press("#usage");
+    s.until("the page", |s| !s.all("[id^=\"beside-more-claude\"]").is_empty());
+    s.press("[id^=\"beside-more-claude\"]");
+    s.choose("When it is used up");
+    s.run(400.0);
+    assert!(each(&s) && s.says(".agents-on .head") == "Each time, go on with");
+    s.press("#each-time");
+    s.run(300.0);
+    assert!(!each(&s) && s.says(".agents-on .head") == "Go on with", "it stays open and says so");
+    s.window.nova.act(|d| d.look_again());
+    s.run(600.0);
+    assert_eq!(chosen(&s), None);
+}
+
+/// Of several others the person says with whom, and nothing is kept before.
+#[test]
+fn with_several_the_line_to_tick_asks_with_whom() {
+    let mut s = with(&["claude", "codex", "devin"]);
+    waits(&mut s);
+    s.press(WAY);
+    s.run(400.0);
+    s.press("#each-time");
+    s.run(400.0);
+    let then = |s: &Screen| s.window.nova.desk.then(0, "claude").map(|it| it.agent.clone());
+    assert_eq!((each(&s), s.says(".agents-on .head"), then(&s)), (true, "Each time, go on with".into(), None));
+    assert!(speaks(&s).is_empty() && s.each(WAY).len() == 1, "it waits on");
+    plays(&s, &[(ASKED, DONE), (MORE, "say The photo stands beside it.")]);
+    s.press("#go-on-devin");
+    s.until("it goes on", |s| speaks(s) == ["SWE-2"] && s.all(".accounts").is_empty());
+    assert_eq!(then(&s).as_deref(), Some("devin"));
+}
+
 /// Several others: those that are signed in and have something left, each with its sign and what is left where Nova knows it.
 #[test]
 fn with_several_other_agents_the_menu_has_those_that_can_go_on() {
@@ -140,10 +212,8 @@ fn with_several_other_agents_the_menu_has_those_that_can_go_on() {
     s.until("the end", |s| s.each(".pane.on .answer").len() == 3);
 }
 
-/// With another account as well both stand in one menu, first the accounts.
-#[test]
-fn the_other_agents_stand_under_the_accounts() {
-    let mut s = with(&["claude", "codex"]);
+/// Claude Code has another account that is signed in.
+fn two_accounts(s: &mut Screen) {
     let new = || nova_model::DoAccount::New { agent: "claude".into(), account: "2".into() };
     s.window.nova.act(|d| d.do_account(0, new()));
     let mark = s.folder().join("accounts/claude-2");
@@ -153,6 +223,37 @@ fn the_other_agents_stand_under_the_accounts() {
     s.until("signed in", |s| {
         s.window.nova.desk.accounts(0, "claude").and_then(|it| it.get("2")).is_some_and(|it| it.signed_in == Some(true))
     });
+}
+
+/// One press on the card of another account, and the next message goes to that one. Nothing else has to be opened for it.
+#[test]
+fn a_press_on_the_card_of_another_account_uses_it_from_now_on() {
+    let mut s = with(&["claude"]);
+    two_accounts(&mut s);
+    used(&mut s, "Opus 5.6", "used 300 40 108\nsay Ready.");
+    s.window.nova.act(|d| d.do_account(0, nova_model::DoAccount::Use { agent: "claude".into(), account: "2".into() }));
+    used(&mut s, "Opus 5.6", "used 300 20 108\nsay Ready.");
+    s.press("#usage");
+    s.until("both cards", |s| s.all("[id^=\"plan-more-claude\"]").len() == 2);
+    let uses = |s: &Screen| s.window.nova.desk.accounts(0, "claude").unwrap().uses.clone();
+    let line = |s: &mut Screen, what: &str| s.all(what).into_iter().map(|it| s.rect(it)[1]).collect::<Vec<_>>();
+    let dots = ["[id=\"plan-more-claude\"]", "[id=\"plan-more-claude@2\"]"].map(|it| s.rect(s.one(it))[1]);
+    let near = |a: f32, b: f32| (a - b).abs() < 14.0;
+    let (use_it, check) = (line(&mut s, ".usage-use"), line(&mut s, ".usage-uses"));
+    assert!(use_it.len() == 1 && check.len() == 1, "{use_it:?} {check:?}");
+    assert!(near(use_it[0], dots[0]) && near(check[0], dots[1]), "{use_it:?} {check:?} {dots:?}");
+    s.press("[id=\"use-claude\"]");
+    s.until("it is in use", |s| uses(s).is_empty());
+    s.run(600.0);
+    let (use_it, check) = (line(&mut s, ".usage-use"), line(&mut s, ".usage-uses"));
+    assert!(uses(&s).is_empty() && near(use_it[0], dots[1]) && near(check[0], dots[0]), "{use_it:?} {check:?}");
+}
+
+/// With another account as well both stand in one menu, first the accounts.
+#[test]
+fn the_other_agents_stand_under_the_accounts() {
+    let mut s = with(&["claude", "codex"]);
+    two_accounts(&mut s);
     waits(&mut s);
     assert_eq!(s.each(WAY), ["Switch account"]);
     s.press(WAY);
@@ -163,14 +264,14 @@ fn the_other_agents_stand_under_the_accounts() {
     );
     let [account, other] = ["#account-2", "#go-on-codex"].map(|it| s.rect(s.one(it))[1]);
     assert!(account < other, "{account} {other}");
-    // Where nobody stands at a limit it is about accounts alone.
+    // Where nobody stands at a limit one chooses there who goes on each time.
     s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
     s.run(300.0);
     super::connected(&mut s);
     let row = s.all("[id^=\"does-program-\"]").into_iter().find(|it| s.window.ui.text_content(*it) == "Switch account");
     s.press_with(row.unwrap(), PointerButton::Primary);
     s.run(300.0);
-    assert!(names(&s).len() == 2 && s.all(".agent-one").is_empty());
+    assert_eq!((names(&s).len(), s.each(".agent-one b"), each(&s)), (2, vec!["Codex".into()], false));
 }
 
 /// A turn that met the limit in the middle of its work: the task goes on, and the way stands at the line of the limit.

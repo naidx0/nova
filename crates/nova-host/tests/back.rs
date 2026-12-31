@@ -702,7 +702,7 @@ async fn when_the_chosen_one_has_nothing_left_either_all_waits_and_nothing_goes_
         w.until("it waits", |w| stands_until(w, thing, until)).await;
         w.wait(900).await;
         assert!(stands_until(&w, thing, until) && w.notes(thing) == [why], "{:?}", w.notes(thing));
-        assert!(programs.none() && others.none() && no_message(&mut p), "it goes round");
+        assert!(programs.none() && others.none(), "it goes round");
         assert_eq!(w.sent(item), Some(Sent::Waiting));
         // A second session, now that both are known to be used up, has no line of its own for that.
         if starts {
@@ -714,10 +714,12 @@ async fn when_the_chosen_one_has_nothing_left_either_all_waits_and_nothing_goes_
             w.ok(Act::Stop { thing: new }).await;
         }
         nova_store::AHEAD.fetch_add(3 * HOUR, Relaxed);
+        // Its program went when the other one was to begin.
+        let mut p = programs.next().await;
         assert!(answers(&mut p).await.ends_with("I am back"));
         w.until("it is through", |w| !w.busy(thing)).await;
         assert_eq!(w.sent(item), Some(Sent::Taken));
-        assert!(others.none());
+        assert!(programs.none() && others.none());
     }
 }
 
@@ -727,17 +729,17 @@ async fn what_waits_already_goes_on_with_the_one_that_is_chosen_then() {
     for ended in [false, true] {
         let folder = tempfile::tempdir().unwrap();
         let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
-        let mut host = Here::with(folder.path(), &[&a, &b], Limits { tick: ms(300), ..Limits::default() });
+        let mut host = Here::start(folder.path(), &[&a, &b]);
         let mut w = Window::open(folder.path());
         let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
         let until = nova_store::now() + 3 * HOUR;
         let item = refused(&mut w, &mut p, thing, "I am back", until).await;
         if ended {
-            drop(host);
-            host = Here::with(folder.path(), &[&a, &b], Limits { tick: ms(300), ..Limits::default() });
-            w = Window::open(folder.path());
-            w.look_at(thing).await;
-            w.until("it waits on", |w| stands_until(w, thing, until)).await;
+            let starts = w.starts.len();
+            drop((host, p));
+            host = Here::start(folder.path(), &[&a, &b]);
+            w.until("the host again", |w| w.starts.len() > starts).await;
+            assert!(stands_until(&w, thing, until) && programs.none());
         }
         w.ok(each_time("a", Some("b"))).await;
         let mut q = others.next().await;
