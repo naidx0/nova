@@ -426,8 +426,7 @@ fn a_site_that_an_agent_serves_here_opens_beside_the_talk_with_one_press() {
     let place = format!("localhost:{}", site.port);
     let mut s = Screen::new();
     s.say(&format!("ran npm start => Listening on {}\nsay The shop runs at `{place}`.", site.port));
-    // Its work goes into one line then, and the words go up for that.
-    s.until("the card", |s| !s.all(".made-one").is_empty() && !s.all(".took").is_empty());
+    s.until("the card", |s| !s.all(".made-one").is_empty() && !s.all(".told-end").is_empty());
     s.run(400.0);
     assert_eq!((s.says(".made-name"), s.says(".made-kind")), ("Training".into(), place));
     let pages = |s: &Screen| s.window.nova.desk.things().filter(|it| matches!(it.kind, Kind::Page { .. })).count();

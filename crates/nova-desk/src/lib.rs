@@ -76,8 +76,8 @@ pub mod sorts;
 pub mod sources;
 mod steers;
 mod story;
-pub use deeds::{Now, Uses};
-pub use story::BLOCK;
+pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
+pub use story::{BLOCK, Tally};
 mod swap;
 pub mod table;
 mod takes;
@@ -118,7 +118,7 @@ pub use notice::Notice;
 pub use numbered::{Common, Order, RowNumber, RowStands};
 pub use places::{Area, Divider, Fact, Held as Hold, Onto, Pane, PaneId, Side, Stood, Strip, Tab, TabId, View};
 pub use plans::{Doing, Far, Under, far, goes, plan_says};
-pub use row::{Is, Line, Message, Pages, Question, Reads, Row, Shot, Told};
+pub use row::{Close, End, Is, Line, Message, Pages, Question, Reads, Row, Shot, Told};
 pub use servers::Added;
 pub use short::{command as command_name, name as short_name, one as one_word};
 pub use steers::BOX_KEYS;
@@ -209,6 +209,8 @@ pub enum Show {
     Chat(ThingId),
     /// The thought that streams in this thread has more words, and nothing else is new.
     Thinks(ThingId),
+    /// A step that runs in this thread said more, and its row is the same one.
+    Says(ThingId),
     /// The box of a thread: its words, model or button.
     Box(ThingId),
     Computers,
@@ -1129,12 +1131,16 @@ impl Desk {
                 }
                 // What goes on now has no row, and the line over the box says it.
                 let no_row = chat.rows_stand();
+                let more = chat.says_more();
                 if older.is_some() {
                     (chat.gap, chat.trouble) = (false, None);
                     self.retype(thing);
                     self.show(Show::Chat(thing));
                 } else if offers || no_row {
                     self.show(Show::Box(thing));
+                }
+                if more {
+                    self.show(Show::Says(thing));
                 }
                 self.came_back(back);
                 // A helper that failed counts since the last wish of the person, which is in there.
@@ -3471,6 +3477,7 @@ impl Desk {
             newest: chat.last_end() == Some(end.id),
             folded: chat.folded(end.n),
             pages: chat::read_for(it).map(|read| Pages { read, id: RowId { item: end.id, part: Part::Read } }),
+            end: Some(chat.outcome(end)).filter(|_| it.why == nova_model::Why::Done).flatten(),
         })
     }
 
@@ -3545,6 +3552,17 @@ impl Desk {
         self.chat(thing)?.thinks()
     }
 
+    /// What came of the turn that goes on, until now.
+    pub fn tally(&self, thing: ThingId) -> Option<Tally> {
+        self.chat(thing).map(Chat::tally)
+    }
+
+    /// What it set out to do, in its own words, and since when its turn goes on.
+    pub fn chapter(&self, thing: ThingId) -> Option<(Option<String>, Ms)> {
+        let chat = self.chat(thing)?;
+        Some((chat.sets_out(), chat.began()?))
+    }
+
     /// What the agent does this moment, and since when. The talk has what it did.
     pub fn at_work(&self, thing: ThingId) -> Option<(Ms, String)> {
         let chat = self.chat(thing)?;
@@ -3576,10 +3594,15 @@ impl Desk {
                 goal().map(|it| (it.goal.as_ref().and_then(|goal| goal.since).unwrap_or(it.touched), it.line.clone()))
             })
             .or_else(|| Some((chat.handed_on()?, self.thing(thing)?.line.clone())))?;
+        // It has answered, and nothing says what it does. What it does then is to think.
+        let words = if words == words::AT_WORK && !self.is_nova(thing) { words::THINKING.into() } else { words };
         // What the list says last can be of a call that has ended.
         Some(match line {
             // Of these nothing stands in the talk.
-            line if [words::THINKING, words::LOOKS].contains(&&*line) && words::says_nothing(&words) => (since, line),
+            line if line == words::LOOKS && [words::WAITS, words::THINKING].contains(&&*words) => (since, line),
+            line if line == words::THINKING && words::says_nothing(&words) => (since, line),
+            // What its last step was for stays between two of them, and not once it is known that it thinks.
+            line if line == words::THINKING && !chat.has_in_hand() => (since, line),
             // The last step has ended, and what that was for says nothing of it.
             line if words::tries(&line) && !chat.has_in_hand() => (since, line),
             // It has the message, and nothing at all came back.

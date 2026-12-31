@@ -192,7 +192,7 @@ button.head:hover, button.head.here { background: var(--raised); }
   background-clip: text; animation: at-work var(--at-work);
 }
 /* The system shows these words, and we paint none of them. */
-.talk-says.says-played { animation: none; background: none; }
+:is(.talk-says, .told-lit).says-played { animation: none; background: none; }
 .talk-says.under-glass, .step-lit.under-glass { animation: none; }
 /* Once the band has left the words, hold the same paint until it comes round again. */
 @keyframes at-work { from { background-position: -96px 0; } 50% { background-position: 264px 0; } to { background-position: var(--light-end, 624px) 0; } }

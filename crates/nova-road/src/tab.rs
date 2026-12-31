@@ -1052,7 +1052,7 @@ fn capture(desk: &Desk, owner: ThingId, thread: ThingId) -> Option<Vec<u8>> {
     for row in desk.talk(thread).rev().take(64) {
         let (mine, by, words) = match row.is {
             Is::Said(m) if m.note.is_none() => (*m.by == Who::Me, talk::from(desk, m.by), m.text),
-            Is::Words { text, live: false } => (false, None, text),
+            Is::Words { text, live: false } | Is::Head { says: text, .. } => (false, None, text),
             _ => continue,
         };
         let Some(left) = room.checked_sub(by.map_or(0, str::len)).filter(|left| *left > 0) else { break };

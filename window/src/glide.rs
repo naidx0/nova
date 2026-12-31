@@ -720,12 +720,6 @@ pub fn shows(doc: &mut Document, node: NodeId) {
     runs(doc, node, Property::Opacity, "0", "1", COMES);
 }
 
-/// It goes, and its lower edge goes up until so much of it is left.
-pub fn rolls_up(doc: &mut Document, node: NodeId, left: f32) {
-    let up = (doc.box_size(node).h - left).max(0.0) / doc.current_zoom(node);
-    runs(doc, node, Property::ClipPath, "inset(0 0 0 0)", &format!("inset(0 0 {up}px 0)"), SLIDES);
-}
-
 fn runs(doc: &mut Document, node: NodeId, what: Property, from: &str, to: &str, long: f64) -> AnimId {
     let frames = vec![Keyframe::new().text(what, from), Keyframe::new().text(what, to)];
     sets_off(doc, long);

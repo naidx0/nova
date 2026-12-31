@@ -1426,7 +1426,7 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 #[test]
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
-    const OWN: &str = " told-file told-head told-line told-quiet told-service account-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
+    const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
         given-picture goes helper helpers-line hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
         part-colour part-day part-hour part-only part-open part-pick pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
@@ -2471,7 +2471,7 @@ fn behind_other_windows_and_at_rest_nothing_wakes_it_and_what_comes_is_drawn() {
     // Its engine says so in real time. Pictures come there only with news and with a look: one after the other would be
     // something that moves.
     let end = Instant::now() + Duration::from_secs(20);
-    while !s.says(".talk-scroll").contains("You stopped it.") || s.window.nova.desk.due().is_some() {
+    while !s.says(".talk-scroll").contains("Stopped after") || s.window.nova.desk.due().is_some() {
         assert!(Instant::now() < end, "the end of it is not drawn: {}", s.text());
         std::thread::sleep(Duration::from_millis(20));
         s.pictures.invalidate();
@@ -2571,7 +2571,7 @@ fn stop_is_one_press_and_the_box_keeps_the_keyboard() {
     s.until("the button stops", |s| s.window.nova.desk.paper(here).stops);
     s.press(".send");
     s.until("it stopped", |s| !s.window.nova.desk.paper(here).stops);
-    s.until("the note", |s| s.says(".talk-scroll").contains("You stopped it."));
+    s.until("the note", |s| s.says(".talk-scroll").contains("Stopped after"));
     let row = s.says(".session");
     assert!(!row.contains("Error") && s.all(".session.wrong").is_empty(), "nothing went wrong: {row}");
     s.types("next");
@@ -2580,7 +2580,7 @@ fn stop_is_one_press_and_the_box_keeps_the_keyboard() {
     s.until("the next message", |s| s.all(".row-mine .bubble").len() == 2);
     s.run(600.0);
     let foot = |[_, y, _, h]: [f32; 4]| y + h;
-    let air = s.rect(s.all(".row-mine .bubble")[1])[1] - foot(s.rect(s.all(".ended")[0]));
+    let air = s.rect(s.all(".row-mine .bubble")[1])[1] - foot(s.rect(s.all(".ended-how")[0]));
     assert!(air >= 30.0, "it stands {air} below what is over");
 }
 

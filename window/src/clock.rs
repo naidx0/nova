@@ -1,7 +1,7 @@
 //! How long something goes on, and how long ago it was. It counts by itself, and nothing around it is drawn for that. The
 //! next time stands there in one picture: only a number that changes because something happened rolls (`count`).
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use nova_desk::words;
 use nova_model::Ms;
@@ -39,6 +39,33 @@ pub fn waits(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
 pub fn until(doc: &mut Document, at: NodeId, then: Ms, says: impl Fn(Ms) -> String + 'static) -> NodeId {
     let node = ui!(retain doc, at => <span></span>);
     beats_with(doc, node, Since { at: then, says: Rc::new(says) }, wall(doc));
+    node
+}
+
+/// What stands there with the next second.
+struct Held(Rc<RefCell<String>>);
+
+/// Other words for what `holds` made: nothing is drawn for them before that second.
+pub fn held(doc: &Document, node: NodeId, words: &str) {
+    if let Some(it) = doc.state::<Held>(node) {
+        words.clone_into(&mut it.0.borrow_mut());
+    }
+}
+
+/// Words that come as often as a program says something, and stand there anew only with the next second: in the picture that the
+/// clock beside them needs anyway. `now`: they stand there at once.
+pub fn holds(doc: &mut Document, at: NodeId, words: &str, now: bool) -> NodeId {
+    let node = ui!(retain doc, at => <pre></pre>);
+    let had = doc.state::<Held>(node).map(|it| it.0.clone());
+    let is_new = had.is_none();
+    let held = had.unwrap_or_default();
+    words.clone_into(&mut held.borrow_mut());
+    if is_new || now {
+        let says = held.clone();
+        let wall = wall(doc);
+        beats_with(doc, node, Since { at: wall, says: Rc::new(move |_| says.borrow().clone()) }, wall);
+        doc.set_state(node, Held(held));
+    }
     node
 }
 
@@ -488,7 +515,7 @@ pub fn lends(doc: &mut Document, node: NodeId, it: bool) {
         return;
     }
     let Some(start) = began(doc) else { return };
-    for (light, played) in [("edge-light", "edge-played"), ("talk-says", "says-played")] {
+    for (light, played) in [("edge-light", "edge-played"), ("talk-says", "says-played"), ("told-lit", "says-played")] {
         if doc.has_class(node, light) {
             doc.toggle_class(node, played, it);
             joins(doc, node, start);

@@ -503,7 +503,7 @@ fn a_line_goes_over_another_on_a_ground_of_its_own() {
 }
 
 /// What slides by `glide.rs`, or by an animation of its own: so many calls in this file, and what they are for.
-const SLIDES: [(&str, usize, &str); 20] = [
+const SLIDES: [(&str, usize, &str); 21] = [
     ("calls.rs", 1, "a card of a call: transform"),
     ("canvas/bar.rs", 1, "the bar of the canvas goes to the side with the least under it: goes"),
     ("chart/mod.rs", 1, "the line of the chart: transform"),
@@ -523,9 +523,10 @@ const SLIDES: [(&str, usize, &str); 20] = [
     ("talk/crew.rs", 1, "a line of a block of helpers comes in the place of another one: goes, closes"),
     (
         "talk/mod.rs",
-        7,
-        "what stands under something that opens, under a thought that goes into its work, and over the first steps as they get a head: along, goes, rises",
+        6,
+        "what stands under something that opens, over the first steps as they get a head, and under a step that goes into the row above it: along, goes, rises",
     ),
+    ("talk/opened.rs", 1, "the open place of a step that goes into the row above it: goes"),
     ("talk/waits.rs", 1, "a waiting bubble slides to its place in the conversation: goes"),
     (
         "top/mod.rs",
@@ -535,13 +536,15 @@ const SLIDES: [(&str, usize, &str); 20] = [
 ];
 
 /// Where a sheet still moves by what has to be laid out in every picture. None of it is a pane, a tab or a line of the list.
-const LAID_OUT: [(&str, &str); 6] = [
+const LAID_OUT: [(&str, &str); 7] = [
     ("control/control.css", ".need-place"),
     ("look.css", ".rolls"),
     ("talk/talk.css", ".dock"),
     ("talk/talk.css", ".edge"),
     ("talk/talk.css", ".over-in"),
     ("talk/talk.css", ".question"),
+    // One thought goes to six lines or opens, and what is under it goes along with its edge.
+    ("talk/talk.css", ".told-thought.told-rolls"),
 ];
 
 fn sources(ends: &str) -> Vec<(String, String)> {

@@ -1,6 +1,6 @@
 //! Every line the interface says by itself, in one place. Plain words, no em dashes, no middle dots.
 
-use crate::{Shape, Sign, chat::Helper};
+use crate::{Shape, Sign, chat::Helper, row::End};
 use nova_model::signals::{self, Means};
 use nova_model::times::HOUR;
 use nova_model::tools::{Did, Drawn, IN_FRONT, What, end_of};
@@ -545,12 +545,16 @@ pub fn messages(many: usize) -> String {
 
 /// "the code for getApiKey". A pattern of signs says nothing to a person, so it is only "the code", and stands under the line.
 fn searched(target: &str) -> String {
+    searched_in("the code", target)
+}
+
+pub(crate) fn searched_in(place: &str, target: &str) -> String {
     let what = target.trim();
     let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-');
     if what.contains(char::is_alphanumeric) && what.chars().all(plain) {
-        format!("the code for {what}")
+        format!("{place} for {what}")
     } else {
-        "the code".into()
+        place.into()
     }
 }
 
@@ -672,6 +676,17 @@ pub(crate) fn missed(did: &Did) -> bool {
     matches!(did.what, What::Read | What::Looked) && why(did) == Some(MISSING)
 }
 
+/// What came of it, where that is worth a word.
+pub(crate) fn became(did: &Did) -> &'static str {
+    match did {
+        it if it.found_nothing() => nova_model::tools::NOTHING,
+        it if missed(it) => MISSING,
+        it if it.sorted.is_some_and(|it| it.back) => TAKEN_BACK,
+        it if it.drew.as_ref().is_some_and(|it| it.unseen) => UNSEEN,
+        _ => "",
+    }
+}
+
 /// Pages, files and terminals that were opened one after the other: "Opened Prices, Docs and 4 more".
 pub(crate) fn opened(all: &[&Did]) -> String {
     let well: Vec<_> = all.iter().copied().filter(|it| it.no.is_none()).collect();
@@ -699,6 +714,13 @@ pub fn runs(calls: &[&Call]) -> Option<String> {
     } else {
         line(last)
     })
+}
+
+/// One step while it is at it, in the words that its line in the talk has.
+pub fn step(call: &Call) -> String {
+    let own = matches!(call.tool, Tool::Other(_) | Tool::Agent);
+    let now = if own { None } else { crate::deeds::says(call) };
+    now.map_or_else(|| line(&Call { state: CallState::Running, ..call.clone() }), |it| it[0].clone())
 }
 
 /// Several of a kind behind their verb: "6 files".
@@ -848,12 +870,11 @@ pub fn capital(words: &str) -> String {
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
-/// How a turn ended, when that is worth a line. One that went well says it with its words.
+/// Why a turn ended, when that is worth a line: what `outcome` says is not said again.
 pub fn end(why: &Why, now: Ms, ahead: Ms) -> Option<String> {
     Some(match why {
         Why::Done => return None,
-        Why::Stopped => "You stopped it.".into(),
-        Why::CutOff => "Cut off in the middle.".into(),
+        Why::Stopped | Why::CutOff => String::new(),
         Why::Failed(words) => words.clone(),
         Why::Limit { until: Some(until) } if *until > now => {
             format!("The plan's limit is reached. {}", opens(*until, now, ahead))
@@ -1327,14 +1348,14 @@ pub fn at_work(helpers: usize) -> String {
     format!("{} at work", many(helpers, "helper", "helpers"))
 }
 
-/// "Waiting for Schema", "Waiting for 2 helpers", and before that who needs the person.
+/// "Waits for Schema", "Waits for 2 helpers", and before that who needs the person.
 pub fn waits_for_help(all: &[Helper]) -> String {
     let needs: Vec<_> = all.iter().filter(|it| it.asks).collect();
     match (&needs[..], all) {
         ([one], _) => format!("{} needs you", one.does),
         ([_, ..], _) => format!("{} helpers need you", needs.len()),
-        ([], [one]) => format!("Waiting for {}", one.does),
-        _ => format!("Waiting for {} helpers", all.len()),
+        ([], [one]) => format!("Waits for {}", one.does),
+        _ => format!("Waits for {} helpers", all.len()),
     }
 }
 
@@ -1412,9 +1433,23 @@ pub fn lines(added: u32, removed: u32) -> String {
     }
 }
 
-/// What stands over the last words of a turn, in the place of all it did before.
+/// What stands under a turn that is over, or in Nova's own talk in the place of all it did before.
 pub fn worked(took: Ms) -> String {
-    format!("Worked for {}", counts(took.max(1_000)))
+    format!("Done in {}", counts(took.max(1_000)))
+}
+
+/// The same however it ended. `fails`: the last run of its tests did.
+pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
+    let after = |says: &str| format!("{says} after {}", counts(took.max(1_000)));
+    Some(match why {
+        Why::Done if fails => (End::Wrong, after("Ended")),
+        Why::Done => (End::Done, worked(took)),
+        Why::Stopped => (End::Stopped, after("Stopped")),
+        Why::CutOff => (End::Stopped, after("Cut off")),
+        Why::Failed(_) => (End::Failed, after("Failed")),
+        // When it is open again says more than how long it went.
+        Why::Limit { .. } => return None,
+    })
 }
 
 /// What came of one time that something happened by itself.

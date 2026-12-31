@@ -3884,12 +3884,15 @@ fn a_row_in_the_talk_leads_to_the_letter_it_names_and_to_a_page_of_nova() {
         s.window.nova.act(|d| d.go(talk));
         s.run(300.0);
         crate::talk::tests::hears(s, [row(words, name), Body::Words { text: "There it is.".into(), done: true }]);
-        if s.all(".work-line").is_empty() {
+        if s.all(".told-does").is_empty() {
             // Shut, one that was opened stands in the line of its work.
             crate::talk::tests::opens_work(s);
         }
-        let line =
-            s.all(".work-line").into_iter().find(|it| s.window.ui.text_content(*it).contains(name)).expect("its row");
+        let line = s
+            .all(".work-line, .told-does")
+            .into_iter()
+            .find(|it| s.window.ui.text_content(*it).contains(name))
+            .expect("its row");
         s.press_with(line, PointerButton::Primary);
     };
     leads(&mut s, "mail:3 Pears 1", "Pears 1");
