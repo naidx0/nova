@@ -2,12 +2,13 @@
 //! down, and what the program Messages of a Mac has.
 
 use crate::{Came, LONG, cut};
-use nova_model::Ms;
+use nova_model::{Ms, brain::Met};
 use rusqlite::{Connection, OpenFlags, params};
+use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const FILES: usize = 5_000;
@@ -16,8 +17,19 @@ const DEEP: usize = 6;
 /// What one says without a break is one message up to here.
 const TURN: usize = 1_500;
 
-/// Every file in there that can be a meeting, with when it was written. No link is followed.
-pub fn meetings(folder: &Path) -> std::io::Result<Vec<(PathBuf, Ms)>> {
+/// A file that can be a meeting.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct File {
+    pub path: PathBuf,
+    /// When something was written into it last.
+    pub written: Ms,
+    /// When it was made. Nothing: this disk does not know.
+    pub made: Option<Ms>,
+    pub size: u64,
+}
+
+/// Every file in there that can be a meeting. No link is followed.
+pub fn meetings(folder: &Path) -> std::io::Result<Vec<File>> {
     let mut all = vec![];
     let mut open = vec![(folder.to_owned(), 0)];
     while let Some((at, deep)) = open.pop() {
@@ -38,9 +50,11 @@ pub fn meetings(folder: &Path) -> std::io::Result<Vec<(PathBuf, Ms)>> {
                 continue;
             }
             let Ok(about) = it.metadata() else { continue };
-            let written = about.modified().ok().and_then(|it| it.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
+            let since =
+                |at: std::io::Result<SystemTime>| Some(at.ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as Ms);
             if about.len() <= LARGE {
-                all.push((path, written.as_millis() as Ms));
+                let written = since(about.modified()).unwrap_or_default();
+                all.push(File { path, written, made: since(about.created()), size: about.len() });
             }
         }
     }
@@ -71,6 +85,109 @@ fn speaker(line: &str) -> Option<(&str, &str)> {
     (fine && !name.contains(['.', ',', '?', '/', '#', '['])).then(|| (name, says.trim().trim_start_matches('*').trim()))
 }
 
+/// Its words say when each was said.
+pub fn is_timed(file: &Path) -> bool {
+    file.extension().is_some_and(|it| it.eq_ignore_ascii_case("vtt") || it.eq_ignore_ascii_case("srt"))
+}
+
+/// The words of a file, and whether whoever wrote them was cut off in the middle: the computer went off, or the program
+/// did. Half of a time, or of the name of a speaker, is not among the words.
+pub fn whole(file: &Path, bytes: &[u8]) -> (String, bool) {
+    // What was promised to the disk and never came there is empty.
+    let some = bytes.iter().rposition(|it| *it != 0).map_or(0, |it| it + 1);
+    let half = |it: std::str::Utf8Error| it.error_len().is_none();
+    let mut broke = some < bytes.len() || std::str::from_utf8(&bytes[..some]).is_err_and(half);
+    let mut text = String::from_utf8_lossy(&bytes[..some]).trim_end_matches('\u{fffd}').to_owned();
+    if !is_timed(file) {
+        return (text, broke);
+    }
+    let end = text.trim_end().len();
+    let begins = text[..end].rfind('\n').map_or(0, |it| it + 1);
+    let last = text[begins..end].trim();
+    let clock = |it: &str| it.contains(':') && it.bytes().all(|b| b.is_ascii_digit() || b" :.,->".contains(&b));
+    // A time and no words after it, or `<v Ada Lo`.
+    if last.contains("-->") || clock(last) || last.starts_with('<') && !last.contains('>') {
+        text.truncate(begins);
+        broke = true;
+    } else if last.starts_with("<v") && !last.ends_with("</v>") {
+        broke |= text[..begins].contains("</v>");
+    }
+    (text, broke)
+}
+
+/// From the first word to the last, where the file says when they were said.
+fn long(file: &Path, text: &str) -> Option<Ms> {
+    if !is_timed(file) {
+        return None;
+    }
+    let mut all = text.lines().filter_map(|it| it.split_once("-->"));
+    let mut both = all.by_ref().filter_map(|(from, to)| Some((clock(from)?, clock(to.split_whitespace().next()?)?)));
+    let (first, mut last) = both.next()?;
+    both.for_each(|it| last = last.max(it.1));
+    Some(last - first).filter(|it| *it > 0)
+}
+
+/// Who spoke, how long, and whether it broke off. `all`: what was read of it.
+pub fn met(file: &Path, text: &str, all: &[Came], broke: bool) -> Met {
+    let mut who: Vec<String> = vec![];
+    for it in all.iter().filter(|it| !it.name.is_empty()) {
+        if !who.contains(&it.name) {
+            who.push(it.name.clone());
+        }
+    }
+    Met { who, long: long(file, text), broke }
+}
+
+/// By its words a meeting is known, whatever the file is called and however it is written there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Words {
+    /// So many letters.
+    pub many: usize,
+    /// The same on every computer and in every version of Nova.
+    sum: u64,
+}
+
+/// Fewer letters than this can be said in two meetings.
+const FEW: usize = 40;
+
+impl Words {
+    pub fn of(all: &[Came]) -> Self {
+        Self::first(all, usize::MAX)
+    }
+
+    fn first(all: &[Came], most: usize) -> Self {
+        let letters = all.iter().flat_map(|it| it.text.chars()).filter(|it| it.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).take(most).fold(Self { many: 0, sum: 0xcbf2_9ce4_8422_2325 }, |it, one| {
+            Self { many: it.many + 1, sum: (it.sum ^ u64::from(u32::from(one))).wrapping_mul(0x0100_0000_01b3) }
+        })
+    }
+
+    /// Since these more was said, and nothing before it is another one.
+    pub fn go_on(&self, all: &[Came]) -> bool {
+        Self::of(all).many > self.many && Self::first(all, self.many) == *self
+    }
+
+    /// No two meetings have these.
+    pub fn are_enough(&self) -> bool {
+        self.many >= FEW
+    }
+
+    /// What every computer that has it calls it.
+    pub fn name(&self) -> String {
+        format!("{}-{:x}", self.many, self.sum)
+    }
+}
+
+/// So many letters nobody says in a second.
+const QUICK: Ms = 12;
+
+/// Whether it can be that somebody still speaks. Whoever writes along has had the file for as long as was spoken, and one that
+/// is written when all is said has more in it than its file is old. `slack`: so much one may wait to begin it.
+pub fn may_go_on(file: &File, long: Option<Ms>, words: Words, slack: Ms) -> bool {
+    let had = file.made.map_or(0, |it| (file.written - it).max(0));
+    long.unwrap_or(words.many as Ms * 1_000 / QUICK) <= had + slack
+}
+
 /// One file as one talk, each turn of a speaker a message. `written`: the end of it.
 pub fn meeting(folder: &Path, file: &Path, written: Ms, text: &str) -> Vec<Came> {
     let talk = file.strip_prefix(folder).unwrap_or(file).to_string_lossy().replace('\\', "/");
@@ -79,7 +196,7 @@ pub fn meeting(folder: &Path, file: &Path, written: Ms, text: &str) -> Vec<Came>
         .lines()
         .find_map(|it| it.strip_prefix("# "))
         .map_or_else(|| name.replace(['_', '-'], " "), |it| it.trim().to_owned());
-    let timed = matches!(file.extension().and_then(|it| it.to_str()), Some("vtt" | "srt" | "VTT" | "SRT"));
+    let timed = is_timed(file);
     let mut turns: Vec<(Option<Ms>, String, String)> = vec![];
     let mut at = None;
     let mut skips = false;
