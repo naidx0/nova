@@ -14,6 +14,8 @@ pub(crate) struct Heard {
     all: Vec<Moment>,
     /// There are older ones.
     more: bool,
+    /// The answer that came last has the highest.
+    nth: usize,
 }
 
 type Folder = Option<String>;
@@ -82,13 +84,14 @@ impl Desk {
 
     pub(crate) fn moments_came(&mut self, h: usize, Of { folder, of, older, count }: Of, new: Vec<Moment>) {
         let more = new.len() >= count as usize;
-        let heard = self.moments.entry((h, folder)).or_insert(Heard { of, all: vec![], more });
+        let nth = self.moments.values().map(|it| it.nth + 1).max().unwrap_or(0);
+        let heard = self.moments.entry((h, folder)).or_insert(Heard { of, all: vec![], more, nth });
         if older {
             heard.all.extend(new);
         } else {
             heard.all = new;
         }
-        (heard.of, heard.more) = (of, more);
+        (heard.of, heard.more, heard.nth) = (of, more, nth);
     }
 
     /// Every computer that is here has said what it knows of these.
@@ -96,12 +99,14 @@ impl Desk {
         self.own_here().into_iter().all(|h| folders.iter().all(|it| self.moments.contains_key(&(h, it.clone()))))
     }
 
-    /// Of all computers of the person, each with which one it is of.
+    /// Of all computers of the person, each with which one it is of. Of a folder that is written in two ways an engine says
+    /// the same twice, and what it said last counts.
     pub fn moments(&self, folders: &[Folder]) -> Vec<(usize, &Moment)> {
         let heard = self.moments.iter().filter(|((h, folder), _)| self.counts(*h) && folders.contains(folder));
-        let mut all: Vec<_> = heard.flat_map(|((h, _), it)| it.all.iter().map(|it| (*h, it))).collect();
-        all.sort_by_key(|(_, it)| Reverse((it.at, it.id)));
-        all
+        let mut all: Vec<_> = heard.flat_map(|((h, _), it)| it.all.iter().map(|one| (it.nth, *h, one))).collect();
+        all.sort_by_key(|(nth, _, it)| Reverse((it.at, it.id, *nth)));
+        all.dedup_by_key(|(_, _, it)| it.id);
+        all.into_iter().map(|(_, h, it)| (h, it)).collect()
     }
 
     /// All of that moment is undone, or only the line with this number. `again`: it is done once more.
