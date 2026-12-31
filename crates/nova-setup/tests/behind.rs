@@ -241,6 +241,24 @@ fn work_is_never_cut_off_and_a_window_that_opens_meanwhile_takes_it_over() {
     assert_eq!(t.log().matches("behind Ok(Window)").count(), 2, "{}", t.log());
 }
 
+/// Its window became new, the engine of before went on for its work, and then the window was closed.
+#[test]
+fn an_engine_that_stayed_behind_its_own_window_comes_after_it() {
+    for breaks in ["", "0.2 ends"] {
+        let (mut t, old) = nobody_sits_there(breaks);
+        let door = t.home.door();
+        t.open(&door);
+        t.hears("settled 0.2");
+        t.close();
+        assert_eq!((t.counts(), t.engine()), ("0.2".into(), "0.1".into()));
+        assert!(t.behind(&old, None));
+        let good = if breaks.is_empty() { "0.2" } else { "0.1" };
+        assert_eq!((t.counts(), t.engine(), t.windows()), ("0.2".into(), good.into(), 2), "{}", t.log());
+        // Its window did open, so it is no bad one.
+        assert!(t.home.now().unwrap().bad.is_none());
+    }
+}
+
 /// Without power at each step. The old one counts, or the new one, and either can go on by itself.
 #[test]
 fn without_a_window_it_can_be_cut_off_at_each_step() {
