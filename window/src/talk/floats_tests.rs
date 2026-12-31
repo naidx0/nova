@@ -967,7 +967,7 @@ fn pictures_of_the_box_that_floats() {
 }
 
 #[test]
-fn box_glass_shows_colour_without_a_fade_or_outline() {
+fn box_glass_shows_colour_and_has_one_thin_edge() {
     let mut s = middle("");
     let rows = s.one(".talk-rows");
     s.window.ui.add_sheet("bare", ".talk-rows > *, .box > * { visibility: hidden; }");
@@ -982,10 +982,10 @@ fn box_glass_shows_colour_without_a_fade_or_outline() {
         assert!(sample(dx, h - 1.0)[2] < 48, "picture sticks out at {dx}");
     }
     let left = sample(0.0, h * 0.5);
-    let inner = sample(4.0, h * 0.5);
-    // "As it was, a bit more glassy": a little of the colour, on the ground of 0.0.10.
+    let [next, inner] = [1.0, 4.0].map(|dx| sample(dx, h * 0.5));
+    // "Transparent to the point where you can see some color" (decided 53).
     assert!(a[2] > b[2] + 10 && a[2] > a[1] + 10, "{a:?} beside {b:?}");
-    // One hard stop inside the corners, with no intermediate tint on either side.
+    // One hard stop inside the corners. The edge is one point wide, and beside it there is no other tint on either side.
     // Beside it only the foot of the talk fades. The talk itself ends 4 above the end of the box, for its round corners.
     let dock = s.one(".dock");
     let is_foot = |it: &&NodeId| s.window.ui.node(**it).pseudo == Some(stencil_ui::css::PseudoElement::Before);
@@ -996,7 +996,11 @@ fn box_glass_shows_colour_without_a_fade_or_outline() {
     assert!((20..60).contains(&picture.len()), "{}", picture.len());
     // Two steps are the grain of what is drawn here without a graphics card.
     assert!(picture.iter().all(|it| *it == 204) && footer.is_sorted_by(|a, b| a + 2 >= *b), "{side:?}");
-    assert!(left.iter().zip(inner).all(|(x, y)| x.abs_diff(y) < 6), "{left:?} beside {inner:?}");
+    assert!(next.iter().zip(inner).all(|(x, y)| x.abs_diff(y) < 6), "{next:?} beside {inner:?}");
+    assert!(
+        left.iter().zip(inner).all(|(x, y)| (8..=45).contains(&(i16::from(*x) - i16::from(y)))),
+        "{left:?} beside {inner:?}"
+    );
 }
 
 // Of the second reader.

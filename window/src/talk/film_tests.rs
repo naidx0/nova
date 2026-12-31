@@ -75,6 +75,8 @@ struct Reel {
     began: HashMap<ItemId, Ms>,
     /// What the person presses, and when.
     presses: VecDeque<(f64, &'static str)>,
+    /// Where the wheel is turned, when, and how far.
+    turns: VecDeque<(f64, &'static str, f32)>,
 }
 
 impl Reel {
@@ -258,6 +260,7 @@ fn begins(s: &mut Screen) -> Reel {
         all: VecDeque::new(),
         began: HashMap::new(),
         presses: VecDeque::new(),
+        turns: VecDeque::new(),
     };
     reel.works(Work::Think);
     reel.at += 900.0;
@@ -679,6 +682,10 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
             s.press_with(it, PointerButton::Primary);
             from = from.max(s.now - at);
         }
+        if let Some((_, it, far)) = reel.turns.pop_front_if(|it| it.0 <= at) {
+            s.wheel(it, far);
+            from = from.max(s.now - at);
+        }
         s.frame_at(from + at + 1.0);
         let draws = s.window.ui.needs_paint();
         if let Some(to) = &mut to {
@@ -937,6 +944,78 @@ fn forty(s: &mut Screen) -> Reel {
     }
     reel.ends(SHORT);
     reel
+}
+
+/// "When it's running a command, a long command, what's that going to look like?" (54): 3,000 lines in nine seconds. The person
+/// opens the step, goes back a little so that it prints behind the box, and has words in the box.
+fn long_command(s: &mut Screen) -> Reel {
+    let mut reel = begins(s);
+    s.types("Take the smaller change first, and say what it costs.");
+    reel.writes("line", "I run all of the tests, with every basket of the last years.");
+    let one = |n: usize| format!("ok {n} - the basket of day {n} is right to the cent ({} ms)", n * 7 % 90);
+    let prints: Vec<_> =
+        (0..180).map(|n| (0..17).map(|it| one(n * 17 + it + 1)).collect::<Vec<_>>().join("\n")).collect();
+    let begins = reel.at;
+    reel.runs("npm test", "", &prints.iter().map(|it| &**it).collect::<Vec<_>>(), 9_000.0, "3060 passed");
+    reel.presses.push_back((begins + 1_200.0, ".told-runs > .told-does"));
+    reel.turns.push_back((begins + 2_200.0, ".told-runs > .told-does", -200.0));
+    reel.ends(SHORT);
+    reel
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_a_long_command_behind_the_box() {
+    for look in ["night", "black"] {
+        film_of(&format!("command-{look}"), 1440.0, 900.0, true, |s| {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            long_command(s)
+        });
+    }
+}
+
+/// The same as a test: while 3,000 lines go by behind the box its words are read in each picture, nothing in it flickers, and
+/// neither the box nor the talk above it moves.
+#[test]
+fn a_long_command_behind_the_box_leaves_it_to_be_read_and_moves_nothing() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1100.0, 800.0, 2.0);
+    let reel = long_command(&mut s);
+    let opens = reel.presses[0].0;
+    let ends = reel.all.iter().find(|it| it.1 == "command ends").unwrap().0;
+    let stands = |s: &mut Screen| [".dock .box", ".told-runs > .told-does"].map(|it| s.rect(s.one(it)));
+    let (mut done, mut first, mut last, mut seen, mut printed) = (0, None, None, 0, std::collections::HashSet::new());
+    plays(&mut s, Reel { presses: VecDeque::new(), turns: VecDeque::new(), ..reel }, |s, at| {
+        if done == 0 && at >= opens {
+            let it = s.one(".told-runs > .told-does");
+            s.press_with(it, PointerButton::Primary);
+            done = 1;
+        } else if done == 1 && at >= opens + 1_000.0 {
+            s.wheel(".told-runs > .told-does", -200.0);
+            s.over_nothing();
+            done = 2;
+        }
+        if at < opens + 2_000.0 || at > ends - 100.0 || (at * 0.06).round() as usize % 6 != 0 {
+            return;
+        }
+        let [x, y, w, h] = s.rect(s.one(".dock .box"));
+        let [_, top, _, high] = s.rect(s.one(".told-runs .told-out pre"));
+        assert!(top < y && top + high > y + h / 2.0, "it prints behind the box: {top} and {high}, and the box at {y}");
+        let stand = stands(s);
+        assert_eq!(*first.get_or_insert(stand), stand, "at {at}");
+        printed.insert(s.window.ui.text_content(s.one(".told-runs .told-out pre")).len());
+        // Beside its words, between them and its foot.
+        let dots = crate::tests::dots(&s.image(), [x + w * 0.62, y + 8.0, w * 0.3, h * 0.4]);
+        let paper = *dots.iter().max_by_key(|it| it.0[1]).unwrap();
+        let style = &s.window.ui.node(s.one(".dock .field")).style().computed;
+        let [typed, quiet] = ["--words", "--words3"].map(|it| style.var_color(it).unwrap().to_rgba8().rgb());
+        assert!(quiet.contrast(paper.rgb()) >= 4.5 && typed.contrast(paper.rgb()) >= 9.0, "at {at}: on {paper:?}");
+        let was = last.replace(dots.clone()).unwrap_or_else(|| dots.clone());
+        let flickers = dots.iter().zip(&was).map(|(a, b)| a.0[1].abs_diff(b.0[1])).max().unwrap();
+        assert!(flickers <= 4, "at {at} a dot in the box goes {flickers} up or down in a tenth of a second");
+        seen += 1;
+    });
+    assert!(done == 2 && seen > 40 && printed.len() >= 5, "{seen} pictures looked at, {printed:?}");
 }
 
 /// How wide the lead's own film is.

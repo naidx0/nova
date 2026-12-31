@@ -35,6 +35,7 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--parts`: where the memory lies, the window, the engine and the pages each by itself, see `parts_hold.py`.
 `--draws`: what the drawing holds, and what of it goes out of sight, on the screen itself, see `draws_hold.py`.
 `--grows`: what of the window itself grows with pages, step by step, see `parts_grow.py`.
+`--streams`: instead of all that, what words that stream cost, see `streams.py`.
 `--scrolls`: instead of all that, how a long page scrolls in Nova and in a plain window of the same engine, see `scrolls_windows.py`.
 `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
@@ -607,6 +608,7 @@ def main():
     ask.add_argument("--afar", action="store_true", help="how it is seen over Remote Desktop (afar.py)")
     ask.add_argument("--grows", action="store_true")
     ask.add_argument("--scrolls", action="store_true")
+    ask.add_argument("--streams", action="store_true")
     ask.add_argument("--draws", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
@@ -649,6 +651,9 @@ def main():
         if ask.rest:
             from rests import rest
             return rest(programs, ask.seconds, ask.rest.split(","))
+        if ask.streams:
+            import streams
+            return streams.by_turns(programs, ask.rounds)
         if ask.scrolls:
             import scrolls_windows
             return scrolls_windows.scrolls(programs, ask.rounds, room, out)
