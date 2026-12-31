@@ -154,6 +154,15 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
     let page = |text: &str| (String::new(), format!("<!doctype html><title>{path}</title>{text}"));
     match path {
         heavy if heavy.starts_with("/heavy/") => heavy::answer(path, query, body, cookie, port),
+        // The talk that `window/tests/scrolls_windows.py` scrolls through as well.
+        "/chat" => (String::new(), include_str!("../../../../window/tests/chat.html").into()),
+        "/pic.svg" => {
+            let n: u64 = query.rsplit('&').next().and_then(|n| n.parse().ok()).unwrap_or_default();
+            std::thread::sleep(Duration::from_millis(if query.contains("late") { 120 + n % 7 * 40 } else { 0 }));
+            let high = 220 + n % 9 * 30;
+            let picture = format!("<svg xmlns='http://www.w3.org/2000/svg' width='640' height='{high}'><rect width='640' height='900' fill='#8ab'/></svg>");
+            ("Content-Type: image/svg+xml\r\n".into(), picture)
+        }
         "/shows" => page(
             r#"<style>* { caret-color: transparent } #p { position: fixed; left: 320px; top: 160px; width: 160px; height: 32px; box-sizing: border-box }</style><label>Name <input></label><label>Password <input id=p type=password></label><button onclick="p.type='text'">Show</button>"#,
         ),

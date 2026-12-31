@@ -118,6 +118,7 @@ all! {
     the_persons_hand_takes_the_page_from_an_agent_at_once,
     taking_back_a_page_cancels_a_delayed_second_press,
     the_persons_wheel_moves_an_agents_page_and_takes_nothing,
+    what_one_reads_holds_its_place_while_one_scrolls_up_a_page,
     what_an_agent_opens_puts_nothing_on_the_screen,
     an_agent_goes_on_in_a_window_that_is_folded_away,
     a_page_draws_for_its_agent_also_when_the_screen_is_locked,
@@ -2818,6 +2819,39 @@ fn the_persons_wheel_moves_an_agents_page_and_takes_nothing() {
     assert_eq!((answer.end, answer.text.ends_with("10")), (End::Done, true), "each press once: {}", answer.text);
     let back = stands().split_off(before + went.len()).into_iter().min();
     assert!(back.is_some_and(|at| at < 200), "what it presses stands at the top, so it goes back there: {back:?}");
+}
+
+/// Up through a long talk in which heights are guessed until they are seen. Before Safari 27 the engine leaves off what holds
+/// the place, and one was thrown down by up to 790 points with one turn of the wheel. A site that holds it itself is not
+/// pushed twice.
+fn what_one_reads_holds_its_place_while_one_scrolls_up_a_page() {
+    let (_data, w) = world();
+    w.draws();
+    let mut faults = vec![];
+    for (path, most) in [("/chat?alone", 201.0), ("/chat?alone&itself", f64::MAX)] {
+        let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
+        let page = w.open(path);
+        w.pages.place(page, room.place());
+        w.wait(Duration::from_millis(1500));
+        w.js(&room, "(begins(), 1)");
+        for _ in 0..50 {
+            w.wheel(&room, (500.0, 400.0), 100);
+            w.wait(Duration::from_millis(60));
+        }
+        w.wait(Duration::from_millis(600));
+        let told = w.js(&room, "ends()");
+        let is: serde_json::Value = serde_json::from_str(&told).expect("numbers");
+        let n = |it: &serde_json::Value| it.as_f64().expect("a number");
+        // On a slow computer two turns come in one picture.
+        let (asked, went, step) = (n(&is["asked"]), n(&is["went"]), n(&is["step"][2]));
+        println!("{path}: {told}");
+        if asked != 5000.0 || (went - asked).abs() > 60.0 || step > most {
+            faults.push(format!("{path}: asked {asked:.0}, went {went:.0}, {step:.0} in one picture"));
+        }
+        w.pages.close(page);
+        room.0.removeFromSuperview();
+    }
+    assert!(faults.is_empty(), "{faults:?}");
 }
 
 fn what_an_agent_opens_puts_nothing_on_the_screen() {
