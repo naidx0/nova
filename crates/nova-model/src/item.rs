@@ -260,6 +260,9 @@ pub struct Call {
     /// Its program gave a command no more than a title, so nobody can find what it started by its words.
     #[serde(skip)]
     pub titled: bool,
+    /// It opened a browser within its agent's program, which stays open after it, or it closed that one.
+    #[serde(skip)]
+    pub holds: Option<bool>,
     /// The session of the helper that this call started, once it has said or done something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<ThingId>,

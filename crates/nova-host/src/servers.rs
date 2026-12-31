@@ -170,8 +170,10 @@ pub struct Servers {
     /// Serializes adding servers so a replayed paste cannot create duplicates before the first commits.
     adds: tokio::sync::Mutex<()>,
     lines: once::Lines,
-    /// Whether one keeps something for a session, of those that spoke since this engine runs. How it is asked goes by that.
+    /// Whether one keeps something for a session, of those that spoke since this engine runs.
     alone: Mutex<HashMap<ServerId, bool>>,
+    /// Whether each knows only an older version, so nobody asks it for the newest first.
+    old: Mutex<HashMap<ServerId, bool>>,
 }
 
 impl Servers {
@@ -187,6 +189,7 @@ impl Servers {
             grants: Mutex::default(),
             lines: once::Lines::default(),
             alone: Mutex::default(),
+            old: Mutex::default(),
         }
     }
 
