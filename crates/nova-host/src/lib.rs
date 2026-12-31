@@ -1583,6 +1583,11 @@ impl Host {
             Act::Bring { .. } if there && guest.is_none() => Some(self.read_old(&it.act)),
             _ => None,
         };
+        // Goes after the lock, however this ends.
+        let _lies = match &read {
+            Some(Ok(bring::Old::Lies { at, .. })) => Some(bring::Lies(self.clone(), *at)),
+            _ => None,
+        };
         // An act gives one order, and here there are several: what ends, and what begins.
         let mut more = vec![];
         let mut core = self.core();

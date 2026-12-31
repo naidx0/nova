@@ -12,7 +12,7 @@ use nova_model::{
     Wants, Workspace, WorkspaceId, files,
     tools::{NAMED, short},
 };
-use nova_store::{Result, Write};
+use nova_store::{Coming, Keep, Result, Write};
 use std::{
     collections::HashMap,
     fs::{self, File},
@@ -56,10 +56,25 @@ pub struct Found {
     shown: HashMap<(String, String), (SessionRow, Log)>,
 }
 
+/// So many entries, and about so many letters, are written down at once. Then others have their turn.
+const PART: usize = 200;
+const LETTERS: usize = 200_000;
+
 /// One whole session, read before the store is held.
 pub enum Old {
     Here,
-    Read { row: SessionRow, items: Vec<(Ms, Body)>, unknown: u64 },
+    Read {
+        items: Vec<(Ms, Body)>,
+        unknown: u64,
+    },
+    /// All of it lies in the store, and nobody sees it yet: the last place, and which ones somebody said.
+    Lies {
+        row: SessionRow,
+        at: Coming,
+        last: u64,
+        said: Vec<ItemId>,
+        unknown: u64,
+    },
 }
 
 /// What a session is called here. One that was deleted never comes back under its old name, so the next one gets another.
@@ -175,7 +190,7 @@ fn all(log: &Log) -> Result<Old> {
     if (&row.session, &row.folder) != (&log.says.session, &log.says.folder) {
         return changed();
     }
-    Ok(Old::Read { row, items, unknown })
+    Ok(Old::Read { items, unknown })
 }
 
 /// Its name goes to its program as an argument, so it is one and nothing else.
@@ -330,7 +345,7 @@ impl Host {
     }
 
     /// The whole of one that the person chose, before the store is held.
-    pub fn read_old(&self, act: &Act) -> Result<Old> {
+    pub fn read_old(self: &Arc<Self>, act: &Act) -> Result<Old> {
         let Act::Bring { id: wanted, agent, session, folder, size, .. } = act else {
             return refuse(NoCode::Invalid, GONE);
         };
@@ -349,9 +364,64 @@ impl Host {
         if (&row.folder, row.size) != (folder, *size) {
             return refuse(NoCode::Late, CHANGED);
         }
-        let Old::Read { items, unknown, .. } = all(&log)? else { return Ok(Old::Here) };
-        Ok(Old::Read { row, items, unknown })
+        let Old::Read { items, unknown } = all(&log)? else { return Ok(Old::Here) };
+        self.lays_down(*wanted, row, items, unknown)
     }
+
+    /// Writes it down part by part, where nobody sees it yet.
+    fn lays_down(
+        self: &Arc<Self>,
+        thing: ThingId,
+        row: SessionRow,
+        items: Vec<(Ms, Body)>,
+        unknown: u64,
+    ) -> Result<Old> {
+        let at = self.write(Keep::Soon, |w| w.begin_old())?;
+        let (mut last, mut said, mut items) = (0, vec![], items.into_iter().peekable());
+        while items.peek().is_some() {
+            let part = self.write(Keep::Soon, |w| {
+                let mut letters = 0;
+                for (when, body) in items.by_ref().take(PART) {
+                    last += 1;
+                    let theirs = matches!(body, Body::Said(_));
+                    letters += match &body {
+                        Body::Said(it) => it.text.len(),
+                        Body::Words { text, .. } => text.len(),
+                        _ => 0,
+                    };
+                    let id = w.put_old(at, thing, last, when_there(w, when), body)?;
+                    said.extend(theirs.then_some(id));
+                    if letters > LETTERS {
+                        break;
+                    }
+                }
+                Ok(())
+            });
+            if let Err(e) = part {
+                drop(Lies(self.clone(), at));
+                return Err(e);
+            }
+            // The lock goes to whoever asks first, and that may be this again.
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Ok(Old::Lies { row, at, last, said, unknown })
+    }
+}
+
+/// What lies in the store for a session that comes. When this goes it is there by now, or it never comes and is cleared away.
+pub struct Lies(pub Arc<Host>, pub Coming);
+
+impl Drop for Lies {
+    fn drop(&mut self) {
+        if self.0.write(Keep::Soon, |w| w.leave_old(self.1)).unwrap_or_default() {
+            self.0.deleted.notify_one();
+        }
+    }
+}
+
+/// A log says any time. What is to come was not then.
+fn when_there(w: &Write, at: Ms) -> Ms {
+    if (1..=w.now).contains(&at) { at } else { w.now }
 }
 
 /// Whether this is a question for old sessions.
@@ -420,7 +490,7 @@ fn stands(w: &mut Write, act: &Act, old: Old) -> Result<()> {
         }
         return Ok(());
     }
-    let Old::Read { row, items, unknown } = old else { return refuse(NoCode::Late, CHANGED) };
+    let Old::Lies { row, at, last, said, unknown } = old else { return refuse(NoCode::Late, CHANGED) };
     let is = |id| Ok(w.row(id)?.map(|it| !matches!(it, nova_model::Row::Gone(_))));
     if id(agent, session, is)?.0 != *wanted {
         return refuse(NoCode::Late, CHANGED);
@@ -446,20 +516,14 @@ fn stands(w: &mut Write, act: &Act, old: Old) -> Result<()> {
         }
     };
     let now = w.now;
-    let when = |at: Ms| if (1..=now).contains(&at) { at } else { now };
     let pick = Pick { agent: agent.clone(), model: None, effort: None };
     let mut thing = Thing::new(*wanted, project, Kind::Thread { pick: Some(pick) }, row.name.clone(), now);
-    (thing.made, thing.touched) = (when(row.start), when(row.end));
+    (thing.made, thing.touched) = (when_there(w, row.start), when_there(w, row.end));
     w.put_thing(thing)?;
+    w.take_old(at, *wanted)?;
     w.set_renamed(*wanted)?;
     foreign::comes(w, *wanted, &format!("a session of {}", transcript::label(agent)))?;
-    let (mut n, mut said) = (0, vec![]);
-    for (at, body) in items {
-        n += 1;
-        let theirs = matches!(body, Body::Said(_));
-        let id = w.put_old(*wanted, n, when(at), body)?;
-        said.extend(theirs.then_some(id));
-    }
+    let mut n = last;
     foreign::came_over(w, *wanted, &said)?;
     if unknown > 0 {
         let lines = if unknown == 1 { "line" } else { "lines" };
