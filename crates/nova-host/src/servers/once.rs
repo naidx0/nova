@@ -105,7 +105,7 @@ impl Lines {
 impl Host {
     /// Starts one, and remembers which way it speaks.
     pub(super) async fn opens(
-        &self,
+        self: &Arc<Self>,
         id: ServerId,
         ready: &Ready,
         renew: Option<Renew>,
@@ -115,7 +115,19 @@ impl Host {
         let came = Client::opening(ready, alone, renew, on_loading).await;
         let mut all = crate::lock(&self.servers.alone);
         match &came {
-            Ok(client) => _ = all.insert(id, client.alone()),
+            Ok(client) => {
+                let had = all.insert(id, client.alone());
+                drop(all);
+                if had != Some(client.alone()) {
+                    // What is not kept only costs a wait after the next start.
+                    _ = self.write(Keep::Soon, |w| {
+                        if w.server(id)?.is_none() {
+                            return Ok(());
+                        }
+                        w.keep(ALONE, id.0, Some(&client.alone()))
+                    });
+                }
+            }
             // It lives and says no: a newer one may know the old way no more. The next try asks in both.
             Err(Fault::Says(_)) => _ = all.remove(&id),
             Err(_) => {}
@@ -131,7 +143,11 @@ impl Host {
         renew: Option<Renew>,
     ) -> std::result::Result<Use, Fault> {
         // Nobody waits for one that is not for them.
-        let alone = || crate::lock(&self.servers.alone).get(&it.id) == Some(&true);
+        let alone = || {
+            let now = crate::lock(&self.servers.alone).get(&it.id).copied();
+            let kept = || self.write(Keep::Soon, |w| w.kept(ALONE, it.id.0)).ok().flatten();
+            now.or_else(kept) == Some(true)
+        };
         if matches!(ready.reach, Reach::Address(_)) || alone() {
             return self.new_line(it, ready, renew).await;
         }

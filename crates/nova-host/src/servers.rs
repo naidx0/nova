@@ -49,6 +49,8 @@ use uuid::Uuid;
 /// Under these names the store keeps a server's tools, whole, and the keys that nobody needs any more.
 const TOOLS: &str = "server-tools";
 const LEFT: &str = "server-left";
+/// Whether one kept something for a session when it spoke last. Nobody waits then for one of another session.
+const ALONE: &str = "server-alone";
 /// The number of the person's own app at Slack.
 const APP: &str = "server-app";
 /// Relays that find it changed do not make the engine look all the time.
@@ -278,6 +280,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
         DoServer::Drop { .. } => {
             w.keep::<Vec<Value>>(TOOLS, id.0, None)?;
             w.keep::<String>(APP, id.0, None)?;
+            w.keep::<bool>(ALONE, id.0, None)?;
             sign_in::leave(w, id, &it.keys)?;
             if it.login == Some(Login::Saved) {
                 sign_in::forget(w, id)?
