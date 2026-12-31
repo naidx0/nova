@@ -6840,6 +6840,79 @@ fn soon(w: &World) -> Vec<Option<(ThingId, String)>> {
     w.app.ups.iter().filter_map(said).map(|it| it.map(|it| (it.thing, it.pick.agent))).collect()
 }
 
+/// Its program went while nobody looked, and began only at Enter. Now it hears of it with the first letters, as in a new tab.
+#[test]
+fn the_agent_of_a_session_comes_back_with_the_first_letters() {
+    let mut w = World::new(1);
+    w.all[0].agents = agents();
+    w.app.die();
+    w.rest();
+    let old = w.thread(0, "a");
+    let its = Pick { agent: "codex".into(), model: None, effort: None };
+    w.all[0].change(old, |it| it.kind = Kind::Thread { pick: Some(its.clone()) });
+    w.rest();
+    assert_eq!(soon(&w), [], "one only looks at it");
+    for text in ["G", "Go", "Go on"] {
+        w.app.desk.typed(old, text);
+        w.app.now += 5_000;
+        w.act();
+    }
+    let it = Some((old, "codex".to_owned()));
+    assert_eq!(soon(&w), std::slice::from_ref(&it), "said once");
+    w.app.now += 30_000;
+    w.act();
+    w.app.desk.typed(old, "Go on with");
+    w.act();
+    assert_eq!(soon(&w), [it.clone(), it.clone()], "somebody still writes");
+    let said = w.app.ups.len();
+    w.app.desk.send(old, None);
+    w.rest();
+    assert!(w.app.ups[said..].iter().all(|up| !matches!(up, Up::Soon(_))), "its message says it all");
+    // Its tab is closed with words in the box.
+    w.app.now += 30_000;
+    w.app.desk.typed(old, "And");
+    w.act();
+    let count = soon(&w).len();
+    w.press("Ctrl+w");
+    w.act();
+    assert_eq!(soon(&w)[count..], [None]);
+}
+
+/// A file that is dropped into the box is a beginning, too. A draft from before is none, whatever is looked at or chosen.
+#[test]
+fn what_lies_in_the_box_from_before_brings_no_agent_back() {
+    let mut w = World::new(1);
+    w.all[0].agents = agents();
+    w.app.die();
+    w.rest();
+    let old = w.thread(0, "a");
+    let its = Pick { agent: "codex".into(), model: None, effort: None };
+    w.all[0].change(old, |it| it.kind = Kind::Thread { pick: Some(its.clone()) });
+    w.rest();
+    w.app.desk.typed(old, "Go on");
+    w.act();
+    w.press("Ctrl+w");
+    w.app.now += 60_000;
+    w.act();
+    let count = soon(&w).len();
+    w.app.desk.go(View::Thing(old));
+    w.app.desk.typed(old, "Go on");
+    w.act();
+    w.app.desk.pick(old, Pick { effort: Some("high".into()), ..its.clone() });
+    w.act();
+    assert_eq!(soon(&w)[count..], [], "nobody wrote anything");
+    w.app.desk.typed(old, "");
+    w.act();
+    assert_eq!(soon(&w)[count..], []);
+    w.app.desk.attach(old, vec!["/shop/plan.pdf".into()]);
+    w.act();
+    assert_eq!(soon(&w)[count..], [Some((old, "codex".to_owned()))]);
+    w.app.now += 60_000;
+    w.app.desk.attach(old, vec![]);
+    w.act();
+    assert_eq!(soon(&w).len(), count + 1, "one that is taken out is none");
+}
+
 /// The first word of a new talk took twice as long as that of one that goes on: its program had to start first.
 #[test]
 fn the_agent_of_a_new_tab_starts_with_the_first_letters() {
@@ -6847,8 +6920,7 @@ fn the_agent_of_a_new_tab_starts_with_the_first_letters() {
     w.all[0].agents = agents();
     w.app.die();
     w.rest();
-    let old = w.thread(0, "a");
-    w.app.desk.typed(old, "Go on");
+    w.thread(0, "a");
     let t = w.app.desk.new_tab(Strip::Agent);
     w.act();
     assert_eq!(soon(&w), [], "nobody writes in a new tab");

@@ -4097,7 +4097,9 @@ impl Desk {
         self.settle_acts();
         self.carry();
         self.carry_library();
-        if self.soon.as_ref().is_some_and(|(_, it, _)| self.places.tab_of(View::New(it.thing)).is_none()) {
+        let open =
+            |it: &Soon| [View::New(it.thing), View::Thing(it.thing)].iter().any(|it| self.places.tab_of(*it).is_some());
+        if self.soon.as_ref().is_some_and(|(_, it, _)| !open(it)) {
             self.not_soon();
         }
         // One that rests may begin again before anything ended in it.
