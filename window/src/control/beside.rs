@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 
+use nova_desk::came::Id;
 use nova_desk::{Over as Lies, View};
 use nova_model::ThingId;
 use stencil_ui::{Document, NodeId, ScrollBlock, ui};
@@ -173,6 +174,17 @@ pub fn come(nova: &mut Nova) {
         }
     }
     nova.later(|doc, _| super::inbox(doc));
+}
+
+/// This letter is read at the side of this session, or over its box where there is no room.
+pub fn reads(nova: &mut Nova, of: ThingId, id: Id) {
+    begins(nova);
+    let to = wants(nova);
+    stands(nova, of, to, true);
+    nova.later(move |doc, _| {
+        super::inbox(doc);
+        crate::press::soon(doc, move |n| super::came::comes_to(n, id));
+    });
 }
 
 /// It opens with all that is important, whatever one saw in it last.
