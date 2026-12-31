@@ -17,6 +17,8 @@ mod tests {
 }
 mod more;
 """
+# What makes a push dear: GitHub's machines run tests for it.
+ASKS = "\n\nTest: linux:engine:test(it_adds)"
 
 
 class Pushes(unittest.TestCase):
@@ -126,15 +128,26 @@ async fn it_waits() {}
 
     def test_code_goes_only_with_a_green_check_for_exactly_these_files(self):
         self.write("crates/nova-a/src/more.rs", "pub fn a() {}\n")
-        self.commit("feat: a")
+        self.commit("feat: a" + ASKS)
         code, said = self.push()
         self.assertEqual((code, "no green check" in said), (1, True), said)
         self.assertEqual(self.run_it()[0], 0)
         self.assertEqual(self.push()[0], 0)
-        self.git("commit", "-q", "--amend", "-m", "feat: other words, the same files")
+        self.git("commit", "-q", "--amend", "-m", "feat: other words, the same files" + ASKS)
         self.assertEqual(self.push()[0], 0)
         self.write("crates/nova-a/src/more.rs", "pub fn b() {}\n")
-        self.commit("feat: b")
+        self.commit("feat: b" + ASKS)
+        self.assertEqual(self.push()[0], 1)
+
+    def test_what_is_only_kept_at_the_server_needs_no_build(self):
+        self.write("crates/nova-a/src/more.rs", "pub fn a() {}\n")
+        self.commit("feat: a, half of it")
+        self.assertEqual(self.push(), (0, ""))
+        self.assertEqual(self.agent("git push"), 0)
+        self.git("commit", "-q", "--amend", "-m", "feat: a" + ASKS)
+        self.assertEqual((self.push()[0], self.agent("git push")), (1, 2))
+        self.write("docs/a.md", "ghp_" + "aB3" * 12)
+        self.commit("feat: a, more of it")
         self.assertEqual(self.push()[0], 1)
 
     def test_what_is_not_in_the_commit_is_not_checked(self):
@@ -157,7 +170,7 @@ async fn it_waits() {}
 
     def code(self):
         self.write("crates/nova-a/src/more.rs", "pub fn a() {}\n#[cfg(test)]\nmod new {\n    #[test]\n    fn it_is_new() {}\n}\n")
-        self.commit("feat: a")
+        self.commit("feat: a" + ASKS)
 
     def test_a_green_that_looked_at_less_is_none(self):
         self.code()
@@ -189,7 +202,7 @@ async fn it_waits() {}
 
     def test_a_file_that_moved_away_is_gone(self):
         self.git("mv", "crates/nova-a/src/more.rs", "more.rs")
-        self.commit("feat: a")
+        self.commit("feat: a" + ASKS)
         self.assertEqual(self.push()[0], 1)
 
     def test_a_filter_of_a_branch_that_does_not_lie_here(self):
@@ -222,13 +235,13 @@ async fn it_waits() {}
         self.assertEqual((code, "did not come to an end" in said), (0, True), said)
         # What was green so far had only been ended by the check.
         os.remove(os.path.join(self.at, ".git/before-push.txt"))
-        self.git("commit", "-q", "--amend", "-m", "test(native): a")
+        self.git("commit", "-q", "--amend", "-m", "test(native): a" + ASKS)
         code, said = says("FAIL")
         self.assertEqual((code, "red on purpose" in said), (0, True), said)
         self.assertEqual(self.push()[0], 0)
         self.assertEqual(says("FAIL", "tests::it_adds")[0], 1)
         # It holds only as long as the commit says that it is meant.
-        self.git("commit", "-q", "--amend", "-m", "feat: a")
+        self.git("commit", "-q", "--amend", "-m", "feat: a" + ASKS)
         self.assertEqual(self.push()[0], 1)
         # And only for the tests of that commit.
         self.write("docs/b.md", "b")
@@ -288,7 +301,7 @@ async fn it_waits() {}
 
     def test_what_an_agent_wants_to_run(self):
         self.write("crates/nova-a/src/more.rs", "pub fn a() {}\n")
-        self.commit("feat: a")
+        self.commit("feat: a" + ASKS)
         for words, code in (("ls", 0), ("git status", 0), ("git push", 2), ("cd . && git push -u origin HEAD", 2), ("git push --no-verify", 2), ("git commit -m a && git push", 2),
                             ("git --no-pager push", 2), ("timeout 100 git push", 2), ("if true; then git push; fi", 2), ("git push 2>&1 | tail -3", 2),
                             ("git stash push", 0), ("grep -r 'git push' .", 0), ("git log --grep push", 0), ("git push origin --delete old", 0), ("git push --dry-run", 0)):

@@ -12,7 +12,7 @@ Nova is a native Rust desktop app for Mac and Windows in which a person and thei
 3. **Smallest change that does the whole job.** Reuse what is there: search before you write. No unrelated tidying, no new dependency without a reason in the issue.
 4. **For all agents**: Claude Code, Codex, Antigravity, Grok Build, OMP, Devin and OpenCode. What one of them cannot do is said in one short line, never a button that does nothing.
 5. **What a person reads** is short and plain, without a middle dot or a long dash. Movement: only `transform` and `opacity`, and the setting for less motion holds.
-6. Commit small, push often. Before each push `.claude/skills/verify/tools/before-push.py`: without its green the push is refused.
+6. Commit small, push often. Before a push with `Test:` or `Look:` lines `.claude/skills/verify/tools/before-push.py`: without its green that push is refused.
 
 ## Tests
 - Engine tests run here: `cargo nextest run --locked -p <crate> -E 'test(name)'`.

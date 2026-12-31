@@ -3,8 +3,9 @@
    before-push.py             all that fits the change. Ends with 0 and keeps that for this commit, or stops with one line
    before-push.py --quick     only what needs no build, in seconds
    before-push.py --base X    against X, not against the newest that the server has of it
-A push without it is refused (`tools/cloud/hooks/pre-push`, `.claude/settings.json`). Red on purpose: a commit that begins with
-`test(` may push the red of tests that are new or changed in it. In a hurry: a line `Unchecked: <why>` in the last commit."""
+A push without it is refused (`tools/cloud/hooks/pre-push`, `.claude/settings.json`). One whose last commit asks GitHub for no test
+only keeps work safe, and needs no more than the quick part. Red on purpose: a commit that begins with `test(` may push the red of
+tests that are new or changed in it. In a hurry: a line `Unchecked: <why>` in the last commit."""
 import glob, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -413,7 +414,7 @@ def quick(change):
 
 
 def for_hook(commit):
-    """What the hooks ask: the quick part anew, and for what is built a green result for exactly this tree."""
+    """What the hooks ask: the quick part anew, and a green result for exactly this tree where GitHub is to build it."""
     if not git("rev-list", "--max-count=1", commit, "--not", "--remotes=origin"): return
     change = Change(commit)
     why = unchecked(change)
@@ -422,9 +423,9 @@ def for_hook(commit):
         print(f"before-push: {change.commit[:10]} goes UNCHECKED: {why}", file=sys.stderr)
         return
     quick(change)
-    if not change.builds(): return
+    if not change.builds() or not asks.jobs(change.message): return
     if not was_green(change):
-        raise Red(f"no green check for {change.commit[:10]} yet. Run .claude/skills/verify/tools/before-push.py, then push.")
+        raise Red(f"no green check for {change.commit[:10]} yet. Run .claude/skills/verify/tools/before-push.py, then push. Only to keep it at the server: a last commit without `Test:` lines.")
 
 
 # `git push` where a command can begin, whatever stands before it and between the two words.
