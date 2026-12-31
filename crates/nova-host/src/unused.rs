@@ -8,7 +8,7 @@ use crate::{
     acts::perform,
     loops,
     stays::{Around, Links, Piece, Programs, stays},
-    uses,
+    tools, uses,
 };
 use nova_agents::runs;
 use nova_model::{Act, Ms, Thing, ThingId, Tidy, Who};
@@ -113,6 +113,10 @@ fn look(w: &mut Write, around: &Around, all: &[Thing], long: Ms, behind: Option<
     for it in all.iter().filter(|it| it.id != around.nova && behind.is_none_or(|id| it.id > id)) {
         let mut due = it.touched + long;
         if due <= w.now {
+            // Its session is on another computer, and that one says when it goes.
+            if tools::afar::is_owned(w, it.id)? {
+                continue;
+            }
             if asked == ASKED || found.may.len() == FEW {
                 return Ok(found);
             }

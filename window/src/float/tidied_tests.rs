@@ -58,6 +58,18 @@ fn went(s: &mut Screen, who: &[ThingId]) {
     s.run(100.0);
 }
 
+/// The engine of the test never heard that they went, so what it does with the press is said here too.
+fn comes_back(s: &mut Screen, who: &[ThingId]) {
+    let rows = who.iter().map(|it| {
+        let mut it = s.window.nova.desk.thing(*it).unwrap().clone();
+        (it.rev, it.settled, it.settled_at) = (it.rev + 1, false, None);
+        (it.tidied, it.by_itself) = (false, false);
+        Row::Thing(it)
+    });
+    let rows = rows.collect();
+    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 0, rows, anew: false }));
+}
+
 fn has_tab(s: &Screen, id: ThingId) -> bool {
     s.window.nova.desk.has_tab(View::Thing(id))
 }
@@ -90,9 +102,14 @@ fn what_went_by_itself_is_said_in_one_line_and_one_press_brings_it_back() {
     assert_eq!(s.all(LINE).len(), 1);
     let back = s.all(&format!("{LINE} .act"))[0];
     s.press_with(back, PointerButton::Primary);
+    comes_back(&mut s, &all[..2]);
     s.run(400.0);
     assert!(all.iter().all(|it| has_tab(&s, *it)) && s.all(LINE).is_empty());
     assert_eq!(s.window.nova.desk.front(), View::Thing(all[2]), "whoever is somewhere stays there");
+    s.over_nothing();
+    later(&mut s, 5_000);
+    s.run(400.0);
+    assert!(all.iter().all(|it| has_tab(&s, *it)) && s.all(LINE).is_empty(), "and they stay");
     WALL.set(None);
 }
 

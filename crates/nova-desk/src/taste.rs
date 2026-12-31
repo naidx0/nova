@@ -164,6 +164,9 @@ pub(crate) struct Taste {
     /// The person was told once that Nova tidies up by itself, or has chosen when.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knows_tidy: bool,
+    /// What was chosen last about that. An engine from before the update may still run and refuse it, and the next one gets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tidy: Option<nova_model::Tidy>,
 }
 
 /// What was read of it, and what the window shows of it.

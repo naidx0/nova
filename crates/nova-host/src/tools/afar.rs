@@ -318,6 +318,11 @@ pub fn all(w: &Write) -> Result<HashSet<ThingId>> {
     Ok(w.all_kept::<Far>(FAR)?.into_iter().map(|it| ThingId(it.0)).collect())
 }
 
+/// It works here for a session on another computer.
+pub fn is_owned(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(owner(w, thing)?.is_some())
+}
+
 fn owner(w: &Write, thing: ThingId) -> Result<Option<Owner>> {
     w.kept(OWNER, thing.0)
 }

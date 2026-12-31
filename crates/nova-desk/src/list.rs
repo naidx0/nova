@@ -785,6 +785,11 @@ impl Desk {
         self.list.helpers.get(&thing).copied().unwrap_or(0)
     }
 
+    /// Whether one of those that this one started waits for an answer of the person.
+    pub(crate) fn helper_asks(&self, thing: ThingId) -> bool {
+        self.list.trouble.get(&thing).is_some_and(|it| it[0] > 0)
+    }
+
     /// Everybody whose helpers are at work.
     pub(crate) fn has_helpers(&self) -> impl Iterator<Item = ThingId> {
         self.list.helpers.keys().copied()

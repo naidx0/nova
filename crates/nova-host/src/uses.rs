@@ -46,6 +46,12 @@ pub fn note(w: &mut Write, nova: ThingId, it: &Uses, first: bool) -> Result<()> 
     w.keep(ONLY_THERE, it.window, Some(&it.only_here).filter(|it| !it.is_empty()))
 }
 
+/// Somebody has it in hand now.
+pub fn used_now(w: &mut Write, thing: ThingId) -> Result<()> {
+    let was = used(w, thing)?;
+    w.keep(USED, thing.0, Some(&Use { at: w.now, ..was }))
+}
+
 /// Where words of the person lie that this computer does not have, also in a window that is shut.
 pub fn only_there(w: &Write) -> Result<HashSet<ThingId>> {
     Ok(w.all_kept::<Vec<ThingId>>(ONLY_THERE)?.into_iter().flat_map(|it| it.1).collect())

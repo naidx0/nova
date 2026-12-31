@@ -45,6 +45,12 @@ impl Desk {
         self.used.new.insert(thing);
     }
 
+    /// The same, and its computer hears it with this, not within a minute.
+    pub(crate) fn uses_at_once(&mut self, thing: ThingId) {
+        self.uses(thing);
+        self.used.told = None;
+    }
+
     /// When the person had it in hand here last.
     pub(crate) fn used_at(&self, thing: ThingId) -> Option<Ms> {
         self.used.at.get(&thing).copied()

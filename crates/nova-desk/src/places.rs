@@ -18,7 +18,10 @@ pub type TabId = u64;
 /// The command centre among the tabs that were used. No tab has this number.
 const CENTRE: TabId = 0;
 /// How many closed tabs can be opened again.
-const CLOSED: usize = 50;
+pub(crate) const CLOSED: usize = 50;
+/// How many of those that went by themselves. One press brings back all that the line about them counts, so these are more
+/// than anybody has open.
+const WENT: usize = 500;
 /// How many columns stand side by side in this part.
 fn columns(tree: &Tree) -> f32 {
     match tree {
@@ -1139,9 +1142,14 @@ impl Places {
         if tab.tree.any(&is_allow) && !tab.cut(&|_, view| is_allow(view)) {
             return;
         }
+        let went = tab.by_itself;
         self.closed.push((at, tab));
-        if self.closed.len() > CLOSED {
-            self.closed.remove(0);
+        // None of the one kind pushes out one of the other.
+        let same = |it: &(usize, Tab)| it.1.by_itself == went;
+        if self.closed.iter().filter(|it| same(it)).count() > if went { WENT } else { CLOSED }
+            && let Some(first) = self.closed.iter().position(same)
+        {
+            self.closed.remove(first);
         }
     }
 
@@ -1218,10 +1226,10 @@ impl Places {
         tab.cut(&|id, view| gone.contains(&id) || self.tab_of(view).is_some())
     }
 
-    /// Opens the last closed tab again, where it was, without what is in another one by now. When it was a tool, that is for
-    /// the desk to do: whose it is, and the tool.
+    /// Opens the last closed tab again, where it was, without what is in another one by now: first those that the person
+    /// closed, then those that went by themselves. When it was a tool, that is for the desk to do: whose it is, and the tool.
     pub fn reopen(&mut self) -> Option<(ThingId, View)> {
-        while let Some(last) = self.closed.last().map(|it| it.1.id) {
+        while let Some(last) = self.closed.iter().rfind(|it| !it.1.by_itself).or(self.closed.last()).map(|it| it.1.id) {
             if let Some(back) = self.reopen_this(last) {
                 return back;
             }
