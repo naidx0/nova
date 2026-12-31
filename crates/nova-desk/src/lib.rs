@@ -852,6 +852,8 @@ impl Desk {
                 desk.read_uses(&bytes)
             } else if name == went::WENT {
                 desk.read_went(&bytes)
+            } else if name == wrote::PIECE {
+                desk.read_letters(&bytes)
             } else if name.starts_with("came-") {
                 desk.read_came(&name, &bytes)
             } else if name.starts_with("host-") {
@@ -4148,6 +4150,7 @@ impl Desk {
         self.keeps_where_one_reads(true);
         self.write_drafts(true);
         self.keeps_letters(true);
+        self.letters_here(true);
         self.tell_uses(true);
         self.writes_came();
         (0..self.hosts.len()).for_each(|h| self.keep_host(h));

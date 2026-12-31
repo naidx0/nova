@@ -265,6 +265,34 @@ fn words_for_a_computer_that_is_away_are_still_here_after_a_restart_and_go_there
 }
 
 #[test]
+fn what_was_on_its_way_when_the_window_closed_is_not_written_over_newer_words() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.rest();
+    w.types(id, "Page four");
+    w.after(1_000);
+    // The window closes at once, and the line loses what it said last.
+    for newer in ["", "Page six, from the other computer"] {
+        w.types(id, "Page four is right.");
+        w.app.close_and_open(&mut w.all);
+        w.app.link_anew(&mut w.all, LAPTOP);
+        let there = &mut w.all[LAPTOP].wrote.as_mut().unwrap()[0];
+        if !newer.is_empty() {
+            (there.says.text, there.at) = (newer.into(), there.at + 9);
+        }
+        w.rest();
+        w.app.desk.look_at_came();
+        (0..2).for_each(|_| w.after(1_000));
+        let want = if newer.is_empty() { "Page four is right." } else { newer };
+        assert_eq!((w.text(id), &*w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text), (want, want));
+    }
+    w.app.desk.drop_letter(id);
+    w.rest();
+    w.app.flush();
+    assert!(!w.app.disk.contains_key("wrote"), "of one that nobody wants nothing stays");
+}
+
+#[test]
 fn a_draft_is_there_after_the_window_begins_anew_and_at_the_other_window() {
     let mut w = World::new();
     let id = w.begins(Begins::Answer);

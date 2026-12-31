@@ -431,7 +431,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
     } else {
         wrong.map(|it| it.trim_end_matches('.').to_owned() + ".")
     };
-    let again = it.begins && !it.wrong.is_empty();
+    let again = it.begins && !it.wrong.is_empty() || !it.it.lacks.is_empty() && !it.it.comes;
     let name = match it.it.begins {
         Begins::New => "New letter",
         Begins::Answer => "Your answer",
@@ -520,7 +520,7 @@ fn one(doc: &mut Document, at: NodeId, page: &Page, it: &Letter) -> NodeId {
     let (id, says) = (it.it.id, &it.it.says);
     let (state, bad) = match it.it.stage {
         Stage::Unknown => ("Perhaps sent", true),
-        _ if !it.it.wrong.is_empty() => ("Not sent", true),
+        _ if !it.it.wrong.is_empty() && it.it.lacks.is_empty() => ("Not sent", true),
         _ => ("Draft", false),
     };
     let title = if says.subject.trim().is_empty() { "No title yet" } else { &says.subject };

@@ -13,6 +13,8 @@ use nova_model::{
     wrote::{Begins, DoLetter, HEAVY, Says, Stage, Wrote, address_of},
 };
 
+/// What only this window has of them.
+pub(crate) const PIECE: &str = "wrote";
 /// After the last key.
 const PAUSE: Ms = 400;
 /// When the line did not hold.
@@ -58,6 +60,24 @@ pub struct Letter {
     kept: Option<u64>,
     /// Files of this computer that wait until it is begun.
     waits: Vec<String>,
+    /// It lies on this computer, because the one that has its mailbox does not know it yet.
+    here: bool,
+    /// Its words were on their way when the window closed. Unless its engine has a newer one, they are the last.
+    perhaps: bool,
+    /// It is known that the last press on Send did not arrive, and it says so until the next one.
+    missed: bool,
+}
+
+/// One of which its engine does not have all, as it lies on this computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Here {
+    on: HostId,
+    it: Wrote,
+    begins: bool,
+    of: Option<Id>,
+    waits: Vec<String>,
+    /// It was given to a line that held.
+    perhaps: bool,
 }
 
 impl Letter {
@@ -65,9 +85,9 @@ impl Letter {
         matches!(self.it.stage, Stage::Draft | Stage::Unknown)
     }
 
-    /// Its engine has it, and it is there again after a restart.
+    /// It is there again after a restart.
     pub fn is_kept(&self) -> bool {
-        self.kept.is_some()
+        self.kept.is_some() || self.here
     }
 
     /// The press on Send is on its way.
@@ -81,6 +101,8 @@ pub struct Writes {
     all: Vec<Letter>,
     /// What one looks for in the names, and what was found.
     names: (String, Vec<String>),
+    /// Those that lie on this computer.
+    here: Vec<Here>,
 }
 
 /// A mailbox that a letter can go from.
@@ -183,7 +205,11 @@ impl Desk {
         let Some(it) = self.letter_mut(id) else { return };
         match asked {
             Some(ask) => {
-                (it.asks, it.wrong) = (Some((ask, did)), String::new());
+                it.asks = Some((ask, did));
+                it.missed &= did == Did::Keeps;
+                if !it.missed {
+                    it.wrong.clear();
+                }
                 it.typed.take_if(|_| did != Did::Begins);
             }
             // It stands in its fields, and goes there when that one is back.
@@ -231,6 +257,7 @@ impl Desk {
         self.gifts.values_mut().filter(|it| it.is_of(id)).for_each(Gift::ends);
         self.does_letter(DoLetter::Drop(id));
         self.writes.all.retain(|it| it.it.id != id);
+        self.letters_here(false);
         self.show(Show::Control);
     }
 
@@ -392,6 +419,9 @@ impl Desk {
             (had.typed, had.broke) = (None, None);
             had.wrong.clear();
         }
+        if std::mem::take(&mut had.perhaps) && it.at == had.it.at && !goes {
+            had.typed = Some(now);
+        }
         let own = had.typed.is_some() || had.asks.is_some();
         let says = if own && had.is_draft() && !goes { had.it.says.clone() } else { it.says.clone() };
         if says != had.it.says {
@@ -421,7 +451,7 @@ impl Desk {
         let name = self.came_at(on).map(|h| self.nick(h)).unwrap_or_default();
         for it in self.writes.all.iter_mut().filter(|it| it.on == on) {
             if it.broke.take_if(|since| *since < asked).is_some() && it.it.stage == Stage::Draft {
-                it.wrong = words::did_not_arrive(&name);
+                (it.wrong, it.missed) = (words::did_not_arrive(&name), true);
             }
         }
         self.writes.all.retain(|it| {
@@ -429,6 +459,7 @@ impl Desk {
             // What one still writes in is not taken from under the hands.
             !gone || it.typed.is_some() || it.asks.is_some()
         });
+        self.letters_here(false);
         self.writes.all.sort_by_key(|it| (it.it.at != 0, -it.it.at));
         if self.writes.all.len() != was.len() || self.writes.all.iter().zip(&was).any(|(a, b)| a.it != b.it) {
             self.show(Show::Control);
@@ -443,7 +474,8 @@ impl Desk {
             Ok(GotBrain::Letter(mut it)) if did == Did::Begins => {
                 // What was typed meanwhile stands over what it brings.
                 let typed = std::mem::take(&mut had.it.says);
-                if !typed.text.is_empty() && it.begins == Begins::Forward {
+                // One that is asked again had them already.
+                if !typed.text.is_empty() && it.begins == Begins::Forward && had.begins {
                     it.says.text.insert_str(0, &typed.text);
                 } else if !typed.text.is_empty() {
                     it.says.text = typed.text;
@@ -476,11 +508,16 @@ impl Desk {
             // It went with the words of the press on Send, and says so itself.
             Err(_) if did == Did::Keeps && !had.is_draft() => {}
             Err(no) => match did {
-                Did::Begins | Did::Sends => had.wrong = no.words,
+                Did::Begins => {
+                    had.wrong = no.words;
+                    had.typed = had.typed.map(|_| now + LATER);
+                }
+                Did::Sends => had.wrong = no.words,
                 Did::Keeps => (had.wrong, had.typed) = (no.words, Some(now + LATER)),
                 Did::Rest => self.say_note(&no.words),
             },
         }
+        self.letters_here(false);
         self.show(Show::Control);
     }
 
@@ -492,13 +529,49 @@ impl Desk {
             ask.map(|it| self.asked.remove(&it.0));
             self.send_broke(id);
         }
+        self.letters_here(false);
+    }
+
+    /// What its computer does not know of a letter lies on this one, and only so long. `leaves`: also what is on its way,
+    /// because this window will not hear whether it arrived.
+    pub(crate) fn letters_here(&mut self, leaves: bool) {
+        let here = |h: usize| self.hosts[h].reach == Reach::Here;
+        let mut all = vec![];
+        let lines: Vec<_> = self.writes.all.iter().map(|it| self.came_at(it.on).is_some_and(here)).collect();
+        for (it, line) in self.writes.all.iter_mut().zip(lines) {
+            let new = it.typed.is_some() || it.asks.is_some() || it.begins || it.perhaps;
+            let has = it.it.says != Says::default() || !it.waits.is_empty();
+            it.here = new && has && it.is_draft() && (leaves || !line);
+            if it.here {
+                let Letter { on, begins, of, waits, .. } = it.clone();
+                all.push(Here { on, it: it.it.clone(), begins, of, waits, perhaps: line || it.perhaps });
+            }
+        }
+        if all != self.writes.here {
+            self.keep(PIECE.into(), Some(&all).filter(|it| !it.is_empty()), true);
+            self.writes.here = all;
+        }
+    }
+
+    pub(crate) fn read_letters(&mut self, bytes: &[u8]) -> bool {
+        let Ok(all) = serde_json::from_slice::<Vec<Here>>(bytes) else { return false };
+        self.writes.here.clone_from(&all);
+        let now = self.now;
+        self.writes.all.extend(all.into_iter().map(|Here { on, it, begins, of, waits, perhaps }| {
+            let perhaps = perhaps && !begins;
+            let (typed, kept) = (Some(now).filter(|_| !perhaps), Some(0).filter(|_| !begins));
+            Letter { on, it, begins, of, waits, perhaps, typed, kept, turn: 1, here: true, ..Letter::default() }
+        }));
+        true
     }
 
     fn send_broke(&mut self, id: Uuid) {
         let on = self.letter(id).and_then(|it| self.came_at(it.on)).map(|h| self.nick(h)).unwrap_or_default();
-        let asks = self.asks;
+        let (asks, now) = (self.asks, self.now);
         let Some(it) = self.letter_mut(id) else { return };
         (it.asks, it.broke, it.wrong) = (None, Some(asks), words::line_broke(&on));
+        // The words of that press as well are perhaps nowhere but here.
+        it.typed = Some(now + LATER);
         let words = words::of_letter(&it.it, &it.wrong);
         self.say_note(&words);
         self.show(Show::Control);
@@ -514,7 +587,7 @@ impl Desk {
     pub fn writing_due(&self) -> Option<Ms> {
         let one = |it: &Letter| {
             let lost = it.asks.is_some_and(|ask| !self.asked.contains_key(&ask.0));
-            let typed = it.typed.filter(|_| it.asks.is_none() && !it.begins);
+            let typed = it.typed.filter(|_| it.asks.is_none());
             let went = it.went.map(|at| at + SAID);
             [lost.then_some(self.now), typed, went].into_iter().flatten().min()
         };
@@ -533,7 +606,7 @@ impl Desk {
             debug_assert!(it.asks == Some((ask, did)));
             it.asks = None;
             it.wrong = words::it_is_away(&on);
-            if did == Did::Keeps {
+            if did == Did::Keeps || it.it.says != Says::default() {
                 it.typed = Some(now + LATER);
             }
         }
@@ -541,14 +614,16 @@ impl Desk {
             it.went.take_if(|at| *at + SAID <= now);
         }
         self.keeps_letters(false);
+        self.letters_here(false);
         self.show(Show::Control);
     }
 
     /// Tells the engines what they do not have yet. `all`: also what was typed just now.
     pub(crate) fn keeps_letters(&mut self, all: bool) {
         let now = self.now;
-        let due = |it: &&Letter| it.asks.is_none() && !it.begins && it.typed.is_some_and(|at| all || at <= now);
-        let ids: Vec<_> = self.writes.all.iter().filter(due).map(|it| it.it.id).collect();
-        ids.into_iter().for_each(|id| self.asks_letter(id, Did::Keeps));
+        let due = |it: &&Letter| it.asks.is_none() && it.typed.is_some_and(|at| all || at <= now);
+        let did = |it: &Letter| (it.it.id, if it.begins { Did::Begins } else { Did::Keeps });
+        let ids: Vec<_> = self.writes.all.iter().filter(due).map(did).collect();
+        ids.into_iter().for_each(|(id, did)| self.asks_letter(id, did));
     }
 }

@@ -236,6 +236,28 @@ fn one_that_is_refused_is_said_also_in_a_session() {
 }
 
 #[test]
+fn without_a_connection_a_letter_is_written_and_kept_and_gets_its_names_later() {
+    let (post, mut s) = with(&[PROOF]);
+    presses(&mut s, ".mail-one");
+    s.until("its words", |s| s.says(".mail-open").contains("page four"));
+    post.goes_away(true);
+    plain(&mut s, Key::Char('a'));
+    s.until("why nobody stands there", |s| s.says(".letter-wrong").contains("does not answer"));
+    assert_eq!(value(&s, "#letter-to"), "");
+    s.press("#letter-text");
+    s.types("Dear all");
+    s.press("[data-does=leave]");
+    s.until("it lies there as a draft", |s| s.says(".letter-row").contains("Dear all"));
+    assert!(s.says(".letter-row").contains("Draft"), "{}", s.says(".letter-row"));
+    s.press(".letter-row");
+    s.until("its box", |s| !s.all("#letter-text").is_empty());
+    post.goes_away(false);
+    s.press("[data-does=again]");
+    s.until("whom it names", |s| value(s, "#letter-to").contains("bo@example.com"));
+    assert_eq!((&*value(&s, "#letter-text"), s.all(".letter-wrong").len()), ("Dear all", 0));
+}
+
+#[test]
 fn an_answer_that_goes_to_another_address_says_so_before_one_writes() {
     let (_post, mut s) = with(&[LADDERS]);
     presses(&mut s, ".mail-one");
