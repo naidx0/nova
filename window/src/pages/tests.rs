@@ -1949,6 +1949,7 @@ fn a_routine_reads_my_page(s: &mut Screen, setting: &str) -> ThingId {
     assert!(s.window.nova.act(|d| d.add_routine(words)));
     s.until("the engine has it", |s| s.window.nova.desk.routines().first().is_some_and(|it| it.rev > 0));
     let id = s.window.nova.desk.routines()[0].id;
+    s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::AsYou { id, on: true }));
     s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::Now { id }));
     alive(s, 1);
     let over = |s: &Screen| s.window.nova.desk.routines()[0].runs.first().is_some_and(|it| it.took.is_some());
@@ -1990,7 +1991,7 @@ fn pictures_of_what_a_routine_left_out() {
     }
 }
 
-/// What a person sees of a routine that stopped before "Send", and the setting that keeps it from their sign-ins:
+/// What a person sees of a routine that stopped before "Answer", its switch, and the setting that keeps it from their sign-ins:
 /// `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
@@ -1998,9 +1999,9 @@ fn pictures_of_a_routine_that_did_not_send() {
     let what = "Read my new orders at shop.example and answer the customers who wait.";
     let does = "tool open {\"what\": \"https://shop.example/orders\"}\n\
                 tool read {\"what\": \"$opened\"}\n\
-                tool run {\"page\": \"$opened\", \"program\": \"press(\\\"Send\\\")\"}\n\
-                say Three new orders since yesterday. Two can go out today. For the third a jar of honey is missing: \
-                I wrote the answer to the customer, but it is not sent.";
+                tool run {\"page\": \"$opened\", \"program\": \"press(\\\"Answer\\\")\"}\n\
+                say Three new orders since yesterday. Two can go out today. For the third a jar of honey is missing, \
+                and the customer waits for your answer.";
     let mut s = super::look_tests::starts(|data| {
         std::fs::write(data.join("plays.json"), serde_json::json!({ what: does }).to_string()).unwrap();
     });
@@ -2012,22 +2013,22 @@ fn pictures_of_a_routine_that_did_not_send() {
     assert!(s.window.nova.act(|d| d.add_routine(&format!("Every day at 8: {what}"))));
     s.until("the engine has it", |s| s.window.nova.desk.routines().first().is_some_and(|it| it.rev > 0));
     let id = s.window.nova.desk.routines()[0].id;
-    let pick = s.window.nova.desk.agents_at(0).unwrap().iter().find(|it| it.name == "claude").map(|it| {
-        nova_model::Pick { agent: it.name.clone(), model: it.models.first().map(|it| it.id.clone()), effort: None }
-    });
-    s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::Model { id, pick }));
+    s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::AsYou { id, on: true }));
     s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::Now { id }));
     alive(&mut s, 1);
     s.until("over", |s| s.window.nova.desk.routines()[0].runs.first().is_some_and(|it| it.took.is_some()));
     let nova = s.window.nova.desk.nova().unwrap();
     go(&mut s, nova);
-    s.until("its result", |s| s.says(".answer").contains("Left out: press \"Send\" at shop.example."));
+    s.until("its result", |s| s.says(".answer").contains("Left out: press \"Answer\" at shop.example."));
     s.run(2_500.0);
     s.still("routine-1-message");
     crate::control::to(&mut s.window.nova, nova_desk::Where::Routines);
     s.run(1_500.0);
     s.press(&format!("#itself-{id}"));
     s.run(1_500.0);
+    let row = s.one(&format!("#as-you-{id}"));
+    s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
+    s.run(300.0);
     s.still("routine-2-routine");
     s.press("#settings");
     s.run(2_500.0);
