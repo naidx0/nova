@@ -308,7 +308,9 @@ impl Asks {
         let skipped: BTreeSet<_> = self.ids.iter().enumerate().filter(|it| is(it.1)).map(|it| it.0).collect();
         let open = was.get(held.open).and_then(|id| self.ids.iter().position(|it| it == id));
         let first = || (0..given.len()).find(|n| given[*n].is_none() && !skipped.contains(n));
-        Held { open: open.or_else(first).unwrap_or(0), given, skipped, ..held }
+        // Who types into one that goes gives no answer to the next one with the letters that follow.
+        let keys = held.keys.filter(|_| open.is_some());
+        Held { open: open.or_else(first).unwrap_or(0), given, skipped, keys, ..held }
     }
 }
 
@@ -369,6 +371,12 @@ impl Card {
 
     fn count(&self) -> usize {
         self.form.questions().count()
+    }
+
+    /// What this one is known by. When one before it goes it stays as it is, with the keyboard in it.
+    fn key(&self, n: usize) -> (usize, Option<AskId>) {
+        let id = self.asks.as_ref().and_then(|it| it.ids.get(n)).copied();
+        (if id.is_none() { n } else { 0 }, id)
     }
 
     fn question(&self, n: usize) -> Option<&Question> {
@@ -656,7 +664,7 @@ fn slot(doc: &mut Document, at: NodeId, card: &Card) -> NodeId {
     ui!(retain doc, at =>
         <div class="ask-slot" class:turns={card.came.is_some()}>
             <div class="ask-bodies">
-                for (n, question) in card.form.questions().enumerate().filter(|it| card.whole || it.0 == open), key = n {
+                for (n, question) in card.form.questions().enumerate().filter(|it| card.whole || it.0 == open), key = card.key(n) {
                     <div class="ask-body" class:is-open={n == open} class:is-done={done(n)} class:is-skipped={card.held.skipped.contains(&n)} inert={n != open}>
                         <div class="ask-top" class:has-turns={matches!(question.field, Field::Day { .. })}>
                             {|doc: &mut Document, at| sign(doc, at, n, done(n))}
