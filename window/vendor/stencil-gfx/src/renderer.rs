@@ -3500,7 +3500,10 @@ impl Shared {
 impl Renderer {
 	/// How long after a window frame to run [`Self::trim_fragments`] when no
 	/// other frame does.
-	pub const REST: std::time::Duration = crate::canvas::SPARE_AGE;
+	///
+	/// Nova: [`LARGE_AGE`] and not [`crate::canvas::SPARE_AGE`]: it says itself
+	/// when it wants to run again for the rest.
+	pub const REST: std::time::Duration = LARGE_AGE;
 
 	/// Builds pipelines, empty glyph atlases and buffers on `gpu`'s device.
 	/// Monochrome and color glyphs allocate their first pages independently.
@@ -3990,7 +3993,7 @@ impl Renderer {
 		[hidden, rest, spare, surfaces].into_iter().flatten().min()
 	}
 
-	/// Once no window frame was handed over for [`Self::REST`] at `now`, puts
+	/// Once no window frame was handed over for [`crate::canvas::SPARE_AGE`] at `now`, puts
 	/// every canvas to rest: their free targets age by frames, which an idle
 	/// window does not draw, and go to the recycler as old as that frame, for
 	/// [`Self::trim_spares`] to drop. A frame still to be presented keeps the
