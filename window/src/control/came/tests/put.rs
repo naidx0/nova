@@ -34,13 +34,21 @@ fn over_a_session(s: &mut Screen) -> ThingId {
     thing_of(s, line)
 }
 
-/// Another window began a session. Nobody draws that one any more after this, so its message has to be out before.
+/// Another window began a session. While a hand is over the list that waits (decided 88), and a pin does not. Nobody draws
+/// that window any more after this, so its messages have to be out before.
 fn another_comes(s: &mut Screen) {
     let mut other = s.beside();
     other.until("the engine", |s| s.window.nova.desk.nova().is_some());
     other.press("#new-tab");
     other.say("say The till is near");
     other.until("its answer", |s| s.says(".answer").contains("The till is near"));
+    let new = other.window.nova.here().unwrap();
+    s.until("it is known", |s| s.window.nova.desk.entry(new).is_some());
+    s.run(100.0);
+    assert_eq!(s.all(".session").len(), 1, "it waits: {}", s.says(".left"));
+    other.window.nova.act(|d| d.pin(new, true));
+    other.until("the pin is out", |s| s.window.nova.desk.thing(new).is_some_and(|it| it.pinned));
+    other.run(100.0);
     s.until("it is in the list", |s| s.all(".session").len() == 2);
 }
 

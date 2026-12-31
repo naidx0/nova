@@ -10966,6 +10966,28 @@ fn what_is_new_waits_until_the_pointer_leaves_the_list() {
     assert!(w.app.desk.is_default(begun));
 }
 
+/// Also when all that stood there are gone meanwhile.
+#[test]
+fn what_is_new_waits_for_the_pointer_also_where_nobody_is_left() {
+    let mut w = World::new(1);
+    let one = w.thread(0, "one");
+    w.rest();
+    w.app.desk.hold(true);
+    let new = w.thread_behind("new");
+    w.all[0].change(new, |t| t.mark = WORKS);
+    w.app.desk.settle(one, true);
+    w.rest();
+    // It is looked at once more, and once more.
+    for name in ["other", "another"] {
+        assert_eq!(left(&w), ["Default 0 1"], "{name}");
+        w.app.desk.rename(new, name);
+        w.rest();
+    }
+    w.app.desk.hold(false);
+    w.rest();
+    assert_eq!(left(&w), ["Default 0 1", "  another"]);
+}
+
 /// A press on a line of the list brings all that it promises, also with the pointer still there, and that line stays.
 #[test]
 fn a_press_in_the_list_brings_what_was_kept_back_also_under_the_pointer() {

@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::world::{App, Engine, Rng};
-use nova_desk::{Desk, Out, Shape, Show, Sign, TabId, View};
+use nova_desk::{Desk, Left, Out, Shape, Show, Sign, TabId, View};
 use nova_model::*;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -497,9 +497,17 @@ fn after_each_event_of_a_storm_the_lists_are_those_made_from_nothing() {
                 fresh.act();
                 // When it asks a computer again follows from when it began.
                 let new = says(&fresh.desk, &all);
-                for (is, new) in is.iter().zip(&new).filter(|it| !it.0.starts_with("due")) {
+                // Who was shown stays shown until the next start (decided 88), so one that was there before may show more.
+                let kept = |it: &str| ["due", "left", "groups"].iter().any(|kind| it.starts_with(kind));
+                for (is, new) in is.iter().zip(&new).filter(|it| !kept(it.0)) {
                     assert_eq!(is, new, "a new window, NOVA_SEED={seed} NOVA_ROUNDS=1, step {step}, after {what}");
                 }
+                let shown = |d: &Desk| -> Vec<_> {
+                    d.left().iter().filter_map(|l| if let Left::One(id) = l { Some(*id) } else { None }).collect()
+                };
+                let (mut is, new) = (shown(&lives.desk), shown(&fresh.desk));
+                is.retain(|it| new.contains(it));
+                assert_eq!(is, new, "shown by a new window, NOVA_SEED={seed} NOVA_ROUNDS=1, step {step}, after {what}");
             }
         }
         made += seats[0].desk.lists_made();
