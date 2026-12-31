@@ -52,7 +52,7 @@ impl Columns {
     fn fit(&self, wide: f32) -> bool {
         let letters: usize = self.0.iter().sum();
         let rest = if wide > 508.0 { 16.0 + 72.0 + 48.0 + 5.0 * 10.0 } else { 16.0 + 66.0 + 42.0 + 5.0 * 8.0 };
-        letters as f32 * 0.54 * 13.5 + 59.0 + 20.0 + rest <= wide - 20.0
+        letters as f32 * 0.49 * 13.5 + 43.0 + 20.0 + rest < wide - 21.0
     }
 
     /// Whether they stand there is known to the list, for the line that the keyboard is at.

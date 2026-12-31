@@ -12,13 +12,13 @@
 .helpers-row { position: relative; border-radius: 10px; content-visibility: auto; contain-intrinsic-height: 38px; }
 .helpers-line { display: grid; align-items: center; width: 100%; height: 38px; padding: 0 10px; border-radius: 10px; font: var(--interface); color: var(--words3); text-align: left; }
 /* In the list a name is whole while anything beside it can give way: first the name of the computer goes, all of it at once, then
-   the words of the model. The signs stay. A letter is .54em wide on average, as in the talk. */
+   the words of the model. The signs stay. A letter is .49em wide at most on average, and a capital counts for more (`how::wide`). The edge where words fade goes 8 into the gap. */
 .helpers-line { --line-word: 72px; --line-time: 48px; --line-gap: 10px; --line-signs: 14px; --line-on: 0px;
   --line-rest: calc(100% - 16px - var(--line-word) - var(--line-time) - 4 * var(--line-gap) - var(--line-on));
-  --line-name: min(max(var(--names), var(--name-is)) * .54em + 14px, var(--line-rest) - var(--line-signs));
-  --line-model: calc(var(--models) * .54em + 35px); }
+  --line-name: min(max(var(--names), var(--name-is)) * .49em + 6px, var(--line-rest) - var(--line-signs));
+  --line-model: calc(var(--models) * .49em + 27px); }
 .helpers-line { gap: var(--line-gap); grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(var(--line-signs), 1.35fr) var(--line-word) var(--line-time); }
-.says-where .helpers-line { --line-on: calc(20px + var(--line-gap)); --line-nick: calc(var(--nicks) * .54em + 10px);
+.says-where .helpers-line { --line-on: calc(20px + var(--line-gap)); --line-nick: calc(var(--nicks) * .49em + 10px);
   grid-template-columns: 16px minmax(var(--line-name), 1fr) minmax(clamp(var(--line-signs), var(--line-rest) - var(--line-name), var(--line-model)), 1.25fr) clamp(20px, 20px + (var(--line-rest) - var(--line-name) - var(--line-model) - var(--line-nick)) * 999, 20px + var(--line-nick)) var(--line-word) var(--line-time); }
 /* With the keys the line that one is at has the name of its computer. There the model gives way for it, and the sign stays in its
    column with the name before it. */
