@@ -16,7 +16,7 @@ use crate::nova::Nova;
 use crate::press::{hand, item, opens, press, soon, taken};
 use crate::start::Icon;
 use crate::talk::{Talk, crew};
-use crate::{glide, marks, moving, rove, signs};
+use crate::{clock, glide, marks, moving, rove, signs};
 
 pub mod how;
 #[cfg(test)]
@@ -127,6 +127,9 @@ fn back(nova: &mut Nova, of: ThingId) {
     }
 }
 
+/// The green check says it, so no word beside it does. Who hears the line is told.
+const DONE: &str = "Done";
+
 /// All that one line says.
 #[derive(Clone, PartialEq)]
 struct Line {
@@ -141,6 +144,8 @@ struct Line {
     on: Option<RanOn>,
     /// As what, when that was more than one.
     ran: Option<String>,
+    /// By the clock, when it is over.
+    ended: Option<String>,
     /// How it ran: for the pointer, and all of it for who hears it.
     how: [String; 2],
 }
@@ -165,6 +170,19 @@ pub struct Page {
 /// Something lay over the window when the key went down.
 #[derive(Default)]
 struct Over(bool);
+
+impl Line {
+    /// One that is away is its sign, and no word beside it.
+    fn gone(&self) -> Option<&nova_desk::Absent> {
+        self.it.away.as_ref().filter(|it| !it.engine && self.word == words::AWAY)
+    }
+
+    /// Something stands between its computer and its time. While one line over the list names the computer of all of them,
+    /// the sign of one that is away does.
+    fn has_word(&self) -> bool {
+        if self.gone().is_some() { self.on.is_none() } else { self.word != DONE }
+    }
+}
 
 impl Page {
     pub fn new(doc: &mut Document, host: NodeId, of: ThingId) -> Self {
@@ -205,10 +223,11 @@ impl Page {
             .filter_map(|it| {
                 let to = it.thing?;
                 let (agent, model) = nova.desk.agent_and_model(to).unwrap_or_default();
-                let on = nova.desk.where_it_ran(to).filter(|_| place.is_none());
+                let on = nova.desk.stands_on(to).filter(|_| place.is_none());
                 let (fares, ran) = (it.fares(nova.desk.now()), nova.desk.ran_as(to));
                 let how = [how::briefly(&nova.desk, to), how::whole(&nova.desk, to)];
-                Some(Line { to, fares, word: nova.desk.word_of(&it), it, agent, model, on, ran, how })
+                let ended = it.took.map(|took| format!("Ended {}", nova.desk.at_the_wall(it.since + took)));
+                Some(Line { to, fares, word: nova.desk.word_of(&it), it, agent, model, on, ran, ended, how })
             })
             .collect();
         let each = all.iter().any(|it| it.on.is_some());
@@ -221,7 +240,8 @@ impl Page {
         }
         let holds: HashMap<_, _> = all.iter().enumerate().map(|(n, it)| (it.to, n)).collect();
         let here = nova.desk.looked_at(of).and_then(|here| all.iter().find(|it| it.to == here));
-        let columns = how::Columns::of(all.iter().map(|it| (&*it.it.does, &*it.model, it.on.as_ref())));
+        let [worded, away] = [all.iter().any(Line::has_word), all.iter().any(|it| it.gone().is_some())];
+        let columns = how::Columns::of(all.iter().map(|it| (&*it.it.does, &*it.model, it.on.as_ref())), [worded, away]);
         let was = self.talk.as_ref().map(|it| it.0);
         if here.is_some() && was.is_none() {
             self.slides = self.list != NodeId::default();
@@ -231,7 +251,7 @@ impl Page {
         ui!(retain doc, self.at =>
             <div class="helpers-in" class:one={here.is_some()}>
                 <div class="helpers-all" inert={here.is_some()}>
-                    <div ref={&mut list} class="helpers-list scrolls soft-end" class:says-where={each} style={columns.style()} role="group" aria-label={words::HELPERS}
+                    <div ref={&mut list} class="helpers-list scrolls soft-end" class:says-where={each} class:no-words={!worded} style={columns.style()} role="group" aria-label={words::HELPERS}
                         on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".helpers-line", [&[Key::Up], &[Key::Down]])}
                         on:pointerenter={move |doc: &mut Document, _: &mut Event| { let holds = holds.clone(); soon(doc, move |n| state(n, of).held = Some(holds)); }}
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| state(n, of).held = None)}>
@@ -286,7 +306,7 @@ impl Page {
     }
 }
 
-/// Who it is, what it runs in, what it does in one word, and for how long.
+/// Who it is, its model, its computer, what it does in one word, and for how long or when it ended.
 fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
     #[cfg(test)]
     crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
@@ -297,9 +317,7 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
         _ => "",
     };
     let ran = one.ran.as_ref().unwrap_or(&one.model);
-    // One that is away is its sign, and no word beside it. While one line over the list names the computer of all of them, that
-    // stands where the word is.
-    let gone = it.away.as_ref().filter(|it| !it.engine && one.word == words::AWAY);
+    let gone = one.gone();
     let named = one.on.is_some();
     let word = if gone.is_some() { "" } else { one.word };
     let on = one.on.as_ref().filter(|_| gone.is_none()).map_or("", |it| &it.says);
@@ -319,8 +337,8 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
             <span class="helpers-name fades">{&it.does}</span>
             <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="model-words">{&one.model}</span></span>
             if let Some(on) = &one.on { {|doc: &mut Document, at| how::on(doc, at, on, gone)} }
-            <span class="helpers-word">if let Some(it) = gone.filter(|_| !named) { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else { {word} }</span>
-            <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
+            <span class="helpers-word">if let Some(it) = gone.filter(|_| !named) { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else if word != DONE { {word} }</span>
+            <span class="helper-time" title={one.ended.clone()}>if let Some(took) = it.took { {|doc: &mut Document, at| clock::ago(doc, at, it.since + took)} } else { {|doc: &mut Document, at| crew::time(doc, at, it)} }</span>
         </button>
     );
     signs::hears_gone(doc, node, marks::listed(&[&it.does, ran, on, word, whole]), gone);

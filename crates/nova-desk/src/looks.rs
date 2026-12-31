@@ -95,17 +95,16 @@ impl Desk {
         }
     }
 
-    /// The agent that it runs in and its model, by their names. Until one knows the model its agent stands for it.
+    /// The agent that it runs in, and the name of its model. That is empty until one knows it: the sign says the agent.
     pub fn agent_and_model(&self, id: ThingId) -> Option<(String, String)> {
         let it = self.thing(id)?;
         let picked = if let Kind::Thread { pick } = &it.kind { pick.as_ref() } else { None };
         let own = it.answers.as_ref().or(picked).map(|it| it.agent.clone());
         let agent = own.or_else(|| Some(self.pick_of(it.from?)?.agent))?;
-        let model = it.answers.as_ref().and_then(|it| it.model.as_ref()).or_else(|| picked?.model.as_ref());
-        let label = || self.agents(id).into_iter().flatten().find(|it| it.name == agent).map(|it| it.label.clone());
-        let name = model.map(|model| self.model_called(id, model)).or_else(label);
-        let agent = of_account(&agent).0.to_owned();
-        Some((agent.clone(), name.unwrap_or(agent)))
+        let ran = || it.ran.last().and_then(|it| it.model.as_ref().or(it.pick.model.as_ref()));
+        let model = it.answers.as_ref().and_then(|it| it.model.as_ref()).or_else(ran);
+        let name = model.or_else(|| picked?.model.as_ref()).map(|model| self.model_called(id, model));
+        Some((of_account(&agent).0.to_owned(), name.unwrap_or_default()))
     }
 
     /// On which computer one ran last. The one place that says so. Nothing: it has not begun, and what is planned is no fact.
@@ -131,6 +130,15 @@ impl Desk {
                 at: RanAt::Unknown,
             }),
         }
+    }
+
+    /// What stands in its line of a list: the computer on which it ran by its whole name, also of one that only watches
+    /// another one there.
+    pub fn stands_on(&self, id: ThingId) -> Option<RanOn> {
+        let it = self.thing(id)?;
+        let itself = it.ran.last().filter(|_| it.follows.is_some()).map(|it| self.ran_there(&it.host));
+        let on = itself.or_else(|| self.where_it_ran(id))?;
+        Some(RanOn { nick: on.says.clone(), ..on })
     }
 
     fn ran_there(&self, host: &Host) -> RanOn {
@@ -247,10 +255,9 @@ impl Desk {
         if it.cloud {
             let Some((agent, model)) = self.agent_and_model(id) else { return vec![] };
             let program = self.agent_called(id, &agent);
-            let named =
-                if agent == model || program == model { program.clone() } else { format!("{program}, {model}") };
+            let named = if model.is_empty() { program.clone() } else { format!("{program}, {model}") };
             let says = [named, CLOUD.into()].into_iter().chain(ends).collect();
-            let with = if agent == model { program } else { model };
+            let with = if model.is_empty() { program } else { model };
             let took = over.map(|end| (end - it.made).max(0));
             let line = format!("{with} in the cloud");
             let brief = listed([Some(line.clone()), took.and_then(words::took_them)]);

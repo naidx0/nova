@@ -46,27 +46,36 @@ fn wide(text: &str) -> usize {
 /// How many letters the longest name, model and computer of the list have. What gives way for a name is counted from these, so
 /// that it does in every line at the same place.
 #[derive(Clone, Copy, PartialEq)]
-pub struct Columns([usize; 3]);
+pub struct Columns {
+    letters: [usize; 3],
+    /// Some line has a word before its time.
+    words: bool,
+    /// Some computer is away, which only its sign says.
+    gone: bool,
+}
 
 impl Columns {
-    pub fn of<'a>(all: impl Iterator<Item = (&'a str, &'a str, Option<&'a RanOn>)>) -> Self {
+    pub fn of<'a>(all: impl Iterator<Item = (&'a str, &'a str, Option<&'a RanOn>)>, [words, gone]: [bool; 2]) -> Self {
         let long = |all: [usize; 3], (name, model, on): (&str, &str, Option<&RanOn>)| {
             let on = on.map_or(0, |it| wide(&it.nick));
             [all[0].max(wide(name).min(LONG)), all[1].max(wide(model)), all[2].max(on)]
         };
-        Self(all.fold([0; 3], long))
+        Self { letters: all.fold([0; 3], long), words, gone }
     }
 
     pub fn style(&self) -> String {
-        let [name, model, on] = self.0;
+        let [name, model, on] = self.letters;
         format!("--names: {name}; --models: {model}; --nicks: {on}")
     }
 
-    /// The names of the computers have room in a list that is so wide, counted as `how.css` does it.
-    fn fit(&self, wide: f32) -> bool {
-        let letters: usize = self.0.iter().sum();
-        let rest = if wide > 508.0 { 16.0 + 72.0 + 48.0 + 5.0 * 10.0 } else { 16.0 + 66.0 + 42.0 + 5.0 * 8.0 };
-        letters as f32 * 0.49 * 13.5 + 43.0 + 20.0 + rest < wide - 21.0
+    /// The names of the computers have room in a list that is so wide, counted as `helpers.css` does it: with their signs,
+    /// and where that is too much without them.
+    fn fit(&self, wide: f32) -> [bool; 2] {
+        let letters: usize = self.letters.iter().sum();
+        let (word, gap) = if wide > 508.0 { (72.0, 10.0) } else { (66.0, 8.0) };
+        let rest = 16.0 + 72.0 + 4.0 * gap + if self.words { word + gap } else { 0.0 };
+        let room = wide - 33.0 - rest - letters as f32 * 0.49 * 13.5;
+        [room > 43.0 + 20.0, room > 35.0 && !self.gone]
     }
 
     /// Whether they stand there is known to the list, for the line that the keyboard is at.
@@ -76,7 +85,11 @@ impl Columns {
             return;
         }
         doc.set_state(list, Seen(self));
-        doc.observe_size(list, move |doc, list, room| doc.toggle_class(list, "names-computers", self.fit(room.w)));
+        doc.observe_size(list, move |doc, list, room| {
+            let [both, alone] = self.fit(room.w);
+            doc.toggle_class(list, "names-computers", both || alone);
+            doc.toggle_class(list, "names-alone", alone && !both);
+        });
     }
 }
 
