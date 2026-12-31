@@ -56,8 +56,46 @@ fn bad(home: &Home) -> Option<HowNew> {
 }
 
 fn comes(home: &Home) -> HowNew {
-    _ = home;
-    HowNew::Cannot
+    let Some(source) = Source::of(home) else { return HowNew::Cannot };
+    if !home.looks() {
+        return HowNew::Off;
+    }
+    say(&HowNew::Looks);
+    let mut real = Real { folder: home.places.data.clone(), version: String::new() };
+    // A window that opens looks by itself, and two would write into the same half of a file.
+    let gets = |url: &str, part: Option<(u64, u64)>| {
+        if nova_setup::Engine::window(&real) { Err("a window is open".into()) } else { get(url, part) }
+    };
+    let rests = |long| {
+        if !nova_setup::Engine::window(&real) {
+            sleep(long);
+        }
+    };
+    let getting = |version: Version, percent| say(&HowNew::Getting { version: version.whole(), percent });
+    let no = source.watch(home, &gets, &rests, &getting).err();
+    let Ok(now) = home.now() else { return HowNew::Cannot };
+    if now.ready.is_none()
+        && let Some(bad) = bad(home)
+    {
+        return bad;
+    }
+    real.version = now.ready.or(now.now).map(|it| it.version.whole()).unwrap_or_default();
+    let version = real.version.clone();
+    match home.behind(&real) {
+        Ok(Behind::New(_)) => HowNew::Newest,
+        Ok(Behind::Window) => HowNew::Opens { version },
+        Ok(Behind::Nothing) if nova_setup::Engine::window(&real) => HowNew::Opens { version },
+        Ok(Behind::Unread(_)) => HowNew::Unread { version },
+        Ok(Behind::Back(_)) => HowNew::Bad { version },
+        Ok(Behind::Nothing) => match no {
+            // An older one is not taken, and that is nothing to tell anybody.
+            None | Some(No::Older(_)) => HowNew::Newest,
+            Some(No::Away(_)) => HowNew::Away,
+            Some(No::Full) => HowNew::NoRoom,
+            Some(why) => HowNew::Refused { why: why.to_string() },
+        },
+        Err(why) => HowNew::Refused { why: why.to_string() },
+    }
 }
 
 struct Real {

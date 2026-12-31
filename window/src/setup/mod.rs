@@ -559,7 +559,19 @@ pub fn comes_newest(nova: &mut Nova) {
 }
 
 fn tells_far(nova: &mut Nova) {
-    _ = nova;
+    let said = nova.see::<Said>();
+    let Some(had) = said.far.clone() else { return };
+    let far = far(stands(nova).set(), said.fits);
+    if far != had {
+        nova.my::<Said>().far = (!far.is_over()).then(|| far.clone());
+        nova.ask_road(HERE, Up::Newest(far.clone()));
+    }
+    if matches!(far, HowNew::Opens { .. })
+        && let Err(why) = changes(nova)
+    {
+        nova.my::<Said>().far = None;
+        nova.ask_road(HERE, Up::Newest(HowNew::Refused { why }));
+    }
 }
 
 /// What another computer hears of it. `fits`: the engine here is as new as this window.

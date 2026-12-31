@@ -141,7 +141,15 @@ pub fn shown(nova: &Nova) {
 /// The computers that this one may use, by their roads. What was pressed before this window opened goes on, but not at one
 /// that is no longer connected.
 pub fn knows(nova: &Nova, control: &Control, mine: &[String]) {
-    _ = (nova, control, mine);
+    let mut both = both();
+    both.wishes(&nova.data, |wish| wish.others.retain(|it| mine.contains(it)));
+    both.runs.retain(|it| mine.contains(&it.road));
+    let others = both.wish.as_ref().map(|it| it.others.clone()).unwrap_or_default();
+    for road in others {
+        if !both.runs.iter().any(|it| it.road == road) {
+            both.starts(control, &road);
+        }
+    }
 }
 
 /// Something is new at one of them, or here. Every window hears it, and only the first finds something to do.
@@ -272,8 +280,44 @@ pub(super) struct Offer {
 }
 
 pub(super) fn offer(all: &[Behind], this: bool, many: usize) -> Option<Offer> {
-    _ = (all, this, many);
-    None
+    let names = |which: &dyn Fn(&Behind) -> bool| {
+        let names: Vec<_> = all.iter().filter(|it| which(it)).map(|it| it.name.clone()).collect();
+        if names.len() > 3 { format!("{} computers", names.len()) } else { words::and(names) }
+    };
+    let one = all.len() == 1;
+    let words = if all.is_empty() {
+        return None;
+    } else if all.iter().any(|it| it.strange) {
+        format!("The Nova on {} does not fit this one", names(&|it| it.strange))
+    } else if all.iter().all(|it| it.older) {
+        format!("{} {} an older Nova", names(&|_| true), if one { "has" } else { "have" })
+    } else {
+        format!("{} {} the update, too", names(&|_| true), if one { "needs" } else { "need" })
+    };
+    let (now, later) = (all.iter().filter(|it| it.here).count(), all.iter().filter(|it| !it.here).count());
+    let get = |many, it: String| format!("{it} {}", if many == 1 { "gets" } else { "get" });
+    let mut under = match (now, later) {
+        (1, 0) if one => "It gets the newest now".into(),
+        (0, 1) if one => "It gets the newest when it is back".into(),
+        (now, 0) => format!("{} the newest now", get(now, names(&|it| it.here))),
+        (0, later) => format!("{} the newest when they are back", get(later, names(&|it| !it.here))),
+        (now, later) => format!(
+            "{} the newest now, {} when {} back",
+            get(now, names(&|it| it.here)),
+            names(&|it| !it.here),
+            if later == 1 { "it is" } else { "they are" }
+        ),
+    };
+    if this {
+        under += ". This computer goes last";
+    }
+    let button = match (this, many) {
+        (true, ..=2) => "Update both",
+        (true, _) => "Update all",
+        (false, _) if one => "Update it",
+        (false, _) => "Update them",
+    };
+    Some(Offer { words, under, button })
 }
 
 /// How it stands at one of them.
@@ -305,12 +349,92 @@ impl Does {
 
 /// `here`: this window talks with it or just begins to, so it is not away, whatever the other line says.
 pub(super) fn tells(stands: &Stands, here: bool) -> Tells {
-    _ = (stands, here);
-    Tells::default()
+    let say = |words: &str| Tells { words: words.into(), ..Tells::default() };
+    let far = match stands {
+        Stands::Dials => return say("Asking"),
+        Stands::Away if here => return say("Asking"),
+        Stands::Away => return Tells { does: Some(Does::Cancel), ..say("Gets it when it is back") },
+        Stands::NotBack => return say("Went to change over and is not back yet"),
+        Stands::Old => return say("Its Nova is too old to be told. Update it there once"),
+        Stands::Says(it) => &it.far,
+    };
+    match far {
+        HowNew::Rests | HowNew::Looks => say("Checking"),
+        HowNew::Getting { version, percent } => say(&format!("Getting {version}, {percent}%")),
+        HowNew::Waits { sessions, terminals, .. } => {
+            let many = |n: usize, one: &str| match n {
+                0 => None,
+                1 => Some(format!("1 {one}")),
+                n => Some(format!("{n} {one}s")),
+            };
+            let names = match &sessions[..] {
+                [] => None,
+                [one] => Some(one.clone()),
+                [one, two] => Some(format!("{one} and {two}")),
+                [one, rest @ ..] => Some(format!("{one} and {} more", rest.len())),
+            };
+            let terminals = many(*terminals as usize, "terminal");
+            let all: Vec<_> = names.into_iter().chain(terminals.clone()).collect();
+            if all.is_empty() {
+                return say("Finishes in a moment");
+            }
+            let whole = words::and(sessions.iter().cloned().chain(terminals).collect());
+            let tip = Some(format!("It waits for {whole}. Finish now stops that."));
+            Tells { words: format!("Waits for {}", words::and(all)), tip, does: Some(Does::Finish) }
+        }
+        HowNew::Changes { version } | HowNew::Opens { version } => say(&format!("Changes over to {version}")),
+        HowNew::Newest => say("Has the newest"),
+        HowNew::Bad { version } => say(&format!("{version} did not open there, so the one before is back")),
+        HowNew::Unread { version } => say(&format!("{version} cannot open the work there. Nothing was stopped")),
+        HowNew::NoRoom => say("No room for it there. Make some on its disk, then try again"),
+        HowNew::Away => say("It does not reach the place with new versions. It tries again by itself"),
+        HowNew::Refused { why } => {
+            Tells { tip: Some(why.clone()), ..say("Nothing was taken there. It tries again by itself") }
+        }
+        HowNew::Off => say("Updates are off there. Turn them on in its settings"),
+        HowNew::Cannot => say("That copy does not update itself. Get the newest there"),
+        HowNew::Other => say("Goes on there"),
+    }
 }
 
 /// In the settings, under how this Nova stands. Nothing when all of them are on the newest.
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    _ = (doc, nova);
-    at
+    let all = behind(nova);
+    let (runs, last): (Vec<_>, _) = {
+        let both = both();
+        let lines = both.runs.iter().filter_map(|run| {
+            let it = nova.desk.computer_at(&run.road)?;
+            let open = run.follows.is_some();
+            Some((
+                run.road.clone(),
+                it.name.to_owned(),
+                tells(&run.stands, it.reach != Reach::Away),
+                open,
+                run.stands == Stands::Old,
+            ))
+        });
+        (lines.collect(), both.wish.as_ref().is_some_and(|it| it.this))
+    };
+    // One that cannot be told is not offered once more.
+    let left: Vec<_> =
+        all.into_iter().filter(|it| !runs.iter().any(|run| run.0 == it.road && (run.3 || run.4))).collect();
+    let this = takes_part(nova, &left);
+    let offer = if last { None } else { offer(&left, this, nova.desk.own_computers().len()) };
+    ui!(retain doc, at =>
+            <div class="update-others" role="status">
+                for it in offer, key = it.button {
+                    <div class="settings-line settings-told">
+                        <span>{&it.words}<span class="settings-about">{&it.under}</span></span>
+                        <button id="update-all" class="act" on:click={press(begins)}>{it.button}</button>
+                    </div>
+                }
+                for (road, name, it, _, _) in runs, key = road.clone() {
+                    <div class="settings-line settings-told update-one">
+                        <span>{&name}<span class="settings-about" title={it.tip.clone()}>{&it.words}</span></span>
+    for what in it.does, key = what.word() { <button class="act update-other" on:click={press({ let road = road.clone(); move |n| does(n, &road, what) })}>{what.word()}</button> }
+                    </div>
+                }
+                if last { <div class="settings-line settings-told update-last"><span>"This computer"<span class="settings-about">"Goes last"</span></span></div> }
+            </div>
+        )
 }
