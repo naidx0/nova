@@ -563,28 +563,32 @@ fn a_password_manager_that_needs_its_program() {
     });
 }
 
+/// Chrome and Edge are here too. Their programs are not, so they have no sign.
+fn with_browsers(s: &mut Screen) {
+    let home = s.window.nova.data.join("home");
+    let browsers = if cfg!(target_os = "macos") {
+        ["Library/Application Support/Google/Chrome", "Library/Application Support/Microsoft Edge"]
+    } else {
+        ["AppData/Local/Google/Chrome/User Data", "AppData/Local/Microsoft/Edge/User Data"]
+    };
+    for it in browsers {
+        std::fs::create_dir_all(home.join(it).join("Default")).unwrap();
+        std::fs::write(home.join(it).join("Default/Bookmarks"), "{}").unwrap();
+    }
+    std::fs::create_dir_all(home.join("programs")).unwrap();
+    for it in ["Chrome", "Edge"] {
+        std::fs::write(home.join("programs").join(it), "").unwrap();
+    }
+    super::web(&mut s.window.nova).brings.home = Some(home);
+}
+
 /// 7: somebody is new here, with two other browsers.
 #[test]
 #[ignore = "pictures to look at"]
 fn setting_up_this_computer() {
     let makes = || {
         let mut s = starts(|_| ());
-        let home = s.window.nova.data.join("home");
-        let browsers = if cfg!(target_os = "macos") {
-            ["Library/Application Support/Google/Chrome", "Library/Application Support/Microsoft Edge"]
-        } else {
-            ["AppData/Local/Google/Chrome/User Data", "AppData/Local/Microsoft/Edge/User Data"]
-        };
-        for it in browsers {
-            std::fs::create_dir_all(home.join(it).join("Default")).unwrap();
-            std::fs::write(home.join(it).join("Default/Bookmarks"), "{}").unwrap();
-        }
-        std::fs::create_dir_all(home.join("programs")).unwrap();
-        // Their programs are not here, so they have no sign.
-        for it in ["Chrome", "Edge"] {
-            std::fs::write(home.join("programs").join(it), "").unwrap();
-        }
-        super::web(&mut s.window.nova).brings.home = Some(home);
+        with_browsers(&mut s);
         s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
         s
     };
@@ -601,6 +605,40 @@ fn setting_up_this_computer() {
         assert!(it.press(&["#setup-here", "#bring-over"]));
         it.shot("4-connections-menu");
     });
+}
+
+/// 86: what one press on the gear shows to who has nothing yet, and to who has an agent and their bookmarks.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_settings_of_who_sets_up_nova() {
+    let new = || {
+        let mut s = Screen::with(|data| {
+            let all = six();
+            let bare = all.as_array().unwrap().iter().map(|it| json!({"name": it["name"], "label": it["label"]}));
+            agents(data, &bare.collect());
+        });
+        with_browsers(&mut s);
+        s.until("the question", |s| !s.all(".minute-plan").is_empty());
+        s
+    };
+    let half = || {
+        let mut s = starts(|_| ());
+        with_browsers(&mut s);
+        for (address, title) in [("https://news.example/", "News"), ("https://recipes.example/", "Recipes")] {
+            _ = super::web(&mut s.window.nova).known.marks(address, title, true);
+        }
+        super::brings::done(&mut s.window.nova);
+        s
+    };
+    let opens = |it: &mut Look, moment: &str| {
+        // Nova looks at the disk two seconds after it began.
+        it.s.run(3000.0);
+        assert!(it.press(&["#settings"]));
+        it.s.run(1500.0);
+        it.shot(moment);
+    };
+    each("86-set-up", new, |it| opens(it, "1-new"));
+    each("86-set-up", half, |it| opens(it, "2-half"));
 }
 
 fn skill(base: &Path, name: &str, about: &str) {
