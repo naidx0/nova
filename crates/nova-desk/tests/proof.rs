@@ -239,6 +239,12 @@ fn a_run_that_was_cut_off_or_hides_its_end_proves_nothing() {
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").shown(Proven::Count, "cargo test | grep passed", "9 passed").ends();
     assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
+    // The count of the second says nothing of the first.
+    for first in ["./run-tests.sh", "npm test"] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").shown(Proven::Count, &format!("{first}; cargo test"), "9 passed").ends();
+        assert!(t.tests().is_none_or(|it| it.0 == Stand::Unsaid), "{first}: {:?}", t.tests());
+    }
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").shown(Proven::Nothing, "cargo test", "9 lines").ends();
     assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));

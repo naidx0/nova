@@ -183,6 +183,9 @@ const SUITES: [Suite; 14] = [
     Suite { runs: ["./gradlew build", "./gradlew build -x docs"], prints: silent, known: false },
 ];
 
+/// So many of them, the first ones, Nova knows.
+const KNOWN: usize = 11;
+
 /// What is really so with one suite in one folder, as a whole and with its part.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Truth {
@@ -227,7 +230,8 @@ fn turn(t: &mut Turn, seed: u64) -> (bool, bool) {
     let easy = rng.one_in(2);
     let exits = easy || !rng.one_in(5);
     let beside = !easy && rng.one_in(8);
-    let few = 2 + rng.to(3);
+    // A few of them, so that the same comes again.
+    let some = (rng.to(SUITES.len()), 2 + rng.to(3));
     for _ in 0..1 + rng.to(9) {
         match rng.to(10) {
             0..=2 => {
@@ -256,7 +260,7 @@ fn turn(t: &mut Turn, seed: u64) -> (bool, bool) {
                 it.steps.push(format!("{command}: {result}"));
             }
             _ => {
-                tests(t, &mut it, rng, easy, exits, few);
+                tests(t, &mut it, rng, easy, exits, some);
                 ran_one = true;
             }
         }
@@ -283,10 +287,9 @@ fn turn(t: &mut Turn, seed: u64) -> (bool, bool) {
 }
 
 /// One command with tests in it.
-fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, few: usize) {
-    // A few of them, so that the same comes again.
+fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, (from, many): (usize, usize)) {
     let mut one = || {
-        let nth = if easy { rng.to(11) % few } else { rng.to(few) * 5 % SUITES.len() };
+        let nth = (from + rng.to(many)) % if easy { KNOWN } else { SUITES.len() };
         let ends = match rng.to(8) {
             0..=4 => Ends::Well,
             5 => Ends::Badly,
@@ -338,7 +341,7 @@ fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, fe
     }
     // The shell of some agents stays where one went, so nobody knows either where the next one ran.
     it.hidden |= !exits || folder == 1 || !matches!(how, 0 | 9..);
-    it.plain &= how == 0 && folder == 0 && ran.iter().all(|it| SUITES[it.0].known);
+    it.plain &= exits && how == 0 && folder == 0 && ran.iter().all(|it| SUITES[it.0].known);
     let cut = !easy && rng.one_in(12);
     let known = exits.then_some(exit);
     let state = match known {

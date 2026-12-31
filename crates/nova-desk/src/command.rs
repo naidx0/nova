@@ -1188,7 +1188,7 @@ fn says_what(parts: &[&(After, Pipe)]) -> String {
 
 /// The end of what tests print says how all of them went. No other piece of it does.
 fn is_blind(parts: &[(After, Pipe)]) -> bool {
-    let tests = |it: &&(After, Pipe)| of(&[(After::Well, vec![it.1[0].clone()])]) == For::Tests;
+    let tests = |it: &&(After, Pipe)| all_do(&it.1) != Tests::None;
     let picks = |it: &(After, Pipe)| it.1.iter().skip(1).any(|it| !["tail", "cat"].contains(&&*it[0]));
     let goes_on = |it: &String| ["--no-fail-fast", "--keep-going", "--no-bail", "--workspaces"].contains(&&**it);
     let cut = |it: &(After, Pipe)| it.1.len() > 1 && it.1[0].iter().any(goes_on);
