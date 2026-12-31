@@ -572,7 +572,8 @@ impl Desk {
         let all = self.said_waiting(thing);
         let at = all.iter().position(|it| it.item == item)?;
         let (one, before) = (&all[at], &all[at.checked_sub(1)?]);
-        let free = |it: &Waits| !it.there && it.changes && it.now && it.edit.is_none();
+        // With other words in it a card does not know what was given to it any more.
+        let free = |it: &Waits| !it.there && it.changes && it.now && it.edit.is_none() && Back::read(it.text).is_none();
         (free(one) && free(before) && one.pick == before.pick).then_some(before.item)
     }
 
