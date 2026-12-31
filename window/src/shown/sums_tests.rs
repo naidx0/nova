@@ -23,7 +23,7 @@ const BACK: &str = "[data-does=as-it-was]";
 const FIELD: &str = ".part-number .ask-number";
 
 /// An agent says this, so what is sent goes to it.
-fn asked(text: &str) -> Screen {
+pub fn asked(text: &str) -> Screen {
     asks(Screen::new(), text)
 }
 
@@ -35,7 +35,7 @@ fn asks(mut s: Screen, text: &str) -> Screen {
 }
 
 /// All that the person said, as its agent reads it.
-fn told(s: &Screen) -> Vec<String> {
+pub fn told(s: &Screen) -> Vec<String> {
     let (desk, thing) = (&s.window.nova.desk, thing(s));
     let all = (0..desk.rows(thing)).filter_map(|i| desk.row(thing, i));
     all.filter_map(|it| if let Is::Said(it) = it.is { Some(it.text.to_owned()) } else { None }).collect()
