@@ -285,12 +285,13 @@ fn at_its_limit_nothing_moves() {
         assert_eq!(s.all(".pane.on .send.stops").len(), 1, "{says}: the button takes it back");
         // Nova's face looks about for half a minute.
         crate::tests::asked(&mut s, 35_000.0);
+        // Before the pictures that this test asks for itself, one close behind the other.
+        assert!(!s.window.rate.at_work(), "{says}: the window rests");
         let moves = (0..250).filter(|_| {
             s.frame();
             s.window.ui.animating()
         });
         assert_eq!(moves.count(), 0, "{says}: of 250 pictures");
-        assert!(!s.window.rate.at_work());
     }
 }
 
