@@ -308,8 +308,26 @@ pub fn is_of(window: WindowId, it: &Installed) -> bool {
 }
 
 /// The one program that an agent means by these words. When none fits, or several do, nothing is opened.
-pub fn meant_program<'a>(_all: &'a [Installed], _words: &str) -> Option<&'a Installed> {
-    None
+pub fn meant_program<'a>(all: &'a [Installed], words: &str) -> Option<&'a Installed> {
+    type Way<'a> = &'a dyn Fn(&[String]) -> bool;
+    let split = |it: &str| it.to_lowercase().split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let words = split(words);
+    let within = |a: &[String], b: &[String]| a.iter().all(|it| b.contains(it));
+    let ways: [Way; 3] = [
+        &|name| name == words,
+        &|name| within(&words, name),
+        // "Microsoft Excel" is Excel, and a whole sentence is nothing.
+        &|name| within(name, &words) && words.len() <= name.len() + 1,
+    ];
+    let fits = |way: &Way| {
+        let all: Vec<_> =
+            all.iter().filter(|it| Some(split(&it.name)).is_some_and(|it| !it.is_empty() && way(&it))).collect();
+        (!all.is_empty()).then_some(all)
+    };
+    match ways.iter().find_map(fits).filter(|_| !words.is_empty())?[..] {
+        [one] => Some(one),
+        _ => None,
+    }
 }
 
 /// Whether any window at all fits these words, also one of several and one that cannot be lent.
