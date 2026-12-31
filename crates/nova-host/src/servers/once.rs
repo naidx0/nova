@@ -104,7 +104,7 @@ impl Lines {
 
 impl Host {
     /// Starts one, and remembers which way it speaks.
-    pub(super) async fn opens(
+    pub(super) async fn opens_server(
         self: &Arc<Self>,
         id: ServerId,
         ready: &Ready,
@@ -182,7 +182,7 @@ impl Host {
         ready: &Ready,
         renew: Option<Renew>,
     ) -> std::result::Result<Use, Fault> {
-        let client = self.opens(it.id, ready, renew, None).await?;
+        let client = self.opens_server(it.id, ready, renew, None).await?;
         if client.tools != ready.tools {
             self.checked(it, Ok(&client)).map_err(|e| Fault::Says(crate::failed(e).words))?;
         }

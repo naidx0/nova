@@ -585,7 +585,7 @@ impl Host {
         _ = fs::create_dir_all(&folder);
         let ready = self.ready(it, folder, false, None).await?;
         let renew = ready.access.as_ref().map(|_| self.renewal(it.id));
-        self.opens(it.id, &ready, renew, None).await
+        self.opens_server(it.id, &ready, renew, None).await
     }
 
     /// Starts it, asks what it can do, and ends it. Gives up by itself when its start patience runs out,
@@ -617,7 +617,7 @@ impl Host {
                         rev_loading.store(next_rev, Ordering::Relaxed);
                     }
                 });
-                self.opens(it.id, &ready, renew, Some(on_loading)).await
+                self.opens_server(it.id, &ready, renew, Some(on_loading)).await
             }
             Ok(Err(why)) => Err(Fault::Says(why)),
             Err(_) => Err(Fault::Says(format!("It did not answer within {}.", span()))),
