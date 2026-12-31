@@ -293,6 +293,31 @@ impl Tree {
         }
     }
 
+    /// The least that all in it need beside each other.
+    fn least(&self, needs: impl Fn(&Pane) -> f32 + Copy) -> f32 {
+        match self {
+            Self::Pane { hidden: true, .. } => 0.0,
+            Self::Pane { id, view, .. } => needs(&Pane { id: *id, view: *view, area: ALL }),
+            Self::Split { down, parts, .. } => {
+                let [first, second] = [parts[0].least(needs), parts[1].least(needs)];
+                if *down { first.max(second) } else { first + second }
+            }
+        }
+    }
+
+    /// Pulls every edge no further than what stands at its sides needs, from the whole `room` on.
+    fn make_room(&mut self, room: f32, needs: impl Fn(&Pane) -> f32 + Copy) {
+        let Self::Split { down, share, parts, .. } = self else { return };
+        let mut rooms = [room, room];
+        if !*down && !parts.iter().any(Self::is_hidden) {
+            let (least, most) = (parts[0].least(needs) / room, 1.0 - parts[1].least(needs) / room);
+            // Where it is just enough the two are the same but for the last digit.
+            *share = share.clamp(least, most.max(least));
+            rooms = [room * *share, room * (1.0 - *share)];
+        }
+        parts.iter_mut().zip(rooms).for_each(|(part, room)| part.make_room(room, needs));
+    }
+
     /// Every column is as wide as the others, but for a plan beside its talk.
     fn even(&mut self, added: Option<PaneId>) {
         let plan = self.is_plan();
@@ -470,6 +495,7 @@ impl Tab {
         if fits(self) {
             return true;
         }
+        let was = self.tree.clone();
         for line in self.dividers().into_iter().filter(|line| !line.down) {
             let (least, most) = self.ends(&line, needs);
             if least <= most
@@ -478,7 +504,16 @@ impl Tab {
                 *share = share.clamp(least, most);
             }
         }
-        fits(self)
+        if fits(self) {
+            return true;
+        }
+        // One edge after the other is not enough where one side stands within the other.
+        self.tree.make_room(1.0, needs);
+        let there = fits(self);
+        if !there {
+            self.tree = was;
+        }
+        there
     }
 
     /// The tab as it can be shown when only so much `fits`: with panes less, the farthest from the keyboard first, and
