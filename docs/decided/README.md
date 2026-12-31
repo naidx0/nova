@@ -3,6 +3,316 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 129. What is used of a plan is that of the account of that computer
+
+**Asked for**, 31 December 2026. 0.0.11 on their second computer
+
+> it looks like you're reading my usage on my desktop and it's actually incorrect. […] It's not reading it right or the right plan. Even I reauthed kind of recently
+
+**So:** The number of now, of who is signed in now, with the name that the maker gives the plan.
+
+**Where it stands:** Cause found: a word in the settings of Claude Code lets it ask nobody, and Nova let the number of the account before stand. In work.
+
+## 128. An agent may write to another session when the person says so in words
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> make sure agents can just message them themselves if the user tells them to, obviously.
+
+**So:** Without the "@". Where the words fit more than one, Nova asks once.
+
+**Where it stands:** In work.
+
+## 127. The talk gives a little at both ends
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> When it's really good UX, when it hits, it bounces, stuff like that.
+
+**So:** Softly, a little, and never with less motion.
+
+**Where it stands:** The cloud, with 102.
+
+## 126. A number with two digits in the question card
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> for double-digit questions on popups, it looks very kind of boardery. It looks a bit weird […] make sure the answer is clean as well.
+
+**So:** It stands as well as one with one digit, and the answered card is as clean as the open one.
+
+**Where it stands:** The cloud.
+
+## 125. The plan of a session
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> Plan icon, maybe, maybe. Don't love it. […] Be cool if plan stays even on the right side. […] Even though that one's done it's just like a plan format.
+
+**So:** Another sign. It may stand at the right side of its talk. What is done goes.
+
+**Where it stands:** The cloud, two pictures first.
+
+## 124. Settings and connections: a little at once, one button
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> A lot of the art of the UX here is simplification in settings, in connections: a lot of it done for you, taking you where you need to be, just letting you click one button […] Only show you a certain amount of what you need to see at once […] No reason to put the model name everywhere.
+
+**So:** Every picture is held against three questions: what can go, what could Nova have done by itself, does one know where to press without reading.
+
+**Where it stands:** The cloud, for every picture from now on.
+
+## 123. A routine opens as one simple form
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> When you open a routine it should let you choose model provider, all that other stuff, change time, etc. If you edit, before it was fine: just simple format of everything in one.
+
+**So:** What it does, the model, the time, on and off, all in one.
+
+**Where it stands:** The cloud.
+
+## 122. The turning sign
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> The rotation on the little hexagon spinner is okay but it's a little bit iffy. We could definitely make it cooler. […] the sidebar hexagons look a little bit iffy sometimes. […] I like those icons for sure, more centered.
+
+**So:** Clean at the size of the list, on every screen. The signs on the ribbons stand in the middle.
+
+**Where it stands:** Three movements are drawn and shown: Hop, Relay, Pulse. The choice is open.
+
+## 121. Every skill has a sign
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> Lost skills still need icons. They can have that icon.
+
+**So:** One without a sign of its own gets one.
+
+**Where it stands:** The cloud, with 76.
+
+## 120. The Inbox beside a session
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> Inbox beside a session should be able to open it. View: get some type of high-level view. Filter: let the agents filter interact. Drag a specific email.
+
+**So:** A letter opens there, a view from above, a filter that agents can use too, and one letter can be dragged.
+
+**Where it stands:** The cloud, after 80.
+
+## 119. The words for a computer that is away
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> Away said 1. Your words right here don't make any sense. It makes sense but once again it's intuitive.
+
+**So:** Said so that one knows at once what is so and what one can do.
+
+**Where it stands:** In work, with 68.
+
+## 118. Helpers: at most three signs, and one that is done goes from the foot
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> if it's more than 2 or 3, just show a maximum of 3 at a time. If there's more than 3 it shows 2 icons and + whatever amount. […] Once agents are done, kind of get rid of them. […] it's just kind of hovering there
+
+**So:** Three signs, or two and "+4". Over the box stands nothing of what is over.
+
+**Where it stands:** The cloud.
+
+## 117. What one writes while an agent works goes out at once and is plain to see
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> If you really want to cue them, but steering should just pop out there and be clear. […] The little ghost bubbles are good but the little dotted lines are very fine. If we can space them out apart, that'd be nicer.
+
+**So:** It waits only when one wants that. The dots around a waiting one stand further apart.
+
+**Where it stands:** The cloud.
+
+## 116. A new tab: the box in the middle, a few to go on with
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> It looks really high up for some reason, which is annoying, but the chat box should obviously be centered. […] with this go-on-with thing: make sure that just shows only a certain amount at a time.
+
+**So:** The box stands in the middle of the page. "Go on with" shows three to five, then one press for all.
+
+**Where it stands:** The cloud.
+
+## 115. Tabs are not sessions
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> I'm seeing settled tabs actually appear now. After you close a tab it's a tab. Tabs are a little bit different for the whole settling system. […] A sweep will just close the stuff […] Maybe we should do that on its own. […] A little dropdown error shows down all your tabs for however long.
+
+**So:** A closed tab stands in no list called "Settled". They clean themselves up, a sweep does the rest, and the small arrow lists only a few.
+
+**Where it stands:** The cloud.
+
+## 114. Agents take Nova's own tools first, the Inbox above all
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> Make sure, once again, it uses Nova as well, Nova Inbox very often. Then I prioritize Nova's tools as much as we can. […] I don't think I see sometimes for authentication stuff like that
+
+**So:** A code to sign in is looked for in the Inbox before the person is asked.
+
+**Where it stands:** In work.
+
+## 113. Two computers that are set up: one list of what differs, one press
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> Sharing passwords, auto-connecting to connector stuff, all of that should be so simplified. […] Even after it's already been set up one time, if there are disparities, then it should be easy to configure as well there if possible.
+
+**So:** Nova says itself what one computer has and the other has not, and one press makes them equal.
+
+**Where it stands:** After the passwords (100) and what brings skills and services over.
+
+## 112. Connections: services, agents and computers apart
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12
+
+> for connections, separate, like just regular FTP connections or mailbox things, with agent connections, stuff like that, computers: make sure it's nice and spread out, nice and easy to identify. […] Make it really imaginative.
+
+**So:** Three kinds that one tells apart at a glance. The ribbon belongs here and into the first start.
+
+**Where it stands:** The cloud, with 93.
+
+## 111. A site one is signed in to is a check mark, and out of sight
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> if it's on it's on, out of sight. It should be like login, bring my browser, keep it a check mark. […] On Windows it looks like it's loading Edge. […] It's not the one I want for sure.
+
+**So:** On is on. On Windows Nova begins with the browser that the person really uses.
+
+**Where it stands:** The check mark by the cloud, the browser on Windows in work.
+
+## 110. Many sites one after the other, and nobody is signed out
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> When you load a lot of websites in, they kind of shove-load so it's all at once and it's a bit iffy. It kind of makes me auto-log out a lot of things as well […] The UX isn't that easy as well for adding new websites, relogging into websites, and pasting something in simply.
+
+**So:** Sites load one after the other, a sign-in stays, and adding a site, signing in again and pasting something in are one step each.
+
+**Where it stands:** In work.
+
+## 109. Claude's models are called by their number
+
+**Asked for**, 31 December 2026. 0.0.11 on both computers
+
+> it's just dropping the model name: just Claude Code and then Opus, Fable, Sonnet, etc. It's annoying. This is not a 5.6 or whatever else.
+
+**So:** "Opus 5.6", on every computer.
+
+**Where it stands:** Cause: where Claude Code may ask nobody it has a short list without numbers. Nova takes the number from beside the name. In work.
+
+## 108. The clear glass also for notices and the menu of the "+"
+
+**Decided**, 31 December 2026. 0.0.11 on both computers
+
+> The glass pop-ups on 0.1. 0 was actually really good, actually really really good, and I loved it. […] Same with notification stuff: that should be nice and glassy. […] The plus: a bit more of the OG glass system.
+
+**So:** The glass of 0.0.10 (98) for whatever opens over something, notices and the menu of the "+" as well.
+
+**Where it stands:** With 98, by the cloud.
+
+## 107. No proxy for the programs
+
+**Not like this**, 31 December 2026. The queue for 0.0.12
+
+> CLI proxy: obviously not worth it.
+
+**So:** Nova builds none.
+
+**Where it stands:** Nothing.
+
+## 106. Nova's own icon: that of the desktop, a little refined
+
+**Decided**, 31 December 2026. 0.0.11 on both computers
+
+> The desktop icon is what I was talking about for that logo, making it a little bit refined.
+
+**So:** The same star. Not a new sign.
+
+**Where it stands:** Four ways are drawn and shown: Glass, Exact, Ribbon, Free. The choice is open.
+
+## 105. What Nova proposes stands under the routines, with a switch
+
+**Decided**, 31 December 2026. Three drawings of proposals
+
+> Under your routines I still want the toggle on and off. […] just an automatic cron job on some really dumb model, just reads everything quickly and says, "You know, do this. I can do this, I can do this. This popped up but what do you want to do here?" […] Quick scan.
+
+**So:** A short look by a small, cheap model. Few will use it, so it stays small.
+
+**Where it stands:** The cloud, late in 0.0.12.
+
+## 104. The vault is one table
+
+**Decided**, 31 December 2026. Three drawings of a vault
+
+> one table versus for the vault. […] if this opens up field usage side by side […] you can just drag it in side by side if need to be. Vault: let's find the best way to import one time, store it safely one time […] The table format is actually pretty clean.
+
+**So:** A page of its own like Usage, which one can drag beside a talk. Brought in once, kept once. Whether it is ordered by address is a "maybe". The measure for signing in by itself is Aside.
+
+**Where it stands:** Begins when the passwords (100) are in the base.
+
+## 103. The way of working is a small beta, out of the way
+
+**Decided**, 31 December 2026. Four drawings of a way of working
+
+> Your advice that works as it likes it. […] state machines are cool. […] I don't think people are going to use it often. […] it's a beta feature. Don't work on it too hard. Hide it somewhere.
+
+**So:** "The end" of the four, small, not in sight of who does not look for it.
+
+**Where it stands:** The cloud, when all else of 0.0.12 is through.
+
+## 102. No glides over Remote Desktop
+
+**Decided**, 31 December 2026. The pictures for 0.0.12
+
+> Blender program: allow it. No desktops, no glides. If you can fix it
+
+**So:** Over Remote Desktop a page stands where it goes at once.
+
+**Where it stands:** Goes into 0.0.12.
+
+## 101. Lending a whole program
+
+**Decided**, 31 December 2026. The pictures for 0.0.12
+
+> From Chrome Lender program, yeah […] Sure, of course.
+
+**So:** An agent may use a program of the person when they lend it, for one session.
+
+**Where it stands:** Goes into 0.0.12.
+
+## 100. Passwords between one's own computers, and from Chrome on the same Mac
+
+**Decided**, 31 December 2026. The pictures for 0.0.12
+
+> Pass to another computer, yes. […] I see passwords on computer, yes. […] From Chrome, sure, yes. Make sure it's running on the best browser
+
+**So:** Both go in. Only what the person ticks, with a yes at both computers. Sign-ins of a browser never travel between computers.
+
+**Where it stands:** Both are built. From Chrome is in the base of 0.0.12, between computers is being read.
+
+## 99. A step that is done folds itself
+
+**Decided**, 31 December 2026. 0.0.11 on both computers
+
+> After a step is done it should be folded, right? Right now everything's unfolded. It gets really messy. […] I don't mind opening the step and showing that big card of current activity […] After that's done and it's completed, fold it under, get rid of it, right? Clean up the system. That's what I want to see. […] nothing folds after finishing.
+
+**So:** Only the step that runs is open, as a card one can look into. The one before folds into its line as soon as the next begins, and after the turn all of its work is one line over the answer. What one opened by hand stays open.
+
+**Where it stands:** The first thing of 0.0.12. The cloud builds it.
+
 ## 98. What pops up has the glass of 0.0.10, the settings keep theirs
 
 **Decided**, 31 December 2026. 0.0.10 on a Mac beside 0.0.11, over words and over a picture
@@ -21,7 +331,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Open: the signs of the things that one installs inside Nova, or Nova's own sign where it installs something.
 
-**Where it stands:** The cloud asked which of the two.
+**Where it stands:** Answered: "The desktop icon is what I was talking about for that logo, making it a little bit refined." See 106.
 
 ## 96. Accounts: easy to see, easy to change, and what happens when one is used up
 
@@ -83,7 +393,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** One says once how one likes to work (look first, ask me before you build, tests pass, another agent reads it). Nova holds the steps for every agent, one tries it on a few pieces of work and throws it away with one press.
 
-**Where it stands:** Four ways are drawn; the choice is open.
+**Where it stands:** Decided by 103: "The end", a small beta out of the way.
 
 ## 90. The name of a session says what it is about
 
@@ -173,7 +483,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Off until one picks a model for it. Every 12 hours it reads what was done on this computer, small and in the background, and proposes at most two things ("You check the tests every morning. Shall I?"). A yes makes a routine, a no is remembered. Nothing leaves the computer except to the model one picked, and it says what it cost.
 
-**Where it stands:** New. A study and three ways to show it first.
+**Where it stands:** Decided by 105: under the routines, with a switch.
 
 ## 82. Routines may always be seen, with one or two ideas
 
@@ -217,7 +527,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Passwords one can find, look at after a yes of the system, change, make new and strong, with the codes for signing in twice, and a word when one is weak or used twice. Also for agents: they use one without ever seeing it.
 
-**Where it stands:** New. What the good ones have is written down first, then drawn.
+**Where it stands:** Decided by 104: one table.
 
 ## 78. Passwords with one press, and everything brought over
 
@@ -719,7 +1029,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** The page with cards is for the first time. In a drop-down it is the menu, with plain signs.
 
-**Where it stands:** Goes into the drawings of the first run (37)
+**Where it stands:** Decided by 85: one at a time, plan and sign-in first.
 
 ![Setting up: cards for the first time, a menu for the drop-downs](pictures/35-cards.png)
 
