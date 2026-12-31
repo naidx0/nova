@@ -234,7 +234,7 @@ fn the_grounds_keep_their_order_in_every_look() {
 #[test]
 fn a_press_on_a_sample_puts_its_look_on_and_pointing_at_it_does_not() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     assert_eq!(s.each(".look-row > button"), ["Dusk", "Night", "Black", "Ultra black"]);
     assert_eq!(s.says(".settings-line:has(.look-row) > span"), "Theme", "the heading over it is called Look already");
@@ -303,7 +303,7 @@ fn another_look_comes_over_the_one_before_and_the_first_is_there_at_once() {
 #[test]
 fn the_keys_go_along_the_samples_and_enter_takes_one() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     let now = s.one("#frame-night");
     s.window.ui.focus(now);
@@ -371,7 +371,7 @@ fn pictures_of_the_four_looks() {
         s.run(600.0);
         s.shot(&format!("look-{name}-models"));
         s.key(Key::Escape, Modifiers::default());
-        s.press("#settings");
+        s.general();
         s.over_nothing();
         s.shots(&format!("look-{name}-settings"), &sizes, 800.0);
     }
@@ -383,7 +383,7 @@ fn pictures_of_the_four_looks() {
 fn film_of_the_four_looks() {
     let mut s = lively(Ground::Night);
     s.window.ui.set_viewport(1200.0, 760.0, 1.5);
-    s.press("#settings");
+    s.general();
     s.run(600.0);
     let mut n = 0;
     let mut takes = |s: &mut Screen, pictures: usize| {

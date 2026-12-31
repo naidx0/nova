@@ -45,6 +45,9 @@ fn escape_closes_a_menu_and_not_what_it_lies_over_and_one_is_where_one_was() {
     let mut s = Screen::new();
     s.key(Key::Char(','), CTRL);
     s.run(300.0);
+    // While something is not set up they open there.
+    s.press("#list-general");
+    s.run(300.0);
     tab_to(&mut s, "#search-with");
     s.key(Key::Enter, NONE);
     s.run(300.0);
@@ -224,6 +227,9 @@ fn from_the_field_of_the_models_tab_comes_to_the_effort() {
 fn a_choice_in_the_settings_is_one_stop_and_the_arrows_go_through_it() {
     let mut s = Screen::new();
     s.key(Key::Char(','), CTRL);
+    s.run(300.0);
+    // While something is not set up they open there.
+    s.press("#list-general");
     s.run(300.0);
     tab_to(&mut s, "#size-100");
     s.key(Key::Right, NONE);

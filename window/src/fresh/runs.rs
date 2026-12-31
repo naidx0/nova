@@ -233,7 +233,7 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, Thing
         One::Shell(id, it) => {
             let names = [it.name, terminal::began(nova, *id).unwrap_or("")];
             let to = Some(goes(new, View::Thing(*id)));
-            return drawn(doc, at, (it.name, false), Icon::Terminal, names, pages::End::Ago(it.touched), to, None);
+            return drawn(doc, at, (it.name, false), Icon::Terminal, names, pages::End::Ago(it.touched), to, vec![]);
         }
     };
     // A server that shows no page is not offered as one.
@@ -241,9 +241,11 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, Thing
     let name =
         page.and_then(|port| port.page.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| it.words.clone());
     let port = page.or(it.ports.first()).map_or(String::new(), |port| format!("localhost:{}", port.port));
+    let again = there && nova.desk.starts_again(it);
     let when = match it.state {
         _ if !there => pages::End::says("Ended"),
-        JobState::Runs => pages::End::Ago(it.since),
+        _ if again => pages::End::says(""),
+        JobState::Runs => pages::End::Runs(nova.desk.job_holds(it), None, Box::new(pages::End::Ago(it.since))),
         JobState::Stopping => pages::End::says("Stopping"),
         JobState::Stopped => pages::End::says("Stopped"),
     };
@@ -261,14 +263,42 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, Thing
         (.., Some(call)) => Some(opens(move |n: &mut Nova| n.act(|d| d.go_to(talk, Some(call))))),
         _ => None,
     };
-    let (id, on) = (it.id, it.state == JobState::Stopped);
-    let does =
-        (there && it.state != JobState::Stopping).then(|| (on, press(move |n| n.act(|d| d.turn_job(talk, id, on)))));
+    let on = it.state == JobState::Stopped;
+    let does = if there && it.state != JobState::Stopping { vec![turns(it, again)] } else { vec![] };
     let icon = if page.is_some() { Icon::Globe } else { Icon::Terminal };
     drawn(doc, at, (&it.words, !there || on), icon, [&name, &port], when, to, does)
 }
 
-/// `does`: whether that starts it again, else it stops it.
+/// What one can do with it, under the pointer and the keys.
+pub(super) struct Does {
+    says: &'static str,
+    /// What it is done to.
+    of: Option<String>,
+    /// Nothing: the words stand there, also without the pointer.
+    sign: Option<Icon>,
+    does: Press,
+}
+
+impl Does {
+    pub fn stops(does: Press) -> Self {
+        Self { says: "Stop", of: None, sign: Some(Icon::Stop), does }
+    }
+
+    /// To the session that it runs for.
+    pub fn goes_there(talk: String, does: Press) -> Self {
+        Self { says: "Go there", of: Some(talk), sign: Some(Icon::MessageSquare), does }
+    }
+}
+
+/// Stops it, or starts it again. `again`: a moment ago somebody stopped it here, so that stands there in words.
+pub(super) fn turns(it: &Job, again: bool) -> Does {
+    let (talk, id, on) = (it.thing, it.id, it.state == JobState::Stopped);
+    let does = press(move |n| n.act(|d| d.turn_job(talk, id, on)));
+    if on { Does { says: AGAIN, of: None, sign: (!again).then_some(Icon::RefreshCw), does } } else { Does::stops(does) }
+}
+
+pub const AGAIN: &str = "Start again";
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drawn(
     doc: &mut Document,
@@ -278,20 +308,28 @@ pub(super) fn drawn(
     names: [&str; 2],
     when: pages::End,
     to: Option<Press>,
-    does: Option<(bool, Press)>,
+    does: Vec<Does>,
 ) -> NodeId {
     let still = to.is_none();
     let to = to.unwrap_or_else(|| press(|_| ()));
+    let words = does.iter().any(|it| it.sign.is_none());
+    let called = |it: &Does| match &it.of {
+        Some(of) => format!("{}, {of}", it.says),
+        None => format!("{} {}", it.says, names[0]),
+    };
     ui!(retain doc, at =>
         <div class="run-line" class:run-over={over} title={title.to_owned()}>
             <div class="run-goes" class:run-still={still}>{|doc: &mut Document, at| pages::leads(doc, at, false, |doc, at| sign(doc, at, icon), names, when.clone(), to.clone())}</div>
-            if let Some((on, does)) = &does {
-                <button class="icon small run-does" title={turns(*on)} aria-label={format!("{} {}", turns(*on), names[0])} on:click={Press::clone(does)}><i:{if *on { Icon::RefreshCw } else { Icon::Stop }}/></button>
+            if !does.is_empty() {
+                <div class="run-ways" class:run-again={words}>
+                    for (it, sign) in does.iter().filter_map(|it| Some((it, it.sign?))), key = it.says {
+                        <button class="icon small run-does" title={it.says} aria-label={called(it)} on:click={Press::clone(&it.does)}><i:{sign}/></button>
+                    }
+                    for it in does.iter().filter(|it| it.sign.is_none()), key = it.says {
+                        <button class="act bare run-does" title={it.says} aria-label={called(it)} on:click={Press::clone(&it.does)}>{it.says}</button>
+                    }
+                </div>
             }
         </div>
     )
-}
-
-fn turns(on: bool) -> &'static str {
-    if on { "Start again" } else { "Stop" }
 }

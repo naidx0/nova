@@ -539,7 +539,7 @@ impl Desk {
     }
 
     /// Each computer on which that session could be has said once what it has.
-    fn each_said(&self) -> bool {
+    pub(crate) fn each_said(&self) -> bool {
         self.hosts.iter().all(|it| it.said_all() || !it.may_say())
     }
 
@@ -799,6 +799,7 @@ impl Desk {
             .chain(self.groups.opens)
             .chain(self.chats.iter().filter_map(Chat::next_hour))
             .chain(self.list.changing)
+            .chain(self.rooms_due())
             .min()
     }
 

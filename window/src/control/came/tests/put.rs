@@ -7,7 +7,7 @@ use stencil_ui::NodeId;
 const BOAT: &str = "The boat for the week in May";
 
 /// The room under the last line of the list, where nothing is.
-fn empty_place(s: &mut Screen) -> (f32, f32) {
+pub fn empty_place(s: &mut Screen) -> (f32, f32) {
     let [x, top, w, high] = left_of(s);
     let at = (x + w / 2.0, under_all(s) + 120.0);
     assert!(at.1 < top + high - 60.0, "there is no empty place: {at:?}");

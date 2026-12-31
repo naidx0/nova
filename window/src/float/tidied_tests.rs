@@ -133,7 +133,7 @@ fn the_line_covers_no_words() {
             s.window.nova.act(|d| d.close_tabs_after(12));
         }
     }
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     assert!(s.all(LINE).is_empty());
     s.key(Key::Escape, Modifiers::default());
@@ -484,7 +484,7 @@ fn pictures_of_the_line_and_the_setting() {
     }
     // As it comes.
     s.window.nova.act(|d| d.settle_after(0));
-    s.press("#settings");
+    s.general();
     s.run(600.0);
     for look in Ground::ALL {
         crate::looks_tests::wears(&mut s, look);

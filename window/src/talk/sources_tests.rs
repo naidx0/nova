@@ -1,0 +1,409 @@
+//! Where an answer comes from, as a person has it: one small thing in the line under it, and a press that says which pages.
+
+use nova_model::{
+    AgentInfo, Body, DoAccount, Down, Ended, Get, Got, Item, ItemId, Kind, ModelInfo, Pick, Row, RunId, Said, Sent, Up,
+    Who, Why,
+    sources::{Own, Page, Read, Unread},
+};
+use stencil_ui::css::Property;
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton};
+
+use super::tests::hears;
+use crate::tests::Screen;
+
+const TEXT: &str = "## The ferry to the island\n\nIt leaves every 20 minutes from the old pier, and on Sundays the last one goes at \
+    eight in the evening. The harbour says **4 euros**, the town says **6 euros**.\n\n\
+    - Bicycles have a place on the lower deck.\n- The club shows its page to members alone.";
+
+fn page(n: u32, address: &str, title: &str, dated: &str) -> Page {
+    Page { n, address: address.into(), title: title.into(), dated: dated.into(), ..Page::default() }
+}
+
+/// The made-up site: the first page, its copy, two more, one that is not there, one behind a sign-in, and what the agent
+/// looked up with tools of its own.
+fn read() -> Read {
+    let no = |page, no| Page { no: Some(no), ..page };
+    let own = ["ferry island price", "https://sea.example/boats", "last boat on sundays"];
+    Read {
+        pages: vec![
+            page(1, "https://harbour.example/ferry", "The ferry to the island", "2026-05-14"),
+            Page { same: Some(1), ..page(2, "https://copies.example/a/ferry", "The ferry to the island (copy)", "") },
+            page(3, "https://town.example/prices", "What it costs", "2026-09-02"),
+            no(page(4, "https://town.example/old/ferry", "Not found", ""), Unread::NotThere),
+            no(page(5, "https://club.example/ferry", "Sign in", ""), Unread::SignIn),
+            Page { on: Some("Laptop".into()), ..page(6, "https://boats.example/sunday", "Boats on Sundays", "") },
+        ],
+        own: Own { many: 3, what: own.map(String::from).into() },
+        stands: true,
+        ..Read::default()
+    }
+}
+
+/// So many, with names that no line has room for.
+fn many() -> Read {
+    let long = "How the ferry to the island came to be what it is, told by those who built it and by those who go with it every day of the year";
+    let one = |n: u32| {
+        let site =
+            if n % 3 == 0 { "a-very-long-name-of-a-site-about-boats-and-harbours.example" } else { "harbour.example" };
+        let page = page(n, &format!("https://{site}/ferry/{n}"), &format!("{n}. {long}"), "2026-11-30");
+        Page { no: (n % 10 == 0).then_some(Unread::NotAllowed), ..page }
+    };
+    Read { pages: (1..=100).map(one).collect(), stands: true, ..Read::default() }
+}
+
+fn answered(text: &str, read: Option<Read>) -> Screen {
+    let mut s = super::tests::talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    comes(&mut s, text, read);
+    s
+}
+
+/// A question and its answer come into the talk that is open, and one more question behind them.
+fn comes(s: &mut Screen, text: &str, read: Option<Read>) {
+    hears(s, bodies(text, read));
+}
+
+fn bodies(text: &str, read: Option<Read>) -> [Body; 3] {
+    let ended = Ended { why: Why::Done, took: 34_000, read: read.map(Box::new), ..Ended::default() };
+    [
+        asks("When does the ferry go, and what does it cost?"),
+        Body::Words { text: text.into(), done: true },
+        Body::Ended(ended),
+    ]
+}
+
+fn asks(text: &str) -> Body {
+    Body::Said(Said {
+        by: Who::Me,
+        text: text.into(),
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
+}
+
+fn title(s: &Screen, at: NodeId) -> String {
+    s.window.ui.attr(at, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
+}
+
+fn pages(s: &Screen) -> Vec<String> {
+    let of = |it: &nova_model::Thing| if let Kind::Page { url, .. } = &it.kind { Some(url.clone()) } else { None };
+    s.window.nova.desk.things().filter_map(of).collect()
+}
+
+const SIZES: [(f32, f32); 3] = [(1440.0, 900.0), (860.0, 700.0), (480.0, 800.0)];
+
+/// Where each part of all answers and questions stands and how high it is, and where the talk goes on.
+fn stands(s: &mut Screen) -> Vec<[f32; 4]> {
+    let parts = s.all(".row-answer, .row-mine, .answer .md, .answer p, .answer li, .answer h2, .told, .talk-end");
+    parts.iter().map(|it| s.rect(*it).map(|n| (n * 10.0).round() / 10.0)).collect()
+}
+
+/// The pointer goes out of the window.
+fn leaves(s: &mut Screen) {
+    s.does(InputEvent::PointerLeave);
+    s.frame();
+}
+
+/// Shut it has no room: an old talk is as high as it was, with one more question behind the answer too, and in Nova's own talk.
+#[test]
+fn a_talk_with_answers_that_were_looked_up_is_as_high_as_without() {
+    let all = |read: Option<Read>| [bodies(TEXT, read.clone()), bodies("4 euros.", read)].concat();
+    for of_nova in [false, true] {
+        let mut two = [Some(read()), None].map(|read| {
+            let mut s = if of_nova { super::tests::messenger() } else { answered("Good.", None) };
+            s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+            hears(&mut s, all(read));
+            s
+        });
+        for (wide, high) in SIZES {
+            let [with, without] = two.each_mut().map(|s| {
+                s.window.ui.set_viewport(wide, high, 1.0);
+                leaves(s);
+                s.run(1_500.0);
+                stands(s)
+            });
+            assert_eq!(with, without, "{wide}");
+        }
+        assert_eq!((two[0].all(".read-pages").len(), two[1].all(".read-pages").len()), (2, 0));
+    }
+}
+
+#[test]
+fn the_line_that_is_there_says_how_many_pages_as_quietly_as_the_rest_of_it() {
+    let mut s = answered(TEXT, Some(read()));
+    assert_eq!(s.each(".row-newest .told .read-pages"), ["4 pages"], "a copy counts with the page it copies");
+    let signs = s.all(".row-newest .told .read-sign").len();
+    assert!((1..=3).contains(&signs), "{signs}");
+    let [line, pages, took] =
+        [".row-newest .told", ".row-newest .read-pages", ".row-newest .told .digits"].map(|it| s.all(it)[0]);
+    let colour = |at| s.window.ui.node(at).style().computed.color(Property::Color);
+    assert_eq!(colour(pages), colour(took));
+    assert_eq!(s.rect(line)[3], 26.0);
+    // Of searches alone nobody knows a page, and the line does not claim one.
+    let own = Own { many: 2, what: vec!["ferry price".into(), "last boat".into()] };
+    let mut s = answered("4 euros.", Some(Read { own, stands: true, ..Read::default() }));
+    assert_eq!(s.each(".row-newest .told .read-pages"), ["2 searches"]);
+    s.press(".row-newest .read-pages");
+    s.run(600.0);
+    assert_eq!(s.each(".read-own"), ["ferry price", "last boat"], "one press says which");
+    assert!(s.all(".read-rest").is_empty());
+}
+
+#[test]
+fn work_on_code_has_no_such_line() {
+    let s = answered("It pays now.", Some(Read { stands: false, ..read() }));
+    assert!(s.all(".row-newest .told").len() == 1 && s.all(".read-pages").is_empty(), "{}", s.text());
+}
+
+/// A round sign in this colour for each of these sites, as if one had been there.
+fn signs(s: &mut Screen, all: &[(&str, [u8; 3])]) {
+    let file = s.folder().join("sign.png");
+    for (url, [r, g, b]) in all {
+        let dot = |n: i32| if (n % 32 - 16).pow(2) + (n / 32 - 16).pow(2) < 225 { [*r, *g, *b, 255] } else { [0; 4] };
+        let dots: Vec<_> = (0..32 * 32).map(|n| stencil_ui::color::Rgba8(dot(n))).collect();
+        stencil_image::write_png(&file, 32, 32, &dots).unwrap();
+        crate::pages::was_at(&mut s.window.nova, url, "A page");
+        crate::pages::is_signed(&mut s.window.nova, url, &std::fs::read(&file).unwrap());
+    }
+}
+
+const SIGNS: [(&str, [u8; 3]); 4] = [
+    ("https://harbour.example/ferry", [58, 134, 255]),
+    ("https://town.example/prices", [255, 159, 67]),
+    ("https://boats.example/sunday", [46, 196, 138]),
+    ("https://sea.example/boats", [200, 80, 80]),
+];
+
+/// Of up to three sites, one a little over the other. Those that nobody was at look alike, so one stands for all of them.
+#[test]
+fn the_line_has_the_signs_of_three_sites_at_the_most() {
+    let mut s = answered(TEXT, Some(read()));
+    let all = |s: &mut Screen| -> Vec<_> { s.all(".row-newest .read-sign").into_iter().map(|it| s.rect(it)).collect() };
+    assert_eq!(all(&mut s).len(), 1);
+    signs(&mut s, &SIGNS);
+    comes(&mut s, TEXT, Some(read()));
+    let three = all(&mut s);
+    assert_eq!(three.len(), 3);
+    assert!(three.windows(2).all(|it| it[1][0] > it[0][0] && it[1][0] < it[0][0] + it[0][2]), "{three:?}");
+}
+
+/// One line each, and one more press for what is no page of that list.
+#[test]
+fn one_press_shows_which_pages_and_one_more_what_could_not_be_read() {
+    let mut s = answered(TEXT, Some(read()));
+    let was = stands(&mut s);
+    assert!(s.all(".read-one").is_empty());
+    s.press(".row-newest .read-pages");
+    leaves(&mut s);
+    s.run(600.0);
+    let is = ["The ferry to the island", "What it costs", "Boats on Sundays", "sea.example/boats"];
+    assert_eq!(s.each(".read-one .read-name"), is);
+    assert_eq!(s.each(".read-one .read-site"), ["harbour.example", "town.example", "boats.example"]);
+    let tips: Vec<_> = s.all(".read-one").into_iter().map(|it| title(&s, it)).collect();
+    assert_eq!(tips[0], "https://harbour.example/ferry\n14 May 2026\nSame text: https://copies.example/a/ferry");
+    assert_eq!(tips[2], "https://boats.example/sunday\non Laptop");
+    assert_eq!(tips[3], "https://sea.example/boats\nOpened by the agent itself");
+    let now = stands(&mut s);
+    assert_eq!(now[..now.len() - 1], was[..was.len() - 1], "it opens under the line, and the words stay");
+    assert!(now.last().unwrap()[1] > was.last().unwrap()[1] + 80.0);
+    let highs: Vec<_> = s.all(".read-one").into_iter().map(|it| s.rect(it)[3]).collect();
+    assert!(highs.iter().all(|it| *it <= 28.0), "{highs:?}");
+    assert_eq!(s.each(".read-rest"), ["2 could not be read, 2 searches"]);
+    assert!(s.all(".read-no").is_empty());
+    s.press(".read-rest");
+    s.run(600.0);
+    assert_eq!(s.each(".read-no"), ["town.example/old/ferryNot there", "club.example/ferryNeeds a sign-in"]);
+    assert_eq!(s.each(".read-own"), ["ferry island price", "last boat on sundays"]);
+    let last = s.all(".read-one")[2];
+    s.press_with(last, PointerButton::Primary);
+    s.until("the page", |s| pages(s).iter().any(|it| it == "https://boats.example/sunday"));
+    s.press(".row-newest .read-pages");
+    leaves(&mut s);
+    s.run(600.0);
+    assert_eq!(s.all(".read-one").len(), 0);
+}
+
+#[test]
+fn the_keys_alone_reach_the_list() {
+    let mut s = answered(TEXT, Some(read()));
+    let none = Modifiers::default();
+    s.window.ui.focus(*s.all(".row-mine button, .row-mine").last().unwrap());
+    let has = |s: &Screen, class: &str| s.window.ui.focused().is_some_and(|it| s.window.ui.has_class(it, class));
+    for _ in 0..60 {
+        if !has(&s, "read-pages") {
+            s.key(Key::Tab, none);
+            s.run(200.0);
+        }
+    }
+    assert!(has(&s, "read-pages"));
+    s.key(Key::Enter, none);
+    s.run(600.0);
+    assert_eq!(s.all(".read-one").len(), 4);
+    s.key(Key::Tab, none);
+    s.run(200.0);
+    assert!(has(&s, "read-one"), "the list is the next");
+    s.key(Key::Enter, none);
+    s.until("the page", |s| pages(s).iter().any(|it| it == "https://harbour.example/ferry"));
+}
+
+/// Nothing of it stands beside the talk, however long a name is and however small the window.
+#[test]
+fn a_hundred_with_long_names_stay_in_their_talk() {
+    let mut s = answered("It was built by those who go with it.", Some(many()));
+    assert_eq!(s.each(".row-newest .read-pages"), ["90 pages"]);
+    for (wide, high) in SIZES.into_iter().chain([(crate::stood::LEAST.w, crate::stood::LEAST.h)]) {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        if s.all(".read-all").is_empty() {
+            s.press(".row-newest .read-pages");
+            s.run(600.0);
+        }
+        let [x, _, w, _] = s.rect(s.one(".read-for"));
+        for it in s.all(".read-one, .read-one > span, .read-rest") {
+            let [left, _, room, _] = s.rect(it);
+            assert!(left >= x - 13.0 && left + room <= x + w + 13.0, "{wide}: {:?}", s.rect(it));
+        }
+        assert!(s.rect(s.one(".read-all"))[3] <= 361.0, "it scrolls by itself");
+    }
+}
+
+/// An agent, or its program, that names a page by a number has a small number there, and what it means by another word of its
+/// own stays that word.
+#[test]
+fn a_number_that_an_agent_wrote_for_a_page_is_small_and_leads_there() {
+    let text = "It costs 4 euros [1](https://harbour.example/ferry)[[2]](https://town.example/prices), as [S1] says. See [the town](https://town.example/).";
+    let mut s = answered(text, None);
+    let small = s.all(".answer .cites");
+    assert_eq!(s.each(".answer .cites"), ["1", "[2]"], "as it was written");
+    assert!(s.says(".row-newest .answer").contains("as [S1] says. See the town."), "{}", s.text());
+    let line = s.rect(s.one(".row-newest .answer p"))[3];
+    assert_eq!(line, 24.0, "the line is as high as any other");
+    let word = *s.all(".answer .link-to:not(.cites)").last().unwrap();
+    let [number, word] = [small[0], word].map(|it| s.rect(it));
+    assert!(number[3] < word[3], "smaller than a word");
+    assert!(number[1] + number[3] < word[1] + word[3] - 4.0, "and raised: {number:?} {word:?}");
+    assert!(s.all(".answer .cites .link-sign").is_empty(), "it has no sign before it");
+    s.press_with(small[1], PointerButton::Primary);
+    s.until("the page", |s| pages(s).iter().any(|it| it == "https://town.example/prices"));
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: in the four looks, wide and narrow, shut and open, a hundred with long names.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_where_an_answer_comes_from() {
+    let named = TEXT.replace("**6 euros**", "**6 euros** [1](https://town.example/prices)");
+    for (name, text, read) in
+        [("site", &*named, read()), ("hundred", "It was built by those who go with it every day.", many())]
+    {
+        let mut s = super::tests::talk("say Good");
+        s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+        crate::nova::WALL.set(Some(60_000));
+        signs(&mut s, &SIGNS);
+        comes(&mut s, text, Some(read));
+        for open in [false, true] {
+            if open {
+                s.press(".row-newest .read-pages");
+                s.run(400.0);
+            }
+            s.over_nothing();
+            for look in nova_desk::Ground::ALL {
+                s.window.nova.act(|d| _ = d.set("frame", look.key()));
+                let name = format!("60-{name}-{}-{look:?}", if open { "open" } else { "shut" });
+                s.shots(&name, &[(1440.0, 900.0), (860.0, 700.0), (480.0, 800.0)], 500.0);
+            }
+        }
+        crate::nova::WALL.set(None);
+    }
+}
+
+/// The same as a person has it, with real pages: `NOVA_SIGNS=<folder>` has the sign of each site as `<site>.png`. They belong
+/// to those sites and never come into the repository.
+#[test]
+#[ignore = "it makes pictures, with the signs of real sites"]
+fn pictures_of_a_real_answer_from_the_web() {
+    let Some(folder) = std::env::var_os("NOVA_SIGNS").map(std::path::PathBuf::from) else { return };
+    let mut s = super::tests::talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let thing = super::tests::thing(&s);
+    let (gov, wiki, dates) = (
+        "https://www.gov.uk/when-do-the-clocks-change",
+        "https://en.wikipedia.org/wiki/Summer_time_in_Europe",
+        "https://www.timeanddate.com/time/change/germany",
+    );
+    let gone = "https://www.rmg.co.uk/stories/time/when-do-clocks-change-spring-forward-fall-back";
+    let own = ["clocks change 2027 Berlin London", "summer time 2027 dates"];
+    let read = Read {
+        pages: vec![
+            page(1, gov, "When do the clocks change?", ""),
+            page(2, wiki, "Summer time in Europe", ""),
+            page(3, dates, "Daylight Saving Time in Germany", ""),
+            Page { no: Some(Unread::NotThere), ..page(4, gone, "Page not found", "") },
+        ],
+        own: Own { many: 2, what: own.map(String::from).into() },
+        stands: true,
+        ..Read::default()
+    };
+    let text = "In 2027 the clocks change on the same two nights in both cities:\n\n\
+        - **28 March**, one hour forward. In Berlin 2:00 becomes 3:00, in London 1:00 becomes 2:00.\n\
+        - **31 October**, one hour back. In Berlin 3:00 becomes 2:00, in London 2:00 becomes 1:00.\n\n\
+        Both change at the same moment, so a call between them stays at its time.";
+    for url in [gov, wiki, dates] {
+        let site = url.split('/').nth(2).unwrap();
+        let sign = std::fs::read(folder.join(format!("{site}.png"))).unwrap();
+        crate::pages::was_at(&mut s.window.nova, url, "A page");
+        crate::pages::is_signed(&mut s.window.nova, url, &sign);
+    }
+    crate::nova::WALL.set(Some(60_000));
+    let run = Some(RunId::new());
+    let ended = Ended { why: Why::Done, took: 34_000, read: Some(read.into()), ..Ended::default() };
+    let all = [
+        asks("When do the clocks change in 2027, here in Berlin and in London?"),
+        Body::Words { text: text.into(), done: true },
+        Body::Ended(ended),
+    ];
+    let rev = s.window.nova.desk.thing(thing).unwrap().rev + 1_000;
+    let item = |(body, n)| Item { id: ItemId::new(), thing, n, rev, at: crate::nova::now(), run, stands: None, body };
+    let items = all.into_iter().zip(1..).map(item).collect();
+    let pick = Pick { agent: "codex".into(), model: Some("gpt-6.3-astra".into()), effort: Some("high".into()) };
+    let mut row = s.window.nova.desk.thing(thing).unwrap().clone();
+    (row.rev, row.name, row.kind) = (rev, "Clocks in 2027".into(), Kind::Thread { pick: Some(pick) });
+    // The box has the name of the model as its program says it.
+    let label = "GPT-6.3 Astra".into();
+    let model = ModelInfo { id: "gpt-6.3-astra".into(), label, efforts: vec!["high".into()], usual: None, is: None };
+    let codex = AgentInfo {
+        name: "codex".into(),
+        label: "Codex".into(),
+        version: Some("1.0".into()),
+        signed_in: Some(true),
+        models: vec![model],
+        ..AgentInfo::default()
+    };
+    let desk = &mut s.window.nova.desk;
+    desk.do_account(0, DoAccount::Use { agent: "pretend".into(), account: String::new() });
+    let asked = desk.take().into_iter().find_map(|out| match out {
+        nova_desk::Out::Say { up: Up::Get { id, get: Get::Agents }, .. } => Some(id),
+        _ => None,
+    });
+    desk.hear(nova_desk::HERE, Down::Got { id: asked.unwrap(), got: Ok(Got::Agents(vec![codex])) });
+    let rows = vec![Row::Thing(row)];
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev, rows, anew: false }));
+    let items = Down::Items { thing, rev, items, older: Some(false), anew: true };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, items));
+    s.run(400.0);
+    for (name, press) in [("shut", ""), ("open", ".row-newest .read-pages"), ("all", ".read-rest")] {
+        if !press.is_empty() {
+            s.press(press);
+            s.run(600.0);
+        }
+        s.over_nothing();
+        for look in [nova_desk::Ground::Black, nova_desk::Ground::Night] {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.shots(&format!("60-clocks-{name}-{look:?}"), &[(1440.0, 900.0)], 500.0);
+        }
+    }
+    crate::nova::WALL.set(None);
+}

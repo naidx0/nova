@@ -12,7 +12,7 @@ use stencil_ui::Key;
 
 use super::look_tests::Film;
 use super::set_up_tests::{PLAIN, begins, browser, folder_of, marked, opened};
-use super::{seen, signed, web};
+use super::{seen, set_up, signed, web};
 use crate::tests::Screen;
 use nova_pages::Hello;
 
@@ -63,6 +63,14 @@ fn cookie(host: &str) -> Named {
 /// Where the engine was asked to take one out again.
 fn went_out(s: &Screen) -> Vec<&str> {
     seen(&s.window.nova).brings.signs.out.iter().map(|it| &*it[0]).collect()
+}
+
+/// While something is not set up the settings open there.
+fn general(s: &mut Screen) {
+    s.press("#settings");
+    s.run(300.0);
+    s.press("#list-general");
+    s.run(300.0);
 }
 
 /// In the settings.
@@ -183,8 +191,7 @@ fn what_i_do_in_another_window_counts_too() {
     logins.keep(DOOR, "bob", Secret::new("newer-word".into())).unwrap();
     let door = "https://shop.example";
     signed::came(&mut other.window.nova, &format!("{door}/home"), Some(door.into()), vec!["auth_token".into()]);
-    other.press("#settings");
-    other.run(300.0);
+    general(&mut other);
     assert!(other.text().contains("What came from Chrome can be undone until you close Nova"), "{}", other.text());
     undone(&mut other);
     s.run(300.0);
@@ -211,8 +218,7 @@ fn what_the_engine_did_not_let_go_can_be_undone_once_more() {
     assert_eq!(went_out(&s), ["bread.example", "shop.example", "shop.example"]);
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
-    s.press("#settings");
-    s.run(300.0);
+    general(&mut s);
     assert!(s.all("#undo-sign-ins").is_empty(), "nothing is left to undo");
 }
 
@@ -244,8 +250,7 @@ fn an_undo_that_did_not_work_can_be_pressed_again() {
     s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
-    s.press("#settings");
-    s.run(300.0);
+    general(&mut s);
     keys.1.set(true);
     undone(&mut s);
     let logins = signed::logins(&mut s.window.nova);
@@ -273,8 +278,7 @@ fn what_came_can_be_undone_in_the_settings_too() {
     assert!(says.contains("2 sites") && says.contains("Google may ask you again"), "{says}");
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
-    s.press("#settings");
-    s.run(300.0);
+    general(&mut s);
     undone(&mut s);
     assert!(signed_at(&s).is_empty() && s.all("#undo-sign-ins").is_empty());
 }
@@ -462,18 +466,19 @@ fn what_i_close_while_the_system_asks_brings_nothing() {
 #[test]
 fn without_the_switch_passwords_come_over_a_file_and_sites_ask_again() {
     let (mut s, _) = begins_with(&["Ada"]);
-    let counted = |s: &mut Screen| {
+    let said = |s: &mut Screen| {
         opened(s);
         s.press("#set-chrome");
-        s.until("it counts", |s| s.says("#set-chrome").contains("Bring over"));
+        s.run(100.0);
+        s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
         let says = s.says("#set-chrome");
         s.key(Key::Escape, PLAIN);
         s.run(600.0);
         says.contains("sign in again")
     };
-    assert!(!counted(&mut s), "they come along, so no site has to ask");
+    assert!(!said(&mut s), "they come along, so no site has to ask");
     s.window.nova.act(|d| _ = d.set("brings", "off"));
-    assert!(counted(&mut s));
+    assert!(said(&mut s));
     opened(&mut s);
     assert_eq!(s.says("#set-passwords .set-name"), "Passwords");
     s.press("#set-passwords");
@@ -513,16 +518,24 @@ fn when_all_browsers_came_the_question_about_the_sign_ins_opens() {
     browser(&s.window.nova.data.join("home"), "Edge", &["Default"], &["https://work.example/"], &[]);
     opened(&mut s);
     s.press("#set-chrome");
-    s.until("it counts", |s| s.says("#set-chrome").contains("Bring over"));
-    s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
     s.run(300.0);
     assert!(s.all("#set-passwords-part").is_empty(), "Edge is still to come");
     s.press("#set-all");
-    s.until("it counts", |s| s.says("#set-all").contains("bookmark"));
-    s.press("#set-all");
     s.until("Nova asks", |s| !s.all("#set-signs").is_empty());
     assert!(marked(&s, "https://work.example/") && whose(&s).is_empty());
+}
+
+/// A card and the first question bring the bookmarks alone. Nobody looks at the line of the sign-ins there.
+#[test]
+fn bookmarks_that_come_from_a_card_open_no_question_about_the_sign_ins() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    set_up::finds(&mut s.window.nova);
+    s.until("Chrome is found", |s| set_up::here(&s.window.nova).next().is_some());
+    set_up::takes_all(&mut s.window.nova);
+    s.until("it came", |s| marked(s, "https://bread.example/"));
+    s.run(300.0);
+    assert!(set_up::rests(&s.window.nova) && whose(&s).is_empty());
 }
 
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`.
@@ -598,11 +611,8 @@ fn film_of_passwords_and_sign_ins() {
         film.taps(it);
     };
     film.rolls(700.0);
-    taps(&mut film, "#bring-first");
+    taps(&mut film, "#setup-here");
     film.rolls(1100.0);
-    taps(&mut film, "#set-chrome");
-    waits(&mut film, &|s| s.says("#set-chrome").contains("Bring over"));
-    film.rolls(1000.0);
     taps(&mut film, "#set-chrome");
     waits(&mut film, &|s| !s.all("#set-signs").is_empty());
     film.rolls(1500.0);
