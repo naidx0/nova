@@ -4877,6 +4877,43 @@ fn a_page_in_the_background_that_needs_me_says_for_what_and_never_comes_up_by_it
     assert_eq!((s.all(".pane").len(), s.all(".page-yours").len()), (2, 1));
 }
 
+/// Read an hour beside an agent: it waited for a sign-in, and its tab looked like all others.
+#[test]
+fn a_page_where_an_agent_needs_my_hand_says_so_on_its_tab_and_in_the_list() {
+    let mut s = Screen::new();
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    for n in 0..4 {
+        new_page(&mut s);
+        s.say(&format!("first{n}.example/a"));
+        s.run(48.0);
+    }
+    let (_, page) = at_work(&mut s);
+    let calls = |s: &Screen| (s.all(".tab .needs").len(), s.all(".opened .needs").len());
+    assert_eq!(calls(&s), (0, 0), "while it works there it needs nobody");
+    says(&mut s, News::Held(Holder::Person));
+    assert_eq!(calls(&s), (0, 0), "I have it, and nobody asked me for anything");
+    says(&mut s, News::YourTurn { reason: Turn::SignIn, words: "Sign in to the shop".into() });
+    assert_eq!(calls(&s), (1, 1));
+    // Where its tab has no room it says so beside the number of those.
+    for n in 0..14 {
+        new_page(&mut s);
+        s.say(&format!("site{n}.example/a"));
+        s.run(48.0);
+    }
+    let hidden =
+        |s: &Screen| s.window.nova.desk.tabs().iter().any(|it| it.main == View::Thing(page)) && calls(s).0 == 0;
+    s.window.ui.set_viewport(700.0, 800.0, 1.0);
+    s.run(400.0);
+    assert!(hidden(&s), "{:?}", calls(&s));
+    assert_eq!(s.all("#more-tabs .needs").len(), 1);
+    s.window.nova.act(|d| d.go(View::Thing(page)));
+    s.window.nova.focus_box();
+    s.run(300.0);
+    s.press(".page-yours .page-take");
+    s.run(300.0);
+    assert_eq!((calls(&s).0, s.all("#more-tabs .needs").len()), (0, 0), "it goes on");
+}
+
 #[test]
 fn a_terminal_in_the_background_counts_with_the_commands() {
     use nova_model::{Down, Row, Thing};
