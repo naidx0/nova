@@ -6,15 +6,17 @@ NAME = r" \[.*?\] +(?:\[.*?\] +)?(?:\(.*?\) +)?(.*?)\r?$"
 
 
 def ours(text):
-    """Without what is said to the runner, `::add-mask::` and its like: a password that it hides in its own log stands in clear there."""
-    return re.sub(r"(?m)^(?:\s*::.*|.*::add-mask::.*)(?:\n|\Z)", "", text)
+    """Without what is said to the runner, `::add-mask::` and its like: a password that it hides in its own log stands in clear there.
+    Within a line only those with a dash count, for `nova::error::it` is a name in Rust."""
+    return re.sub(r"(?m)^(?:\s*::.*|.*::[a-z]+-[a-z-]+(?: .*)?::.*)(?:\n|\Z)", "", text)
 
 
 def reds(text):
     """Each red and how often. It stands there twice, as it happened and again below the summary. Of two tries it is one red."""
-    text = text.rsplit("Summary [", 1)[0]
+    well = went(text); text = text.rsplit("Summary [", 1)[0]
     tried = dict.fromkeys(re.findall(rf"^\s+TRY \d+ {ENDS}{NAME}", text, re.M), 1)
-    return collections.Counter(re.findall(rf"^\s+{ENDS}{NAME}", text, re.M)) + collections.Counter(tried)
+    got = collections.Counter(re.findall(rf"^\s+{ENDS}{NAME}", text, re.M)) + collections.Counter(tried)
+    return collections.Counter({it: n for it, n in got.items() if it not in well})
 
 
 def went(text):
